@@ -96,7 +96,7 @@ export function registerZoomShortcuts(handlers: ZoomShortcutHandlers): () => voi
  * Register Shift variants of Cmd+1..9 jump-to-task shortcuts.
  *
  * The canonical bindings (Cmd+1..9 without Shift) live in the keybindings
- * registry so they appear in the Keyboard Shortcuts UI and are user-overridable.
+ * registry so they appear in the Keyboard shortcuts UI and are user-overridable.
  * The Shift variants exist only so layouts where the digit row requires Shift
  * (e.g. AZERTY) still work — keeping them out of the registry avoids 9 duplicate
  * rows in the UI, mirroring how the Cmd+0 reset-zoom shift variant is handled.

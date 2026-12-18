@@ -1,6 +1,6 @@
 // Handles task-creation requests from paired phones and agents. The remote HTTP server
 // and the MCP runtime (main process) forward them here so we can run the renderer's normal
-// createTask orchestration — the same path the desktop "New Task" dialog uses —
+// createTask orchestration — the same path the desktop "New task" dialog uses —
 // and reply with the resulting task id. See electron/ipc/register.ts for the
 // main-side bridge.
 
@@ -151,7 +151,7 @@ async function handleGetProjects(req: RendererRequest): Promise<void> {
   }
 }
 
-/** The agent the desktop New Task dialog preselects: the last one used, else the first. */
+/** The agent the desktop New task dialog preselects: the last one used, else the first. */
 export function defaultAgent(): AgentDef | undefined {
   return store.availableAgents.find((a) => a.id === store.lastAgentId) ?? store.availableAgents[0];
 }
@@ -180,7 +180,7 @@ async function codexModelList(): Promise<CodexModelChoice[]> {
 }
 
 /**
- * Reasoning levels a phone may pick, as the desktop New Task model menu offers
+ * Reasoning levels a phone may pick, as the desktop New task model menu offers
  * them: for Codex only levels every listed model (or the chosen one) takes.
  */
 async function agentEffortChoices(agent: AgentDef, model = ''): Promise<readonly string[]> {
@@ -232,7 +232,7 @@ async function resolveMobileAgent(req: CreateTaskRequest): Promise<AgentDef> {
  * Whether a task created from a paired phone should launch with the agent's
  * skip-permissions flag.
  *
- * Mirrors the New Task dialog, which pre-ticks its checkbox from
+ * Mirrors the New task dialog, which pre-ticks its checkbox from
  * `defaultSkipPermissions` and only offers it for an agent that takes such a
  * flag. Resolved by command too, so an agent restored from an older profile is
  * treated the same as a freshly probed one.
@@ -249,7 +249,7 @@ async function handleCreateTask(req: CreateTaskRequest): Promise<void> {
     const project = store.projects.find((p) => p.id === req.projectId);
     if (!project) throw new Error('Project not found');
 
-    // Without a choice from the phone, the agent the New Task dialog preselects.
+    // Without a choice from the phone, the agent the New task dialog preselects.
     const agentDef = await resolveMobileAgent(req);
 
     const taskId = await createTask({
@@ -261,7 +261,7 @@ async function handleCreateTask(req: CreateTaskRequest): Promise<void> {
       // Without this the flag was simply never passed, so every task created
       // from a phone launched bare regardless of the setting.
       skipPermissions: remoteSkipPermissions(store.defaultSkipPermissions, agentDef),
-      // The phone has no box to untick, so it gets what New Task offers ticked.
+      // The phone has no box to untick, so it gets what New task offers ticked.
       extraFolders: project.extraFolders,
       // Someone at the desktop may be mid-task; only they decide what gets focus.
       activate: false,
@@ -379,7 +379,7 @@ function handleGetNotes(req: GetNotesRequest): void {
   reply(req.reqId, true, { notes: store.tasks[req.taskId].notes ?? '' });
 }
 
-/** What closing would lose, worded like the desktop Close Task dialog. */
+/** What closing would lose, worded like the desktop Close task dialog. */
 async function closeTaskWarnings(task: Task): Promise<string[]> {
   const warnings: string[] = [];
   const coordinatorWarning = getCoordinatorCloseWarning(task.id);

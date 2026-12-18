@@ -145,7 +145,7 @@ the document.
    it sits below the document; wider panels place it on the right with a default width
    of 360px. The stacked layout gives the document 60% of the space by default. Each
    layout remembers its own split; double-click the seam to reset it.
-   A document opened from **Documents** has no task to borrow from until one is picked; the Agent view lists open tasks with an agent and **Start a task here**, which opens the New Task form with the project that holds the file preselected (none when the file lies outside every project). The task created from it becomes the document's, unless one was picked meanwhile, and starts in the background: the document stays in view with the new task's terminal beside it.
+   A document opened from **Documents** has no task to borrow from until one is picked; the Agent view lists open tasks with an agent and **Start a task here**, which opens the New task form with the project that holds the file preselected (none when the file lies outside every project). The task created from it becomes the document's, unless one was picked meanwhile, and starts in the background: the document stays in view with the new task's terminal beside it.
    The Agent view borrows the task's own terminal: it moves beside the document while
    the view is up and goes back to the task when the view, the document or the task
    closes, so the session, scrollback and process stay the task's. Above it are the
@@ -286,7 +286,7 @@ the document.
     document, or when the document itself changes; the next tour is then written from
     the new text. While a dialog such as Settings is open, the tour waits behind it.
     A task plays the same tour for its plan and for a Markdown document on its canvas:
-    **Take Tour** has it written in the background, and once it is ready opens the text
+    **Take tour** has it written in the background, and once it is ready opens the text
     in a read-only view for the tour. **Improve the document** there puts the notes into
     the task's prompt. A plan is toured whatever its length.
     **Model** in **Tour options** picks what tours run on; it is the same choice as the

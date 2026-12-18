@@ -76,7 +76,7 @@ export interface DelegationSnapshot {
 }
 
 /** An agent's request for a top-level task that is not its child; the renderer creates it
- *  like the New Task dialog would, inheriting the creator's project, agent and sandbox. */
+ *  like the New task dialog would, inheriting the creator's project, agent and sandbox. */
 export interface IndependentTaskRequest {
   creatorTaskId: string;
   name: string;

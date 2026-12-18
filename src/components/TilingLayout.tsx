@@ -465,7 +465,7 @@ export function TilingLayout() {
                             cursor: 'pointer',
                           }}
                         >
-                          {store.tasks[panelId] ? 'Close Task' : 'Close Terminal'}
+                          {store.tasks[panelId] ? 'Close task' : 'Close terminal'}
                         </button>
                       </div>
                     </div>

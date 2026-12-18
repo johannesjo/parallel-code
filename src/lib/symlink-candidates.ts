@@ -22,7 +22,7 @@ export function symlinkProbeBlocksSubmit(isolation: GitIsolationMode, loading: b
 }
 
 /**
- * Checkbox state for the New Task dialog's symlink-dir picker.
+ * Checkbox state for the New task dialog's symlink-dir picker.
  *
  * Lifecycle contract:
  * - Every load clears the previous dirs AND selection up front, so a stale

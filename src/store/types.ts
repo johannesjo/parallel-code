@@ -260,7 +260,7 @@ export interface KanbanNewTaskSource {
   ref?: { column: number; card: number };
 }
 
-/** A Super Productivity task the New Task form was opened from. */
+/** A Super Productivity task the New task form was opened from. */
 export interface SpNewTaskSource {
   taskId: string;
   title: string;
@@ -1018,7 +1018,7 @@ export interface AppStore {
   } | null;
   missingProjectIds: Record<string, true>;
   remoteAccess: RemoteAccess;
-  /** Persisted: start the remote (Connect Phone) server automatically on launch. */
+  /** Persisted: start the remote (Connect phone) server automatically on launch. */
   autoStartRemoteAccess: boolean;
   githubIssuesProjectId: string | null;
   /** Project whose page (overview, Library, memory, schedules) covers the task area. */

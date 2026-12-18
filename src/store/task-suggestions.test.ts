@@ -217,7 +217,7 @@ describe('a suggestion in the user’s hands', () => {
 });
 
 describe('editTaskSuggestion', () => {
-  it('prefills the New Task form, but never over an open one', () => {
+  it('prefills the New task form, but never over an open one', () => {
     const id = suggest();
     expect(editTaskSuggestion('t1', id)).toBe(true);
     expect(store.newTaskPrefillPrompt).toMatchObject({

@@ -4335,7 +4335,7 @@ html:is(
   user-select: none;
 }
 
-/* A narrow tile keeps Cancel and Create Task on one line; the shortcut still works. */
+/* A narrow tile keeps Cancel and Create task on one line; the shortcut still works. */
 @container new-task-panel (max-width: 400px) {
   .new-task-submit-kbd {
     display: none;

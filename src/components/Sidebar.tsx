@@ -838,7 +838,7 @@ export function Sidebar() {
             }}
           >
             <PlusLargeIcon size={14} />
-            New Task
+            New task
           </button>
         </Show>
 

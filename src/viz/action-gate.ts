@@ -16,7 +16,7 @@ const ONLY_NAVIGATE: ReadonlySet<VizAction['action']> = new Set([
 
 /**
  * Whether an action changes what agents do. Opening a task, its Finish dialog,
- * the answer panel or a filled-in New Task panel starts nothing until the user
+ * the answer panel or a filled-in New task panel starts nothing until the user
  * says so there.
  */
 export function needsPermission(action: VizAction): boolean {

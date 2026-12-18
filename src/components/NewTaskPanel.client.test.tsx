@@ -644,7 +644,7 @@ it('omits automation selected before switching to the current branch', async () 
   checkbox('Automatically merge completed child tasks').click();
   checkbox('Automatically send child updates').click();
   const direct = [...host.querySelectorAll('button')].find(
-    (button) => button.textContent === 'Current Branch',
+    (button) => button.textContent === 'Current branch',
   );
   if (!direct) throw new Error('Missing current branch option');
   direct.click();
@@ -1067,7 +1067,7 @@ it('keeps room for the skip-permissions tip, so ticking the box moves nothing be
   expect(before?.style.visibility).toBe('visible');
 });
 
-it('keeps room for why Current Branch is unavailable, so the options below stay put', async () => {
+it('keeps room for why Current branch is unavailable, so the options below stay put', async () => {
   await vi.waitFor(() =>
     expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
   );
@@ -1113,7 +1113,7 @@ it('names the branch a direct task will work on', async () => {
   expect(host.querySelector('[data-direct-target]')?.textContent).toContain('develop');
 });
 
-it('says why Create Task is disabled while branches load', async () => {
+it('says why Create task is disabled while branches load', async () => {
   dispose();
   host.replaceChildren();
   let loaded!: (branches: string[]) => void;
@@ -1132,7 +1132,7 @@ it('says why Create Task is disabled while branches load', async () => {
   await vi.waitFor(() => expect(reason?.style.visibility).toBe('hidden'));
 });
 
-it('shows the submit shortcut on the Create Task button', () => {
+it('shows the submit shortcut on the Create task button', () => {
   expect(host.querySelector('button[type="submit"] kbd')?.textContent).toMatch(/(Ctrl|⌘)/);
 });
 
@@ -1681,7 +1681,7 @@ it('asks for no prompt when teleporting a web session link', async () => {
     // The teleported session already has its conversation; a prompt would never be sent.
     expect(host.querySelector('textarea')?.hidden).toBe(true);
     expect(submit?.textContent).toContain('Teleport');
-    expect(submit?.textContent).not.toContain('Create Task');
+    expect(submit?.textContent).not.toContain('Create task');
     expect(host.textContent).not.toContain('Prompt (optional)');
     // The submit button already teleports; a second cloud action would compete with it.
     expect(host.textContent).not.toContain('Teleport from cloud');

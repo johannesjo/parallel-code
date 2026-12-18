@@ -8,7 +8,7 @@ import { TourHint } from './TourHint';
 import { TourModelMenu } from './TourModelMenu';
 
 /**
- * Chrome shared by Take Tour and the Review Plan button it sits beside, so the
+ * Chrome shared by Take tour and the Review plan button it sits beside, so the
  * pair matches exactly. Opaque, so a long note runs behind it, not through it.
  */
 export const tourButtonStyle: JSX.CSSProperties = {

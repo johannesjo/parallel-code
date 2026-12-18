@@ -20,7 +20,7 @@ export function setAutoStartRemoteAccess(enabled: boolean): void {
 }
 
 // Dedupe concurrent starts. With auto-start on launch, the persisted-state
-// trigger can race the Connect Phone modal's open effect: both pass the
+// trigger can race the Connect phone modal's open effect: both pass the
 // backend's `if (remoteServer)` guard while it's still null, and the second
 // listen() fails with EADDRINUSE. Sharing one in-flight promise prevents that.
 let startInflight: Promise<ServerResult> | null = null;

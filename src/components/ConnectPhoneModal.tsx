@@ -290,7 +290,7 @@ export function ConnectPhoneModal(props: ConnectPhoneModalProps) {
             id={titleId}
             style={{ margin: '0', 'font-size': '17px', color: theme.fg, 'font-weight': '600' }}
           >
-            Connect Phone
+            Connect phone
           </h2>
           <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>Experimental</span>
         </div>

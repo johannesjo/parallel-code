@@ -341,7 +341,7 @@ function PlanViewerContent(props: PlanViewerContentProps) {
             title="Guided tour of the plan"
             aria-haspopup="dialog"
           >
-            Take Tour
+            Take tour
           </button>
         </Show>
 

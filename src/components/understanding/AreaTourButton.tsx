@@ -54,7 +54,7 @@ export function AreaTourButton(props: {
   return (
     <>
       <UnderstandButton
-        label="Tour an Area"
+        label="Tour an area"
         tour={props.tour}
         kind="area"
         subject={props.question}
@@ -93,7 +93,7 @@ export function AreaTourButton(props: {
             />
           </>
         }
-        confirmLabel={ready() ? 'Open Tour' : 'Start Tour'}
+        confirmLabel={ready() ? 'Open tour' : 'Start tour'}
         confirmDisabled={blocked()}
         autoFocusCancel={false}
         onConfirm={submit}

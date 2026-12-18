@@ -280,7 +280,7 @@ export function CustomAgentEditor() {
           </button>
         }
       >
-        <AgentForm submitLabel="Add Agent" onSubmit={add} onCancel={() => setAdding(false)} />
+        <AgentForm submitLabel="Add agent" onSubmit={add} onCancel={() => setAdding(false)} />
       </Show>
     </div>
   );

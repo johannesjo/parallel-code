@@ -99,7 +99,7 @@ documented in [the reasoning graph page](reasoning-graph.md).
 ## Tasks from either canvas
 
 Right-click a node in a mind map or reasoning graph and choose **Create task from
-branch…**. The normal New Task form opens with an editable assignment containing
+branch…**. The normal New task form opens with an editable assignment containing
 the saved branch and ancestor notes. Choose the agent and isolation settings before
 creating it. The project stays the same, and the base branch defaults to the source
 task's branch. The assignment is a snapshot; later canvas edits do not change an

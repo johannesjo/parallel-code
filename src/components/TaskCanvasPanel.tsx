@@ -58,7 +58,7 @@ interface TaskCanvasPanelProps {
   isActive: boolean;
   reasoning?: JSX.Element;
   mindmap?: JSX.Element;
-  /** Both present: open documents get a Take Tour button in the strip. */
+  /** Both present: open documents get a Take tour button in the strip. */
   understanding?: UnderstandingTourController;
   onTakeTour?: (path: string) => void;
 }

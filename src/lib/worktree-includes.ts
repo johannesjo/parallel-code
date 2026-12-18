@@ -45,7 +45,7 @@ export function sanitizeWorktreeScript(raw: unknown): string | undefined {
 }
 
 export interface IncludeSelection {
-  /** Names offered in the New Task picker, in the backend's order. */
+  /** Names offered in the New task picker, in the backend's order. */
   dirs: string[];
   /** Names checked to start with. */
   selected: Set<string>;
@@ -54,7 +54,7 @@ export interface IncludeSelection {
 }
 
 /**
- * The New Task picker's starting state. Without a saved list this is exactly
+ * The New task picker's starting state. Without a saved list this is exactly
  * today's behaviour: the built-in defaults are checked, all as symlinks. With
  * one, the saved entries are checked in their saved mode and nothing else is.
  * Saved names that no longer exist in the checkout are not offered.

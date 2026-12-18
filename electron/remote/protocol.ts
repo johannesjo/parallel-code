@@ -90,11 +90,11 @@ export const REMOTE_BOARD_LANES = [
 ] as const;
 export type RemoteBoardLane = (typeof REMOTE_BOARD_LANES)[number];
 
-/** An agent the mobile "New Task" screen can launch, with the models it offers. */
+/** An agent the mobile "New task" screen can launch, with the models it offers. */
 export interface RemoteAgentChoice {
   id: string;
   name: string;
-  /** The agent the desktop New Task dialog would preselect. */
+  /** The agent the desktop New task dialog would preselect. */
   isDefault: boolean;
   /** Model overrides; empty when the agent only runs with its configured model. */
   models: { id: string; label: string }[];

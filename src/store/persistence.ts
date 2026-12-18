@@ -1843,7 +1843,7 @@ export async function loadState(): Promise<void> {
     if (migrations.length > 0) await Promise.allSettled(migrations);
   }
 
-  // Auto-start the remote (Connect Phone) server so a phone can connect without
+  // Auto-start the remote (Connect phone) server so a phone can connect without
   // opening the modal first. Best-effort — a failure (e.g. coordinator active)
   // must not block app startup.
   if (store.autoStartRemoteAccess) {

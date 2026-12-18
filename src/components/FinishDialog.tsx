@@ -59,7 +59,7 @@ interface FinishDialogProps {
   /** Opens Create pull request alone, as Write pull request… in the task menu does; closing it closes both. */
   initialCreatePr: boolean;
   tour: ChangeTourController;
-  /** Opens a ready tour, or starts generating one, like the Changed Files button. */
+  /** Opens a ready tour, or starts generating one, like the Changed files button. */
   onTourClick: () => void;
   onRegenerateTour: () => void;
   onOpenPullRequest: (url: string) => void;

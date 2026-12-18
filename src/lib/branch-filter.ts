@@ -1,5 +1,5 @@
 /**
- * Pure helpers for the branch combobox in the New Task dialog.
+ * Pure helpers for the branch combobox in the New task dialog.
  *
  * Kept DOM-free so the matching behavior can be unit tested.
  */

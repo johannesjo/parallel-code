@@ -169,7 +169,7 @@ name, the opening of its prompt and, on request, the whole prompt:
 
 - **Start task** creates it as Project chat would have: in the background, in a
   worktree from the main branch, followed by Project chat.
-- **Edit first** opens the New Task form with it, to change the prompt, agent
+- **Edit first** opens the New task form with it, to change the prompt, agent
   or branch; Project chat still follows the task you create from it.
 - **Dismiss** drops it. **Start all**, shown once several wait, starts them one
   after another.

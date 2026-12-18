@@ -185,7 +185,7 @@ export function DockerTaskOptions(props: {
                   }}
                 >
                   <ContainerIcon size={12} />
-                  Build Image
+                  Build image
                 </button>
               </Show>
             </div>

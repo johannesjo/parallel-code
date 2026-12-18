@@ -148,7 +148,7 @@ export async function answerTaskProposalRequest(
 }
 
 /**
- * Creates a task an agent asked for as the New Task dialog would, in the
+ * Creates a task an agent asked for as the New task dialog would, in the
  * creator's project, or another the user allowed, with the creator's agent and
  * sandbox; the creator follows it. It
  * stays in the background, since the user did not ask for it directly. A task

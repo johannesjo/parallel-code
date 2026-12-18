@@ -118,12 +118,12 @@ describe('TaskNotesBody plan button', () => {
     const buttons = Array.from(container.querySelectorAll('button'));
     expect(buttons.map((button) => button.textContent?.trim())).toEqual([
       '',
-      'Review Plan',
-      'Take Tour',
+      'Review plan',
+      'Take tour',
       '',
-      'Tour an Area',
+      'Tour an area',
     ]);
-    buttonLabelled(container, 'Review Plan').click();
+    buttonLabelled(container, 'Review plan').click();
     expect(onPlanFullscreen).toHaveBeenCalledOnce();
     expect(container.querySelector('.plan-markdown')).toBeNull();
   });
@@ -135,15 +135,15 @@ describe('TaskNotesBody plan button', () => {
     const textarea = container.querySelector('textarea');
     expect(footer).not.toBeNull();
     // The send arrow still floats in the corner; the plan actions no longer do.
-    expect(footer?.contains(buttonLabelled(container, 'Review Plan'))).toBe(true);
-    expect(footer?.contains(buttonLabelled(container, 'Take Tour'))).toBe(true);
+    expect(footer?.contains(buttonLabelled(container, 'Review plan'))).toBe(true);
+    expect(footer?.contains(buttonLabelled(container, 'Take tour'))).toBe(true);
     expect(footer?.querySelector('.send-notes-btn')).toBeNull();
     expect(textarea?.compareDocumentPosition(footer as Node)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
   });
 
-  // The footer used to come and go with the plan; it now always holds Tour an Area.
+  // The footer used to come and go with the plan; it now always holds Tour an area.
   it('reserves height for the footer, plan or not, so it never sits on the editor', () => {
     const withPlan = renderPlan({ task });
     const withoutPlan = renderPlan({ task: { ...task, planContent: undefined } });
@@ -179,7 +179,7 @@ describe('TaskNotesBody plan button', () => {
     textarea?.focus();
 
     setNotesTask('planContent', '# New plan');
-    // Review Plan, Take Tour, the model chevron glued to it, and Tour an Area.
+    // Review plan, Take tour, the model chevron glued to it, and Tour an area.
     expect(container.querySelectorAll('.notes-tour-footer button')).toHaveLength(4);
     expect(container.querySelector('textarea')).toBe(textarea);
     expect(document.activeElement).toBe(textarea);
@@ -192,15 +192,15 @@ describe('TaskNotesBody plan button', () => {
   it('hides the plan button when plans are disabled', () => {
     store.showPlans = false;
     const container = renderPlan({ task });
-    expect(() => buttonLabelled(container, 'Review Plan')).toThrow();
-    expect(() => buttonLabelled(container, 'Take Tour')).toThrow();
+    expect(() => buttonLabelled(container, 'Review plan')).toThrow();
+    expect(() => buttonLabelled(container, 'Take tour')).toThrow();
     expect(container.querySelector('textarea')).not.toBeNull();
   });
 
-  it('names the detected plan file in a popover on Review Plan', () => {
+  it('names the detected plan file in a popover on Review plan', () => {
     const container = renderPlan({ task: { ...task, planPath: '.claude/plans/theme-plan.md' } });
 
-    const review = buttonLabelled(container, 'Review Plan');
+    const review = buttonLabelled(container, 'Review plan');
     // A popover, not a native tooltip: the two together would double up.
     expect(review.title).toBe('');
     const hint = showHint(review);
@@ -214,14 +214,14 @@ describe('TaskNotesBody plan button', () => {
   it('mentions the fresh-session handoff when it is available', () => {
     handoffBlocker.mockReturnValue(null);
     const container = renderPlan({ task });
-    expect(showHint(buttonLabelled(container, 'Review Plan')).textContent).toContain(
+    expect(showHint(buttonLabelled(container, 'Review plan')).textContent).toContain(
       'Click to open it, or to implement it in a fresh session.',
     );
   });
 
   it('does not mention the handoff when it is unavailable', () => {
     const container = renderPlan({ task });
-    const hint = showHint(buttonLabelled(container, 'Review Plan'));
+    const hint = showHint(buttonLabelled(container, 'Review plan'));
     expect(hint.textContent).toContain('Click to open it.');
     expect(hint.textContent).not.toContain('fresh session');
   });
@@ -229,7 +229,7 @@ describe('TaskNotesBody plan button', () => {
   it('falls back to the plan file name when no path was recorded', () => {
     const container = renderPlan({ task });
 
-    const hint = showHint(buttonLabelled(container, 'Review Plan'));
+    const hint = showHint(buttonLabelled(container, 'Review plan'));
     // Heading too, so the tour button's own hint cannot satisfy this.
     expect(hint.textContent).toContain('Plan for this task');
     expect(hint.textContent).toContain('plan.md');
@@ -240,7 +240,7 @@ describe('TaskNotesBody plan button', () => {
     const onPlanFullscreen = vi.fn();
     const container = renderPlan({ task, onPlanFullscreen, onPlanTour });
 
-    const tourButton = buttonLabelled(container, 'Take Tour');
+    const tourButton = buttonLabelled(container, 'Take tour');
     expect(tourButton.title).toBe('');
     const hint = showHint(tourButton);
     expect(hint.textContent).toContain('plan.md');
@@ -251,11 +251,11 @@ describe('TaskNotesBody plan button', () => {
     expect(onPlanFullscreen).not.toHaveBeenCalled();
   });
 
-  it('gives Take Tour the footer chrome Review Plan uses, and its chevron the divider', () => {
+  it('gives Take tour the footer chrome Review plan uses, and its chevron the divider', () => {
     const container = renderPlan({ task });
 
-    const review = buttonLabelled(container, 'Review Plan');
-    const tourButton = buttonLabelled(container, 'Take Tour');
+    const review = buttonLabelled(container, 'Review plan');
+    const tourButton = buttonLabelled(container, 'Take tour');
     const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Tour model"]');
     expect(review.className).toBe('change-tour-action');
     expect(tourButton.className).toBe('change-tour-action understanding-action');
@@ -268,7 +268,7 @@ describe('TaskNotesBody plan button', () => {
     expect(review.getAttribute('style')).toBeNull();
   });
 
-  it('picks the tour model from the chevron beside Take Tour', () => {
+  it('picks the tour model from the chevron beside Take tour', () => {
     const container = renderPlan({ task });
 
     const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Tour model"]');
@@ -292,11 +292,11 @@ describe('TaskNotesBody plan button', () => {
       planTour: { isLoading: () => true, elapsedSeconds: () => 7, cancel },
     });
 
-    const tourButton = buttonLabelled(container, 'Take Tour');
+    const tourButton = buttonLabelled(container, 'Take tour');
     expect(tourButton.getAttribute('aria-busy')).toBe('true');
     expect(tourButton.querySelector('.inline-spinner')).not.toBeNull();
     // Only the spinner and the label: the phase and elapsed time stay in the tooltip.
-    expect(tourButton.textContent?.trim()).toBe('Take Tour');
+    expect(tourButton.textContent?.trim()).toBe('Take tour');
     expect(tourButton.querySelectorAll('span')).toHaveLength(2);
     const hint = showHint(tourButton);
     expect(hint.textContent).toContain('Waiting for provider');
@@ -310,7 +310,7 @@ describe('TaskNotesBody plan button', () => {
   it('marks a finished tour as ready to open', () => {
     const container = renderPlan({ task, planTour: { isReady: () => true } });
 
-    const tourButton = buttonLabelled(container, 'Take Tour');
+    const tourButton = buttonLabelled(container, 'Take tour');
     expect(tourButton.querySelector('[aria-label="Tour ready"]')).not.toBeNull();
     expect(showHint(tourButton).textContent).toContain('Click to open it.');
   });
@@ -332,12 +332,12 @@ describe('TaskNotesBody plan button', () => {
     const [agentTask, setAgentTask] = createStore<Task>({ ...task });
     const container = renderPlan({ task: agentTask, onAgentTour });
 
-    expect(() => buttonLabelled(container, 'Agent Tour')).toThrow();
+    expect(() => buttonLabelled(container, 'Agent tour')).toThrow();
     setAgentTask('agentTour', {
       revision: 1,
       payload: { subject: 'the retry bug', gist: {}, cards: [{}] },
     });
-    const agentButton = buttonLabelled(container, 'Agent Tour');
+    const agentButton = buttonLabelled(container, 'Agent tour');
     const hint = showHint(agentButton);
     expect(hint.textContent).toContain('the retry bug');
     expect(hint.textContent).toContain('Cards the agent wrote');
@@ -347,10 +347,10 @@ describe('TaskNotesBody plan button', () => {
     expect(onAgentTour).toHaveBeenCalledOnce();
 
     setAgentTask('agentTour', undefined);
-    expect(() => buttonLabelled(container, 'Agent Tour')).toThrow();
+    expect(() => buttonLabelled(container, 'Agent tour')).toThrow();
   });
 
-  describe('Tour an Area', () => {
+  describe('Tour an area', () => {
     const question = 'How does sync work?';
     const field = () => document.querySelector<HTMLInputElement>('[role="dialog"] input');
     const type = (text: string) => {
@@ -365,13 +365,13 @@ describe('TaskNotesBody plan button', () => {
       const onAreaTour = vi.fn();
       const container = renderPlan({ task: { ...task, planContent: undefined }, onAreaTour });
 
-      buttonLabelled(container, 'Tour an Area').click();
+      buttonLabelled(container, 'Tour an area').click();
       expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
         'Tour an area of the code',
       );
-      expect(buttonLabelled(document.body, 'Start Tour').disabled).toBe(true);
+      expect(buttonLabelled(document.body, 'Start tour').disabled).toBe(true);
       type('  How does sync handle conflicts?  ');
-      buttonLabelled(document.body, 'Start Tour').click();
+      buttonLabelled(document.body, 'Start tour').click();
 
       expect(onAreaTour).toHaveBeenCalledExactlyOnceWith('How does sync handle conflicts?');
       expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -386,15 +386,15 @@ describe('TaskNotesBody plan button', () => {
         areaQuestion: question,
         understanding: { isReady },
       });
-      const button = buttonLabelled(container, 'Tour an Area');
+      const button = buttonLabelled(container, 'Tour an area');
       expect(button.querySelector('[aria-label="Tour ready"]')).not.toBeNull();
       expect(showHint(button).textContent).toContain('Click to open it or ask something else.');
 
       button.click();
       expect(field()?.value).toBe(question);
-      expect(() => buttonLabelled(document.body, 'Open Tour')).not.toThrow();
+      expect(() => buttonLabelled(document.body, 'Open tour')).not.toThrow();
       const input = type('How do retries work?');
-      expect(() => buttonLabelled(document.body, 'Start Tour')).not.toThrow();
+      expect(() => buttonLabelled(document.body, 'Start tour')).not.toThrow();
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
 
       expect(onAreaTour).toHaveBeenCalledExactlyOnceWith('How do retries work?');
@@ -405,8 +405,8 @@ describe('TaskNotesBody plan button', () => {
       setCoreStore('askCodeProvider', 'minimax');
       try {
         renderPlan({ task, onAreaTour, areaQuestion: question });
-        buttonLabelled(document.body, 'Tour an Area').click();
-        expect(buttonLabelled(document.body, 'Start Tour').disabled).toBe(true);
+        buttonLabelled(document.body, 'Tour an area').click();
+        expect(buttonLabelled(document.body, 'Start tour').disabled).toBe(true);
         expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
           'needs Claude Code or Codex',
         );
@@ -421,8 +421,8 @@ describe('TaskNotesBody plan button', () => {
           areaQuestion: question,
           understanding: { isReady: (kind, subject) => kind === 'area' && subject === question },
         });
-        buttonLabelled(document.body, 'Tour an Area').click();
-        buttonLabelled(document.body, 'Open Tour').click();
+        buttonLabelled(document.body, 'Tour an area').click();
+        buttonLabelled(document.body, 'Open tour').click();
         expect(onAreaTour).toHaveBeenCalledExactlyOnceWith(question);
         onAreaTour.mockClear();
         document.body.replaceChildren();
@@ -430,14 +430,14 @@ describe('TaskNotesBody plan button', () => {
         // Codex reads a task's files only outside Docker.
         setCoreStore('askCodeProvider', 'codex');
         renderPlan({ task: { ...task, dockerMode: true }, onAreaTour, areaQuestion: question });
-        buttonLabelled(document.body, 'Tour an Area').click();
-        expect(buttonLabelled(document.body, 'Start Tour').disabled).toBe(true);
+        buttonLabelled(document.body, 'Tour an area').click();
+        expect(buttonLabelled(document.body, 'Start tour').disabled).toBe(true);
         expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Docker');
         document.body.replaceChildren();
 
         renderPlan({ task, onAreaTour, areaQuestion: question });
-        buttonLabelled(document.body, 'Tour an Area').click();
-        buttonLabelled(document.body, 'Start Tour').click();
+        buttonLabelled(document.body, 'Tour an area').click();
+        buttonLabelled(document.body, 'Start tour').click();
         expect(onAreaTour).toHaveBeenCalledExactlyOnceWith(question);
       } finally {
         setCoreStore('askCodeProvider', 'claude');
@@ -452,7 +452,7 @@ describe('TaskNotesBody plan button', () => {
         understanding: { isLoading: (kind) => kind === 'area', cancel },
       });
 
-      buttonLabelled(container, 'Tour an Area').click();
+      buttonLabelled(container, 'Tour an area').click();
       expect(cancel).toHaveBeenCalledOnce();
       expect(document.querySelector('[role="dialog"]')).toBeNull();
     });

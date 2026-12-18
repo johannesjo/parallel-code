@@ -124,10 +124,10 @@ it('keeps the card and says why when starting fails', async () => {
   expect(button('Start task').disabled).toBe(false);
 });
 
-it('opens the New Task form to edit first, unless one is already open', () => {
+it('opens the New task form to edit first, unless one is already open', () => {
   setStore('showNewTaskPanel', true);
   button('Edit first').click();
-  expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('New Task form'));
+  expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('New task form'));
   setStore('showNewTaskPanel', false);
   button('Edit first').click();
   expect(store.newTaskPrefillPrompt).toMatchObject({

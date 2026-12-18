@@ -43,7 +43,7 @@ export function openBesideBoard(id: string | null, open: () => void, otherSide =
   withViewTransition(
     () =>
       batch(() => {
-        // The draft holds the side panel, so it steps aside and returns on the next New Task.
+        // The draft holds the side panel, so it steps aside and returns on the next New task.
         if (store.showNewTaskPanel) {
           setOpenDraftAside();
           toggleNewTaskPanel(false);

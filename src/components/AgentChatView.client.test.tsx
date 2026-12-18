@@ -766,7 +766,7 @@ describe('Codex chat view', () => {
   });
 
   it('starts a Codex chat, new or resumed, on the model and level chosen for the task', async () => {
-    // The New Task picker writes its choice into the agent's args (see reviewerWithModel).
+    // The New task picker writes its choice into the agent's args (see reviewerWithModel).
     setStore('agents', 'agent-1', 'def', 'args', [
       '--model',
       'gpt-5.5',

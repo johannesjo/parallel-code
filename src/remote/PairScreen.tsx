@@ -48,7 +48,7 @@ export function PairScreen(props: PairScreenProps) {
           </p>
         </div>
         <p>
-          Your six-digit code is ready in <strong>Connect Phone</strong> on your computer.
+          Your six-digit code is ready in <strong>Connect phone</strong> on your computer.
         </p>
         <form class="mobile-form" onSubmit={handleSubmit}>
           <label>

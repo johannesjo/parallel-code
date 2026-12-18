@@ -988,7 +988,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
     return !!agent && resolveSkipPermissionsArgs(agent).length > 0;
   };
 
-  // Why Create Task is disabled, shown beside it so a greyed-out button is
+  // Why Create task is disabled, shown beside it so a greyed-out button is
   // never unexplained. Empty when the form can be submitted.
   const submitBlockedReason = () => {
     // No name/prompt requirement — an empty task defaults to "Task N".
@@ -1350,7 +1350,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                 'font-weight': '600',
               }}
             >
-              New Task
+              New task
             </h2>
           </div>
 
@@ -1503,7 +1503,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                 resize: 'vertical',
               }}
             />
-            {/* Points at Create Task, the decision it informs, so the card sits
+            {/* Points at Create task, the decision it informs, so the card sits
             over the footer instead of the fields still being filled in. */}
             <FeatureHint
               id="delegate-subtasks"
@@ -1696,7 +1696,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                   style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}
                 >
                   <span id={isolationLabelId} style={sectionLabelStyle}>
-                    Git Isolation
+                    Git isolation
                   </span>
                   <SegmentedButtons
                     labelledBy={isolationLabelId}
@@ -1709,7 +1709,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                       },
                       {
                         value: 'direct',
-                        label: 'Current Branch',
+                        label: 'Current branch',
                         disabled: directDisabled(),
                         title: 'The AI agent will work on your current branch in the project root.',
                       },
@@ -2017,7 +2017,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
             }}
           >
             <PlusIcon size={14} />
-            {teleportTarget() ? 'Teleport' : 'Create Task'}
+            {teleportTarget() ? 'Teleport' : 'Create task'}
             <kbd
               class="new-task-submit-kbd"
               aria-hidden="true"

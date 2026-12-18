@@ -225,7 +225,7 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
               'font-weight': '600',
             }}
           >
-            Import Existing Worktrees
+            Import existing worktrees
           </h2>
           <p
             style={{ margin: '0', 'font-size': '12px', color: theme.fgMuted, 'line-height': '1.5' }}

@@ -312,7 +312,7 @@ interface RemoteServer {
   generatePairingPin: () => { pin: string; expiresAt: number };
 }
 
-/** A project the mobile "New Task" screen can target. */
+/** A project the mobile "New task" screen can target. */
 export interface RemoteProject {
   id: string;
   name: string;
@@ -1265,9 +1265,9 @@ export function startRemoteServer(opts: {
     name: string,
     params: Record<string, unknown>,
   ) => Promise<unknown>;
-  /** List projects the mobile "New Task" screen can target (renderer-backed). */
+  /** List projects the mobile "New task" screen can target (renderer-backed). */
   getProjects?: () => Promise<RemoteProject[]>;
-  /** List agents and models the mobile "New Task" screen offers (renderer-backed). */
+  /** List agents and models the mobile "New task" screen offers (renderer-backed). */
   getAgentChoices?: () => Promise<RemoteAgentChoice[]>;
   /** Create a top-level task on behalf of a paired phone (renderer-backed). */
   createTaskFromMobile?: (req: MobileTaskRequest) => Promise<{ taskId: string }>;
@@ -2036,7 +2036,7 @@ export function startRemoteServer(opts: {
       // --- Paired-mobile task close ---
       // Closing stops the task's agents and removes its worktree, so it needs
       // the paired token. Without `force` the desktop refuses when work would
-      // be lost and answers 409 with its Close Task dialog's warnings.
+      // be lost and answers 409 with its Close task dialog's warnings.
       const closeMatch = url.pathname.match(/^\/api\/mobile\/tasks\/([^/]+)\/close$/);
       if (closeMatch) {
         if (tokenClass !== 'paired') return jsonEnd(403, { error: 'forbidden' });

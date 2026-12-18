@@ -239,7 +239,7 @@ it('adds a task created from a phone without taking focus from the active task',
   expect(store.taskOrder).toContain('phone-task');
   expect(store.activeTaskId).toBe('task');
   expect(store.activeAgentId).toBe('agent');
-  // The phone has no box to untick, so it gets what New Task offers ticked.
+  // The phone has no box to untick, so it gets what New task offers ticked.
   expect(store.tasks['phone-task']?.extraFolders).toEqual(['/tmp/api']);
 });
 
@@ -830,7 +830,7 @@ it('checks unmerged commits against the task’s own base branch', async () => {
   expect(reply).toMatchObject({ ok: true, data: { closed: true } });
 });
 
-it('checks the task branch the way the desktop Close Task dialog does', async () => {
+it('checks the task branch the way the desktop Close task dialog does', async () => {
   setStore('tasks', 'task', 'baseBranch', 'develop');
   vi.mocked(invoke).mockImplementation(async (channel: string) =>
     channel === IPC.GetWorktreeStatus

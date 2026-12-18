@@ -570,7 +570,7 @@ describe('TaskCanvasPanel', () => {
     await editorLine(container, 'Keep state in one store.');
 
     const button = container.querySelector<HTMLButtonElement>('.canvas-tour-btn');
-    expect(button?.textContent?.trim()).toBe('Take Tour');
+    expect(button?.textContent?.trim()).toBe('Take tour');
     button?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('docs/design.md');
     button?.click();
@@ -602,7 +602,7 @@ describe('TaskCanvasPanel', () => {
     const { container } = mount('cache.tour.md', { onTakeTour });
     await editorLine(container, 'Keep state in one store.');
     const button = container.querySelector<HTMLButtonElement>('.canvas-tour-btn');
-    expect(button?.textContent?.trim()).toBe('Open Tour');
+    expect(button?.textContent?.trim()).toBe('Open tour');
     expect(button?.title).toBe('Open cache.tour.md as a tour');
     button?.click();
     expect(onTakeTour).toHaveBeenCalledWith('cache.tour.md');

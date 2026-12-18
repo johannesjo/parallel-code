@@ -22,7 +22,7 @@ test('first task: create a task and watch its agent start', async () => {
     // The cursor installs through an init script, which needs a fresh load.
     await installCursor(page);
     await page.reload();
-    const newTask = page.getByRole('button', { name: 'New Task', exact: true });
+    const newTask = page.getByRole('button', { name: 'New task', exact: true });
     await expect(newTask).toBeVisible();
 
     await recordScene(page, OUTPUT, async () => {
@@ -43,7 +43,7 @@ test('first task: create a task and watch its agent start', async () => {
       await prompt.click();
       await typeText(page, 'Add a 5-day forecast view');
 
-      const create = page.getByRole('button', { name: 'Create Task' });
+      const create = page.getByRole('button', { name: 'Create task' });
       await pointer.glideTo(create);
       await create.click();
 

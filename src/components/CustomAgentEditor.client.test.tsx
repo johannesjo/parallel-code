@@ -99,7 +99,7 @@ describe('CustomAgentEditor', () => {
     button('Add custom agent').click();
     type('Name', 'Kimi');
     type('Command', 'kimi-cli');
-    button('Add Agent').click();
+    button('Add agent').click();
     expect(addCustomAgent).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'custom-kimi-2', name: 'Kimi', command: 'kimi-cli' }),
     );

@@ -25,7 +25,7 @@ export const TOUR_CODE_LIMITS = {
 } as const;
 
 /**
- * A canvas document shorter than this gets no Take Tour button: reading it
+ * A canvas document shorter than this gets no Take tour button: reading it
  * outright is faster than a tour, which targets 30 seconds to 2 minutes.
  */
 export const TOUR_MIN_DOCUMENT_CHARS = 1500;

@@ -715,7 +715,7 @@ export function UnderstandingTourDialog(props: {
                 }
                 onReference={props.onReference ? reference : undefined}
                 // A tour reopened from its file is that file's record; a new
-                // tour of its subject starts from the subject's Take Tour.
+                // tour of its subject starts from the subject's Take tour.
                 onRework={
                   props.tour.fromFile() || props.tour.thinking() || props.noRework
                     ? undefined

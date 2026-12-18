@@ -23,7 +23,7 @@ function mount(overrides: Partial<UnderstandingTourController> = {}, onClick = v
     render(
       () => (
         <UnderstandButton
-          label="Take Tour"
+          label="Take tour"
           tour={{ ...createUnderstandingTour(), ...overrides }}
           kind="plan"
           subject="docs/plan.md"
@@ -74,7 +74,7 @@ describe('UnderstandButton split chrome', () => {
       render(
         () => (
           <UnderstandButton
-            label="Take Tour"
+            label="Take tour"
             tour={createUnderstandingTour()}
             kind="plan"
             subject="docs/plan.md"

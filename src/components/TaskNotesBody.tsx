@@ -27,9 +27,9 @@ interface TaskNotesBodyProps {
   task: Task;
   agentId: string;
   onPlanFullscreen: () => void;
-  /** The card tours: what the Agent Tour button reports on. */
+  /** The card tours: what the Agent tour button reports on. */
   understanding: UnderstandingTourController;
-  /** The plan's tour, which plays on the plan itself: what Take Tour reports on. */
+  /** The plan's tour, which plays on the plan itself: what Take tour reports on. */
   planTour: UnderstandingTourController;
   onPlanTour: () => void;
   /** Opens the tour the agent published for this task, if there is one. */
@@ -172,7 +172,7 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
           </button>
         </div>
       </div>
-      {/* The same flat bar the Changed Files panel uses for its Change Tour, so
+      {/* The same flat bar the Changed files panel uses for its Change Tour, so
           these actions sit beside the note instead of covering the text in it. */}
       {/* Always there: an area of the code can be toured before there is a plan. */}
       <div class="change-tour-footer notes-tour-footer">
@@ -207,12 +207,12 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
                   aria-describedby={describedBy()}
                   onClick={() => props.onPlanFullscreen()}
                 >
-                  <span class="change-tour-action-label">Review Plan</span>
+                  <span class="change-tour-action-label">Review plan</span>
                 </button>
               )}
             </HoverHint>
             <UnderstandButton
-              label="Take Tour"
+              label="Take tour"
               tour={props.planTour}
               kind="plan"
               subject={planTourSubject(props.task)}
@@ -225,7 +225,7 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
           <Show when={props.task.agentTour}>
             {(agentTour) => (
               <UnderstandButton
-                label="Agent Tour"
+                label="Agent tour"
                 tour={props.understanding}
                 kind="agent"
                 subject={agentTour().payload.subject}

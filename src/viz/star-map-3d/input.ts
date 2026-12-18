@@ -164,7 +164,7 @@ function wireActions({ canvas, picked, select, boxOf }: Controls): void {
     const input = field('new-task');
     run(pc.newTask({ projectId: id, prompt: input.value }), 'Task started.', input);
   });
-  // The app's New Task panel, for an agent, a branch or anything else to pick first.
+  // The app's New task panel, for an agent, a branch or anything else to pick first.
   on('draft', ({ id }) => {
     const input = field('new-task');
     run(pc.openNewTask({ projectId: id, prompt: input.value }), '', input);

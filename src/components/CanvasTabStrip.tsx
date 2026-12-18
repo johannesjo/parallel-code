@@ -35,7 +35,7 @@ interface CanvasTabStripProps {
   onOpenInDefaultEditor: (path: string) => void;
   /** Present: the open document gets a button that opens it in the document workspace. */
   onEditAsDocument?: (path: string) => void;
-  /** Both present: the open document gets a Take Tour button. */
+  /** Both present: the open document gets a Take tour button. */
   understanding?: UnderstandingTourController;
   onTakeTour?: (path: string) => void;
   /** Which tour the open document gets: the task's plan or any other document. */
@@ -205,12 +205,12 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
                   title={`Open ${target().path} as a tour`}
                   onClick={() => target().onTakeTour(target().path)}
                 >
-                  Open Tour
+                  Open tour
                 </button>
               }
             >
               <UnderstandButton
-                label="Take Tour"
+                label="Take tour"
                 tour={target().tour}
                 kind={props.tourKind?.(target().path) ?? 'document'}
                 subject={target().path}

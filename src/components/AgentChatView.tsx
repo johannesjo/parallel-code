@@ -165,7 +165,7 @@ export function AgentChatView(props: {
       }
       const agent = store.agents[props.agentId];
       if (!agent) return;
-      // Project chat's front desk, else the model and level in the agent's args (the New Task
+      // Project chat's front desk, else the model and level in the agent's args (the New task
       // picker writes them there): neither app-server nor the Claude SDK read those args, and a
       // resumed Codex thread reports the CLI's configured default, not what it last ran with.
       // Values the main process would reject are dropped so a custom agent's chat still starts.

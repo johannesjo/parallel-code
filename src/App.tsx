@@ -779,7 +779,7 @@ function App() {
         const selected = await choice(
           `You have ${countLabel}. They can be restored on app restart. Kill them and quit, keep them alive in the background, or cancel?`,
           {
-            title: 'Running Terminals',
+            title: 'Running terminals',
             kind: 'warning',
             buttons: [...CLOSE_DIALOG_BUTTONS],
             defaultId: 2,

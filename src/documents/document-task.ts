@@ -83,7 +83,7 @@ export function projectContainingDocument(project: Project): Project | undefined
   return holders.sort((a, b) => b.path.length - a.path.length)[0];
 }
 
-/** Opens the New Task form, in the document's project when it lies in one; the task becomes the document's. */
+/** Opens the New task form, in the document's project when it lies in one; the task becomes the document's. */
 export function startTaskForDocument(project: Project): void {
   const opened = openNewTaskDraft({
     prompt: '',

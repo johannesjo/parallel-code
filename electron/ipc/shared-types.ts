@@ -576,7 +576,7 @@ export interface UpdateStatus {
   error: string | null;
 }
 
-/** This computer's Tailscale state, as Connect Phone explains it. */
+/** This computer's Tailscale state, as Connect phone explains it. */
 export type TailscaleState =
   | { state: 'running' }
   | { state: 'needs-login'; loginUrl: string | null }

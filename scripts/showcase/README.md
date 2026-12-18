@@ -141,7 +141,7 @@ These scenes save a still to `.tmp/showcase/<scene>.png` (1920 × 1080). The `st
 | `mind-map`        | The planning task's mind map, with an agent adding nodes live                        |
 | `phone`           | The phone overview (1170 × 2532), grouped by what needs you                          |
 | `finish-review`   | The Finish dialog: a reviewer model's scores, loose ends; `-2` the pull request      |
-| `step-start`      | The New Task dialog with a prompt and Claude Code picked (scene `new-task`)          |
+| `step-start`      | The New task dialog with a prompt and Claude Code picked (scene `new-task`)          |
 | `step-review`     | The `diff-review` comment, in the step window (scene `diff-review`)                  |
 | `step-merge`      | The Finish dialog once the work is done, nothing open (scene `finish-review`)        |
 | `project-plan`    | The project's plan board beside its Project chat                                     |

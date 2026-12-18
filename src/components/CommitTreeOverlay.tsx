@@ -143,7 +143,7 @@ export function CommitTreeOverlay(props: CommitTreeOverlayProps) {
                   'align-items': 'center',
                 }}
               >
-                <span style={{ flex: '1' }}>Commit Tree</span>
+                <span style={{ flex: '1' }}>Commit tree</span>
                 <button title="Close" onClick={() => setOpen(false)} style={closeStyle()}>
                   <CloseIcon size={12} />
                 </button>

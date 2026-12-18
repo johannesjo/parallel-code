@@ -57,7 +57,7 @@ async function importPage(file: File): Promise<void> {
   }
 }
 
-/** Hands the user a New Task dialog whose prompt explains how to write a visualization. */
+/** Hands the user a New task dialog whose prompt explains how to write a visualization. */
 function buildWithAgent(): void {
   toggleVisualizations(false);
   if (!openNewTaskDraft({ prompt: VIZ_AUTHORING_PROMPT, projectId: null })) {

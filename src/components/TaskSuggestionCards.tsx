@@ -63,7 +63,7 @@ async function start(title: string, starting: Promise<string>) {
 
 function edit(taskId: string, suggestionId: string) {
   if (!editTaskSuggestion(taskId, suggestionId))
-    showNotification('Finish or close the open New Task form first.');
+    showNotification('Finish or close the open New task form first.');
 }
 
 /** One previewed task: its title, summary and prompt on demand, and the user's choices. */
@@ -98,7 +98,7 @@ function SuggestionCard(props: {
         <button
           type="button"
           disabled={busy()}
-          title="Open in the New Task form to change the prompt, agent or branch"
+          title="Open in the New task form to change the prompt, agent or branch"
           onClick={() => props.onEdit()}
         >
           Edit first
@@ -131,7 +131,7 @@ function SuggestionCard(props: {
 /**
  * Separate tasks this task's agent suggested through `suggest_task`, previewed
  * before anything starts: the user reads the title, summary and full prompt,
- * then starts it, edits it in the New Task form, or dismisses it.
+ * then starts it, edits it in the New task form, or dismisses it.
  */
 export function TaskSuggestionCards(props: { task: Task }) {
   const pending = () => pendingTaskSuggestions(props.task);

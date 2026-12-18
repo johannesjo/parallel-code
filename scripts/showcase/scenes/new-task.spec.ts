@@ -19,7 +19,7 @@ test('new task: a prompt with Claude Code picked, other tasks running', async ()
     window: STEP_WINDOW,
   });
   try {
-    await page.getByRole('button', { name: 'New Task', exact: true }).click();
+    await page.getByRole('button', { name: 'New task', exact: true }).click();
     const prompt = page.getByPlaceholder('What should the agent work on?');
     // A task not yet in the sidebar, so the dialog reads as starting something new.
     await prompt.fill('Send a rain alert at 8 am when rain is likely today. No new dependency.');

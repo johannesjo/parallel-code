@@ -277,7 +277,7 @@ describe('the built-in Star map page', () => {
     expect(api.sendMessage).toHaveBeenCalledWith('t1', 'Use the new form');
   });
 
-  it('hands what was typed to the app’s New Task panel, for the picked project', () => {
+  it('hands what was typed to the app’s New task panel, for the picked project', () => {
     const { api } = openPage();
     press('ArrowRight');
     (el('new-task').querySelector('input') as HTMLInputElement).value = 'Add a cart';
