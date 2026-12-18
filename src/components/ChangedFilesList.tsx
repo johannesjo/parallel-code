@@ -48,6 +48,8 @@ interface ChangedFilesListProps {
   /** Fixed inventory when viewing a tour's captured diff. */
   filesOverride?: ChangedFile[];
   isActive?: boolean;
+  /** Out of sight: reads no git and keeps its files until shown again. */
+  hidden?: boolean;
   panelFocused?: boolean;
   onFileClick?: (file: ChangedFile) => void;
   /** Optional path to visually mark as the active/open diff target. */
@@ -754,9 +756,9 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
   // Falls back to branch-based diff when worktree path doesn't exist.
   // When selectedCommit is a hash, fetches files for that single commit (no polling).
   // When selectedCommit is the uncommitted sentinel, fetches HEAD-to-working-tree changes.
-  // Always runs an initial fetch on mount/input change so non-active tasks have
-  // populated data — CommitNavBar buttons stopPropagation, so navigating there
-  // wouldn't otherwise activate the task and trigger a fetch. Polling at 5s
+  // Runs an initial fetch on mount/input change once shown, so visible non-active
+  // tasks have populated data — CommitNavBar buttons stopPropagation, so navigating
+  // there wouldn't otherwise activate the task and trigger a fetch. Polling at 5s
   // (matching git status) is still gated on isActive to avoid running git
   // pipelines for every off-screen task.
   createEffect(() => {
@@ -778,6 +780,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
       setCanOpenFilesInEditor(false);
       return;
     }
+    if (props.hidden) return;
     const path = props.worktreePath;
     const projectRoot = props.projectRoot;
     const branchName = props.branchName;

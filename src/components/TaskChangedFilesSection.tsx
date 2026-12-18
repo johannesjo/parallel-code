@@ -35,6 +35,8 @@ interface TaskChangedFilesSectionProps {
   tourDisabled?: boolean;
   task: Task;
   isActive: boolean;
+  /** Whether the panel is in sight; the list reads git only then. */
+  isShown: boolean;
   commitList: CommitInfo[];
   selectedCommit: CommitSelection;
   onCommitNavigate: (selection: CommitSelection) => void;
@@ -207,6 +209,7 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
           // Commits are listed oldest first.
           headCommit={props.commitList[props.commitList.length - 1]?.hash}
           isActive={props.isActive}
+          hidden={!props.isShown}
           panelFocused={isPanelFocused(props.task.id, 'changed-files')}
           coverageReportPath={coverageReportPath()}
           selectedCommit={props.selectedCommit}

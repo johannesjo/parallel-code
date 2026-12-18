@@ -49,6 +49,7 @@ import type { TaskTourDialog } from '../documents/tour/TaskTourDialog';
 const fileInventory = vi.hoisted(() => ({
   report: (_count: number) => {},
   isActive: (): boolean => false,
+  isShown: (): boolean => false,
   mounts: 0,
   disposals: 0,
 }));
@@ -83,7 +84,8 @@ vi.mock('../store/store', async () => {
     focusedPanel: { task: 'prompt' },
     showPromptInput: true,
     taskGitStatus: {},
-    taskViewportVisibility: {} as Record<string, string>,
+    // The shared tile is in view, so its panel reads git.
+    taskViewportVisibility: { task: 'visible' } as Record<string, string>,
     askCodeProvider: 'minimax',
     agentEnvFiles: {},
     showCards: true,
@@ -429,6 +431,7 @@ vi.mock('./TaskChangedFilesSection', () => ({
     onFilesChange?: (files: ChangedFile[]) => void;
     commitList: CommitInfo[];
     isActive: boolean;
+    isShown: boolean;
   }) => {
     fileInventory.mounts++;
     createEffect(() => {
@@ -447,6 +450,10 @@ vi.mock('./TaskChangedFilesSection', () => ({
     createEffect(() => {
       const active = props.isActive;
       fileInventory.isActive = () => active;
+    });
+    createEffect(() => {
+      const shown = props.isShown;
+      fileInventory.isShown = () => shown;
     });
     onCleanup(() => fileInventory.disposals++);
     return (
@@ -1574,11 +1581,14 @@ it('starts commit polling only once a tile stays scrolled into view', async () =
   viewport.set('task', 'offscreen-left');
   await vi.advanceTimersByTimeAsync(100);
   expect(commitFetches()).toBe(0);
+  expect(fileInventory.isShown()).toBe(false);
 
   viewport.set('task', 'visible');
   await vi.advanceTimersByTimeAsync(60);
   expect(commitFetches()).toBe(1);
+  expect(fileInventory.isShown()).toBe(true);
   viewport.set('task', 'offscreen-left');
+  expect(fileInventory.isShown()).toBe(false);
   await vi.advanceTimersByTimeAsync(5000);
   expect(commitFetches()).toBe(1);
   // Other tests expect the shared mock store's tile to poll.

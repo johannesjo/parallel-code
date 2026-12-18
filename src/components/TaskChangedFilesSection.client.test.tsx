@@ -67,6 +67,7 @@ function renderSection(task: Task): HTMLElement {
         <TaskChangedFilesSection
           task={task}
           isActive
+          isShown
           commitList={[]}
           selectedCommit={UNCOMMITTED_SELECTION}
           onCommitNavigate={() => {}}

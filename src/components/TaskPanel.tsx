@@ -975,6 +975,7 @@ function TaskPanelBody(props: TaskPanelProps) {
     <TaskChangedFilesSection
       task={props.task}
       isActive={isSettledActive()}
+      isShown={shouldPollCommits()}
       commitList={commitList()}
       selectedCommit={selectedCommit()}
       onCommitNavigate={setSelectedCommit}
