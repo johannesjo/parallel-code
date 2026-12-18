@@ -390,15 +390,24 @@ async function remoteBranchState(
 > {
   // Without an origin there is no copy to compare or date.
   if (!(await repoHasOrigin(worktreePath))) return undefined;
-  const read = gitReader(worktreePath);
-  const [branch, head] = await Promise.all([
-    read(['symbolic-ref', '--quiet', '--short', 'HEAD']),
-    read(['rev-parse', 'HEAD']),
+  // One spawn for the head, its branch and the FETCH_HEADs remoteSeenAt reads.
+  // An unborn head fails the read; a detached one names no branch.
+  const out = await gitReader(worktreePath)([
+    'rev-parse',
+    'HEAD',
+    '--symbolic-full-name',
+    'HEAD',
+    '--git-path',
+    'FETCH_HEAD',
+    '--git-common-dir',
   ]);
+  const [head, ref, ownFetch, commonDir] = out?.split('\n') ?? [];
+  const branch = ref?.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : undefined;
   if (!branch || !head) return undefined;
+  const fetchHeads = [ownFetch, commonDir && path.join(commonDir, 'FETCH_HEAD')];
   const [origin, seenAt] = await Promise.all([
     originBranchState(worktreePath, branch, head),
-    remoteSeenAt(worktreePath, branch),
+    remoteSeenAt(worktreePath, branch, fetchHeads),
   ]);
   if (!origin) return undefined;
   return { ...origin, ...(seenAt !== undefined && { seenAt }) };
@@ -413,19 +422,17 @@ async function remoteBranchState(
 // shortcut: reads this worktree's and the main checkout's FETCH_HEAD only, and does not
 // tell remotes apart by URL, so a no-op fetch from another worktree is missed and one
 // from another remote with the same branch counts — read every worktree's if that matters.
-async function remoteSeenAt(worktreePath: string, branch: string): Promise<number | undefined> {
+async function remoteSeenAt(
+  worktreePath: string,
+  branch: string,
+  fetchHeads: (string | undefined)[],
+): Promise<number | undefined> {
   const ref = `refs/remotes/origin/${branch}`;
-  const read = gitReader(worktreePath);
-  const [entry, ownFetch, commonDir] = await Promise.all([
-    read(['log', '-g', '-1', '--date=unix', '--format=%gd', ref]),
-    read(['rev-parse', '--git-path', 'FETCH_HEAD']),
-    read(['rev-parse', '--git-common-dir']),
+  const [entry, ...fetched] = await Promise.all([
+    gitReader(worktreePath)(['log', '-g', '-1', '--date=unix', '--format=%gd', ref]),
+    ...fetchHeads.map((file) => (file ? fetchedAt(path.resolve(worktreePath, file), branch) : 0)),
   ]);
   const logged = Number(/@\{(\d+)\}$/.exec(entry ?? '')?.[1]) * 1_000;
-  const fetchPaths = [ownFetch, commonDir && path.join(commonDir, 'FETCH_HEAD')];
-  const fetched = await Promise.all(
-    fetchPaths.map((file) => (file ? fetchedAt(path.resolve(worktreePath, file), branch) : 0)),
-  );
   const newest = Math.max(logged || 0, ...fetched);
   return newest > 0 ? Math.floor(newest) : undefined;
 }

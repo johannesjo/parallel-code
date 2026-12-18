@@ -139,9 +139,7 @@ describe('checkMergeStatus remote state', () => {
     const commands = gitCalls.map((args) => args.join(' '));
     expect(commands.filter((command) => command === 'remote -v')).toHaveLength(1);
     expect(
-      commands.filter((command) =>
-        /remote\.origin|origin\/child|FETCH_HEAD|symbolic-ref --quiet|log -g/.test(command),
-      ),
+      commands.filter((command) => /remote\.origin|origin\/child|FETCH_HEAD|log -g/.test(command)),
     ).toEqual([]);
   });
 });
