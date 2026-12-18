@@ -228,7 +228,7 @@ export function createCpuSampler() {
   };
 }
 
-/** A PTY whose process tree is reported as one group. */
+/** An agent or shell (terminal or chat) whose process tree is reported as one group. */
 export interface PtyRoot {
   agentId: string;
   taskId: string;
@@ -282,9 +282,9 @@ function buildGroup(
 }
 
 /**
- * Splits the process table into one group per PTY (agent or shell, with all of
- * its descendants), the app's own Electron processes, and everything else the
- * app spawned (chat agents, MCP servers, git, …).
+ * Splits the process table into one group per agent or shell root (with all
+ * of its descendants), the app's own Electron processes, and everything else
+ * the app spawned (git, gh, …).
  */
 export function groupProcesses(input: GroupInput): ResourceGroup[] {
   const byPid = new Map(input.rows.map((row) => [row.pid, row]));
@@ -317,12 +317,20 @@ export function groupProcesses(input: GroupInput): ResourceGroup[] {
   const group = (base: GroupBase, processes: ResourceProcess[], extra?: number) =>
     buildGroup(base, processes, exitedOf(processes, extra));
 
-  const groups = input.ptys.map((pty) =>
-    group(
-      { kind: pty.isShell ? 'shell' : 'agent', agentId: pty.agentId, taskId: pty.taskId },
-      toProcesses(descendants(pty.pid, children)),
-    ),
-  );
+  // A terminal and a chat can run for the same agent at once; the panel shows
+  // one row per agent, so their trees share a group.
+  const roots = new Map<string, { base: GroupBase; pids: number[] }>();
+  for (const pty of input.ptys) {
+    const kind = pty.isShell ? 'shell' : 'agent';
+    const key = `${kind}:${pty.agentId}`;
+    const root = roots.get(key) ?? {
+      base: { kind, agentId: pty.agentId, taskId: pty.taskId },
+      pids: [],
+    };
+    root.pids.push(...descendants(pty.pid, children));
+    roots.set(key, root);
+  }
+  const groups = [...roots.values()].map((root) => group(root.base, toProcesses(root.pids)));
   const appPids = [...input.appProcesses.keys()];
   groups.push(
     group(

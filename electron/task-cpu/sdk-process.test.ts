@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it, vi } from 'vitest';
-import { startAgentChat, stopAgentChat } from '../chat/sessions.js';
+import { getChatProcessRoots, startAgentChat, stopAgentChat } from '../chat/sessions.js';
 import { taskCpuLimit } from './controller.js';
 
 it('waits for the task budget, tracks the SDK CLI, and leaves a concurrent app child alone', async () => {
@@ -24,6 +24,7 @@ it('waits for the task budget, tracks the SDK CLI, and leaves a concurrent app c
       {
         provider: 'claude',
         agentId: 'cpu-test',
+        taskId: 'task',
         command: fileURLToPath(new URL('../chat/fixtures/claude-process.mjs', import.meta.url))
           .split(sep)
           .join('/'),
@@ -43,6 +44,10 @@ it('waits for the task budget, tracks the SDK CLI, and leaves a concurrent app c
     if (process.platform === 'win32') expect(track).toHaveBeenCalled();
     else expect(track).toHaveBeenCalledExactlyOnceWith(expect.any(Number));
     expect(track).not.toHaveBeenCalledWith(other.pid);
+    // The resource panel counts the CLI and everything it runs toward the task.
+    expect(getChatProcessRoots()).toEqual([
+      { agentId: 'cpu-test', taskId: 'task', isShell: false, pid: track.mock.calls[0][0] },
+    ]);
     stopAgentChat('cpu-test', true);
     await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(track.mock.calls.length));
   } finally {

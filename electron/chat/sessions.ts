@@ -7,6 +7,7 @@ import { ClaudeChat } from './claude.js';
 import { CodexChat } from '../ipc/codex-chat.js';
 import type { ChatStateMessage } from '../shared/chat-patch.js';
 import type { AgentChat, ChatStartOptions } from './types.js';
+import type { PtyRoot } from '../ipc/process-stats.js';
 
 const chats = new Map<
   string,
@@ -15,6 +16,8 @@ const chats = new Map<
     chat: AgentChat;
     canvasTools: boolean;
     taskId?: string;
+    /** The agent's own process, the root of everything it runs. */
+    pid?: number;
   }
 >();
 const starts = new Map<string, { cancelled: boolean; promise: Promise<void> }>();
@@ -71,6 +74,7 @@ export async function startAgentChat(
   startup.promise = (async () => {
     let resources: Awaited<ReturnType<typeof prepare>>;
     let chat: AgentChat | undefined;
+    let pid: number | undefined;
     let unobserve: (() => void) | undefined;
     const release = () => {
       unobserve?.();
@@ -96,7 +100,16 @@ export async function startAgentChat(
           publish,
         );
         chat = claude;
-        start = () => observeSdkLaunch(() => claude.start());
+        start = () =>
+          observeSdkLaunch(
+            () => claude.start(),
+            // The entry is registered before start() runs; a later chat may replace it.
+            // The CLI is the first spawn; a later helper must not take its place.
+            (spawned) => {
+              const entry = chats.get(opts.agentId);
+              if (entry?.chat === claude) entry.pid ??= spawned;
+            },
+          );
       } else {
         const proc = spawnTask(command, ['app-server', ...(resources?.args ?? [])], {
           cwd: opts.cwd,
@@ -104,6 +117,7 @@ export async function startAgentChat(
           stdio: 'pipe',
           detached: true,
         });
+        pid = proc.pid;
         const codex = new CodexChat(proc, publish);
         chat = codex;
         start = () =>
@@ -118,6 +132,7 @@ export async function startAgentChat(
         chat,
         canvasTools: !!resources,
         taskId: opts.taskId,
+        pid,
       });
       unobserve = chat.observe((state) => {
         if (state.status !== 'closed') return;
@@ -187,6 +202,19 @@ export function listTaskChats(): {
   return [...chats].flatMap(([agentId, { taskId, chat }]) =>
     taskId
       ? [{ agentId, taskId, status: chat.state.status === 'closed' ? 'exited' : 'running' }]
+      : [],
+  );
+}
+
+/**
+ * The process of each running task chat, so the resource panel can count the
+ * agent and everything it runs (builds, tests, MCP servers) toward its task.
+ * Ended chats are left out: their pid may already belong to another program.
+ */
+export function getChatProcessRoots(): PtyRoot[] {
+  return [...chats].flatMap(([agentId, { taskId, chat, pid }]) =>
+    taskId && pid !== undefined && chat.state.status !== 'closed'
+      ? [{ agentId, taskId, isShell: false, pid }]
       : [],
   );
 }

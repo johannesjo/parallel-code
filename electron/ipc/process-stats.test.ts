@@ -262,6 +262,22 @@ describe('groupProcesses', () => {
     expect(agent?.processes[0].pid).toBe(21);
   });
 
+  it('merges a terminal and a chat running for the same agent into one group', () => {
+    const merged = groupProcesses({
+      rows,
+      cpu,
+      ptys: [
+        { agentId: 'a1', taskId: 't1', isShell: false, pid: 20 },
+        { agentId: 'a1', taskId: 't1', isShell: false, pid: 30 },
+      ],
+      appProcesses: new Map(),
+      mainPid: 10,
+    });
+    const agents = merged.filter((g) => g.kind === 'agent');
+    expect(agents).toHaveLength(1);
+    expect(agents[0].processes.map((p) => p.pid).sort((a, b) => a - b)).toEqual([20, 21, 22, 30]);
+  });
+
   it('labels the app processes and collects the rest of the app tree as other', () => {
     expect(pids('app')).toEqual([10, 11, 13]);
     expect(groups.find((g) => g.kind === 'app')?.processes.map((p) => p.name)).toContain('GPU');
