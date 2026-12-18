@@ -1,3 +1,4 @@
+import type { JSX } from 'solid-js';
 import { ModelMenu } from './ModelMenu';
 import { ASK_CODE_CLAUDE_MODELS } from '../../electron/shared/ask-code-models';
 import { reasoningEffortLabel } from '../../electron/shared/chat-messages';
@@ -17,6 +18,9 @@ export function NewTaskModelPicker(props: {
   model: string;
   effort: string;
   onChange: (model: string, effort: string) => void;
+  disabled?: boolean;
+  /** Overrides the trigger's placement, such as its auto left margin. */
+  style?: JSX.CSSProperties;
 }) {
   const models = () =>
     props.provider === 'claude'
@@ -68,6 +72,7 @@ export function NewTaskModelPicker(props: {
         onSelect: (effort) => props.onChange(props.model, effort),
       }}
       onOpen={loadCodexModels}
+      disabled={props.disabled}
       // Matches the prompt's From GitHub button: a routine action stays quiet.
       style={{
         'margin-left': 'auto',
@@ -80,6 +85,7 @@ export function NewTaskModelPicker(props: {
         color: theme.fgMuted,
         'font-size': '12px',
         cursor: 'pointer',
+        ...props.style,
       }}
     />
   );

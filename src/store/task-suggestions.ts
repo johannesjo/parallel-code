@@ -16,6 +16,7 @@ import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissio
 import { store, setStore } from './core';
 import { toggleNewTaskPanel } from './navigation';
 import { createTask } from './tasks';
+import { DEFAULT_MODEL_CHOICE, reviewerWithModel, type ModelChoice } from '../lib/agent-handoff';
 import { newTaskGitDefaults } from './task-git-defaults';
 import { linkTaskToIssueReference } from './github-issue-link';
 import { isHiddenAgentTaskId } from '../documents/task-id';
@@ -177,9 +178,14 @@ export function markTaskSuggestionStarted(
 /**
  * Starts the suggestion as a top-level task in the suggesting task's project,
  * with its agent and sandbox and the New task dialog's defaults. It stays in the
- * background: the user is reading the suggesting task.
+ * background: the user is reading the suggesting task. `choice` is the model and
+ * reasoning level picked on the card.
  */
-export async function startTaskSuggestion(taskId: string, suggestionId: string): Promise<string> {
+export async function startTaskSuggestion(
+  taskId: string,
+  suggestionId: string,
+  choice: ModelChoice = DEFAULT_MODEL_CHOICE,
+): Promise<string> {
   const task = ownTask(taskId);
   const suggestion = findSuggestion(taskId, suggestionId);
   if (!task || task.closingStatus || suggestion?.status !== 'pending')
@@ -195,7 +201,7 @@ export async function startTaskSuggestion(taskId: string, suggestionId: string):
   try {
     const startedTaskId = await createTask({
       name: suggestion.title,
-      agentDef,
+      agentDef: reviewerWithModel(agentDef, choice.model, choice.effort),
       projectId: project.id,
       ...(await newTaskGitDefaults(project)),
       initialPrompt: suggestion.prompt,

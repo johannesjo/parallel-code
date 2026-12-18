@@ -70,7 +70,11 @@ beforeEach(() => {
   setStore('showNewTaskPanel', false);
   setStore('newTaskPrefillPrompt', null);
   setStore('projects', [{ id: 'p1', path: '/repo' } as Project]);
-  setStore('agents', { 'agent-chat': { def: { id: 'claude', name: 'Claude Code' } } as Agent });
+  setStore('agents', {
+    'agent-chat': {
+      def: { id: 'claude', name: 'Claude Code', command: 'claude', args: [], resume_args: [] },
+    } as unknown as Agent,
+  });
   setStore('tasks', {
     [CHAT]: {
       id: CHAT,
@@ -238,6 +242,22 @@ describe('answering', () => {
     });
     expect([a, b, c].some(isTaskSuggestionInHand)).toBe(false);
     expect(taskProposals(CHAT).map((p) => p.id)).toEqual([b]);
+  });
+
+  it('starts each card with the model and reasoning level picked on it', async () => {
+    setStore('agents', 'agent-chat', 'def', { command: 'claude', args: [], resume_args: [] });
+    const a = (await propose('r1', 'First')).proposalId;
+    await propose('r2', 'Second');
+    await startAllTaskProposals(CHAT, (id) =>
+      id === a ? { model: 'opus', effort: 'low' } : { model: '', effort: '' },
+    );
+    expect(mockCreateTask.mock.calls.map(([options]) => options.agentDef.args)).toEqual([
+      ['--model', 'opus', '--effort', 'low'],
+      [],
+    ]);
+    const c = (await propose('r3', 'Third')).proposalId;
+    await startTaskProposal(CHAT, c, { model: 'haiku', effort: '' });
+    expect(mockCreateTask.mock.calls[2][0].agentDef.args).toEqual(['--model', 'haiku']);
   });
 
   it('lets an edited proposal keep Project chat as its creator, in its own project only', async () => {

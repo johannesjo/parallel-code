@@ -5,11 +5,11 @@ import { setStore, store } from '../store/core';
 import { setActiveTask } from '../store/navigation';
 import { showNotification } from '../store/notification';
 import { holdTaskSuggestion, startTaskSuggestion } from '../store/task-suggestions';
-import type { Task } from '../store/types';
+import type { Agent, Task } from '../store/types';
 import type { TaskSuggestion } from '../../electron/shared/task-suggestion';
 import { TaskSuggestionCards } from './TaskSuggestionCards';
 
-vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));
+vi.mock('../lib/ipc', () => ({ invoke: vi.fn(() => Promise.resolve([])), fireAndForget: vi.fn() }));
 vi.mock('../store/persistence', () => ({ saveState: vi.fn(() => Promise.resolve()) }));
 vi.mock('../store/notification', () => ({
   showNotification: vi.fn(),
@@ -57,6 +57,7 @@ afterEach(() => {
   dispose = undefined;
   document.body.innerHTML = '';
   setStore('tasks', reconcile({}));
+  setStore('agents', reconcile({}));
   vi.clearAllMocks();
 });
 
@@ -91,7 +92,7 @@ it('starts a suggestion and offers to open the new task in a notice', async () =
     return 'task-2';
   });
   button('Start task').click();
-  expect(startTaskSuggestion).toHaveBeenCalledWith('task-1', pending.id);
+  expect(startTaskSuggestion).toHaveBeenCalledWith('task-1', pending.id, { model: '', effort: '' });
   await vi.waitFor(() => expect(showNotification).toHaveBeenCalled());
   const [message, opts] = vi.mocked(showNotification).mock.calls[0];
   expect(message).toBe('Started “Fix stale README badge”');
@@ -99,6 +100,58 @@ it('starts a suggestion and offers to open the new task in a notice', async () =
   expect(setActiveTask).toHaveBeenCalledWith('task-2');
   // The card leaves without a lingering receipt that would later shift the terminal.
   expect(document.querySelector('section')).toBeNull();
+});
+
+function pickMenuRow(group: string, label: string): void {
+  const trigger = document.querySelector<HTMLButtonElement>('button[aria-label^="Task model"]');
+  if (!trigger) throw new Error('Missing task model menu');
+  trigger.click();
+  const row = [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      `[role="group"][aria-label="${group}"] [role="menuitemradio"]`,
+    ),
+  ].find((item) => item.textContent === label);
+  if (!row) throw new Error(`Missing ${group} row ${label}`);
+  row.click();
+}
+
+it('starts a suggestion with the model and reasoning level picked on its card', () => {
+  // The picker only offers what the suggesting task's agent can take.
+  expect(document.querySelector('button[aria-label^="Task model"]')).toBeNull();
+  setStore('agents', 'agent-1', {
+    def: { id: 'claude', name: 'Claude Code', command: 'claude', args: [], resume_args: [] },
+  } as unknown as Agent);
+  setStore('tasks', 'task-1', 'agentIds', ['agent-1']);
+  pickMenuRow('Claude Code', 'opus');
+  pickMenuRow('Reasoning', 'High');
+  expect(document.querySelector('button[aria-label^="Task model"]')?.textContent).toBe(
+    'opus · High',
+  );
+  button('Start task').click();
+  expect(startTaskSuggestion).toHaveBeenCalledWith('task-1', pending.id, {
+    model: 'opus',
+    effort: 'high',
+  });
+});
+
+it('drops a pick when the suggesting task switches to another CLI', () => {
+  setStore('agents', 'agent-1', {
+    def: { id: 'claude', name: 'Claude Code', command: 'claude', args: [], resume_args: [] },
+  } as unknown as Agent);
+  setStore('tasks', 'task-1', 'agentIds', ['agent-1']);
+  pickMenuRow('Claude Code', 'opus');
+  setStore('agents', 'agent-1', 'def', {
+    id: 'codex',
+    name: 'Codex',
+    command: 'codex',
+    args: [],
+    resume_args: [],
+  });
+  button('Start task').click();
+  expect(startTaskSuggestion).toHaveBeenCalledWith('task-1', pending.id, {
+    model: '',
+    effort: '',
+  });
 });
 
 it('locks the card while the user is starting it', () => {

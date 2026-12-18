@@ -36,6 +36,7 @@ import {
   newTaskSuggestionId,
 } from './task-suggestions';
 import { createTask } from './tasks';
+import { DEFAULT_MODEL_CHOICE, reviewerWithModel, type ModelChoice } from '../lib/agent-handoff';
 import type { Task } from './types';
 
 function ownTask(taskId: string): Task | undefined {
@@ -157,7 +158,14 @@ export async function answerTaskProposalRequest(
  */
 export async function createTaskForAgent(
   creator: Task,
-  request: { name: string; prompt: string; card?: string; projectId?: string },
+  request: {
+    name: string;
+    prompt: string;
+    card?: string;
+    projectId?: string;
+    /** Picked by the user on a proposal card; else the creator's agent as it is. */
+    model?: ModelChoice;
+  },
   launchGuard?: (taskId: string) => Promise<void>,
 ): Promise<string> {
   const projectId = request.projectId ?? creator.projectId;
@@ -176,7 +184,7 @@ export async function createTaskForAgent(
   if (!agentDef) throw new Error('Creating agent not found');
   const taskId = await createTask({
     name: request.name,
-    agentDef,
+    agentDef: reviewerWithModel(agentDef, request.model?.model ?? '', request.model?.effort ?? ''),
     projectId: project.id,
     ...(await newTaskGitDefaults(project)),
     initialPrompt: request.prompt,
@@ -252,21 +260,30 @@ export function proposalCreatorFor(
     : undefined;
 }
 
-async function startHeld(creator: Task, proposal: TaskSuggestion): Promise<string> {
+async function startHeld(
+  creator: Task,
+  proposal: TaskSuggestion,
+  model: ModelChoice,
+): Promise<string> {
   const { id, title, prompt, card } = proposal;
   const taskId = await createTaskForAgent(creator, {
     name: title,
     prompt,
+    model,
     ...(card !== undefined && { card }),
   });
   markSuggestionStarted(creator.id, id, taskId);
   return taskId;
 }
 
-/** Starts a proposal as Project chat would have started the task; resolves to its id. */
+/**
+ * Starts a proposal as Project chat would have started the task, with the model
+ * and reasoning level picked on its card; resolves to its id.
+ */
 export async function startTaskProposal(
   creatorTaskId: string,
   proposalId: string,
+  model: ModelChoice = DEFAULT_MODEL_CHOICE,
 ): Promise<string> {
   const creator = ownTask(creatorTaskId);
   const proposal = taskProposals(creatorTaskId).find((p) => p.id === proposalId);
@@ -275,7 +292,7 @@ export async function startTaskProposal(
     throw new Error('This proposal is already being started or edited.');
   const release = holdTaskSuggestion(proposalId);
   try {
-    return await startHeld(creator, proposal);
+    return await startHeld(creator, proposal, model);
   } finally {
     release();
   }
@@ -284,9 +301,11 @@ export async function startTaskProposal(
 /**
  * Starts every waiting proposal the user is not already acting on, one after
  * another, since each builds a worktree. All of them show as starting at once.
+ * `modelFor` gives the model and reasoning level picked on each card.
  */
 export async function startAllTaskProposals(
   creatorTaskId: string,
+  modelFor: (proposalId: string) => ModelChoice = () => DEFAULT_MODEL_CHOICE,
 ): Promise<{ started: string[]; failed: { title: string; error: string }[] }> {
   const creator = ownTask(creatorTaskId);
   const proposals = creator
@@ -301,7 +320,7 @@ export async function startAllTaskProposals(
       try {
         if (!creator || proposal.status !== 'pending')
           throw new Error('This proposal is no longer available.');
-        started.push(await startHeld(creator, proposal));
+        started.push(await startHeld(creator, proposal, modelFor(proposal.id)));
       } catch (error) {
         failed.push({ title, error: error instanceof Error ? error.message : String(error) });
       } finally {
