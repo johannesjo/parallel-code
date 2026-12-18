@@ -1,3 +1,4 @@
+import { untrack } from 'solid-js';
 import { hoursUntilTomorrowMorning } from '../lib/date';
 import {
   bringTaskToFront,
@@ -6,7 +7,9 @@ import {
   sendTaskToBack,
   snoozeTask,
   snoozeTaskUntilCi,
+  snoozeTaskUntilTaskDone,
 } from '../store/background-tasks';
+import { snoozeUntilTaskTargets } from '../store/snooze-until-task';
 import { collapseTask } from '../store/tasks';
 import type { Task } from '../store/types';
 import type { MenuAction, MoreMenuItem } from './chat/MoreMenu';
@@ -14,6 +17,7 @@ import {
   ActivityIcon,
   CheckIcon,
   ClockIcon,
+  GitMergeIcon,
   MinusIcon,
   PlayIcon,
   StopIcon,
@@ -52,6 +56,26 @@ function canStopAgents(task: Task): boolean {
   return !task.coordinatorMode && !task.delegationParent && !task.coordinatedBy;
 }
 
+/** One entry per open task this one can wait on; none when there is no such task. */
+function untilTaskDoneItems(taskId: string): MoreMenuItem[] {
+  // Read once: tracking every task's PR and git state would rebuild the open menu
+  // under the pointer on each poll. Choosing a stale entry is rechecked, a no-op.
+  const targets = untrack(() => snoozeUntilTaskTargets(taskId));
+  if (!targets.length) return [];
+  return [
+    {
+      label: 'Snooze until task is done',
+      icon: <GitMergeIcon size={14} />,
+      title: 'Keeps agents running. Returns when the chosen task is merged, closed or minimized.',
+      children: targets.map((target) => ({
+        label: target.name,
+        title: target.name,
+        run: () => snoozeTaskUntilTaskDone(taskId, target.id),
+      })),
+    },
+  ];
+}
+
 const minimizeIcon = () => <MinusIcon size={14} />;
 
 /** Ways to set a task aside for later: snoozes, restoring a snoozed task, and minimizing. */
@@ -74,6 +98,7 @@ export function laterMenuItems(task: Task): MoreMenuItem[] {
           },
         ]
       : []),
+    ...untilTaskDoneItems(task.id),
     {
       label: 'Snooze · keep running',
       icon: <PlayIcon size={14} />,

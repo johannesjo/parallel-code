@@ -423,6 +423,8 @@ export interface Task {
   snoozedUntil?: number;
   /** Backgrounded until the PR checks stop pending, retained across app restarts. */
   snoozedUntilCi?: boolean;
+  /** Backgrounded until this other task is merged or closed, retained across app restarts. */
+  snoozedUntilTaskId?: string;
   /** Auto-sends the PR's CI failures and merge conflicts to the agent while set. */
   prBabysit?: PrBabysit;
   /** PR URLs auto-babysit already turned Babysit on for (or tried to), so each gets one try. */
@@ -622,6 +624,8 @@ export interface PersistedTask {
   snoozedUntil?: number;
   /** Backgrounded until the PR checks stop pending, retained across app restarts. */
   snoozedUntilCi?: boolean;
+  /** Backgrounded until this other task is merged or closed, retained across app restarts. */
+  snoozedUntilTaskId?: string;
   /** Auto-sends the PR's CI failures and merge conflicts to the agent while set. */
   prBabysit?: PrBabysit;
   /** PR URLs auto-babysit already turned Babysit on for (or tried to), so each gets one try. */

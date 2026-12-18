@@ -102,6 +102,7 @@ export function openPreviousTask(): void {
   const id = previousTaskId();
   const task = id ? store.tasks[id] : undefined;
   if (!task || task.closingStatus === 'closing' || task.closingStatus === 'removing') return;
-  if (task.collapsed || task.snoozedUntilCi || task.snoozedUntil !== undefined) return;
+  if (task.collapsed || task.snoozedUntilCi || task.snoozedUntilTaskId) return;
+  if (task.snoozedUntil !== undefined) return;
   openBesideBoardOrInLayout(task, null);
 }

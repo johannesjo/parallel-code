@@ -26,10 +26,12 @@ import {
 } from './task-board-lanes';
 import { createTaskContextMenu } from './task-context-menu';
 import { pendingTaskSuggestions } from '../store/task-suggestions';
+import { waitedTaskName } from '../store/snooze-until-task';
 
 /** Why the card is set aside: when its snooze ends, or that it is minimized. */
 function setAsideLabel(task: Task): string {
   if (!isTaskBackgrounded(task.id)) return 'Minimized';
+  if (task.snoozedUntilTaskId) return `Until ${waitedTaskName(task.snoozedUntilTaskId)} is done`;
   if (task.snoozedUntil === undefined) return task.snoozedUntilCi ? 'Until CI finishes' : '';
   const until = new Date(task.snoozedUntil);
   return `Until ${until.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;

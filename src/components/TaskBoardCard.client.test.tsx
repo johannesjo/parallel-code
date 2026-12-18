@@ -3,7 +3,11 @@ import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { TaskBoardCard } from './TaskBoardCard';
 import { store, setStore } from '../store/core';
-import { bringTaskToFront, isTaskBackgrounded } from '../store/background-tasks';
+import {
+  bringTaskToFront,
+  isTaskBackgrounded,
+  snoozeTaskUntilTaskDone,
+} from '../store/background-tasks';
 import { invoke } from '../lib/ipc';
 import {
   extraPrWatchId,
@@ -103,6 +107,36 @@ it('opens a context menu on right-click that snoozes the task', () => {
   rightClick();
   menuItem('Restore to front')?.click();
   expect(isTaskBackgrounded('one')).toBe(false);
+});
+
+it('names the task a snoozed card waits on', () => {
+  setStore('tasks', 'two', { ...task, id: 'two', name: 'Ship sync', branchName: 'two' });
+  setStore('taskOrder', ['one', 'two']);
+  snoozeTaskUntilTaskDone('one', 'two');
+  const card = document.createElement('div');
+  const disposeCard = render(() => <TaskBoardCard task={store.tasks.one} lane="snoozed" />, card);
+  try {
+    expect(card.textContent).toContain('Until “Ship sync” is done');
+  } finally {
+    disposeCard();
+  }
+});
+
+it('keeps the open menu in place while other tasks update', () => {
+  setStore('tasks', 'two', {
+    ...task,
+    id: 'two',
+    name: 'Ship sync',
+    branchName: 'two',
+    prUrl: 'https://github.com/o/r/pull/2',
+  });
+  setStore('taskOrder', ['one', 'two']);
+  rightClick();
+  const item = menuItem('Snooze until task is done');
+  expect(item).toBeDefined();
+  setPrChecks('two', { ...failingChecks });
+  expect(item?.isConnected).toBe(true);
+  removePrChecks('two');
 });
 
 it('offers only restore for a minimized task', () => {

@@ -512,6 +512,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     branchOfferDismissed: task.branchOfferDismissed,
     snoozedUntil: task.snoozedUntil,
     snoozedUntilCi: task.snoozedUntilCi,
+    snoozedUntilTaskId: task.snoozedUntilTaskId,
     prBabysit: task.prBabysit,
     autoBabysatPrs: task.autoBabysatPrs,
     ...(collapsed ? { collapsed: true } : {}),
@@ -1484,6 +1485,8 @@ export async function loadState(): Promise<void> {
           shellAgentIds,
           snoozedUntil: restoredSnoozedUntil(pt.snoozedUntil),
           snoozedUntilCi: pt.snoozedUntilCi === true ? true : undefined,
+          snoozedUntilTaskId:
+            typeof pt.snoozedUntilTaskId === 'string' ? pt.snoozedUntilTaskId : undefined,
           prBabysit: restoredPrBabysit(pt.prBabysit),
           autoBabysatPrs: restoredStringList(pt.autoBabysatPrs),
           notes: pt.notes,

@@ -1396,7 +1396,9 @@ export function hasDirectTask(projectId: string): boolean {
   });
 }
 
-export async function collapseTask(taskId: string): Promise<void> {
+/** `snoozedUntil` is set in the same update that minimizes the task, so nothing
+ *  sees it minimized for good in between (a task snoozed until it is done would wake). */
+export async function collapseTask(taskId: string, snoozedUntil?: number): Promise<void> {
   const task = store.tasks[taskId];
   if (!task || task.collapsed || task.closingStatus) return;
   if (task.coordinatorMode || task.delegationParent) return;
@@ -1433,8 +1435,9 @@ export async function collapseTask(taskId: string): Promise<void> {
       if (!s.tasks[taskId]) return;
       s.tasks[taskId].collapsed = true;
       if (suspendScript) s.tasks[taskId].worktreeSuspended = true;
-      s.tasks[taskId].snoozedUntil = undefined;
+      s.tasks[taskId].snoozedUntil = snoozedUntil;
       s.tasks[taskId].snoozedUntilCi = undefined;
+      s.tasks[taskId].snoozedUntilTaskId = undefined;
       s.tasks[taskId].savedAgentDef = agentDefs[0];
       s.tasks[taskId].savedAgentDefs = agentDefs.length > 0 ? agentDefs : undefined;
       s.tasks[taskId].savedAgentSessionIds = savedAgentIds.map(

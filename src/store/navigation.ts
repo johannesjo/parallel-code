@@ -71,7 +71,9 @@ export function setActiveTask(
     store.activeDocumentProjectId && id === documentAgentTaskId(store.activeDocumentProjectId);
   if (!task && !terminal && !isDocument) return;
   // Activating a snoozed task returns it; the stack says which path did it.
-  if ((task?.snoozedUntilCi || task?.snoozedUntil !== undefined) && store.activeTaskId !== id) {
+  const snoozed =
+    task?.snoozedUntilCi || task?.snoozedUntilTaskId || task?.snoozedUntil !== undefined;
+  if (snoozed && store.activeTaskId !== id) {
     logInfo('background-tasks', 'activating snoozed task', {
       taskId: id,
       stack: new Error().stack,

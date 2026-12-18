@@ -34,6 +34,8 @@ vi.mock('../store/core', async () => {
   const [store, setStore] = createStore({
     projects: [],
     tasks: {},
+    taskOrder: [],
+    collapsedTaskOrder: [],
     agents: {},
     showNewTaskPanel: false,
     githubIssuesProjectId: null,
@@ -199,6 +201,8 @@ beforeEach(() => {
     reconcile({
       projects: [{ id: 'p1', name: 'Repo', path: '/repo', color: '#888' }],
       tasks: {},
+      taskOrder: [],
+      collapsedTaskOrder: [],
       agents: {},
       showNewTaskPanel: false,
       boardView: false,
