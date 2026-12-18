@@ -249,8 +249,19 @@ describe('listSessionsForCwd', () => {
     await fs.utimes(file, timestamp, timestamp);
     expect((await scan())[0]?.title).toBe('Original title');
 
-    const stat = vi.spyOn(fs, 'stat').mockRejectedValueOnce(new Error('transcript disappeared'));
+    // Fail only this test's transcript, once: a still-running scan from an
+    // earlier timed-out test must not consume the rejection.
+    const realStat = fs.stat.bind(fs);
+    let failed = false;
+    const stat = vi.spyOn(fs, 'stat').mockImplementation((target, ...rest) => {
+      if (!failed && target === file) {
+        failed = true;
+        return Promise.reject(new Error('transcript disappeared'));
+      }
+      return realStat(target, ...rest);
+    });
     await expect(scan()).resolves.toEqual([]);
+    expect(failed).toBe(true);
     stat.mockRestore();
 
     await fs.writeFile(
