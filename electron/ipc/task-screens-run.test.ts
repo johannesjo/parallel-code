@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { getOwnedProcessRoots } from './process-owners.js';
 import { killAllCaptures, startCapture } from './task-screens-run.js';
 
 // A fake `claude` on PATH; real processes, so pipes and process groups behave as in the app.
@@ -18,6 +19,7 @@ function fakeClaude(script: string): void {
 const steps: string[] = [];
 const start = () =>
   startCapture({
+    taskId: 'capture-task',
     cwd: bin,
     addDirs: [],
     prompt: 'go',
@@ -77,6 +79,18 @@ describe('startCapture', () => {
     fakeClaude(`cat >/dev/null; ${TOOL_CALL}; ${RESULT}`);
     await expect(run()).resolves.toBe('{"shots":[]}');
     expect(steps).toEqual(['Start the dev server']);
+  });
+
+  it('counts the CLI toward its task in the Resources panel while it runs', async () => {
+    const owned = () =>
+      getOwnedProcessRoots().filter(
+        (r) => r.owner.kind === 'task' && r.owner.taskId === 'capture-task',
+      );
+    fakeClaude(`cat >/dev/null; sleep 0.3; ${RESULT}`);
+    const result = run();
+    expect(owned()).toHaveLength(1);
+    await result;
+    await vi.waitFor(() => expect(owned()).toEqual([]));
   });
 
   it('fails when the CLI ends without an answer', async () => {

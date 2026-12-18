@@ -1071,6 +1071,7 @@ describe('suspend and resume scripts', () => {
     expect(kinds).toEqual(['kill:agent-1', 'kill:shell-1', 'suspend']);
     expect(lifecycleCalls()[0]?.[1]).toEqual({
       kind: 'suspend',
+      taskId: 'task',
       projectId: 'proj-1',
       projectRoot: '/repo',
       worktreePath: '/repo/.worktrees/task/x',

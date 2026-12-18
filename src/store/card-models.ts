@@ -163,6 +163,7 @@ async function requestValues(task: Task, card: CardDefinition, input: Captured, 
       settings: BRIEF_MODELS[source.model === 'default' ? store.briefModel : source.model],
       agentEnvFiles: store.agentEnvFiles,
       projectId: task.projectId,
+      taskId: task.id,
       purpose: 'card',
     });
     return parseCardResponse(card.slots, await request.result);

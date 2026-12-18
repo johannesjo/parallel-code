@@ -43,6 +43,7 @@ import {
 } from './ask-code.js';
 import { isStructuredPurpose, type AskCodePurpose } from './ask-code-purpose.js';
 import { loadEnvFile } from './env-file.js';
+import { getOwnedProcessRoots } from './process-owners.js';
 import { setProjectAgentEnv } from './project-env.js';
 
 /** Every purpose, with the system prompt, deadline and prompt budget it must get. */
@@ -626,7 +627,14 @@ describe('consult runs', () => {
     const proc = mockProc();
     const send = vi.fn();
     runConsult(
-      { requestId: 'consult-1', prompt: 'Is this plan sound?', cwd: '/tmp', provider, ...chosen },
+      {
+        requestId: 'consult-1',
+        taskId: 't1',
+        prompt: 'Is this plan sound?',
+        cwd: '/tmp',
+        provider,
+        ...chosen,
+      },
       send,
     );
     const args = vi.mocked(spawn).mock.calls[0][1] as string[];
@@ -715,4 +723,31 @@ describe('isStructuredPurpose', () => {
     expect(isStructuredPurpose('plan')).toBe(false);
     expect(isStructuredPurpose(undefined)).toBe(false);
   });
+});
+
+describe('Resources panel attribution', () => {
+  it.each(['claude', 'codex'] as const)(
+    'counts a %s helper toward its task until it exits',
+    (provider) => {
+      const proc = Object.assign(mockProc(), { pid: 4242 });
+      const win = {
+        isDestroyed: () => false,
+        webContents: { send: vi.fn() },
+      } as unknown as BrowserWindow;
+      askAboutCode(win, {
+        requestId: `owned-${provider}`,
+        channelId: 'test',
+        prompt: 'Explain this code',
+        cwd: '/tmp',
+        provider,
+        taskId: 'task-1',
+      });
+      expect(getOwnedProcessRoots()).toEqual([
+        { pid: 4242, owner: { kind: 'task', taskId: 'task-1' } },
+      ]);
+      proc.emit('exit', 0, null);
+      proc.emit('close', 0);
+      expect(getOwnedProcessRoots()).toEqual([]);
+    },
+  );
 });

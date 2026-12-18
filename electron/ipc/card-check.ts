@@ -18,6 +18,8 @@ export type CardCheckMode = 'exit-code' | 'json';
 
 export interface CardCheckRequest {
   key: string;
+  /** The task the check counts toward in the Resources panel. */
+  taskId: string;
   worktreePath: string;
   command: string;
   mode: CardCheckMode;
@@ -93,6 +95,7 @@ export async function runCardCheck(
     const env = await writeContext(dir, request);
     const run = await runner.start({
       key: request.key,
+      taskId: request.taskId,
       worktreePath: request.worktreePath,
       command: request.command,
       env,

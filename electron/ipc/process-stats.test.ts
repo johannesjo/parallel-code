@@ -241,6 +241,7 @@ describe('groupProcesses', () => {
     rows,
     cpu,
     ptys: [{ agentId: 'a1', taskId: 't1', isShell: false, pid: 20 }],
+    owned: [],
     appProcesses: new Map([
       [10, 'Browser'],
       [11, 'GPU'],
@@ -270,6 +271,7 @@ describe('groupProcesses', () => {
         { agentId: 'a1', taskId: 't1', isShell: false, pid: 20 },
         { agentId: 'a1', taskId: 't1', isShell: false, pid: 30 },
       ],
+      owned: [],
       appProcesses: new Map(),
       mainPid: 10,
     });
@@ -290,6 +292,7 @@ describe('groupProcesses', () => {
       rows,
       cpu,
       ptys: [{ agentId: 'x', taskId: 't', isShell: true, pid: 999 }],
+      owned: [],
       appProcesses: new Map(),
       mainPid: 10,
     });
@@ -307,6 +310,7 @@ describe('groupProcesses', () => {
         [11, 0],
       ]),
       ptys: [{ agentId: 'a1', taskId: 't1', isShell: false, pid: 20 }],
+      owned: [],
       appProcesses: new Map([[10, 'Browser']]),
       mainPid: 10,
     });
@@ -324,6 +328,7 @@ describe('groupProcesses', () => {
       cpu: new Map(),
       exitedCpu: new Map([[10, 3]]),
       ptys: [],
+      owned: [],
       appProcesses: new Map([[10, 'Browser']]),
       mainPid: 10,
     });
@@ -333,11 +338,78 @@ describe('groupProcesses', () => {
     });
   });
 
+  it('counts what the app runs for a task, and its children, toward the task', () => {
+    // A verification shell (30) started by the main process, with a test runner under it.
+    const owned = groupProcesses({
+      rows: [...rows, row(31, 30, 'vitest')],
+      cpu: new Map([[31, 40]]),
+      ptys: [],
+      owned: [
+        { pid: 30, owner: { kind: 'task', taskId: 't1' } },
+        { pid: 12, owner: { kind: 'task', taskId: 't1' } },
+      ],
+      appProcesses: new Map(),
+      mainPid: 10,
+    });
+    const tasks = owned.filter((g) => g.kind === 'task');
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({ taskId: 't1', agentId: null, cpuPercent: 40 });
+    expect(tasks[0].processes.map((p) => p.pid).sort((a, b) => a - b)).toEqual([12, 13, 30, 31]);
+    expect(owned.find((g) => g.kind === 'other')?.processes.map((p) => p.pid)).not.toContain(30);
+  });
+
+  it("counts a command run for an agent's chat in that agent's group", () => {
+    const owned = groupProcesses({
+      rows,
+      cpu,
+      ptys: [{ agentId: 'a1', taskId: 't1', isShell: false, pid: 20 }],
+      owned: [{ pid: 30, owner: { kind: 'task', taskId: 't1', agentId: 'a1' } }],
+      appProcesses: new Map(),
+      mainPid: 10,
+    });
+    const agents = owned.filter((g) => g.kind === 'agent');
+    expect(agents).toHaveLength(1);
+    expect(agents[0].processes.map((p) => p.pid).sort((a, b) => a - b)).toEqual([20, 21, 22, 30]);
+    expect(owned.some((g) => g.kind === 'task')).toBe(false);
+  });
+
+  it('gives each document run a group of its own', () => {
+    const owned = groupProcesses({
+      rows: [...rows, row(50, 10, 'claude')],
+      cpu,
+      ptys: [],
+      owned: [
+        { pid: 30, owner: { kind: 'document-run', runId: 'r1', documentPath: 'docs/a.md' } },
+        { pid: 50, owner: { kind: 'document-run', runId: 'r2', documentPath: 'docs/b.md' } },
+      ],
+      appProcesses: new Map(),
+      mainPid: 10,
+    });
+    const runs = owned.filter((g) => g.kind === 'document-run');
+    expect(runs.map((g) => [g.documentRun, g.processes.map((p) => p.pid)])).toEqual([
+      [{ runId: 'r1', documentPath: 'docs/a.md' }, [30]],
+      [{ runId: 'r2', documentPath: 'docs/b.md' }, [50]],
+    ]);
+  });
+
+  it('leaves out a task process that already exited', () => {
+    const gone = groupProcesses({
+      rows,
+      cpu,
+      ptys: [],
+      owned: [{ pid: 999, owner: { kind: 'task', taskId: 't1' } }],
+      appProcesses: new Map(),
+      mainPid: 10,
+    });
+    expect(gone.some((g) => g.kind === 'task')).toBe(false);
+  });
+
   it('survives a process that is its own parent', () => {
     const looped = groupProcesses({
       rows: [row(0, 0, 'kernel_task'), row(5, 0, 'child')],
       cpu: new Map(),
       ptys: [],
+      owned: [],
       appProcesses: new Map(),
       mainPid: 0,
     });

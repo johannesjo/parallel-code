@@ -1,5 +1,6 @@
 import { spawn } from 'child_process';
 import { spawnTask } from '../task-cpu/controller.js';
+import { trackOwnedProcess } from './process-owners.js';
 import fs from 'fs';
 import path from 'path';
 import { resolveUserShell } from '../user-shell.js';
@@ -167,6 +168,8 @@ export interface WorktreeScriptRequest {
   script: string;
   env?: Record<string, string>;
   timeoutMs?: number;
+  /** The task the script counts toward in the Resources panel, when known. */
+  taskId?: string;
 }
 
 export interface WorktreeScriptDeps {
@@ -288,18 +291,21 @@ function spawnWorktreeScript(
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawnTask(
-        invocation.file,
-        invocation.args,
-        {
-          cwd: request.worktreePath,
-          env: { ...process.env, ...request.env, NO_COLOR: '1', FORCE_COLOR: '0' },
-          stdio: ['ignore', 'pipe', 'pipe'],
-          detached: platform !== 'win32',
-          windowsHide: true,
-          windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-        },
-        spawnImpl,
+      child = trackOwnedProcess(
+        spawnTask(
+          invocation.file,
+          invocation.args,
+          {
+            cwd: request.worktreePath,
+            env: { ...process.env, ...request.env, NO_COLOR: '1', FORCE_COLOR: '0' },
+            stdio: ['ignore', 'pipe', 'pipe'],
+            detached: platform !== 'win32',
+            windowsHide: true,
+            windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+          },
+          spawnImpl,
+        ),
+        request.taskId ? { kind: 'task', taskId: request.taskId } : undefined,
       );
     } catch (err) {
       resolve({

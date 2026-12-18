@@ -1,5 +1,6 @@
 import { spawn } from 'child_process';
 import { spawnTask } from '../task-cpu/controller.js';
+import { trackOwnedProcess } from './process-owners.js';
 import { existsSync } from 'fs';
 import { resolveUserShell } from '../user-shell.js';
 import { buildScriptInvocation } from './worktree-scripts.js';
@@ -24,6 +25,8 @@ export interface VerifyRequest {
   /** Cancel handle and "one run per task" key: starting a run with a key that
    *  is already running cancels the older run first. */
   key: string;
+  /** The task the run counts toward in the Resources panel. */
+  taskId: string;
   worktreePath: string;
   command: string;
   /** Automatic suite checks require this HEAD and a clean tree at execution time. */
@@ -290,7 +293,10 @@ function runCommand(
   }
   let child: Child;
   try {
-    child = spawnCommand(request, deps);
+    child = trackOwnedProcess(spawnCommand(request, deps), {
+      kind: 'task',
+      taskId: request.taskId,
+    });
   } catch (err) {
     // Node throws synchronously for e.g. ENOTDIR or E2BIG; the rest arrive as
     // 'error' events and are handled in watchCommand.

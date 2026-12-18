@@ -25,6 +25,7 @@ import {
 } from '../ipc/git.js';
 import { parseWorktreeList } from '../ipc/git-worktree.js';
 import { realpathOrResolve } from '../ipc/worktree-scripts.js';
+import { trackOwnedProcess } from '../ipc/process-owners.js';
 import { plainPatchArgs } from '../ipc/git-exec.js';
 import { mergeTrees } from '../ipc/git-merge-tree.js';
 import { git, gitCommit, gitOk, literalPathspec } from './git.js';
@@ -1063,13 +1064,16 @@ function spawnCandidate(
   });
   const parser = createHeadlessParser(spec.agentId);
 
-  const proc = spawnTask(launch.command, launch.args, {
-    cwd: candidate.worktreePath,
-    env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    // Own process group, so cancelling reaches the CLI's children too.
-    detached: true,
-  });
+  const proc = trackOwnedProcess(
+    spawnTask(launch.command, launch.args, {
+      cwd: candidate.worktreePath,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // Own process group, so cancelling reaches the CLI's children too.
+      detached: true,
+    }),
+    { kind: 'document-run', runId: run.id, documentPath: run.documentPath },
+  );
   proc.stdout?.setEncoding('utf8');
   proc.stderr?.setEncoding('utf8');
 

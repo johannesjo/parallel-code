@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
@@ -17,6 +17,7 @@ import {
   readDocumentSnapshot,
   rejectDocumentRun,
 } from './runs.js';
+import { getOwnedProcessRoots } from '../ipc/process-owners.js';
 import { inspectDocumentFolder } from './setup.js';
 import type { DocumentRunEvent, DocumentRunRecord } from './types.js';
 
@@ -280,6 +281,45 @@ describe('document workspace lifecycle', () => {
       expect(candidate.commitSha).toMatch(/^[0-9a-f]{40}$/);
     } finally {
       fs.rmSync(accentRoot, { recursive: true, force: true });
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
+  });
+
+  it("counts a run's agents toward the run in the Resources panel until they exit", async () => {
+    const ownRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-own-'));
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-own-bin-'));
+    try {
+      git(ownRoot, 'init', '-q', '-b', 'main');
+      fs.writeFileSync(path.join(ownRoot, 'spec.md'), DOC);
+      git(ownRoot, 'add', '.');
+      git(ownRoot, 'commit', '-q', '-m', 'initial');
+      const command = path.join(binDir, 'agent.sh');
+      fs.writeFileSync(command, '#!/bin/sh\nsleep 0.5\n', { mode: 0o755 });
+      const run = await dispatchDocumentRun(win, {
+        projectRoot: ownRoot,
+        documentPath: 'spec.md',
+        instruction: 'Sharpen the goals.',
+        scope: { wholeDocument: true },
+        candidates: [
+          {
+            id: 'c1',
+            label: 'A',
+            agentId: 'claude-code',
+            agentName: 'Test agent',
+            command,
+            isMain: false,
+          },
+        ],
+      });
+      await vi.waitFor(() =>
+        expect(getOwnedProcessRoots().map((root) => root.owner)).toEqual([
+          { kind: 'document-run', runId: run.id, documentPath: 'spec.md' },
+        ]),
+      );
+      await waitForRunFinish(run.id);
+      expect(getOwnedProcessRoots()).toEqual([]);
+    } finally {
+      fs.rmSync(ownRoot, { recursive: true, force: true });
       fs.rmSync(binDir, { recursive: true, force: true });
     }
   });

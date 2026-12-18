@@ -850,6 +850,7 @@ export async function mergeTask(
   // exits from reading as failures. A failed merge kills nothing, so undo it.
   if (teardown) setStore('tasks', taskId, 'closingStatus', 'closing');
   const mergeResult = await invoke<MergeResult>(IPC.MergeTask, {
+    taskId,
     projectRoot,
     branchName,
     worktreePath: task.worktreePath,

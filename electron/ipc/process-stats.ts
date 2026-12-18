@@ -1,6 +1,7 @@
 import { execFile } from 'child_process';
 import fs from 'fs/promises';
 import path from 'path';
+import type { OwnedRoot } from './process-owners.js';
 import type { ResourceGroup, ResourceProcess } from './shared-types.js';
 
 // shortcut: Linux defaults for USER_HZ and page size — read them via getconf if
@@ -242,6 +243,8 @@ export interface GroupInput {
   /** Reaped children's CPU by reaping parent; see `CpuSample.exitedCpu`. */
   exitedCpu?: Map<number, number>;
   ptys: PtyRoot[];
+  /** What the main process runs for a task or a document run; see `process-owners`. */
+  owned: OwnedRoot[];
   /** Electron's own processes (main, renderers, GPU, …) keyed by pid with a label. */
   appProcesses: Map<number, string>;
   mainPid: number;
@@ -281,10 +284,29 @@ function buildGroup(
   };
 }
 
+/** The group key and identity of a process the app runs for a task or a document run. */
+function ownedGroup(owner: OwnedRoot['owner']): [string, GroupBase] {
+  if (owner.kind === 'document-run') {
+    const { runId, documentPath } = owner;
+    return [
+      `document-run:${runId}`,
+      { kind: 'document-run', agentId: null, taskId: null, documentRun: { runId, documentPath } },
+    ];
+  }
+  if (owner.agentId) {
+    return [
+      `agent:${owner.agentId}`,
+      { kind: 'agent', agentId: owner.agentId, taskId: owner.taskId },
+    ];
+  }
+  return [`task:${owner.taskId}`, { kind: 'task', agentId: null, taskId: owner.taskId }];
+}
+
 /**
  * Splits the process table into one group per agent or shell root (with all
- * of its descendants), the app's own Electron processes, and everything else
- * the app spawned (git, gh, …).
+ * of its descendants), one per task for what the app runs for it outside its
+ * agents, one per document run, the app's own Electron processes, and
+ * everything else the app spawned (git, gh, …).
  */
 export function groupProcesses(input: GroupInput): ResourceGroup[] {
   const byPid = new Map(input.rows.map((row) => [row.pid, row]));
@@ -320,16 +342,16 @@ export function groupProcesses(input: GroupInput): ResourceGroup[] {
   // A terminal and a chat can run for the same agent at once; the panel shows
   // one row per agent, so their trees share a group.
   const roots = new Map<string, { base: GroupBase; pids: number[] }>();
+  const addRoot = (key: string, base: GroupBase, pid: number) => {
+    const root = roots.get(key) ?? { base, pids: [] };
+    root.pids.push(...descendants(pid, children));
+    roots.set(key, root);
+  };
   for (const pty of input.ptys) {
     const kind = pty.isShell ? 'shell' : 'agent';
-    const key = `${kind}:${pty.agentId}`;
-    const root = roots.get(key) ?? {
-      base: { kind, agentId: pty.agentId, taskId: pty.taskId },
-      pids: [],
-    };
-    root.pids.push(...descendants(pty.pid, children));
-    roots.set(key, root);
+    addRoot(`${kind}:${pty.agentId}`, { kind, agentId: pty.agentId, taskId: pty.taskId }, pty.pid);
   }
+  for (const { pid, owner } of input.owned) addRoot(...ownedGroup(owner), pid);
   const groups = [...roots.values()].map((root) => group(root.base, toProcesses(root.pids)));
   const appPids = [...input.appProcesses.keys()];
   groups.push(

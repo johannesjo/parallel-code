@@ -524,11 +524,17 @@ export interface ResourceProcess {
   memoryBytes: number;
 }
 
-/** A PTY's process tree, the app itself, or the app's other subprocesses. */
+/**
+ * An agent's or shell's process tree, what the app runs for a task outside its
+ * agents (checks, scripts, servers), a document run, the app itself, or the
+ * app's other subprocesses.
+ */
 export interface ResourceGroup {
-  kind: 'agent' | 'shell' | 'app' | 'other';
+  kind: 'agent' | 'shell' | 'task' | 'document-run' | 'app' | 'other';
   agentId: string | null;
   taskId: string | null;
+  /** Set for kind 'document-run'. */
+  documentRun?: { runId: string; documentPath: string };
   /** Includes `exitedCpuPercent`. */
   cpuPercent: number;
   memoryBytes: number;

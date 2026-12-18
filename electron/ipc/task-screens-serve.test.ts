@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync } from 'fs';
 import { createServer } from 'net';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { getOwnedProcessRoots } from './process-owners.js';
 import { findTagged, RUN_TAG_ENV, signalTagged } from './process-tag.js';
 import { freePorts, startServer } from './task-screens-serve.js';
 
@@ -15,6 +16,7 @@ const SERVER = `exec node -e "require('http').createServer((q, s) => s.end('ok')
 const serve = async (command: string, timeoutMs = 10_000, cancelled = () => false) =>
   startServer(
     {
+      taskId: 'serve-task',
       cwd: dir,
       command,
       env,
@@ -49,6 +51,17 @@ describe('startServer', () => {
   it('starts the command on the port, with the run tag, and resolves once it answers', async () => {
     await expect(serve(SERVER)).resolves.toBeUndefined();
     expect(findTagged(tag).length).toBeGreaterThan(0);
+  });
+
+  it('counts the server toward its task in the Resources panel until it exits', async () => {
+    const owned = () =>
+      getOwnedProcessRoots().filter(
+        (r) => r.owner.kind === 'task' && r.owner.taskId === 'serve-task',
+      );
+    await serve(SERVER);
+    expect(owned()).toHaveLength(1);
+    signalTagged(tag, 'SIGKILL');
+    await vi.waitFor(() => expect(owned()).toEqual([]));
   });
 
   it('fails at once with the end of the log when the command exits', async () => {

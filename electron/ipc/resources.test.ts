@@ -45,6 +45,24 @@ describe('getResourceSnapshot', () => {
     expect(pids('other')).toEqual([600]);
   });
 
+  it('counts a process the app runs for a task, and its children, toward the task', async () => {
+    const row = (pid: number, ppid: number) => ({ pid, ppid, name: `p${pid}`, memoryBytes: 1 });
+    readProcessTable.mockResolvedValue([
+      row(700, process.pid),
+      row(701, 700),
+      row(600, process.pid),
+    ]);
+    const { registerOwnedProcess } = await import('./process-owners.js');
+    const unregister = registerOwnedProcess(700, { kind: 'task', taskId: 'task' });
+    const { getResourceSnapshot } = await import('./resources.js');
+    const { groups } = await getResourceSnapshot();
+    unregister();
+    const task = groups.find((g) => g.kind === 'task');
+    expect(task).toMatchObject({ taskId: 'task', agentId: null });
+    expect(task?.processes.map((p) => p.pid).sort()).toEqual([700, 701]);
+    expect(groups.find((g) => g.kind === 'other')?.processes.map((p) => p.pid)).toEqual([600]);
+  });
+
   it('shares one sample between overlapping and back-to-back callers', async () => {
     const { getResourceSnapshot } = await import('./resources.js');
     const [a, b] = await Promise.all([getResourceSnapshot(), getResourceSnapshot()]);

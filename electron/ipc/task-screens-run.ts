@@ -1,5 +1,6 @@
 import type { ChildProcess, ChildProcessWithoutNullStreams } from 'child_process';
 import { spawnTask } from '../task-cpu/controller.js';
+import { trackOwnedProcess } from './process-owners.js';
 import { randomUUID } from 'crypto';
 import { askCodeEnv } from './ask-code.js';
 import { RUN_TAG_ENV, signalTagged } from './process-tag.js';
@@ -67,6 +68,7 @@ export function killAllCaptures(): void {
 }
 
 function spawnClaude(opts: {
+  taskId: string;
   cwd: string;
   addDirs: string[];
   systemPrompt: string;
@@ -80,12 +82,10 @@ function spawnClaude(opts: {
     ...['--no-session-persistence', '--append-system-prompt', opts.systemPrompt],
   ];
   // Its own process group, so a stop reaches what it runs in the foreground.
-  return spawnTask('claude', args, {
-    cwd: opts.cwd,
-    env: opts.env,
-    detached: true,
-    stdio: 'pipe',
-  });
+  return trackOwnedProcess(
+    spawnTask('claude', args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: 'pipe' }),
+    { kind: 'task', taskId: opts.taskId },
+  );
 }
 
 /** How the CLI ended, for errors: its exit code, or the signal that killed it. */
@@ -155,6 +155,8 @@ function collect(proc: ChildProcessWithoutNullStreams, onStep: (step: string) =>
  * quit is killed with all of them.
  */
 export function startCapture(opts: {
+  /** The task the run and the servers it starts count toward in the Resources panel. */
+  taskId: string;
   cwd: string;
   addDirs: string[];
   prompt: string;

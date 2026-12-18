@@ -1350,6 +1350,7 @@ If you allow it, this agent session can start more tasks in that project until t
     const teardownScript = optionalWorktreeScript(args.teardownScript, 'teardownScript');
     if (args.agentIds !== undefined) assertStringArray(args.agentIds, 'agentIds');
     assertOptionalString(args.projectId, 'projectId');
+    assertOptionalString(args.taskId, 'taskId');
     await delegation.assertDirectMergeAllowed(projectRoot, branchName, args.cleanup ?? false);
     const baseBranch = optionalBaseBranch(args);
     const worktreePath = optionalWorktreePath(args);
@@ -1388,6 +1389,7 @@ If you allow it, this agent session can start more tasks in that project until t
         worktreePath: target,
         projectRoot,
         script: teardownScript,
+        taskId: args.taskId,
         env: {
           ...projectAgentEnv(args.projectId),
           ...buildWorktreeScriptEnv({ projectRoot, worktreePath: target, branchName }),
@@ -1661,6 +1663,7 @@ If you allow it, this agent session can start more tasks in that project until t
     return verificationRunner.start({
       // Check-suite checks have their own keys so they never cancel a manual run.
       key: args.checkSuite ? suiteRunKey(args.taskId, args.checkId) : args.taskId,
+      taskId: args.taskId,
       expectedHeadSha: args.expectedHeadSha,
       lowPriority: args.lowPriority === true,
       worktreePath,
@@ -1698,6 +1701,7 @@ If you allow it, this agent session can start more tasks in that project until t
       throw new Error("A Docker task's checks run only when you ask for them.");
     return runCardCheck(verificationRunner, {
       key: cardRunKey(args.taskId, args.cardId),
+      taskId: args.taskId,
       worktreePath,
       command: args.command,
       mode: args.mode,
@@ -1774,11 +1778,13 @@ If you allow it, this agent session can start more tasks in that project until t
     const worktreePath = worktreePathArg(args);
     const branchName = args.branchName ? branchNameArg(args) : undefined;
     assertOptionalString(args.projectId, 'projectId');
+    assertOptionalString(args.taskId, 'taskId');
     validateWorktreeScript(args.script, 'script');
     const result = await runWorktreeScript({
       worktreePath,
       projectRoot,
       script: args.script,
+      taskId: args.taskId,
       env: {
         ...projectAgentEnv(args.projectId),
         ...buildWorktreeScriptEnv({ projectRoot, worktreePath, branchName }),
@@ -1817,6 +1823,7 @@ If you allow it, this agent session can start more tasks in that project until t
       throw new Error('Invalid code Q&A reasoning level');
     assertOptionalString(args.envFile, 'envFile');
     assertOptionalString(args.projectId, 'projectId');
+    assertOptionalString(args.taskId, 'taskId');
     askAboutCode(win, {
       purpose: args.purpose,
       requestId: args.requestId,
@@ -1828,6 +1835,7 @@ If you allow it, this agent session can start more tasks in that project until t
       effort: args.effort,
       envFile: args.envFile,
       projectId: args.projectId,
+      taskId: args.taskId,
     });
   });
 

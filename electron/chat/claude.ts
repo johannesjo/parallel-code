@@ -601,10 +601,13 @@ export class ClaudeChat implements AgentChat {
       });
     shown('');
     this.publish();
+    const { taskId, agentId } = this.opts;
     const run = runShellCommand({
       command,
       cwd: this.opts.cwd,
       env: this.opts.env,
+      // Counted in the chat agent's own row, like the agent's own processes.
+      owner: taskId ? { kind: 'task', taskId, agentId } : undefined,
       onOutput: () => {
         shown(stripAnsi(run.output()));
         this.schedulePatch();

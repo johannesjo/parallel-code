@@ -9,17 +9,24 @@ export interface GroupNameSource {
 
 /** Stable identity of a group across samples. */
 export function groupKey(group: ResourceGroup): string {
-  return `${group.kind}:${group.agentId ?? ''}`;
+  const id = group.documentRun?.runId ?? group.agentId ?? group.taskId ?? '';
+  return `${group.kind}:${id}`;
 }
 
 /** Human label for a group: the task (or terminal) plus what runs in it. */
 export function groupLabel(group: ResourceGroup, source: GroupNameSource): string {
   if (group.kind === 'app') return 'Parallel Code';
   if (group.kind === 'other') return 'Other subprocesses';
+  if (group.kind === 'document-run') {
+    const file = group.documentRun?.documentPath.split(/[\\/]/).pop();
+    return `Document run · ${file || 'document'}`;
+  }
   const task = group.taskId ? source.tasks[group.taskId] : undefined;
   const terminal = Object.values(source.terminals).find((t) => t?.agentId === group.agentId);
   const owner = task?.name ?? terminal?.name ?? 'Closed task';
   const agentName = group.agentId ? source.agents[group.agentId]?.def.name : undefined;
+  // A task's checks, scripts and servers, which run outside its agents.
+  if (group.kind === 'task') return `${owner} · commands`;
   const what = group.kind === 'shell' ? 'shell' : (agentName ?? 'agent');
   return `${owner} · ${what}`;
 }

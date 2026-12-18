@@ -7,7 +7,7 @@ import {
 } from '../../electron/shared/change-tour-limits';
 import { store } from '../store/store';
 import { effortToSend } from './ask-code-model';
-import { projectIdForPath } from '../store/project-path';
+import { projectIdForPath, taskIdForPath } from '../store/project-path';
 import { errMessage, info as logInfo, warn as logWarn } from './log';
 import { PROVIDER_ERROR_CHARS, providerFailureMessage } from './provider-error';
 
@@ -168,6 +168,7 @@ export function startChangeTourRequest<T>(options: ChangeTourRequest<T>): () => 
     effort: effortToSend(provider, model ?? ''),
     envFile: askCodeEnvFile(provider, store.agentEnvFiles),
     projectId: projectIdForPath(options.cwd),
+    taskId: taskIdForPath(options.cwd),
   }).catch((error) => {
     if (!active) return;
     active = false;
