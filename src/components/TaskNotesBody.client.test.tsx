@@ -9,6 +9,7 @@ import {
   type UnderstandingTourController,
 } from '../lib/create-understanding-tour';
 import { TaskNotesBody } from './TaskNotesBody';
+import { tabTo } from './understanding/hint-test-helpers';
 
 const { setAskCodeProvider, setAskCodeModel, handoffBlocker } = vi.hoisted(() => ({
   setAskCodeProvider: vi.fn(),
@@ -65,9 +66,9 @@ function buttonLabelled(container: HTMLElement, label: string): HTMLButtonElemen
   return button;
 }
 
-/** Focus opens the hint at once; hover waits for the pointer to settle. */
+/** Keyboard focus opens the hint at once; hover waits for the pointer to settle. */
 function showHint(button: HTMLElement): HTMLElement {
-  button.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+  tabTo(button);
   const hint = document.querySelector<HTMLElement>('[role="tooltip"]');
   if (!hint) throw new Error('No tour hint shown');
   return hint;

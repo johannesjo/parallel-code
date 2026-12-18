@@ -12,7 +12,7 @@ const HINT_WIDTH = 300;
 const HINT_HEIGHT = 200;
 
 /**
- * Hover and focus popover anchored to a control. Wraps the control; `children`
+ * Hover and keyboard-focus popover anchored to a control. Wraps the control; `children`
  * renders it and gives it `aria-describedby={describedBy()}`, and `hint`
  * renders the popover body from the `.tour-hint-*` parts.
  */
@@ -50,10 +50,21 @@ export function HoverHint(props: {
         ref={anchor}
         class={props.class ? `tour-hint-anchor ${props.class}` : 'tour-hint-anchor'}
         onMouseEnter={() => held.set(true)}
-        onMouseLeave={() => {
-          if (!anchor?.contains(document.activeElement)) held.clear();
+        // Closes even while the control keeps focus: a clicked button stays
+        // focused, and the hint would otherwise outlive the pointer.
+        onMouseLeave={() => held.clear()}
+        onFocusIn={(event) => {
+          // Only keyboard focus moving here from another control. A click, or a
+          // dialog handing focus back as it closes (from nowhere, and marked
+          // :focus-visible when Enter or Escape closed it), would open the hint
+          // with the pointer elsewhere and no way to leave it.
+          if (
+            event.relatedTarget instanceof Element &&
+            event.target instanceof Element &&
+            event.target.matches(':focus-visible')
+          )
+            held.set(true);
         }}
-        onFocusIn={() => held.set(true)}
         onFocusOut={(event) => {
           if (!(event.relatedTarget instanceof Node) || !anchor?.contains(event.relatedTarget))
             held.set(false);

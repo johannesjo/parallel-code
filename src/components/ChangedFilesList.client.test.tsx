@@ -11,6 +11,7 @@ import { setStore } from '../store/core';
 import { UNCOMMITTED_SELECTION } from './CommitNavBar';
 import { ChangedFilesList } from './ChangedFilesList';
 import { changedFileMenuItems } from './changed-file-menu';
+import { tabTo } from './understanding/hint-test-helpers';
 
 vi.mock('../lib/ipc', () => ({
   invoke: vi.fn(),
@@ -180,7 +181,7 @@ describe('ChangedFilesList understand button', () => {
   ];
 
   function showHint(button: HTMLElement): HTMLElement {
-    button.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    tabTo(button);
     const hint = document.querySelector<HTMLElement>('[role="tooltip"]');
     if (!hint) throw new Error('No tour hint shown');
     return hint;

@@ -6,6 +6,7 @@ import { confidenceCard, type CardDefinition } from '../../lib/cards';
 import { setStore, store } from '../../store/core';
 import type { Task } from '../../store/types';
 import { CardView } from './CardView';
+import { tabTo } from '../understanding/hint-test-helpers';
 
 let dispose: (() => void) | undefined;
 
@@ -230,7 +231,7 @@ describe('the open Confidence card', () => {
     show({ id: 't1', cards: { confidence: legacyRatingValues(rated(72)) } });
     const correct = score('Correct');
     expect(correct.tabIndex).toBe(0);
-    correct.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    tabTo(correct);
     expect(hint()?.textContent).toContain('Correct 72%');
     expect(hint()?.textContent).toContain('Retry limit path has no test.');
     expect([...(hint()?.querySelectorAll('li') ?? [])].map((item) => item.textContent)).toEqual([

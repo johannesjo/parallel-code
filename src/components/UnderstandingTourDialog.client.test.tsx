@@ -11,6 +11,7 @@ import * as storeModule from '../store/store';
 import { GIST_LABEL } from '../lib/understanding-tour';
 import { UnderstandingTourDialog } from './UnderstandingTourDialog';
 import { UnderstandButton } from './understanding/UnderstandButton';
+import { tabTo } from './understanding/hint-test-helpers';
 
 const channels = vi.hoisted(
   () =>
@@ -1313,7 +1314,7 @@ describe('UnderstandButton', () => {
     expect(button.querySelector('.inline-spinner')).not.toBeNull();
     // One line only: the phase and elapsed time live in the hint.
     expect(button.textContent).toContain('Understand');
-    button.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    tabTo(button);
     const hint = () => document.querySelector('[role="tooltip"]')?.textContent ?? '';
     expect(hint()).toContain('Waiting for provider');
     expect(hint()).toContain('Click to cancel.');

@@ -25,6 +25,7 @@ import { TaskCanvasPanel } from './TaskCanvasPanel';
 import { createUnderstandingTour } from '../lib/create-understanding-tour';
 import { CANVAS_AUTOSAVE_IDLE_MS } from './TaskCanvasEditor';
 import type { CanvasWrite } from './TaskCanvasEditor';
+import { tabTo } from './understanding/hint-test-helpers';
 
 vi.mock('../lib/ipc', () => ({
   invoke: vi.fn(),
@@ -571,7 +572,7 @@ describe('TaskCanvasPanel', () => {
 
     const button = container.querySelector<HTMLButtonElement>('.canvas-tour-btn');
     expect(button?.textContent?.trim()).toBe('Take tour');
-    button?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    if (button) tabTo(button);
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('docs/design.md');
     button?.click();
     expect(onTakeTour).toHaveBeenCalledWith('docs/design.md');
@@ -587,8 +588,8 @@ describe('TaskCanvasPanel', () => {
     await editorLine(container, 'Keep state in one store.');
     const hintFor = () => {
       const button = container.querySelector<HTMLButtonElement>('.canvas-tour-btn');
-      button?.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
-      button?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      button?.blur();
+      if (button) tabTo(button);
       return document.querySelector('[role="tooltip"]')?.textContent ?? '';
     };
     expect(hintFor()).toContain('Guided tour of this document');
