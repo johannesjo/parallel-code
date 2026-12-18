@@ -25,4 +25,23 @@ describe('renderDocument', () => {
     expect(result.page?.stylesheet).toBe('p { x: y }');
     expect(result.blocks.map((b) => [b.type, b.startLine])).toEqual([['p', 4]]);
   });
+
+  it('leaves code uncoloured on request and says so', async () => {
+    const source = '# T\n\n```ts\nconst a = 1;\n```\n';
+    const plain = await renderDocument(source, { highlight: false });
+    expect(plain.plainCode).toBe(true);
+    expect(plain.blocks[1]?.html).toContain('<code>const a = 1;</code>');
+
+    const coloured = await renderDocument(source);
+    expect(coloured.plainCode).toBe(false);
+    expect(coloured.blocks[1]?.html).toContain('<span>const a = 1;</span>');
+  });
+
+  it('has nothing to colour later without code, or for a whole page', async () => {
+    const diagram = '```mermaid\ngraph TD; A-->B\n```\n';
+    expect((await renderDocument('Text.\n', { highlight: false })).plainCode).toBe(false);
+    expect((await renderDocument(diagram, { highlight: false })).plainCode).toBe(false);
+    const page = '<!doctype html><html><body><pre><code>x</code></pre></body></html>';
+    expect((await renderDocument(page, { highlight: false })).plainCode).toBe(false);
+  });
 });

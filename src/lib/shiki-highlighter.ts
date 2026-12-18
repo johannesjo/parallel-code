@@ -142,6 +142,16 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"]/g, (ch) => ESCAPE_MAP[ch] ?? ch);
 }
 
+let warm = false;
+
+/**
+ * True once code has been highlighted: the engine is loaded, so another
+ * highlight costs milliseconds rather than the first one's half second.
+ */
+export function isHighlighterWarm(): boolean {
+  return warm;
+}
+
 /**
  * Highlight `code` with Shiki and return one HTML string per line.
  * Each token is wrapped in `<span style="color:…">…</span>`.
@@ -160,6 +170,7 @@ export async function highlightLines(code: string, lang: string): Promise<string
     lang: effectiveLang,
     theme: activeTheme(),
   });
+  warm = true;
 
   return tokens.map((line) =>
     line

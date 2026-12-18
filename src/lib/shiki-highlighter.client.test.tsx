@@ -18,15 +18,22 @@ vi.mock('shiki', async (importOriginal) => {
 type Module = typeof import('./shiki-highlighter');
 let highlightLines: Module['highlightLines'];
 let detectLang: Module['detectLang'];
+let isHighlighterWarm: Module['isHighlighterWarm'];
 
 // A fresh module per test, so no test sees grammars an earlier one loaded.
 beforeEach(async () => {
   vi.resetModules();
   created.length = 0;
-  ({ detectLang, highlightLines } = await import('./shiki-highlighter'));
+  ({ detectLang, highlightLines, isHighlighterWarm } = await import('./shiki-highlighter'));
 });
 
 describe('highlightLines', () => {
+  it('reports the highlighter warm only after it has highlighted code', async () => {
+    expect(isHighlighterWarm()).toBe(false);
+    await highlightLines('{"a": 1}', 'json');
+    expect(isHighlighterWarm()).toBe(true);
+  });
+
   it('loads only the grammar a block needs, not every supported language', async () => {
     await highlightLines('{"a": 1}', 'json');
     const loaded = created[0]?.getLoadedLanguages() ?? [];
