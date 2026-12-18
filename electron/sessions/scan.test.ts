@@ -221,6 +221,8 @@ describe('listSessionsForCwd', () => {
     expect((await scan())[0]?.title).toBe('Second');
   });
 
+  // ~3,000 sequential file operations: ~2s on an idle machine, past the 5s
+  // default when the full suite saturates the CPU.
   it('bounds both caches and reuses records and titles that remain cached', async () => {
     await Promise.all(
       Array.from({ length: 801 }, (_, index) =>
@@ -239,7 +241,7 @@ describe('listSessionsForCwd', () => {
     open.mockClear();
     expect(await listSessionsForCwd(CWD, { ...options, maxCodexFiles: 1 })).toHaveLength(1);
     expect(open).not.toHaveBeenCalled();
-  });
+  }, 30_000);
 
   it('evicts stale records and titles when a transcript stat fails', async () => {
     const file = await writeCodex(CWD, ID_B, '01', [codexUserTurn('Original title')]);

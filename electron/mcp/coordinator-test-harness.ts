@@ -1,5 +1,5 @@
 import type { Notify } from '../ipc/notify.js';
-import { vi } from 'vitest';
+import { afterEach, vi } from 'vitest';
 import type { AgentHookEventPayload } from '../agent-hooks/status.js';
 
 export type BackendTaskFixture = {
@@ -423,9 +423,24 @@ export function resetCoordinatorMocks(): void {
 
 export async function setupCoordinatorHarness(options: CoordinatorHarnessOptions = {}) {
   resetCoordinatorMocks();
-  const { Coordinator } = await import('./coordinator.js');
-  const coordinator = new Coordinator();
+  const { Coordinator: RealCoordinator } = await import('./coordinator.js');
+  const coordinator = new RealCoordinator();
   registerDefaultCoordinator(coordinator, options);
+  // A test's coordinator outlives it: real-time prompt delivery timers and
+  // in-flight Enter writes fire later, under load inside a later test, and hit
+  // the shared writeToAgent mock. Disabling orchestration cancels both.
+  const live = new Set<InstanceType<typeof RealCoordinator>>();
+  const Coordinator = new Proxy(RealCoordinator, {
+    construct(target, args) {
+      const instance = Reflect.construct(target, args) as InstanceType<typeof RealCoordinator>;
+      live.add(instance);
+      return instance;
+    },
+  });
+  afterEach(() => {
+    for (const instance of live) instance.setOrchestrationEnabled(false);
+    live.clear();
+  });
   return {
     Coordinator,
     coordinator,
