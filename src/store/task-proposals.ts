@@ -8,6 +8,7 @@
 
 import { quotableText } from '../../electron/shared/memory';
 import { isKanbanAgentTaskId } from '../../electron/shared/project-page-agents';
+import { stripPermissionBypassArgs } from '../../electron/shared/skip-permissions';
 import type {
   TaskProposalRequest,
   TaskProposalResult,
@@ -37,6 +38,7 @@ import {
 } from './task-suggestions';
 import { createTask } from './tasks';
 import { DEFAULT_MODEL_CHOICE, reviewerWithModel, type ModelChoice } from '../lib/agent-handoff';
+import type { AgentDef } from '../ipc/types';
 import type { Project, Task } from './types';
 
 function ownTask(taskId: string): Task | undefined {
@@ -196,9 +198,16 @@ export async function createTaskForAgent(
   const project = projectForTask(creator, request.projectId);
   const agentDef = creator.agentIds[0] ? store.agents[creator.agentIds[0]]?.def : undefined;
   if (!agentDef) throw new Error('Creating agent not found');
+  // Outside the creator's project, a bypass flag configured on the agent itself
+  // would skip the prompts all the same.
+  const ownProject = project.id === creator.projectId;
   const taskId = await createTask({
     name: request.name,
-    agentDef: reviewerWithModel(agentDef, request.model?.model ?? '', request.model?.effort ?? ''),
+    agentDef: reviewerWithModel(
+      ownProject ? agentDef : withoutBypassArgs(agentDef),
+      request.model?.model ?? '',
+      request.model?.effort ?? '',
+    ),
     projectId: project.id,
     ...(await newTaskGitDefaults(project)),
     initialPrompt: request.prompt,
@@ -206,7 +215,7 @@ export async function createTaskForAgent(
     // user allowed it, and may not start work outside its own container. That
     // allowance covers the creator's project; another project never opted in, so
     // a task there always starts with permission prompts on.
-    skipPermissions: project.id === creator.projectId && creator.propagateSkipPermissions === true,
+    skipPermissions: ownProject && creator.propagateSkipPermissions === true,
     dockerMode: creator.dockerMode,
     dockerSource: creator.dockerSource,
     dockerImage: creator.dockerImage,
@@ -224,6 +233,16 @@ export async function createTaskForAgent(
       project.id,
     );
   return taskId;
+}
+
+function withoutBypassArgs(def: AgentDef): AgentDef {
+  return {
+    ...def,
+    args: stripPermissionBypassArgs(def.command, def.args),
+    resume_args: stripPermissionBypassArgs(def.command, def.resume_args),
+    // Flags the user added to the creator's pane through "Resume with flags…".
+    ...(def.extra_args && { extra_args: stripPermissionBypassArgs(def.command, def.extra_args) }),
+  };
 }
 
 // Apart from the started task's own reports, so a turn ending right after does not replace it.

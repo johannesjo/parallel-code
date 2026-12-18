@@ -32,6 +32,7 @@ import { store, setStore } from './core';
 import type { Agent, Project, Task } from './types';
 import {
   answerTaskProposalRequest,
+  createTaskForAgent,
   dismissTaskProposal,
   markSuggestionStarted,
   proposalCreatorFor,
@@ -368,5 +369,36 @@ describe('answering', () => {
     // Recorded once: a second start is not news.
     markSuggestionStarted(CHAT, proposalId, 't5');
     expect(mockReport).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('createTaskForAgent', () => {
+  // The creator may hand on skipped prompts, as the user allowed for its own project.
+  function bypassingCreator(): Task {
+    setStore('projects', [
+      { id: 'p1', path: '/repo', name: 'One' } as Project,
+      { id: 'p2', path: '/other', name: 'Two', isGitRepo: true } as Project,
+    ]);
+    setStore('tasks', CHAT, 'propagateSkipPermissions', true);
+    return store.tasks[CHAT];
+  }
+
+  // A bypass flag configured on the agent itself would skip the prompts all the same.
+  it('drops bypass flags from the agent’s own args for another project only', async () => {
+    const creator = bypassingCreator();
+    setStore('agents', 'agent-chat', 'def', {
+      args: ['--dangerously-skip-permissions', '--verbose'],
+      resume_args: ['--resume', '--dangerously-skip-permissions'],
+      // Set by "Resume with flags…" on this pane only.
+      extra_args: ['--dangerously-skip-permissions', '--debug'],
+    });
+    await createTaskForAgent(creator, { name: 'Other', prompt: 'Do it.', projectId: 'p2' });
+    await createTaskForAgent(creator, { name: 'Own', prompt: 'Do it.' });
+    const [other, own] = mockCreateTask.mock.calls.map((call) => call[0].agentDef);
+    expect(other.args).toEqual(['--verbose']);
+    expect(other.resume_args).toEqual(['--resume']);
+    expect(other.extra_args).toEqual(['--debug']);
+    expect(own.args).toEqual(['--dangerously-skip-permissions', '--verbose']);
+    expect(own.extra_args).toEqual(['--dangerously-skip-permissions', '--debug']);
   });
 });
