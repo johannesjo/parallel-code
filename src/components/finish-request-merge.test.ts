@@ -37,7 +37,7 @@ vi.mock('../store/tasks', async (original) => ({
 vi.mock('../store/kanban', () => ({ advanceKanbanCard: vi.fn(async () => undefined) }));
 vi.mock('./close-after-pr-merge', () => ({ closeIfMergedClean: mocks.closeIfMergedClean }));
 
-const { setStore } = await import('../store/core');
+const { setStore, store } = await import('../store/core');
 const { finishRequest, finishRuntime } = await import('../store/finish-request-state');
 const { mergeFinishRequest } = await import('./finish-request-merge');
 
@@ -109,6 +109,24 @@ describe('mergeFinishRequest locally', () => {
     expect(finishRequest('t1')).toBeUndefined();
   });
 
+  it('keeps the task open when the project does not close tasks on merge', async () => {
+    setStore('projects', 0, 'closeTaskOnMerge', false);
+    await mergeFinishRequest('t1', true);
+    expect(mocks.mergeTask).toHaveBeenCalledWith('t1', {
+      cleanup: false,
+      allowDirtyTarget: false,
+    });
+  });
+
+  it('keeps the branch, and so the task, when the project keeps branches on close', async () => {
+    setStore('projects', 0, 'deleteBranchOnClose', false);
+    await mergeFinishRequest('t1');
+    expect(mocks.mergeTask).toHaveBeenCalledWith('t1', {
+      cleanup: false,
+      allowDirtyTarget: false,
+    });
+  });
+
   it('reminds the user of the issues to close by hand once merged', async () => {
     setStore('tasks', 't1', 'finishRequest', { ...request(), closes: [12, 13] });
     await mergeFinishRequest('t1');
@@ -145,6 +163,16 @@ describe('mergeFinishRequest through a pull request', () => {
       expect.objectContaining({ id: 't1' }),
       SHA,
     );
+  });
+
+  it('leaves the task open after the PR merges when the project does not close on merge', async () => {
+    setStore('projects', 0, 'closeTaskOnMerge', false);
+    setStore('pendingAction', null);
+    mocks.getPullRequestDetails.mockResolvedValue(pr());
+    await mergeFinishRequest('t1');
+    expect(mocks.mergePullRequestForTask).toHaveBeenCalled();
+    expect(mocks.closeIfMergedClean).not.toHaveBeenCalled();
+    expect(store.pendingAction).toBeNull();
   });
 
   it('refuses a PR at another commit than the one requested', async () => {

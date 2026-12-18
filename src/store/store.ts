@@ -2,6 +2,8 @@
 export { store } from './core';
 export {
   getProject,
+  closesTaskOnMerge,
+  cleansUpOnMerge,
   addProject,
   removeProject,
   updateProject,

@@ -100,6 +100,7 @@ vi.mock('../store/store', async () => {
   return {
     store,
     getProject: () => projectStub.value,
+    cleansUpOnMerge: () => true,
     isPanelFocused: () => false,
     openCanvasReasoning: vi.fn(),
     openCanvasMindMap: vi.fn(),

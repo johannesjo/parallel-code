@@ -135,6 +135,11 @@ export interface Project {
   /** Plain prefix ("task") or full pattern with {name}, {date}, {id}; default "task". */
   branchPrefix?: string;
   deleteBranchOnClose?: boolean; // default true if unset
+  /**
+   * Merging a task also closes it; default true if unset. Where deleteBranchOnClose is off,
+   * a PR merge closes the task and keeps the branch, but a local merge leaves the task open.
+   */
+  closeTaskOnMerge?: boolean;
   defaultGitIsolation?: GitIsolationMode;
   defaultBaseBranch?: string;
   /** New tasks branch from the local base as is. Unset: the app fetches the
