@@ -12,6 +12,7 @@ import { startFinishRequestWatcher } from './finish-request-watcher';
 import { requestFinish } from '../store/finish-requests';
 import * as ipc from '../lib/ipc';
 import * as verification from '../store/verification';
+import { clearAgentActivity, markAgentBusy } from '../store/taskStatus';
 
 const mocks = vi.hoisted(() => ({ mergeFinishRequest: vi.fn(), sendPrompt: vi.fn() }));
 vi.mock('./finish-request-merge', () => ({ mergeFinishRequest: mocks.mergeFinishRequest }));
@@ -397,6 +398,76 @@ it('drops the ask once the agent’s new commit turns the request stale', () => 
   expect(button('Ask Codex to fix')).toBeDefined();
   setStore('taskGitStatus', 't1', { head_sha: 'fff9999eee8888', refreshedAt: 2 } as never);
   expect(button('Ask Codex to fix')).toBeUndefined();
+});
+
+it('says the agent works again once prompted after its request, until its turn ends', () => {
+  setStore('agents', 'a1', 'status', 'running');
+  onTestFinished(() => clearAgentActivity('a1'));
+  ask({ requestedAt: Date.parse('2026-12-18T15:37:00Z') });
+  setFinishRuntime('t1', { note: 'Merge stopped on conflicts in a.ts.', conflicts: true });
+  // Still in the turn that asked, started by a prompt before the request: the card stands.
+  setStore('tasks', 't1', 'lastInputAt', '2026-12-18T15:30:00Z');
+  markAgentBusy('a1');
+  expect(document.querySelector('.task-suggestion-label')?.textContent).toBe('Not merged yet');
+  expect(button('Ask Codex to fix')?.disabled).toBe(false);
+
+  // A prompt after the request (here "Ask to fix") starts new work.
+  setStore('tasks', 't1', 'lastInputAt', '2026-12-18T15:45:00Z');
+  expect(document.querySelector('.task-suggestion-label')?.textContent).toBe('Working again');
+  const status = document.querySelector('.task-suggestion-title');
+  expect(status?.textContent).toBe(
+    'Codex is working on this task again; it asks to finish again when done',
+  );
+  expect(status?.classList).not.toContain('finish-request-conflict');
+  // The stopped merge is history the agent is fixing, not an alarm.
+  const note = [...document.querySelectorAll('.task-suggestion-tldr')].find((p) =>
+    p.textContent?.includes('Merge stopped'),
+  );
+  expect(note?.className).toBe('task-suggestion-tldr');
+  expect(note?.getAttribute('role')).toBe('status');
+  expect(button('Ask Codex to fix')?.disabled).toBe(true);
+  // A stuck agent must not lock the user out: Finish still decides.
+  expect(button('Open Finish')?.disabled).toBe(false);
+
+  // Its turn ended without a new request: the old one is the user's to judge again.
+  clearAgentActivity('a1');
+  expect(document.querySelector('.task-suggestion-label')?.textContent).toBe('Not merged yet');
+  expect(button('Ask Codex to fix')?.disabled).toBe(false);
+});
+
+it('offers no one-click merge of a ready request while its agent works again', () => {
+  setStore('agents', 'a1', 'status', 'running');
+  onTestFinished(() => clearAgentActivity('a1'));
+  ask({ requestedAt: Date.parse('2026-12-18T15:37:00Z') });
+  expect(button('Merge')).toBeDefined();
+  setStore('tasks', 't1', 'lastInputAt', '2026-12-18T15:45:00Z');
+  markAgentBusy('a1');
+  expect(button('Merge')).toBeUndefined();
+  button('Open Finish')?.click();
+  expect(store.pendingAction).toEqual({ type: 'finish', taskId: 't1' });
+  expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+});
+
+it('still says an approved merge goes ahead by itself while the agent works again', () => {
+  setStore('agents', 'a1', 'status', 'running');
+  onTestFinished(() => clearAgentActivity('a1'));
+  ask({ requestedAt: Date.parse('2026-12-18T15:37:00Z'), userApproved: true });
+  setStore('tasks', 't1', 'lastInputAt', '2026-12-18T15:45:00Z');
+  markAgentBusy('a1');
+  expect(document.querySelector('.task-suggestion-title')?.textContent).toBe(
+    'Codex is working on this task again; it asks to finish again when done' +
+      ' · merges by itself once ready, as you asked',
+  );
+});
+
+it('keeps a running merge unclickable while the agent works again', () => {
+  setStore('agents', 'a1', 'status', 'running');
+  onTestFinished(() => clearAgentActivity('a1'));
+  ask({ requestedAt: Date.parse('2026-12-18T15:37:00Z') });
+  setFinishRuntime('t1', { merging: true });
+  setStore('tasks', 't1', 'lastInputAt', '2026-12-18T15:45:00Z');
+  markAgentBusy('a1');
+  expect(button('Merging…')?.disabled).toBe(true);
 });
 
 it('offers a PR instead of merging, through the task panel, until the task has one', () => {
