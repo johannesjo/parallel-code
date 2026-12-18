@@ -1,9 +1,14 @@
 import { createEffect, createSignal, on, onCleanup, onMount, type Accessor } from 'solid-js';
-import { fitsOneRow, type HeaderWidths } from './header-fit';
+import {
+  fitsOneRow,
+  ONE_ROW_BRANCH_NAME_MAX,
+  ONE_ROW_TITLE_MIN,
+  type HeaderWidths,
+} from './header-fit';
 
 /** The title row's grid gap, between the title and the branch bar. */
 const TITLE_GAP = 8;
-/** Clear space the branch bar keeps before the title actions; matches its `max-width` in `styles.css`. */
+/** Clear space the branch bar keeps before the title actions; matches the last grid column in `styles.css`. */
 const ACTIONS_GAP = 16;
 /** The title actions' inset from the row's end. */
 const ACTIONS_INSET = 8;
@@ -30,13 +35,31 @@ function measureHeader(stack: HTMLElement): HeaderWidths | null {
   // overflows; the text itself measures the same either way.
   const text = document.createRange();
   text.selectNodeContents(title);
-  const titleEnd = title.offsetLeft + text.getBoundingClientRect().width;
-  // The fill holds the branch bar's free width, so what is left is its content.
-  const branchWidth = branch.offsetWidth - fill.offsetWidth;
+  const titleWidth = Math.min(text.getBoundingClientRect().width, ONE_ROW_TITLE_MIN);
   return {
     available,
-    needed: titleEnd + TITLE_GAP + branchWidth + ACTIONS_GAP + actions.offsetWidth + ACTIONS_INSET,
+    needed:
+      title.offsetLeft +
+      titleWidth +
+      TITLE_GAP +
+      branchContentWidth(branch, fill) +
+      ACTIONS_GAP +
+      actions.offsetWidth +
+      ACTIONS_INSET,
   };
+}
+
+/**
+ * The branch bar's width in the title row. The fill holds the bar's free width,
+ * so what is left is its content; the branch name counts at most at the width
+ * the title row cuts it to.
+ */
+function branchContentWidth(branch: HTMLElement, fill: HTMLElement): number {
+  const name = branch.querySelector<HTMLElement>('.task-branch-name-label');
+  const nameExcess = name
+    ? name.offsetWidth - Math.min(name.scrollWidth, ONE_ROW_BRANCH_NAME_MAX)
+    : 0;
+  return branch.offsetWidth - fill.offsetWidth - nameExcess;
 }
 
 /**

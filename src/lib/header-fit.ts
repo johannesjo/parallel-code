@@ -10,10 +10,19 @@ export const ONE_ROW_SLACK = 24;
  */
 export const ONE_ROW_MIN_WIDTH = 760;
 
+/**
+ * Narrowest the title gets in one row, about 25 characters; the full title is
+ * in its tooltip. Below this the header goes back to two rows.
+ */
+export const ONE_ROW_TITLE_MIN = 210;
+
+/** Widest the branch name gets in one row, about 24 characters; matches `styles.css`. */
+export const ONE_ROW_BRANCH_NAME_MAX = 176;
+
 export interface HeaderWidths {
   /** Width of the title row. */
   available: number;
-  /** Width the title, the branch bar and the title actions need side by side. */
+  /** Width the title at its narrowest, the branch bar and the title actions need side by side. */
   needed: number;
 }
 

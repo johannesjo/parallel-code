@@ -105,6 +105,26 @@ it('keeps a place for the branch bar between the title and the actions', () => {
   expect(container.querySelector('.task-title-branch-slot')).toBe(slot);
 });
 
+it('names the full title first on hover, then the prompt it started from', () => {
+  setStore('tasks', 'one', {
+    name: 'Review older small fix PRs (#12173, #11543)',
+    savedInitialPrompt: 'Review each open small fix PR against its issue',
+  });
+  const title = container.querySelector<HTMLElement>('.task-title-bar > .editable-text');
+  expect(title?.title).toBe(
+    'Review older small fix PRs (#12173, #11543)\n\nReview each open small fix PR against its issue',
+  );
+});
+
+it('names the title once on hover when the prompt only repeats it', () => {
+  setStore('tasks', 'one', {
+    name: 'Fix the flaky login test',
+    savedInitialPrompt: '  Fix the flaky login test\n',
+  });
+  const title = container.querySelector<HTMLElement>('.task-title-bar > .editable-text');
+  expect(title?.title).toBe('Fix the flaky login test');
+});
+
 it('drags the column from the title, but not from the branch bar in its row', () => {
   container.dataset.taskId = 'one';
   setOneRow(true);

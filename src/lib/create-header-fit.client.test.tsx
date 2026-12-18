@@ -10,6 +10,8 @@ interface Layout {
   branch: number;
   fill: number;
   actions: number;
+  /** The branch name's full width; the branch bar's width above includes it. */
+  name?: number;
 }
 
 let layout: Layout;
@@ -23,7 +25,11 @@ function header(): HTMLDivElement {
   return stackEl;
 }
 
-function setWidth(selector: string, prop: 'clientWidth' | 'offsetWidth', read: () => number) {
+function setWidth(
+  selector: string,
+  prop: 'clientWidth' | 'offsetWidth' | 'scrollWidth',
+  read: () => number,
+) {
   const el = header().querySelector(selector);
   if (!el) throw new Error(`missing ${selector}`);
   Object.defineProperty(el, prop, { configurable: true, get: read });
@@ -45,6 +51,7 @@ function Header() {
       </div>
       <div class="task-branch-row">
         <div class="task-branch-info-bar">
+          <span class="task-branch-name-label" />
           <span class="task-branch-fill" />
         </div>
       </div>
@@ -59,6 +66,9 @@ function mount(widths: Layout) {
   setWidth('.task-branch-info-bar', 'offsetWidth', () => layout.branch);
   setWidth('.task-branch-fill', 'offsetWidth', () => layout.fill);
   setWidth('.task-title-actions', 'offsetWidth', () => layout.actions);
+  // Two rows: the name shows whole, so its box is as wide as its text.
+  setWidth('.task-branch-name-label', 'offsetWidth', () => layout.name ?? 0);
+  setWidth('.task-branch-name-label', 'scrollWidth', () => layout.name ?? 0);
   resize();
 }
 
@@ -89,7 +99,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// Needed width = title + 8 + (branch - fill) + 16 + actions + 8.
+// Needed width = min(title, 210) + 8 + (branch - fill) + 16 + actions + 8, with
+// the branch name counting at most 176 of the branch bar's width.
 it('moves the branch bar into the title row when everything fits', () => {
   // 200 + 8 + 400 + 16 + 300 + 8 = 932, with 24 to spare in 1000.
   mount({ bar: 1000, title: 200, branch: 1000, fill: 600, actions: 300 });
@@ -98,10 +109,23 @@ it('moves the branch bar into the title row when everything fits', () => {
 });
 
 it('keeps the branch bar in its own row when the content is too wide', () => {
-  // 500 + 8 + 400 + 16 + 300 + 8 = 1232 in 1000.
-  mount({ bar: 1000, title: 500, branch: 1000, fill: 600, actions: 300 });
+  // 210 + 8 + 500 + 16 + 300 + 8 = 1042 in 1000.
+  mount({ bar: 1000, title: 500, branch: 1000, fill: 500, actions: 300 });
   expect(branchParent()).toBe('task-branch-row');
   expect(header().dataset.oneRow).toBeUndefined();
+});
+
+it('lets a long title give way so the header fits in one row', () => {
+  // The 500px title counts as 210: 210 + 8 + 400 + 16 + 300 + 8 = 942, plus 24 to spare.
+  mount({ bar: 1000, title: 500, branch: 1000, fill: 600, actions: 300 });
+  expect(branchParent()).toBe('task-title-branch-slot');
+});
+
+it('counts a long branch name at the width the title row cuts it to', () => {
+  // Branch bar content 700 with a 400px name, counted as 476:
+  // 200 + 8 + 476 + 16 + 300 + 8 = 1008, plus 24 to spare in 1100.
+  mount({ bar: 1100, title: 200, branch: 1000, fill: 300, actions: 300, name: 400 });
+  expect(branchParent()).toBe('task-title-branch-slot');
 });
 
 it('keeps two rows in a narrow column even when the content would fit', () => {
@@ -124,8 +148,10 @@ it('returns the same branch bar to its own row when the column shrinks', () => {
 });
 
 it('goes back to two rows when a rename makes the title too long', async () => {
-  mount({ bar: 1000, title: 200, branch: 1000, fill: 600, actions: 300 });
-  layout = { ...layout, title: 400 };
+  // 100 + 8 + 500 + 16 + 300 + 8 = 932 fits; at 200 the title makes it 1032.
+  mount({ bar: 1000, title: 100, branch: 1000, fill: 500, actions: 300 });
+  expect(branchParent()).toBe('task-title-branch-slot');
+  layout = { ...layout, title: 200 };
   setTitle('Fix the sync for accounts that changed their email twice');
   await Promise.resolve();
   expect(branchParent()).toBe('task-branch-row');

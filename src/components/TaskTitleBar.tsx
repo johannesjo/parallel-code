@@ -39,6 +39,11 @@ interface TaskTitleBarProps {
 export function TaskTitleBar(props: TaskTitleBarProps) {
   // The board covers focus mode; from its side panel the button enters it.
   const focusShown = () => store.focusMode && !store.boardView;
+  // The title first: a one-row header can cut it to about 25 characters.
+  const titleTooltip = () => {
+    const prompt = props.task.savedInitialPrompt?.trim();
+    return prompt && prompt !== titleLabel() ? `${titleLabel()}\n\n${prompt}` : titleLabel();
+  };
   const titleLabel = () => {
     const initialPrompt = props.task.savedInitialPrompt?.trim();
     if (
@@ -95,7 +100,7 @@ export function TaskTitleBar(props: TaskTitleBarProps) {
         value={titleLabel()}
         onCommit={(v) => updateTaskName(props.task.id, v)}
         class="editable-text"
-        title={props.task.savedInitialPrompt || titleLabel()}
+        title={titleTooltip()}
         ref={(h) => props.onTitleEditRef(h)}
       />
       {/* Holds the branch bar while the header is one row. The task panel moves
