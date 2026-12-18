@@ -1,7 +1,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { DEMO_DIR, launchShowcaseApp } from '../electron-app';
+import { DEMO_DIR } from '../demo-dir';
+import { launchShowcaseApp } from '../electron-app';
 import { addSecondProject } from '../viz-second-project';
 
 const OUT = path.join(import.meta.dirname, '..', '..', '..', '.tmp', 'showcase');
