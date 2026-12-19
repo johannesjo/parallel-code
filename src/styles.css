@@ -5157,6 +5157,31 @@ html[data-look='islands-light'] .window-title-icon {
   white-space: nowrap;
 }
 
+/* The single collapsed pill has no sibling pills beside it, so it widens past
+   180px to keep the active name readable beside the counter and attention hint,
+   clipping safely at very narrow widths. */
+.focus-mode-task-indicator-compact {
+  max-width: min(360px, 100%);
+  overflow: hidden;
+}
+
+/* The compact pill's counter must never shrink or wrap: as a bare text node
+   it would wrap under flex shrink once a long name pushes the pill to its
+   cap (#212). flex:none keeps it one line; the name ellipsizes first. */
+.focus-mode-task-indicator-count {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* Other tasks blocked on input or failed are the one state the compact pill
+   must not hide (#212), so their count pins like the counter and takes the
+   warning hue reserved for "needs you"; the name ellipsizes first instead. */
+.focus-mode-task-indicator-attention {
+  flex: none;
+  white-space: nowrap;
+  color: var(--warning);
+}
+
 .focus-mode-task-indicator:hover {
   opacity: 1;
   color: var(--fg);
