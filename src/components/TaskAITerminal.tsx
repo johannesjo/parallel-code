@@ -34,6 +34,7 @@ import { isAgentSuspended } from '../store/agent-suspend';
 import { warn as logWarn } from '../lib/log';
 import { AgentHandoffComposer } from './AgentHandoffComposer';
 import { isSupportedDelegationAgent } from '../store/delegation';
+import { DRAFT_OPEN_MESSAGE, openNewTaskDraft } from '../store/navigation';
 import { InfoBar } from './InfoBar';
 import { PromptHistory } from './PromptHistory';
 import { TerminalView } from './TerminalView';
@@ -118,6 +119,10 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
       );
     });
   const canHandoff = (id: string) => store.mcpOrchestrationEnabled && handoffAgents().includes(id);
+  function startTaskFromSelection(selection: string) {
+    const opened = openNewTaskDraft({ prompt: selection, projectId: props.task.projectId });
+    if (!opened) showNotification(DRAFT_OPEN_MESSAGE);
+  }
   createEffect(() => {
     const key = `${props.task.id}:second-opinion`;
     const open = () => {
@@ -592,6 +597,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                 onReview={props.onReview}
                 onOpenTour={props.onOpenTour}
                 onCardsPlace={setChatCardsPlace}
+                onNewTaskFromSelection={startTaskFromSelection}
                 onSendSelection={
                   canHandoff(agentId) && !handoff()
                     ? (selection, recipientAgentId) =>
@@ -756,6 +762,7 @@ function exitBadgeLabel(agent: Agent): string {
 
 function AgentTerminalPane(props: {
   onSendSelection?: (text: string, recipientAgentId?: string) => void;
+  onNewTaskFromSelection?: (text: string) => void;
   onSecondOpinion?: () => void;
   handoffRecipients: { id: string; label: string }[];
   task: Task;
@@ -963,6 +970,7 @@ function AgentTerminalPane(props: {
                   <TerminalView
                     taskId={props.task.id}
                     onSendSelection={props.onSendSelection}
+                    onNewTaskFromSelection={props.onNewTaskFromSelection}
                     onSecondOpinion={props.onSecondOpinion}
                     handoffRecipients={props.handoffRecipients}
                     agentId={a().id}
