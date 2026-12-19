@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
 import type { ElectronApplication } from '@playwright/test';
-import { DEMO_DIR } from './electron-app';
+import { DEMO_DIR } from './demo-dir';
 
 type CheckBucket = 'pass' | 'fail' | 'pending';
 

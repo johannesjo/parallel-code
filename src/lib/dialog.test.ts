@@ -20,7 +20,7 @@ describe('choice', () => {
     const result = await choice('Pick one', {
       title: 'Closing',
       kind: 'warning',
-      buttons: ['Kill & Quit', 'Keep in Background', 'Cancel'],
+      buttons: ['Kill & quit', 'Keep in background', 'Cancel'],
       defaultId: 2,
       cancelId: 2,
     });
@@ -29,7 +29,7 @@ describe('choice', () => {
       message: 'Pick one',
       title: 'Closing',
       kind: 'warning',
-      buttons: ['Kill & Quit', 'Keep in Background', 'Cancel'],
+      buttons: ['Kill & quit', 'Keep in background', 'Cancel'],
       defaultId: 2,
       cancelId: 2,
     });

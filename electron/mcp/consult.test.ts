@@ -41,6 +41,7 @@ describe('ConsultService', () => {
     const { run, send } = take(runs, consultId);
     expect(run).toEqual({
       requestId: 'c1',
+      taskId: 't1',
       prompt: 'Is this right?',
       provider: 'codex',
       cwd: '/work/tree',
@@ -150,6 +151,7 @@ describe('ConsultService', () => {
     const { consultId } = await service.start(caller, ask());
     expect(take(runs, consultId).run).toEqual({
       requestId: 'c1',
+      taskId: 't1',
       prompt: 'Is this right?',
       provider: 'claude',
       cwd: '/repo',

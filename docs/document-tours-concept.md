@@ -52,7 +52,7 @@ Built, for Markdown documents and whole HTML pages:
   and a passage marked unclear.
 - **Improve the document**, which hands the ticked notes to the existing Rewrite composer. The
   changes come back through the existing review of proposals.
-- The same tour in a task, for its plan and for a Markdown document on its canvas. **Take Tour**
+- The same tour in a task, for its plan and for a Markdown document on its canvas. **Take tour**
   opens the text in a read-only view for the tour to play on, and **Improve the document** puts
   the notes into the task's prompt, for its agent.
 

@@ -1,5 +1,5 @@
 // The "Start in Parallel Code" flow: a link parked in the main process opens a
-// pre-filled New Task form, and the task created from it is linked back.
+// pre-filled New task form, and the task created from it is linked back.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
@@ -85,7 +85,7 @@ describe('open a Super Productivity task in Parallel Code', () => {
     dismissSpBanner();
   });
 
-  it('pre-fills the New Task form with title, notes, issue link and matched project', async () => {
+  it('pre-fills the New task form with title, notes, issue link and matched project', async () => {
     stop = startSpOpenListener();
     await vi.waitFor(() => expect(store.showNewTaskPanel).toBe(true));
     expect(store.newTaskPrefillPrompt).toEqual({

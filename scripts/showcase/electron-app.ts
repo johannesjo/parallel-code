@@ -14,6 +14,7 @@ import {
   type Page,
 } from '@playwright/test';
 import { chatScriptDir } from './chats';
+import { claimDemoDir } from './demo-dir';
 import { type DemoWorkspaceOptions, seedDemoWorkspace } from './demo-workspace';
 import { FORECAST_TOUR } from './transcripts';
 import { recorderLaunchArgs, startRecording } from './video-kit/recorder';
@@ -263,43 +264,6 @@ const startApp = async (page: Page, app: ElectronApplication, size: WindowSize):
   await expect(page.getByText('weather-app').first(), 'seeded state.json not loaded').toBeVisible();
 };
 
-// A fixed, short path: the app shows worktree paths, and a random temp name
-// would end up in every screenshot. The marker proves a leftover is ours, and
-// holds the pid of the run that owns it.
-export const DEMO_DIR = path.join(os.tmpdir(), 'pc-demo');
-const DEMO_MARKER = '.parallel-code-showcase';
-
-const isAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM: the process exists but belongs to another user.
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-};
-
-const createDemoDir = (): string => {
-  const marker = path.join(DEMO_DIR, DEMO_MARKER);
-  if (fs.existsSync(DEMO_DIR)) {
-    if (!fs.existsSync(marker)) {
-      throw new Error(`${DEMO_DIR} exists and is not a showcase run's; move it away first`);
-    }
-    const owner = Number(fs.readFileSync(marker, 'utf8'));
-    if (Number.isInteger(owner) && owner > 0 && isAlive(owner)) {
-      throw new Error(
-        `${DEMO_DIR} belongs to a showcase run that is still running (pid ${owner}); ` +
-          'wait for it, or delete the directory if that process is not a showcase run',
-      );
-    }
-    // Left behind by a run that crashed before cleaning up.
-    fs.rmSync(DEMO_DIR, { recursive: true, force: true });
-  }
-  fs.mkdirSync(DEMO_DIR);
-  fs.writeFileSync(marker, String(process.pid));
-  return DEMO_DIR;
-};
-
 /**
  * Starts `dist-electron/main.js` (build it first) with a fresh profile and a
  * window sized for `VIDEO_SIZE` recordings. `withTasks` restores three demo
@@ -327,8 +291,7 @@ export const launchShowcaseApp = async (
   ) {
     throw new Error('withTasks, board and tasks cannot be combined with realAgents: ["claude"]');
   }
-  const dir = createDemoDir();
-  const removeDir = (): void => fs.rmSync(dir, { recursive: true, force: true });
+  const { dir, remove: removeDir } = await claimDemoDir();
   let app: ElectronApplication | undefined;
   try {
     const home = path.join(dir, 'home');
@@ -342,8 +305,11 @@ export const launchShowcaseApp = async (
     app = await launchElectron(env, window.deviceScaleFactor);
     return await runHandle({ app, env, statePath: statePathIn(home), removeDir, window });
   } catch (error) {
-    await app?.close();
-    removeDir();
+    try {
+      await app?.close();
+    } finally {
+      removeDir();
+    }
     throw error;
   }
 };
@@ -425,7 +391,12 @@ const runHandle = async (context: RunContext): Promise<ShowcaseApp> => {
       try {
         return await runHandle({ ...context, app: next });
       } catch (error) {
-        await next.close();
+        // No handle comes back to close, so free the demo directory here.
+        try {
+          await next.close();
+        } finally {
+          removeDir();
+        }
         throw error;
       }
     },

@@ -6,6 +6,9 @@ import {
   store,
 } from '../store/store';
 import { openItemName, openPanelOrder } from '../store/navigation';
+import { DOCUMENT_AGENT_TASK_PREFIX } from '../../electron/shared/project-page-agents';
+import { isDocumentAgentTaskId } from '../documents/task-id';
+import { DocStatusGlyph, heldDocState } from './DocStatusGlyph';
 import { StatusDot } from './StatusDot';
 
 /** Title-bar switcher: one named pill per open item. The active pill is
@@ -15,7 +18,10 @@ export function FocusModeTaskIndicators() {
   const items = () =>
     openPanelOrder().map((id) => ({
       id,
-      isTask: Boolean(store.tasks[id]),
+      isTask: Boolean(store.tasks[id]) && !isDocumentAgentTaskId(id),
+      documentProjectId: isDocumentAgentTaskId(id)
+        ? id.slice(DOCUMENT_AGENT_TASK_PREFIX.length)
+        : undefined,
       name: openItemName(id),
     }));
 
@@ -36,6 +42,9 @@ export function FocusModeTaskIndicators() {
                 aria-label={isActive() ? `${item.name}, current item` : `Switch to ${item.name}`}
                 aria-current={isActive() ? 'true' : undefined}
               >
+                <Show when={item.documentProjectId}>
+                  {(projectId) => <DocStatusGlyph state={heldDocState(projectId())} />}
+                </Show>
                 <Show when={item.isTask}>
                   <StatusDot
                     status={getTaskDotStatus(item.id)}

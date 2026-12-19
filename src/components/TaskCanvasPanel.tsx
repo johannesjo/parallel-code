@@ -30,7 +30,7 @@ import { useFocusRegistration } from '../lib/focus-registration';
 import { openFileInEditor } from '../lib/shell';
 import { store } from '../store/core';
 import { editAsDocument as openAsDocument } from '../documents/store';
-import { joinFolderPath } from '../documents/add-project-plan';
+import { joinFolderPath } from '../lib/path';
 import { errMessage } from '../lib/log';
 import type { CanvasTab, Task } from '../store/types';
 import {
@@ -58,7 +58,7 @@ interface TaskCanvasPanelProps {
   isActive: boolean;
   reasoning?: JSX.Element;
   mindmap?: JSX.Element;
-  /** Both present: open documents get a Take Tour button in the strip. */
+  /** Both present: open documents get a Take tour button in the strip. */
   understanding?: UnderstandingTourController;
   onTakeTour?: (path: string) => void;
 }
@@ -124,9 +124,11 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
 
   // Ask for a file only while empty; a concrete tab opened by an agent or user
   // dismisses a picker left open from the panel's initially empty state.
+  // Every task mounts this panel, its column mostly hidden, and the picker
+  // reads the task's files with git: ask only once the column shows.
   createEffect(() => {
     active();
-    setPickerOpen(tabs().length === 0);
+    setPickerOpen(tabs().length === 0 && !!props.task.canvasOpen);
   });
 
   const setDirty = (key: string, dirty: boolean) =>
@@ -237,7 +239,7 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
 
   /** The task's worktree is a code checkout, so the document opens as a quick edit. */
   function editAsDocument(path: string): void {
-    openAsDocument(joinFolderPath(props.task.worktreePath, path));
+    openAsDocument(joinFolderPath(props.task.worktreePath, path), props.task.id);
   }
 
   function openFullscreenEditor(path: string): void {

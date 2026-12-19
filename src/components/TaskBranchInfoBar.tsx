@@ -122,10 +122,16 @@ interface TaskBranchInfoBarProps {
   onOpenPullRequest?: (prUrl: string) => void;
   /** Opens the finish dialog; without it there is no Merge shortcut. */
   onFinish?: () => void;
-  /** Attention items placed right after the project, ahead of the PR and branch. */
-  afterProject?: JSX.Element;
+  /**
+   * Attention items after the row's free space: before the routine ones in
+   * their own row, last in the title row. Space they keep while hidden then
+   * reads as free space, not as a gap mid-row.
+   */
+  attention?: JSX.Element;
   /** Routine items closing the row; the first to be cut when the column is narrow. */
   trailing?: JSX.Element;
+  /** The bar sits in the title row, as wide as its content, instead of filling a row of its own. */
+  inline?: boolean;
 }
 
 export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
@@ -134,9 +140,15 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
   const [confirmRemove, setConfirmRemove] = createSignal<string | null>(null);
   // Keep project color separate from the status indicators above the bar. A
   // project icon carries the color itself, so it replaces the stripe.
-  const projectStripe = () => {
+  const stripeColor = () => {
     const p = project();
-    return p?.color && !p.icon ? { 'border-left': `3px solid ${p.color}` } : undefined;
+    return p?.color && !p.icon ? p.color : undefined;
+  };
+  // In the title row a full-height stripe would read as a divider after the
+  // title, so a short mark carries the color there.
+  const projectStripe = () => {
+    const color = stripeColor();
+    return color && !props.inline ? { 'border-left': `3px solid ${color}` } : undefined;
   };
   const mod = isMac ? 'Cmd' : 'Ctrl';
   const isPrUrl = (url: string | undefined): boolean => {
@@ -215,11 +227,34 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
     }
   };
 
+  const folderButton = () => (
+    <button
+      type="button"
+      class="task-branch-info-button task-branch-path"
+      title={worktreeTitle()}
+      onClick={handleOpenInEditor}
+      // The branch already names the worktree; the full path is in the tooltip.
+      aria-label={`Worktree folder: ${abbreviateHomePath(props.task.worktreePath)}`}
+      style={{ ...infoBarBtnStyle, opacity: 0.6 }}
+    >
+      <FolderIcon size={12} style={{ 'flex-shrink': '0' }} />
+    </button>
+  );
+
   return (
     <InfoBar
-      class={`task-branch-info-bar${codeProjects().length === 1 ? ' task-branch-info-bar--single-project' : ''}`}
+      class={`task-branch-info-bar${codeProjects().length === 1 ? ' task-branch-info-bar--single-project' : ''}${props.inline ? ' task-branch-info-bar--inline' : ''}`}
       style={projectStripe()}
     >
+      <Show when={props.inline && stripeColor()}>
+        {(color) => (
+          <span
+            class="task-branch-project-mark"
+            aria-hidden="true"
+            style={{ background: color() }}
+          />
+        )}
+      </Show>
       <Show when={project()}>
         {(p) => (
           <>
@@ -262,7 +297,6 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
         )}
       </Show>
       <RemoveProjectConfirm projectId={confirmRemove()} onDone={() => setConfirmRemove(null)} />
-      {props.afterProject}
       <Show when={prLinkUrl()}>
         {(url) => {
           const pr = () => getPrChecks(props.task.id);
@@ -353,13 +387,14 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
           </button>
         )}
       </Show>
-      <Show when={props.task.gitIsolation !== 'none'}>
+      <Show when={props.task.gitIsolation !== 'none'} fallback={folderButton()}>
         <button
           type="button"
           class="task-branch-info-button task-branch-name"
-          title={editorTitle()}
+          // The title row cuts a long name short; the tooltip keeps it whole.
+          title={`${props.task.branchName}\n${editorTitle()}`}
           onClick={handleOpenInEditor}
-          style={{ ...infoBarBtnStyle, 'margin-right': '12px' }}
+          style={infoBarBtnStyle}
         >
           <GitBranchIcon size={12} style={{ 'flex-shrink': '0' }} />
           <Show when={props.task.gitIsolation !== 'direct'}>
@@ -371,6 +406,8 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
             </span>
           </Show>
         </button>
+        {/* Beside the branch it opens, so it reads as part of it. */}
+        {folderButton()}
         <Show when={originSync(store.taskGitStatus[props.task.id])}>
           {(sync) => (
             <span
@@ -415,17 +452,6 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
           </span>
         )}
       </Show>
-      <button
-        type="button"
-        class="task-branch-info-button task-branch-path"
-        title={worktreeTitle()}
-        onClick={handleOpenInEditor}
-        // The branch already names the worktree; the full path is in the tooltip.
-        aria-label={`Worktree folder: ${abbreviateHomePath(props.task.worktreePath)}`}
-        style={{ ...infoBarBtnStyle, opacity: 0.6 }}
-      >
-        <FolderIcon size={12} style={{ 'flex-shrink': '0' }} />
-      </button>
       <Show when={props.task.externalWorktree}>
         <span
           class="task-branch-existing-worktree"
@@ -438,6 +464,9 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
           Existing worktree
         </span>
       </Show>
+      {/* Takes the row's free width, which the header measures to tell whether the bar fits in the title row. */}
+      <span class="task-branch-fill" aria-hidden="true" />
+      {props.attention}
       {props.trailing}
       <Show when={!hasShellToolbar(props.task)}>
         {/* Stands in for the shell toolbar the stacked view drops while it is empty. */}

@@ -66,9 +66,14 @@ it('groups agent orchestration and child update controls in the Agents tab', () 
   expect(document.querySelector('#settings-panel-agents')?.textContent).not.toContain(
     'Coordinator mode',
   );
+  selectTab('AI assist');
+  expect(document.querySelector('#settings-panel-ai')?.textContent).toContain('Voice tours');
   selectTab('Experimental');
   expect(document.querySelector('#settings-panel-experimental')?.textContent).toContain(
     'Document workspaces',
+  );
+  expect(document.querySelector('#settings-panel-experimental')?.textContent).not.toContain(
+    'Voice tours',
   );
   expect(document.querySelector('#settings-panel-experimental')?.textContent).not.toContain(
     'Coordinator mode',

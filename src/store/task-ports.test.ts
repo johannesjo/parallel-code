@@ -23,7 +23,7 @@ describe('task port blocks', () => {
   });
 
   it('adds nothing for a terminal outside any task', () => {
-    expect(taskPortEnv('arena-player')).toEqual({});
-    expect(ensureTaskPortBase('arena-player')).toBeUndefined();
+    expect(taskPortEnv('outside-any-task')).toEqual({});
+    expect(ensureTaskPortBase('outside-any-task')).toBeUndefined();
   });
 });

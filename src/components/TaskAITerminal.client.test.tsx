@@ -12,6 +12,8 @@ import { resumeAgentSession } from '../store/sessions';
 import { sendPrompt } from '../store/tasks';
 import { triggerAction } from '../store/focus';
 import { setTaskFocusedPanel } from '../store/focused-panel';
+import { borrowTaskTerminal, registerTaskTerminal } from '../lib/task-terminal-host';
+import { documentAgentTaskId } from '../documents/task-id';
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn<(channel: unknown, args?: unknown) => Promise<unknown>>(async () => undefined),
@@ -37,9 +39,13 @@ vi.mock('../documents/store', async (original) => ({
   editAsDocument: mocks.editAsDocument,
 }));
 vi.mock('./TerminalView', () => ({
-  TerminalView: (props: unknown) => {
+  TerminalView: (props: { onReady: (focus: () => void) => void }) => {
     mocks.terminalMounts(props);
-    return <div data-testid="terminal">Terminal conversation</div>;
+    return (
+      <div data-testid="terminal" tabIndex={-1} ref={(el) => props.onReady(() => el.focus())}>
+        Terminal conversation
+      </div>
+    );
   },
 }));
 
@@ -135,6 +141,75 @@ function clickTerminal() {
   host.querySelector<HTMLButtonElement>('[aria-label="Show main agent terminal"]')?.click();
   confirmSwitch();
 }
+
+it('focuses and switches borrowed terminals without leaving the document', async () => {
+  const documentId = documentAgentTaskId('docs');
+  setStore({ activeTaskId: documentId, activeAgentId: null });
+  setStore('availableAgents', [store.agents.agent.def]);
+  onTestFinished(() => setStore('availableAgents', []));
+  setStore('tasks', 'task', 'aiTerminalLayout', 'tabs');
+  const home = document.createElement('div');
+  const terminal = document.createElement('div');
+  home.append(terminal);
+  host.append(home);
+  dispose = render(
+    () => (
+      <TaskAITerminal
+        task={store.tasks.task}
+        selectedAgentId={store.tasks.task.selectedAgentId ?? 'agent'}
+        isActive={store.activeTaskId === 'task'}
+        promptHandle={undefined}
+      />
+    ),
+    terminal,
+  );
+  const unregister = registerTaskTerminal('task', terminal, home);
+  onTestFinished(unregister);
+  borrowTaskTerminal('task', host, 'notes.md');
+  const firstPane = host.querySelector<HTMLElement>('[data-testid="terminal"]');
+  firstPane?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  await Promise.resolve();
+  expect(store.activeTaskId).toBe(documentId);
+  expect(document.activeElement).toBe(firstPane);
+  host.querySelector<HTMLButtonElement>('button[title="Add AI agent"]')?.click();
+  document.querySelector<HTMLButtonElement>('[role="menuitem"]')?.click();
+  await vi.waitFor(() => expect(store.tasks.task.agentIds).toHaveLength(2));
+  const secondId = store.tasks.task.agentIds[1];
+  onTestFinished(() => clearAgentActivity(secondId));
+  expect(store.activeTaskId).toBe(documentId);
+  expect(store.activeAgentId).toBeNull();
+  expect(store.tasks.task.selectedAgentId).toBe(secondId);
+  expect(document.activeElement).toBe(host.querySelectorAll('[data-testid="terminal"]')[1]);
+  const tab = host.querySelector<HTMLButtonElement>('.agent-tab');
+  tab?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  tab?.click();
+  await Promise.resolve();
+  expect(store.activeTaskId).toBe(documentId);
+  expect(store.activeAgentId).toBeNull();
+  expect(store.tasks.task.selectedAgentId).toBe('agent');
+  expect(document.activeElement).toBe(firstPane);
+  unregister();
+  firstPane?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  await Promise.resolve();
+  expect(store.activeTaskId).toBe('task');
+  expect(store.activeAgentId).toBe('agent');
+});
+
+it('marks the showing agent with the accent only when there are several to choose from', () => {
+  mount();
+  const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('.agent-tab')];
+  // A lone agent is a label: it stays pressed for assistive tech but takes no accent.
+  expect(tabs()).toHaveLength(1);
+  expect(tabs()[0].getAttribute('aria-pressed')).toBe('true');
+  expect(tabs()[0].getAttribute('style')).not.toContain('--accent');
+  expect(tabs()[0].getAttribute('style')).not.toContain('--bg-selected');
+
+  setStore('agents', 'second', { ...store.agents.agent, id: 'second' });
+  setStore('tasks', 'task', 'agentIds', ['agent', 'second']);
+  expect(tabs()).toHaveLength(2);
+  expect(tabs()[0].getAttribute('style')).toContain('--accent');
+  expect(tabs()[1].getAttribute('style')).not.toContain('--accent');
+});
 
 it('keeps the remaining agent in its own terminal when the main chat agent is closed', async () => {
   setStore('agents', 'second', { ...store.agents.agent, id: 'second' });
@@ -691,7 +766,7 @@ it('opens a Markdown link in the document viewer when document workspaces are on
     };
     terminalProps.fileLinkMenu?.('/worktree/NOTES.md').open();
 
-    expect(mocks.editAsDocument).toHaveBeenCalledWith('/worktree/NOTES.md');
+    expect(mocks.editAsDocument).toHaveBeenCalledWith('/worktree/NOTES.md', 'task');
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   } finally {
     setStore('documentWorkspacesEnabled', false);

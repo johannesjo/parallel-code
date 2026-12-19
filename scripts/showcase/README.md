@@ -122,7 +122,7 @@ More options shape the seeded workspace:
 - `projectPlan: true` adds the project's plan (`KANBAN.md`) and its Project chat, see `project-plan-seed.ts`.
 - `ghStub` (a launch option) puts a script in place of `gh`, see `gh-stub.ts`; without it the real `gh` runs, without your login.
 
-The demo repository always lives at `$TMPDIR/pc-demo`, so paths in the UI stay short. A run deletes a leftover `pc-demo` only when it holds the `.parallel-code-showcase` marker and the process id in that marker is no longer running; otherwise it refuses. The demo repository's Git commands ignore your global and system Git config and commit as `Demo <demo@example.com>`.
+The demo repository always lives at `$TMPDIR/pc-showcase`, so paths in the UI stay short. Runs take turns on it through `$TMPDIR/pc-showcase.lock`, which the owning run refreshes every second: a concurrent run, for example another agent's, waits up to 90 seconds, and a lock untouched for 30 seconds counts as left behind by a crashed run. A run deletes a leftover `pc-showcase` only when it holds the `.parallel-code-showcase` marker; otherwise it refuses. The demo repository's Git commands ignore your global and system Git config and commit as `Demo <demo@example.com>`.
 
 To add a scene, copy `scenes/first-task.spec.ts`. Wait for the UI with `expect()` assertions; use fixed holds only for pacing. To run one scene: `npx playwright test --config scripts/showcase/playwright.config.ts first-task`.
 
@@ -141,11 +141,10 @@ These scenes save a still to `.tmp/showcase/<scene>.png` (1920 × 1080). The `st
 | `mind-map`        | The planning task's mind map, with an agent adding nodes live                        |
 | `phone`           | The phone overview (1170 × 2532), grouped by what needs you                          |
 | `finish-review`   | The Finish dialog: a reviewer model's scores, loose ends; `-2` the pull request      |
-| `step-start`      | The New Task dialog with a prompt and Claude Code picked (scene `new-task`)          |
+| `step-start`      | The New task dialog with a prompt and Claude Code picked (scene `new-task`)          |
 | `step-review`     | The `diff-review` comment, in the step window (scene `diff-review`)                  |
 | `step-merge`      | The Finish dialog once the work is done, nothing open (scene `finish-review`)        |
 | `project-plan`    | The project's plan board beside its Project chat                                     |
-| `arena`           | An AI Arena match: three agents ranked on one prompt                                 |
 | `browser-preview` | The canvas browser with an element picked into the prompt                            |
 | `visualizations`  | `viz-<view>.png` for Village, Star map, Skyline and Garden (Star map 3D needs WebGL) |
 

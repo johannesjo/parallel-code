@@ -3,6 +3,7 @@ import {
   pinGroups,
   showsInPinRow,
   shownSlots,
+  showsCardName,
   showsSlotLabel,
   sourceLabel,
   valueFor,
@@ -81,9 +82,11 @@ export function CardPreview(props: { card: CardDefinition }) {
             </>
           }
         >
-          <div class="card">
+          <div class="card" classList={{ 'card-unnamed': !showsCardName(props.card) }}>
             <div class="card-head">
-              <span class="card-name">{name()}</span>
+              <Show when={showsCardName(props.card)}>
+                <span class="card-name">{name()}</span>
+              </Show>
               <span class="card-meta">
                 <CardMetaText source={source()} state={SAMPLE_AGE} />
               </span>

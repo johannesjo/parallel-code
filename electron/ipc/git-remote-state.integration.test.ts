@@ -1,9 +1,20 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { checkMergeStatus, getWorktreeStatus } from './git.js';
+
+// Records the arguments of every git command; each still runs for real.
+const gitCalls = vi.hoisted((): string[][] => []);
+vi.mock('./git-exec.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./git-exec.js')>();
+  const exec = ((cmd: string, args: string[], opts: unknown) => {
+    if (cmd === 'git') gitCalls.push(args);
+    return (real.exec as unknown as (...a: unknown[]) => unknown)(cmd, args, opts);
+  }) as typeof real.exec;
+  return { ...real, exec };
+});
 
 const directories: string[] = [];
 function git(cwd: string, ...args: string[]): string {
@@ -114,6 +125,22 @@ describe('checkMergeStatus remote state', () => {
   it('reports nothing for a repository without an origin', async () => {
     const child = fixture(false);
     expect((await checkMergeStatus(child, 'main')).remote).toBeUndefined();
+  });
+
+  // Startup reads every task's status at once; the remotes are the repository's.
+  it('lists the remotes once, and reads nothing of an origin the repository lacks', async () => {
+    const child = fixture(false);
+    gitCalls.length = 0;
+
+    expect((await getWorktreeStatus(child, 'main')).remote).toBeUndefined();
+    expect((await checkMergeStatus(child, 'main')).remote).toBeUndefined();
+    expect((await getWorktreeStatus(child, 'main')).remote).toBeUndefined();
+
+    const commands = gitCalls.map((args) => args.join(' '));
+    expect(commands.filter((command) => command === 'remote -v')).toHaveLength(1);
+    expect(
+      commands.filter((command) => /remote\.origin|origin\/child|FETCH_HEAD|log -g/.test(command)),
+    ).toEqual([]);
   });
 });
 

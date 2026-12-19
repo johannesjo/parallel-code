@@ -1,6 +1,6 @@
 # Document Workspaces
 
-**A project type in Parallel Code for exploring problems in prose**
+**Documents in Parallel Code, for exploring problems in prose**
 
 Status: experimental, behind the _Document workspaces_ switch in Settings → Experimental.
 Slices 1 to 4 of the plan below are built (the loop, comparison, annotations, HTML pages).
@@ -24,26 +24,25 @@ the document.
 ### Using it
 
 1. Enable _Document workspaces_ under Settings → Experimental.
-2. Click **+** next to Projects. One dialog adds every kind of project: type or browse to a
-   folder, and the dialog suggests **Code** for a code repository (source files or a build
-   manifest) and **Documents** for anything else; **Open as** switches it. For documents, a
-   new Markdown document is named after the project. Start with a spec, architecture
-   decision, or design note. Existing Markdown and HTML documents can still be opened from
-   the folder list. Neither has to exist: type a new name onto the end of the path and that
-   folder is the project. A folder that already holds documents lists them, to open one of
-   those instead. The dialog says what it will do — create the folder, `git init`, create
-   the file, make the first commit — and does it on confirm. With document workspaces off,
-   **+** is the plain folder picker it always was.
-   A document in a code repository, or in a folder inside any repository, opens as a
-   **quick edit** instead, so nothing is committed there: the workspace runs on a private
+2. Every document lives in the **Documents** section at the foot of the sidebar's task list,
+   shown whenever document workspaces are on: one row per document you kept, newest open
+   first, whatever folder it is in, with the document's status glyph, a hover title naming
+   the file's path and the task whose terminal it uses, and Remove (asks first); it scrolls
+   when long. Clicking a row opens the document. **Open…** in the section's heading picks a
+   Markdown or HTML file and opens it as a document. Documents never appear under
+   Projects, and **+** next to Projects adds code projects only.
+   A document opens as a **quick edit**, so nothing is committed beside the file: the
+   workspace runs on a private
    copy in its own repository under the app's data folder (`quick-edits/`), and the copy and
    the original are kept in step both ways while the app runs (polled every 700 ms), and
    brought level again on every open, so edits made while the app was closed carry over
    from either side. When both sides changed since the last sync, the original wins; the
    copy's version is saved beside the copy's repository as `<id>.conflict-<time>.<ext>`, one file per clash.
    The app shows a notification naming that file, whether the clash is found at open or while
-   the copy is open, and logs a warning. Those files stay until you delete them. A deleted original is not brought back, and
-   removing the quick edit from the sidebar stops the syncing but keeps the copy, so opening the
+   the copy is open, and logs a warning. Those files stay until you delete them. A missing
+   original stays missing. The workspace shows the local copy, with **Retry sync** for
+   when you restore the original.
+   Removing the quick edit from **Documents** stops the syncing but keeps the copy, so opening the
    same file again picks up its history. Quick edits are also reachable from
    a task's canvas: the document button beside _Open in the default editor_ opens the file
    as one, and so does **Edit as document** when you right-click a Markdown or HTML path
@@ -52,41 +51,63 @@ the document.
    remains for when document workspaces are off). A document opened like this fills the
    workspace in focus mode; closing it returns to the tiles or board view it covered. Cmd/Ctrl+click does the same, also for a
    file the task changed, whose diff stays under **Open in changes** in the link's menu;
-   generated `.tour.md` files keep the read-only dialog. An HTML page that runs scripts, such as
-   a chart or report an agent built, opens in the read-only page viewer instead: its scripts run,
-   but reach only the files beside the page, not the app, other folders or the internet
-   (`electron/html-page/`). **View page** in an HTML link's menu opens any page there, and
-   **Open in browser** stays in the menu and the viewer's header. Escape closes the viewer. A quick edit opened from a task like this
-   is not listed in the sidebar. Leaving it writes the last edit to the original and deletes
+   generated `.tour.md` files keep the read-only dialog. An HTML page (`.html` or `.htm`) that runs scripts, such as
+   a chart or report an agent built, opens as a document too, where reading shows the real
+   page: its scripts run in the page viewer's sandbox and reach only the files beside the page,
+   not the app, other folders or the internet (`electron/html-page/`). Selecting text in
+   the page offers **Comment** and **Ask**; the page reports the selection and its
+   surroundings over its bridge, and the app finds the passage in the text layer. Text a
+   script drew has no passage there: the comment keeps its quote and shows **Not in the
+   text** in the Comments panel. **View source** in **More** shows the file's text, read-only
+   (edit it in the external editor), and pauses the scripts; **View page** returns, and the page
+   reloads when the file changes. **View page** in an HTML link's menu opens any page
+   in the read-only page viewer, and **Open in browser** stays in the menu and the viewer's
+   header. **Edit as document** in the viewer's header opens the page as a document. Escape closes the viewer. A quick edit opened from a task like this
+   is not listed anywhere. Leaving it writes the last edit to the original and deletes
    the copy, unless the copy holds comments, proposals, tour notes, a version saved with
-   **Save version**, or a conversation with its agent; such a quick edit is kept and listed in
-   the sidebar from then on. Until then its header chip reads **Temporary · Keep**; clicking it
-   keeps the quick edit without any of that. A file whose copy already exists from an earlier quick edit opens
-   listed, so its history is never deleted. One left open when the app quit is settled at the next start. The header marks a quick edit with a neutral **Quick edit · Move** chip; the
-   open-in-editor and file-manager buttons point at the original. Click the chip to **Move
-   to its own project**: the document is copied into a folder you pick (not inside a
-   repository, not a folder of code, and not over an existing file), that folder becomes
-   a document project, and the quick edit is removed. The original stays where it was and
-   no longer receives changes. Agents in a quick edit see only the copied document, not the
-   files around the original. The one exception is a tour with **Check against the code**
-   ticked: it reads the repository the original lies in, and changes nothing there.
-3. The workspace opens full page, like a large dialog, and closing it returns to the tiles or board it covered. Opened beside the board or while a new-task draft is open, or after leaving focus mode with the header's focus button, it is a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
-   The side-panel icon in the header shows or hides it and remembers your choice per project. The agent starts the first time the side panel shows its **Agent** tab, or when something is sent to it, so the document opens without waiting for it; hiding the panel afterwards keeps the session running. A manually resized width is remembered.
-   The single-row toolbar starts with the filename, **Edit** and **Rewrite**. **Tour**
-   and **History** follow. **Tour options** contains the tour **Model**, its **Reasoning** level and **Check against the code**.
-   **More** contains zoom, Markdown reading width, external editor, file manager and project
-   settings. On smaller panels, secondary actions use icons. After a comment is deleted,
+   **Save version**, or a request accepted for delivery to its agent; such a quick edit is kept
+   and listed in **Documents** from then on. The copy stays even if you minimize it during
+   delivery or take back a queued request. A file whose copy already exists from an earlier
+   quick edit opens listed, so its history is never deleted. One left open when the app quit
+   is settled at the next start. The open-in-editor and file-manager buttons point at the
+   original. A link in a quick edit to another file beside it, or in a folder below it, opens
+   that file as a document in the same view, the way a link opened from a task does; a link
+   that climbs above the document's folder is not followed. Ask and sent comments point the
+   task’s agent to the original file. Delivery waits for edits to save and sync. If the
+   original is gone, reopen it in its new location, or restore it and press **Retry sync**.
+   Isolated proposals work on the copy. A tour with **Check against the code** enabled reads
+   the repository the original lies in and changes nothing there.
+   **Document projects from older versions** (a folder with its own Git repository, added
+   under Projects) load as before but are listed under **Documents** only: one row for each
+   document opened there recently (the open one, up to five recent ones and the project's
+   starting document). They open from their folder, with its commits as History and its
+   comments as they were, and a link opens the linked file in the same folder. Opening one
+   of those listed files from **Open…** or a task opens its row; any other file in the folder
+   opens as a quick edit, since the folder may be a code repository with task worktrees
+   inside. Remove takes a row off the list; on the last row it removes the folder from the
+   app and leaves the folder and its `.git` untouched. Opening one of its files after that
+   starts a quick edit with a new history, without the folder's comments. Nothing creates
+   such projects any more.
+3. The workspace opens full page, like a large dialog, and closing it returns to the tiles or board it covered. Opened beside the board or while a new-task draft is open, or after leaving focus mode with the header's focus button once it was used, it is a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
+   The header's **Comments**, **Agent** and **History** toggles open the side panel on that view; pressing the open one closes it, and so does Esc inside the panel (focus returns to its toggle). The choice is remembered per project, and the panel starts closed. Comments and History show a muted count (open comments; runs waiting for a decision). **Agent** shows the terminal of the document's task, the task the document was opened from or one picked for it; the document has no agent of its own. A manually resized width is remembered.
+   The single-row toolbar holds the filename. The header's **Tour** button starts and ends a
+   tour; when the document can't have one it is greyed out, and clicking it says why (too
+   short, or the editor, composer or review is open). The header's
+   **More** menu holds **Compare agents' proposals…** and **Tour settings** with the tour **Model**, **Reasoning**
+   level and **Check against the code**, the external editor, file manager and project
+   settings, then **Full page**, **Full width** (Markdown) and zoom. After a comment is deleted,
    the Undo offer appears below the bar.
-   **Minimize** (**−**) leaves the workspace; reopen it from the sidebar. Saved comments and
-   unsaved comment drafts survive; an unsent Rewrite or Ask and the selection do not.
+   **Minimize** (**−**) leaves the workspace; reopen it from **Documents** in the sidebar. Saved comments and
+   unsaved comment drafts survive; an unsent proposal request or question and the selection do not.
    Selecting another
    task leaves it open; the title-bar switcher and task navigation shortcuts include it.
-   One document workspace can be open at a time; selecting another document project
-   replaces the project in that panel. Full page, the sidebar steps aside and a dimmed
-   frame surrounds the document. The header’s focus button, a click on the frame or Esc
-   returns to tiling, and the button brings the full page back; Esc first puts away an open note,
-   tour, review, selection or draft. **History** shows the document’s
-   versions, and **Back to document** returns to the reader.
+   One document workspace can be open at a time; opening another document
+   replaces the one in that panel. Full page, the sidebar steps aside and a dimmed
+   frame surrounds the document. **More** → **Full page**, a click on the frame or Esc
+   returns to the tiles or board it covered, and the button brings the full page back. A
+   document only read there closes instead of staying as a panel; one with an edit, comment,
+   proposal, agent prompt or unsent draft stays open; Esc first puts away an open note,
+   tour, review, selection or draft. Selecting a version in **History** shows its changes in place of the document; select it again, or press Esc, to return.
    Click the filename to open the document switcher. It has a filter
    field (focused), your most recent files (up to five, remembered per project, the open
    one left out) and the tree of every file of the project. Type to narrow the list to
@@ -98,58 +119,59 @@ the document.
    including across app restarts. Under **More**, **−**, the percentage reset button, and **+** scale
    Markdown, inline HTML and the sandboxed page preview from 50% to 200%. The scale is
    remembered per project and leaves the app controls and terminal unchanged.
-4. Click and drag through the prose to select and copy text. To act on a passage,
-   select its text, activate its margin handle, or press **§** beside a heading to
-   select the section. In an HTML list, table or image, Tab to the element and press
-   Enter to select it. **Rewrite**, **Comment** and **Ask** appear beside the selection.
-   The margin comment button also opens a comment in one click. With the passage
-   selected and no field focused, `C` comments, `A` asks and `E` edits the block.
-   Double-click a block to edit its source in place (see item 8).
-   **Rewrite** in the toolbar uses the selected passage, or the whole document when
+4. A Markdown document is always the live editor (item 9); the rest of this item is the
+   read view, which HTML pages and a running tour use. There is no Edit switch: no
+   outlines, hover actions or margin handles, so an HTML page looks like itself.
+   Click and drag through the prose to select and copy text; **Comment** and **Ask**
+   appear beside the selection (in the Markdown editor too). With the passage selected
+   and no field focused, `C` comments and `A` asks. On an HTML page, **Comment** and
+   **Ask** also appear beside the block under the pointer, in the left margin when the
+   page leaves room for them and above the block otherwise; they stay while the pointer
+   crosses the margin to them, and each list item is a block of its own. Ask opens a question box on the passage: **Ask** or Enter has an
+   agent, running once, read-only, separately from the task, answer it beside the
+   passage (a picker appears when more than one agent can). A click elsewhere closes the
+   question box while it is empty; a written question stays until asked or closed. A question about the whole
+   document goes to the task's agent in the Agent panel.
+   **Compare agents' proposals…** in **More** uses the selected passage, or the whole document when
    the selection is empty. The composer names its scope above the instruction field.
+   If a selected passage cannot be located, select it again or choose **Use whole document**.
    **Generate proposal** drafts a change for review. In **Options**, choose one,
-   two or three proposals, adjust agent, model and session settings, or choose
-   **Apply directly** to send the instruction to the interactive agent. In direct
-   mode the submit button also says **Apply directly**. Generating proposals opens
-   Runs. Sending a direct instruction opens Agent. **×** or Esc closes the composer.
+   two or three proposals and adjust agent, model and session settings. Generating
+   proposals opens History. **×** or Esc closes the composer.
    Draft text and mode survive switching to History or temporarily editing Markdown.
    For Markdown, **More** → **Full width** expands the reading column. HTML pages
    fill the pane. Mermaid diagrams have an enlarge button.
-5. The side panel has Agent, Runs, and Comments tabs and a draggable seam. Below 800px panel width,
+5. The side panel shows one of Comments, Agent or History, chosen by the header toggles, and has a draggable seam. Below 800px panel width,
    it sits below the document; wider panels place it on the right with a default width
    of 360px. The stacked layout gives the document 60% of the space by default. Each
    layout remembers its own split; double-click the seam to reset it.
-   Resizing and switching tasks preserve the agent session. **Agent** is the terminal a task has: the bar above it
-   shows the last prompt sent, the chips switch between agents, **+** adds another one
-   (as tabs by default, or side by side), and the prompt box below sends to the first
-   agent. A session that exits offers **Restart**, **Resume** and a switch to another
-   agent. Reopening attaches to a live process automatically. If the process has ended,
-   Codex, Claude Code and Copilot open their native session picker instead of resuming
-   whichever conversation in the shared folder happened to run last.
-   Antigravity starts fresh; use its manual resume controls if needed. Explicit session
-   IDs and custom resume arguments are preserved.
-   The processes survive closing the workspace. Agent definitions, stable agent IDs,
-   prompt drafts and the last prompt are saved with the task; reopening after an app
-   restart uses the same safe resume flow. Instructions queued for a reopened session
-   remain available for manual sending, so they cannot accidentally select a conversation
-   in a picker. A Markdown path the agent prints opens in the viewer when it lies inside the
-   project. The tab stays mounted behind the other two, so switching tabs keeps the
-   scrollback and scroll position, and returning to it triggers the regular terminal
-   fit and renderer visibility handling. The tab flags _!_ while an agent waits for an answer. **Runs** lists the one-shot runs as they finish,
-   each revision or merge saying which proposals it came from. Click a ready candidate in a
-   finished run to review that proposal; **View output** opens its log. Running, failed and
-   already-decided candidates still open their output.
+   A document opened from **Documents** has no task to borrow from until one is picked; the Agent view lists open tasks with an agent and **Start a task here**, which opens the New task form with the project that holds the file preselected (none when the file lies outside every project). The task created from it becomes the document's, unless one was picked meanwhile, and starts in the background: the document stays in view with the new task's terminal beside it.
+   The Agent view borrows the task's own terminal: it moves beside the document while
+   the view is up and goes back to the task when the view, the document or the task
+   closes, so the session, scrollback and process stay the task's. Above it are the
+   task's name, its agent's state (working, waiting for you, idle, exited) and **Open
+   task**, which leaves the terminal with the task until the document is the active
+   view again. You can type and switch agents without leaving the document. One request
+   can wait below the terminal while the receiving agent is busy or has an unfinished input.
+   Send or cancel that input first. Backspace and Ctrl+U can leave part of a line, so
+   the request keeps waiting until you submit or cancel the line.
+   **Take back** returns the question and its passage, or
+   the optional message, to the original file. If you have switched files or started a new
+   draft, reopen the original file to recover it. After a restart, delivery waits until
+   the same session is verifiably ready. An unknown or changed session, a closed task or a
+   failed delivery returns the request. A task that
+   is closed or archived leaves the document without one until another is picked. The Agent toggle says _waiting for you_ to screen readers while an agent waits for an answer. **History** starts with **Waiting for you**: runs awaiting a decision (**Review** or **Compare n**, **Reject**) and running runs (progress, **Cancel**, per-proposal output); it is hidden when empty.
    What waits for you is also said in the document, as a compact line at the top of the
    reading column, since the panel starts collapsed: _n proposals ready · **Review**_ and
-   _Agent is asking a question · **Show**_ (which opens the Agent tab). Runs that wait for a
-   decision also appear as a strip over the agent. Opening a review clears that run’s
+   _Agent is asking a question · **Show**_ (which opens the Agent view). Runs that wait for a
+   decision are listed under **Waiting for you** in History. Opening a review clears that run’s
    extra Review prompts. Other ready runs remain available.
    A single proposal against the current clean document opens inline. Small prose
    edits show removed and added words in context. Larger or formatted edits keep
    their block-level marks. **Preview result** shows the proposed document.
    **Apply 1 change** (or **Apply n changes**) accepts the proposal. **Reject**,
    **Refine…** and **Open side by side** are also available. Escape returns
-   to the document. The proposal stays in Runs. **Review** or **Compare**
+   to the document. The proposal stays in History. **Review** or **Compare**
    of a run with several proposals opens the compare view over the whole window: the original
    on the left and one proposal on the right. Proposal tabs support arrow keys, Home and End,
    and preserve notes, selected changes and reading position when switching. **Show all proposals**
@@ -161,7 +183,7 @@ the document.
    two or more proposals, **Merge with agent** hands the comparing to an agent: pick the
    proposals and the agent, adjust the guidance, and it drafts one merged proposal from
    the diffs and your notes on each candidate, saying which parts came from where. The
-   merged version lands in Runs like any other proposal and still needs acceptance.
+   merged version lands in History like any other proposal and still needs acceptance.
    In Markdown, a candidate with multiple changes has a checkbox beside each.
    A proposal flagged for editing outside the selected passage opens in Compare.
    When those edits can be selected independently, **Outside selected passage**
@@ -171,74 +193,78 @@ the document.
    **Back to changes** preserves your choices. Acceptance waits for the combination to be
    verified and is disabled if it cannot be combined cleanly. Refinement uses the same agent and model in a fresh isolated run,
    starts from that candidate's content, and leaves the original proposal available.
-   The revision appears in Runs and still needs acceptance.
-6. **History** lists document versions and their changes. **Save version** records all
-   tracked file changes in the project; **Restore last version…** confirms before discarding
+   The revision appears in History and still needs acceptance.
+6. **History** lists document versions (subject, age, who). Its **⋯** menu offers **All files**, **Save version now**, which records all
+   tracked file changes in the project, and **Restore last saved version…**, which confirms before discarding
    tracked changes since that version. Versions are also recorded automatically: closing
    the workspace or switching to another document commits any uncommitted tracked edits
    (after flushing the Markdown editor) without a notification; a failure is reported.
-   The Markdown editor's **Saved** means written to disk. When tracked changes are not yet
-   in a version, the History header says _Changed since last version_. History retains
-   older-version previews, diffs, and commit reverts.
-7. **Comments and questions.** A comment is a note on a passage, kept for you; a question
-   is asked of an agent, which answers it beside the passage. They are separate actions:
-   choose **Comment** or **Ask** beside a selected passage.
+   The Markdown editor's **Saved** means written to disk. History retains
+   older-version previews, diffs, and **Undo this change**, which saves a new version that
+   reverses one. **All files** also lists versions that changed only other files of the project.
+7. **Comments and questions.** A comment is a note on a passage, sent to the agent when
+   you choose; a question is answered beside its passage (item 4). Select a passage and
+   choose **Comment** or **Ask** beside it.
    Enter inserts a new line. Leaving the field or closing the popover saves it
    automatically, without an agent; Ctrl/Cmd+Enter saves too, and a failed save keeps the
    draft with a Retry action. A click outside the comment closes it at once and saves it
    behind; if that save fails, an error is shown and its text, with Retry, takes the
    place of the next comment; when that one has text of its own, the failed text waits
    for the comment after it (for this session). While "Saving…" or "Not saved" shows,
-   the field's text makes way for it. Choosing Ask or Rewrite on the comment’s selected
-   passage carries its draft into that action. The **Ask** composer is never autosaved: **Ask** or
-   Enter (Shift+Enter for a new line), like Rewrite, saves the question and asks the agent (a picker appears when more than
-   one is installed). The **Comments**
-   tab lists the current document's comments, with passage quotes and a Show resolved
-   filter; clicking an entry returns to its passage. **Send to agent** there hands every
-   open comment and question on the document, each with its passage, to the Agent tab in
-   one message; they stay open until you resolve them. The bubble has no title bar: its icon
-   buttons (Edit, Resolve, **Rewrite from this**,
-   Delete) sit beside the text. Edit opens an explicit editor with Save and Cancel; failed
-   saves retain the text. Comments remain in margin markers, available by hover, keyboard
-   focus, or click.
-   A question is answered by an agent running read-only in the checkout; while it works the
-   bubble says _Waiting for <agent>…_, and question and answer stay visible together.
-   **Ask follow-up** under an answer continues the conversation with the agent
-   that answered: the follow-up is a new question on the same passage, and the agent is
-   handed the earlier exchange along with it. Resolve (`r`) collapses a bubble to one
-   line, Delete removes it with an Undo
-   in the toolbar (several quick deletes come back one per Undo), and **Rewrite from this** reopens the composer on the passage with the
-   bubble's text (and answer) as the instruction; the bubble then collapses as `task`.
+   the field's text makes way for it.
+   Comments are numbered in document order; the number ends the commented passage and
+   heads its entry in the **Comments** panel, which lists the open document's comments
+   with their passage quotes. A question shows there as soon as it is asked, with a spinner
+   for its number, and takes its number when the answer arrives; it is not sent with the
+   comments. Clicking an entry returns to its passage; a comment whose
+   passage is gone says **Not in the text**. For a scripted page, **Show in source** highlights
+   the matching markup. The send button shows the number of comments and hands every comment
+   on the document, each with its passage and after an optional message, to the task's
+   terminal in one prompt. They leave the list once the agent has them; while the prompt
+   waits for a busy agent they stay. Editing a comment after sending keeps its newer revision
+   in the list. **Take back** returns the message to its field. Both the panel and the bubble
+   have Edit and Remove buttons beside the text. Edit opens the text
+   for editing in place, with Save and Cancel below: the text keeps its size, place and line breaks, and
+   in the panel its number and quoted words stay above it. Unsaved edits survive panel switches and failed
+   saves. Save or cancel them before sending the comments. A comment's numbered
+   marker in Markdown focuses its entry on click, Enter or Space; resting the pointer on it,
+   or focusing it, shows the comment, or the question and its answer, in a popup where it
+   can be edited too. Remove, or Delete on a
+   focused bubble, offers an Undo in the toolbar (several quick deletes come back one per
+   Undo). Comments an earlier version of the app marked resolved stay in the file, hidden.
+   While an agent answers a question, its bubble says _Waiting for the agent…_; then it
+   shows the answer, or why there is none with **Ask again**.
 
-8. **Edit a block.** Double-click a block to edit its source. In Markdown the source
-   replaces the block in place, in the same live editor as **Edit**: **Save block** or Ctrl+Enter saves, Escape or **Cancel**
-   discards (asking first once edited), and a click elsewhere puts away an untouched editor. An edited one stays,
-   also through a reload of the document, until it is saved or discarded. In
-   an HTML document the source opens in a dialog. If the document changes so that the
-   block is gone, an edited editor moves to that dialog, where saving reports the change
-   and Cancel discards; an untouched one just closes. Saving updates the
-   document directly. Surrounding content and line endings are preserved. If the file
-   changed meanwhile, saving refuses to overwrite it and keeps your text available to copy.
-   Edits made this way, or in an outside editor, are recorded as a version automatically
-   or with **Save version** in History, or discarded with **Restore last version…**. The file manager action under **More** opens
-   the project folder. To edit a
-   whole Markdown document, see the next item.
+8. **Editing.** Markdown is edited in its live editor (item 9). An HTML page or other file
+   has no in-app editor: **View source** (HTML) shows its text, and **Open in external
+   editor** edits it. Edits made in an outside editor are recorded as a version automatically
+   or with **Save version now** in History, or discarded with **Restore last saved version…**. The file manager action under **More** opens
+   the project folder.
 
-9. **Edit Markdown directly.** For `.md` and `.markdown` files, choose **Edit** in the
-   document toolbar. With a passage selected, the cursor lands at the start of its first
-   line. The live Markdown editor saves after a 1.5-second pause;
-   Cmd/Ctrl+S saves immediately. Undo and redo remain available across
-   saves and switching between **Edit** and **Preview**. Preview keeps the rendered
-   diagrams, annotations and passage actions. Switching to Preview, History or a
-   proposal comparison saves first; a failed save keeps the editor open and offers
-   **Retry save**.
+9. **Markdown is always editable.** `.md` and `.markdown` files open in the live Markdown
+   editor, with no Edit, Source or Preview switch. Images and Mermaid diagrams show off the
+   cursor line and give way to their source on it. Cmd/Ctrl+click opens a link. The editor
+   saves after a 1.5-second pause; Cmd/Ctrl+S saves immediately. Opening History, a
+   proposal comparison or a tour saves first; a failed save keeps the text and offers
+   **Retry save**. A tour shows the read view and gives the editor back when it ends.
+   Comments show in the text as the number the Comments panel gives them, after the words
+   selected; the text itself stays plain. Pointing at a number, or at the comment in the
+   panel, shades the words it is on. The marks follow edits, a click on the number opens
+   the comment, and a comment whose text is gone shows none. A comment made on whole
+   blocks, an older comment, or one whose words were reworded shades its whole passage.
+   The panel quotes the selected words, or the passage as it reads, without Markdown marks.
+   Selecting text shows the **Comment** action beside it once the mouse button is released;
+   Cmd/Ctrl+Alt+M comments and Cmd/Ctrl+Alt+A asks about the selection (plain `C` and `A`
+   type). The comment is anchored to the whole blocks the selection touches, and the text
+   is saved first. The text column keeps its place when a side panel
+   opens, as far as the room left allows.
    Unsaved drafts are backed up in local app storage and restored when you reopen
    their document, including after switching files or closing the workspace. Reopening
    waits for an outstanding save so subsequent typing and undo remain recoverable. If an
    agent or external editor changes the file while a draft is unsaved, the draft is
    preserved and saving refuses to overwrite the changed file; the status row says so.
    Copy the draft before choosing **Reload from disk**, which asks again
-   (**Discard my draft?**) before throwing it away. HTML retains its existing block editor.
+   (**Discard my draft?**) before throwing it away. HTML pages are not edited here (item 8).
 
 10. **Take a tour.** **Tour** in the document toolbar walks you through the document on
     the document itself. Each stop puts a spotlight on the passage it explains and a
@@ -260,7 +286,7 @@ the document.
     document, or when the document itself changes; the next tour is then written from
     the new text. While a dialog such as Settings is open, the tour waits behind it.
     A task plays the same tour for its plan and for a Markdown document on its canvas:
-    **Take Tour** has it written in the background, and once it is ready opens the text
+    **Take tour** has it written in the background, and once it is ready opens the text
     in a read-only view for the tour. **Improve the document** there puts the notes into
     the task's prompt. A plan is toured whatever its length.
     **Model** in **Tour options** picks what tours run on; it is the same choice as the
@@ -288,9 +314,8 @@ the document.
     you had to ask that no passage answers, one the document answers in another place,
     and every stop you mark **Unclear in the doc**. The notes button at the foot of the
     route lists them, each with a tick. The copy button copies the ticked notes as a
-    brief for any agent; **Improve the document** opens Rewrite on the whole document
-    with that brief, so the changes come back as proposals to review, as any rewrite
-    does. Each note says who raised it: the guide, your question, or you. Notes, unclear
+    brief for any agent; **Improve the document** opens **Compare agents' proposals** on the whole
+    document with that brief, so the changes come back as proposals to review. Each note says who raised it: the guide, your question, or you. Notes, unclear
     marks and ticks are saved with the document and offered again on the next tour of the
     same text, also after closing the document or the app, marked **from an earlier
     tour**. A saved file and line is looked up again first. While the code cannot be
@@ -298,7 +323,7 @@ the document.
     and what you mark meanwhile is not saved, so the kept notes are not written over.
     Once the document reads differently, its saved notes are no longer offered. A
     task's tour saves no notes.
-    With **Voice tours** on in Settings › Experimental, the balloon also has **Play**
+    With **Voice tours** on (Settings › AI assist; on by default), the balloon also has **Play**
     (or press P): the guide reads each stop aloud, pauses, and moves on to the next.
     Hold V or the mic button beside the Ask field to ask out loud; the question goes
     about the picked passage when there is one, as a typed question does, and its
@@ -308,31 +333,25 @@ the document.
 
 ### How it works
 
-- **Editing happens in the Markdown editor, block editor, your editor, or interactive session.** The app
-  watches the open file and re-renders; an external change drops any active selection. The Agent
-  tab is a task's AI terminal and prompt box (`TaskAITerminal`, `PromptInput`) over a hidden
-  task per project, id `doc-agent-<project>`, kept out of the coding task list but saved
-  with the regular task state. Its first agent's pty carries the same id, so reopening the
-  workspace re-attaches; after an app restart it uses a session picker where supported.
-  See the provider references for [Codex](https://developers.openai.com/codex/cli/reference/),
-  [Claude Code](https://code.claude.com/docs/en/cli-reference), and
-  [Copilot](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference).
-  The agent
-  terminal mounts the first time the side panel shows the Agent tab. Each time it mounts,
-  the agents are re-armed to attach (a restart clears that for its one spawn), and an exited
-  agent is reset for resuming; the first mount also counts as the agent starting, so an
-  instruction sent meanwhile waits until it looks idle. Removing the project
-  kills the sessions. A scoped instruction, _your words, then Document, Scope and the
-  passage verbatim_, goes to the selected agent as a prompt: typed straight in when the agent looks
-  idle (quiet output, no open question, and for Claude Code and Codex no hook turn in flight), else
-  queued as the task's initial prompt, which the prompt box sends once the agent is
-  ready; a second instruction is refused while one waits. Reopened sessions require an
-  explicit send from the prompt box; further instructions cannot replace an existing draft.
-  Hidden document-task drafts participate in debounced autosave. Relinking a document
-  project stops its old terminals before changing their working folder, keeping drafts;
-  restoration also derives the folder from the current project path. Because the agent edits the
-  checkout directly, its work is committed as `Manual edits` by the next one-shot
-  dispatch rather than as a proposal to compare.
+- **Editing happens in the Markdown editor, your editor, or the task's terminal.** The app
+  watches the open file and re-renders; an external change drops any active selection. The
+  Agent view moves the document task's terminal element into the side panel
+  (`src/lib/task-terminal-host.ts`): a task panel registers its terminal when it mounts, the
+  document borrows it while the view is up and hands it back on release, so the PTY,
+  scrollback and fit handling stay the task's. The task is saved on the project as
+  `documentTaskId`; one closed or archived since counts as unset. A document opened from a
+  task's terminal, chat, card or canvas uses that task, and a task started from the
+  picker is adopted unless one was picked meanwhile. Each document still keeps a
+  hidden task, id `doc-agent-<project>`, out of the task list, as the workspace's identity
+  for tiling, focus and activation; no terminal mounts for it. A question or the comments
+  go to the task's agent as a prompt with the file's absolute path (a quick edit's
+  original): typed straight in when the agent looks idle (quiet output, no open question,
+  and for Claude Code and Codex no hook turn in flight), else held by the document (`document-task.ts`) and typed in once the agent looks idle. It
+  is kept apart from the task's own first prompt, which the prompt box holds back behind a
+  draft or a resumed session and sends with the project memory; it lives only in memory,
+  which is why comments leave the list only on delivery. A second instruction is refused
+  while one waits. The agent edits the file directly, so its work is recorded in
+  History like any outside edit (item 6).
 - **Every file of the project is one click away.** The file tree is `git ls-files`
   (tracked and untracked, ignores respected) minus `.parallel/`, `.worktrees/` and `.git/`,
   capped at 5,000 entries, refreshed on every new head. Opening a file swaps the watcher
@@ -384,10 +403,6 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   The run records `merge` (source run and candidate ids), covers the whole document, and
   never resumes the main session, so a warm session is not moved onto unaccepted content.
   Refining and merging are mutually exclusive on one run.
-- **Follow-up questions form a thread.** A follow-up is a new annotation with
-  `followUpOf` pointing at the answered question. Asking it walks that chain (bounded,
-  and safe against a loop in a hand-edited file) and puts the earlier questions and
-  answers into the read-only prompt ahead of the new one.
 - **Acceptance is one squashed integration commit** on the checked-out branch, containing
   the document and the run record `.parallel/runs/<id>.json`. A proposal whose base is
   behind HEAD is merged three-way on acceptance and marked stale if it no longer applies.
@@ -413,7 +428,7 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   accepted whole: their blocks are elements of a parsed page, not spans the composer can
   splice back together.
   Rejection commits the run record alone, so the history view (which excludes `.parallel/`)
-  never shows it. Reverting from the history view undoes a commit's content and keeps the
+  never shows it. Reverting from the history view (**Undo this change**) undoes a commit's content and keeps the
   run records, with a `Parallel-Revert` trailer.
 - **Run records are checked on load.** They travel with the repository, so a clone can
   carry records written elsewhere. Worktree paths, branch names and commit hashes are
@@ -441,9 +456,9 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   as **detached** rather than being attached to the wrong place. Annotations are committed
   along with the next content or metadata commit, never on their own.
 - **Run records are versioned** (`version: 1`) so a format change is a migration.
-- **Setup is part of the feature.** Creating a project runs whatever is missing — the
-  folder, `git init`, the starter document, the first commit — so the workspace never opens
-  on a folder its own dispatch would reject. Every step is skipped when it is already true,
+- **Setup is part of the feature.** Starting a quick edit runs whatever its private copy
+  is missing — the folder, `git init`, the starter document, the first commit — so the
+  workspace never opens on a folder its own dispatch would reject. Every step is skipped when it is already true,
   and the commit takes the document alone, leaving anything you had staged staged.
   Workspace commits use your Git identity; where Git has none configured, the missing name
   or email falls back to `Parallel Code <parallel-code@localhost>` instead of failing.
@@ -460,13 +475,19 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   the same two overlays. Every block carries its source lines, so selection, the composer,
   annotations, compare marking and history work on the rendered page exactly as on
   Markdown; marks are outlines and markers hang out of the page's flow, so nothing the
-  app adds moves the page's own elements. Scripts and external stylesheets do not run
-  in this view; open the file in a browser to see them.
+  app adds moves the page's own elements. A comment's marker stands just past the end of
+  its block's text, level with the block's first line, and keeps inside the block when
+  the text runs to its edge. Its comments open on hover or a click; moving onto another
+  marker shuts them at once, pinned or not, so one marker's comments show at a time,
+  unless a comment in them is being edited. Scripts and external stylesheets do not run
+  in this view; a page with scripts reads as the real page instead (`LivePage.tsx`), and
+  a tour or review shows this view over it.
 - **It lives in two folders.** `electron/documents/` holds the runs, agents, prompts,
   annotations, setup, IPC shapes and the registrar for every channel it owns;
   `src/documents/` holds the UI with its store, types and markdown helpers. The seams are
   `registerDocumentHandlers(win)` and `stopAllDocumentWork()` in main,
-  `<DocumentWorkspacePanel />` in `TilingLayout.tsx`, and the sidebar's project row and `+` menu.
+  `<DocumentWorkspacePanel />` in `TilingLayout.tsx`, and the sidebar's Documents list
+  (`src/documents/document-list.ts`).
   The one runtime module the renderer imports across the process boundary is
   `electron/documents/shared.ts`.
 

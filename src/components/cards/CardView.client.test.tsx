@@ -6,6 +6,7 @@ import { confidenceCard, type CardDefinition } from '../../lib/cards';
 import { setStore, store } from '../../store/core';
 import type { Task } from '../../store/types';
 import { CardView } from './CardView';
+import { tabTo } from '../understanding/hint-test-helpers';
 
 let dispose: (() => void) | undefined;
 
@@ -230,7 +231,7 @@ describe('the open Confidence card', () => {
     show({ id: 't1', cards: { confidence: legacyRatingValues(rated(72)) } });
     const correct = score('Correct');
     expect(correct.tabIndex).toBe(0);
-    correct.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    tabTo(correct);
     expect(hint()?.textContent).toContain('Correct 72%');
     expect(hint()?.textContent).toContain('Retry limit path has no test.');
     expect([...(hint()?.querySelectorAll('li') ?? [])].map((item) => item.textContent)).toEqual([
@@ -299,5 +300,24 @@ describe('CardView slot labels', () => {
   it('labels each slot of a card with several', () => {
     showCard([{ id: 'goal', type: 'line', label: 'Goal' }, RISKS]);
     expect(labels()).toEqual(['Goal', 'Risks']);
+  });
+
+  it("drops the card's name when its slot labels already say what it holds", () => {
+    showCard([{ id: 'goal', type: 'line', label: 'Goal' }, RISKS]);
+    expect(document.body.querySelector('.card-name')).toBeNull();
+    expect(document.body.querySelector('.card')?.classList.contains('card-unnamed')).toBe(true);
+  });
+
+  it("keeps the card's name when side-by-side stats fill its first row", () => {
+    showCard([
+      { id: 'added', type: 'stat', label: 'Added' },
+      { id: 'removed', type: 'stat', label: 'Removed' },
+    ]);
+    expect(document.body.querySelector('.card-name')?.textContent).toBe('Review');
+  });
+
+  it("keeps the card's name over a lone unlabelled list", () => {
+    showCard([RISKS]);
+    expect(document.body.querySelector('.card-name')?.textContent).toBe('Review');
   });
 });

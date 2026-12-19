@@ -175,6 +175,9 @@ interface TableState {
 }
 
 const useTables = StateEffect.define<null>();
+
+/** Whether an effect is `editTables`: the editor is in use, so source shows under the caret. */
+export const isEditEffect = (effect: StateEffect<unknown>): boolean => effect.is(useTables);
 const remeasureTables = StateEffect.define<null>();
 
 /**

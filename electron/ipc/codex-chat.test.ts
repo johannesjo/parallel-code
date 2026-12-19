@@ -3,6 +3,12 @@ import { PassThrough } from 'node:stream';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CodexChat } from './codex-chat.js';
+import type { AgentChatState } from '../shared/agent-chat-types.js';
+import {
+  applyChatStatePatch,
+  isChatStatePatch,
+  type ChatStateMessage,
+} from '../shared/chat-patch.js';
 
 const models = [
   {
@@ -46,7 +52,7 @@ function harness() {
     threadId?: string,
     turns: unknown[] = [],
     skills: unknown[] = [],
-    launch: { model?: string; effort?: string } = {},
+    launch: { model?: string; effort?: string; extraFolders?: string[] } = {},
   ) {
     const ready = chat.start('/worktree', threadId, false, launch);
     expect(messages[0]).toMatchObject({
@@ -413,6 +419,68 @@ describe('Codex chat app-server protocol', () => {
     h.chat.stop();
   });
 
+  it('streams text as patches of the changed items and sends the full state at turn end', async () => {
+    const h = harness();
+    await h.start();
+    h.receive({ method: 'turn/started', params: { turn: { id: 'turn-1' } } });
+    h.receive({
+      method: 'item/completed',
+      params: {
+        item: { id: 'u', type: 'userMessage', content: [{ type: 'text', text: 'Run the tests' }] },
+      },
+    });
+    h.receive({
+      method: 'item/started',
+      params: { item: { id: 'cmd', type: 'commandExecution', command: 'npm test' } },
+    });
+    // Copies: a full state is the chat's own object, which later events change.
+    const sent: ChatStateMessage[] = [];
+    h.publish.mockImplementation((message: ChatStateMessage) => {
+      sent.push(structuredClone(message));
+    });
+    const observed: (string | undefined)[] = [];
+    h.chat.observe((state) => observed.push(state.items.find((item) => item.id === 'a')?.text));
+    const before = structuredClone(h.chat.state);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const delta = (method: string, itemId: string, text: string) =>
+      h.receive({ method, params: { itemId, delta: text } });
+
+    delta('item/commandExecution/outputDelta', 'cmd', 'PASS ');
+    delta('item/agentMessage/delta', 'a', 'All');
+    delta('item/agentMessage/delta', 'a', ' green');
+    await vi.advanceTimersByTimeAsync(50);
+    delta('item/agentMessage/delta', 'a', '.');
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(sent.map(isChatStatePatch)).toEqual([true, true]);
+    expect(sent[0]).toMatchObject({
+      items: [
+        { id: 'cmd', text: 'PASS ' },
+        { id: 'a', kind: 'assistant', text: 'All green' },
+      ],
+    });
+    expect(sent[1]).toMatchObject({
+      items: [{ id: 'a', kind: 'assistant', text: 'All green.' }],
+      itemIds: ['u', 'cmd', 'a'],
+    });
+    // Applied in order, the patches rebuild exactly the state the chat holds.
+    let rebuilt: AgentChatState | undefined = before;
+    for (const message of sent)
+      rebuilt = isChatStatePatch(message) ? applyChatStatePatch(rebuilt, message) : message;
+    expect(rebuilt).toEqual(structuredClone(h.chat.state));
+    // Observers such as the phone UI still see the whole state on every tick.
+    expect(observed).toEqual(['All green', 'All green.']);
+
+    h.receive({
+      method: 'turn/completed',
+      params: { turn: { id: 'turn-1', status: 'completed' } },
+    });
+    expect(sent).toHaveLength(3);
+    expect(isChatStatePatch(sent[2])).toBe(false);
+    expect(sent[2]).toMatchObject({ status: 'ready' });
+    h.chat.stop();
+  });
+
   it.each(['other-thread', 'previous-turn'])(
     'keeps working when %s finishes before the active turn',
     async (source) => {
@@ -698,6 +766,22 @@ describe('Codex chat app-server protocol', () => {
     const other = harness();
     await other.start(undefined, [], [], { model: 'model-b', effort: 'medium' });
     expect(other.chat.state).toMatchObject({ model: 'model-b', reasoningEffort: 'medium' });
+  });
+
+  it('lets a new or resumed thread edit the task’s extra folders beside its worktree', async () => {
+    const roots = (h: ReturnType<typeof harness>) =>
+      (h.messages[2]?.params as { runtimeWorkspaceRoots?: unknown }).runtimeWorkspaceRoots;
+    for (const threadId of [undefined, 'saved']) {
+      const h = harness();
+      await h.start(threadId, [], [], { extraFolders: ['/code/api', '/code/docs'] });
+      expect(roots(h)).toEqual(['/worktree', '/code/api', '/code/docs']);
+      h.chat.stop();
+      // Left out, a resumed thread keeps the roots it saved, as before extra folders existed.
+      const plain = harness();
+      await plain.start(threadId, [], [], { extraFolders: [] });
+      expect(roots(plain)).toBeUndefined();
+      plain.chat.stop();
+    }
   });
 
   it('restores the resolved model and effort and applies a selection to subsequent turns', async () => {

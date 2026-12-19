@@ -340,9 +340,9 @@ describe('Codex chat view', () => {
     chat.onOpenFile?.('/home/me/notes.md');
     setStore('documentWorkspacesEnabled', false);
     expect(mocks.editAsDocument.mock.calls).toEqual([
-      ['/worktree/README.md'],
-      ['/worktree/docs/page.html'],
-      ['/home/me/notes.md'],
+      ['/worktree/README.md', 'task-1'],
+      ['/worktree/docs/page.html', 'task-1'],
+      ['/home/me/notes.md', 'task-1'],
     ]);
     expect(mocks.openCanvasDocument).not.toHaveBeenCalled();
     expect(mocks.openFileInEditor).not.toHaveBeenCalled();
@@ -604,6 +604,24 @@ describe('Codex chat view', () => {
     expect(mocks.invoke).not.toHaveBeenCalledWith(IPC.KillAgent, expect.anything());
   });
 
+  it('hands the task’s extra folders to a Codex chat and a Claude chat', async () => {
+    setStore('tasks', 'task-1', 'extraFolders', ['/code/api']);
+    const lastStart = () =>
+      mocks.invoke.mock.calls.findLast(
+        ([channel, args]) =>
+          channel === IPC.AgentChat && (args as { action?: string }).action === 'start',
+      )?.[1] as { extraFolders?: string[] } | undefined;
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await vi.waitFor(() => expect(lastStart()?.extraFolders).toEqual(['/code/api']));
+
+    dispose();
+    mocks.invoke.mockClear();
+    setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
+    setStore('agents', 'agent-1', 'def', 'command', 'claude');
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await vi.waitFor(() => expect(lastStart()?.extraFolders).toEqual(['/code/api']));
+  });
+
   it('resumes a Claude chat on the same session with flags picked from its context menu', async () => {
     setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
     setStore('agents', 'agent-1', 'def', 'command', 'claude');
@@ -748,7 +766,7 @@ describe('Codex chat view', () => {
   });
 
   it('starts a Codex chat, new or resumed, on the model and level chosen for the task', async () => {
-    // The New Task picker writes its choice into the agent's args (see reviewerWithModel).
+    // The New task picker writes its choice into the agent's args (see reviewerWithModel).
     setStore('agents', 'agent-1', 'def', 'args', [
       '--model',
       'gpt-5.5',

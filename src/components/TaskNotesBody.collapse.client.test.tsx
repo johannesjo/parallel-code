@@ -50,7 +50,9 @@ const task: Task = {
   planFileName: 'plan.md',
 };
 
-function renderNotes(notesTask: Task) {
+/** `editorClosed` feeds the pane's `collapsed` prop: the side column's action-bar
+ *  rest for a task without notes, which is not the user's section collapse. */
+function renderNotes(notesTask: Task, editorClosed = false) {
   const container = document.createElement('div');
   document.body.append(container);
   disposers.push(
@@ -63,6 +65,10 @@ function renderNotes(notesTask: Task) {
           understanding={createUnderstandingTour()}
           planTour={createUnderstandingTour()}
           onPlanTour={() => undefined}
+          areaQuestion=""
+          onAreaTour={() => undefined}
+          collapsed={editorClosed}
+          onOpenChange={() => undefined}
         />
       ),
       container,
@@ -135,11 +141,35 @@ describe('TaskNotesBody collapse', () => {
   it('keeps the pane floor at the heading row while collapsed and the full pane when not', () => {
     const { container, toggle } = renderNotes({ ...task, planContent: undefined });
 
-    expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('100px');
+    // The full pane is the editor plus the tour bar, which is always there.
+    expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('131px');
     toggle.click();
     expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('');
     toggle.click();
-    expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('100px');
+    expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('131px');
+  });
+
+  it('shows only the heading over the action bar of a task without notes, and expands back onto it', () => {
+    // The pane's `collapsed` prop folds it to its action bar in the split side
+    // column of a task without notes. A section the user collapsed earlier
+    // stays collapsed over it, and expanding lands on that bar, not the editor.
+    collapseStoreMock.setPanelUserSize('task:task-1:collapsed:notes', 1);
+    const { container, toggle } = renderNotes({ ...task, planContent: undefined }, true);
+    const pane = container.firstElementChild as HTMLElement;
+    const body = () => container.querySelector('#task-1-notes-body') as HTMLElement;
+
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(body().style.display).toBe('none');
+    expect(container.querySelector('.notes-tour-footer')).not.toBeNull();
+    expect(pane.style.minHeight).toBe('');
+
+    toggle.click();
+
+    expect(container.querySelector('.task-pane-heading')).toBeNull();
+    expect(body().style.display).toBe('contents');
+    expect(container.querySelector('textarea')).toBeNull();
+    expect(container.querySelector('.notes-tour-footer')?.textContent).toContain('Add note');
+    expect(pane.style.minHeight).toBe('31px');
   });
 
   it('names the plan in the collapsed header so Review Plan is not lost', () => {

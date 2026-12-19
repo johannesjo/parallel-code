@@ -205,6 +205,7 @@ export class CoordinatorLanding {
     const run = await verificationRunner
       .start({
         key: task.id,
+        taskId: task.id,
         worktreePath,
         command,
         container,

@@ -60,7 +60,7 @@ function MCPLogModal(props: { onClose: () => void }) {
     >
       <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
         <span id={titleId} style={{ 'font-size': sf(12), 'font-weight': '600', color: theme.fg }}>
-          MCP Logs
+          MCP logs
         </span>
         <button
           class="icon-btn"

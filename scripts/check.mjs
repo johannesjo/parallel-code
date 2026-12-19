@@ -4,7 +4,20 @@ import process from 'process';
 // Independent steps run in parallel and every failure is reported in one run,
 // so a type error does not hide lint or format errors until the next attempt.
 // Passing steps print one line; only failing steps print their output.
-const STEPS = ['typecheck:electron', 'typecheck', 'lint', 'format:check'];
+// Step names given as arguments run instead of all of them: the commit hook runs
+// only the type checks, because lint-staged already linted and formatted the
+// staged files.
+const ALL_STEPS = ['typecheck:electron', 'typecheck', 'lint', 'format:check'];
+const requested = process.argv.slice(2);
+// Only known steps: each name becomes an `npm run` argument, through a shell on Windows.
+const unknown = requested.filter((name) => !ALL_STEPS.includes(name));
+if (unknown.length > 0) {
+  process.stderr.write(
+    `Unknown check step: ${unknown.join(', ')}. Steps: ${ALL_STEPS.join(', ')}\n`,
+  );
+  process.exit(2);
+}
+const STEPS = requested.length > 0 ? requested : ALL_STEPS;
 const children = new Set();
 
 // A harness or CI timeout kills only this process; take the steps down with it.

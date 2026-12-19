@@ -86,9 +86,16 @@ function MenuButtons(props: {
 }
 
 const MENU_WIDTH = 220;
-/** Roughly the height of one entry and of the menu's padding, from MoreMenu.css. */
+/** Roughly the height of one entry, a group heading and the menu's padding, from MoreMenu.css. */
 const ITEM_HEIGHT = 27;
+const GROUP_HEIGHT = 22;
 const MENU_PADDING = 10;
+
+/** Estimated before the panel renders, so it opens where all of it fits on screen. */
+function menuHeight(items: readonly MoreMenuItem[]): number {
+  const headings = items.filter((item, i) => item.group && item.group !== items[i - 1]?.group);
+  return items.length * ITEM_HEIGHT + headings.length * GROUP_HEIGHT + MENU_PADDING;
+}
 
 function MenuList(props: {
   items: MoreMenuItem[];
@@ -115,7 +122,7 @@ function MenuList(props: {
       const current = branch();
       if (!current) return;
       const anchor = current.button.getBoundingClientRect();
-      const height = current.item.children.length * ITEM_HEIGHT + MENU_PADDING;
+      const height = menuHeight(current.item.children);
       const left =
         anchor.right + MENU_WIDTH + 12 <= window.innerWidth
           ? anchor.right

@@ -71,12 +71,17 @@ describe('freshProjectChatBrief', () => {
   it('lists its proposals still waiting, so it does not propose them again', () => {
     const brief = freshProjectChatBrief({
       tasks: [],
-      proposals: [{ title: 'Fix auth' }, { title: 'Signup\nform', card: 'Signup flow' }],
+      proposals: [
+        { title: 'Fix auth' },
+        { title: 'Signup\nform', card: 'Signup flow' },
+        { title: 'Fix docs', project: 'Other App' },
+      ],
       reports: [],
     });
     expect(brief).toContain('Do not propose them again');
     expect(brief).toContain('- “Fix auth”.');
     expect(brief).toContain('- “Signup form” for the card “Signup flow”.');
+    expect(brief).toContain('- “Fix docs” in project “Other App”.');
     expect(freshProjectChatBrief({ tasks: [], proposals: [], reports: [] })).not.toContain(
       'Tasks you proposed',
     );

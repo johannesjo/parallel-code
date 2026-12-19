@@ -174,7 +174,7 @@ section below gives the reasons.
    per project, a browser preview pane with element picking for prompts.
 8. **Planning and orchestration:** project plan as a Kanban board in `KANBAN.md`
    with "Plan with agent"; agents create and supervise child tasks through MCP;
-   Arena runs one prompt on two to four agents; mind map and live reasoning graph.
+   mind map and live reasoning graph.
    No scheduled or event-triggered runs.
 9. **Integrations:** GitHub through `gh`; Super Productivity; an MCP server for
    agents; opens files in the configured editor. No Slack, Linear, Jira or GitLab.

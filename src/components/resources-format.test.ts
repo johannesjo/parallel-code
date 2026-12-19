@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ResourceGroup } from '../ipc/types';
-import { formatBytes, formatCpu, groupLabel, snapshotTotals } from './resources-format';
+import { formatBytes, formatCpu, groupKey, groupLabel, snapshotTotals } from './resources-format';
 
 const group = (over: Partial<ResourceGroup>): ResourceGroup => ({
   kind: 'agent',
@@ -33,9 +33,47 @@ describe('groupLabel', () => {
     );
   });
 
+  it("names a task's other commands and a document run", () => {
+    expect(groupLabel(group({ kind: 'task', agentId: null }), source)).toBe('Fix login · commands');
+    expect(groupLabel(group({ kind: 'task', agentId: null, taskId: 'gone' }), source)).toBe(
+      'Closed task · commands',
+    );
+    const run = group({
+      kind: 'document-run',
+      agentId: null,
+      taskId: null,
+      documentRun: { runId: 'r1', documentPath: 'docs/plan.md' },
+    });
+    expect(groupLabel(run, source)).toBe('Document run · plan.md');
+  });
+
   it('names the app groups', () => {
     expect(groupLabel(group({ kind: 'app' }), source)).toBe('Parallel Code');
     expect(groupLabel(group({ kind: 'other' }), source)).toBe('Other subprocesses');
+  });
+});
+
+describe('groupKey', () => {
+  it("keeps one row per agent, per task's commands and per document run", () => {
+    const keys = [
+      group({}),
+      group({ kind: 'task', agentId: null, taskId: 't1' }),
+      group({ kind: 'task', agentId: null, taskId: 't2' }),
+      group({
+        kind: 'document-run',
+        agentId: null,
+        taskId: null,
+        documentRun: { runId: 'r1', documentPath: 'a.md' },
+      }),
+      group({
+        kind: 'document-run',
+        agentId: null,
+        taskId: null,
+        documentRun: { runId: 'r2', documentPath: 'a.md' },
+      }),
+    ].map(groupKey);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(groupKey(group({ kind: 'task', agentId: null, taskId: 't1' }))).toBe(keys[1]);
   });
 });
 

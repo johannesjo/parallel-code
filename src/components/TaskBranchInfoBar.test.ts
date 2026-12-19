@@ -26,6 +26,7 @@ vi.mock('../lib/shell', () => ({
 import { TaskBranchInfoBar } from './TaskBranchInfoBar';
 import { getProject } from '../store/store';
 import { extraPrWatchId, setTaskExtraPrs } from '../store/pr-checks-state';
+import { ONE_ROW_BRANCH_NAME_MAX } from '../lib/header-fit';
 
 const task: Task = {
   id: 'task-1',
@@ -332,6 +333,26 @@ describe('TaskBranchInfoBar responsive styles', () => {
       );
     }
     expect(css).toMatch(/\.task-pr-link\b[^{}]*{[^}]*flex:\s*0 0 auto/);
+  });
+
+  it('cuts the branch name in the title row at the width the one-row check counts', () => {
+    expect(css).toMatch(
+      new RegExp(
+        `\\.task-branch-info-bar--inline \\.task-branch-name-label\\s*{[^}]*max-width:\\s*${ONE_ROW_BRANCH_NAME_MAX}px`,
+      ),
+    );
+  });
+
+  it('lets attention badges lead a narrow row whose PR chips would push them out', () => {
+    expect(css).toMatch(
+      /@container\s+task-branch-info\s+\(max-width:\s*480px\)[\s\S]*?\.task-branch-info-bar:not\(\.task-branch-info-bar--inline\):has\(\.task-pr-link\)\s*>\s*\.task-header-badges:not\(\.task-header-badges--routine\)\s*{[^}]*order:\s*-1/,
+    );
+  });
+
+  it('puts attention badges last in the title row, so a hidden one leaves no gap mid-row', () => {
+    expect(css).toMatch(
+      /\.task-branch-info-bar--inline > \.task-header-badges:not\(\.task-header-badges--routine\)\s*{[^}]*order:\s*1/,
+    );
   });
 });
 

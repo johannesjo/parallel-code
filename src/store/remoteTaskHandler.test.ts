@@ -43,7 +43,7 @@ describe('isKnownTask', () => {
 
 // handleCreateTask never passed skipPermissions at all, so a task created from
 // a paired phone launched bare no matter what the setting said. The decision
-// mirrors the New Task dialog: the stored default, but only for an agent that
+// mirrors the New task dialog: the stored default, but only for an agent that
 // actually takes such a flag.
 describe('remoteSkipPermissions', () => {
   const claude = { command: 'claude', skip_permissions_args: ['--dangerously-skip-permissions'] };

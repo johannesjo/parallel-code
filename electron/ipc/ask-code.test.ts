@@ -43,6 +43,7 @@ import {
 } from './ask-code.js';
 import { isStructuredPurpose, type AskCodePurpose } from './ask-code-purpose.js';
 import { loadEnvFile } from './env-file.js';
+import { getOwnedProcessRoots } from './process-owners.js';
 import { setProjectAgentEnv } from './project-env.js';
 
 /** Every purpose, with the system prompt, deadline and prompt budget it must get. */
@@ -178,7 +179,14 @@ describe('Claude code Q&A model', () => {
   function spawnArgs(
     model?: string,
     effort?: string,
-    purpose?: 'review' | 'task-name' | 'card-layout' | 'understand' | 'understand-code',
+    purpose?:
+      | 'review'
+      | 'task-name'
+      | 'card-layout'
+      | 'understand'
+      | 'understand-code'
+      | 'tour'
+      | 'tour-code',
   ): string[] {
     mockProc();
     const win = {
@@ -222,18 +230,30 @@ describe('Claude code Q&A model', () => {
     expect(check).toContain('--restricted');
   });
 
+  it('lets a change tour read the code around its diff only when asked to', () => {
+    const tour = spawnArgs('opus', undefined, 'tour');
+    expect(tour[tour.indexOf('--tools') + 1]).toBe('');
+    expect(tour).not.toContain('--restricted');
+    vi.mocked(spawn).mockClear();
+    const reading = spawnArgs('opus', undefined, 'tour-code');
+    expect(reading[reading.indexOf('--tools') + 1]).toBe('Read,Grep,Glob');
+    expect(reading).toContain('--strict-mcp-config');
+    expect(reading).toContain('--restricted');
+  });
+
   it('refuses a code check from a provider that cannot read the repository', () => {
     const win = { isDestroyed: () => false } as unknown as BrowserWindow;
-    expect(() =>
-      askAboutCode(win, {
-        requestId: 'minimax-check',
-        channelId: 'test',
-        prompt: 'Check this document',
-        cwd: '/tmp',
-        provider: 'minimax',
-        purpose: 'understand-code',
-      }),
-    ).toThrow(/needs Claude Code or Codex/);
+    for (const purpose of ['understand-code', 'tour-code'] as const)
+      expect(() =>
+        askAboutCode(win, {
+          requestId: `minimax-${purpose}`,
+          channelId: 'test',
+          prompt: 'Check this document',
+          cwd: '/tmp',
+          provider: 'minimax',
+          purpose,
+        }),
+      ).toThrow(/needs Claude Code or Codex/);
   });
 
   it('names a task without the Claude Code prompt and its repository context', () => {
@@ -389,7 +409,7 @@ describe('helper runs in a folder a Docker agent writes', () => {
   });
 
   it('refuses a Codex run that reads the worktree, as its sandbox lets it read any file', () => {
-    for (const purpose of ['review', 'understand-code'] as const) {
+    for (const purpose of ['review', 'understand-code', 'tour-code'] as const) {
       mockProc();
       const win = {
         isDestroyed: () => false,
@@ -607,7 +627,14 @@ describe('consult runs', () => {
     const proc = mockProc();
     const send = vi.fn();
     runConsult(
-      { requestId: 'consult-1', prompt: 'Is this plan sound?', cwd: '/tmp', provider, ...chosen },
+      {
+        requestId: 'consult-1',
+        taskId: 't1',
+        prompt: 'Is this plan sound?',
+        cwd: '/tmp',
+        provider,
+        ...chosen,
+      },
       send,
     );
     const args = vi.mocked(spawn).mock.calls[0][1] as string[];
@@ -689,10 +716,38 @@ describe('isStructuredPurpose', () => {
     expect(isStructuredPurpose('brief')).toBe(false);
     expect(isStructuredPurpose('review')).toBe(true);
     expect(isStructuredPurpose('understand-code')).toBe(true);
+    expect(isStructuredPurpose('tour-code')).toBe(true);
     expect(isStructuredPurpose('card')).toBe(true);
     expect(isStructuredPurpose('card-layout')).toBe(true);
     expect(isStructuredPurpose('resources')).toBe(true);
     expect(isStructuredPurpose('plan')).toBe(false);
     expect(isStructuredPurpose(undefined)).toBe(false);
   });
+});
+
+describe('Resources panel attribution', () => {
+  it.each(['claude', 'codex'] as const)(
+    'counts a %s helper toward its task until it exits',
+    (provider) => {
+      const proc = Object.assign(mockProc(), { pid: 4242 });
+      const win = {
+        isDestroyed: () => false,
+        webContents: { send: vi.fn() },
+      } as unknown as BrowserWindow;
+      askAboutCode(win, {
+        requestId: `owned-${provider}`,
+        channelId: 'test',
+        prompt: 'Explain this code',
+        cwd: '/tmp',
+        provider,
+        taskId: 'task-1',
+      });
+      expect(getOwnedProcessRoots()).toEqual([
+        { pid: 4242, owner: { kind: 'task', taskId: 'task-1' } },
+      ]);
+      proc.emit('exit', 0, null);
+      proc.emit('close', 0);
+      expect(getOwnedProcessRoots()).toEqual([]);
+    },
+  );
 });

@@ -7,7 +7,9 @@ import { clampPercent, finite, parseResetsAt } from './usage-shared.js';
  * the status line's stdin JSON). The app never reads the Claude login or calls
  * Anthropic for them: the CLI sends the numbers only to Pro/Max logins (or
  * behind a gateway with a spend limit), and only after a session's first
- * response, so until a terminal Claude session has answered the bar stays hidden.
+ * response. Chat sessions run no status line; they ask their CLI for its `/usage`
+ * report on connect and after a turn instead (`recordClaudeUsageReport`). Until
+ * either source has reported, the bar stays hidden.
  */
 
 interface RateWindowJson {
@@ -21,6 +23,18 @@ interface SpendLimitJson extends RateWindowJson {
 }
 
 let latest: Extract<UsageResult, { status: 'ok' }> | null = null;
+let changeListeners = new Set<() => void>();
+let lastNoticeAt = -Infinity;
+
+// A repeat of the kept numbers still moves "Updated …" in the bar, but the status
+// line repeats on every streamed update, so the renderer hears of that this often at most.
+const CONFIRMED_NOTICE_MS = 60_000;
+
+/** Calls `listener` whenever the kept windows change. Returns the unsubscribe. */
+export function onClaudeUsageChanged(listener: () => void): () => void {
+  changeListeners.add(listener);
+  return () => changeListeners.delete(listener);
+}
 
 function parseWindow(value: unknown): UsageWindow | null {
   if (typeof value !== 'object' || value === null) return null;
@@ -108,12 +122,20 @@ function confirmsKept(report: UsageWindow | null, kept: UsageWindow | null): boo
 
 /**
  * Records a status line payload, keeping per window the freshest numbers any
- * session has reported. Returns true when the windows changed, so the caller
- * tells the renderer only then: the status line re-runs on every update of a
- * streaming session, almost always with the same numbers.
+ * session has reported. Returns true, and tells the listeners, when the windows
+ * changed or a confirmation makes a minute-old report current: the status line
+ * re-runs on every update of a streaming session, almost always with the same numbers.
  */
 export function recordClaudeStatusLine(body: unknown, now = Date.now()): boolean {
-  const parsed = parseClaudeStatusLine(body, now);
+  const changed = record(parseClaudeStatusLine(body, now), now);
+  if (changed) {
+    lastNoticeAt = now;
+    changeListeners.forEach((listener) => listener());
+  }
+  return changed;
+}
+
+function record(parsed: UsageResult | null, now: number): boolean {
   if (parsed?.status !== 'ok') return false;
   const fiveHour = newerWindow(latest?.fiveHour ?? null, parsed.fiveHour);
   const sevenDay = newerWindow(latest?.sevenDay ?? null, parsed.sevenDay);
@@ -130,13 +152,112 @@ export function recordClaudeStatusLine(body: unknown, now = Date.now()): boolean
   // A session confirming the kept numbers makes them current; an older repeat does not.
   if (confirmsKept(parsed.fiveHour, fiveHour) && confirmsKept(parsed.sevenDay, sevenDay)) {
     latest = merged;
+    return now - lastNoticeAt >= CONFIRMED_NOTICE_MS;
   }
   return false;
 }
 
-/** Forgets the last report. For tests. */
+interface ReportWindowJson {
+  utilization?: unknown;
+  resets_at?: unknown;
+}
+
+function reportWindow(value: unknown): RateWindowJson | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const raw = value as ReportWindowJson;
+  return { used_percentage: raw.utilization, resets_at: raw.resets_at };
+}
+
+/**
+ * Records the CLI's `/usage` report (the SDK's get-usage control reply) as if a
+ * status line had sent it: the same windows, as percentages with ISO reset times.
+ * A report without plan limits (API key, Bedrock, Vertex) records nothing.
+ */
+export function recordClaudeUsageReport(report: unknown, now = Date.now()): boolean {
+  if (typeof report !== 'object' || report === null) return false;
+  const limits = (report as { rate_limits?: unknown }).rate_limits;
+  if (typeof limits !== 'object' || limits === null) return false;
+  const raw = limits as { five_hour?: unknown; seven_day?: unknown };
+  return recordClaudeStatusLine(
+    {
+      rate_limits: {
+        five_hour: reportWindow(raw.five_hour),
+        seven_day: reportWindow(raw.seven_day),
+      },
+    },
+    now,
+  );
+}
+
+// The report comes from the claude.ai usage endpoint; with many chats finishing
+// turns at once, one fetch in this gap is current enough.
+const REPORT_GAP_MS = 30_000;
+
+/** Fetches and records a `/usage` report through one live chat; never rejects. */
+type UsageFetcher = () => Promise<void>;
+
+const fetchers = new Set<UsageFetcher>();
+let lastFetchAt = -Infinity;
+let catchUp: ReturnType<typeof setTimeout> | undefined;
+let seeded = false;
+
+/** The newest live chat. Any will do: chats share the app's Claude login. */
+function newestFetcher(): UsageFetcher | undefined {
+  return [...fetchers].pop();
+}
+
+function fetchNow(now: number): void {
+  const fetcher = newestFetcher();
+  if (!fetcher) return;
+  lastFetchAt = now;
+  void fetcher();
+}
+
+/** Offers a live chat to fetch reports through. Returns the withdrawal, for when it closes. */
+export function addClaudeUsageFetcher(fetcher: UsageFetcher): () => void {
+  fetchers.add(fetcher);
+  return () => fetchers.delete(fetcher);
+}
+
+/**
+ * Asks for a report after a turn: now if the gap allows, else one shared catch-up
+ * at its end, so a turn that ends inside the gap still counts. The catch-up runs
+ * through whichever chat is still live then, so closing a chat cannot drop it.
+ */
+export function requestClaudeUsageReport(now = Date.now()): void {
+  if (catchUp) return;
+  const wait = lastFetchAt + REPORT_GAP_MS - now;
+  if (wait <= 0) {
+    fetchNow(now);
+    return;
+  }
+  catchUp = setTimeout(() => {
+    catchUp = undefined;
+    fetchNow(Date.now());
+  }, wait);
+}
+
+/**
+ * Fills an empty meter once, when the first chat connects, without using up the
+ * gap: that chat's first turn would otherwise wait for the gap to end.
+ */
+export function seedClaudeUsageReport(): void {
+  if (seeded || latest) return;
+  seeded = true;
+  const fetcher = newestFetcher();
+  if (fetcher) void fetcher();
+}
+
+/** Forgets the last report, the fetch schedule and the listeners. For tests. */
 export function resetClaudeUsage(): void {
   latest = null;
+  changeListeners = new Set();
+  lastNoticeAt = -Infinity;
+  fetchers.clear();
+  lastFetchAt = -Infinity;
+  clearTimeout(catchUp);
+  catchUp = undefined;
+  seeded = false;
 }
 
 function current(window: UsageWindow | null, now: number): UsageWindow | null {

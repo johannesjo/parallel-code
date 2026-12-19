@@ -54,6 +54,13 @@ describe('buildTaskReviewPrompt', () => {
     expect(prompt).toContain('a check result only when it is listed under Checks');
   });
 
+  it('has the reviewer search the tests for what the change removed or renamed', () => {
+    // Green checks can predate the change; a test still using the old name breaks in CI.
+    expect(buildTaskReviewPrompt(input)).toContain(
+      'search the tests, end-to-end tests included, for every selector, visible text, icon or export the diff removes or renames',
+    );
+  });
+
   it('gives the reviewer the results of the checks it ran, as data', () => {
     const prompt = buildTaskReviewPrompt({
       ...input,

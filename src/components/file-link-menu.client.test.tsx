@@ -26,7 +26,7 @@ import { fileLinkMenu, withoutClickHints, worktreeRelativePath } from './file-li
 
 const worktreePath = '/repo/wt';
 function context() {
-  return { worktreePath, openDialog: vi.fn(), openInSidePanel: vi.fn() };
+  return { worktreePath, taskId: 't1', openDialog: vi.fn(), openInSidePanel: vi.fn() };
 }
 function labels(filePath: string, line?: number) {
   return fileLinkMenu(filePath, line, context()).actions.map((a) => a.label);
@@ -88,8 +88,8 @@ it('offers every Markdown destination for a worktree file', () => {
   run(menu, 'Edit as document');
   menu.open?.();
   expect(mocks.editAsDocument.mock.calls).toEqual([
-    ['/repo/wt/docs/plan.md'],
-    ['/repo/wt/docs/plan.md'],
+    ['/repo/wt/docs/plan.md', 't1'],
+    ['/repo/wt/docs/plan.md', 't1'],
   ]);
   expect(ctx.openDialog).not.toHaveBeenCalled();
   expect(menu.actions[0]?.title).toMatch(/\+click does: edit/);
@@ -132,10 +132,11 @@ it('opens a changed Markdown or HTML file as a document, keeping its diff in the
   const changes = { has: () => true, open: vi.fn() };
   for (const filePath of ['/repo/wt/docs/plan.md', '/repo/wt/index.html']) {
     const menu = fileLinkMenu(filePath, undefined, { ...context(), changes });
-    expect(menu.actions[0]?.label).toBe('Edit as document');
+    const lead = filePath.endsWith('.html') ? 'View page' : 'Edit as document';
+    expect(menu.actions[0]?.label).toBe(lead);
     expect(menu.actions.map((a) => a.label)).toContain('Open in changes');
     menu.open?.();
-    expect(mocks.editAsDocument).toHaveBeenLastCalledWith(filePath);
+    expect(mocks.editAsDocument).toHaveBeenLastCalledWith(filePath, 't1');
   }
   expect(changes.open).not.toHaveBeenCalled();
 });
@@ -214,8 +215,8 @@ it('offers the right entries for each other kind', () => {
   mocks.store.documentWorkspacesEnabled = true;
   mocks.store.editorCommand = 'code';
   expect(labels('/repo/wt/index.html')).toEqual([
-    'Edit as document',
     'View page',
+    'Edit as document',
     'Open in browser',
     'Open in editor',
     'Show in folder',
@@ -262,7 +263,7 @@ it('falls back to the default app without an editor command', () => {
 it('opens HTML in the page viewer and binaries with the default app, never scripts', () => {
   mocks.store.editorCommand = 'code';
   fileLinkMenu('/repo/wt/index.html', undefined, context()).open?.();
-  expect(mocks.viewHtmlPage).toHaveBeenCalledWith('/repo/wt/index.html');
+  expect(mocks.viewHtmlPage).toHaveBeenCalledWith('/repo/wt/index.html', 't1');
   fileLinkMenu('/repo/wt/shot.png', undefined, context()).open?.();
   expect(mocks.invoke.mock.calls).toEqual([[IPC.OpenPath, { filePath: '/repo/wt/shot.png' }]]);
   fileLinkMenu('/repo/wt/build.sh', undefined, context()).open?.();
@@ -347,8 +348,8 @@ it('names the default app when no editor is configured, and offers scripts none'
     'Copy relative path',
   ]);
   expect(labels('/repo/wt/index.html')).toEqual([
-    'Edit as document',
     'View page',
+    'Edit as document',
     'Open in browser',
     'Show in folder',
     'Copy path',

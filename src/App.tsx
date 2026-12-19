@@ -22,6 +22,7 @@ import {
   documentFocused,
   projectPageOpen,
   sidebarShown,
+  withViewTransitionOffBoard,
 } from './store/project-pages';
 import { boardChatHasFocus, boardChatOpen, closeBoardChat } from './store/board-chat';
 import { closeProjectThread, syncThreadWithActive } from './store/project-thread';
@@ -34,8 +35,6 @@ import '@fontsource/sora/400.css';
 import '@fontsource/sora/500.css';
 import '@fontsource/sora/600.css';
 import '@fontsource/sora/700.css';
-import '@fontsource/space-grotesk/500.css';
-import '@fontsource/space-grotesk/700.css';
 import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/500.css';
 import './styles.css';
@@ -82,7 +81,6 @@ import {
   saveState,
   toggleNewTaskPanel,
   toggleSidebar,
-  toggleArena,
   moveActiveTask,
   jumpToTask,
   adjustGlobalScale,
@@ -110,7 +108,7 @@ import {
   validateProjectPaths,
   setPlanContent,
   setDockerAvailable,
-  setWorkspaceView,
+  switchWorkspaceView,
   toggleBoardView,
   workspaceView,
   workspaceViewTransitionTypes,
@@ -155,20 +153,19 @@ import { applyAppearanceMode, markCustomThemesReady, loadCustomThemes } from './
 import { isMac } from './lib/platform';
 import { createCtrlWheelZoomHandler } from './lib/wheelZoom';
 import { redrawAllTerminals } from './lib/terminalFitManager';
-import { withViewTransition } from './lib/viewTransition';
+import { withViewTransition, withoutViewTransition } from './lib/viewTransition';
 import { isOnDocumentFrame } from './lib/document-frame';
 import { isDocumentAgentTaskId } from './documents/agent-task';
 import { isHiddenAgentTaskId } from './documents/task-id';
 import {
   closeDocumentReview,
   closeDocumentWorkspace,
-  leaveDocumentFocus,
-  viewAfterDocumentFocus,
   documentStore,
   inlineReview,
   initDocumentListeners,
   setDocumentComposerDraft,
   setDocumentSelection,
+  switchOutOfDocumentFocus,
 } from './documents/store';
 import { startTransientQuickEdits } from './documents/transient-quick-edit';
 import {
@@ -177,7 +174,6 @@ import {
   setFilesOpen,
   stepOutOfDocumentTour,
 } from './documents/workspace-ui';
-import { resetForNewMatch } from './arena/store';
 import { startDesktopNotificationWatcher } from './store/desktopNotifications';
 import { startFinishRequestWatcher } from './components/finish-request-watcher';
 import { startSuperProductivitySync, startSpOpenListener } from './store/store';
@@ -203,9 +199,6 @@ import { CircleCheckIcon, GitHubMarkIcon, SyncIcon } from './components/icons';
 
 const ThinkingSpace = lazy(() =>
   import('./components/thinking/ThinkingSpace').then((m) => ({ default: m.ThinkingSpace })),
-);
-const ArenaOverlay = lazy(() =>
-  import('./arena/ArenaOverlay').then((m) => ({ default: m.ArenaOverlay })),
 );
 const VisualizationsOverlay = lazy(() =>
   import('./viz/VisualizationsOverlay').then((m) => ({ default: m.VisualizationsOverlay })),
@@ -315,11 +308,6 @@ function App() {
   );
   let dragCounter = 0;
   let pressedOnFrame = false;
-
-  function closeArena() {
-    void resetForNewMatch();
-    toggleArena(false);
-  }
 
   // GitHub links prefill a review; Claude web session links teleport.
   const isTaskSourceUrl = (url: string) => isGitHubUrl(url) || isClaudeSessionUrl(url);
@@ -789,7 +777,7 @@ function App() {
         const selected = await choice(
           `You have ${countLabel}. They can be restored on app restart. Kill them and quit, keep them alive in the background, or cancel?`,
           {
-            title: 'Running Terminals',
+            title: 'Running terminals',
             kind: 'warning',
             buttons: [...CLOSE_DIALOG_BUTTONS],
             defaultId: 2,
@@ -876,17 +864,14 @@ function App() {
       createTerminal: (e) => {
         if (e.repeat) return;
         // On the board the new terminal opens in its side panel, not the tiled view.
-        if (boardShown()) openBesideBoard(null, createTerminal);
+        if (boardShown()) openBesideBoard(createTerminal);
         else createTerminal();
       },
-      newTask: () => withViewTransition(() => toggleNewTaskPanel(true)),
+      newTask: () => withViewTransitionOffBoard(() => toggleNewTaskPanel(true)),
       addIdea: () => toggleIdeaDialog(),
       toggleSidebar: () => toggleSidebar(),
-      toggleFocusMode: () => {
-        const next = workspaceView() === 'focus' ? 'tiles' : 'focus';
-        withViewTransition(() => setWorkspaceView(next), workspaceViewTransitionTypes(next));
-      },
-      toggleBoardView: () => withViewTransition(toggleBoardView),
+      toggleFocusMode: () => switchWorkspaceView(workspaceView() === 'focus' ? 'tiles' : 'focus'),
+      toggleBoardView: () => toggleBoardView(),
       toggleGitHubIssues: () => toggleGitHubIssues(),
       toggleProjectChat: () => toggleProjectChat(),
       openNextAttentionTask: (e) => cycleForward(e),
@@ -900,10 +885,6 @@ function App() {
       toggleSettings: () => toggleSettingsDialog(),
       newThinkingTour: () => openThinkingSpace('new'),
       closeDialogs: () => {
-        if (store.showArena) {
-          closeArena();
-          return;
-        }
         if (store.showVisualizations) {
           // The task beside its page closes first, as the board's side panel does.
           if (!closeVizSidePanel()) toggleVisualizations(false);
@@ -914,10 +895,9 @@ function App() {
           // document, one step out per press. Then an inline
           // proposal review, left undecided (its open refine form first).
           // Then the composer, up with a passage or with a draft opened from
-          // the toolbar or a note. Escape never closes the workspace itself: it is a full
-          // view, and a stray press would throw away the reading position. With
-          // nothing left to put away, it leaves document focus, as it closes a
-          // dialog; the workspace stays open where it was.
+          // the toolbar or a note. With nothing left to put away, it leaves
+          // document focus, as it closes a dialog: a document used there stays
+          // open where it was, one only read closes rather than linger as a tile.
           if (dismissPinnedBubbles()) return;
           if (stepOutOfDocumentTour()) return;
           if (inlineReview()) {
@@ -929,12 +909,7 @@ function App() {
             setDocumentComposerDraft(null);
             return;
           }
-          if (documentFocused()) {
-            withViewTransition(
-              leaveDocumentFocus,
-              workspaceViewTransitionTypes(viewAfterDocumentFocus()),
-            );
-          }
+          if (documentFocused()) switchOutOfDocumentFocus();
           return;
         }
         if (store.showHelpDialog) {
@@ -956,10 +931,9 @@ function App() {
           else if (store.boardPeek) closeSidePanel();
           else if (projectThreadId()) closeProjectThread();
           // A plan steps back to its project's running tasks before the board closes.
-          else if (store.kanbanProjectId) withViewTransition(showPlanTasks);
-          // closeBoard, not a toggle: the update runs a frame later, so a
-          // repeated Escape would otherwise reopen the board.
-          else withViewTransition(closeBoard);
+          else if (store.kanbanProjectId) withoutViewTransition(showPlanTasks);
+          // closeBoard, not a toggle, so a repeated Escape never reopens the board.
+          else withoutViewTransition(closeBoard);
           return;
         }
         // The task Project chat opened beside the project page closes first.
@@ -1226,10 +1200,7 @@ function App() {
                 !isOnDocumentFrame(e.currentTarget, e.target)
               )
                 return;
-              withViewTransition(
-                () => toggleFocusMode(false),
-                workspaceViewTransitionTypes('tiles'),
-              );
+              switchOutOfDocumentFocus();
             }}
             style={{
               display:
@@ -1274,9 +1245,6 @@ function App() {
         />
         <Show when={store.thinkingSpace}>
           {(mode) => <ThinkingSpace mode={mode()} onClose={() => openThinkingSpace(null)} />}
-        </Show>
-        <Show when={store.showArena}>
-          <ArenaOverlay onClose={closeArena} />
         </Show>
         <Show when={store.showVisualizations}>
           <VisualizationsOverlay onClose={() => toggleVisualizations(false)} />

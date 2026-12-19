@@ -1,7 +1,7 @@
 /**
  * "Start in Parallel Code" from Super Productivity: a `parallelcode://` link
  * parks a Super Productivity task id in the main process; this pulls it,
- * fetches the task and pre-fills the New Task panel. Nothing starts until the
+ * fetches the task and pre-fills the New task panel. Nothing starts until the
  * user submits the form.
  */
 import { invoke } from '../lib/ipc';
@@ -72,7 +72,7 @@ async function openNewTaskFromSp(spTaskId: string): Promise<void> {
     return;
   }
   if (store.showNewTaskPanel) {
-    showNotification('Finish or close the open New Task form first');
+    showNotification('Finish or close the open New task form first');
     return;
   }
 
@@ -87,7 +87,7 @@ async function openNewTaskFromSp(spTaskId: string): Promise<void> {
   const spTask = res.value;
   // The form may have been opened while the task loaded.
   if (store.showNewTaskPanel) {
-    showNotification('Finish or close the open New Task form first');
+    showNotification('Finish or close the open New task form first');
     return;
   }
   const projectId =

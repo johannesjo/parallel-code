@@ -8,7 +8,7 @@ Follow-up: [tour-polish-plan.md](tour-polish-plan.md) adds document tours for ca
 
 Ship one new experience, the **Understanding Tour**, reachable from two contextual entry points:
 
-- **Plan Tour**: "Take Tour" next to the existing "Review Plan" action. Answers _is this direction sound?_
+- **Plan Tour**: "Take tour" next to the existing "Review plan" action. Answers _is this direction sound?_
 - **File Tour**: "Understand" on a changed-file row. Answers _what is this file, how does it work, and what should I watch?_
 
 Both produce the same artifact: a **spine** of 3 to 7 cards opening with the **Gist** card, viewed one card at a time with Previous / Next, an **Ask** input, and a **Go deeper** action that generates a short branch and returns to the spine.
@@ -174,10 +174,10 @@ Three builders share one instruction block that encodes the vision rules in impe
 
 ## 8. Entry points
 
-1. **Plan**: `TaskNotesBody` shows "Take Tour" beside "Review Plan" under the same `store.showPlans && planContent` guard. `PlanViewerDialog` gets the same action in its header.
+1. **Plan**: `TaskNotesBody` shows "Take tour" beside "Review plan" under the same `store.showPlans && planContent` guard. `PlanViewerDialog` gets the same action in its header.
 2. **File**: `ChangedFilesList` rows get an "Understand" hover action next to the open-in-editor button.
-3. **Canvas document**: the canvas tab strip shows "Take Tour" for the open Markdown document. `TaskPanel` reads the file fresh and runs it as a plan tour keyed by the worktree path; the notes button uses the same path (`task.planPath`) so both share one cached tour.
-4. **Agent-published tours**: the coding agent calls the `tour_publish` MCP tool when the user asks to be walked through something "as a tour". The agent writes the cards itself, so no provider call happens: the tool posts `{subject, gist, cards, context?}` to `POST /api/tours/:taskId` under the same task-owner authorization as `/api/canvas/:taskId`, where `parseAgentTourPayload` (`electron/shared/agent-tour.ts`) checks shape and size only. The main process forwards it to the renderer over `MCP_PublishTourRequest`, `publishAgentTour` stores it on the task as runtime-only `agentTour` with a bumped revision, and `TaskPanel` validates the cards with `parseAgentTour` — the same card rules as a generated tour — before `understanding.publish(...)` opens the viewer on the gist. A rejected payload only raises a notification. Follow-up questions work as usual: the optional `context` is what the app replays, falling back to the cards themselves. While the task carries a published tour, the notes overlay shows an "Agent Tour" button that reopens it, keyed `agent:<subject>` in the controller cache.
+3. **Canvas document**: the canvas tab strip shows "Take tour" for the open Markdown document. `TaskPanel` reads the file fresh and runs it as a plan tour keyed by the worktree path; the notes button uses the same path (`task.planPath`) so both share one cached tour.
+4. **Agent-published tours**: the coding agent calls the `tour_publish` MCP tool when the user asks to be walked through something "as a tour". The agent writes the cards itself, so no provider call happens: the tool posts `{subject, gist, cards, context?}` to `POST /api/tours/:taskId` under the same task-owner authorization as `/api/canvas/:taskId`, where `parseAgentTourPayload` (`electron/shared/agent-tour.ts`) checks shape and size only. The main process forwards it to the renderer over `MCP_PublishTourRequest`, `publishAgentTour` stores it on the task as runtime-only `agentTour` with a bumped revision, and `TaskPanel` validates the cards with `parseAgentTour` — the same card rules as a generated tour — before `understanding.publish(...)` opens the viewer on the gist. A rejected payload only raises a notification. Follow-up questions work as usual: the optional `context` is what the app replays, falling back to the cards themselves. While the task carries a published tour, the notes overlay shows an "Agent tour" button that reopens it, keyed `agent:<subject>` in the controller cache.
 
 The first three all call the same controller: `tour.generate({ kind, subject, taskName, worktreePath, planContent? | filePath? })`. Generation runs in the background; a notification reports the result and the buttons show generating, ready and retry states. Every button carries a hover and focus hint (`TourHint`) naming the file and what the click does.
 

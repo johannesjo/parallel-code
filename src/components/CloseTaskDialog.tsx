@@ -58,7 +58,7 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
   return (
     <ConfirmDialog
       open={props.open}
-      title="Close Task"
+      title="Close task"
       message={
         <div>
           <Show when={getCoordinatorCloseWarning(props.task.id)}>

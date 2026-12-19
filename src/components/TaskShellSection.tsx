@@ -203,7 +203,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
     return '140px';
   };
 
-  const markdownViewer = createMarkdownViewer();
+  const markdownViewer = createMarkdownViewer(() => props.task.id);
   const imageViewer = createImageViewer();
 
   return (
@@ -461,9 +461,14 @@ export function TaskShellSection(props: TaskShellSectionProps) {
                     args={launch?.args ?? ['-l']}
                     envFile={launch?.envFile}
                     cwd={props.task.worktreePath}
-                    onEditAsDocument={store.documentWorkspacesEnabled ? editAsDocument : undefined}
+                    onEditAsDocument={
+                      store.documentWorkspacesEnabled
+                        ? (path) => editAsDocument(path, props.task.id)
+                        : undefined
+                    }
                     fileLinkMenu={(filePath, line) =>
                       fileLinkMenu(filePath, line, {
+                        taskId: props.task.id,
                         worktreePath: props.task.worktreePath,
                         openDialog: markdownViewer.show,
                         openInSidePanel: props.onOpenInSidePanel,

@@ -1074,6 +1074,7 @@ describe('suspend and resume scripts', () => {
     expect(kinds).toEqual(['kill:agent-1', 'kill:shell-1', 'suspend']);
     expect(lifecycleCalls()[0]?.[1]).toEqual({
       kind: 'suspend',
+      taskId: 'task',
       projectId: 'proj-1',
       projectRoot: '/repo',
       worktreePath: '/repo/.worktrees/task/x',
@@ -1773,6 +1774,26 @@ describe('createTask initial agent state', () => {
     return mockTasks['task-1'];
   }
 
+  it('keeps the chosen extra folders, except in Docker or for an agent without the flag', async () => {
+    const base = {
+      name: 'My Task',
+      agentDef: agentDef('claude'),
+      projectId: 'proj-1',
+      gitIsolation: 'worktree' as const,
+      baseBranch: 'main',
+      extraFolders: ['/home/me/web', 'relative'],
+    };
+    await createTask(base);
+    expect(mockTasks['task-1'].extraFolders).toEqual(['/home/me/web']);
+    mockTasks = {};
+    await createTask({ ...base, dockerMode: true });
+    expect(mockTasks['task-1'].extraFolders).toBeUndefined();
+    // Otherwise a Claude agent added to the task later would get folders nobody chose for it.
+    mockTasks = {};
+    await createTask({ ...base, agentDef: agentDef('opencode') });
+    expect(mockTasks['task-1'].extraFolders).toBeUndefined();
+  });
+
   it('waits for authority acknowledgment before inserting a task that can spawn', async () => {
     const original = mockInvoke.getMockImplementation();
     let release: (() => void) | undefined;
@@ -2051,6 +2072,27 @@ describe('sendPrompt', () => {
 
     expect(writePayloads()).toEqual(['\x1b[I', '\x1b[200~hello Codex\x1b[201~', '\r']);
     expect(mockSetStore).toHaveBeenCalledWith('tasks', 'task-1', 'lastPrompt', 'hello Codex');
+  });
+
+  it('sends a document as one guarded write and preserves input typed during delivery', async () => {
+    const assertDocumentTarget = vi.fn();
+    mockTasks['task-1'].agentIds = ['agent-1'];
+    mockInvoke.mockImplementation(async (channel: string) => {
+      if (channel === IPC.WriteToAgent) {
+        mockTasks['task-1'].terminalInputPending = true;
+        return true;
+      }
+    });
+    await sendPrompt('task-1', 'agent-1', 'Check this', { assertDocumentTarget });
+    expect(assertDocumentTarget).toHaveBeenCalledOnce();
+    expect(writePayloads()).toEqual(['Check this']);
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.WriteToAgent, {
+      taskId: 'task-1',
+      agentId: 'agent-1',
+      data: 'Check this',
+      documentPrompt: true,
+    });
+    expect(mockTasks['task-1'].terminalInputPending).toBe(true);
   });
 
   it('requests the question guard for every write of a babysit prompt', async () => {

@@ -115,7 +115,13 @@ export class ConsultService {
       if (record.state !== 'running') return { consultId: record.id, state: record.state };
       record.agent = context.provider ?? agent;
       this.deps.run(
-        { requestId: record.id, prompt: question, ...context, provider: record.agent },
+        {
+          requestId: record.id,
+          taskId: caller.taskId,
+          prompt: question,
+          ...context,
+          provider: record.agent,
+        },
         (msg) => this.onMessage(record, msg),
       );
     } catch (error) {

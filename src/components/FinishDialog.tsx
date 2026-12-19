@@ -29,7 +29,12 @@ import { ScreensFollowUp } from './ScreensSection';
 import { createMergeState, EMPTY_TITLE_NOTE } from './merge-state';
 import { PR_MERGE_ACTIONS, createFinishPr, taskPrUrl } from './pr-actions';
 import { createPushRun } from './push-run';
-import { backgroundVerifyEnabled, getProject, getTaskChecks } from '../store/store';
+import {
+  backgroundVerifyEnabled,
+  closesTaskOnMerge,
+  getProject,
+  getTaskChecks,
+} from '../store/store';
 import { markFeatureHintSeen } from '../store/onboarding';
 import { acceptProposals } from '../store/memory';
 import { showNotification } from '../store/notification';
@@ -54,7 +59,7 @@ interface FinishDialogProps {
   /** Opens Create pull request alone, as Write pull request… in the task menu does; closing it closes both. */
   initialCreatePr: boolean;
   tour: ChangeTourController;
-  /** Opens a ready tour, or starts generating one, like the Changed Files button. */
+  /** Opens a ready tour, or starts generating one, like the Changed files button. */
   onTourClick: () => void;
   onRegenerateTour: () => void;
   onOpenPullRequest: (url: string) => void;
@@ -181,7 +186,8 @@ export function FinishDialog(props: FinishDialogProps) {
     const head = merge.worktreeStatus()?.head_sha;
     return summarizeVerificationRun(run, head).kind === 'failed' && !isVerificationStale(run, head);
   };
-  // Not the local cleanup flag: that follows deleteBranchOnClose, which closeTask applies itself.
+  // Starts ticked when the project closes tasks on merge, or when the dialog was opened to
+  // finish and close. Whether the branch goes too is up to closeTask (deleteBranchOnClose).
   const [closeAfterPrMerge, setCloseAfterPrMerge] = createSignal(true);
   // Memory proposals the user ticked; accepted when the main action runs.
   const [remember, setRemember] = createSignal<string[]>([]);
@@ -205,7 +211,7 @@ export function FinishDialog(props: FinishDialogProps) {
       (open) => {
         if (!open) return;
         push.reset();
-        setCloseAfterPrMerge(true);
+        setCloseAfterPrMerge(props.initialCleanup || closesTaskOnMerge(props.task.projectId));
         setRemember([]);
         setCreatePrOpen(props.initialCreatePr);
       },

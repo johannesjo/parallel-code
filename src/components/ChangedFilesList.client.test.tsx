@@ -11,6 +11,7 @@ import { setStore } from '../store/core';
 import { UNCOMMITTED_SELECTION } from './CommitNavBar';
 import { ChangedFilesList } from './ChangedFilesList';
 import { changedFileMenuItems } from './changed-file-menu';
+import { tabTo } from './understanding/hint-test-helpers';
 
 vi.mock('../lib/ipc', () => ({
   invoke: vi.fn(),
@@ -180,7 +181,7 @@ describe('ChangedFilesList understand button', () => {
   ];
 
   function showHint(button: HTMLElement): HTMLElement {
-    button.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    tabTo(button);
     const hint = document.querySelector<HTMLElement>('[role="tooltip"]');
     if (!hint) throw new Error('No tour hint shown');
     return hint;
@@ -535,6 +536,54 @@ describe('ChangedFilesList polling', () => {
     ];
     setHeadCommit('abc123');
     await waitFor(() => container.querySelector('span[title="src/child.ts"]') !== null);
+  });
+
+  // Every task's panel mounts at startup, most of them behind the board.
+  it('reads nothing while hidden and lists the files once shown', async () => {
+    const listed: ChangedFile[] = [
+      { path: 'src/seen.ts', status: 'M', lines_added: 1, lines_removed: 0, committed: true },
+    ];
+    vi.mocked(invoke).mockImplementation(((channel: string) => {
+      if (channel === IPC.GetChangedFiles) return Promise.resolve(listed);
+      // No coverage report, so a refresh reads the changed files once.
+      if (channel === IPC.GetCoverageSummary) return Promise.resolve(null);
+      return Promise.resolve([]);
+    }) as typeof invoke);
+    const reads = () =>
+      vi.mocked(invoke).mock.calls.filter(([channel]) => channel === IPC.GetChangedFiles).length;
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const [hidden, setHidden] = createSignal(true);
+      const container = document.createElement('div');
+      document.body.append(container);
+      disposers.push(
+        render(
+          () => <ChangedFilesList worktreePath="/task" isActive hidden={hidden()} />,
+          container,
+        ),
+      );
+      // Active but out of sight: neither the first read nor the 5s poll runs.
+      vi.advanceTimersByTime(15_000);
+      await Promise.resolve();
+      expect(reads()).toBe(0);
+
+      setHidden(false);
+      await waitFor(() => container.querySelector('span[title="src/seen.ts"]') !== null);
+      const shownReads = reads();
+
+      // Scrolled away again: what it listed stays, and polling stops.
+      setHidden(true);
+      vi.advanceTimersByTime(15_000);
+      await Promise.resolve();
+      expect(reads()).toBe(shownReads);
+      expect(container.querySelector('span[title="src/seen.ts"]')).not.toBeNull();
+
+      // Back in sight: it reads again at once rather than waiting for a poll.
+      setHidden(false);
+      await waitFor(() => reads() > shownReads);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

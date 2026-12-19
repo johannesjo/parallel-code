@@ -19,7 +19,7 @@ How a visualization works:
   - stopAgent(taskId): interrupt the task's working agents.
   - sendMessage(taskId, text): send a prompt to the task's agent.
   - newTask({ projectId, prompt, name? }): start a task in the background. Resolves to { taskId }.
-  - openNewTask({ projectId?, prompt? }): leave the visualization for the app's own New Task panel, filled in; I pick the agent and start it there.
+  - openNewTask({ projectId?, prompt? }): leave the visualization for the app's own New task panel, filled in; I pick the agent and start it there.
   - ui.taskCard(task, options?): returns an element that shows a task as the app's board card (state, project, agents, why it waits on me and for how long, and an Answer / Show error / Review button: Answer shows the waiting question over the page, the others open the task). Use it to list what needs me.
   - ui.card({ title, status?, meta?, label?, action?: { text, onClick }, onClick? }): the same look for anything else. meta is a list of strings or { text, color }. taskCard's options override these fields.
   - ui.place(element, near): move a position: fixed panel of yours (such as a task's details) beside near, in the same forms: right of it where it fits, else left, kept inside the window. Call it again whenever near moves, such as each frame you draw while the panel shows. Show details and popups beside what they are about rather than in a fixed corner.

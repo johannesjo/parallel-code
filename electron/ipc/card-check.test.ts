@@ -19,6 +19,7 @@ function worktree(): string {
 function request(command: string, extra: Partial<CardCheckRequest> = {}): CardCheckRequest {
   return {
     key: 't1:card:todos',
+    taskId: 't1',
     worktreePath: worktree(),
     command,
     mode: 'json',

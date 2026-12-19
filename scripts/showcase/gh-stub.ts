@@ -6,7 +6,7 @@
  * showed. Anything else exits with an error, as an unreachable `gh` would.
  */
 import * as path from 'node:path';
-import { DEMO_DIR } from './electron-app';
+import { DEMO_DIR } from './demo-dir';
 import { CHECK_NAMES } from './pr-state';
 
 // As GitHub reports finished check runs; five, as `publishPrState` announces.

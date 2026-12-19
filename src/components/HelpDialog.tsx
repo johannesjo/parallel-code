@@ -222,7 +222,7 @@ export function HelpDialog(props: HelpDialogProps) {
           id={titleId}
           style={{ margin: '0', 'font-size': '17px', color: theme.fg, 'font-weight': '600' }}
         >
-          Keyboard Shortcuts
+          Keyboard shortcuts
         </h2>
         <DialogCloseButton label="Close help" onClick={() => props.onClose()} />
       </div>
@@ -273,7 +273,7 @@ export function HelpDialog(props: HelpDialogProps) {
           }}
         >
           <UndoIcon size={12} />
-          Reset All
+          Reset all
         </button>
       </div>
 

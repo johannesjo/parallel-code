@@ -38,6 +38,8 @@ export interface ChangesLink {
 
 export interface FileLinkContext {
   worktreePath: string;
+  /** The task the link was clicked in; a document opened from it uses that task's terminal. */
+  taskId?: string;
   openDialog: (filePath: string) => void;
   /** Where Cmd/Ctrl+click sends Markdown when that isn't always the dialog. */
   openMarkdown?: (filePath: string) => void;
@@ -136,7 +138,7 @@ function markdownActions(
         ]
       : []),
     ...(asDocument
-      ? editAsDocumentActions(filePath, isShortcut && !openMarkdown)
+      ? editAsDocumentActions(filePath, isShortcut && !openMarkdown, ctx.taskId)
       : [
           {
             label: 'Open in dialog',
@@ -158,7 +160,11 @@ function markdownActions(
   ];
 }
 
-function editAsDocumentActions(filePath: string, isShortcut: boolean): TerminalLinkAction[] {
+function editAsDocumentActions(
+  filePath: string,
+  isShortcut: boolean,
+  taskId?: string,
+): TerminalLinkAction[] {
   return [
     {
       label: 'Edit as document',
@@ -166,7 +172,7 @@ function editAsDocumentActions(filePath: string, isShortcut: boolean): TerminalL
         ? `What ${shortcut} does: edit ${filePath} as a document (nothing is committed here)`
         : `Edit ${filePath} as a document (nothing is committed here)`,
       icon: () => <DocumentIcon size={14} />,
-      run: () => editAsDocument(filePath),
+      run: () => editAsDocument(filePath, taskId),
     },
   ];
 }
@@ -219,7 +225,8 @@ export function fileLinkMenu(
   const openImage = ctx.openImage;
   const viewer =
     openImage && openable && isImagePath(filePath) ? () => openImage(filePath) : undefined;
-  const pageViewer = openable && kind === 'html' ? () => viewHtmlPage(filePath) : undefined;
+  const pageViewer =
+    openable && kind === 'html' ? () => viewHtmlPage(filePath, ctx.taskId) : undefined;
   const openChanges = kind === 'folder' ? undefined : changesOpener(filePath, ctx);
   // With document workspaces on, Markdown and HTML open in the document viewer (a page
   // built by a script in the page viewer instead), even when the task changed them;
@@ -233,8 +240,11 @@ export function fileLinkMenu(
     {
       folder: defaultApp,
       markdown: () =>
-        (ctx.openMarkdown ?? (asDocument ? editAsDocument : ctx.openDialog))(filePath),
-      html: asDocument ? () => editAsDocument(filePath) : (pageViewer ?? defaultApp),
+        (
+          ctx.openMarkdown ??
+          (asDocument ? (path: string) => editAsDocument(path, ctx.taskId) : ctx.openDialog)
+        )(filePath),
+      html: asDocument ? () => editAsDocument(filePath, ctx.taskId) : (pageViewer ?? defaultApp),
       binary: viewer ?? defaultApp,
       executable: editor,
       text: editor,
@@ -256,12 +266,13 @@ export function fileLinkMenu(
       ...markdownActions(filePath, ctx, { isShortcut: !changesLeads, asDocument }),
       ...editorItems,
     ],
+    // Viewing comes before editing, though Cmd/Ctrl+click opens the document (its title says so).
     // Without an editor its entry would repeat "Open in browser".
     html: [
-      ...(asDocument ? editAsDocumentActions(filePath, true) : []),
       ...(pageViewer
         ? [{ label: 'View page', icon: () => <EyeIcon size={14} />, run: pageViewer }]
         : []),
+      ...(asDocument ? editAsDocumentActions(filePath, true, ctx.taskId) : []),
       defaultAppItem,
       ...(editor === defaultApp ? [] : editorItems),
     ],

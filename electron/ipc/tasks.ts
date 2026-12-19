@@ -152,6 +152,7 @@ export async function deleteTask(opts: DeleteTaskOpts): Promise<DeleteTaskResult
       worktreePath,
       projectRoot: opts.projectRoot,
       script: opts.teardownScript,
+      taskId: opts.taskId,
       env: {
         ...opts.teardownEnv,
         ...buildWorktreeScriptEnv({

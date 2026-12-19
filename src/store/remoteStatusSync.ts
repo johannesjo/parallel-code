@@ -114,7 +114,7 @@ export function startRemoteStatusSync(): () => void {
   // on onCleanup/owner-disposal alone would leave the effect running forever.
   return createRoot((dispose) => {
     const sync = () => {
-      // Only sync while the remote (Connect Phone) server is running — otherwise
+      // Only sync while the remote (Connect phone) server is running — otherwise
       // no phone is listening and the push is wasted. Reading `enabled` here also
       // makes the effect re-run (and resume syncing) when the server starts.
       if (!store.remoteAccess.enabled) {

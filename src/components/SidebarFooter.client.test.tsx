@@ -7,7 +7,6 @@ import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { getLocalDateKey } from '../lib/date';
 import { setStore, store } from '../store/core';
-import { takeVisualizationsStopped } from '../store/visualizations';
 import { SidebarFooter } from './SidebarFooter';
 
 const disposers: (() => void)[] = [];
@@ -73,27 +72,6 @@ describe('SidebarFooter star request', () => {
     expect(store.seenFeatureHints).toEqual(['github-star']);
     expect(invoke).not.toHaveBeenCalledWith(IPC.ShellOpenExternal, expect.anything());
     expect(starTip()).toBeUndefined();
-  });
-});
-
-describe('SidebarFooter visualizations entry', () => {
-  const open = (shiftKey: boolean) => {
-    mountWithMergesToday(0);
-    button('Visualizations')?.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey }));
-  };
-
-  it('opens the view with its page running', () => {
-    setStore('showVisualizations', false);
-    open(false);
-    expect(store.showVisualizations).toBe(true);
-    expect(takeVisualizationsStopped()).toBe(false);
-  });
-
-  it('opens the view with its page stopped on a Shift-click', () => {
-    setStore('showVisualizations', false);
-    open(true);
-    expect(store.showVisualizations).toBe(true);
-    expect(takeVisualizationsStopped()).toBe(true);
   });
 });
 

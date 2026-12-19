@@ -2,6 +2,7 @@ import { registerBrowserHandlers } from './ipc/browser.js';
 import { app, autoUpdater, BrowserWindow, Menu, ipcMain, screen, session, shell } from 'electron';
 import { buildMenuTemplate } from './menu-template.js';
 import { restoreWindow } from './window-restore.js';
+import { optInToHangStacks, watchWindowHealth } from './window-health.js';
 import { initialWindowBounds } from './window-bounds.js';
 import { windowChromeOptions } from './window-chrome.js';
 import path from 'path';
@@ -228,20 +229,18 @@ function createWindow() {
     `);
   });
 
+  // Without these a renderer crash or hang leaves no trace, so reports like
+  // "the app crashed" can't tell a freeze from an OOM or a GPU failure. The
+  // opt-in must be in place before the page loads.
+  optInToHangStacks(session.defaultSession, mainWindow.webContents.id);
+  watchWindowHealth(mainWindow);
+
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
     mainWindow.loadURL(devUrl);
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
-
-  // Without these a renderer crash or hang leaves no trace, so reports like
-  // "the app crashed" can't tell a freeze from an OOM or a GPU failure.
-  mainWindow.webContents.on('render-process-gone', (_event, details) => {
-    logWarn('window', 'renderer process gone', { ...details });
-  });
-  mainWindow.on('unresponsive', () => logWarn('window', 'window unresponsive'));
-  mainWindow.on('responsive', () => logWarn('window', 'window responsive again'));
 
   mainWindow.on('closed', () => {
     mainWindow = null;

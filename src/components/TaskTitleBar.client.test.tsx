@@ -36,6 +36,7 @@ let container: HTMLDivElement;
 let dispose: () => void;
 const [pushing, setPushing] = createSignal(false);
 const [pushSuccess, setPushSuccess] = createSignal(false);
+const [oneRow, setOneRow] = createSignal(false);
 const [tour, setTour] = createSignal<{ generatedAt: number; fingerprint: string; stops: number }>();
 const onFinish = vi.fn();
 const onCreatePr = vi.fn();
@@ -49,6 +50,7 @@ beforeEach(() => {
   setStore('focusMode', false);
   setPushing(false);
   setPushSuccess(false);
+  setOneRow(false);
   setTour(undefined);
   onFinish.mockClear();
   onCreatePr.mockClear();
@@ -72,6 +74,7 @@ beforeEach(() => {
           />
         }
         actionsPinned={pushing() || pushSuccess()}
+        oneRow={oneRow()}
         onTitleEditRef={() => undefined}
       />
     ),
@@ -88,6 +91,56 @@ const button = (name: string) =>
   [...container.querySelectorAll('button')].find(
     (b) => b.getAttribute('aria-label') === name || b.textContent?.trim() === name,
   );
+
+it('keeps a place for the branch bar between the title and the actions', () => {
+  const bar = container.querySelector<HTMLElement>('.task-title-bar');
+  const slot = container.querySelector('.task-title-branch-slot');
+  expect(bar?.dataset.oneRow).toBeUndefined();
+  expect(slot?.previousElementSibling?.classList.contains('editable-text')).toBe(true);
+  expect(slot?.nextElementSibling?.classList.contains('task-title-actions')).toBe(true);
+
+  setOneRow(true);
+  expect(bar?.dataset.oneRow).toBe('true');
+  // The same slot stays: the header moves the branch bar into it by hand.
+  expect(container.querySelector('.task-title-branch-slot')).toBe(slot);
+});
+
+it('names the full title first on hover, then the prompt it started from', () => {
+  setStore('tasks', 'one', {
+    name: 'Review older small fix PRs (#12173, #11543)',
+    savedInitialPrompt: 'Review each open small fix PR against its issue',
+  });
+  const title = container.querySelector<HTMLElement>('.task-title-bar > .editable-text');
+  expect(title?.title).toBe(
+    'Review older small fix PRs (#12173, #11543)\n\nReview each open small fix PR against its issue',
+  );
+});
+
+it('names the title once on hover when the prompt only repeats it', () => {
+  setStore('tasks', 'one', {
+    name: 'Fix the flaky login test',
+    savedInitialPrompt: '  Fix the flaky login test\n',
+  });
+  const title = container.querySelector<HTMLElement>('.task-title-bar > .editable-text');
+  expect(title?.title).toBe('Fix the flaky login test');
+});
+
+it('drags the column from the title, but not from the branch bar in its row', () => {
+  container.dataset.taskId = 'one';
+  setOneRow(true);
+  const startsDrag = (from: Element | null) => {
+    from?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 10 }));
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 60 }));
+    const dragging = document.body.classList.contains('dragging-task');
+    window.dispatchEvent(new MouseEvent('mouseup'));
+    return dragging;
+  };
+  const branchBarPart = document.createElement('span');
+  container.querySelector('.task-title-branch-slot')?.append(branchBarPart);
+
+  expect(startsDrag(branchBarPart)).toBe(false);
+  expect(startsDrag(container.querySelector('.task-title-bar > .editable-text'))).toBe(true);
+});
 
 it('offers Finish as a labelled action that reflects push progress', () => {
   const finish = button('Finish');
@@ -294,11 +347,15 @@ it('groups snooze and minimize, and offers restore for a backgrounded task', () 
   button('Later')?.click();
   expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('Later');
   expect(menuItem('Minimize (stop agents)')).toBeDefined();
-  menuItem('Snooze until new activity')?.click();
+  menuItem('Snooze · keep running')?.click();
+  menuItem('Until new activity')?.click();
   expect(isTaskBackgrounded('one')).toBe(true);
   expect(document.querySelector('[role="menu"]')).toBeNull();
 
   button('Later')?.click();
+  menuItem('Snooze · keep running')?.click();
+  expect(menuItem('15 minutes')).toBeDefined();
+  expect(menuItem('Until new activity'), 'already waiting for activity').toBeUndefined();
   menuItem('Restore to front')?.click();
   expect(isTaskBackgrounded('one')).toBe(false);
 });
@@ -316,7 +373,7 @@ it.each([{ coordinatorMode: true }, { delegationParent: true }, { coordinatedBy:
     setStore('tasks', 'one', fields);
     button('Later')?.click();
     expect(menuItem('Minimize (stop agents)')).toBeUndefined();
-    expect(menuItem('Snooze until new activity')).toBeDefined();
+    expect(menuItem('Snooze · keep running')).toBeDefined();
   },
 );
 
@@ -352,6 +409,7 @@ it('offers running snooze presets directly in a submenu without a dialog', () =>
       (item) => item.textContent?.trim(),
     ),
   ).toEqual([
+    'Until new activity',
     '15 minutes',
     '30 minutes',
     '1 hour',
@@ -430,9 +488,9 @@ it('navigates the submenu with arrow keys and returns focus with Escape', async 
     );
   key('ArrowRight');
   await Promise.resolve();
-  expect(document.activeElement).toBe(menuItem('15 minutes'));
+  expect(document.activeElement).toBe(menuItem('Until new activity'));
   key('ArrowDown');
-  expect(document.activeElement).toBe(menuItem('30 minutes'));
+  expect(document.activeElement).toBe(menuItem('15 minutes'));
   key('ArrowLeft');
   expect(document.activeElement).toBe(mode);
   expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1);
@@ -462,6 +520,26 @@ it('opens the submenu to the left and keeps it above the bottom edge when space 
     expect(
       parseFloat(submenu?.style.top ?? '') + parseFloat(submenu?.style.maxHeight ?? ''),
     ).toBeLessThanOrEqual(window.innerHeight - 12);
+  } finally {
+    rect.mockRestore();
+  }
+});
+
+it('fits the submenu above the bottom edge, heading included', () => {
+  setStore('tasks', 'two', { ...task, id: 'two', name: 'Ship sync', branchName: 'two' });
+  setStore('taskOrder', ['one', 'two']);
+  button('Later')?.click();
+  const mode = menuItem('Snooze · keep running');
+  if (!mode) throw new Error('Missing snooze mode');
+  const anchor = new DOMRect(100, window.innerHeight - 60, 210, 30);
+  const rect = vi.spyOn(mode, 'getBoundingClientRect').mockReturnValue(anchor);
+  try {
+    mode.click();
+    const submenu = document.querySelector<HTMLElement>(
+      '[role="menu"][aria-label="Snooze · keep running"]',
+    );
+    // 9 entries of 27px, one 22px heading and 10px padding, 12px from the edge.
+    expect(submenu?.style.top).toBe(`${window.innerHeight - 12 - (9 * 27 + 22 + 10)}px`);
   } finally {
     rect.mockRestore();
   }

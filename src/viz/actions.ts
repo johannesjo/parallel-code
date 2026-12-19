@@ -52,7 +52,7 @@ async function sendMessage(task: Task, text: string): Promise<void> {
   await sendPrompt(task.id, agentId, text, { stopOnQuestion: true });
 }
 
-/** Starts a task the way the New Task dialog would with nothing changed in it. */
+/** Starts a task the way the New task dialog would with nothing changed in it. */
 async function newTask(
   action: Extract<VizAction, { action: 'newTask' }>,
 ): Promise<{ taskId: string }> {
@@ -74,7 +74,7 @@ async function newTask(
   return { taskId };
 }
 
-/** The app's own New Task panel, filled in: the user picks the rest and starts the task there. */
+/** The app's own New task panel, filled in: the user picks the rest and starts the task there. */
 function openNewTask(action: Extract<VizAction, { action: 'openNewTask' }>): void {
   const projectId = action.projectId ?? null;
   if (projectId !== null && !store.projects.some((project) => project.id === projectId))

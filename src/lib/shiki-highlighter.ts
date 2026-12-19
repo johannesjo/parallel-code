@@ -53,24 +53,69 @@ const BASENAME_TO_LANG: Record<string, BundledLanguage> = {
   makefile: 'makefile',
 };
 
-/** Deduplicated set of languages to pre-load. */
-const PRELOAD_LANGS: BundledLanguage[] = [
-  ...new Set([...Object.values(EXT_TO_LANG), ...Object.values(BASENAME_TO_LANG)]),
-];
+/** The languages code is highlighted in; anything else shows as plain text. */
+const SUPPORTED_LANGS = new Set<string>([
+  ...Object.values(EXT_TO_LANG),
+  ...Object.values(BASENAME_TO_LANG),
+  // Came along with ruby and cpp when every grammar loaded up front; their fences stay coloured.
+  ...['graphql', 'regexp', 'glsl', 'haml'],
+]);
 
-let highlighterPromise: Promise<Highlighter> | undefined;
+interface Grammars {
+  highlighter: Highlighter;
+  /** The grammar id each name or alias stands for (`ts` → `typescript`, `dockerfile` → `docker`). */
+  idOf: ReadonlyMap<string, string>;
+  /** Supported grammars by id: some supported names are aliases. */
+  supportedIds: ReadonlySet<string>;
+}
 
-/** Lazy singleton — creates the highlighter on first call. */
-function getHighlighter(): Promise<Highlighter> {
-  if (!highlighterPromise) {
-    highlighterPromise = import('shiki').then((m) =>
-      m.createHighlighter({
-        themes: THEMES,
-        langs: PRELOAD_LANGS,
-      }),
+let grammarsPromise: Promise<Grammars> | undefined;
+
+/** Lazy singleton — creates the highlighter on first call, with no grammars yet. */
+function getGrammars(): Promise<Grammars> {
+  grammarsPromise ??= import('shiki').then(async (shiki) => {
+    const idOf = new Map(
+      shiki.bundledLanguagesInfo.flatMap((info) =>
+        [info.id, ...(info.aliases ?? [])].map((name) => [name, info.id] as const),
+      ),
     );
+    const supportedIds = new Set([...SUPPORTED_LANGS].flatMap((name) => idOf.get(name) ?? []));
+    // Grammars load as code needs them: compiling all supported ones up front
+    // held the first Markdown document with a code block back by about a second.
+    const highlighter = await shiki.createHighlighter({ themes: THEMES, langs: [] });
+    return { highlighter, idOf, supportedIds };
+  });
+  return grammarsPromise;
+}
+
+/** One load per grammar, shared by the blocks that ask for it at the same time. */
+const grammarLoads = new Map<string, Promise<void>>();
+
+/**
+ * Loads the grammar `lang` names; false when it is not supported. Gated on the
+ * supported set alone, not on what is loaded: Markdown and HTML bring in other
+ * grammars too, and highlighting must not depend on which opened first.
+ */
+async function loadGrammar(grammars: Grammars, lang: string): Promise<boolean> {
+  const id = grammars.idOf.get(lang);
+  if (!id || !grammars.supportedIds.has(id)) return false;
+  let load = grammarLoads.get(id);
+  if (!load) {
+    load = grammars.highlighter.loadLanguage(id as BundledLanguage);
+    grammarLoads.set(id, load);
+    // A failed load is tried again next time, not kept failing for the session.
+    load.catch(() => grammarLoads.delete(id));
   }
-  return highlighterPromise;
+  await load;
+  return true;
+}
+
+const FENCE_LANG = /^[ \t]*(?:`{3,}|~{3,})[ \t]*([\w#+.-]+)/gm;
+
+/** Markdown loads the grammars of its fences lazily; it colours fenced code only with them loaded. */
+async function loadFenceGrammars(grammars: Grammars, markdown: string): Promise<void> {
+  const langs = new Set(Array.from(markdown.matchAll(FENCE_LANG), (m) => m[1] ?? ''));
+  await Promise.all([...langs].map((lang) => loadGrammar(grammars, lang)));
 }
 
 /**
@@ -97,23 +142,35 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"]/g, (ch) => ESCAPE_MAP[ch] ?? ch);
 }
 
+let warm = false;
+
+/**
+ * True once code has been highlighted: the engine is loaded, so another
+ * highlight costs milliseconds rather than the first one's half second.
+ */
+export function isHighlighterWarm(): boolean {
+  return warm;
+}
+
 /**
  * Highlight `code` with Shiki and return one HTML string per line.
  * Each token is wrapped in `<span style="color:…">…</span>`.
- * Falls back to 'plaintext' when the requested language is not loaded.
+ * Falls back to 'plaintext' when the requested language is not supported.
  */
 export async function highlightLines(code: string, lang: string): Promise<string[]> {
-  const hl = await getHighlighter();
+  const grammars = await getGrammars();
 
-  // Fall back to plaintext if the language isn't loaded
-  const loadedLangs = hl.getLoadedLanguages() as string[];
   const effectiveLang: BundledLanguage | SpecialLanguage =
-    loadedLangs.includes(lang) || lang === 'plaintext' ? (lang as BundledLanguage) : 'plaintext';
+    lang !== 'plaintext' && (await loadGrammar(grammars, lang))
+      ? (lang as BundledLanguage)
+      : 'plaintext';
+  if (grammars.idOf.get(effectiveLang) === 'markdown') await loadFenceGrammars(grammars, code);
 
-  const { tokens } = hl.codeToTokens(code, {
+  const { tokens } = grammars.highlighter.codeToTokens(code, {
     lang: effectiveLang,
     theme: activeTheme(),
   });
+  warm = true;
 
   return tokens.map((line) =>
     line

@@ -73,7 +73,7 @@ export interface MobileProject {
   configuredEffort?: string;
 }
 
-/** List projects the New Task screen can target. Requires a paired token. */
+/** List projects the New task screen can target. Requires a paired token. */
 export function fetchProjects(): Promise<MobileProject[]> {
   const token = getPairedToken();
   if (!token) throw new ApiError('Not paired', 401);

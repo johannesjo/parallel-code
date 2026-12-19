@@ -1,5 +1,5 @@
 import { Show, createSignal, onCleanup } from 'solid-js';
-import { withViewTransition } from '../lib/viewTransition';
+import { withoutViewTransition } from '../lib/viewTransition';
 import { store } from '../store/core';
 import { closeBoardSidePanel } from '../store/project-pages';
 import { threadBeside, threadReplacesPage } from '../store/project-thread-view';
@@ -42,8 +42,9 @@ export function boardSidePanelBasis(): string | undefined {
  * stays: only its own Cancel discards it, after asking if anything was typed.
  */
 export function closeSidePanel(): void {
-  withViewTransition(() => {
-    // Read here, not before: a card opened just before may not have applied yet.
+  // At once, as it opens: a view transition restyles the whole page first, a long frame.
+  withoutViewTransition(() => {
+    // Read here, not before: a card opened just before applies first.
     const id = store.activeTaskId;
     closeBoardSidePanel();
     if (id) focusBoardCard(id);
@@ -61,7 +62,7 @@ export function BoardSidePanelClose(props: { onClose?: () => void }) {
     <Show when={!store.showNewTaskPanel}>
       <button
         type="button"
-        class="board-side-panel-close"
+        class="edge-tab board-side-panel-close"
         title="Close side panel (Escape)"
         aria-label="Close side panel"
         onClick={() => (props.onClose ?? closeSidePanel)()}

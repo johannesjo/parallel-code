@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { setStore, store } from '../store/core';
 import type { Project } from '../store/types';
 import { boardChatShows, resetBoardChatState } from '../store/board-chat';
@@ -107,4 +107,27 @@ it('keeps an open draft when starting a new task', () => {
     .find((item) => item.label === 'New task')
     ?.run?.();
   expect(store.newTaskPrefillPrompt?.prompt).toBe('draft');
+});
+
+it('opens Plan and Project chat at once, without waiting on a view transition', () => {
+  setStore('boardView', false);
+  // A transition that never runs its update: a menu item that waits on one leaves the board shut.
+  const startViewTransition = vi.fn();
+  Object.assign(document, { startViewTransition });
+  onTestFinished(() => {
+    Reflect.deleteProperty(document, 'startViewTransition');
+  });
+  const items = projectMenuItems(code, false, dialogs);
+  const run = (label: string) => items.find((item) => item.label === label)?.run?.();
+
+  run('Plan');
+  expect(store.boardView).toBe(true);
+  expect(store.kanbanProjectId).toBe('code');
+
+  setStore('boardView', false);
+  setStore('kanbanProjectId', null);
+  run('Project chat');
+  expect(store.boardView).toBe(true);
+  expect(store.kanbanProjectId).toBe('code');
+  expect(startViewTransition).not.toHaveBeenCalled();
 });

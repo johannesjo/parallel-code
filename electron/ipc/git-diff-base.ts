@@ -9,10 +9,11 @@ import path from 'path';
 import { debug as logDebug } from '../log.js';
 import { exec, MAX_BUFFER, NON_INTERACTIVE_ENV } from './git-exec.js';
 import { mergeTrees } from './git-merge-tree.js';
+import { commonGitDirOf } from './sandboxed-worktrees.js';
 
 // --- TTL Caches ---
 
-interface CacheEntry<T> {
+export interface CacheEntry<T> {
   value: Promise<T>;
   expiresAt: number;
 }
@@ -24,31 +25,51 @@ interface PickedMergeBase {
 
 const mainBranchCache = new Map<string, CacheEntry<string>>();
 const diffBaseCache = new Map<string, CacheEntry<PickedMergeBase | null>>();
+const baseRefCache = new Map<string, CacheEntry<boolean>>();
+const mergeBaseCache = new Map<string, CacheEntry<string | null>>();
 const MAIN_BRANCH_TTL = 60_000; // 60s
 const DIFF_BASE_TTL = 30_000; // 30s
+/** A full commit id, as `pinHead` returns, in SHA-1 or SHA-256 repositories. */
+const PINNED_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 // Sweep expired cache entries periodically so stale entries from repos that
 // are no longer queried don't accumulate (lazy deletion alone isn't enough).
 const CACHE_SWEEP_INTERVAL = 5 * 60_000; // 5 min
 setInterval(() => {
   const now = Date.now();
-  for (const [k, v] of mainBranchCache) {
-    if (v.expiresAt <= now) mainBranchCache.delete(k);
-  }
-  for (const [k, v] of diffBaseCache) {
-    if (v.expiresAt <= now) diffBaseCache.delete(k);
+  for (const cache of [mainBranchCache, diffBaseCache, baseRefCache, mergeBaseCache]) {
+    for (const [k, v] of cache) {
+      if (v.expiresAt <= now) cache.delete(k);
+    }
   }
 }, CACHE_SWEEP_INTERVAL).unref();
 
 export function invalidateDiffBaseCache(): void {
   diffBaseCache.clear();
+  baseRefCache.clear();
+  mergeBaseCache.clear();
 }
 
 function cacheKey(p: string): string {
   return p.replace(/\/+$/, '');
 }
 
-async function cachedLookup<T>(
+/**
+ * Key for facts about a repository's refs, shared by all its worktrees: they
+ * read refs/heads and refs/remotes from one common git dir. Startup asks for
+ * every task's worktree at once.
+ */
+export function repoKey(p: string): string {
+  try {
+    return commonGitDirOf(p);
+  } catch {
+    // Not a checkout git can be found in without starting it: keep the
+    // lookup per path, where git reports the error itself.
+    return cacheKey(p);
+  }
+}
+
+export async function cachedLookup<T>(
   cache: Map<string, CacheEntry<T>>,
   key: string,
   ttl: number,
@@ -71,7 +92,7 @@ async function cachedLookup<T>(
 }
 
 export function detectMainBranch(repoRoot: string): Promise<string> {
-  return cachedLookup(mainBranchCache, cacheKey(repoRoot), MAIN_BRANCH_TTL, () =>
+  return cachedLookup(mainBranchCache, repoKey(repoRoot), MAIN_BRANCH_TTL, () =>
     detectMainBranchUncached(repoRoot),
   );
 }
@@ -91,15 +112,8 @@ async function resolveOriginHead(repoRoot: string): Promise<string | null> {
 }
 
 /** Check whether the remote-tracking ref origin/<branch> exists locally. */
-async function remoteTrackingRefExists(repoRoot: string, branch: string): Promise<boolean> {
-  try {
-    await exec('git', ['rev-parse', '--verify', `refs/remotes/origin/${branch}`], {
-      cwd: repoRoot,
-    });
-    return true;
-  } catch {
-    return false;
-  }
+function remoteTrackingRefExists(repoRoot: string, branch: string): Promise<boolean> {
+  return baseRefExists(repoRoot, `refs/remotes/origin/${branch}`);
 }
 
 /** Check whether a local branch ref exists. */
@@ -112,6 +126,27 @@ async function localBranchExists(repoRoot: string, branch: string): Promise<bool
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether a ref a diff base is measured from exists, cached as briefly as the
+ * diff bases built on it. Checks before creating a branch call
+ * `localBranchExists` instead: they must see a ref made a moment ago.
+ */
+function baseRefExists(repoRoot: string, ref: string): Promise<boolean> {
+  const key = JSON.stringify([repoKey(repoRoot), ref]);
+  return cachedLookup(baseRefCache, key, DIFF_BASE_TTL, async () => {
+    try {
+      await exec('git', ['rev-parse', '--verify', ref], { cwd: repoRoot });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+function baseBranchExists(repoRoot: string, branch: string): Promise<boolean> {
+  return baseRefExists(repoRoot, `refs/heads/${branch}`);
 }
 
 export async function findLocalBranchPrefixConflict(
@@ -154,7 +189,7 @@ async function detectMainBranchUncached(repoRoot: string): Promise<string> {
     if (await remoteTrackingRefExists(repoRoot, candidate)) return candidate;
   }
   for (const candidate of ['main', 'master']) {
-    if (await localBranchExists(repoRoot, candidate)) return candidate;
+    if (await baseBranchExists(repoRoot, candidate)) return candidate;
   }
 
   // Empty repo (no commits yet) — use configured default branch or fall back to "main"
@@ -177,6 +212,24 @@ export async function getCurrentBranchName(repoRoot: string): Promise<string> {
 }
 
 /**
+ * `git merge-base ref head`. A commit id names the same commit in every
+ * worktree of the repository, and tasks not yet committing share their base's.
+ */
+function mergeBaseOf(repoRoot: string, ref: string, head: string): Promise<string | null> {
+  const read = async (): Promise<string | null> => {
+    try {
+      const { stdout } = await exec('git', ['merge-base', ref, head], { cwd: repoRoot });
+      return stdout.trim() || null;
+    } catch {
+      return null;
+    }
+  };
+  if (!PINNED_SHA.test(head)) return read();
+  const key = JSON.stringify([repoKey(repoRoot), ref, head]);
+  return cachedLookup(mergeBaseCache, key, DIFF_BASE_TTL, read);
+}
+
+/**
  * Pick the merge-base SHA closest to HEAD between local `<branch>` and
  * `origin/<branch>`.
  *
@@ -196,24 +249,15 @@ async function pickMergeBase(
   head: string,
 ): Promise<PickedMergeBase | null> {
   const [hasLocal, hasOrigin] = await Promise.all([
-    localBranchExists(repoRoot, branch),
+    baseBranchExists(repoRoot, branch),
     remoteTrackingRefExists(repoRoot, branch),
   ]);
 
   if (!hasLocal && !hasOrigin) return null;
 
-  const mergeBaseFor = async (ref: string): Promise<string | null> => {
-    try {
-      const { stdout } = await exec('git', ['merge-base', ref, head], { cwd: repoRoot });
-      return stdout.trim() || null;
-    } catch {
-      return null;
-    }
-  };
-
   const [localMb, originMb] = await Promise.all([
-    hasLocal ? mergeBaseFor(branch) : Promise.resolve(null),
-    hasOrigin ? mergeBaseFor(`origin/${branch}`) : Promise.resolve(null),
+    hasLocal ? mergeBaseOf(repoRoot, branch, head) : Promise.resolve(null),
+    hasOrigin ? mergeBaseOf(repoRoot, `origin/${branch}`, head) : Promise.resolve(null),
   ]);
 
   if (!localMb && !originMb) return null;
@@ -354,10 +398,10 @@ async function refineDiffBaseWithCherryPick(
 async function readBranchReflog(repoRoot: string, head: string): Promise<string[]> {
   try {
     // A pinned SHA has no symbolic name; it is the checked-out branch's head.
-    const { stdout } = await exec('git', ['rev-parse', '--symbolic-full-name', head], {
-      cwd: repoRoot,
-    });
-    const ref = stdout.trim() || `refs/heads/${await getCurrentBranchName(repoRoot)}`;
+    const symbolic = PINNED_SHA.test(head)
+      ? ''
+      : (await exec('git', ['rev-parse', '--symbolic-full-name', head], { cwd: repoRoot })).stdout;
+    const ref = symbolic.trim() || `refs/heads/${await getCurrentBranchName(repoRoot)}`;
     if (!ref.startsWith('refs/heads/')) return [];
     const { stdout: reflog } = await exec('git', ['reflog', 'show', '--format=%H%x00%gs', ref], {
       cwd: repoRoot,
@@ -429,7 +473,7 @@ interface MainBranchRefs {
 async function resolveMainBranchRefs(repoRoot: string): Promise<MainBranchRefs> {
   const name = await detectMainBranch(repoRoot);
   const [hasLocal, hasOrigin] = await Promise.all([
-    localBranchExists(repoRoot, name),
+    baseBranchExists(repoRoot, name),
     remoteTrackingRefExists(repoRoot, name),
   ]);
   const refs = [
@@ -635,6 +679,10 @@ async function computeDiffBase(
     if (compareBranch !== branch) picked = await pickMergeBase(repoRoot, compareBranch, headRef);
   }
   if (!picked) return null;
+  // A head still on its base has no work of its own: every refinement below
+  // ends at the head too, after reading history, and most tasks at startup
+  // have no commits yet.
+  if (picked.sha === headRef) return { sha: headRef, ref: headRef };
 
   let refined = await refineDiffBaseWithCherryPick(repoRoot, picked, headRef);
   const headReflog = await readBranchReflog(repoRoot, requestedHead);

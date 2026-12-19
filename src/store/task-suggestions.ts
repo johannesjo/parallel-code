@@ -16,6 +16,7 @@ import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissio
 import { store, setStore } from './core';
 import { toggleNewTaskPanel } from './navigation';
 import { createTask } from './tasks';
+import { DEFAULT_MODEL_CHOICE, reviewerWithModel, type ModelChoice } from '../lib/agent-handoff';
 import { newTaskGitDefaults } from './task-git-defaults';
 import { linkTaskToIssueReference } from './github-issue-link';
 import { isHiddenAgentTaskId } from '../documents/task-id';
@@ -44,14 +45,14 @@ function setStartingFlag(id: string, on: boolean): void {
 
 /**
  * Marks a suggestion as the user's while a task is being built from it outside
- * startTaskSuggestion (the New Task form); call the result once that settles.
+ * startTaskSuggestion (the New task form); call the result once that settles.
  */
 export function holdTaskSuggestion(suggestionId: string): () => void {
   setStartingFlag(suggestionId, true);
   return () => setStartingFlag(suggestionId, false);
 }
 
-/** The New Task form, opened with "Edit first", holds this suggestion. */
+/** The New task form, opened with "Edit first", holds this suggestion. */
 function heldByNewTaskForm(suggestionId: string): boolean {
   return (
     store.showNewTaskPanel &&
@@ -59,7 +60,7 @@ function heldByNewTaskForm(suggestionId: string): boolean {
   );
 }
 
-/** The user is acting on it: starting it now, or editing it in the New Task form. */
+/** The user is acting on it: starting it now, or editing it in the New task form. */
 export function isTaskSuggestionInHand(suggestionId: string): boolean {
   return starting().has(suggestionId) || heldByNewTaskForm(suggestionId);
 }
@@ -176,10 +177,15 @@ export function markTaskSuggestionStarted(
 
 /**
  * Starts the suggestion as a top-level task in the suggesting task's project,
- * with its agent and sandbox and the New Task dialog's defaults. It stays in the
- * background: the user is reading the suggesting task.
+ * with its agent and sandbox and the New task dialog's defaults. It stays in the
+ * background: the user is reading the suggesting task. `choice` is the model and
+ * reasoning level picked on the card.
  */
-export async function startTaskSuggestion(taskId: string, suggestionId: string): Promise<string> {
+export async function startTaskSuggestion(
+  taskId: string,
+  suggestionId: string,
+  choice: ModelChoice = DEFAULT_MODEL_CHOICE,
+): Promise<string> {
   const task = ownTask(taskId);
   const suggestion = findSuggestion(taskId, suggestionId);
   if (!task || task.closingStatus || suggestion?.status !== 'pending')
@@ -195,11 +201,11 @@ export async function startTaskSuggestion(taskId: string, suggestionId: string):
   try {
     const startedTaskId = await createTask({
       name: suggestion.title,
-      agentDef,
+      agentDef: reviewerWithModel(agentDef, choice.model, choice.effort),
       projectId: project.id,
       ...(await newTaskGitDefaults(project)),
       initialPrompt: suggestion.prompt,
-      // The user's own New Task default: an agent-written prompt never brings
+      // The user's own New task default: an agent-written prompt never brings
       // permission bypass along by itself.
       skipPermissions:
         store.defaultSkipPermissions && resolveSkipPermissionsArgs(agentDef).length > 0,
@@ -217,7 +223,7 @@ export async function startTaskSuggestion(taskId: string, suggestionId: string):
 }
 
 /**
- * Opens the New Task form prefilled with the suggestion, so the user can change
+ * Opens the New task form prefilled with the suggestion, so the user can change
  * the prompt, agent or branch first. Never replaces an open form or its draft.
  */
 export function editTaskSuggestion(taskId: string, suggestionId: string): boolean {
@@ -234,7 +240,7 @@ export function editTaskSuggestion(taskId: string, suggestionId: string): boolea
   setStore('newTaskPrefillPrompt', {
     prompt: suggestion.prompt,
     name: suggestion.title,
-    projectId: task.projectId,
+    projectId: suggestion.projectId ?? task.projectId,
     taskSuggestion: { taskId, suggestionId },
     // A proposal from a plan card: the task created from the form is linked to it.
     ...(suggestion.card !== undefined && {

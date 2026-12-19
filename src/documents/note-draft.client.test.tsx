@@ -19,7 +19,10 @@ vi.mock('../lib/ipc', () => ({
     dispose() {}
   },
 }));
-vi.mock('./agent-task', () => ({ sendToDocumentAgent: vi.fn() }));
+vi.mock('./document-task', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./document-task')>()),
+  sendToDocumentTask: vi.fn(),
+}));
 
 const blocks: DocumentBlock[] = [
   {
@@ -191,10 +194,10 @@ it('allows an unanchored note to close and restores its draft when reopened', ()
 });
 
 it('clears keys a replacing draft leaves out instead of merging them in', () => {
-  setDocumentComposerDraft({ text: 'Make it a task.', annotationId: 'a1', mode: 'proposals' });
-  setDocumentComposerDraft({ text: 'Fresh.', mode: 'task' });
-  expect(documentStore.composerDraft?.annotationId).toBeUndefined();
-  expect(documentStore.composerDraft?.mode).toBe('task');
+  setDocumentComposerDraft({ text: 'Remember this.', mode: 'note', noteSaveStatus: 'error' });
+  setDocumentComposerDraft({ text: 'Fresh.', mode: 'proposals' });
+  expect(documentStore.composerDraft?.noteSaveStatus).toBeUndefined();
+  expect(documentStore.composerDraft?.mode).toBe('proposals');
 });
 
 it('closes without retrying once a save has failed, keeping the draft for later', async () => {
@@ -229,12 +232,12 @@ it('forgets a comment once its text moves to Rewrite or Ask', () => {
   expect(localStorage.getItem('document-note-draft:["/docs","notes.md"]')).toBeNull();
 });
 
-it('lets a comment whose save failed move to Ask without coming back later', async () => {
+it('lets a comment whose save failed move to Rewrite without coming back later', async () => {
   failure = true;
   mount().dispatchEvent(new FocusEvent('blur'));
   release?.();
   await vi.waitFor(() => expect(documentStore.composerDraft?.noteSaveStatus).toBe('error'));
-  setDocumentComposerDraft({ text: 'Remember this.', mode: 'question' });
+  setDocumentComposerDraft({ text: 'Remember this.', mode: 'proposals' });
   expect(documentStore.composerDraft?.noteSaveStatus).toBeUndefined();
   expect(localStorage.getItem('document-note-draft:["/docs","notes.md"]')).toBeNull();
 });

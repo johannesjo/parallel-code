@@ -655,19 +655,29 @@ html[data-look^='islands-'] .task-board {
   height: 11px;
   border-radius: 1.5px;
 }
-/* The agent gives way first: the project and the age say more. */
+/* The agent gives way first: the project and the age say more. It starts from
+   no width and takes what they leave, so the project's name is only cut when it
+   does not fit by itself. */
 .task-board-agent {
-  flex-shrink: 100;
+  container: board-agent / inline-size;
+  flex: 1 1 0;
   min-width: 0;
+}
+.task-board-agent > span {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Narrow cards, such as beside the side panel, drop the agent's name instead
-   of cutting it to a letter. The query measures the content box, inside the padding. */
-@container (max-width: 200px) {
-  .task-board-agent {
-    display: none;
+/* Left with room for only a few letters, as on narrow cards beside the side
+   panel, the agent's name goes instead: "Co…" could be Codex or Copilot. */
+@container board-agent (max-width: 47px) {
+  .task-board-agent > span {
+    visibility: hidden;
   }
+}
+/* Reads on from the agent's name and is cut with it. */
+.task-board-scheduled {
+  margin-left: 4px;
 }
 .task-board-age {
   flex-shrink: 0;
@@ -1108,68 +1118,16 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
 ::view-transition-new(task-workspace) {
   animation: none;
 }
-/* A view that comes or goes fades; the workspace also slides from the right
-   edge, where the side panel lives. */
-/* The board arrives as the workspace leaves, so it waits until the workspace
-   has mostly faded rather than show both at once; leaving, it goes quickly.
-   Delay plus fade ends with the workspace's 140ms exit, so returning to the
-   board never outlasts leaving the task. */
-::view-transition-new(task-board):only-child {
-  animation: view-fade-in 100ms 40ms var(--ease-out) backwards;
-}
+/* A view that comes or goes fades. Opening and closing the board and its
+   side panel skip transitions (withoutViewTransition), so the board only ever
+   leaves under one, quickly, as a task expands into focus; the workspace only
+   ever arrives, sliding in from the right edge as a page closes. */
 ::view-transition-old(task-board):only-child {
   opacity: 1;
   animation: view-fade-out 90ms var(--ease-out) forwards;
 }
 ::view-transition-new(task-workspace):only-child {
   animation: board-side-panel-in 220ms var(--ease-out);
-}
-::view-transition-old(task-workspace):only-child {
-  opacity: 1;
-  animation: board-side-panel-out 140ms var(--ease-out) forwards;
-}
-/* The side panel instead pushes in from the window edge while the board's box
-   narrows, on the group's curve and duration, so the panel's left edge tracks
-   the board's right edge rather than fading in beside a gap; closing mirrors it. */
-.task-workspace.board-side-panel {
-  view-transition-class: board-side-panel;
-}
-::view-transition-new(task-workspace.board-side-panel):only-child {
-  animation: board-side-panel-push-in 220ms var(--ease-out);
-}
-::view-transition-old(task-workspace.board-side-panel):only-child {
-  animation: board-side-panel-push-out 220ms var(--ease-out) forwards;
-}
-/* On the left the panel emerges from the sidebar's edge rather than sliding
-   over the sidebar, so it is clipped to its own box. */
-.task-workspace.board-side-panel.panel-left {
-  view-transition-class: board-side-panel panel-left;
-}
-::view-transition-image-pair(task-workspace.panel-left) {
-  overflow: hidden;
-}
-::view-transition-new(task-workspace.panel-left):only-child {
-  animation-name: board-side-panel-push-in-left;
-}
-::view-transition-old(task-workspace.panel-left):only-child {
-  animation-name: board-side-panel-push-out-left;
-}
-/* Switching the side panel to another task: only the task beneath the bar
-   changes, so it alone gets a snapshot. The old task vanishes at once, since a
-   cross-fade shows two tasks' lines on top of each other, and the new one
-   rises in quickly. */
-:root:active-view-transition-type(task-switch) .board-side-panel .tiling-layout-shell {
-  view-transition-name: board-side-panel-task;
-}
-::view-transition-old(board-side-panel-task) {
-  animation: none;
-  opacity: 0;
-}
-::view-transition-new(board-side-panel-task) {
-  height: 100%;
-  object-fit: none;
-  object-position: left top;
-  animation: board-task-switch-in 140ms var(--ease-out);
 }
 /* Tiles and focus: the shown task gets its own snapshot whose box grows from
    its tile to the whole workspace, or shrinks back, while its neighbours
@@ -1231,17 +1189,6 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
     transform: scale(0.985);
   }
 }
-@keyframes board-task-switch-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-@keyframes view-fade-in {
-  from {
-    opacity: 0;
-  }
-}
 @keyframes view-fade-out {
   to {
     opacity: 0;
@@ -1253,61 +1200,15 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
     transform: translateX(32px);
   }
 }
-@keyframes board-side-panel-out {
-  to {
-    opacity: 0;
-    transform: translateX(32px);
-  }
-}
-@keyframes board-side-panel-push-in {
-  from {
-    transform: translateX(100%);
-  }
-}
-@keyframes board-side-panel-push-out {
-  to {
-    transform: translateX(100%);
-  }
-}
-@keyframes board-side-panel-push-in-left {
-  from {
-    transform: translateX(-100%);
-  }
-}
-@keyframes board-side-panel-push-out-left {
-  to {
-    transform: translateX(-100%);
-  }
-}
 .board-side-panel .tiling-layout-shell {
   height: auto;
   min-height: 0;
 }
-/* A pill straddling the edge facing the board, centred on it and above the
-   resize handle it overlaps, so it reads as a tab of the boundary. */
+/* Straddles the edge facing the board, centred on it and above the resize
+   handle it overlaps, so it reads as a tab of the boundary. The pill itself
+   is `.edge-tab` in styles.css. */
 .board-side-panel-close {
-  position: absolute;
-  top: 50%;
   left: -8px;
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 44px;
-  padding: 0;
-  translate: 0 -50%;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
-  color: var(--fg-muted);
-  cursor: pointer;
-}
-.board-side-panel-close:hover {
-  border-color: var(--fg-muted);
-  background: var(--bg-hover);
-  color: var(--fg);
 }
 /* Ordered after the panel, the board would otherwise paint over the half of
    the tab that sticks out, and take its clicks. */

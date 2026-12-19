@@ -208,15 +208,14 @@ describe('prepareDocumentProject', () => {
     );
   });
 
-  it('opens the starter with the project title when one is given', async () => {
+  it('escapes a file name used as the starter page heading', async () => {
     const dir = tmpFolder();
 
-    await prepareDocumentProject(dir, 'api-notes.md', 'API  Notes ');
-    await prepareDocumentProject(dir, 'api-notes.html', 'API <Notes>');
+    // `&`, not `<`: Windows refuses angle brackets in file names.
+    await prepareDocumentProject(dir, 'q&a-notes.html');
 
-    expect(fs.readFileSync(path.join(dir, 'api-notes.md'), 'utf8')).toBe('# API Notes\n\n');
-    expect(fs.readFileSync(path.join(dir, 'api-notes.html'), 'utf8')).toContain(
-      '<h1>API &lt;Notes&gt;</h1>',
+    expect(fs.readFileSync(path.join(dir, 'q&a-notes.html'), 'utf8')).toContain(
+      '<h1>Q&amp;a notes</h1>',
     );
   });
 

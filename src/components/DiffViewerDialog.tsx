@@ -565,7 +565,7 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
               'user-select': 'none',
             }}
           >
-            Changed Files
+            Changed files
           </div>
           <Show when={tourOpen()}>
             <div

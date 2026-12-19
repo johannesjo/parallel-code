@@ -43,9 +43,18 @@ import { isServerCommand } from '../agent-hooks/server-command.js';
 import { lastPrintedPrUrl } from '../shared/printed-pr-url.js';
 import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
 import { markHistoryTurns, markTurnTook } from '../shared/chat-turn-time.js';
-import { readClaudeEntryTimes } from '../sessions/scan.js';
+import { readClaudeEntries } from '../sessions/scan.js';
+import { parseClaudeEntryTimes } from '../sessions/transcripts.js';
+import { withCompactedHistory } from './claude-history.js';
 import type { AgentChat, ChatStartOptions } from './types.js';
 import { sdkExtraArgs, skippedFlagsNote } from './extra-args.js';
+import {
+  addClaudeUsageFetcher,
+  recordClaudeUsageReport,
+  requestClaudeUsageReport,
+  seedClaudeUsageReport,
+} from '../ipc/claude-usage.js';
+import { debug as logDebug, errMessage } from '../log.js';
 
 type ClaudeSDK = Pick<
   typeof import('@anthropic-ai/claude-agent-sdk'),
@@ -213,6 +222,7 @@ export class ClaudeChat implements AgentChat {
   /** The items each message produced, by its uuid, for a message that supersedes it. */
   private itemsByUuid = new Map<string, Set<string>>();
   private publishTimer?: ReturnType<typeof setTimeout>;
+  private withdrawUsageFetcher?: () => void;
   /** Items changed since the last state sent; a streaming tick sends only these. */
   private changedItems = new Set<string>();
   /** Launch output only: before the first prompt it cannot contain tool arguments. */
@@ -264,10 +274,12 @@ export class ClaudeChat implements AgentChat {
       !!this.opts.threadId && !!(await sdk.getSessionInfo(sessionId, { dir: this.opts.cwd }));
     if (this.isClosed()) throw new Error('Claude chat stopped while connecting.');
     if (resume) {
-      const [history, times] = await Promise.all([
+      const [replayed, entries] = await Promise.all([
         sdk.getSessionMessages(sessionId, { dir: this.opts.cwd }),
-        readClaudeEntryTimes(sessionId, this.opts.cwd),
+        readClaudeEntries(sessionId, this.opts.cwd),
       ]);
+      const history = withCompactedHistory(entries, replayed);
+      const times = parseClaudeEntryTimes(entries);
       try {
         // Each publish sends the whole state; one per replayed message made resume O(n²).
         for (const message of history) {
@@ -303,6 +315,9 @@ export class ClaudeChat implements AgentChat {
       options: {
         cwd: this.opts.cwd,
         env: this.opts.env,
+        ...(this.opts.extraFolders?.length
+          ? { additionalDirectories: this.opts.extraFolders }
+          : {}),
         pathToClaudeCodeExecutable: this.opts.command,
         ...(resume ? { resume: sessionId } : { sessionId }),
         systemPrompt: chatSystemPrompt(this.opts.taskId),
@@ -344,6 +359,24 @@ export class ClaudeChat implements AgentChat {
     this.state.status = 'ready';
     this.publish();
     void this.refreshContextUsage();
+    // A chat runs no status line, the plan usage meter's usual source, so it
+    // reports through its CLI's `/usage` instead: on connect and after turns.
+    this.withdrawUsageFetcher = addClaudeUsageFetcher(() => this.fetchPlanUsage());
+    seedClaudeUsageReport();
+  }
+
+  private async fetchPlanUsage(): Promise<void> {
+    if (!this.query || this.isClosed()) return;
+    try {
+      // Experimental SDK call: a rename on an SDK upgrade fails typecheck here.
+      const report = await this.query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+        skipBehaviors: true,
+      });
+      recordClaudeUsageReport(report);
+    } catch (err) {
+      // Optional: the meter keeps its last numbers, as it would with no session running.
+      logDebug('claude-chat', 'usage report unavailable', { error: errMessage(err) });
+    }
   }
 
   private async refreshContextUsage(): Promise<void> {
@@ -568,10 +601,13 @@ export class ClaudeChat implements AgentChat {
       });
     shown('');
     this.publish();
+    const { taskId, agentId } = this.opts;
     const run = runShellCommand({
       command,
       cwd: this.opts.cwd,
       env: this.opts.env,
+      // Counted in the chat agent's own row, like the agent's own processes.
+      owner: taskId ? { kind: 'task', taskId, agentId } : undefined,
       onOutput: () => {
         shown(stripAnsi(run.output()));
         this.schedulePatch();
@@ -772,6 +808,7 @@ export class ClaudeChat implements AgentChat {
   }
   private fail(message: string): void {
     if (this.isClosed()) return;
+    this.withdrawUsageFetcher?.();
     this.state.status = 'closed';
     // Background tasks end with the CLI process.
     this.state.backgroundTasks = undefined;
@@ -935,16 +972,18 @@ export class ClaudeChat implements AgentChat {
   /**
    * Removes what the named messages produced: the CLI replaces a refused reply, or one
    * it dropped, together with its tool results. Unknown uuids are ignored, as the CLI
-   * names them again with every later message of the turn.
+   * names them again with every later message of the turn. True when any item went.
    */
-  private removeSuperseded(uuids: unknown): void {
-    if (!Array.isArray(uuids) || !uuids.length) return;
+  private removeSuperseded(uuids: unknown): boolean {
+    if (!Array.isArray(uuids) || !uuids.length) return false;
     // A user message's own item is keyed by its uuid, including the prompt this app sent.
     const removed = new Set(
       uuids.flatMap((uuid) => [string(uuid), ...(this.itemsByUuid.get(string(uuid)) ?? [])]),
     );
+    const count = this.state.items.length;
     this.state.items = this.state.items.filter((item) => !removed.has(item.id));
     for (const id of removed) this.streamed.delete(id);
+    return this.state.items.length < count;
   }
 
   /** Finished replies and command output only, never a call's arguments, which may cite someone
@@ -1077,9 +1116,14 @@ export class ClaudeChat implements AgentChat {
         this.schedulePatch();
         return;
       }
+      // Tool input, thinking and block bounds stream many times a second and show
+      // nothing; only a new turn or the prompt it accepted changes the view.
+      if (live && (event.type === 'message_start' || this.changedItems.size > 0))
+        this.schedulePatch();
+      return;
     } else if (message.type === 'assistant' || message.type === 'user') {
       if (message.type === 'assistant' || message.uuid === this.pendingSend?.id) this.acceptSend();
-      this.removeSuperseded(message.supersedes);
+      const superseded = this.removeSuperseded(message.supersedes);
       const body = record(message.message);
       const uuid = string(message.uuid);
       const id = string(body.id) || uuid;
@@ -1225,6 +1269,13 @@ export class ClaudeChat implements AgentChat {
           if (note) this.upsert({ id: `${toolId}:note`, kind: 'user', text: note });
         }
       });
+      // Every item above changes through upsert, so a patch carries it: a long
+      // conversation would otherwise be resent for each tool call and result.
+      // A removal still sends the whole state.
+      if (!superseded) {
+        if (live) this.schedulePatch();
+        return;
+      }
     } else if (message.type === 'result') {
       // modelUsage is already cumulative across turns and includes subagents.
       // Summing result.usage would instead omit those calls and double-count replays.
@@ -1286,6 +1337,7 @@ export class ClaudeChat implements AgentChat {
       this.toolDecisions.clear();
       this.subagentCalls.clear();
       void this.refreshContextUsage();
+      if (live) requestClaudeUsageReport();
       // A turn may have been /model or /effort, which the CLI applies without telling us.
       void this.refreshAppliedModel();
     } else return;

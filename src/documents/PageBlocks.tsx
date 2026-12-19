@@ -1,6 +1,7 @@
 import { For, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import type { BlockChange, BlockRange, DocumentBlock } from './markdown-blocks';
+import { placeMarkerAnchor } from './marker-place';
 
 /** A whole HTML page ready to show: its body markup with blocks marked, and its CSS. */
 export interface PageRender {
@@ -13,14 +14,12 @@ interface PageBlocksProps {
   blocks: DocumentBlock[];
   /** Scope root of the page's CSS; the viewer's stylesheet targets it. */
   pageKey: string;
-  selectable?: boolean;
   selected: BlockRange | null;
   changes?: BlockChange[];
   scope?: BlockRange | null;
   blockMarker?: (index: number) => JSX.Element;
   /** Which blocks have a marker; only those get an anchor. */
   hasMarker?: (index: number) => boolean;
-  onSelectPassage: (index: number, e: MouseEvent | KeyboardEvent) => void;
 }
 
 /** Where a block's marker is rendered: a hook appended inside the block. */
@@ -36,10 +35,10 @@ function inRange(range: BlockRange | null | undefined, index: number): boolean {
 /**
  * Renders a page's markup as one piece so its own layout and stylesheet hold,
  * and works on the blocks marked inside it by hand: marks are classes on the
- * page's elements, § buttons are appended to headings, and annotation markers
+ * page's elements and annotation markers
  * go into anchors appended inside their block. Every one of those is out of
  * the page's flow, so nothing the app adds moves the page's own elements. The
- * hover toolbar is the viewer's, floating over the window, since a page's
+ * passage toolbar is the viewer's, floating over the window, since a page's
  * elements may clip their overflow.
  */
 export function PageBlocks(props: PageBlocksProps) {
@@ -67,71 +66,6 @@ export function PageBlocks(props: PageBlocksProps) {
     }),
   );
 
-  createEffect(() => {
-    if (!props.html || !props.selectable) return;
-    const buttons: HTMLButtonElement[] = [];
-    for (const block of props.blocks) {
-      const el = blockElement(block.index);
-      if (
-        !el ||
-        el.closest(
-          'a, button, input, select, textarea, summary, label, audio, video, [contenteditable], [role="button"], [role="link"]',
-        )
-      )
-        continue;
-      if (
-        !el.matches(
-          'p, div, span, section, article, aside, blockquote, pre, figure, h1, h2, h3, h4, h5, h6, header, footer, nav, main, address, hgroup, center, form, fieldset',
-        )
-      ) {
-        // Lists, tables and replaced elements cannot host a margin button.
-        // Keep their semantics and children; only Enter on the block itself picks it.
-        const tabIndex = el.getAttribute('tabindex');
-        const shortcuts = el.getAttribute('aria-keyshortcuts');
-        el.tabIndex = 0;
-        el.setAttribute('aria-keyshortcuts', [shortcuts, 'Enter'].filter(Boolean).join(' '));
-        const select = (e: KeyboardEvent) => {
-          if (
-            e.target !== el ||
-            e.key !== 'Enter' ||
-            e.repeat ||
-            e.altKey ||
-            e.ctrlKey ||
-            e.metaKey ||
-            e.shiftKey
-          )
-            return;
-          e.preventDefault();
-          props.onSelectPassage(block.index, e);
-        };
-        el.addEventListener('keydown', select);
-        onCleanup(() => {
-          el.removeEventListener('keydown', select);
-          if (tabIndex === null) el.removeAttribute('tabindex');
-          else el.setAttribute('tabindex', tabIndex);
-          if (shortcuts === null) el.removeAttribute('aria-keyshortcuts');
-          else el.setAttribute('aria-keyshortcuts', shortcuts);
-        });
-        continue;
-      }
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = block.headingLevel ? 'docws-section-btn' : 'docws-passage-btn';
-      button.title = block.headingLevel ? 'Select this section' : 'Select this passage';
-      button.setAttribute(
-        'aria-label',
-        block.headingLevel
-          ? `Select section ${block.headingText}`
-          : `Select passage ${block.index + 1}`,
-      );
-      if (block.headingLevel) button.textContent = '§';
-      button.onclick = (e) => props.onSelectPassage(block.index, e);
-      el.append(button);
-      buttons.push(button);
-    }
-    onCleanup(() => buttons.forEach((button) => button.remove()));
-  });
-
   // Which blocks carry a marker. The notes themselves change far more often
   // than this set, and rebuilding the anchors on every edit would tear down
   // the popover being edited; the markers inside the anchors update on their own.
@@ -152,6 +86,7 @@ export function PageBlocks(props: PageBlocksProps) {
       return;
     }
     const created: MarkerAnchor[] = [];
+    const anchorOf = new Map<Element, HTMLDivElement>();
     for (const index of indices) {
       const el = blockElement(index);
       if (!el) continue;
@@ -159,9 +94,22 @@ export function PageBlocks(props: PageBlocksProps) {
       anchor.className = 'docws-marker-anchor';
       el.append(anchor);
       created.push({ index, el: anchor });
+      anchorOf.set(el, anchor);
     }
     setAnchors(created);
-    onCleanup(() => created.forEach((a) => a.el.remove()));
+    // A block that changes size has rewrapped its lines, so its text may end
+    // somewhere else; the first report comes once the block is laid out.
+    const observer = new ResizeObserver((entries) => {
+      for (const { target } of entries) {
+        const anchor = anchorOf.get(target);
+        if (anchor) placeMarkerAnchor(target, anchor);
+      }
+    });
+    anchorOf.forEach((_, el) => observer.observe(el));
+    onCleanup(() => {
+      observer.disconnect();
+      created.forEach((a) => a.el.remove());
+    });
   });
 
   return (

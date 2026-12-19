@@ -3,7 +3,11 @@ import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { TaskBoardCard } from './TaskBoardCard';
 import { store, setStore } from '../store/core';
-import { bringTaskToFront, isTaskBackgrounded } from '../store/background-tasks';
+import {
+  bringTaskToFront,
+  isTaskBackgrounded,
+  snoozeTaskUntilTaskDone,
+} from '../store/background-tasks';
 import { invoke } from '../lib/ipc';
 import {
   extraPrWatchId,
@@ -17,6 +21,7 @@ import {
 import { IPC } from '../../electron/ipc/channels';
 import type { Task } from '../store/types';
 import { confirm } from '../lib/dialog';
+import { applyAgentHookEvent, clearAgentHookStatus } from '../store/agentHookStatus';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));
 vi.mock('../lib/dialog', () => ({ confirm: vi.fn(async () => true) }));
@@ -86,7 +91,6 @@ it('opens a context menu on right-click that snoozes the task', () => {
   expect(labels()).toEqual([
     'Open',
     'Open on the left',
-    'Snooze until new activity',
     'Snooze · keep running',
     'Snooze · stop agents',
     'Minimize (stop agents)',
@@ -95,13 +99,48 @@ it('opens a context menu on right-click that snoozes the task', () => {
     'Write pull request…',
     'Close',
   ]);
-  menuItem('Snooze until new activity')?.click();
+  menuItem('Snooze · keep running')?.click();
+  menuItem('Until new activity')?.click();
   expect(isTaskBackgrounded('one')).toBe(true);
   expect(document.querySelector('[role="menu"]')).toBeNull();
 
   rightClick();
   menuItem('Restore to front')?.click();
   expect(isTaskBackgrounded('one')).toBe(false);
+});
+
+it('names the task a snoozed card waits on', () => {
+  setStore('tasks', 'two', { ...task, id: 'two', name: 'Ship sync', branchName: 'two' });
+  setStore('taskOrder', ['one', 'two']);
+  snoozeTaskUntilTaskDone('one', 'two');
+  const card = document.createElement('div');
+  const disposeCard = render(() => <TaskBoardCard task={store.tasks.one} lane="snoozed" />, card);
+  try {
+    expect(card.textContent).toContain('Until “Ship sync” is done');
+  } finally {
+    disposeCard();
+  }
+});
+
+it('keeps the open menu in place while other tasks update', () => {
+  setStore('tasks', 'two', {
+    ...task,
+    id: 'two',
+    name: 'Ship sync',
+    branchName: 'two',
+    prUrl: 'https://github.com/o/r/pull/2',
+  });
+  setStore('taskOrder', ['one', 'two']);
+  rightClick();
+  const mode = menuItem('Snooze · keep running');
+  mode?.click();
+  const item = menuItem('Ship sync');
+  expect(item).toBeDefined();
+  setPrChecks('two', { ...failingChecks });
+  // The submenu renders from the entry it opened with; a rebuild shows on the top level.
+  expect(mode?.isConnected).toBe(true);
+  expect(item?.isConnected).toBe(true);
+  removePrChecks('two');
 });
 
 it('offers only restore for a minimized task', () => {
@@ -292,6 +331,53 @@ it('marks a subtask', () => {
   expect(card()?.classList.contains('subtask')).toBe(true);
 });
 
+/** Gives the card's task a running agent named Codex CLI. */
+function runCodexOnTask(): void {
+  setStore('agents', 'a1', {
+    id: 'a1',
+    taskId: 'one',
+    def: {
+      id: 'codex',
+      name: 'Codex CLI',
+      command: 'codex',
+      args: [],
+      resume_args: [],
+      skip_permissions_args: [],
+      description: '',
+    },
+    resumed: false,
+    status: 'running',
+    exitCode: null,
+    signal: null,
+    lastOutput: [],
+    generation: 0,
+  });
+  setStore('tasks', 'one', 'agentIds', ['a1']);
+}
+
+// The title's click area covers the card, so its tooltip is the one a mouse reaches.
+it("repeats the agent label in the card's tooltip, for when it is cut or gives way", () => {
+  const tooltip = () => container.querySelector('.task-board-title')?.getAttribute('title');
+  expect(tooltip()).toBe('one');
+  runCodexOnTask();
+  expect(tooltip()).toBe('one\nCodex CLI');
+  // "Scheduled" is part of that label, so it goes when the label does.
+  setStore('tasks', 'one', 'scheduleId', 'nightly');
+  expect(tooltip()).toBe('one\nCodex CLI\nScheduled');
+  setStore('agents', reconcile({}));
+});
+
+it('says a scheduled task is scheduled, in the same label as its agent', () => {
+  runCodexOnTask();
+  // One label, so a narrow card cuts or drops both together.
+  const label = () => container.querySelector('.task-board-agent > span');
+  expect(label()?.textContent).toBe('Codex CLI');
+  setStore('tasks', 'one', 'scheduleId', 'nightly');
+  expect(label()?.textContent).toBe('Codex CLI Scheduled');
+  expect(label()?.querySelector('.task-board-scheduled')?.textContent).toBe('Scheduled');
+  setStore('agents', reconcile({}));
+});
+
 it('says a coordinator waits on its working subtasks instead of naming its branch', () => {
   const line = () => container.querySelector('.task-board-activity');
   expect(line()?.textContent).toContain('one');
@@ -347,8 +433,11 @@ it('names the loose ends the agent recorded on a resting card', () => {
   });
   renderInLane('stopped');
   expect(container.textContent).toContain('Mostly done: 2 loose ends');
-  // The items themselves are a hover away.
-  expect(container.querySelector('[title*="Update the changelog"]')).not.toBeNull();
+  // The items themselves are a hover away, on the title whose click area covers the row.
+  expect(container.querySelector('.task-board-title')?.getAttribute('title')).toBe(
+    'one\nLoose ends:\n• Update the changelog\n• File a follow-up',
+  );
+  expect(container.querySelectorAll('.task-board-ask[title]')).toHaveLength(0);
   expect(button('Close')).toBeUndefined();
   setStore('tasks', 'one', 'finishItems', undefined);
 });
@@ -362,6 +451,66 @@ it('says the agent left suggested tasks waiting in the task panel', () => {
   ]);
   renderInLane('stopped');
   expect(container.textContent).toContain('2 suggested tasks');
-  expect(container.querySelector('[title="Fix badge\nDrop flag"]')).not.toBeNull();
+  expect(container.querySelector('.task-board-title')?.getAttribute('title')).toBe(
+    'one\nSuggested tasks:\n• Fix badge\n• Drop flag',
+  );
+  expect(container.querySelectorAll('.task-board-ask[title]')).toHaveLength(0);
   setStore('tasks', 'one', 'taskSuggestions', undefined);
+});
+
+// The title's click area covers the card, so its tooltip is the one a mouse reaches.
+describe("the card's tooltip", () => {
+  const tooltip = () => container.querySelector('.task-board-title')?.getAttribute('title');
+  afterEach(() => {
+    clearAgentHookStatus('a1');
+    setStore('agents', reconcile({}));
+    setStore('projects', []);
+    setStore('taskGitStatus', reconcile({}));
+  });
+
+  it('names the project, which the meta row may cut', () => {
+    expect(tooltip()).toBe('one');
+    setStore('projects', [
+      { id: 'project', name: 'A very long project name', path: '/repo', color: '#888' },
+    ]);
+    expect(tooltip()).toBe('one\nA very long project name');
+  });
+
+  it('says the agent waits for an answer while it asks', () => {
+    runCodexOnTask();
+    applyAgentHookEvent({
+      agentId: 'a1',
+      taskId: 'one',
+      at: Date.now(),
+      state: 'waiting',
+      event: 'PermissionRequest',
+    });
+    expect(tooltip()).toBe('one\nCodex CLI\nWaiting for an answer');
+    expect(container.querySelector('.task-board-age')?.hasAttribute('title')).toBe(false);
+    setStore('projects', [{ id: 'project', name: 'Repo', path: '/repo', color: '#888' }]);
+    expect(tooltip()).toBe('one\nRepo\nCodex CLI\nWaiting for an answer');
+  });
+
+  it('leaves no tooltip on the labels it covers', () => {
+    setStore('projects', [{ id: 'project', name: 'Repo', path: '/repo', color: '#888' }]);
+    setStore('taskGitStatus', 'one', {
+      has_committed_changes: true,
+      has_uncommitted_changes: false,
+      current_branch: 'one',
+      base_branch: 'main',
+      lines_added: 3,
+      lines_removed: 1,
+      refreshedAt: Date.now(),
+    });
+    const meta = container.querySelector('.task-board-meta');
+    expect(meta?.querySelector('.task-board-diff')).not.toBeNull();
+    expect(meta?.querySelectorAll('[title]')).toHaveLength(0);
+  });
+});
+
+it('spells out why a close failed on the card, not in a tooltip the title covers', () => {
+  setStore('tasks', 'one', { closingStatus: 'error', closingError: 'Worktree is locked' });
+  expect(container.querySelector('.task-board-ask-label')?.textContent).toBe('Close failed');
+  expect(container.querySelector('.task-board-ask-label')?.hasAttribute('title')).toBe(false);
+  expect(container.querySelector('.task-board-activity')?.textContent).toBe('Worktree is locked');
 });

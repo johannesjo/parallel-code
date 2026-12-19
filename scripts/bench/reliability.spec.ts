@@ -23,7 +23,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { expect, test } from '@playwright/test';
 import type { DemoTask } from '../showcase/demo-workspace';
-import { DEMO_DIR, launchShowcaseApp, type ShowcaseApp } from '../showcase/electron-app';
+import { DEMO_DIR } from '../showcase/demo-dir';
+import { launchShowcaseApp, type ShowcaseApp } from '../showcase/electron-app';
 import {
   percentile,
   pingMs,

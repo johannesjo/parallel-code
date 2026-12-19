@@ -6,7 +6,7 @@ import type { PersistedTask } from './types';
 /**
  * Saved task fields the snapshot need not list: fixed when the task is made,
  * which adds its id to the snapshot; following its agent ids; watched by
- * typedTextSnapshot; or read from older saves and never written.
+ * typedTextSnapshot or activeTaskSnapshot; or read from older saves and never written.
  */
 type TaskFieldsWatchedElsewhere =
   | 'id'
@@ -16,6 +16,7 @@ type TaskFieldsWatchedElsewhere =
   | 'agentDefs'
   | 'notes'
   | 'promptDraft'
+  | 'lastVisit'
   | 'canvasPath'
   | 'confidence';
 
@@ -75,6 +76,7 @@ export function structuralSnapshot(): string {
     modelTaskNames: store.modelTaskNames,
     autoBabysit: store.autoBabysit,
     taskNameModel: store.taskNameModel,
+    taskSideCollapsed: store.taskSideCollapsed,
     briefModel: store.briefModel,
     showCards: store.showCards,
     cardDefinitions: store.cardDefinitions,
@@ -82,6 +84,7 @@ export function structuralSnapshot(): string {
     reviewGuidance: store.reviewGuidance,
     showSidebarTips: store.showSidebarTips,
     showSidebarProgress: store.showSidebarProgress,
+    showUsageAsUsed: store.showUsageAsUsed,
     sidebarNeedsInputFirst: store.sidebarNeedsInputFirst,
     projectsCollapsed: store.projectsCollapsed,
     desktopNotificationsEnabled: store.desktopNotificationsEnabled,
@@ -150,6 +153,7 @@ export function structuralSnapshot(): string {
           collapsed: t.collapsed,
           snoozedUntil: t.snoozedUntil,
           snoozedUntilCi: t.snoozedUntilCi,
+          snoozedUntilTaskId: t.snoozedUntilTaskId,
           prBabysit: t.prBabysit,
           autoBabysatPrs: t.autoBabysatPrs,
           agentSessionIds: t.agentSessionIds,
@@ -178,7 +182,6 @@ export function structuralSnapshot(): string {
           evidence: t.evidence,
           cards: t.cards,
           agentPlan: t.agentPlan,
-          lastVisit: t.lastVisit,
           finishItems: t.finishItems,
           finishRequest: t.finishRequest,
           taskSuggestions: t.taskSuggestions,
@@ -209,6 +212,7 @@ export function structuralSnapshot(): string {
           aiTerminalLayout: t.aiTerminalLayout,
           chatSessions: t.chatSessions,
           skipPermissions: t.skipPermissions,
+          extraFolders: t.extraFolders,
           dockerMode: t.dockerMode,
           dockerSource: t.dockerSource,
           dockerImage: t.dockerImage,
@@ -250,9 +254,13 @@ function typedTextSnapshot(): string {
 }
 
 /** Tracked apart from the structural snapshot so switching tasks (Alt+Arrow
- *  can switch many times a second) doesn't re-serialize every task. */
+ *  can switch many times a second) doesn't re-serialize every task. A switch
+ *  also stamps the visits of the tasks it leaves and opens. */
 function activeTaskSnapshot(): string {
-  return JSON.stringify(store.activeTaskId);
+  return JSON.stringify([
+    store.activeTaskId,
+    persistedTaskIds().map((id) => [id, store.tasks[id].lastVisit]),
+  ]);
 }
 
 /** Divider drags write a size on every mousemove; tracked apart from the

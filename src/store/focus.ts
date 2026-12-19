@@ -5,7 +5,7 @@ import { isTaskPromptInputShown } from './prompt-input-visibility';
 import { openPanelOrder, setActiveTask } from './navigation';
 import { showNotification } from './notification';
 import { computeSidebarTaskOrder } from './sidebar-order';
-import { sidebarProjects } from './projects';
+import { codeProjects } from './projects';
 import { isTaskBackgrounded } from './background-tasks';
 import { uncollapseTask } from './tasks';
 import { isTaskCanvasVisible } from '../lib/canvas-tabs';
@@ -39,6 +39,7 @@ export {
   defaultPanelFor,
   getTaskFocusedPanel,
   isAiTerminalPanel,
+  recordTaskFocusedPanel,
   registerFocusFn,
   scrollTaskElementIntoView,
   setTaskFocusedPanel,
@@ -125,6 +126,11 @@ function isLeftColumnPanel(panel: string): boolean {
   );
 }
 
+/** Cells of the split layout's side column, which the user can hide. */
+export function isSideColumnPanel(panel: string): boolean {
+  return panel !== 'canvas' && !isLeftColumnPanel(panel);
+}
+
 /** Shell panel ids split into the visual rows of the task's shell layout. */
 function shellRows(taskId: string, shellCount: number): string[][] {
   const cols = shellColumns(getTaskShellLayout(taskId), shellCount);
@@ -160,6 +166,10 @@ export function buildMainGrid(panelId: string): string[][] {
     const notesNavigable = !isTaskSectionCollapsed(panelId, 'notes');
     const filesNavigable = !isTaskSectionCollapsed(panelId, 'changed-files');
     const shellsNavigable = !isTaskSectionCollapsed(panelId, 'shell-section');
+
+    if (store.taskSplitMode[panelId] && store.taskSideCollapsed) {
+      return [['title'], aiCols, ...(isTaskPromptInputShown(task) ? [['prompt']] : [])];
+    }
 
     if (store.taskSplitMode[panelId]) {
       const grid: string[][] = [['title']];
@@ -339,7 +349,7 @@ export function navigateRow(direction: 'up' | 'down'): void {
 
   if (store.sidebarFocused) {
     // Only the rows the sidebar shows: hidden quick edits are not reachable.
-    const projects = sidebarProjects();
+    const projects = codeProjects();
     const { sidebarFocusedProjectId, sidebarFocusedTaskId } = store;
     const allTasks = computeSidebarTaskOrder();
     // When the Projects section is collapsed, hidden items aren't a navigable

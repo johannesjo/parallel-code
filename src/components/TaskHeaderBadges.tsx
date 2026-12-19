@@ -13,9 +13,11 @@ import { getTaskDockerBadgeLabel } from '../lib/docker';
 import type { Task } from '../store/types';
 import {
   getTaskSnoozedUntil,
+  getTaskSnoozedUntilTaskId,
   isTaskBackgrounded,
   isTaskSnoozedUntilCi,
 } from '../store/background-tasks';
+import { waitedTaskName } from '../store/snooze-until-task';
 import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 
 const tinted = (color: string) => ({ ...badgeStyle(color), ...rowChipBox });
@@ -55,7 +57,7 @@ function landingBadge(task: Task) {
 
 /**
  * Items that need attention: open check flags, review, failed landings. They
- * lead the branch row so a narrow column cuts them last.
+ * follow the branch row's free space (see `TaskBranchInfoBar`'s `attention`).
  */
 export function TaskAttentionBadges(props: {
   task: Task;
@@ -136,6 +138,7 @@ export function TaskAttentionBadges(props: {
 /** Routine facts about the task. They close the branch row and are the first to be cut. */
 export function TaskRoutineBadges(props: { task: Task }) {
   const snoozedUntil = () => getTaskSnoozedUntil(props.task.id);
+  const waitedTaskId = () => getTaskSnoozedUntilTaskId(props.task.id);
   const neutralLanding = () => {
     const badge = landingBadge(props.task);
     return badge && !badge.color ? badge : null;
@@ -170,9 +173,11 @@ export function TaskRoutineBadges(props: { task: Task }) {
         <span style={neutral}>
           {isTaskSnoozedUntilCi(props.task.id)
             ? 'Snoozed until CI finishes'
-            : snoozedUntil() === undefined
-              ? 'Snoozed until new activity'
-              : `Snoozed until ${new Date(snoozedUntil() ?? 0).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`}
+            : waitedTaskId()
+              ? `Snoozed until ${waitedTaskName(waitedTaskId() ?? '')} is done`
+              : snoozedUntil() === undefined
+                ? 'Snoozed until new activity'
+                : `Snoozed until ${new Date(snoozedUntil() ?? 0).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`}
         </span>
       </Show>
       <Show when={neutralLanding()}>

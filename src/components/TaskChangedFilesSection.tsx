@@ -10,6 +10,7 @@ import {
 } from '../store/store';
 import { isTaskWorking } from '../store/taskStatus';
 import { ChangedFilesList } from './ChangedFilesList';
+import { ExtraFolderChanges } from './ExtraFolderChanges';
 import { CommitTreeOverlay } from './CommitTreeOverlay';
 import {
   CommitNavBar,
@@ -37,6 +38,8 @@ interface TaskChangedFilesSectionProps {
   tourDisabled?: boolean;
   task: Task;
   isActive: boolean;
+  /** Whether the panel is in sight; the list reads git only then. */
+  isShown: boolean;
   commitList: CommitInfo[];
   selectedCommit: CommitSelection;
   onCommitNavigate: (selection: CommitSelection) => void;
@@ -243,6 +246,7 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
             // Commits are listed oldest first.
             headCommit={props.commitList[props.commitList.length - 1]?.hash}
             isActive={props.isActive}
+            hidden={!props.isShown}
             panelFocused={isPanelFocused(props.task.id, 'changed-files')}
             coverageReportPath={coverageReportPath()}
             selectedCommit={props.selectedCommit}
@@ -261,6 +265,9 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
             ref={(el) => (changedFilesRef = el)}
           />
         </div>
+        <Show when={props.task.extraFolders?.length ? props.task.extraFolders : undefined}>
+          {(folders) => <ExtraFolderChanges folders={folders()} isActive={props.isActive} />}
+        </Show>
         <Show when={props.tour}>
           {(tour) => (
             <div ref={tourAnchor} style={{ 'flex-shrink': '0' }}>

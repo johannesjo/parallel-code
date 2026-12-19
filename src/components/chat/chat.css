@@ -1305,11 +1305,36 @@
 .chat-image-chip small {
   color: var(--fg-muted);
 }
+.chat-image-open {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: zoom-in;
+}
+/* Block inside an inline-block keeps the image on the baseline it had before
+   the opener wrapped it, so it does not move when an answer finishes. */
+.chat-image-open > img {
+  display: block;
+}
+.chat-markdown img {
+  max-width: 100%;
+  height: auto;
+}
+/* Reply images share the sent-image thumbnail; a click opens them full size.
+   Capped while streaming too, before the opener wraps it, so its size holds.
+   Side questions and thinking have no opener, so they keep full width. */
+.chat-answer .chat-markdown img,
 .chat-image {
-  max-width: min(240px, 100%);
+  /* A % width would not shrink the opener button, which sizes to fit; cqw does. */
+  max-width: min(240px, 85cqw);
   max-height: 180px;
+  height: auto;
   object-fit: contain;
   border-radius: var(--radius-md);
+}
+.chat-image {
   margin: 6px;
 }
 .chat-mention-status {

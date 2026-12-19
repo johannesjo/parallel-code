@@ -57,7 +57,7 @@ async function importPage(file: File): Promise<void> {
   }
 }
 
-/** Hands the user a New Task dialog whose prompt explains how to write a visualization. */
+/** Hands the user a New task dialog whose prompt explains how to write a visualization. */
 function buildWithAgent(): void {
   toggleVisualizations(false);
   if (!openNewTaskDraft({ prompt: VIZ_AUTHORING_PROMPT, projectId: null })) {
@@ -101,7 +101,7 @@ export function VisualizationsOverlay(props: VisualizationsOverlayProps) {
     takeVisualizationsStopped() ? { id: untrack(() => page().id), flooded: false } : null,
   );
 
-  // Full-window, so Tab must not wander into the app behind (see ArenaOverlay).
+  // Full-window, so Tab must not wander into the app behind.
   // A task shown beside the page is the workspace itself, outside this element:
   // its terminal keeps Tab, and the focus guard below lets focus into it.
   createFocusRestore(() => true);
@@ -248,7 +248,7 @@ export function VisualizationsOverlay(props: VisualizationsOverlayProps) {
       <Show when={vizSidePanelOpen()}>
         <button
           type="button"
-          class="board-side-panel-close viz-side-panel-close"
+          class="edge-tab board-side-panel-close viz-side-panel-close"
           title="Close side panel (Escape)"
           aria-label="Close side panel"
           onClick={() => closeVizSidePanel()}

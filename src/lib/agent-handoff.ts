@@ -49,6 +49,22 @@ function effortArgs(command: string | undefined, effort: string): string[] {
   return command === 'codex' ? ['-c', `model_reasoning_effort=${JSON.stringify(effort)}`] : [];
 }
 
+/** Add Claude's `--chrome` to a launch's extra flags, which persist with the pane like "Resume with flags…". */
+export function withBrowserAccess(def: AgentDef, enabled: boolean): AgentDef {
+  const extra = def.extra_args ?? [];
+  if (!enabled || extra.includes('--chrome')) return def;
+  return { ...def, extra_args: [...extra, '--chrome'] };
+}
+
+/** A model and reasoning level picked for a launch; empty strings keep the agent's own. */
+export interface ModelChoice {
+  model: string;
+  effort: string;
+}
+
+/** The agent's own model and reasoning level: no flag is added. */
+export const DEFAULT_MODEL_CHOICE: ModelChoice = { model: '', effort: '' };
+
 /**
  * Override model and reasoning flags for this reviewer only; retain other
  * launch and resume settings. Only Claude Code and Codex take a reasoning level.

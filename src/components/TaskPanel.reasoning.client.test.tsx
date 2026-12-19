@@ -28,11 +28,13 @@ import {
   showNotification,
   toggleFocusMode,
   setTaskFocusedPanel,
+  recordTaskFocusedPanel,
   setShowCards,
   setActiveTask,
   referenceTourCard,
   setDocTourCards,
   setAgentTourFocus,
+  setTaskSideCollapsed,
 } from '../store/store';
 import { GIST_LABEL } from '../lib/understanding-tour';
 import type { Task } from '../store/types';
@@ -47,6 +49,7 @@ import type { TaskTourDialog } from '../documents/tour/TaskTourDialog';
 const fileInventory = vi.hoisted(() => ({
   report: (_count: number) => {},
   isActive: (): boolean => false,
+  isShown: (): boolean => false,
   mounts: 0,
   disposals: 0,
 }));
@@ -75,12 +78,14 @@ vi.mock('../store/store', async () => {
     tasks: { parent: { id: 'parent', name: 'Parent task', collapsed: false } },
     focusMode: false,
     taskSplitMode: {} as Record<string, unknown>,
+    taskSideCollapsed: false,
     themePreset: 'obsidian',
     showPlans: true,
     focusedPanel: { task: 'prompt' },
     showPromptInput: true,
     taskGitStatus: {},
-    taskViewportVisibility: {} as Record<string, string>,
+    // The shared tile is in view, so its panel reads git.
+    taskViewportVisibility: { task: 'visible' } as Record<string, string>,
     askCodeProvider: 'minimax',
     agentEnvFiles: {},
     showCards: true,
@@ -97,6 +102,7 @@ vi.mock('../store/store', async () => {
   return {
     store,
     getProject: () => projectStub.value,
+    cleansUpOnMerge: () => true,
     isPanelFocused: () => false,
     openCanvasReasoning: vi.fn(),
     openCanvasMindMap: vi.fn(),
@@ -112,10 +118,15 @@ vi.mock('../store/store', async () => {
     deletePanelUserSize: vi.fn(),
     setPanelUserSize: vi.fn(),
     setTaskSplitMode: vi.fn(),
+    setTaskSideCollapsed: (on: boolean) => setStore('taskSideCollapsed', on),
+    isSideColumnPanel: (panel: string) => ['notes', 'changed-files'].includes(panel),
     registerFocusFn: vi.fn(),
     unregisterFocusFn: vi.fn(),
     setActiveAgent: vi.fn(),
     setTaskFocusedPanel: vi.fn((_taskId: string, panel: string) =>
+      setStore('focusedPanel', 'task', panel),
+    ),
+    recordTaskFocusedPanel: vi.fn((_taskId: string, panel: string) =>
       setStore('focusedPanel', 'task', panel),
     ),
     triggerFocus: vi.fn(),
@@ -339,18 +350,19 @@ vi.mock('./TaskBranchAdoptionBanner', () => ({ TaskBranchAdoptionBanner: () => n
 vi.mock('./TaskSuperProductivityBanner', () => ({ TaskSuperProductivityBanner: () => null }));
 vi.mock('./TaskNotesBody', async (importOriginal) => ({
   notesMinHeight: (await importOriginal<typeof import('./TaskNotesBody')>()).notesMinHeight,
+  TOUR_FOOTER_HEIGHT: (await importOriginal<typeof import('./TaskNotesBody')>()).TOUR_FOOTER_HEIGHT,
   TaskNotesBody: (props: ComponentProps<typeof TaskNotesBody>) => (
     <div>
       <textarea class="test-notes" />
       <button class="test-plan-tour" onClick={() => props.onPlanTour()}>
-        Take Tour
+        Take tour
       </button>
       <button class="test-plan-fullscreen" onClick={() => props.onPlanFullscreen()}>
         Fullscreen
       </button>
       <Show when={props.task.agentTour}>
         <button class="test-agent-tour" onClick={() => props.onAgentTour?.()}>
-          Agent Tour
+          Agent tour
         </button>
       </Show>
     </div>
@@ -421,6 +433,7 @@ vi.mock('./TaskChangedFilesSection', () => ({
     onFilesChange?: (files: ChangedFile[]) => void;
     commitList: CommitInfo[];
     isActive: boolean;
+    isShown: boolean;
   }) => {
     fileInventory.mounts++;
     createEffect(() => {
@@ -439,6 +452,10 @@ vi.mock('./TaskChangedFilesSection', () => ({
     createEffect(() => {
       const active = props.isActive;
       fileInventory.isActive = () => active;
+    });
+    createEffect(() => {
+      const shown = props.isShown;
+      fileInventory.isShown = () => shown;
     });
     onCleanup(() => fileInventory.disposals++);
     return (
@@ -488,6 +505,7 @@ afterEach(() => {
   setDocTourCards(false);
   setAgentTourFocus(false);
   setTaskFocusedPanel('task', 'prompt');
+  setTaskSideCollapsed(false);
   document.body.replaceChildren();
   channels.length = 0;
   canvasDoc.chars = 0;
@@ -1297,8 +1315,13 @@ it('gives the focus support column height to changed files until a shell opens, 
     // Oversized pins must scroll inside the column instead of being clipped.
     expect(column.style.maxHeight).toBe('100%');
     expect(column.style.overflow).toBe('auto');
-    // Focus-mode notes are 240px tall; a shorter cell would clip their bottom edge.
-    expect(notesCell.style.minHeight).toBe('240px');
+    // Without notes the cell is only the 31px tours row, which always holds
+    // Tour an area.
+    expect(notesCell.style.minHeight).toBe('31px');
+    // Focus-mode notes are 240px tall plus that row; a shorter cell would
+    // clip their bottom edge.
+    setTask('notes', 'Check the migration');
+    expect(notesCell.style.minHeight).toBe('271px');
     // Without shells the changed files fill the column instead of stopping at their cap.
     expect(filesCell.style.flex).toBe('1 1 0px');
     expect(filesCell.style.maxHeight).toBe('');
@@ -1310,6 +1333,166 @@ it('gives the focus support column height to changed files until a shell opens, 
     expect(filesCell.style.flex).toBe('1 1 0px');
   } finally {
     width.mockRestore();
+  }
+});
+
+it('hides the side column with its toggle and brings it back for focus, keeping the terminal', () => {
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+  try {
+    toggleFocusMode(true);
+    const { container } = mountEmptyTask();
+    const terminal = expectDefined(container.querySelector('.test-terminal'));
+    const toggle = expectDefined(container.querySelector<HTMLButtonElement>('.task-side-toggle'));
+    expect(toggle.getAttribute('aria-label')).toBe('Hide side panel');
+    expect(container.querySelector('.test-notes')).not.toBeNull();
+
+    setTaskFocusedPanel('task', 'notes');
+    toggle.click();
+    expect(container.querySelector('.test-notes')).toBeNull();
+    expect(container.querySelector('.test-files')).toBeNull();
+    expect(container.querySelector('.test-terminal')).toBe(terminal);
+    // Focus leaves the hidden notes instead of bringing them straight back.
+    expect(store.focusedPanel.task).toBe('ai-terminal');
+    expect(toggle.getAttribute('aria-label')).toBe('Show side panel');
+    expect(toggle.classList.contains('collapsed')).toBe(true);
+
+    toggle.click();
+    expect(container.querySelector('.test-notes')).not.toBeNull();
+    toggle.click();
+    // A keyboard jump into the hidden column shows it again.
+    setTaskFocusedPanel('task', 'changed-files');
+    expect(container.querySelector('.test-files')).not.toBeNull();
+    expect(container.querySelector('.test-terminal')).toBe(terminal);
+  } finally {
+    width.mockRestore();
+  }
+});
+
+it('shows the card line in the header while the side column, and its cards pane, is hidden', () => {
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+  try {
+    toggleFocusMode(true);
+    const container = document.createElement('div');
+    document.body.append(container);
+    dispose = render(
+      () => <TaskPanel task={{ ...agentTask(), gitIsolation: 'worktree' }} isActive />,
+      container,
+    );
+    const header = expectDefined(container.querySelector<HTMLElement>('.task-header-stack'));
+    expect(container.querySelector('.test-cards-pane')).not.toBeNull();
+    expect(container.querySelector('.test-card-line')).toBeNull();
+
+    setTaskSideCollapsed(true);
+    expect(container.querySelector('.test-cards-pane')).toBeNull();
+    expect(container.querySelector('.test-card-line')).not.toBeNull();
+    expect(header.style.flex).toBe('0 0 94px');
+
+    setTaskSideCollapsed(false);
+    expect(container.querySelector('.test-cards-pane')).not.toBeNull();
+    expect(container.querySelector('.test-card-line')).toBeNull();
+  } finally {
+    width.mockRestore();
+  }
+});
+
+it("moves a background task's focus out of the side column another task's toggle hid", () => {
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+  try {
+    toggleFocusMode(true);
+    setTaskFocusedPanel('task', 'notes');
+    const container = document.createElement('div');
+    document.body.append(container);
+    dispose = render(() => <TaskPanel task={agentTask()} isActive={false} />, container);
+    vi.mocked(setTaskFocusedPanel).mockClear();
+    vi.mocked(recordTaskFocusedPanel).mockClear();
+
+    // The setting is global: another task's toggle hides this column too.
+    setTaskSideCollapsed(true);
+    expect(store.focusedPanel.task).toBe('ai-terminal');
+    // Recorded without moving DOM focus, which belongs to the active task.
+    expect(recordTaskFocusedPanel).toHaveBeenCalledWith('task', 'ai-terminal');
+    expect(setTaskFocusedPanel).not.toHaveBeenCalled();
+    expect(container.querySelector('.test-notes')).toBeNull();
+  } finally {
+    width.mockRestore();
+  }
+});
+
+it('moves focus out of the hidden side column when the task widens into the split', () => {
+  const observers: ResizeObserverCallback[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        observers.push(callback);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+  try {
+    toggleFocusMode(true);
+    setTaskSideCollapsed(true);
+    const { container } = mountEmptyTask();
+    // Stacked, the notes are on screen and can hold focus.
+    setTaskFocusedPanel('task', 'notes');
+    expect(store.taskSideCollapsed).toBe(true);
+    expect(container.querySelector('.task-side-toggle')).toBeNull();
+
+    width.mockReturnValue(1200);
+    for (const notify of observers) {
+      notify([{ contentRect: { width: 1200 } } as ResizeObserverEntry], {} as ResizeObserver);
+    }
+    expect(container.querySelector('.task-side-toggle')).not.toBeNull();
+    expect(store.focusedPanel.task).toBe('ai-terminal');
+    expect(store.taskSideCollapsed).toBe(true);
+    expect(container.querySelector('.test-notes')).toBeNull();
+  } finally {
+    width.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('leaves keyboard focus outside the task when it widens into the split with the column hidden', () => {
+  const observers: ResizeObserverCallback[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        observers.push(callback);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+  const sidebarButton = document.createElement('button');
+  try {
+    toggleFocusMode(true);
+    setTaskSideCollapsed(true);
+    mountEmptyTask();
+    setTaskFocusedPanel('task', 'notes');
+    // The user has moved keyboard focus to the sidebar.
+    document.body.append(sidebarButton);
+    sidebarButton.focus();
+    vi.mocked(setTaskFocusedPanel).mockClear();
+    vi.mocked(recordTaskFocusedPanel).mockClear();
+
+    width.mockReturnValue(1200);
+    for (const notify of observers) {
+      notify([{ contentRect: { width: 1200 } } as ResizeObserverEntry], {} as ResizeObserver);
+    }
+    expect(store.focusedPanel.task).toBe('ai-terminal');
+    expect(recordTaskFocusedPanel).toHaveBeenCalledWith('task', 'ai-terminal');
+    expect(setTaskFocusedPanel).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(sidebarButton);
+  } finally {
+    sidebarButton.remove();
+    width.mockRestore();
+    vi.unstubAllGlobals();
   }
 });
 
@@ -1400,11 +1583,14 @@ it('starts commit polling only once a tile stays scrolled into view', async () =
   viewport.set('task', 'offscreen-left');
   await vi.advanceTimersByTimeAsync(100);
   expect(commitFetches()).toBe(0);
+  expect(fileInventory.isShown()).toBe(false);
 
   viewport.set('task', 'visible');
   await vi.advanceTimersByTimeAsync(60);
   expect(commitFetches()).toBe(1);
+  expect(fileInventory.isShown()).toBe(true);
   viewport.set('task', 'offscreen-left');
+  expect(fileInventory.isShown()).toBe(false);
   await vi.advanceTimersByTimeAsync(5000);
   expect(commitFetches()).toBe(1);
   // Other tests expect the shared mock store's tile to poll.
@@ -1451,7 +1637,9 @@ it('never sizes the notes row below the notes pane, so its bottom edge stays vis
     expectDefined(
       container.querySelector<HTMLElement>('.test-notes')?.closest('.rp-cell'),
     ).parentElement?.closest<HTMLElement>('.rp-cell');
-  expect(notesRow()?.style.minHeight).toBe('100px');
+  // 100px of editor plus the 31px tours row. The row is always there, since
+  // Tour an area needs no plan, so an arriving agent tour does not move it.
+  expect(notesRow()?.style.minHeight).toBe('131px');
   const card = { label: 'KEY DECISION', title: 'One idea', body: 'Body text.' };
   const payload = { subject: 'notes', gist: card, cards: [card], context: 'Context.' };
   setTask('agentTour', { revision: 1, payload });

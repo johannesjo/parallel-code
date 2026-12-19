@@ -1,33 +1,4 @@
 import type { DocumentAnnotation } from './types';
-import type { DocumentSelection } from './store';
-
-/**
- * The message typed into the interactive session for a scoped instruction.
- * That session runs in the checkout with the user watching, so it is asked to
- * edit directly and told where. The user's own words come first: the bar over
- * the terminal shows the start of the last prompt, and it should read them,
- * not the scaffolding.
- */
-export function buildInteractivePrompt(
-  documentPath: string,
-  selection: DocumentSelection,
-  instruction: string,
-): string {
-  const where = selection.wholeDocument
-    ? 'the whole document'
-    : selection.heading
-      ? `lines ${selection.startLine}-${selection.endLine} (under "${selection.heading}")`
-      : `lines ${selection.startLine}-${selection.endLine}`;
-  const parts = [instruction.trim(), `Document: ${documentPath}`, `Scope: ${where}.`];
-  if (!selection.wholeDocument && selection.quote.trim()) {
-    const quote = selection.quote
-      .split('\n')
-      .map((line) => `> ${line}`)
-      .join('\n');
-    parts.push(`The passage, verbatim:\n${quote}`);
-  }
-  return plainText(parts.join('\n\n'));
-}
 
 /** What a comment carries into the prompt; ids and timestamps mean nothing to the agent. */
 export type PromptComment = Pick<DocumentAnnotation, 'kind' | 'text' | 'anchor' | 'answer'>;
@@ -38,7 +9,11 @@ export type PromptComment = Pick<DocumentAnnotation, 'kind' | 'text' | 'anchor' 
  * line numbers: the anchors were taken against an older version and may have
  * drifted, the quote is what the agent can search for.
  */
-export function buildCommentsPrompt(documentPath: string, comments: PromptComment[]): string {
+export function buildCommentsPrompt(
+  documentPath: string,
+  comments: PromptComment[],
+  message = '',
+): string {
   const items = comments.map((c, i) => {
     const label = c.kind === 'note' ? 'Comment' : 'Question';
     const under = c.anchor.heading ? ` (under "${c.anchor.heading}")` : '';
@@ -56,6 +31,8 @@ export function buildCommentsPrompt(documentPath: string, comments: PromptCommen
   });
   const count = comments.length === 1 ? 'comment' : `${comments.length} comments`;
   const parts = [
+    // The user's own words lead, as the terminal's bar shows the start of the prompt.
+    ...(message.trim() ? [message.trim()] : []),
     // Questions want an answer, not an edit; one rule covers both kinds.
     `Address my ${count} on this document: edit it where a comment asks for a change, and answer any question here.`,
     `Document: ${documentPath}`,

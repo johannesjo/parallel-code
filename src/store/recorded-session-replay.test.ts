@@ -4,7 +4,7 @@ import {
   createHookPayloadMapper,
   type HookPayloadMapper,
 } from '../../electron/agent-hooks/hook-pipeline';
-import { followTerminalDraft } from '../../electron/shared/terminal-input';
+import { followTerminalDraft, type TerminalDraft } from '../../electron/shared/terminal-input';
 import {
   createProgramStatusReporter,
   parseProgramStatus,
@@ -87,7 +87,7 @@ const LAUNCH_ID = 'launch-1';
 interface Replay {
   agentId: string;
   mapPayload: HookPayloadMapper;
-  inputPending: boolean;
+  inputDraft: TerminalDraft;
   /** Set for launches without hooks, which the main process reads OSC 7501 from (pty.ts). */
   reportProgramStatus?: (report: ProgramStatusReport) => void;
 }
@@ -133,9 +133,9 @@ function play(run: Replay, session: RecordedSession, step: SessionStep): string 
       (inspect) => inspect(''),
     );
     if (inDialog) return null;
-    const draft = followTerminalDraft(run.inputPending, step.input);
+    const draft = followTerminalDraft(run.inputDraft, step.input);
     if (draft.submitted) invalidateAgentActivity(agentId, LAUNCH_ID);
-    run.inputPending = draft.pending;
+    run.inputDraft = { pending: draft.pending, partialKill: draft.partialKill };
   } else if ('wait' in step) {
     vi.advanceTimersByTime(step.wait);
   } else {
@@ -155,7 +155,7 @@ function replay(session: RecordedSession, agentId: string): string[] {
   const run: Replay = {
     agentId,
     mapPayload: createHookPayloadMapper(),
-    inputPending: false,
+    inputDraft: { pending: false, partialKill: false },
     reportProgramStatus:
       session.hooks === 'none'
         ? createProgramStatusReporter({ agentId, taskId: TASK_ID, launchId: LAUNCH_ID })

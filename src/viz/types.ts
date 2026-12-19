@@ -81,7 +81,7 @@ export type VizAction =
   | { action: 'stopAgent'; taskId: string }
   | { action: 'sendMessage'; taskId: string; text: string }
   | { action: 'newTask'; projectId: string; prompt: string; name?: string }
-  /** The app's own New Task panel, filled in; the user starts the task from there. */
+  /** The app's own New task panel, filled in; the user starts the task from there. */
   | { action: 'openNewTask'; projectId?: string; prompt: string };
 
 /** A message from the visualization's frame, once checked. */

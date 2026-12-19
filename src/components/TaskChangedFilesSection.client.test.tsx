@@ -1,10 +1,17 @@
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { IPC } from '../../electron/ipc/channels';
+import type { ExtraFolderChanges } from '../ipc/types';
+import { invoke } from '../lib/ipc';
 import type { Task } from '../store/types';
 import { UNCOMMITTED_SELECTION } from './CommitNavBar';
 import { createChangeTour } from '../lib/create-change-tour';
 import { collapseStoreMock } from './test-helpers/collapse-store-mock';
 import { TaskChangedFilesSection } from './TaskChangedFilesSection';
+
+vi.mock('../lib/ipc', () => ({
+  invoke: vi.fn(),
+}));
 
 // The shared mock mirrors the real accessors over a real Solid store (owned
 // by ./test-helpers/collapse-store-mock, one instance per test file) so a
@@ -28,17 +35,18 @@ vi.mock('../store/store', async () => {
   };
 });
 vi.mock('../store/taskStatus', () => ({ isTaskWorking: () => false }));
+// The task's own list has its own tests; here it only needs to be in the page
+// and to report an (empty) file set the way the real component's createEffect
+// does on mount, so tests can assert the reporting path stays live even while
+// the section is collapsed.
 vi.mock('./ChangedFilesList', () => ({
-  // The mock reports an (empty) file set through the section's callback, the
-  // way the real component's createEffect does on mount — so tests can assert
-  // the reporting path stays live even while the section is collapsed.
   ChangedFilesList: (props: { onFilesChange?: (files: unknown[]) => void }) => {
     // Deliberately outside a tracked scope: the real component reports from a
     // createEffect, and the point here is that the callback is live while the
     // section is collapsed.
     // eslint-disable-next-line solid/reactivity
     props.onFilesChange?.([]);
-    return null;
+    return <div data-testid="task-file-list" />;
   },
 }));
 vi.mock('./CommitTreeOverlay', () => ({ CommitTreeOverlay: () => null }));
@@ -51,10 +59,11 @@ const disposers: Array<() => void> = [];
 afterEach(() => {
   while (disposers.length > 0) disposers.pop()?.();
   document.body.replaceChildren();
+  vi.mocked(invoke).mockReset();
   collapseStoreMock.reset();
 });
 
-function makeTask(): Task {
+function makeTask(extraFolders?: string[]): Task {
   return {
     id: 'task-1',
     name: 'Task',
@@ -66,7 +75,36 @@ function makeTask(): Task {
     notes: '',
     lastPrompt: '',
     gitIsolation: 'worktree',
+    extraFolders,
   };
+}
+
+function renderSection(task: Task): HTMLElement {
+  vi.mocked(invoke).mockImplementation(((channel: string, args?: { folder?: string }) => {
+    if (channel === IPC.GetExtraFolderChanges && args?.folder && args.folder in FOLDER_CHANGES) {
+      return Promise.resolve(FOLDER_CHANGES[args.folder]);
+    }
+    return Promise.reject(new Error(`Unexpected IPC call: ${channel}`));
+  }) as typeof invoke);
+  const container = document.createElement('div');
+  document.body.append(container);
+  disposers.push(
+    render(
+      () => (
+        <TaskChangedFilesSection
+          task={task}
+          isActive
+          isShown
+          commitList={[]}
+          selectedCommit={UNCOMMITTED_SELECTION}
+          onCommitNavigate={() => {}}
+          onDiffFileClick={() => {}}
+        />
+      ),
+      container,
+    ),
+  );
+  return container;
 }
 
 function renderFiles(
@@ -82,6 +120,7 @@ function renderFiles(
         <TaskChangedFilesSection
           task={makeTask()}
           isActive
+          isShown
           commitList={[]}
           selectedCommit={selectedCommit}
           onCommitNavigate={() => undefined}
@@ -99,6 +138,57 @@ function renderFiles(
   if (!toggle) throw new Error('collapse toggle not rendered');
   return { container, toggle };
 }
+
+const FOLDER_CHANGES: Record<string, ExtraFolderChanges> = {
+  '/home/me/notes': {
+    kind: 'changes',
+    files: [
+      { path: 'todo.md', status: 'M', lines_added: 3, lines_removed: 1, committed: false },
+      { path: 'ideas/new.md', status: '?', lines_added: 2, lines_removed: 0, committed: false },
+    ],
+  },
+  '/home/me/clean-lib/': { kind: 'changes', files: [] },
+  '/home/me/plain': { kind: 'not-git' },
+  '/home/me/gone': { kind: 'missing' },
+};
+
+async function waitFor(predicate: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  throw new Error('Timed out waiting for the extra-folder section');
+}
+
+describe('TaskChangedFilesSection extra folders', () => {
+  it('lists each extra folder by name with its uncommitted changes or a note', async () => {
+    const container = renderSection(makeTask(Object.keys(FOLDER_CHANGES)));
+    const section = container.querySelector('section[aria-label="Extra folder changes"]');
+    expect(section).not.toBeNull();
+    await waitFor(() => section?.textContent?.includes('Folder not found') ?? false);
+
+    // Labelled as shared, since other tasks edit the same folders.
+    expect(section?.textContent).toContain('shared by all tasks');
+    const folders = [...(section?.querySelectorAll('[data-extra-folder]') ?? [])].map((el) =>
+      el.textContent?.replace(/\s+/g, ' ').trim(),
+    );
+    expect(folders).toEqual([
+      'notes2 filesMtodo.md+3-1?ideas/new.md+2-0',
+      'clean-libNo uncommitted changes',
+      'plainNot a git repository',
+      'goneFolder not found',
+    ]);
+    // Read-only: nothing in the section commits, merges or opens a diff.
+    expect(section?.querySelector('button')).toBeNull();
+  });
+
+  it('shows no extra-folder section for a task without extra folders', () => {
+    const container = renderSection(makeTask());
+    expect(container.querySelector('[data-testid="task-file-list"]')).not.toBeNull();
+    expect(container.querySelector('section[aria-label="Extra folder changes"]')).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith(IPC.GetExtraFolderChanges, expect.anything());
+  });
+});
 
 describe('TaskChangedFilesSection collapse', () => {
   it('keeps the heading summary and hides banners, list, and tour footer when collapsed', () => {

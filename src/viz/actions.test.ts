@@ -185,7 +185,7 @@ describe('visualization actions', () => {
     expect(store.showVisualizations).toBe(true);
   });
 
-  it('leaves the visualization for the New Task panel, filled in, and starts nothing', async () => {
+  it('leaves the visualization for the New task panel, filled in, and starts nothing', async () => {
     await performVizAction({ action: 'openNewTask', projectId: 'p1', prompt: 'Fix the login' });
     expect(store.showVisualizations).toBe(false);
     expect(store.showNewTaskPanel).toBe(true);
@@ -197,7 +197,7 @@ describe('visualization actions', () => {
     expect(mocks.createTask).not.toHaveBeenCalled();
   });
 
-  it('opens the New Task panel on its usual project, and refuses an unknown one', async () => {
+  it('opens the New task panel on its usual project, and refuses an unknown one', async () => {
     await expect(
       performVizAction({ action: 'openNewTask', projectId: 'nope', prompt: '' }),
     ).rejects.toThrow('Project not found.');

@@ -29,6 +29,7 @@ function start() {
     settings: { provider: 'claude', model: 'haiku' },
     agentEnvFiles: {},
     projectId: 'project-1',
+    taskId: 'task-1',
     purpose: 'review',
   });
   const channel = channels.at(-1);
@@ -46,6 +47,14 @@ describe('startModelRequest', () => {
     expect(invoke).toHaveBeenCalledWith(
       'ask_about_code',
       expect.objectContaining({ projectId: 'project-1' }),
+    );
+  });
+
+  it('passes the task id so the call counts toward the task in the Resources panel', () => {
+    start();
+    expect(invoke).toHaveBeenCalledWith(
+      'ask_about_code',
+      expect.objectContaining({ taskId: 'task-1' }),
     );
   });
 

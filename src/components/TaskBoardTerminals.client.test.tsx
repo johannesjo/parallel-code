@@ -142,7 +142,7 @@ it('still says why the task lanes are empty while terminals are open', () => {
 });
 
 it('opens a terminal created from the board in its side panel', () => {
-  openBesideBoard(null, createTerminal);
+  openBesideBoard(createTerminal);
   const created = store.activeTaskId ?? '';
   expect(store.terminals[created]).toBeDefined();
   expect(store.boardView).toBe(true);

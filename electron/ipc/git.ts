@@ -316,10 +316,13 @@ export async function getChangedFiles(
   // git ls-files --others --exclude-standard — untracked files (no index lock needed).
   // Both commands run in parallel since they are independent.
   const [uncommittedResult, untrackedResult] = await Promise.all([
-    exec('git', [...NO_INDEX_REFRESH, 'diff', '--raw', '--numstat', '-z', headHash], {
-      cwd: worktreePath,
-      maxBuffer: MAX_BUFFER,
-    }).catch(() => ({ stdout: '' })),
+    // Measured from the head, the diff above already is this one.
+    diffBase.sha === headHash
+      ? { stdout: finalDiffStr }
+      : exec('git', [...NO_INDEX_REFRESH, 'diff', '--raw', '--numstat', '-z', headHash], {
+          cwd: worktreePath,
+          maxBuffer: MAX_BUFFER,
+        }).catch(() => ({ stdout: '' })),
     exec('git', ['ls-files', '-z', '--others', '--exclude-standard'], {
       cwd: worktreePath,
       maxBuffer: MAX_BUFFER,
@@ -804,20 +807,26 @@ export async function getWorktreeStatus(
   // feature branch" (adoptable) apart from "agent is sitting on main" (not).
   const resolvedBaseBranch = baseBranch ?? (await detectMainBranch(worktreePath).catch(() => null));
 
-  const mergeBase = await detectMergeBase(worktreePath, 'HEAD', resolvedBaseBranch ?? undefined);
+  // The head of the status snapshot, which the diff base then needn't look up.
+  const head = headSha ?? 'HEAD';
+  const mergeBase = await detectMergeBase(worktreePath, head, resolvedBaseBranch ?? undefined);
+  // A head still on its base has no commits or changed lines of its own.
+  const onBase = mergeBase === headSha;
   let hasCommittedChanges = false;
-  try {
-    // One commit is enough to answer "any?"; don't list the whole branch.
-    const { stdout: logOut } = await exec(
-      'git',
-      ['log', '-1', '--format=%H', `${mergeBase}..HEAD`],
-      {
-        cwd: worktreePath,
-      },
-    );
-    hasCommittedChanges = logOut.trim().length > 0;
-  } catch {
-    /* ignore */
+  if (!onBase) {
+    try {
+      // One commit is enough to answer "any?"; don't list the whole branch.
+      const { stdout: logOut } = await exec(
+        'git',
+        ['log', '-1', '--format=%H', `${mergeBase}..${head}`],
+        {
+          cwd: worktreePath,
+        },
+      );
+      hasCommittedChanges = logOut.trim().length > 0;
+    } catch {
+      /* ignore */
+    }
   }
 
   // Finish and Close need actual branch history. The diff base above can omit
@@ -854,7 +863,9 @@ export async function getWorktreeStatus(
     current_branch: currentBranch,
     base_branch: resolvedBaseBranch,
     head_sha: headSha,
-    ...(await countChangedLines(worktreePath, mergeBase)),
+    ...(onBase
+      ? { lines_added: 0, lines_removed: 0 }
+      : await countChangedLines(worktreePath, mergeBase, head)),
   };
 }
 
@@ -872,13 +883,14 @@ function parseShortstat(out: string): { lines_added: number; lines_removed: numb
 async function countChangedLines(
   worktreePath: string,
   mergeBase: string,
+  head: string,
 ): Promise<{ lines_added?: number; lines_removed?: number }> {
   try {
     // Tree to tree: never reads the working tree or the index an agent may be locking.
     // -M: a renamed file counts its edits, not its whole content twice.
     const { stdout } = await exec(
       'git',
-      ['diff-tree', '-r', '-M', '--shortstat', mergeBase, 'HEAD'],
+      ['diff-tree', '-r', '-M', '--shortstat', mergeBase, head],
       {
         cwd: worktreePath,
         maxBuffer: MAX_BUFFER,
@@ -1126,13 +1138,18 @@ export async function getBranchCommits(
   recentFallback?: number,
 ): Promise<CommitInfo[]> {
   if (!fs.existsSync(worktreePath)) return [];
-  const mergeBase = await detectMergeBase(worktreePath, 'HEAD', baseBranch);
+  const head = await pinHead(worktreePath);
+  const mergeBase = await detectMergeBase(worktreePath, head, baseBranch);
   try {
-    const { stdout } = await exec(
-      'git',
-      ['log', `${mergeBase}..HEAD`, '--pretty=format:%H%x00%s', '--reverse'],
-      { cwd: worktreePath, maxBuffer: MAX_BUFFER },
-    );
+    // A head still on its base has no commits of its own to list.
+    const { stdout } =
+      mergeBase === head
+        ? { stdout: '' }
+        : await exec(
+            'git',
+            ['log', `${mergeBase}..${head}`, '--pretty=format:%H%x00%s', '--reverse'],
+            { cwd: worktreePath, maxBuffer: MAX_BUFFER },
+          );
     if (!stdout.trim()) {
       // No branch-specific commits (e.g. direct mode on main). If a recent
       // fallback count was requested, list the last N commits from HEAD so

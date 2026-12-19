@@ -114,9 +114,36 @@ describe('change tours', () => {
   });
 
   it("adds the reader's rework request to every prompt", () => {
-    const [prompt] = buildChangeTourPrompts('Task', diff, 'Focus on error handling');
+    const [prompt] = buildChangeTourPrompts('Task', diff, {
+      instructions: 'Focus on error handling',
+    });
     expect(prompt).toContain('"Focus on error handling"');
     expect(buildChangeTourPrompts('Task', diff)[0]).not.toContain('The reader asked');
+  });
+
+  it('asks for a spoken script only for a narrated tour', () => {
+    const [narrated] = buildChangeTourPrompts('Task', diff, { narrated: true });
+    expect(narrated).toContain('"say"');
+    expect(narrated).toContain('always in English');
+    expect(buildChangeTourPrompts('Task', diff)[0]).not.toContain('"say"');
+  });
+
+  it('keeps a spoken script on stops, gist and verify and draws it onto the card', () => {
+    const spoken = { ...stop, say: 'This   now returns the new value.' };
+    const extra = { title: 'Whole change', explanation: 'Why.', say: 'In short, it works.' };
+    const parsed = parseChangeTour(
+      JSON.stringify({ gist: extra, stops: [spoken, stop], verify: { ...extra, say: 7 } }),
+      files,
+      true,
+    );
+    expect(parsed.map((entry) => entry.say)).toEqual([
+      'In short, it works.',
+      'This now returns the new value.',
+      undefined,
+      undefined,
+    ]);
+    expect(stopToCard(parsed[1], 0).say).toBe('This now returns the new value.');
+    expect(stopToCard(stop, 0)).not.toHaveProperty('say');
   });
 
   it('asks for useful, bounded questions on stops and whole-change cards', () => {
@@ -130,7 +157,9 @@ describe('change tours', () => {
   it('requests a compact tour for simple changes without padding by file or review phase', () => {
     const [prompt] = buildChangeTourPrompts('Task', diff);
     expect(prompt).toContain('For simple changes, use 1-2 cards total, usually a single stop');
-    expect(prompt).toContain('Omit gist and verify for simple changes');
+    // A tour of two or more stops always opens with the gist now; only verify stays optional.
+    expect(prompt).toContain('leave it out of a single-stop tour');
+    expect(prompt).toContain('Omit verify for simple changes');
     expect(prompt).toContain('Group related changes across files, including their tests');
     expect(prompt).not.toContain('Aim for 4-6');
   });
@@ -178,6 +207,37 @@ describe('change tours', () => {
     it('numbers unlabeled stops from one, not counting the gist', () => {
       const stops = parseChangeTour(response({ gist }), files, true);
       expect(stops.map(stopToCard).map((card) => card.label)).toEqual([GIST_LABEL, 'STOP 1']);
+    });
+
+    it('keeps a flow diagram on the gist and drops a malformed one, not the card', () => {
+      const flow = { kind: 'text', source: 'Upload -> Retry -> Server' };
+      const [drawn] = parseChangeTour(response({ gist: { ...gist, diagram: flow } }), files, true);
+      expect(stopToCard(drawn, 0).diagram).toEqual(flow);
+      const malformed = { ...gist, diagram: { kind: 'svg', source: '<svg/>' } };
+      expect(parseChangeTour(response({ gist: malformed }), files, true)[0]).toEqual({
+        ...gist,
+        label: GIST_LABEL,
+        tone: 'neutral',
+        locations: [],
+      });
+    });
+
+    it('gives the gist room for a map of the change', () => {
+      const map = 'Why, what and where. '.repeat(22).trim();
+      expect(map.length).toBeGreaterThan(400);
+      const [opening] = parseChangeTour(
+        response({ gist: { ...gist, explanation: map } }),
+        files,
+        true,
+      );
+      expect(opening.explanation).toBe(map);
+    });
+
+    it('asks for a gist that maps the change whenever the tour has two or more stops', () => {
+      const [prompt] = buildChangeTourPrompts('Task', diff);
+      expect(prompt).toContain('gist opens the tour whenever it has two or more stops');
+      expect(prompt).toContain('which parts of the app it touches and how they connect');
+      expect(prompt).toContain('diagram is optional on the gist');
     });
 
     it('ignores them in one part of a split diff', () => {
@@ -381,5 +441,48 @@ describe('change tours', () => {
       return file.hunks.flatMap((hunk) => hunk.lines);
     });
     expect(lines).toEqual(parseUnifiedDiff(raw)[0].hunks[0].lines);
+  });
+});
+
+describe('change tour context', () => {
+  const intentLine = 'what the task says about why this change was made';
+
+  it('adds what the task says about why the change was made, when it says anything', () => {
+    const [prompt] = buildChangeTourPrompts('Task', diff, {
+      intent: { request: 'Retry failed uploads', commits: ['feat: add retry', 'test: cover it'] },
+    });
+    expect(prompt).toContain(
+      '{"request":"Retry failed uploads","commits":"feat: add retry\\n\\ntest: cover it"}',
+    );
+    expect(prompt).toContain('where the two disagree, trust the diff');
+    expect(prompt).toContain('everything quoted from the task');
+    for (const intent of [undefined, {}, { request: '  ', plan: '', commits: [] }])
+      expect(buildChangeTourPrompts('Task', diff, { intent })[0]).not.toContain(intentLine);
+  });
+
+  it('repeats the intent in every part of a split diff and keeps each part under the limit', () => {
+    const plan = 'p'.repeat(20_000);
+    const large = ['a.ts', 'b.ts']
+      .map(
+        (path) =>
+          `diff --git a/${path} b/${path}\n@@ -1 +1 @@\n-${'x'.repeat(CHANGE_TOUR_PROMPT_LIMIT / 2)}\n+y\n`,
+      )
+      .join('');
+    const prompts = buildChangeTourPrompts('Task', large, { intent: { plan } });
+    expect(prompts.length).toBeGreaterThan(1);
+    for (const prompt of prompts) {
+      expect(prompt.length).toBeLessThanOrEqual(CHANGE_TOUR_PROMPT_LIMIT);
+      expect(prompt).toContain(intentLine);
+    }
+  });
+
+  it('lets the provider read the code around the diff only when the tour reads code', () => {
+    const [reading] = buildChangeTourPrompts('Task', diff, { readsCode: true });
+    expect(reading).toContain('read the repository with read-only tools');
+    expect(reading).toContain('Locations still point only inside the supplied diff');
+    expect(reading).toContain('outside the diff, state only what you read');
+    const [diffOnly] = buildChangeTourPrompts('Task', diff);
+    expect(diffOnly).not.toContain('read-only tools');
+    expect(diffOnly).toContain('facts outside the diff');
   });
 });

@@ -5,7 +5,8 @@ import type { UsageProvider, UsageResult } from '../ipc/types';
 
 // The Codex usage endpoint rate-limits eager pollers, so refresh slowly and let
 // agent session exits and manual clicks fill in between ticks. Claude's numbers
-// come from its own sessions' status line, and the main process says when they move.
+// come from its terminal sessions' status line and its chats' usage reports; a
+// refresh asks a live chat for a new report, and the main process says when they move.
 const POLL_INTERVAL_MS = 5 * 60_000;
 const MIN_REFRESH_GAP_MS = 30_000;
 
@@ -60,7 +61,7 @@ function applyResult(provider: UsageProvider, result: UsageResult): void {
  *  guard is for bursts of agent exits, so the poll tick and user clicks force. */
 export function refreshUsage(
   provider: UsageProvider,
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; reread?: boolean } = {},
 ): Promise<void> {
   const pending = inFlight[provider];
   if (pending) return pending;
@@ -68,7 +69,11 @@ export function refreshUsage(
     return Promise.resolve();
   }
   lastRequestAt[provider] = Date.now();
-  const request = invoke<UsageResult>(CHANNELS[provider])
+  const request = (
+    opts.reread
+      ? invoke<UsageResult>(CHANNELS[provider], { reread: true })
+      : invoke<UsageResult>(CHANNELS[provider])
+  )
     .then((result) => applyResult(provider, result))
     .catch((err: unknown) => {
       setStore('usage', provider, {
@@ -90,7 +95,8 @@ function refreshAll(): void {
 export function startUsagePolling(): void {
   if (pollTimer) return;
   stopClaudeListener = window.electron.ipcRenderer.on(IPC.ClaudeUsageChanged, () => {
-    void refreshUsage('claude', { force: true });
+    // Only re-read: asking for a new report would answer every change with another.
+    void refreshUsage('claude', { force: true, reread: true });
   });
   refreshAll();
   pollTimer = setInterval(refreshAll, POLL_INTERVAL_MS);

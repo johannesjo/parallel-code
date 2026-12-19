@@ -10,9 +10,9 @@ import { errMessage, warn as logWarn } from '../log.js';
  * records the task, so a crash in between leaves a worktree nothing refers to.
  * An intent is written before provisioning and dropped once a saved state claims
  * its path. Only this instance's own intents are reported: a dev run and an
- * installed build share repositories but not state, and Arena and document-run
- * worktrees live in the same `.worktrees/` directory without being tasks, so
- * scanning `git worktree list` would report worktrees that are not orphans.
+ * installed build share repositories but not state, and document-run (and
+ * leftover Arena) worktrees live in the same `.worktrees/` directory without
+ * being tasks, so scanning `git worktree list` would report worktrees that are not orphans.
  */
 export interface WorktreeIntent {
   worktreePath: string;

@@ -6,7 +6,7 @@
 
 export type CloseAction = 'kill' | 'background' | 'abort';
 
-export const CLOSE_DIALOG_BUTTONS = ['Kill & Quit', 'Keep in Background', 'Cancel'] as const;
+export const CLOSE_DIALOG_BUTTONS = ['Kill & quit', 'Keep in background', 'Cancel'] as const;
 
 export function resolveCloseChoice(index: number): CloseAction {
   switch (index) {

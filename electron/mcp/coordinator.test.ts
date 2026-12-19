@@ -90,13 +90,13 @@ describe('Coordinator registerCoordinator — idempotency', () => {
     coordinator.setDefaultProject('proj-1', '/tmp/project');
   });
 
-  it('registerCoordinator is idempotent — second call is a no-op', () => {
+  it('registerCoordinator is idempotent — second call is a no-op', async () => {
     coordinator.registerCoordinator('coord-1', 'proj-1', { worktreePath: '/tmp/project' });
     coordinator.registerCoordinator('coord-1', 'proj-1', { worktreePath: '/tmp/project' });
     // createTask should work — only one CoordinatorState entry
-    expect(() =>
+    await expect(
       coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' }),
-    ).not.toThrow();
+    ).resolves.toBeDefined();
   });
 
   it('createTask succeeds when registerCoordinator is called before (not after) createTask', async () => {

@@ -176,7 +176,9 @@ describe('TaskShellSection', () => {
       render(() => <TaskShellSection task={makeTask(['shell-1'])} isActive />, container),
     );
 
-    expect(terminalProps[0]?.onEditAsDocument).toBe(editAsDocument);
+    const onEdit = terminalProps[0]?.onEditAsDocument as (path: string) => void;
+    onEdit('/tmp/task/notes.md');
+    expect(editAsDocument).toHaveBeenCalledWith('/tmp/task/notes.md', 'task-1');
   });
 
   it('starts a shell where the task’s agent runs: in its coordinator’s container for a sub-task', () => {
@@ -254,7 +256,7 @@ describe('TaskShellSection', () => {
     expect(onOpenInSidePanel).toHaveBeenCalledWith('docs/plan.md');
     menu.open?.();
     // Document workspaces are on, so Markdown opens in the document viewer, not the pop-up.
-    expect(editAsDocument).toHaveBeenCalledWith('/tmp/task/docs/plan.md');
+    expect(editAsDocument).toHaveBeenCalledWith('/tmp/task/docs/plan.md', 'task-1');
     expect(invoke).not.toHaveBeenCalledWith(IPC.ReadFileText, expect.anything());
 
     invoke.mockResolvedValueOnce(true);

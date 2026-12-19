@@ -1,7 +1,41 @@
 import { createSignal, For } from 'solid-js';
 import type { PromptMenu, PromptMenuOption } from '../../../electron/shared/prompt-menu';
 import { warn as logWarn } from '../../lib/log';
-import { pickPromptOption } from '../../store/promptPeek';
+import { createPromptPeek, pickPromptOption } from '../../store/promptPeek';
+import { getTaskOpenQuestion } from '../../store/taskStatus';
+
+/** The agent's open dialog and where to send a choice, as CardAnswers takes them. */
+export interface CardQuestion {
+  target: { taskId: string; agentId: string };
+  menu: PromptMenu;
+}
+
+/**
+ * The asking agent's dialog on `taskId`, read off its screen while `watch`
+ * holds; undefined while nothing is read, so the card shows its plain Answer.
+ */
+export function createCardQuestion(
+  taskId: () => string,
+  watch: () => boolean,
+): () => CardQuestion | undefined {
+  const question = () => getTaskOpenQuestion(taskId());
+  const peek = createPromptPeek(() => (watch() ? question()?.agentId : undefined));
+  return () => {
+    const agentId = question()?.agentId;
+    const menu = peek()?.menu;
+    return agentId && menu ? { target: { taskId: taskId(), agentId }, menu } : undefined;
+  };
+}
+
+/** A number key on a focused card presses that answer, the way the dialog takes it. */
+export function pressAnswerKey(event: KeyboardEvent, card: HTMLElement | undefined): void {
+  if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (!/^[1-9]$/.test(event.key) || event.target instanceof HTMLInputElement) return;
+  const button = card?.querySelector<HTMLElement>(`[data-answer="${event.key}"]`);
+  if (!button) return;
+  event.preventDefault();
+  button.click();
+}
 
 /** The dialog's text without its blank lines, for the card; the peek shows it whole. */
 export function questionText(menu: PromptMenu): string {

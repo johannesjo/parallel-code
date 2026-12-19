@@ -30,12 +30,15 @@ test('record status: Claude Code approval, finish and interrupt', async () => {
   test.setTimeout(300_000);
   const { page, close } = await launchShowcaseApp({ realAgents: ['claude'] });
   try {
-    await page.getByRole('button', { name: 'New Task', exact: true }).click();
+    await page
+      .locator('.sidebar-panel')
+      .getByRole('button', { name: 'New task', exact: true })
+      .click();
     await page.getByRole('radio', { name: /Claude Code/ }).click();
     await page
       .getByPlaceholder('What should the agent work on?')
       .fill('Create a file NOTES.md containing the single line "hello". Do nothing else.');
-    await page.getByRole('button', { name: 'Create Task' }).click();
+    await page.getByRole('button', { name: 'Create task' }).click();
 
     const terminal = page.locator('.xterm-rows').first();
     const input = page.locator('.xterm-helper-textarea').first();
@@ -64,14 +67,17 @@ test('record status: Claude Code asks a question', async () => {
   test.setTimeout(300_000);
   const { page, close } = await launchShowcaseApp({ realAgents: ['claude'] });
   try {
-    await page.getByRole('button', { name: 'New Task', exact: true }).click();
+    await page
+      .locator('.sidebar-panel')
+      .getByRole('button', { name: 'New task', exact: true })
+      .click();
     await page.getByRole('radio', { name: /Claude Code/ }).click();
     await page
       .getByPlaceholder('What should the agent work on?')
       .fill(
         'Use your AskUserQuestion tool to ask me one question: should the greeting be "hi" or "hello"? Then reply with my answer and do nothing else.',
       );
-    await page.getByRole('button', { name: 'Create Task' }).click();
+    await page.getByRole('button', { name: 'Create task' }).click();
 
     const input = page.locator('.xterm-helper-textarea').first();
     await declineAutoMode(page, /Enter to select/);
@@ -90,14 +96,17 @@ test('record status: Codex approval, finish and interrupt', async () => {
   test.setTimeout(300_000);
   const { page, close } = await launchShowcaseApp({ realAgents: ['codex'] });
   try {
-    await page.getByRole('button', { name: 'New Task', exact: true }).click();
+    await page
+      .locator('.sidebar-panel')
+      .getByRole('button', { name: 'New task', exact: true })
+      .click();
     await page.getByRole('radio', { name: /Codex/ }).click();
     await page
       .getByPlaceholder('What should the agent work on?')
       .fill(
         'Run the shell command `touch ../outside-notes.md` with escalated permissions (ask me to approve it) and do nothing else.',
       );
-    await page.getByRole('button', { name: 'Create Task' }).click();
+    await page.getByRole('button', { name: 'Create task' }).click();
 
     const terminal = page.locator('.xterm-rows').first();
     const input = page.locator('.xterm-helper-textarea').first();

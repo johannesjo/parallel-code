@@ -15,7 +15,7 @@ import { getPullRequestDetails, mergePullRequestForTask } from '../store/github'
 import { advanceKanbanCard } from '../store/kanban';
 import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
 import { searchTaskPrs } from '../store/pr-checks';
-import { getProject } from '../store/projects';
+import { cleansUpOnMerge, closesTaskOnMerge } from '../store/projects';
 import { taskPrUrl } from '../store/task-prs';
 import { mergeTask } from '../store/tasks';
 import type { Task } from '../store/types';
@@ -34,7 +34,7 @@ async function mergeLocally(task: Task): Promise<void> {
   const { id, name, projectId, branchName } = task;
   const closes = finishRequest(id)?.closes ?? [];
   await mergeTask(id, {
-    cleanup: !closesSeparately(task) && (getProject(projectId)?.deleteBranchOnClose ?? true),
+    cleanup: !closesSeparately(task) && cleansUpOnMerge(projectId),
     // Edits in the main checkout are never set aside unseen: the backend refuses
     // them here, and the Finish dialog warns before it sets them aside.
     allowDirtyTarget: false,
@@ -67,7 +67,7 @@ async function mergeThroughPr(
   if (!merged) return 'queued';
   clearFinishRequest(id);
   showNotification(`Merged PR #${pr.number}`, { tone: 'success' });
-  if (closesSeparately(task)) return 'merged';
+  if (closesSeparately(task) || !closesTaskOnMerge(task.projectId)) return 'merged';
   const closed = await closeIfMergedClean(
     { id, worktreePath, branchName, baseBranch },
     pr.headRefOid,
@@ -123,6 +123,7 @@ export async function mergeFinishRequest(taskId: string, unattended = false): Pr
   if (!task || !request || finishRuntime(taskId).merging) return;
   setFinishRuntime(taskId, { merging: true });
   let note: string;
+  let failed = false;
   let conflicts = false;
   try {
     const outcome = await mergeRequested(task, { headSha: request.headSha, unattended });
@@ -130,11 +131,12 @@ export async function mergeFinishRequest(taskId: string, unattended = false): Pr
     note = 'GitHub accepted the merge but has not merged it yet.';
   } catch (error) {
     const message = errMessage(error).replace(IPC_ERROR_PREFIX, '');
+    failed = true;
     conflicts = CONFLICT_ERRORS.test(message);
     note = `${unattended ? 'Automatic merge stopped: ' : ''}${message}`;
   }
   // Approval first: ending `merging` re-runs the watcher at once, and with the
   // approval still standing it would start the merge again.
   if (unattended) setFinishAutoMerge(taskId, false);
-  setFinishRuntime(taskId, conflicts ? { note, conflicts } : { note });
+  setFinishRuntime(taskId, failed ? { note, failed, ...(conflicts && { conflicts }) } : { note });
 }

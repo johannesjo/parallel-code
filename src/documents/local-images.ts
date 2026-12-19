@@ -1,3 +1,5 @@
+import { IPC } from '../../electron/ipc/channels';
+import { invoke } from '../lib/ipc';
 import { errMessage, warn } from '../lib/log';
 import { resolveDocumentLink } from './links';
 import type { Project } from '../store/types';
@@ -26,6 +28,24 @@ export function localImagePath(
 export function imageRoot(project: Pick<Project, 'path' | 'quickEditSource'>): string {
   const source = project.quickEditSource;
   return source ? source.replace(/[\\/][^\\/]*$/, '') : project.path;
+}
+
+/** Reads an image file of the project as a data URL. */
+export const readImageFile = (filePath: string): Promise<string> =>
+  invoke<string>(IPC.ReadImageFile, { filePath });
+
+/**
+ * The reader behind the live editor's images: the data URL of the project file
+ * a document's image `src` names, or null for a source that is not one.
+ */
+export function createLocalImageReader(options: {
+  projectRoot: string;
+  documentPath: string;
+}): (src: string) => Promise<string> | null {
+  return (src) => {
+    const path = localImagePath(src, options.documentPath, options.projectRoot);
+    return path ? readImageFile(path) : null;
+  };
 }
 
 interface LocalImageOptions {

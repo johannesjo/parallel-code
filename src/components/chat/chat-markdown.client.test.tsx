@@ -6,6 +6,7 @@ import {
   linkedFile,
   renderChatMarkdown,
 } from './chat-markdown';
+import type { ChatFiles } from '../../lib/chat-file-lookup';
 
 const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map((match) => match[1]);
 
@@ -183,6 +184,84 @@ describe('chat markdown', () => {
     ]);
   });
 
+  describe('names relative to the worktree', () => {
+    const fileLink = (path: string) => `${FILE_LINK_PREFIX}${encodeURIComponent(path)}`;
+    const filesOf = (found: Record<string, string>) => {
+      const asked: string[] = [];
+      const files: ChatFiles = {
+        find: (name) => {
+          asked.push(name);
+          return found[name];
+        },
+      };
+      return { files, asked };
+    };
+
+    it('links names a lookup found, in text and inline code, keeping their line', () => {
+      const { files } = filesOf({
+        'random.html': 'random.html',
+        'src/app.ts': 'src/app.ts',
+        'notes.md': 'docs/notes.md',
+        '.env': '.env',
+        '.github/workflows/ci.yml': '.github/workflows/ci.yml',
+      });
+      const html = renderChatMarkdown(
+        'Open random.html, then `src/app.ts:12` and ./notes.md. Set .env in `.github/workflows/ci.yml`.',
+        files,
+      );
+      expect(hrefs(html)).toEqual([
+        fileLink('random.html'),
+        fileLink('src/app.ts:12'),
+        fileLink('docs/notes.md'),
+        fileLink('.env'),
+        fileLink('.github/workflows/ci.yml'),
+      ]);
+      const root = document.createElement('div');
+      root.innerHTML = html;
+      expect([...root.querySelectorAll('a')].map((link) => link.innerHTML)).toEqual([
+        'random.html',
+        '<code>src/app.ts:12</code>',
+        './notes.md',
+        '.env',
+        '<code>.github/workflows/ci.yml</code>',
+      ]);
+    });
+
+    it('leaves names no lookup found, and names inside words and URLs, as text', () => {
+      const { files, asked } = filesOf({ 'b.html': 'b.html' });
+      const html = renderChatMarkdown(
+        'Node.js and `props.task`, xb.html, a.b.html, https://example.com/b.html, ../b.html, .../b.html',
+        files,
+      );
+      expect(hrefs(html)).toEqual(['https://example.com/b.html']);
+      expect(asked).toEqual(expect.arrayContaining(['Node.js', 'props.task']));
+    });
+
+    it('links nothing relative without a lookup, as on the phone', () => {
+      expect(hrefs(renderChatMarkdown('Open random.html'))).toEqual([]);
+    });
+
+    it('links a name once its lookup finds the file, after highlighting too', async () => {
+      const [found, setFound] = createSignal<string | undefined>();
+      const files: ChatFiles = {
+        find: (name) => (name === 'random.html' ? found() : undefined),
+      };
+      const source = 'Open random.html\n\n```ts\nconst a = 1;\n```';
+      const html = createRoot(() =>
+        createChatMarkdown(
+          () => source,
+          () => false,
+          files,
+        ),
+      );
+      await vi.waitFor(() => expect(html()).toContain('shiki-block'));
+      expect(hrefs(html())).toEqual([]);
+      setFound('random.html');
+      await vi.waitFor(() => expect(hrefs(html())).toEqual([fileLink('random.html')]));
+      expect(html()).toContain('shiki-block');
+    });
+  });
+
   it('renders an unclosed code fence mid-stream without swallowing earlier text', () => {
     const html = renderChatMarkdown('Run this:\n\n```sh\nnpm test');
     expect(html).toContain('Run this:');
@@ -230,6 +309,24 @@ describe('chat markdown', () => {
       setText('abcde');
       setStreaming(false);
       expect(html()).toContain('abcde');
+    });
+
+    it('links a name found while the text pauses mid-stream', () => {
+      vi.useFakeTimers();
+      const [found, setFound] = createSignal<string | undefined>();
+      const files: ChatFiles = {
+        find: (name) => (name === 'random.html' ? found() : undefined),
+      };
+      const [text, setText] = createSignal('a');
+      const html = createRoot(() => createChatMarkdown(text, () => true, files));
+      setText('Wrote');
+      setText('Wrote random.html and');
+      vi.advanceTimersByTime(60);
+      expect(html()).toContain('random.html');
+      expect(hrefs(html())).toEqual([]);
+      setFound('random.html');
+      vi.advanceTimersByTime(60);
+      expect(hrefs(html())).toEqual([`${FILE_LINK_PREFIX}random.html`]);
     });
   });
 });

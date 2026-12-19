@@ -160,6 +160,7 @@ export async function startTaskReview(
       settings: { ...settings, model: model || undefined },
       agentEnvFiles: store.agentEnvFiles,
       projectId: task.projectId,
+      taskId: task.id,
       purpose: 'review',
     });
     cancelRequest = request.cancel;

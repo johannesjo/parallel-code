@@ -62,6 +62,11 @@ export interface ProjectDelegationPolicy {
    * of a task. On unless `false`, so a push that leaves it out fails safe.
    */
   confirmTasks?: boolean;
+  /**
+   * Whether agents elsewhere may name this project to start a task in it: false for
+   * document projects and folders without Git, which have no worktree to give a task.
+   */
+  takesTasks?: boolean;
 }
 
 export interface DelegationSnapshot {
@@ -71,11 +76,13 @@ export interface DelegationSnapshot {
 }
 
 /** An agent's request for a top-level task that is not its child; the renderer creates it
- *  like the New Task dialog would, inheriting the creator's project, agent and sandbox. */
+ *  like the New task dialog would, inheriting the creator's project, agent and sandbox. */
 export interface IndependentTaskRequest {
   creatorTaskId: string;
   name: string;
   prompt: string;
+  /** Another project the user allowed the task in; absent for the creator's own project. */
+  projectId?: string;
   /** A card title on the project's KANBAN.md to link the task to, as starting it there would. */
   card?: string;
   /** The agent's request ID: the renderer still knows a request Project chat proposed. */
@@ -103,6 +110,8 @@ export type TaskProposalRequest =
       name: string;
       prompt: string;
       card?: string;
+      /** Another project the task starts in; absent for Project chat's own project. */
+      projectId?: string;
     }
   /** The proposals still waiting, for list_created_tasks. */
   | { action: 'list'; creatorTaskId: string };
@@ -117,6 +126,8 @@ export type TaskProposalResult =
 export interface WaitingTaskProposal {
   proposalId: string;
   name: string;
+  /** The other project's name, for a task proposed to start there. */
+  project?: string;
 }
 
 /** An agent's request to bring an existing worktree of its project back as a top-level
@@ -184,6 +195,8 @@ export type DelegationRequest =
   | { action: 'register'; task: TaskAuthorityInput }
   | { action: 'unregister'; taskId: string }
   | { action: 'projectPolicy'; policy: ProjectDelegationPolicy }
+  /** Agents can no longer name a removed project to start tasks there. */
+  | { action: 'projectRemoved'; projectId: string }
   | { action: 'orchestrationSetting'; enabled: boolean }
   | { action: 'crossProjectReadSetting'; enabled: boolean }
   | { action: 'pause'; taskId: string; paused: boolean }

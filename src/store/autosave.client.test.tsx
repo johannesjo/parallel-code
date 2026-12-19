@@ -11,6 +11,7 @@ import { restartAgent } from './agents';
 import { clearAgentActivity } from './taskStatus';
 import { setTaskReasoningWorkspace } from './canvas';
 import { setPanelUserSize, deletePanelUserSize } from './ui';
+import { startTaskVisitTracker } from './task-visits';
 import { emptyWorkspace, updateDraft } from '../investigation/editing';
 
 const { mockSaveState } = vi.hoisted(() => ({ mockSaveState: vi.fn(async () => {}) }));
@@ -288,16 +289,20 @@ describe('setupAutosave scheduling', () => {
     });
     setStore('taskOrder', [...previousOrder, id]);
     const stringify = vi.spyOn(JSON, 'stringify');
+    // The app stamps each switch as a visit; the stamp must not re-serialize either.
+    const stopVisits = startTaskVisitTracker();
     try {
       withAutosave(() => {
         stringify.mockClear();
         setStore('activeTaskId', id);
+        expect(store.tasks[id].lastVisit).toBeDefined();
         const serialized = stringify.mock.results.map((r) => String(r.value));
         expect(serialized.every((s) => s.length < bigText.length)).toBe(true);
         vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
         expect(mockSaveState).toHaveBeenCalledTimes(1);
       });
     } finally {
+      stopVisits();
       stringify.mockRestore();
       setStore('activeTaskId', previousActive);
       setStore('taskOrder', previousOrder);

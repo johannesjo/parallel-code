@@ -81,7 +81,7 @@ export function createCanvasTaskControls(context: Accessor<Omit<CanvasTaskSource
         separator: true,
         disabled: disabled || store.showNewTaskPanel,
         title: store.showNewTaskPanel
-          ? 'Finish or close the open New Task form first'
+          ? 'Finish or close the open New task form first'
           : 'Review the assignment and choose an agent',
         run: () => {
           if (store.showNewTaskPanel || !owner) return;

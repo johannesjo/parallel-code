@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { plainMarkdownLine } from './plain-markdown';
+import { plainMarkdownLine, plainMarkdownText } from './plain-markdown';
 
 describe('plainMarkdownLine', () => {
   it('drops code span backticks', () => {
@@ -28,5 +28,23 @@ describe('plainMarkdownLine', () => {
   it('leaves arithmetic, snake_case and lone backticks alone', () => {
     expect(plainMarkdownLine('2 * 3 * 4 in snake_case_name')).toBe('2 * 3 * 4 in snake_case_name');
     expect(plainMarkdownLine('a ` b')).toBe('a ` b');
+  });
+});
+
+describe('plainMarkdownText', () => {
+  it('reads a list as its items, one after another', () => {
+    expect(plainMarkdownText('- **Monday:** Fog at dawn.\n- **Tuesday:** Clear skies.')).toBe(
+      'Monday: Fog at dawn. Tuesday: Clear skies.',
+    );
+  });
+
+  it('reads a table as its cells, without the pipes and the rule under the header', () => {
+    expect(plainMarkdownText('| Item | Count |\n| --- | :---: |\n| Lamp wicks | 14 |')).toBe(
+      'Item · Count Lamp wicks · 14',
+    );
+  });
+
+  it('skips blank lines', () => {
+    expect(plainMarkdownText('# Title\n\nBody')).toBe('Title Body');
   });
 });

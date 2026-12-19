@@ -32,6 +32,7 @@ import { store, setStore } from './core';
 import type { Agent, Project, Task } from './types';
 import {
   answerTaskProposalRequest,
+  createTaskForAgent,
   dismissTaskProposal,
   markSuggestionStarted,
   proposalCreatorFor,
@@ -39,7 +40,7 @@ import {
   startTaskProposal,
   taskProposals,
 } from './task-proposals';
-import { holdTaskSuggestion, isTaskSuggestionInHand } from './task-suggestions';
+import { editTaskSuggestion, holdTaskSuggestion, isTaskSuggestionInHand } from './task-suggestions';
 import { TASK_SUGGESTION_LIMITS } from '../../electron/shared/task-suggestion';
 import type { TaskProposalResult } from '../../electron/shared/delegation-types';
 
@@ -70,7 +71,11 @@ beforeEach(() => {
   setStore('showNewTaskPanel', false);
   setStore('newTaskPrefillPrompt', null);
   setStore('projects', [{ id: 'p1', path: '/repo' } as Project]);
-  setStore('agents', { 'agent-chat': { def: { id: 'claude', name: 'Claude Code' } } as Agent });
+  setStore('agents', {
+    'agent-chat': {
+      def: { id: 'claude', name: 'Claude Code', command: 'claude', args: [], resume_args: [] },
+    } as unknown as Agent,
+  });
   setStore('tasks', {
     [CHAT]: {
       id: CHAT,
@@ -164,6 +169,99 @@ describe('proposing', () => {
   });
 });
 
+describe('proposing a task in another project', () => {
+  const across = (requestId: string, projectId = 'p2') =>
+    answerTaskProposalRequest({
+      action: 'propose',
+      creatorTaskId: CHAT,
+      requestId,
+      name: 'Fix auth',
+      prompt: 'Fix the login flow.',
+      projectId,
+    }) as Promise<TaskProposalResult>;
+
+  beforeEach(() => {
+    setStore('projects', [
+      { id: 'p1', path: '/repo' } as Project,
+      { id: 'p2', name: 'Other App', path: '/other' } as Project,
+      { id: 'p3', name: 'Notes', path: '/notes', isGitRepo: false } as Project,
+    ]);
+  });
+
+  it('keeps the project on its card, apart from the same task for Project chat’s own', async () => {
+    const own = await propose('r1');
+    const other = await across('r2');
+    expect(other.proposalId).not.toBe(own.proposalId);
+    expect(taskProposals(CHAT)).toMatchObject([
+      { id: own.proposalId },
+      { id: other.proposalId, projectId: 'p2' },
+    ]);
+    expect(taskProposals(CHAT)[0]).not.toHaveProperty('projectId');
+    await expect(across('r3')).resolves.toEqual(other);
+    // So Project chat can tell which project each waiting card starts in.
+    await expect(
+      answerTaskProposalRequest({ action: 'list', creatorTaskId: CHAT }),
+    ).resolves.toEqual([
+      { proposalId: own.proposalId, name: 'Fix auth' },
+      { proposalId: other.proposalId, name: 'Fix auth', project: 'Other App' },
+    ]);
+  });
+
+  it('names the project when it says so off screen', async () => {
+    chat.onScreen = false;
+    await across('r1');
+    expect(mockNotify).toHaveBeenCalledWith(
+      'Project chat proposes “Fix auth” in project “Other App”',
+      expect.anything(),
+    );
+  });
+
+  it('keeps the card and starts nothing when its project was removed meanwhile', async () => {
+    const { proposalId } = await across('r1');
+    setStore('projects', (list) => list.filter((p) => p.id !== 'p2'));
+    await expect(startTaskProposal(CHAT, proposalId)).rejects.toThrow('Project not found');
+    expect(mockCreateTask).not.toHaveBeenCalled();
+    expect(taskProposals(CHAT)).toMatchObject([{ id: proposalId, projectId: 'p2' }]);
+  });
+
+  it('refuses a project that cannot take a task with its own worktree', async () => {
+    await expect(across('r1', 'p3')).rejects.toThrow('own Git worktree');
+    await expect(across('r2', 'gone')).rejects.toThrow('Project not found');
+    expect(taskProposals(CHAT)).toEqual([]);
+  });
+
+  it('starts the task in that project, and an edit there keeps Project chat as creator', async () => {
+    const { proposalId } = await across('r1');
+    const source = { taskId: CHAT, suggestionId: proposalId };
+    expect(proposalCreatorFor(source, 'p2')).toBe(CHAT);
+    expect(proposalCreatorFor(source, 'p1')).toBeUndefined();
+    expect(editTaskSuggestion(CHAT, proposalId)).toBe(true);
+    expect(store.newTaskPrefillPrompt).toMatchObject({ projectId: 'p2' });
+    setStore('showNewTaskPanel', false);
+    await expect(startTaskProposal(CHAT, proposalId)).resolves.toBe('t2');
+    expect(mockCreateTask).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: 'p2', createdByTaskId: CHAT }),
+    );
+  });
+  it('starts a card in another project with permission prompts on', async () => {
+    setStore('tasks', CHAT, 'propagateSkipPermissions', true);
+    await propose('r1');
+    await across('r2');
+    await startAllTaskProposals(CHAT);
+    expect(mockCreateTask.mock.calls.map(([options]) => options.skipPermissions)).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it('starts each card in its own project when the user starts them all', async () => {
+    await propose('r1');
+    await across('r2');
+    await startAllTaskProposals(CHAT);
+    expect(mockCreateTask.mock.calls.map(([options]) => options.projectId)).toEqual(['p1', 'p2']);
+  });
+});
+
 describe('answering', () => {
   it('starts a proposal as Project chat would have, and tells Project chat', async () => {
     const { proposalId } = await propose('r1');
@@ -240,6 +338,22 @@ describe('answering', () => {
     expect(taskProposals(CHAT).map((p) => p.id)).toEqual([b]);
   });
 
+  it('starts each card with the model and reasoning level picked on it', async () => {
+    setStore('agents', 'agent-chat', 'def', { command: 'claude', args: [], resume_args: [] });
+    const a = (await propose('r1', 'First')).proposalId;
+    await propose('r2', 'Second');
+    await startAllTaskProposals(CHAT, (id) =>
+      id === a ? { model: 'opus', effort: 'low' } : { model: '', effort: '' },
+    );
+    expect(mockCreateTask.mock.calls.map(([options]) => options.agentDef.args)).toEqual([
+      ['--model', 'opus', '--effort', 'low'],
+      [],
+    ]);
+    const c = (await propose('r3', 'Third')).proposalId;
+    await startTaskProposal(CHAT, c, { model: 'haiku', effort: '' });
+    expect(mockCreateTask.mock.calls[2][0].agentDef.args).toEqual(['--model', 'haiku']);
+  });
+
   it('lets an edited proposal keep Project chat as its creator, in its own project only', async () => {
     const { proposalId } = await propose('r1');
     const source = { taskId: CHAT, suggestionId: proposalId };
@@ -255,5 +369,69 @@ describe('answering', () => {
     // Recorded once: a second start is not news.
     markSuggestionStarted(CHAT, proposalId, 't5');
     expect(mockReport).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('createTaskForAgent', () => {
+  // Bypass flags the user set on the creator's agent itself, not through the
+  // task's permission setting.
+  function creatorWithBypassArgs(propagate?: boolean): Task {
+    setStore('agents', 'agent-chat', 'def', {
+      args: ['--dangerously-skip-permissions', '--verbose'],
+      resume_args: ['--resume', '--dangerously-skip-permissions'],
+      // Set by "Resume with flags…" on this pane only.
+      extra_args: ['--dangerously-skip-permissions', '--debug'],
+    });
+    setStore('tasks', CHAT, 'propagateSkipPermissions', propagate);
+    return store.tasks[CHAT];
+  }
+
+  function launchedAgentDef(): { args: string[]; resume_args: string[]; extra_args?: string[] } {
+    return mockCreateTask.mock.calls[0][0].agentDef;
+  }
+
+  // Same rule as children: the user did not allow handing on the bypass.
+  it.each([false, undefined])(
+    'drops bypass flags from an own-project task when propagation is %s',
+    async (propagate) => {
+      await createTaskForAgent(creatorWithBypassArgs(propagate), { name: 'Own', prompt: 'Do it.' });
+      expect(mockCreateTask).toHaveBeenCalledWith(
+        expect.objectContaining({ projectId: 'p1', skipPermissions: false }),
+      );
+      expect(launchedAgentDef()).toMatchObject({
+        args: ['--verbose'],
+        resume_args: ['--resume'],
+        extra_args: ['--debug'],
+      });
+    },
+  );
+
+  it('keeps bypass flags on an own-project task when the user allowed handing them on', async () => {
+    await createTaskForAgent(creatorWithBypassArgs(true), { name: 'Own', prompt: 'Do it.' });
+    expect(mockCreateTask).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: 'p1', skipPermissions: true }),
+    );
+    expect(launchedAgentDef()).toMatchObject({
+      args: ['--dangerously-skip-permissions', '--verbose'],
+      resume_args: ['--resume', '--dangerously-skip-permissions'],
+      extra_args: ['--dangerously-skip-permissions', '--debug'],
+    });
+  });
+
+  // Another project never opted in, even when the creator may hand the bypass on.
+  it('drops bypass flags from a task in another project', async () => {
+    setStore('projects', [
+      { id: 'p1', path: '/repo', name: 'One' } as Project,
+      { id: 'p2', path: '/other', name: 'Two', isGitRepo: true } as Project,
+    ]);
+    await createTaskForAgent(creatorWithBypassArgs(true), {
+      name: 'Other',
+      prompt: 'Do it.',
+      projectId: 'p2',
+    });
+    expect(mockCreateTask).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: 'p2', skipPermissions: false }),
+    );
+    expect(launchedAgentDef()).toMatchObject({ args: ['--verbose'], extra_args: ['--debug'] });
   });
 });

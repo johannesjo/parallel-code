@@ -6,7 +6,7 @@ import type { CreateTaskOptions } from './tasks';
 import type { GitIgnoredEntry } from '../ipc/types';
 import type { Project } from './types';
 
-/** The Git settings the New Task dialog defaults to, for tasks created without it. */
+/** The Git settings the New task dialog defaults to, for tasks created without it. */
 export async function newTaskGitDefaults(
   project: Project,
 ): Promise<Pick<CreateTaskOptions, 'gitIsolation' | 'baseBranch' | 'symlinkDirs' | 'copyDirs'>> {
@@ -14,7 +14,7 @@ export async function newTaskGitDefaults(
   // directly in the project folder.
   if (project.isGitRepo === false) return { gitIsolation: 'none', baseBranch: '', symlinkDirs: [] };
   const baseBranch = await getProjectBaseBranch(project);
-  // Match the desktop New Task default without opting remote users into
+  // Match the desktop New task default without opting remote users into
   // newly discovered entries that have no confirmation UI. A saved project
   // include list is that confirmation, so it applies here too.
   const ignoredEntries = await invoke<GitIgnoredEntry[]>(IPC.GetGitignoredDirs, {

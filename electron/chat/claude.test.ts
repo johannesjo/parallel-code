@@ -15,6 +15,7 @@ import { ClaudeChat } from './claude.js';
 import type { ChatStartOptions } from './types.js';
 import type { ChatItem } from '../shared/agent-chat-types.js';
 import { claudeProjectSlug } from '../sessions/transcripts.js';
+import { fetchClaudeUsage, resetClaudeUsage } from '../ipc/claude-usage.js';
 
 /** The ask the CLI sends, typed, so a fixture cannot drift from what it really sends. */
 type AskOptions = Parameters<NonNullable<Options['canUseTool']>>[2];
@@ -93,6 +94,9 @@ function harness(
       async (): Promise<{ response: string; synthetic: boolean } | null> => null,
     ),
     interrupt: vi.fn(async () => {}),
+    usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: vi.fn(
+      async (): Promise<unknown> => ({ rate_limits_available: false, rate_limits: null }),
+    ),
     close: vi.fn(() => output.end()),
   };
   const sdk = {
@@ -151,6 +155,83 @@ describe('Claude chat adapter', () => {
     await h.chat.selectModel('claude-fixture');
     expect(h.chat.state.contextUsage?.maxTokens).toBe(1000000);
     expect(h.controls.getContextUsage).toHaveBeenCalledTimes(3);
+  });
+
+  it('reports plan usage on connect and right after the first turn, since a chat runs no status line', async () => {
+    resetClaudeUsage();
+    const h = harness();
+    const usage = h.controls.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+    usage.mockResolvedValue({
+      rate_limits_available: true,
+      rate_limits: { five_hour: { utilization: 64, resets_at: null }, seven_day: null },
+    });
+    await h.chat.start();
+    expect(usage).toHaveBeenCalledWith({ skipBehaviors: true });
+    expect(fetchClaudeUsage()).toMatchObject({ status: 'ok', fiveHour: { usedPercent: 64 } });
+    usage.mockResolvedValue({ rate_limits: { five_hour: { utilization: 65, resets_at: null } } });
+    await h.emit({ type: 'result', is_error: false });
+    expect(usage).toHaveBeenCalledTimes(2);
+    expect(fetchClaudeUsage()).toMatchObject({ fiveHour: { usedPercent: 65 } });
+    resetClaudeUsage();
+  });
+
+  it('catches up on plan usage for a turn ending right after another fetch', async () => {
+    resetClaudeUsage();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+    try {
+      const h = harness();
+      const usage = h.controls.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+      usage.mockResolvedValue({ rate_limits: { five_hour: { utilization: 10, resets_at: null } } });
+      await h.chat.start();
+      await h.emit({ type: 'result', is_error: false });
+      usage.mockResolvedValue({ rate_limits: { five_hour: { utilization: 11, resets_at: null } } });
+      await h.emit({ type: 'result', is_error: false });
+      // The connect seed and the first turn; the second waits out the gap.
+      expect(usage).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(usage).toHaveBeenCalledTimes(3);
+      expect(fetchClaudeUsage()).toMatchObject({ fiveHour: { usedPercent: 11 } });
+    } finally {
+      vi.useRealTimers();
+      resetClaudeUsage();
+    }
+  });
+
+  it('hands a queued usage catch-up to another chat when the newer one closes', async () => {
+    resetClaudeUsage();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+    try {
+      const older = harness();
+      const newer = harness();
+      await older.chat.start();
+      await newer.chat.start();
+      await newer.emit({ type: 'result', is_error: false });
+      await older.emit({ type: 'result', is_error: false });
+      newer.chat.stop();
+      await vi.advanceTimersByTimeAsync(30_000);
+      // The older chat seeded the meter, the newer fetched after its turn, and the
+      // catch-up queued for the older chat's turn ran through the chat left open.
+      const usage = (h: typeof older) =>
+        h.controls.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+      expect(usage(newer)).toHaveBeenCalledTimes(1);
+      expect(usage(older)).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      resetClaudeUsage();
+    }
+  });
+
+  it('keeps the meter as it was when the CLI cannot report usage', async () => {
+    resetClaudeUsage();
+    const h = harness();
+    h.controls.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET.mockRejectedValue(
+      new Error('Unknown control request'),
+    );
+    await h.chat.start();
+    await h.emit({ type: 'result', is_error: false });
+    expect(fetchClaudeUsage().status).toBe('unavailable');
+    expect(h.chat.state.error).toBeUndefined();
+    resetClaudeUsage();
   });
 
   it('lists the slash commands and skills the CLI reports, and replaces them when they change', async () => {
@@ -493,6 +574,15 @@ describe('Claude chat adapter', () => {
     },
   );
 
+  it('lets the chat edit the task’s extra folders, and no others', async () => {
+    const h = harness([], undefined, { extraFolders: ['/code/api'] });
+    await h.chat.start();
+    expect(h.options().additionalDirectories).toEqual(['/code/api']);
+    const plain = harness();
+    await plain.chat.start();
+    expect(plain.options().additionalDirectories).toBeUndefined();
+  });
+
   it('bypasses permissions only for a task that opted out', async () => {
     const h = harness([], undefined, { skipPermissions: true });
     await h.chat.start();
@@ -759,13 +849,70 @@ describe('Claude chat adapter', () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(h.publish.mock.lastCall?.[0]).toMatchObject({
       patch: true,
-      items: [{ id: 'reply:0', kind: 'assistant', text: 'Hi' }],
+      // The reply's start accepts the prompt, which rides along instead of a whole state.
+      items: [
+        { id: input.uuid, kind: 'user', text: 'Fix tests' },
+        { id: 'reply:0', kind: 'assistant', text: 'Hi' },
+      ],
       itemIds: [input.uuid, 'reply:0'],
     });
     // The phone keeps receiving whole states.
     expect(observed[observed.length - 1]).toBe(h.chat.state);
     await h.emit({ type: 'result', subtype: 'success', is_error: false });
     expect(h.publish.mock.lastCall?.[0]).toBe(h.chat.state);
+  });
+
+  it('sends no whole conversation while a tool call streams, runs and returns', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    const sentBefore = h.publish.mock.calls.length;
+    const stream = (event: unknown) => h.emit({ type: 'stream_event', event });
+    await stream({ type: 'message_start', message: { id: 'reply' } });
+    await stream({ type: 'content_block_start', index: 0, content_block: { type: 'thinking' } });
+    for (const thinking of ['Look', 'ing at', ' the tests'])
+      await stream({
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'thinking_delta', thinking },
+      });
+    await stream({ type: 'content_block_stop', index: 0 });
+    await stream({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use' } });
+    for (const partial_json of ['{"comm', 'and":"l', 's"}'])
+      await stream({
+        type: 'content_block_delta',
+        index: 1,
+        delta: { type: 'input_json_delta', partial_json },
+      });
+    await stream({ type: 'content_block_stop', index: 1 });
+    await h.emit({
+      type: 'assistant',
+      uuid: 'call',
+      message: {
+        id: 'reply',
+        content: [{ type: 'tool_use', id: 'tool', name: 'Bash', input: { command: 'ls' } }],
+      },
+    });
+    await stream({ type: 'message_delta', delta: { stop_reason: 'tool_use' } });
+    await stream({ type: 'message_stop' });
+    await h.emit({
+      type: 'user',
+      uuid: 'call-result',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'tool', content: 'README.md' }] },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    const sent = h.publish.mock.calls.slice(sentBefore).map(([state]) => state);
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.filter((state) => state === h.chat.state)).toEqual([]);
+    expect(sent[sent.length - 1]).toMatchObject({
+      patch: true,
+      state: { status: 'working' },
+      items: [
+        { kind: 'user', text: 'Fix tests' },
+        { id: 'tool', text: 'README.md', activity: { status: 'completed' } },
+      ],
+    });
   });
 
   it('matches streamed text to a reply the CLI splits into one message per block', async () => {
@@ -1712,6 +1859,111 @@ describe('Claude chat adapter', () => {
     ).toEqual([
       { text: 'Now this', at: Date.UTC(2026, 11, 11, 10), tookMs: undefined },
       { text: 'All set', at: Date.UTC(2026, 11, 11, 10, 2, 5), tookMs: 125_000 },
+    ]);
+  });
+
+  it('hides a compaction summary even when the transcript cannot be read', async () => {
+    const h = harness(
+      [
+        {
+          type: 'user',
+          uuid: 'summary',
+          session_id: 'saved',
+          parent_tool_use_id: null,
+          parent_agent_id: null,
+          isCompactSummary: true,
+          message: { role: 'user', content: 'This session is being continued…' },
+        } as SessionMessage,
+        {
+          type: 'assistant',
+          uuid: 'later',
+          session_id: 'saved',
+          parent_tool_use_id: null,
+          parent_agent_id: null,
+          message: { id: 'later-message', content: [{ type: 'text', text: 'Later answer' }] },
+        },
+      ],
+      'saved',
+    );
+    await h.chat.start();
+    expect(h.chat.state.items.map((item) => item.text)).toEqual(['Later answer']);
+  });
+
+  it('restores the conversation from before a compaction as the SDK would show it', async () => {
+    const session = '7a1c2e3d-4b5f-4a6b-8c7d-9e0f1a2b3c4d';
+    const dir = join(settingsDir, 'config', 'projects', claudeProjectSlug('/worktree'));
+    mkdirSync(dir, { recursive: true });
+    const message = (type: 'user' | 'assistant', uuid: string, text: string) =>
+      type === 'user'
+        ? { role: 'user', content: text }
+        : { id: `${uuid}-message`, content: [{ type: 'text', text }] };
+    const entry = (
+      type: 'user' | 'assistant',
+      uuid: string,
+      parentUuid: string | null,
+      text: string,
+    ) => ({
+      type,
+      uuid,
+      parentUuid,
+      sessionId: session,
+      message: message(type, uuid, text),
+    });
+    // The CLI ends the chain at a compaction: the boundary starts a new one and
+    // only points back through logicalParentUuid. The SDK replays the summary,
+    // then the answer the compaction kept, which stays where it was written.
+    writeFileSync(
+      join(dir, `${session}.jsonl`),
+      [
+        entry('user', 'u1', null, 'First question'),
+        { ...entry('user', 'skill', 'u1', 'Base directory for this skill…'), isMeta: true },
+        { ...entry('user', 'peer', 'skill', 'Peer note'), isMeta: true, origin: { kind: 'peer' } },
+        entry('assistant', 'a1', 'peer', 'First answer'),
+        {
+          type: 'system',
+          subtype: 'compact_boundary',
+          uuid: 'b1',
+          parentUuid: null,
+          logicalParentUuid: 'a1',
+        },
+        {
+          ...entry('user', 'summary', 'b1', 'This session is being continued…'),
+          isCompactSummary: true,
+        },
+        entry('user', 'u2', 'a1', 'Second question'),
+        entry('assistant', 'a2', 'u2', 'Second answer'),
+      ]
+        .map((line) => JSON.stringify(line))
+        .join('\n'),
+    );
+    const replayed = (type: 'user' | 'assistant', uuid: string, text: string) => ({
+      type,
+      uuid,
+      session_id: session,
+      parent_tool_use_id: null,
+      parent_agent_id: null,
+      message: message(type, uuid, text),
+    });
+    // What the SDK hands back: only the chain since the boundary.
+    const h = harness(
+      [
+        {
+          ...replayed('user', 'summary', 'This session is being continued…'),
+          isCompactSummary: true,
+        } as SessionMessage,
+        replayed('assistant', 'a1', 'First answer'),
+        replayed('user', 'u2', 'Second question'),
+        replayed('assistant', 'a2', 'Second answer'),
+      ],
+      session,
+    );
+    await h.chat.start();
+    expect(h.chat.state.items.map((item) => item.text)).toEqual([
+      'First question',
+      'Peer note',
+      'First answer',
+      'Second question',
+      'Second answer',
     ]);
   });
 

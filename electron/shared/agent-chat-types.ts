@@ -201,9 +201,15 @@ export function restoreChatSessions(value: unknown): ChatSession[] {
   );
 }
 
+/** Base64 length all of a message's images may add up to: about 6 MB of image data. */
+export const MAX_CHAT_IMAGES_BASE64 = 8 * 1024 * 1024;
+/** Most images one message may carry. */
+export const MAX_CHAT_IMAGES = 4;
+
 export function validateChatImages(value: unknown): ChatImage[] {
   if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > 4) throw new Error('Attach at most four images.');
+  if (!Array.isArray(value) || value.length > MAX_CHAT_IMAGES)
+    throw new Error('Attach at most four images.');
   let size = 0;
   return value.map((image: unknown) => {
     if (!image || typeof image !== 'object') throw new Error('Invalid image attachment.');
@@ -219,7 +225,7 @@ export function validateChatImages(value: unknown): ChatImage[] {
     )
       throw new Error('Attach a PNG, JPEG, WebP, or GIF image.');
     size += entry.data.length;
-    if (size > 8 * 1024 * 1024) throw new Error('Images must total less than 6 MB.');
+    if (size > MAX_CHAT_IMAGES_BASE64) throw new Error('Images must total less than 6 MB.');
     return {
       name: entry.name,
       mediaType: entry.mediaType as ChatImage['mediaType'],

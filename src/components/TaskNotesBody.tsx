@@ -1,4 +1,4 @@
-import { Show, createSignal, onMount } from 'solid-js';
+import { Show, createMemo, createSignal, onMount } from 'solid-js';
 import type { JSX } from 'solid-js';
 import {
   store,
@@ -17,6 +17,7 @@ import { ArrowDownIcon } from './icons';
 import { SectionCollapseToggle } from './SectionCollapseToggle';
 import { SUPPORT_PANE_MIN_HEIGHT } from '../lib/layout-sizes';
 import { UnderstandButton } from './understanding/UnderstandButton';
+import { AreaTourButton } from './understanding/AreaTourButton';
 import { HoverHint } from './understanding/HoverHint';
 import {
   planTourSubject,
@@ -29,13 +30,20 @@ interface TaskNotesBodyProps {
   task: Task;
   agentId: string;
   onPlanFullscreen: () => void;
-  /** The card tours: what the Agent Tour button reports on. */
+  /** The card tours: what the Agent tour button reports on. */
   understanding: UnderstandingTourController;
-  /** The plan's tour, which plays on the plan itself: what Take Tour reports on. */
+  /** The plan's tour, which plays on the plan itself: what Take tour reports on. */
   planTour: UnderstandingTourController;
   onPlanTour: () => void;
   /** Opens the tour the agent published for this task, if there is one. */
   onAgentTour?: () => void;
+  /** The latest question an area tour was asked here, or empty. */
+  areaQuestion: string;
+  onAreaTour: (question: string) => void;
+  /** Only the action bar shows, with Add note in it: the side column's rest for a task without notes. */
+  collapsed: boolean;
+  /** Add note opens the editor; Escape in an empty one closes it again. */
+  onOpenChange: (open: boolean) => void;
 }
 
 /** Inset of the send button from the notes panel's bottom-right corner. */
@@ -49,12 +57,7 @@ const sendButtonStyle: JSX.CSSProperties = {
 };
 
 /** What the footer bar adds: `.change-tour-action` min-height plus its border-top. */
-const TOUR_FOOTER_HEIGHT = 31;
-
-/** Whether the plan/tour action bar shows under the notes editor. */
-function hasTourFooter(task: Task): boolean {
-  return !!(store.showPlans && task.planContent) || !!task.agentTour;
-}
+export const TOUR_FOOTER_HEIGHT = 31;
 
 /**
  * Height the notes pane needs. Panels that host it use this as their floor:
@@ -65,15 +68,17 @@ export function notesMinHeight(task: Task): number {
   // notes can be dragged down to the normal floor, focus mode or not.
   const tall = store.focusMode && !store.taskSplitMode[task.id];
   const editor = tall ? 240 : SUPPORT_PANE_MIN_HEIGHT;
-  return editor + (hasTourFooter(task) ? TOUR_FOOTER_HEIGHT : 0);
+  return editor + TOUR_FOOTER_HEIGHT;
 }
 
 export function TaskNotesBody(props: TaskNotesBodyProps) {
   const [sendingNotes, setSendingNotes] = createSignal(false);
-  // Per-task collapse (persisted under panelUserSize; see ui.ts). While
-  // collapsed only the heading row shows; the floor drops to it as well so
-  // the hosting panel cell cannot keep the pane's full height.
-  const notesCollapsed = () => isTaskSectionCollapsed(props.task.id, 'notes');
+  // The user's per-task collapse (persisted under panelUserSize; see ui.ts).
+  // While collapsed only the heading row shows, whatever `props.collapsed`
+  // says; that prop is the side column's rest for a task without notes (its
+  // action bar, no heading). The floor drops to the heading row as well so the
+  // hosting panel cell cannot keep the pane's full height.
+  const sectionCollapsed = () => isTaskSectionCollapsed(props.task.id, 'notes');
 
   async function handleSendNotes() {
     if (sendingNotes()) return;
@@ -97,9 +102,28 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
     !!props.agentId &&
     !isAgentAskingQuestion(props.agentId);
   let notesRef: HTMLTextAreaElement | undefined;
+  let addNoteRef: HTMLButtonElement | undefined;
   onMount(() => {
-    useFocusRegistration(`${props.task.id}:notes`, () => notesRef?.focus());
+    useFocusRegistration(`${props.task.id}:notes`, () =>
+      (props.collapsed ? addNoteRef : notesRef)?.focus(),
+    );
   });
+  // Once shown, Add note keeps its place, hidden while the editor is open:
+  // otherwise Tour an area would widen under the pointer that just pressed
+  // it, and its hint would open over the editor.
+  const hadAddNote = createMemo<boolean>((had) => had || props.collapsed, false);
+  const addNote = () => {
+    props.onOpenChange(true);
+    // The editor is in the page by now; the press that opened it goes on typing.
+    queueMicrotask(() => notesRef?.focus());
+  };
+  // No collapse on blur: the panes below would move under a click in progress.
+  const closeIfEmpty = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || !isEmpty()) return;
+    props.onOpenChange(false);
+    // The editor that held the focus is gone; keep it in this pane.
+    queueMicrotask(() => addNoteRef?.focus());
+  };
 
   // Keep notes visible and stable while typing; plans open in the viewer.
   const isEmpty = () => !props.task.notes?.trim();
@@ -127,11 +151,13 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
         width: '100%',
         // `height: 100%` fills the cell while expanded; collapsed the section
         // stacks as a plain column, so the header row is content-sized.
-        height: notesCollapsed() ? undefined : '100%',
-        'min-height': notesCollapsed() ? undefined : `${notesMinHeight(props.task)}px`,
+        height: sectionCollapsed() || props.collapsed ? undefined : '100%',
+        'min-height': sectionCollapsed()
+          ? undefined
+          : `${props.collapsed ? TOUR_FOOTER_HEIGHT : notesMinHeight(props.task)}px`,
         // A stacked column must not shrink the collapsed header below its
         // floor when an ancestor look gives `.focusable-panel` overflow hidden.
-        'flex-shrink': notesCollapsed() ? '0' : undefined,
+        'flex-shrink': sectionCollapsed() ? '0' : undefined,
         display: 'flex',
         'flex-direction': 'column',
       }}
@@ -139,34 +165,39 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
         // The collapsed header still shows, but the navigation grid no longer
         // lists the section: clicking it must not write focusedPanel or paint
         // data-panel-focused on a panel the keyboard cannot reach.
-        if (!notesCollapsed()) setTaskFocusedPanel(props.task.id, 'notes');
+        if (!sectionCollapsed()) setTaskFocusedPanel(props.task.id, 'notes');
       }}
     >
-      <div class="task-pane-heading" style={{ 'font-size': sf(11) }}>
-        <SectionCollapseToggle
-          collapsed={notesCollapsed}
-          controlsId={`${props.task.id}-notes-body`}
-          showLabel="Show notes"
-          hideLabel="Hide notes"
-          onToggle={() => setTaskSectionCollapsed(props.task.id, 'notes', !notesCollapsed())}
-        />
-        Notes
-        <Show when={notesCollapsed() ? collapsedHint() : ''}>
-          {(hint) => (
-            <span
-              title="Expand Notes to review the plan or start a tour"
-              style={{
-                'min-width': '0',
-                overflow: 'hidden',
-                'text-overflow': 'ellipsis',
-                'white-space': 'nowrap',
-              }}
-            >
-              {hint()}
-            </span>
-          )}
-        </Show>
-      </div>
+      {/* The heading goes only for the action-bar rest of a task without notes,
+          and never while the user collapsed the section: it carries the chevron
+          that brings the pane back. */}
+      <Show when={sectionCollapsed() || !props.collapsed}>
+        <div class="task-pane-heading" style={{ 'font-size': sf(11) }}>
+          <SectionCollapseToggle
+            collapsed={sectionCollapsed}
+            controlsId={`${props.task.id}-notes-body`}
+            showLabel="Show notes"
+            hideLabel="Hide notes"
+            onToggle={() => setTaskSectionCollapsed(props.task.id, 'notes', !sectionCollapsed())}
+          />
+          Notes
+          <Show when={sectionCollapsed() ? collapsedHint() : ''}>
+            {(hint) => (
+              <span
+                title="Expand Notes to review the plan or start a tour"
+                style={{
+                  'min-width': '0',
+                  overflow: 'hidden',
+                  'text-overflow': 'ellipsis',
+                  'white-space': 'nowrap',
+                }}
+              >
+                {hint()}
+              </span>
+            )}
+          </Show>
+        </div>
+      </Show>
       {/* Hidden, not unmounted, while collapsed (#204): the pane keeps its DOM
           state and its focus registration, matching the ArchivedChildrenGroup
           disclosure pattern. The wrapper also carries the tour footer — it is
@@ -177,129 +208,148 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
       <div
         id={`${props.task.id}-notes-body`}
         style={{
-          display: notesCollapsed() ? 'none' : 'contents',
+          display: sectionCollapsed() ? 'none' : 'contents',
         }}
       >
-        <div
-          style={{
-            flex: '1',
-            display: 'flex',
-            'flex-direction': 'column',
-            position: 'relative',
-            'min-height': '0',
-          }}
-        >
-          <textarea
-            ref={(el) => (notesRef = el)}
-            value={props.task.notes}
-            onInput={(e) => updateTaskNotes(props.task.id, e.currentTarget.value)}
-            aria-label="Task notes"
-            placeholder="Add a note…"
+        <Show when={!props.collapsed}>
+          <div
             style={{
-              width: '100%',
               flex: '1',
-              background: theme.taskPanelBg,
-              border: 'none',
-              // The right padding keeps every line clear of the send button overlaid in the corner.
-              padding: '8px 36px 32px 12px',
-              color: theme.fg,
-              'font-size': sf(12),
-              'font-family': "'JetBrains Mono', monospace",
-              resize: 'none',
-              outline: 'none',
+              display: 'flex',
+              'flex-direction': 'column',
+              position: 'relative',
+              'min-height': '0',
             }}
-          />
-          <div style={sendButtonStyle}>
-            <button
-              class="send-notes-btn"
-              type="button"
-              disabled={!canSendNotes()}
-              onClick={() => void handleSendNotes()}
-              title="Send notes as a prompt to the agent"
-              aria-label="Send notes as a prompt to the agent"
+          >
+            <textarea
+              ref={(el) => (notesRef = el)}
+              value={props.task.notes}
+              onInput={(e) => updateTaskNotes(props.task.id, e.currentTarget.value)}
+              onKeyDown={closeIfEmpty}
+              aria-label="Task notes"
+              placeholder="Add a note…"
               style={{
-                width: '22px',
-                height: '22px',
-                padding: '0',
-                display: 'flex',
-                'align-items': 'center',
-                'justify-content': 'center',
-                background: theme.bgInput,
+                width: '100%',
+                flex: '1',
+                background: theme.taskPanelBg,
+                border: 'none',
+                // The right padding keeps every line clear of the send button overlaid in the corner.
+                padding: '8px 36px 32px 12px',
                 color: theme.fg,
-                border: `1px solid ${theme.border}`,
-                'border-radius': '50%',
-                cursor: canSendNotes() ? 'pointer' : 'default',
-                opacity: canSendNotes() ? '1' : '0.4',
+                'font-size': sf(12),
+                'font-family': "'JetBrains Mono', monospace",
+                resize: 'none',
+                outline: 'none',
               }}
-            >
-              <ArrowDownIcon size={12} />
-            </button>
-          </div>
-        </div>
-        {/* The same flat bar the Changed Files panel uses for its Change Tour, so
-            these actions sit beside the note instead of covering the text in it. */}
-        <Show when={hasTourFooter(props.task)}>
-          <div class="change-tour-footer notes-tour-footer">
-            <div class="change-tour-row">
-              <Show when={showPlanActions()}>
-                {/* Which file the app settled on is not obvious from the button, and
-                  a worktree can hold several candidates; the hint names it. */}
-                <HoverHint
-                  hint={() => (
-                    <>
-                      <strong class="tour-hint-heading">Plan for this task</strong>
-                      <code class="tour-hint-subject" title={planFile()}>
-                        {planFile()}
-                      </code>
-                      <p class="tour-hint-body">
-                        Detected automatically: the most recently changed plan file in this
-                        worktree. Writing a newer one replaces it here.
-                      </p>
-                      <p class="tour-hint-action">
-                        {taskPlanHandoffBlocker(props.task.id)
-                          ? 'Click to open it.'
-                          : 'Click to open it, or to implement it in a fresh session.'}
-                      </p>
-                    </>
-                  )}
-                >
-                  {(describedBy) => (
-                    <button
-                      type="button"
-                      class="change-tour-action"
-                      aria-haspopup="dialog"
-                      aria-describedby={describedBy()}
-                      onClick={() => props.onPlanFullscreen()}
-                    >
-                      <span class="change-tour-action-label">Review Plan</span>
-                    </button>
-                  )}
-                </HoverHint>
-                <UnderstandButton
-                  label="Take Tour"
-                  tour={props.planTour}
-                  kind="plan"
-                  subject={planTourSubject(props.task)}
-                  onClick={() => props.onPlanTour()}
-                  modelMenu
-                />
-              </Show>
-              {/* The agent publishes a tour on request; the button keeps it reachable
-                after the viewer is closed. */}
-              <Show when={props.task.agentTour}>
-                {(agentTour) => (
-                  <UnderstandButton
-                    label="Agent Tour"
-                    tour={props.understanding}
-                    kind="agent"
-                    subject={agentTour().payload.subject}
-                    onClick={() => props.onAgentTour?.()}
-                  />
-                )}
-              </Show>
+            />
+            <div style={sendButtonStyle}>
+              <button
+                class="send-notes-btn"
+                type="button"
+                disabled={!canSendNotes()}
+                onClick={() => void handleSendNotes()}
+                title="Send notes as a prompt to the agent"
+                aria-label="Send notes as a prompt to the agent"
+                style={{
+                  width: '22px',
+                  height: '22px',
+                  padding: '0',
+                  display: 'flex',
+                  'align-items': 'center',
+                  'justify-content': 'center',
+                  background: theme.bgInput,
+                  color: theme.fg,
+                  border: `1px solid ${theme.border}`,
+                  'border-radius': '50%',
+                  cursor: canSendNotes() ? 'pointer' : 'default',
+                  opacity: canSendNotes() ? '1' : '0.4',
+                }}
+              >
+                <ArrowDownIcon size={12} />
+              </button>
             </div>
           </div>
         </Show>
+        {/* The same flat bar the Changed files panel uses for its Change Tour, so
+          these actions sit beside the note instead of covering the text in it. */}
+        {/* Always there: an area of the code can be toured before there is a plan. */}
+        <div class="change-tour-footer notes-tour-footer">
+          <div class="change-tour-row">
+            <Show when={showPlanActions()}>
+              {/* Which file the app settled on is not obvious from the button, and
+                  a worktree can hold several candidates; the hint names it. */}
+              <HoverHint
+                hint={() => (
+                  <>
+                    <strong class="tour-hint-heading">Plan for this task</strong>
+                    <code class="tour-hint-subject" title={planFile()}>
+                      {planFile()}
+                    </code>
+                    <p class="tour-hint-body">
+                      Detected automatically: the most recently changed plan file in this worktree.
+                      Writing a newer one replaces it here.
+                    </p>
+                    <p class="tour-hint-action">
+                      {taskPlanHandoffBlocker(props.task.id)
+                        ? 'Click to open it.'
+                        : 'Click to open it, or to implement it in a fresh session.'}
+                    </p>
+                  </>
+                )}
+              >
+                {(describedBy) => (
+                  <button
+                    type="button"
+                    class="change-tour-action"
+                    aria-haspopup="dialog"
+                    aria-describedby={describedBy()}
+                    onClick={() => props.onPlanFullscreen()}
+                  >
+                    <span class="change-tour-action-label">Review plan</span>
+                  </button>
+                )}
+              </HoverHint>
+              <UnderstandButton
+                label="Take tour"
+                tour={props.planTour}
+                kind="plan"
+                subject={planTourSubject(props.task)}
+                onClick={() => props.onPlanTour()}
+                modelMenu
+              />
+            </Show>
+            {/* The agent publishes a tour on request; the button keeps it reachable
+                after the viewer is closed. */}
+            <Show when={props.task.agentTour}>
+              {(agentTour) => (
+                <UnderstandButton
+                  label="Agent tour"
+                  tour={props.understanding}
+                  kind="agent"
+                  subject={agentTour().payload.subject}
+                  onClick={() => props.onAgentTour?.()}
+                />
+              )}
+            </Show>
+            <AreaTourButton
+              tour={props.understanding}
+              question={props.areaQuestion}
+              dockerMode={props.task.dockerMode}
+              onAsk={props.onAreaTour}
+            />
+            <Show when={hadAddNote()}>
+              <button
+                ref={addNoteRef}
+                type="button"
+                class="change-tour-action change-tour-segment"
+                style={{ visibility: props.collapsed ? undefined : 'hidden' }}
+                onClick={addNote}
+              >
+                <span class="change-tour-action-label">Add note</span>
+              </button>
+            </Show>
+          </div>
+        </div>
       </div>
     </div>
   );

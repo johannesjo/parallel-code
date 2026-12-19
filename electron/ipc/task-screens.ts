@@ -35,6 +35,7 @@ type Origins = Partial<Record<Side, Origin>>;
 
 /** What serving one run's versions needs. */
 interface ServeContext {
+  taskId: string;
   dirs: Record<Side, string>;
   ports: Record<Side, number>;
   /** The capture's environment, so ending the capture stops the servers too. */
@@ -48,8 +49,8 @@ async function serveVersion(side: Side, command: string, ctx: ServeContext): Pro
   const port = ctx.ports[side];
   const logFile = join(ctx.logDir, `${side}.log`);
   try {
-    const { env, cancelled } = ctx;
-    await startServer({ cwd: ctx.dirs[side], command, port, env, logFile, cancelled });
+    const { taskId, env, cancelled } = ctx;
+    await startServer({ taskId, cwd: ctx.dirs[side], command, port, env, logFile, cancelled });
     return { url: `http://localhost:${port}` };
   } catch (error) {
     return { error: `The version ${side} the task did not start: ${errMessage(error)}` };
@@ -306,6 +307,7 @@ async function captureWithBase(
     if (run.cancelled) throw new Error('cancelled');
     const ports = { after: afterPort, before: beforePort };
     const capture = startCapture({
+      taskId: args.taskId,
       cwd: worktree,
       addDirs: [base],
       prompt: buildScreensPrompt({ worktree, base, baseSha, ports }),
@@ -319,7 +321,8 @@ async function captureWithBase(
       const answer = parseScreensAnswer(await capture.result);
       const dirs = { after: worktree, before: base };
       const cancelled = () => run.cancelled;
-      const ctx = { dirs, ports, env: capture.env, logDir: baseRoot, cancelled };
+      const { taskId } = args;
+      const ctx = { taskId, dirs, ports, env: capture.env, logDir: baseRoot, cancelled };
       return { ...(await serveAndShoot({ args, answer, ctx, target: { outDir, run } })), headSha };
     } finally {
       // The servers started for the screenshots carry the run's tag.

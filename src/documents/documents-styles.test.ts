@@ -65,6 +65,17 @@ describe('page containment', () => {
     expect(rule('.docws-page-body::after')).toMatch(/clear:\s*both/);
     expect(rule('.docws-page-body')).not.toMatch(/display:|overflow:|contain:/);
   });
+
+  // The slot that hides the viewer during an inline review sits between the
+  // column and the page; without this the page stops short of the pane's
+  // bottom and leaves an empty strip below it.
+  it('passes the column height through the viewer slot to the page', () => {
+    const slot = rule('.docws-doc.is-page > .docws-viewer-slot:not([hidden])');
+    expect(slot).toMatch(/display:\s*flex/);
+    expect(slot).toMatch(/flex:\s*1/);
+    expect(slot).toMatch(/flex-direction:\s*column/);
+    expect(rule('.docws-doc.is-page .docws-page')).toMatch(/flex:\s*1/);
+  });
 });
 
 /* The viewer carries the app's dialog prose classes, and that style has a
@@ -94,13 +105,10 @@ describe('document width', () => {
 });
 
 describe('block actions', () => {
-  it('shows the instant label tooltip only on the icon-only bar', () => {
-    // The labelled bar already reads its labels; a tooltip below it would
-    // cover the passage the user just selected.
-    expect(css).not.toMatch(/\n\.docws-block-action::after \{/);
-    expect(rule('.docws-block-actions.is-compact .docws-block-action::after')).toMatch(
-      /content:\s*attr\(aria-label\)/,
-    );
+  it('shows no tooltip below its labels', () => {
+    // The bar already reads its labels; a tooltip below it would cover the
+    // passage the user just selected.
+    expect(css).not.toMatch(/\.docws-block-action::after/);
   });
 });
 

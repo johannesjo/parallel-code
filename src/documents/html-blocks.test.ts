@@ -7,8 +7,12 @@ vi.mock('dompurify', () => {
   return { default: Object.assign(() => purify, purify) };
 });
 
+import { relocateAnchor } from './annotation-anchor';
 import { renderHtmlBlocks, scopePageCss } from './html-blocks';
 import { sectionRange } from './markdown-blocks';
+import { pageSelectionRange } from './page-selection-blocks';
+
+const box = { left: 0, top: 0, width: 10, height: 10 };
 
 const page = [
   '<!doctype html>',
@@ -41,19 +45,22 @@ describe('renderHtmlBlocks', () => {
       ['h1', 8, 8],
       ['p', 9, 10],
       ['h2', 12, 12],
-      ['ul', 13, 16],
+      // A list is structure: each item is a block of its own, so one can be marked.
+      ['li', 14, 14],
+      ['li', 15, 15],
       ['text', 17, 17],
     ]);
     expect(blocks[1].raw).toBe('<p>First paragraph\n  continues here.</p>');
-    expect(blocks[4].html).toBe('Stray text');
-    expect(blocks.map((b) => b.index)).toEqual([0, 1, 2, 3, 4]);
+    expect(blocks[4].raw).toBe('<li>two</li>');
+    expect(blocks[5].html).toBe('Stray text');
+    expect(blocks.map((b) => b.index)).toEqual([0, 1, 2, 3, 4, 5]);
   });
 
   it('keeps headings selectable as sections', () => {
     const { blocks } = renderHtmlBlocks(page);
     expect(blocks[0]).toMatchObject({ headingLevel: 1, headingText: 'Spec' });
     expect(blocks[2]).toMatchObject({ headingLevel: 2, headingText: 'Goals' });
-    expect(sectionRange(blocks, 2)).toEqual([2, 4]);
+    expect(sectionRange(blocks, 2)).toEqual([2, 5]);
   });
 
   it('collects every stylesheet in document order and never renders scripts', () => {
@@ -68,8 +75,9 @@ describe('renderHtmlBlocks', () => {
     const { html } = renderHtmlBlocks(page);
     expect(html).toContain('<h1 data-block-index="0" class="doc-block">Spec</h1>');
     expect(html).toContain('<h2 id="goals" data-block-index="2" class="doc-block">Goals</h2>');
+    expect(html).toContain('<ul>\n    <li data-block-index="3" class="doc-block">one</li>');
     expect(html).toContain(
-      '<span data-block-index="4" class="doc-block">\n  Stray text\n  </span>',
+      '<span data-block-index="5" class="doc-block">\n  Stray text\n  </span>',
     );
   });
 
@@ -98,6 +106,64 @@ describe('renderHtmlBlocks', () => {
     expect(html).toContain('<section class="s"><h2 data-block-index="1" class="doc-block">');
     expect(html).toContain('<div class="row doc-block" data-block-index="3">');
     expect(html).toContain('<blockquote><p data-block-index="4" class="doc-block">');
+  });
+
+  const nestedList = [
+    '<!doctype html>',
+    '<body>',
+    '<ol>',
+    '  <li><strong>Plan</strong>: first',
+    '    <ul>',
+    '      <li>inner a</li>',
+    '      <li>inner b</li>',
+    '    </ul>',
+    '  </li>',
+    '  <li><p>Loose</p>',
+    '    <p>item</p></li>',
+    '</ol>',
+    '</body>',
+  ].join('\n');
+
+  it('marks the items of a nested list one by one, and the text of the item around them', () => {
+    const { blocks, html } = renderHtmlBlocks(nestedList);
+    expect(blocks.map((b) => [b.type, b.startLine, b.endLine, b.raw])).toEqual([
+      ['span', 4, 4, '<strong>Plan</strong>: first'],
+      ['li', 6, 6, '<li>inner a</li>'],
+      ['li', 7, 7, '<li>inner b</li>'],
+      // An item of paragraphs nests no list: it stays one block.
+      ['li', 10, 11, '<li><p>Loose</p>\n    <p>item</p></li>'],
+    ]);
+    for (const b of blocks) expect(nestedList.slice(b.startOffset, b.endOffset)).toBe(b.raw);
+    expect(html).toContain(
+      '<li><span data-block-index="0" class="doc-block"><strong>Plan</strong>: first\n    </span><ul>',
+    );
+    expect(html).toContain('<li data-block-index="3" class="doc-block"><p>Loose</p>');
+  });
+
+  it('places a selection or hover in a nested list on the one item it touches', () => {
+    const { blocks } = renderHtmlBlocks(nestedList);
+    const at = (text: string) =>
+      pageSelectionRange(blocks, { text, before: '', after: '', rect: box });
+    expect(at('Plan: first')).toEqual({ start: 0, end: 0 });
+    expect(at('inner b')).toEqual({ start: 2, end: 2 });
+    expect(at('inner b Loose')).toEqual({ start: 2, end: 3 });
+  });
+
+  it('still finds a comment made when the whole list was one block', () => {
+    const anchor = {
+      path: 'spec.html',
+      baseSha: null,
+      startLine: 13,
+      endLine: 16,
+      quote: '<ul>\n    <li>one</li>\n    <li>two</li>\n  </ul>',
+      prefix: '<h2 id="goals">Goals</h2>',
+      suffix: 'Stray text',
+      heading: 'Goals',
+    };
+    expect(relocateAnchor(anchor, renderHtmlBlocks(page).blocks)).toMatchObject({
+      startBlock: 3,
+      endBlock: 4,
+    });
   });
 
   it('ends an unclosed paragraph where the next block starts', () => {
@@ -159,7 +225,7 @@ describe('scopePageCss', () => {
   it('wraps the rules in @scope for the given root', () => {
     const css = scopePageCss('h1 { color: red }', '[data-page="main"]');
     expect(css).toContain(
-      '@scope ([data-page="main"]) to (.docws-marker-anchor, .docws-section-btn, .docws-passage-btn, .docws-block-actions) {',
+      '@scope ([data-page="main"]) to (.docws-marker-anchor, .docws-block-actions) {',
     );
     expect(css.indexOf(':where(:scope, :scope *) { margin: revert;')).toBeLessThan(
       css.indexOf('h1 {'),

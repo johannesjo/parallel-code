@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { CLOSE_DIALOG_BUTTONS, resolveCloseChoice } from './close-decision';
 
 describe('resolveCloseChoice', () => {
-  it('maps button 0 (Kill & Quit) to kill', () => {
+  it('maps button 0 (Kill & quit) to kill', () => {
     expect(resolveCloseChoice(0)).toBe('kill');
   });
 
-  it('maps button 1 (Keep in Background) to background', () => {
+  it('maps button 1 (Keep in background) to background', () => {
     expect(resolveCloseChoice(1)).toBe('background');
   });
 
@@ -21,6 +21,6 @@ describe('resolveCloseChoice', () => {
   });
 
   it('exposes button labels with Cancel last', () => {
-    expect(CLOSE_DIALOG_BUTTONS).toEqual(['Kill & Quit', 'Keep in Background', 'Cancel']);
+    expect(CLOSE_DIALOG_BUTTONS).toEqual(['Kill & quit', 'Keep in background', 'Cancel']);
   });
 });

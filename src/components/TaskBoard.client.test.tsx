@@ -3,7 +3,11 @@ import { render } from 'solid-js/web';
 import { reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { store, setStore } from '../store/core';
-import { boardSidePanelOpen } from '../store/project-pages';
+import {
+  boardSidePanelOpen,
+  releaseBoardSidePanel,
+  withViewTransitionOffBoard,
+} from '../store/project-pages';
 import {
   checksFromUpdate,
   forgetTaskPrsDetected,
@@ -29,6 +33,7 @@ import type { Agent, Task } from '../store/types';
 import { BoardSidePanelClose } from './BoardSidePanel';
 import { FocusModeTaskIndicators } from './FocusModeTaskIndicators';
 import { TaskBoard } from './TaskBoard';
+import { openBeside } from './board/TaskStatus';
 import { boardChatOpen, openBoardChat } from '../store/board-chat';
 import { WORKING_HOLD_MS } from './task-board-hold';
 import { TaskBoardControls } from './TaskBoardControls';
@@ -378,7 +383,9 @@ it('marks each card with the status glyph the title-bar pills use', () => {
   const glyph = lane('Needs you')?.querySelector<HTMLElement>('.task-board-title .status-glyph');
   expect(glyph?.title).toContain('Ready for review');
   // The glyph stays out of the card's accessible name.
-  expect(host.querySelector('.task-board-title')?.getAttribute('title')).toBe('Fix login redirect');
+  expect(host.querySelector('.task-board-title')?.getAttribute('title')).toBe(
+    'Fix login redirect\nWebsite',
+  );
   expect(glyph?.closest('[aria-hidden="true"]')).not.toBeNull();
 });
 
@@ -617,7 +624,8 @@ it('moves a task whose close failed to Needs you, with a retry', () => {
   const label = host.querySelector('[data-board-task-id="pr"] .task-board-ask-label');
   const ask = label?.closest('.task-board-ask');
   expect(label?.textContent).toBe('Close failed');
-  expect(label?.getAttribute('title')).toBe('worktree is locked');
+  // The title's click area covers the label, so a tooltip there would never show.
+  expect(label?.hasAttribute('title')).toBe(false);
   // The reason is readable without hovering.
   expect(host.querySelector('[data-board-task-id="pr"]')?.textContent).toContain(
     'worktree is locked',
@@ -639,26 +647,61 @@ it('opens a clicked task beside the board and marks its card', () => {
   expect(store.boardView).toBe(true);
 });
 
-it('marks a click that swaps the open side panel to another task as a task switch', () => {
-  const start = vi.fn((arg: (() => void) | { update: () => void }) => {
-    (typeof arg === 'function' ? arg : arg.update)();
-    return { ready: Promise.resolve(), finished: Promise.resolve() };
-  });
+it('opens, swaps and moves the side panel at once, without a view transition', () => {
+  const start = vi.fn();
   Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
   const click = (lane: string) =>
     host.querySelector<HTMLButtonElement>(`.lane-${lane} .task-board-title`)?.click();
-  const types = () => (start.mock.lastCall?.[0] as { types?: string[] }).types;
   try {
+    // A view transition would restyle and snapshot the whole page first, a long frame.
     click('pr');
-    // Opening the panel has its own motion.
-    expect(types()).toBeUndefined();
-    click('pr');
-    expect(types()).toBeUndefined();
+    expect(boardSidePanelOpen()).toBe(true);
+    expect(store.activeTaskId).toBe('pr');
     click('stopped');
-    expect(types()).toEqual(['task-switch']);
     expect(store.activeTaskId).toBe('idle');
+    const leftBefore = store.boardSidePanelLeft;
+    openBeside(store.tasks.pr, true);
+    expect(store.boardSidePanelLeft).toBe(!leftBefore);
+    expect(store.activeTaskId).toBe('pr');
+    expect(start).not.toHaveBeenCalled();
   } finally {
     Reflect.deleteProperty(document, 'startViewTransition');
+  }
+});
+
+it('closes the side panel of a leaving task at once, without a view transition', () => {
+  const start = vi.fn();
+  Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
+  try {
+    host.querySelector<HTMLButtonElement>('.lane-pr .task-board-title')?.click();
+    expect(boardSidePanelOpen()).toBe(true);
+    releaseBoardSidePanel('pr');
+    expect(boardSidePanelOpen()).toBe(false);
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition');
+  }
+});
+
+it('changes the view at once on the board, and as a view transition over tiles', () => {
+  const start = vi.fn((update: () => void) => {
+    update();
+    return { ready: Promise.resolve(), skipTransition: vi.fn() };
+  });
+  Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
+  try {
+    // The draft opens in the board's side panel: a transition would snapshot the whole board.
+    withViewTransitionOffBoard(() => setStore('showNewTaskPanel', true));
+    expect(boardSidePanelOpen()).toBe(true);
+    withViewTransitionOffBoard(() => setStore('showNewTaskPanel', false));
+    expect(start).not.toHaveBeenCalled();
+    setStore('boardView', false);
+    withViewTransitionOffBoard(() => setStore('showNewTaskPanel', true));
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(store.showNewTaskPanel).toBe(true);
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition');
+    setStore('showNewTaskPanel', false);
   }
 });
 

@@ -99,16 +99,17 @@ export interface TourCard {
 /**
  * 'document' tours explain any Markdown document; 'plan' tours the task's own
  * plan, for its approver. 'agent' tours are written by the coding agent and
- * published through MCP.
+ * published through MCP. 'area' tours answer the reader's question about part
+ * of the code, which the request reads for itself.
  */
-export type UnderstandingTourKind = 'plan' | 'file' | 'document' | 'agent';
+export type UnderstandingTourKind = 'plan' | 'file' | 'document' | 'agent' | 'area';
 
 /**
  * Doc and concept tours: their cards are slides, a claim plus a few bullet
  * points, with the prose moved to notes. Code tours keep prose bodies.
  */
-export function isSlideTourKind(kind: string): kind is 'plan' | 'document' | 'agent' {
-  return kind === 'plan' || kind === 'document' || kind === 'agent';
+export function isSlideTourKind(kind: string): kind is 'plan' | 'document' | 'agent' | 'area' {
+  return kind === 'plan' || kind === 'document' || kind === 'agent' || kind === 'area';
 }
 
 /** Tours built from one Markdown text, which their quotes are checked against. */
@@ -168,7 +169,7 @@ function parseTone(value: unknown, where: string): TourTone {
   return value;
 }
 
-function parseDiagram(value: unknown, where: string): TourDiagram | undefined {
+export function parseDiagram(value: unknown, where: string): TourDiagram | undefined {
   if (value === undefined || value === null) return undefined;
   const record = asRecord(value);
   const kind = record?.kind;
@@ -271,7 +272,7 @@ function parseSource(value: unknown): string | undefined {
  * is narrated from its title and points instead. One that runs long is cut at
  * a sentence end, since a model that overshoots still wrote usable speech.
  */
-function parseSay(value: unknown): string | undefined {
+export function parseSay(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const text = value.replace(/\s+/g, ' ').trim();
   const cap = toleratedCap(TOUR_CARD_LIMITS.say);

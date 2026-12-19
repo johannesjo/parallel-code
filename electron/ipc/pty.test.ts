@@ -128,6 +128,7 @@ import {
   validateCommand,
   writeToAgent,
   writeAgentPrompt,
+  writeDocumentPrompt,
   getAgentInputBlocker,
 } from './pty.js';
 import { startAgentHookServer } from '../agent-hooks/server.js';
@@ -1099,6 +1100,21 @@ describe('PTY hook launch ownership', () => {
     expect(probe).not.toHaveBeenCalled();
   });
 
+  it('leaves out an extra folder that is gone, which would stop Copilot from starting', async () => {
+    const kept = makeTempHome([]);
+    const args = ['--add-dir', '/no/such/folder', '--add-dir', kept];
+    await spawnAgent(
+      createMockNotify(),
+      buildSpawnArgs({
+        agentId: 'agent-copilot-dirs',
+        command: 'copilot',
+        args,
+        dockerMode: false,
+      }),
+    );
+    expect(lastSpawn().args).toEqual(['--add-dir', kept]);
+  });
+
   it('reads arbitrary program status only from a launch without hooks', async () => {
     const blocked = '\x1b]7501;state=blocked:kind=permission\x07';
     hookCodex(() => Promise.resolve([]));
@@ -1709,6 +1725,84 @@ describe('peer prompt delivery', () => {
 
   afterEach(() => vi.useRealTimers());
 
+  it('refuses document input over an unfinished phone draft', async () => {
+    const { args, proc } = await launch();
+    writeToAgent(args.agentId, 'unsent phone draft');
+    await expect(
+      writeDocumentPrompt(args.taskId, args.agentId, 'Ask', () => false),
+    ).rejects.toThrow('unsent input');
+    expect(proc.write.mock.calls).toEqual([['unsent phone draft']]);
+  });
+
+  it('does not release a document prompt when Ctrl+U leaves text after the cursor', async () => {
+    const { args, proc } = await launch();
+    writeToAgent(args.agentId, 'unsent fragment');
+    writeToAgent(args.agentId, '\x1b[H');
+    writeToAgent(args.agentId, '\x15');
+    expect(getAgentInputBlocker(args.agentId)).toBe('unsent-input');
+    await expect(
+      writeDocumentPrompt(args.taskId, args.agentId, 'Ask', () => false),
+    ).rejects.toThrow('unsent input');
+    expect(proc.write).toHaveBeenCalledTimes(3);
+  });
+
+  it('releases document prompts once Ctrl+U clears a draft typed up to the cursor', async () => {
+    const { args } = await launch();
+    writeToAgent(args.agentId, 'unsent fragment');
+    writeToAgent(args.agentId, '\x15');
+    expect(getAgentInputBlocker(args.agentId)).not.toBe('unsent-input');
+    vi.advanceTimersByTime(5_000);
+    expect(getAgentInputBlocker(args.agentId)).toBeNull();
+  });
+
+  it('keeps holding after Ctrl+U on a draft that spans lines', async () => {
+    const { args } = await launch();
+    writeToAgent(args.agentId, 'first line');
+    writeToAgent(args.agentId, '\x1b\r');
+    writeToAgent(args.agentId, 'second line');
+    writeToAgent(args.agentId, '\x15');
+    expect(getAgentInputBlocker(args.agentId)).toBe('unsent-input');
+  });
+
+  it('submits the document alone and preserves competing phone input as a draft', async () => {
+    const { args, proc } = await launch();
+    writeToAgent(args.agentId, '\x15');
+    const delivery = writeDocumentPrompt(args.taskId, args.agentId, 'Ask', () => false);
+    writeToAgent(args.agentId, 'new phone draft');
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await delivery).toBe(true);
+    expect(proc.write.mock.calls).toEqual([
+      ['\x15'],
+      ['\x1b[I'],
+      ['\x1b[200~Ask\x1b[201~'],
+      ['\r'],
+      ['new phone draft'],
+    ]);
+    expect(getAgentInputBlocker(args.agentId)).toBe('unsent-input');
+  });
+
+  it('withholds document Enter when the agent asks for input during paste', async () => {
+    const { args, proc } = await launch();
+    const { agentId, taskId } = args;
+    const launchId = getAgentActivityEvidence(agentId)?.launchId;
+    if (!launchId) throw new Error('Missing launch');
+    const delivery = writeDocumentPrompt(taskId, agentId, 'Ask', () => false);
+    observeAgentHook({
+      agentId,
+      taskId,
+      launchId,
+      at: Date.now(),
+      event: 'PermissionRequest',
+      state: 'waiting',
+      prompt: 'permission',
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await delivery).toMatchObject({
+      pasteError: expect.stringContaining('needs your input'),
+    });
+    expect(proc.write).not.toHaveBeenCalledWith('\r');
+  });
+
   it('refuses output that is still being parsed, without writing', async () => {
     const { args, proc } = await launch();
     proc.emitData('\r\x1b[2Kworking');
@@ -1866,7 +1960,7 @@ describe('peer prompt delivery', () => {
       await vi.advanceTimersByTimeAsync(5_000);
       expect(await writeAgentPrompt(args.agentId, 'peer', () => {})).toBe(false);
       expect(proc.write.mock.calls).toEqual([[draft]]);
-      writeToAgent(args.agentId, '\x15');
+      writeToAgent(args.agentId, '\x03');
       expect(await writeAgentPrompt(args.agentId, 'peer', () => {})).toBe(false);
       await vi.advanceTimersByTimeAsync(5_000);
       writeToAgent(args.agentId, '\x1b[I');
@@ -2088,6 +2182,27 @@ describe('validateCommand', () => {
 
   it('does not throw for a bare command found in PATH', () => {
     expect(() => validateCommand('sh')).not.toThrow();
+  });
+
+  it('looks a found command up once for the agents a restart brings back', () => {
+    const lookups = () =>
+      mockExecFileSync.mock.calls.filter(
+        ([command, args]) => command === 'which' && args?.[0] === 'restored-agent',
+      );
+    validateCommand('restored-agent');
+    validateCommand('restored-agent');
+    expect(lookups()).toHaveLength(1);
+  });
+
+  it('looks a missing command up again on every start', () => {
+    const lookups = () =>
+      mockExecFileSync.mock.calls.filter(
+        ([command, args]) => command === 'which' && args?.[0] === 'nonexistent-binary-xyz',
+      );
+    const before = lookups().length;
+    expect(() => validateCommand('nonexistent-binary-xyz')).toThrow(/not found in PATH/);
+    expect(() => validateCommand('nonexistent-binary-xyz')).toThrow(/not found in PATH/);
+    expect(lookups()).toHaveLength(before + 2);
   });
 
   it('throws for an empty command string', () => {

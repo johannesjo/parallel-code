@@ -244,6 +244,15 @@ export interface MergeResult {
   warning?: string;
 }
 
+/**
+ * Uncommitted changes in one of a task's extra folders, or why none can be
+ * listed: the folder is gone, or it is not the root of a git repository.
+ */
+export type ExtraFolderChanges =
+  | { kind: 'changes'; files: ChangedFile[] }
+  | { kind: 'missing' }
+  | { kind: 'not-git' };
+
 /** A Git repository inside a task's worktree that the task's own repository does not track. */
 export interface NestedRepo {
   /** Top-level folder name in the worktree. */
@@ -515,11 +524,17 @@ export interface ResourceProcess {
   memoryBytes: number;
 }
 
-/** A PTY's process tree, the app itself, or the app's other subprocesses. */
+/**
+ * An agent's or shell's process tree, what the app runs for a task outside its
+ * agents (checks, scripts, servers), a document run, the app itself, or the
+ * app's other subprocesses.
+ */
 export interface ResourceGroup {
-  kind: 'agent' | 'shell' | 'app' | 'other';
+  kind: 'agent' | 'shell' | 'task' | 'document-run' | 'app' | 'other';
   agentId: string | null;
   taskId: string | null;
+  /** Set for kind 'document-run'. */
+  documentRun?: { runId: string; documentPath: string };
   /** Includes `exitedCpuPercent`. */
   cpuPercent: number;
   memoryBytes: number;
@@ -567,7 +582,7 @@ export interface UpdateStatus {
   error: string | null;
 }
 
-/** This computer's Tailscale state, as Connect Phone explains it. */
+/** This computer's Tailscale state, as Connect phone explains it. */
 export type TailscaleState =
   | { state: 'running' }
   | { state: 'needs-login'; loginUrl: string | null }

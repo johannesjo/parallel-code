@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { DEMO_DIR, launchShowcaseApp, sendChatMessage } from '../electron-app';
+import { DEMO_DIR } from '../demo-dir';
+import { launchShowcaseApp, sendChatMessage } from '../electron-app';
 import { DEMO_AGENT } from '../demo-workspace';
 import { publishPrState } from '../pr-state';
 

@@ -111,9 +111,50 @@
   min-width: 11.5em;
 }
 
+/* The finish card puts what is asked beside its buttons while the column has
+   room, so a routine request is two lines, not four. The buttons wrap below
+   the text in a narrow column, and stay at the top when a note is added. */
+.finish-request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 16px;
+}
+.finish-request-text {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.finish-request-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
+.finish-request > .task-suggestion-actions {
+  margin-top: 0;
+}
 /* Conflicts block the merge: the one urgent line on the card. */
-.task-suggestion-tldr.finish-request-conflict {
+.task-suggestion .finish-request-conflict {
   color: var(--error);
+}
+
+/* A failed merge blocks finishing until the user acts: tinted, so it is not
+   read past as one more detail line. */
+.task-suggestion .finish-request-failure {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--error) 30%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--error) 8%, transparent);
+  color: var(--error);
+}
+
+.task-suggestion .finish-request-failure svg {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 
 /* The suggested way past conflicts: full-strength text, no fill. */

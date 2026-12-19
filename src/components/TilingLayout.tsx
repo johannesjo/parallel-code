@@ -1,5 +1,4 @@
 import { createProjectFilterTransition } from '../lib/projectFilterTransition';
-import { withViewTransition } from '../lib/viewTransition';
 import { matchesTaskProjectFilter, taskProjectFilter } from '../store/task-project-filter';
 import {
   batch,
@@ -30,7 +29,7 @@ import {
 } from '../store/store';
 import { documentAgentTaskId } from '../documents/task-id';
 import { scrollTaskIntoView } from '../store/focused-panel';
-import { boardSidePanelOpen } from '../store/project-pages';
+import { boardSidePanelOpen, withViewTransitionOffBoard } from '../store/project-pages';
 import { projectThreadId, threadBeside } from '../store/project-thread-view';
 import { vizSidePanelOpen } from '../store/visualizations';
 import { isTaskBackgrounded } from '../store/background-tasks';
@@ -465,7 +464,7 @@ export function TilingLayout() {
                             cursor: 'pointer',
                           }}
                         >
-                          {store.tasks[panelId] ? 'Close Task' : 'Close Terminal'}
+                          {store.tasks[panelId] ? 'Close task' : 'Close terminal'}
                         </button>
                       </div>
                     </div>
@@ -527,7 +526,7 @@ export function TilingLayout() {
           content: () => (
             <NewTaskPanel
               open={store.showNewTaskPanel}
-              onClose={() => withViewTransition(() => toggleNewTaskPanel(false))}
+              onClose={() => withViewTransitionOffBoard(() => toggleNewTaskPanel(false))}
             />
           ),
         };
@@ -720,7 +719,7 @@ export function TilingLayout() {
                     <button
                       class="btn-secondary"
                       type="button"
-                      onClick={() => withViewTransition(() => toggleNewTaskPanel(true))}
+                      onClick={() => withViewTransitionOffBoard(() => toggleNewTaskPanel(true))}
                       style={{ ...emptyStateButtonStyle(), margin: '10px auto' }}
                     >
                       New task

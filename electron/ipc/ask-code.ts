@@ -1,6 +1,7 @@
 import { CONSULT_LIMITS } from '../shared/consult.js';
 import type { ChildProcess } from 'child_process';
 import { spawnTask } from '../task-cpu/controller.js';
+import { trackOwnedProcess, type ProcessOwner } from './process-owners.js';
 import type { BrowserWindow } from 'electron';
 import { validateCommand, ENV_BLOCK_LIST } from './pty.js';
 import { restrictedClaudeLogin } from './claude-login.js';
@@ -52,7 +53,12 @@ interface AskCodeRequest {
   envFile?: string;
   /** Project whose agent env vars apply, as set with `SetProjectAgentEnv`. */
   projectId?: string;
+  /** The task the CLI counts toward in the Resources panel; unset outside a task. */
+  taskId?: string;
 }
+
+const taskOwner = (args: AskCodeRequest): ProcessOwner | undefined =>
+  args.taskId ? { kind: 'task', taskId: args.taskId } : undefined;
 
 const activeRequests = new RequestRegistry<ChildProcess>({
   maxConcurrent: ASK_CODE_MAX_CONCURRENT,
@@ -68,6 +74,8 @@ const consultRequests = new RequestRegistry<ChildProcess>({
 /** One consult run: another agent's question, answered read-only in the caller's worktree. */
 export interface ConsultRun {
   requestId: string;
+  /** The task whose agent asked; the CLI counts toward it in the Resources panel. */
+  taskId: string;
   prompt: string;
   cwd: string;
   provider: 'claude' | 'codex';
@@ -129,8 +137,8 @@ export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
   // Route to MiniMax backend when configured
   if (provider === 'minimax') {
     // It answers from the prompt alone, so a check of the code would be made up.
-    if (args.purpose === 'understand-code')
-      throw new Error('Checking against the code needs Claude Code or Codex as the provider.');
+    if (args.purpose === 'understand-code' || args.purpose === 'tour-code')
+      throw new Error('Reading the code needs Claude Code or Codex as the provider.');
     activeRequests.cancel(requestId);
     askAboutCodeMinimax(win, {
       requestId,
@@ -179,52 +187,57 @@ function askAboutCodeClaude(
   // own settings only.
   const away = !reads && sandboxedWorktreeOf(cwd) !== null;
 
-  const proc = spawnTask(
-    'claude',
-    [
-      '-p',
-      ...(isStructured ? [] : [prompt]),
-      '--output-format',
-      'text',
-      // A consult runs the model the user's own Claude sessions use, unless Project
-      // chat's strategist names one; there is no level to show.
-      ...(consult
-        ? [
-            ...(args.model ? ['--model', args.model] : []),
-            ...(args.effort ? ['--effort', args.effort] : []),
-          ]
-        : [
-            '--model',
-            args.model ?? ASK_CODE_MODELS.claude,
-            // Named even when none is chosen, so the level shown is the one that runs.
-            '--effort',
-            args.effort || ASK_CODE_CLAUDE_EFFORT,
-          ]),
-      // Empty string disables all tool usage for quick Q&A responses. A review
-      // reads callers and tests outside the diff, and a code check the files a
-      // document describes, so they may read but not run or change anything.
-      // Repo text steers what they read, so reads stay in the worktree
-      // (--restricted) and nothing reaches an MCP server.
-      '--tools',
-      reads ? 'Read,Grep,Glob' : '',
-      ...(reads ? ['--restricted', '--strict-mcp-config', ...login.args] : []),
-      ...(away ? ['--setting-sources', 'user', '--strict-mcp-config'] : []),
-      '--no-session-persistence',
-      // A title replaces Claude Code's prompt: appended to it, the repository
-      // context there (status, recent commits) leads Haiku to answer a vague
-      // prompt such as "what should we do next?" instead of naming it. A card
-      // draft runs in whichever project comes first, so that repo stays out of it too.
-      args.purpose === 'task-name' || args.purpose === 'card-layout' || args.purpose === 'resources'
-        ? '--system-prompt'
-        : '--append-system-prompt',
-      askCodeSystemPrompt(args.purpose),
-    ],
-    {
-      cwd: away ? neutralFolder() : cwd,
-      env: away ? { ...login.env, ...neutralFolderEnv() } : login.env,
-      stdio: [isStructured ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-      windowsHide: consult,
-    },
+  const proc = trackOwnedProcess(
+    spawnTask(
+      'claude',
+      [
+        '-p',
+        ...(isStructured ? [] : [prompt]),
+        '--output-format',
+        'text',
+        // A consult runs the model the user's own Claude sessions use, unless Project
+        // chat's strategist names one; there is no level to show.
+        ...(consult
+          ? [
+              ...(args.model ? ['--model', args.model] : []),
+              ...(args.effort ? ['--effort', args.effort] : []),
+            ]
+          : [
+              '--model',
+              args.model ?? ASK_CODE_MODELS.claude,
+              // Named even when none is chosen, so the level shown is the one that runs.
+              '--effort',
+              args.effort || ASK_CODE_CLAUDE_EFFORT,
+            ]),
+        // Empty string disables all tool usage for quick Q&A responses. A review
+        // reads callers and tests outside the diff, and a code check the files a
+        // document describes, so they may read but not run or change anything.
+        // Repo text steers what they read, so reads stay in the worktree
+        // (--restricted) and nothing reaches an MCP server.
+        '--tools',
+        reads ? 'Read,Grep,Glob' : '',
+        ...(reads ? ['--restricted', '--strict-mcp-config', ...login.args] : []),
+        ...(away ? ['--setting-sources', 'user', '--strict-mcp-config'] : []),
+        '--no-session-persistence',
+        // A title replaces Claude Code's prompt: appended to it, the repository
+        // context there (status, recent commits) leads Haiku to answer a vague
+        // prompt such as "what should we do next?" instead of naming it. A card
+        // draft runs in whichever project comes first, so that repo stays out of it too.
+        args.purpose === 'task-name' ||
+        args.purpose === 'card-layout' ||
+        args.purpose === 'resources'
+          ? '--system-prompt'
+          : '--append-system-prompt',
+        askCodeSystemPrompt(args.purpose),
+      ],
+      {
+        cwd: away ? neutralFolder() : cwd,
+        env: away ? { ...login.env, ...neutralFolderEnv() } : login.env,
+        stdio: [isStructured ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+        windowsHide: consult,
+      },
+    ),
+    taskOwner(args),
   );
 
   const session = AskCodeSession.start(
@@ -377,34 +390,37 @@ function askAboutCodeCodex(
   const listed = consult ? [] : listCodexModels();
   const model = consult ? (args.model ?? '') : args.model || defaultCodexModel(listed);
   const effort = consult ? (args.effort ?? '') : args.effort || defaultCodexEffort(model, listed);
-  const proc = spawnTask(
-    'codex',
-    [
-      'exec',
-      '--json',
-      // Codex panes resume the folder's latest session; a consult's must not become it.
-      ...(consult ? ['--ephemeral'] : []),
-      '--sandbox',
-      'read-only',
-      '--skip-git-repo-check',
-      '-c',
-      'mcp_servers={}',
-      '-c',
-      'tools.web_search=false',
-      ...(model ? ['-m', model] : []),
-      // Codex has no effort flag; the config override takes a TOML value.
-      ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []),
-      '-',
-    ],
-    {
-      cwd: away ? neutralFolder() : args.cwd,
-      env: {
-        ...askCodeEnv(args.envFile, args.projectId),
-        ...(away ? neutralFolderEnv() : {}),
+  const proc = trackOwnedProcess(
+    spawnTask(
+      'codex',
+      [
+        'exec',
+        '--json',
+        // Codex panes resume the folder's latest session; a consult's must not become it.
+        ...(consult ? ['--ephemeral'] : []),
+        '--sandbox',
+        'read-only',
+        '--skip-git-repo-check',
+        '-c',
+        'mcp_servers={}',
+        '-c',
+        'tools.web_search=false',
+        ...(model ? ['-m', model] : []),
+        // Codex has no effort flag; the config override takes a TOML value.
+        ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []),
+        '-',
+      ],
+      {
+        cwd: away ? neutralFolder() : args.cwd,
+        env: {
+          ...askCodeEnv(args.envFile, args.projectId),
+          ...(away ? neutralFolderEnv() : {}),
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: consult,
       },
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: consult,
-    },
+    ),
+    taskOwner(args),
   );
 
   const session = AskCodeSession.start(
