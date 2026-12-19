@@ -10,6 +10,7 @@ import { ChatScroll } from './ChatScroll';
 import { Composer, type ChatHistoryEntry } from './Composer';
 import { createComposer } from './composer-state';
 import { composerMemoryFor } from './composer-memory';
+import { containSelection } from './contain-selection';
 import { enableCopyOnSelect } from './copy-on-select';
 import { ChatFilesContext, linkedFile } from './chat-markdown';
 import type { ChatFiles } from '../../lib/chat-file-lookup';
@@ -249,7 +250,9 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
 export function ChatView(props: ChatProps) {
   let root: HTMLDivElement | undefined;
   onMount(() => {
-    if (root) onCleanup(enableCopyOnSelect(root));
+    if (!root) return;
+    onCleanup(containSelection(root));
+    onCleanup(enableCopyOnSelect(root));
   });
   // Keyed on the thread alone, so frames within one conversation never remount it.
   const thread = createMemo(() => ({ id: props.state.threadId ?? '' }), undefined, {

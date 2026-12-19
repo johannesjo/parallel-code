@@ -1,6 +1,6 @@
 import { warn, errMessage } from '../../lib/log';
 
-const EDITABLE = 'textarea, input, [contenteditable="true"]';
+export const EDITABLE = 'textarea, input, [contenteditable="true"]';
 
 /**
  * Put a finished selection on the clipboard the way a terminal does. The chat log
@@ -10,12 +10,8 @@ const EDITABLE = 'textarea, input, [contenteditable="true"]';
  * Returns a teardown function.
  */
 export function enableCopyOnSelect(root: HTMLElement): () => void {
-  const onMouseUp = (event: Event) => {
-    const target = event.target;
-    // Selecting inside the composer usually precedes replacing or cutting that
-    // draft, so leave whatever the user is about to paste on the clipboard.
-    if (target instanceof Element && target.closest(EDITABLE)) return;
-    // A drag that started elsewhere can end over the log; that selection is not ours.
+  const onMouseUp = () => {
+    disarm();
     const selection = document.getSelection();
     if (!selection?.anchorNode || !root.contains(selection.anchorNode)) return;
     const text = selection.toString();
@@ -24,6 +20,24 @@ export function enableCopyOnSelect(root: HTMLElement): () => void {
       warn('chat', 'Copy on select failed', { error: errMessage(err) });
     });
   };
-  root.addEventListener('mouseup', onMouseUp);
-  return () => root.removeEventListener('mouseup', onMouseUp);
+  const disarm = () => {
+    window.removeEventListener('mouseup', onMouseUp);
+    window.removeEventListener('dragstart', disarm);
+  };
+  // A drag belongs to where it started, and can end anywhere in the window.
+  const onMouseDown = (event: Event) => {
+    disarm();
+    const target = event.target;
+    // Selecting inside the composer usually precedes replacing or cutting that
+    // draft, so leave whatever the user is about to paste on the clipboard.
+    if (target instanceof Element && target.closest(EDITABLE)) return;
+    window.addEventListener('mouseup', onMouseUp);
+    // Dragging selected text or a link ends without a mouseup, so a later one is not ours.
+    window.addEventListener('dragstart', disarm);
+  };
+  root.addEventListener('mousedown', onMouseDown);
+  return () => {
+    root.removeEventListener('mousedown', onMouseDown);
+    disarm();
+  };
 }

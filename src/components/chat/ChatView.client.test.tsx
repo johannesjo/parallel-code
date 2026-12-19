@@ -2052,6 +2052,33 @@ it('folds the narration between tool calls of a quiet chat behind its call count
   expect(container.querySelectorAll('.chat-transcript > .chat-answer')).toHaveLength(3);
 });
 
+it('keeps a selection dragged out of the transcript inside it', () => {
+  const scroller = container.querySelector('.chat-scroll');
+  const extend = vi.fn();
+  // happy-dom has no caret lookup or mouse selection, so both are faked.
+  const caret = { offsetNode: scroller, offset: 0 };
+  Object.defineProperty(document, 'caretPositionFromPoint', {
+    value: () => caret,
+    configurable: true,
+  });
+  const selection = vi.spyOn(document, 'getSelection').mockReturnValue({
+    anchorNode: scroller,
+    focusNode: document.body,
+    focusOffset: 0,
+    extend,
+    toString: () => '',
+  } as unknown as Selection);
+  try {
+    scroller?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, buttons: 1 }));
+    scroller?.dispatchEvent(new Event('selectstart', { bubbles: true }));
+    document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    expect(extend).toHaveBeenCalledWith(scroller, 0);
+  } finally {
+    selection.mockRestore();
+    Reflect.deleteProperty(document, 'caretPositionFromPoint');
+  }
+});
+
 it('leaves a settled, highlighted answer alone while the agent works on', async () => {
   const answer = { id: 'a', kind: 'assistant' as const, text: 'Run:\n\n```ts\nconst a = 1;\n```' };
   await update({ state: { ...props.state, items: [...props.state.items, answer] } });
