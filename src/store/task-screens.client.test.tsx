@@ -18,7 +18,7 @@ vi.mock('./task-review', () => ({ openTaskReview: vi.fn() }));
 
 import { IPC } from '../../electron/ipc/channels';
 import { ScreensFollowUp } from '../components/ScreensSection';
-import { setStore } from './core';
+import { setStore, store } from './core';
 import { showNotification } from './notification';
 import type { AgentDef } from '../ipc/types';
 import type { Task } from './types';
@@ -79,20 +79,38 @@ beforeEach(() => {
   });
 });
 
+const t1 = () => store.tasks.t1 as Task;
+
 describe('canCaptureScreens', () => {
   it('is offered only when Claude Code is installed', () => {
     setStore('availableAgents', [{ id: 'codex', command: 'codex', available: true } as AgentDef]);
-    expect(canCaptureScreens()).toBe(false);
+    expect(canCaptureScreens(t1())).toBe(false);
     setStore('availableAgents', [
       { id: 'claude-code', command: 'claude', available: false } as AgentDef,
     ]);
-    expect(canCaptureScreens()).toBe(false);
+    expect(canCaptureScreens(t1())).toBe(false);
     setStore('availableAgents', [{ id: 'claude-code', command: 'claude' } as AgentDef]);
-    expect(canCaptureScreens()).toBe(true);
+    expect(canCaptureScreens(t1())).toBe(true);
+  });
+
+  it('is not offered for a Docker task, or a sub-task of a Docker coordinator', () => {
+    setStore('availableAgents', [{ id: 'claude-code', command: 'claude' } as AgentDef]);
+    setStore('tasks', 't1', 'dockerMode', true);
+    expect(canCaptureScreens(t1())).toBe(false);
+    setStore('tasks', 'c1', { id: 'c1', dockerMode: true } as unknown as Task);
+    setStore('tasks', 't1', { dockerMode: undefined, coordinatedBy: 'c1' });
+    expect(canCaptureScreens(t1())).toBe(false);
   });
 });
 
 describe('captureTaskScreens', () => {
+  it('starts nothing for a Docker task', async () => {
+    setStore('tasks', 't1', 'dockerMode', true);
+    await captureTaskScreens('t1');
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(taskScreens('t1')).toBeUndefined();
+  });
+
   it('shows the shots side by side once the run returns', async () => {
     mockInvoke.mockResolvedValue({
       shots: [{ label: 'Login page', before: image('a.png'), after: image('b.png') }],

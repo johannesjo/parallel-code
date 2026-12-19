@@ -54,7 +54,7 @@ export function ModelRows(props: ModelRowsProps) {
                     // composer and drop the instruction with it.
                     if (e.key !== 'Escape') return;
                     e.stopPropagation();
-                    e.currentTarget.blur();
+                    if (!e.isComposing) e.currentTarget.blur();
                   }}
                 />
                 <datalist id={listId}>

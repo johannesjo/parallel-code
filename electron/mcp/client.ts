@@ -12,6 +12,7 @@ import type { GitHubCustomList } from '../shared/github-list.js';
 import type { TaskSuggestionRequest, TaskSuggestionResult } from '../shared/task-suggestion.js';
 import type { VisualizationOffer, VisualizationOfferResult } from '../shared/visualization.js';
 import type { FinishRequestInput, FinishRequestResult } from '../shared/finish-request.js';
+import type { AgentMemoryEntry, MemoryProposalInput } from '../shared/memory.js';
 import type { ReasoningDocument } from '../shared/reasoning.js';
 import type { ReasoningUpdate } from '../shared/reasoning-state.js';
 import { randomUUID } from 'crypto';
@@ -276,6 +277,11 @@ export class MCPClient {
     );
   }
 
+  /** Start, read or cancel a consult; the server ties it to this session's own agent. */
+  async consult(taskId: string, body: Record<string, unknown>): Promise<unknown> {
+    return this.taskOwnerRequest('POST', `/api/consults/${encodeURIComponent(taskId)}`, body);
+  }
+
   async requestFinish(taskId: string, input: FinishRequestInput): Promise<FinishRequestResult> {
     return this.taskOwnerRequest(
       'POST',
@@ -289,6 +295,34 @@ export class MCPClient {
     list: GitHubCustomList,
   ): Promise<{ ok: true; name: string }> {
     return this.taskOwnerRequest('POST', `/api/github-lists/${encodeURIComponent(taskId)}`, list);
+  }
+
+  async readMemory(taskId: string): Promise<{ entries: AgentMemoryEntry[] }> {
+    const result = await this.taskOwnerRequest<{ entries?: unknown }>(
+      'GET',
+      `/api/memory/${encodeURIComponent(taskId)}`,
+    );
+    if (!Array.isArray(result?.entries)) throw new Error('The app sent no memory entries.');
+    return { entries: result.entries as AgentMemoryEntry[] };
+  }
+
+  async proposeMemory(taskId: string, input: MemoryProposalInput): Promise<unknown> {
+    return this.taskOwnerRequest('POST', `/api/memory/${encodeURIComponent(taskId)}`, input);
+  }
+
+  // POST although both only read: the query and the id travel in the body, as JSON.
+  async searchLibrary(taskId: string, input: { query: string; limit: number }): Promise<unknown> {
+    return this.taskOwnerRequest('POST', `/api/library/${encodeURIComponent(taskId)}`, {
+      action: 'search',
+      ...input,
+    });
+  }
+
+  async readLibrary(taskId: string, id: string): Promise<unknown> {
+    return this.taskOwnerRequest('POST', `/api/library/${encodeURIComponent(taskId)}`, {
+      action: 'read',
+      id,
+    });
   }
 
   async signalDone(taskId: string, input: SignalDoneInput): Promise<SignalDoneResult> {

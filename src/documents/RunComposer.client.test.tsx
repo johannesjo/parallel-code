@@ -4,7 +4,7 @@ import { setStore } from '../store/core';
 import { RunComposer } from './RunComposer';
 import type { DocumentBlock } from './markdown-blocks';
 import { setDocumentComposerDraft, dispatchDocumentRun, type DocumentSelection } from './store';
-import { sendToDocumentAgent } from './agent-task';
+import { sendToDocumentTask } from './document-task';
 
 // The composer reads the open project from the store; pin it without opening a workspace.
 vi.mock('./store', async (importOriginal) => {
@@ -18,8 +18,9 @@ vi.mock('./store', async (importOriginal) => {
   };
 });
 
-vi.mock('./agent-task', () => ({
-  sendToDocumentAgent: vi.fn(() => Promise.resolve()),
+vi.mock('./document-task', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./document-task')>()),
+  sendToDocumentTask: vi.fn(() => Promise.resolve()),
 }));
 
 const disposers: Array<() => void> = [];
@@ -92,11 +93,6 @@ function click(host: HTMLElement, label: string, group?: string) {
   return target;
 }
 
-function directEditing(host: HTMLElement) {
-  if (!host.querySelector('details')?.open) toggleOptions(host);
-  click(host, 'Apply directly', 'After rewriting');
-}
-
 function toggleOptions(host: HTMLElement) {
   const summary = host.querySelector('details > summary');
   if (!(summary instanceof HTMLElement)) throw new Error('No Options disclosure');
@@ -118,20 +114,6 @@ function type(host: HTMLElement, text: string) {
 }
 
 describe('RunComposer', () => {
-  it('keeps Apply directly disabled while no agent is installed', () => {
-    const host = mount(passage);
-    directEditing(host);
-    type(host, 'Tighten this.');
-    const send = primaryAction(host);
-
-    expect(send.textContent?.trim()).toBe('Apply directly');
-    expect(send.disabled).toBe(true);
-    expect(send.title).toBe('No agent is installed.');
-
-    setStore('availableAgents', [agentDef('codex', 'Codex')]);
-    expect(send.title).toBe('');
-  });
-
   it('starts with a scoped proposal and keeps rewrite settings inside collapsed Options', () => {
     const host = mount(passage);
     expect(host.querySelector('.docws-composer-title')?.textContent).toBe('Rewrite “Title”');
@@ -144,7 +126,8 @@ describe('RunComposer', () => {
     const options = host.querySelector('details');
     expect(options?.open).toBe(false);
     expect(options?.querySelector('summary')?.textContent).toBe('Options');
-    expect(options?.querySelector('[aria-label="After rewriting"]')).not.toBeNull();
+    // Rewrites are always reviewed first: there is no direct-apply switch.
+    expect(options?.querySelector('[aria-label="After rewriting"]')).toBeNull();
     expect(options?.querySelector('[aria-label="Proposals"]')).not.toBeNull();
     expect(options?.querySelector('label select')).not.toBeNull();
     expect(options?.querySelector(':scope > details > summary')?.textContent).toBe(
@@ -153,20 +136,7 @@ describe('RunComposer', () => {
 
     toggleOptions(host);
     expect(options?.open).toBe(true);
-    const review = click(host, 'Review first', 'After rewriting');
-    expect(review.getAttribute('aria-pressed')).toBe('true');
     type(host, 'Tighten this.');
-    directEditing(host);
-    expect(primaryAction(host).textContent?.trim()).toBe('Apply directly');
-    expect(host.textContent).toContain('Edits the document directly.');
-    expect(host.querySelector('[aria-label="Proposals"]')).toBeNull();
-    expect(options?.open).toBe(true);
-
-    toggleOptions(host);
-    expect(options?.open).toBe(false);
-    expect(primaryAction(host).textContent?.trim()).toBe('Apply directly');
-    toggleOptions(host);
-    click(host, 'Review first', 'After rewriting');
     expect(primaryAction(host).textContent?.trim()).toBe('Generate proposal');
     expect(host.querySelector('textarea')?.value).toBe('Tighten this.');
   });
@@ -177,31 +147,6 @@ describe('RunComposer', () => {
     toggleOptions(host);
     click(host, '2', 'Proposals');
     expect(host.querySelector('.docws-proposal-count')?.textContent).toBe('2 of 6 candidates');
-  });
-
-  it('sends to the interactive agent on Apply directly and Enter', async () => {
-    setStore('projects', [
-      {
-        id: 'docs',
-        name: 'Docs',
-        path: '/docs',
-        color: '',
-        kind: 'document',
-        documentPath: 'a.md',
-      },
-    ]);
-    setStore('availableAgents', [agentDef('claude-code', 'Claude Code')]);
-    const host = mount(passage);
-    directEditing(host);
-    const box = type(host, 'Tighten this.');
-    primaryAction(host).click();
-    await vi.waitFor(() => expect(sendToDocumentAgent).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(sendToDocumentAgent).mock.calls[0][1]).toContain('Tighten this.');
-    expect(dispatchDocumentRun).not.toHaveBeenCalled();
-
-    type(host, 'Again.');
-    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    await vi.waitFor(() => expect(sendToDocumentAgent).toHaveBeenCalledTimes(2));
   });
 
   it('starts a multi-candidate run when reviewing first with two alternatives', async () => {
@@ -229,7 +174,7 @@ describe('RunComposer', () => {
     await vi.waitFor(() => expect(dispatchDocumentRun).toHaveBeenCalledTimes(1));
     const picks = vi.mocked(dispatchDocumentRun).mock.calls[0][1];
     expect(picks.reduce((n, p) => n + p.count, 0)).toBe(2);
-    expect(sendToDocumentAgent).not.toHaveBeenCalled();
+    expect(sendToDocumentTask).not.toHaveBeenCalled();
   });
 
   it('acts on the whole document when nothing is picked and keeps notes to passages', () => {

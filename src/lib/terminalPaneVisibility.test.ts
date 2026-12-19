@@ -32,24 +32,18 @@ describe('isTerminalPaneOnScreen', () => {
     ).toBe(true);
   });
 
+  it('a borrowed terminal stays on screen, but never when its pane is closed', () => {
+    const hidden = { ...base, focusMode: true, activeTaskId: 't2', workspaceCovered: true };
+    expect(isTerminalPaneOnScreen(hidden)).toBe(false);
+    expect(isTerminalPaneOnScreen({ ...hidden, borrowed: true })).toBe(true);
+    expect(isTerminalPaneOnScreen({ ...hidden, borrowed: true, paneVisible: false })).toBe(false);
+  });
+
   it('a covered workspace hides every task pane, even the focused one', () => {
     expect(isTerminalPaneOnScreen({ ...base, workspaceCovered: true })).toBe(false);
     expect(isTerminalPaneOnScreen({ ...base, workspaceCovered: true, focusMode: true })).toBe(
       false,
     );
-    expect(isTerminalPaneOnScreen({ ...base, workspaceCovered: true, standalone: true })).toBe(
-      true,
-    );
-  });
-
-  it('a standalone pane (arena overlay) ignores task-level focus and tiling state', () => {
-    expect(
-      isTerminalPaneOnScreen({ ...base, standalone: true, focusMode: true, activeTaskId: 'other' }),
-    ).toBe(true);
-    expect(
-      isTerminalPaneOnScreen({ ...base, standalone: true, viewportVisibility: 'offscreen-left' }),
-    ).toBe(true);
-    expect(isTerminalPaneOnScreen({ ...base, standalone: true, paneVisible: false })).toBe(false);
   });
 
   it('a hidden tab pane is off screen even when its task is visible', () => {

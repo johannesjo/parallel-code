@@ -7,9 +7,11 @@ import { invoke } from '../lib/ipc';
 import { renderMermaidIn } from '../lib/mermaid';
 import { openFileInEditor } from '../lib/shell';
 import { showNotification } from '../store/store';
+import * as storeModule from '../store/store';
 import { GIST_LABEL } from '../lib/understanding-tour';
 import { UnderstandingTourDialog } from './UnderstandingTourDialog';
 import { UnderstandButton } from './understanding/UnderstandButton';
+import { tabTo } from './understanding/hint-test-helpers';
 
 const channels = vi.hoisted(
   () =>
@@ -30,12 +32,18 @@ vi.mock('../lib/ipc', () => ({
 }));
 vi.mock('../store/store', async () => {
   const { createStore } = await import('solid-js/store');
-  const [store] = createStore({
+  const [store, setStore] = createStore({
     askCodeProvider: 'minimax',
     agentEnvFiles: {},
     editorCommand: 'code',
+    voiceToursEnabled: false,
+    voiceSpeed: 1,
   });
-  return { store, showNotification: vi.fn() };
+  return {
+    store,
+    showNotification: vi.fn(),
+    setVoiceToursEnabled: (enabled: boolean) => setStore('voiceToursEnabled', enabled),
+  };
 });
 vi.mock('../lib/mermaid', () => ({ renderMermaidIn: vi.fn() }));
 vi.mock('../lib/shell', () => ({ openFileInEditor: vi.fn(() => Promise.resolve()) }));
@@ -1137,6 +1145,110 @@ describe('UnderstandingTourDialog', () => {
   });
 });
 
+describe('narration', () => {
+  // Added by the store mock above; the real store sets the flag through Settings.
+  const setVoiceToursEnabled = (
+    storeModule as unknown as { setVoiceToursEnabled: (on: boolean) => void }
+  ).setVoiceToursEnabled;
+  const spoken = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([channel]) => channel === IPC.VoiceSpeak)
+      .map(([, args]) => (args as { text: string }).text);
+  const FILE_INPUT = {
+    kind: 'file',
+    taskName: 'Task',
+    worktreePath: '/repo',
+    filePath: 'src/a.ts',
+  } as const;
+  function voiceReady(state = 'ready') {
+    setVoiceToursEnabled(true);
+    vi.mocked(invoke).mockImplementation(((channel: IPC) =>
+      Promise.resolve(
+        {
+          [IPC.VoiceStatus]: { state, downloadedBytes: 0, totalBytes: 114_000_000 },
+          [IPC.VoiceSpeak]: { samples: new Float32Array(), sampleRate: 22_050 },
+          [IPC.ReadFileTourContext]: {
+            filePath: 'src/a.ts',
+            files: [{ path: 'src/a.ts', content: 'export const a = 1;', truncated: false }],
+            omitted: [],
+          },
+        }[channel as string],
+      )) as typeof invoke);
+    disposers.push(() => setVoiceToursEnabled(false));
+  }
+  async function mountFileTour() {
+    const mounted = mount();
+    void mounted.tour.generate(FILE_INPUT);
+    await flush();
+    channels[0].onmessage?.({ type: 'chunk', text: TOUR_JSON });
+    channels[0].onmessage?.({ type: 'done', exitCode: 0 });
+    await flush();
+    return mounted;
+  }
+  const filePrompt = () =>
+    String(
+      vi.mocked(invoke).mock.calls.find(([channel]) => channel === IPC.AskAboutCode)?.[1]?.prompt,
+    );
+
+  it('offers no Play and asks for no spoken script while voice tours are off', async () => {
+    vi.mocked(invoke).mockImplementation(((channel: IPC) =>
+      Promise.resolve(
+        channel === IPC.ReadFileTourContext
+          ? { filePath: 'src/a.ts', files: [], omitted: [] }
+          : undefined,
+      )) as typeof invoke);
+    await mountFileTour();
+    expect(() => iconButton('Play narration')).toThrow();
+    expect(filePrompt()).not.toContain('"say"');
+  });
+
+  it('asks a file tour for a spoken script, reads each card aloud and moves on', async () => {
+    voiceReady();
+    await mountFileTour();
+    expect(filePrompt()).toContain('Give every card a "say"');
+    clickIcon('Play narration');
+    await vi.waitFor(() => expect(spoken()).toEqual(['Gist title.', 'Body text.']));
+    expect(iconButton('Pause narration')).toBeTruthy();
+    await vi.waitFor(() => expect(currentTitle()).toBe('First card'), { timeout: 3_000 });
+    await vi.waitFor(() => expect(spoken()).toContain('First card.'));
+  });
+
+  it('plays and pauses with P', async () => {
+    voiceReady();
+    await mountWithTour();
+    const press = () =>
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'p', bubbles: true }),
+      );
+    press();
+    await vi.waitFor(() => expect(iconButton('Pause narration')).toBeTruthy());
+    press();
+    expect(iconButton('Play narration')).toBeTruthy();
+  });
+
+  it('types P into the Ask field instead of playing, and pauses when the reader starts typing', async () => {
+    voiceReady();
+    await mountWithTour();
+    clickIcon('Play narration');
+    await vi.waitFor(() => expect(iconButton('Pause narration')).toBeTruthy());
+    askInput().focus();
+    expect(iconButton('Play narration')).toBeTruthy();
+    askInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true }));
+    expect(iconButton('Play narration')).toBeTruthy();
+  });
+
+  it('offers the one-time download when the voice is missing', async () => {
+    voiceReady('missing');
+    await mountWithTour();
+    clickIcon('Play narration');
+    await vi.waitFor(() =>
+      expect(panel().textContent).toContain('Voice needs a one-time download (114 MB).'),
+    );
+    expect(spoken()).toEqual([]);
+  });
+});
+
 describe('UnderstandButton', () => {
   function mountButton() {
     const host = document.createElement('div');
@@ -1202,7 +1314,7 @@ describe('UnderstandButton', () => {
     expect(button.querySelector('.inline-spinner')).not.toBeNull();
     // One line only: the phase and elapsed time live in the hint.
     expect(button.textContent).toContain('Understand');
-    button.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    tabTo(button);
     const hint = () => document.querySelector('[role="tooltip"]')?.textContent ?? '';
     expect(hint()).toContain('Waiting for provider');
     expect(hint()).toContain('Click to cancel.');

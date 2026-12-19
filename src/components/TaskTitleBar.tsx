@@ -1,5 +1,5 @@
-import { For, Show, createSignal, onCleanup, onMount } from 'solid-js';
-import { Dynamic, Portal } from 'solid-js/web';
+import { Show, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import {
   store,
   reorderTaskInTileOrder,
@@ -15,73 +15,34 @@ import {
 } from '../store/store';
 import { EditableText, type EditableTextHandle } from './EditableText';
 import { IconButton } from './IconButton';
-import { MoreMenu } from './chat/MoreMenu';
 import { StatusDot, getDotTooltip } from './StatusDot';
-import {
-  CheckCircleIcon,
-  ClockIcon,
-  CloseIcon,
-  CollapseAltIcon,
-  GitPullRequestIcon,
-  ImageIcon,
-  PanelRightIcon,
-  ReviewIcon,
-  TourIcon,
-} from './icons';
-import {
-  finishReports,
-  finishReportsTitle,
-  type FinishReportKind,
-  type FinishReportsInput,
-} from '../lib/finish-reports';
-import { taskScreens } from '../store/task-screens';
+import { CloseIcon, CollapseAltIcon, PanelRightIcon } from './icons';
 import { withViewTransition } from '../lib/viewTransition';
 import { handleDragReorder } from '../lib/dragReorder';
 import { computeTileOrder } from '../store/sidebar-order';
 import { displayTaskNameFromPrompt, shouldUsePromptDerivedTaskName } from '../lib/clean-task-name';
-import { taskConfidence } from '../store/confidence';
 import type { Task } from '../store/types';
-import { isLandedTaskState } from '../store/landing';
-import { laterMenuItems } from './task-later-menu';
-import { taskPrs } from '../store/task-prs';
-import { shortcutHint } from '../store/keybindings';
-import { oneClickPrStep } from './one-click-pr';
 
 interface TaskTitleBarProps {
   task: Task;
   isActive: boolean;
   onClose: () => void;
-  /** Opens the finish dialog: evidence, tour, then merge or push. */
-  onFinish: () => void;
-  /** Creates a draft PR in one click. */
-  onCreatePr: () => void;
-  pushing: boolean;
-  pushSuccess: boolean;
-  /** The ready change tour, if one was generated for the whole task. */
-  tour?: FinishReportsInput['tour'];
+  /** The task's decisions (`TaskActions`), when the header has no card row to hold them. */
+  taskActions?: JSX.Element;
+  /** A push in progress or just done keeps the actions visible in every column. */
+  actionsPinned: boolean;
+  /** The column is wide enough for the branch bar to sit in this row's slot. */
+  oneRow: boolean;
   onTitleEditRef: (h: EditableTextHandle) => void;
 }
 
 export function TaskTitleBar(props: TaskTitleBarProps) {
   // The board covers focus mode; from its side panel the button enters it.
   const focusShown = () => store.focusMode && !store.boardView;
-  const isLandedTask = () => isLandedTaskState(props.task.landingState);
-  const canFinish = () => props.task.gitIsolation === 'worktree' && !isLandedTask();
-  // Only in the header once there are commits to propose: uncommitted work
-  // alone would open an empty PR, though the menu and shortcut still offer it.
-  // Any open PR, including one in a nested repository, takes its place; the
-  // branch bar links it. It stays put during a push so the header never jumps.
-  const canCreatePr = () =>
-    canFinish() &&
-    taskPrs(props.task).length === 0 &&
-    !!store.taskGitStatus[props.task.id]?.has_committed_changes;
-  const prStep = () => oneClickPrStep(props.task.id);
-  const createPrTitle = () => {
-    const step = prStep();
-    if (step === 'pushing') return 'Pushing the branch and drafting the description…';
-    if (step === 'creating') return 'Creating the pull request…';
-    if (step) return 'Checking GitHub…';
-    return `Push, draft a description and open a draft pull request into ${props.task.baseBranch ?? 'base'}${shortcutHint('app.task.createPr')}`;
+  // The title first: a one-row header can cut it to about 25 characters.
+  const titleTooltip = () => {
+    const prompt = props.task.savedInitialPrompt?.trim();
+    return prompt && prompt !== titleLabel() ? `${titleLabel()}\n\n${prompt}` : titleLabel();
   };
   const titleLabel = () => {
     const initialPrompt = props.task.savedInitialPrompt?.trim();
@@ -96,53 +57,6 @@ export function TaskTitleBar(props: TaskTitleBarProps) {
       return props.task.name;
     }
     return displayTaskNameFromPrompt(initialPrompt) || props.task.name;
-  };
-  // Reports for older code still show, dimmed and named as out of date, so they are not mistaken for current ones.
-  const reports = () => {
-    const screens = taskScreens(props.task.id);
-    return finishReports({
-      confidence: taskConfidence(props.task),
-      tour: props.tour,
-      codeFingerprint: props.task.codeFingerprint,
-      ...(screens?.state === 'done' && {
-        screens: {
-          headSha: screens.headSha,
-          capturedAt: screens.capturedAt,
-          fingerprint: screens.fingerprint,
-          count: screens.shots.length,
-        },
-      }),
-      headSha: store.taskGitStatus[props.task.id]?.head_sha,
-    });
-  };
-  // Reports run in the background after Finish closes; the button shows they are still coming.
-  const generating = () =>
-    [
-      props.task.reviewStatus?.state === 'running' && 'Review',
-      taskScreens(props.task.id)?.state === 'running' && 'Before & after',
-    ].filter((label): label is string => !!label);
-  const finishTitle = () => {
-    const base = props.task.baseBranch ?? 'base';
-    return props.pushing
-      ? 'Pushing… (open to see output)'
-      : finishReportsTitle(
-          `Finish: merge into ${base} (locally or via PR) or push`,
-          reports(),
-          generating(),
-        );
-  };
-  const finishLabel = () => {
-    const named = (outdated: boolean) =>
-      reports()
-        .filter((report) => report.outdated === outdated)
-        .map((report) => report.label)
-        .join(', ');
-    const parts = [
-      named(false) && `current: ${named(false)}`,
-      named(true) && `out of date: ${named(true)}`,
-      generating().length && `generating: ${generating().join(', ')}`,
-    ].filter(Boolean);
-    return !props.pushing && parts.length ? `Finish, ${parts.join('; ')}` : undefined;
   };
 
   // The actions overlay the title's end so inactive columns can show the whole
@@ -161,6 +75,9 @@ export function TaskTitleBar(props: TaskTitleBarProps) {
   });
 
   function handleTitleMouseDown(e: MouseEvent) {
+    // The branch bar is no handle in its own row, so it is none here either:
+    // a press between its controls must not drag the column.
+    if (e.target instanceof Element && e.target.closest('.task-title-branch-slot')) return;
     handleDragReorder(e, {
       itemId: props.task.id,
       getTaskOrder: () => computeTileOrder(),
@@ -174,8 +91,8 @@ export function TaskTitleBar(props: TaskTitleBarProps) {
       ref={barRef}
       class="task-title-bar"
       data-active={props.isActive}
-      // A push in progress or just done stays visible in every column.
-      data-actions-pinned={props.pushing || props.pushSuccess}
+      data-actions-pinned={props.actionsPinned}
+      data-one-row={props.oneRow ? 'true' : undefined}
       onMouseDown={handleTitleMouseDown}
     >
       <TaskStatusGlyph taskId={props.task.id} />
@@ -183,88 +100,14 @@ export function TaskTitleBar(props: TaskTitleBarProps) {
         value={titleLabel()}
         onCommit={(v) => updateTaskName(props.task.id, v)}
         class="editable-text"
-        title={props.task.savedInitialPrompt || titleLabel()}
+        title={titleTooltip()}
         ref={(h) => props.onTitleEditRef(h)}
       />
+      {/* Holds the branch bar while the header is one row. The task panel moves
+          the bar in and out by hand, so a width change never remounts it. */}
+      <div class="task-title-branch-slot" />
       <div ref={actionsRef} class="task-title-actions">
-        <div class="task-action-group" role="group" aria-label="Task actions">
-          <Show when={canCreatePr()}>
-            <button
-              type="button"
-              class="task-finish-btn task-create-pr-btn"
-              title={createPrTitle()}
-              // Narrow columns drop the visible label; the name stays.
-              aria-label="Create PR"
-              aria-busy={!!prStep()}
-              // Not `disabled`: that would drop keyboard focus from the button just pressed.
-              aria-disabled={!!prStep()}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (!prStep()) props.onCreatePr();
-              }}
-            >
-              {/* Sized like the icon, so the button keeps its width while it works. */}
-              <Show when={prStep()} fallback={<GitPullRequestIcon size={14} />}>
-                <span
-                  class="inline-spinner"
-                  aria-hidden="true"
-                  style={{ width: '14px', height: '14px' }}
-                />
-              </Show>
-              <span class="task-create-pr-label">Create PR</span>
-            </button>
-          </Show>
-          <Show when={canFinish()}>
-            <button
-              type="button"
-              class="task-finish-btn"
-              data-state={props.pushing ? 'pushing' : props.pushSuccess ? 'pushed' : undefined}
-              title={finishTitle()}
-              // The report icons are hidden from screen readers; their names are here instead.
-              aria-label={finishLabel()}
-              onClick={(e) => {
-                e.stopPropagation();
-                props.onFinish();
-              }}
-            >
-              <Show
-                when={!props.pushing}
-                fallback={
-                  <span
-                    class="inline-spinner"
-                    aria-hidden="true"
-                    style={{ width: '12px', height: '12px' }}
-                  />
-                }
-              >
-                <CheckCircleIcon size={14} />
-              </Show>
-              {props.pushing ? 'Pushing…' : props.pushSuccess ? 'Pushed' : 'Finish'}
-              <Show when={!props.pushing && (reports().length > 0 || generating().length > 0)}>
-                <span class="task-finish-reports" aria-hidden="true">
-                  <For each={reports()}>
-                    {(report) => (
-                      <Dynamic
-                        component={REPORT_ICONS[report.kind]}
-                        size={11}
-                        class={report.outdated ? 'task-finish-report-outdated' : undefined}
-                      />
-                    )}
-                  </For>
-                  <Show when={generating().length > 0}>
-                    <span class="inline-spinner task-finish-generating" />
-                  </Show>
-                </span>
-              </Show>
-            </button>
-          </Show>
-          <MoreMenu
-            label="Later"
-            icon={<ClockIcon size={14} />}
-            class="task-finish-btn"
-            items={laterMenuItems(props.task)}
-          />
-        </div>
+        {props.taskActions}
         <div class="task-action-group" role="group" aria-label="View actions">
           <IconButton
             icon={<PanelRightIcon />}
@@ -311,12 +154,6 @@ function hintPosition(rect: DOMRect): Record<string, string> {
   }
   return { left: `${rect.left}px`, bottom: `${window.innerHeight - rect.top + HINT_GAP}px` };
 }
-
-const REPORT_ICONS: Record<FinishReportKind, typeof ReviewIcon> = {
-  review: ReviewIcon,
-  tour: TourIcon,
-  screens: ImageIcon,
-};
 
 /**
  * The header shows the status as an icon only; hovering it names the state at

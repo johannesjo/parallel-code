@@ -6,6 +6,7 @@ import {
 } from '../../lib/create-understanding-tour';
 import { UnderstandButton, tourButtonStyle } from './UnderstandButton';
 import { tourHintText } from './TourHint';
+import { tabTo } from './hint-test-helpers';
 
 vi.mock('../../lib/ipc', () => ({ invoke: vi.fn() }));
 
@@ -23,7 +24,7 @@ function mount(overrides: Partial<UnderstandingTourController> = {}, onClick = v
     render(
       () => (
         <UnderstandButton
-          label="Take Tour"
+          label="Take tour"
           tour={{ ...createUnderstandingTour(), ...overrides }}
           kind="plan"
           subject="docs/plan.md"
@@ -45,7 +46,7 @@ describe('UnderstandButton hint', () => {
     const { button } = mount();
     expect(hint()).toBeNull();
 
-    button.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    tabTo(button);
     const shown = hint();
     expect(shown?.textContent).toContain('Guided tour of this plan');
     expect(shown?.textContent).toContain('docs/plan.md');
@@ -53,14 +54,14 @@ describe('UnderstandButton hint', () => {
     expect(shown?.textContent).toContain('Uses: Claude Code');
     expect(button.getAttribute('aria-describedby')).toBe(shown?.id);
 
-    button.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    button.blur();
     expect(hint()).toBeNull();
     expect(button.getAttribute('aria-describedby')).toBeNull();
   });
 
   it('follows the button state while open', () => {
     const { button } = mount({ isReady: () => true });
-    button.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    tabTo(button);
     expect(hint()?.textContent).toContain('Click to open it.');
     expect(hint()?.textContent).not.toContain('Uses:');
   });
@@ -74,7 +75,7 @@ describe('UnderstandButton split chrome', () => {
       render(
         () => (
           <UnderstandButton
-            label="Take Tour"
+            label="Take tour"
             tour={createUnderstandingTour()}
             kind="plan"
             subject="docs/plan.md"

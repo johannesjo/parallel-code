@@ -6,6 +6,7 @@
  * with "Merge when ready", by itself. Merging lives in `components/finish-request-merge.ts`.
  */
 
+import { batch } from 'solid-js';
 import { produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
 import {
@@ -24,6 +25,7 @@ import { invoke } from '../lib/ipc';
 import { warn as logWarn } from '../lib/log';
 import { getTaskChecks } from './check-suite-state';
 import { store, setStore } from './core';
+import { runsInDocker } from './docker-task';
 import { getPullRequestDetails } from './github';
 import { searchTaskPrs } from './pr-checks';
 import { taskPrUrl } from './task-prs';
@@ -106,7 +108,7 @@ function verifyHeld(task: Task, scan: ChangeScan): CheckSkipReason | undefined {
   if (!check) return undefined;
   return planChecks({
     checks: [check],
-    dockerMode: Boolean(task.dockerMode),
+    dockerMode: runsInDocker(task),
     dirty: scan.dirty,
     truncated: scan.truncated,
     flags: scan.flags,
@@ -145,6 +147,23 @@ function resultMessage(
     .join(' ');
 }
 
+/** Only reuse the user's decision for the same local destination and agent instructions. */
+function localRequestKey(
+  task: Task,
+  request: TaskFinishRequest,
+  command?: string,
+): string | undefined {
+  if (!task.baseBranch || taskPrUrl(task)) return undefined;
+  return JSON.stringify([
+    task.baseBranch,
+    request.headSha,
+    command,
+    request.userApproved,
+    [...request.closes].sort(),
+    [...request.followUps].sort(),
+  ]);
+}
+
 /** Handles the agent's `request_finish` for its own task: one request per task, replaced by the next. */
 export async function requestFinish(taskId: string, input: unknown): Promise<FinishRequestResult> {
   const parsed = parseFinishRequest(input);
@@ -156,10 +175,22 @@ export async function requestFinish(taskId: string, input: unknown): Promise<Fin
   const prNumber = await checkPullRequest(requestingTask(taskId), scan.headSha);
   // The task may have closed, or a merge started, while GitHub answered.
   const task = requestingTask(taskId);
+  const previous = finishRequest(taskId);
   const request: TaskFinishRequest = { ...parsed, headSha: scan.headSha, requestedAt: Date.now() };
-  setRequest(taskId, request);
-  setFinishRuntime(taskId, {});
-  const verifying = !prNumber && startVerify(task, scan);
+  const command = getTaskChecks(taskId).find((c) => c.id === VERIFY_CHECK_ID)?.command;
+  const key = localRequestKey(task, request, command);
+  const duplicate = key !== undefined && key === finishRuntime(taskId).localRequestKey && previous;
+  if (duplicate) request.userApproved = duplicate.userApproved;
+  const verifying = batch(() => {
+    const running =
+      (duplicate &&
+        task.verificationRun?.status === 'running' &&
+        task.verificationRun.command === command) ||
+      (!prNumber && startVerify(task, scan));
+    setFinishRuntime(taskId, key ? { localRequestKey: key } : {});
+    setRequest(taskId, request);
+    return running;
+  });
   return {
     status: finishView(taskId)?.kind === 'ready' ? 'ready' : 'waiting',
     message: resultMessage(task, request, { number: prNumber, verifying }),

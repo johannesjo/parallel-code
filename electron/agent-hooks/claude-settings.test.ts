@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildClaudeHookSettings, buildStatusLineSetting } from './claude-settings.js';
 
 describe('buildClaudeHookSettings', () => {
-  const settings = buildClaudeHookSettings('/Users/me/Library/App Support/hook.sh');
+  const settings = buildClaudeHookSettings('/Users/me/Library/App Support/hook.sh', '/guard.sh');
 
   it('registers turn, sub-agent, tool, and notification events', () => {
     expect(Object.keys(settings.hooks).sort()).toEqual(
@@ -29,6 +29,13 @@ describe('buildClaudeHookSettings', () => {
     expect(settings.hooks.Notification[0].matcher).toBe(
       'permission_prompt|idle_prompt|agent_needs_input|elicitation_dialog|elicitation_url_dialog',
     );
+  });
+
+  it("adds Project chat's edit guard after the status hook, for file-writing tools only", () => {
+    expect(settings.hooks.PreToolUse[1]).toEqual({
+      matcher: 'Edit|Write|MultiEdit|NotebookEdit',
+      hooks: [{ type: 'command', command: "/bin/sh '/guard.sh'", timeout: 10 }],
+    });
   });
 
   it('runs the script through /bin/sh with the path quoted and a short timeout', () => {
@@ -75,8 +82,10 @@ describe('buildStatusLineSetting', () => {
   });
 
   it('adds the status line next to the hooks only when given one', () => {
-    expect(buildClaudeHookSettings('/hook.sh').statusLine).toBeUndefined();
+    expect(buildClaudeHookSettings('/hook.sh', '/guard.sh').statusLine).toBeUndefined();
     const statusLine = buildStatusLineSetting(script, null);
-    expect(buildClaudeHookSettings('/hook.sh', statusLine).statusLine).toBe(statusLine);
+    expect(buildClaudeHookSettings('/hook.sh', '/guard.sh', statusLine).statusLine).toBe(
+      statusLine,
+    );
   });
 });

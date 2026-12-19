@@ -11,7 +11,7 @@ import {
   getAgentHookStatus,
 } from '../store/agentHookStatus';
 import { setStore, store } from '../store/core';
-import type { Task } from '../store/types';
+import type { Agent, Task } from '../store/types';
 
 const { terminals } = vi.hoisted(() => ({ terminals: [] as Terminal[] }));
 
@@ -307,6 +307,7 @@ describe('TerminalView', () => {
     const taskId = 'task-1';
     const agentId = 'agent-1';
     const siblingId = 'agent-2';
+    setStore('agents', siblingId, { id: siblingId, taskId, status: 'running' });
     setStore('tasks', taskId, {
       id: taskId,
       agentIds: [agentId, siblingId],
@@ -338,12 +339,49 @@ describe('TerminalView', () => {
       expect(store.tasks[taskId].terminalInputPending).toBe(true);
       expect(store.tasks[taskId].userActivityHoldUntil).toBeGreaterThan(Date.now());
 
+      primary.input('\x1b[H');
       primary.input('\x15');
+      expect(store.tasks[taskId].terminalInputPending).toBe(true);
+      primary.input('\x03');
       sibling.input('sibling draft');
       expect(store.tasks[taskId].terminalInputPending).toBeUndefined();
+      expect(store.agents[siblingId].terminalInputPending).toBe(true);
       primary.input('new instruction');
       primary.input('\x1b[13u');
       expect(store.tasks[taskId].terminalInputPending).toBeUndefined();
+      expect(store.agents[siblingId].terminalInputPending).toBe(true);
+      sibling.input('\x03');
+      expect(store.agents[siblingId].terminalInputPending).toBeUndefined();
+      expect(writesToAgent().at(-1)).toMatchObject({
+        agentId: siblingId,
+        data: 'sibling draft\x03',
+      });
+    } finally {
+      setStore('agents', siblingId, undefined as unknown as Agent);
+      setStore('tasks', taskId, undefined as unknown as Task);
+    }
+  });
+
+  it('lets Ctrl+U clear a typed draft but not one this terminal did not see typed', async () => {
+    const taskId = 'task-1';
+    const agentId = 'agent-1';
+    setStore('tasks', taskId, { id: taskId, agentIds: [agentId], shellAgentIds: [] });
+    try {
+      const term = mountTerminal(undefined, undefined, { isShell: false });
+      await vi.waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(IPC.SpawnAgent, expect.objectContaining({ agentId })),
+      );
+      resolveSpawn();
+
+      term.input('draft');
+      expect(store.tasks[taskId].terminalInputPending).toBe(true);
+      term.input('\x15');
+      expect(store.tasks[taskId].terminalInputPending).toBeUndefined();
+
+      // An interrupted multi-line paste is marked pending without passing through this terminal.
+      setStore('tasks', taskId, 'terminalInputPending', true);
+      term.input('\x15');
+      expect(store.tasks[taskId].terminalInputPending).toBe(true);
     } finally {
       setStore('tasks', taskId, undefined as unknown as Task);
     }
@@ -360,6 +398,24 @@ describe('TerminalView', () => {
       listener({ type: 'Data', data: new TextEncoder().encode('ready') });
 
     await vi.waitFor(() => expect(onData).toHaveBeenCalled());
+  });
+
+  it('reports the exit of a process that ends while its output is paused', async () => {
+    const onExit = vi.fn();
+    mountTerminal(undefined, undefined, { onExit });
+    await vi.waitFor(() => expect(channelListeners.length).toBeGreaterThan(0));
+
+    // More than the 256KB high-water mark pauses the PTY reader.
+    const burst = new TextEncoder().encode('a'.repeat(300 * 1024));
+    const exit = { exit_code: 0, signal: null, last_output: [] };
+    for (const listener of channelListeners) {
+      listener({ type: 'Data', data: burst });
+      listener({ type: 'Exit', data: exit });
+    }
+    expect(invoke).toHaveBeenCalledWith(IPC.PauseAgent, { agentId: 'agent-1' });
+
+    await vi.waitFor(() => expect(onExit).toHaveBeenCalledExactlyOnceWith(exit));
+    expect(invoke).not.toHaveBeenCalledWith(IPC.ResumeAgent, expect.anything());
   });
 });
 

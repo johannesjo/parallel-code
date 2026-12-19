@@ -122,7 +122,7 @@ it('does not offer an empty failed draft again', async () => {
     draft: { prefill: { prompt: ' ', name: '', projectId: 'project' }, dropUrl: null },
   });
   expect(store.notification).toContain('No worktree');
-  expect(store.notification).not.toContain('open New Task');
+  expect(store.notification).not.toContain('open New task');
   restoreFailedDraft();
   expect(store.newTaskPrefillPrompt).toBeNull();
 });
@@ -138,7 +138,7 @@ it('leads a kept draft failure with the retry hint, without the IPC prefix', asy
     draft: { prefill: { prompt: 'Fix it', projectId: 'project' }, dropUrl: null },
   });
   expect(store.notification).toBe(
-    'Could not create "Task 4" (open New Task to retry): git worktree add failed',
+    'Could not create "Task 4" (open New task to retry): git worktree add failed',
   );
   restoreFailedDraft();
 });

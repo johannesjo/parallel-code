@@ -889,7 +889,7 @@ describe('createUnderstandingTour', () => {
     await flush();
     expect(promptOf(0)).toContain('Reads are 90% of traffic.');
     expect(promptOf(0)).toContain('went deeper from spine card 1 of 2');
-    // The file is its own tour; the document's Take Tour still makes or opens its own.
+    // The file is its own tour; the document's Take tour still makes or opens its own.
     expect(tour.isReady('document', 'docs/cache.md')).toBe(false);
   });
 

@@ -61,6 +61,20 @@ describe('describeFinish without a pull request', () => {
     expect(describeFinish(facts({ otherOpenPrs: 1 })).kind).toBe('blocked');
   });
 
+  it('blocks on conflicts with the base before any merge is tried, naming the files', () => {
+    expect(describeFinish(facts({ conflicts: { base: 'main', files: ['a.ts', 'b.ts'] } }))).toEqual(
+      { kind: 'blocked', text: 'Conflicts with main in a.ts, b.ts', conflicts: true },
+    );
+    const many = { base: 'dev', files: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts'] };
+    expect(describeFinish(facts({ conflicts: many })).text).toBe(
+      'Conflicts with dev in a.ts, b.ts and 3 more files',
+    );
+    // A new commit outdates the check that found them.
+    expect(describeFinish(facts({ headSha: 'fff9999eee8888', conflicts: many })).kind).toBe(
+      'stale',
+    );
+  });
+
   it('says Merging while a merge runs, whatever else holds', () => {
     expect(describeFinish(facts({ merging: true, headSha: 'fff9999eee8888' })).kind).toBe(
       'merging',
@@ -152,6 +166,21 @@ describe('describeFinish with a pull request', () => {
       text: 'PR #7: Review needed',
     });
     expect(viaPr(checks({ mergeable: 'UNKNOWN' })).kind).toBe('waiting');
+  });
+
+  it('blocks on GitHub’s conflict, whatever CI says, and ignores the local check', () => {
+    const conflicted = {
+      kind: 'blocked',
+      text: 'PR #7 has conflicts with its base branch',
+      conflicts: true,
+    };
+    expect(viaPr(checks({ mergeable: 'CONFLICTING' }))).toEqual(conflicted);
+    // GitHub runs no CI on a conflicted branch; its lone failing check is the conflict.
+    expect(viaPr(checks({ mergeable: 'CONFLICTING', overall: 'failure', failing: 1 }))).toEqual(
+      conflicted,
+    );
+    // The local base may hold commits GitHub never saw; GitHub decides for a PR.
+    expect(viaPr(checks(), { conflicts: { base: 'main', files: ['a.ts'] } }).kind).toBe('ready');
   });
 
   it('reports a PR merged on GitHub, and blocks a PR on another branch', () => {

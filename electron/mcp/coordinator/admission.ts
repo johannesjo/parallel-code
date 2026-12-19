@@ -37,17 +37,29 @@ export function stopChildren(c: CoordinatorInternals, parentId: string): void {
     c.prompts.clearPromptDeliveryState(task.id);
     task.pendingPrompts = undefined;
     task.promptQueuedAt = undefined;
+    if (c.controlMap.get(task.id) !== 'human') (parent.stoppedChildIds ??= new Set()).add(task.id);
     c.controlMap.set(task.id, 'human');
     for (const agentId of agentIdsForTask(task)) killAgent(agentId);
   }
 }
 
-export function resumeChildren(c: CoordinatorInternals, parentId: string): void {
+/**
+ * Lets the parent launch again. Returns the children the stop took out of the
+ * coordinator's hands, for the caller to give back; one a person has taken
+ * over since stays with them.
+ */
+export function resumeChildren(c: CoordinatorInternals, parentId: string): string[] {
   const parent = c.coordinators.get(parentId);
   if (!parent || parent.lifecycle === 'closing' || parent.lifecycle === 'closed') {
     throw new Error('Parent task unavailable.');
   }
   parent.paused = false;
+  const stopped = [...(parent.stoppedChildIds ?? [])];
+  parent.stoppedChildIds = undefined;
+  return stopped.filter(
+    (taskId) =>
+      c.tasks.get(taskId)?.coordinatorTaskId === parentId && c.controlMap.get(taskId) === 'human',
+  );
 }
 
 /** Reserve before a restored/stopped child is spawned; release in the caller's finally. */
@@ -70,8 +82,11 @@ export function reserveChildRestart(
     }
   };
   if (c.integratingTaskIds.has(taskId)) throw new Error('Task integration is in progress.');
-  // Replacing an existing PTY does not consume an additional task slot.
-  if (isChildInFlight(task)) return Object.assign(() => {}, { assertAllowed });
+  // Replacing an existing PTY does not consume an additional task slot. A child marked
+  // to close is the user's to reopen; once running it counts again, so the coordinator
+  // cannot use close suggestions to exceed its limit.
+  if (isChildInFlight(task) || task.closeSuggestion)
+    return Object.assign(() => {}, { assertAllowed });
   const parentId = task.coordinatorTaskId;
   const pending = c.pendingCreateCounts.get(parentId) ?? 0;
   const limit = clampCoordinatorConcurrentTasks(

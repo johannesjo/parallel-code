@@ -6,6 +6,7 @@ import { listWorktreeSessions } from '../store/sessions';
 
 // Reactive like the real store, so an import can change which worktrees count as tracked.
 interface MockStore {
+  lastAgentId: string | null;
   taskOrder: string[];
   tasks: Record<string, { projectId: string; worktreePath: string }>;
 }
@@ -16,6 +17,7 @@ vi.mock('../store/store', async () => {
   const { createStore, produce } = await import('solid-js/store');
   const [store, setStore] = createStore({
     availableAgents: [{ id: 'agent', name: 'Agent', command: 'claude' }],
+    lastAgentId: null as string | null,
     taskOrder: ['tracked'],
     collapsedTaskOrder: [] as string[],
     tasks: { tracked: { projectId: 'project', worktreePath: '/repo/tracked' } } as Record<
@@ -236,4 +238,49 @@ it("keeps each worktree's session choice when importing several at once", async 
     '/repo/one-newest',
     '/repo/two-older',
   ]);
+});
+
+it('stays locked while an import that sets the last-used agent runs', async () => {
+  let finishFirst = () => {};
+  vi.mocked(createImportedTask).mockImplementation(async ({ worktree }) => {
+    // Like the real store, which remembers the agent of every new task.
+    storeMock.setStore((s) => {
+      s.lastAgentId = 'agent';
+    });
+    if (worktree.path === '/repo/three') await new Promise<void>((done) => (finishFirst = done));
+    return worktree.path;
+  });
+  const onClose = vi.fn();
+  dispose = render(
+    () => (
+      <ImportWorktreesDialog
+        open
+        onClose={onClose}
+        project={{ id: 'project', name: 'Project', path: '/repo', color: '#fff' }}
+        initialCandidates={['/repo/three', '/repo/four'].map((path) => ({
+          path,
+          branch_name: path,
+          has_committed_changes: false,
+          has_uncommitted_changes: false,
+          app_created: false,
+        }))}
+      />
+    ),
+    document.body,
+  );
+  await vi.waitFor(() => expect(button('Import 2 worktrees').disabled).toBe(false));
+  button('Import 2 worktrees').click();
+  await vi.waitFor(() => expect(createImportedTask).toHaveBeenCalledOnce());
+
+  expect(button('Clear').disabled).toBe(true);
+  expect(document.body.textContent).toContain('2 of 2 selected');
+  finishFirst();
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(vi.mocked(createImportedTask).mock.calls.map(([args]) => args.worktree.path)).toEqual([
+    '/repo/three',
+    '/repo/four',
+  ]);
+  storeMock.setStore((s) => {
+    s.lastAgentId = null;
+  });
 });

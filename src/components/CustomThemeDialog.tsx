@@ -47,13 +47,13 @@ export function CustomThemeDialog(props: CustomThemeDialogProps) {
 
   // Apply immediately only when the detected tone matches the active appearance.
   const saveLabel = createMemo(() => {
-    if (props.editId) return 'Update Theme';
+    if (props.editId) return 'Update theme';
     const result = parsed();
-    if (!result) return 'Save & Apply';
+    if (!result) return 'Save & apply';
     const tone = detectThemeTone(result.vars);
     const currentSlot =
       store.appearanceMode === 'system' ? (osIsDark() ? 'dark' : 'light') : store.appearanceMode;
-    return tone === currentSlot ? 'Save & Apply' : `Save as ${tone} theme`;
+    return tone === currentSlot ? 'Save & apply' : `Save as ${tone} theme`;
   });
 
   // Reset state when dialog opens/closes or switches edit target
@@ -168,19 +168,20 @@ export function CustomThemeDialog(props: CustomThemeDialogProps) {
           id={titleId}
           style={{ margin: '0', 'font-size': '17px', color: theme.fg, 'font-weight': '600' }}
         >
-          {props.editId ? 'Edit Theme' : 'New Custom Theme'}
+          {props.editId ? 'Edit theme' : 'New custom theme'}
         </h2>
         <DialogCloseButton label="Close" disabled={saving()} onClick={() => props.onClose()} />
       </div>
 
-      {/* AI Prompt section */}
+      {/* AI prompt section */}
       <div style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
         <div
           style={{ display: 'flex', 'align-items': 'center', 'justify-content': 'space-between' }}
         >
-          <span style={sectionLabelStyle}>AI Prompt</span>
+          <span style={sectionLabelStyle}>AI prompt</span>
           <div style={{ display: 'flex', gap: '8px' }}>
             <button
+              class="btn-secondary"
               type="button"
               onClick={() => setShowPrompt((v) => !v)}
               style={{
@@ -212,7 +213,7 @@ export function CustomThemeDialog(props: CustomThemeDialogProps) {
               }}
             >
               {copied() ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
-              {copied() ? 'Copied!' : 'Copy Prompt'}
+              {copied() ? 'Copied!' : 'Copy prompt'}
             </button>
           </div>
         </div>
@@ -360,7 +361,7 @@ export function CustomThemeDialog(props: CustomThemeDialogProps) {
                 }}
               >
                 <TrashIcon size={14} />
-                Delete Theme
+                Delete theme
               </button>
             )}
           </Show>

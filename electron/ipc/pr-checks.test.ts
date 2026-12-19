@@ -41,6 +41,7 @@ import {
   summarize,
   rollupBucket,
   isPrUrl,
+  fetchPrHead,
   fetchPrStatus,
   listOpenPrUrlsForBranch,
   __resetForTests,
@@ -52,6 +53,7 @@ import {
   stopPrChecksWatcher,
   type PrCheckRun,
 } from './pr-checks.js';
+import { __resetRemotesForTests } from './git-remotes.js';
 
 type ExecCb = (err: Error | null, stdout: string, stderr: string) => void;
 type GhHandler = (args: string[], cb: ExecCb, cmd: string) => void;
@@ -274,10 +276,52 @@ describe('fetchPrStatus', () => {
   });
 });
 
+describe('fetchPrHead', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('reads the merge commit of a merged PR', async () => {
+    const payload = {
+      state: 'MERGED',
+      headRefOid: 'abc123',
+      headRefName: 'fix/x',
+      mergeCommit: { oid: 'merge1' },
+    };
+    const calls = stubGh((_args, cb) => cb(null, JSON.stringify(payload), ''));
+
+    await expect(fetchPrHead('https://github.com/a/b/pull/9')).resolves.toEqual({
+      state: 'MERGED',
+      headRefOid: 'abc123',
+      headRefName: 'fix/x',
+      mergeCommitOid: 'merge1',
+    });
+    expect(calls[0]).toEqual([
+      'pr',
+      'view',
+      'https://github.com/a/b/pull/9',
+      '--json',
+      'state,headRefOid,headRefName,mergeCommit',
+    ]);
+  });
+
+  it('leaves the merge commit empty for an open PR', async () => {
+    stubGh((_args, cb) =>
+      cb(null, JSON.stringify({ state: 'OPEN', headRefOid: 'abc123', mergeCommit: null }), ''),
+    );
+
+    await expect(fetchPrHead('https://github.com/a/b/pull/9')).resolves.toMatchObject({
+      state: 'OPEN',
+      mergeCommitOid: '',
+    });
+  });
+});
+
 describe('listOpenPrUrlsForBranch', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     __resetForTests();
+    __resetRemotesForTests();
   });
 
   it('skips gh without remotes and discovers PRs after a remote is added', async () => {
@@ -305,9 +349,16 @@ describe('listOpenPrUrlsForBranch', () => {
     expect(commands).toEqual(['git']);
 
     remote = 'origin\n';
-    await expect(listOpenPrUrlsForBranch('/repo/worktree', 'task/my-branch')).resolves.toEqual([
-      'https://github.com/a/b/pull/11',
-    ]);
+    // The repository's remotes are read once per 30 seconds.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.now() + 30_001);
+      await expect(listOpenPrUrlsForBranch('/repo/worktree', 'task/my-branch')).resolves.toEqual([
+        'https://github.com/a/b/pull/11',
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(commands).toEqual(['git', 'git', 'gh']);
   });
 

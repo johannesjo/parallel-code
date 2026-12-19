@@ -49,14 +49,14 @@ answers the file is missing. The file is an ordinary
 untracked file: commit it to keep it with the branch, or it goes when the
 worktree is removed.
 
-Open a `.tour.md` file on the canvas and press **Open Tour**: it opens as a tour
+Open a `.tour.md` file on the canvas and press **Open tour**: it opens as a tour
 straight away, with no provider call, and follow-ups replay the plan, document or
 file it names as its source (or the cards themselves when that is gone). A
 reopened file is a tour of its own: it never replaces a tour generated from the
 same document, so answers not yet saved there are kept. That holds for a file
 saved a moment ago too, and reopening reads the plan, document or file afresh, so
 a follow-up replays it as it reads now. It is the file's record,
-so it offers no Rework or Regenerate; the document's own **Take Tour** makes a
+so it offers no Rework or Regenerate; the document's own **Take tour** makes a
 new tour.
 
 ### File format
@@ -136,7 +136,7 @@ folders.
 
 A tour of a document or a plan plays on the rendered text instead of in the
 dialog (`docs/document-workspaces.md`, **Take a tour**): in a document workspace
-on the page itself, in a task in a read-only view of the text that **Take Tour**
+on the page itself, in a task in a read-only view of the text that **Take tour**
 opens (`TaskTourDialog`). The dialog keeps the tours with no page to play on: a
 code file's, an agent's, and a saved `.tour.md`. Nothing about the
 card format changes: a stop is anchored by the card's `source` quote, which the
@@ -168,7 +168,7 @@ not stand in for one asked to check; the other way round it does.
 The folder a check reads is `codeFolder` on the tour's options, not always the
 project folder: a quick edit's project is a private copy holding the document alone.
 The workspace asks `document_code_folder` (`electron/documents/code-folder.ts`),
-which answers with a document project's own folder, with the repository a quick
+which answers with the folder of a document project from an older version, with the repository a quick
 edit's original lies in, or with none where no code is found, the lookup fails, or
 the folder is the home folder or holds it. With none the check is not offered, and
 saved notes that cite code are left unread and unsaved, as they are when their check

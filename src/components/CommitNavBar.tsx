@@ -125,6 +125,7 @@ export function CommitNavBar(props: CommitNavBarProps) {
     >
       {/* Chevron Left */}
       <button
+        class="btn-secondary"
         onClick={(e) => {
           e.stopPropagation();
           goLeft();
@@ -152,6 +153,7 @@ export function CommitNavBar(props: CommitNavBarProps) {
 
       {/* Chevron Right */}
       <button
+        class="btn-secondary"
         onClick={(e) => {
           e.stopPropagation();
           goRight();
@@ -179,6 +181,7 @@ export function CommitNavBar(props: CommitNavBarProps) {
 
       {/* Uncommitted-only button */}
       <button
+        classList={{ 'btn-secondary': !isUncommittedOnly() }}
         onClick={(e) => {
           e.stopPropagation();
           props.onNavigate(UNCOMMITTED_SELECTION);
@@ -197,6 +200,7 @@ export function CommitNavBar(props: CommitNavBarProps) {
 
       {/* All Changes button */}
       <button
+        classList={{ 'btn-secondary': !isAllChanges() }}
         onClick={(e) => {
           e.stopPropagation();
           props.onNavigate(null);

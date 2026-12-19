@@ -37,6 +37,10 @@ const LANE_TITLES: Record<BoardLaneId, string> = {
   snoozed: 'Snoozed & minimized',
 };
 
+export function boardLaneTitle(id: BoardLaneId): string {
+  return LANE_TITLES[id];
+}
+
 /** A task's state as the board shows it, with short pauses in work smoothed over.
  *  A closing task's agents are stopped on purpose, so their exit is no failure. */
 export function boardTaskState(task: Task): CardTaskState {
@@ -53,8 +57,65 @@ export function boardCheckLabel(task: Task): string {
   return finishCheckLabel(task);
 }
 
-/** Where a task sits on the board: the first of these checks that claims it. */
+/** Whether a task, or a subtask under it, is at work: an agent or a Finish check runs. */
+function isFamilyWorking(task: Task, seen: Set<string>): boolean {
+  if (task.closingStatus) return false;
+  if (boardTaskState(task) === 'active' || boardCheckLabel(task) !== '') return true;
+  return workingSubtaskCount(task, seen) > 0;
+}
+
+/** How many of a coordinator's open subtasks are at work. `seen` stops a
+ *  `coordinatedBy` cycle from bad persisted data recursing forever. */
+function workingSubtaskCount(task: Task, seen = new Set<string>()): number {
+  seen.add(task.id);
+  return Object.values(store.tasks).filter(
+    (child) =>
+      child?.coordinatedBy === task.id &&
+      !seen.has(child.id) &&
+      !isHiddenAgentTaskId(child.id) &&
+      isFamilyWorking(child, seen),
+  ).length;
+}
+
+/**
+ * "Waiting on 2 subtasks" while a coordinator has nothing of its own going on
+ * but its subtasks work; '' otherwise. The app prompts the coordinator again
+ * with their results, so it waits on them, not on you.
+ */
+export function subtaskWaitLabel(task: Task): string {
+  if (task.closingStatus) return '';
+  const state = boardTaskState(task);
+  if (state !== 'idle' && state !== 'ready') return '';
+  if (boardCheckLabel(task) !== '') return '';
+  const count = workingSubtaskCount(task);
+  if (count === 0) return '';
+  return `Waiting on ${count} subtask${count === 1 ? '' : 's'}`;
+}
+
+// Not reactive: written while lanes are read, like the working holds.
+const lastLanes = new Map<string, BoardLaneId>();
+
+/**
+ * Where a task sits on the board. A closing task stays where it was until it
+ * leaves: closing stops its agents and checks, which would otherwise move its
+ * card to another lane just before it fades out.
+ */
 export function boardLaneOf(task: Task): BoardLaneId {
+  if (task.closingStatus === 'closing' || task.closingStatus === 'removing') {
+    const last = lastLanes.get(task.id);
+    if (last) return last;
+  }
+  const lane = liveLaneOf(task);
+  lastLanes.set(task.id, lane);
+  return lane;
+}
+
+function forgetRemovedLanes(): void {
+  for (const id of lastLanes.keys()) if (!store.tasks[id]) lastLanes.delete(id);
+}
+
+/** Where a task's state puts it: the first of these checks that claims it. */
+function liveLaneOf(task: Task): BoardLaneId {
   // A close that failed leaves a worktree behind until someone retries.
   if (task.closingStatus === 'error') return 'needs';
   // Snoozed tasks wake on their own when they need attention.
@@ -71,7 +132,7 @@ export function boardLaneOf(task: Task): BoardLaneId {
   // Minimized tasks never wake, so they join the snoozed ones only while
   // nothing needs you; otherwise a question would wait unseen in the rail.
   if (task.collapsed) return 'snoozed';
-  if (state === 'active' || checking) return 'working';
+  if (state === 'active' || checking || subtaskWaitLabel(task)) return 'working';
   // Additional PRs count too, e.g. one in a nested repository with none in the task's own.
   const checks = taskPrsChecks(task);
   // A source link alone may point to the PR this task reviews on a separate branch.
@@ -156,6 +217,7 @@ export function headingParentAt(tasks: Task[], index: number): string | undefine
 }
 
 export function boardLanes(tasks: Task[]): BoardLane[] {
+  forgetRemovedLanes();
   const lanes = (Object.keys(LANE_TITLES) as BoardLaneId[]).map((id) => ({
     id,
     title: LANE_TITLES[id],

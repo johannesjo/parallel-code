@@ -112,7 +112,7 @@ export function KanbanMapView(props: Props) {
         <button
           type="button"
           class="mindmap-export"
-          title="Ask the planning agent to sort the cards into themes"
+          title="Ask Project chat to sort the cards into themes"
           onClick={() => props.onCluster()}
         >
           <SparkleIcon /> Cluster with agent

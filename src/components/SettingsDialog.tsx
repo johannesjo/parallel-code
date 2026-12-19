@@ -14,7 +14,6 @@ import { AppearanceSettings } from './settings/AppearanceSettings';
 import { AgentSettings } from './settings/AgentSettings';
 import { AiAssistSettings } from './settings/AiAssistSettings';
 import { CardsSettings } from './settings/CardsSettings';
-import { VoiceSettings } from './settings/VoiceSettings';
 
 interface SettingsDialogProps {
   open: boolean;
@@ -175,11 +174,8 @@ export function SettingsDialog(props: SettingsDialogProps) {
               label="Document workspaces"
               checked={store.documentWorkspacesEnabled}
               onChange={setDocumentWorkspacesEnabled}
-              description="Add document projects: a folder with one Markdown document, set up for you if it is not a Git repository yet. Select a passage, send the same instruction to one or more agents running headlessly in isolated worktrees, compare the proposals side by side, and accept one as a single readable commit. Adds Documents as an Open as choice when adding a project."
+              description="Open Markdown and HTML files as documents, listed under Documents in the sidebar. Select a passage, send the same instruction to one or more agents running headlessly in isolated worktrees, compare the proposals side by side, and accept one as a single readable commit."
             />
-          </SettingsSection>
-          <SettingsSection title="Voice tours">
-            <VoiceSettings />
           </SettingsSection>
         </SettingsTabPanel>
       </Show>

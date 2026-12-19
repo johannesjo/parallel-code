@@ -3,7 +3,11 @@ import { render } from 'solid-js/web';
 import { reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { store, setStore } from '../store/core';
-import { boardSidePanelOpen } from '../store/project-pages';
+import {
+  boardSidePanelOpen,
+  releaseBoardSidePanel,
+  withViewTransitionOffBoard,
+} from '../store/project-pages';
 import {
   checksFromUpdate,
   forgetTaskPrsDetected,
@@ -29,6 +33,8 @@ import type { Agent, Task } from '../store/types';
 import { BoardSidePanelClose } from './BoardSidePanel';
 import { FocusModeTaskIndicators } from './FocusModeTaskIndicators';
 import { TaskBoard } from './TaskBoard';
+import { openBeside } from './board/TaskStatus';
+import { boardChatOpen, openBoardChat } from '../store/board-chat';
 import { WORKING_HOLD_MS } from './task-board-hold';
 import { TaskBoardControls } from './TaskBoardControls';
 import { WorkspaceControls } from './WorkspaceControls';
@@ -353,11 +359,15 @@ it('moves a card into Working while a Finish check runs, with its own spinner', 
   expect(cardNames('Needs you')).toEqual(['Fix login redirect']);
 });
 
-it('keeps a closing card out of Working while its review runs', () => {
+it('leaves a closing card where it was, without its review spinner', () => {
   setStore('tasks', 'idle', { reviewStatus: { state: 'running', startedAt: 1 } });
+  expect(cardNames('Working')).toEqual(['Update docs']);
   setStore('tasks', 'idle', 'closingStatus', 'closing');
-  expect(cardNames('Working')).toEqual([]);
-  expect(cardNames('Stopped')).toEqual(['Update docs']);
+  // Moving it to Stopped just before it fades out would only jump the board around.
+  expect(cardNames('Working')).toEqual(['Update docs']);
+  const card = lane('Working')?.querySelector('.task-board-card');
+  expect(card?.querySelector('.task-board-activity')?.textContent).toBe('Closing…');
+  expect(card?.querySelector('.status-glyph-spinner')).toBeNull();
 });
 
 it('leaves a card that asks a question in Needs you while its checks run', () => {
@@ -373,7 +383,9 @@ it('marks each card with the status glyph the title-bar pills use', () => {
   const glyph = lane('Needs you')?.querySelector<HTMLElement>('.task-board-title .status-glyph');
   expect(glyph?.title).toContain('Ready for review');
   // The glyph stays out of the card's accessible name.
-  expect(host.querySelector('.task-board-title')?.getAttribute('title')).toBe('Fix login redirect');
+  expect(host.querySelector('.task-board-title')?.getAttribute('title')).toBe(
+    'Fix login redirect\nWebsite',
+  );
   expect(glyph?.closest('[aria-hidden="true"]')).not.toBeNull();
 });
 
@@ -426,6 +438,10 @@ it('groups subtasks under their coordinator, naming it once in other lanes', () 
   expect(headings('Stopped')).toEqual(['↳ Subtasks of Add dark mode']);
   expect(cardNames('In pull request')).toEqual(['Add dark mode', 'Toggle']);
   expect(headings('In pull request')).toEqual([]);
+  // The heading opens the coordinator beside the board, as its own card would.
+  lane('Stopped')?.querySelector<HTMLButtonElement>('.task-board-family button')?.click();
+  expect(store.activeTaskId).toBe('pr');
+  expect(boardSidePanelOpen()).toBe(true);
   // A closed coordinator leaves no heading behind.
   setStore('tasks', 'pr', undefined as unknown as Task);
   expect(headings('Stopped')).toEqual([]);
@@ -503,6 +519,24 @@ it('says why the board is empty', () => {
   search.value = '';
   search.dispatchEvent(new Event('input', { bubbles: true }));
   expect(host.querySelector('.task-board-empty strong')?.textContent).toBe('Start a task');
+});
+
+it("adds a Project chat that asks the user to Needs you, so the board isn't empty", () => {
+  setStore('tasks', 'kanban-agent-web', task('kanban-agent-web', 'Project chat'));
+  attention.force({ 'kanban-agent-web': 'needs_input' });
+  expect(cardNames('Needs you')).toEqual(['Fix login redirect', 'Project chat']);
+  expect(lane('Needs you')?.querySelector('.task-board-count')?.textContent).toBe('2');
+  setStore('taskOrder', []);
+  expect(host.querySelector('.task-board-empty')).toBeNull();
+  expect(cardNames('Needs you')).toEqual(['Project chat']);
+});
+
+it('closes the Project chat panel with the board, so it does not reopen with it', () => {
+  openBoardChat('web');
+  expect(boardChatOpen()).toBe(true);
+  dispose();
+  dispose = render(() => <Board />, host);
+  expect(boardChatOpen()).toBe(false);
 });
 
 it('starts an empty board with the first steps: a new task, or a project first', () => {
@@ -590,7 +624,8 @@ it('moves a task whose close failed to Needs you, with a retry', () => {
   const label = host.querySelector('[data-board-task-id="pr"] .task-board-ask-label');
   const ask = label?.closest('.task-board-ask');
   expect(label?.textContent).toBe('Close failed');
-  expect(label?.getAttribute('title')).toBe('worktree is locked');
+  // The title's click area covers the label, so a tooltip there would never show.
+  expect(label?.hasAttribute('title')).toBe(false);
   // The reason is readable without hovering.
   expect(host.querySelector('[data-board-task-id="pr"]')?.textContent).toContain(
     'worktree is locked',
@@ -612,26 +647,61 @@ it('opens a clicked task beside the board and marks its card', () => {
   expect(store.boardView).toBe(true);
 });
 
-it('marks a click that swaps the open side panel to another task as a task switch', () => {
-  const start = vi.fn((arg: (() => void) | { update: () => void }) => {
-    (typeof arg === 'function' ? arg : arg.update)();
-    return { ready: Promise.resolve(), finished: Promise.resolve() };
-  });
+it('opens, swaps and moves the side panel at once, without a view transition', () => {
+  const start = vi.fn();
   Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
   const click = (lane: string) =>
     host.querySelector<HTMLButtonElement>(`.lane-${lane} .task-board-title`)?.click();
-  const types = () => (start.mock.lastCall?.[0] as { types?: string[] }).types;
   try {
+    // A view transition would restyle and snapshot the whole page first, a long frame.
     click('pr');
-    // Opening the panel has its own motion.
-    expect(types()).toBeUndefined();
-    click('pr');
-    expect(types()).toBeUndefined();
+    expect(boardSidePanelOpen()).toBe(true);
+    expect(store.activeTaskId).toBe('pr');
     click('stopped');
-    expect(types()).toEqual(['task-switch']);
     expect(store.activeTaskId).toBe('idle');
+    const leftBefore = store.boardSidePanelLeft;
+    openBeside(store.tasks.pr, true);
+    expect(store.boardSidePanelLeft).toBe(!leftBefore);
+    expect(store.activeTaskId).toBe('pr');
+    expect(start).not.toHaveBeenCalled();
   } finally {
     Reflect.deleteProperty(document, 'startViewTransition');
+  }
+});
+
+it('closes the side panel of a leaving task at once, without a view transition', () => {
+  const start = vi.fn();
+  Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
+  try {
+    host.querySelector<HTMLButtonElement>('.lane-pr .task-board-title')?.click();
+    expect(boardSidePanelOpen()).toBe(true);
+    releaseBoardSidePanel('pr');
+    expect(boardSidePanelOpen()).toBe(false);
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition');
+  }
+});
+
+it('changes the view at once on the board, and as a view transition over tiles', () => {
+  const start = vi.fn((update: () => void) => {
+    update();
+    return { ready: Promise.resolve(), skipTransition: vi.fn() };
+  });
+  Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
+  try {
+    // The draft opens in the board's side panel: a transition would snapshot the whole board.
+    withViewTransitionOffBoard(() => setStore('showNewTaskPanel', true));
+    expect(boardSidePanelOpen()).toBe(true);
+    withViewTransitionOffBoard(() => setStore('showNewTaskPanel', false));
+    expect(start).not.toHaveBeenCalled();
+    setStore('boardView', false);
+    withViewTransitionOffBoard(() => setStore('showNewTaskPanel', true));
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(store.showNewTaskPanel).toBe(true);
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition');
+    setStore('showNewTaskPanel', false);
   }
 });
 

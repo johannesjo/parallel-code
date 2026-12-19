@@ -95,6 +95,7 @@ class ProtocolSamplesTest {
                     defaultToNo = true,
                     canAlwaysAllow = true,
                     alwaysAllowNote = "Writes .claude/settings.json",
+                    diffs = listOf(ChatDiff("src/app.ts", "-a\n+b", added = 1, removed = 1)),
                 ),
             ),
             error = "Rate limited",

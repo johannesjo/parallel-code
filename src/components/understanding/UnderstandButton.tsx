@@ -8,7 +8,7 @@ import { TourHint } from './TourHint';
 import { TourModelMenu } from './TourModelMenu';
 
 /**
- * Chrome shared by Take Tour and the Review Plan button it sits beside, so the
+ * Chrome shared by Take tour and the Review plan button it sits beside, so the
  * pair matches exactly. Opaque, so a long note runs behind it, not through it.
  */
 export const tourButtonStyle: JSX.CSSProperties = {
@@ -16,9 +16,9 @@ export const tourButtonStyle: JSX.CSSProperties = {
   'font-size': sf(11),
   'font-family': "'JetBrains Mono', monospace",
   'line-height': '1',
-  background: `color-mix(in srgb, ${theme.accent} 12%, ${theme.bgInput})`,
+  background: theme.bgInput,
   color: theme.fg,
-  border: `1px solid color-mix(in srgb, ${theme.accent} 25%, ${theme.border})`,
+  border: `1px solid ${theme.border}`,
   'border-radius': 'var(--radius-sm)',
   cursor: 'pointer',
 };

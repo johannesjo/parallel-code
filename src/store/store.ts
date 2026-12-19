@@ -2,6 +2,8 @@
 export { store } from './core';
 export {
   getProject,
+  closesTaskOnMerge,
+  cleansUpOnMerge,
   addProject,
   removeProject,
   updateProject,
@@ -9,7 +11,6 @@ export {
   getProjectPath,
   getProjectBranchPrefix,
   pickAndAddProject,
-  addDocumentProject,
   codeProjects,
   isDocumentProject,
   validateProjectPaths,
@@ -19,6 +20,7 @@ export {
   PROJECT_COLORS,
 } from './projects';
 export { removeProjectWithTasks } from './project-cleanup';
+export { dockerImageOf, dockerMountsWorktreeParent, runsInDocker } from './docker-task';
 export { setAutoBabysit } from './pr-auto-babysit';
 export {
   loadAgents,
@@ -81,7 +83,6 @@ export {
   uncollapseTask,
   getGitHubDropDefaults,
   setNewTaskDropUrl,
-  setNewTaskPrefillPrompt,
   setPlanContent,
   toggleAITerminalLayout,
   setTaskLastInputAt,
@@ -119,6 +120,7 @@ export {
   triggerAction,
   getTaskFocusedPanel,
   setTaskFocusedPanel,
+  recordTaskFocusedPanel,
   aiTerminalPanelId,
   shellPanelId,
   isPanelFocused,
@@ -128,6 +130,7 @@ export {
   unfocusSidebar,
   unfocusPlaceholder,
   focusBoardSidePanel,
+  isSideColumnPanel,
   samePanelKindIn,
   switchTaskKeepingPanel,
   navigateRow,
@@ -153,7 +156,6 @@ export {
   getTaskViewportVisibility,
   setTaskViewportVisibility,
   toggleSidebar,
-  toggleArena,
   openThinkingSpace,
   setDocumentWorkspacesEnabled,
   setVoiceToursEnabled,
@@ -162,6 +164,7 @@ export {
   toggleTaskFocusMode,
   workspaceView,
   setWorkspaceView,
+  switchWorkspaceView,
   workspaceViewTransitionTypes,
   toggleBoardView,
   setTaskSplitMode,
@@ -182,10 +185,12 @@ export {
   setShowPromptInput,
   setModelTaskNames,
   setTaskNameModel,
+  setTaskSideCollapsed,
   setBriefModel,
   setReviewGuidance,
   setShowSidebarTips,
   setShowSidebarProgress,
+  setShowUsageAsUsed,
   setSidebarNeedsInputFirst,
   setArchivedChildrenShown,
   setProjectTasksCollapsed,
@@ -200,6 +205,7 @@ export {
   setDockerImage,
   setDockerAvailable,
   setShareDockerAgentAuth,
+  setConsultEnabled,
   setAskCodeProvider,
   setAskCodeModel,
   setAskCodeEffort,
@@ -207,6 +213,7 @@ export {
   setWindowState,
   setPreferUiMode,
   setDisableClaudeUiMode,
+  setShowChatToolCalls,
   setDefaultSkipPermissions,
   setCanvasOwnershipBadges,
   setFinishReview,
@@ -321,6 +328,7 @@ export {
   listSpProjects,
   setProjectSpMapping,
   setSpGroupTasks,
+  setSpMinFocusMs,
   trackTaskInSp,
   dismissSpBanner,
   armSpCompletion,
@@ -332,7 +340,16 @@ export {
   remoteControlBlocker,
   remoteControlStarted,
   runRemoteControl,
+  bringBackCloudSession,
+  bringBackCloudSessionId,
   cloudHandoffCommand,
+  type CloudHandoffFacts,
+  cloudHandoffPrompt,
+  cloudHandoffPromptFor,
+  commitForCloudHandoff,
+  commitsByDefault,
+  loadCloudHandoffFacts,
+  NewFilesSinceShownError,
   startCloudSession,
 } from './claude-cloud';
 export { answerCardChange, waitingCardChanges } from './card-config';
@@ -353,3 +370,4 @@ export { allProjectChecks, draftCard } from './card-layout';
 export { cardTaskState, refreshBranchFacts } from './app-facts';
 export { cardCheck, getCheckCardRun, runCheckCard, runFinishCheckCards } from './card-checks';
 export { getModelCardRun, runFinishCards, runModelCard, updateModelCards } from './card-models';
+export { removeCardItem } from './card-values';

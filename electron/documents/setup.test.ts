@@ -208,15 +208,14 @@ describe('prepareDocumentProject', () => {
     );
   });
 
-  it('opens the starter with the project title when one is given', async () => {
+  it('escapes a file name used as the starter page heading', async () => {
     const dir = tmpFolder();
 
-    await prepareDocumentProject(dir, 'api-notes.md', 'API  Notes ');
-    await prepareDocumentProject(dir, 'api-notes.html', 'API <Notes>');
+    // `&`, not `<`: Windows refuses angle brackets in file names.
+    await prepareDocumentProject(dir, 'q&a-notes.html');
 
-    expect(fs.readFileSync(path.join(dir, 'api-notes.md'), 'utf8')).toBe('# API Notes\n\n');
-    expect(fs.readFileSync(path.join(dir, 'api-notes.html'), 'utf8')).toContain(
-      '<h1>API &lt;Notes&gt;</h1>',
+    expect(fs.readFileSync(path.join(dir, 'q&a-notes.html'), 'utf8')).toContain(
+      '<h1>Q&amp;a notes</h1>',
     );
   });
 
@@ -248,6 +247,39 @@ describe('prepareDocumentProject', () => {
       'A  staged-by-user.txt',
     );
   });
+
+  it('commits only the document when git could read its name as a pattern', async () => {
+    const dir = tmpFolder();
+    initRepo(dir);
+    fs.writeFileSync(path.join(dir, 'notes 2.md'), '# Two\n');
+    git(dir, 'add', 'notes 2.md');
+    git(dir, 'commit', '-q', '-m', 'initial');
+    fs.appendFileSync(path.join(dir, 'notes 2.md'), 'changed\n');
+    fs.writeFileSync(path.join(dir, 'notes [2024].md'), '# 2024\n');
+
+    // As a pattern, `[2024]` matches the single character `2`.
+    expect((await prepareDocumentProject(dir, 'notes [2024].md')).actions).toEqual([
+      'Committed notes [2024].md',
+    ]);
+    expect(git(dir, 'show', '--format=', '--name-only', '-z', 'HEAD')).toBe('notes [2024].md\0');
+    expect(git(dir, 'status', '--porcelain', '-z')).toBe(' M notes 2.md\0');
+  });
+
+  // Windows file names cannot contain `:`.
+  it.skipIf(process.platform === 'win32')(
+    'commits only the document when its name reads as pathspec magic',
+    async () => {
+      const dir = tmpFolder();
+      initRepo(dir);
+      fs.writeFileSync(path.join(dir, ':!x.md'), '# X\n');
+      fs.writeFileSync(path.join(dir, 'other.md'), '# Other\n');
+
+      // As magic, `:!x.md` means every file except `x.md`.
+      expect((await prepareDocumentProject(dir, ':!x.md')).actions).toEqual(['Committed :!x.md']);
+      expect(git(dir, 'show', '--format=', '--name-only', '-z', 'HEAD')).toBe(':!x.md\0');
+      expect(git(dir, 'status', '--porcelain', '-z')).toBe('?? other.md\0');
+    },
+  );
 
   it('refuses to nest a new repository inside an existing one', async () => {
     const dir = tmpFolder();

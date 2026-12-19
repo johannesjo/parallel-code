@@ -2,9 +2,10 @@
 // the desktop's StatusDot palette so the overview reads the same on both.
 //
 // `attention` (renderer-derived) is the primary signal. The status==='exited'
-// arm is a defensive fallback: the agent list is currently built only from live
-// PTY sessions, so exited agents drop out rather than reaching here — but the
-// branch keeps the label correct if that wiring ever changes.
+// arm is a defensive fallback: tasks are listed from live PTY sessions, so
+// exited agents drop out rather than reaching here — but the branch keeps the
+// label correct if that wiring ever changes. Project chat is the exception: it
+// is listed while nothing runs, so phone messages can wait for it.
 
 import type { RemoteAgent, RemoteAttentionState } from '../../electron/remote/protocol';
 
@@ -34,7 +35,10 @@ const BY_ATTENTION: Partial<Record<RemoteAttentionState, StatusDisplay>> = {
   ready: { label: 'Ready', color: GREEN, glow: false },
 };
 
-type StatusInput = Pick<RemoteAgent, 'status' | 'attention' | 'collapsed' | 'suspended' | 'ci'>;
+type StatusInput = Pick<
+  RemoteAgent,
+  'status' | 'attention' | 'collapsed' | 'suspended' | 'ci' | 'projectChat'
+>;
 
 /** Failed PR checks need the user once the agent has stopped; a busier state still wins. */
 export function isCiFailed(agent: Omit<StatusInput, 'status'>): boolean {
@@ -63,6 +67,10 @@ export function agentStatusDisplay(agent: StatusInput): StatusDisplay {
   // Before the attention states: none of them says that nothing runs until the
   // agent is resumed on the desktop.
   if (agent.suspended) return { label: 'Suspended', color: GREY, glow: false };
+  // Project chat may never have started, and "Ready" or "Exited" would say it
+  // did; a crash still reads as an error.
+  if (agent.projectChat !== undefined && agent.status === 'exited' && agent.attention !== 'error')
+    return { label: 'Not running', color: GREY, glow: false };
   if (agent.attention === 'ready' && agent.ci)
     return { label: READY_BY_CI[agent.ci], color: GREEN, glow: false };
   const known = BY_ATTENTION[agent.attention];

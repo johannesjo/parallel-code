@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import type { AgentChatState } from '../../electron/shared/agent-chat-types';
 import { ChatDetail } from './ChatDetail';
+import { fetchTaskImage } from './api';
 import { sendChatAction, watchChat } from './ws';
 
 const control = vi.hoisted(() => ({ canControl: true }));
@@ -30,6 +31,10 @@ vi.mock('./ws', () => ({
   canControl: () => control.canControl,
   watchChat: vi.fn(() => vi.fn()),
   sendChatAction: vi.fn(async () => {}),
+}));
+
+vi.mock('./api', () => ({
+  fetchTaskImage: vi.fn(async () => 'data:image/png;base64,AQID'),
 }));
 
 let container: HTMLDivElement;
@@ -147,6 +152,29 @@ it('keeps file links from replacing the phone route', async () => {
   const click = new MouseEvent('click', { bubbles: true, cancelable: true });
   link?.dispatchEvent(click);
   expect(click.defaultPrevented).toBe(true);
+});
+
+it('opens an image the agent links to full screen, from its task folder', async () => {
+  await mount('a1', {
+    ...frame,
+    items: [{ id: 'a', kind: 'assistant', text: 'Here is [the screenshot](shots/home.png).' }],
+  });
+  container.querySelector<HTMLAnchorElement>('a')?.click();
+  await settle();
+  expect(fetchTaskImage).toHaveBeenCalledWith('t1', 'shots/home.png');
+  const viewer = document.querySelector('[role="dialog"][aria-label="shots/home.png"]');
+  expect(viewer?.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AQID');
+  viewer?.querySelector('button')?.click();
+  await settle();
+  expect(document.querySelector('[aria-label="shots/home.png"]')).toBeNull();
+});
+
+it('leaves links to other files closed on the phone', async () => {
+  await mount();
+  container.querySelector<HTMLAnchorElement>('a[href^="#parallel-code-file="]')?.click();
+  await settle();
+  expect(fetchTaskImage).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
 it('keeps in-page links in agent output from changing the phone route', async () => {

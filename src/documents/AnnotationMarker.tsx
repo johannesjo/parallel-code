@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createSignal, on, onCleanup } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import {
   createAnchorEffect,
@@ -9,37 +9,62 @@ import {
 import { AnnotationBubble } from './AnnotationBubble';
 import type { DocumentAnnotation } from './types';
 import { focusAnnotation, registerPinnedBubble, workspaceUi } from './workspace-ui';
-import { CommentAltIcon } from '../components/icons';
+import { commentNumber } from './comment-list';
 
 interface AnnotationMarkerProps {
   /** Portalled controls must follow their owning panel’s visibility. */
   floatingUiVisible?: boolean;
   annotations: DocumentAnnotation[];
-  onMakeTask: (annotation: DocumentAnnotation) => void;
 }
 
 /** Widest the popover gets; narrower windows leave a margin either side. */
 const POP_WIDTH = 440;
 const EDGE = 12;
 /** How long the popover stays once the pointer leaves it or the symbol. */
-const HOVER_HOLD_MS = 150;
+export const HOVER_HOLD_MS = 150;
 
 /**
  * Flush under the symbol, right-aligned with it, and kept inside the window;
  * above the symbol when the popover would not fit below and has more room up.
  */
-function placePopover(anchor: DOMRect, height?: number): BelowAnchor {
+export function placePopover(anchor: DOMRect, height?: number): BelowAnchor {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   return placeBelow(anchor, Math.min(POP_WIDTH, viewport.width - 64), viewport, EDGE, height);
 }
 
+/**
+ * The symbol the pointer entered last. One note shows at a time: entering
+ * another symbol shuts the note before it at once, not after its hover hold.
+ */
+const [pointedMarker, setPointedMarker] = createSignal<symbol | null>(null);
+
+/** Whether focus is in a text field inside `root`, such as a comment being edited. */
+function typingIn(root: HTMLElement | undefined): boolean {
+  const el = document.activeElement;
+  return !!el && !!root?.contains(el) && el.matches('input, textarea');
+}
+
+/** Numbers the marker shows before it folds the rest into "+k". */
+const SHOWN_NUMBERS = 3;
+
+function numbersOf(annotations: readonly DocumentAnnotation[]): number[] {
+  return annotations.map((a) => commentNumber(a.id)).filter((n): n is number => n !== undefined);
+}
+
 function describe(annotations: readonly DocumentAnnotation[]): string {
-  const questions = annotations.filter((a) => a.kind === 'question').length;
-  const notes = annotations.length - questions;
-  const parts: string[] = [];
-  if (notes > 0) parts.push(`${notes} comment${notes === 1 ? '' : 's'}`);
-  if (questions > 0) parts.push(`${questions} question${questions === 1 ? '' : 's'}`);
-  return `${parts.join(' and ')} on this passage`;
+  const numbers = numbersOf(annotations);
+  if (numbers.length === 0) return 'Comment on this passage';
+  if (numbers.length === 1) return `Comment ${numbers[0]} on this passage`;
+  const last = numbers[numbers.length - 1];
+  return `Comments ${numbers.slice(0, -1).join(', ')} and ${last} on this passage`;
+}
+
+/** "3", "2 3", or "2 3 4 +1": compact, with the full list in the aria-label. */
+function numberText(annotations: readonly DocumentAnnotation[]): string {
+  const numbers = numbersOf(annotations);
+  const shown = numbers.slice(0, SHOWN_NUMBERS).join(' ');
+  const more = numbers.length - SHOWN_NUMBERS;
+  return more > 0 ? `${shown} +${more}` : shown;
 }
 
 /** A question the agent has not come back on yet. */
@@ -72,9 +97,25 @@ export function AnnotationMarker(props: AnnotationMarkerProps) {
     onCleanup(() => cancelAnimationFrame(frame));
   });
   const [focused, setFocused] = createSignal(false);
-  const hover = createHeldSignal<true>(HOVER_HOLD_MS);
+  const hover = createHeldSignal<boolean>(HOVER_HOLD_MS);
+  const self = Symbol('marker');
+  const replaced = () => pointedMarker() !== null && pointedMarker() !== self;
   const open = () =>
     props.floatingUiVisible !== false && (pinned() || focused() || hover.value() === true);
+  function enter() {
+    hover.set(true);
+    setPointedMarker(self);
+  }
+  // Released on the way out, so another note closing later still fades.
+  const release = () => {
+    if (pointedMarker() === self) setPointedMarker(null);
+  };
+  function leave() {
+    hover.clear();
+    release();
+  }
+  // Deleting its last note under the pointer removes it without a mouseleave.
+  onCleanup(release);
   const [pos, setPos] = createSignal<BelowAnchor | null>(null);
   const awaiting = () => props.annotations.some(isAwaitingAnswer);
   const label = () =>
@@ -122,6 +163,20 @@ export function AnnotationMarker(props: AnnotationMarkerProps) {
     hover.clear();
   }
 
+  // A pinned or focused note gives way too, unless the reader is typing in it.
+  createEffect(
+    on(
+      pointedMarker,
+      () => {
+        if (!replaced() || typingIn(pop)) return;
+        if (pinned() || focused()) close();
+        // Off now, not after the hold: the pointer may leave the other symbol first.
+        hover.set(false);
+      },
+      { defer: true },
+    ),
+  );
+
   // Escape anywhere in the workspace closes a pinned bubble before anything
   // else does; with the focus elsewhere, the handler below never sees the key.
   createEffect(() => {
@@ -151,8 +206,8 @@ export function AnnotationMarker(props: AnnotationMarkerProps) {
         'is-question': props.annotations.some((a) => a.kind === 'question'),
       }}
       on:keydown={onKeyDown}
-      onMouseEnter={() => hover.set(true)}
-      onMouseLeave={() => hover.clear()}
+      onMouseEnter={enter}
+      onMouseLeave={leave}
       onFocusIn={() => setFocused(true)}
       onFocusOut={onFocusOut}
     >
@@ -173,11 +228,15 @@ export function AnnotationMarker(props: AnnotationMarkerProps) {
       >
         {/* A question waiting on its agent spins in the margin, so the wait is
             visible without opening the bubble to read "Answering…". */}
-        <Show when={awaiting()} fallback={<CommentAltIcon />}>
+        <Show
+          when={awaiting()}
+          fallback={
+            <span class="docws-marker-numbers" aria-hidden="true">
+              {numberText(props.annotations)}
+            </span>
+          }
+        >
           <span class="inline-spinner" aria-hidden="true" />
-        </Show>
-        <Show when={props.annotations.length > 1}>
-          <span class="docws-marker-count">{props.annotations.length}</span>
         </Show>
       </button>
       <Portal>
@@ -185,7 +244,7 @@ export function AnnotationMarker(props: AnnotationMarkerProps) {
           ref={pop}
           class="docws-marker-pop"
           inert={props.floatingUiVisible === false}
-          classList={{ 'is-open': open() && pos() !== null }}
+          classList={{ 'is-open': open() && pos() !== null, 'is-replaced': replaced() }}
           role="group"
           aria-label={label()}
           style={{
@@ -196,15 +255,13 @@ export function AnnotationMarker(props: AnnotationMarkerProps) {
             'max-height': `min(60vh, ${pos()?.maxHeight ?? 0}px)`,
           }}
           on:keydown={onKeyDown}
-          onMouseEnter={() => hover.set(true)}
-          onMouseLeave={() => hover.clear()}
+          onMouseEnter={enter}
+          onMouseLeave={leave}
           onFocusIn={() => setFocused(true)}
           onFocusOut={onFocusOut}
         >
           <For each={props.annotations}>
-            {(annotation) => (
-              <AnnotationBubble annotation={annotation} onMakeTask={props.onMakeTask} />
-            )}
+            {(annotation) => <AnnotationBubble annotation={annotation} />}
           </For>
         </div>
       </Portal>

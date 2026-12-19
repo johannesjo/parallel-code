@@ -20,6 +20,7 @@ import { TourFocusToggle } from './understanding/TourFocusToggle';
 import { TourIconButton } from './understanding/TourIconButton';
 import { TourNotes } from './understanding/TourNotes';
 import { TourOutline } from './understanding/TourOutline';
+import { TourPlayButton, isPlayKey, pauseToType } from './understanding/TourPlayButton';
 import { TourProgress } from './understanding/TourProgress';
 import { TourReworkBar } from './understanding/TourReworkBar';
 import { TourSaveState } from './understanding/TourSaveState';
@@ -36,6 +37,9 @@ import type { TourRef } from '../lib/understanding-tour';
 import type { ChangesLink } from './file-link-menu';
 import { isTypingTarget } from '../lib/tour-keys';
 import { prefersMotion } from '../lib/reducedMotion';
+import { store } from '../store/store';
+import { VoiceLineView } from '../documents/tour/TourVoice';
+import { createTourNarrator } from '../voice/create-tour-narrator';
 
 /** The panel is only a layout box here: the card inside it is the one surface. */
 const PANEL_STYLE = {
@@ -119,6 +123,27 @@ export function UnderstandingTourDialog(props: {
   let notesSubject = '';
   /** The finished tour on screen, when there is one to copy or rework. */
   const shownTour = () => (props.tour.loading() ? null : tour());
+  // A tour the reader writes is in their own words, and there every key is writing.
+  const voiced = () => store.voiceToursEnabled && !props.tour.thinking();
+  const voice = createTourNarrator(
+    {
+      shown: node,
+      isOnStop: () =>
+        props.open &&
+        !props.tour.loading() &&
+        Boolean(node()) &&
+        !overview() &&
+        !props.tour.pendingQuestion(),
+      // On to the next of the tour's own cards, not into the answers under this one.
+      advance: () => {
+        const next = rootIndexOf(roots(), props.tour.currentId()) + 1;
+        if (next >= roots().length) return false;
+        controller().navigate(next);
+        return true;
+      },
+    },
+    voiced,
+  );
   let dialogRef: HTMLDivElement | undefined;
   const thinking = createThinkingControls({
     tour: () => props.tour,
@@ -367,8 +392,14 @@ export function UnderstandingTourDialog(props: {
       ? thinkingKey(event)
       : event.key === 'Enter'
         ? focusAsk(event.target)
-        : move(event.key);
+        : playKey(event) || move(event.key);
     if (handled) event.preventDefault();
+  }
+
+  function playKey(event: KeyboardEvent): boolean {
+    if (!voiced() || !isPlayKey(event)) return false;
+    voice.toggle();
+    return true;
   }
 
   /**
@@ -607,7 +638,12 @@ export function UnderstandingTourDialog(props: {
       overlayStyle={OVERLAY_STYLE}
       labelledBy={headingId}
     >
-      <div ref={dialogRef} class="understanding-dialog" data-map={thinking.map() ? '' : undefined}>
+      <div
+        ref={dialogRef}
+        class="understanding-dialog"
+        data-map={thinking.map() ? '' : undefined}
+        onFocusIn={(event) => pauseToType(event, voice)}
+      >
         <div class="understanding-main">
           {/* No visible header: the card carries every word the reader needs. The
               heading exists so the dialog still has an accessible name. */}
@@ -639,6 +675,9 @@ export function UnderstandingTourDialog(props: {
               >
                 <ListIcon size={14} />
               </TourIconButton>
+              <Show when={voiced()}>
+                <TourPlayButton voice={voice} />
+              </Show>
               <TourSaveState
                 savedPath={props.tour.savedPath()}
                 saving={props.tour.saving()}
@@ -676,7 +715,7 @@ export function UnderstandingTourDialog(props: {
                 }
                 onReference={props.onReference ? reference : undefined}
                 // A tour reopened from its file is that file's record; a new
-                // tour of its subject starts from the subject's Take Tour.
+                // tour of its subject starts from the subject's Take tour.
                 onRework={
                   props.tour.fromFile() || props.tour.thinking() || props.noRework
                     ? undefined
@@ -686,6 +725,10 @@ export function UnderstandingTourDialog(props: {
             </Show>
             {closeButton()}
           </div>
+
+          <Show when={voiced() && shownTour()}>
+            <VoiceLineView voice={voice} />
+          </Show>
 
           <Show when={reworking() && shownTour() && !props.tour.fromFile()}>
             <TourReworkBar onSubmit={rework} onCancel={() => setReworking(false)} />

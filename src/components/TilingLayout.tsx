@@ -1,5 +1,4 @@
 import { createProjectFilterTransition } from '../lib/projectFilterTransition';
-import { withViewTransition } from '../lib/viewTransition';
 import { matchesTaskProjectFilter, taskProjectFilter } from '../store/task-project-filter';
 import {
   batch,
@@ -30,7 +29,8 @@ import {
 } from '../store/store';
 import { documentAgentTaskId } from '../documents/task-id';
 import { scrollTaskIntoView } from '../store/focused-panel';
-import { boardSidePanelOpen } from '../store/project-pages';
+import { boardSidePanelOpen, withViewTransitionOffBoard } from '../store/project-pages';
+import { projectThreadId, threadBeside } from '../store/project-thread-view';
 import { vizSidePanelOpen } from '../store/visualizations';
 import { isTaskBackgrounded } from '../store/background-tasks';
 import { codeProjects } from '../store/projects';
@@ -43,6 +43,7 @@ import { NewTaskPanel } from './NewTaskPanel';
 import { NewTaskPlaceholder } from './NewTaskPlaceholder';
 import { markDirty } from '../lib/terminalFitManager';
 import { theme } from '../lib/theme';
+import { errMessage } from '../lib/log';
 import { mod } from '../lib/platform';
 import { createCtrlShiftWheelResizeHandler } from '../lib/wheelZoom';
 import { prefersMotion } from '../lib/reducedMotion';
@@ -99,10 +100,18 @@ export function TilingLayout() {
     );
   // Focus mode and the board's side panel show one item, the draft while there is one.
   // The Visualizations view shows the task picked on its page, even over a draft.
+  // Beside Project chat, the task it opened shows; a draft hides it until sent or cancelled.
   const focusMode = () =>
-    vizSidePanelOpen() || boardSidePanelOpen() || (store.focusMode && hasPanels());
+    vizSidePanelOpen() ||
+    boardSidePanelOpen() ||
+    threadBeside() ||
+    (store.focusMode && hasPanels());
   const shownId = () =>
-    store.showNewTaskPanel && !vizSidePanelOpen() ? '__new-task' : store.activeTaskId;
+    threadBeside()
+      ? projectThreadId()
+      : store.showNewTaskPanel && !vizSidePanelOpen()
+        ? '__new-task'
+        : store.activeTaskId;
   let containerRef: HTMLDivElement | undefined;
   createProjectFilterTransition(taskProjectFilter, () => containerRef);
   let previousProjectFilter = taskProjectFilter();
@@ -411,11 +420,11 @@ export function TilingLayout() {
                           'max-width': '300px',
                         }}
                       >
-                        {String(err)}
+                        {errMessage(err)}
                       </div>
                       <div style={{ display: 'flex', gap: '8px' }}>
                         <button
-                          class="btn-with-icon"
+                          class="btn-secondary btn-with-icon"
                           onClick={reset}
                           style={{
                             background: theme.bgElevated,
@@ -430,6 +439,7 @@ export function TilingLayout() {
                           Retry
                         </button>
                         <button
+                          class="btn-secondary"
                           onClick={() => {
                             const task = store.tasks[panelId];
                             if (task) {
@@ -454,7 +464,7 @@ export function TilingLayout() {
                             cursor: 'pointer',
                           }}
                         >
-                          {store.tasks[panelId] ? 'Close Task' : 'Close Terminal'}
+                          {store.tasks[panelId] ? 'Close task' : 'Close terminal'}
                         </button>
                       </div>
                     </div>
@@ -516,7 +526,7 @@ export function TilingLayout() {
           content: () => (
             <NewTaskPanel
               open={store.showNewTaskPanel}
-              onClose={() => withViewTransition(() => toggleNewTaskPanel(false))}
+              onClose={() => withViewTransitionOffBoard(() => toggleNewTaskPanel(false))}
             />
           ),
         };
@@ -684,6 +694,7 @@ export function TilingLayout() {
                         </div>
                       </div>
                       <button
+                        class="btn-secondary"
                         type="button"
                         onClick={() => pickAndAddProject()}
                         style={emptyStateButtonStyle()}
@@ -706,8 +717,9 @@ export function TilingLayout() {
                       No tasks yet
                     </div>
                     <button
+                      class="btn-secondary"
                       type="button"
-                      onClick={() => withViewTransition(() => toggleNewTaskPanel(true))}
+                      onClick={() => withViewTransitionOffBoard(() => toggleNewTaskPanel(true))}
                       style={{ ...emptyStateButtonStyle(), margin: '10px auto' }}
                     >
                       New task

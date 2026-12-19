@@ -7,6 +7,7 @@ import { dismissPinnedBubbles, registerDocumentTour } from '../workspace-ui';
 import type { DocTour } from './create-doc-tour';
 import { TALK_KEY, createTourVoice } from './create-tour-voice';
 import { EDGE, RAIL_WIDTH, createTourFrame } from './create-tour-frame';
+import { focusDiagram } from './diagram-focus';
 import { APP_PARTS } from './passage';
 import { TourBalloon } from './TourBalloon';
 import { TourRail } from './TourRail';
@@ -68,6 +69,32 @@ export function DocTourLayer(props: LayerProps): JSX.Element {
       { defer: true },
     ),
   );
+
+  /**
+   * What the diagram on show lights up: the sentence the voice is saying on
+   * this card, else the card's title. Nothing while a pick or the notes have the reader.
+   */
+  const diagramFocus = (): string | null => {
+    const node = props.tour.controller.currentNode();
+    if (!node || props.tour.pick() || props.tour.view() !== 'stops') return null;
+    const said = voice.spoken();
+    return said?.id === node.id ? said.text : node.card.title;
+  };
+  createEffect(() => {
+    const passage = props.tour.target();
+    if (!passage || !props.tour.onDiagram()) return;
+    const block = props.blockElement(passage.block);
+    if (!block) return;
+    const text = diagramFocus();
+    focusDiagram(block, text);
+    // Mermaid draws after the page renders, so a stop can arrive before its diagram does.
+    const drawn = new MutationObserver(() => focusDiagram(block, text));
+    drawn.observe(block, { childList: true, subtree: true });
+    onCleanup(() => {
+      drawn.disconnect();
+      focusDiagram(block, null);
+    });
+  });
 
   /** A click on a passage puts it, or the words selected in it, up for a question. */
   function onDocumentClick(event: MouseEvent): void {

@@ -6,7 +6,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { askCodeEnvFile } from '../../electron/shared/ask-code-models';
 import { store } from '../store/store';
 import { effortToSend } from '../lib/ask-code-model';
-import { projectIdForPath } from '../store/project-path';
+import { projectIdForPath, taskIdForPath } from '../store/project-path';
 import { warn as logWarn, errMessage } from '../lib/log';
 import { CloseIcon } from './icons';
 
@@ -72,6 +72,7 @@ export function AskCodeCard(props: AskCodeCardProps) {
       effort: effortToSend(store.askCodeProvider, store.askCodeModel),
       envFile: askCodeEnvFile(store.askCodeProvider, store.agentEnvFiles),
       projectId: projectIdForPath(props.worktreePath),
+      taskId: taskIdForPath(props.worktreePath),
     }).catch((err: unknown) => {
       setError(errMessage(err));
       setLoading(false);

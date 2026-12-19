@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { describeToolCall, localCommandOutput, shellTurn, visibleUserText } from './describe.js';
+import {
+  describeToolCall,
+  localCommandOutput,
+  shellTurn,
+  taskNotifications,
+  visibleUserText,
+} from './describe.js';
 
 describe('describeToolCall', () => {
   it('names the call by the argument a person would read', () => {
@@ -39,7 +45,18 @@ describe('visibleUserText', () => {
     expect(visibleUserText('<system-reminder>only this</system-reminder>')).toBe('');
   });
 
-  it('shows a background task by its summary rather than its envelope', () => {
+  it('leaves background-task notifications out of what the user wrote', () => {
+    expect(
+      visibleUserText(
+        'Check this\n<task-notification><status>completed</status><summary>Done</summary></task-notification>',
+      ),
+    ).toBe('Check this');
+    expect(visibleUserText('<task-notification><status>failed</status></task-notification>')).toBe(
+      '',
+    );
+  });
+
+  it('reads background-task notifications as summary and status', () => {
     const notification = [
       '<task-notification>',
       '<task-id>b3jdjlr0o</task-id>',
@@ -47,13 +64,28 @@ describe('visibleUserText', () => {
       '<summary>Background command "Build the server" completed (exit code 0)</summary>',
       '</task-notification>',
     ].join('\n');
-    expect(visibleUserText(notification)).toBe(
-      'Background command "Build the server" completed (exit code 0)',
-    );
-    expect(visibleUserText('<task-notification><status>failed</status></task-notification>')).toBe(
-      'Background task failed.',
-    );
+    expect(
+      taskNotifications(
+        `${notification}\n<task-notification><status>failed</status></task-notification>` +
+          '<task-notification><status>killed</status><summary>Agent "Review" stopped</summary></task-notification>',
+      ),
+    ).toEqual([
+      {
+        summary: 'Background command "Build the server" completed (exit code 0)',
+        status: 'completed',
+      },
+      { summary: 'Background task failed', status: 'failed' },
+      { summary: 'Agent "Review" stopped', status: 'interrupted' },
+    ]);
+    expect(
+      taskNotifications(
+        `<system-reminder>${notification}</system-reminder>
+         <local-command-stdout>${notification}</local-command-stdout>
+         <task-notification></task-notification>`,
+      ),
+    ).toEqual([]);
   });
+
   it('shows a slash command as typed and leaves its bookkeeping out', () => {
     const command = [
       '<command-name>/model</command-name>',

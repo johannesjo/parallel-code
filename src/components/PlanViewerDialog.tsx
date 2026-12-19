@@ -8,7 +8,8 @@ import { ReviewCommentCard } from './ReviewCommentCard';
 import { InlineInput } from './InlineInput';
 import { AskCodeCard } from './AskCodeCard';
 import { PlanHandoffActions } from './PlanHandoffActions';
-import { CloseIcon, ExternalLinkIcon } from './icons';
+import { ExternalLinkIcon } from './icons';
+import { DialogCloseButton } from './DialogCloseButton';
 import { createHighlightedMarkdown } from '../lib/marked-shiki';
 import { renderMermaidIn } from '../lib/mermaid';
 import {
@@ -340,12 +341,13 @@ function PlanViewerContent(props: PlanViewerContentProps) {
             title="Guided tour of the plan"
             aria-haspopup="dialog"
           >
-            Take Tour
+            Take tour
           </button>
         </Show>
 
         <Show when={props.worktreePath}>
           <button
+            class="icon-btn"
             onClick={() => {
               if (props.worktreePath) openFileInEditor(props.worktreePath, props.planFileName);
             }}
@@ -365,22 +367,7 @@ function PlanViewerContent(props: PlanViewerContentProps) {
           </button>
         </Show>
 
-        <button
-          onClick={() => props.onClose()}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: theme.fgMuted,
-            cursor: 'pointer',
-            padding: '4px',
-            display: 'flex',
-            'align-items': 'center',
-            'border-radius': 'var(--radius-xs)',
-          }}
-          title="Close"
-        >
-          <CloseIcon />
-        </button>
+        <DialogCloseButton label="Close" onClick={() => props.onClose()} />
       </div>
 
       {/* Body */}

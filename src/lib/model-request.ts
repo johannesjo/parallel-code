@@ -36,6 +36,8 @@ export function startModelRequest(
     agentEnvFiles: Record<string, string>;
     /** Whose project env vars the call runs with. */
     projectId: string | undefined;
+    /** The task the call counts toward in the Resources panel. */
+    taskId: string | undefined;
   } & (
     | { purpose: 'resources'; cwd?: never }
     | {
@@ -102,6 +104,7 @@ export function startModelRequest(
     effort,
     envFile: askCodeEnvFile(provider, options.agentEnvFiles),
     projectId: options.projectId,
+    taskId: options.taskId,
   }).catch((error: unknown) => {
     if (end()) settle.reject(error instanceof Error ? error : new Error(String(error)));
   });

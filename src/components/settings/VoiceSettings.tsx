@@ -59,7 +59,7 @@ function ModelRow(props: { model: ReturnType<typeof createVoiceModel> }): JSX.El
   );
 }
 
-/** Voice tours in Settings › Experimental: the switch, the voice download, and its speed. */
+/** Voice tours in Settings › AI assist: the switch, the voice download, and its speed. */
 export function VoiceSettings(): JSX.Element {
   const model = createVoiceModel();
   // Off with the voice still downloaded, the row stays so the space can be freed.
@@ -73,7 +73,7 @@ export function VoiceSettings(): JSX.Element {
         label="Voice tours"
         checked={store.voiceToursEnabled}
         onChange={setVoiceToursEnabled}
-        description="Document and plan tours get a Play button that narrates them like a presentation, and you can hold V or the mic button to ask the guide out loud. Speech and listening run on this computer after a one-time download; your voice never leaves it. English only."
+        description="Tours get a Play button that narrates them like a presentation. In document and plan tours you can also hold V or the mic button to ask the guide out loud. Speech and listening run on this computer after a one-time download; your voice never leaves it. English only."
       />
       <Show when={showModel()}>
         <SettingsCard gap="8px">

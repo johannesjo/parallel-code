@@ -51,6 +51,7 @@ export function buildCanvasReference(input: CanvasReferenceInput): string {
     .join('\n');
   const parts = [input.instruction.trim(), `Document: ${input.documentPath}`];
   if (scope) parts.push(scope);
-  parts.push(`The passage, verbatim:\n${quoted}`);
+  // No passage: the instruction is about the document as a whole.
+  if (input.quote.trim()) parts.push(`The passage, verbatim:\n${quoted}`);
   return plainText(parts.filter(Boolean).join('\n\n'));
 }

@@ -30,6 +30,7 @@ export async function draftCard(description: string): Promise<CardDefinition> {
     settings: BRIEF_MODELS[store.briefModel],
     agentEnvFiles: store.agentEnvFiles,
     projectId: undefined,
+    taskId: undefined,
     purpose: 'card-layout',
   }).result;
   return parseLayoutResponse(response, {

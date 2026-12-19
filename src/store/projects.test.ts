@@ -22,9 +22,10 @@ import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { setStore, store } from './core';
 import {
-  addDocumentProject,
   addProject,
   addQuickEditProject,
+  delegationPolicy,
+  isProjectMissing,
   relinkProject,
   removeProject,
   pickAndAddProject,
@@ -33,8 +34,6 @@ import {
 } from './projects';
 import { openDialog } from '../lib/dialog';
 import type { Task } from './types';
-import { blockEditIn, startBlockEdit } from '../documents/block-edit-state';
-import type { DocumentBlock } from '../documents/markdown-blocks';
 
 describe('pickAndAddProject', () => {
   afterEach(() => {
@@ -61,6 +60,37 @@ describe('pickAndAddProject', () => {
     vi.mocked(invoke).mockResolvedValue(true);
     const id = await pickAndAddProject();
     expect(store.projects.find((p) => p.id === id)?.name).toBe('weather-app');
+  });
+});
+
+describe('relinkProject', () => {
+  afterEach(() => {
+    setStore({ projects: [], missingProjectIds: {} });
+    vi.clearAllMocks();
+  });
+
+  it('clears the missing mark once the project points at a folder that exists', async () => {
+    setStore('projects', [{ id: 'app', name: 'App', path: '/moved', color: '' }]);
+    setStore('missingProjectIds', { app: true, other: true });
+    vi.mocked(openDialog).mockResolvedValue('/found');
+    vi.mocked(invoke).mockResolvedValue(true);
+
+    expect(await relinkProject('app')).toBe(true);
+    expect(isProjectMissing('app')).toBe(false);
+    expect(isProjectMissing('other')).toBe(true);
+  });
+
+  it('tells the main process whether the relinked folder can take tasks', async () => {
+    setStore('projects', [{ id: 'app', name: 'App', path: '/moved', color: '', isGitRepo: false }]);
+    vi.mocked(openDialog).mockResolvedValue('/found');
+    vi.mocked(invoke).mockResolvedValue(true);
+
+    await relinkProject('app');
+
+    expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+      action: 'projectPolicy',
+      policy: expect.objectContaining({ projectId: 'app', takesTasks: true }),
+    });
   });
 });
 
@@ -332,6 +362,19 @@ describe('updateProject', () => {
       includes: [{ name: 'node_modules', mode: 'copy' }],
     });
   });
+
+  it('hands a changed branch pattern to the main process, which names sub-tasks', () => {
+    setStore('projects', [{ id: 'p1', name: 'Project', path: '/repo', color: 'hsl(0, 70%, 75%)' }]);
+    vi.mocked(invoke).mockClear().mockResolvedValue(undefined);
+
+    updateProject('p1', { branchPrefix: 'Feature/{name}' });
+    expect(invoke).toHaveBeenLastCalledWith(IPC.SetProjectWorktreeSettings, {
+      projectId: 'p1',
+      teardownScript: undefined,
+      includes: undefined,
+      branchPrefix: 'feature/{name}',
+    });
+  });
 });
 
 describe('updateProject suspend and resume scripts', () => {
@@ -416,9 +459,33 @@ describe('updateProject verify command', () => {
     setStore('projects', [project('p1', 'npm test')]);
     setStore('tasks', { ready: coordinator('ready', 'p1', 'ready') });
 
-    updateProject('p1', { verifyCommand: 'npm test', name: 'Renamed' });
+    updateProject('p1', { verifyCommand: 'npm test', color: '#fff' });
 
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('tells the main process a renamed project’s new name, which agents use to start tasks there', () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    setStore('projects', [project('p1', 'npm test')]);
+
+    updateProject('p1', { name: 'Renamed' });
+
+    expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+      action: 'projectPolicy',
+      policy: expect.objectContaining({ projectId: 'p1', projectName: 'Renamed' }),
+    });
+  });
+
+  it('tells the main process when a project stops being a Git repository', () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    setStore('projects', [project('p1', 'npm test')]);
+
+    updateProject('p1', { isGitRepo: false });
+
+    expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+      action: 'projectPolicy',
+      policy: expect.objectContaining({ projectId: 'p1', takesTasks: false }),
+    });
   });
 });
 
@@ -430,6 +497,7 @@ it('changes project peer permission only after backend acknowledgment', async ()
       path: '/repo',
       color: '',
       allowPeerAccess: false,
+      projectChat: { confirmTasks: false },
     },
   ]);
   vi.mocked(invoke).mockRejectedValueOnce(new Error('Permission update failed'));
@@ -439,19 +507,57 @@ it('changes project peer permission only after backend acknowledgment', async ()
   expect(store.projects[0].allowPeerAccess).toBe(false);
   vi.mocked(invoke).mockResolvedValueOnce({});
   await updateProjectCoordination('consent', true);
+  // The whole policy: a peer change must not undo the user turning confirming Project chat's tasks off.
   expect(invoke).toHaveBeenLastCalledWith(IPC.DelegationRequest, {
     action: 'projectPolicy',
-    policy: { projectId: 'consent', projectName: 'Consent', allowPeerAccess: true },
+    policy: {
+      projectId: 'consent',
+      projectName: 'Consent',
+      allowPeerAccess: true,
+      confirmTasks: false,
+      takesTasks: true,
+    },
   });
   expect(store.projects[0].allowPeerAccess).toBe(true);
 });
 
+it("confirms Project chat's tasks unless the user turned that off", () => {
+  const project = { id: 'p', name: 'P', path: '/repo', color: '' };
+  expect(delegationPolicy(project)).toMatchObject({ confirmTasks: true });
+  expect(delegationPolicy({ ...project, projectChat: { closed: true } })).toMatchObject({
+    confirmTasks: true,
+  });
+  expect(delegationPolicy({ ...project, projectChat: { confirmTasks: false } })).toMatchObject({
+    confirmTasks: false,
+  });
+});
+
+it("offers only projects with a Git worktree to give as targets for other projects' agents", () => {
+  const project = { id: 'p', name: 'P', path: '/repo', color: '' };
+  expect(delegationPolicy(project)).toMatchObject({ takesTasks: true });
+  expect(delegationPolicy({ ...project, isGitRepo: false })).toMatchObject({ takesTasks: false });
+  const notes = { ...project, kind: 'document' as const, documentPath: '/repo/notes.md' };
+  expect(delegationPolicy(notes)).toMatchObject({ takesTasks: false });
+});
+
 it("tells the main process a new project's name, with peer access off", () => {
-  vi.mocked(invoke).mockResolvedValueOnce({});
+  vi.mocked(invoke).mockResolvedValue({});
   const id = addProject('Shop', '/work/shop-repo', true);
   expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
     action: 'projectPolicy',
-    policy: { projectId: id, projectName: 'Shop', allowPeerAccess: false },
+    policy: {
+      projectId: id,
+      projectName: 'Shop',
+      allowPeerAccess: false,
+      confirmTasks: true,
+      takesTasks: true,
+    },
+  });
+  // A folder without Git has no worktree to give a task started from another project.
+  const plain = addProject('Notes', '/work/notes', false);
+  expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+    action: 'projectPolicy',
+    policy: expect.objectContaining({ projectId: plain, takesTasks: false }),
   });
 });
 
@@ -463,21 +569,27 @@ describe('quick edit projects', () => {
 
   it('names a quick edit after its file and folder, and stops its sync on removal', () => {
     vi.mocked(invoke).mockResolvedValue(undefined);
-    const id = addQuickEditProject({
-      projectRoot: '/data/quick-edits/abc',
-      documentPath: 'spec.md',
-      sourcePath: '/work/app/docs/spec.md',
-    });
+    const id = addQuickEditProject(
+      {
+        projectRoot: '/data/quick-edits/abc',
+        documentPath: 'spec.md',
+        sourcePath: '/work/app/docs/spec.md',
+      },
+      false,
+    );
     expect(store.projects.find((p) => p.id === id)).toMatchObject({
       name: 'spec.md · docs',
       quickEditSource: '/work/app/docs/spec.md',
     });
 
-    const windows = addQuickEditProject({
-      projectRoot: 'C:\\data\\quick-edits\\def',
-      documentPath: 'plan.md',
-      sourcePath: 'C:\\work\\app\\notes\\plan.md',
-    });
+    const windows = addQuickEditProject(
+      {
+        projectRoot: 'C:\\data\\quick-edits\\def',
+        documentPath: 'plan.md',
+        sourcePath: 'C:\\work\\app\\notes\\plan.md',
+      },
+      false,
+    );
     expect(store.projects.find((p) => p.id === windows)?.name).toBe('plan.md · notes');
 
     removeProject(id);
@@ -485,6 +597,43 @@ describe('quick edit projects', () => {
       projectRoot: '/data/quick-edits/abc',
     });
     expect(store.projects.some((p) => p.id === id)).toBe(false);
+  });
+
+  it('tells the main process a removed project is gone, so agents cannot start tasks there', () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    setStore('projects', [{ id: 'gone', name: 'Gone', path: '/gone', color: '#000' }]);
+    setStore('tasks', {});
+    setStore('taskOrder', []);
+
+    removeProject('gone');
+
+    expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+      action: 'projectRemoved',
+      projectId: 'gone',
+    });
+  });
+
+  it('removes a project whose last task only waits for its exit animation', () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    setStore('projects', [{ id: 'gone', name: 'Gone', path: '/gone', color: '#000' }]);
+    setStore('tasks', {
+      t: { id: 't', projectId: 'gone', closingStatus: 'removing' } as Task,
+      u: { id: 'u', projectId: 'kept' } as Task,
+    });
+    setStore('taskOrder', ['t', 'u']);
+
+    removeProject('gone');
+    expect(store.projects.some((p) => p.id === 'gone')).toBe(false);
+
+    setStore('projects', [{ id: 'kept', name: 'Kept', path: '/kept', color: '#000' }]);
+    removeProject('kept');
+    expect(store.projects.some((p) => p.id === 'kept')).toBe(true);
+    setStore(
+      produce((st) => {
+        st.tasks = {};
+        st.taskOrder = [];
+      }),
+    );
   });
 
   it("keeps a removed project's ideas, no longer tied to it", () => {
@@ -497,72 +646,6 @@ describe('quick edit projects', () => {
     expect(store.taskIdeas).toEqual([
       { id: 'i1', text: 'Dark mode', projectId: null, createdAt: 1 },
     ]);
-  });
-
-  it("forgets a removed project's block edits, so a re-added one starts clean", () => {
-    vi.mocked(invoke).mockResolvedValue(undefined);
-    const id = addQuickEditProject({
-      projectRoot: '/data/quick-edits/def',
-      documentPath: 'spec.md',
-      sourcePath: '/work/app/docs/spec.md',
-    });
-    startBlockEdit({
-      projectRoot: '/data/quick-edits/def',
-      documentPath: 'spec.md',
-      source: 'Text.\n',
-      block: { index: 0, raw: 'Text.\n' } as DocumentBlock,
-    });
-
-    removeProject(id);
-
-    expect(blockEditIn('/data/quick-edits/def', 'spec.md')).toBeNull();
-  });
-
-  it("forgets the block edits left at a relinked project's old path", async () => {
-    const id = addDocumentProject('spec', '/work/before', 'spec.md');
-    startBlockEdit({
-      projectRoot: '/work/before',
-      documentPath: 'spec.md',
-      source: 'Text.\n',
-      block: { index: 0, raw: 'Text.\n' } as DocumentBlock,
-    });
-    vi.mocked(openDialog).mockResolvedValue('/work/after');
-    vi.mocked(invoke).mockResolvedValue(true);
-
-    expect(await relinkProject(id)).toBe(true);
-
-    expect(blockEditIn('/work/before', 'spec.md')).toBeNull();
-  });
-
-  it('forgets the block edits of a document project removed beside a code project', () => {
-    addProject('app', '/work/repo', true);
-    const docs = addDocumentProject('spec', '/work/repo', 'spec.md');
-    startBlockEdit({
-      projectRoot: '/work/repo',
-      documentPath: 'spec.md',
-      source: 'Text.\n',
-      block: { index: 0, raw: 'Text.\n' } as DocumentBlock,
-    });
-
-    removeProject(docs);
-
-    // A code project never shows them; only a document project could.
-    expect(blockEditIn('/work/repo', 'spec.md')).toBeNull();
-  });
-
-  it('keeps the block edits of a path another project still opens', () => {
-    const code = addProject('app', '/work/shared', true);
-    addDocumentProject('spec', '/work/shared', 'spec.md');
-    startBlockEdit({
-      projectRoot: '/work/shared',
-      documentPath: 'spec.md',
-      source: 'Text.\n',
-      block: { index: 0, raw: 'Text.\n' } as DocumentBlock,
-    });
-
-    removeProject(code);
-
-    expect(blockEditIn('/work/shared', 'spec.md')).not.toBeNull();
   });
 });
 

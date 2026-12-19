@@ -479,7 +479,7 @@ describe('inline task creation', () => {
     expect((await openDraft()).value).toBe('');
   });
 
-  it('keeps a failed draft with its settings for the next New Task and retries it', async () => {
+  it('keeps a failed draft with its settings for the next New task and retries it', async () => {
     const originalInvoke = vi.mocked(invoke).getMockImplementation();
     vi.mocked(invoke).mockImplementation(async (channel, args) =>
       channel === IPC.GetBranches ? ['main', 'dev'] : originalInvoke?.(channel, args),

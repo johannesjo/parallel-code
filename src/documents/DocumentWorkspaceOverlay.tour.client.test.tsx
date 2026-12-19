@@ -131,9 +131,29 @@ async function mount(beside?: () => JSX.Element) {
   );
 }
 
+/** Rewrite lives in the header's More menu; opens it when closed. */
+const MENU_ITEM: Record<string, RegExp> = {
+  Rewrite: /^Compare agents' proposals/,
+};
+const openMenu = () => {
+  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="More"]');
+  if (trigger?.getAttribute('aria-expanded') === 'false') trigger.click();
+};
 const toolbarButton = (label: string) => {
-  const found = [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
-  if (!found) throw new Error(`No ${label} button in the toolbar`);
+  // The tour has its own button in the header, outside the menu.
+  if (label === 'Tour') {
+    const tour = host.querySelector<HTMLButtonElement>(
+      '.docws-header-actions button[aria-label="Take a tour"], .docws-header-actions button[aria-label="End the tour"]',
+    );
+    if (!tour) throw new Error('No Tour button in the header');
+    return tour;
+  }
+  openMenu();
+  const pattern = MENU_ITEM[label];
+  const found = [...host.querySelectorAll('button')].find((b) =>
+    pattern ? pattern.test(b.textContent?.trim() ?? '') : b.textContent?.trim() === label,
+  );
+  if (!found) throw new Error(`No ${label} button in the menu`);
   return found;
 };
 const balloon = () => document.querySelector<HTMLElement>('.doc-tour-balloon');
@@ -147,7 +167,7 @@ const tourButton = (name: string) => {
 
 /** Starts the tour from the toolbar and lets the model's cards arrive. */
 async function startTour() {
-  await vi.waitFor(() => expect(toolbarButton('Tour').disabled).toBe(false));
+  await vi.waitFor(() => expect(toolbarButton('Tour').getAttribute('aria-disabled')).toBe('false'));
   toolbarButton('Tour').click();
   await vi.waitFor(() => expect(channels.length).toBeGreaterThan(0));
   const run = channels[channels.length - 1];
@@ -156,12 +176,65 @@ async function startTour() {
   await vi.waitFor(() => tourButton('Next'));
 }
 
+it('offers the tour in the header without opening the More menu', async () => {
+  await mount();
+
+  const more = host.querySelector<HTMLButtonElement>('button[aria-label="More"]');
+  expect(more?.getAttribute('aria-expanded')).toBe('false');
+  await vi.waitFor(() => expect(toolbarButton('Tour').getAttribute('aria-disabled')).toBe('false'));
+  expect(toolbarButton('Tour').textContent?.trim()).toBe('Tour');
+
+  openMenu();
+  const items = [...document.querySelectorAll('button')].map((b) => b.textContent?.trim());
+  expect(items).not.toContain('Take a tour');
+  expect(document.body.textContent).toContain('Tour settings');
+});
+
 it('offers no tour of a document too short to need one', async () => {
   await mount();
   await openDocumentFile('short.md');
 
-  expect(toolbarButton('Tour').disabled).toBe(true);
+  expect(toolbarButton('Tour').getAttribute('aria-disabled')).toBe('true');
   expect(toolbarButton('Tour').title).toBe('This document is too short for a tour.');
+});
+
+it('says why the tour is off when its greyed-out button is clicked', async () => {
+  await mount();
+  await openDocumentFile('short.md');
+  const why = () => host.querySelector('.docws-header-actions [role="status"]');
+  expect(why()?.textContent ?? '').toBe('');
+
+  toolbarButton('Tour').click();
+
+  expect(why()?.textContent).toBe('This document is too short for a tour.');
+  expect(why()?.classList.contains('is-shown')).toBe(true);
+  expect(balloon()).toBeNull();
+  expect(channels).toHaveLength(0);
+
+  toolbarButton('Tour').dispatchEvent(new FocusEvent('blur'));
+  expect(why()?.textContent ?? '').toBe('');
+
+  toolbarButton('Tour').click();
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  toolbarButton('Tour').dispatchEvent(escape);
+  expect(why()?.textContent ?? '').toBe('');
+  expect(why()?.classList.contains('is-shown')).toBe(false);
+  expect(escape.defaultPrevented).toBe(true);
+});
+
+it('does not bring back a closed reason for a later document', async () => {
+  await mount();
+  await openDocumentFile('short.md');
+  const why = () => host.querySelector('.docws-header-actions [role="status"]');
+  toolbarButton('Tour').click();
+  expect(why()?.classList.contains('is-shown')).toBe(true);
+
+  await openDocumentFile('sync.md');
+  await vi.waitFor(() => expect(toolbarButton('Tour').getAttribute('aria-disabled')).toBe('false'));
+  await openDocumentFile('short.md');
+
+  expect(toolbarButton('Tour').getAttribute('aria-disabled')).toBe('true');
+  expect(why()?.classList.contains('is-shown')).toBe(false);
 });
 
 it('ends a running tour when the composer takes the document', async () => {
@@ -211,28 +284,27 @@ it('waits behind a dialog the app opens during the tour, and is back on its stop
   expect(balloon()?.querySelector('.doc-tour-title')?.textContent).toBe('Operations, not files');
 });
 
-it('leaves the route at the edge of the document after a tour, to start the next at a stop', async () => {
+it('shows the read view while a tour runs and gives the editor back after it', async () => {
   await mount();
+  await vi.waitFor(() => expect(host.querySelector('.docws-editor-pane.is-hidden')).toBeNull());
   await startTour();
+  expect(host.querySelector('.docws-editor-pane.is-hidden')).not.toBeNull();
+  expect(host.querySelector('.docws-scroll.is-hidden')).toBeNull();
+
   toolbarButton('Tour').click();
+
   expect(balloon()).toBeNull();
-
-  tourButton('Start the tour at stop 3: Replay keeps devices equal').click();
-
-  expect(toolbarButton('Tour').getAttribute('aria-pressed')).toBe('true');
-  expect(balloon()?.querySelector('.doc-tour-title')?.textContent).toBe(
-    'Replay keeps devices equal',
-  );
+  await vi.waitFor(() => expect(host.querySelector('.docws-scroll.is-hidden')).not.toBeNull());
+  expect(host.querySelector('.docws-editor-pane.is-hidden')).toBeNull();
 });
 
 const codeCheck = () => {
-  const options = host.querySelector<HTMLButtonElement>('[aria-label="Tour options"]');
-  if (options?.getAttribute('aria-expanded') === 'false') options.click();
+  openMenu();
   const label = [...host.querySelectorAll('label')].find((el) =>
     el.textContent?.includes('Check against the code'),
   );
   const input = label?.querySelector('input');
-  if (!label || !input) throw new Error('No code check switch in the toolbar');
+  if (!label || !input) throw new Error('No code check switch in the menu');
   return { label, input };
 };
 const tourRequests = () =>
@@ -253,7 +325,7 @@ it('starts a tour that leaves the code alone unless the check is switched on', a
 
 it('lets the tour read the code once the check in Tour options is on', async () => {
   await mount();
-  await vi.waitFor(() => expect(toolbarButton('Tour').disabled).toBe(false));
+  await vi.waitFor(() => expect(toolbarButton('Tour').getAttribute('aria-disabled')).toBe('false'));
 
   codeCheck().input.click();
   await startTour();
@@ -264,7 +336,7 @@ it('lets the tour read the code once the check in Tour options is on', async () 
 it('offers no code check where the backend finds no code beside the document', async () => {
   codeFolder = null;
   await mount();
-  await vi.waitFor(() => expect(toolbarButton('Tour').disabled).toBe(false));
+  await vi.waitFor(() => expect(toolbarButton('Tour').getAttribute('aria-disabled')).toBe('false'));
 
   expect(codeCheck().input.disabled).toBe(true);
   expect(codeCheck().label.title).toContain('No code was found');
@@ -314,8 +386,12 @@ it('picks the model tours run on in Tour options, shared with the tour menus els
   expect(shown(select)).toBe('fable');
 
   // MiniMax cannot read the repository, so the check beside it turns off.
-  choose(select, 'minimax:');
-  expect(store.askCodeProvider).toBe('minimax');
+  choose(select, 'minimax:MiniMax-M4');
+  expect([store.askCodeProvider, store.askCodeModel]).toEqual(['minimax', 'MiniMax-M4']);
+  expect(shown(select)).toBe('MiniMax-M4');
+  setStore('askCodeModel', 'MiniMax-M2.7');
+  expect(select.value).toBe('minimax:MiniMax-M2.7');
+  expect(shown(select)).toContain('MiniMax-M2.7');
   expect(codeCheck().input.disabled).toBe(true);
 });
 

@@ -9,15 +9,9 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { git } from './git.js';
-import {
-  inspectDocumentFolder,
-  isDocument,
-  prepareDocumentProject,
-  repoToplevel,
-  starterContent,
-} from './setup.js';
+import { isDocument, prepareDocumentProject, starterContent } from './setup.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
-import type { DocumentProjectSetup, QuickEditTarget } from './types.js';
+import type { QuickEditTarget } from './types.js';
 import { errMessage, warn } from '../log.js';
 
 const QUICK_EDIT_DIR = 'quick-edits';
@@ -45,7 +39,8 @@ const syncs = new Map<string, Sync>();
 /** What a running sync has to tell the user, such as where a clash was kept. */
 export interface QuickEditWarning {
   sourcePath: string;
-  message: string;
+  message: string | null;
+  synced: boolean;
 }
 
 let tellUser: (warning: QuickEditWarning) => void = () => {};
@@ -56,7 +51,7 @@ export function onQuickEditWarning(listener: (warning: QuickEditWarning) => void
 }
 
 /** Where quick-edit copies live; any root handed back from the renderer must sit in here. */
-function quickEditBase(dataDir: string): string {
+export function quickEditBase(dataDir: string): string {
   return path.join(dataDir, QUICK_EDIT_DIR);
 }
 
@@ -78,7 +73,7 @@ function readIfPresent(file: string): Buffer | null {
 }
 
 /** What both sides held after the last sync; beside the copy's repository, so never committed. */
-function syncedRecord(root: string): string {
+export function syncedRecord(root: string): string {
   return `${root}.synced`;
 }
 
@@ -129,19 +124,30 @@ function reconcile(root: string, files: SyncFiles, atOpen: boolean): string | nu
   return warning;
 }
 
-function reconcileSafely(root: string, sync: Sync): void {
+/** Tells the user once per failing spell; the poll stays quiet until a sync works again. */
+function reportSyncFailure(sync: Sync, err: unknown): void {
+  if (sync.failing) return;
+  sync.failing = true;
+  const message = `Quick edit sync failed: ${errMessage(err)}`;
+  warn('documents', message, { source: sync.source });
+  tellUser({ sourcePath: sync.source, message, synced: false });
+}
+
+/** False when the sync failed, so the copy may hold edits the original lacks. */
+function reconcileSafely(root: string, sync: Sync): boolean {
   let message: string | null;
+  const wasFailing = sync.failing;
   try {
     message = reconcile(root, sync, false);
     sync.failing = false;
   } catch (err) {
-    if (sync.failing) return;
-    sync.failing = true;
-    message = `Quick edit sync failed: ${errMessage(err)}`;
+    reportSyncFailure(sync, err);
+    return false;
   }
-  if (message === null) return;
-  warn('documents', message, { source: sync.source });
-  tellUser({ sourcePath: sync.source, message });
+  if (message !== null) warn('documents', message, { source: sync.source });
+  // A single recovery event clears the disconnected banner, even without a new warning.
+  if (message !== null || wasFailing) tellUser({ sourcePath: sync.source, message, synced: true });
+  return true;
 }
 
 function startSync(root: string, files: SyncFiles): void {
@@ -155,13 +161,30 @@ function startSync(root: string, files: SyncFiles): void {
   syncs.set(root, { ...files, timer, failing: false });
 }
 
-/** Stops keeping one quick edit in step; the last changes are written across first. */
-export function stopQuickEditSync(root: string): void {
+/** Before handing an agent the original path, finish any pending copy and
+ * refuse a missing or disconnected file. Never start a sync from renderer input. */
+export function syncQuickEditForAgent(root: string, sourcePath: string): string | null {
   const sync = syncs.get(root);
-  if (!sync) return;
+  if (!sync || sync.source !== sourcePath || !fs.existsSync(sync.copy))
+    throw new Error('Reopen the original file to reconnect this quick edit.');
+  try {
+    return reconcile(root, sync, false);
+  } catch (error) {
+    reportSyncFailure(sync, error);
+    throw error;
+  }
+}
+
+/**
+ * Stops keeping one quick edit in step; the last changes are written across
+ * first. False when that last sync failed; true too when none was running.
+ */
+export function stopQuickEditSync(root: string): boolean {
+  const sync = syncs.get(root);
+  if (!sync) return true;
   clearInterval(sync.timer);
   syncs.delete(root);
-  reconcileSafely(root, sync);
+  return reconcileSafely(root, sync);
 }
 
 export function stopAllQuickEditSyncs(): void {
@@ -204,90 +227,19 @@ export async function openQuickEdit(
   const documentPath = path.basename(source);
   const copy = path.join(projectRoot, documentPath);
   fs.mkdirSync(projectRoot, { recursive: true });
+  const created = !fs.existsSync(path.join(projectRoot, '.git'));
   // Its own repository before setup looks: a data folder inside a dotfiles
   // repository would otherwise read as a folder nested in someone else's repo.
-  if (!fs.existsSync(path.join(projectRoot, '.git')))
-    await git(projectRoot, ['init', '-q', '-b', 'main']);
+  if (created) await git(projectRoot, ['init', '-q', '-b', 'main']);
   const warning = reconcile(projectRoot, { source, copy }, true);
   if (warning) warn('documents', warning, { source });
   await prepareDocumentProject(projectRoot, documentPath);
   startSync(projectRoot, { source, copy });
-  return { projectRoot, documentPath, sourcePath: source, ...(warning ? { warning } : {}) };
-}
-
-function nearestExisting(folder: string): string {
-  let dir = path.resolve(folder);
-  while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
-  return dir;
-}
-
-/**
- * Copies a quick edit's document into `folder` and makes that a document
- * project of its own. The original stays where it was; the copy keeps
- * syncing to it only until this succeeds.
- */
-export async function convertQuickEdit(
-  dataDir: string,
-  projectRoot: string,
-  documentPath: string,
-  folder: string,
-): Promise<DocumentProjectSetup> {
-  const root = path.resolve(projectRoot);
-  if (path.dirname(root) !== quickEditBase(dataDir) || documentPath !== path.basename(documentPath))
-    throw new Error('That is not a quick edit.');
-  if (!path.isAbsolute(folder)) throw new Error('The folder path has to be absolute.');
-  const target = path.resolve(folder);
-  await refuseFolder(target);
-  const sync = syncs.get(root);
-  // Edits made to the original since the last poll come along too.
-  if (sync) reconcileSafely(root, sync);
-  const content = readIfPresent(path.join(root, documentPath));
-  if (content === null) throw new Error(`${documentPath} is missing from the quick edit.`);
-  return createProjectFrom({ root, folder: target, documentPath, content });
-}
-
-/** Writes the moved document and sets its project up, or leaves nothing behind. */
-async function createProjectFrom(move: {
-  root: string;
-  folder: string;
-  documentPath: string;
-  content: Buffer;
-}): Promise<DocumentProjectSetup> {
-  const file = path.join(move.folder, move.documentPath);
-  if (fs.existsSync(file)) throw new Error(`${file} already exists.`);
-  const gitDir = path.join(move.folder, '.git');
-  const hadGit = fs.existsSync(gitDir);
-  const created = fs.mkdirSync(move.folder, { recursive: true });
-  try {
-    fs.writeFileSync(file, move.content, { flag: 'wx' });
-    const setup = await prepareDocumentProject(move.folder, move.documentPath);
-    stopQuickEditSync(move.root);
-    return setup;
-  } catch (err) {
-    // Leave nothing half made, so trying again does not trip over it.
-    if (created) fs.rmSync(created, { recursive: true, force: true });
-    else {
-      fs.rmSync(file, { force: true });
-      if (!hadGit) fs.rmSync(gitDir, { recursive: true, force: true });
-    }
-    throw err;
-  }
-}
-
-/**
- * Everything that can refuse is checked before anything is written. A folder
- * still to be made is judged by the nearest one that exists.
- */
-async function refuseFolder(folder: string): Promise<void> {
-  const existing = nearestExisting(folder);
-  // A folder still to be made holds nothing yet; only a repository around it matters.
-  const info = existing === folder ? await inspectDocumentFolder(folder) : null;
-  const repo = info ? info.enclosingRepo : await repoToplevel(existing);
-  if (repo)
-    throw new Error(
-      `That folder is inside the Git repository at ${repo}. Pick a folder outside it.`,
-    );
-  // The point of moving out is to stop committing next to code.
-  if (info?.looksLikeCode)
-    throw new Error(`${folder} holds code. Pick a folder of its own for the document.`);
+  return {
+    projectRoot,
+    documentPath,
+    sourcePath: source,
+    created,
+    ...(warning ? { warning } : {}),
+  };
 }

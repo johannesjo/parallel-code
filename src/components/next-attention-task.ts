@@ -51,10 +51,9 @@ function openBesideBoardOrInLayout(task: Task, panel: string | null): void {
     openTask(task, panel);
     return;
   }
-  openBesideBoard(task.id, () => {
+  openBesideBoard(() => {
     openTask(task, panel);
-    // After the batch has opened the side panel, which narrows the board, and
-    // inside a view transition's update so the new snapshot shows the card.
+    // After the batch has opened the side panel, which narrows the board.
     queueMicrotask(() => revealBoardCard(task.id));
   });
 }
@@ -102,6 +101,7 @@ export function openPreviousTask(): void {
   const id = previousTaskId();
   const task = id ? store.tasks[id] : undefined;
   if (!task || task.closingStatus === 'closing' || task.closingStatus === 'removing') return;
-  if (task.collapsed || task.snoozedUntilCi || task.snoozedUntil !== undefined) return;
+  if (task.collapsed || task.snoozedUntilCi || task.snoozedUntilTaskId) return;
+  if (task.snoozedUntil !== undefined) return;
   openBesideBoardOrInLayout(task, null);
 }

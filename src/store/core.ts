@@ -1,6 +1,6 @@
 import { createStore } from 'solid-js/store';
 import { DEFAULT_TERMINAL_FONT } from '../lib/fonts';
-import { defaultCards } from '../lib/app-facts';
+import { defaultCards, linksCard } from '../lib/app-facts';
 import { getLocalDateKey } from '../lib/date';
 import { defaultPresetForTone } from '../lib/look';
 import {
@@ -9,6 +9,7 @@ import {
 } from '../../electron/shared/task-name-model';
 import { DEFAULT_REVIEW_MODEL } from '../lib/task-review';
 import { DEFAULT_INDEPENDENT_TASKS_PER_CREATOR } from '../lib/coordinator-limits';
+import { SP_FOCUS_SETTLE_MS } from '../../electron/shared/super-productivity';
 import type { AppStore, UsageState } from './types';
 
 const EMPTY_USAGE: UsageState = {
@@ -81,14 +82,16 @@ export const [store, setStore] = createStore<AppStore>({
   modelTaskNames: false,
   autoBabysit: false,
   taskNameModel: DEFAULT_TASK_NAME_MODEL,
+  taskSideCollapsed: false,
   briefModel: DEFAULT_BRIEF_MODEL,
   showCards: true,
   // A new install starts with the free cards on; restore adds them switched off for existing ones.
-  cardDefinitions: defaultCards(true),
+  cardDefinitions: [...defaultCards(true), linksCard()],
   cardsOfferPending: false,
   reviewGuidance: '',
   showSidebarTips: true,
   showSidebarProgress: true,
+  showUsageAsUsed: false,
   sidebarNeedsInputFirst: true,
   taskProjectFilter: null,
   projectsCollapsed: false,
@@ -98,6 +101,7 @@ export const [store, setStore] = createStore<AppStore>({
   dockerImage: 'parallel-code-agent:latest',
   dockerAvailable: false,
   shareDockerAgentAuth: false,
+  consultEnabled: false,
   askCodeProvider: 'claude',
   askCodeModel: 'sonnet',
   askCodeEffort: {},
@@ -115,9 +119,9 @@ export const [store, setStore] = createStore<AppStore>({
   },
   autoStartRemoteAccess: false,
   githubIssuesProjectId: null,
+  libraryProjectId: null,
   githubIssuesLabel: null,
   kanbanProjectId: null,
-  showArena: false,
   showVisualizations: false,
   vizSidePanel: false,
   visualizations: [],
@@ -129,6 +133,7 @@ export const [store, setStore] = createStore<AppStore>({
   featureHintsEnabled: true,
   seenFeatureHints: [],
   superProductivityGroupTasks: false,
+  superProductivityMinFocusMs: SP_FOCUS_SETTLE_MS,
   taskIdeas: [],
   lastIdeaProjectId: null,
   focusMode: false,
@@ -141,7 +146,7 @@ export const [store, setStore] = createStore<AppStore>({
   mcpOrchestrationEnabled: true,
   allowCrossProjectReads: false,
   documentWorkspacesEnabled: false,
-  voiceToursEnabled: false,
+  voiceToursEnabled: true,
   voiceSpeed: 1,
   documentFullWidth: false,
   activeDocumentProjectId: null,
@@ -150,6 +155,7 @@ export const [store, setStore] = createStore<AppStore>({
   coordinatorControlHintDismissed: false,
   preferUiMode: false,
   disableClaudeUiMode: false,
+  showChatToolCalls: false,
   defaultSkipPermissions: false,
   defaultPropagateSkipPermissions: false,
   canvasOwnershipBadges: true,

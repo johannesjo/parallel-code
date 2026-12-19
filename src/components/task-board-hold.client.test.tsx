@@ -63,4 +63,27 @@ describe('holdWorking', () => {
     expect(t.shown()).toBe('idle');
     t.dispose();
   });
+
+  // Restored agents go idle together after a start, so their holds run out
+  // together; each card must update once, not once per expiring hold.
+  it('re-evaluates only its own card when a hold runs out', () => {
+    const runs = new Map<string, number>();
+    const cards = Array.from({ length: 30 }, () => {
+      const taskId = `task-${nextId++}`;
+      return createRoot((dispose) => {
+        const [raw, setRaw] = createSignal<CardTaskState>('active');
+        const shown = createMemo(() => {
+          runs.set(taskId, (runs.get(taskId) ?? 0) + 1);
+          return holdWorking(taskId, raw());
+        });
+        return { shown, setRaw, dispose };
+      });
+    });
+    for (const card of cards) card.setRaw('idle');
+    runs.clear();
+    vi.advanceTimersByTime(WORKING_HOLD_MS);
+    for (const card of cards) expect(card.shown()).toBe('idle');
+    expect(Math.max(...runs.values())).toBe(1);
+    for (const card of cards) card.dispose();
+  });
 });

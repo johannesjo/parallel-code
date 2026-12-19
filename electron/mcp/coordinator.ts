@@ -203,6 +203,8 @@ export class Coordinator implements CoordinatorInternals {
       return;
     }
     this.controlMap.set(taskId, who);
+    // A person's choice outlasts a stop: resuming the parent leaves the child as set.
+    this.coordinators.get(task.coordinatorTaskId)?.stoppedChildIds?.delete(taskId);
     if (who === 'human') {
       // Resolve any pending idle waiters immediately — human has taken over
       resolveIdleWaiters(this, taskId, 'human_control');
@@ -299,7 +301,9 @@ export class Coordinator implements CoordinatorInternals {
   }
 
   resumeChildren(parentId: string): void {
-    resumeChildren(this, parentId);
+    // The stop held every child for a person, which only this side knew:
+    // without giving them back, prompts to a restarted child would wait forever.
+    for (const taskId of resumeChildren(this, parentId)) this.setTaskControl(taskId, 'coordinator');
   }
 
   reserveChildRestart(taskId: string): (() => void) & { assertAllowed: () => void } {

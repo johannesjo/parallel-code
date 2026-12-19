@@ -247,6 +247,35 @@ describe('ordinary delegation lifecycle', () => {
     retry();
   });
 
+  it('gives stopped children back to the coordinator when resumed', async () => {
+    const child = await create();
+    coordinator.markPromptDelivered(child.id);
+    coordinator.stopChildren('parent');
+    await expect(coordinator.sendPrompt(child.id, 'Wait for me')).resolves.toEqual({
+      queued: true,
+    });
+    coordinator.resumeChildren('parent');
+    expect(coordinator.controlMap.get(child.id)).toBe('coordinator');
+  });
+
+  it('leaves a child the user took over with them across a stop and resume', async () => {
+    const child = await create();
+    coordinator.markPromptDelivered(child.id);
+    coordinator.setTaskControl(child.id, 'human');
+    coordinator.stopChildren('parent');
+    coordinator.resumeChildren('parent');
+    expect(coordinator.controlMap.get(child.id)).toBe('human');
+  });
+
+  it('leaves a child the user took over while stopped with them on resume', async () => {
+    const child = await create();
+    coordinator.markPromptDelivered(child.id);
+    coordinator.stopChildren('parent');
+    coordinator.setTaskControl(child.id, 'human');
+    coordinator.resumeChildren('parent');
+    expect(coordinator.controlMap.get(child.id)).toBe('human');
+  });
+
   it('keeps a child slot occupied while a secondary pane survives its primary', async () => {
     const child = await create();
     getExitHandler()(child.agentId, { exitCode: 0 });

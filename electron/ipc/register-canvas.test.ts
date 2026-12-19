@@ -115,6 +115,8 @@ it('gives chat a separate canvas token and config and removes both on close', as
       'task',
       expect.not.stringMatching(/^terminal-agent$/),
       expect.any(Function),
+      // A task without delegation keeps the canvas-only tools in Chat, as in its terminal.
+      undefined,
     );
     expect(resource?.args[0]).toBe('--mcp-config');
     const configPath = resource?.args[1] ?? '';

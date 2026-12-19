@@ -1,6 +1,29 @@
 import { createEffect } from 'solid-js';
 import { store, saveState } from './store';
 import { hiddenAgentTaskIds } from '../documents/task-id';
+import type { PersistedTask } from './types';
+
+/**
+ * Saved task fields the snapshot need not list: fixed when the task is made,
+ * which adds its id to the snapshot; following its agent ids; watched by
+ * typedTextSnapshot or activeTaskSnapshot; or read from older saves and never written.
+ */
+type TaskFieldsWatchedElsewhere =
+  | 'id'
+  | 'projectId'
+  | 'worktreePath'
+  | 'agentDef'
+  | 'agentDefs'
+  | 'notes'
+  | 'promptDraft'
+  | 'lastVisit'
+  | 'canvasPath'
+  | 'confidence';
+
+/** Every other saved task field: the type fails to check if one is missing. */
+type WatchedTaskFields = {
+  [K in Exclude<keyof PersistedTask, TaskFieldsWatchedElsewhere>]-?: unknown;
+};
 
 function persistedTaskIds(): string[] {
   return [
@@ -13,8 +36,11 @@ function persistedTaskIds(): string[] {
 /** Build a snapshot string of all persisted fields except typed text. Using
  *  JSON.stringify creates a single reactive dependency on the serialized form —
  *  the effect only re-runs when a persisted value actually changes, instead of
- *  on every individual field mutation (cursor moves, panel resizes, etc.). */
-function structuralSnapshot(): string {
+ *  on every individual field mutation (cursor moves, panel resizes, etc.).
+ *  A setting saved but missing here is written only when something else
+ *  changes; its coverage test lists every such setting, and WatchedTaskFields
+ *  requires every saved task field. */
+export function structuralSnapshot(): string {
   return JSON.stringify({
     projects: store.projects,
     lastProjectId: store.lastProjectId,
@@ -40,6 +66,7 @@ function structuralSnapshot(): string {
     agentTourFocus: store.agentTourFocus,
     preferUiMode: store.preferUiMode,
     disableClaudeUiMode: store.disableClaudeUiMode,
+    showChatToolCalls: store.showChatToolCalls,
     defaultSkipPermissions: store.defaultSkipPermissions,
     defaultPropagateSkipPermissions: store.defaultPropagateSkipPermissions,
     canvasOwnershipBadges: store.canvasOwnershipBadges,
@@ -49,6 +76,7 @@ function structuralSnapshot(): string {
     modelTaskNames: store.modelTaskNames,
     autoBabysit: store.autoBabysit,
     taskNameModel: store.taskNameModel,
+    taskSideCollapsed: store.taskSideCollapsed,
     briefModel: store.briefModel,
     showCards: store.showCards,
     cardDefinitions: store.cardDefinitions,
@@ -56,6 +84,7 @@ function structuralSnapshot(): string {
     reviewGuidance: store.reviewGuidance,
     showSidebarTips: store.showSidebarTips,
     showSidebarProgress: store.showSidebarProgress,
+    showUsageAsUsed: store.showUsageAsUsed,
     sidebarNeedsInputFirst: store.sidebarNeedsInputFirst,
     projectsCollapsed: store.projectsCollapsed,
     desktopNotificationsEnabled: store.desktopNotificationsEnabled,
@@ -78,6 +107,7 @@ function structuralSnapshot(): string {
     featureHintsEnabled: store.featureHintsEnabled,
     seenFeatureHints: store.seenFeatureHints,
     superProductivityGroupTasks: store.superProductivityGroupTasks,
+    superProductivityMinFocusMs: store.superProductivityMinFocusMs,
     taskIdeas: store.taskIdeas,
     // A page's text never changes under its id (saveVisualization), so the id stands in for it.
     visualizations: store.visualizations.map((page) => [page.id, page.name, page.grantedDigest]),
@@ -85,76 +115,125 @@ function structuralSnapshot(): string {
     lastIdeaProjectId: store.lastIdeaProjectId,
     autoStartRemoteAccess: store.autoStartRemoteAccess,
     shareDockerAgentAuth: store.shareDockerAgentAuth,
+    consultEnabled: store.consultEnabled,
     appearanceMode: store.appearanceMode,
     lightThemePreset: store.lightThemePreset,
     lightThemeCustomId: store.lightThemeCustomId,
     darkThemePreset: store.darkThemePreset,
     darkThemeCustomId: store.darkThemeCustomId,
+    activeCustomThemeId: store.activeCustomThemeId,
+    showPromptInput: store.showPromptInput,
+    shellLayoutOverride: store.shellLayoutOverride,
+    fontSmoothing: store.fontSmoothing,
+    verboseLogging: store.verboseLogging,
+    dockerImage: store.dockerImage,
+    askCodeProvider: store.askCodeProvider,
+    askCodeModel: store.askCodeModel,
+    keybindingMigrationDismissed: store.keybindingMigrationDismissed,
+    documentFullWidth: store.documentFullWidth,
     tasks: Object.fromEntries(
       persistedTaskIds().map((id) => {
         const t = store.tasks[id];
-        return [
-          id,
-          {
-            browserUrl: t.browserUrl,
-            portBase: t.portBase,
-            mindMap: t.mindMap,
-            agentTour: t.agentTour?.payload,
-            reasoningWorkspaces: t.reasoningWorkspaces,
-            lastPrompt: t.lastPrompt,
-            promptHistory: t.promptHistory,
-            name: t.name,
-            gitIsolation: t.gitIsolation,
-            baseBranch: t.baseBranch,
-            branchName: t.branchName,
-            branchAdoptedFrom: t.branchAdoptedFrom,
-            branchOfferDismissed: t.branchOfferDismissed,
-            externalWorktree: t.externalWorktree,
-            savedInitialPrompt: t.savedInitialPrompt,
-            collapsed: t.collapsed,
-            snoozedUntil: t.snoozedUntil,
-            snoozedUntilCi: t.snoozedUntilCi,
-            prBabysit: t.prBabysit,
-            autoBabysatPrs: t.autoBabysatPrs,
-            agentSessionIds: t.agentSessionIds,
-            savedAgentSessionIds: t.savedAgentSessionIds,
-            coordinatedBy: t.coordinatedBy,
-            coordinatorMode: t.coordinatorMode,
-            autoMergeChildren: t.autoMergeChildren,
-            autoSendChildUpdates: t.autoSendChildUpdates,
-            propagateSkipPermissions: t.propagateSkipPermissions,
-            maxConcurrentTasks: t.maxConcurrentTasks,
-            delegationParent: t.delegationParent,
-            delegationPaused: t.delegationPaused,
-            integrationPolicy: t.integrationPolicy,
-            mcpConfigPath: t.mcpConfigPath,
-            preambleFileExistedBefore: t.preambleFileExistedBefore,
-            completion: t.completion,
-            reviewRevision: t.reviewRevision,
-            signalDoneReceived: t.signalDoneReceived,
-            signalDoneAt: t.signalDoneAt,
-            signalDoneConsumed: t.signalDoneConsumed,
-            closeSuggestion: t.closeSuggestion,
-            needsReview: t.needsReview,
-            verification: t.verification,
-            verificationRun: t.verificationRun,
-            evidence: t.evidence,
-            cards: t.cards,
-            agentPlan: t.agentPlan,
-            lastVisit: t.lastVisit,
-            finishItems: t.finishItems,
-            finishRequest: t.finishRequest,
-            taskSuggestions: t.taskSuggestions,
-            reviewDismissed: t.reviewDismissed,
-            reviewModel: t.reviewModel,
-            landingState: t.landingState,
-            landingReason: t.landingReason,
-            landingSummary: t.landingSummary,
-            landedMetadata: t.landedMetadata,
-            controlledBy: t.controlledBy,
-            superProductivity: t.superProductivity,
-          },
-        ];
+        const fields: WatchedTaskFields = {
+          browserUrl: t.browserUrl,
+          portBase: t.portBase,
+          mindMap: t.mindMap,
+          agentTour: t.agentTour?.payload,
+          reasoningWorkspaces: t.reasoningWorkspaces,
+          lastPrompt: t.lastPrompt,
+          promptHistory: t.promptHistory,
+          name: t.name,
+          gitIsolation: t.gitIsolation,
+          baseBranch: t.baseBranch,
+          branchName: t.branchName,
+          branchAdoptedFrom: t.branchAdoptedFrom,
+          branchOfferDismissed: t.branchOfferDismissed,
+          externalWorktree: t.externalWorktree,
+          savedInitialPrompt: t.savedInitialPrompt,
+          collapsed: t.collapsed,
+          snoozedUntil: t.snoozedUntil,
+          snoozedUntilCi: t.snoozedUntilCi,
+          snoozedUntilTaskId: t.snoozedUntilTaskId,
+          prBabysit: t.prBabysit,
+          autoBabysatPrs: t.autoBabysatPrs,
+          agentSessionIds: t.agentSessionIds,
+          savedAgentSessionIds: t.savedAgentSessionIds,
+          coordinatedBy: t.coordinatedBy,
+          coordinatorMode: t.coordinatorMode,
+          autoMergeChildren: t.autoMergeChildren,
+          autoSendChildUpdates: t.autoSendChildUpdates,
+          propagateSkipPermissions: t.propagateSkipPermissions,
+          maxConcurrentTasks: t.maxConcurrentTasks,
+          delegationParent: t.delegationParent,
+          delegationPaused: t.delegationPaused,
+          coordinatorMessagesHeld: t.coordinatorMessagesHeld,
+          integrationPolicy: t.integrationPolicy,
+          mcpConfigPath: t.mcpConfigPath,
+          preambleFileExistedBefore: t.preambleFileExistedBefore,
+          completion: t.completion,
+          reviewRevision: t.reviewRevision,
+          signalDoneReceived: t.signalDoneReceived,
+          signalDoneAt: t.signalDoneAt,
+          signalDoneConsumed: t.signalDoneConsumed,
+          closeSuggestion: t.closeSuggestion,
+          needsReview: t.needsReview,
+          verification: t.verification,
+          verificationRun: t.verificationRun,
+          evidence: t.evidence,
+          cards: t.cards,
+          agentPlan: t.agentPlan,
+          finishItems: t.finishItems,
+          finishRequest: t.finishRequest,
+          taskSuggestions: t.taskSuggestions,
+          reviewDismissed: t.reviewDismissed,
+          reviewModel: t.reviewModel,
+          landingState: t.landingState,
+          landingReason: t.landingReason,
+          landingSummary: t.landingSummary,
+          landedMetadata: t.landedMetadata,
+          controlledBy: t.controlledBy,
+          superProductivity: t.superProductivity,
+          // Switching between chat and terminal, or between agents and shells,
+          // writes only these.
+          mainAgentView: t.mainAgentView,
+          selectedAgentId: t.selectedAgentId,
+          shellCount: t.shellAgentIds.length,
+          claudeChatSessionId: t.claudeChatSessionId,
+          codexChatThreadId: t.codexChatThreadId,
+          codexChatHandoff: t.codexChatHandoff,
+          chatPermissionMode: t.chatPermissionMode,
+          cloudSessionId: t.cloudSessionId,
+          // Each changes on its own too: suspending a worktree, handing over a
+          // plan, finding a PR, opening a canvas tab, flipping the agents to tabs.
+          nameIsAutoGenerated: t.nameIsAutoGenerated,
+          promptedAgentIds: t.promptedAgentIds,
+          initialPrompt: t.initialPrompt,
+          agentIds: t.agentIds.length > 0 ? t.agentIds : t.savedAgentIds,
+          aiTerminalLayout: t.aiTerminalLayout,
+          chatSessions: t.chatSessions,
+          skipPermissions: t.skipPermissions,
+          extraFolders: t.extraFolders,
+          dockerMode: t.dockerMode,
+          dockerSource: t.dockerSource,
+          dockerImage: t.dockerImage,
+          dockerSubTask: t.dockerSubTask,
+          githubUrl: t.githubUrl,
+          prUrl: t.prUrl,
+          savedSelectedAgentIndex: t.savedSelectedAgentIndex,
+          savedPromptedAgentIndexes: t.savedPromptedAgentIndexes,
+          worktreeSuspended: t.worktreeSuspended,
+          planFileName: t.planFileName,
+          canvasTabs: t.canvasTabs,
+          canvasActiveTab: t.canvasActiveTab,
+          canvasTaskLinks: t.canvasTaskLinks,
+          reasoningProfile: t.reasoningProfile,
+          createdByTaskId: t.createdByTaskId,
+          handedToTaskId: t.handedToTaskId,
+          scheduleId: t.scheduleId,
+          lastVerifyPass: t.lastVerifyPass,
+          planHandoff: t.planHandoff,
+        };
+        return [id, fields];
       }),
     ),
     terminals: Object.fromEntries(
@@ -175,9 +254,13 @@ function typedTextSnapshot(): string {
 }
 
 /** Tracked apart from the structural snapshot so switching tasks (Alt+Arrow
- *  can switch many times a second) doesn't re-serialize every task. */
+ *  can switch many times a second) doesn't re-serialize every task. A switch
+ *  also stamps the visits of the tasks it leaves and opens. */
 function activeTaskSnapshot(): string {
-  return JSON.stringify(store.activeTaskId);
+  return JSON.stringify([
+    store.activeTaskId,
+    persistedTaskIds().map((id) => [id, store.tasks[id].lastVisit]),
+  ]);
 }
 
 /** Divider drags write a size on every mousemove; tracked apart from the

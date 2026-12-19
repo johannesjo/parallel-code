@@ -1,4 +1,5 @@
 import { clipboard, nativeImage, type ClipboardItem } from 'electron';
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -11,7 +12,13 @@ export type ClipboardPaste =
   | { kind: 'text'; text: string }
   | { kind: 'empty' };
 
-const clipboardImagePath = path.join(os.tmpdir(), 'parallel-code-clipboard.png');
+/** A file of its own for each pasted image, as for a dropped one: an agent may
+ *  read the path well after the paste, when a later paste, in this task or
+ *  another, must not have replaced the image. */
+function clipboardImagePath(): string {
+  const stamp = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  return path.join(os.tmpdir(), `parallel-code-clipboard-${stamp}.png`);
+}
 
 /** Clipboard types that can carry copied files, most authoritative first.
  *  - Files (Nautilus), Nemo, etc. publish `x-special/gnome-copied-files`
@@ -100,8 +107,10 @@ export async function resolveClipboardPaste(): Promise<ClipboardPaste> {
   }
   const png = await readClipboardPng(items);
   if (png) {
-    await fs.promises.writeFile(clipboardImagePath, png);
-    return { kind: 'image', path: clipboardImagePath };
+    const imagePath = clipboardImagePath();
+    // 'wx': never write through a file or link that is already at the path.
+    await fs.promises.writeFile(imagePath, png, { flag: 'wx' });
+    return { kind: 'image', path: imagePath };
   }
   const text = await clipboard.readText();
   return text ? { kind: 'text', text } : { kind: 'empty' };

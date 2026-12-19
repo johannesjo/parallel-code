@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
-import { TaskTitleBar } from '../components/TaskTitleBar';
+import { TaskActions } from '../components/TaskActions';
 import { TaskRoutineBadges } from '../components/TaskHeaderBadges';
 import { store, setStore } from './core';
 import { AGENT_HOOK_STALE_MS, applyAgentHookEvent, getAgentHookStatus } from './agentHookStatus';
@@ -11,18 +11,27 @@ import { info } from '../lib/log';
 import { IPC } from '../../electron/ipc/channels';
 import { collapseTask, forgetTask, uncollapseTask } from './tasks';
 import { setActiveTask } from './navigation';
-import { removePrChecks, setPrChecks, type PrChecksState } from './pr-checks-state';
+import {
+  forgetTaskPrsDetected,
+  markTaskPrsDetected,
+  removePrChecks,
+  setPrChecks,
+  type PrChecksState,
+} from './pr-checks-state';
+import { snoozeUntilTaskTargets } from './snooze-until-task';
 import { computeAttentionEntries } from './sidebar-attention';
 import { computeVisibleTaskOrder } from './sidebar-order';
 import {
   bringTaskToFront,
   getTaskSnoozedUntil,
+  getTaskSnoozedUntilTaskId,
   canSnoozeTaskUntilCi,
   isTaskBackgrounded,
   isTaskSnoozedUntilCi,
   sendTaskToBack,
   snoozeTask,
   snoozeTaskUntilCi,
+  snoozeTaskUntilTaskDone,
   startBackgroundTaskWatcher,
 } from './background-tasks';
 import type { Project, Task } from './types';
@@ -92,11 +101,13 @@ afterEach(() => {
   stop();
   for (const id of ['one', 'two', 'three']) {
     setStore('tasks', id, 'snoozedUntilCi', undefined);
+    setStore('tasks', id, 'snoozedUntilTaskId', undefined);
     setStore('tasks', id, 'prUrl', undefined);
     bringTaskToFront(id);
     clearAgentActivity(`${id}-agent`);
     removePrChecks(id);
   }
+  forgetTaskPrsDetected();
   vi.useRealTimers();
 });
 
@@ -370,15 +381,12 @@ it('offers the action and a manual return in the task header', () => {
   const dispose = render(
     () => (
       <>
-        <TaskTitleBar
+        <TaskActions
           task={store.tasks.one}
-          isActive={store.activeTaskId === 'one'}
-          onClose={() => undefined}
           onFinish={() => undefined}
           onCreatePr={() => undefined}
           pushing={false}
           pushSuccess={false}
-          onTitleEditRef={() => undefined}
         />
         <TaskRoutineBadges task={store.tasks.one} />
       </>
@@ -388,9 +396,11 @@ it('offers the action and a manual return in the task header', () => {
   try {
     const doLater = container.querySelector<HTMLButtonElement>('button[aria-label="Later"]');
     doLater?.click();
-    const send = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
-      (item) => item.textContent === 'Snooze until new activity',
-    );
+    const menuItems = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    menuItems()
+      .find((item) => item.textContent === 'Snooze · keep running')
+      ?.click();
+    const send = menuItems().find((item) => item.textContent === 'Until new activity');
     expect(send).toBeDefined();
     send?.click();
     expect(isTaskBackgrounded('one')).toBe(true);
@@ -848,15 +858,12 @@ it('offers the CI snooze in the Later menu and shows it in the header', () => {
   const dispose = render(
     () => (
       <>
-        <TaskTitleBar
+        <TaskActions
           task={store.tasks.one}
-          isActive={store.activeTaskId === 'one'}
-          onClose={() => undefined}
           onFinish={() => undefined}
           onCreatePr={() => undefined}
           pushing={false}
           pushSuccess={false}
-          onTitleEditRef={() => undefined}
         />
         <TaskRoutineBadges task={store.tasks.one} />
       </>
@@ -977,4 +984,149 @@ it('replaces a CI snooze when stopping agents for a timed snooze', async () => {
   expect(store.tasks.one.snoozedUntilCi).toBeUndefined();
   expect(isTaskSnoozedUntilCi('one')).toBe(false);
   expect(getTaskSnoozedUntil('one')).toBeDefined();
+});
+
+describe('snooze until another task is done', () => {
+  it('keeps the task back through its agent activity until the other task closes', () => {
+    snoozeTaskUntilTaskDone('one', 'two');
+    expect(getTaskSnoozedUntilTaskId('one')).toBe('two');
+    expect(store.tasks.one.snoozedUntilTaskId).toBe('two');
+    expect(store.taskOrder).toEqual(['two', 'three', 'one']);
+    expect(store.activeTaskId).toBe('two');
+
+    hook('waiting', 'PermissionRequest');
+    hook('done', 'Stop');
+    hook('done', 'Stop', 'two');
+    expect(isTaskBackgrounded('one')).toBe(true);
+
+    setStore('tasks', 'two', 'closingStatus', 'closing');
+    expect(isTaskBackgrounded('one')).toBe(false);
+    expect(store.tasks.one.snoozedUntilTaskId).toBeUndefined();
+    expect(store.taskOrder[0]).toBe('one');
+    expect(store.activeTaskId).toBe('two');
+    setStore('tasks', 'two', 'closingStatus', undefined);
+  });
+
+  it('returns the task when the other task is removed', () => {
+    snoozeTaskUntilTaskDone('one', 'three');
+    vi.mocked(info).mockClear();
+    forgetTask('three', ['three-agent']);
+    expect(isTaskBackgrounded('one')).toBe(false);
+    expect(info).toHaveBeenCalledWith(
+      'background-tasks',
+      'returning task',
+      expect.objectContaining({ taskId: 'one', reason: 'waited task done' }),
+    );
+    setStore('tasks', 'three', task('three')); // afterEach expects all three
+  });
+
+  it("returns the task when the other task's PR merges", () => {
+    setStore('tasks', 'two', 'prUrl', 'https://github.com/o/r/pull/2');
+    markTaskPrsDetected('two');
+    setPrChecks('two', { ...prChecks });
+    snoozeTaskUntilTaskDone('one', 'two');
+    setPrChecks('two', { ...prChecks, overall: 'success', pending: 0, passing: 1 });
+    expect(isTaskBackgrounded('one')).toBe(true);
+    setPrChecks('two', { ...prChecks, overall: 'none', pending: 0, merged: true });
+    expect(isTaskBackgrounded('one')).toBe(false);
+  });
+
+  it('returns the task when the other task is minimized', async () => {
+    snoozeTaskUntilTaskDone('one', 'two');
+    await collapseTask('two');
+    expect(isTaskBackgrounded('one')).toBe(false);
+    uncollapseTask('two', { activate: false });
+  });
+
+  it('returns the task when the other task lands its merge', () => {
+    snoozeTaskUntilTaskDone('one', 'two');
+    setStore('tasks', 'two', 'landingState', 'landing_failed');
+    expect(isTaskBackgrounded('one')).toBe(true);
+    setStore('tasks', 'two', 'landingState', 'landed_pending_review');
+    expect(isTaskBackgrounded('one')).toBe(false);
+    setStore('tasks', 'two', 'landingState', undefined);
+  });
+
+  it('keeps waiting while the other task is snoozed with its agents stopped', async () => {
+    snoozeTaskUntilTaskDone('one', 'two');
+    await snoozeTask('two', 1, false);
+    expect(store.tasks.two.collapsed).toBe(true);
+    expect(isTaskBackgrounded('one')).toBe(true);
+    vi.advanceTimersByTime(3_600_000);
+    expect(store.tasks.two.collapsed).toBe(false);
+    expect(isTaskBackgrounded('one')).toBe(true);
+  });
+
+  it('does not offer a task whose coordinator already waits on it', () => {
+    setStore('tasks', 'three', 'coordinatedBy', 'two');
+    snoozeTaskUntilTaskDone('two', 'one');
+    expect(store.tasks.two.snoozedUntilTaskId).toBe('one');
+    expect(snoozeUntilTaskTargets('one')).toEqual([]);
+    setStore('tasks', 'three', 'coordinatedBy', undefined);
+  });
+
+  it('offers only open tasks outside its family that do not wait on it', () => {
+    setStore('tasks', 'three', 'coordinatedBy', 'one');
+    expect(snoozeUntilTaskTargets('one').map((t) => t.id)).toEqual(['two']);
+    setStore('tasks', 'three', 'coordinatedBy', undefined);
+
+    snoozeTaskUntilTaskDone('two', 'one');
+    expect(snoozeUntilTaskTargets('one').map((t) => t.id)).toEqual(['three']);
+    snoozeTaskUntilTaskDone('one', 'two');
+    expect(isTaskBackgrounded('one')).toBe(false);
+
+    setStore('tasks', 'three', 'closingStatus', 'closing');
+    expect(snoozeUntilTaskTargets('one')).toEqual([]);
+    setStore('tasks', 'three', 'closingStatus', undefined);
+  });
+
+  it('restores the snooze after a restart and wakes if the other task closed meanwhile', () => {
+    stop();
+    setStore('tasks', 'one', 'snoozedUntilTaskId', 'two');
+    setStore('tasks', 'three', 'snoozedUntilTaskId', 'gone');
+    setStore('taskOrder', ['two', 'one', 'three']);
+    setActiveTask('two');
+    stop = startBackgroundTaskWatcher();
+    expect(getTaskSnoozedUntilTaskId('one')).toBe('two');
+    expect(isTaskBackgrounded('three')).toBe(false);
+    expect(store.tasks.three.snoozedUntilTaskId).toBeUndefined();
+  });
+
+  it('is offered in the Later menu and shown in the header', () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const dispose = render(
+      () => (
+        <>
+          <TaskActions
+            task={store.tasks.one}
+            onFinish={() => undefined}
+            onCreatePr={() => undefined}
+            pushing={false}
+            pushSuccess={false}
+          />
+          <TaskRoutineBadges task={store.tasks.one} />
+        </>
+      ),
+      container,
+    );
+    const menuItem = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+        (item) => item.textContent === label,
+      );
+    try {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Later"]')?.click();
+      menuItem('Snooze · keep running')?.click();
+      expect(
+        document.querySelector('.chat-menu-group')?.textContent,
+        'the waited tasks are listed under their own heading',
+      ).toBe('Until task is done');
+      menuItem('three')?.click();
+      expect(getTaskSnoozedUntilTaskId('one')).toBe('three');
+      expect(container.textContent).toContain('Snoozed until “three” is done');
+    } finally {
+      dispose();
+      container.remove();
+    }
+  });
 });

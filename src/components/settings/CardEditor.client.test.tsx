@@ -223,12 +223,13 @@ describe('Edit card', () => {
   it('previews the card as the task shows it, following the draft', () => {
     button('Edit').click();
     const preview = () => document.body.querySelector('[aria-label="Preview"]');
-    expect(preview()?.querySelector('.card-name')?.textContent).toBe('Risks');
+    // Two labelled slots, so like on a task the first label heads the card instead of its name.
+    expect(preview()?.querySelector('.card-name')).toBeNull();
+    expect(preview()?.querySelector('.slot-label')?.textContent).toBe('Risks');
     expect(preview()?.textContent).toContain('Timeout is not configurable');
     expect(preview()?.querySelector('[aria-label="Bar below title"]')).toBeNull();
     type(field('Name'), 'Risks found');
     (barField('Risks') as HTMLInputElement).click();
-    expect(preview()?.querySelector('.card-name')?.textContent).toBe('Risks found');
     // The sample has two risks and no score past its threshold.
     expect(preview()?.querySelector('[aria-label="Bar below title"]')?.textContent).toBe(
       'Risks 2 items',
@@ -243,7 +244,8 @@ describe('Edit card', () => {
     expect(pane.querySelector('.task-pane-heading')?.textContent).toBe('Cards');
     // Once, open, as a task's pane shows every card.
     const rows = [...pane.querySelectorAll('.card')];
-    expect(rows.map((row) => row.querySelector('.card-name')?.textContent)).toEqual(['Risks']);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].querySelector('.slot-label')?.textContent).toBe('Risks');
     // The age a task would show for a card filled a minute ago.
     expect(rows[0].querySelector('.card-meta-state')?.textContent).toBe('1m');
     // Filled after each turn: no button of its own on a task, so none here.
@@ -365,6 +367,14 @@ describe('Edit card', () => {
       name: 'Risks found',
       projects: { p2: false },
     });
+  });
+
+  it('leaves documents out of the projects list', () => {
+    setStore('projects', 1, { kind: 'document', documentPath: 'two.md' });
+    button('Edit').click();
+    const group = document.body.querySelector('[aria-label="Projects"]');
+    expect(group?.textContent).toContain('One');
+    expect(group?.textContent).not.toContain('Two');
   });
 
   it('saves what the card shows in the bar below the title, and switching it off again', () => {

@@ -107,7 +107,7 @@ export function reportTeardownWarning(taskName: string, warning: string | undefi
 
 type LifecycleTask = Pick<
   Task,
-  'name' | 'projectId' | 'gitIsolation' | 'worktreePath' | 'branchName'
+  'id' | 'name' | 'projectId' | 'gitIsolation' | 'worktreePath' | 'branchName'
 >;
 
 /** The project's suspend script, or undefined when minimizing this task runs
@@ -142,6 +142,7 @@ export function runWorktreeLifecycleScript(
     showNotification(`${done} “${task.name}”. ${warning}`, { durationMs: NOTIFICATION_ERROR_MS });
   invoke<{ warning?: string } | undefined>(IPC.RunWorktreeLifecycleScript, {
     kind,
+    taskId: task.id,
     projectId: task.projectId,
     projectRoot,
     worktreePath: task.worktreePath,

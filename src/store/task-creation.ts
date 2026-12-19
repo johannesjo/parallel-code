@@ -13,7 +13,7 @@ interface FailedDraft {
 }
 
 // Session-only. Failed drafts, and drafts set aside for a task, wait for the next
-// New Task instead of reopening the panel, which would take focus from whatever
+// New task instead of reopening the panel, which would take focus from whatever
 // the user moved on to.
 const failedDrafts: FailedDraft[] = [];
 
@@ -63,7 +63,7 @@ export async function createTaskInBackground(job: BackgroundTaskCreation): Promi
       '',
     );
     showNotification(
-      `Could not create "${job.name}"${keep ? ' (open New Task to retry)' : ''}: ${reason}`,
+      `Could not create "${job.name}"${keep ? ' (open New task to retry)' : ''}: ${reason}`,
       { durationMs: NOTIFICATION_ERROR_MS },
     );
     return;
@@ -84,10 +84,10 @@ export async function createTaskInBackground(job: BackgroundTaskCreation): Promi
   }
 }
 
-// Reads the open New Task panel's unsaved draft; null while no panel is mounted.
+// Reads the open New task panel's unsaved draft; null while no panel is mounted.
 let readOpenDraft: (() => FailedDraft | null) | null = null;
 
-/** Lets the mounted New Task panel hand over what was typed; returns the unregister. */
+/** Lets the mounted New task panel hand over what was typed; returns the unregister. */
 export function registerOpenDraft(read: () => FailedDraft | null): () => void {
   readOpenDraft = read;
   return () => {
@@ -95,7 +95,7 @@ export function registerOpenDraft(read: () => FailedDraft | null): () => void {
   };
 }
 
-/** Keeps the open panel's draft for the next New Task, ahead of failed ones:
+/** Keeps the open panel's draft for the next New task, ahead of failed ones:
  *  it is what the user was working on last. */
 export function setOpenDraftAside(): void {
   const draft = readOpenDraft?.();

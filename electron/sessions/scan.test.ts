@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { clearSessionCache, listSessionsForCwd } from './scan.js';
-import { claudeProjectSlug } from './transcripts.js';
+import { clearSessionCache, listSessionsForCwd, readClaudeEntries } from './scan.js';
+import { claudeProjectSlug, parseClaudeEntryTimes } from './transcripts.js';
 
 const CWD = '/home/u/www/proj/.worktrees/task/alpha-1111';
 const OTHER_CWD = '/home/u/www/proj/.worktrees/task/beta-2222';
@@ -121,6 +121,22 @@ describe('listSessionsForCwd', () => {
     expect(session).toMatchObject({ id: ID_B, agent: 'codex', cwd: CWD });
   });
 
+  // The CLIs record, and Claude Code files under, the real path with links resolved.
+  it.skipIf(process.platform === 'win32')(
+    'finds sessions recorded under the real path of a worktree opened through a link',
+    async () => {
+      const real = path.join(root, 'worktree');
+      await fs.mkdir(real);
+      const link = path.join(root, 'worktree-link');
+      await fs.symlink(real, link);
+      const realPath = await fs.realpath(real);
+      await writeClaude(realPath, ID_A);
+      await writeCodex(realPath, ID_B);
+      const ids = (await scan(link)).map((session) => session.id);
+      expect(ids.sort()).toEqual([ID_A, ID_B]);
+    },
+  );
+
   // The whole point of re-reading cwd from the body: another worktree's
   // transcripts must never be offered as this one's.
   it('excludes sessions belonging to another worktree', async () => {
@@ -205,6 +221,8 @@ describe('listSessionsForCwd', () => {
     expect((await scan())[0]?.title).toBe('Second');
   });
 
+  // ~3,000 sequential file operations: ~2s on an idle machine, past the 5s
+  // default when the full suite saturates the CPU.
   it('bounds both caches and reuses records and titles that remain cached', async () => {
     await Promise.all(
       Array.from({ length: 801 }, (_, index) =>
@@ -223,7 +241,7 @@ describe('listSessionsForCwd', () => {
     open.mockClear();
     expect(await listSessionsForCwd(CWD, { ...options, maxCodexFiles: 1 })).toHaveLength(1);
     expect(open).not.toHaveBeenCalled();
-  });
+  }, 30_000);
 
   it('evicts stale records and titles when a transcript stat fails', async () => {
     const file = await writeCodex(CWD, ID_B, '01', [codexUserTurn('Original title')]);
@@ -231,8 +249,19 @@ describe('listSessionsForCwd', () => {
     await fs.utimes(file, timestamp, timestamp);
     expect((await scan())[0]?.title).toBe('Original title');
 
-    const stat = vi.spyOn(fs, 'stat').mockRejectedValueOnce(new Error('transcript disappeared'));
+    // Fail only this test's transcript, once: a still-running scan from an
+    // earlier timed-out test must not consume the rejection.
+    const realStat = fs.stat.bind(fs);
+    let failed = false;
+    const stat = vi.spyOn(fs, 'stat').mockImplementation((target, ...rest) => {
+      if (!failed && target === file) {
+        failed = true;
+        return Promise.reject(new Error('transcript disappeared'));
+      }
+      return realStat(target, ...rest);
+    });
     await expect(scan()).resolves.toEqual([]);
+    expect(failed).toBe(true);
     stat.mockRestore();
 
     await fs.writeFile(
@@ -326,5 +355,38 @@ describe('session id validation', () => {
     );
     const [session] = await scan();
     expect(session?.id).toBe(ID_A);
+  });
+});
+
+describe('readClaudeEntries', () => {
+  it('reads every entry, skipping lines it cannot read', async () => {
+    const dir = path.join(claudeRoot, claudeProjectSlug(CWD));
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(
+      path.join(dir, `${ID_A}.jsonl`),
+      jsonl([
+        { type: 'user', uuid: 'u1', timestamp: '2026-12-11T09:30:00.000Z' },
+        { type: 'assistant', uuid: 'a1', timestamp: '2026-12-11T09:31:15.500Z' },
+        { type: 'ai-title', aiTitle: 'No uuid' },
+        { type: 'user', uuid: 'u2', timestamp: 'not a date' },
+      ]) + '{"truncated',
+    );
+    const entries = await readClaudeEntries(ID_A, CWD, { claudeRoot });
+    expect(entries.map((entry) => (entry as { type: string }).type)).toEqual([
+      'user',
+      'assistant',
+      'ai-title',
+      'user',
+    ]);
+    // Read back, they still say when each entry was written, skipping a bad date.
+    expect([...parseClaudeEntryTimes(entries)]).toEqual([
+      ['u1', Date.UTC(2026, 11, 11, 9, 30)],
+      ['a1', Date.UTC(2026, 11, 11, 9, 31, 15, 500)],
+    ]);
+  });
+
+  it('finds nothing for a missing transcript or an id that is not a session id', async () => {
+    await expect(readClaudeEntries(ID_B, CWD, { claudeRoot })).resolves.toEqual([]);
+    await expect(readClaudeEntries('../../etc/passwd', CWD, { claudeRoot })).resolves.toEqual([]);
   });
 });

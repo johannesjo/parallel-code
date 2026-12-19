@@ -15,10 +15,12 @@ import { parseGitHubUrl } from '../lib/github-url';
 import { isHiddenAgentTaskId } from '../documents/task-id';
 import { store, setStore } from './core';
 import { showNotification } from './notification';
+import { createFocusClock } from '../lib/focusClock';
 import {
   buildSpDoneNote,
   decideSpFocusAction,
   resolveSpTitleSync,
+  SP_FOCUS_SETTLE_MS,
   SP_MAX_BATCH_IDS,
   toSpGroupTitle,
   toSpTitle,
@@ -31,9 +33,6 @@ import {
   type SpTrackingState,
 } from '../../electron/shared/super-productivity';
 
-/** How long focus must rest on a task before it counts — tabbing through
- *  tasks must not leave a trail of new Super Productivity tasks. */
-const FOCUS_SETTLE_MS = 1_500;
 /** Shortest gap between title refreshes started by the window regaining focus. */
 export const TITLE_REFRESH_MIN_MS = 30_000;
 
@@ -148,6 +147,11 @@ export function setProjectSpMapping(projectId: string, spProjectId: string | und
 /** Turn grouping on or off; it applies to tasks linked from then on. */
 export function setSpGroupTasks(enabled: boolean): void {
   setStore('superProductivityGroupTasks', enabled);
+}
+
+/** Set how much focus a task needs before it is added to Super Productivity. */
+export function setSpMinFocusMs(ms: number): void {
+  setStore('superProductivityMinFocusMs', ms);
 }
 
 const creatingGroups = new Map<string, Promise<string | null>>();
@@ -498,7 +502,8 @@ export async function trackTaskInSp(
  * Track a task just started from Super Productivity ("Start in Parallel
  * Code"). Starting it there asked for it, so this neither waits for focus to
  * settle on it here — a slow creation never takes focus, and the user often
- * goes straight back — nor defers to other work tracked there.
+ * goes straight back — nor defers to other work tracked there. Another
+ * device's tracking is different: the click was on this machine, so ask.
  */
 export async function trackTaskStartedFromSp(taskId: string): Promise<void> {
   const spTaskId = store.tasks[taskId]?.superProductivity?.taskId;
@@ -508,6 +513,15 @@ export async function trackTaskStartedFromSp(taskId: string): Promise<void> {
   // Already on it, or on one of its subtasks: starting it again would jump to its first open subtask.
   const current = tracking.value.current;
   if (current && (current.id === spTaskId || current.parentId === spTaskId)) return;
+  const otherDevice = tracking.value.otherDevice;
+  if (otherDevice) {
+    // Don't replace the banner of the task the user is on; focusing this one asks anyway.
+    const shown = spBanner();
+    if (!shown || shown.taskId === taskId || store.activeTaskId === taskId) {
+      setSpBanner({ taskId, reason: 'other_device', trackingTitle: otherDevice });
+    }
+    return;
+  }
   await trackTaskInSp(taskId, { keepMissing: true });
 }
 
@@ -726,6 +740,43 @@ export function startSuperProductivitySync(
   stopActiveSync?.();
   void refreshSpConnection();
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  // shortcut: in memory — a restart starts every task's count over; store it
+  // per task if that ever matters.
+  const focusClock = createFocusClock();
+  /** A task Super Productivity doesn't have yet is only added once it had the
+   *  minimum focus time, so a quick look leaves nothing behind there. */
+  const needsMoreFocus = (taskId: string): boolean =>
+    !store.tasks[taskId]?.superProductivity &&
+    focusClock.spentMs(taskId) < store.superProductivityMinFocusMs;
+  /** Whether coming back to the window resumes the count: only for a task the
+   *  user picked here — focused, or clicked just before the window's focus
+   *  event — not one that got focus in the background. */
+  const resumesCount = (taskId: string): boolean =>
+    needsMoreFocus(taskId) && (settleTimer !== undefined || focusClock.spentMs(taskId) > 0);
+  /** Evaluate the active task once focus settled on it and it had the minimum
+   *  focus time; only time with the window focused counts. */
+  const armSettle = (taskId: string): void => {
+    if (settleTimer) clearTimeout(settleTimer);
+    focusClock.prune((id) => !!store.tasks[id] && !store.tasks[id].superProductivity);
+    const focused = untrack(windowFocused);
+    if (focused) focusClock.start(taskId);
+    else focusClock.stop();
+    // Unfocused, nothing counts: the short wait only catches a click that
+    // reaches the renderer before the window's focus event.
+    const remaining =
+      focused && needsMoreFocus(taskId)
+        ? store.superProductivityMinFocusMs - focusClock.spentMs(taskId)
+        : 0;
+    settleTimer = setTimeout(
+      () => {
+        settleTimer = undefined;
+        if (store.activeTaskId === taskId && untrack(windowFocused)) {
+          void evaluateFocus(taskId);
+        }
+      },
+      Math.max(SP_FOCUS_SETTLE_MS, remaining),
+    );
+  };
   // Window focus flips often (alt-tab); each refresh is a GET per linked task.
   let titlesRefreshedAt = Number.NEGATIVE_INFINITY;
   let refreshingTitles = false;
@@ -745,16 +796,12 @@ export function startSuperProductivitySync(
         (taskId) => {
           if (settleTimer) clearTimeout(settleTimer);
           settleTimer = undefined;
+          focusClock.stop();
           // A banner belongs to the task it was raised on; its button would
           // otherwise pull tracking back to a task the user left.
           if (untrack(spBanner)?.taskId !== taskId) setSpBanner(null);
           if (!taskId || !isEnabled() || !isTrackableTask(taskId)) return;
-          settleTimer = setTimeout(() => {
-            settleTimer = undefined;
-            if (store.activeTaskId === taskId && untrack(windowFocused)) {
-              void evaluateFocus(taskId);
-            }
-          }, FOCUS_SETTLE_MS);
+          armSettle(taskId);
         },
         { defer: true },
       ),
@@ -768,17 +815,21 @@ export function startSuperProductivitySync(
       on(
         windowFocused,
         (focused) => {
+          if (!focused) focusClock.stop();
           if (!focused || !isEnabled()) return;
           refreshTitlesThrottled();
           // Re-check a showing banner: if the conflict was resolved over there
           // (the other task stopped, the break ended), the focused task gets
           // tracked like any focused task. Likewise retry a focus that found
-          // Super Productivity unreachable. Otherwise, coming back to the
-          // window changes nothing.
+          // Super Productivity unreachable. A task picked here that hasn't had
+          // the minimum focus time yet picks up its count again. Otherwise,
+          // coming back to the window changes nothing.
           const active = store.activeTaskId;
           const bannerTask = untrack(spBanner)?.taskId;
           if (active && (bannerTask === active || retryTaskId === active)) {
             void evaluateFocus(active);
+          } else if (active && isTrackableTask(active) && resumesCount(active)) {
+            armSettle(active);
           }
         },
         { defer: true },

@@ -1,26 +1,32 @@
 import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
 import { IPC } from './channels.js';
 import type { Notify } from './notify.js';
 import { onPtyEvent, setRemoteHistory } from './pty.js';
 import { appendGitInfoExcludeBlock } from './git-exclude.js';
 import { loadAppState, saveAppState } from './persistence.js';
-import { getDockerMcpServerDestPath, hostMcpServerPath } from './mcp-paths.js';
+import {
+  copyMcpServerIntoMount,
+  getDockerMcpServerDestPath,
+  hostMcpServerPath,
+} from './mcp-paths.js';
 import {
   createRemoteTransport,
   type RemoteServerOptions,
   type RemoteTransport,
 } from './remote-transport.js';
 import { DelegationService } from '../mcp/delegation.js';
+import type { CreatedTaskDetail } from '../shared/created-tasks.js';
 import type { CrossProjectReadRequest } from '../mcp/cross-project-reads.js';
+import type { CrossProjectCreateRequest } from '../mcp/cross-project-creates.js';
 import type { Coordinator } from '../mcp/coordinator.js';
 import { removeCanvasConfig } from '../mcp/canvas-config.js';
 import { getMCPRemoteServerUrl } from '../mcp/config.js';
 import type {
   ImportWorktreeRequest,
   IndependentTaskRequest,
+  IndependentTaskResult,
   TaskAuthorityInput,
+  TaskProposalRequest,
 } from '../shared/delegation-types.js';
 import { warn as logWarn, errMessage } from '../log.js';
 
@@ -32,13 +38,24 @@ export interface McpRuntimeOptions {
   /** Runs once, when the coordinator first loads; its IPC handlers are registered here. */
   onCoordinatorLoaded: () => void;
   /** The renderer owns top-level task creation, so independent tasks are created there. */
-  createIndependentTask: (request: IndependentTaskRequest) => Promise<{ taskId: string }>;
+  createIndependentTask: (request: IndependentTaskRequest) => Promise<IndependentTaskResult>;
   /** Imports run in the renderer too: it alone knows which worktrees are already tasks. */
   importWorktree: (
     request: ImportWorktreeRequest,
   ) => Promise<{ taskId: string; resumedSessionId: string | null }>;
   /** Asks the user whether a session may read another project; true allows. */
   confirmCrossProjectRead: (request: CrossProjectReadRequest) => Promise<boolean>;
+  /** Asks the user whether a session may start tasks in another project; true allows. */
+  confirmCrossProjectCreate: (request: CrossProjectCreateRequest) => Promise<boolean>;
+  /** The renderer knows lanes, PRs and Finish requests of the coordinator's tasks. */
+  createdTaskDetails: (request: {
+    coordinatorTaskId: string;
+    taskIds: string[];
+  }) => Promise<CreatedTaskDetail[]>;
+  /** Project chat's proposals wait as cards in the renderer, which answers for them. */
+  taskProposals: (request: TaskProposalRequest) => Promise<unknown>;
+  /** The renderer picks merge-impact candidates as the Finish dialog does. */
+  mergeImpact: (request: { coordinatorTaskId: string; taskId: string }) => Promise<unknown>;
 }
 
 export interface McpRuntime {
@@ -114,6 +131,10 @@ export function createMcpRuntime(opts: McpRuntimeOptions): McpRuntime {
     createIndependent: opts.createIndependentTask,
     importWorktree: opts.importWorktree,
     confirmCrossProjectRead: opts.confirmCrossProjectRead,
+    confirmCrossProjectCreate: opts.confirmCrossProjectCreate,
+    createdTaskDetails: opts.createdTaskDetails,
+    taskProposals: opts.taskProposals,
+    mergeImpact: opts.mergeImpact,
   });
 
   async function prepareDelegationParent(task: TaskAuthorityInput): Promise<void> {
@@ -125,8 +146,7 @@ export function createMcpRuntime(opts: McpRuntimeOptions): McpRuntime {
       ? getDockerMcpServerDestPath(task.worktreePath, task.projectRoot)
       : hostServerPath;
     if (task.dockerMode) {
-      fs.mkdirSync(path.dirname(serverPath), { recursive: true });
-      fs.copyFileSync(hostServerPath, serverPath);
+      copyMcpServerIntoMount(hostServerPath, serverPath);
       appendGitInfoExcludeBlock(
         task.worktreePath,
         '.parallel-code/',

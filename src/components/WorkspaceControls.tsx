@@ -1,16 +1,14 @@
 import { For, type JSX } from 'solid-js';
 import { isHiddenAgentTaskId } from '../documents/task-id';
 import {
-  setWorkspaceView,
   store,
+  switchWorkspaceView,
   toggleSettingsDialog,
   toggleSidebar,
   workspaceView,
-  workspaceViewTransitionTypes,
   type WorkspaceView,
 } from '../store/store';
 import { mod } from '../lib/platform';
-import { withViewTransition } from '../lib/viewTransition';
 import { openVisualizationsStopped, toggleVisualizations } from '../store/visualizations';
 import { ChevronLeftAltIcon, GearIcon, OrbitIcon } from './icons';
 import { FeatureHint } from './FeatureHint';
@@ -97,12 +95,7 @@ function WorkspaceViewToggle() {
             title={item.title}
             label={item.title}
             pressed={workspaceView() === item.view}
-            onClick={() =>
-              withViewTransition(
-                () => setWorkspaceView(item.view),
-                workspaceViewTransitionTypes(item.view),
-              )
-            }
+            onClick={() => switchWorkspaceView(item.view)}
           >
             {item.icon()}
           </ToggleButton>
@@ -113,9 +106,7 @@ function WorkspaceViewToggle() {
         when={workspaceView() !== 'board' && visibleTaskCount() >= BOARD_HINT_MIN_TASKS}
         anchor={() => boardButton}
         title="See every task by what it needs"
-        actions={[
-          { label: 'Show board', run: () => withViewTransition(() => setWorkspaceView('board')) },
-        ]}
+        actions={[{ label: 'Show board', run: () => switchWorkspaceView('board') }]}
       >
         The board sorts your tasks into lanes: waiting for you, still working, stopped, or in a pull
         request. Open any task beside it, and switch back here at any time.

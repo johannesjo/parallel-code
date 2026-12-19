@@ -18,6 +18,7 @@ import {
 import { ProjectBookmarksField } from './ProjectBookmarksField';
 import { ProjectRunCommandsField } from './ProjectRunCommandsField';
 import { ProjectEnvVarsField } from './ProjectEnvVarsField';
+import { ProjectExtraFoldersField } from './ProjectExtraFoldersField';
 import { ProjectColorPicker } from './ProjectColorPicker';
 import { ProjectIconField } from './ProjectIconField';
 import { ProjectFolderField } from './ProjectFolderField';
@@ -101,7 +102,7 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
     return undefined;
   };
   const saveOnEnter = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && canSave()) void handleSave();
+    if (e.key === 'Enter' && !e.isComposing && canSave()) void handleSave();
   };
 
   async function handleSave() {
@@ -273,6 +274,14 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
                     />
                   </ProjectSection>
                 </Show>
+
+                <ProjectSection title="Extra folders">
+                  <ProjectExtraFoldersField
+                    folders={form.extraFolders()}
+                    projectRoot={project().path}
+                    onChange={form.setExtraFolders}
+                  />
+                </ProjectSection>
 
                 <ProjectSection title="Environment">
                   <ProjectEnvVarsField

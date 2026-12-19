@@ -36,6 +36,10 @@ vi.mock('os', async (importOriginal) => {
   return { ...os, tmpdir: () => root };
 });
 vi.mock('./git.js', () => ({ getDiffBaseSha: mockBaseSha }));
+vi.mock('./sandboxed-worktrees.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./sandboxed-worktrees.js')>()),
+  sandboxedWorktreeOf: (dir: string) => (dir.startsWith('/docker') ? '/docker' : null),
+}));
 vi.mock('./task-screens-run.js', () => ({ startCapture: mockStart, killAllCaptures: vi.fn() }));
 vi.mock('./task-screens-serve.js', () => ({
   freePorts: mockPorts,
@@ -87,6 +91,15 @@ beforeEach(() => {
 });
 
 describe('captureTaskScreens', () => {
+  it('refuses a Docker task without running anything in its folder', async () => {
+    answerWith({ screens: [login] });
+    await expect(captureTaskScreens({ ...args, worktreePath: '/docker/wt' })).rejects.toThrow(
+      /not captured for a Docker task/,
+    );
+    expect(mockStart).not.toHaveBeenCalled();
+    expect(gitCalls).toEqual([]);
+  });
+
   it('serves both versions with the run’s environment, photographs them, then stops the servers', async () => {
     const capture = answerWith({ shots: [login] });
     const result = await captureTaskScreens(args);

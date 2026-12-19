@@ -12,6 +12,7 @@ import {
   setShowPromptInput,
   setShowSidebarTips,
   setShowSidebarProgress,
+  setShowUsageAsUsed,
   setSidebarNeedsInputFirst,
   setFontSmoothing,
   setInactiveColumnOpacity,
@@ -80,7 +81,7 @@ export function AppearanceSettings(props: { fonts: string[] }) {
         </div>
       </SettingsSection>
 
-      {/* Theme section header with Create New button */}
+      {/* Theme section header with Create new button */}
       <div
         style={{
           display: 'flex',
@@ -104,7 +105,7 @@ export function AppearanceSettings(props: { fonts: string[] }) {
           }}
         >
           <PlusIcon size={12} />
-          Create New
+          Create new
         </button>
       </div>
 
@@ -136,13 +137,13 @@ export function AppearanceSettings(props: { fonts: string[] }) {
           label="Show plans"
           checked={store.showPlans}
           onChange={setShowPlans}
-          description="Show a Review Plan button in Notes when a plan file is available"
+          description="Show a Review plan button in Notes when a plan file is available"
         />
         <SettingsCheckboxRow
           label="Pin actions that need attention to the top of the sidebar"
           checked={store.sidebarNeedsInputFirst}
           onChange={setSidebarNeedsInputFirst}
-          description="Questions, reviews, and coordination failures appear directly under New Task"
+          description="Questions, reviews, and coordination failures appear directly under New task"
         />
         <SettingsCheckboxRow
           label="Show progress section in sidebar"
@@ -155,6 +156,12 @@ export function AppearanceSettings(props: { fonts: string[] }) {
           checked={store.showSidebarTips}
           onChange={setShowSidebarTips}
           description="Keyboard shortcut hints at the bottom of the sidebar"
+        />
+        <SettingsCheckboxRow
+          label="Show usage as used"
+          checked={store.showUsageAsUsed}
+          onChange={setShowUsageAsUsed}
+          description="Fill usage meters as a window is consumed instead of showing what remains"
         />
         <SettingsCheckboxRow
           label="Show ownership badges on canvases"

@@ -1,8 +1,8 @@
-import { For, Show, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
-import { Portal } from 'solid-js/web';
+import { For, Show, createSignal, type JSX } from 'solid-js';
 import { CheckIcon, ChevronRightIcon, KebabIcon } from '../icons';
+import { PopupMenu } from '../PopupMenu';
 import './MoreMenu.css';
-import { createAnchorEffect, placeBelow, type BelowAnchor } from '../../lib/floating';
+import { createAnchorEffect } from '../../lib/floating';
 
 interface MenuEntry {
   label: string;
@@ -15,6 +15,8 @@ interface MenuEntry {
   group?: string;
   /** Makes the entry one of a set of choices; the chosen one shows a check. */
   checked?: boolean;
+  /** With `checked`: an on/off choice of its own, a checkbox, not one of a set. */
+  toggle?: boolean;
 }
 
 export type MenuAction = MenuEntry & { run: () => void; children?: never };
@@ -38,7 +40,13 @@ function MenuButtons(props: {
           </Show>
           <button
             type="button"
-            role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+            role={
+              item.checked === undefined
+                ? 'menuitem'
+                : item.toggle
+                  ? 'menuitemcheckbox'
+                  : 'menuitemradio'
+            }
             aria-checked={item.checked}
             title={item.title}
             disabled={item.disabled}
@@ -78,25 +86,33 @@ function MenuButtons(props: {
 }
 
 const MENU_WIDTH = 220;
-/** Roughly the height of one entry and of the menu's padding, from MoreMenu.css. */
+/** Roughly the height of one entry, a group heading and the menu's padding, from MoreMenu.css. */
 const ITEM_HEIGHT = 27;
+const GROUP_HEIGHT = 22;
 const MENU_PADDING = 10;
+
+/** Estimated before the panel renders, so it opens where all of it fits on screen. */
+function menuHeight(items: readonly MoreMenuItem[]): number {
+  const headings = items.filter((item, i) => item.group && item.group !== items[i - 1]?.group);
+  return items.length * ITEM_HEIGHT + headings.length * GROUP_HEIGHT + MENU_PADDING;
+}
 
 function MenuList(props: {
   items: MoreMenuItem[];
-  position: BelowAnchor;
+  /** The trigger it hangs from, or the point it opens at. */
+  anchor?: HTMLElement;
+  at?: { x: number; y: number };
   label: string;
   onClose: () => void;
   layer?: string;
 }) {
-  let menu: HTMLDivElement | undefined;
   let submenu: HTMLDivElement | undefined;
   const [branch, setBranch] = createSignal<{ item: Submenu; button: HTMLButtonElement }>();
   const [branchPosition, setBranchPosition] = createSignal({ top: 0, left: 0, maxHeight: 0 });
-  const entries = (panel = menu) =>
+  const entries = (panel: HTMLElement | undefined) =>
     Array.from(
       panel?.querySelectorAll<HTMLButtonElement>(
-        ':is([role="menuitem"], [role="menuitemradio"]):not(:disabled)',
+        ':is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]):not(:disabled)',
       ) ?? [],
     );
 
@@ -106,7 +122,7 @@ function MenuList(props: {
       const current = branch();
       if (!current) return;
       const anchor = current.button.getBoundingClientRect();
-      const height = current.item.children.length * ITEM_HEIGHT + MENU_PADDING;
+      const height = menuHeight(current.item.children);
       const left =
         anchor.right + MENU_WIDTH + 12 <= window.innerWidth
           ? anchor.right
@@ -144,81 +160,47 @@ function MenuList(props: {
     item.run();
   }
 
-  onMount(() => {
-    // The button that opened the menu gets the focus back when it goes.
-    const opener = document.activeElement;
-    const frame = requestAnimationFrame(() => entries()[0]?.focus());
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Tab') {
-        props.onClose();
-        return;
-      }
-      if (event.key === 'Escape' || (event.key === 'ArrowLeft' && branch())) {
+  /** The submenu's keys; the rest are the shared menu's. */
+  function onKeyDown(event: KeyboardEvent) {
+    const current = branch();
+    if (current && (event.key === 'Escape' || event.key === 'ArrowLeft')) {
+      event.preventDefault();
+      event.stopPropagation();
+      setBranch(undefined);
+      current.button.focus();
+      return;
+    }
+    const focused = document.activeElement;
+    const inMenu = focused instanceof HTMLButtonElement && focused.closest('.chat-menu');
+    if (event.key === 'ArrowRight') {
+      if (inMenu && focused.getAttribute('aria-haspopup') === 'menu') {
         event.preventDefault();
         event.stopPropagation();
-        const current = branch();
-        if (current) {
-          setBranch(undefined);
-          current.button.focus();
-        } else props.onClose();
-        return;
+        focused.click();
       }
-      if (event.key === 'ArrowRight') {
-        const focused = document.activeElement;
-        if (
-          focused instanceof HTMLButtonElement &&
-          menu?.contains(focused) &&
-          focused.getAttribute('aria-haspopup') === 'menu'
-        ) {
-          event.preventDefault();
-          event.stopPropagation();
-          focused.click();
-        }
-        return;
-      }
-      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-      event.preventDefault();
-      const inSubmenu = submenu?.contains(document.activeElement);
-      const list = entries(inSubmenu ? submenu : menu);
-      if (!inSubmenu) setBranch(undefined);
-      const at = list.indexOf(document.activeElement as HTMLButtonElement);
-      const step = event.key === 'ArrowDown' ? 1 : -1;
-      list[(at + step + list.length) % list.length]?.focus();
-    };
-    window.addEventListener('keydown', onKey, true);
-    onCleanup(() => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener('keydown', onKey, true);
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-    });
-  });
+      return;
+    }
+    // Moving along the main menu leaves an open submenu behind.
+    if (
+      ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) &&
+      !submenu?.contains(focused)
+    ) {
+      setBranch(undefined);
+    }
+  }
+
   return (
-    <Portal>
-      <div
-        class="chat-menu-backdrop"
-        style={{ 'z-index': props.layer }}
-        onClick={() => props.onClose()}
-      >
-        <div
-          ref={menu}
-          class="chat-menu"
-          role="menu"
-          aria-label={props.label}
-          onClick={(event) => event.stopPropagation()}
-          style={{
-            top: `${props.position.top}px`,
-            right: `${props.position.right}px`,
-            width: `${MENU_WIDTH}px`,
-            'max-height': `${props.position.maxHeight}px`,
-          }}
-        >
-          <MenuButtons
-            items={props.items}
-            expanded={branch()?.item}
-            onSelect={select}
-            onHover={(item, button) => openBranch(item, button, false)}
-          />
-        </div>
+    <PopupMenu
+      label={props.label}
+      anchor={props.anchor}
+      at={props.at}
+      width={MENU_WIDTH}
+      layer={props.layer}
+      onClose={props.onClose}
+      onKeyDown={onKeyDown}
+      class="chat-menu"
+      style={{ width: `${MENU_WIDTH}px` }}
+      aside={
         <Show when={branch()}>
           {(current) => (
             <div
@@ -226,7 +208,6 @@ function MenuList(props: {
               class="chat-menu"
               role="menu"
               aria-label={current().item.label}
-              onClick={(event) => event.stopPropagation()}
               style={{
                 top: `${branchPosition().top}px`,
                 left: `${branchPosition().left}px`,
@@ -238,8 +219,15 @@ function MenuList(props: {
             </div>
           )}
         </Show>
-      </div>
-    </Portal>
+      }
+    >
+      <MenuButtons
+        items={props.items}
+        expanded={branch()?.item}
+        onSelect={select}
+        onHover={(item, button) => openBranch(item, button, false)}
+      />
+    </PopupMenu>
   );
 }
 
@@ -250,21 +238,7 @@ export function ContextMenu(props: {
   label: string;
   onClose: () => void;
 }) {
-  const position = () => {
-    const viewport = { width: window.innerWidth, height: window.innerHeight };
-    const height = props.items.length * ITEM_HEIGHT + MENU_PADDING;
-    // placeBelow right-aligns with its anchor, so the anchor spans one menu width from the point.
-    const anchor = { top: props.at.y, bottom: props.at.y, right: props.at.x + MENU_WIDTH };
-    return placeBelow(anchor, MENU_WIDTH, viewport, 12, height);
-  };
-  return (
-    <MenuList
-      items={props.items}
-      position={position()}
-      label={props.label}
-      onClose={props.onClose}
-    />
-  );
+  return <MenuList items={props.items} at={props.at} label={props.label} onClose={props.onClose} />;
 }
 
 /** An action menu with an optional labelled trigger. */
@@ -280,14 +254,6 @@ export function MoreMenu(props: {
 }) {
   let button: HTMLButtonElement | undefined;
   const [open, setOpen] = createSignal(false);
-  const [position, setPosition] = createSignal<BelowAnchor>({ top: 0, right: 0, maxHeight: 0 });
-  createAnchorEffect(open, () => {
-    if (!button) return;
-    const viewport = { width: window.innerWidth, height: window.innerHeight };
-    // Room the menu needs; placeBelow flips it above the button near the window's foot.
-    const height = props.items.length * ITEM_HEIGHT + MENU_PADDING;
-    setPosition(placeBelow(button.getBoundingClientRect(), MENU_WIDTH, viewport, 12, height));
-  });
   return (
     <>
       <button
@@ -313,7 +279,7 @@ export function MoreMenu(props: {
       <Show when={open()}>
         <MenuList
           items={props.items}
-          position={position()}
+          anchor={button}
           label={props.label ?? 'More actions'}
           onClose={() => setOpen(false)}
           layer={props.layer}

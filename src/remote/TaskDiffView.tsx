@@ -1,6 +1,8 @@
 import { createSignal, createResource, For, Show } from 'solid-js';
 import { parseUnifiedDiff, type FileDiff } from '../lib/unified-diff-parser';
+import { isImagePath } from '../../electron/shared/image-file';
 import { fetchTaskDiff } from './api';
+import { TaskImagePreview, TaskImageViewer } from './TaskImage';
 
 /** Rejections cross the fetch boundary, so the reason is not guaranteed to be an Error. */
 function errorMessage(err: unknown): string {
@@ -36,6 +38,7 @@ function statusLabel(file: FileDiff): string {
  */
 export function TaskDiffView(props: TaskDiffViewProps) {
   const [openPath, setOpenPath] = createSignal<string | null>(null);
+  const [viewedImage, setViewedImage] = createSignal<string>();
   const [diff] = createResource(
     () => ({ taskId: props.taskId, token: props.reloadToken ?? 0 }),
     async (source) => {
@@ -110,7 +113,18 @@ export function TaskDiffView(props: TaskDiffViewProps) {
                   <Show when={expanded()}>
                     <Show
                       when={!file.binary}
-                      fallback={<p class="mobile-diff-binary">Binary file not shown.</p>}
+                      fallback={
+                        <Show
+                          when={props.taskId && file.status !== 'D' && isImagePath(file.path)}
+                          fallback={<p class="mobile-diff-binary">Binary file not shown.</p>}
+                        >
+                          <TaskImagePreview
+                            taskId={props.taskId ?? ''}
+                            path={file.path}
+                            onOpen={setViewedImage}
+                          />
+                        </Show>
+                      }
                     >
                       <For each={file.hunks}>
                         {(hunk) => (
@@ -143,6 +157,15 @@ export function TaskDiffView(props: TaskDiffViewProps) {
             }}
           </For>
         </ul>
+      </Show>
+      <Show when={props.taskId && viewedImage()}>
+        {(path) => (
+          <TaskImageViewer
+            taskId={props.taskId ?? ''}
+            path={path()}
+            onClose={() => setViewedImage(undefined)}
+          />
+        )}
       </Show>
     </div>
   );

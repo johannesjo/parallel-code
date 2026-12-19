@@ -48,7 +48,7 @@ export function AddCommandBookmark(props: { projectId: string }) {
         close();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.isComposing) return;
       event.preventDefault();
       event.stopPropagation();
       close(true);

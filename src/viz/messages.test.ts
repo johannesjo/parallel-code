@@ -74,7 +74,7 @@ describe('messages from a visualization', () => {
   });
 
   // Both fields are optional: the panel opens empty, or on the user's default project.
-  it('reads a request for the New Task panel, with or without a project and a prompt', () => {
+  it('reads a request for the New task panel, with or without a project and a prompt', () => {
     expect(action({ action: 'openNewTask' })).toEqual({
       type: 'action',
       id: 7,

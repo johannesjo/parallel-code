@@ -17,10 +17,10 @@ function stat(
   cutime = 0,
   cstime = 0,
 ) {
-  // Fields 3..24 of /proc/<pid>/stat; only ppid, utime, stime, cutime, cstime,
+  // Fields 3..24 of /proc/<pid>/stat; only ppid, session, utime, stime, cutime, cstime,
   // starttime and rss matter here.
   const rest = [
-    ...['S', ppid, 0, 0, 0, 0, 0, 0, 0, 0, 0, utime, stime, cutime, cstime],
+    ...['S', ppid, 0, 23, 0, 0, 0, 0, 0, 0, 0, utime, stime, cutime, cstime],
     ...[0, 0, 0, 0, 777, 0, rss],
   ];
   return `${pid} (${name}) ${rest.join(' ')} 0 0\n`;
@@ -31,6 +31,7 @@ describe('parseProcStat', () => {
     expect(parseProcStat(stat(42, 'node', 7, 150, 50, 1000))).toEqual({
       pid: 42,
       ppid: 7,
+      sessionId: 23,
       name: 'node',
       cpuSeconds: 2,
       childCpuSeconds: 0,
@@ -240,6 +241,7 @@ describe('groupProcesses', () => {
     rows,
     cpu,
     ptys: [{ agentId: 'a1', taskId: 't1', isShell: false, pid: 20 }],
+    owned: [],
     appProcesses: new Map([
       [10, 'Browser'],
       [11, 'GPU'],
@@ -261,6 +263,23 @@ describe('groupProcesses', () => {
     expect(agent?.processes[0].pid).toBe(21);
   });
 
+  it('merges a terminal and a chat running for the same agent into one group', () => {
+    const merged = groupProcesses({
+      rows,
+      cpu,
+      ptys: [
+        { agentId: 'a1', taskId: 't1', isShell: false, pid: 20 },
+        { agentId: 'a1', taskId: 't1', isShell: false, pid: 30 },
+      ],
+      owned: [],
+      appProcesses: new Map(),
+      mainPid: 10,
+    });
+    const agents = merged.filter((g) => g.kind === 'agent');
+    expect(agents).toHaveLength(1);
+    expect(agents[0].processes.map((p) => p.pid).sort((a, b) => a - b)).toEqual([20, 21, 22, 30]);
+  });
+
   it('labels the app processes and collects the rest of the app tree as other', () => {
     expect(pids('app')).toEqual([10, 11, 13]);
     expect(groups.find((g) => g.kind === 'app')?.processes.map((p) => p.name)).toContain('GPU');
@@ -273,6 +292,7 @@ describe('groupProcesses', () => {
       rows,
       cpu,
       ptys: [{ agentId: 'x', taskId: 't', isShell: true, pid: 999 }],
+      owned: [],
       appProcesses: new Map(),
       mainPid: 10,
     });
@@ -290,6 +310,7 @@ describe('groupProcesses', () => {
         [11, 0],
       ]),
       ptys: [{ agentId: 'a1', taskId: 't1', isShell: false, pid: 20 }],
+      owned: [],
       appProcesses: new Map([[10, 'Browser']]),
       mainPid: 10,
     });
@@ -307,6 +328,7 @@ describe('groupProcesses', () => {
       cpu: new Map(),
       exitedCpu: new Map([[10, 3]]),
       ptys: [],
+      owned: [],
       appProcesses: new Map([[10, 'Browser']]),
       mainPid: 10,
     });
@@ -316,11 +338,78 @@ describe('groupProcesses', () => {
     });
   });
 
+  it('counts what the app runs for a task, and its children, toward the task', () => {
+    // A verification shell (30) started by the main process, with a test runner under it.
+    const owned = groupProcesses({
+      rows: [...rows, row(31, 30, 'vitest')],
+      cpu: new Map([[31, 40]]),
+      ptys: [],
+      owned: [
+        { pid: 30, owner: { kind: 'task', taskId: 't1' } },
+        { pid: 12, owner: { kind: 'task', taskId: 't1' } },
+      ],
+      appProcesses: new Map(),
+      mainPid: 10,
+    });
+    const tasks = owned.filter((g) => g.kind === 'task');
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({ taskId: 't1', agentId: null, cpuPercent: 40 });
+    expect(tasks[0].processes.map((p) => p.pid).sort((a, b) => a - b)).toEqual([12, 13, 30, 31]);
+    expect(owned.find((g) => g.kind === 'other')?.processes.map((p) => p.pid)).not.toContain(30);
+  });
+
+  it("counts a command run for an agent's chat in that agent's group", () => {
+    const owned = groupProcesses({
+      rows,
+      cpu,
+      ptys: [{ agentId: 'a1', taskId: 't1', isShell: false, pid: 20 }],
+      owned: [{ pid: 30, owner: { kind: 'task', taskId: 't1', agentId: 'a1' } }],
+      appProcesses: new Map(),
+      mainPid: 10,
+    });
+    const agents = owned.filter((g) => g.kind === 'agent');
+    expect(agents).toHaveLength(1);
+    expect(agents[0].processes.map((p) => p.pid).sort((a, b) => a - b)).toEqual([20, 21, 22, 30]);
+    expect(owned.some((g) => g.kind === 'task')).toBe(false);
+  });
+
+  it('gives each document run a group of its own', () => {
+    const owned = groupProcesses({
+      rows: [...rows, row(50, 10, 'claude')],
+      cpu,
+      ptys: [],
+      owned: [
+        { pid: 30, owner: { kind: 'document-run', runId: 'r1', documentPath: 'docs/a.md' } },
+        { pid: 50, owner: { kind: 'document-run', runId: 'r2', documentPath: 'docs/b.md' } },
+      ],
+      appProcesses: new Map(),
+      mainPid: 10,
+    });
+    const runs = owned.filter((g) => g.kind === 'document-run');
+    expect(runs.map((g) => [g.documentRun, g.processes.map((p) => p.pid)])).toEqual([
+      [{ runId: 'r1', documentPath: 'docs/a.md' }, [30]],
+      [{ runId: 'r2', documentPath: 'docs/b.md' }, [50]],
+    ]);
+  });
+
+  it('leaves out a task process that already exited', () => {
+    const gone = groupProcesses({
+      rows,
+      cpu,
+      ptys: [],
+      owned: [{ pid: 999, owner: { kind: 'task', taskId: 't1' } }],
+      appProcesses: new Map(),
+      mainPid: 10,
+    });
+    expect(gone.some((g) => g.kind === 'task')).toBe(false);
+  });
+
   it('survives a process that is its own parent', () => {
     const looped = groupProcesses({
       rows: [row(0, 0, 'kernel_task'), row(5, 0, 'child')],
       cpu: new Map(),
       ptys: [],
+      owned: [],
       appProcesses: new Map(),
       mainPid: 0,
     });

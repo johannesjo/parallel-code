@@ -2,11 +2,11 @@
 
 Status: first version built. The engine, the full-window view, five built-in pages (**Star map**, **Star map 3D**, **Skyline**, **Garden** and **Village**), import of your own pages and agents offering a page from their task are in. History and per-task detail come later (see [Not yet](#not-yet)).
 
-A **visualization** is one small web page that draws your agents' live work any way you like: a star map, a farm, a control room. The app hands the page a snapshot of every open task across all projects and tells it again on every change. The page can also act: open a task, start one, message an agent, stop it, or show you an agent's question to answer without leaving the view. It can borrow the app's own parts too: the Board's task cards and the New Task panel.
+A **visualization** is one small web page that draws your agents' live work any way you like: a star map, a farm, a control room. The app hands the page a snapshot of every open task across all projects and tells it again on every change. The page can also act: open a task, start one, message an agent, stop it, or show you an agent's question to answer without leaving the view. It can borrow the app's own parts too: the Board's task cards and the New task panel.
 
 ## Using it
 
-**Visualizations** in the sidebar footer opens the view over the whole window; `Esc` or **Close** leaves it.
+The **Visualizations** button (the orbit icon) in the title bar opens the view over the whole window; `Esc` or **Close** leaves it.
 
 - Pick a page from the list in the header. The app remembers the one you looked at last.
 - **Import…** adds an `.html` file as a page, named after the file. Importing a file with a name you already have replaces that page. A file cannot take the name of a built-in page.
@@ -30,7 +30,7 @@ Each project is a sun, each task a planet on its own orbit, a subtask a moon, an
 The top left lists what the app's Needs you list has, as cards like the Board's, with their count: questions first, the newest first, then problems, reviews last. Pointing at a card, or tabbing to it, rings its planet on the map. The map fits itself beside the list rather than under it.
 
 - Drag to pan, scroll to zoom, double-click to fit everything again.
-- Click a planet to show its task beside the map. Click a sun, or step onto a planet with the keys, for its details and actions, which open beside it and move with the map. A task's details say why it waits on you and which agents it has; a sun's details count its tasks by state. A sun's **Start** starts a task at once; **More options…** opens the app's New Task panel with what you typed, to pick the agent and the rest first.
+- Click a planet to show its task beside the map. Click a sun, or step onto a planet with the keys, for its details and actions, which open beside it and move with the map. A task's details say why it waits on you and which agents it has; a sun's details count its tasks by state. A sun's **Start** starts a task at once; **More options…** opens the app's New task panel with what you typed, to pick the agent and the rest first.
 - With the keyboard, once the map has focus: the arrow keys step through suns and planets, `Enter` opens the picked task or starts typing a new one in the picked project, `+` and `-` zoom, `0` fits everything.
 - `Esc` or the details' close button closes the details; `Esc` again closes the task beside the map, then the view.
 
@@ -126,7 +126,7 @@ A page is a single self-contained HTML file: all CSS, JavaScript and images inli
 | `stopAgent(taskId)`                    | Interrupts the task's working agents, like pressing `Esc` in them.                    |
 | `sendMessage(taskId, text)`            | Sends a prompt to the task's agent, unless it is waiting for your answer.             |
 | `newTask({ projectId, prompt, name })` | Starts a task in the background; `name` is optional. Resolves to `{ taskId }`.        |
-| `openNewTask({ projectId, prompt })`   | Leaves the visualization for the app's New Task panel, filled in; you start it there. |
+| `openNewTask({ projectId, prompt })`   | Leaves the visualization for the app's New task panel, filled in; you start it there. |
 | `ui.taskCard(task, options)`           | A Board card for a task from the data. See [Cards](#cards).                           |
 | `ui.card(options)`                     | A card of the page's own, in the same look. See [Cards](#cards).                      |
 | `ui.place(element, near)`              | Moves a panel of the page's own beside what it is about. See [Beside](#beside).       |
@@ -220,16 +220,16 @@ A page is code, often written by an agent, so it runs locked down.
 
 - **What it sees:** the names and colours of your projects, and the names, states, agent names and changed-line counts of open tasks, why and since when one waits on you, in the sidebar's short words, and since when each sub-agent or background command of an agent runs, without its name or command. A task the app named itself carries the first words of its prompt as its name. No agent output, code or file paths, and no more of a prompt than that.
 - **What it cannot do:** load or send anything over the network, read files, keep storage, open windows or dialogs, or leave its frame. Fonts, scripts and images from a URL do not load.
-- **Acting on agents:** opening a task, its Finish dialog, an agent's question or a filled-in New Task panel needs no permission, since each only shows you something and you decide there. The first time a page wants to start a task, message an agent or stop one, the app asks whether to let it. Allowing covers all three for that page until its file changes; importing a new version asks again. Declining holds until you open the page again: its actions are rejected and it cannot ask a second time.
+- **Acting on agents:** opening a task, its Finish dialog, an agent's question or a filled-in New task panel needs no permission, since each only shows you something and you decide there. The first time a page wants to start a task, message an agent or stop one, the app asks whether to let it. Allowing covers all three for that page until its file changes; importing a new version asks again. Declining holds until you open the page again: its actions are rejected and it cannot ask a second time.
 - **What allowing means:** the page can give agents instructions of its own, in any project, without you seeing them first. Tasks it starts use your default agent and your usual new-task settings, including skipped permission prompts if that is your default. Allow a page as you would run a script.
 - **Answering:** an agent's question shows in the app's own popup over the page, where the page asks. The page never sees the question or your answer, so it cannot answer for you. The popup ignores clicks and presses for half a second after a page opens it, so a page cannot slip it under a click you meant for the page, and it never takes the keyboard by itself.
 - **Limits:** one of your pages can run 20 such actions a minute and start 10 tasks in 10 minutes; both counts start afresh when the page is opened again. A message is refused while the agent waits for your answer to a question, so a page cannot answer for you. A page that sends the app more than 200 messages a second is stopped and replaced by a notice with **Run**.
-- **What a page can still do:** take keyboard focus, close the view, or open a task, its Finish dialog, an agent's question or a filled-in New Task panel without a click. None of that changes your work. Shift-click **Visualizations** to get to a page that will not let you stay.
+- **What a page can still do:** take keyboard focus, close the view, or open a task, its Finish dialog, an agent's question or a filled-in New task panel without a click. None of that changes your work. Shift-click **Visualizations** to get to a page that will not let you stay.
 - **Known gap:** Chromium has no content rule for peer connections (WebRTC), so a page written to leak could still signal the names it sees to the outside. Whether a page can make the browser look up a domain name it chose was not tested. Import only pages you or your agents wrote.
 
 ## How it is built
 
-- `electron/shared/viz-frame.ts`, `electron/viz-frame.ts`: the `pc-viz:` scheme serves one fixed, empty page with its own content policy and the bridge that defines `window.parallelCode`. A guard in the main process keeps embedded frames from navigating anywhere else.
+- `electron/shared/viz-frame.ts`, `electron/viz-frame.ts`: the `pc-viz:` scheme serves one fixed, empty page with its own content policy and the bridge that defines `window.parallelCode`. A guard in the main process keeps embedded frames from navigating anywhere else but there and the page viewer's `pc-page:` scheme (`electron/html-page/`).
 - `src/viz/VizFrame.tsx`, `frame-host.ts`, `messages.ts`: the renderer embeds that page in a sandboxed frame with no origin of its own, writes the visualization into it and talks to it by `postMessage`. Messages are read only from that frame's window, counted, and checked field by field.
 - `src/viz/snapshot.ts`, `live-snapshot.ts`: the data a page receives.
 - `src/viz/star-map-3d/`, `electron/vite.viz-page.ts`: the one built-in page written as TypeScript modules, drawn with three.js. Importing `page.html?viz-page` bundles `main.ts` and everything it imports into the page's one script, since a page may load nothing; the result is a page like any other and runs under the same lock. `model.ts` lays the map out, `stage.ts`, `nodes.ts`, `signals.ts`, `explosion.ts` and `shaders.ts` draw it, `labels.ts` and `overlay.ts` write the names over it.

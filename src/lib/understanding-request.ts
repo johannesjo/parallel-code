@@ -15,7 +15,7 @@ import {
 } from '../../electron/shared/understanding-limits';
 import { store } from '../store/store';
 import { effortToSend } from './ask-code-model';
-import { projectIdForPath } from '../store/project-path';
+import { projectIdForPath, taskIdForPath } from '../store/project-path';
 import { Channel, invoke } from './ipc';
 import { errMessage, info as logInfo, warn as logWarn } from './log';
 import { PROVIDER_ERROR_CHARS, providerFailureMessage } from './provider-error';
@@ -169,6 +169,7 @@ export function startUnderstandingRequest(options: {
     effort: effortToSend(provider, model ?? ''),
     envFile,
     projectId: projectIdForPath(options.cwd),
+    taskId: taskIdForPath(options.cwd),
   }).catch((error) => {
     if (!active) return;
     finish('failed', { status: 'failed', message: errMessage(error) });

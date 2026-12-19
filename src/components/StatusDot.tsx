@@ -145,6 +145,8 @@ export function StatusDot(props: {
   /** A running check to show instead, as a review-coloured spinner; the host
    *  decides when it outranks the task's own state. */
   checking?: string;
+  /** Names the state when the host's states differ from a task's, as a document's do. */
+  label?: string;
 }) {
   const size = () => props.size ?? 'sm';
   const ci = () => (props.taskId ? getCiGlyphState(taskLeadWatchId(props.taskId)) : undefined);
@@ -160,7 +162,7 @@ export function StatusDot(props: {
     return shell ? 'shell' : resting;
   };
   const tooltip = () =>
-    props.checking || getDotTooltip(props.status, props.attention, props.taskId);
+    props.checking || props.label || getDotTooltip(props.status, props.attention, props.taskId);
   const color = () => {
     if (props.checking) return REVIEW_COLOR;
     if (glyph() === 'ci_failed') return theme.error;

@@ -1,6 +1,7 @@
 import { execFile } from 'child_process';
 import fs from 'fs/promises';
 import path from 'path';
+import type { OwnedRoot } from './process-owners.js';
 import type { ResourceGroup, ResourceProcess } from './shared-types.js';
 
 // shortcut: Linux defaults for USER_HZ and page size — read them via getconf if
@@ -12,6 +13,8 @@ const PAGE_SIZE_BYTES = 4096;
 export interface ProcRow {
   pid: number;
   ppid: number;
+  /** POSIX session leader PID from Linux procfs. */
+  sessionId?: number;
   name: string;
   memoryBytes: number;
   /** Cumulative CPU seconds (Linux), turned into a percentage by the sampler. */
@@ -35,20 +38,23 @@ export function parseProcStat(text: string): ProcRow | null {
   if (open < 0 || close < open) return null;
   const pid = Number(text.slice(0, open).trim());
   // Fields after the name, starting with field 3 (state):
-  // ppid=1, utime=11, stime=12, cutime=13, cstime=14, starttime=19, rss=21.
+  // ppid=1, session=3, utime=11, stime=12, cutime=13, cstime=14, starttime=19, rss=21.
   const rest = text
     .slice(close + 2)
     .trim()
     .split(/\s+/);
   const ppid = Number(rest[1]);
+  const sessionId = Number(rest[3]);
   const ticks = Number(rest[11]) + Number(rest[12]);
   const childTicks = Number(rest[13]) + Number(rest[14]);
   const startTicks = Number(rest[19]);
   const rssPages = Number(rest[21]);
-  if (![pid, ppid, ticks, childTicks, startTicks, rssPages].every(Number.isFinite)) return null;
+  if (![pid, ppid, sessionId, ticks, childTicks, startTicks, rssPages].every(Number.isFinite))
+    return null;
   return {
     pid,
     ppid,
+    sessionId,
     name: text.slice(open + 1, close),
     cpuSeconds: ticks / CLOCK_TICKS_PER_SECOND,
     childCpuSeconds: childTicks / CLOCK_TICKS_PER_SECOND,
@@ -223,7 +229,7 @@ export function createCpuSampler() {
   };
 }
 
-/** A PTY whose process tree is reported as one group. */
+/** An agent or shell (terminal or chat) whose process tree is reported as one group. */
 export interface PtyRoot {
   agentId: string;
   taskId: string;
@@ -237,6 +243,8 @@ export interface GroupInput {
   /** Reaped children's CPU by reaping parent; see `CpuSample.exitedCpu`. */
   exitedCpu?: Map<number, number>;
   ptys: PtyRoot[];
+  /** What the main process runs for a task or a document run; see `process-owners`. */
+  owned: OwnedRoot[];
   /** Electron's own processes (main, renderers, GPU, …) keyed by pid with a label. */
   appProcesses: Map<number, string>;
   mainPid: number;
@@ -276,10 +284,29 @@ function buildGroup(
   };
 }
 
+/** The group key and identity of a process the app runs for a task or a document run. */
+function ownedGroup(owner: OwnedRoot['owner']): [string, GroupBase] {
+  if (owner.kind === 'document-run') {
+    const { runId, documentPath } = owner;
+    return [
+      `document-run:${runId}`,
+      { kind: 'document-run', agentId: null, taskId: null, documentRun: { runId, documentPath } },
+    ];
+  }
+  if (owner.agentId) {
+    return [
+      `agent:${owner.agentId}`,
+      { kind: 'agent', agentId: owner.agentId, taskId: owner.taskId },
+    ];
+  }
+  return [`task:${owner.taskId}`, { kind: 'task', agentId: null, taskId: owner.taskId }];
+}
+
 /**
- * Splits the process table into one group per PTY (agent or shell, with all of
- * its descendants), the app's own Electron processes, and everything else the
- * app spawned (chat agents, MCP servers, git, …).
+ * Splits the process table into one group per agent or shell root (with all
+ * of its descendants), one per task for what the app runs for it outside its
+ * agents, one per document run, the app's own Electron processes, and
+ * everything else the app spawned (git, gh, …).
  */
 export function groupProcesses(input: GroupInput): ResourceGroup[] {
   const byPid = new Map(input.rows.map((row) => [row.pid, row]));
@@ -312,12 +339,20 @@ export function groupProcesses(input: GroupInput): ResourceGroup[] {
   const group = (base: GroupBase, processes: ResourceProcess[], extra?: number) =>
     buildGroup(base, processes, exitedOf(processes, extra));
 
-  const groups = input.ptys.map((pty) =>
-    group(
-      { kind: pty.isShell ? 'shell' : 'agent', agentId: pty.agentId, taskId: pty.taskId },
-      toProcesses(descendants(pty.pid, children)),
-    ),
-  );
+  // A terminal and a chat can run for the same agent at once; the panel shows
+  // one row per agent, so their trees share a group.
+  const roots = new Map<string, { base: GroupBase; pids: number[] }>();
+  const addRoot = (key: string, base: GroupBase, pid: number) => {
+    const root = roots.get(key) ?? { base, pids: [] };
+    root.pids.push(...descendants(pid, children));
+    roots.set(key, root);
+  };
+  for (const pty of input.ptys) {
+    const kind = pty.isShell ? 'shell' : 'agent';
+    addRoot(`${kind}:${pty.agentId}`, { kind, agentId: pty.agentId, taskId: pty.taskId }, pty.pid);
+  }
+  for (const { pid, owner } of input.owned) addRoot(...ownedGroup(owner), pid);
+  const groups = [...roots.values()].map((root) => group(root.base, toProcesses(root.pids)));
   const appPids = [...input.appProcesses.keys()];
   groups.push(
     group(

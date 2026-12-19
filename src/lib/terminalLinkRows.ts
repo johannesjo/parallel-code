@@ -176,7 +176,8 @@ function hardBreakColumn(
   if (indent < 0) return undefined;
   const upper = readLogicalLine(buffer, logicalStart(buffer, row), row);
   const upperText = upper.text.trimEnd();
-  const trail = /\S+$/.exec(upperText)?.[0] ?? '';
+  // Tried only where a word starts: from every character, a long line took seconds.
+  const trail = /(?<!\S)\S+$/.exec(upperText)?.[0] ?? '';
   const lead = /^\S+/.exec(lower.text.slice(indent))?.[0] ?? '';
   // Separate URLs printed one under the other stay separate.
   if (URL_START.test(lead)) return undefined;

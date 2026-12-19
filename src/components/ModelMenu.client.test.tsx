@@ -64,13 +64,14 @@ it('opens upwards flush with the trigger, whatever the menu holds', () => {
   expect(menu?.style.top).toBe(`${window.innerHeight - 40 - 2 - 302}px`);
 });
 
-it('stays flush with the trigger when choices arrive while it is open', () => {
+it('stays flush with the trigger when choices arrive while it is open', async () => {
   let height = 100;
   const trigger = mount(true);
   const menu = openNearBottom(trigger, () => height);
   height = 300;
   setChoices((list) => [...list, { value: 'opus', label: 'opus' }]);
-  expect(menu?.style.top).toBe(`${window.innerHeight - 40 - 2 - 302}px`);
+  // The menu watches its rows and places itself again before the next paint.
+  await vi.waitFor(() => expect(menu?.style.top).toBe(`${window.innerHeight - 40 - 2 - 302}px`));
 });
 
 it('labels each set of choices as its own group', () => {

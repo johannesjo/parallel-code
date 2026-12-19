@@ -50,7 +50,7 @@ export type ConnectResult = 'stored' | 'navigating' | 'invalid';
 
 /**
  * Apply a pasted connection string — a full URL with `?token=…` (as shown by the
- * desktop "Connect Phone" dialog). When the URL points at a different origin
+ * desktop "Connect phone" dialog). When the URL points at a different origin
  * (e.g. the desktop's IP/port changed), navigate there so the new origin owns
  * the token; otherwise store it for the current origin.
  */

@@ -10,8 +10,10 @@ import { createChangeTour } from '../lib/create-change-tour';
 import { diffFingerprint } from '../lib/diff-excerpt';
 import { info as logInfo } from '../lib/log';
 import { setAskCodeModel, setAskCodeProvider, store } from '../store/store';
+import * as storeModule from '../store/store';
 import { setStore as setCoreStore } from '../store/core';
 import {
+  CHANGE_TOUR_CODE_TIMEOUT_MS,
   CHANGE_TOUR_TIMEOUT_MS,
   CHANGE_TOUR_PROMPT_LIMIT,
 } from '../../electron/shared/change-tour-limits';
@@ -39,11 +41,14 @@ vi.mock('../store/store', async () => {
     askCodeProvider: 'minimax',
     askCodeModel: 'sonnet',
     agentEnvFiles: {},
+    voiceToursEnabled: false,
+    voiceSpeed: 1,
   });
   return {
     store,
     setAskCodeProvider: (provider: string) => setStore('askCodeProvider', provider),
     setAskCodeModel: (model: string) => setStore('askCodeModel', model),
+    setVoiceToursEnabled: (enabled: boolean) => setStore('voiceToursEnabled', enabled),
   };
 });
 vi.mock('../lib/log', async (importOriginal) => ({
@@ -117,6 +122,17 @@ function complete(index = 0, filePath = 'file.ts', questions?: string[]) {
   channels[index].onmessage?.({
     type: 'chunk',
     text: JSON.stringify({ stops: [stop, { ...stop, title: 'Tests' }] }),
+  });
+  channels[index].onmessage?.({ type: 'done', exitCode: 0 });
+}
+
+function completeOverview(index: number) {
+  channels[index].onmessage?.({
+    type: 'chunk',
+    text: JSON.stringify({
+      gist: { title: 'Three files change together', explanation: 'Each file now returns b.' },
+      verify: { title: 'Check the values', explanation: 'Confirm every caller expects b.' },
+    }),
   });
   channels[index].onmessage?.({ type: 'done', exitCode: 0 });
 }
@@ -197,6 +213,7 @@ describe('guided tour', () => {
   });
 
   it('explains generation and the configured model on hover/focus without generating', () => {
+    setAskCodeModel('MiniMax-M3.1-Flash');
     const { host } = mount();
     const button = host.querySelector('button');
     const controls = button?.closest('.change-tour-hover');
@@ -208,12 +225,15 @@ describe('guided tour', () => {
     controls.dispatchEvent(new MouseEvent('mouseenter'));
     vi.advanceTimersByTime(500);
     vi.useRealTimers();
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('MiniMax-M2.7');
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('MiniMax-M3.1-Flash');
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(
       'Sends the selected tour diff',
     );
     expect(invoke).not.toHaveBeenCalled();
+    setAskCodeModel('MiniMax-M2.7');
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('MiniMax-M2.7');
     setAskCodeProvider('claude');
+    setAskCodeModel('sonnet');
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(
       'sonnet (CLI model alias)',
     );
@@ -440,15 +460,39 @@ describe('guided tour', () => {
     expect(navigate).not.toHaveBeenCalled();
     complete(1, 'second.ts');
     complete(2, 'third.ts');
+    // Each part saw only its own files, so a last request writes the opening card.
+    expect(channels).toHaveLength(4);
+    expect(host.querySelector('button')?.textContent).toContain('Writing the overview');
     expect(navigate).not.toHaveBeenCalled();
+    completeOverview(3);
+    host.querySelector('button')?.click();
+    // The gist, the six stops of the three parts, then the closing card.
+    expect(progressText(host)).toContain('1 / 8');
+    expect(host.textContent).toContain('Three files change together');
+    expect(host.querySelector('[role="status"]')).toBeNull();
+    const prompts = vi
+      .mocked(invoke)
+      .mock.calls.filter(([channel]) => channel === IPC.AskAboutCode)
+      .map(([, args]) => args?.prompt as string);
+    for (const prompt of prompts)
+      expect(prompt.length).toBeLessThanOrEqual(CHANGE_TOUR_PROMPT_LIMIT);
+    expect(prompts[3]).toContain('third.ts');
+    expect(prompts[3]).not.toContain('aaaa');
+  });
+
+  it('shows the stops of a large diff alone when its overview fails', () => {
+    const { host, navigate } = mount(largeDiff);
+    host.querySelector('button')?.click();
+    complete();
+    complete(1, 'second.ts');
+    complete(2, 'third.ts');
+    channels[3].onmessage?.({ type: 'chunk', text: 'not json' });
+    channels[3].onmessage?.({ type: 'done', exitCode: 0 });
     host.querySelector('button')?.click();
     expect(progressText(host)).toContain('1 / 6');
-    expect(host.querySelector('[role="status"]')).toBeNull();
+    expect(host.textContent).toContain('STOP 1');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(navigate).toHaveBeenCalledWith({ filePath: 'file.ts', line: 1 });
-    for (const [channel, args] of vi.mocked(invoke).mock.calls) {
-      if (channel === IPC.AskAboutCode)
-        expect((args?.prompt as string).length).toBeLessThanOrEqual(CHANGE_TOUR_PROMPT_LIMIT);
-    }
   });
 
   it('cancels the active part and never starts remaining parts', () => {
@@ -594,6 +638,115 @@ describe('guided tour', () => {
     });
   });
 
+  it('gives the tour the request, the plan and the messages of the commits it covers', async () => {
+    vi.mocked(invoke).mockImplementation((async (channel: string) =>
+      channel === IPC.GetBranchCommits
+        ? [
+            { hash: 'aaa111', message: 'feat: add retry', body: 'Uploads failed on 429.' },
+            { hash: 'bbb222', message: 'test: cover retry', body: '' },
+          ]
+        : diff) as typeof invoke);
+    const prompt = () =>
+      String(
+        vi
+          .mocked(invoke)
+          .mock.calls.filter(([channel]) => channel === IPC.AskAboutCode)
+          .at(-1)?.[1]?.prompt,
+      );
+    await createRoot(async (dispose) => {
+      const tour = createChangeTour();
+      const task = {
+        worktreePath: '/repo',
+        baseBranch: 'main',
+        taskName: 'Task',
+        request: 'Retry failed uploads',
+        plan: '1. Add a retry loop',
+      };
+      await tour.generateForTask(task);
+      expect(invoke).toHaveBeenCalledWith(IPC.GetBranchCommits, {
+        worktreePath: '/repo',
+        baseBranch: 'main',
+        withBody: true,
+      });
+      expect(prompt()).toContain(
+        JSON.stringify({
+          request: 'Retry failed uploads',
+          plan: '1. Add a retry loop',
+          commits: 'feat: add retry\n\nUploads failed on 429.\n\ntest: cover retry',
+        }),
+      );
+      // A single commit's tour gets that commit's message only.
+      await tour.generateForTask({ ...task, selectedCommit: 'bbb222' });
+      expect(prompt()).toContain('"commits":"test: cover retry"');
+      // Uncommitted work has no message, so no commits are read.
+      vi.mocked(invoke).mockClear();
+      await tour.generateForTask({ ...task, selectedCommit: 'uncommitted' });
+      expect(invoke).not.toHaveBeenCalledWith(IPC.GetBranchCommits, expect.anything());
+      expect(prompt()).toContain('{"request":"Retry failed uploads","plan":"1. Add a retry loop"}');
+      dispose();
+    });
+  });
+
+  it('still tours the diff when the commit messages cannot be read', async () => {
+    vi.mocked(invoke).mockImplementation((async (channel: string) => {
+      if (channel === IPC.GetBranchCommits) throw new Error('git failed');
+      return diff;
+    }) as typeof invoke);
+    await createRoot(async (dispose) => {
+      const tour = createChangeTour();
+      await tour.generateForTask({ worktreePath: '/repo', taskName: 'Task', request: 'Fix it' });
+      expect(invoke).toHaveBeenCalledWith(
+        IPC.AskAboutCode,
+        expect.objectContaining({ prompt: expect.stringContaining('{"request":"Fix it"}') }),
+      );
+      expect(tour.error()).toBe('');
+      dispose();
+    });
+  });
+
+  it('lets Claude read the code around the diff, with the longer deadline', () => {
+    vi.useFakeTimers();
+    setAskCodeProvider('claude');
+    const { host } = mount();
+    host.querySelector('button')?.click();
+    expect(invoke).toHaveBeenCalledWith(
+      IPC.AskAboutCode,
+      expect.objectContaining({
+        purpose: 'tour-code',
+        prompt: expect.stringContaining('read the repository with read-only tools'),
+      }),
+    );
+    vi.advanceTimersByTime(CHANGE_TOUR_TIMEOUT_MS + 5000);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    vi.advanceTimersByTime(CHANGE_TOUR_CODE_TIMEOUT_MS - CHANGE_TOUR_TIMEOUT_MS);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      'did not finish within ten minutes',
+    );
+  });
+
+  it('keeps Codex on the diff in a Docker task, which it does not read', async () => {
+    setAskCodeProvider('codex');
+    vi.mocked(invoke).mockResolvedValue(diff);
+    const lastAsk = () =>
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([channel]) => channel === IPC.AskAboutCode)
+        .at(-1)?.[1];
+    await createRoot(async (dispose) => {
+      const tour = createChangeTour();
+      await tour.generateForTask({ worktreePath: '/repo', taskName: 'Task' });
+      expect(lastAsk()).toMatchObject({ provider: 'codex', purpose: 'tour-code' });
+      await tour.generateForTask({ worktreePath: '/repo', taskName: 'Task', dockerMode: true });
+      expect(invoke).toHaveBeenCalledWith(
+        IPC.AskAboutCode,
+        expect.objectContaining({ provider: 'codex', purpose: 'tour' }),
+      );
+      tour.retry();
+      expect(lastAsk()).toMatchObject({ purpose: 'tour' });
+      dispose();
+    });
+  });
+
   it('offers to resume a tour the reader left midway', () => {
     const { host, setReaderOpen } = openTour();
     buttonByText(host, 'Next').click();
@@ -677,5 +830,88 @@ describe('guided tour', () => {
     expect(String(asks[1][1]?.prompt)).toContain('+new');
     complete(1);
     expect(progressText(host)).toContain('1 / 2');
+  });
+});
+
+describe('narration', () => {
+  // Added by the store mock above; the real store sets the flag through Settings.
+  const setVoiceToursEnabled = (
+    storeModule as unknown as { setVoiceToursEnabled: (on: boolean) => void }
+  ).setVoiceToursEnabled;
+  const spoken = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([channel]) => channel === IPC.VoiceSpeak)
+      .map(([, args]) => (args as { text: string }).text);
+  function voiceReady() {
+    vi.mocked(invoke).mockImplementation(((channel: string) =>
+      Promise.resolve(
+        {
+          [IPC.VoiceStatus]: { state: 'ready', downloadedBytes: 0, totalBytes: 115_000_000 },
+          [IPC.VoiceSpeak]: { samples: new Float32Array(), sampleRate: 22_050 },
+        }[channel],
+      )) as typeof invoke);
+    disposers.push(() => {
+      setVoiceToursEnabled(false);
+      vi.mocked(invoke).mockImplementation((() => Promise.resolve()) as typeof invoke);
+    });
+  }
+
+  it('offers no Play and asks for no spoken script while voice tours are off', async () => {
+    const { host } = openTour();
+    await flush();
+    expect(() => buttonByText(host, 'Play narration')).toThrow();
+    const asks = vi.mocked(invoke).mock.calls.filter(([channel]) => channel === IPC.AskAboutCode);
+    expect(String(asks[0][1]?.prompt)).not.toContain('"say"');
+  });
+
+  it('asks for a spoken script, reads each stop aloud and moves on to the next', async () => {
+    setVoiceToursEnabled(true);
+    voiceReady();
+    const { host } = openTour();
+    await flush();
+    const asks = vi.mocked(invoke).mock.calls.filter(([channel]) => channel === IPC.AskAboutCode);
+    expect(String(asks[0][1]?.prompt)).toContain('"say"');
+
+    buttonByText(host, 'Play narration').click();
+    await vi.waitFor(() =>
+      expect(spoken()).toEqual(['Changed behavior.', 'The returned value changes.']),
+    );
+    expect(buttonByText(host, 'Pause narration')).toBeTruthy();
+    await vi.waitFor(() => expect(progressText(host)).toContain('2 / 2'), { timeout: 3_000 });
+    await vi.waitFor(() => expect(spoken()).toContain('Tests.'));
+  });
+
+  it('plays and pauses with P while the tour has focus', async () => {
+    setVoiceToursEnabled(true);
+    voiceReady();
+    const { host } = openTour();
+    await flush();
+    const press = () =>
+      buttonByText(host, 'Next').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'p', bubbles: true }),
+      );
+    press();
+    await vi.waitFor(() => expect(buttonByText(host, 'Pause narration')).toBeTruthy());
+    press();
+    expect(buttonByText(host, 'Play narration')).toBeTruthy();
+  });
+
+  it('offers the one-time download when the voice is missing', async () => {
+    setVoiceToursEnabled(true);
+    voiceReady();
+    vi.mocked(invoke).mockImplementation(((channel: string) =>
+      Promise.resolve(
+        channel === IPC.VoiceStatus
+          ? { state: 'missing', downloadedBytes: 0, totalBytes: 114_000_000 }
+          : undefined,
+      )) as typeof invoke);
+    const { host } = openTour();
+    await flush();
+    buttonByText(host, 'Play narration').click();
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain('Voice needs a one-time download (114 MB).'),
+    );
+    expect(spoken()).toEqual([]);
   });
 });

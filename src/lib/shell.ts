@@ -9,7 +9,8 @@ export async function revealItemInDir(filePath: string): Promise<void> {
 /**
  * Opens a worktree file. With `line` and a known `editorCommand` (VS Code
  * family, Zed, Sublime) the editor jumps to that line; otherwise the OS
- * default app opens the file.
+ * default app opens the file. A script, which the default app would run,
+ * opens only in the editor, and fails when there is none.
  */
 export async function openFileInEditor(
   worktreePath: string,

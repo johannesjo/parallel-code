@@ -1,10 +1,12 @@
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import type { AgentChatState } from '../../../electron/shared/agent-chat-types';
 import { ChevronRightIcon } from '../icons';
+import { callLabel } from './call-label';
+import { BackgroundTasks } from './BackgroundTasks';
 
 const stepMarks = { completed: '✓', in_progress: '→', pending: '○' };
 
-/** The agent's plan and what it is doing right now, above the composer. */
+/** The agent's plan, what it left running and what it is doing right now, above the composer. */
 export function Progress(props: { state: AgentChatState }) {
   const [now, setNow] = createSignal(Date.now());
   const working = () => props.state.status === 'working';
@@ -51,6 +53,9 @@ export function Progress(props: { state: AgentChatState }) {
           </ol>
         </details>
       </Show>
+      <Show when={props.state.background?.length ? props.state.background : undefined}>
+        {(tasks) => <BackgroundTasks tasks={tasks()} />}
+      </Show>
       <div class="chat-progress">
         <Show when={working() || props.state.interrupted}>
           <span class="chat-progress-indicator" aria-hidden="true">
@@ -59,13 +64,15 @@ export function Progress(props: { state: AgentChatState }) {
             </Show>
           </span>
           {/* The clock stays outside the live region, or it is re-announced every second. */}
-          <span role="status">
+          <span role="status" data-waiting={props.state.requests.length ? '' : undefined}>
             {props.state.requests.length
               ? 'Waiting for your input'
               : working()
                 ? 'Working…'
                 : 'Response stopped'}
-            <Show when={working() && !props.state.requests.length && running()?.activity?.label}>
+            <Show
+              when={working() && !props.state.requests.length && callLabel(running()?.activity)}
+            >
               {(label) => <span class="chat-progress-detail"> · {label()}</span>}
             </Show>
           </span>

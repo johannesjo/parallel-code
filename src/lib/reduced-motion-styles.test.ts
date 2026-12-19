@@ -61,6 +61,9 @@ describe('main stylesheet reduced-motion styles', () => {
       ],
       /animation:\s*none\s*;/,
     );
+    // Only the fade-in goes; the fill bar is the countdown and keeps running.
+    expectRule(block, ['.hold-to-quit'], /animation-duration:\s*0s\s*;/);
+    expect(block).not.toContain('hold-to-quit-fill');
     expectRule(
       block,
       ['.askcode-loading-pulse', '.keybinding-key'],

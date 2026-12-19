@@ -29,13 +29,12 @@ const ANSWER_CLICK_DELAY_MS = 500;
 /** A chat agent's pending requests, answered as in its chat. */
 function ChatRequests(props: { taskId: string; agentId: string; autoFocus: boolean }) {
   let list: HTMLDivElement | undefined;
-  const respond: RespondToRequest = (request, decision, answers) =>
+  const respond: RespondToRequest = (request, reply) =>
     invoke(IPC.AgentChat, {
       action: 'respond',
       agentId: props.agentId,
       requestId: request.id,
-      decision,
-      answers,
+      ...reply,
     });
   return (
     <div class="prompt-peek-body">

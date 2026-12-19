@@ -1,7 +1,8 @@
 import { render } from 'solid-js/web';
 import { Show, createSignal } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RequestCard } from './RequestCard';
+import { RequestCard, focusRequestCard } from './RequestCard';
+import { createFocusRestore } from '../../lib/focus-restore';
 import type { ChatRequest } from '../../../electron/shared/agent-chat-types';
 
 let host: HTMLDivElement;
@@ -37,6 +38,20 @@ const button = (label: string) =>
   [...container.querySelectorAll('button')].find(
     (node) => node.textContent === label || node.firstChild?.textContent === label,
   );
+/** Presses Space where focus is; returns whether the card swallowed it. */
+const space = (type: 'keydown' | 'keyup') => {
+  const event = new KeyboardEvent(type, { key: ' ', bubbles: true, cancelable: true });
+  document.activeElement?.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+/** A Tab press: its keydown fires where focus is leaving, then focus moves, which happy-dom
+ *  leaves to the test. */
+function tabTo(target: HTMLElement | undefined) {
+  document.activeElement?.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+  );
+  target?.focus();
+}
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 async function act(action: () => unknown) {
   await action();
@@ -170,8 +185,91 @@ describe('approval card keyboard handling', () => {
     expect(button('Allow once')?.className).toContain('chat-request-default');
     // A focused button is what makes Enter mean "allow"; prove it reaches respond.
     await act(() => (document.activeElement as HTMLButtonElement).click());
-    expect(respond).toHaveBeenCalledWith(approval(), 'accept', {});
+    expect(respond).toHaveBeenCalledWith(approval(), { decision: 'accept', answers: {} });
     expect(onResolved).toHaveBeenCalled();
+  });
+
+  it('ignores a Space meant for the composer on the choice it focused itself', async () => {
+    composer.focus();
+    await show(approval());
+    // The user started typing a message as the card arrived: no click may follow.
+    expect(space('keydown')).toBe(true);
+    expect(space('keyup')).toBe(true);
+    // Once the user moves through the choices, Space works as on any button.
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+    );
+    expect(focused()).toBe('Decline');
+    expect(space('keydown')).toBe(false);
+  });
+
+  it('ignores a stray Space on a choice the chat view focused, too', async () => {
+    // Switching to the task hands the keyboard to its pending request.
+    await show(approval(), false);
+    composer.focus();
+    expect(focusRequestCard(container.querySelector('.chat-request'))).toBe(true);
+    expect(focused()).toBe('Allow once');
+    const event = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+    document.activeElement?.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    // A later visit by Tab is the user's own.
+    composer.focus();
+    tabTo(button('Allow once'));
+    const later = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+    document.activeElement?.dispatchEvent(later);
+    expect(later.defaultPrevented).toBe(false);
+  });
+
+  it('lets Space press a choice the user tabbed to', async () => {
+    await show(approval(), false);
+    tabTo(button('Decline'));
+    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    document.activeElement?.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('lets Space press a choice the user clicked into', async () => {
+    composer.focus();
+    await show(approval(), false);
+    // A press focuses what it lands on as its mousedown's default action, which happy-dom skips.
+    button('Decline')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    button('Decline')?.focus();
+    expect(space('keydown')).toBe(false);
+  });
+
+  it('ignores a stray Space on a choice a closing dialog hands focus back to', async () => {
+    // A dialog that hands focus back once it closes, as the app's dialogs do.
+    const [open, setOpen] = createSignal(false);
+    const layer = document.createElement('div');
+    document.body.append(layer);
+    const disposeDialog = render(() => {
+      createFocusRestore(open);
+      return (
+        <Show when={open()}>
+          <div role="dialog" aria-modal="true">
+            <input aria-label="Name" />
+          </div>
+        </Show>
+      );
+    }, layer);
+    try {
+      composer.focus();
+      await show(approval());
+      expect(focused()).toBe('Allow once');
+      await act(() => setOpen(true));
+      layer.querySelector('input')?.focus();
+      // The dialog closes as the user types in it: their next Space lands on the choice.
+      await act(() => setOpen(false));
+      await vi.waitFor(() => expect(focused()).toBe('Allow once'));
+      expect(space('keydown')).toBe(true);
+      expect(space('keyup')).toBe(true);
+      // Tab hands the card to the user, as it always does.
+      tabTo(button('Decline'));
+      expect(space('keydown')).toBe(false);
+    } finally {
+      disposeDialog();
+      layer.remove();
+    }
   });
 
   it('opens on Decline when the agent forbids a one-keystroke approval', async () => {
@@ -258,7 +356,10 @@ describe('choosing with arrow keys and Enter', () => {
   it('answers a single question with arrows and one Enter', async () => {
     await show(question());
     expect(await press('Enter')).toBe(false);
-    expect(respond).toHaveBeenCalledWith(question(), 'accept', { scope: 'Narrow' });
+    expect(respond).toHaveBeenCalledWith(question(), {
+      decision: 'accept',
+      answers: { scope: 'Narrow' },
+    });
   });
 
   it('moves to the next open question, then sends once every question is answered', async () => {
@@ -271,7 +372,10 @@ describe('choosing with arrow keys and Enter', () => {
     expect(focused()).toBe('Yes');
     await press('ArrowRight');
     await press('Enter');
-    expect(respond).toHaveBeenCalledWith(request, 'accept', { scope: 'Wide', tests: 'No' });
+    expect(respond).toHaveBeenCalledWith(request, {
+      decision: 'accept',
+      answers: { scope: 'Wide', tests: 'No' },
+    });
   });
 
   it('moves on to a question that only takes typed text', async () => {
@@ -348,7 +452,10 @@ describe('choosing with the mouse', () => {
     expect(button('Wide')?.getAttribute('aria-pressed')).toBe('true');
     expect(field().value).toBe('');
     await act(() => button('Submit answers')?.click());
-    expect(respond).toHaveBeenCalledWith(request, 'accept', { scope: 'Wide', tests: 'No' });
+    expect(respond).toHaveBeenCalledWith(request, {
+      decision: 'accept',
+      answers: { scope: 'Wide', tests: 'No' },
+    });
   });
 
   it('lets a later click change a choice before sending', async () => {
@@ -363,7 +470,10 @@ describe('choosing with the mouse', () => {
     expect(button('Narrow')?.getAttribute('aria-pressed')).toBe('false');
     expect(respond).not.toHaveBeenCalled();
     await act(() => button('Submit answers')?.click());
-    expect(respond).toHaveBeenCalledWith(request, 'accept', { scope: 'Wide' });
+    expect(respond).toHaveBeenCalledWith(request, {
+      decision: 'accept',
+      answers: { scope: 'Wide' },
+    });
   });
 
   it('lets a typed answer replace a single choice instead of adding to it', async () => {
@@ -374,9 +484,12 @@ describe('choosing with the mouse', () => {
     expect(button('Wide')?.getAttribute('aria-pressed')).toBe('false');
     await act(() => button('No')?.click());
     await act(() => button('Submit answers')?.click());
-    expect(respond).toHaveBeenCalledWith(request, 'accept', {
-      scope: 'Only the parser',
-      tests: 'No',
+    expect(respond).toHaveBeenCalledWith(request, {
+      decision: 'accept',
+      answers: {
+        scope: 'Only the parser',
+        tests: 'No',
+      },
     });
   });
 
@@ -388,7 +501,10 @@ describe('choosing with the mouse', () => {
     expect(field().value).toBe('');
     await act(() => button('Yes')?.click());
     await act(() => button('Submit answers')?.click());
-    expect(respond).toHaveBeenCalledWith(request, 'accept', { scope: 'Narrow', tests: 'Yes' });
+    expect(respond).toHaveBeenCalledWith(request, {
+      decision: 'accept',
+      answers: { scope: 'Narrow', tests: 'Yes' },
+    });
   });
 
   it('keeps a typed extra next to the ticked options of a multi-select', async () => {
@@ -403,9 +519,12 @@ describe('choosing with the mouse', () => {
     await act(() => button('Yes')?.click());
     expect(respond).not.toHaveBeenCalled();
     await act(() => button('Submit answers')?.click());
-    expect(respond).toHaveBeenCalledWith(request, 'accept', {
-      scope: 'Wide, Docs too',
-      tests: 'Yes',
+    expect(respond).toHaveBeenCalledWith(request, {
+      decision: 'accept',
+      answers: {
+        scope: 'Wide, Docs too',
+        tests: 'Yes',
+      },
     });
   });
 
@@ -417,7 +536,10 @@ describe('choosing with the mouse', () => {
     await show(request);
     await type('  pass phrase ');
     await act(() => button('Submit answers')?.click());
-    expect(respond).toHaveBeenCalledWith(request, 'accept', { token: '  pass phrase ' });
+    expect(respond).toHaveBeenCalledWith(request, {
+      decision: 'accept',
+      answers: { token: '  pass phrase ' },
+    });
   });
 
   it('shows what each option means on the card, not only in a tooltip', async () => {
@@ -442,7 +564,7 @@ describe('approval card contents', () => {
       'this checkout’s local settings',
     );
     await act(() => button('Always allow')?.click());
-    expect(respond).toHaveBeenCalledWith(remembered, 'accept-always', {});
+    expect(respond).toHaveBeenCalledWith(remembered, { decision: 'accept-always', answers: {} });
   });
 
   it('does not pick an option when the question text is clicked', async () => {
@@ -479,5 +601,119 @@ describe('approval card contents', () => {
     const details = container.querySelector('details');
     expect(details?.open).toBe(false);
     expect(details?.querySelector('pre')?.textContent).toContain('"command": "npm test"');
+  });
+
+  it('shows the change an edit asks to make without unfolding anything', async () => {
+    await show(
+      approval({
+        action: 'Edit',
+        text: 'Edit: src/dates.ts',
+        diffs: [{ path: 'src/dates.ts', diff: '-old line\n+new line', added: 1, removed: 1 }],
+      }),
+    );
+    const diff = container.querySelector('.chat-diff');
+    expect(diff?.closest('details')).toBeNull();
+    expect(diff?.querySelector('.chat-diff-path')?.textContent).toBe('src/dates.ts');
+    const lines = diff?.querySelectorAll('.chat-diff-line');
+    expect(Array.from(lines ?? [], (line) => line.getAttribute('data-kind'))).toEqual([
+      'del',
+      'add',
+    ]);
+    expect(Array.from(lines ?? [], (line) => line.textContent)).toEqual(['old line', 'new line']);
+  });
+});
+
+describe('declining with a note', () => {
+  const note = () => container.querySelector<HTMLInputElement>('.chat-request-instead');
+  async function write(text: string) {
+    note()?.focus();
+    await act(() => {
+      const field = note();
+      if (!field) return;
+      field.value = text;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  const enter = () =>
+    act(() =>
+      note()?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      ),
+    );
+
+  it('declines with the note on Enter, so the user sends no separate message', async () => {
+    await show(approval());
+    await write('  Use pnpm instead  ');
+    expect(container.querySelector('.chat-request-hint')?.textContent).toBe(
+      'Enter declines and sends your note',
+    );
+    await enter();
+    expect(respond).toHaveBeenCalledWith(approval(), {
+      decision: 'decline',
+      answers: {},
+      note: 'Use pnpm instead',
+    });
+  });
+
+  it('sends a typed note with the Decline button too', async () => {
+    await show(approval());
+    await write('Run only the unit tests');
+    await act(() => button('Decline')?.click());
+    expect(respond).toHaveBeenCalledWith(approval(), {
+      decision: 'decline',
+      answers: {},
+      note: 'Run only the unit tests',
+    });
+  });
+
+  it('decides nothing on Enter in an empty note', async () => {
+    await show(approval());
+    await write('   ');
+    expect(container.querySelector('.chat-request-hint')?.textContent).toBe(
+      'Type what to do instead',
+    );
+    await enter();
+    expect(respond).not.toHaveBeenCalled();
+  });
+
+  it('keeps a note out of an approval: it only says what to do instead', async () => {
+    await show(approval());
+    await write('Use pnpm instead');
+    await act(() => button('Allow once')?.click());
+    expect(respond).toHaveBeenCalledWith(approval(), { decision: 'accept', answers: {} });
+  });
+
+  it('offers no note on a question, which is answered rather than declined', async () => {
+    await show(question());
+    expect(note()).toBeNull();
+  });
+});
+
+describe('links', () => {
+  const links = () =>
+    [...container.querySelectorAll('a')].map((link) => [link.textContent, link.target]);
+
+  it('makes web addresses in a question clickable', async () => {
+    const request = question();
+    request.questions = request.questions?.map((q) => ({
+      ...q,
+      question: 'Merge https://github.com/o/r/pull/12?',
+    }));
+    await show(request);
+    expect(links()).toEqual([['https://github.com/o/r/pull/12', '_blank']]);
+    expect(container.querySelector('.chat-request-question')?.textContent).toContain(
+      'Merge https://github.com/o/r/pull/12?',
+    );
+  });
+
+  it('makes web addresses in an approval clickable but shows its text verbatim', async () => {
+    await show(approval({ text: 'curl https://example.com/x  [a](https://b.c)' }));
+    expect(container.querySelector('.chat-request-text')?.textContent).toBe(
+      'curl https://example.com/x  [a](https://b.c)',
+    );
+    expect(links()).toEqual([
+      ['https://example.com/x', '_blank'],
+      ['https://b.c', '_blank'],
+    ]);
   });
 });

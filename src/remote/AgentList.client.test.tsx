@@ -430,3 +430,54 @@ it("offers the desktop card's Merge on Ready to merge and Close on Done, which o
   ]);
   expect(opened).toEqual([]);
 });
+
+it('pins each Project chat above the tasks, outside the lanes, counts and search', () => {
+  const task: RemoteAgent = {
+    agentId: 'a1',
+    taskId: 't1',
+    taskName: 'Fix login',
+    projectName: 'Acme',
+    status: 'running',
+    attention: 'needs_input',
+    exitCode: null,
+    lastLine: '',
+    lane: 'needs',
+  };
+  const chat: RemoteAgent = {
+    agentId: 'project-chat:kanban-agent-p1',
+    taskId: 'kanban-agent-p1',
+    taskName: 'Project chat',
+    projectName: 'Acme',
+    agentName: 'Claude Code',
+    status: 'exited',
+    attention: 'idle',
+    exitCode: null,
+    lastLine: '',
+    projectChat: 'p1',
+    waiting: 2,
+  };
+  Socket.current.onmessage?.({ data: JSON.stringify({ type: 'agents', list: [chat, task] }) });
+  const onSelect = vi.fn();
+  dispose = render(
+    () => (
+      <AgentList onSelect={onSelect} onFinish={() => {}} onNewTask={() => {}} onPair={() => {}} />
+    ),
+    host,
+  );
+  const pinned = host.querySelector('section[aria-label="Project chat"]');
+  if (!pinned) throw new Error('Missing Project chat section');
+  // First on the page, named by its project, with what waits for it.
+  expect(host.querySelector('section')).toBe(pinned);
+  expect(pinned.querySelector('.agent-card-title')?.textContent).toBe('Acme');
+  expect(pinned.textContent).toContain('Claude Code');
+  expect(pinned.textContent).toContain('2 messages wait');
+  pinned.querySelector<HTMLButtonElement>('.agent-card-title')?.click();
+  expect(onSelect).toHaveBeenCalledWith('kanban-agent-p1');
+
+  // Only the task counts, files under a lane, and is found by search.
+  expect(host.textContent).toContain('1 task needs your attention');
+  const lanes = [...host.querySelectorAll('section.mobile-group')].filter((s) => s !== pinned);
+  expect(lanes.map((s) => s.querySelectorAll('.agent-card').length).reduce((a, b) => a + b)).toBe(
+    1,
+  );
+});

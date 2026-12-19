@@ -23,6 +23,7 @@ import {
 import { createHookPayloadMapper } from './hook-pipeline.js';
 import { createBackgroundWorkClock, type AgentBackgroundWork } from '../shared/background-work.js';
 import { isCurrentAgentLaunch, reconcileCodexHook } from './observations.js';
+import { buildProjectChatGuardScript } from './project-chat-guard.js';
 import { recordSessionHook } from './session-recorder.js';
 import type { AgentHookEventPayload } from './status.js';
 import { readUserStatusLine } from './user-status-line.js';
@@ -102,6 +103,7 @@ function parseJson(body: string | null): unknown {
 interface HookFiles {
   hookScriptPath: string;
   codexHookScriptPath: string;
+  guardScriptPath: string;
   statusLineScriptPath: string;
   /** Hooks only: for a launch whose own status line could not be read. */
   hooksOnlySettingsPath: string;
@@ -113,20 +115,28 @@ function writeFiles(dir: string, port: number, token: string): HookFiles {
   const hookScriptPath = path.join(dir, 'hook.sh');
   const codexHookScriptPath = path.join(dir, 'codex-hook.sh');
   const statusLineScriptPath = path.join(dir, 'statusline.sh');
+  const guardScriptPath = path.join(dir, 'project-chat-guard.sh');
   const hooksOnlySettingsPath = path.join(dir, 'claude-settings.json');
   fs.writeFileSync(endpointPath, buildEndpointFile(port, token), { mode: 0o600 });
   fs.writeFileSync(hookScriptPath, buildHookScript('claude'), { mode: 0o755 });
   fs.writeFileSync(codexHookScriptPath, buildHookScript('codex'), { mode: 0o755 });
   fs.writeFileSync(statusLineScriptPath, buildStatusLineScript(), { mode: 0o755 });
+  fs.writeFileSync(guardScriptPath, buildProjectChatGuardScript(), { mode: 0o755 });
   fs.writeFileSync(
     hooksOnlySettingsPath,
-    JSON.stringify(buildClaudeHookSettings(hookScriptPath), null, 2) + '\n',
+    JSON.stringify(buildClaudeHookSettings(hookScriptPath, guardScriptPath), null, 2) + '\n',
   );
   // `mode` only applies on creation; a directory or token file left over from
   // an older build (or loosened by hand) must be tightened again every launch.
   fs.chmodSync(dir, 0o700);
   fs.chmodSync(endpointPath, 0o600);
-  return { hookScriptPath, codexHookScriptPath, statusLineScriptPath, hooksOnlySettingsPath };
+  return {
+    hookScriptPath,
+    codexHookScriptPath,
+    guardScriptPath,
+    statusLineScriptPath,
+    hooksOnlySettingsPath,
+  };
 }
 
 /**
@@ -142,6 +152,7 @@ function statusLineSettings(
   return (user) => {
     const settings = buildClaudeHookSettings(
       files.hookScriptPath,
+      files.guardScriptPath,
       buildStatusLineSetting(files.statusLineScriptPath, user),
     );
     const json = JSON.stringify(settings, null, 2) + '\n';

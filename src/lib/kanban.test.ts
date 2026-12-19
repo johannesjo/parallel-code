@@ -137,6 +137,66 @@ kanban-plugin: board
     expect(parseKanban(out)).toEqual(board);
   });
 
+  it('reads headings and metadata with closing hashes and trailing blanks', () => {
+    const board = parseKanban(
+      [
+        '#  Plan  ##  ',
+        '## C# ##',
+        '- [x] Card',
+        '  depends: First card \t',
+        '  group:\tTheme  ',
+        '##  ##',
+      ].join('\n'),
+    );
+    expect(board.title).toBe('Plan');
+    expect(board.columns.map((c) => c.title)).toEqual(['C#', '##']);
+    expect(board.columns[0].cards[0]).toMatchObject({ depends: ['First card'], group: 'Theme' });
+  });
+
+  // Every pattern once retried each split of a long run of blanks, freezing
+  // the app on a board like this, and a huge card overflowed the stack.
+  it('parses long runs of blanks and very long cards in linear time', { timeout: 10_000 }, () => {
+    const blanks = ' '.repeat(200_000);
+    const board = parseKanban(
+      [
+        `# a${blanks}b`,
+        `## a${blanks}b`,
+        '- Card',
+        `  depends: a${blanks}b`,
+        `-${' '.repeat(5_000)}\u2028`,
+        '- Long card',
+        ...Array.from({ length: 200_000 }, (_, i) => `  line ${i}`),
+      ].join('\n'),
+    );
+    expect(board.title).toBe(`a${blanks}b`);
+    expect(board.columns[0].cards.map((c) => c.title)).toEqual(['Card', 'Long card']);
+    expect(board.columns[0].cards[0].depends).toEqual([`a${blanks}b`]);
+  });
+
+  // Each heading once rescanned the preamble before it, each dependency, branch
+  // or related line rescanned the card's list so far, and writing a title
+  // rescanned a long run of blanks from each of them.
+  it(
+    'reads many headings and card fields, and writes long runs of blanks, in linear time',
+    { timeout: 10_000 },
+    () => {
+      const n = 100_000;
+      const fields = Array.from({ length: n }, (_, i) => [
+        `  depends: d${i}`,
+        `  branch: \`b${i}\``,
+        `  related: r${i}`,
+      ]).flat();
+      const board = parseKanban(
+        ['\n'.repeat(n), '# \n'.repeat(n), '## Column', '- Card', ...fields].join('\n'),
+      );
+      const card = board.columns[0].cards[0];
+      expect([card.depends.length, card.branches.length, card.related?.length]).toEqual([n, n, n]);
+      const blanks = ' '.repeat(200_000);
+      board.title = `a${blanks}b`;
+      expect(serializeKanban(board)).toContain(`# a${blanks}b\n`);
+    },
+  );
+
   it('parses the default board', () => {
     const board = parseKanban(DEFAULT_KANBAN_MARKDOWN);
     expect(board.columns.map((c) => c.title)).toEqual(['Backlog', 'In progress', 'Review', 'Done']);

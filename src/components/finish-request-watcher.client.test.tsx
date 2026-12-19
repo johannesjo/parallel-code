@@ -1,6 +1,8 @@
 import { createRoot } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { IPC } from '../../electron/ipc/channels';
 import { setStore } from '../store/core';
+import { finishConflictsChecked } from '../store/finish-conflicts';
 import { finishRequest, setFinishRuntime } from '../store/finish-request-state';
 import { setPrChecks, type PrChecksState } from '../store/pr-checks-state';
 import { startFinishRequestWatcher } from './finish-request-watcher';
@@ -10,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   showNotification: vi.fn(),
   fireAndForget: vi.fn(),
   refreshPrChecks: vi.fn(),
+  invoke: vi.fn(),
 }));
 vi.mock('./finish-request-merge', () => ({ mergeFinishRequest: mocks.mergeFinishRequest }));
 vi.mock('../store/notification', () => ({
@@ -19,6 +22,7 @@ vi.mock('../store/notification', () => ({
 vi.mock('../lib/ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/ipc')>()),
   fireAndForget: mocks.fireAndForget,
+  invoke: mocks.invoke,
 }));
 vi.mock('../store/github', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/github')>()),
@@ -63,6 +67,20 @@ const greenReport = (names: string[], checkedAt: string): PrChecksState =>
 
 let dispose: (() => void) | undefined;
 let focused = true;
+// Conflict checks are kept per request; a fresh one per test keeps them from carrying over.
+let requestedAt = 0;
+const mergeStatus = (conflicting_files: string[]) => ({
+  main_ahead_count: conflicting_files.length ? 1 : 0,
+  conflicting_files,
+  base_branch: 'main',
+});
+
+/** Waits until the watcher's conflict check of the current request is back. */
+const conflictsChecked = () =>
+  vi.waitFor(() => {
+    const request = finishRequest('t1');
+    expect(request && finishConflictsChecked('t1', request)).toBe(true);
+  });
 
 function start(userApproved: boolean, verify: 'running' | 'passed', prUrl?: string): void {
   setStore({
@@ -82,7 +100,13 @@ function start(userApproved: boolean, verify: 'running' | 'passed', prUrl?: stri
         agentIds: [],
         prUrl,
         verificationRun: verifyRun(verify),
-        finishRequest: { closes: [], followUps: [], userApproved, headSha: SHA, requestedAt: 1 },
+        finishRequest: {
+          closes: [],
+          followUps: [],
+          userApproved,
+          headSha: SHA,
+          requestedAt: ++requestedAt,
+        },
       },
     },
   } as never);
@@ -94,6 +118,7 @@ function start(userApproved: boolean, verify: 'running' | 'passed', prUrl?: stri
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.invoke.mockResolvedValue(mergeStatus([]));
   focused = true;
   // A new request starts with fresh runtime state, as `requestFinish` gives it.
   setFinishRuntime('t1', {});
@@ -103,16 +128,18 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it('never merges without the user’s approval, and tells the user when Merge unlocks', () => {
+it('never merges without the user’s approval, and tells the user when Merge unlocks', async () => {
   start(false, 'running');
+  await conflictsChecked();
   expect(mocks.showNotification).not.toHaveBeenCalled();
   setStore('tasks', 't1', 'verificationRun', verifyRun('passed'));
   expect(mocks.showNotification).toHaveBeenCalledWith('Thing can be merged now');
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
 });
 
-it('tells the user when Merge unlocks after being held back, but only once', () => {
+it('tells the user when Merge unlocks after being held back, but only once', async () => {
   start(false, 'passed');
+  await conflictsChecked();
   setStore('tasks', 't1', 'verificationRun', undefined);
   expect(mocks.showNotification).not.toHaveBeenCalled();
   setStore('tasks', 't1', 'verificationRun', verifyRun('passed'));
@@ -122,20 +149,29 @@ it('tells the user when Merge unlocks after being held back, but only once', () 
   expect(mocks.showNotification).toHaveBeenCalledWith('Thing can be merged now');
 });
 
-it('says Merge unlocked once per request, not again after a brief wait', () => {
+it('says Merge unlocked once per request, not again after a brief wait', async () => {
   start(false, 'running');
+  await conflictsChecked();
   setStore('tasks', 't1', 'verificationRun', verifyRun('passed'));
   setStore('tasks', 't1', 'verificationRun', verifyRun('running'));
   setStore('tasks', 't1', 'verificationRun', verifyRun('passed'));
   expect(mocks.showNotification).toHaveBeenCalledTimes(1);
 });
 
-it('does not notify about a request already ready at startup', () => {
+it('does not notify about a request already ready at startup, nor once its check is back', async () => {
   start(false, 'passed');
+  await conflictsChecked();
   expect(mocks.showNotification).not.toHaveBeenCalled();
 });
 
-it('tells the user when the agent asks with everything already green', () => {
+it('does not announce conflicts a request saved before startup already had', async () => {
+  mocks.invoke.mockResolvedValue(mergeStatus(['a.ts']));
+  start(false, 'passed');
+  await conflictsChecked();
+  expect(mocks.showNotification).not.toHaveBeenCalled();
+});
+
+it('tells the user when the agent asks with everything already green', async () => {
   start(false, 'passed');
   setStore('tasks', 't1', 'finishRequest', undefined);
   setStore('tasks', 't1', 'finishRequest', {
@@ -143,13 +179,58 @@ it('tells the user when the agent asks with everything already green', () => {
     followUps: [],
     userApproved: false,
     headSha: SHA,
-    requestedAt: 2,
+    requestedAt: ++requestedAt,
   });
-  expect(mocks.showNotification).toHaveBeenCalledWith('Thing can be merged now');
+  // Not before the conflict check is back: the branch might not merge.
+  expect(mocks.showNotification).not.toHaveBeenCalled();
+  await vi.waitFor(() =>
+    expect(mocks.showNotification).toHaveBeenCalledWith('Thing can be merged now'),
+  );
 });
 
-it('merges by itself once ready only when the user approved in the chat', () => {
+it('says when a new local request conflicts with its base, and never merges it', async () => {
+  mocks.invoke.mockResolvedValue(mergeStatus(['a.ts']));
+  start(true, 'passed');
+  setStore('tasks', 't1', 'finishRequest', 'requestedAt', ++requestedAt);
+  // An approved merge waits for the check instead of stopping on the conflict.
+  expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+  await vi.waitFor(() =>
+    expect(mocks.showNotification).toHaveBeenCalledWith('Thing: Conflicts with main in a.ts'),
+  );
+  expect(mocks.invoke).toHaveBeenCalledWith(IPC.CheckMergeStatus, {
+    worktreePath: '/repo/.worktrees/task/t1',
+    baseBranch: 'main',
+  });
+  expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+  expect(mocks.showNotification).toHaveBeenCalledTimes(1);
+});
+
+it('checks a local request again each minute, and merges an approved one once the conflict is gone', async () => {
+  vi.useFakeTimers({ now: Date.parse('2026-12-04T10:00:00.000Z') });
+  mocks.invoke.mockResolvedValue(mergeStatus(['a.ts']));
+  start(true, 'passed');
+  await conflictsChecked();
+  expect(mocks.invoke).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(45_000);
+  expect(mocks.invoke).toHaveBeenCalledTimes(1);
+
+  // Someone reverted the base's clashing change.
+  mocks.invoke.mockResolvedValue(mergeStatus([]));
+  vi.advanceTimersByTime(15_000);
+  expect(mocks.invoke).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', true));
+});
+
+it('leaves a pull request’s conflicts to GitHub, without a local check', async () => {
+  setPrChecks('t1', prReport({ mergeable: 'CONFLICTING' }));
+  start(true, 'passed', PR_URL);
+  expect(mocks.invoke).not.toHaveBeenCalledWith(IPC.CheckMergeStatus, expect.anything());
+  expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+});
+
+it('merges by itself once ready only when the user approved in the chat', async () => {
   start(true, 'running');
+  await conflictsChecked();
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
   setStore('tasks', 't1', 'verificationRun', verifyRun('passed'));
   expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', true);

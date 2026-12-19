@@ -1,6 +1,7 @@
 import { For, Show, createEffect, on, type JSX } from 'solid-js';
 import { modelGroups, modelKey, pickModel } from '../../components/AgentModelMenu';
 import { askCodeLabel } from '../../components/understanding/ask-code-label';
+import { defaultAskCodeModel } from '../../../electron/shared/ask-code-models';
 import { reasoningEffortLabel } from '../../../electron/shared/chat-messages';
 import { chosenEffort, effortChoices, modelToRun } from '../../lib/ask-code-model';
 import { codexModels, loadCodexModels } from '../../lib/codex-models';
@@ -16,11 +17,10 @@ export function TourModelSelect(): JSX.Element {
   loadCodexModels();
   const current = () => {
     const provider = store.askCodeProvider;
-    return provider === 'minimax'
-      ? 'minimax:'
-      : `${provider}:${modelToRun(provider, store.askCodeModel)}`;
+    const model = modelToRun(provider, store.askCodeModel) || defaultAskCodeModel(provider);
+    return `${provider}:${model}`;
   };
-  // A Codex model its cache no longer lists, or Codex before it lists any.
+  // Keep a saved custom model or an unlisted CLI model visible.
   const listed = () =>
     modelGroups().some((group) => group.choices.some((choice) => modelKey(choice) === current()));
   let select: HTMLSelectElement | undefined;

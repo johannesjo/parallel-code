@@ -79,6 +79,7 @@ export function MergeBlockers(props: MergeSectionProps & { showBaseSync: boolean
                   }}
                 >
                   <button
+                    class="btn-secondary"
                     type="button"
                     onClick={() => {
                       updateTaskBranch(props.task.id, branch());

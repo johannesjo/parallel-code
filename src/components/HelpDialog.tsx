@@ -222,7 +222,7 @@ export function HelpDialog(props: HelpDialogProps) {
           id={titleId}
           style={{ margin: '0', 'font-size': '17px', color: theme.fg, 'font-weight': '600' }}
         >
-          Keyboard Shortcuts
+          Keyboard shortcuts
         </h2>
         <DialogCloseButton label="Close help" onClick={() => props.onClose()} />
       </div>
@@ -273,7 +273,7 @@ export function HelpDialog(props: HelpDialogProps) {
           }}
         >
           <UndoIcon size={12} />
-          Reset All
+          Reset all
         </button>
       </div>
 
@@ -337,6 +337,7 @@ export function HelpDialog(props: HelpDialogProps) {
                       <div style={{ display: 'flex', 'align-items': 'center', gap: '4px' }}>
                         <Show when={overridden()}>
                           <button
+                            class="icon-btn"
                             onClick={() => clearUserOverride(binding.id)}
                             title="Reset to default"
                             style={{
@@ -440,6 +441,7 @@ export function HelpDialog(props: HelpDialogProps) {
                           </span>
                           <div style={{ display: 'flex', gap: '6px' }}>
                             <button
+                              class="btn-secondary"
                               onClick={handleOverride}
                               style={{
                                 background: theme.bgInput,
@@ -454,6 +456,7 @@ export function HelpDialog(props: HelpDialogProps) {
                               Override
                             </button>
                             <button
+                              class="btn-secondary"
                               onClick={handleSwap}
                               style={{
                                 background: theme.bgInput,
@@ -468,6 +471,7 @@ export function HelpDialog(props: HelpDialogProps) {
                               Swap
                             </button>
                             <button
+                              class="btn-secondary"
                               onClick={handleConflictCancel}
                               style={{
                                 background: 'transparent',

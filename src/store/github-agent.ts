@@ -5,10 +5,11 @@
  */
 import { batch } from 'solid-js';
 import { ensureHiddenAgentTask } from '../documents/agent-task';
-import { githubAgentTaskId } from '../documents/task-id';
+import { githubAgentTaskId, isKanbanAgentTaskId } from '../documents/task-id';
 import type { AgentDef } from '../ipc/types';
 import { agentsLoadFailed, agentsLoaded } from './agents';
-import { store } from './core';
+import { setStore, store } from './core';
+import { supportsAgentChat } from './agent-chat';
 import { warn as logWarn } from '../lib/log';
 import { isSupportedDelegationAgent, registerTaskAuthority } from './delegation';
 import { markTaskMcpPending, markTaskMcpReady, setPrefillPrompt } from './tasks';
@@ -48,8 +49,15 @@ export function ensureProjectAgentTask(id: string, project: Project): Task | nul
   // One batch, so no terminal can mount and spawn between creation and the hold.
   return batch(() => {
     const task = ensureHiddenAgentTask(id, project, pickGitHubAgent);
-    if (task && created) registerPageAgentAuthority(task);
-    return task;
+    if (task && created) {
+      // Project chat reads as a conversation about decisions, so it starts as a
+      // chat where its agent has one. Only when created: the terminal is not saved
+      // as a choice, so applying this on restore would undo the user's switch.
+      if (isKanbanAgentTaskId(id) && supportsAgentChat(task))
+        setStore('tasks', id, 'mainAgentView', 'chat');
+      registerPageAgentAuthority(task);
+    }
+    return store.tasks[id] ?? task;
   });
 }
 

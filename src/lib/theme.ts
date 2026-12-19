@@ -108,9 +108,9 @@ const OBSIDIAN_TERMINAL_THEME = {
 // Keep bright black readable because terminal programs use it for muted text.
 const ISLANDS_DARK_TERMINAL_THEME = {
   foreground: '#bcbec4',
-  cursor: '#6d9df8',
+  cursor: '#67d9ed',
   cursorAccent: '#181a1d',
-  selectionBackground: '#28416c',
+  selectionBackground: '#1f4a56',
   black: '#30343a',
   red: '#f75464',
   green: '#6aab73',

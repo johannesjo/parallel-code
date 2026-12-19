@@ -1,33 +1,18 @@
 import { render } from 'solid-js/web';
-import { onCleanup, onMount } from 'solid-js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { setStore, store } from '../store/core';
-import { addAgentToTask } from '../store/agents';
 import { clearAgentActivity } from '../store/taskStatus';
 import { TilingLayout } from '../components/TilingLayout';
-import { jumpToTask, setActiveTask } from '../store/navigation';
+import { setActiveTask } from '../store/navigation';
+import { createAgentRecord } from '../store/tasks';
+import { registerTaskTerminal, releaseTaskTerminal } from '../lib/task-terminal-host';
 import { closeDocumentWorkspace, documentStore } from './store';
-import { documentAgentTaskId, ensureDocumentAgentTask } from './agent-task';
+import { documentAgentTaskId } from './agent-task';
 import type { AgentDef } from '../ipc/types';
 import type { Project } from '../store/types';
 
 vi.mock('../components/TaskPanel', () => ({ TaskPanel: () => <div>Code task</div> }));
 
-// The real terminal registers callbacks and hands them back from its cleanup,
-// the way the terminal pane reads the task while the tree comes down.
-vi.mock('../components/TerminalView', () => ({
-  TerminalView: (props: {
-    onTranscriptMarksReady?: (api: unknown) => void;
-    onReady?: (fn: () => void) => void;
-  }) => {
-    onMount(() => {
-      props.onReady?.(() => {});
-      props.onTranscriptMarksReady?.({ mark: () => {}, jump: () => false });
-    });
-    onCleanup(() => props.onTranscriptMarksReady?.(undefined));
-    return <div class="terminal-stub" />;
-  },
-}));
 vi.mock('../lib/ipc', () => ({
   invoke: vi.fn(() => Promise.resolve([])),
   Channel: class {
@@ -81,48 +66,52 @@ const project: Project = {
   color: '',
   kind: 'document',
   documentPath: 'notes.md',
-  documentTerminalAgentId: 'codex',
+  documentTaskId: 'dt',
+  documentPanelCollapsed: false,
 };
 
+/** The document task's own terminal, as its panel registers it. */
+function registerTerminal(): { element: HTMLElement; home: HTMLElement } {
+  const home = document.createElement('div');
+  const element = document.createElement('div');
+  element.className = 'terminal-stub';
+  home.append(element);
+  document.body.append(home);
+  disposers.push(registerTaskTerminal('dt', element, home));
+  return { element, home };
+}
+
+function codeTask(id: string, agentIds: string[] = []): void {
+  setStore('tasks', id, {
+    id,
+    name: id === 'dt' ? 'Plan' : 'Code',
+    projectId: 'code',
+    branchName: '',
+    worktreePath: '/code',
+    agentIds,
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+  });
+}
+
 /** Mount through the real tiling layout to exercise workspace lifetime. */
-async function open(): Promise<HTMLElement> {
+async function open(): Promise<{ host: HTMLElement; element: HTMLElement; home: HTMLElement }> {
   setStore({ availableAgents: [codex], projects: [project], activeDocumentProjectId: 'docs' });
+  codeTask('dt', ['a-dt']);
+  setStore('agents', 'a-dt', createAgentRecord({ id: 'a-dt', taskId: 'dt', def: codex }));
+  setStore('taskOrder', ['dt']);
+  const { element, home } = registerTerminal();
   const host = document.createElement('div');
   document.body.append(host);
   disposers.push(render(() => <TilingLayout />, host));
-  await vi.waitFor(() => expect(host.querySelector('.terminal-stub')).not.toBeNull());
+  await vi.waitFor(() => expect(host.querySelector('.docws-borrowed-term')).not.toBeNull());
   expect(store.activeTaskId).toBe(documentAgentTaskId('docs'));
-  return host;
+  return { host, element, home };
 }
 
 describe('document panel lifetime', () => {
-  it('restores document prompt focus when its panel is open and selected by number', async () => {
-    const host = await open();
-    setStore('projects', 0, 'documentPanelCollapsed', false);
-    setStore('tasks', 'code', {
-      id: 'code',
-      name: 'Code',
-      projectId: 'docs',
-      branchName: '',
-      worktreePath: '/code',
-      agentIds: [],
-      shellAgentIds: [],
-      notes: '',
-      lastPrompt: '',
-    });
-    setStore('taskOrder', ['code']);
-    setStore('focusedPanel', documentAgentTaskId('docs'), 'prompt');
-    setActiveTask('code');
-    const otherInput = document.createElement('textarea');
-    document.body.append(otherInput);
-    otherInput.focus();
-    jumpToTask(1);
-    await vi.waitFor(() =>
-      expect(document.activeElement).toBe(host.querySelector('.docws-agent-prompt textarea')),
-    );
-  });
-
-  it('keeps the terminal mounted when resizing between stacked and wide layouts', async () => {
+  it('keeps the borrowed terminal in place when resizing between stacked and wide layouts', async () => {
     let resize: ((width: number) => void) | undefined;
     vi.stubGlobal(
       'ResizeObserver',
@@ -138,71 +127,54 @@ describe('document panel lifetime', () => {
         disconnect() {}
       },
     );
-    const host = await open();
-    const terminal = host.querySelector('.terminal-stub');
+    const { host, element } = await open();
     expect(resize).toBeDefined();
     expect(host.querySelector('.docws-body .resize-handle-v')).not.toBeNull();
     resize?.(1000);
     expect(host.querySelector('.docws-body .resize-handle-h')).not.toBeNull();
-    expect(host.querySelector('.terminal-stub')).toBe(terminal);
+    expect(host.querySelector('.docws-borrowed-term')?.contains(element)).toBe(true);
     resize?.(520);
     expect(host.querySelector('.docws-body .resize-handle-v')).not.toBeNull();
-    expect(host.querySelector('.terminal-stub')).toBe(terminal);
+    expect(host.querySelector('.docws-borrowed-term')?.contains(element)).toBe(true);
   });
 
-  it('keeps the agent mounted across task switches, focus mode and document project switches', async () => {
-    const host = await open();
-    const terminal = host.querySelector('.terminal-stub');
-    setStore('tasks', 'code', {
-      id: 'code',
-      name: 'Code',
-      projectId: 'docs',
-      branchName: '',
-      worktreePath: '/code',
-      agentIds: [],
-      shellAgentIds: [],
-      notes: '',
-      lastPrompt: '',
-    });
-    setStore('taskOrder', ['code']);
+  it('keeps the terminal across task switches, focus mode and document project switches', async () => {
+    const { host, element, home } = await open();
+    codeTask('code');
+    setStore('taskOrder', ['dt', 'code']);
     setActiveTask('code');
     expect(store.activeDocumentProjectId).toBe('docs');
-    setStore('availableAgents', [{ ...codex, description: 'Refreshed definition' }]);
     expect(store.activeTaskId).toBe('code');
-    expect(host.querySelector('.terminal-stub')).toBe(terminal);
+    expect(host.querySelector('.docws-borrowed-term')?.contains(element)).toBe(true);
     setStore('focusMode', true);
     setActiveTask(documentAgentTaskId('docs'));
     setStore('focusMode', false);
-    expect(host.querySelector('.terminal-stub')).toBe(terminal);
-    setStore('projects', (projects) => [...projects, { ...project, id: 'other', name: 'Other' }]);
+    expect(host.querySelector('.docws-borrowed-term')?.contains(element)).toBe(true);
+    // Another document has no task of its own: the terminal goes back to its task.
+    setStore('projects', (projects) => [
+      ...projects,
+      { ...project, id: 'other', name: 'Other', documentTaskId: undefined },
+    ]);
     setStore('activeDocumentProjectId', 'other');
     expect(store.activeTaskId).toBe(documentAgentTaskId('other'));
-    expect(store.activeDocumentProjectId).toBe('other');
     expect(host.querySelectorAll('.docws-workspace')).toHaveLength(1);
-    expect(host.querySelector('.terminal-stub')).not.toBe(terminal);
+    expect(home.contains(element)).toBe(true);
     setActiveTask('code');
     closeDocumentWorkspace();
     expect(store.activeTaskId).toBe('code');
-    expect(host.querySelector('.terminal-stub')).toBeNull();
+    expect(host.querySelector('.docws-workspace')).toBeNull();
   });
-  it('takes the terminal down cleanly', async () => {
-    const host = await open();
+
+  it('hands the terminal back to its task when the workspace closes', async () => {
+    const { host, element, home } = await open();
+    expect(home.contains(element)).toBe(false);
 
     expect(() => closeDocumentWorkspace()).not.toThrow();
 
-    expect(host.querySelector('.terminal-stub')).toBeNull();
+    expect(home.contains(element)).toBe(true);
+    expect(host.querySelector('.docws-workspace')).toBeNull();
     expect(documentStore.projectId).toBeNull();
-    expect(store.activeTaskId).toBeNull();
-  });
-
-  it('takes two terminals down cleanly', async () => {
-    const host = await open();
-    const task = ensureDocumentAgentTask(project);
-    await addAgentToTask(task?.id ?? '', codex);
-    expect(host.querySelectorAll('.terminal-stub').length).toBe(2);
-
-    expect(() => closeDocumentWorkspace()).not.toThrow();
-
-    expect(host.querySelector('.terminal-stub')).toBeNull();
+    expect(store.activeTaskId).not.toBe(documentAgentTaskId('docs'));
+    releaseTaskTerminal();
   });
 });

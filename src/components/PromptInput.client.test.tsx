@@ -20,6 +20,7 @@ import {
   concealTaskPromptInput,
 } from '../store/store';
 import { NOTIFICATION_ERROR_MS } from '../store/notification';
+import { rememberFromPrompt } from '../store/memory';
 
 const { storeMock, setTaskPromptDraft, taskUsesAgentChat } = vi.hoisted(() => ({
   storeMock: {
@@ -33,6 +34,7 @@ const { storeMock, setTaskPromptDraft, taskUsesAgentChat } = vi.hoisted(() => ({
 }));
 
 vi.mock('../store/agent-chat', () => ({ taskUsesAgentChat }));
+vi.mock('../store/memory', () => ({ rememberFromPrompt: vi.fn(async () => undefined) }));
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => undefined), fireAndForget: vi.fn() }));
 vi.mock('../lib/log', async (importOriginal) => ({
@@ -181,6 +183,24 @@ describe('PromptInput draft persistence', () => {
     expect(textarea.value).toBe('');
   });
 
+  it('keeps the prompt when Enter confirms an IME conversion', async () => {
+    storeMock.tasks = { 'task-1': { id: 'task-1', agentIds: ['agent-1'], promptDraft: '日本' } };
+    const textarea = mount('task-1');
+
+    const confirm = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+      isComposing: true,
+    });
+    textarea.dispatchEvent(confirm);
+    await Promise.resolve();
+
+    expect(confirm.defaultPrevented).toBe(false);
+    expect(textarea.value).toBe('日本');
+    expect(setTaskPromptDraft).not.toHaveBeenCalledWith('task-1', '');
+  });
+
   it('hides a prompt box shown only for a staged draft once it is sent', async () => {
     storeMock.showPromptInput = false;
     storeMock.tasks = {
@@ -236,6 +256,141 @@ describe('PromptInput draft persistence', () => {
     finishSend();
 
     await waitFor(() => setTaskPromptDraft.mock.calls.some(([, text]) => text === ''));
+  });
+});
+
+describe('PromptInput typing around a send', () => {
+  it('keeps what was typed while the prompt went out', async () => {
+    let finishSend = (): void => {};
+    vi.mocked(sendPrompt).mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finishSend = resolve)),
+    );
+    storeMock.tasks = { 'task-1': { id: 'task-1', agentIds: ['agent-1'], promptDraft: 'send me' } };
+    const textarea = mount('task-1');
+
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await waitFor(() => vi.mocked(sendPrompt).mock.calls.length > 0);
+    textarea.value = 'send me and the next one';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    finishSend();
+
+    await waitFor(() => textarea.value !== 'send me and the next one');
+    expect(vi.mocked(sendPrompt).mock.calls[0]?.[2]).toBe('send me');
+    expect(textarea.value).toBe('and the next one');
+  });
+
+  it('keeps a box shown for a staged draft while it holds the next message', async () => {
+    let finishSend = (): void => {};
+    vi.mocked(sendPrompt).mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finishSend = resolve)),
+    );
+    storeMock.showPromptInput = false;
+    storeMock.tasks = {
+      'task-1': {
+        id: 'task-1',
+        agentIds: ['agent-1'],
+        promptDraft: 'staged by the canvas',
+        promptInputRevealed: true,
+      },
+    };
+    vi.mocked(isPanelFocused).mockReturnValue(true);
+    const textarea = mount('task-1');
+
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await waitFor(() => vi.mocked(sendPrompt).mock.calls.length > 0);
+    textarea.value = 'staged by the canvas and a follow-up';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    finishSend();
+
+    await waitFor(() => textarea.value === 'and a follow-up');
+    expect(concealTaskPromptInput).not.toHaveBeenCalled();
+    expect(setTaskFocusedPanel).not.toHaveBeenCalled();
+  });
+
+  it('does not send on the Enter that confirms an input method composition', async () => {
+    vi.mocked(sendPrompt).mockClear();
+    storeMock.tasks = {
+      'task-1': { id: 'task-1', agentIds: ['agent-1'], promptDraft: 'にほんご' },
+    };
+    const textarea = mount('task-1');
+
+    textarea.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(sendPrompt).not.toHaveBeenCalled();
+    expect(textarea.value).toBe('にほんご');
+  });
+});
+
+describe('PromptInput remember that…', () => {
+  it('hands a prompt the user sent by hand to the memory, after it is sent', async () => {
+    vi.mocked(rememberFromPrompt).mockClear();
+    storeMock.tasks = {
+      'task-1': { id: 'task-1', agentIds: ['agent-1'], promptDraft: 'remember that we use pnpm' },
+    };
+    const textarea = mount('task-1');
+
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await waitFor(() => vi.mocked(rememberFromPrompt).mock.calls.length > 0);
+
+    expect(sendPrompt).toHaveBeenCalledWith('task-1', 'agent-1', 'remember that we use pnpm', {
+      stopOnQuestion: true,
+    });
+    expect(rememberFromPrompt).toHaveBeenCalledWith('task-1', 'remember that we use pnpm');
+  });
+
+  it('saves nothing from a prompt that failed to send', async () => {
+    vi.mocked(rememberFromPrompt).mockClear();
+    vi.mocked(sendPrompt).mockRejectedValueOnce(new Error('Agent not found'));
+    storeMock.tasks = {
+      'task-1': { id: 'task-1', agentIds: ['agent-1'], promptDraft: 'remember that we use pnpm' },
+    };
+    const textarea = mount('task-1');
+
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await waitFor(() => vi.mocked(showNotification).mock.calls.length > 0);
+    expect(rememberFromPrompt).not.toHaveBeenCalled();
+  });
+
+  it('saves nothing from a prompt the app sends by itself', async () => {
+    vi.useFakeTimers();
+    vi.mocked(rememberFromPrompt).mockClear();
+    try {
+      let echoed = false;
+      vi.mocked(sendPrompt).mockClear();
+      vi.mocked(sendPrompt).mockImplementation(async () => {
+        echoed = true;
+      });
+      vi.mocked(getAgentOutputTail).mockImplementation(() =>
+        echoed ? 'Claude Code\n❯ remember that x' : 'Claude Code\n❯ ',
+      );
+      storeMock.agents = { 'agent-1': { resumed: false, generation: 0 } };
+      storeMock.tasks = { 'task-1': { id: 'task-1', agentIds: ['agent-1'] } };
+      const container = document.createElement('div');
+      document.body.append(container);
+      disposers.push(
+        render(
+          () => (
+            <PromptInput
+              taskId="task-1"
+              taskName="Task"
+              agentId="agent-1"
+              initialPrompt="remember that x"
+            />
+          ),
+          container,
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sendPrompt).toHaveBeenCalledTimes(1);
+      expect(rememberFromPrompt).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(sendPrompt).mockImplementation(async () => undefined);
+      vi.mocked(getAgentOutputTail).mockImplementation(() => '');
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -667,6 +822,42 @@ it('preserves staged coordinator results without auto-sending when global orches
   } finally {
     cleanup();
     vi.useRealTimers();
+  }
+});
+
+it('shows the auto-send countdown over the box, so the box keeps its width', () => {
+  storeMock.tasks = { ordinary: { id: 'ordinary', agentIds: ['agent-1'] } };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const cleanup = render(
+    () => (
+      <PromptInput
+        taskId="ordinary"
+        taskName="Ordinary"
+        agentId="agent-1"
+        autoSendChildUpdates
+        stagedNotification={{
+          batchId: 'batch',
+          notificationIds: ['child'],
+          text: 'Child complete',
+          autoFireAt: Date.now() + 60_000,
+          userEdited: false,
+        }}
+      />
+    ),
+    container,
+  );
+  try {
+    const textarea = container.querySelector('textarea');
+    const countdown = [...(textarea?.parentElement?.children ?? [])].find((el) =>
+      /Auto-sending|Queued|Sending when|orchestration is off/.test(el.textContent ?? ''),
+    );
+    expect(countdown).toBeDefined();
+    expect((countdown as HTMLElement | undefined)?.style.position).toBe('absolute');
+    // Nothing sits beside the box in the panel's row to narrow it.
+    expect(container.querySelector('.prompt-input-panel')?.children).toHaveLength(1);
+  } finally {
+    cleanup();
   }
 });
 

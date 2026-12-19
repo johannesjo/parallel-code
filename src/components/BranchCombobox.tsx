@@ -137,6 +137,7 @@ export function BranchCombobox(props: BranchComboboxProps) {
   onMount(() => {
     const el = inputRef;
     const handler = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         keyboardNav = true;

@@ -29,6 +29,8 @@ export interface QuickEditTarget {
   documentPath: string;
   /** The original file, resolved through symlinks. */
   sourcePath: string;
+  /** True when this open set the copy up; a copy that existed may hold saved versions. */
+  created: boolean;
   /** Set when opening found both sides changed and set the copy's version aside. */
   warning?: string;
 }
@@ -192,6 +194,19 @@ export interface DocumentAnchor {
   prefix: string;
   suffix: string;
   heading?: string;
+  /**
+   * The words picked inside the anchored blocks, which the editor marks
+   * instead of the whole blocks. Absent on older comments and on passages
+   * picked as whole blocks.
+   */
+  excerpt?: AnchorExcerpt;
+}
+
+/** Text picked inside an anchor's blocks. */
+export interface AnchorExcerpt {
+  /** Characters from the start of the anchor's first line to the picked text when it was picked. */
+  offset: number;
+  text: string;
 }
 
 export type DocumentAnnotationKind = 'note' | 'question';

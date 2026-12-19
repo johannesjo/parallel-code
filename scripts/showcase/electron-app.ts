@@ -14,6 +14,7 @@ import {
   type Page,
 } from '@playwright/test';
 import { chatScriptDir } from './chats';
+import { claimDemoDir } from './demo-dir';
 import { type DemoWorkspaceOptions, seedDemoWorkspace } from './demo-workspace';
 import { FORECAST_TOUR } from './transcripts';
 import { recorderLaunchArgs, startRecording } from './video-kit/recorder';
@@ -22,6 +23,10 @@ const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 
 /** 1536 × 864 CSS pixels at 1.25× records at exactly 1920 × 1080. */
 export const WINDOW = { width: 1536, height: 864, deviceScaleFactor: 1.25 };
+/** A window's CSS size and the pixels per CSS pixel it renders at. */
+export type WindowSize = typeof WINDOW;
+/** The landing page shows these stills whole and near full size, so they need no crop and stay sharp. */
+export const STEP_WINDOW: WindowSize = { width: 1200, height: 750, deviceScaleFactor: 2 };
 export const VIDEO_SIZE = {
   width: WINDOW.width * WINDOW.deviceScaleFactor,
   height: WINDOW.height * WINDOW.deviceScaleFactor,
@@ -113,9 +118,10 @@ const agentStub = (command: string, realAgents: RealAgent[], dir: string): strin
   return claudeTourStub(tourFile, chatScriptDir(dir));
 };
 
-const blockRealAgents = (dir: string, realAgents: RealAgent[]): string => {
+const blockRealAgents = (dir: string, realAgents: RealAgent[], ghStub?: string): string => {
   const bin = path.join(dir, 'blocked-agents');
   fs.mkdirSync(bin);
+  if (ghStub) fs.writeFileSync(path.join(bin, 'gh'), ghStub, { mode: 0o755 });
   for (const command of REAL_AGENT_COMMANDS) {
     fs.writeFileSync(path.join(bin, command), agentStub(command, realAgents, dir), {
       mode: 0o755,
@@ -248,51 +254,14 @@ const showcaseEnv = (
     : {}),
 });
 
-const startApp = async (page: Page, app: ElectronApplication): Promise<void> => {
+const startApp = async (page: Page, app: ElectronApplication, size: WindowSize): Promise<void> => {
   const window = await app.browserWindow(page);
-  await window.evaluate((w, size) => {
+  await window.evaluate((w, content) => {
     w.unmaximize();
-    w.setContentSize(size.width, size.height);
-  }, WINDOW);
+    w.setContentSize(content.width, content.height);
+  }, size);
   // Fails loudly if Electron's profile naming changes and the seed is not read.
   await expect(page.getByText('weather-app').first(), 'seeded state.json not loaded').toBeVisible();
-};
-
-// A fixed, short path: the app shows worktree paths, and a random temp name
-// would end up in every screenshot. The marker proves a leftover is ours, and
-// holds the pid of the run that owns it.
-export const DEMO_DIR = path.join(os.tmpdir(), 'pc-demo');
-const DEMO_MARKER = '.parallel-code-showcase';
-
-const isAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM: the process exists but belongs to another user.
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-};
-
-const createDemoDir = (): string => {
-  const marker = path.join(DEMO_DIR, DEMO_MARKER);
-  if (fs.existsSync(DEMO_DIR)) {
-    if (!fs.existsSync(marker)) {
-      throw new Error(`${DEMO_DIR} exists and is not a showcase run's; move it away first`);
-    }
-    const owner = Number(fs.readFileSync(marker, 'utf8'));
-    if (Number.isInteger(owner) && owner > 0 && isAlive(owner)) {
-      throw new Error(
-        `${DEMO_DIR} belongs to a showcase run that is still running (pid ${owner}); ` +
-          'wait for it, or delete the directory if that process is not a showcase run',
-      );
-    }
-    // Left behind by a run that crashed before cleaning up.
-    fs.rmSync(DEMO_DIR, { recursive: true, force: true });
-  }
-  fs.mkdirSync(DEMO_DIR);
-  fs.writeFileSync(marker, String(process.pid));
-  return DEMO_DIR;
 };
 
 /**
@@ -302,7 +271,13 @@ const createDemoDir = (): string => {
  * CLIs run, pinned to their cheapest model; every other agent stays blocked.
  */
 export const launchShowcaseApp = async (
-  options: DemoWorkspaceOptions & { realAgents?: RealAgent[] } = {},
+  options: DemoWorkspaceOptions & {
+    realAgents?: RealAgent[];
+    /** Script standing in for `gh`; see gh-stub.ts. Without it the real one runs. */
+    ghStub?: string;
+    /** Stills can use a smaller, sharper window than `WINDOW`, which recordings need. */
+    window?: WindowSize;
+  } = {},
 ): Promise<ShowcaseApp> => {
   // The Electron binary path and --ozone-platform=headless below are Linux's.
   if (process.platform !== 'linux') {
@@ -316,22 +291,25 @@ export const launchShowcaseApp = async (
   ) {
     throw new Error('withTasks, board and tasks cannot be combined with realAgents: ["claude"]');
   }
-  const dir = createDemoDir();
-  const removeDir = (): void => fs.rmSync(dir, { recursive: true, force: true });
+  const { dir, remove: removeDir } = await claimDemoDir();
   let app: ElectronApplication | undefined;
   try {
     const home = path.join(dir, 'home');
-    const blockedAgentsBin = blockRealAgents(dir, options.realAgents ?? []);
+    const blockedAgentsBin = blockRealAgents(dir, options.realAgents ?? [], options.ghStub);
     seedShellRc(home, blockedAgentsBin);
     const repo = seedDemoWorkspace(dir, home, options);
     if (options.realAgents?.includes('claude')) seedClaudeLogin(home, repo);
     if (options.realAgents?.includes('codex')) seedCodexLogin(home, repo);
     const env = showcaseEnv(home, blockedAgentsBin, options.realAgents ?? []);
-    app = await launchElectron(env);
-    return await runHandle({ app, env, statePath: statePathIn(home), removeDir });
+    const window = options.window ?? WINDOW;
+    app = await launchElectron(env, window.deviceScaleFactor);
+    return await runHandle({ app, env, statePath: statePathIn(home), removeDir, window });
   } catch (error) {
-    await app?.close();
-    removeDir();
+    try {
+      await app?.close();
+    } finally {
+      removeDir();
+    }
     throw error;
   }
 };
@@ -340,7 +318,10 @@ export const launchShowcaseApp = async (
 const statePathIn = (home: string): string =>
   path.join(home, '.config', 'Electron-dev', 'state.json');
 
-const launchElectron = (env: Record<string, string>): Promise<ElectronApplication> =>
+const launchElectron = (
+  env: Record<string, string>,
+  deviceScaleFactor: number,
+): Promise<ElectronApplication> =>
   _electron.launch({
     executablePath: path.join(REPO_ROOT, 'node_modules', 'electron', 'dist', 'electron'),
     args: [
@@ -348,7 +329,7 @@ const launchElectron = (env: Record<string, string>): Promise<ElectronApplicatio
       // Offscreen rendering: no window on the desktop, and no GPU needed. A
       // windowed run crashes where the GPU device is unavailable (sandboxes, CI).
       ...(WINDOWED ? [] : ['--ozone-platform=headless', '--disable-gpu']),
-      ...recorderLaunchArgs(WINDOW.deviceScaleFactor),
+      ...recorderLaunchArgs(deviceScaleFactor),
       path.join(REPO_ROOT, 'dist-electron', 'main.js'),
     ],
     cwd: REPO_ROOT,
@@ -360,6 +341,7 @@ type RunContext = {
   env: Record<string, string>;
   statePath: string;
   removeDir: () => void;
+  window: WindowSize;
 };
 
 // Headless GTK cannot show the running-terminals confirmation dialog, so a
@@ -383,9 +365,9 @@ const crash = async (app: ElectronApplication): Promise<void> => {
 };
 
 const runHandle = async (context: RunContext): Promise<ShowcaseApp> => {
-  const { app, env, statePath, removeDir } = context;
+  const { app, env, statePath, removeDir, window } = context;
   const page = await app.firstWindow();
-  await startApp(page, app);
+  await startApp(page, app, window);
   const end = async (how: 'quit' | 'kill'): Promise<void> => {
     if (how === 'kill') return crash(app);
     await killAllAgents(page);
@@ -405,11 +387,16 @@ const runHandle = async (context: RunContext): Promise<ShowcaseApp> => {
     restart: async (how, between) => {
       await end(how);
       between?.();
-      const next = await launchElectron(env);
+      const next = await launchElectron(env, window.deviceScaleFactor);
       try {
         return await runHandle({ ...context, app: next });
       } catch (error) {
-        await next.close();
+        // No handle comes back to close, so free the demo directory here.
+        try {
+          await next.close();
+        } finally {
+          removeDir();
+        }
         throw error;
       }
     },

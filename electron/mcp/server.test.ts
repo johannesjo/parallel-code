@@ -28,6 +28,67 @@ function makeClient(): MCPClient {
   } as unknown as MCPClient;
 }
 
+describe('consult tools', () => {
+  const consultClient = () =>
+    ({
+      consult: vi.fn().mockResolvedValue({ consultId: 'c1', state: 'running' }),
+    }) as unknown as MCPClient;
+
+  it('are refused unless the session was launched with them', async () => {
+    const client = consultClient();
+    const result = await handleMCPToolCall(
+      { client, taskId: 'task-1', coordinatorId: '', canvasOnly: true },
+      'consult',
+      { agent: 'codex', question: 'Q', requestId: 'r1' },
+    );
+    expect(result).toMatchObject({ isError: true });
+    expect(client.consult).not.toHaveBeenCalled();
+  });
+
+  it('send only the known fields to the task-scoped route', async () => {
+    const client = consultClient();
+    const context = {
+      client,
+      taskId: 'task-1',
+      coordinatorId: '',
+      canvasOnly: true,
+      consultTools: true,
+    };
+    const started = await handleMCPToolCall(context, 'consult', {
+      agent: 'codex',
+      question: 'Q',
+      requestId: 'r1',
+      extra: 'dropped',
+    });
+    expect(started).not.toHaveProperty('isError');
+    expect(client.consult).toHaveBeenCalledWith('task-1', {
+      action: 'start',
+      agent: 'codex',
+      question: 'Q',
+      requestId: 'r1',
+    });
+    await handleMCPToolCall(context, 'consult_result', { consultId: 'c1' });
+    expect(client.consult).toHaveBeenLastCalledWith('task-1', {
+      action: 'result',
+      consultId: 'c1',
+    });
+    await handleMCPToolCall(context, 'consult_cancel', { consultId: 'c1' });
+    expect(client.consult).toHaveBeenLastCalledWith('task-1', {
+      action: 'cancel',
+      consultId: 'c1',
+    });
+  });
+
+  it('parses the launch flag', () => {
+    expect(parseArgs(['--url', 'http://x', '--task-id', 't', '--canvas-only'])).toMatchObject({
+      consultTools: false,
+    });
+    expect(
+      parseArgs(['--url', 'http://x', '--task-id', 't', '--canvas-only', '--consult-tools']),
+    ).toMatchObject({ consultTools: true });
+  });
+});
+
 describe('MCP server tool handling', () => {
   it('rejects create_task without a prompt before calling the backend', async () => {
     const client = makeClient();
@@ -978,6 +1039,60 @@ describe('mind map tools', () => {
     );
     expect(result).toMatchObject({ isError: true });
     expect(client.publishGitHubList).not.toHaveBeenCalled();
+  });
+
+  it('reads the whole served memory, or only the entries asked for by id', async () => {
+    const served = [
+      { id: 'mem_00000000000000aa', kind: 'fact', summary: 'A', text: 'A.' },
+      { id: 'mem_00000000000000bb', kind: 'decision', summary: 'B', text: 'B.' },
+    ];
+    const client = { readMemory: vi.fn().mockResolvedValue({ entries: served }) };
+    const call = (params: unknown) =>
+      handleMCPToolCall(
+        { client: client as unknown as MCPClient, taskId: 'task-1', coordinatorId: '' },
+        'memory_read',
+        params,
+      );
+    const text = (result: Awaited<ReturnType<typeof call>>) =>
+      JSON.parse((result as { content: { text: string }[] }).content[0].text);
+
+    expect(text(await call({}))).toEqual({ entries: served });
+    expect(text(await call({ ids: ['mem_00000000000000bb', 'mem_00000000000000cc'] }))).toEqual({
+      entries: [served[1]],
+      notFound: ['mem_00000000000000cc'],
+    });
+    expect(client.readMemory).toHaveBeenCalledWith('task-1');
+    // Malformed ids never reach the app.
+    client.readMemory.mockClear();
+    expect(await call({ ids: ['../x'] })).toMatchObject({ isError: true });
+    expect(client.readMemory).not.toHaveBeenCalled();
+  });
+
+  it('searches and reads the Library, refusing malformed input before the app', async () => {
+    const client = {
+      searchLibrary: vi.fn().mockResolvedValue({ note: 'n', total: 0, entries: [] }),
+      readLibrary: vi.fn().mockResolvedValue({ note: 'n', entry: { id: 'x' } }),
+    };
+    const call = (name: string, params: unknown) =>
+      handleMCPToolCall(
+        { client: client as unknown as MCPClient, taskId: 'task-1', coordinatorId: '' },
+        name,
+        params,
+      );
+    const id = '0b8e7a52-1c2d-4e5f-8a9b-0c1d2e3f4a5b';
+
+    expect(await call('library_search', { query: 'sync' })).not.toHaveProperty('isError');
+    expect(client.searchLibrary).toHaveBeenCalledWith('task-1', { query: 'sync', limit: 10 });
+    expect(await call('library_read', { id })).not.toHaveProperty('isError');
+    expect(client.readLibrary).toHaveBeenCalledWith('task-1', id);
+
+    vi.clearAllMocks();
+    for (const params of [{}, { query: 'x', limit: 26 }, { query: 7 }])
+      expect(await call('library_search', params)).toMatchObject({ isError: true });
+    for (const params of [{}, { id: '../memory' }, { id: `${id}/..` }])
+      expect(await call('library_read', params)).toMatchObject({ isError: true });
+    expect(client.searchLibrary).not.toHaveBeenCalled();
+    expect(client.readLibrary).not.toHaveBeenCalled();
   });
 
   it('refuses tour_publish without a task-scoped session', async () => {

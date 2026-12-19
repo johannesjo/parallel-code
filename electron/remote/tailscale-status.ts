@@ -1,5 +1,5 @@
 /**
- * Reads this computer's Tailscale state so Connect Phone can say why the
+ * Reads this computer's Tailscale state so Connect phone can say why the
  * Tailscale option is unavailable and link to Tailscale's own login page.
  * Read-only by design: logging in (`tailscale up`) needs root on Linux and
  * changes system networking, so that stays in Tailscale's own tools.
@@ -19,7 +19,7 @@ function tailscaleCandidates(platform: NodeJS.Platform = process.platform): stri
   return ['tailscale'];
 }
 
-/** Maps `tailscale status --json` output to the state Connect Phone explains. */
+/** Maps `tailscale status --json` output to the state Connect phone explains. */
 export function tailscaleStateFromStatus(status: unknown): TailscaleState {
   const s = (typeof status === 'object' && status !== null ? status : {}) as {
     BackendState?: unknown;

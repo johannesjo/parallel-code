@@ -23,10 +23,14 @@ import {
   clearInitialPrompt,
   clearPrefillPrompt,
   getProject,
+  cleansUpOnMerge,
   setTaskFocusedPanel,
+  recordTaskFocusedPanel,
   clearPendingAction,
   showNotification,
   setTaskSplitMode,
+  setTaskSideCollapsed,
+  isSideColumnPanel,
   isTaskCanvasVisible,
   referenceTourCard,
   openCanvasDocument,
@@ -34,8 +38,11 @@ import {
   setDocTourCards,
   setAgentTourFocus,
   isTaskPromptInputShown,
+  runsInDocker,
 } from '../store/store';
 import { markFeatureHintSeen } from '../store/onboarding';
+import { registerTaskTerminal } from '../lib/task-terminal-host';
+import { BorrowedTerminalNotice } from './BorrowedTerminalNotice';
 import { useFocusRegistration } from '../lib/focus-registration';
 import {
   isSoloTaskColumn,
@@ -55,14 +62,18 @@ import { PlanViewerDialog } from './PlanViewerDialog';
 import { EditProjectDialog } from './EditProjectDialog';
 import { DialogsHiddenContext } from '../lib/dialog-stack';
 import { TaskTitleBar } from './TaskTitleBar';
+import { TaskActions } from './TaskActions';
+import { hasShellToolbar } from '../store/shell-toolbar';
 import { TaskBranchInfoBar } from './TaskBranchInfoBar';
+import { createHeaderOneRow } from '../lib/create-header-fit';
 import { TaskAttentionBadges, TaskRoutineBadges } from './TaskHeaderBadges';
 import { TaskBranchAdoptionBanner } from './TaskBranchAdoptionBanner';
+import { ConsultStrip } from './ConsultStrip';
 import { TaskSuperProductivityBanner } from './TaskSuperProductivityBanner';
 import { TaskSuggestionCards } from './TaskSuggestionCards';
 import { VisualizationOfferCard } from './VisualizationOfferCard';
 import { FinishRequestCard } from './FinishRequestCard';
-import { TaskNotesBody, notesMinHeight } from './TaskNotesBody';
+import { TaskNotesBody, notesMinHeight, TOUR_FOOTER_HEIGHT } from './TaskNotesBody';
 import { TaskChangedFilesSection } from './TaskChangedFilesSection';
 import { isCommitHashSelection, type CommitSelection } from './CommitNavBar';
 import { TaskShellSection, shellSectionMinHeight } from './TaskShellSection';
@@ -83,6 +94,7 @@ import type { DocumentSnapshot } from '../documents/types';
 import { SubTaskStrip } from './SubTaskStrip';
 import { theme } from '../lib/theme';
 import { isMac } from '../lib/platform';
+import { ChevronRightSmallIcon } from './icons';
 import type { Task } from '../store/types';
 import type { ChangedFile, CommitInfo } from '../ipc/types';
 import type { TranscriptMarks } from '../investigation/transcript';
@@ -92,6 +104,7 @@ import { ACTIVE_TASK_SETTLE_MS, createSettledFlag } from '../lib/settled-flag';
 import { devQualityFindingProvider } from './dev-quality-finding-fixture';
 import { createEslintQualityFindingProvider } from '../lib/eslint-quality-findings';
 import { createChangeTour } from '../lib/create-change-tour';
+import { taskRequest } from '../lib/task-plan';
 import {
   createUnderstandingTour,
   documentTourKind,
@@ -251,14 +264,17 @@ function TaskPanelBody(props: TaskPanelProps) {
       branchName: tourBranchName(),
       baseBranch: diffBaseBranch(),
       selectedCommit: selectedCommit(),
+      request: taskRequest(props.task),
+      plan: props.task.planContent,
+      dockerMode: props.task.dockerMode,
     });
   // A task without agents has no turns for cards to read. The card line is a
   // fixed one-line row shown before any card is filled too, so the header's
   // height follows the settings, never the values. The split view shows the
-  // cards as a pane instead (see `cardsChild`).
+  // cards as a pane instead (see `cardsChild`), unless its side column is hidden.
   const cardsOn = () =>
     props.task.agentIds.length > 0 && enabledCards(props.task.projectId).length > 0;
-  const showCardLine = () => cardsOn() && !useSplit();
+  const showCardLine = () => cardsOn() && !sideShown();
   // Pins are settings, so the pin row never comes and goes with values; the one
   // exception is Confidence, whose pins wait for a rating, so a row holding only
   // them appears once, when the first rating arrives.
@@ -272,6 +288,17 @@ function TaskPanelBody(props: TaskPanelProps) {
     const basis = tour.basis();
     return basis && { ...basis, stops: tour.stops().length };
   };
+  const taskActions = () => (
+    <TaskActions
+      task={props.task}
+      onFinish={() => openFinish('merge')}
+      onCreatePr={createPr}
+      pushing={pushing()}
+      pushSuccess={pushSuccess()}
+      tour={finishTour()}
+    />
+  );
+
   const openOrGenerateTour = () => {
     markFeatureHintSeen('change-tour');
     if (tour.stops().length === 0) return generateTour();
@@ -393,6 +420,17 @@ function TaskPanelBody(props: TaskPanelProps) {
       subject: planTourSubject(props.task),
       content: props.task.planContent ?? '',
     });
+  /** The latest question an area tour was asked; its button reports on that tour. */
+  const [areaQuestion, setAreaQuestion] = createSignal('');
+  const openAreaTour = (question: string) => {
+    setAreaQuestion(question);
+    startOrOpenTour({
+      kind: 'area',
+      taskName: props.task.name,
+      worktreePath: props.task.worktreePath,
+      subject: question,
+    });
+  };
   const openFileTour = (filePath: string) =>
     startOrOpenTour({
       kind: 'file',
@@ -482,6 +520,7 @@ function TaskPanelBody(props: TaskPanelProps) {
   let panelRef!: HTMLDivElement;
   // The area left of the canvas column: what the split-mode threshold measures.
   let mainRef!: HTMLDivElement;
+  let headerStackRef: HTMLDivElement | undefined;
   let promptRef: HTMLTextAreaElement | undefined;
   let titleEditHandle: EditableTextHandle | undefined;
   let cardLineHandle: CardLineHandle | undefined;
@@ -503,6 +542,13 @@ function TaskPanelBody(props: TaskPanelProps) {
           has: (path) => changedFiles().some((file) => file.path === path),
           open: openChangedFile,
         };
+  // Card links open where the task's terminal links do.
+  const cardLinkPlaces = {
+    get changes() {
+      return changesLink();
+    },
+    openInSidePanel,
+  };
   /**
    * An agent's finished tour can also play on a page of its own cards; a saved
    * tour stays a record, read as cards.
@@ -547,6 +593,9 @@ function TaskPanelBody(props: TaskPanelProps) {
   const SPLIT_EXIT_WIDTH = 810;
   const [panelWidth, setPanelWidth] = createSignal(0);
   const [useSplit, setUseSplit] = createSignal(false);
+  // The user can hide the split layout's side column; the setting is global.
+  const sideShown = () => useSplit() && !store.taskSideCollapsed;
+  const sideHidden = () => useSplit() && store.taskSideCollapsed;
   createEffect(() => {
     const w = panelWidth();
     const focused = document.activeElement;
@@ -576,6 +625,44 @@ function TaskPanelBody(props: TaskPanelProps) {
     setTaskSplitMode(props.task.id, useSplit());
   });
   onCleanup(() => setTaskSplitMode(props.task.id, false));
+
+  // Focus moving to a pane of the hidden side column, such as a new shell or
+  // a keyboard jump to the notes, brings the column back.
+  createEffect(
+    on(
+      () => store.focusedPanel[props.task.id],
+      (panel) => {
+        if (panel && sideHidden() && isSideColumnPanel(panel)) {
+          setTaskSideCollapsed(false);
+        }
+      },
+      { defer: true },
+    ),
+  );
+  // Focus can't stay in a pane that leaves the layout. The setting is global,
+  // so each task reconciles its own focus, whichever task's pill hid the
+  // column, and also when it widens into the split with the column hidden.
+  createEffect(
+    on(sideHidden, (hidden) => {
+      if (!hidden) return;
+      const panel = store.focusedPanel[props.task.id];
+      if (!panel || !isSideColumnPanel(panel)) return;
+      // Move keyboard focus only when this task holds it: a click on the pill
+      // (inside the task), or focus dropped to the page because its pane just
+      // left the layout. Focus elsewhere, such as the sidebar, stays put.
+      const active = document.activeElement;
+      const holdsFocus =
+        !active ||
+        active === document.body ||
+        (active instanceof Node && mainRef?.contains(active));
+      if (props.isActive && holdsFocus) {
+        setTaskFocusedPanel(props.task.id, 'ai-terminal');
+      } else {
+        recordTaskFocusedPanel(props.task.id, 'ai-terminal');
+      }
+    }),
+  );
+  const toggleSideColumn = () => setTaskSideCollapsed(!store.taskSideCollapsed);
 
   const editingProject = () => {
     const id = editingProjectId();
@@ -749,8 +836,19 @@ function TaskPanelBody(props: TaskPanelProps) {
   // reparented instead of destroyed+recreated. That avoids the expensive
   // xterm.js teardown/reinit and scrollback replay on every layout flip.
   // Suggested tasks sit under the terminal, next to the agent that proposed them.
+  let aiTerminalNode: HTMLDivElement | undefined;
+  let aiTerminalHome: HTMLDivElement | undefined;
+  // The document workspace can borrow the terminal node; the slot is where it
+  // goes back to, and shows a notice while it is away.
+  onMount(() => {
+    if (!aiTerminalNode || !aiTerminalHome) return;
+    onCleanup(registerTaskTerminal(props.task.id, aiTerminalNode, aiTerminalHome));
+  });
   const aiTerminalEl = (
-    <div style={{ height: '100%', display: 'flex', 'flex-direction': 'column' }}>
+    <div
+      ref={aiTerminalNode}
+      style={{ height: '100%', display: 'flex', 'flex-direction': 'column' }}
+    >
       <div style={{ position: 'relative', flex: '1', 'min-height': '0' }}>
         <TaskAITerminal
           onReview={
@@ -777,6 +875,12 @@ function TaskPanelBody(props: TaskPanelProps) {
       <TaskSuggestionCards task={props.task} />
       <VisualizationOfferCard task={props.task} />
       <FinishRequestCard task={props.task} />
+    </div>
+  );
+  const aiTerminalSlot = (
+    <div ref={aiTerminalHome} style={{ height: '100%' }}>
+      {aiTerminalEl}
+      <BorrowedTerminalNotice taskId={props.task.id} />
     </div>
   );
   const shellSectionEl = (
@@ -843,6 +947,15 @@ function TaskPanelBody(props: TaskPanelProps) {
       onTakeTour={openDocumentTour}
     />
   );
+  // A task without notes shows only the notes pane's action bar in the side
+  // column, and the changed files get the height. Once open the editor stays,
+  // so typing or clearing a note never moves the panes around it.
+  const [notesOpen, setNotesOpen] = createSignal(false);
+  createEffect(() => {
+    if (props.task.notes?.trim()) setNotesOpen(true);
+  });
+  // Without git the notes are what fills the column; see `rightColChild`.
+  const notesCollapsed = () => useSplit() && !isGitUnavailable() && !notesOpen();
   const notesBodyEl = (
     <TaskNotesBody
       task={props.task}
@@ -852,12 +965,17 @@ function TaskPanelBody(props: TaskPanelProps) {
       planTour={docTour.tour.controller}
       onPlanTour={openPlanTour}
       onAgentTour={openAgentTour}
+      areaQuestion={areaQuestion()}
+      onAreaTour={openAreaTour}
+      collapsed={notesCollapsed()}
+      onOpenChange={setNotesOpen}
     />
   );
   const changedFilesEl = (
     <TaskChangedFilesSection
       task={props.task}
       isActive={isSettledActive()}
+      isShown={shouldPollCommits()}
       commitList={commitList()}
       selectedCommit={selectedCommit()}
       onCommitNavigate={setSelectedCommit}
@@ -925,7 +1043,7 @@ function TaskPanelBody(props: TaskPanelProps) {
   const aiTerminalChild: PanelChild = {
     id: 'ai-terminal',
     minSize: 80,
-    content: () => aiTerminalEl,
+    content: () => aiTerminalSlot,
   };
 
   const promptInputChild: PanelChild = {
@@ -943,15 +1061,18 @@ function TaskPanelBody(props: TaskPanelProps) {
     resizeLabel: 'Resize notes panel',
     // Never shorter than the pane itself, or the cell clips its bottom edge.
     get minSize() {
-      return notesMinHeight(props.task);
+      return notesCollapsed() ? TOUR_FOOTER_HEIGHT : notesMinHeight(props.task);
     },
     maxAutoSize: NOTES_PANEL_AUTO_MAX,
     // In the split column the shells absorb all free height, so content-sized
     // notes would leave the first terminal nearly the whole column. Give
     // notes a modest start instead; ignored where notes absorb (stack mode).
     get defaultSize() {
+      if (notesCollapsed()) return undefined;
       return props.task.shellAgentIds.length > 0 ? NOTES_SPLIT_DEFAULT : undefined;
     },
+    // Collapsed, the cell is as tall as the action bar, whatever was dragged before.
+    noPin: notesCollapsed,
     content: () => notesBodyEl,
   };
 
@@ -975,7 +1096,7 @@ function TaskPanelBody(props: TaskPanelProps) {
         ? CARDS_PANEL_AUTO_MAX_WITH_SHELLS
         : CARDS_PANEL_AUTO_MAX;
     },
-    content: () => <CardsPane task={props.task} />,
+    content: () => <CardsPane task={props.task} linkPlaces={cardLinkPlaces} />,
   };
 
   // Stack-mode row containing notes (absorbs horizontally) and changed files.
@@ -1003,6 +1124,58 @@ function TaskPanelBody(props: TaskPanelProps) {
     ),
   };
 
+  // Split-mode columns, created once so hiding the side column keeps the
+  // terminal column mounted.
+  const leftColChild: PanelChild = {
+    id: 'left-col',
+    minSize: 420,
+    content: () => (
+      <ResizablePanel
+        direction="vertical"
+        persistKey={`task:${props.task.id}:split-left`}
+        absorberIds={['ai-terminal']}
+        children={[aiTerminalChild, ...(promptBoxShown() ? [promptInputChild] : [])]}
+      />
+    ),
+  };
+
+  const rightColChild: PanelChild = {
+    id: 'right-col',
+    resizeLabel: 'Resize side panel',
+    minSize: 360,
+    defaultSize: 420,
+    content: () => (
+      <ResizablePanel
+        direction="vertical"
+        class="task-side-stack"
+        persistKey={`task:${props.task.id}:split-right`}
+        // An empty shell is just its toolbar, so without shells the
+        // changed files (or notes, without git) take the free height
+        // instead of leaving it blank below a capped pane.
+        absorberIds={[
+          props.task.shellAgentIds.length > 0
+            ? 'shell-section'
+            : isGitUnavailable()
+              ? 'notes'
+              : 'changed-files',
+        ]}
+        // Vertical pins don't shrink, so pinned or dragged panels can
+        // outgrow the column; scroll keeps them and their handles reachable.
+        style={{
+          height: '100%',
+          'max-height': '100%',
+          overflow: 'auto',
+        }}
+        children={[
+          ...(cardsOn() ? [cardsChild] : []),
+          ...(isGitUnavailable() ? [] : [changedFilesChild]),
+          notesChild,
+          shellSectionChild,
+        ]}
+      />
+    ),
+  };
+
   // The task body left of the canvas. Created once so toggling the canvas
   // column reparents it instead of remounting the terminal.
   const mainEl = (
@@ -1010,7 +1183,11 @@ function TaskPanelBody(props: TaskPanelProps) {
       ref={mainRef}
       style={{ height: '100%', 'min-height': '0', display: 'flex', 'flex-direction': 'column' }}
     >
-      <div style={{ flex: '1', 'min-height': '0' }}>
+      <div
+        class="task-main-body"
+        classList={{ 'side-collapsed': sideHidden() }}
+        style={{ flex: '1', 'min-height': '0' }}
+      >
         {/* Layout flips swap containers; the terminal, composer, notes, and canvas stay mounted. */}
         <Show
           when={useSplit()}
@@ -1021,7 +1198,8 @@ function TaskPanelBody(props: TaskPanelProps) {
               absorberIds={['notes-files', 'ai-terminal']}
               children={[
                 notesAndFilesChild,
-                shellSectionChild,
+                // An empty toolbar row is left out; the branch bar opens a terminal.
+                ...(hasShellToolbar(props.task) ? [shellSectionChild] : []),
                 aiTerminalChild,
                 ...(promptBoxShown() ? [promptInputChild] : []),
               ]}
@@ -1030,62 +1208,52 @@ function TaskPanelBody(props: TaskPanelProps) {
         >
           <ResizablePanel
             direction="horizontal"
+            class="task-split-cols"
             persistKey={`task:${props.task.id}:split-cols`}
             absorberIds={['left-col']}
-            children={[
-              {
-                id: 'left-col',
-                minSize: 420,
-                content: () => (
-                  <ResizablePanel
-                    direction="vertical"
-                    persistKey={`task:${props.task.id}:split-left`}
-                    absorberIds={['ai-terminal']}
-                    children={[aiTerminalChild, ...(promptBoxShown() ? [promptInputChild] : [])]}
-                  />
-                ),
-              },
-              {
-                id: 'right-col',
-                resizeLabel: 'Resize side panel',
-                minSize: 360,
-                defaultSize: 420,
-                content: () => (
-                  <ResizablePanel
-                    direction="vertical"
-                    class="task-side-stack"
-                    persistKey={`task:${props.task.id}:split-right`}
-                    // An empty shell is just its toolbar, so without shells the
-                    // changed files (or notes, without git) take the free height
-                    // instead of leaving it blank below a capped pane.
-                    absorberIds={[
-                      props.task.shellAgentIds.length > 0
-                        ? 'shell-section'
-                        : isGitUnavailable()
-                          ? 'notes'
-                          : 'changed-files',
-                    ]}
-                    // Vertical pins don't shrink, so pinned or dragged panels can
-                    // outgrow the column; scroll keeps them and their handles reachable.
-                    style={{
-                      height: '100%',
-                      'max-height': '100%',
-                      overflow: 'auto',
-                    }}
-                    children={[
-                      ...(cardsOn() ? [cardsChild] : []),
-                      ...(isGitUnavailable() ? [] : [changedFilesChild]),
-                      notesChild,
-                      shellSectionChild,
-                    ]}
-                  />
-                ),
-              },
-            ]}
+            children={[leftColChild, ...(store.taskSideCollapsed ? [] : [rightColChild])]}
           />
+          {/* On the boundary it moves, like the board side panel's tab. */}
+          <button
+            type="button"
+            class="edge-tab task-side-toggle"
+            classList={{ collapsed: store.taskSideCollapsed }}
+            title={store.taskSideCollapsed ? 'Show side panel' : 'Hide side panel'}
+            aria-label={store.taskSideCollapsed ? 'Show side panel' : 'Hide side panel'}
+            aria-expanded={!store.taskSideCollapsed}
+            onClick={toggleSideColumn}
+          >
+            {/* Points the way the column goes: out to the right, or back in. */}
+            <ChevronRightSmallIcon
+              size={10}
+              style={{ transform: store.taskSideCollapsed ? 'scaleX(-1)' : undefined }}
+            />
+          </button>
         </Show>
       </div>
     </div>
+  );
+  // Created once: the header moves the bar between its own row and the title
+  // row as the column's width allows, without remounting it.
+  const headerOneRow = createHeaderOneRow(
+    () => headerStackRef,
+    () => `${props.task.name}\n${props.task.savedInitialPrompt ?? ''}`,
+  );
+  const branchBarEl = (
+    <TaskBranchInfoBar
+      task={props.task}
+      inline={headerOneRow()}
+      onEditProject={(id) => setEditingProjectId(id)}
+      onOpenPullRequest={setOpenPrUrl}
+      onFinish={canFinish() ? () => openFinish('merge') : undefined}
+      attention={
+        <TaskAttentionBadges
+          task={props.task}
+          onFinish={canFinish() ? () => openFinish('merge') : undefined}
+        />
+      }
+      trailing={<TaskRoutineBadges task={props.task} />}
+    />
   );
   const mainChild: PanelChild = {
     id: 'main',
@@ -1136,10 +1304,12 @@ function TaskPanelBody(props: TaskPanelProps) {
       {/* The title sits above the collaboration banners so they never push it
           to a different height across tasks. */}
       <div
+        ref={headerStackRef}
         class="task-header-stack"
         style={{
-          // The card line is a fixed 28px, the pin row 24px.
-          flex: `0 0 ${(showCardLine() ? 94 : 66) + (showPinRow() ? 24 : 0)}px`,
+          // The card line is a fixed 28px, the pin row 24px; a wide column
+          // has the 28px branch bar inside the title row.
+          flex: `0 0 ${(showCardLine() ? 94 : 66) + (showPinRow() ? 24 : 0) - (headerOneRow() ? 28 : 0)}px`,
           display: 'flex',
           'flex-direction': 'column',
           overflow: 'hidden',
@@ -1154,23 +1324,29 @@ function TaskPanelBody(props: TaskPanelProps) {
             task={props.task}
             isActive={isTaskColumnHighlighted(props.task.id)}
             onClose={() => setShowCloseConfirm(true)}
-            onFinish={() => openFinish('merge')}
-            onCreatePr={createPr}
-            pushing={pushing()}
-            pushSuccess={pushSuccess()}
-            tour={finishTour()}
+            taskActions={showCardLine() ? undefined : taskActions()}
+            actionsPinned={pushing() || pushSuccess()}
+            oneRow={headerOneRow()}
             onTitleEditRef={(h) => (titleEditHandle = h)}
           />
         </div>
-        {/* The stacked view has no side column for the cards pane. */}
+        {/* The stacked view has no side column for the cards pane. Finish and
+            Later sit at the end of the card line, leaving the title its width. */}
         <Show when={showCardLine()}>
-          <div style={{ flex: '0 0 28px', overflow: 'hidden' }}>
+          <div
+            class="task-card-row"
+            data-active={isTaskColumnHighlighted(props.task.id)}
+            data-actions-pinned={pushing() || pushSuccess()}
+            style={{ flex: '0 0 28px', overflow: 'hidden' }}
+          >
             <CardLine
               task={props.task}
+              linkPlaces={cardLinkPlaces}
               onHandle={(handle) => (cardLineHandle = handle)}
               onWalkThrough={openOrGenerateTour}
               walkThroughDisabled={changedFileCount() === 0}
             />
+            <div class="task-card-row-actions">{taskActions()}</div>
           </div>
         </Show>
         <Show when={showPinRow()}>
@@ -1178,20 +1354,17 @@ function TaskPanelBody(props: TaskPanelProps) {
             <PinRow task={props.task} onOpenCard={openCard} />
           </div>
         </Show>
-        <div style={{ flex: '0 0 28px', overflow: 'hidden' }}>
-          <TaskBranchInfoBar
-            task={props.task}
-            onEditProject={(id) => setEditingProjectId(id)}
-            onOpenPullRequest={setOpenPrUrl}
-            onFinish={canFinish() ? () => openFinish('merge') : undefined}
-            afterProject={
-              <TaskAttentionBadges
-                task={props.task}
-                onFinish={canFinish() ? () => openFinish('merge') : undefined}
-              />
-            }
-            trailing={<TaskRoutineBadges task={props.task} />}
-          />
+        {/* The branch bar's own row. In a wide column the bar sits in the title
+            row's slot instead and this row closes. */}
+        <div
+          class="task-branch-row"
+          style={{
+            flex: '0 0 28px',
+            overflow: 'hidden',
+            display: headerOneRow() ? 'none' : undefined,
+          }}
+        >
+          {branchBarEl}
         </div>
       </div>
       <Show
@@ -1254,7 +1427,7 @@ function TaskPanelBody(props: TaskPanelProps) {
               style={{
                 'border-top': `1px solid ${theme.border}`,
                 padding: '6px 12px',
-                background: `${theme.accent}11`,
+                background: `color-mix(in srgb, ${theme.accent} 7%, transparent)`,
               }}
             >
               <div
@@ -1310,6 +1483,7 @@ function TaskPanelBody(props: TaskPanelProps) {
         }
       />
       <TaskBranchAdoptionBanner task={props.task} />
+      <ConsultStrip taskId={props.task.id} />
       <TaskSuperProductivityBanner taskId={props.task.id} />
       <div style={{ flex: '1', 'min-height': '0' }}>
         <ResizablePanel
@@ -1332,7 +1506,7 @@ function TaskPanelBody(props: TaskPanelProps) {
           initialCleanup={
             props.task.externalWorktree
               ? false
-              : finishCloses() || (getProject(props.task.projectId)?.deleteBranchOnClose ?? true)
+              : finishCloses() || cleansUpOnMerge(props.task.projectId)
           }
           tour={tour}
           onTourClick={openOrGenerateTour}
@@ -1417,7 +1591,12 @@ function TaskPanelBody(props: TaskPanelProps) {
             setSelectedCommit(selection);
           }}
           gitIsolation={props.task.gitIsolation}
-          findingProvider={devQualityFindingProvider ?? eslintQualityFindingProvider}
+          findingProvider={
+            devQualityFindingProvider ??
+            // Linting runs the worktree's ESLint and its config on the host. A Docker
+            // task's agent writes both, so like its checks this never runs unasked.
+            (runsInDocker(props.task) ? undefined : eslintQualityFindingProvider)
+          }
         />
       </Show>
       <EditProjectDialog
@@ -1487,6 +1666,7 @@ function TaskPanelBody(props: TaskPanelProps) {
                 }}
                 onCardView={() => setDocTourCards(true)}
                 zIndex={1450}
+                projectRoot={props.task.worktreePath}
               />
             </Show>
           }

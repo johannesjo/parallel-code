@@ -12,6 +12,7 @@ import { themeToCss } from '../lib/custom-theme';
 import type { ReviewModelSettings } from '../lib/task-review';
 import type { PersistedWindowState, TaskViewportVisibility } from './types';
 import { invoke } from '../lib/ipc';
+import { withViewTransition, withoutViewTransition } from '../lib/viewTransition';
 import { IPC } from '../../electron/ipc/channels';
 import { clampIndependentTasksPerCreator } from '../lib/coordinator-limits';
 import { defaultAskCodeModel, type AskCodeProvider } from '../../electron/shared/ask-code-models';
@@ -192,6 +193,10 @@ export function setTaskNameModel(model: TaskNameModelId): void {
   setStore('taskNameModel', model);
 }
 
+export function setTaskSideCollapsed(collapsed: boolean): void {
+  setStore('taskSideCollapsed', collapsed);
+}
+
 export function setBriefModel(model: BriefModelId): void {
   setStore('briefModel', model);
 }
@@ -206,6 +211,10 @@ export function setShowSidebarTips(show: boolean): void {
 
 export function setShowSidebarProgress(show: boolean): void {
   setStore('showSidebarProgress', show);
+}
+
+export function setShowUsageAsUsed(enabled: boolean): void {
+  setStore('showUsageAsUsed', enabled);
 }
 
 export function setSidebarNeedsInputFirst(enabled: boolean): void {
@@ -275,6 +284,10 @@ export function setPreferUiMode(enabled: boolean): void {
 
 export function setDisableClaudeUiMode(disabled: boolean): void {
   setStore('disableClaudeUiMode', disabled);
+}
+
+export function setShowChatToolCalls(show: boolean): void {
+  setStore('showChatToolCalls', show);
 }
 
 export function setDefaultSkipPermissions(enabled: boolean): void {
@@ -355,6 +368,10 @@ export function setShareDockerAgentAuth(enabled: boolean): void {
   setStore('shareDockerAgentAuth', enabled);
 }
 
+export function setConsultEnabled(enabled: boolean): void {
+  setStore('consultEnabled', enabled);
+}
+
 export function setVoiceToursEnabled(enabled: boolean): void {
   setStore('voiceToursEnabled', enabled);
 }
@@ -370,10 +387,6 @@ export function setDocumentWorkspacesEnabled(enabled: boolean): void {
 
 export function setDocumentFullWidth(fullWidth: boolean): void {
   setStore('documentFullWidth', fullWidth);
-}
-
-export function toggleArena(show?: boolean): void {
-  setStore('showArena', show ?? !store.showArena);
 }
 
 /** Opens the thinking space on its list, or on a new blank tour; null closes it. */
@@ -433,10 +446,21 @@ export function setWorkspaceView(view: WorkspaceView): void {
   });
 }
 
+/** Shows `view` as the workspace toggle does. Opening or closing the board
+ *  switches at once: a view transition there restyles and snapshots the whole
+ *  tiled workspace first, a long frame. Tiles and focus still glide. */
+export function switchWorkspaceView(view: WorkspaceView): void {
+  if (workspaceView() === 'board' || view === 'board')
+    withoutViewTransition(() => setWorkspaceView(view));
+  else withViewTransition(() => setWorkspaceView(view), workspaceViewTransitionTypes(view));
+}
+
 /** Opens the board, or returns to the focus or tiles view it covered. */
 export function toggleBoardView(): void {
-  if (store.boardView) closeBoard();
-  else setWorkspaceView('board');
+  withoutViewTransition(() => {
+    if (store.boardView) closeBoard();
+    else setWorkspaceView('board');
+  });
 }
 
 export function setTaskSplitMode(taskId: string, active: boolean): void {

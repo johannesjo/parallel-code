@@ -16,6 +16,7 @@ import { planChecks, reusableVerifyRun } from '../lib/check-plan';
 import type { VerificationRun } from '../ipc/types';
 import { setStore, store } from './core';
 import { getTaskChecks, isCheckSuiteBusy, putCheck } from './check-suite-state';
+import { runsInDocker } from './docker-task';
 import { isLandedTaskState } from './landing';
 import { saveState } from './persistence';
 import { getProject } from './projects';
@@ -176,7 +177,7 @@ export function backgroundVerifyEnabled(taskId: string): boolean {
     project?.verifyCommand &&
     project.verifyAutoRun !== false &&
     task.gitIsolation === 'worktree' &&
-    !task.dockerMode &&
+    !runsInDocker(task) &&
     !isLandedTaskState(task.landingState),
   );
 }
@@ -221,7 +222,7 @@ export async function runBackgroundVerify(
   }
   const plan = planChecks({
     checks: [check],
-    dockerMode: Boolean(current.dockerMode),
+    dockerMode: runsInDocker(current),
     dirty: scan.dirty,
     truncated: scan.truncated,
     flags: scan.flags,

@@ -1,6 +1,7 @@
 import path from 'path';
 import { getMainBranch } from './git.js';
 import { exec, MAX_BUFFER } from './git-exec.js';
+import { listRemotes } from './git-remotes.js';
 import { findNestedRepos } from './nested-repos.js';
 import {
   fetchPrHead,
@@ -20,7 +21,8 @@ const OWN_REPO = '.';
  * A missing or logged-out `gh` propagates so callers can disable detection;
  * any other failure only loses that repository's PRs and lists it in `failedRepos`.
  * A branch without PRs falls back to the PRs of the names it was pushed under,
- * then to `task.printedPrUrl`, a PR link the task's agent printed, if it belongs to the task.
+ * then to `task.printedPrUrl`, a PR link the task's agent printed, if it belongs to the task
+ * and is open or merged.
  */
 export async function detectTaskPrs(
   worktreePath: string,
@@ -74,9 +76,10 @@ interface PrintedPr {
 }
 
 /**
- * The printed PR as the task's only PR if it is open and its head commit is the
- * task's own. That catches a PR pushed under another branch name, which
- * `--head` cannot match. Null when GitHub could not be asked, so it is retried.
+ * The printed PR as the task's only PR if it is open or merged and its head
+ * commit is the task's own. That catches a PR pushed under another branch name,
+ * which `--head` cannot match, also once it merged, maybe before any probe saw
+ * it open. Null when GitHub could not be asked, so it is retried.
  */
 async function printedPrOfTask(
   worktreePath: string,
@@ -94,10 +97,13 @@ async function printedPrOfTask(
     console.warn('[pr-checks] printed PR lookup failed:', prUrl, err);
     return null;
   }
-  if (pr.state !== 'OPEN' || !pr.headRefOid) return notOwn('not open', { prUrl, state: pr.state });
+  // A PR closed unmerged is abandoned work.
+  if ((pr.state !== 'OPEN' && pr.state !== 'MERGED') || !pr.headRefOid)
+    return notOwn('neither open nor merged', { prUrl, state: pr.state });
   // The base branch's PR, such as a coordinator's, holds no commit of the task's own.
   if (pr.headRefName === baseBranch) return notOwn('PR of the base branch', { prUrl, baseBranch });
   const refs = await refsContaining(worktreePath, pr.headRefOid);
+  const ownRef = `refs/heads/${branchName}`;
   const names = new Set([branchName, pr.headRefName]);
   // A local or pushed copy of the task branch or the PR head; any other ref
   // holding the commit, such as a coordinator's branch or main, makes it shared work.
@@ -105,10 +111,13 @@ async function printedPrOfTask(
     ref.startsWith('refs/heads/')
       ? names.has(ref.slice('refs/heads/'.length))
       : names.has(ref.split('/').slice(3).join('/'));
-  if (refs.includes(`refs/heads/${branchName}`) && refs.every(isCopy)) {
+  const others = refs.filter((ref) => !isCopy(ref));
+  if (
+    refs.includes(ownRef) &&
+    (others.length === 0 || (await heldByMergeOnly(worktreePath, ownRef, pr, others)))
+  ) {
     try {
-      if (await madeByBranch(worktreePath, `refs/heads/${branchName}`, pr.headRefOid))
-        return [prUrl];
+      if (await madeByBranch(worktreePath, ownRef, pr.headRefOid)) return [prUrl];
     } catch (err) {
       console.warn('[pr-checks] could not read the task branch reflog:', err);
       return null;
@@ -121,6 +130,48 @@ async function printedPrOfTask(
     headRefName: pr.headRefName,
     refs,
   });
+}
+
+/**
+ * Whether `others` hold a merged PR's head only through its merge commit, as
+ * the base branch does once that commit is fetched, while the task branch holds
+ * the head by its own commits. Not when the task branch got it from the base
+ * branch too, as one created after the merge does, nor when the base branch
+ * held it before the merge or got it by a push (merge commit = head).
+ */
+async function heldByMergeOnly(
+  worktreePath: string,
+  ownRef: string,
+  pr: { state: string; headRefOid: string; mergeCommitOid: string },
+  others: string[],
+): Promise<boolean> {
+  const merge = pr.mergeCommitOid;
+  if (pr.state !== 'MERGED' || !merge || merge === pr.headRefOid) return false;
+  if (!(await isOnOwnLine(worktreePath, ownRef, pr.headRefOid, `${merge}^1`))) return false;
+  const merged = new Set(await refsContaining(worktreePath, merge));
+  return others.every((ref) => merged.has(ref));
+}
+
+/**
+ * Whether `sha` is on the branch's first-parent line and not on `base`: a
+ * commit the branch itself pointed at, which stays on that line when the
+ * branch merges another one in. What a merge brought in is off it, so a branch
+ * created from the base branch after `sha` was merged there lacks it. False
+ * when `base` is missing, as for a merge commit that was not fetched.
+ */
+async function isOnOwnLine(
+  worktreePath: string,
+  ownRef: string,
+  sha: string,
+  base: string,
+): Promise<boolean> {
+  try {
+    return (
+      await gitLines(worktreePath, ['rev-list', '--first-parent', ownRef, `^${base}`])
+    ).includes(sha);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -167,6 +218,8 @@ async function pushedNames(
   branchName: string,
   baseBranch: string | undefined,
 ): Promise<string[]> {
+  // Without remotes nothing was pushed, and no name would list a PR.
+  if (!(await listRemotes(worktreePath)).trim()) return [];
   const ownRef = `refs/heads/${branchName}`;
   // No line, not an error, when the task branch is gone. The pattern also
   // matches refs below it, hence the exact name.

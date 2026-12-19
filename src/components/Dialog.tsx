@@ -85,7 +85,8 @@ export function Dialog(props: DialogProps) {
   createEffect(() => {
     if (!shown()) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      // An Escape during IME composition cancels the conversion, not the dialog.
+      if (e.key !== 'Escape' || e.isComposing) return;
       if (!isTopmost(dialogId)) return;
       // Solid delegates its handlers to document too, where stopPropagation
       // cannot reach this listener: an Escape a control inside already took
@@ -150,6 +151,10 @@ export function Dialog(props: DialogProps) {
           }}
           // Shortcuts treat any visible .dialog-overlay as modal (see shortcuts.ts).
           hidden={hidden()}
+          // Solid passes presses in a portal on to its owner's handlers, and a
+          // task's agent pane focuses its own input on any press: a field here
+          // would lose the keyboard the moment it is clicked.
+          onPointerDown={(e) => e.stopPropagation()}
           // A drag between the panel and the backdrop, either way, clicks the
           // backdrop too (their common ancestor); only a press that began and
           // ended there closes.

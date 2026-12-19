@@ -15,10 +15,12 @@ describe('nextTerminalInputPending', () => {
     expect(nextTerminalInputPending(false, 'hello\r')).toBe(false);
   });
 
-  it('clears pending input on Ctrl-C and Ctrl-U', () => {
+  it('clears on Ctrl+C, and on Ctrl+U unless the cursor moved back first', () => {
     expect(nextTerminalInputPending(true, '\x03')).toBe(false);
+    expect(nextTerminalInputPending(false, '\x15')).toBe(false);
     expect(nextTerminalInputPending(true, '\x15')).toBe(false);
     expect(nextTerminalInputPending(false, 'hello\x15')).toBe(false);
+    expect(nextTerminalInputPending(false, 'hello\x1b[H\x15')).toBe(true);
   });
 
   it('keeps a draft pending when Shift+Enter inserts a newline', () => {

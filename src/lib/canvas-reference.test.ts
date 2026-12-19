@@ -54,4 +54,14 @@ describe('buildCanvasReference', () => {
     });
     expect(text).toBe('Document: a.md\n\nThe passage, verbatim:\n> gone[31m line');
   });
+
+  it('asks about the document as a whole when there is no passage', () => {
+    const text = buildCanvasReference({
+      documentPath: '/p/a.md',
+      quote: '',
+      instruction: 'Summarise it.',
+      location: null,
+    });
+    expect(text).toBe('Summarise it.\n\nDocument: /p/a.md');
+  });
 });

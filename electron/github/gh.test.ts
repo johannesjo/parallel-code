@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { describe, expect, it } from 'vitest';
 import { describeGhError, parsePrRef, runGh } from './gh.js';
 
@@ -8,6 +11,24 @@ describe('runGh', () => {
       'Project folder not found: /nonexistent/parallel-code-316',
     );
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'reports gh failing before it reads a long body, with no uncaught EPIPE',
+    async () => {
+      const bin = mkdtempSync(join(tmpdir(), 'pc-fake-gh-'));
+      writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho boom >&2\nexit 1\n', { mode: 0o755 });
+      const originalPath = process.env.PATH;
+      process.env.PATH = `${bin}:${originalPath}`;
+      try {
+        await expect(
+          runGh(['pr', 'create', '--body-file', '-'], undefined, 'x'.repeat(1 << 20)),
+        ).rejects.toThrow('boom');
+      } finally {
+        process.env.PATH = originalPath;
+        rmSync(bin, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe('describeGhError', () => {

@@ -1907,6 +1907,24 @@ describe('getTaskDotStatus', () => {
 
     expect(getTaskDotStatus('task-1')).toBe('busy');
   });
+
+  it('keeps a chat busy while background sub-agents or commands outlive its turn', () => {
+    setMockTask('task-1', { agentIds: ['agent-1'], mainAgentView: 'chat', needsReview: true });
+    const chatState = { status: 'ready', items: [], requests: [], backgroundTasks: 1 };
+    setMockAgent('agent-1', { taskId: 'task-1', def: { id: 'claude-code' }, chatState });
+
+    expect(getTaskDotStatus('task-1')).toBe('busy');
+    // Snooze, babysit and the canvas read idleness, so they wait for the work too.
+    expect(isAgentIdle('agent-1')).toBe(false);
+
+    setMockAgent('agent-1', {
+      taskId: 'task-1',
+      def: { id: 'claude-code' },
+      chatState: { ...chatState, backgroundTasks: undefined },
+    });
+    expect(getTaskDotStatus('task-1')).toBe('review');
+    expect(isAgentIdle('agent-1')).toBe(true);
+  });
 });
 
 describe('coordinator auto-trust', () => {

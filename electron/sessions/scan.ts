@@ -10,6 +10,7 @@
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
+import { isSessionId } from '../shared/session-record.js';
 import {
   claudeProjectSlug,
   codexTitleFrom,
@@ -180,16 +181,35 @@ async function readDirSorted(dir: string): Promise<string[]> {
   }
 }
 
-async function scanClaude(cwd: string, options: SessionScanOptions): Promise<SessionRecord[]> {
-  const dir = path.join(claudeRootDir(options), claudeProjectSlug(cwd));
-  const names = await readDirSorted(dir);
+/** A path as compared here: in NFC on macOS, where a path can arrive decomposed. */
+function comparable(dir: string): string {
+  return process.platform === 'darwin' ? dir.normalize('NFC') : dir;
+}
+
+/**
+ * The forms of a working directory an agent may have recorded: as given, and
+ * with links resolved, as Claude Code keys its project directories (in NFC on
+ * macOS, as it does too).
+ */
+async function cwdForms(cwd: string): Promise<Set<string>> {
+  const real = await fs.realpath(cwd).catch(() => cwd);
+  return new Set([comparable(cwd), comparable(real)]);
+}
+
+async function scanClaude(
+  cwds: Set<string>,
+  options: SessionScanOptions,
+): Promise<SessionRecord[]> {
   const records: SessionRecord[] = [];
-  for (const name of names) {
-    if (!name.endsWith('.jsonl')) continue;
-    const record = await readRecord(path.join(dir, name), (entries) =>
-      parseClaudeTranscript(entries, name.slice(0, -'.jsonl'.length)),
-    );
-    if (record) records.push(record);
+  for (const slug of new Set([...cwds].map(claudeProjectSlug))) {
+    const dir = path.join(claudeRootDir(options), slug);
+    for (const name of await readDirSorted(dir)) {
+      if (!name.endsWith('.jsonl')) continue;
+      const record = await readRecord(path.join(dir, name), (entries) =>
+        parseClaudeTranscript(entries, name.slice(0, -'.jsonl'.length)),
+      );
+      if (record) records.push(record);
+    }
   }
   return records;
 }
@@ -212,7 +232,7 @@ async function collectCodexFiles(root: string, cap: number): Promise<string[]> {
   return files;
 }
 
-async function scanCodex(cwd: string, options: SessionScanOptions): Promise<SessionRecord[]> {
+async function scanCodex(cwds: Set<string>, options: SessionScanOptions): Promise<SessionRecord[]> {
   const files = await collectCodexFiles(
     codexRootDir(options),
     options.maxCodexFiles ?? MAX_CODEX_FILES,
@@ -223,7 +243,7 @@ async function scanCodex(cwd: string, options: SessionScanOptions): Promise<Sess
     // Filtered here as well as in the caller, and for cost rather than for
     // correctness: the title read below is worth doing only for this worktree's
     // sessions, a few dozen files instead of the whole cap.
-    if (!record || record.cwd !== cwd) continue;
+    if (!record || !cwds.has(comparable(record.cwd))) continue;
     // The deep read wins where it found anything: the windowed record's title
     // may have come from the file's tail, making a late prompt look like the
     // session's opening ask.
@@ -245,10 +265,34 @@ export async function listSessionsForCwd(
   cwd: string,
   options: SessionScanOptions = {},
 ): Promise<SessionRecord[]> {
-  const [claude, codex] = await Promise.all([scanClaude(cwd, options), scanCodex(cwd, options)]);
+  const cwds = await cwdForms(cwd);
+  const [claude, codex] = await Promise.all([scanClaude(cwds, options), scanCodex(cwds, options)]);
   return [...claude, ...codex]
-    .filter((record) => record.cwd === cwd)
+    .filter((record) => cwds.has(comparable(record.cwd)))
     .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/**
+ * The raw entries of a Claude session's transcript, for what the SDK's history
+ * reader leaves out: when each entry was written, and the conversation before a
+ * compaction. Empty when the transcript cannot be read, since both are niceties
+ * and never a reason for a resume to fail.
+ */
+export async function readClaudeEntries(
+  sessionId: string,
+  cwd: string,
+  options: SessionScanOptions = {},
+): Promise<unknown[]> {
+  if (!isSessionId(sessionId)) return [];
+  // shortcut: reads the whole transcript again after the SDK has; stream it if
+  // resuming very long sessions gets slow.
+  for (const slug of new Set([...(await cwdForms(cwd))].map(claudeProjectSlug))) {
+    const file = path.join(claudeRootDir(options), slug, `${sessionId}.jsonl`);
+    // A missing file means the session lives under the other form of the path.
+    const text = await fs.readFile(file, 'utf8').catch(() => undefined);
+    if (text !== undefined) return parseLines([text]);
+  }
+  return [];
 }
 
 /** Drop memoised records. Exported for tests, which reuse paths across cases. */

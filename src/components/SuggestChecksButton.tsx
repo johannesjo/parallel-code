@@ -57,6 +57,7 @@ export function SuggestChecksButton(props: SuggestChecksButtonProps) {
         settings: props.model,
         agentEnvFiles: store.agentEnvFiles,
         projectId: projectIdForPath(props.projectRoot),
+        taskId: undefined,
         purpose: 'checks',
       });
       const suggestion = parseCheckSuggestion(await request.result);

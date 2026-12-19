@@ -377,6 +377,27 @@ export function ExternalLinkIcon(props: IconProps): JSX.Element {
   );
 }
 
+/** An open hand: look around an image without marking it. */
+export function HandIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <g
+        transform="scale(0.6667)"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2.25"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M18 11V6a2 2 0 0 0-4 0" />
+        <path d="M14 10V4a2 2 0 0 0-4 0v2" />
+        <path d="M10 10.5V6a2 2 0 0 0-4 0v8" />
+        <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+      </g>
+    </SvgIcon>
+  );
+}
+
 /** Four corner brackets: take the whole window. */
 export function ExpandIcon(props: IconProps): JSX.Element {
   return (
@@ -923,16 +944,6 @@ export function PhoneIcon(props: IconProps): JSX.Element {
   );
 }
 
-/** Crossing strokes: the Arena (agent-vs-agent) affordance. */
-export function ScrambleIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <path d="M3 3L13 13M9 12L12 9" />
-      <path d="M13 3L3 13M4 9L7 12" />
-    </StrokeSvgIcon>
-  );
-}
-
 /** A ringed planet: the Visualizations view. */
 export function OrbitIcon(props: IconProps): JSX.Element {
   return (
@@ -1017,15 +1028,6 @@ export function ChevronRightThinIcon(props: IconProps): JSX.Element {
   );
 }
 
-/** Rounded stroke chevron for Arena back buttons; see also ChevronLeftIcon above. */
-export function ChevronLeftThinIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <path d="M10 3L5 8l5 5" />
-    </StrokeSvgIcon>
-  );
-}
-
 /** Corners-out brackets: shown while focus mode is active, as the exit-focus affordance; pairs with CollapseAltIcon. */
 export function ExpandAltIcon(props: IconProps): JSX.Element {
   return (
@@ -1088,95 +1090,6 @@ export function QuestionIcon(props: IconProps): JSX.Element {
     <SvgIcon {...props}>
       <path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.92 6.085h.001a.749.749 0 1 1-1.342-.67c.169-.339.436-.701.849-.977C6.845 4.16 7.369 4 8 4a2.756 2.756 0 0 1 1.637.525c.503.377.863.965.863 1.725 0 .448-.115.83-.329 1.15-.205.307-.47.513-.692.662-.109.072-.22.138-.313.195l-.006.004a6.24 6.24 0 0 0-.26.16.952.952 0 0 0-.276.245.75.75 0 0 1-1.248-.832c.184-.264.42-.489.692-.661.103-.067.207-.132.313-.195l.007-.004c.1-.061.182-.11.258-.161a.969.969 0 0 0 .277-.245C8.96 6.514 9 6.427 9 6.25a.612.612 0 0 0-.262-.525A1.27 1.27 0 0 0 8 5.5c-.369 0-.595.09-.74.187a1.01 1.01 0 0 0-.34.398ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z" />
     </SvgIcon>
-  );
-}
-
-/** Filled square: stop a running arena competitor; StopIcon above is the octagon. */
-export function StopAltIcon(props: IconProps): JSX.Element {
-  return (
-    <SvgIcon {...props}>
-      <rect x="3" y="3" width="10" height="10" rx="1" />
-    </SvgIcon>
-  );
-}
-
-/** Stroke-drawn trash bin: delete a history match; TrashIcon above is the filled one. */
-export function TrashAltIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <path d="M3 4h10M6 4V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1M5 4v9a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1V4" />
-    </StrokeSvgIcon>
-  );
-}
-
-/** Five-pointed star: rate an arena competitor's approach. */
-export function StarIcon(props: IconProps): JSX.Element {
-  return (
-    <SvgIcon {...props}>
-      <path d="M8 1.3l1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4L2.2 5.5l4-.6L8 1.3z" />
-    </SvgIcon>
-  );
-}
-
-/** Cradle joining two nodes: merge a worktree into the project's main branch. */
-export function MergeIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <circle cx="4" cy="4" r="2" />
-      <circle cx="12" cy="4" r="2" />
-      <circle cx="8" cy="13" r="2" />
-      <path d="M4 6v1c0 2 4 4 4 4M12 6v1c0 2-4 4-4 4" />
-    </StrokeSvgIcon>
-  );
-}
-
-/** Box with a center seam: the arena project's container; ShieldIcon above is the filled badge. */
-export function BoxIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <path d="M2 4l6-2 6 2v8l-6 2-6-2z" />
-      <path d="M8 2v12" />
-    </StrokeSvgIcon>
-  );
-}
-
-/** Two ruled columns: compare every arena approach side by side. */
-export function CompareIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <path d="M3 3h4v10H3zM9 3h4v10H9zM5 6H3M5 8H3M5 10H3M11 6H9M11 8H9M11 10H9" />
-    </StrokeSvgIcon>
-  );
-}
-
-/** Chasing arrows: run the arena match again; SyncIcon above is the filled one. */
-export function SyncAltIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <path d="M2 8a6 6 0 0 1 10.2-4.3" />
-      <path d="M14 8a6 6 0 0 1-10.2 4.3" />
-      <path d="M12 1v3h-3" />
-      <path d="M4 15v-3h3" />
-    </StrokeSvgIcon>
-  );
-}
-
-/** Stroke-drawn plus: start a fresh arena match. */
-export function PlusThinIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <path d="M8 3v10M3 8h10" />
-    </StrokeSvgIcon>
-  );
-}
-
-/** Stroke-drawn clock face: arena match history; ClockIcon above is the filled one. */
-export function ClockAltIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <circle cx="8" cy="8" r="6" />
-      <path d="M8 4.5V8l2.5 2.5" />
-    </StrokeSvgIcon>
   );
 }
 

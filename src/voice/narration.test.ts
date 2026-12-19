@@ -26,6 +26,18 @@ describe('narrationOf', () => {
       'Each task gets its own working copy. A git worktree per task. Edits leads to no clashes!',
     );
   });
+
+  it('reads a code card from its title, prose and why it matters, without code blocks, links or list marks', () => {
+    const text = narrationOf(
+      card({
+        body: '- Calls `spawn` once, up to `max_retries` times.\n\n```ts\nspawn(cmd);\n```\n1. See [the docs](https://example.com)',
+        whyItMatters: 'A second spawn would leak a process',
+      }),
+    );
+    expect(text).toBe(
+      'Each task gets its own working copy. Calls spawn once, up to max_retries times. See the docs. A second spawn would leak a process.',
+    );
+  });
 });
 
 describe('sentencesOf', () => {

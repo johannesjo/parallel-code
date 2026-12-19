@@ -4,6 +4,7 @@ import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissio
 import { newSessionArgs, resumeSessionArgs } from '../../electron/shared/session-resume';
 import { isHiddenAgentTaskId } from '../documents/task-id';
 import { stripAnsi } from '../../electron/shared/prompt-detect';
+import { extraFolderArgs } from './extra-folders';
 
 function isCodexCommand(command: string): boolean {
   return command.split('/').pop()?.includes('codex') === true;
@@ -107,6 +108,7 @@ type AgentLaunchTask = Pick<Task, 'skipPermissions' | 'mcpConfigPath' | 'mcpLaun
     Pick<
       Task,
       | 'id'
+      | 'extraFolders'
       | 'agentIds'
       | 'codexChatThreadId'
       | 'codexChatHandoff'
@@ -220,6 +222,7 @@ export function buildTaskAgentArgs(
   return [
     ...args,
     ...(agentDef.extra_args ?? []),
+    ...extraFolderArgs(agentDef.command, task.extraFolders),
     // Resolved, not read straight off the def: a def restored from an older
     // profile or synthesised from a bare command carries no skip args, and
     // reading the field directly downgrades an explicit opt-in to a launch
@@ -254,6 +257,12 @@ export function isEffortArg(args: readonly string[], index: number): boolean {
     (isConfig(arg) && isEffortKey(args[index + 1])) ||
     (isConfig(prev) && isEffortKey(arg))
   );
+}
+
+/** Claude Code and Codex take a model and reasoning level; other agents keep their own args. */
+export function modelProvider(agent: AgentDef): 'claude' | 'codex' | undefined {
+  const name = agent.command.split('/').pop();
+  return name === 'claude' || name === 'codex' ? name : undefined;
 }
 
 /** The model a launch's own args set, if any; the last flag wins, as in the CLIs. */

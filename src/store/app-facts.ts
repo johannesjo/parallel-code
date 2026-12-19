@@ -12,7 +12,11 @@ import { invoke } from '../lib/ipc';
 import { taskGoal } from '../lib/task-plan';
 import { errMessage, warn as logWarn } from '../lib/log';
 import type { CommitInfo, MergeStatus } from '../ipc/types';
+import { linkItems, resolveLinkedFile } from '../lib/linked-files';
+import { turnAgentReplies } from './agent-message';
+import { chatWorkingSince, leadChatState } from './agent-chat';
 import { getAgentHookStatus } from './agentHookStatus';
+import { storeCardRun } from './card-values';
 import { enabledCards } from './cards';
 import { store } from './core';
 import { getPrChecks } from './pr-checks-state';
@@ -59,6 +63,7 @@ export async function refreshBranchFacts(taskId: string): Promise<void> {
       merge: {
         behind: merge.main_ahead_count,
         conflicts: merge.conflicting_files,
+        ...(merge.conflicts_unknown && { conflictsUnknown: merge.conflicts_unknown }),
         base: merge.base_branch,
         ...(merge.remote && { remote: merge.remote }),
         ...(merge.remote_divergence && { remoteDivergence: merge.remote_divergence }),
@@ -70,10 +75,63 @@ export async function refreshBranchFacts(taskId: string): Promise<void> {
   });
 }
 
-/** The agent's current stretch: waiting on an open question, else the lead's hook state. */
+/**
+ * Whether a listed file is there. One that cannot be checked (relative with
+ * no worktree) or whose check fails counts as there: only a confirmed absence drops it.
+ */
+async function linkedFileExists(file: string, root: string | undefined): Promise<boolean> {
+  const path = resolveLinkedFile(file, root);
+  if (!path) return true;
+  try {
+    return (await invoke<boolean>(IPC.CheckPathExists, { path })) !== false;
+  } catch (error) {
+    logWarn('appFacts', 'Could not check a linked file', { error: errMessage(error) });
+    return true;
+  }
+}
+
+/**
+ * Adds the links in the agent's replies of its latest turn to each Links card
+ * on the task, the newest reply's first. A file the agent named but that isn't
+ * there, such as a screenshot it meant to take, is left out. Only replies
+ * count: a terminal screen is a snapshot, whose links may be the user's own.
+ * Re-reading the same replies adds nothing, as add-up skips items it already
+ * has or the user removed.
+ */
+export async function collectTaskLinks(taskId: string): Promise<void> {
+  const task = store.tasks[taskId];
+  if (!task) return;
+  const cards = enabledCards(task.projectId).filter(
+    (card) => card.source.kind === 'app' && card.source.fact === 'links',
+  );
+  if (!cards.length) return;
+  const root = task.worktreePath;
+  const found = linkItems(turnAgentReplies(task).join('\n'), root);
+  // A card with nothing collected stays hidden, so an empty run isn't stored.
+  if (!found.length) return;
+  const at = Date.now();
+  const there = await Promise.all(
+    found.map((item) => (item.file ? linkedFileExists(item.file, root) : true)),
+  );
+  const items = found.filter((_, index) => there[index]);
+  if (!items.length) return;
+  for (const card of cards) {
+    // The card is editable: fill its list under whatever id it has now.
+    const slot = card.slots.find((s) => s.type === 'items');
+    if (slot) storeCardRun(taskId, card, { at, values: { [slot.id]: { type: 'items', items } } });
+  }
+}
+
+/** The agent's current stretch: waiting on an open question, else the lead's chat or hook state. */
 function currentStretch(task: Task): AppFactInput['state'] {
   const oldest = getTaskOpenQuestions(task.id).at(-1);
   if (oldest) return { kind: 'waiting', since: oldest.since };
+  const chat = leadChatState(task);
+  // A chat sends no hook reports; its open requests are the questions above.
+  if (chat) {
+    const since = chatWorkingSince(chat);
+    return since === undefined ? undefined : { kind: 'working', since };
+  }
   const lead = task.agentIds[0] ? getAgentHookStatus(task.agentIds[0]) : null;
   if (lead?.state === 'working' || lead?.state === 'waiting')
     return { kind: lead.state, since: lead.since };
@@ -107,8 +165,11 @@ function appFactInput(task: Task, now: number): AppFactInput {
  * card's values derived now. Reactive in the facts each card reads.
  */
 export function cardTaskState(task: Task, now = Date.now()): CardTaskState {
+  // Links are collected and stored, not derived, so their values are the task's own.
   const appCards = enabledCards(task.projectId).flatMap((card) =>
-    card.source.kind === 'app' ? [{ id: card.id, fact: card.source.fact }] : [],
+    card.source.kind === 'app' && card.source.fact !== 'links'
+      ? [{ id: card.id, fact: card.source.fact }]
+      : [],
   );
   if (!appCards.length) return task;
   const input = appFactInput(task, now);

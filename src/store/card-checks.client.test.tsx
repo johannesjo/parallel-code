@@ -85,6 +85,8 @@ describe('runCheckCard', () => {
       baseBranch: 'main',
       diff: 'diff --git a/x b/x\n+x',
       previous: JSON.stringify(OLD.values),
+      // Started by a click: the main process runs it in a Docker task's folder too.
+      askedByUser: true,
     });
     const values = store.tasks.t1.cards?.[CARD.id];
     expect(values?.values.result).toEqual({
@@ -227,7 +229,11 @@ describe('check cards that run by themselves', () => {
     // The read after the run sees the same code, so the run is clean for the tests after it.
     mockDiff.reads = [`${DIFF}\n+turn`];
     await runAfterTurnCheckCards('t1', `${DIFF}\n+turn`);
-    expect(mockInvoke.mock.calls[0][1]).toMatchObject({ diff: `${DIFF}\n+turn` });
+    // Not asked for, so the main process refuses it in a folder a Docker agent writes.
+    expect(mockInvoke.mock.calls[0][1]).toMatchObject({
+      diff: `${DIFF}\n+turn`,
+      askedByUser: false,
+    });
   });
 
   it('holds an after-turn check when an approval arrives during the diff read', async () => {
@@ -272,6 +278,31 @@ describe('check cards that run by themselves', () => {
       expect(ran()).toBe(true);
     },
   );
+
+  // Tasks of their own, which no earlier run left state for.
+  const dockerTask = (id: string, over: Partial<Task>) =>
+    setStore('tasks', id, { ...(store.tasks.t1 as Task), id, cards: {}, ...over });
+
+  it('never run by themselves in a Docker task, though Run still works', async () => {
+    passed();
+    withTrigger('after-turn');
+    dockerTask('d1', { dockerMode: true });
+    await runFinishCheckCards('d1');
+    await runAfterTurnCheckCards('d1', DIFF);
+    expect(ran()).toBe(false);
+    await runCheckCard('d1', CARD.id);
+    expect(ran()).toBe(true);
+    expect(mockInvoke.mock.calls[0][1]).toMatchObject({ askedByUser: true });
+  });
+
+  it('never run by themselves in a sub-task of a Docker coordinator', async () => {
+    passed();
+    withTrigger('finish');
+    dockerTask('c1', { dockerMode: true });
+    dockerTask('s1', { coordinatedBy: 'c1' });
+    await runFinishCheckCards('s1');
+    expect(ran()).toBe(false);
+  });
 
   it('leave a run that is already going alone', async () => {
     withTrigger('finish');

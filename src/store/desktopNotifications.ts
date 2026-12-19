@@ -141,7 +141,7 @@ export function startDesktopNotificationWatcher(windowFocused: Accessor<boolean>
         ready.length === 1
           ? `${taskName(taskIds[0])} is ready for review`
           : `${ready.length} tasks ready for review`;
-      fireAndForget(IPC.ShowNotification, { title: 'Task Ready', body, taskIds });
+      fireAndForget(IPC.ShowNotification, { title: 'Task ready', body, taskIds });
     }
 
     if (needsInput.length > 0) {
@@ -150,7 +150,7 @@ export function startDesktopNotificationWatcher(windowFocused: Accessor<boolean>
         needsInput.length === 1
           ? `${taskName(taskIds[0])} needs your input`
           : `${needsInput.length} tasks need your input`;
-      fireAndForget(IPC.ShowNotification, { title: 'Task Needs Input', body, taskIds });
+      fireAndForget(IPC.ShowNotification, { title: 'Task needs input', body, taskIds });
     }
 
     if (errored.length > 0) {
@@ -159,7 +159,7 @@ export function startDesktopNotificationWatcher(windowFocused: Accessor<boolean>
         errored.length === 1
           ? `${taskName(taskIds[0])} encountered an error`
           : `${errored.length} tasks encountered errors`;
-      fireAndForget(IPC.ShowNotification, { title: 'Task Error', body, taskIds });
+      fireAndForget(IPC.ShowNotification, { title: 'Task error', body, taskIds });
     }
   }
 

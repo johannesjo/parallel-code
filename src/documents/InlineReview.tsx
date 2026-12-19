@@ -20,6 +20,8 @@ import type { DocumentCandidateRecord, DocumentRunRecord } from './types';
 export function InlineReview(props: {
   run: DocumentRunRecord;
   candidate: DocumentCandidateRecord;
+  /** Project folder the document's own images load from. */
+  projectRoot: string;
 }) {
   const [base] = createResource(
     () => ({ sha: props.run.baseSha, path: props.run.documentPath }),
@@ -147,6 +149,8 @@ export function InlineReview(props: {
           changes={previewing() ? undefined : tracked().changes}
           renderKey={`inline-${props.candidate.id}`}
           page={candBlocks.page()}
+          documentPath={props.run.documentPath}
+          projectRoot={props.projectRoot}
         />
       </Show>
     </section>

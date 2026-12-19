@@ -1,6 +1,8 @@
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { IPC } from '../../electron/ipc/channels';
+import { invoke } from '../lib/ipc';
 import { pushTask, startCloudSession } from '../store/store';
 import type { Task } from '../store/types';
 import { CloudHandoffDialog } from './CloudHandoffDialog';
@@ -57,13 +59,23 @@ afterEach(() => {
   document.body.replaceChildren();
   vi.mocked(pushTask).mockReset().mockResolvedValue(undefined);
   vi.mocked(startCloudSession).mockClear();
+  vi.mocked(invoke).mockClear();
 });
 
 it('names the task, since the cloud session has no conversation', () => {
   openDialog();
   expect(document.querySelector('textarea')?.value).toBe(
-    'Continue this task: Fix login on Safari\nThe branch has the work so far.',
+    'Continue this task: Fix login on Safari\n\nThe branch has the work so far.',
   );
+});
+
+it('waits for the branch facts before it can start', async () => {
+  openDialog();
+  expect(button('Start cloud session')?.disabled).toBe(true);
+  button('Start cloud session')?.click();
+  await flush();
+  expect(button('Start cloud session')?.disabled).toBe(false);
+  expect(pushTask).not.toHaveBeenCalled();
 });
 
 it('marks the title with the Claude icon', () => {
@@ -73,6 +85,7 @@ it('marks the title with the Claude icon', () => {
 
 it('pushes the branch, then starts the cloud session and shows the task', async () => {
   const { onDone, showTask } = openDialog();
+  await flush();
   button('Start cloud session')?.click();
   await flush();
   expect(pushTask).toHaveBeenCalledWith('t1', expect.anything());
@@ -84,6 +97,7 @@ it('pushes the branch, then starts the cloud session and shows the task', async 
 it('starts nothing and shows the error when the push fails', async () => {
   vi.mocked(pushTask).mockRejectedValue(new Error('no upstream'));
   const { onDone } = openDialog();
+  await flush();
   button('Start cloud session')?.click();
   await flush();
   expect(startCloudSession).not.toHaveBeenCalled();
@@ -93,6 +107,7 @@ it('starts nothing and shows the error when the push fails', async () => {
 
 it('skips the push when unchecked', async () => {
   openDialog();
+  await flush();
   document.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
   button('Start cloud session')?.click();
   await flush();
@@ -104,6 +119,7 @@ it('starts nothing when cancelled while the push runs', async () => {
   let finishPush: () => void = () => undefined;
   vi.mocked(pushTask).mockReturnValue(new Promise<void>((resolve) => (finishPush = resolve)));
   openDialog();
+  await flush();
   button('Start cloud session')?.click();
   await flush();
   button('Cancel')?.click();
@@ -116,6 +132,7 @@ it('does not let a push from a cancelled attempt start the reopened one', async 
   let finishPush: () => void = () => undefined;
   vi.mocked(pushTask).mockReturnValue(new Promise<void>((resolve) => (finishPush = resolve)));
   openDialog();
+  await flush();
   button('Start cloud session')?.click();
   await flush();
   button('Cancel')?.click();
@@ -124,4 +141,125 @@ it('does not let a push from a cancelled attempt start the reopened one', async 
   await flush();
   expect(startCloudSession).not.toHaveBeenCalled();
   expect(document.querySelector('textarea')).not.toBeNull();
+});
+
+function gitWithUncommitted(calls: string[] = [], commitError?: Error, untracked = false) {
+  vi.mocked(invoke).mockImplementation((channel: string) => {
+    calls.push(channel);
+    if (channel === IPC.CommitAll && commitError) return Promise.reject(commitError);
+    if (channel === IPC.GetUncommittedChangedFiles)
+      return Promise.resolve(
+        untracked
+          ? [
+              { path: 'src/a.ts', status: 'M' },
+              { path: '.env.local', status: '?' },
+            ]
+          : [
+              { path: 'src/a.ts', status: 'M' },
+              { path: 'notes.md', status: 'M' },
+            ],
+      );
+    if (channel === IPC.GetBranchCommits)
+      return Promise.resolve([{ hash: 'h', message: 'feat: safari fix' }]);
+    return Promise.resolve([]);
+  });
+}
+
+function checkbox(label: string): HTMLInputElement | undefined {
+  return (
+    [...document.querySelectorAll('label')]
+      .find((l) => l.textContent?.includes(label))
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]') ?? undefined
+  );
+}
+
+describe('uncommitted changes', () => {
+  afterEach(() => vi.mocked(invoke).mockImplementation(async () => ({})));
+
+  it('names them and commits them before pushing', async () => {
+    const calls: string[] = [];
+    gitWithUncommitted(calls);
+    vi.mocked(pushTask).mockImplementation(() => {
+      calls.push('push');
+      return Promise.resolve();
+    });
+    openDialog();
+    await flush();
+    expect(document.body.textContent).toContain(
+      'Commit 2 uncommitted changed files (src/a.ts, notes.md) first',
+    );
+    expect(document.querySelector('textarea')?.value).toContain('- feat: safari fix');
+    button('Start cloud session')?.click();
+    await flush();
+    expect(calls.indexOf(IPC.CommitAll)).toBeGreaterThan(-1);
+    expect(calls.indexOf(IPC.CommitAll)).toBeLessThan(calls.indexOf('push'));
+    expect(startCloudSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops for new files that appeared since it opened, and shows them unticked', async () => {
+    gitWithUncommitted();
+    openDialog();
+    await flush();
+    expect(checkbox('uncommitted')?.checked).toBe(true);
+    vi.mocked(pushTask).mockClear();
+    gitWithUncommitted([], undefined, true);
+    button('Start cloud session')?.click();
+    await flush();
+    expect(invoke).not.toHaveBeenCalledWith(IPC.CommitAll, expect.anything());
+    expect(pushTask).not.toHaveBeenCalled();
+    expect(startCloudSession).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('New file .env.local appeared since this opened');
+    expect(document.body.textContent).toContain('(src/a.ts, .env.local), 1 of them new first');
+    expect(checkbox('uncommitted')?.checked).toBe(false);
+  });
+
+  it('leaves new files out unless the user ticks the commit', async () => {
+    gitWithUncommitted([], undefined, true);
+    openDialog();
+    await flush();
+    expect(document.body.textContent).toContain('(src/a.ts, .env.local), 1 of them new first');
+    expect(checkbox('uncommitted')?.checked).toBe(false);
+    expect(document.querySelector('textarea')?.value).toContain('not committed');
+    button('Start cloud session')?.click();
+    await flush();
+    expect(invoke).not.toHaveBeenCalledWith(IPC.CommitAll, expect.anything());
+  });
+
+  it('warns in the prompt when they stay behind', async () => {
+    gitWithUncommitted();
+    openDialog();
+    await flush();
+    expect(document.querySelector('textarea')?.value).not.toContain('not committed');
+    checkbox('uncommitted')?.click();
+    expect(document.querySelector('textarea')?.value).toContain('not committed');
+    button('Start cloud session')?.click();
+    await flush();
+    expect(invoke).not.toHaveBeenCalledWith(IPC.CommitAll, expect.anything());
+  });
+
+  it('keeps what the user typed when the branch facts arrive', async () => {
+    gitWithUncommitted();
+    openDialog();
+    const field = document.querySelector('textarea');
+    if (!field) throw new Error('no prompt field');
+    field.value = 'My own words';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    checkbox('uncommitted')?.click();
+    expect(field.value).toBe('My own words');
+  });
+
+  it('starts nothing and explains when a hook refuses the commit', async () => {
+    gitWithUncommitted([], new Error('commit-msg hook failed'));
+    const { onDone } = openDialog();
+    await flush();
+    button('Start cloud session')?.click();
+    await flush();
+    expect(pushTask).not.toHaveBeenCalled();
+    expect(startCloudSession).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      'Commit failed: commit-msg hook failed',
+    );
+  });
 });

@@ -23,6 +23,7 @@ vi.mock('../store/store', () => ({
 }));
 vi.mock('../store/project-path', () => ({
   projectIdForPath: (path: string) => (path === '/tmp' ? 'project-1' : undefined),
+  taskIdForPath: () => undefined,
 }));
 
 import { invoke } from './ipc';

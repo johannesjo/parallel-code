@@ -4,12 +4,14 @@ import {
   store,
   setDockerImage,
   setShareDockerAgentAuth,
+  setConsultEnabled,
   setMcpOrchestrationEnabled,
   setAllowCrossProjectReads,
   setCoordinatorNotificationDelayMs,
   setMaxIndependentTasksPerCreator,
   setPreferUiMode,
   setDisableClaudeUiMode,
+  setShowChatToolCalls,
   setDefaultSkipPermissions,
   setDefaultPropagateSkipPermissions,
   setAutoBabysit,
@@ -76,6 +78,12 @@ export function AgentSettings() {
           description="Claude conversations reopen in Terminal. An active Chat continues until you switch views."
         />
         <SettingsCheckboxRow
+          label="Show tool calls in Chat"
+          checked={store.showChatToolCalls}
+          onChange={setShowChatToolCalls}
+          description="List every command, file read and edit. Off: Chat shows what the agent changed, with the calls behind a count that opens them."
+        />
+        <SettingsCheckboxRow
           label="Dangerously skip all confirms by default"
           checked={store.defaultSkipPermissions}
           onChange={setDefaultSkipPermissions}
@@ -131,6 +139,12 @@ export function AgentSettings() {
         <span role="alert" style={{ 'font-size': '12px', color: theme.error, 'min-height': '1lh' }}>
           {crossProjectError()}
         </span>
+        <SettingsCheckboxRow
+          label="Let agents consult other agents"
+          checked={store.consultEnabled}
+          onChange={setConsultEnabled}
+          description="Agents in a task can ask Claude Code or Codex for a second opinion, run by Parallel Code with your login. The consulted agent reads the task's worktree, including uncommitted changes, but changes nothing; Codex can also read other files your account can, through its shell. Each consult uses your plan or API credits and stops after 15 minutes. Works without orchestration; not in Docker tasks, and Codex consults not on Windows yet. Restart open agent sessions to get the consult tools; use restart and resume to keep the conversation."
+        />
         <SettingsCard>
           <label
             style={{

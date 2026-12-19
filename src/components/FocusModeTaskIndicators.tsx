@@ -6,6 +6,9 @@ import {
   store,
 } from '../store/store';
 import { openItemName, openPanelOrder } from '../store/navigation';
+import { DOCUMENT_AGENT_TASK_PREFIX } from '../../electron/shared/project-page-agents';
+import { isDocumentAgentTaskId } from '../documents/task-id';
+import { DocStatusGlyph, heldDocState } from './DocStatusGlyph';
 import { StatusDot } from './StatusDot';
 
 /** Past this many open items the pills would clip silently against the title
@@ -15,7 +18,7 @@ const MAX_UNCOLLAPSED_ITEMS = 12;
 /** Title-bar switcher: one named pill per open item. The active pill is
  *  accent-tinted; task pills carry the same status glyph as the sidebar so
  *  the bar doubles as an at-a-glance overview. Past 12 items it collapses to
- *  a single "name · current / total" pill — which keeps the active task's
+ *  a single "name · current / total" pill — which keeps the active item's
  *  glyph, hints at other tasks needing input or failed, and opens the task
  *  switcher on click when the host provides one; without an open active item
  *  the pills stay. */
@@ -26,10 +29,16 @@ export function FocusModeTaskIndicators(props: {
   onOpenTaskSwitcher?: () => void;
 }) {
   const panelOrder = createMemo(() => openPanelOrder());
+  /** A coded task. A project page's document agent is an open item too, but
+   *  it has no task status: it shows its own glyph and never needs attention. */
+  const isTask = (id: string) => Boolean(store.tasks[id]) && !isDocumentAgentTaskId(id);
+  const documentProjectId = (id: string) =>
+    isDocumentAgentTaskId(id) ? id.slice(DOCUMENT_AGENT_TASK_PREFIX.length) : undefined;
   const items = () =>
     panelOrder().map((id) => ({
       id,
-      isTask: Boolean(store.tasks[id]),
+      isTask: isTask(id),
+      documentProjectId: documentProjectId(id),
       name: openItemName(id),
     }));
   const current = () => panelOrder().indexOf(store.activeTaskId ?? '');
@@ -41,7 +50,7 @@ export function FocusModeTaskIndicators(props: {
   const attentionCount = () => {
     let count = 0;
     for (const id of panelOrder()) {
-      if (id === store.activeTaskId || !store.tasks[id]) continue;
+      if (id === store.activeTaskId || !isTask(id)) continue;
       const attention = getTaskAttentionState(id);
       if (attention === 'needs_input' || attention === 'error') count++;
     }
@@ -79,6 +88,9 @@ export function FocusModeTaskIndicators(props: {
                     }
                     aria-current={isActive() ? 'true' : undefined}
                   >
+                    <Show when={item.documentProjectId}>
+                      {(projectId) => <DocStatusGlyph state={heldDocState(projectId())} />}
+                    </Show>
                     <Show when={item.isTask}>
                       <StatusDot
                         status={getTaskDotStatus(item.id)}
@@ -109,15 +121,18 @@ export function FocusModeTaskIndicators(props: {
             aria-label={compactLabel()}
             aria-current="true"
           >
-            {/* Same glyph the active task's uncollapsed pill shows, so
+            {/* Same glyph the active item's uncollapsed pill shows, so
                 crossing the threshold never hides its own status. */}
-            <Show when={Boolean(store.tasks[activeId()])}>
+            <Show when={isTask(activeId())}>
               <StatusDot
                 status={getTaskDotStatus(activeId())}
                 taskId={activeId()}
                 size="sm"
                 attention={getTaskAttentionState(activeId())}
               />
+            </Show>
+            <Show when={documentProjectId(activeId())}>
+              {(projectId) => <DocStatusGlyph state={heldDocState(projectId())} />}
             </Show>
             {/* Keep the active task's name visible (#212): the compact pill
                 widens past 180px and the name span ellipsizes first — the

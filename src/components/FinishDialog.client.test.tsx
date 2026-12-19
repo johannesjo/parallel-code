@@ -8,6 +8,7 @@ import { invoke } from '../lib/ipc';
 import { setStore } from '../store/core';
 import { showNotification } from '../store/notification';
 import {
+  closesTaskOnMerge,
   getPrChecks,
   getProjectBaseBranch,
   getTaskChecks,
@@ -43,6 +44,7 @@ vi.mock('../store/store', () => ({
   runTaskVerification: vi.fn(async () => undefined),
   stageVerificationFailurePrompt: vi.fn(() => false),
   getProject: (id: string) => (id === 'project' ? { id, path: '/repo' } : undefined),
+  closesTaskOnMerge: vi.fn(() => true),
   getProjectBaseBranch: vi.fn(async () => 'main'),
   getProjectPath: () => '/repo',
   getPrChecks: vi.fn(() => undefined),
@@ -86,12 +88,14 @@ vi.mock('./ConfirmDialog', () => ({
     confirmDisabled?: boolean;
     confirmFocusable?: boolean;
     extraActions?: JSX.Element;
+    cancelLabel?: JSX.Element;
     footerNote?: string;
     footerNoteBlocks?: boolean;
     onConfirm: () => void;
   }) => (
     <div data-testid="finish" hidden={!props.open}>
       {props.message}
+      <span data-testid="finish-cancel">{props.cancelLabel}</span>
       {props.extraActions}
       <span data-testid="footer-note" data-blocks={String(!!props.footerNoteBlocks)}>
         {props.footerNote}
@@ -721,6 +725,30 @@ describe('FinishDialog push', () => {
     expect(handlers.onClose).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain('rejected: non-fast-forward');
   });
+
+  it('keeps Push and Cancel their widths while the push runs, so the footer stays put', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return { conflicting_files: [], main_ahead_count: 0, remote: 'differs' };
+      return { current_branch: 'task/parent', has_committed_changes: true, head_sha: 'local' };
+    });
+    mount();
+    await flush();
+    const push = button('Push');
+    const cancel = document.querySelector<HTMLElement>('[data-testid="finish-cancel"]');
+    // Each label keeps the room of the wider text it switches to.
+    expect(push?.querySelector<HTMLElement>('.stable-label')?.dataset.reserve).toBe('Pushing…');
+    const cancelLabel = cancel?.querySelector<HTMLElement>('.stable-label');
+    expect(cancelLabel?.textContent).toBe('Cancel');
+    expect(cancelLabel?.dataset.reserve).toBe('Cancel');
+    vi.mocked(pushTask).mockReturnValueOnce(new Promise(() => {}));
+    push?.click();
+    await flush();
+    expect(button('Pushing…')).toBe(push);
+    expect(cancel?.querySelector('.stable-label')).toBe(cancelLabel);
+    expect(cancelLabel?.textContent).toBe('Close');
+  });
 });
 
 function mockInvoke(answer: (channel: string) => unknown) {
@@ -975,6 +1003,26 @@ describe('FinishDialog base sync', () => {
       'agent',
       'rebase on main branch and resolve the conflicts',
     );
+  });
+
+  it('offers no merge instead when the merge check could not run', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return { conflicting_files: [], main_ahead_count: 1, conflicts_unknown: true };
+      if (channel === IPC.RebaseTask)
+        throw new Error(
+          'Rebase stopped on conflicts in src/a.ts and was undone; the branch is unchanged.',
+        );
+      return { current_branch: 'task/parent', has_committed_changes: true };
+    });
+    mount({ task: task({ baseBranch: 'main' }) });
+    await flush();
+    button('Update branch')?.click();
+    await flush();
+    expect(document.body.textContent).toContain('Rebase stopped on conflicts');
+    // Nothing says a merge commit would go through: the check did not run.
+    expect(document.body.textContent).not.toContain('into the branch instead');
   });
 
   it('offers no merge instead when a rebase fails for another reason', async () => {
@@ -1505,6 +1553,19 @@ describe('FinishDialog with an open PR', () => {
     confirmButton()?.click();
     await flush();
     expect(closeTaskNow).toHaveBeenCalledWith('parent', 'merged');
+  });
+
+  it('leaves the task open by default where the project keeps merged tasks open', async () => {
+    vi.mocked(closesTaskOnMerge).mockReturnValue(false);
+    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails());
+    vi.mocked(mergePullRequestForTask).mockResolvedValueOnce(true);
+    mount({ task: task({ prUrl: PR_URL }), initialCleanup: false });
+    await flush();
+    expect(closeAfterMergeCheckbox()?.checked).toBe(false);
+    confirmButton()?.click();
+    await flush();
+    expect(closeTaskNow).not.toHaveBeenCalled();
+    vi.mocked(closesTaskOnMerge).mockReturnValue(true);
   });
 
   it('asks before closing when the worktree status cannot be read', async () => {
@@ -2286,5 +2347,102 @@ describe('FinishDialog base upstream', () => {
       'Local main has 4 commits not on origin/main and is 3 behind it.',
     );
     expect(button('Reset main to origin/main…')).toBeDefined();
+  });
+});
+
+describe('FinishDialog memory proposals', () => {
+  const proposal = {
+    id: 'mem_00000000000000a1',
+    text: 'Tokens refresh five minutes early.',
+    summary: 'Tokens refresh early',
+    kind: 'fact',
+    status: 'proposed',
+    source: { kind: 'agent', taskId: 'parent', taskName: 'Parent' },
+    createdAt: new Date(0).toISOString(),
+  };
+
+  it('accepts ticked entries only once the merge succeeds', async () => {
+    setStore('projects', [{ id: 'project', name: 'Project', path: '/repo', color: '#fff' }]);
+    const original = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (channel: string, args?: Record<string, unknown>) =>
+      channel === IPC.MemoryRead
+        ? { entries: [proposal], staleness: {}, base: 'main' }
+        : original?.(channel, args),
+    );
+    onTestFinished(() => {
+      if (original) vi.mocked(invoke).mockImplementation(original);
+      setStore('projects', []);
+    });
+    vi.mocked(mergeTask).mockRejectedValueOnce(new Error('Merge conflict'));
+    const handlers = mount();
+    await flush();
+    await flush();
+
+    const box = [...document.querySelectorAll('label')]
+      .find((label) => label.textContent?.includes('Tokens refresh early'))
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    if (!box) throw new Error('no proposal');
+    box.click();
+    confirmButton()?.click();
+    await flush();
+    const accepted = () =>
+      vi.mocked(invoke).mock.calls.filter(([channel]) => channel === IPC.MemoryChange);
+    expect(handlers.onClose).not.toHaveBeenCalled();
+    expect(accepted()).toEqual([]);
+
+    confirmButton()?.click();
+    await flush();
+    expect(handlers.onClose).toHaveBeenCalled();
+    expect(accepted()).toEqual([
+      [
+        IPC.MemoryChange,
+        {
+          projectId: 'project',
+          projectPath: '/repo',
+          change: { action: 'accept', id: proposal.id },
+        },
+      ],
+    ]);
+  });
+
+  it('accepts two ticked entries that replace the same one, the first replacing it', async () => {
+    const old = { ...proposal, id: 'mem_00000000000000a0', status: 'active', summary: 'Old' };
+    const first = { ...proposal, supersedes: [old.id] };
+    const second = {
+      ...proposal,
+      id: 'mem_00000000000000a2',
+      summary: 'Tokens rotate daily',
+      supersedes: [old.id],
+    };
+    setStore('projects', [{ id: 'project', name: 'Project', path: '/repo', color: '#fff' }]);
+    const original = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (channel: string, args?: Record<string, unknown>) =>
+      channel === IPC.MemoryRead
+        ? { entries: [old, first, second], staleness: {}, base: 'main' }
+        : original?.(channel, args),
+    );
+    onTestFinished(() => {
+      if (original) vi.mocked(invoke).mockImplementation(original);
+      setStore('projects', []);
+    });
+    mount();
+    await flush();
+    await flush();
+    for (const summary of ['Tokens refresh early', 'Tokens rotate daily'])
+      [...document.querySelectorAll('label')]
+        .find((label) => label.textContent?.includes(summary))
+        ?.querySelector<HTMLInputElement>('input[type="checkbox"]')
+        ?.click();
+    confirmButton()?.click();
+    await flush();
+    await flush();
+    const changes = vi
+      .mocked(invoke)
+      .mock.calls.filter(([channel]) => channel === IPC.MemoryChange)
+      .map(([, args]) => (args as { change: unknown }).change);
+    expect(changes).toEqual([
+      { action: 'accept', id: first.id },
+      { action: 'accept', id: second.id, edits: { supersedes: [] } },
+    ]);
   });
 });

@@ -35,14 +35,14 @@ import {
   validateSha,
   writeDocumentBlock,
 } from './runs.js';
-import { inspectDocumentFolder, prepareDocumentProject } from './setup.js';
 import {
-  convertQuickEdit,
   onQuickEditWarning,
   openQuickEdit,
   stopAllQuickEditSyncs,
   stopQuickEditSync,
+  syncQuickEditForAgent,
 } from './quick-edit.js';
+import { discardUnusedQuickEdit } from './quick-edit-discard.js';
 import { getUserDataDir } from '../user-data-dir.js';
 import { listProjectFiles } from './files.js';
 import { readCandidateLog } from './logs.js';
@@ -85,18 +85,6 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
     stopDocumentWatcher(args.key);
   });
 
-  ipcMain.handle(IPC.InspectDocumentFolder, (_e, args) => {
-    return inspectDocumentFolder(projectRootArg(args));
-  });
-
-  ipcMain.handle(IPC.PrepareDocumentProject, (_e, args) => {
-    return prepareDocumentProject(
-      projectRootArg(args),
-      args.documentPath,
-      typeof args.title === 'string' ? args.title : undefined,
-    );
-  });
-
   ipcMain.handle(IPC.OpenQuickEdit, (_e, args) => {
     assertString(args.sourcePath, 'sourcePath');
     const sourcePath = expandHome(args.sourcePath);
@@ -105,18 +93,18 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
     return openQuickEdit(getUserDataDir(), sourcePath, args.create === true);
   });
 
-  ipcMain.handle(IPC.ConvertQuickEdit, (_e, args) => {
-    validatePath(args.folder, 'folder');
-    return convertQuickEdit(
-      getUserDataDir(),
-      projectRootArg(args),
-      validateDocumentPath(args.documentPath),
-      args.folder as string,
-    );
-  });
-
   // Only a lookup among running syncs, so any root the renderer names is harmless.
   ipcMain.handle(IPC.StopQuickEdit, (_e, args) => stopQuickEditSync(projectRootArg(args)));
+
+  ipcMain.handle(IPC.SyncQuickEditForAgent, (_e, args) => {
+    assertString(args.sourcePath, 'sourcePath');
+    return syncQuickEditForAgent(projectRootArg(args), args.sourcePath);
+  });
+
+  // Deletes only inside the app's quick-edit folder; anything else is refused.
+  ipcMain.handle(IPC.DiscardUnusedQuickEdit, (_e, args) =>
+    discardUnusedQuickEdit(getUserDataDir(), projectRootArg(args)),
+  );
 
   ipcMain.handle(IPC.ListDocumentRuns, (_e, args) => {
     return listDocumentRuns(projectRootArg(args));
@@ -218,7 +206,11 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
   });
 
   ipcMain.handle(IPC.DeleteDocumentAnnotation, (_e, args) => {
-    return deleteAnnotation(projectRootArg(args), args.id);
+    if (args.sent !== undefined) {
+      assertString(args.sent?.updatedAt, 'sent.updatedAt');
+      assertString(args.sent?.text, 'sent.text');
+    }
+    return deleteAnnotation(projectRootArg(args), args.id, args.sent);
   });
 
   ipcMain.handle(IPC.AskDocumentAnnotation, (_e, args) => {
@@ -255,6 +247,6 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
 export function stopAllDocumentWork(): void {
   stopAllDocumentWatchers();
   stopAllQuickEditSyncs();
-  stopAllDocumentRuns();
+  void stopAllDocumentRuns();
   stopAllAsks();
 }

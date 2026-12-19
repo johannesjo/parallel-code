@@ -84,7 +84,7 @@ export function FinishItems(props: { task: Task; onSent: () => void }) {
         <div style={{ display: 'flex', 'justify-content': 'flex-end' }}>
           <button
             type="button"
-            class="btn-primary"
+            class="btn-primary finish-items-send"
             disabled={!!blocker() || sending() || !kept().length}
             aria-busy={sending()}
             onClick={() => void send()}

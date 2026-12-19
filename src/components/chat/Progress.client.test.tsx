@@ -95,3 +95,29 @@ it('keeps a status row across working, waiting, completed and disconnected turns
   expect(container.querySelector('[role="status"]')?.textContent).toBe('Response stopped');
   expect(container.querySelector('.inline-spinner')).toBeNull();
 });
+
+it('lists what runs in the background, folded, also between turns', () => {
+  const [state, setState] = createStore<AgentChatState>({
+    status: 'ready',
+    items: [],
+    requests: [],
+    background: [
+      { id: 'tests', kind: 'shell', label: 'Run unit tests' },
+      { id: 'server', kind: 'shell', label: 'Dev server' },
+      { id: 'reviewer', kind: 'agent', label: 'Find callers' },
+    ],
+  });
+  dispose = render(() => <Progress state={state} />, document.body);
+  const details = document.querySelector<HTMLDetailsElement>('.chat-background');
+  expect(details?.open).toBe(false);
+  expect(details?.querySelector('summary')?.textContent).toBe('Background · 2 shells, 1 agent');
+  expect([...(details?.querySelectorAll('li') ?? [])].map((li) => li.textContent)).toEqual([
+    'Shell: Run unit tests',
+    'Shell: Dev server',
+    'Agent: Find callers',
+  ]);
+  setState('background', [{ id: 'reviewer', kind: 'agent', label: 'Find callers' }]);
+  expect(details?.querySelector('summary')?.textContent).toBe('Background · 1 agent');
+  setState('background', undefined);
+  expect(document.querySelector('.chat-background')).toBeNull();
+});

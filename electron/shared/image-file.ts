@@ -14,7 +14,10 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
 /** The MIME type of an image the viewer can show, or undefined for any other file. */
 export function imageMimeType(filePath: string): string | undefined {
   const extension = /\.([a-z0-9]+)$/i.exec(filePath)?.[1]?.toLowerCase();
-  return extension ? IMAGE_MIME_TYPES[extension] : undefined;
+  // Own keys only: an extension such as ".constructor" must not find Object.prototype members.
+  return extension && Object.prototype.hasOwnProperty.call(IMAGE_MIME_TYPES, extension)
+    ? IMAGE_MIME_TYPES[extension]
+    : undefined;
 }
 
 /** True for image files the in-app viewer can show. */

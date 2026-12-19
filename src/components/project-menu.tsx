@@ -1,20 +1,28 @@
 import { openDocumentWorkspace } from '../documents/store';
 import { errMessage } from '../lib/log';
 import { openInEditor, revealItemInDir } from '../lib/shell';
-import { withViewTransition } from '../lib/viewTransition';
+import { withoutViewTransition } from '../lib/viewTransition';
+import { withViewTransitionOffBoard } from '../store/project-pages';
 import { openGitHubIssues } from '../store/github';
 import { openKanban } from '../store/kanban';
+import { openLibrary } from '../store/library-page';
+import { openProjectChat } from '../store/project-chat';
 import { isDocumentProject } from '../store/projects';
 import { isProjectMissing, showNotification, startProjectTask, store } from '../store/store';
 import type { Project } from '../store/types';
 import { ContextMenu, type MoreMenuItem } from './chat/MoreMenu';
 import {
+  BookmarkIcon,
+  ClockIcon,
   DocumentIcon,
   FolderIcon,
   GitHubIcon,
+  HistoryIcon,
+  InfoIcon,
   PencilIcon,
   PlanIcon,
   PlusIcon,
+  SparkleIcon,
   TrashIcon,
 } from './icons';
 /** Dialogs the menu opens; whoever renders the menu owns them. */
@@ -42,19 +50,47 @@ function viewItems(project: Project): MoreMenuItem[] {
     ];
   return [
     {
-      label: 'New task',
-      icon: <PlusIcon size={14} />,
-      run: () => withViewTransition(() => startProjectTask(project.id)),
+      label: 'Project page',
+      icon: <InfoIcon size={14} />,
+      run: () => openLibrary(project.id, 'threads'),
     },
     {
-      label: 'Plan board',
+      label: 'New task',
+      icon: <PlusIcon size={14} />,
+      run: () => withViewTransitionOffBoard(() => startProjectTask(project.id)),
+    },
+    {
+      label: 'Plan',
       icon: <PlanIcon size={14} />,
-      run: () => withViewTransition(() => openKanban(project.id)),
+      // Opens the board at once, as switchWorkspaceView does.
+      run: () => withoutViewTransition(() => openKanban(project.id)),
+    },
+    {
+      label: 'Project chat',
+      icon: <SparkleIcon size={14} />,
+      title: "The project's agent: plans on the board, starts tasks and follows up on them",
+      // Opens Plan at once too, as switchWorkspaceView does the board.
+      run: () => withoutViewTransition(() => void openProjectChat(project.id)),
     },
     {
       label: 'GitHub issues',
       icon: <GitHubIcon size={14} />,
       run: () => openGitHubIssues(project.id),
+    },
+    {
+      label: 'History',
+      icon: <HistoryIcon size={14} />,
+      run: () => openLibrary(project.id),
+    },
+    {
+      label: 'Memory',
+      icon: <BookmarkIcon size={14} />,
+      run: () => openLibrary(project.id, 'memory'),
+    },
+    {
+      label: 'Schedules',
+      icon: <ClockIcon size={14} />,
+      run: () => openLibrary(project.id, 'schedules'),
     },
     {
       label: store.editorCommand ? 'Open in editor' : 'Show in file manager',
@@ -64,7 +100,7 @@ function viewItems(project: Project): MoreMenuItem[] {
   ];
 }
 
-/** What a click on a sidebar project row offers. */
+/** What a project's menu offers: right-click on its sidebar row, or a click when its folder is missing. */
 export function projectMenuItems(
   project: Project,
   folderMissing: boolean,

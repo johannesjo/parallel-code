@@ -4,13 +4,14 @@ import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { store, setStore } from './core';
 import type { AgentDef } from '../ipc/types';
-import type { Agent } from './types';
+import type { Agent, Task } from './types';
 import { refreshTaskStatus, clearAgentActivity, markAgentSpawned } from './taskStatus';
 import { saveState } from './persistence';
 import { refreshUsage, usageProviderForAgent } from './usage';
 import { assignFreshSessionId } from './session-ids';
 import { widenTaskColumnForAgentPanes } from './task-column';
 import { forgetAgentPrompts } from '../lib/prompt-history';
+import { isTaskTerminalBorrowed } from '../lib/task-terminal-host';
 import { canAssignSessionId } from '../../electron/shared/session-resume';
 import { sessionAgentForCommand, type SessionRecord } from '../../electron/shared/session-record';
 import { warn as logWarn, errMessage } from '../lib/log';
@@ -84,7 +85,7 @@ export async function addAgentToTask(taskId: string, agentDef: AgentDef): Promis
       assignFreshSessionId(s, taskId, agentId, agentDef.command);
       s.tasks[taskId].agentIds.push(agentId);
       s.tasks[taskId].selectedAgentId = agentId;
-      s.activeAgentId = agentId;
+      if (!isTaskTerminalBorrowed(taskId)) s.activeAgentId = agentId;
       s.lastAgentId = agentDef.id;
     }),
   );
@@ -98,13 +99,18 @@ export async function addAgentToTask(taskId: string, agentDef: AgentDef): Promis
   return agentId;
 }
 
+/** The primary draft belongs to this terminal launch, including any interrupted paste. */
+function resetPrimaryInput(task: Task, pending?: boolean): void {
+  task.terminalInputPending = pending;
+  task.terminalInputPendingFromQuestion = undefined;
+  task.interruptedPromptPaste = undefined;
+}
+
 export async function closeAgentInTask(taskId: string, agentId: string): Promise<void> {
   const task = store.tasks[taskId];
   if (!task || task.agentIds.length <= 1 || !task.agentIds.includes(agentId)) return;
 
   await invoke(IPC.KillAgent, { agentId }).catch(console.error);
-  clearAgentActivity(agentId);
-
   setStore(
     produce((s) => {
       const t = s.tasks[taskId];
@@ -115,6 +121,9 @@ export async function closeAgentInTask(taskId: string, agentId: string): Promise
       forgetAgentPrompts(t, agentId);
 
       if (idx === 0) {
+        const next = s.agents[t.agentIds[1]];
+        resetPrimaryInput(t, next?.terminalInputPending);
+        if (next) next.terminalInputPending = undefined;
         t.mainAgentView = undefined;
         t.codexChatThreadId = undefined;
         t.codexChatHandoff = undefined;
@@ -137,6 +146,8 @@ export async function closeAgentInTask(taskId: string, agentId: string): Promise
     }),
   );
 
+  // Drop the pane before clearing its busy state so queued writes cannot run.
+  clearAgentActivity(agentId);
   refreshTaskStatus(taskId);
   void saveState();
 }
@@ -168,10 +179,18 @@ export function markAgentExited(
   }
 }
 
+function prepareRestart(agent: Agent, task: Task | undefined): void {
+  // Effects must never see a running replacement between turns while it is booting.
+  markAgentSpawned(agent.id);
+  agent.terminalInputPending = undefined;
+  if (task?.agentIds[0] === agent.id) resetPrimaryInput(task);
+}
+
 export function restartAgent(agentId: string, useResumeArgs: boolean): void {
   setStore(
     produce((s) => {
       if (s.agents[agentId]) {
+        prepareRestart(s.agents[agentId], s.tasks[s.agents[agentId].taskId]);
         s.agents[agentId].status = 'running';
         s.agents[agentId].canvasTools = undefined;
         s.agents[agentId].capabilities = undefined;
@@ -195,7 +214,6 @@ export function restartAgent(agentId: string, useResumeArgs: boolean): void {
       }
     }),
   );
-  markAgentSpawned(agentId);
 }
 
 /**
@@ -206,6 +224,14 @@ export function restartAgent(agentId: string, useResumeArgs: boolean): void {
  */
 export function resumeAgentWithFlags(agentId: string, extraArgs: string[]): void {
   if (!store.agents[agentId]) return;
+  setAgentExtraArgs(agentId, extraArgs);
+  restartAgent(agentId, true);
+  void saveState();
+}
+
+/** Set `extraArgs` for every later launch of the pane (an empty list clears them); callers save. */
+export function setAgentExtraArgs(agentId: string, extraArgs: string[]): void {
+  if (!store.agents[agentId]) return;
   setStore(
     produce((s) => {
       // A fresh object: the pane's def may be the shared default's object, and
@@ -215,14 +241,13 @@ export function resumeAgentWithFlags(agentId: string, extraArgs: string[]): void
       s.agents[agentId].def = def;
     }),
   );
-  restartAgent(agentId, true);
-  void saveState();
 }
 
 export function switchAgent(agentId: string, newDef: AgentDef): void {
   setStore(
     produce((s) => {
       if (s.agents[agentId]) {
+        prepareRestart(s.agents[agentId], s.tasks[s.agents[agentId].taskId]);
         // Switching CLI starts a fresh conversation, and the new CLI may not
         // take an assigned id at all — so re-decide rather than carry over.
         assignFreshSessionId(s, s.agents[agentId].taskId, agentId, newDef.command);
@@ -243,7 +268,6 @@ export function switchAgent(agentId: string, newDef: AgentDef): void {
       }
     }),
   );
-  markAgentSpawned(agentId);
 }
 
 export function addCustomAgent(agent: AgentDef): void {

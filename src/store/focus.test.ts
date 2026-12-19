@@ -7,7 +7,12 @@ type MockStore = {
   tasks: Record<string, MockTask>;
   terminals: Record<string, Record<string, unknown>>;
   taskOrder: string[];
-  projects: Array<{ id: string; terminalBookmarks?: Array<{ id: string; command: string }> }>;
+  projects: Array<{
+    id: string;
+    terminalBookmarks?: Array<{ id: string; command: string }>;
+    quickEditSource?: string;
+    quickEditTransient?: boolean;
+  }>;
   focusedPanel: Record<string, string>;
   sidebarFocused: boolean;
   sidebarFocusedProjectId: string | null;
@@ -21,6 +26,7 @@ type MockStore = {
   showPromptInput: boolean;
   sidebarVisible: boolean;
   taskSplitMode: Record<string, boolean>;
+  taskSideCollapsed: boolean;
   shellLayoutOverride: 'row' | 'grid' | 'column' | null;
   taskShellAutoLayout: Record<string, 'row' | 'grid' | 'column'>;
   pendingAction: { type: 'close' | 'finish'; taskId: string } | null;
@@ -79,6 +85,7 @@ import {
   navigateRow,
   navigateTask,
   isPanelFocused,
+  isSideColumnPanel,
   registerAction,
   registerFocusFn,
   scrollTaskElementIntoView,
@@ -125,6 +132,7 @@ beforeEach(() => {
     showPromptInput: true,
     sidebarVisible: true,
     taskSplitMode: {},
+    taskSideCollapsed: false,
     shellLayoutOverride: null,
     taskShellAutoLayout: {},
     pendingAction: null,
@@ -265,7 +273,8 @@ describe('focus navigation neighbor map', () => {
     it('keeps vertical navigation in the main panels', () => {
       mockStore.focusedPanel['task-1'] = 'changed-files';
       navigateRow('down');
-      expect(mockStore.focusedPanel['task-1']).toBe(split ? 'notes' : 'shell-toolbar:0');
+      // The stacked view leaves out a shell toolbar with nothing in it.
+      expect(mockStore.focusedPanel['task-1']).toBe(split ? 'notes' : 'ai-terminal:agent-1');
     });
 
     it('includes restored tabs even without the explicit open flag', () => {
@@ -287,8 +296,18 @@ describe('focus navigation neighbor map', () => {
     });
   });
 
-  it('moves down through stacked layout using explicit neighbors', () => {
+  it('moves down through stacked layout, past a shell toolbar the view leaves out', () => {
     setTask('task-1');
+    mockStore.focusedPanel['task-1'] = 'notes';
+
+    navigateRow('down');
+
+    expect(mockStore.focusedPanel['task-1']).toBe('ai-terminal:agent-1');
+  });
+
+  it('stops at the stacked shell toolbar once it holds a bookmark', () => {
+    setTask('task-1');
+    mockStore.projects[0].terminalBookmarks = [{ id: 'b1', command: 'npm test' }];
     mockStore.focusedPanel['task-1'] = 'notes';
 
     navigateRow('down');
@@ -317,6 +336,37 @@ describe('focus navigation neighbor map', () => {
     navigateRow('down');
 
     expect(mockStore.focusedPanel['task-1']).toBe('changed-files');
+  });
+
+  it('keeps a split task without its hidden side column to the terminal column', () => {
+    setTask('task-1', {
+      shellAgentIds: ['shell-1'],
+    });
+    setTask('task-2');
+    mockStore.taskOrder = ['task-1', 'task-2'];
+    mockStore.taskSplitMode['task-1'] = true;
+    mockStore.taskSideCollapsed = true;
+    mockStore.showPromptInput = false;
+    mockStore.focusedPanel['task-1'] = 'ai-terminal';
+
+    navigateRow('down');
+    expect(mockStore.focusedPanel['task-1']).toBe('ai-terminal');
+
+    navigateColumn('right');
+    expect(mockStore.activeTaskId).toBe('task-2');
+  });
+
+  it('keeps a staged prompt box in the grid while the side column is hidden', () => {
+    setTask('task-1', { promptInputRevealed: true });
+    mockStore.taskSplitMode['task-1'] = true;
+    mockStore.taskSideCollapsed = true;
+    mockStore.showPromptInput = false;
+    mockStore.focusedPanel['task-1'] = 'prompt';
+
+    navigateRow('up');
+
+    // Without the prompt row, focus falls back and leaves for the title.
+    expect(mockStore.focusedPanel['task-1']).toMatch(/^ai-terminal/);
   });
 
   it('reaches a prompt box shown for a staged draft while the setting hides it', () => {
@@ -348,6 +398,23 @@ describe('focus navigation neighbor map', () => {
 
     expect(mockStore.activeTaskId).toBe('task-2');
     expect(mockStore.focusedPanel['task-2']).toBe('notes');
+  });
+
+  it('skips documents when moving through sidebar projects', () => {
+    const doc = { kind: 'document', documentPath: 'a.md' };
+    mockStore.projects = [
+      { id: 'p1' },
+      { id: 'read', ...doc, quickEditSource: '/work/a.md', quickEditTransient: true },
+      { id: 'kept', ...doc, quickEditSource: '/work/b.html' },
+      { id: 'older-version', ...doc },
+      { id: 'p3' },
+    ];
+    mockStore.sidebarFocused = true;
+    mockStore.sidebarFocusedProjectId = 'p1';
+
+    navigateRow('down');
+
+    expect(mockStore.sidebarFocusedProjectId).toBe('p3');
   });
 
   it('enters the leftmost task when moving right from the sidebar, ignoring the highlighted task', () => {
@@ -414,6 +481,20 @@ describe('focus navigation neighbor map', () => {
     navigateRow('down');
 
     expect(mockStore.focusedPanel['task-1']).toBe('shell:0');
+  });
+});
+
+describe('isSideColumnPanel', () => {
+  it('counts the shells, notes and changed files, which a new shell or a jump there must reveal', () => {
+    for (const panel of ['shell:0', 'shell-toolbar:0', 'notes', 'changed-files']) {
+      expect(isSideColumnPanel(panel), panel).toBe(true);
+    }
+  });
+
+  it('leaves out the terminal column and the canvas', () => {
+    for (const panel of ['title', 'prompt', 'terminal', 'ai-terminal', 'ai-terminal:x', 'canvas']) {
+      expect(isSideColumnPanel(panel), panel).toBe(false);
+    }
   });
 });
 

@@ -1,3 +1,4 @@
+import { Lexer } from 'marked';
 import type { AgentTourPayload } from '../../electron/shared/agent-tour';
 import {
   TOUR_CARD_LIMITS,
@@ -98,16 +99,17 @@ export interface TourCard {
 /**
  * 'document' tours explain any Markdown document; 'plan' tours the task's own
  * plan, for its approver. 'agent' tours are written by the coding agent and
- * published through MCP.
+ * published through MCP. 'area' tours answer the reader's question about part
+ * of the code, which the request reads for itself.
  */
-export type UnderstandingTourKind = 'plan' | 'file' | 'document' | 'agent';
+export type UnderstandingTourKind = 'plan' | 'file' | 'document' | 'agent' | 'area';
 
 /**
  * Doc and concept tours: their cards are slides, a claim plus a few bullet
  * points, with the prose moved to notes. Code tours keep prose bodies.
  */
-export function isSlideTourKind(kind: string): kind is 'plan' | 'document' | 'agent' {
-  return kind === 'plan' || kind === 'document' || kind === 'agent';
+export function isSlideTourKind(kind: string): kind is 'plan' | 'document' | 'agent' | 'area' {
+  return kind === 'plan' || kind === 'document' || kind === 'agent' || kind === 'area';
 }
 
 /** Tours built from one Markdown text, which their quotes are checked against. */
@@ -167,7 +169,7 @@ function parseTone(value: unknown, where: string): TourTone {
   return value;
 }
 
-function parseDiagram(value: unknown, where: string): TourDiagram | undefined {
+export function parseDiagram(value: unknown, where: string): TourDiagram | undefined {
   if (value === undefined || value === null) return undefined;
   const record = asRecord(value);
   const kind = record?.kind;
@@ -270,7 +272,7 @@ function parseSource(value: unknown): string | undefined {
  * is narrated from its title and points instead. One that runs long is cut at
  * a sentence end, since a model that overshoots still wrote usable speech.
  */
-function parseSay(value: unknown): string | undefined {
+export function parseSay(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const text = value.replace(/\s+/g, ' ').trim();
   const cap = toleratedCap(TOUR_CARD_LIMITS.say);
@@ -403,9 +405,21 @@ function withoutSource(card: TourCard): TourCard {
 }
 
 /** Keeps each card's quote only when it appears in the normalised source text. */
-function groundCards(cards: TourCard[], normalizedSource: string): TourCard[] {
+function groundCards(cards: TourCard[], text: string): TourCard[] {
+  const normalizedSource = normalizeForMatch(text);
+  // A complete Mermaid line such as "A --> B" is meaningful even below the prose quote minimum.
+  const diagramLines = new Set<string>();
+  if (text.includes('mermaid')) {
+    for (const token of Lexer.lex(text)) {
+      if (token.type === 'code' && token.lang === 'mermaid') {
+        for (const line of token.text.split('\n')) diagramLines.add(line.trim());
+      }
+    }
+  }
   return cards.map((card) =>
-    card.source === undefined || quoteAppearsIn(card.source, normalizedSource)
+    card.source === undefined ||
+    diagramLines.has(card.source.trim()) ||
+    quoteAppearsIn(card.source, normalizedSource)
       ? card
       : withoutSource(card),
   );
@@ -422,7 +436,7 @@ export function groundTour(tour: UnderstandingTour, text: string): Understanding
     const { omitted: _omitted, ...rest } = tour;
     return { ...rest, cards: tour.cards.map(withoutSource) };
   }
-  const cards = groundCards(tour.cards, normalizeForMatch(text));
+  const cards = groundCards(tour.cards, text);
   const headings = new Set(markdownOutline(text).map((heading) => normalizeForMatch(heading.text)));
   const omitted = tour.omitted?.filter((entry) => headings.has(normalizeForMatch(entry)));
   const { omitted: _omitted, ...rest } = tour;
@@ -464,7 +478,7 @@ export function parseTourBranch(response: string, fromIndex: number, question: s
  */
 export function groundBranch(branch: TourBranch, kind: string, text: string): TourBranch {
   const cards = isTextTourKind(kind)
-    ? groundCards(branch.cards, normalizeForMatch(text))
+    ? groundCards(branch.cards, text)
     : branch.cards.map(withoutSource);
   return { ...branch, cards };
 }

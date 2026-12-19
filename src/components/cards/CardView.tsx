@@ -2,13 +2,20 @@ import { For, Show, type JSX } from 'solid-js';
 import {
   readCard,
   shownSlots,
+  showsCardName,
   showsSlotLabel,
   valueFor,
   type CardReading,
 } from '../../lib/card-display';
 import type { CardDefinition } from '../../lib/cards';
 import { formatRelativeAge } from '../../lib/relativeAge';
-import { cardTaskState, getCheckCardRun, getModelCardRun, store } from '../../store/store';
+import {
+  cardTaskState,
+  getCheckCardRun,
+  getModelCardRun,
+  removeCardItem,
+  store,
+} from '../../store/store';
 import type { Task } from '../../store/types';
 import { CardSlot } from './CardSlot';
 import { CheckCardActions } from './CheckCardActions';
@@ -126,8 +133,8 @@ export function CardView(props: CardViewProps) {
     shownSlots(props.card).filter(
       (slot) => !plan() || slot.id !== 'steps' || valueFor(slot, state().cards?.[props.card.id]),
     );
-  // Keep Goal as the heading even while the configured Steps slot has no value.
-  const unnamed = () => confidence() || (plan() && shownSlots(props.card).length > 1);
+  // Counts configured slots, so Plan keeps Goal as its heading while Steps has no value.
+  const unnamed = () => confidence() || !showsCardName(props.card);
   return (
     <section
       class="card"
@@ -171,6 +178,11 @@ export function CardView(props: CardViewProps) {
                 slot={slot}
                 value={valueFor(slot, state().cards?.[props.card.id])}
                 showLabel={showsSlotLabel(props.card, slot)}
+                onRemoveItem={
+                  slot.addUp && slot.type === 'items'
+                    ? (item) => removeCardItem(props.task.id, props.card.id, slot.id, item)
+                    : undefined
+                }
               />
             )}
           </For>

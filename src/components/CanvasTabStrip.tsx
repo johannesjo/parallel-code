@@ -16,7 +16,7 @@ import { UnderstandButton, tourButtonStyle } from './understanding/UnderstandBut
 import type { UnderstandingTourController } from '../lib/create-understanding-tour';
 import { isTourFilePath } from '../lib/tour-file';
 import { isEditableDocumentPath } from '../lib/document-path';
-import { focusFirstMenuItem, handleMenuKeyDown } from '../lib/menu-keys';
+import { PopupMenu } from './PopupMenu';
 
 interface CanvasTabStripProps {
   tabs: CanvasTab[];
@@ -35,7 +35,7 @@ interface CanvasTabStripProps {
   onOpenInDefaultEditor: (path: string) => void;
   /** Present: the open document gets a button that opens it in the document workspace. */
   onEditAsDocument?: (path: string) => void;
-  /** Both present: the open document gets a Take Tour button. */
+  /** Both present: the open document gets a Take tour button. */
   understanding?: UnderstandingTourController;
   onTakeTour?: (path: string) => void;
   /** Which tour the open document gets: the task's plan or any other document. */
@@ -119,6 +119,8 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
                 }
                 onClick={() => props.onActivate(key)}
                 onKeyDown={(e) => {
+                  // Keys on the close button inside the tab must not activate it.
+                  if (e.target !== e.currentTarget) return;
                   if (e.key === 'Enter' || e.key === ' ') props.onActivate(key);
                 }}
                 style={{
@@ -203,12 +205,12 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
                   title={`Open ${target().path} as a tour`}
                   onClick={() => target().onTakeTour(target().path)}
                 >
-                  Open Tour
+                  Open tour
                 </button>
               }
             >
               <UnderstandButton
-                label="Take Tour"
+                label="Take tour"
                 tour={target().tour}
                 kind={props.tourKind?.(target().path) ?? 'document'}
                 subject={target().path}
@@ -259,32 +261,15 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
           size="sm"
         />
         <Show when={menuOpen()}>
-          <div
-            onClick={() => setMenuOpen(false)}
-            style={{ position: 'fixed', inset: '0', 'z-index': 'var(--z-popover)' }}
-          />
-          <div
-            ref={focusFirstMenuItem}
-            role="menu"
-            aria-label="Kinds of canvas"
-            class="canvas-kind-menu"
-            // The focused item unmounts with the menu; without this, focus
-            // falls to the page and the keyboard user loses their place.
-            onKeyDown={(e) =>
-              handleMenuKeyDown(e, () => {
-                setMenuOpen(false);
-                addButtonRef?.focus();
-              })
-            }
+          <PopupMenu
+            label="Kinds of canvas"
+            anchor={addButtonRef}
+            width={160}
+            // Above a full-screen canvas (z-index 1400).
+            layer="var(--z-floating)"
+            onClose={() => setMenuOpen(false)}
             style={{
-              position: 'absolute',
-              top: '100%',
-              right: '0',
-              'z-index': 'calc(var(--z-popover) + 1)',
-              'min-width': '160px',
               padding: '4px',
-              background: theme.bgElevated,
-              border: `1px solid ${theme.border}`,
               'border-radius': 'var(--radius-md)',
               'box-shadow': 'var(--shadow-soft)',
             }}
@@ -294,6 +279,7 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
                 <button
                   type="button"
                   role="menuitem"
+                  class="menu-row"
                   onClick={() => {
                     setMenuOpen(false);
                     props.onAdd(item.kind);
@@ -316,7 +302,7 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
                 </button>
               )}
             </For>
-          </div>
+          </PopupMenu>
         </Show>
       </div>
     </div>

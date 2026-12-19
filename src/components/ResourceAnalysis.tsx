@@ -86,6 +86,7 @@ export function ResourceAnalysis(props: {
         prompt: analysisPrompt(sample),
         purpose: 'resources',
         projectId: undefined,
+        taskId: undefined,
         agentEnvFiles: store.agentEnvFiles,
         settings: BRIEF_MODELS[props.model],
       });

@@ -14,7 +14,7 @@ Parallel Code runs many different agent CLIs, so it can offer this for all of th
 
 - **Spotting a plan.** The app watches the worktree for plan Markdown files (`.claude/plans/`, `docs/plans/`, or a root file with "plan" in its name) and treats the most recently changed one as "the plan". This works the same for every agent, but only if the agent writes such a file. Claude Code does this reliably because the app points its plan folder into the worktree. Codex, OpenCode, Copilot, Antigravity and custom agents only show up if they happen to write a matching file.
 - **Knowing a plan is waiting.** For Claude Code in a terminal, a hook notices the plan approval dialog and sets the task to "Plan ready for approval". That only drives the status and notifications. No other agent reports this, and Codex's own plan mode is not detected at all.
-- **Reviewing.** **Review Plan** opens a viewer with the rendered plan, inline comments, **Take Tour** and **Open in editor**. Comments are sent back to the agent as an ordinary prompt ("Feedback on the implementation plan: …"). There is **no Approve or Reject button**. Approving means clicking into the terminal and answering the agent's own dialog.
+- **Reviewing.** **Review plan** opens a viewer with the rendered plan, inline comments, **Take tour** and **Open in editor**. Comments are sent back to the agent as an ordinary prompt ("Feedback on the implementation plan: …"). There is **no Approve or Reject button**. Approving means clicking into the terminal and answering the agent's own dialog.
 - **Claude chat mode** is the only place with a plan-mode switch ("Plan only"). There, approval is a generic Allow/Decline card, and Decline sends a fixed message with no room for feedback.
 - **Starting fresh.** A terminal agent can only be restarted fresh after it has exited. Chat mode has **New chat**, but it starts empty. Nothing starts a fresh session and hands it a plan.
 - **Second opinion already exists.** A user can start a fresh reviewer of any installed agent type in the same task, or forward selected output to it, through one editable message. That covers cross-agent review in general. It is not offered from the plan viewer, and it requires the source agent to have collaboration tools turned on.
@@ -81,7 +81,7 @@ Build **(a) with the approved-plan snapshot first**, then the **(b) menu**, and 
 Recommended flow:
 
 1. The agent plans: Claude plan mode, Codex plan mode, or any agent asked to write a plan file.
-2. The task shows "Plan ready", either from the hook or because a new plan file appeared. The user opens **Review Plan**.
+2. The task shows "Plan ready", either from the hook or because a new plan file appeared. The user opens **Review plan**.
 3. Optionally: **Ask another agent to review**, using the existing Second opinion dialog, pre-filled.
 4. The user clicks **Implement in fresh session**, or picks another agent from its menu. The plan is saved as approved, and the pane restarts clean with the plan as its first message.
 5. If anything goes wrong, **Back to planning session** reopens the old conversation.
@@ -123,7 +123,7 @@ Current behaviour (verified against this branch):
 - Watcher start and stop: `electron/ipc/register.ts:666`, `:798`, `:957`, `:1466`.
 - Claude plan-approval hook: `electron/agent-hooks/status.ts:120-123`, `:197-213`; the status shows in `src/store/agentHookStatus.ts:261`, `:349`.
 - Codex plan mode is seen only as a generic question: `electron/agent-hooks/codex-recordings.ts:305-334`.
-- Plan viewer and feedback: `src/components/PlanViewerDialog.tsx:39-50` (feedback text), `:335-361` (buttons: Take Tour, Open in editor, Close); `src/components/ReviewProvider.tsx:450-488` (sent to `agentIds[0]`); `src/components/TaskNotesBody.tsx:173-214` (Review Plan entry).
+- Plan viewer and feedback: `src/components/PlanViewerDialog.tsx:39-50` (feedback text), `:335-361` (buttons: Take tour, Open in editor, Close); `src/components/ReviewProvider.tsx:450-488` (sent to `agentIds[0]`); `src/components/TaskNotesBody.tsx:173-214` (Review plan entry).
 - Plan state: `src/store/tasks.ts:1910-1919`; only `planFileName` is persisted (`src/store/persistence.ts:472`, restored at `:1368`, `:1523`).
 - To-do plan (Plan card): `src/store/task-plan.ts`, `src/lib/app-facts.ts:78-86`. The Task context pane from 69177525 was replaced by the Plan card (`docs/cards.md`).
 - Claude chat plan mode: `electron/shared/agent-chat-types.ts:70`, `electron/chat/claude.ts:162-193`, `:341-350`; Decline text `:490-495`.

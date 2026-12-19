@@ -12,12 +12,18 @@ import {
   restoreSubTaskPreambleInjection,
   type InjectedSubTaskPreamble,
 } from '../preamble.js';
-import { execAsync, execStdout, currentBranch } from './child-git.js';
+import { execStdout, currentBranch } from './child-git.js';
+import { exec } from '../../ipc/git-exec.js';
 import { buildTaskMcpConfig, buildTaskMcpLaunchArgs } from './mcp-config.js';
 import type { CoordinatorInternals } from './internals.js';
 import { INITIAL_PROMPT_READY_DELAY_MS } from './prompts.js';
 import { createTask as createBackendTask, deleteTask } from '../../ipc/tasks.js';
-import { projectWorktreeDirs } from '../../ipc/project-worktree.js';
+import {
+  projectBranchPrefix,
+  projectMemoryInPrompts,
+  projectWorktreeDirs,
+} from '../../ipc/project-worktree.js';
+import { memoryForFirstPrompt } from '../../projects/memory-service.js';
 import {
   getSkipPermissionsArgs,
   stripPermissionBypassArgs,
@@ -169,6 +175,12 @@ async function createTaskUnchecked(
   // branch, so results do not pile up on the coordinator's branch.
   const baseBranch = opts.baseBranch ?? (await getMainBranch(root));
   validateBranchName(baseBranch, 'baseBranch');
+  // The first prompt carries the project's accepted memory, as it does for tasks
+  // the renderer starts. Read while the worktree is made; it never rejects.
+  const memory =
+    opts.prompt && projectMemoryInPrompts(projId)
+      ? memoryForFirstPrompt({ projectId: projId, projectPath: root, baseBranch })
+      : Promise.resolve('');
 
   if (opts.snapshotCommit && !/^[a-f0-9]{40,64}$/i.test(opts.snapshotCommit)) {
     throw new Error('Invalid snapshot commit.');
@@ -177,7 +189,7 @@ async function createTaskUnchecked(
     if (!coordinatorState.worktreePath || !baseBranch)
       throw new Error('The parent snapshot is unavailable.');
     const [head, branch] = await Promise.all([
-      execAsync('git', ['rev-parse', 'HEAD'], { cwd: coordinatorState.worktreePath }),
+      exec('git', ['rev-parse', 'HEAD'], { cwd: coordinatorState.worktreePath }),
       currentBranch(coordinatorState.worktreePath),
     ]);
     if (execStdout(head).trim() !== opts.snapshotCommit || branch !== baseBranch) {
@@ -194,11 +206,12 @@ async function createTaskUnchecked(
     opts.name,
     root,
     symlinkDirs,
-    'task',
+    projectBranchPrefix(projId),
     baseBranch,
     startPoint,
     copyDirs,
   );
+  const memoryBlock = await memory;
 
   // Re-check after async gap — deregisterCoordinator may have run while we awaited.
   if (!c.coordinators.has(coordinatorId)) {
@@ -219,6 +232,11 @@ async function createTaskUnchecked(
   }
 
   const agentId = randomUUID();
+  // The renderer gets the assignment without the memory block: its copy is shown,
+  // kept by the Library and searched for an issue link, as a task's stored prompt is.
+  const assignment = opts.prompt
+    ? buildSubTaskPreamble(coordinatorState.verifyCommand, opts.integrationPolicy) + opts.prompt
+    : undefined;
   const task: CoordinatedTask = {
     id: result.id,
     name: opts.name,
@@ -232,9 +250,8 @@ async function createTaskUnchecked(
     coordinatorTaskId: coordinatorId,
     status: 'creating',
     exitCode: null,
-    initialPrompt: opts.prompt
-      ? buildSubTaskPreamble(coordinatorState.verifyCommand, opts.integrationPolicy) + opts.prompt
-      : undefined,
+    initialPrompt:
+      assignment !== undefined && memoryBlock ? `${assignment}\n\n---\n${memoryBlock}` : assignment,
     promptQueuedAt: opts.prompt ? Date.now() : undefined,
     dockerContainerName: c.coordinators.get(coordinatorId)?.dockerContainerName ?? null,
   };
@@ -389,7 +406,7 @@ async function createTaskUnchecked(
       signalDoneConsumed: task.signalDoneConsumed ?? false,
       baseBranch: task.baseBranch,
       mcpConfigPath: subTaskMcpConfigPath,
-      prompt: task.initialPrompt,
+      prompt: assignment,
       preambleFileExistedBefore: task.preambleFileExistedBefore,
       agentCommand: agentCommand,
       agentArgs: notifyAgentArgs,

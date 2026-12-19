@@ -2,6 +2,7 @@ import { render } from 'solid-js/web';
 import { reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { store, setStore } from '../store/core';
+import { documentAgentTaskId } from '../documents/task-id';
 import type { Task } from '../store/types';
 import { FocusModeTaskIndicators } from './FocusModeTaskIndicators';
 
@@ -56,6 +57,20 @@ function failTask(taskId: string): void {
   });
 }
 
+/** Open a document workspace: its agent joins the open items after the tasks.
+ *  Like any hidden agent it has a task record, given a failed agent here, so
+ *  a bare `store.tasks` check would read the item as a task in error. */
+function openFailedDocument(projectId: string): void {
+  const id = documentAgentTaskId(projectId);
+  setStore('projects', [
+    ...store.projects,
+    { id: projectId, name: 'Brief', path: '/docs', color: '#0af', kind: 'document' },
+  ]);
+  setStore('tasks', id, task(id, 'Brief'));
+  failTask(id);
+  setStore('activeDocumentProjectId', projectId);
+}
+
 function renderWithSwitcher(onOpenTaskSwitcher: () => void): void {
   dispose();
   host.replaceChildren();
@@ -82,6 +97,7 @@ beforeEach(() => {
   setStore('collapsedTaskOrder', []);
   setStore('taskProjectFilter', null);
   setStore('activeTaskId', null);
+  setStore('activeDocumentProjectId', null);
   setStore('sidebarFocused', false);
   setStore('boardView', false);
   host = document.createElement('div');
@@ -99,6 +115,17 @@ it('keeps one pill per open item up to the collapse threshold', () => {
   setStore('activeTaskId', 't0');
   expect(pills()).toHaveLength(12);
   expect(compactPill()).toBeNull();
+});
+
+it('shows the document glyph, not the task dot, for a document item', () => {
+  openTasks(1);
+  openFailedDocument('p1');
+
+  const docPill = pills()[1];
+  if (!docPill) throw new Error('document pill not rendered');
+  expect(docPill.textContent).toContain('Brief');
+  expect(docPill.querySelector('svg')).not.toBeNull();
+  expect(docPill.querySelector('.status-glyph')).toBeNull();
 });
 
 it('collapses past the threshold to one name + current/total pill for the active item', () => {
@@ -132,6 +159,18 @@ it('keeps the active task status glyph in the compact pill', () => {
   expect(glyph?.getAttribute('aria-label')).toContain('Error');
 });
 
+it('keeps the active document item glyph in the compact pill', () => {
+  openTasks(12);
+  openFailedDocument('p1');
+  setStore('activeTaskId', documentAgentTaskId('p1'));
+
+  const text = compactPill()?.textContent ?? '';
+  expect(text).toContain('Brief');
+  expect(text).toContain('· 13 / 13');
+  expect(compactPill()?.querySelector('svg')).not.toBeNull();
+  expect(compactPill()?.querySelector('.status-glyph')).toBeNull();
+});
+
 it('hints at other tasks needing attention in the compact pill', () => {
   openTasks(13);
   setStore('activeTaskId', 't0');
@@ -152,6 +191,19 @@ it('does not count the active task in the attention hint', () => {
   setStore('activeTaskId', 't5');
   expect(compactPill()?.querySelector('.status-glyph')).not.toBeNull();
   expect(compactPill()?.querySelector('.focus-mode-task-indicator-attention')).toBeNull();
+});
+
+it('does not count a document item in the attention hint', () => {
+  // 12 tasks and the open document make 13 items. The document's agent
+  // failed, but a document is no task: the hint counts coded tasks only.
+  openTasks(12);
+  openFailedDocument('p1');
+  setStore('activeTaskId', 't0');
+
+  const text = compactPill()?.textContent ?? '';
+  expect(text).toContain('· 1 / 13');
+  expect(compactPill()?.querySelector('.focus-mode-task-indicator-attention')).toBeNull();
+  expect(compactPill()?.getAttribute('aria-label')).not.toContain('attention');
 });
 
 it('opens the task switcher on click when the host provides an opener', () => {

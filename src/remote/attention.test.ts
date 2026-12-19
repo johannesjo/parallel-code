@@ -44,6 +44,19 @@ describe('agentStatusDisplay', () => {
     expect(agentStatusDisplay({ status: 'exited', attention: 'error' }).label).toBe('Error');
   });
 
+  it('says a stopped Project chat is not running unless it crashed', () => {
+    const chat = { status: 'exited', projectChat: 'project-1' } as const;
+    expect(agentStatusDisplay({ ...chat, attention: 'idle' }).label).toBe('Not running');
+    expect(agentStatusDisplay({ ...chat, attention: 'ready' }).label).toBe('Not running');
+    expect(agentStatusDisplay({ ...chat, attention: 'error' }).label).toBe('Error');
+    expect(agentStatusDisplay({ ...chat, attention: 'idle', suspended: true }).label).toBe(
+      'Suspended',
+    );
+    expect(
+      agentStatusDisplay({ status: 'running', projectChat: 'project-1', attention: 'ready' }).label,
+    ).toBe('Ready');
+  });
+
   it('names a ready task by its PR checks', () => {
     const ready = { status: 'running', attention: 'ready' } as const;
     expect(agentStatusDisplay({ ...ready, ci: 'success' }).label).toBe('Ready to merge');

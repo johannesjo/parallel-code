@@ -1,4 +1,4 @@
-import { DocumentIcon, ExternalLinkIcon } from './icons';
+import { ExternalLinkIcon } from './icons';
 import { Show, createSignal, onCleanup } from 'solid-js';
 import type { JSX } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
@@ -7,12 +7,14 @@ import { editAsDocument } from '../documents/store';
 import { isEditableDocumentPath } from '../lib/document-path';
 import { sf } from '../lib/fontScale';
 import { invoke } from '../lib/ipc';
+import { windowChromeTopInset } from '../lib/platform';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { createHighlightedMarkdown } from '../lib/marked-shiki';
 import { theme } from '../lib/theme';
 import { store } from '../store/store';
 import { Dialog } from './Dialog';
-import { CheckIcon, CloseIcon, CopyIcon } from './icons';
+import { CheckIcon, CopyIcon } from './icons';
+import { DialogCloseButton } from './DialogCloseButton';
 
 /** A Markdown file a terminal link pointed at, shown in a dialog over the task. */
 export interface MarkdownViewer {
@@ -21,7 +23,7 @@ export interface MarkdownViewer {
 }
 
 /** Owns the dialog's state, so any terminal of the task can open a file in it. */
-export function createMarkdownViewer(): MarkdownViewer {
+export function createMarkdownViewer(taskId?: () => string | undefined): MarkdownViewer {
   const [content, setContent] = createSignal('');
   const [filePath, setFilePath] = createSignal('');
   const [open, setOpen] = createSignal(false);
@@ -33,6 +35,12 @@ export function createMarkdownViewer(): MarkdownViewer {
   }
 
   function show(path: string) {
+    // With document workspaces on, the document viewer is where these files open;
+    // nothing is kept of it unless work is made there.
+    if (store.documentWorkspacesEnabled && isEditableDocumentPath(path)) {
+      editAsDocument(path, taskId?.());
+      return;
+    }
     invoke<string>(IPC.ReadFileText, { filePath: path })
       .then((text) => showContent(path, text))
       .catch((err) => showContent(path, `**Error loading file:** ${String(err)}`));
@@ -47,7 +55,6 @@ export function createMarkdownViewer(): MarkdownViewer {
         content={content()}
         fileName={filePath().split('/').pop() ?? filePath()}
         filePath={filePath()}
-        onEditAsDocument={store.documentWorkspacesEnabled ? editAsDocument : undefined}
       />
     ),
   };
@@ -59,7 +66,6 @@ function MarkdownViewerDialog(props: {
   content: string;
   fileName: string;
   filePath: string;
-  onEditAsDocument?: (filePath: string) => void;
 }) {
   const html = createHighlightedMarkdown(() => props.content);
   const [copied, setCopied] = createSignal(false);
@@ -83,15 +89,16 @@ function MarkdownViewerDialog(props: {
     <Dialog
       open={props.open}
       onClose={props.onClose}
-      width="fit-content"
+      width="100vw"
       panelStyle={{
-        width: '80vw',
-        'max-width': '1200px',
-        height: '80vh',
+        height: '100vh',
+        'max-height': 'none',
+        'max-width': 'none',
+        'border-radius': '0',
+        border: 'none',
         overflow: 'hidden',
         padding: '0',
         gap: '0',
-        resize: 'both',
       }}
     >
       <div
@@ -99,7 +106,8 @@ function MarkdownViewerDialog(props: {
           display: 'flex',
           'align-items': 'center',
           gap: '10px',
-          padding: '12px 20px',
+          // full screen reaches the window chrome; keep the header clear of it, as the diff viewer does
+          padding: `${windowChromeTopInset + 12}px 20px 12px`,
           'border-bottom': `1px solid ${theme.border}`,
           'flex-shrink': '0',
         }}
@@ -116,6 +124,7 @@ function MarkdownViewerDialog(props: {
         </span>
         <span style={{ flex: '1' }} />
         <button
+          class="icon-btn"
           onClick={copyMarkdown}
           style={{
             background: 'transparent',
@@ -133,6 +142,7 @@ function MarkdownViewerDialog(props: {
         </button>
         <Show when={props.filePath}>
           <button
+            class="icon-btn"
             onClick={() => {
               invoke(IPC.OpenPath, { filePath: props.filePath }).catch(console.error);
             }}
@@ -151,44 +161,7 @@ function MarkdownViewerDialog(props: {
             <ExternalLinkIcon />
           </button>
         </Show>
-        <Show when={props.onEditAsDocument && isEditableDocumentPath(props.filePath)}>
-          <button
-            onClick={() => {
-              props.onEditAsDocument?.(props.filePath);
-              props.onClose();
-            }}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: theme.fgMuted,
-              cursor: 'pointer',
-              padding: '4px',
-              display: 'flex',
-              'align-items': 'center',
-              'border-radius': 'var(--radius-xs)',
-            }}
-            title={`Edit ${props.fileName} as a document (nothing is committed here)`}
-            aria-label="Edit as document"
-          >
-            <DocumentIcon size={16} />
-          </button>
-        </Show>
-        <button
-          onClick={() => props.onClose()}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: theme.fgMuted,
-            cursor: 'pointer',
-            padding: '4px',
-            display: 'flex',
-            'align-items': 'center',
-            'border-radius': 'var(--radius-xs)',
-          }}
-          title="Close"
-        >
-          <CloseIcon />
-        </button>
+        <DialogCloseButton label="Close" onClick={() => props.onClose()} />
       </div>
       <div
         style={{
@@ -199,7 +172,8 @@ function MarkdownViewerDialog(props: {
       >
         <div
           class="plan-markdown plan-markdown-dialog"
-          style={{ color: theme.fg, 'max-width': '100%' }}
+          // keep the line length the old 1200px dialog had; full-width lines are hard to read
+          style={{ color: theme.fg, 'max-width': '1120px', margin: '0 auto' }}
           // eslint-disable-next-line solid/no-innerhtml -- local markdown files from worktree
           innerHTML={html()}
         />

@@ -51,7 +51,11 @@ beforeEach(() => {
   setStore('defaultSkipPermissions', false);
   setStore('newTaskPrefillPrompt', null);
   setStore('projects', [{ id: 'p1', path: '/repo' } as Project]);
-  setStore('agents', { 'agent-1': { def: { id: 'claude', name: 'Claude Code' } } as Agent });
+  setStore('agents', {
+    'agent-1': {
+      def: { id: 'claude', name: 'Claude Code', command: 'claude', args: [], resume_args: [] },
+    } as unknown as Agent,
+  });
   setStore('tasks', {
     t1: {
       id: 't1',
@@ -145,7 +149,13 @@ describe('startTaskSuggestion', () => {
         name: input.title,
         initialPrompt: input.prompt,
         projectId: 'p1',
-        agentDef: { id: 'claude', name: 'Claude Code' },
+        agentDef: {
+          id: 'claude',
+          name: 'Claude Code',
+          command: 'claude',
+          args: [],
+          resume_args: [],
+        },
         gitIsolation: 'worktree',
         // The suggesting task propagates bypass, but a user's Start follows their own default.
         skipPermissions: false,
@@ -154,6 +164,21 @@ describe('startTaskSuggestion', () => {
     );
     expect(task().taskSuggestions?.[0]).toMatchObject({ status: 'started', startedTaskId: 't2' });
     await expect(startTaskSuggestion('t1', id)).rejects.toThrow('no longer available');
+  });
+
+  it('starts with the model and reasoning level picked on the card', async () => {
+    setStore('agents', 'agent-1', 'def', {
+      command: 'claude',
+      args: ['--model', 'sonnet'],
+      resume_args: [],
+    });
+    await startTaskSuggestion('t1', suggest(), { model: 'opus', effort: 'high' });
+    expect(mockCreateTask.mock.calls[0][0].agentDef.args).toEqual([
+      '--model',
+      'opus',
+      '--effort',
+      'high',
+    ]);
   });
 
   it('keeps the card when creation fails', async () => {
@@ -217,7 +242,7 @@ describe('a suggestion in the user’s hands', () => {
 });
 
 describe('editTaskSuggestion', () => {
-  it('prefills the New Task form, but never over an open one', () => {
+  it('prefills the New task form, but never over an open one', () => {
     const id = suggest();
     expect(editTaskSuggestion('t1', id)).toBe(true);
     expect(store.newTaskPrefillPrompt).toMatchObject({

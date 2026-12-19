@@ -1,7 +1,7 @@
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TaskActionsDialog } from './TaskActionsDialog';
-import { closeTask, mergeTask, type ReadinessCheck } from './api';
+import { closeTask, fetchMergeReadiness, mergeTask, type ReadinessCheck } from './api';
 
 // The dialog is driven entirely by the readiness resource; hand it a fixed
 // payload so the rows below render deterministically.
@@ -127,6 +127,18 @@ describe('TaskActionsDialog as Finish', () => {
     expect(closeTask).toHaveBeenCalledWith('task-1', false);
   });
 
+  it('still closes the task when the readiness check fails', async () => {
+    vi.mocked(closeTask).mockClear();
+    vi.mocked(fetchMergeReadiness).mockRejectedValueOnce(new Error('offline'));
+    const { host, done, button } = mount(true);
+    await vi.waitFor(() => expect(host.textContent).toContain('Could not check merge readiness.'));
+    expect(button('Merge')?.disabled).toBe(true);
+    button('Close task…')?.click();
+    button('Close task')?.click();
+    await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
+    expect(closeTask).toHaveBeenCalledWith('task-1', false);
+  });
+
   it('hands off to the cloud dialog without finishing the task', () => {
     const { done, cloud, button } = mount(true);
     button('Continue in cloud…')?.click();
@@ -142,6 +154,14 @@ describe('TaskActionsDialog as Finish', () => {
     expect(button('Continue in cloud…')).toBeUndefined();
     expect(host.textContent).toContain('Pair this phone to merge or close tasks.');
     expect(button('Done')).toBeDefined();
+  });
+
+  it('says the readiness check failed instead of checking forever', async () => {
+    vi.mocked(fetchMergeReadiness).mockRejectedValueOnce(new Error('offline'));
+    const { host, button } = mount(true);
+    await vi.waitFor(() => expect(host.textContent).toContain('Could not check merge readiness.'));
+    expect(host.textContent).not.toContain('Checking merge readiness…');
+    expect(button('Merge')?.disabled).toBe(true);
   });
 
   it("opens a Done card's Close on the confirmation, or on the pairing hint when view-only", () => {

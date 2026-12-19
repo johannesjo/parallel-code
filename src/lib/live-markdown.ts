@@ -35,6 +35,8 @@ export interface CanvasEditorOptions {
   onSelection: (selection: CanvasSelection | null) => void;
   /** Opened to edit: the table under the caret shows its source at once. */
   editing?: boolean;
+  /** Extra CodeMirror extensions, for a host that adds its own marks or keys. */
+  extensions?: readonly Extension[];
 }
 
 export interface CanvasEditor {
@@ -46,6 +48,8 @@ export interface CanvasEditor {
   goToLine(line: number): void;
   /** Takes the focus with the cursor at the end, leaving the page's scroll alone. */
   focus(): void;
+  /** The CodeMirror view, for extensions that mark or measure the text. */
+  view(): EditorView;
   destroy(): void;
 }
 
@@ -384,6 +388,7 @@ export function createCanvasEditor(options: CanvasEditorOptions): CanvasEditor {
     // Source: https://codemirror.net/docs/ref/#lang-markdown.insertNewlineContinueMarkup
     keymap.of([{ key: 'Enter', run: insertNewlineContinueMarkup }]),
     keymap.of([...defaultKeymap, ...historyKeymap]),
+    ...(options.extensions ?? []),
     EditorView.contentAttributes.of({
       'aria-label': options.ariaLabel,
       spellcheck: 'true',
@@ -447,6 +452,7 @@ export function createCanvasEditor(options: CanvasEditorOptions): CanvasEditor {
       view.dispatch({ selection: { anchor: view.state.doc.length } });
       view.contentDOM.focus({ preventScroll: true });
     },
+    view: () => view,
     destroy: () => {
       clearTimeout(selectionTimer);
       view.destroy();

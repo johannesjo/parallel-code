@@ -58,6 +58,7 @@ export function startPrDraft(
       settings: BRIEF_MODELS[input.model],
       agentEnvFiles: store.agentEnvFiles,
       projectId: task.projectId,
+      taskId: task.id,
       purpose: 'pr-description',
     });
     cancelRequest = request.cancel;

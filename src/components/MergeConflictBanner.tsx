@@ -45,8 +45,12 @@ export function MergeConflictBanner(props: { task: Task; state: MergeState; onDo
     props.state.hasConflicts() || props.state.syncConflict() !== null || overlap().length > 0;
   const agentSuggested = () => props.state.hasConflicts() || props.state.syncConflict() !== null;
   // The merge check found no conflicts, so a single merge commit should go through
-  // where replaying the branch commit by commit did not.
-  const mergeInstead = () => props.state.syncConflict() === 'rebase' && !props.state.hasConflicts();
+  // where replaying the branch commit by commit did not. A check that could not run
+  // found nothing either way.
+  const mergeInstead = () =>
+    props.state.syncConflict() === 'rebase' &&
+    !props.state.hasConflicts() &&
+    !props.state.mergeStatus()?.conflicts_unknown;
   const askAgent = () => {
     const agentId = props.state.selectedAgentId();
     props.onDone();

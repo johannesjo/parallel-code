@@ -2,8 +2,10 @@
 /* Fonts are bundled locally via @fontsource — see src/App.tsx for the imports. */
 
 :root {
-  --font-ui: 'Sora', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-display: 'Space Grotesk', 'Sora', sans-serif;
+  /* One UI face in every look; only Parallel Code sets headings apart.
+     The Android app mirrors this in android/.../phone/Fonts.kt. */
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: var(--font-ui);
   --font-mono:
     'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
     monospace;
@@ -53,13 +55,11 @@
   --task-container-bg: #151e28;
   --task-panel-bg: #1c2630;
 
-  /* A thin line with a soft inner glow marks the focused pane without the
-     weight of a 2px frame. Both are inset shadows, so the pane's own clip
-     never cuts them, and the small radius keeps the corners from reading as
-     a box drawn on top. Square looks override both. */
-  --pane-focus-ring:
-    inset 0 0 0 1.5px var(--border-focus),
-    inset 0 0 14px -6px color-mix(in srgb, var(--border-focus) 55%, transparent);
+  /* A hairline marks the focused pane without the weight of a 2px frame. It
+     keeps the full focus colour, so it stays easy to find. An inset shadow,
+     so the pane's own clip never cuts it, and the small radius keeps the
+     corners from reading as a box drawn on top. Square looks override both. */
+  --pane-focus-ring: inset 0 0 0 1px var(--border-focus);
   --pane-focus-radius: 4px;
 
   --shadow-soft: 0 14px 30px rgba(0, 0, 0, 0.28);
@@ -102,7 +102,7 @@ body {
 }
 
 /* Proportional digits make diff counts and timers jitter as they update. */
-:is(.info-bar, .changed-files-list-panel, .sidebar-footer) {
+:is(.info-bar, .changed-files-list-panel, .extra-folder-changes-list, .sidebar-footer) {
   font-variant-numeric: tabular-nums;
 }
 
@@ -197,6 +197,48 @@ body.font-smoothing {
   letter-spacing: -0.025em;
 }
 
+/* A column wide enough for title, branch bar and actions side by side shows
+   them in one row (`createHeaderOneRow` decides). The divider the branch bar
+   draws below the header moves here, inside the same 38px. */
+/* The title gives way first, down to the narrowest the header measured it at
+   (`ONE_ROW_TITLE_MIN`); the last column keeps the title actions clear. */
+.task-title-bar[data-one-row='true'] {
+  grid-template-columns:
+    auto minmax(0, max-content) max-content
+    minmax(calc(var(--title-actions-width, 0px) + 8px), 1fr);
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Renaming needs the row's width: the field covers the branch bar's place, so
+   nothing moves while typing and the bar is back once the name is set. */
+.task-title-bar[data-one-row='true'] > .editable-text-input {
+  grid-column: 2 / -1;
+  grid-row: 1;
+}
+
+.task-title-bar[data-one-row='true']:has(> .editable-text-input) > .task-title-branch-slot {
+  visibility: hidden;
+}
+
+/* Empty in a two-row header, where it would otherwise take a grid cell. In
+   one row it is as wide as the branch bar's content, which the header has
+   measured to fit before the title actions. A bar that outgrew its place
+   squeezes the title only until the header has measured again and gone back
+   to two rows, which happens before the next paint. */
+.task-title-branch-slot {
+  display: none;
+}
+
+/* Centred 1.5px lower, so its smaller text sits on the title's baseline. A
+   margin, not a transform, which would trap the bar's fixed-position menus. */
+.task-title-bar[data-one-row='true'] > .task-title-branch-slot {
+  display: block;
+  grid-column: 3;
+  grid-row: 1;
+  margin-top: 3px;
+}
+
 /* Overlaid rather than a grid column, so columns you are not working in show
    the whole title. They appear on the active column, on hovering anywhere in
    the task column (not only its title bar) and on keyboard
@@ -226,7 +268,8 @@ body.font-smoothing {
   pointer-events: none;
 }
 
-.task-title-bar:is(
+/* In one row the title is never under the actions: the branch bar ends before them. */
+.task-title-bar:not([data-one-row='true']):is(
     [data-active='true'],
     [data-actions-pinned='true'],
     .task-column:hover *,
@@ -239,6 +282,32 @@ body.font-smoothing {
     transparent calc(var(--title-actions-width, 0px) + 8px),
     #000 calc(var(--title-actions-width, 0px) + 32px)
   );
+}
+
+/* With cards on, Finish and Later end the card line instead, so the title keeps
+   its width. Same reveal as the title actions; transparent rather than hidden,
+   so the card line never changes width. */
+.task-card-row {
+  container-name: task-card-row;
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+}
+.task-card-row > .card-line {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+.task-card-row-actions {
+  flex-shrink: 0;
+  padding-right: 10px;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.task-column:not(:hover)
+  .task-card-row:not([data-active='true']):not([data-actions-pinned='true'])
+  .task-card-row-actions:not(:focus-within):not(:has([aria-expanded='true'])) {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .task-action-group {
@@ -276,10 +345,53 @@ body.font-smoothing {
   }
 }
 
+/* The card row shares its width with the actions even while they are
+   transparent, so it gives up what says least before the card's values are cut:
+   first Create PR's label, then the chevron and a name the line reads without
+   (Confidence: its scores say what they are). A card that needs attention keeps
+   its name. The widths are what the row needs for a two-score Confidence line
+   at the default font. */
+@container task-card-row (max-width: 580px) {
+  .task-create-pr-label {
+    display: none;
+  }
+  .task-create-pr-btn {
+    padding: 0 6px;
+  }
+}
+@container task-card-row (max-width: 510px) {
+  .card-line-chevron {
+    display: none;
+  }
+  /* Out of sight, still the button's name for screen readers. */
+  .card-line-label[data-optional]:not([data-urgent]) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 .task-finish-btn:hover {
   background: var(--bg-hover);
   border-color: var(--border);
   color: var(--fg);
+}
+
+/* See StableLabel: the hidden widest alternative takes a zero-height first row
+   and the text the row below, so the label is as wide as the wider of the two.
+   The grid's baseline is its top, so hosts should be flex, as all current ones are. */
+.stable-label {
+  display: inline-grid;
+}
+
+.stable-label::after {
+  grid-area: 1 / 1;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  content: attr(data-reserve) / '';
 }
 
 .task-finish-reports {
@@ -335,8 +447,8 @@ body.font-smoothing {
   pointer-events: none;
 }
 
-/* Status text and badges in the branch bar: attention items lead and hold
-   their width; routine ones close the row and give way first. */
+/* Status text and badges in the branch bar: attention items hold their width
+   at the row's end; routine ones close the row and give way first. */
 .task-header-badges {
   display: inline-flex;
   align-items: center;
@@ -358,6 +470,12 @@ body.font-smoothing {
 
 .task-header-badges--routine:not(:empty) {
   margin: 0 0 0 8px;
+}
+
+/* At the row's end, where the panel's right-hand controls line up. */
+.task-branch-terminal {
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 /* Reads as the status text it extends; the pointer cursor shows it opens Finish. */
@@ -537,6 +655,8 @@ body.font-smoothing {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  /* Here, not inline, so the hover rule below can win. */
+  color: inherit;
 }
 
 .task-pr-link {
@@ -642,8 +762,8 @@ body.font-smoothing {
   max-width: min(32ch, 30%);
 }
 
-/* Routine link: neutral like the rest of the bar, emphasis on hover only. */
-.task-branch-source:hover {
+/* Routine links: neutral like the rest of the bar, emphasis on hover only. */
+.task-branch-info-button:hover {
   color: var(--fg);
 }
 
@@ -653,9 +773,59 @@ body.font-smoothing {
   flex: 0 0 auto;
 }
 
+/* The folder sits close to the branch it opens; the gap after the pair is
+   the folder's, or the branch's own where narrow columns drop the folder. */
+.task-branch-name {
+  margin-right: 4px;
+}
+
 .task-branch-path {
   flex: 0 0 auto;
-  margin-right: auto;
+  margin-right: 12px;
+}
+
+/* Pushes the routine badges and the terminal button to the row's end. */
+.task-branch-fill {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* In the title row (a wide column) the bar is sized by its content, so it
+   cannot be a size container. It keeps that width even where its slot is
+   narrower: the header measures what the bar needs, not what it was given,
+   and a squeezed bar would always seem to fit. The divider moves to the title
+   bar. Three classes, so each look's own divider rule gives way. */
+.task-title-branch-slot > .task-branch-info-bar.task-branch-info-bar--inline {
+  container-type: normal;
+  width: max-content;
+  border-bottom: 0;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+
+/* Last in the title row, so space a hidden badge keeps runs into the free
+   space before the title actions instead of opening a gap before the
+   terminal button. Its own row has that free space already. */
+.task-branch-info-bar--inline > .task-header-badges:not(.task-header-badges--routine) {
+  order: 1;
+}
+
+/* A share of the bar's width means nothing while the bar is sized by its content. */
+.task-branch-info-bar--inline .task-branch-source {
+  max-width: 32ch;
+}
+
+/* `ONE_ROW_BRANCH_NAME_MAX` in `src/lib/header-fit.ts`; the tooltip has the whole name. */
+.task-branch-info-bar--inline .task-branch-name-label {
+  max-width: 176px;
+}
+
+.task-branch-project-mark {
+  flex: 0 0 auto;
+  width: 3px;
+  height: 12px;
+  margin-right: 8px;
+  border-radius: 1px;
 }
 
 .task-branch-existing-worktree {
@@ -663,6 +833,8 @@ body.font-smoothing {
   flex: 0 0 auto;
 }
 
+/* `ONE_ROW_MIN_WIDTH` in `src/lib/header-fit.ts` sits just above the widest
+   of these: the header measures the bar with its full labels. */
 @container task-branch-info (max-width: 720px) {
   .task-branch-source-prefix,
   .task-branch-source-label {
@@ -681,6 +853,7 @@ body.font-smoothing {
   }
 
   .task-branch-name {
+    margin-right: 12px;
     flex: 1 1 auto;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -701,6 +874,19 @@ body.font-smoothing {
   /* With one project the initials tell nothing apart, so the name gives its room to the branch. */
   .task-branch-info-bar--single-project .task-branch-project {
     display: none;
+  }
+
+  /* PR chips and their buttons don't shrink, so here they would push attention
+     items out of the clipped row; those lead it instead, right after the
+     project. A hidden check flag then keeps its space mid-row, the smaller loss. */
+  .task-branch-info-bar:not(.task-branch-info-bar--inline):has(.task-pr-link)
+    > .task-branch-project {
+    order: -2;
+  }
+
+  .task-branch-info-bar:not(.task-branch-info-bar--inline):has(.task-pr-link)
+    > .task-header-badges:not(.task-header-badges--routine) {
+    order: -1;
   }
 }
 
@@ -861,7 +1047,8 @@ html[data-look='parallel-code'] :is(.prompt-textarea, .task-notes-body textarea)
   line-height: 1.65;
 }
 
-html[data-look='parallel-code'] :is(.info-bar, .changed-files-list-panel) {
+html[data-look='parallel-code']
+  :is(.info-bar, .changed-files-list-panel, .extra-folder-changes-list) {
   font-family: var(--font-ui) !important;
 }
 
@@ -880,12 +1067,13 @@ html[data-look='parallel-code'] .task-title-actions {
   background: transparent;
 }
 
-html[data-look='parallel-code'] .task-branch-info-bar {
+html[data-look='parallel-code'] .task-branch-info-bar,
+html[data-look='parallel-code'] .task-title-bar[data-one-row='true'] {
   border-color: var(--border-subtle);
 }
 
 html[data-look='parallel-code'] .task-notes-body textarea {
-  padding: 10px 14px 32px !important;
+  padding: 10px 36px 32px 14px !important;
 }
 
 html[data-look='parallel-code'] .task-notes-body textarea::placeholder {
@@ -1039,11 +1227,13 @@ html[data-look='noir'] .task-title-actions {
   background: transparent;
 }
 
-html[data-look='noir'] .task-branch-info-bar {
+html[data-look='noir'] .task-branch-info-bar,
+html[data-look='noir'] .task-title-bar[data-one-row='true'] {
   border-bottom: 1px solid var(--border-subtle);
 }
 
-html[data-look='noir'] :is(.info-bar, .changed-files-list-panel, .task-notes-body textarea) {
+html[data-look='noir']
+  :is(.info-bar, .changed-files-list-panel, .extra-folder-changes-list, .task-notes-body textarea) {
   font-family: var(--font-ui) !important;
 }
 
@@ -1062,7 +1252,7 @@ html[data-look='noir'] :is(.input-field, .project-select):focus {
 }
 
 html[data-look='noir'] .task-notes-body textarea {
-  padding: 12px 14px 32px !important;
+  padding: 12px 36px 32px 14px !important;
   font-size: 13px !important;
   line-height: 1.65;
 }
@@ -1188,9 +1378,8 @@ html[data-look='obsidian-light'] {
   background: none;
 }
 
-/* Flat and square: the focus ring keeps its line but drops the glow. */
+/* Flat and square: the focus ring keeps its line, without rounded corners. */
 html[data-look^='obsidian'] {
-  --pane-focus-ring: inset 0 0 0 1.5px var(--border-focus);
   --pane-focus-radius: 0px;
 }
 
@@ -1238,7 +1427,8 @@ html[data-look^='obsidian'] .task-column.active {
   border-top-color: var(--accent) !important;
 }
 
-html[data-look^='obsidian'] .task-branch-info-bar {
+html[data-look^='obsidian'] .task-branch-info-bar,
+html[data-look^='obsidian'] .task-title-bar[data-one-row='true'] {
   border-bottom-color: var(--border-subtle);
 }
 
@@ -1274,12 +1464,13 @@ html[data-look^='obsidian'] .settings-theme-card.active {
 }
 
 /* Prose and navigation use the UI face; code and terminal output remain mono. */
-html[data-look^='obsidian'] :is(.info-bar, .changed-files-list-panel, .task-notes-body textarea) {
+html[data-look^='obsidian']
+  :is(.info-bar, .changed-files-list-panel, .extra-folder-changes-list, .task-notes-body textarea) {
   font-family: var(--font-ui) !important;
 }
 
 html[data-look^='obsidian'] .task-notes-body textarea {
-  padding: 12px 14px 32px !important;
+  padding: 12px 36px 32px 14px !important;
   font-size: 13px !important;
   line-height: 1.65;
 }
@@ -1584,28 +1775,28 @@ html[data-look='catppuccin-mocha'] .task-column.active {
 }
 
 /* Islands Dark — JetBrains 2025.3 inspired: lighter tinted frame, darker uniform island panels.
-   Frame uses a color→gray radial reminiscent of JetBrains' "Project Gradient". */
+   Frame uses a color→gray radial reminiscent of JetBrains' "Project Gradient".
+   Accent and frame tint use Parallel Code's cyan instead of JetBrains blue. */
 html[data-look='islands-dark'] {
   color-scheme: dark;
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-display: var(--font-ui);
-  --bg: radial-gradient(circle at 0% 0%, #30445e 0%, #2b323d 8%, #26282c 18%);
+  --bg: radial-gradient(circle at 0% 0%, #1f4652 0%, #29343a 8%, #26282c 18%);
   --bg-elevated: #181a1d;
   --bg-input: #1e2126;
   --bg-hover: #23262c;
-  --bg-selected: #25324d;
-  --bg-selected-subtle: #25324d40;
+  --bg-selected: #18343e;
+  --bg-selected-subtle: #18343e80;
   --border: #2c2f34;
   --border-subtle: #232529;
-  --border-focus: #286cf5;
+  --border-focus: #67d9ed;
   --fg: #bcbec4;
   --fg-muted: #9a9da4;
   --fg-subtle: #81848b;
-  --accent: #286cf5;
-  --accent-hover: #6d9df8;
-  --accent-hover-bg: #2468f2;
-  --accent-text: #ffffff;
-  --link: #6d9df8;
+  --accent: #67d9ed;
+  --accent-hover: #91e5f3;
+  --accent-text: #080c10;
+  --link: #67d9ed;
   --success: #6aab73;
   --error: #f75464;
   --warning: #e8a33e;
@@ -1683,6 +1874,13 @@ html[data-look^='islands-'] .task-column.active {
 html[data-look='islands-dark'] .task-title-bar[data-active='true'],
 html[data-look='islands-dark'] .island-header-active {
   box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* Focus mode shows a single task, so there is nothing for the marker to pick out. */
+html:is([data-look='islands-dark'], [data-look='noir'])
+  .task-column.focus-mode
+  .task-title-bar[data-active='true'] {
+  box-shadow: none;
 }
 
 html[data-look^='islands-'] .tiling-layout-strip > .resize-handle-h {
@@ -1767,7 +1965,8 @@ html[data-look^='islands-'] .task-column.focus-mode .task-header-stack {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 
-html[data-look^='islands-'] .task-column.focus-mode .task-branch-info-bar {
+html[data-look^='islands-'] .task-column.focus-mode .task-branch-info-bar,
+html[data-look^='islands-'] .task-column.focus-mode .task-title-bar[data-one-row='true'] {
   border-bottom: none;
 }
 
@@ -1907,7 +2106,9 @@ html[data-look='noir'] .task-column .resize-handle-h::before {
    inter-panel divider for themes that use full-bleed seams instead of
    gapped islands (islands, workbench). */
 html[data-look^='islands-'] .task-branch-info-bar,
-html[data-look='workbench'] .task-branch-info-bar {
+html[data-look='workbench'] .task-branch-info-bar,
+html[data-look^='islands-'] .task-title-bar[data-one-row='true'],
+html[data-look='workbench'] .task-title-bar[data-one-row='true'] {
   border-bottom: 1px solid var(--border);
 }
 
@@ -2177,6 +2378,56 @@ html:not(
   > :is(.resize-handle-v:hover, .resize-handle-v.dragging) {
   background: color-mix(in srgb, var(--accent) 70%, transparent);
   color: var(--fg);
+}
+
+/* A pill on a boundary between two panes, which collapses or closes one of
+   them; the user of the class places it. */
+.edge-tab {
+  position: absolute;
+  top: 50%;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 44px;
+  padding: 0;
+  translate: 0 -50%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.edge-tab:hover {
+  border-color: var(--fg-muted);
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+/* The side column's toggle straddles the column boundary, anchored to its
+   resize handle so it follows a drag. The wrapper scopes the anchor name to
+   its own task. Hidden, the column leaves the toggle in a gutter at the body's
+   right edge, clear of the terminal's scrollbar and last column. */
+.task-main-body {
+  position: relative;
+  anchor-scope: --task-side-edge;
+}
+.task-split-cols > .resize-handle-h {
+  anchor-name: --task-side-edge;
+}
+.task-main-body > .task-side-toggle {
+  left: anchor(--task-side-edge center);
+  translate: -50% -50%;
+}
+.task-main-body.side-collapsed {
+  padding-right: 20px;
+}
+.task-main-body > .task-side-toggle.collapsed {
+  left: auto;
+  right: 2px;
+  translate: 0 -50%;
 }
 
 /* The focused pane's ring already marks the active task; a column glow too
@@ -2643,13 +2894,6 @@ button {
   user-select: none;
 }
 
-/* The image viewer's stage while the file loads or after it failed. */
-.image-viewer-message {
-  margin: 0;
-  color: var(--fg-muted);
-  cursor: default;
-}
-
 .screen-viewer-hint {
   margin: 0;
   color: var(--fg-subtle);
@@ -2719,6 +2963,20 @@ button {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* Outside a dialog footer the shared button classes carry no size of their own. */
+.finish-items-send {
+  padding: 5px 12px;
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.finish-items-send:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* An optional extra about the session, not the change, so it sits a step below
@@ -2948,7 +3206,7 @@ textarea::placeholder {
 }
 
 .task-item:hover:not([aria-current='true']) {
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg-hover)) !important;
+  background: var(--bg-hover) !important;
   color: var(--fg) !important;
 }
 
@@ -3096,6 +3354,32 @@ textarea::placeholder {
   transform: translateY(1px);
 }
 
+/* Borderless text buttons (links, disclosures, tabs) have no fill or border to
+   change, so hover brings the label to full strength instead. */
+.text-btn:hover:not(:disabled) {
+  color: var(--fg) !important;
+}
+
+/* The shell of PopupMenu: a layer over the window that takes the press closing
+   the menu, and the menu floating on it. Padding, corners and shadow stay each
+   menu's own. */
+.popup-menu-layer {
+  position: fixed;
+  inset: 0;
+}
+.popup-menu {
+  position: fixed;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+
+/* Rows in small pop-up menus light up under the pointer; keyboard focus gets
+   the shared focus ring. */
+.menu-row:hover:not(:disabled) {
+  background: var(--bg-hover) !important;
+}
+
 /* Projects-section header toggle (collapsed/expanded). Subtle hover so the
    whole row reads as clickable, plus a focus ring matching other sidebar
    controls. */
@@ -3138,10 +3422,27 @@ textarea::placeholder {
   font-weight: 500;
 }
 
+/* The file count never truncates. When the line totals don't fit beside it
+   they wrap onto a second line, which is clipped, so they drop out whole. */
+.changed-files-summary {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  height: 1lh;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
 /* The editor geometry must stay the same when the first character is entered. */
 .task-notes-body textarea {
   box-sizing: border-box;
   min-height: 0;
+  /* A line cut by the pane's bottom edge fades out, so it reads as more text
+     below rather than as clipped. Scrolled to the end, the 32px bottom padding
+     keeps the last line clear of the fade. */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
 }
 
 .task-notes-body .send-notes-btn:disabled {
@@ -3156,10 +3457,14 @@ textarea::placeholder {
 /* CSS-only collapse animation. The grid-rows trick lets the row collapse from
    1fr → 0fr without measuring the children. The intermediate `.projects-clip`
    provides the `overflow: hidden` clip without stealing scroll from the inner
-   list (which needs its own overflow-y: auto). */
+   list (which needs its own overflow-y: auto). On a short window the sidebar
+   section shrinks below the list's max-height; `min-height: 0` here and the
+   flex column on the clip pass that squeeze down so the list scrolls instead
+   of spilling over the controls below it. */
 .projects-collapser {
   display: grid;
   grid-template-rows: 1fr;
+  min-height: 0;
   opacity: 1;
   transition:
     grid-template-rows var(--motion-enter) var(--ease-out),
@@ -3172,6 +3477,8 @@ textarea::placeholder {
 }
 
 .projects-clip {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   overflow: hidden;
 }
@@ -3524,9 +3831,10 @@ html:is(
   background: color-mix(in srgb, var(--accent) 8%, var(--bg-input)) !important;
 }
 
-.dialog-overlay .btn-secondary:focus,
-.dialog-overlay .btn-primary:focus,
-.dialog-overlay .btn-danger:focus {
+/* :focus-visible, not :focus: a mouse click is not a reason for a focus ring. */
+.dialog-overlay .btn-secondary:focus-visible,
+.dialog-overlay .btn-primary:focus-visible,
+.dialog-overlay .btn-danger:focus-visible {
   outline: 2.5px solid var(--border-focus);
   outline-offset: 1.5px;
 }
@@ -3665,7 +3973,7 @@ html:is(
 }
 
 .new-task-appearing {
-  animation: taskAppear 0.16s var(--ease-out);
+  animation: taskAppear var(--motion-enter) var(--ease-out);
 }
 
 /* No max-height here: rows whose name wraps to two lines are taller than any
@@ -3730,6 +4038,8 @@ html:is(
   }
 }
 
+/* Exit durations stay explicit: REMOVE_ANIMATION_MS in src/store/tasks.ts and
+   src/store/terminals.ts waits on them, so change both together. */
 .task-removing {
   animation: taskRemove 0.16s var(--ease-out) forwards;
   pointer-events: none;
@@ -3788,6 +4098,12 @@ html:is(
 :is(.task-canvas-panel, .diff-task-notes):focus-within,
 .task-canvas-panel[data-panel-focused='true'] {
   opacity: 1;
+}
+
+/* Fullscreen, the canvas is the only pane on screen, so a focus ring would
+   just frame the whole window. */
+.task-canvas-panel[data-fullscreen='true']::after {
+  display: none;
 }
 
 /* The shell toolbar scrolls sideways once a project has many bookmarks, but a
@@ -4125,7 +4441,7 @@ html:is(
 
 .dialog-overlay > form,
 .dialog-overlay > .dialog-content {
-  animation: slideUp 0.16s var(--ease-out);
+  animation: slideUp var(--motion-enter) var(--ease-out);
 }
 
 .new-task-panel-form {
@@ -4133,7 +4449,7 @@ html:is(
   user-select: none;
 }
 
-/* A narrow tile keeps Cancel and Create Task on one line; the shortcut still works. */
+/* A narrow tile keeps Cancel and Create task on one line; the shortcut still works. */
 @container new-task-panel (max-width: 400px) {
   .new-task-submit-kbd {
     display: none;
@@ -4593,7 +4909,10 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
   width: 100%;
 }
 
-.settings-theme-grid > div:hover .preset-clone-btn {
+/* Keyboard focus on the card or its action shows the action, as hovering does:
+   a focused button nobody can see is no use. */
+.settings-theme-grid > div:hover .preset-clone-btn,
+.settings-theme-grid > div:has(:focus-visible) .preset-clone-btn {
   opacity: 1 !important;
 }
 
@@ -4724,7 +5043,7 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
   pointer-events: none;
 }
 
-/* The Islands frame is blue, so its logo needs a contrasting neutral. */
+/* The Islands frame is tinted, so its logo needs a contrasting neutral. */
 html[data-look='islands-dark'] .window-title-icon {
   color: #f4f5f7;
 }
@@ -4976,7 +5295,7 @@ html[data-look='islands-light'] .window-title-icon {
 }
 
 /* macOS native titlebar spacer (overlay style). Its height is mirrored by
-   trafficLightPosition in electron/main.ts, which centres the traffic lights
+   trafficLightPosition in electron/window-chrome.ts, which centres the traffic lights
    on this row. */
 .mac-titlebar-spacer {
   padding-left: 90px;
@@ -5426,48 +5745,6 @@ html[data-look='islands-light'] .window-title-icon {
   border-color: var(--border-focus);
 }
 
-/* The diagram at the size of the window, over everything else. */
-.mermaid-lightbox {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-top);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 40px;
-  background: rgba(0, 0, 0, 0.82);
-  cursor: zoom-out;
-}
-
-.mermaid-lightbox-body {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.mermaid-lightbox-body svg {
-  cursor: default;
-}
-
-.mermaid-lightbox-close {
-  position: absolute;
-  top: 14px;
-  right: 14px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
-  color: var(--fg);
-  cursor: pointer;
-}
-
 /* AskCodeCard loading animation */
 @keyframes askcode-pulse {
   0%,
@@ -5481,9 +5758,6 @@ html[data-look='islands-light'] .window-title-icon {
 
 .canvas-tab-strip {
   scrollbar-width: none;
-}
-.canvas-kind-menu button:hover {
-  background: var(--bg-hover);
 }
 
 .task-canvas-editor {
@@ -6160,7 +6434,7 @@ span.tour-outline-twisty[data-open] {
   background: color-mix(in srgb, var(--fg) 3%, transparent);
   color: var(--fg-muted);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.7;
   white-space: pre;
 }
@@ -6309,7 +6583,7 @@ span.tour-outline-twisty[data-open] {
 .understanding-notes-body {
   margin-top: 8px;
   color: var(--fg-muted);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.6;
 }
 
@@ -6343,7 +6617,7 @@ span.tour-outline-twisty[data-open] {
   padding: 20px 22px;
   border: 1px solid var(--border-subtle);
   color: var(--fg);
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .understanding-card[data-form='flow'] .mermaid-rendered {
@@ -6831,6 +7105,12 @@ button.tour-save-state:not(:disabled):hover {
   .task-item-removing,
   .status-dot-pulse {
     animation: none;
+  }
+
+  /* Appears at once, still after its delay so a slipped finger does not flash it.
+     The fill keeps animating: it is the countdown, not decoration. */
+  .hold-to-quit {
+    animation-duration: 0s;
   }
 
   /* The hollow ring alone still says "working"; only the rotation goes. */

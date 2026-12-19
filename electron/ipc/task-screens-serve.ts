@@ -1,4 +1,5 @@
-import { spawn } from 'child_process';
+import { spawnTask } from '../task-cpu/controller.js';
+import { trackOwnedProcess } from './process-owners.js';
 import { closeSync, openSync } from 'fs';
 import { readFile } from 'fs/promises';
 import { request } from 'http';
@@ -52,6 +53,8 @@ async function logTail(file: string): Promise<string> {
 }
 
 export interface ServeOptions {
+  /** The task the server counts toward in the Resources panel. */
+  taskId: string;
   /** The checkout the command runs in. */
   cwd: string;
   /** A shell command that serves the app in the foreground on `$PORT`. */
@@ -70,12 +73,15 @@ function spawnServer(opts: ServeOptions): () => string | undefined {
   const log = openSync(opts.logFile, 'a');
   try {
     // Its own process group, away from the app's; the run tag finds it to stop it.
-    const child = spawn('/bin/sh', ['-c', opts.command], {
-      cwd: opts.cwd,
-      env: { ...opts.env, PORT: String(opts.port) },
-      detached: true,
-      stdio: ['ignore', log, log],
-    });
+    const child = trackOwnedProcess(
+      spawnTask('/bin/sh', ['-c', opts.command], {
+        cwd: opts.cwd,
+        env: { ...opts.env, PORT: String(opts.port) },
+        detached: true,
+        stdio: ['ignore', log, log],
+      }),
+      { kind: 'task', taskId: opts.taskId },
+    );
     child.on('error', (error) => (ended = error.message));
     // Exit 0 may be a launcher that put the server in the background: keep waiting.
     child.on('exit', (code, signal) => {

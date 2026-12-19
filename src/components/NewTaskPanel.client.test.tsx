@@ -9,6 +9,7 @@ import { clearNotification } from '../store/notification';
 import { openBeside } from './board/TaskStatus';
 import { NewTaskPanel } from './NewTaskPanel';
 import { effortInArgs, modelInArgs } from '../lib/agent-args';
+import { isDocumentTaskStarting } from '../documents/document-task';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 
@@ -78,6 +79,45 @@ function typePrompt(text: string): void {
   prompt.value = text;
   prompt.dispatchEvent(new Event('input', { bubbles: true }));
 }
+
+it('requires a project choice for a document outside all code projects', async () => {
+  dispose();
+  host.replaceChildren();
+  setStore('newTaskPrefillPrompt', { prompt: '', projectId: null, documentProjectId: 'docs' });
+  dispose = render(() => <NewTaskPanel open onClose={vi.fn()} />, host);
+  const project = host.querySelector<HTMLSelectElement>('[data-nav-field="project"] select');
+  const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+  expect(project?.value).toBe('');
+  expect(submit?.disabled).toBe(true);
+  expect(host.querySelector('[data-submit-reason]')?.textContent).toBe('Select a project');
+  if (!project) throw new Error('Missing project selector');
+  project.value = 'project';
+  project.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.waitFor(() => expect(submit?.disabled).toBe(false));
+});
+
+it('explains how to add a code project when only documents are open', () => {
+  dispose();
+  host.replaceChildren();
+  setStore({
+    projects: [
+      {
+        id: 'docs',
+        name: 'Docs',
+        path: '/docs',
+        color: '',
+        kind: 'document',
+        documentPath: 'notes.md',
+      },
+    ],
+    newTaskPrefillPrompt: { prompt: '', projectId: null, documentProjectId: 'docs' },
+  });
+  dispose = render(() => <NewTaskPanel open onClose={vi.fn()} />, host);
+  expect(host.querySelector('[data-nav-field="project"]')?.textContent).toMatch(
+    /Add project.*Code/,
+  );
+  expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+});
 
 function taskNameInput(): HTMLInputElement {
   if (!host.querySelector('[data-nav-field="task-name"]')) {
@@ -304,7 +344,7 @@ it('keeps the draft of a creation that fails before the panel finishes closing',
   Object.defineProperty(document, 'startViewTransition', {
     value: (update: () => void) => {
       pendingClose.push(update);
-      return { ready: Promise.resolve() };
+      return { ready: Promise.resolve(), skipTransition: vi.fn() };
     },
     configurable: true,
   });
@@ -467,6 +507,61 @@ it('creates a linked task from the editable canvas assignment with the source br
   expect(store.newTaskPrefillPrompt).toBeNull();
 });
 
+async function createFromDocumentDraft(
+  created: Promise<unknown> = Promise.resolve({
+    id: 'child',
+    branch_name: 'task/child',
+    worktree_path: '/project/child',
+  }),
+): Promise<void> {
+  dispose();
+  host.replaceChildren();
+  setStore('projects', (list) => [
+    ...list,
+    { id: 'doc', name: 'Notes', path: '/project/docs', color: '', kind: 'document' },
+  ]);
+  setStore('newTaskPrefillPrompt', {
+    prompt: 'Review the notes',
+    projectId: 'project',
+    documentProjectId: 'doc',
+  });
+  const originalInvoke = vi.mocked(invoke).getMockImplementation();
+  vi.mocked(invoke).mockImplementation((channel, args) =>
+    channel === IPC.CreateTask ? created : Promise.resolve(originalInvoke?.(channel, args)),
+  );
+  dispose = render(() => <NewTaskPanel open={true} onClose={vi.fn()} />, host);
+  const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+  await vi.waitFor(() => expect(submit?.disabled).toBe(false));
+  host
+    .querySelector('form')
+    ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(store.tasks.child).toBeDefined());
+}
+
+it('makes a task started from a document the document task', async () => {
+  await createFromDocumentDraft();
+  expect(store.projects.find((p) => p.id === 'doc')?.documentTaskId).toBe('child');
+});
+
+it('shows the document as setting up a task until its task is created', async () => {
+  let created = (_: unknown) => {};
+  const pending = new Promise((resolve) => {
+    created = resolve;
+  });
+  const creating = createFromDocumentDraft(pending);
+  await vi.waitFor(() => expect(isDocumentTaskStarting('doc')).toBe(true));
+
+  created({ id: 'child', branch_name: 'task/child', worktree_path: '/project/child' });
+  await creating;
+  await vi.waitFor(() => expect(isDocumentTaskStarting('doc')).toBe(false));
+});
+
+it('leaves the document in view when its task is created', async () => {
+  setStore('activeTaskId', 'document-view');
+  await createFromDocumentDraft();
+  expect(store.activeTaskId).toBe('document-view');
+});
+
 function openAdvanced(): void {
   const button = [...host.querySelectorAll('button')].find((button) =>
     button.textContent?.includes('Advanced options'),
@@ -549,7 +644,7 @@ it('omits automation selected before switching to the current branch', async () 
   checkbox('Automatically merge completed child tasks').click();
   checkbox('Automatically send child updates').click();
   const direct = [...host.querySelectorAll('button')].find(
-    (button) => button.textContent === 'Current Branch',
+    (button) => button.textContent === 'Current branch',
   );
   if (!direct) throw new Error('Missing current branch option');
   direct.click();
@@ -882,7 +977,7 @@ it('cannot submit again while the panel close after creation is pending', async 
   Object.defineProperty(document, 'startViewTransition', {
     value: (update: () => void) => {
       pending.push(update);
-      return { ready: Promise.resolve(), finished: Promise.resolve() };
+      return { ready: Promise.resolve(), finished: Promise.resolve(), skipTransition: vi.fn() };
     },
     configurable: true,
   });
@@ -915,12 +1010,36 @@ it('cannot submit again while the panel close after creation is pending', async 
   }
 });
 
+it('closes the draft beside the board at once after creation, without a view transition', async () => {
+  // A transition would restyle and snapshot the whole board first, a long frame.
+  const start = vi.fn();
+  Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
+  setStore({ boardView: true, showNewTaskPanel: true });
+  const creation = deferCreateTask();
+  const form = host.querySelector('form');
+  const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+  try {
+    await vi.waitFor(() => expect(submit?.disabled).toBe(false));
+    form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    creation.resolve('beside');
+    await vi.waitFor(() => expect(store.showNewTaskPanel).toBe(false));
+    expect(submit?.disabled).toBe(false);
+    expect(start).not.toHaveBeenCalled();
+    expect(
+      vi.mocked(invoke).mock.calls.filter(([channel]) => channel === IPC.CreateTask),
+    ).toHaveLength(1);
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition');
+    setStore({ boardView: false, boardPeek: false });
+  }
+});
+
 it('leaves the form undimmed while a worktree task hands off to the background', async () => {
   const pendingClose: (() => void)[] = [];
   Object.defineProperty(document, 'startViewTransition', {
     value: (update: () => void) => {
       pendingClose.push(update);
-      return { ready: Promise.resolve() };
+      return { ready: Promise.resolve(), skipTransition: vi.fn() };
     },
     configurable: true,
   });
@@ -955,6 +1074,56 @@ it('adds risk warnings below the options that cause them', async () => {
   expect(skip.compareDocumentPosition(warning) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
+it('keeps room for the skip-permissions tip, so ticking the box moves nothing below', async () => {
+  setStore('defaultSkipPermissions', false);
+  await vi.waitFor(() =>
+    expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
+  );
+  openAdvanced();
+  const tip = () =>
+    [...host.querySelectorAll<HTMLElement>('[data-nav-field="skip-permissions"] div')].find((div) =>
+      div.textContent?.includes('Docker'),
+    );
+  const before = tip();
+  expect(before?.style.visibility).toBe('hidden');
+  checkbox('Dangerously skip all confirms').click();
+  expect(tip()).toBe(before);
+  expect(before?.style.visibility).toBe('visible');
+});
+
+it('keeps room for why Current branch is unavailable, so the options below stay put', async () => {
+  await vi.waitFor(() =>
+    expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
+  );
+  openAdvanced();
+  const hint = () =>
+    [...host.querySelectorAll<HTMLElement>('[data-nav-field="git-isolation"] span')].find((span) =>
+      span.textContent?.includes('already has a task on the current branch'),
+    );
+  const before = hint();
+  expect(before?.style.visibility).toBe('hidden');
+  const order = [...store.taskOrder];
+  setStore('tasks', 'direct', {
+    id: 'direct',
+    name: 'Direct',
+    projectId: store.projects[0]?.id ?? '',
+    branchName: 'main',
+    worktreePath: '/project',
+    gitIsolation: 'direct',
+    agentIds: [],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+  });
+  setStore('taskOrder', [...order, 'direct']);
+  try {
+    expect(hint()).toBe(before);
+    expect(before?.style.visibility).toBe('visible');
+  } finally {
+    setStore('taskOrder', order);
+  }
+});
+
 it('names the branch a direct task will work on', async () => {
   dispose();
   host.replaceChildren();
@@ -968,7 +1137,7 @@ it('names the branch a direct task will work on', async () => {
   expect(host.querySelector('[data-direct-target]')?.textContent).toContain('develop');
 });
 
-it('says why Create Task is disabled while branches load', async () => {
+it('says why Create task is disabled while branches load', async () => {
   dispose();
   host.replaceChildren();
   let loaded!: (branches: string[]) => void;
@@ -987,7 +1156,7 @@ it('says why Create Task is disabled while branches load', async () => {
   await vi.waitFor(() => expect(reason?.style.visibility).toBe('hidden'));
 });
 
-it('shows the submit shortcut on the Create Task button', () => {
+it('shows the submit shortcut on the Create task button', () => {
   expect(host.querySelector('button[type="submit"] kbd')?.textContent).toMatch(/(Ctrl|⌘)/);
 });
 
@@ -1088,6 +1257,92 @@ it('launches the task with the model and reasoning level picked for it', async (
   const args = store.agents[store.tasks.picked.agentIds[0]].def.args;
   expect(modelInArgs(args)).toBe('opus');
   expect(effortInArgs(args)).toBe('high');
+});
+
+it('launches Claude with browser access when that box is ticked', async () => {
+  await vi.waitFor(() =>
+    expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
+  );
+  openAdvanced();
+  checkbox('Browser access (Claude in Chrome)').click();
+  submitTask('browser');
+  await vi.waitFor(() => expect(store.tasks.browser).toBeDefined());
+  expect(store.agents[store.tasks.browser.agentIds[0]].def.extra_args).toEqual(['--chrome']);
+});
+
+it("gives the task the project's extra folders unless that box is unticked", async () => {
+  setStore('projects', 0, 'extraFolders', ['/code/web', '/code/api']);
+  await vi.waitFor(() =>
+    expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
+  );
+  openAdvanced();
+  expect(checkbox('Extra folders: web, api').checked).toBe(true);
+  submitTask('with-folders');
+  await vi.waitFor(() => expect(store.tasks['with-folders']).toBeDefined());
+  expect(store.tasks['with-folders'].extraFolders).toEqual(['/code/web', '/code/api']);
+
+  dispose();
+  host.replaceChildren();
+  dispose = render(() => <NewTaskPanel open onClose={vi.fn()} />, host);
+  await vi.waitFor(() =>
+    expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
+  );
+  openAdvanced();
+  checkbox('Extra folders: web, api').click();
+  submitTask('without-folders');
+  await vi.waitFor(() => expect(store.tasks['without-folders']).toBeDefined());
+  expect(store.tasks['without-folders'].extraFolders).toBeUndefined();
+});
+
+it('brings an unticked extra-folders box back with a set-aside draft', async () => {
+  setStore('projects', 0, 'extraFolders', ['/code/web']);
+  setStore('tasks', 'other', {
+    id: 'other',
+    name: 'Other',
+    projectId: 'project',
+    branchName: 'task/other',
+    worktreePath: '/project/other',
+    gitIsolation: 'worktree',
+    agentIds: [],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+  });
+  setStore('boardView', true);
+  try {
+    openAdvanced();
+    checkbox('Extra folders: web').click();
+    typePrompt('Half a thought');
+    openBeside(store.tasks.other);
+    toggleNewTaskPanel(true);
+
+    dispose();
+    host.replaceChildren();
+    dispose = render(() => <NewTaskPanel open onClose={vi.fn()} />, host);
+    openAdvanced();
+    expect(checkbox('Extra folders: web').checked).toBe(false);
+  } finally {
+    setStore({ boardView: false, boardPeek: false });
+  }
+});
+
+it('offers browser access only for Claude Code', async () => {
+  dispose();
+  host.replaceChildren();
+  setStore('availableAgents', [
+    {
+      id: 'codex',
+      name: 'Codex',
+      command: 'codex',
+      args: [],
+      resume_args: [],
+      skip_permissions_args: [],
+      description: '',
+    },
+  ]);
+  dispose = render(() => <NewTaskPanel open onClose={vi.fn()} />, host);
+  openAdvanced();
+  expect(host.textContent).not.toContain('Browser access');
 });
 
 it('leaves the agent args alone while the model stays on its default', async () => {
@@ -1450,7 +1705,7 @@ it('asks for no prompt when teleporting a web session link', async () => {
     // The teleported session already has its conversation; a prompt would never be sent.
     expect(host.querySelector('textarea')?.hidden).toBe(true);
     expect(submit?.textContent).toContain('Teleport');
-    expect(submit?.textContent).not.toContain('Create Task');
+    expect(submit?.textContent).not.toContain('Create task');
     expect(host.textContent).not.toContain('Prompt (optional)');
     // The submit button already teleports; a second cloud action would compete with it.
     expect(host.textContent).not.toContain('Teleport from cloud');

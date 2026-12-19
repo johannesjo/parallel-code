@@ -15,16 +15,27 @@ import type {
   ChatItem,
 } from '../../../electron/shared/agent-chat-types';
 import { errMessage, warn } from '../../lib/log';
-import { CheckIcon, CopyIcon } from '../icons';
+import { openImageLightbox } from '../../lib/lightbox';
+import { appMessageLabel } from '../../lib/project-chat-app-messages';
+import { CheckIcon, ChevronRightIcon, CopyIcon } from '../icons';
 import { ActivityGroup, CommandOutput, type ActivityActions } from './ActivityGroup';
 import { createChatMarkdown } from './chat-markdown';
+import { messageTime, turnLength } from './chat-time';
 import { createReveal } from './create-reveal';
 
 type TranscriptProps = ActivityActions & {
   state: AgentChatState;
   /** The user's message while the agent has yet to confirm it. */
   pending?: { text: string; images: ChatImage[] };
+  /** Replaces the default invitation shown before the first message. */
+  empty?: ChatEmptyState;
 };
+
+/** What an empty conversation invites the user to do. */
+export interface ChatEmptyState {
+  title: string;
+  text: string;
+}
 
 function CopyButton(props: { text: string; label?: string }) {
   const [copied, setCopied] = createSignal(false);
@@ -52,6 +63,23 @@ function CopyButton(props: { text: string; label?: string }) {
   );
 }
 
+/** A message the app sent, such as task reports: one line the reader can open. */
+function AppMessage(props: { item: ChatItem; label: string }) {
+  return (
+    <div data-chat-id={props.item.id} class="chat-app-message">
+      <details>
+        <summary>
+          <span class="chat-activity-chevron" aria-hidden="true">
+            <ChevronRightIcon size={14} />
+          </span>
+          {props.label}
+        </summary>
+        <pre>{props.item.text}</pre>
+      </details>
+    </div>
+  );
+}
+
 function UserMessage(props: { item: ChatItem; sending?: boolean }) {
   return (
     <div
@@ -60,16 +88,35 @@ function UserMessage(props: { item: ChatItem; sending?: boolean }) {
       classList={{ 'chat-user-sending': props.sending }}
       aria-busy={props.sending}
     >
-      <span class="chat-speaker">{props.sending ? 'You · Sending…' : 'You'}</span>
+      <span class="chat-speaker">
+        {props.sending ? 'You · Sending…' : 'You'}
+        <Show when={!props.sending && props.item.at}>
+          {(at) => (
+            <>
+              {' · '}
+              <time dateTime={new Date(at()).toISOString()} title={new Date(at()).toLocaleString()}>
+                {messageTime(at())}
+              </time>
+            </>
+          )}
+        </Show>
+      </span>
       <div class="chat-user-message">{props.item.text}</div>
       <For each={props.item.images}>
-        {(image) => (
-          <img
-            class="chat-image"
-            src={`data:${image.mediaType};base64,${image.data}`}
-            alt={image.name}
-          />
-        )}
+        {(image) => {
+          const src = `data:${image.mediaType};base64,${image.data}`;
+          return (
+            <button
+              type="button"
+              class="chat-image-open"
+              aria-label={`Enlarge ${image.name}`}
+              title={`Enlarge ${image.name}`}
+              onClick={(e) => openImageLightbox(src, image.name, e.currentTarget)}
+            >
+              <img class="chat-image" src={src} alt={image.name} />
+            </button>
+          );
+        }}
       </For>
       <Show when={!props.sending}>
         <div class="chat-message-actions">
@@ -122,8 +169,8 @@ function AssistantMessage(props: { item: ChatItem; streaming: boolean }) {
   );
   const html = createChatMarkdown(text, () => props.streaming);
   let markdown!: HTMLDivElement;
-  // The sanitizer forbids buttons in agent markup, so code-block copy buttons are
-  // added to the rendered DOM. A block still streaming is incomplete; no button.
+  // The sanitizer forbids buttons in agent markup, so code-block copy buttons and
+  // image openers are added to the rendered DOM. A block still streaming is incomplete; no button.
   createEffect(() => {
     html();
     if (props.streaming) return;
@@ -138,6 +185,20 @@ function AssistantMessage(props: { item: ChatItem; streaming: boolean }) {
       // The HTML can stay while streaming flips, so unwrap rather than wrap twice.
       onCleanup(() => wrapper.replaceWith(pre));
     }
+    // An image inside a link keeps the link's click.
+    for (const image of markdown.querySelectorAll('img:not(a img)')) {
+      if (!(image instanceof HTMLImageElement)) continue;
+      const label = image.alt || 'image';
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'chat-image-open';
+      open.setAttribute('aria-label', `Enlarge ${label}`);
+      open.title = `Enlarge ${label}`;
+      open.addEventListener('click', () => openImageLightbox(image.src, image.alt, open));
+      image.replaceWith(open);
+      open.append(image);
+      onCleanup(() => open.replaceWith(image));
+    }
   });
   return (
     <div data-chat-id={props.item.id} class="chat-answer">
@@ -145,6 +206,9 @@ function AssistantMessage(props: { item: ChatItem; streaming: boolean }) {
       <div ref={markdown} class="plan-markdown chat-markdown" innerHTML={html()} />
       <Show when={!props.streaming}>
         <div class="chat-message-actions">
+          <Show when={props.item.tookMs !== undefined}>
+            <span class="chat-took">Worked for {turnLength(props.item.tookMs ?? 0)}</span>
+          </Show>
           <CopyButton text={props.item.text} />
         </div>
       </Show>
@@ -159,21 +223,73 @@ function publishedTour(item: ChatItem) {
   );
 }
 
-/** Consecutive tool items render as one group, headed by the first of them. */
+/** Narration is one short line ("Let me check…"). Agents also answer first and
+ *  then check something before their closing words; that answer has paragraphs
+ *  or lists, or runs long, and must stay visible. */
+const NARRATION_MAX = 200;
+function isNarration(text: string) {
+  return text.length <= NARRATION_MAX && !text.trim().includes('\n');
+}
+
+/** Tool calls, and the thinking between them, which would otherwise split a run. */
+const runKind = (item: ChatItem | undefined) => item?.kind === 'tool' || item?.kind === 'thinking';
+
+/** Whether `items[index]` belongs to a run of tool calls. In a quiet chat, so does
+ *  narration that leads into a call when the agent says more later in the turn.
+ *  The turn's last message stays, even when bookkeeping calls (publishing a card,
+ *  requesting finish) follow it. */
+function inRun(items: readonly ChatItem[], index: number, quiet: boolean | undefined) {
+  const item = items[index];
+  if (runKind(item)) return true;
+  if (!quiet || item?.kind !== 'assistant' || !runKind(items[index + 1])) return false;
+  if (!isNarration(item.text)) return false;
+  // The turn ends at the next thing the user did.
+  for (let i = index + 2; i < items.length; i++) {
+    if (items[i].kind === 'assistant') return true;
+    if (!runKind(items[i])) return false;
+  }
+  return false;
+}
+
+/** Whether a request holds up one of `run`'s calls. A request naming no call the
+ *  transcript shows (or none at all) could hold up any running call. */
+function waitsOn(state: AgentChatState, run: readonly ChatItem[]) {
+  return state.requests.some(
+    ({ callId }) =>
+      !callId ||
+      run.some((item) => item.id === callId) ||
+      !state.items.some((item) => item.id === callId),
+  );
+}
+
+/** Consecutive run items render as one group at the run's first tool call, so the
+ *  group stays mounted (and its calls open) when narration before that call joins
+ *  the run later. Such narration renders nothing itself; it sits just above. */
 function TranscriptEntry(
   props: TranscriptProps & { item: ChatItem; index: number; latestTour?: ChatItem },
 ) {
   const items = () => props.state.items;
+  const quiet = () => props.quiet;
   // Memos, so that a frame appending one item re-runs only what that item changes:
   // every entry reads the item list, but few of their answers move.
-  const startsRun = createMemo(
-    () => props.index === 0 || items()[props.index - 1]?.kind !== 'tool',
-  );
+  const member = createMemo(() => inRun(items(), props.index, quiet()));
+  const headsRun = createMemo(() => {
+    if (!runKind(props.item)) return false;
+    const before = props.index - 1;
+    if (before < 0 || !inRun(items(), before, quiet())) return true;
+    // Narration only joins a run right before a call, so one item back decides.
+    return (
+      items()[before].kind === 'assistant' && (before === 0 || !inRun(items(), before - 1, quiet()))
+    );
+  });
   const run = createMemo(
     () => {
       const members: ChatItem[] = [];
-      if (!startsRun()) return members;
-      for (let i = props.index; i < items().length && items()[i].kind === 'tool'; i++)
+      if (!headsRun()) return members;
+      const lead = items()[props.index - 1];
+      if (lead?.kind === 'assistant' && inRun(items(), props.index - 1, quiet()))
+        members.push(lead);
+      for (let i = props.index; i < items().length && inRun(items(), i, quiet()); i++)
         members.push(items()[i]);
       return members;
     },
@@ -186,20 +302,27 @@ function TranscriptEntry(
   );
   return (
     <Switch>
+      <Match when={props.item.kind === 'user' && appMessageLabel(props.item.text)}>
+        {(label) => <AppMessage item={props.item} label={label()} />}
+      </Match>
       <Match when={props.item.kind === 'user'}>
         <UserMessage item={props.item} />
       </Match>
       <Match when={props.item.kind === 'shell'}>
         <ShellMessage item={props.item} />
       </Match>
-      <Match when={props.item.kind === 'assistant'}>
+      <Match when={props.item.kind === 'assistant' && !member()}>
         <AssistantMessage item={props.item} streaming={streaming()} />
       </Match>
-      <Match when={props.item.kind === 'tool' && startsRun()}>
+      <Match when={headsRun()}>
         <ActivityGroup
           items={run()}
           onReview={props.onReview}
           onOpenFile={props.onOpenFile}
+          canOpenFile={props.canOpenFile}
+          threadsIn={props.threadsIn}
+          quiet={props.quiet}
+          waiting={waitsOn(props.state, run())}
           // Only the newest tour is held, so only the run that published it opens it.
           onOpenTour={
             props.latestTour && run().includes(props.latestTour) ? props.onOpenTour : undefined
@@ -220,10 +343,10 @@ export function Transcript(props: TranscriptProps) {
         when={props.state.items.length || props.pending}
         fallback={
           <div class="chat-empty">
-            <strong>What would you like to work on?</strong>
+            <strong>{props.empty?.title ?? 'What would you like to work on?'}</strong>
             <p>
-              Describe a change or ask about the code. Type @ or drop files to reference them; paste
-              or drop images.
+              {props.empty?.text ??
+                'Describe a change or ask about the code. Type @ or drop files to reference them; paste or drop images.'}
             </p>
           </div>
         }

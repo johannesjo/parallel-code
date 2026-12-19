@@ -8,7 +8,8 @@ vi.mock('mermaid', () => ({
     initialize: vi.fn(),
     render: async (id: string, source: string) => {
       rendered.push(source);
-      return { svg: `<svg id="${id}"></svg>` };
+      // Like Mermaid, ids inside the drawing (arrow markers, styles) start with the diagram's.
+      return { svg: `<svg id="${id}"><marker id="${id}_pointEnd"></marker></svg>` };
     },
   },
 }));
@@ -67,17 +68,52 @@ describe('renderMermaidIn', () => {
 
     enlarge?.click();
 
-    const lightbox = document.getElementById('mermaid-lightbox');
+    const lightbox = document.getElementById('lightbox');
     expect(lightbox?.getAttribute('role')).toBe('dialog');
-    expect(lightbox?.querySelector('.mermaid-lightbox-body svg')).not.toBeNull();
-    expect(lightbox?.querySelector<SVGElement>('.mermaid-lightbox-body svg')?.style.width).toBe(
-      '100%',
-    );
+    expect(lightbox?.querySelector('.lightbox-body svg')).not.toBeNull();
+    expect(lightbox?.querySelector<SVGElement>('.lightbox-body svg')?.style.width).toBe('100%');
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
 
-    expect(document.getElementById('mermaid-lightbox')).toBeNull();
+    expect(document.getElementById('lightbox')).toBeNull();
     expect(document.activeElement).toBe(enlarge);
+  });
+
+  it('shows an unchanged diagram again at once when its document re-renders', async () => {
+    rendered.length = 0;
+    const placeholder = '<div class="mermaid-block" data-mermaid="graph LR; Keep---Me">x</div>';
+    const first = host(placeholder);
+    renderMermaidIn(first, 'rerender');
+    await waitFor(() => first.querySelector('.mermaid-block.mermaid-rendered'));
+
+    // A document change rebuilds every block, so the same diagram arrives as a new placeholder.
+    const second = host(placeholder);
+    renderMermaidIn(second, 'rerender');
+
+    const block = second.querySelector('.mermaid-block');
+    expect(block?.classList.contains('mermaid-rendered')).toBe(true);
+    expect(block?.querySelector('svg')).not.toBeNull();
+    expect(block?.querySelector('button.mermaid-enlarge')).not.toBeNull();
+    expect(rendered).toEqual(['graph LR; Keep---Me']);
+  });
+
+  it('gives each copy of a reused diagram its own ids', async () => {
+    rendered.length = 0;
+    const placeholder = '<div class="mermaid-block" data-mermaid="graph LR; Twice---Shown">x</div>';
+    const first = host(placeholder);
+    renderMermaidIn(first, 'twice');
+    const firstSvg = await waitFor(() => first.querySelector('svg'));
+
+    // The same document open in two panels: an arrow pointing at a duplicate id
+    // draws the first copy's marker, which is invisible when that panel is hidden.
+    const second = host(placeholder);
+    renderMermaidIn(second, 'twice');
+    const secondSvg = second.querySelector('svg');
+
+    expect(secondSvg?.id).toBeTruthy();
+    expect(secondSvg?.id).not.toBe(firstSvg.id);
+    expect(second.querySelector('marker')?.id).toBe(`${secondSvg?.id}_pointEnd`);
+    expect(rendered).toEqual(['graph LR; Twice---Shown']);
   });
 
   it('leaves an empty placeholder alone', async () => {

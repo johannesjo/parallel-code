@@ -38,7 +38,7 @@ afterAll(() => {
  * Local main adds guide.md unpushed; origin gets its own guide.md. The task
  * worktree branches from `from`, origin/main by default.
  */
-function fixture(from = 'origin/main') {
+function fixture(from = 'origin/main', guide = 'guide.md') {
   const dir = fs.mkdtempSync(path.join(base, 'case-'));
   const origin = path.join(dir, 'origin.git');
   const root = path.join(dir, 'repo');
@@ -53,10 +53,10 @@ function fixture(from = 'origin/main') {
 
   run(dir, ['clone', origin, other]);
   configure(other);
-  commit(other, 'guide.md', 'guide\nupstream wording\n', 'fix: something else, guide included');
+  commit(other, guide, 'guide\nupstream wording\n', 'fix: something else, guide included');
   run(other, ['push', 'origin', 'main']);
 
-  commit(root, 'guide.md', 'guide\nlocal wording\n', 'docs: add guide');
+  commit(root, guide, 'guide\nlocal wording\n', 'docs: add guide');
   run(root, ['fetch', 'origin']);
 
   const worktree = path.join(root, '.worktrees', 'task');
@@ -64,6 +64,13 @@ function fixture(from = 'origin/main') {
   commit(worktree, 'work.txt', 'work\n', 'work');
   return { root, worktree };
 }
+
+it('names a differing file with accents as merge-tree does, unquoted', async () => {
+  const { root, worktree } = fixture('origin/main', 'café.md');
+  const status = await checkMergeStatus(worktree, 'main', root);
+  expect(status.conflicting_files).toEqual(['café.md']);
+  expect(status.base_upstream?.differing_files).toEqual(['café.md']);
+});
 
 it('reports local base commits the upstream and the task lack', async () => {
   const { root, worktree } = fixture();

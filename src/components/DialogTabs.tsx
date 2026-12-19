@@ -44,6 +44,7 @@ export function DialogTabs<T extends string>(props: DialogTabsProps<T>) {
           const selected = () => props.active === tab.id;
           return (
             <button
+              class="text-btn"
               role="tab"
               type="button"
               id={dialogTabId(props.idPrefix, tab.id)}
