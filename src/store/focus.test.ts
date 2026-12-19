@@ -591,6 +591,28 @@ describe('collapsed-section grid invariants', () => {
       }
     });
   });
+
+  // The hidden side column returns before any section flag is read, so its
+  // grid is the left column alone, whatever is collapsed behind it.
+  describe('split layout with the side column hidden', () => {
+    beforeEach(() => {
+      setTask('task-1', { shellAgentIds: ['shell-1'] });
+      mockStore.taskSplitMode['task-1'] = true;
+      mockStore.taskSideCollapsed = true;
+    });
+
+    describe.each(collapseCombos)('collapsed: $label', ({ collapsed }) => {
+      it('keeps the keyboard spine in the grid', () => {
+        setCollapsed(collapsed);
+        const flat = buildMainGrid('task-1').flat();
+        expect(flat).toContain('title');
+        expect(flat.some((cell) => isAiTerminalPanel(cell))).toBe(true);
+        if (mockStore.showPromptInput) expect(flat).toContain('prompt');
+        // None of the side column is on screen, so none of it is a target.
+        expect(flat.filter((cell) => isSideColumnPanel(cell))).toEqual([]);
+      });
+    });
+  });
 });
 
 describe('isSideColumnPanel', () => {
