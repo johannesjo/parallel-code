@@ -51,6 +51,28 @@ it('forwards the captured text to the named recipient without reclaiming focus',
   expect(onSend).toHaveBeenCalledWith('Selected finding', 'codex');
   expect(onClose).toHaveBeenCalledWith(false);
 });
+it('starts a new task with the captured selection without reclaiming focus', () => {
+  const onNewTaskFromSelection = vi.fn();
+  const onClose = vi.fn();
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => (
+      <TerminalSelectionMenu
+        x={20}
+        y={30}
+        text="Selected follow-up"
+        recipients={[]}
+        onNewTaskFromSelection={onNewTaskFromSelection}
+        onClose={onClose}
+      />
+    ),
+    host,
+  );
+  button('New task from selection…').click();
+  expect(onNewTaskFromSelection).toHaveBeenCalledWith('Selected follow-up');
+  expect(onClose).toHaveBeenCalledWith(false);
+});
 it('offers another agent when none exists and a second opinion when no text is selected', () => {
   const { onSend } = mount('Proposal', []);
   button('Ask another agent…').click();
