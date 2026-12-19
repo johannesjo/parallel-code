@@ -6,6 +6,10 @@ import { isHiddenAgentTaskId } from '../documents/task-id';
 import { stripAnsi } from '../../electron/shared/prompt-detect';
 import { extraFolderArgs } from './extra-folders';
 
+function isOmhCommand(command: string): boolean {
+  return /(?:^|[\\/])omh(?:\.exe)?$/i.test(command);
+}
+
 function isCodexCommand(command: string): boolean {
   return command.split('/').pop()?.includes('codex') === true;
 }
@@ -228,7 +232,10 @@ export function buildTaskAgentArgs(
     // reading the field directly downgrades an explicit opt-in to a launch
     // that prompts on every tool call.
     ...(task.skipPermissions ? resolveSkipPermissionsArgs(agentDef) : []),
-    ...(task.mcpLaunchArgs ?? legacyMcpConfigArgs(agentDef.command, task.mcpConfigPath)),
+    // OMH auxiliary terminals do not accept the task coordinator's MCP flags.
+    ...(isOmhCommand(agentDef.command)
+      ? []
+      : (task.mcpLaunchArgs ?? legacyMcpConfigArgs(agentDef.command, task.mcpConfigPath))),
   ];
 }
 
@@ -294,9 +301,10 @@ export function taskAgentOpensSessionPicker(
 ): boolean {
   const [agentDef, , resumed] = launch;
   if (!resumed) return false;
+  const executable = agentDef.command.split('/').pop();
   const selector = isCodexCommand(agentDef.command)
     ? 'resume'
-    : agentDef.command.split('/').pop() === 'claude'
+    : executable === 'claude' || isOmhCommand(agentDef.command)
       ? '--resume'
       : undefined;
   const configuredArgs = agentDef.resume_args?.length ? agentDef.resume_args : agentDef.args;

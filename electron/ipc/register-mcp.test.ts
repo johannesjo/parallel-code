@@ -320,6 +320,18 @@ const VALID_ARGS = {
 };
 
 describe('Layer 4 — StartMCPServer input validation', () => {
+  it('rejects automatic OMH coordinator setup before filesystem work', () => {
+    const writeFileSpy = vi.spyOn(fs, 'writeFileSync');
+    const copyFileSpy = vi.spyOn(fs, 'copyFileSync');
+    for (const agentCommand of ['omh', '/tools with spaces/omh', 'C:\\tools\\omh.exe']) {
+      expect(() => validateStartMCPServerArgs({ ...VALID_ARGS, agentCommand })).toThrow(
+        /Oh My Hermes.*coordinator/,
+      );
+    }
+    expect(writeFileSpy).not.toHaveBeenCalled();
+    expect(copyFileSpy).not.toHaveBeenCalled();
+  });
+
   it('accepts valid args without throwing', () => {
     expect(() => validateStartMCPServerArgs(VALID_ARGS)).not.toThrow();
   });
