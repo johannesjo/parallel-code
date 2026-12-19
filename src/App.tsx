@@ -64,6 +64,7 @@ import { HtmlPageViewer } from './components/HtmlPageViewer';
 import { IdeaDialog, toggleIdeaDialog } from './components/IdeaDialog';
 import { PromptPeek } from './components/PromptPeek';
 import { syncAttentionBadge } from './lib/attention-badge';
+import { SnoozeUntilTaskDialog } from './components/SnoozeUntilTaskDialog';
 import { TaskSwitcher } from './components/TaskSwitcher';
 import { SettingsDialog } from './components/SettingsDialog';
 import { WindowTitleBar } from './components/WindowTitleBar';
@@ -1232,6 +1233,7 @@ function App() {
         <PromptPeek />
         <HelpDialog open={store.showHelpDialog} onClose={() => toggleHelpDialog(false)} />
         <TaskCycleList />
+        <SnoozeUntilTaskDialog />
         <TaskSwitcher
           open={taskSwitcherOpen()}
           onClose={() => setTaskSwitcherOpen(false)}

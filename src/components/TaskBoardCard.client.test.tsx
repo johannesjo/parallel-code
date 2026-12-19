@@ -134,7 +134,7 @@ it('keeps the open menu in place while other tasks update', () => {
   rightClick();
   const mode = menuItem('Snooze · keep running');
   mode?.click();
-  const item = menuItem('Ship sync');
+  const item = menuItem('Until a task is done…');
   expect(item).toBeDefined();
   setPrChecks('two', { ...failingChecks });
   // The submenu renders from the entry it opened with; a rebuild shows on the top level.

@@ -410,6 +410,7 @@ it('offers running snooze presets directly in a submenu without a dialog', () =>
     ),
   ).toEqual([
     'Until new activity',
+    'Until a task is done…',
     '15 minutes',
     '30 minutes',
     '1 hour',
@@ -424,6 +425,19 @@ it('offers running snooze presets directly in a submenu without a dialog', () =>
   expect(store.tasks.one.collapsed).not.toBe(true);
   expect(isTaskBackgrounded('one')).toBe(true);
   expect(document.querySelector('[role="menu"]')).toBeNull();
+});
+
+it('disables waiting for a task when no other one is open', () => {
+  button('Later')?.click();
+  menuItem('Snooze · keep running')?.click();
+  expect(menuItem('Until a task is done…')?.disabled).toBe(true);
+  button('Later')?.click();
+
+  setStore('tasks', 'two', { ...task, id: 'two', name: 'Ship sync', branchName: 'two' });
+  setStore('taskOrder', ['one', 'two']);
+  button('Later')?.click();
+  menuItem('Snooze · keep running')?.click();
+  expect(menuItem('Until a task is done…')?.disabled).toBe(false);
 });
 
 it('offers longer presets for stopping agents while snoozed', async () => {
@@ -525,9 +539,7 @@ it('opens the submenu to the left and keeps it above the bottom edge when space 
   }
 });
 
-it('fits the submenu above the bottom edge, heading included', () => {
-  setStore('tasks', 'two', { ...task, id: 'two', name: 'Ship sync', branchName: 'two' });
-  setStore('taskOrder', ['one', 'two']);
+it('fits the whole submenu above the bottom edge', () => {
   button('Later')?.click();
   const mode = menuItem('Snooze · keep running');
   if (!mode) throw new Error('Missing snooze mode');
@@ -538,8 +550,8 @@ it('fits the submenu above the bottom edge, heading included', () => {
     const submenu = document.querySelector<HTMLElement>(
       '[role="menu"][aria-label="Snooze · keep running"]',
     );
-    // 9 entries of 27px, one 22px heading and 10px padding, 12px from the edge.
-    expect(submenu?.style.top).toBe(`${window.innerHeight - 12 - (9 * 27 + 22 + 10)}px`);
+    // 9 entries of 27px and 10px padding, 12px from the edge.
+    expect(submenu?.style.top).toBe(`${window.innerHeight - 12 - (9 * 27 + 10)}px`);
   } finally {
     rect.mockRestore();
   }

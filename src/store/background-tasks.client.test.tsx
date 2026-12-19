@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
+import { SnoozeUntilTaskDialog } from '../components/SnoozeUntilTaskDialog';
 import { TaskActions } from '../components/TaskActions';
 import { TaskRoutineBadges } from '../components/TaskHeaderBadges';
 import { store, setStore } from './core';
@@ -1106,6 +1107,7 @@ describe('snooze until another task is done', () => {
             pushSuccess={false}
           />
           <TaskRoutineBadges task={store.tasks.one} />
+          <SnoozeUntilTaskDialog />
         </>
       ),
       container,
@@ -1117,11 +1119,11 @@ describe('snooze until another task is done', () => {
     try {
       container.querySelector<HTMLButtonElement>('button[aria-label="Later"]')?.click();
       menuItem('Snooze · keep running')?.click();
-      expect(
-        document.querySelector('.chat-menu-group')?.textContent,
-        'the waited tasks are listed under their own heading',
-      ).toBe('Until task is done');
-      menuItem('three')?.click();
+      expect(menuItem('three'), 'tasks are picked in a dialog, not listed here').toBeUndefined();
+      menuItem('Until a task is done…')?.click();
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((option) => option.textContent?.includes('three'))
+        ?.click();
       expect(getTaskSnoozedUntilTaskId('one')).toBe('three');
       expect(container.textContent).toContain('Snoozed until “three” is done');
     } finally {

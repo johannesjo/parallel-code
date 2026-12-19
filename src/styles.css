@@ -5239,6 +5239,34 @@ html[data-look='islands-light'] .window-title-icon {
   font-size: 11px;
 }
 
+.task-switcher-detail .project-swatch {
+  margin-right: 6px;
+}
+
+.task-switcher-detail .project-swatch-icon {
+  vertical-align: -2px;
+}
+
+.snooze-until-task-intro {
+  padding: 4px 8px;
+}
+
+.snooze-until-task-intro h2 {
+  margin: 0;
+  overflow: hidden;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.snooze-until-task-intro p {
+  margin: 4px 0 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
 /* Held Ctrl+Tab list. Placed and dimmed like the Cmd+K switcher, but it never
    takes focus: the keys keep going to the shortcut handlers. */
 .task-cycle-backdrop {
