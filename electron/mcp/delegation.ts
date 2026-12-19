@@ -29,6 +29,7 @@ import {
   type AgentPromptReadinessReason,
 } from './prompt-detect.js';
 import { canConfigureCanvasMcp } from './canvas-config.js';
+import { isKimiCommand, isAntigravityCommand } from './agent-args.js';
 import { validateBranchName } from './validation.js';
 import { isSessionId } from '../shared/session-record.js';
 import type { CreatedTaskDetail } from '../shared/created-tasks.js';
@@ -2087,6 +2088,11 @@ export class DelegationService {
         throw new DelegationError(
           'Merge first, then close this task to detach its children safely.',
         );
+      if (
+        task.parentTaskId &&
+        (isKimiCommand(task.agentCommand) || isAntigravityCommand(task.agentCommand))
+      )
+        await (await this.options.coordinator()).assertTaskDirectMergeAllowed(task.taskId);
     }
   }
 

@@ -95,6 +95,7 @@ import { modelProvider } from '../lib/agent-args';
 import { reviewerWithModel, withBrowserAccess } from '../lib/agent-handoff';
 import { extraFolderName, supportsExtraFolders } from '../lib/extra-folders';
 import { FeatureHint } from './FeatureHint';
+import { isAgentSupportedInMode } from '../../electron/shared/agent-support';
 import { BranchPrefixField } from './BranchPrefixField';
 import { BranchCombobox } from './BranchCombobox';
 import { ProjectSelect } from './ProjectSelect';
@@ -1011,6 +1012,8 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
       if (!baseBranch()) return 'Select a base branch';
     }
     if (branchPrefixConflict()) return 'Fix the branch name';
+    if (!isAgentSupportedInMode(selectedAgent()?.id, dockerMode()))
+      return 'Kimi Code requires Docker mode';
     return '';
   };
 
@@ -1031,6 +1034,10 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
     const agent = selectedAgent();
     if (!agent) {
       setError('Select an agent');
+      return;
+    }
+    if (!isAgentSupportedInMode(agent.id, dockerMode())) {
+      setError('Kimi Code requires Docker mode. Enable Docker isolation to start this agent.');
       return;
     }
 
@@ -1549,6 +1556,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
           <AgentSelector
             agents={store.availableAgents}
             selectedAgent={selectedAgent()}
+            dockerMode={dockerMode()}
             onSelect={setSelectedAgent}
             action={
               <Show when={modelChoice()}>
@@ -1564,7 +1572,13 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
               </Show>
             }
           />
-          <Show when={selectedAgent()?.available === false ? selectedAgent() : undefined}>
+          <Show
+            when={
+              selectedAgent()?.available === false && selectedAgent()?.id !== 'kimi'
+                ? selectedAgent()
+                : undefined
+            }
+          >
             {(agent) => (
               <InlineBanner color={theme.warning}>
                 <Show

@@ -1,3 +1,5 @@
+import { warn as logWarn } from '../../log.js';
+import { validateAutoDiscoveredMcpConfigState } from '../workspace-config.js';
 // Restoring a persisted sub-task after an app restart, and rewriting its MCP
 // config when its agent is relaunched.
 
@@ -43,6 +45,7 @@ export interface HydrateTaskOptions {
   landingSummary?: string;
   landedMetadata?: CoordinatedTask['landedMetadata'];
   mcpConfigPath?: string;
+  autoDiscoveredMcpConfig?: CoordinatedTask['autoDiscoveredMcpConfig'];
   agentCommand?: string;
   preambleFileExistedBefore?: boolean;
   initialPrompt?: string;
@@ -50,10 +53,7 @@ export interface HydrateTaskOptions {
   assignedPromptDelivered?: boolean;
 }
 
-export function hydrateTask(
-  c: CoordinatorInternals,
-  opts: HydrateTaskOptions,
-): { mcpLaunchArgs?: string[] } {
+export function hydrateTask(c: CoordinatorInternals, opts: HydrateTaskOptions) {
   const coordinatorState = c.coordinators.get(opts.coordinatorTaskId);
   if (!coordinatorState) {
     throw new Error(`coordinator ${opts.coordinatorTaskId} is not registered`);
@@ -71,14 +71,31 @@ export function hydrateTask(
   const existingTask = c.tasks.get(opts.id);
   if (existingTask) {
     if (!c.orchestrationEnabled) c.prompts.discardAutomatedPrompts(existingTask);
-    if (safeMcpConfigPath) existingTask.mcpConfigPath = safeMcpConfigPath;
+    const staged = { ...existingTask };
+    if (safeMcpConfigPath) staged.mcpConfigPath = safeMcpConfigPath;
+    const persisted = validateAutoDiscoveredMcpConfigState(
+      opts.autoDiscoveredMcpConfig,
+      staged.worktreePath,
+    );
+    if (
+      opts.autoDiscoveredMcpConfig !== undefined &&
+      !persisted &&
+      existingTask.autoDiscoveredMcpConfig
+    )
+      logWarn(
+        'coordinator.kimi_mcp',
+        'ignored invalid persisted Kimi MCP state; preserving live state',
+        { taskId: existingTask.id },
+      );
+    staged.autoDiscoveredMcpConfig = persisted ?? existingTask.autoDiscoveredMcpConfig;
     const mcpLaunchArgs = rewriteHydratedSubtaskMcpConfig(
       c,
-      existingTask,
+      staged,
       opts.coordinatorTaskId,
       safeMcpConfigPath ?? existingTask.mcpConfigPath,
       opts.agentCommand,
     );
+    Object.assign(existingTask, staged);
     // A renderer reload may have missed the publication event. Send the live
     // record back, rather than letting an older saved report replace it.
     notifyRenderer(c, IPC.MCP_TaskStateSync, {
@@ -92,7 +109,7 @@ export function hydrateTask(
       // Re-sends a collapse request a reloading renderer may have missed.
       ...(existingTask.archived ? { archived: true } : {}),
     });
-    return { mcpLaunchArgs };
+    return { mcpLaunchArgs, autoDiscoveredMcpConfig: existingTask.autoDiscoveredMcpConfig ?? null };
   }
 
   const completion = parseCompletionRecord(opts.completion);
@@ -140,6 +157,10 @@ export function hydrateTask(
     c.controlMap.set(task.id, 'human');
   }
 
+  task.autoDiscoveredMcpConfig = validateAutoDiscoveredMcpConfigState(
+    opts.autoDiscoveredMcpConfig,
+    task.worktreePath,
+  );
   task.mcpConfigPath = safeMcpConfigPath;
 
   // Set up output monitoring so wait_for_idle and idle detection work after restart.
@@ -166,7 +187,7 @@ export function hydrateTask(
     } catch {
       /* agent not yet spawned — onPtyEvent('spawn') will subscribe when it starts */
     }
-    return { mcpLaunchArgs };
+    return { mcpLaunchArgs, autoDiscoveredMcpConfig: task.autoDiscoveredMcpConfig ?? null };
   } catch (err) {
     // Clean up partial map entries so the agentId doesn't linger in state.
     clearAgentBuffers(c, agentId);
@@ -210,5 +231,6 @@ function rewriteHydratedSubtaskMcpConfig(
     c.sessionMcpProvider,
     mcpConfigPath,
     agentCommand,
+    c.tasks.get(task.id) !== task,
   );
 }

@@ -165,6 +165,7 @@ interface TerminalViewProps {
   handoffRecipients?: { id: string; label: string }[];
   taskId: string;
   agentId: string;
+  agentDefId?: string;
   /** False while this pane is hidden inside its task (an unselected tab).
    *  Task-level visibility (focus mode, tiling scroll) is read from the store. */
   visible?: boolean;
@@ -1400,6 +1401,7 @@ export function TerminalView(props: TerminalViewProps) {
       }>(IPC.SpawnAgent, {
         taskId,
         agentId,
+        agentDefId: props.agentDefId,
         command: props.command,
         canvasMcp:
           !!store.tasks[taskId] &&

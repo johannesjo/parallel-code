@@ -129,7 +129,7 @@ export class CoordinatorLanding {
     });
   }
 
-  private escalateLanding(task: CoordinatedTask, state: LandingState, reason: string): void {
+  escalateLanding(task: CoordinatedTask, state: LandingState, reason: string): void {
     task.landingState = state;
     task.landingReason = reason;
     this.syncLandingState(task);

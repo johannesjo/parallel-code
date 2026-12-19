@@ -1,4 +1,5 @@
-import type { VerificationRun } from '../ipc/shared-types.js';
+import type { AutoDiscoveredMcpConfigState, VerificationRun } from '../ipc/shared-types.js';
+export type { AutoDiscoveredMcpConfigState } from '../ipc/shared-types.js';
 import type { ActivityEvidence } from '../agent-hooks/status.js';
 import type { CompletionRecord, SubtaskVerification } from '../shared/completion-report.js';
 import type { CloseSuggestion } from '../shared/close-suggestion.js';
@@ -29,6 +30,8 @@ export interface CoordinatedTask {
   mcpConfigPath?: string; // path to per-task tmp config, deleted on cleanup
   /** agy reads `.agents/mcp_config.json` in the worktree, so token rewrites must reach it too. */
   antigravityWorkspaceMcp?: boolean;
+  autoDiscoveredMcpConfig?: AutoDiscoveredMcpConfigState;
+  agentCommand?: string;
   doneToken?: string; // per-task token; only the owning sub-task may call /done
   preambleFileExistedBefore?: boolean; // true if the preamble file existed before injection (even if empty)
   signalDoneAt?: Date; // set when sub-task explicitly calls signal_done

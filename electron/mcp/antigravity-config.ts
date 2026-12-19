@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { atomicWriteFileSync } from './atomic.js';
+import type { AutoDiscoveredMcpConfigState } from './types.js';
+import { ANTIGRAVITY_MCP_CONFIG, writeWorkspaceConfig } from './workspace-config.js';
 import type { ParallelCodeMcpConfig } from './agent-args.js';
 import { appendGitInfoExcludeBlock, isTrackedByGit } from '../ipc/git-exclude.js';
 
@@ -10,7 +11,7 @@ import { appendGitInfoExcludeBlock, isTrackedByGit } from '../ipc/git-exclude.js
  * but its MCP page names only global and plugin configs. If a release ignores this
  * file, `.agents/plugins/parallel-code/` (with a `plugin.json`) is the documented home.
  */
-export const ANTIGRAVITY_MCP_CONFIG = '.agents/mcp_config.json';
+export { ANTIGRAVITY_MCP_CONFIG };
 
 /** Creates the config's parent directory. A linked `.agents` could put the token in another checkout. */
 function ensureAntigravityConfigDir(workspace: string): void {
@@ -43,20 +44,12 @@ export function prepareAntigravityConfigDir(workspace: string): void {
   excludeAntigravityConfig(workspace);
 }
 
-function readServers(file: string): Record<string, unknown> {
-  if (!fs.existsSync(file)) return {};
-  const content = JSON.parse(fs.readFileSync(file, 'utf8')) as { mcpServers?: unknown };
-  const servers = content.mcpServers;
-  return servers && typeof servers === 'object' ? (servers as Record<string, unknown>) : {};
-}
-
-/**
- * Gives a sub-task's agy session the Parallel Code server. A child's worktree is its own,
- * so the file is merged in place and goes with the worktree; nothing is restored.
- */
-export function writeAntigravityMcpConfig(workspace: string, config: ParallelCodeMcpConfig): void {
-  prepareAntigravityConfigDir(workspace);
-  const file = path.join(workspace, ANTIGRAVITY_MCP_CONFIG);
-  const mcpServers = { ...readServers(file), ...config.mcpServers };
-  atomicWriteFileSync(file, JSON.stringify({ mcpServers }, null, 2), { mode: 0o600 });
+export function writeAntigravityMcpConfig(
+  workspace: string,
+  config: ParallelCodeMcpConfig,
+  previous?: AutoDiscoveredMcpConfigState,
+) {
+  const task = { worktreePath: workspace, autoDiscoveredMcpConfig: previous };
+  writeWorkspaceConfig(task, config, true);
+  return task.autoDiscoveredMcpConfig;
 }
