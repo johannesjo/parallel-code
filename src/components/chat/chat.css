@@ -842,6 +842,13 @@
   cursor: pointer;
 }
 
+/* Browsers keep a closed fold's body laid out on demand. A selection that crosses closed
+   folds then lays out and walks all their hidden output on every mouse move, which froze
+   the window; a body that is not rendered at all costs nothing. */
+.chat-transcript details:not([open])::details-content {
+  display: none;
+}
+
 /* Keep completed turns mounted: search, selections, and disclosure state belong
    to the reader, even while the next turn streams. */
 .chat-transcript {
