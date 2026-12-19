@@ -148,28 +148,28 @@ export function FinishRequestCard(props: { task: Task }) {
   return (
     <Show when={request()}>
       {(req) => (
-        <section class="task-suggestions" aria-label="Finish request">
+        <section class="task-suggestions finish-requests" aria-label="Finish request">
           <article
             class="task-suggestion finish-request"
             aria-label={`${heading()}: ${props.task.branchName}`}
           >
-            {/* What is asked sits beside the buttons while the column has room. */}
-            <div class="finish-request-text">
-              <div class="finish-request-head">
-                <div class="task-suggestion-label">{heading()}</div>
-                <div
-                  class="task-suggestion-title"
-                  classList={{
-                    'finish-request-conflict': view()?.conflicts === true && !reworking(),
-                  }}
-                  role="status"
-                >
-                  <Show when={reworking()} fallback={view()?.text}>
-                    {agentName()} is working on this task again; it asks to finish again when done
-                  </Show>
-                  <Show when={req().userApproved}>{approvalNote()}</Show>
-                </div>
+            {/* Only the status sits beside the buttons; what follows has the card's full width. */}
+            <div class="finish-request-head">
+              <div class="task-suggestion-label">{heading()}</div>
+              <div
+                class="task-suggestion-title"
+                classList={{
+                  'finish-request-conflict': view()?.conflicts === true && !reworking(),
+                }}
+                role="status"
+              >
+                <Show when={reworking()} fallback={view()?.text}>
+                  {agentName()} is working on this task again; it asks to finish again when done
+                </Show>
+                <Show when={req().userApproved}>{approvalNote()}</Show>
               </div>
+            </div>
+            <div class="finish-request-details">
               {/* Right under the status: a failed merge is what the user needs to read next. */}
               <Show when={runtime().note}>
                 {(note) => (
