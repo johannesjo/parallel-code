@@ -13,6 +13,7 @@ import {
 import {
   discardFromOutbox,
   markProjectChatRendered,
+  outboxWaitsForDecision,
   projectChatOutbox,
 } from '../store/project-chat-send';
 import { taskProposals } from '../store/task-proposals';
@@ -94,7 +95,9 @@ export function ProjectChatTray(props: { projectId: string }) {
               <span>
                 {outboxWaitsForStart(props.projectId)
                   ? 'Waiting until Project chat runs again'
-                  : 'Waiting until Project chat is idle and its prompt box is empty'}
+                  : outboxWaitsForDecision(props.projectId)
+                    ? 'Waiting until you answer Project chat’s question'
+                    : 'Waiting until Project chat is idle and its prompt box is empty'}
               </span>
               <KeepRunningHint projectId={props.projectId} />
             </div>
