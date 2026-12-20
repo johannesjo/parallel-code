@@ -328,9 +328,10 @@ private fun <T> SelectField(
     enabled: Boolean,
     optionLeading: (@Composable (T) -> Unit)? = null,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    // Keyed on enabled, so a menu hidden by disabling it does not reopen by itself afterwards.
+    var expanded by remember(enabled) { mutableStateOf(false) }
     ExposedDropdownMenuBox(
-        expanded = expanded && enabled,
+        expanded = expanded,
         onExpandedChange = { if (enabled) expanded = it },
     ) {
         OutlinedTextField(
@@ -345,7 +346,7 @@ private fun <T> SelectField(
             } else {
                 null
             },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded && enabled) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             shape = MaterialTheme.shapes.large,
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = AppTheme.extra.inputBg,
@@ -357,7 +358,7 @@ private fun <T> SelectField(
                 .fillMaxWidth()
                 .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled),
         )
-        ExposedDropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
                 DropdownMenuItem(
                     text = {
