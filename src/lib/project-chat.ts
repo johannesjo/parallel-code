@@ -15,6 +15,8 @@ export interface ProjectChatSettings {
   keepRunning?: boolean;
   /** Tasks it creates wait as cards until the user starts them; on unless `false`. */
   confirmTasks?: boolean;
+  /** It answers a question that ends a task's turn when the answer is routine, and says so; off unless `true`. */
+  answerTaskQuestions?: boolean;
   /** The user hid the tray's offer to send task reports automatically. */
   autoSendHintHidden?: boolean;
   /** The user hid the tray's offer to keep Project chat running. */
@@ -34,6 +36,8 @@ const DEFAULTS: Readonly<Record<ProjectChatSetting, boolean>> = {
   keepRunning: true,
   // Project chat can start paid tasks on a phone message or a schedule, so it asks first.
   confirmTasks: true,
+  // Answering for the user is a judgement call it makes unseen, so the user opts in.
+  answerTaskQuestions: false,
   autoSendHintHidden: false,
   keepRunningHintHidden: false,
   confirmTasksHintHidden: false,

@@ -203,6 +203,27 @@ describe('sendToProjectChat', () => {
     expect(store.projects[0]?.projectChatOutbox).toBeUndefined();
   });
 
+  it('words task reports by the project’s setting for answering routine questions', () => {
+    setup();
+    setStore('projects', 0, 'projectChat', { answerTaskQuestions: true });
+    markProjectChatRendered('proj');
+    const report = {
+      key: 'task:a',
+      taskId: 'a',
+      name: 'Fix login',
+      event: 'turn-done',
+      at: '2026-12-08T10:00:00.000Z',
+      question: 'Should I also update the docs?',
+    } as const;
+    sendToProjectChat('proj', { kind: 'reports', reports: [report] });
+    expect(mocks.sendPrompt).toHaveBeenCalledWith(
+      CHAT,
+      CHAT,
+      expect.stringContaining('finished a turn with a question'),
+      { appPrompt: true },
+    );
+  });
+
   it('waits in the outbox until Project chat can take one, then sends one per turn', async () => {
     vi.useFakeTimers();
     setup();

@@ -201,6 +201,18 @@ describe('startFreshProjectChat', () => {
     expect(store.projects[0]?.projectChatOutbox?.map((item) => item.id)).toEqual(['s1']);
   });
 
+  it('words the carried reports by the project’s setting for answering routine questions', () => {
+    setStore('projects', 0, {
+      projectChat: { answerTaskQuestions: true },
+      projectChatReports: {
+        reports: [report('owned', 'waiting')],
+        createdAt: '2026-12-08T10:01:00.000Z',
+      },
+    });
+    startFreshProjectChat('proj');
+    expect(store.tasks[CHAT]?.initialPrompt).toContain('Never answer it yourself');
+  });
+
   it('changes nothing when refused', () => {
     setup({ promptDraft: 'half a thought' });
     expect(startFreshProjectChat('proj')).toMatch(/text in the prompt box/);

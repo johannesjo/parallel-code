@@ -182,6 +182,43 @@ describe('the watcher', () => {
     expect(staged()?.reports[0]?.summary).toBe('Login works again.');
   });
 
+  it('keeps the question a finished turn ends with, read from the whole reply', async () => {
+    Object.assign(lastMessage, {
+      text: `Fixed the login.\n${'More detail. '.repeat(40)}\n\nShould I also update the docs?`,
+      isReply: true,
+    });
+    setCardStates({ owned: 'idle' });
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    // The excerpt quotes the reply's opening; the question is its end.
+    expect(staged()?.reports[0]?.summary).not.toContain('docs');
+    expect(staged()?.reports[0]?.question).toBe('Should I also update the docs?');
+  });
+
+  it('records no question for a task waiting at a prompt, however its last reply ends', async () => {
+    Object.assign(lastMessage, { text: 'Run the migration now?', isReply: true });
+    setCardStates({ owned: 'needs_input' });
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    expect(staged()?.reports[0]).toMatchObject({ event: 'waiting' });
+    expect(staged()?.reports[0]).not.toHaveProperty('question');
+  });
+
+  it('lets Project chat answer the question only with the project’s setting on', async () => {
+    Object.assign(lastMessage, { text: 'Done. Should I also update the docs?', isReply: true });
+    setCardStates({ owned: 'idle' });
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    const reports = staged()?.reports ?? [];
+    editStagedReports('proj');
+    expect(store.tasks[CHAT]?.prefillPrompt).toContain('finished a turn and is idle');
+
+    setStore('projects', 0, 'projectChat', { autoSendReports: false, answerTaskQuestions: true });
+    setStore('projects', 0, 'projectChatReports', { reports, createdAt: new Date().toISOString() });
+    setStore('tasks', CHAT, 'prefillPrompt', undefined);
+    editStagedReports('proj');
+    expect(store.tasks[CHAT]?.prefillPrompt).toContain(
+      '“Task owned” (Working) finished a turn with a question: “Done. Should I also update the docs?”',
+    );
+  });
+
   // Project chat's own tasks are top-level: they never send a completion report.
   it("carries a top-level task's Bottom line verdict as its report", async () => {
     const verdict = { type: 'line' as const, text: 'Ready to merge. Retries now back off.' };
@@ -273,6 +310,29 @@ describe('the watcher', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(staged()).toBeUndefined();
     expect(outbox()).toMatchObject([{ kind: 'reports', reports: [{ event: 'turn-done' }] }]);
+  });
+
+  it('sends a finished turn’s question at once when Project chat may answer it', async () => {
+    Object.assign(lastMessage, { text: 'Done. Should I also update the docs?', isReply: true });
+    setStore('projects', 0, 'projectChat', { autoSendReports: true, answerTaskQuestions: true });
+    setCardStates('owned', 'idle');
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    expect(staged()).toBeUndefined();
+    expect(outbox()).toMatchObject([
+      {
+        kind: 'reports',
+        reports: [{ event: 'turn-done', question: 'Done. Should I also update the docs?' }],
+      },
+    ]);
+  });
+
+  it('holds a finished turn’s question like other routine reports with the setting off', async () => {
+    Object.assign(lastMessage, { text: 'Done. Should I also update the docs?', isReply: true });
+    setStore('projects', 0, 'projectChat', undefined);
+    setCardStates('owned', 'idle');
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    expect(staged()?.reports.map((r) => r.event)).toEqual(['turn-done']);
+    expect(outbox()).toEqual([]);
   });
 
   it('drops held routine reports of a task working again', async () => {

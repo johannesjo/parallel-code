@@ -14,7 +14,7 @@ import { setStore, store } from './core';
 import { createdTaskDetails } from './created-tasks';
 import { saveState } from './persistence';
 import { dismissStagedReports, stagedTaskReports } from './project-chat-reports';
-import { projectChatDelivering, takeOutboxReports } from './project-chat-send';
+import { projectChatDelivering, takeOutboxReports, taskReportsOptions } from './project-chat-send';
 import { taskProposals } from './task-proposals';
 
 /**
@@ -70,6 +70,7 @@ export function startFreshProjectChat(projectId: string, handoverNote?: string):
         return { title, ...(card !== undefined && { card }), ...(project && { project }) };
       }),
       reports,
+      reportsOptions: taskReportsOptions(projectId),
       handoverNote: handoverNote && cleanHandoverNote(handoverNote),
     });
     // One update: the prompt box's auto-send must first see the brief on the

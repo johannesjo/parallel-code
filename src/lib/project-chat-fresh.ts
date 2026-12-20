@@ -7,6 +7,7 @@ import {
   PROJECT_CHAT_OUTBOX_LIMITS,
   taskReportsText,
   type TaskReport,
+  type TaskReportsOptions,
 } from './project-chat-outbox';
 
 const STATES: Record<CreatedTaskDetail['state'], string> = {
@@ -101,6 +102,8 @@ export function freshProjectChatBrief(input: {
   tasks: readonly BriefTask[];
   proposals: readonly BriefProposal[];
   reports: readonly TaskReport[];
+  /** How the reports let Project chat act, from the project's settings. */
+  reportsOptions?: TaskReportsOptions;
   /** The previous session's note, already cleaned; absent when it wrote none. */
   handoverNote?: string;
 }): string {
@@ -124,7 +127,7 @@ export function freshProjectChatBrief(input: {
       'Tasks you proposed that still wait for the user to start or dismiss. Do not propose them again; list_created_tasks shows them until the user answers.',
       ...input.proposals.map(proposalLine),
     );
-  if (input.reports.length) lines.push('', taskReportsText(input.reports));
+  if (input.reports.length) lines.push('', taskReportsText(input.reports, input.reportsOptions));
   if (input.handoverNote) lines.push(...handoverSection(input.handoverNote));
   lines.push(
     '',

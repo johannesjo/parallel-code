@@ -68,6 +68,16 @@ describe('freshProjectChatBrief', () => {
     );
   });
 
+  it('words the reports by the project’s setting for answering routine questions', () => {
+    const brief = freshProjectChatBrief({
+      tasks: [],
+      proposals: [],
+      reports: [report],
+      reportsOptions: { answerQuestions: true },
+    });
+    expect(brief).toContain('Never answer it yourself: it may ask for permission');
+  });
+
   it('lists its proposals still waiting, so it does not propose them again', () => {
     const brief = freshProjectChatBrief({
       tasks: [],

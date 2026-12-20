@@ -19,6 +19,7 @@ import {
   mergeReports,
   PROJECT_CHAT_OUTBOX_LIMITS,
   replyExcerpt,
+  replyQuestion,
   taskReportsText,
   type StagedTaskReports,
   type TaskReport,
@@ -31,7 +32,11 @@ import { triggerFocus } from './focused-panel';
 import { showNotification } from './notification';
 import { projectChatSettingOn } from '../lib/project-chat';
 import { projectChatSettings } from './project-chat';
-import { PROJECT_CHAT_OUTBOX_FULL, sendToProjectChat } from './project-chat-send';
+import {
+  PROJECT_CHAT_OUTBOX_FULL,
+  sendToProjectChat,
+  taskReportsOptions,
+} from './project-chat-send';
 import { setPrefillPrompt } from './tasks';
 import type { Task } from './types';
 
@@ -109,6 +114,12 @@ function reportSummary(task: Task, event: TaskReportEvent): string {
   return text ? quotableText(text, PROJECT_CHAT_OUTBOX_LIMITS.summary) : '';
 }
 
+// Read from the whole reply: the excerpt quotes its opening, and a question comes last.
+function turnQuestion(task: Task): string {
+  const message = latestAgentMessage(task, { thisTurn: true });
+  return message.isReply ? replyQuestion(message.text) : '';
+}
+
 /** A task's report, with what the Board shows about it now. */
 export function taskReport(
   task: Task,
@@ -118,6 +129,7 @@ export function taskReport(
   const limits = PROJECT_CHAT_OUTBOX_LIMITS;
   const prUrl = taskPrUrl(task);
   const summary = reportSummary(task, event);
+  const question = event === 'turn-done' ? turnQuestion(task) : '';
   const looseEnds = task.finishItems?.items.length ?? 0;
   return {
     key: `task:${task.id}`,
@@ -128,6 +140,7 @@ export function taskReport(
     at,
     ...(prUrl?.startsWith('https://') && prUrl.length <= limits.prUrl && { prUrl }),
     ...(summary && { summary }),
+    ...(question && { question }),
     ...(looseEnds > 0 && { looseEnds }),
   };
 }
@@ -194,11 +207,15 @@ function deliverReports(projectId: string, reports: TaskReport[]): void {
   // Refreshed: a held report may be moot by now, its task working again.
   const merged = staged ? mergeReports(refreshReports(staged.reports), reports) : reports;
   const autoSend = autoSends(projectId);
+  // A question Project chat may answer is a decision: its task idles until answered.
+  const answers = taskReportsOptions(projectId).answerQuestions;
+  const decides = (report: TaskReport) =>
+    !ROUTINE_EVENTS.has(report.event) || Boolean(answers && report.question);
   // One stream: a batch staged before the setting was turned on goes with it. With
   // the outbox full, the batch stays staged in the tray, where the user sees it.
   if (
     autoSend &&
-    merged.some((report) => !ROUTINE_EVENTS.has(report.event)) &&
+    merged.some(decides) &&
     sendToProjectChat(projectId, { kind: 'reports', reports: merged }) !== 'full'
   ) {
     if (staged) setStaged(projectId, undefined);
@@ -273,7 +290,7 @@ export function editStagedReports(projectId: string): boolean {
   const task = store.tasks[kanbanAgentTaskId(projectId)];
   if (!staged || !task) return false;
   const draft = (task.prefillPrompt ?? task.promptDraft ?? '').trim();
-  const text = taskReportsText(staged.reports);
+  const text = taskReportsText(staged.reports, taskReportsOptions(projectId));
   setPrefillPrompt(task.id, draft ? `${draft}\n\n${text}` : text);
   setStaged(projectId, undefined);
   queueMicrotask(() => triggerFocus(`${task.id}:prompt`));

@@ -18,7 +18,9 @@ import {
   PROJECT_CHAT_OUTBOX_LIMITS,
   type ProjectChatOutboxItem,
   type TaskReport,
+  type TaskReportsOptions,
 } from '../lib/project-chat-outbox';
+import { projectChatSettingOn } from '../lib/project-chat';
 import { isAgentSuspended } from './agent-suspend';
 import { setStore, store } from './core';
 import { composerInputBlocker } from './delegation';
@@ -110,6 +112,12 @@ function projectIndex(projectId: string): number {
   return store.projects.findIndex((p) => p.id === projectId);
 }
 
+/** How Project chat may act on reports, read from the project's settings when the text is made. */
+export function taskReportsOptions(projectId: string): TaskReportsOptions {
+  const settings = store.projects.find((p) => p.id === projectId)?.projectChat;
+  return { answerQuestions: projectChatSettingOn(settings, 'answerTaskQuestions') };
+}
+
 export function projectChatOutbox(projectId: string): readonly ProjectChatOutboxItem[] {
   return store.projects.find((p) => p.id === projectId)?.projectChatOutbox ?? [];
 }
@@ -181,7 +189,9 @@ function flushProject(projectId: string): void {
   if (!agentId) return;
   delivering.set(projectId, item.id);
   // Reports are the app's own text; a scheduled prompt is the user's, sent as typed.
-  sendPrompt(taskId, agentId, outboxItemText(item), { appPrompt: item.kind === 'reports' })
+  sendPrompt(taskId, agentId, outboxItemText(item, taskReportsOptions(projectId)), {
+    appPrompt: item.kind === 'reports',
+  })
     .then(() => {
       retryAt.delete(projectId);
       discardFromOutbox(projectId, item.id);

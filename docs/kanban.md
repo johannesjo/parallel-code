@@ -231,9 +231,28 @@ running, and **Approve tasks before they start?** once Project chat has started
 a task on its own. Taking an offer ticks the setting again (and sends the
 waiting batch); its **×** hides that offer for the project.
 
-Task names and report summaries are written by the tasks' own agents. The app
-quotes them, strips control characters and marks the batch as reports to read,
-not instructions to follow.
+Task names, report summaries and quoted questions are written by the tasks'
+own agents. The app quotes them, strips control characters and marks the batch
+as reports to read, not instructions to follow.
+
+### Answering routine questions from tasks
+
+**Answer routine questions from tasks**, in the chat's **⋯** menu, is off by
+default. With it ticked, a task that finishes its turn with a question (its
+last reply ends in one) is reported with that question, and Project chat may
+answer it with a message to the task, when the task's assignment, its card on
+the plan or the project memory settles the answer. With **Send task reports
+automatically** on, such a report goes out at once, without the hold for
+routine reports. Project chat then writes in its own chat what it answered and
+why ("Answered “Fix login”: …, because …"), so you can correct it. A question
+that is uncertain, asks for permission, or affects scope, cost, data or
+anything outside the repository still comes to you. The app reads the reply
+from chat mode or from the agent's lifecycle hooks, as Claude Code reports it;
+a terminal agent without them is reported as before.
+
+A task waiting for an answer at a prompt is never answered this way: the
+prompt may ask for permission, and a message to the task waits until you
+answer it anyway.
 
 ### Keeping Project chat running
 

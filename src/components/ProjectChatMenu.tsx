@@ -86,6 +86,11 @@ export function ProjectChatMenu(props: { project: Project }) {
       'Keep Project chat running',
       'Starts it with the app and restarts it after it exits, so reports and scheduled prompts reach it while neither Plan nor the project page shows it',
     ),
+    setting(
+      'answerTaskQuestions',
+      'Answer routine questions from tasks',
+      'When a task it follows ends its turn with a question that the task’s assignment, its card or project memory settles, Project chat answers it and says so in its chat. Questions about scope, cost or data, requests for permission, and prompts a task waits at still come to you',
+    ),
     {
       label: 'Confirm tasks before they start',
       title:

@@ -41,6 +41,14 @@ describe('restoreProjectChatSettings', () => {
     expect(restoreProjectChatSettings(JSON.parse(JSON.stringify(hidden)))).toEqual(hidden);
   });
 
+  it('keeps answering routine questions only when the user turned it on, off by default', () => {
+    expect(projectChatSettingOn(undefined, 'answerTaskQuestions')).toBe(false);
+    expect(restoreProjectChatSettings({ answerTaskQuestions: true })).toEqual({
+      answerTaskQuestions: true,
+    });
+    expect(restoreProjectChatSettings({ answerTaskQuestions: false })).toBeUndefined();
+  });
+
   it('reads nothing from a missing or malformed value', () => {
     for (const value of [undefined, null, 'closed', 1, [], [true], {}, { closed: false }])
       expect(restoreProjectChatSettings(value)).toBeUndefined();
