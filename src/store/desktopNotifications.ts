@@ -31,6 +31,8 @@ type DesktopNotificationTask = Pick<
   | 'projectId'
   | 'createdByTaskId'
   | 'handedToTaskId'
+  | 'closingStatus'
+  | 'delegationPaused'
 >;
 type DesktopNotificationAgent = Pick<Agent, 'status'>;
 
@@ -55,7 +57,7 @@ export function hasRunningCoordinatedChild(
 
 /**
  * Whether Project chat relays this task's events to the user: it follows the
- * task, sends reports on its own, and its session is mounted and running, so a
+ * task, sends reports on its own, and its session is mounted, running and unpaused, so a
  * report reaches it instead of waiting in its outbox.
  */
 function projectChatRelays(
@@ -64,10 +66,13 @@ function projectChatRelays(
   agents: Readonly<Record<string, DesktopNotificationAgent | undefined>>,
 ): boolean {
   const chatId = kanbanAgentTaskId(task.projectId);
-  if (!coordinatorFollows(chatId, task) || !autoSends(task.projectId)) return false;
-  if (!projectChatRendered(task.projectId)) return false;
-  const agentId = tasks[chatId]?.agentIds[0];
-  return !!agentId && agents[agentId]?.status === 'running';
+  // Project chat stops hearing of a task once it is being closed.
+  if (task.closingStatus || !coordinatorFollows(chatId, task)) return false;
+  if (!autoSends(task.projectId) || !projectChatRendered(task.projectId)) return false;
+  const chat = tasks[chatId];
+  const agentId = chat?.agentIds[0];
+  // A paused Project chat keeps reports in its outbox until the user resumes it.
+  return !!agentId && agents[agentId]?.status === 'running' && !chat.delegationPaused;
 }
 
 export function shouldShowDesktopNotificationForTask(

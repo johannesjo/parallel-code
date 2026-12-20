@@ -149,10 +149,13 @@ describe('shouldShowDesktopNotificationForTask for tasks Project chat follows', 
       { id: 'proj', name: 'Acme', path: '/repo', color: '#fff', projectChat: { autoSendReports } },
     ]);
   }
-  function shown(taskId: string): Record<NotificationType, boolean> {
+  function shown(
+    taskId: string,
+    taskMap: Parameters<typeof shouldShowDesktopNotificationForTask>[2] = tasks,
+  ): Record<NotificationType, boolean> {
     const agents = { 'chat-agent': { status: chatStatus } };
     const show = (type: NotificationType) =>
-      shouldShowDesktopNotificationForTask(type, taskId, tasks, agents);
+      shouldShowDesktopNotificationForTask(type, taskId, taskMap, agents);
     return { ready: show('ready'), needs_input: show('needs_input'), error: show('error') };
   }
   const all = { ready: true, needs_input: true, error: true };
@@ -199,6 +202,27 @@ describe('shouldShowDesktopNotificationForTask for tasks Project chat follows', 
       expect(shown(taskId)).toEqual(all);
     },
   );
+
+  it('shows all for a followed task while Project chat is paused', () => {
+    setProject();
+    unmount = markProjectChatRendered('proj');
+    const paused = { ...tasks, [CHAT]: { ...tasks[CHAT], delegationPaused: true } };
+    expect(shown('created', paused)).toEqual(all);
+  });
+
+  it('shows all for a followed task being closed, which Project chat no longer hears of', () => {
+    setProject();
+    unmount = markProjectChatRendered('proj');
+    const closing = { ...tasks, created: { ...tasks.created, closingStatus: 'closing' as const } };
+    expect(shown('created', closing)).toEqual(all);
+  });
+
+  it('shows all for a followed task when the Project chat task is gone', () => {
+    setProject();
+    unmount = markProjectChatRendered('proj');
+    const { [CHAT]: _chat, ...withoutChat } = tasks;
+    expect(shown('created', withoutChat)).toEqual(all);
+  });
 
   it('shows all for a task Project chat does not follow', () => {
     setProject();
