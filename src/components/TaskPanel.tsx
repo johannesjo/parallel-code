@@ -420,17 +420,6 @@ function TaskPanelBody(props: TaskPanelProps) {
       subject: planTourSubject(props.task),
       content: props.task.planContent ?? '',
     });
-  /** The latest question an area tour was asked; its button reports on that tour. */
-  const [areaQuestion, setAreaQuestion] = createSignal('');
-  const openAreaTour = (question: string) => {
-    setAreaQuestion(question);
-    startOrOpenTour({
-      kind: 'area',
-      taskName: props.task.name,
-      worktreePath: props.task.worktreePath,
-      subject: question,
-    });
-  };
   const openFileTour = (filePath: string) =>
     startOrOpenTour({
       kind: 'file',
@@ -965,8 +954,6 @@ function TaskPanelBody(props: TaskPanelProps) {
       planTour={docTour.tour.controller}
       onPlanTour={openPlanTour}
       onAgentTour={openAgentTour}
-      areaQuestion={areaQuestion()}
-      onAreaTour={openAreaTour}
       collapsed={notesCollapsed()}
       onOpenChange={setNotesOpen}
     />

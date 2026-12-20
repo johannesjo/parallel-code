@@ -2731,6 +2731,12 @@ button {
   background: var(--task-panel-bg);
 }
 
+/* Add note can be alone in the bar; keep it at the right edge, where it stays
+   when a plan or tour button arrives beside it. */
+.notes-tour-footer .change-tour-segment {
+  margin-left: auto;
+}
+
 /* Secondary segments size to their label; only the tour action stretches. */
 .change-tour-row .change-tour-segment {
   flex: 0 0 auto;
