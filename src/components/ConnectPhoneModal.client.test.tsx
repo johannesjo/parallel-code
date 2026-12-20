@@ -18,6 +18,7 @@ vi.mock('../store/remote', () => ({
   refreshRemoteStatus: vi.fn(),
   setAutoStartRemoteAccess: vi.fn(),
   generatePairingPin: vi.fn(),
+  revokePairedPhone: vi.fn(),
 }));
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => undefined) }));
 vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn(async () => 'data:image/png;base64,') } }));
@@ -34,6 +35,7 @@ beforeEach(() => {
     tailscaleUrl: null,
     port: 7777,
     connectedClients: 0,
+    pairedPhones: [],
   });
   vi.mocked(generatePairingPin).mockImplementation(async () => ({
     pin: '123456',

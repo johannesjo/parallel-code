@@ -557,6 +557,19 @@ describe('paired token over WebSocket', () => {
     await closed;
   });
 
+  it('disconnects only the revoked phone and reports which phones are connected', async () => {
+    const revoked = await connectAndAuth(await pair());
+    const kept = await connectAndAuth(await pair());
+    await pair();
+    expect(srv.listPairedDevices().map((d) => d.connected)).toEqual([true, true, false]);
+    const closed = waitForClose(revoked);
+    srv.revokePairedDevice(srv.listPairedDevices()[0].id);
+    await closed;
+    expect(kept.readyState).toBe(WebSocket.OPEN);
+    expect(srv.listPairedDevices().map((d) => d.connected)).toEqual([true, false]);
+    kept.close();
+  });
+
   it('a paired token from a stopped server is refused (4001)', async () => {
     const paired = await pair();
     await stop();

@@ -87,6 +87,7 @@
   "GetRemoteStatus": "get_remote_status",
   "GetTailscaleState": "get_tailscale_state",
   "GeneratePairingPin": "generate_pairing_pin",
+  "RevokePairedPhone": "revoke_paired_phone",
   "Remote_GetProjectsRequest": "remote_get_projects_request",
   "Remote_CreateTaskRequest": "remote_create_task_request",
   "Remote_GetAgentsRequest": "remote_get_agents_request",

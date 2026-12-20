@@ -18,6 +18,7 @@ import {
   refreshRemoteStatus,
   setAutoStartRemoteAccess,
   generatePairingPin,
+  revokePairedPhone,
 } from '../store/remote';
 import { theme } from '../lib/theme';
 import { invoke } from '../lib/ipc';
@@ -25,6 +26,7 @@ import { IPC } from '../../electron/ipc/channels';
 import type { RemoteAccess } from '../store/types';
 import { CloseIcon, SyncIcon } from './icons';
 import { TailscaleHint } from './TailscaleHint';
+import { PairedPhonesList } from './PairedPhonesList';
 
 type NetworkMode = 'wifi' | 'tailscale';
 
@@ -620,6 +622,8 @@ export function ConnectPhoneModal(props: ConnectPhoneModalProps) {
           </Show>
         </div>
 
+        <PairedPhonesList phones={store.remoteAccess.pairedPhones} onRevoke={revokePairedPhone} />
+
         {/* Risks — collapsible, honest disclosure of what connecting exposes */}
         <div style={{ width: '100%' }}>
           <button
@@ -674,9 +678,13 @@ export function ConnectPhoneModal(props: ConnectPhoneModalProps) {
               </li>
               <li>
                 A paired phone can type into agents and create new tasks, which run code on this
-                computer, until you disconnect.
+                computer, until you revoke it or disconnect.
               </li>
-              <li>Disconnecting stops the server and revokes every connected and paired device.</li>
+              <li>
+                Revoke ends one paired phone's access and replaces the QR code, so phones that only
+                watch must scan it again. Disconnecting stops the server and revokes every connected
+                and paired device.
+              </li>
             </ul>
           </Show>
         </div>

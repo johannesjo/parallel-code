@@ -116,6 +116,7 @@ export const [store, setStore] = createStore<AppStore>({
     wifiUrl: null,
     tailscaleUrl: null,
     connectedClients: 0,
+    pairedPhones: [],
   },
   autoStartRemoteAccess: false,
   githubIssuesProjectId: null,
