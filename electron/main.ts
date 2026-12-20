@@ -25,6 +25,7 @@ import { removeAllCanvasConfigs } from './mcp/canvas-config.js';
 import { stopAllPlanWatchers } from './ipc/plans.js';
 import { stopAllDocumentWork } from './documents/register.js';
 import { stopVoice } from './voice/register.js';
+import { registerKeepAwakeHandlers, stopKeepAwake } from './keep-awake/register.js';
 import { verificationRunner } from './ipc/verify.js';
 import { IPC } from './ipc/channels.js';
 import { gateIpcHandlersOn, resolveLoginShellEnv } from './login-env.js';
@@ -178,6 +179,7 @@ function createWindow() {
   installIpcTracing(ipcMain);
   gateIpcHandlersOn(ipcMain, loginEnvReady);
   registerAllHandlers(mainWindow);
+  registerKeepAwakeHandlers();
   registerBrowserHandlers(mainWindow);
   // The renderer picks up the maximized state on mount (syncWindowMaximized);
   // this resize event fires before it is listening.
@@ -371,6 +373,7 @@ app.on('will-quit', () => {
   stopAllPlanWatchers();
   stopAllDocumentWork();
   stopVoice();
+  stopKeepAwake();
 });
 
 // "Keep them alive in the background" hides the window; without this the dock

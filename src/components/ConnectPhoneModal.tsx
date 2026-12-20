@@ -8,6 +8,7 @@ import {
   createMemo,
   untrack,
   createUniqueId,
+  onMount,
 } from 'solid-js';
 import { Dialog } from './Dialog';
 import { DialogCloseButton } from './DialogCloseButton';
@@ -27,6 +28,13 @@ import type { RemoteAccess } from '../store/types';
 import { CloseIcon, SyncIcon } from './icons';
 import { TailscaleHint } from './TailscaleHint';
 import { PairedPhonesList } from './PairedPhonesList';
+import {
+  KEEP_AWAKE_LABEL,
+  keepAwakeEnabled,
+  keepAwakeLoaded,
+  loadKeepAwake,
+  setKeepAwake,
+} from '../lib/keep-awake';
 
 type NetworkMode = 'wifi' | 'tailscale';
 
@@ -71,6 +79,7 @@ export function ConnectPhoneModal(props: ConnectPhoneModalProps) {
   const [pairingPin, setPairingPin] = createSignal<string | null>(null);
   const [pairingError, setPairingError] = createSignal<string | null>(null);
   const [showRisks, setShowRisks] = createSignal(false);
+  onMount(() => void loadKeepAwake());
   let disconnectRequested = false;
   let stopPolling: (() => void) | undefined;
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -544,6 +553,27 @@ export function ConnectPhoneModal(props: ConnectPhoneModalProps) {
             style={{ 'accent-color': theme.accent, cursor: 'pointer' }}
           />
           Start automatically on launch
+        </label>
+
+        {/* Keep awake — a sleeping computer pauses agents and drops the phone */}
+        <label
+          style={{
+            display: 'flex',
+            'align-items': 'center',
+            gap: '8px',
+            cursor: 'pointer',
+            'font-size': '13px',
+            color: theme.fgMuted,
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={keepAwakeEnabled()}
+            disabled={!keepAwakeLoaded()}
+            onChange={(e) => void setKeepAwake(e.currentTarget.checked)}
+            style={{ 'accent-color': theme.accent, cursor: 'pointer' }}
+          />
+          {KEEP_AWAKE_LABEL}
         </label>
 
         {/* Pair a device to create tasks */}

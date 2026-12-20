@@ -291,6 +291,8 @@ const ALLOWED_CHANNELS = new Set([
   'voice_remove',
   'voice_speak',
   'voice_transcribe',
+  'get_keep_awake',
+  'set_keep_awake',
   'library_record_snapshot',
   'library_list',
   'library_read',

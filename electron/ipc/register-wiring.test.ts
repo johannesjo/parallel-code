@@ -59,6 +59,8 @@ const NOT_HANDLED_HERE: readonly string[] = [
   IPC.BrowserBounds,
   IPC.BrowserCommand,
   IPC.LogFromRenderer,
+  IPC.GetKeepAwake,
+  IPC.SetKeepAwake,
   // Main → renderer only.
   IPC.AgentHookEvent,
   IPC.AgentBackgroundWork,

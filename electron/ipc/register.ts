@@ -250,6 +250,7 @@ import { createAgentMemoryOps } from '../projects/memory-agent.js';
 import { createAgentLibraryOps } from '../projects/library-agent.js';
 import { parseCreatedTaskDetails } from '../shared/created-tasks.js';
 import { registerVoiceHandlers } from '../voice/register.js';
+import { setKeepAwakePhoneAccess } from '../keep-awake/register.js';
 import { registerSuperProductivityHandlers } from '../super-productivity/register.js';
 import { registerGitHubHandlers } from '../github/register.js';
 import { listSessionsForCwd } from '../sessions/scan.js';
@@ -740,6 +741,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
     defaultPort: defaultRemotePort,
     serverOptions: () => remoteServerOptions(),
     rememberedDevicesPath: () => path.join(getUserDataDir(), 'paired-phones.json'),
+    onPhoneAccessChange: setKeepAwakePhoneAccess,
     onCoordinatorLoaded: () => registerCoordinatorHandlers(),
     createIndependentTask: (request) =>
       callRenderer<IndependentTaskResult>(IPC.MCP_CreateIndependentTaskRequest, { ...request }),

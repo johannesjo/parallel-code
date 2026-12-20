@@ -8,6 +8,10 @@ A phone that enters the PIN shown in **Connect phone** is paired: it can reply t
 
 **Revoke** ends one phone's access at once: its open connection closes, its pairing stops working, and it no longer receives notifications. Revoking also replaces the QR code's connection link, so the revoked phone cannot keep watching through the old link. Your other paired phones stay paired; phones that only watch without pairing need to scan the new QR code. To use the revoked phone again, scan the QR code and pair it with a new PIN. **Disconnect** still revokes every phone and stops phone access.
 
+## Keep the computer awake
+
+When the computer sleeps, agents pause and the phone loses it. Turn on **Keep this computer awake while agents work or a phone is connected** in **Connect phone** or under **Settings → General**. It is off by default and works on macOS, Linux and Windows. While an agent runs or phone access is on, Parallel Code keeps the computer from sleeping on its own; the screen may still turn off. Closing a laptop lid may still put it to sleep, depending on the operating system and its power settings.
+
 ## Project chat
 
 Each project's **Project chat** is pinned above the tasks under its own heading, named by its project, with its last line of output and how many of your messages wait for it. Opening it shows its terminal and a message box; a paired phone can send it messages. A message goes to Project chat as the desktop sends anything else to it: never over an unsent draft in its prompt box, after the turn it is working on, and kept on your computer while Project chat is not running. After you send, the phone says whether Project chat got the message or why it waits; **Keep Project chat running**, on by default on the desktop, lets it run whenever Parallel Code is open, from the first time you open Project chat in that project. The keys below the message box still reach its terminal, to answer what it asks. Project chat is listed while it is in use: a message went to it within the last day, a message waits for it, or it asks you something. The Android app does not show Project chat apart from the tasks yet.

@@ -287,6 +287,8 @@
   "VoiceRemove": "voice_remove",
   "VoiceSpeak": "voice_speak",
   "VoiceTranscribe": "voice_transcribe",
+  "GetKeepAwake": "get_keep_awake",
+  "SetKeepAwake": "set_keep_awake",
   "LibraryRecordSnapshot": "library_record_snapshot",
   "LibraryList": "library_list",
   "LibraryRead": "library_read",
