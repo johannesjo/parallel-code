@@ -126,11 +126,17 @@ internal class DemoSession : PhoneClient {
     )
 
     override suspend fun fetchAgentChoices() = listOf(
-        MobileAgentChoice("demo-chat", "Demo chat agent", true, listOf(AgentModel("demo-model", "Sample model (offline)"))),
+        MobileAgentChoice(
+            "demo-chat",
+            "Demo chat agent",
+            true,
+            listOf(AgentModel("demo-model", "Sample model (offline)", listOf("low", "medium", "high"))),
+            efforts = listOf("low", "medium", "high"),
+        ),
         MobileAgentChoice("demo-terminal", "Demo terminal agent", false, emptyList()),
     )
 
-    override suspend fun createTask(projectId: String, name: String, prompt: String, agentId: String?, model: String?): String {
+    override suspend fun createTask(projectId: String, name: String, prompt: String, agentId: String?, model: String?, effort: String?): String {
         requireControl()
         if (prompt.isBlank() || name.isBlank()) throw ApiException("Describe the sample task first.")
         if (fetchProjects().none { it.id == projectId }) throw ApiException("Choose a sample project.")

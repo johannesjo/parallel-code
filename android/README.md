@@ -20,7 +20,7 @@ Native companion app for the desktop's **Connect phone** (Remote Access) feature
 - **Quick replies and voice:** saved replies above the built-in chat's reply box and behind the star button at the start of the terminal’s quick keys (edit them in Settings), and a mic button in the reply field that dictates with Android's speech recognizer.
 - **Widget:** a home-screen widget with the agents that need you and the usage meters, updated while the app is connected. Settings → Widget sets its background transparency (opaque, 75%, 50% or 25%; the border fades with the card, so your wallpaper shows through) and its card color (Obsidian, Slate or Light, each with text colors that stay readable).
 - **Notes:** read a task's notes panel; edit and save it once paired.
-- **New task:** pick a project, agent and model, then describe the work; needs pairing.
+- **New task:** pick a project, agent, model and reasoning level, then describe the work; needs pairing.
 - **Notifications:** optional, in Settings. A foreground service keeps the connection open in the background and notifies when an agent needs input, hits an error, or finishes (each can be turned off); tapping one opens that agent.
 - **PR checks:** a task with an open pull request shows what its checks say: **CI failed** (red, listed under Needs you), **CI running**, or **Ready to merge**. Once paired, **Fix CI** on a task with failed checks loads the failed checks and their log tails from the desktop into an editable prompt; read it, since the logs come from GitHub, then send it to the agent.
 - **Continue in cloud:** from the ⋮ menu on an agent’s screen, for Claude Code tasks outside Docker; needs pairing. Edit the prompt, optionally push the branch first, and the desktop starts a claude.ai cloud session from the task's branch. Follow it in the Claude app or on claude.ai/code; the local agent keeps running.
@@ -119,24 +119,24 @@ If the scanner is unavailable, the app must stay open and offer the paste-link f
 
 See `electron/remote/server.ts` and `electron/remote/protocol.ts`.
 
-| Step         | Request                                                                                                                       |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| Pair         | `POST /api/pair/verify` with `Authorization: Bearer <token>` and `{ pin, remember }`; returns `{ token }`                     |
-| Connect      | WebSocket `/ws`; first message `{ type: "auth", token }`. The paired token is used when present                               |
-| Watch        | `subscribe` / `unsubscribe`; the server sends `scrollback`, then `output` (base64 PTY bytes)                                  |
-| View size    | `view-size` with `{ cols, rows }` (paired) while a terminal is open; without them, or on disconnect, the desktop size returns |
-| Scroll       | `scroll` with `{ lines, col, row }` (paired) over a full-screen agent; the desktop sends it mouse-wheel turns                 |
-| Projects     | `GET /api/mobile/projects` (paired)                                                                                           |
-| Agents       | `GET /api/mobile/agents` (paired) → `[{ id, name, isDefault, models }]`; `403` on older desktops                              |
-| New task     | `POST /api/mobile/tasks` with `{ projectId, name, prompt, agentId?, model? }` (paired); returns `{ taskId }`                  |
-| Usage        | `GET /api/mobile/usage`; the desktop status bar's snapshot, readable view-only                                                |
-| Notes        | `GET` / `PUT /api/mobile/notes/<taskId>` with `{ notes }`; reading works view-only, saving needs pairing                      |
-| Close task   | `POST /api/mobile/tasks/<taskId>/close` with `{ force }` (paired); `409` with `{ warnings }` when work would be lost          |
-| Changes      | `GET /api/mobile/tasks/<taskId>/diff` → `{ diff, truncated, unsupported }`; readable view-only                                |
-| Reply        | `input` with `submit: true` and a `requestId`; confirmed by `input-result`                                                    |
-| Chat model   | `chat-action` `selectModel` with `{ model, reasoningEffort? }` (paired); choices come from `models` in `chat-state`           |
-| Close `4001` | Paired token rejected: drop it and reconnect view-only. QR token rejected: scan again                                         |
-| Close `4003` | Typing rights lost: drop the paired token                                                                                     |
-| HTTP 401     | On a paired-token request: drop the paired token and reconnect view-only                                                      |
+| Step         | Request                                                                                                                                      |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pair         | `POST /api/pair/verify` with `Authorization: Bearer <token>` and `{ pin, remember }`; returns `{ token }`                                    |
+| Connect      | WebSocket `/ws`; first message `{ type: "auth", token }`. The paired token is used when present                                              |
+| Watch        | `subscribe` / `unsubscribe`; the server sends `scrollback`, then `output` (base64 PTY bytes)                                                 |
+| View size    | `view-size` with `{ cols, rows }` (paired) while a terminal is open; without them, or on disconnect, the desktop size returns                |
+| Scroll       | `scroll` with `{ lines, col, row }` (paired) over a full-screen agent; the desktop sends it mouse-wheel turns                                |
+| Projects     | `GET /api/mobile/projects` (paired)                                                                                                          |
+| Agents       | `GET /api/mobile/agents` (paired) → `[{ id, name, isDefault, models, efforts, configuredModel, configuredEffort }]`; `403` on older desktops |
+| New task     | `POST /api/mobile/tasks` with `{ projectId, name, prompt, agentId?, model?, effort? }` (paired); returns `{ taskId }`                        |
+| Usage        | `GET /api/mobile/usage`; the desktop status bar's snapshot, readable view-only                                                               |
+| Notes        | `GET` / `PUT /api/mobile/notes/<taskId>` with `{ notes }`; reading works view-only, saving needs pairing                                     |
+| Close task   | `POST /api/mobile/tasks/<taskId>/close` with `{ force }` (paired); `409` with `{ warnings }` when work would be lost                         |
+| Changes      | `GET /api/mobile/tasks/<taskId>/diff` → `{ diff, truncated, unsupported }`; readable view-only                                               |
+| Reply        | `input` with `submit: true` and a `requestId`; confirmed by `input-result`                                                                   |
+| Chat model   | `chat-action` `selectModel` with `{ model, reasoningEffort? }` (paired); choices come from `models` in `chat-state`                          |
+| Close `4001` | Paired token rejected: drop it and reconnect view-only. QR token rejected: scan again                                                        |
+| Close `4003` | Typing rights lost: drop the paired token                                                                                                    |
+| HTTP 401     | On a paired-token request: drop the paired token and reconnect view-only                                                                     |
 
 Remote Access serves plain HTTP on the LAN or Tailscale address, so the app allows cleartext traffic. Credentials live in app-private storage and are excluded from backups and device transfer.

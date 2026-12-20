@@ -29,6 +29,23 @@ class AgentChoicesTest {
     }
 
     @Test
+    fun offersTheReasoningLevelsOfThePickedModel() {
+        val agent = parseAgentChoices(
+            """
+            [{"id":"codex","name":"Codex","isDefault":true,"efforts":["low"],
+              "configuredModel":"gpt-5","configuredEffort":"medium",
+              "models":[{"id":"gpt-5","label":"GPT-5","efforts":["low","high"]},
+                        {"id":"plain","label":"Plain","efforts":[]}]}]
+            """.trimIndent(),
+        ).single()
+        assertEquals("gpt-5", agent.configuredModel)
+        assertEquals("medium", agent.configuredEffort)
+        assertEquals(listOf("low"), agent.effortsFor(""))
+        assertEquals(listOf("low", "high"), agent.effortsFor("gpt-5"))
+        assertEquals(emptyList<String>(), agent.effortsFor("plain"))
+    }
+
+    @Test
     fun treatsMissingFieldsAsNoModelsAndNotDefault() {
         assertEquals(
             listOf(MobileAgentChoice("codex", "Codex", false, emptyList())),

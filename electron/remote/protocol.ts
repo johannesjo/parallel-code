@@ -90,6 +90,13 @@ export const REMOTE_BOARD_LANES = [
 ] as const;
 export type RemoteBoardLane = (typeof REMOTE_BOARD_LANES)[number];
 
+/** A model the mobile "New task" screen offers, with the reasoning levels it takes. */
+export interface RemoteModelChoice {
+  id: string;
+  label: string;
+  efforts: readonly string[];
+}
+
 /** An agent the mobile "New task" screen can launch, with the models it offers. */
 export interface RemoteAgentChoice {
   id: string;
@@ -97,7 +104,12 @@ export interface RemoteAgentChoice {
   /** The agent the desktop New task dialog would preselect. */
   isDefault: boolean;
   /** Model overrides; empty when the agent only runs with its configured model. */
-  models: { id: string; label: string }[];
+  models: RemoteModelChoice[];
+  /** Reasoning levels that apply while no model is picked; empty when it takes none. */
+  efforts: readonly string[];
+  /** What the agent's own arguments set, which "Default" keeps; empty when they set none. */
+  configuredModel: string;
+  configuredEffort: string;
 }
 
 /**
