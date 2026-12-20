@@ -507,6 +507,7 @@ it('ends phone access but keeps the canvas transport on loopback while agents us
   expect(await handlers.get(IPC.GetRemoteStatus)?.(undefined, {})).toEqual({
     enabled: false,
     connectedClients: 0,
+    pairedPhones: [],
   });
   server.hasCanvasAgents = () => false;
 });
@@ -533,6 +534,7 @@ function mockServer(overrides: { platform?: string } = {}) {
     enableRememberedDevices: vi.fn(),
     forgetRememberedDevices: vi.fn(),
     connectedClients: () => 0,
+    listPairedDevices: () => [],
     rebind: vi.fn(async (host: string) => {
       server.bindHost = host;
     }),
