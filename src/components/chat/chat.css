@@ -1464,11 +1464,15 @@
   min-height: 0;
   display: flex;
 }
+/* Opaque, in the chat's own colour: as a resolved request card leaves the dock, the
+   log grows into its place, and Android Chromium can leave the card's pixels
+   unrepainted beneath a transparent scroller, so the new rows draw over them. */
 .chat-scroll {
   flex: 1;
   min-width: 0;
   overflow: auto;
   overflow-anchor: none;
+  background: var(--chat-bg, var(--task-panel-bg, var(--bg-elevated)));
 }
 .chat-jump {
   position: absolute;
