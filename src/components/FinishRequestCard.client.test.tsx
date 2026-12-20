@@ -5,7 +5,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { setStore, store } from '../store/core';
 import { checkFinishConflicts } from '../store/finish-conflicts';
 import { finishRequest, setFinishRuntime } from '../store/finish-request-state';
-import { markPrimaryPrClosed, setPrChecks } from '../store/pr-checks-state';
+import { markPrimaryPrClosed, setPrChecks, type PrChecksState } from '../store/pr-checks-state';
 import type { Task } from '../store/types';
 import { FinishRequestCard } from './FinishRequestCard';
 import { startFinishRequestWatcher } from './finish-request-watcher';
@@ -230,9 +230,25 @@ it('says an approved PR without CI checks still waits for the click', () => {
   expect(text).not.toContain('merges by itself');
 });
 
-it('lets the user approve merging once ready while checks still run', () => {
+it('refreshes cached CI when asked to finish and again on approval', async () => {
+  vi.useFakeTimers();
+  const invoke = vi.spyOn(ipc, 'invoke').mockImplementation(async (cmd) => {
+    if (cmd === IPC.GetChangeScan) return { headSha: SHA, dirty: false, files: [{}], flags: [] };
+    if (cmd === IPC.GetPullRequestDetails)
+      return { number: 7, state: 'OPEN', headRefName: 'task/t1', headRefOid: SHA };
+  });
+  setStore('taskOrder', ['t1']);
+  const stop = createRoot((dispose) => {
+    startFinishRequestWatcher(() => true);
+    return dispose;
+  });
+  onTestFinished(() => {
+    stop();
+    invoke.mockRestore();
+    vi.useRealTimers();
+  });
   setStore('tasks', 't1', 'prUrl', 'https://github.com/o/r/pull/7');
-  setPrChecks('t1', {
+  const pending: PrChecksState = {
     overall: 'pending',
     merged: false,
     isDraft: false,
@@ -246,11 +262,19 @@ it('lets the user approve merging once ready while checks still run', () => {
     headSha: SHA,
     headRefName: 'task/t1',
     checkedAt: '2026-12-04T10:00:00.000Z',
-  });
-  ask();
+  };
+  setPrChecks('t1', pending);
+  await requestFinish('t1', {});
   expect(button('Merge')).toBeUndefined();
+  expect(invoke).toHaveBeenCalledWith(IPC.RefreshPrChecksWatcher, { taskId: 't1', pushed: false });
+  invoke.mockClear();
+  vi.advanceTimersByTime(45_000);
+  expect(invoke).not.toHaveBeenCalled();
   button('Merge when ready')?.click();
   expect(finishRequest('t1')?.userApproved).toBe(true);
+  expect(invoke).toHaveBeenCalledWith(IPC.RefreshPrChecksWatcher, { taskId: 't1', pushed: false });
+  vi.advanceTimersByTime(15_000);
+  expect(invoke).toHaveBeenCalledTimes(1);
   expect(button('Merge when ready')?.disabled).toBe(true);
   expect(document.body.textContent).toContain('merges by itself once ready');
   // The watcher merges once checks pass; the click itself merges nothing.
@@ -258,6 +282,9 @@ it('lets the user approve merging once ready while checks still run', () => {
   button('Cancel auto-merge')?.click();
   expect(finishRequest('t1')?.userApproved).toBe(false);
   expect(button('Merge when ready')?.disabled).toBe(false);
+  setPrChecks('t1', { ...pending, overall: 'success', pending: 0, passing: 1 });
+  expect(button('Merge')?.disabled).toBe(false);
+  expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
 });
 
 it('says an approved PR with green checks is confirming them, while Merge still works now', () => {

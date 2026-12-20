@@ -17,7 +17,7 @@ import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
 import { mergeFinishRequest } from './finish-request-merge';
 
 const TICK_MS = 15_000;
-/** GitHub is asked again at most this often while a card waits on it. */
+/** How often to retry after a request arrives or the user approves it. */
 const REFRESH_MS = 60_000;
 /**
  * A local request is checked for conflicts again this often: other tasks merging
@@ -57,7 +57,7 @@ function notify(taskId: string, message: Message, focused: boolean): void {
  */
 export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () => void {
   const previous = new Map<string, FinishView['kind']>();
-  const refreshedAt = new Map<string, number>();
+  const refreshedAt = new Map<string, { requestedAt: number; approved: boolean; at: number }>();
   // The request each task was last checked for conflicts at, and when.
   const conflictsCheckedAt = new Map<string, { request: string; at: number }>();
   // The request (by its time) each task last notified about: once per request.
@@ -66,6 +66,7 @@ export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () 
   const conflictsNotifiedFor = new Map<string, number>();
   let started = false;
 
+  tickFinishClock();
   createEffect(() => {
     const seen = new Set<string>();
     for (const taskId of [...store.taskOrder, ...store.collapsedTaskOrder]) {
@@ -80,14 +81,31 @@ export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () 
       const held =
         view.kind === 'ready' && !view.prNumber && !finishConflictsChecked(taskId, request);
       previous.set(taskId, held && started ? 'waiting' : view.kind);
+      const now = Date.now();
+      // A new card can inherit stale checks, even on the same commit. A click
+      // asks again immediately and starts a fresh interval for retries.
+      if (!view.refresh) refreshedAt.delete(taskId);
+      else {
+        const last = refreshedAt.get(taskId);
+        const { requestedAt, userApproved } = request;
+        if (
+          last?.requestedAt !== requestedAt ||
+          (userApproved && !last.approved) ||
+          now - last.at >= REFRESH_MS
+        ) {
+          refreshedAt.set(taskId, { requestedAt, approved: userApproved, at: now });
+          untrack(() => refreshPrChecks(taskId));
+        } else if (!userApproved) last.approved = false;
+      }
       untrack(() => {
-        checkConflicts(taskId, view, Date.now());
+        checkConflicts(taskId, view, now);
         if (!held) react(taskId, view, before);
       });
     }
     for (const taskId of previous.keys()) {
       if (seen.has(taskId)) continue;
       previous.delete(taskId);
+      refreshedAt.delete(taskId);
       notifiedFor.delete(taskId);
       conflictsNotifiedFor.delete(taskId);
       conflictsCheckedAt.delete(taskId);
@@ -151,17 +169,8 @@ export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () 
       notify(taskId, { title: 'Automatic merge', body: `Merged ${name}` }, focused);
   }
 
-  const timer = window.setInterval(() => {
-    tickFinishClock();
-    const now = Date.now();
-    for (const taskId of previous.keys()) {
-      const view = finishView(taskId);
-      if (view) checkConflicts(taskId, view, now);
-      if (!view?.refresh || now - (refreshedAt.get(taskId) ?? 0) < REFRESH_MS) continue;
-      refreshedAt.set(taskId, now);
-      refreshPrChecks(taskId);
-    }
-  }, TICK_MS);
+  // finishView reads this clock, so the effect also runs when no reports arrive.
+  const timer = window.setInterval(tickFinishClock, TICK_MS);
 
   const stop = (): void => window.clearInterval(timer);
   onCleanup(stop);

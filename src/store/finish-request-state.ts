@@ -127,9 +127,10 @@ function describePr(facts: FinishFacts, pr: NonNullable<FinishFacts['pr']>): Fin
   if (status?.kind === 'ready')
     return confirmGreen(facts, c, { kind: 'ready', text: 'All checks passed' });
   if (status?.kind === 'failed') return { kind: 'failed', text: 'CI failed' };
-  if (status?.kind === 'running') return { kind: 'waiting', text: 'CI running' };
+  // The regular PR watcher can pause while the window is hidden.
+  if (status?.kind === 'running') return { kind: 'waiting', text: 'CI running', refresh: true };
   if (mergeStateUnknown(c))
-    return { kind: 'waiting', text: 'GitHub is checking whether it can merge' };
+    return { kind: 'waiting', text: 'GitHub is checking whether it can merge', refresh: true };
   const label = (status?.label ?? 'Cannot merge yet').replace(/^CI passed · /, '');
   return { kind: 'blocked', text: label };
 }

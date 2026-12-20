@@ -273,11 +273,31 @@ it('merges an approved pull request only once a later report still shows every c
   expect(mocks.showNotification).not.toHaveBeenCalled();
 });
 
+it.each([prReport({ overall: 'pending', pending: 1 }), prReport({ mergeable: 'UNKNOWN' })])(
+  'refreshes a waiting PR without regular watcher updates ($overall, $mergeable)',
+  (report) => {
+    vi.useFakeTimers({ now: Date.parse(report.checkedAt) });
+    setPrChecks('t1', report);
+    start(true, 'passed', PR_URL);
+
+    expect(mocks.refreshPrChecks).toHaveBeenCalledTimes(1);
+    expect(mocks.refreshPrChecks).toHaveBeenCalledWith('t1');
+    vi.advanceTimersByTime(60_000);
+    expect(mocks.refreshPrChecks).toHaveBeenCalledTimes(2);
+    setPrChecks('t1', greenReport(['lint'], new Date().toISOString()));
+    expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(60_000);
+    expect(mocks.refreshPrChecks).toHaveBeenCalledTimes(3);
+    setPrChecks('t1', greenReport(['lint'], new Date().toISOString()));
+    expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', true]]);
+  },
+);
+
 it('asks GitHub again once the first green report of an approved pull request is a minute old', () => {
   vi.useFakeTimers({ now: Date.parse('2026-12-04T10:00:00.000Z') });
-  setPrChecks('t1', prReport({ overall: 'pending', pending: 1 }));
-  start(true, 'passed', PR_URL);
   setPrChecks('t1', greenReport(['lint'], '2026-12-04T10:00:00.000Z'));
+  start(true, 'passed', PR_URL);
 
   vi.advanceTimersByTime(45_000);
   expect(mocks.refreshPrChecks).not.toHaveBeenCalled();
