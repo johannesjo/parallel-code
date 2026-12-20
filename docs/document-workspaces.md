@@ -60,7 +60,8 @@ the document.
    script drew has no passage there: the comment keeps its quote and shows **Not in the
    text** in the Comments panel. **View source** in **More** shows the file's text, read-only
    (edit it in the external editor), and pauses the scripts; **View page** returns, and the page
-   reloads when the file changes. **View page** in an HTML link's menu opens any page
+   reloads when the file changes. **Open in browser** in **More** opens the file in the default
+   browser (a quick edit's original, not its copy). **View page** in an HTML link's menu opens any page
    in the read-only page viewer, and **Open in browser** stays in the menu and the viewer's
    header. **Edit as document** in the viewer's header opens the page as a document. Escape closes the viewer. A quick edit opened from a task like this
    is not listed anywhere. Leaving it writes the last edit to the original and deletes

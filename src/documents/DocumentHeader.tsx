@@ -16,6 +16,7 @@ import {
   toggleDocumentFocus,
 } from './store';
 import { isHtmlDocument } from './html-document';
+import { HTML_PAGE_PATH } from './LivePage';
 import { isDocumentTaskWaiting } from './document-task';
 import { openComments } from './comment-list';
 import { isRailOpen, toggleRailTab, workspaceUi, type RailTab } from './workspace-ui';
@@ -23,6 +24,7 @@ import { ToolbarPopover } from './ToolbarPopover';
 import type { DocTour } from './tour/create-doc-tour';
 import { TourEffortSelect, TourModelSelect } from './tour/TourModelSelect';
 import { TourCodeCheck } from './tour/TourCodeCheck';
+import { openWithDefaultApp } from '../components/file-link-menu';
 import {
   DocumentIcon,
   ExternalLinkIcon,
@@ -265,18 +267,41 @@ function ProjectItems(
       ? `Show ${source} in the file manager`
       : `Open the folder ${props.project?.path ?? ''} in the file manager`;
   };
-  function openDocumentInEditor() {
-    const project = props.project;
+  // A quick edit's copy is private; other apps get the file the user knows.
+  const documentFile = () => {
     const path = openPath();
-    if (!project || !path || !editorCommand()) return;
-    // A quick edit's copy is private; the editor gets the file the user knows.
-    const file = project.quickEditSource ?? `${project.path.replace(/\/$/, '')}/${path}`;
+    if (!props.project || !path) return undefined;
+    return props.project.quickEditSource ?? `${props.project.path.replace(/\/$/, '')}/${path}`;
+  };
+  // Only a .html/.htm file opens in the browser; markup in another file opens its own app.
+  const browserFile = () => {
+    const file = documentFile();
+    return file && HTML_PAGE_PATH.test(file) ? file : undefined;
+  };
+  function openDocumentInEditor() {
+    const file = documentFile();
+    if (!file || !editorCommand()) return;
     openInEditor(editorCommand(), file).catch((err) =>
       showNotification(`Editor failed: ${errMessage(err)}`),
     );
   }
   return (
     <>
+      <Show when={browserFile()}>
+        {(file) => (
+          <button
+            type="button"
+            title={`Open ${file()} in the browser`}
+            onClick={() => {
+              const path = file();
+              props.close();
+              openWithDefaultApp(path);
+            }}
+          >
+            <ExternalLinkIcon size={14} /> Open in browser
+          </button>
+        )}
+      </Show>
       {/* The visible text is the accessible name, so voice control can say it;
           the title adds the path, or why the action is unavailable. */}
       <button

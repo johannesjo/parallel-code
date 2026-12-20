@@ -57,7 +57,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function openPage(documentPath = 'page.html'): Promise<HTMLElement> {
+async function openPage(
+  documentPath = 'page.html',
+  quickEditSource?: string,
+): Promise<HTMLElement> {
   setStore({
     projects: [
       {
@@ -67,6 +70,7 @@ async function openPage(documentPath = 'page.html'): Promise<HTMLElement> {
         color: '',
         kind: 'document',
         documentPath,
+        quickEditSource,
       },
     ],
     activeDocumentProjectId: 'site',
@@ -333,4 +337,33 @@ it('shows a placed comment in the visible source without passing its text to scr
   expect(host.querySelector('.docws-source mark')?.textContent).toBe('<p>Static text.</p>');
   moreItem(host, 'View page');
   await vi.waitFor(() => expect(livePage(host)?.querySelector('iframe')).not.toBeNull());
+});
+
+const openedOutside = () =>
+  vi.mocked(ipc.invoke).mock.calls.filter(([channel]) => channel === IPC.OpenPath);
+
+it('opens a page in the browser from the More menu', async () => {
+  content = STATIC;
+  const host = await openPage();
+  moreItem(host, 'Open in browser');
+  expect(openedOutside()).toEqual([[IPC.OpenPath, { filePath: '/projects/site/page.html' }]]);
+});
+
+it("opens a quick edit's original in the browser, not its private copy", async () => {
+  const host = await openPage('page.html', '/home/me/repo/page.html');
+  moreItem(host, 'Open in browser');
+  expect(openedOutside()).toEqual([[IPC.OpenPath, { filePath: '/home/me/repo/page.html' }]]);
+});
+
+it('opens an .html file without a page preamble in the browser', async () => {
+  content = '<p>Static text.</p>';
+  const host = await openPage();
+  moreItem(host, 'Open in browser');
+  expect(openedOutside()).toEqual([[IPC.OpenPath, { filePath: '/projects/site/page.html' }]]);
+});
+
+it('offers no browser for a Markdown file, even one holding a whole page', async () => {
+  content = STATIC;
+  const host = await openPage('notes.md');
+  expect(() => moreItem(host, 'Open in browser')).toThrow('Missing Open in browser');
 });
