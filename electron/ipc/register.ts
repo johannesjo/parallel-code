@@ -289,6 +289,21 @@ export function shouldWriteMcpJson(dir: string, agentNeedsFile: boolean): boolea
   return false;
 }
 
+/** Exclude both the final config and crash-left atomic files before either is written. */
+export function writeCoordinatorMcpJson(configPath: string, content: string): void {
+  const configDir = path.dirname(configPath);
+  if (path.basename(configPath) === '.mcp.json')
+    for (const pattern of ['/.mcp.json', '/.parallel-code-atomic-*.tmp']) {
+      appendGitInfoExcludeBlock(
+        configDir,
+        pattern,
+        `# Parallel Code MCP config (contains ephemeral token)\n${pattern}\n`,
+        (err) => console.warn(`[MCP] Could not git-exclude ${pattern}:`, err),
+      );
+    }
+  atomicWriteFileSync(configPath, content, { mode: 0o600 });
+}
+
 export interface CoordinatorMCPConfigOpts {
   mcpServerPath: string;
   serverUrl: string;
@@ -829,6 +844,7 @@ If you allow it, this agent session can start more tasks in that project until t
     assertStringArray(args.args, 'args');
     assertString(args.taskId, 'taskId');
     assertString(args.agentId, 'agentId');
+    assertOptionalString(args.agentDefId, 'agentDefId');
     assertInt(args.cols, 'cols');
     assertInt(args.rows, 'rows');
     assertOptionalBoolean(args.dockerMode, 'dockerMode');
@@ -2630,6 +2646,7 @@ If you allow it, this agent session can start more tasks in that project until t
           landingSummary?: string;
           landedMetadata?: import('../mcp/types.js').LandedMetadata;
           mcpConfigPath?: string;
+          autoDiscoveredMcpConfig?: import('../mcp/types.js').AutoDiscoveredMcpConfigState;
           agentCommand?: string;
           preambleFileExistedBefore?: boolean;
           initialPrompt?: string;
@@ -2692,6 +2709,7 @@ If you allow it, this agent session can start more tasks in that project until t
           landingSummary: args.landingSummary,
           landedMetadata: args.landedMetadata,
           mcpConfigPath: args.mcpConfigPath,
+          autoDiscoveredMcpConfig: args.autoDiscoveredMcpConfig,
           agentCommand: args.agentCommand,
           preambleFileExistedBefore: args.preambleFileExistedBefore,
           initialPrompt: args.initialPrompt,
@@ -2885,7 +2903,7 @@ If you allow it, this agent session can start more tasks in that project until t
       // parallel-code key so we don't destroy user-defined entries. Track whether
       // we created the file so deregisterCoordinator can clean up correctly.
       if (mcpJsonDir && worktreeMcpPath && mergedMcpJson !== undefined) {
-        atomicWriteFileSync(worktreeMcpPath, mergedMcpJson, { mode: 0o600 });
+        writeCoordinatorMcpJson(worktreeMcpPath, mergedMcpJson);
         const writtenMcpParallelCode: unknown = mcpConfig.mcpServers['parallel-code'];
         coordinator.setMcpJsonInfo(
           args.coordinatorTaskId,
@@ -2894,15 +2912,6 @@ If you allow it, this agent session can start more tasks in that project until t
           previousMcpParallelCode,
           writtenMcpParallelCode,
         );
-
-        // Append to .git/info/exclude (local-only gitignore, not committed)
-        if (mcpJsonFile === '.mcp.json')
-          appendGitInfoExcludeBlock(
-            mcpJsonDir,
-            '.mcp.json',
-            '# Parallel Code MCP config (contains ephemeral token)\n.mcp.json\n',
-            (err) => console.warn('[MCP] Could not git-exclude .mcp.json:', err),
-          );
 
         console.warn('[MCP] MCP config written to:', worktreeMcpPath);
 

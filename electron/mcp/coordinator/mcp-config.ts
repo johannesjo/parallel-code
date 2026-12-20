@@ -1,3 +1,4 @@
+import { writeWorkspaceConfig } from '../workspace-config.js';
 // MCP configuration files the coordinator writes for its children, and the
 // parallel-code entry it adds to a coordinator's own .mcp.json.
 
@@ -14,6 +15,7 @@ import {
   buildMcpLaunchArgs,
   isAntigravityCommand,
   isCodexCommand,
+  isKimiCommand,
   type ParallelCodeMcpConfig,
 } from '../agent-args.js';
 import { writeAntigravityMcpConfig } from '../antigravity-config.js';
@@ -54,6 +56,7 @@ export function refreshChildMcpConfigs(
   serverInfo: { serverUrl: string; subtaskToken: string; serverPath: string },
   dockerContainerName: string | null,
   sessionMcpProvider: SessionMcpProvider | undefined,
+  onChange: (task: CoordinatedTask) => void,
 ): void {
   const { serverUrl, subtaskToken, serverPath } = serverInfo;
   for (const task of tasks) {
@@ -75,15 +78,23 @@ export function refreshChildMcpConfigs(
       sessionMcpProvider,
     );
     if (safeMcpConfigPath && mcpConfigPath) writeSubTaskMcpConfigSync(mcpConfigPath, mcpConfig);
-    if (!task.antigravityWorkspaceMcp || !existsSync(task.worktreePath)) continue;
+    if (task.antigravityWorkspaceMcp && !existsSync(task.worktreePath)) continue;
+    if (!task.antigravityWorkspaceMcp && !isKimiCommand(task.agentCommand ?? '')) continue;
     try {
-      writeAntigravityMcpConfig(task.worktreePath, mcpConfig);
+      writeChildWorkspaceConfig(task, mcpConfig);
+      if (task.autoDiscoveredMcpConfig) onChange(task);
     } catch (err) {
       // One child's broken worktree must not leave the others on a stale token.
-      logWarn('coordinator.antigravity_mcp', 'could not refresh Antigravity MCP config', {
-        taskId: task.id,
-        err: String(err),
-      });
+      logWarn(
+        task.antigravityWorkspaceMcp ? 'coordinator.antigravity_mcp' : 'coordinator.kimi_mcp',
+        task.antigravityWorkspaceMcp
+          ? 'could not refresh Antigravity MCP config'
+          : 'failed to refresh Kimi child MCP config',
+        {
+          taskId: task.id,
+          err: String(err),
+        },
+      );
     }
   }
 }
@@ -116,8 +127,10 @@ export function rewriteSubtaskMcpConfig(
   sessionMcpProvider: SessionMcpProvider | undefined,
   mcpConfigPath: string | undefined,
   agentCommand: string | undefined,
+  preserveExistingConfig = false,
 ): string[] | undefined {
   // Set before the early return: a server that starts later must still refresh the file.
+  task.agentCommand = agentCommand ?? task.agentCommand;
   if (agentCommand) task.antigravityWorkspaceMcp = isAntigravityCommand(agentCommand);
   const serverInfo = parent?.mcpServerInfo;
   if (!serverInfo) return undefined;
@@ -132,13 +145,41 @@ export function rewriteSubtaskMcpConfig(
     mcpConfigPath = getSubTaskMcpConfigPath(parent?.dockerContainerName, serverPath, task.id);
     task.mcpConfigPath = mcpConfigPath;
   }
-  if (mcpConfigPath) {
-    writeSubTaskMcpConfigSync(mcpConfigPath, mcpConfig);
+  let previousConfig: string | undefined;
+  if (preserveExistingConfig && isKimiCommand(task.agentCommand ?? '') && mcpConfigPath) {
+    try {
+      previousConfig = readFileSync(mcpConfigPath, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+  }
+  let configWritten = false;
+  try {
+    if (mcpConfigPath) {
+      writeSubTaskMcpConfigSync(mcpConfigPath, mcpConfig);
+      configWritten = true;
+    }
+    if (isKimiCommand(task.agentCommand ?? '')) writeWorkspaceConfig(task, mcpConfig);
+  } catch (err) {
+    if (preserveExistingConfig && configWritten && mcpConfigPath) {
+      try {
+        if (previousConfig === undefined) unlinkSync(mcpConfigPath);
+        else atomicWriteFileSync(mcpConfigPath, previousConfig, { mode: 0o600 });
+      } catch (restoreError) {
+        throw Object.assign(
+          new Error(
+            'Task hydration failed and the previous per-task MCP config could not be restored.',
+          ),
+          { cause: err, restoreError },
+        );
+      }
+    }
+    throw err;
   }
   // A restored child whose worktree is gone has no session to configure.
   if (task.antigravityWorkspaceMcp && existsSync(task.worktreePath)) {
     try {
-      writeAntigravityMcpConfig(task.worktreePath, mcpConfig);
+      writeChildWorkspaceConfig(task, mcpConfig);
     } catch (err) {
       // Losing the restored task would be worse than one session without coordinator tools.
       logWarn('coordinator.antigravity_mcp', 'could not write Antigravity MCP config', {
@@ -147,7 +188,7 @@ export function rewriteSubtaskMcpConfig(
       });
     }
   }
-  return buildTaskMcpLaunchArgs(agentCommand ?? 'claude', mcpConfigPath, mcpConfig);
+  return buildTaskMcpLaunchArgs(task.agentCommand ?? 'claude', mcpConfigPath, mcpConfig);
 }
 
 /** Best-effort removal of a task's per-sub-task MCP config file. */
@@ -200,4 +241,12 @@ export function restoreCoordinatorMcpJson(coordinator: CoordinatorState): void {
   } catch {
     /* ignore — file may already be gone or malformed */
   }
+}
+
+export function writeChildWorkspaceConfig(task: CoordinatedTask, config: ParallelCodeMcpConfig) {
+  if (task.antigravityWorkspaceMcp) {
+    task.autoDiscoveredMcpConfig = task.autoDiscoveredMcpConfig
+      ? writeAntigravityMcpConfig(task.worktreePath, config, task.autoDiscoveredMcpConfig)
+      : writeAntigravityMcpConfig(task.worktreePath, config);
+  } else if (isKimiCommand(task.agentCommand ?? '')) writeWorkspaceConfig(task, config);
 }

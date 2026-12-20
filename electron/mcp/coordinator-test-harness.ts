@@ -25,9 +25,11 @@ const enoent = () => Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
 
 const mocks = vi.hoisted(() => {
   const mockExecFile = vi.fn();
+  const mockIsTracked = vi.fn();
   const mockWriteFileSync = vi.fn();
   const mockReadFileSync = vi.fn();
   const mockExistsSync = vi.fn();
+  const mockStatSync = vi.fn();
   const mockUnlinkSync = vi.fn();
   const mockMkdirSync = vi.fn();
   const mockFsWriteFile = vi.fn();
@@ -37,6 +39,7 @@ const mocks = vi.hoisted(() => {
   const mockFsMkdir = vi.fn();
   const mockAtomicWriteFileSync = vi.fn();
   const mockAtomicWriteFile = vi.fn();
+  const mockAppendGitInfoExcludeBlocks = vi.fn();
   const mockNotifyRenderer = vi.fn();
   const mockLogInfo = vi.fn();
   const mockLogWarn = vi.fn();
@@ -67,9 +70,11 @@ const mocks = vi.hoisted(() => {
 
   return {
     mockExecFile,
+    mockIsTracked,
     mockWriteFileSync,
     mockReadFileSync,
     mockExistsSync,
+    mockStatSync,
     mockUnlinkSync,
     mockMkdirSync,
     mockFsWriteFile,
@@ -80,6 +85,7 @@ const mocks = vi.hoisted(() => {
     mockFsMkdir,
     mockAtomicWriteFileSync,
     mockAtomicWriteFile,
+    mockAppendGitInfoExcludeBlocks,
     mockNotifyRenderer,
     mockLogInfo,
     mockLogWarn,
@@ -113,10 +119,12 @@ vi.mock('child_process', () => ({
   execFile: mocks.mockExecFile,
 }));
 
-vi.mock('fs', () => ({
+vi.mock('fs', async () => ({
+  lstatSync: (await vi.importActual<typeof import('fs')>('fs')).lstatSync,
   writeFileSync: mocks.mockWriteFileSync,
   readFileSync: mocks.mockReadFileSync,
   existsSync: mocks.mockExistsSync,
+  statSync: mocks.mockStatSync,
   unlinkSync: mocks.mockUnlinkSync,
   mkdirSync: mocks.mockMkdirSync,
 }));
@@ -133,6 +141,11 @@ vi.mock('fs/promises', () => ({
 vi.mock('./atomic.js', () => ({
   atomicWriteFileSync: mocks.mockAtomicWriteFileSync,
   atomicWriteFile: mocks.mockAtomicWriteFile,
+}));
+
+vi.mock('../ipc/git-exclude.js', () => ({
+  appendGitInfoExcludeBlocks: mocks.mockAppendGitInfoExcludeBlocks,
+  isTrackedByGit: mocks.mockIsTracked,
 }));
 
 vi.mock('../shared/prompt-detect.js', async (importOriginal) => {
@@ -287,9 +300,11 @@ vi.mock('../log.js', () => ({
 
 export const {
   mockExecFile,
+  mockIsTracked,
   mockWriteFileSync,
   mockReadFileSync,
   mockExistsSync,
+  mockStatSync,
   mockUnlinkSync,
   mockMkdirSync,
   mockFsWriteFile,
@@ -300,6 +315,7 @@ export const {
   mockFsMkdir,
   mockAtomicWriteFileSync,
   mockAtomicWriteFile,
+  mockAppendGitInfoExcludeBlocks,
   mockNotifyRenderer,
   mockLogInfo,
   mockLogWarn,
@@ -357,12 +373,16 @@ export function resetCoordinatorMocks(): void {
       return { on: vi.fn() };
     },
   );
+  mockIsTracked.mockReset();
+  mockIsTracked.mockReturnValue(false);
 
   mockWriteFileSync.mockReset();
   mockReadFileSync.mockReset();
   mockReadFileSync.mockReturnValue('# existing\n');
   mockExistsSync.mockReset();
   mockExistsSync.mockReturnValue(false);
+  mockStatSync.mockReset();
+  mockStatSync.mockReturnValue({ mode: 0o600 });
   mockUnlinkSync.mockReset();
   mockMkdirSync.mockReset();
 
@@ -382,6 +402,8 @@ export function resetCoordinatorMocks(): void {
   mockAtomicWriteFileSync.mockReset();
   mockAtomicWriteFile.mockReset();
   mockAtomicWriteFile.mockResolvedValue(undefined);
+  mockAppendGitInfoExcludeBlocks.mockReset();
+  mockAppendGitInfoExcludeBlocks.mockReturnValue('appended');
 
   mockNotifyRenderer.mockReset();
   mockLogInfo.mockReset();

@@ -169,6 +169,7 @@ export function structuralSnapshot(): string {
           coordinatorMessagesHeld: t.coordinatorMessagesHeld,
           integrationPolicy: t.integrationPolicy,
           mcpConfigPath: t.mcpConfigPath,
+          autoDiscoveredMcpConfig: t.autoDiscoveredMcpConfig,
           preambleFileExistedBefore: t.preambleFileExistedBefore,
           completion: t.completion,
           reviewRevision: t.reviewRevision,

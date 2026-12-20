@@ -36,6 +36,15 @@ const DEFAULT_AGENTS: AgentDef[] = [
     description: "OpenAI's Codex CLI agent",
   },
   {
+    id: 'kimi',
+    name: 'Kimi Code CLI',
+    command: 'kimi',
+    args: [],
+    resume_args: ['--continue'],
+    skip_permissions_args: getSkipPermissionsArgs('kimi'),
+    description: "Moonshot AI's Kimi Code CLI agent",
+  },
+  {
     id: 'opencode',
     name: 'OpenCode',
     command: 'opencode',

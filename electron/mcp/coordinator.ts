@@ -1,3 +1,9 @@
+import {
+  restoreTaskAutoDiscoveredMcpConfig,
+  assertManagedMcpTokensAbsentFromGitHistory,
+  workspaceMcpRecoveryError,
+} from './workspace-config.js';
+import { rewriteSubtaskMcpConfig } from './coordinator/mcp-config.js';
 // Main-process coordinator for managing sub-agent tasks.
 // Manages task lifecycle independently of the SolidJS renderer,
 // using existing backend primitives (pty, git, tasks).
@@ -258,6 +264,7 @@ export class Coordinator implements CoordinatorInternals {
       { serverUrl, subtaskToken, serverPath },
       state?.dockerContainerName ?? null,
       this.sessionMcpProvider,
+      (task) => this.syncAutoDiscoveredMcpConfig(task),
     );
   }
 
@@ -361,18 +368,51 @@ export class Coordinator implements CoordinatorInternals {
   async landSelf(taskId: string, input: LandSelfInput): Promise<ApiLandSelfResult> {
     assertOrchestrationEnabled(this);
     const epoch = this.orchestrationEpoch;
-    return this.withTaskIntegration(taskId, () =>
-      this.landing.landSelfUnchecked(taskId, input, epoch),
+    return this.withTaskIntegration(
+      taskId,
+      () => this.landing.landSelfUnchecked(taskId, input, epoch),
+      true,
     );
   }
 
-  private async withTaskIntegration<T>(taskId: string, run: () => Promise<T>): Promise<T> {
+  private async withTaskIntegration<T>(
+    taskId: string,
+    run: () => Promise<T>,
+    selfLanding = false,
+  ): Promise<T> {
     if (this.integratingTaskIds.has(taskId) || this.closingTaskIds.has(taskId)) {
       throw new Error('Task integration or cleanup is already in progress.');
     }
     this.integratingTaskIds.add(taskId);
     try {
-      return await run();
+      const task = this.tasks.get(taskId);
+      if (!task?.autoDiscoveredMcpConfig) return await run();
+      const restored = restoreTaskAutoDiscoveredMcpConfig(task);
+      if (restored.status === 'failed') {
+        this.refreshTaskMcpConfigAfterLandingFailure(task);
+        const reason = workspaceMcpRecoveryError(task, selfLanding ? 'self-landing' : 'merge');
+        if (selfLanding) this.landing.escalateLanding(task, 'landing_escalated', reason);
+        throw new Error(reason);
+      }
+      this.syncAutoDiscoveredMcpConfig(task);
+      try {
+        await assertManagedMcpTokensAbsentFromGitHistory(task, restored.managedEntry);
+      } catch (err) {
+        this.refreshTaskMcpConfigAfterLandingFailure(task);
+        if (selfLanding)
+          this.landing.escalateLanding(
+            task,
+            'landing_escalated',
+            err instanceof Error ? err.message : String(err),
+          );
+        throw err;
+      }
+      try {
+        return await run();
+      } catch (err) {
+        this.refreshTaskMcpConfigAfterLandingFailure(task);
+        throw err;
+      }
     } finally {
       this.integratingTaskIds.delete(taskId);
     }
@@ -393,8 +433,61 @@ export class Coordinator implements CoordinatorInternals {
     );
   }
 
-  /** The user merged this child through the desktop Finish dialog; that merge is the review. */
+  private syncAutoDiscoveredMcpConfig(task: CoordinatedTask): void {
+    notifyRenderer(this, IPC.MCP_TaskStateSync, {
+      taskId: task.id,
+      autoDiscoveredMcpConfig: task.autoDiscoveredMcpConfig ?? null,
+    });
+  }
+
+  /** Restore runtime credentials and reject token-bearing history before desktop Finish. */
+  async assertTaskDirectMergeAllowed(taskId: string): Promise<void> {
+    const task = this.tasks.get(taskId);
+    if (!task) throw new Error(`Task not found: ${taskId}`);
+    const discoveryState = task.autoDiscoveredMcpConfig;
+    if (!discoveryState) return;
+
+    const restored = restoreTaskAutoDiscoveredMcpConfig(task);
+    if (restored.status === 'failed') {
+      this.refreshTaskMcpConfigAfterLandingFailure(task);
+      throw new Error(workspaceMcpRecoveryError(task, 'Finish merge'));
+    }
+    try {
+      await assertManagedMcpTokensAbsentFromGitHistory(task, restored.managedEntry);
+    } catch (err) {
+      if (restored.status === 'restored') this.refreshTaskMcpConfigAfterLandingFailure(task);
+      throw err;
+    } finally {
+      // Finish may fail after preflight. Keep the fingerprint until a successful
+      // merge is recorded, so a retry still checks history even with no entry on disk.
+      if (restored.status === 'restored' && !task.autoDiscoveredMcpConfig) {
+        task.autoDiscoveredMcpConfig = discoveryState;
+        this.syncAutoDiscoveredMcpConfig(task);
+      }
+    }
+  }
+
+  private refreshTaskMcpConfigAfterLandingFailure(task: CoordinatedTask) {
+    try {
+      rewriteSubtaskMcpConfig(
+        task,
+        this.coordinators.get(task.coordinatorTaskId),
+        this.sessionMcpProvider,
+        task.mcpConfigPath,
+        task.agentCommand,
+      );
+      this.syncAutoDiscoveredMcpConfig(task);
+    } catch (err) {
+      console.warn('Could not restore workspace MCP config after integration failure', err);
+    }
+  }
+  /** The user approved this child through the desktop Finish dialog. */
   recordUserMerge(taskId: string): void {
+    const task = this.tasks.get(taskId);
+    if (task?.autoDiscoveredMcpConfig) {
+      task.autoDiscoveredMcpConfig = undefined;
+      this.syncAutoDiscoveredMcpConfig(task);
+    }
     this.landing.recordUserMerge(taskId);
   }
 
@@ -449,7 +542,7 @@ export class Coordinator implements CoordinatorInternals {
     return getDockerMcpMounts(this, taskId);
   }
 
-  hydrateTask(opts: HydrateTaskOptions): { mcpLaunchArgs?: string[] } {
+  hydrateTask(opts: HydrateTaskOptions) {
     return hydrateTask(this, opts);
   }
 

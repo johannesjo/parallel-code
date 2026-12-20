@@ -5,7 +5,7 @@ import { unlink as fsUnlink } from 'fs/promises';
 import { dirname } from 'path';
 import { getSubTaskMcpConfigPath, writeSubTaskMcpConfig } from '../config.js';
 import { buildMcpLaunchArgs, isAntigravityCommand } from '../agent-args.js';
-import { writeAntigravityMcpConfig } from '../antigravity-config.js';
+import { writeChildWorkspaceConfig } from './mcp-config.js';
 import { validateBranchName } from '../validation.js';
 import {
   injectSubTaskPreamble,
@@ -308,10 +308,9 @@ async function createTaskUnchecked(
       subTaskMcpConfigPath = configPath;
       task.mcpConfigPath = configPath;
       // After recording the temp path, so a failure here still cleans up its token.
-      if (isAntigravityCommand(agentCommand)) {
-        writeAntigravityMcpConfig(result.worktree_path, mcpConfig);
-        task.antigravityWorkspaceMcp = true;
-      }
+      task.agentCommand = agentCommand;
+      task.antigravityWorkspaceMcp = isAntigravityCommand(agentCommand);
+      writeChildWorkspaceConfig(task, mcpConfig);
       assertStillPresent();
     }
 
@@ -406,6 +405,7 @@ async function createTaskUnchecked(
       signalDoneConsumed: task.signalDoneConsumed ?? false,
       baseBranch: task.baseBranch,
       mcpConfigPath: subTaskMcpConfigPath,
+      autoDiscoveredMcpConfig: task.autoDiscoveredMcpConfig,
       prompt: assignment,
       preambleFileExistedBefore: task.preambleFileExistedBefore,
       agentCommand: agentCommand,

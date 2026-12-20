@@ -11,6 +11,7 @@ import {
 import { Dialog } from './Dialog';
 import { DialogFooter } from './DialogFooter';
 import { AgentSelector } from './AgentSelector';
+import { isAgentSupportedInMode } from '../../electron/shared/agent-support';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { createImportedTask, getProjectPath, loadAgents, store } from '../store/store';
@@ -155,6 +156,7 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
     !sessions.loading &&
     !!props.project &&
     !!selectedAgent() &&
+    isAgentSupportedInMode(selectedAgent()?.id) &&
     visibleCandidates().some((candidate) => selectedPaths().has(candidate.path));
 
   // Says why Import is unavailable; loading and importing explain themselves.
@@ -178,7 +180,7 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
   async function handleImport(): Promise<void> {
     const project = props.project;
     const agent = selectedAgent();
-    if (!project || !agent) return;
+    if (!project || !agent || !isAgentSupportedInMode(agent.id)) return;
 
     const selected = visibleCandidates().filter((candidate) => selectedPaths().has(candidate.path));
     if (selected.length === 0) return;

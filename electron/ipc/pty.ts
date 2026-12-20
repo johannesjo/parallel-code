@@ -48,6 +48,7 @@ import {
   recordSessionOutput,
   startSessionRecording,
 } from '../agent-hooks/session-recorder.js';
+import { isAgentSupportedInMode } from '../shared/agent-support.js';
 import { debug as logDebug, warn as logWarn } from '../log.js';
 import { utf8Text } from './utf8-text.js';
 import { type DockerGitMounts, dockerGitMounts } from './docker-git-mounts.js';
@@ -347,6 +348,7 @@ export interface SpawnAgentArgs {
   canvasTools?: boolean;
   taskId: string;
   agentId: string;
+  agentDefId?: string;
   command: string;
   args: string[];
   cwd: string;
@@ -883,6 +885,9 @@ export async function spawnAgent(
   }
 
   // In Docker mode, we validate `docker` exists rather than the inner command
+  if (!isAgentSupportedInMode(args.agentDefId, args.dockerMode)) {
+    throw new Error('Kimi Code requires Docker mode. Enable Docker isolation to start this agent.');
+  }
   if (!args.dockerMode) {
     validateCommand(command);
   } else {
@@ -1650,6 +1655,7 @@ const AGENT_CONFIG_DIRS: Record<string, string[]> = {
   opencode: ['.config/opencode'],
   copilot: ['.config/github-copilot'],
   agy: ['.gemini/antigravity-cli'],
+  kimi: ['.kimi-code'],
 };
 
 // Config files (not directories) each agent CLI uses for auth, relative to HOME.

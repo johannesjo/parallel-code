@@ -1,4 +1,5 @@
-import { For, Show, onCleanup, type JSX } from 'solid-js';
+import { createEffect, For, Show, onCleanup, type JSX } from 'solid-js';
+import { isAgentSupportedInMode } from '../../electron/shared/agent-support';
 import { theme } from '../lib/theme';
 import type { AgentDef } from '../ipc/types';
 import { isAgentInstalled } from '../lib/default-agent';
@@ -10,6 +11,7 @@ interface AgentSelectorProps {
   wrap?: boolean;
   /** Shown at the end of the label row, such as the model picker. */
   action?: JSX.Element;
+  dockerMode?: boolean;
 }
 
 /**
@@ -24,7 +26,19 @@ export function AgentSelector(props: AgentSelectorProps) {
   const btnRefs = new Map<string, HTMLButtonElement>();
   const allowWrap = () => props.wrap ?? true;
   const agents = () =>
-    props.agents.filter((agent) => isAgentInstalled(agent) || agent.id === props.selectedAgent?.id);
+    props.agents.filter(
+      (agent) =>
+        isAgentSupportedInMode(agent.id, props.dockerMode) &&
+        (isAgentInstalled(agent) || agent.id === props.selectedAgent?.id || agent.id === 'kimi'),
+    );
+
+  createEffect(() => {
+    const selected = props.selectedAgent;
+    if (selected && !isAgentSupportedInMode(selected.id, props.dockerMode)) {
+      const fallback = agents()[0];
+      if (fallback) props.onSelect(fallback);
+    }
+  });
 
   function handleKeyDown(e: KeyboardEvent, idx: number) {
     const list = agents();
@@ -102,7 +116,7 @@ export function AgentSelector(props: AgentSelectorProps) {
                 }}
               >
                 {agent.name}
-                <Show when={agent.available === false}>
+                <Show when={agent.available === false && agent.id !== 'kimi'}>
                   <span
                     style={{
                       'font-size': '11px',
@@ -118,6 +132,13 @@ export function AgentSelector(props: AgentSelectorProps) {
           }}
         </For>
       </div>
+      <Show
+        when={props.agents.some((agent) => !isAgentSupportedInMode(agent.id, props.dockerMode))}
+      >
+        <span style={{ 'font-size': '11px', color: theme.fgMuted }}>
+          Kimi Code is available in Docker mode only.
+        </span>
+      </Show>
     </div>
   );
 }

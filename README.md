@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  Works with Claude Code, Codex, OpenCode, Copilot, and Antigravity · Every change isolated in its own git worktree · Free, open source, no extra platform fee
+  Works with Claude Code, Codex, OpenCode, Copilot, Antigravity, and Kimi Code (Docker) · Every change isolated in its own git worktree · Free, open source, no extra platform fee
 </p>
 
 <p align="center">
@@ -95,7 +95,7 @@ That is the core loop. Everything else is optional and stays out of the way unti
 1. **Download** the latest release from the [releases page](https://github.com/johannesjo/parallel-code/releases/latest):
    - **macOS** — `.dmg` (universal, signed and notarized)
    - **Linux** — `.AppImage` or `.deb`
-2. **Install at least one agent CLI** — Claude Code, Codex CLI, OpenCode, Copilot CLI or Antigravity CLI. The welcome screen shows which ones it found.
+2. **Install at least one agent CLI** — Claude Code, Codex CLI, OpenCode, Copilot CLI or Antigravity CLI. The welcome screen shows which ones it found. The built-in Kimi Code agent requires Docker and uses version 0.32.0 in the bundled image. Custom agents named `kimi` can still run natively.
 3. **Open Parallel Code**, choose a folder with your code (a git repository works best), and start a task.
 
 <details>

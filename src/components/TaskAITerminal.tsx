@@ -1,5 +1,6 @@
 import { Show, For, createSignal, createEffect, onCleanup, untrack } from 'solid-js';
 import { PopupMenu } from './PopupMenu';
+import { isAgentSupportedInMode } from '../../electron/shared/agent-support';
 import type { TranscriptMarks } from '../investigation/transcript';
 
 import {
@@ -638,7 +639,12 @@ function AddAgentMenu(props: { taskId: string; onSelect: (agentId: string) => vo
   const [addingAgentId, setAddingAgentId] = createSignal<string | null>(null);
   let trigger: HTMLButtonElement | undefined;
 
-  const availableAgents = () => store.availableAgents.filter((agent) => agent.available !== false);
+  const availableAgents = () =>
+    store.availableAgents.filter(
+      (agent) =>
+        (agent.available !== false || agent.id === 'kimi') &&
+        isAgentSupportedInMode(agent.id, store.tasks[props.taskId]?.dockerMode),
+    );
 
   async function addAgent(agentDef: AgentDef) {
     if (addingAgentId()) return;
@@ -955,6 +961,7 @@ function AgentTerminalPane(props: {
                     onSecondOpinion={props.onSecondOpinion}
                     handoffRecipients={props.handoffRecipients}
                     agentId={a().id}
+                    agentDefId={a().def.id}
                     visible={props.visible && !isAgentChat(props.task, props.agentId)}
                     isFocused={
                       !isAgentChat(props.task, props.agentId) &&
@@ -1070,6 +1077,15 @@ function AgentTerminalPane(props: {
 function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
   const [showAgentMenu, setShowAgentMenu] = createSignal(false);
   let toggle: HTMLButtonElement | undefined;
+  const availableAgents = () => {
+    const taskId = store.agents[props.agentId]?.taskId;
+    const dockerMode = taskId ? store.tasks[taskId]?.dockerMode : false;
+    return store.availableAgents.filter(
+      (agent) =>
+        (agent.available !== false || agent.id === 'kimi') &&
+        isAgentSupportedInMode(agent.id, dockerMode),
+    );
+  };
 
   return (
     <span style={{ position: 'relative', display: 'inline-flex' }}>
@@ -1136,7 +1152,7 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
           >
             Restart with…
           </div>
-          <For each={store.availableAgents.filter((ag) => ag.available !== false)}>
+          <For each={availableAgents()}>
             {(agentDef) => (
               <button
                 role="menuitem"

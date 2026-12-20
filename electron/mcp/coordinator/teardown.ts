@@ -1,3 +1,4 @@
+import { restoreTaskAutoDiscoveredMcpConfig } from '../workspace-config.js';
 // Taking tasks and coordinators out of the coordinator: closing, cleanup after
 // landing, detaching children and deregistering a coordinator.
 
@@ -61,6 +62,7 @@ export function detachChild(c: CoordinatorInternals, childId: string): string | 
 }
 
 function clearTaskMcpConfig(task: CoordinatedTask): void {
+  restoreTaskAutoDiscoveredMcpConfig(task);
   unlinkMcpConfigFile(task.mcpConfigPath);
   task.mcpConfigPath = undefined;
 }
