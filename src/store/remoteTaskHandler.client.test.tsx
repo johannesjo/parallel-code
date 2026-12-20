@@ -773,11 +773,57 @@ it('lists available agents with the models a phone may pick', async () => {
       id: 'claude',
       name: 'Claude',
       isDefault: false,
-      models: ['fable', 'opus', 'sonnet', 'haiku'].map((id) => ({ id, label: id })),
+      models: ['fable', 'opus', 'sonnet', 'haiku'].map((id) => ({
+        id,
+        label: id,
+        efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      })),
+      efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      configuredModel: 'sonnet',
+      configuredEffort: '',
     },
-    { id: 'codex', name: 'Codex', isDefault: true, models: [{ id: 'gpt-5', label: 'GPT-5' }] },
-    { id: 'gemini', name: 'Gemini', isDefault: false, models: [] },
+    {
+      id: 'codex',
+      name: 'Codex',
+      isDefault: true,
+      models: [{ id: 'gpt-5', label: 'GPT-5', efforts: [] }],
+      efforts: [],
+      configuredModel: '',
+      configuredEffort: '',
+    },
+    {
+      id: 'gemini',
+      name: 'Gemini',
+      isDefault: false,
+      models: [],
+      efforts: [],
+      configuredModel: '',
+      configuredEffort: '',
+    },
   ]);
+});
+
+it('lists the reasoning levels each Codex model takes, and the shared ones for the default', async () => {
+  mockPhoneTaskIpc();
+  vi.mocked(invoke).mockImplementation(async (channel: string) =>
+    channel === IPC.ListCodexModels
+      ? [
+          { slug: 'gpt-5', displayName: 'GPT-5', efforts: ['low', 'high'] },
+          { slug: 'gpt-5-mini', displayName: 'GPT-5 mini', efforts: ['low'] },
+        ]
+      : undefined,
+  );
+  const reply = await phoneRequest(IPC.Remote_GetAgentsRequest, {});
+  expect(reply.data).toContainEqual(
+    expect.objectContaining({
+      id: 'codex',
+      models: [
+        { id: 'gpt-5', label: 'GPT-5', efforts: ['low', 'high'] },
+        { id: 'gpt-5-mini', label: 'GPT-5 mini', efforts: ['low'] },
+      ],
+      efforts: ['low'],
+    }),
+  );
 });
 
 it('launches a phone task with the chosen agent and model', async () => {

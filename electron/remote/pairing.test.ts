@@ -52,7 +52,15 @@ let generatePin: () => { pin: string; expiresAt: number };
 const createTaskFromMobile = vi.fn(async () => ({ taskId: 'task-123' }));
 const getProjects = vi.fn(async () => [{ id: 'proj-1', name: 'Repo One' }]);
 const agentChoices = [
-  { id: 'claude', name: 'Claude', isDefault: true, models: [{ id: 'opus', label: 'opus' }] },
+  {
+    id: 'claude',
+    name: 'Claude',
+    isDefault: true,
+    models: [{ id: 'opus', label: 'opus', efforts: ['low', 'high'] }],
+    efforts: ['low', 'high'],
+    configuredModel: '',
+    configuredEffort: '',
+  },
 ];
 const getAgentChoices = vi.fn(async () => agentChoices);
 

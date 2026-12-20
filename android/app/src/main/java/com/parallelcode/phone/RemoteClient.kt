@@ -408,8 +408,8 @@ class RemoteClient(
     }
 
     /**
-     * Start a top-level task on the desktop; returns its task id. A null [agentId]
-     * or [model] leaves that choice to the desktop's defaults.
+     * Start a top-level task on the desktop; returns its task id. A null [agentId],
+     * [model] or [effort] leaves that choice to the desktop's defaults.
      */
     override suspend fun createTask(
         projectId: String,
@@ -417,10 +417,12 @@ class RemoteClient(
         prompt: String,
         agentId: String?,
         model: String?,
+        effort: String?,
     ): String {
         val body = JSONObject().put("projectId", projectId).put("name", name).put("prompt", prompt)
         agentId?.let { body.put("agentId", it) }
         model?.let { body.put("model", it) }
+        effort?.let { body.put("effort", it) }
         return api("POST", "/api/mobile/tasks", body, pairedTokenOrThrow(), slow = true).getString("taskId")
     }
 
