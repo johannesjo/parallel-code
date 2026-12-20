@@ -197,6 +197,7 @@ const ALLOWED_CHANNELS = new Set([
   'run_task_verification',
   'cancel_task_verification',
   'run_card_check',
+  'run_schedule_check',
   'get_change_scan',
   'log_from_renderer',
   'check_for_updates',

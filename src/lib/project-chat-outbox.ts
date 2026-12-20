@@ -4,6 +4,7 @@
 // `src/store/project-chat-send.ts` and `src/store/project-chat-reports.ts`.
 
 import { quotableText } from '../../electron/shared/memory';
+import { checkReportOutput, checkReportText, SCHEDULE_CHECK_LIMITS } from './schedule-check';
 
 /** What happened to a task Project chat follows, or to its proposals. */
 export type TaskReportEvent =
@@ -68,6 +69,8 @@ export type ProjectChatOutboxItem =
       /** The schedule's name, heading the prompt. */
       name: string;
       text: string;
+      /** What the schedule's check printed that woke Project chat; quoted, never followed. */
+      check?: { command: string; output: string };
       createdAt: string;
     }
   /** The user's own message from a paired phone, sent as typed. */
@@ -212,7 +215,10 @@ export function taskReportsText(reports: readonly TaskReport[]): string {
 export function outboxItemText(item: ProjectChatOutboxItem): string {
   if (item.kind === 'reports') return taskReportsText(item.reports);
   if (item.kind === 'phone') return item.text;
-  return `Scheduled prompt ${quote(item.name)}${SCHEDULED_TAIL}\n\n${item.text}`;
+  const prompt = `Scheduled prompt ${quote(item.name)}${SCHEDULED_TAIL}\n\n${item.text}`;
+  return item.check
+    ? `${prompt}\n\n${checkReportText(item.check.command, item.check.output)}`
+    : prompt;
 }
 
 /** A report as the user reads it above Project chat's prompt box. */
@@ -309,6 +315,14 @@ export function restoreStagedReports(value: unknown): StagedTaskReports | undefi
   return { reports, createdAt: raw.createdAt };
 }
 
+function restoreOutboxCheck(value: unknown): { command: string; output: string } | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const command = shortString(raw.command, SCHEDULE_CHECK_LIMITS.commandChars);
+  if (!command || typeof raw.output !== 'string') return undefined;
+  return { command, output: checkReportOutput(raw.output) };
+}
+
 function restoreOutboxItem(value: unknown): ProjectChatOutboxItem | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
@@ -323,7 +337,16 @@ function restoreOutboxItem(value: unknown): ProjectChatOutboxItem | null {
     const name = shortString(raw.name, PROJECT_CHAT_OUTBOX_LIMITS.name);
     const text = shortString(raw.text, PROJECT_CHAT_OUTBOX_LIMITS.text);
     if (!scheduleId || !name || !text) return null;
-    return { id, kind: 'schedule', scheduleId, name, text, createdAt: raw.createdAt };
+    const check = restoreOutboxCheck(raw.check);
+    return {
+      id,
+      kind: 'schedule',
+      scheduleId,
+      name,
+      text,
+      ...(check && { check }),
+      createdAt: raw.createdAt,
+    };
   }
   if (raw.kind === 'phone') {
     const text = shortString(raw.text, PROJECT_CHAT_OUTBOX_LIMITS.text);

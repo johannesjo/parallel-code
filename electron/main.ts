@@ -27,6 +27,7 @@ import { stopAllDocumentWork } from './documents/register.js';
 import { stopVoice } from './voice/register.js';
 import { registerKeepAwakeHandlers, stopKeepAwake } from './keep-awake/register.js';
 import { verificationRunner } from './ipc/verify.js';
+import { scheduleCheckRunner } from './ipc/schedule-check.js';
 import { IPC } from './ipc/channels.js';
 import { gateIpcHandlersOn, resolveLoginShellEnv } from './login-env.js';
 import {
@@ -367,6 +368,7 @@ app.on('will-quit', () => {
   removeAllCanvasConfigs();
   // Detached process groups would outlive Electron otherwise.
   verificationRunner.cancelAll();
+  scheduleCheckRunner.cancelAll();
   cancelAllConsults();
   stopAllTaskScreens();
   stopAgentHookRuntime();

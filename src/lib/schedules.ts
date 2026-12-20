@@ -2,6 +2,15 @@
 // checks a saved schedule passes when it is restored. Pure: the runner lives in
 // `src/store/schedules.ts`.
 
+import {
+  fnv1a,
+  restoreChangeCheck,
+  restoreCheckState,
+  SCHEDULE_CHECK_LIMITS,
+  type ScheduleChangeCheck,
+  type ScheduleCheckState,
+} from './schedule-check';
+
 export type SchedulePreset =
   | { kind: 'daily' | 'weekdays'; time: string }
   | { kind: 'weekly'; day: number; time: string }
@@ -19,6 +28,10 @@ export interface ProjectSchedule {
   /** Unset: each run starts a task. Project chat runs use its session, so the agent,
    *  permissions and Close if nothing changed below do not apply to them. */
   target?: ScheduleTarget;
+  /** Project chat runs only: wake Project chat only when this command's output changed. */
+  check?: ScheduleChangeCheck;
+  /** The check's baseline and today's wakes; written by the runner. */
+  checkState?: ScheduleCheckState;
   agentId: string;
   /** Default false: the run stops at its first permission prompt and waits for the user. */
   skipPermissions: boolean;
@@ -173,20 +186,18 @@ export function describePreset(preset: SchedulePreset): string {
 
 /** What the user confirms: a change to any of these asks again. */
 export function scheduleFingerprint(
-  schedule: Pick<ProjectSchedule, 'agentId' | 'skipPermissions' | 'prompt' | 'target'>,
+  schedule: Pick<ProjectSchedule, 'agentId' | 'skipPermissions' | 'prompt' | 'target' | 'check'>,
 ): string {
-  // FNV-1a: short, stable and enough to notice a change; not a security check.
-  let hash = 0x811c9dc5;
-  // A task run's text is unchanged from before targets, so saved confirmations still hold.
-  const text =
-    schedule.target === 'project-chat'
-      ? `project-chat\n${schedule.prompt}`
-      : `${schedule.agentId}\n${schedule.skipPermissions}\n${schedule.prompt}`;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, '0');
+  // Unchanged text for runs from before targets and checks, so saved confirmations still hold.
+  if (schedule.target !== 'project-chat')
+    return fnv1a(`${schedule.agentId}\n${schedule.skipPermissions}\n${schedule.prompt}`);
+  // The check runs a command on this computer, so changing it asks again. The
+  // command's length comes first, so no prompt text can pass for a check.
+  if (!schedule.check) return fnv1a(`project-chat\n${schedule.prompt}`);
+  const { command, dailyWakes } = schedule.check;
+  return fnv1a(
+    `project-chat-check\n${dailyWakes}\n${command.length}\n${command}\n${schedule.prompt}`,
+  );
 }
 
 /** The prompt as sent: `{{lastRun}}` names the previous run, so a check can look at what is new. */
@@ -266,7 +277,7 @@ export function parseSchedulePreset(value: unknown): SchedulePreset | null {
 
 /** Why a draft cannot be saved, or null when it can. */
 export function scheduleDraftError(
-  draft: Pick<ProjectSchedule, 'name' | 'prompt' | 'agentId' | 'preset' | 'target'>,
+  draft: Pick<ProjectSchedule, 'name' | 'prompt' | 'agentId' | 'preset' | 'target' | 'check'>,
 ): string | null {
   if (!draft.name.trim()) return 'Give the schedule a name.';
   if (draft.name.length > SCHEDULE_LIMITS.nameChars)
@@ -275,6 +286,26 @@ export function scheduleDraftError(
   if (draft.prompt.length > SCHEDULE_LIMITS.promptChars) return 'The prompt is too long.';
   if (draft.target !== 'project-chat' && !draft.agentId) return 'Choose an agent.';
   if (!parseSchedulePreset(draft.preset)) return 'Choose when it runs.';
+  if (draft.target === 'project-chat' && draft.check) {
+    // A one-off's only run would record the first output and wake nothing.
+    if (draft.preset.kind === 'once')
+      return 'A one-off run has nothing to compare with; choose a repeating time.';
+    return checkDraftError(draft.check);
+  }
+  return null;
+}
+
+function checkDraftError(check: ScheduleChangeCheck): string | null {
+  if (!check.command.trim()) return 'Write the command the check runs.';
+  if (check.command.length > SCHEDULE_CHECK_LIMITS.commandChars)
+    return 'The check command is too long.';
+  const { dailyWakes } = check;
+  if (
+    !Number.isInteger(dailyWakes) ||
+    dailyWakes < 1 ||
+    dailyWakes > SCHEDULE_CHECK_LIMITS.maxDailyWakes
+  )
+    return `Allow 1 to ${SCHEDULE_CHECK_LIMITS.maxDailyWakes} wakes a day.`;
   return null;
 }
 
@@ -303,7 +334,13 @@ function restoreSchedule(value: unknown): ProjectSchedule | null {
     enabled: value.enabled === true,
     activeSince,
   };
-  if (value.target === 'project-chat') schedule.target = 'project-chat';
+  if (value.target === 'project-chat') {
+    schedule.target = 'project-chat';
+    const check = restoreChangeCheck(value.check);
+    if (check) schedule.check = check;
+    const checkState = restoreCheckState(value.checkState);
+    if (checkState) schedule.checkState = checkState;
+  }
   const lastSlotAt = optionalIso(value.lastSlotAt);
   if (lastSlotAt) schedule.lastSlotAt = lastSlotAt;
   const lastRunAt = optionalIso(value.lastRunAt);

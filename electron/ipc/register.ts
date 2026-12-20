@@ -91,6 +91,7 @@ import { readCoverageSummary } from './coverage.js';
 import { loadEslintQualityFindings } from './eslint-quality-findings.js';
 import { buildVerifyEnv, validateVerifyCommand, verificationRunner } from './verify.js';
 import { cardRunKey, cardRunKeyPrefix, runCardCheck } from './card-check.js';
+import { runScheduleCheck } from './schedule-check.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 import { CARD_ID_PATTERN, CARD_PUBLISH_MAX_BYTES } from '../shared/card-publish.js';
 import {
@@ -1717,6 +1718,8 @@ If you allow it, this agent session can start more tasks in that project until t
       diff: args.diff,
     });
   });
+  // A Project chat schedule's change check, in the project root.
+  ipcMain.handle(IPC.RunScheduleCheck, (_e, args) => runScheduleCheck(args));
   ipcMain.handle(IPC.CancelTaskVerification, (_e, args) => {
     assertString(args.taskId, 'taskId');
     assertOptionalBoolean(args.checkSuite, 'checkSuite');

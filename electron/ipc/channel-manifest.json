@@ -190,6 +190,7 @@
   "RunTaskVerification": "run_task_verification",
   "CancelTaskVerification": "cancel_task_verification",
   "RunCardCheck": "run_card_check",
+  "RunScheduleCheck": "run_schedule_check",
   "GetChangeScan": "get_change_scan",
   "LogFromRenderer": "log_from_renderer",
   "CheckForUpdates": "check_for_updates",

@@ -604,6 +604,208 @@ describe('Project chat runs', () => {
     });
   });
 
+  describe('with Only when this changes', () => {
+    const checked = (fields: Partial<ProjectSchedule> = {}) =>
+      toChat({
+        preset: { kind: 'every-hours', hours: 1 },
+        check: { command: 'gh issue list --label bug --json number', dailyWakes: 2 },
+        ...fields,
+      });
+    let output = '[]';
+    let exitCode = 0;
+    beforeEach(() => {
+      output = '[]';
+      exitCode = 0;
+      mocks.invoke.mockImplementation(async (channel: string) =>
+        channel === IPC.RunScheduleCheck
+          ? {
+              status: exitCode === 0 ? 'passed' : 'failed',
+              exitCode,
+              outputTail: output,
+              command: '',
+              headSha: null,
+              dirty: false,
+              startedAt: '',
+              finishedAt: '',
+            }
+          : undefined,
+      );
+    });
+    const discardOutbox = () => setStore('projects', 0, 'projectChatOutbox', undefined);
+
+    it('records a baseline first, then wakes Project chat once per change', async () => {
+      setup([checked()]);
+      await expect(runScheduleNow('proj', 'sched_00000001')).resolves.toEqual({
+        check: 'baseline',
+      });
+      expect(mocks.invoke).toHaveBeenCalledWith(IPC.RunScheduleCheck, {
+        projectRoot: '/repo',
+        scheduleId: 'sched_00000001',
+        taskId: expect.any(String),
+        command: 'gh issue list --label bug --json number',
+      });
+      await expect(runScheduleNow('proj', 'sched_00000001')).resolves.toEqual({
+        check: 'unchanged',
+      });
+      expect(outbox()).toEqual([]);
+
+      output = '[{"number":7}]';
+      await runDueSchedules(new Date(2026, 11, 7, 9, 1));
+      expect(outbox()).toMatchObject([
+        { kind: 'schedule', check: { command: expect.any(String), output: '[{"number":7}]' } },
+      ]);
+      expect(current()?.checkState).toMatchObject({ outcome: 'changed', wakes: 1 });
+      discardOutbox();
+      await runDueSchedules(new Date(2026, 11, 7, 10, 1));
+      expect(outbox()).toEqual([]);
+      expect(current()?.checkState?.outcome).toBe('unchanged');
+    });
+
+    it('does not wake when the schedule is turned off while its check runs', async () => {
+      setup([checked({ checkState: { baseline: '0000abcd', outcome: 'unchanged' } })]);
+      output = '[{"number":7}]';
+      mocks.invoke.mockImplementationOnce(async () => {
+        setStore('projects', 0, 'schedules', 0, 'enabled', false);
+        return { status: 'passed', exitCode: 0, outputTail: output };
+      });
+      await runDueSchedules(new Date(2026, 11, 7, 9, 1));
+      expect(outbox()).toEqual([]);
+      expect(current()?.checkState?.wakes).toBeUndefined();
+    });
+
+    it('keeps the baseline when the check fails, and says why', async () => {
+      setup([checked()]);
+      await runScheduleNow('proj', 'sched_00000001');
+      output = 'error connecting to api.github.com';
+      exitCode = 1;
+      await expect(runScheduleNow('proj', 'sched_00000001')).rejects.toThrow(
+        'The check exited with code 1.',
+      );
+      expect(current()?.skipped?.reason).toBe('The check exited with code 1.');
+      output = '[]';
+      exitCode = 0;
+      await expect(runScheduleNow('proj', 'sched_00000001')).resolves.toEqual({
+        check: 'unchanged',
+      });
+      expect(current()?.skipped).toBeUndefined();
+    });
+
+    it('stops waking at the daily cap without running the check, until the next day', async () => {
+      setup([checked()]);
+      await runScheduleNow('proj', 'sched_00000001');
+      for (const [i, hour] of [9, 10].entries()) {
+        output = `[${i}]`;
+        await runDueSchedules(new Date(2026, 11, 7, hour, 1));
+        discardOutbox();
+      }
+      expect(current()?.checkState?.wakes).toBe(2);
+      mocks.invoke.mockClear();
+      output = '[99]';
+      await runDueSchedules(new Date(2026, 11, 7, 11, 1));
+      expect(mocks.invoke).not.toHaveBeenCalled();
+      expect(outbox()).toEqual([]);
+      expect(current()?.skipped?.reason).toBe(
+        'It used its 2 wakes for today; it checks again tomorrow.',
+      );
+      // The change found while capped still wakes Project chat the next day.
+      await runDueSchedules(new Date(2026, 11, 8, 0, 1));
+      expect(outbox()).toMatchObject([{ check: { output: '[99]' } }]);
+      expect(current()?.checkState).toMatchObject({ wakeDay: '2026-12-08', wakes: 1 });
+    });
+
+    it('wakes a one-off schedule on its time, then turns it off', async () => {
+      setup([
+        checked({
+          preset: { kind: 'once', at: '2026-12-07T09:00' },
+          checkState: { baseline: '0000abcd', outcome: 'unchanged' },
+        }),
+      ]);
+      output = '[{"number":7}]';
+      await runDueSchedules(new Date(2026, 11, 7, 9, 1));
+      expect(outbox()).toMatchObject([{ check: { output: '[{"number":7}]' } }]);
+      expect(current()).toMatchObject({ enabled: false, checkState: { wakes: 1 } });
+    });
+
+    it('keeps only the part of a long output that the report sends', async () => {
+      setup([checked({ checkState: { baseline: '0000abcd', outcome: 'unchanged' } })]);
+      output = 'x'.repeat(30_000);
+      await runDueSchedules(new Date(2026, 11, 7, 9, 1));
+      expect(outbox()[0]?.kind === 'schedule' && outbox()[0]).toMatchObject({
+        check: { output: `${'x'.repeat(3_999)}…` },
+      });
+    });
+
+    it('skips a check that times out, keeping the baseline', async () => {
+      setup([checked({ checkState: { baseline: '0000abcd', outcome: 'unchanged' } })]);
+      mocks.invoke.mockImplementationOnce(async () => ({
+        status: 'timed_out',
+        exitCode: null,
+        message: 'Timed out after 1 min.',
+        outputTail: '[{"number":7}]',
+      }));
+      await runDueSchedules(new Date(2026, 11, 7, 9, 1));
+      expect(outbox()).toEqual([]);
+      expect(current()?.skipped?.reason).toBe('The check did not finish: Timed out after 1 min.');
+      expect(current()?.checkState).toMatchObject({ baseline: '0000abcd', outcome: 'failed' });
+    });
+
+    it('shows the change on the card when the previous run is still waiting', async () => {
+      setup([checked({ checkState: { baseline: '0000abcd', outcome: 'unchanged' } })]);
+      output = '[1]';
+      mocks.invoke.mockImplementationOnce(async () => {
+        setStore('projects', 0, 'projectChatOutbox', [
+          {
+            id: 'item_1',
+            kind: 'schedule',
+            scheduleId: 'sched_00000001',
+            name: 'Waiting',
+            text: 'Check',
+            createdAt: '2026-12-07T08:00:00.000Z',
+          },
+        ]);
+        return { status: 'passed', exitCode: 0, outputTail: output };
+      });
+      await runDueSchedules(new Date(2026, 11, 7, 9, 1));
+      expect(current()?.skipped?.reason).toBe('The previous run still waits for Project chat.');
+      expect(current()?.checkState).toMatchObject({ baseline: '0000abcd', outcome: 'changed' });
+    });
+
+    it('keeps the change for the next run while the previous run still waits', async () => {
+      setup([checked()]);
+      await runScheduleNow('proj', 'sched_00000001');
+      output = '[1]';
+      await runDueSchedules(new Date(2026, 11, 7, 9, 1));
+      output = '[2]';
+      await runDueSchedules(new Date(2026, 11, 7, 10, 1));
+      expect(outbox()).toHaveLength(1);
+      discardOutbox();
+      await runDueSchedules(new Date(2026, 11, 7, 11, 1));
+      expect(outbox()).toMatchObject([{ check: { output: '[2]' } }]);
+    });
+
+    it('asks again when the check changes, and starts a new baseline', () => {
+      setup([
+        checked({
+          checkState: {
+            baseline: '0000abcd',
+            outcome: 'unchanged',
+            wakeDay: '2026-12-07',
+            wakes: 6,
+          },
+        }),
+      ]);
+      const saved = current();
+      if (!saved) throw new Error('no schedule');
+      const draft = { ...saved, check: { command: 'gh pr list', dailyWakes: 2 } };
+      expect(needsScheduleConfirmation(saved, draft)).toBe(true);
+      // A new command must not lift the day's cap.
+      expect(saveSchedule('proj', draft, saved.id, at(8)).checkState).toEqual({
+        wakeDay: '2026-12-07',
+        wakes: 6,
+      });
+    });
+  });
+
   it('saves a Project chat schedule without agent, permissions or close', () => {
     setup([]);
     const saved = saveSchedule(

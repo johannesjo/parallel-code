@@ -17,6 +17,11 @@ import {
   type SchedulePreset,
 } from '../lib/schedules';
 import { errMessage } from '../lib/log';
+import {
+  SCHEDULE_CHECK_LIMITS,
+  wakesToday,
+  type ScheduleCheckOutcome,
+} from '../lib/schedule-check';
 import { store } from '../store/core';
 import {
   dismissMissedRun,
@@ -35,6 +40,24 @@ import type { Project } from '../store/types';
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const formatTime = (iso: string | Date) => timeFormat.format(new Date(iso));
+
+const CHECK_OUTCOMES: Record<ScheduleCheckOutcome, string> = {
+  baseline: 'recorded its first output',
+  unchanged: 'no change',
+  // A change found while Project chat was busy is held, so this does not claim a wake.
+  changed: 'output changed',
+  failed: 'failed',
+  capped: 'daily wakes used up',
+};
+
+/** The check's latest result and today's wakes, for the schedule's card. */
+export function checkStatusLabel(schedule: ProjectSchedule, now = new Date()): string | null {
+  if (!schedule.check) return null;
+  const state = schedule.checkState;
+  const wakes = `${wakesToday(state, now)} of ${schedule.check.dailyWakes} wakes today`;
+  if (!state?.checkedAt || !state.outcome) return `Not checked yet · ${wakes}`;
+  return `Last check ${formatTime(state.checkedAt)}: ${CHECK_OUTCOMES[state.outcome]} · ${wakes}`;
+}
 
 function agentLabel(agentId: string): string {
   return store.availableAgents.find((a) => a.id === agentId)?.name ?? agentId;
@@ -183,6 +206,9 @@ function ScheduleCard(props: {
         <Show when={open()}>{(task) => <> · {task().name} is still open</>}</Show>
         <Show when={waiting()}> · Its last run waits for Project chat</Show>
       </p>
+      <Show when={toChat() && checkStatusLabel(props.schedule)}>
+        {(label) => <p class="memory-stale">{label()}</p>}
+      </Show>
       <Show when={props.schedule.missedAt}>
         {(at) => (
           <div class="memory-row schedule-missed">
@@ -546,6 +572,9 @@ function ScheduleEditor(props: {
           On
         </label>
       </div>
+      <Show when={draft().target === 'project-chat'}>
+        <CheckFields check={draft().check} onChange={(check) => set({ check })} />
+      </Show>
       <Show when={confirming()}>
         <ScheduleConfirmation project={props.project} draft={draft()} next={preview()} />
       </Show>
@@ -570,6 +599,66 @@ function ScheduleEditor(props: {
         </span>
       </div>
     </form>
+  );
+}
+
+/** "Only when this changes": the command, and how often a day it may wake Project chat. */
+function CheckFields(props: {
+  check: ScheduleDraft['check'];
+  onChange: (check: ScheduleDraft['check']) => void;
+}) {
+  return (
+    <>
+      <div class="memory-row">
+        <label class="memory-toggle">
+          <input
+            type="checkbox"
+            checked={!!props.check}
+            onChange={(e) =>
+              props.onChange(
+                e.currentTarget.checked
+                  ? { command: '', dailyWakes: SCHEDULE_CHECK_LIMITS.defaultDailyWakes }
+                  : undefined,
+              )
+            }
+          />
+          Only when this changes
+        </label>
+        <Show when={props.check}>
+          {(check) => (
+            <label class="memory-toggle">
+              at most
+              <input
+                type="number"
+                aria-label="Wakes a day"
+                min="1"
+                max={SCHEDULE_CHECK_LIMITS.maxDailyWakes}
+                value={check().dailyWakes}
+                style={{ width: '64px' }}
+                onInput={(e) =>
+                  props.onChange({
+                    ...check(),
+                    dailyWakes: Math.trunc(Number(e.currentTarget.value)),
+                  })
+                }
+              />
+              wakes a day
+            </label>
+          )}
+        </Show>
+      </div>
+      <Show when={props.check}>
+        {(check) => (
+          <input
+            type="text"
+            aria-label="Check command"
+            placeholder="A command run in the project folder, e.g. gh issue list --label bug --json number"
+            value={check().command}
+            onInput={(e) => props.onChange({ ...check(), command: e.currentTarget.value })}
+          />
+        )}
+      </Show>
+    </>
   );
 }
 
@@ -621,6 +710,19 @@ function ScheduleConfirmation(props: {
           While Project chat is working, or Plan has not opened it, the prompt waits above its
           prompt box. A run is skipped while the previous one still waits.
         </p>
+        <Show when={props.draft.check}>
+          {(check) => (
+            <>
+              <p>
+                Each run first runs this command in the project folder, on this computer. Project
+                chat is woken only when its output differs from the last run's, with the output
+                quoted, and at most {check().dailyWakes} times a day. The first run only records the
+                output.
+              </p>
+              <pre class="library-output">{check().command}</pre>
+            </>
+          )}
+        </Show>
       </Show>
       <pre class="library-output">{props.draft.prompt}</pre>
     </section>
