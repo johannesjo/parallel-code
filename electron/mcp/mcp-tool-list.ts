@@ -15,8 +15,10 @@ import { completionReportSchema, toolOutputSchemas } from './tool-output-schemas
 import { CLOSE_SUGGESTION_REASON_MAX } from '../shared/close-suggestion.js';
 import {
   DOCUMENT_AGENT_TASK_PREFIX,
+  isKanbanAgentTaskId,
   isProjectPageAgentTaskId,
 } from '../shared/project-page-agents.js';
+import { DECISION_FLAG_LIMITS } from '../shared/project-chat-decision.js';
 import { TASK_SUGGESTION_LIMITS } from '../shared/task-suggestion.js';
 import { VISUALIZATION_LIMITS } from '../shared/visualization.js';
 import { MEMORY_KINDS, MEMORY_LIMITS } from '../shared/memory.js';
@@ -60,6 +62,9 @@ export const TASK_SUGGESTION_INSTRUCTIONS =
 /** Without this, agents wait to be asked to merge, then try git in the main checkout, which their sandbox may refuse. */
 export const FINISH_REQUEST_INSTRUCTIONS =
   'When this task is done (committed, checks passing, pushed if it has a pull request), call request_finish so the user sees a Finish card; call it again after any later commit. Do not run git in the main checkout to merge: Parallel Code merges for you once the user clicks Merge.';
+
+export const DECISION_FLAG_INSTRUCTIONS =
+  'Whenever you end a turn waiting on the user’s choice, ask in your reply and also call flag_decision with the question in one short line, so the Board and the phone show that you wait for them.';
 
 /**
  * Without this, "list them in Parallel Code" matches the canvas guidance and the
@@ -533,6 +538,25 @@ export const FINISH_REQUEST_TOOLS: ToolDef[] = [
             "True only when the user said in this task's chat to merge once checks pass.",
         },
       },
+    },
+  },
+];
+
+/** Project chat's own; it flags itself, as a prompt that waits would. */
+export const DECISION_FLAG_TOOLS: ToolDef[] = [
+  {
+    name: 'flag_decision',
+    description:
+      'Mark yourself as waiting for the user’s decision: Parallel Code shows a Needs you card for this Project chat on the Board and lists it as needing input on the phone. ' +
+      'Call it whenever you end a turn on a question or a choice only the user can make, then end your turn; ask the question in your reply as well. ' +
+      `question is that decision in one short line, at most ${DECISION_FLAG_LIMITS.questionLength} characters. ` +
+      'The flag clears by itself when the user sends you a message or your next turn starts; calling again replaces the question.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', maxLength: DECISION_FLAG_LIMITS.questionLength },
+      },
+      required: ['question'],
     },
   },
 ];
@@ -1101,6 +1125,9 @@ export function serverInstructions(options: {
     ...(isGitHubAgentTaskId(taskId) ? [GITHUB_AGENT_INSTRUCTIONS] : []),
     ...(sessionCapabilities ? [sessionInstructions(sessionCapabilities)] : []),
     APP_TASK_INSTRUCTIONS,
+    // After the role and app text, which fill the old 2048-character cut; the tool's own
+    // description says the same, so a client that cuts there still learns it.
+    ...(isKanbanAgentTaskId(taskId) ? [DECISION_FLAG_INSTRUCTIONS] : []),
     ...(hasCanvasTools(taskId, coordinatorId, canvasOnly) ? [CONFIDENCE_INSTRUCTIONS] : []),
     ...(hasTaskSuggestionTools(taskId) ? [TASK_SUGGESTION_INSTRUCTIONS] : []),
     ...(hasFinishRequestTool(taskId, canvasOnly, sessionCapabilities)
@@ -1149,6 +1176,7 @@ export function selectTools(
     // works with orchestration off.
     ...(hasFinishRequestTool(taskId, canvasOnly, capabilities) ? FINISH_REQUEST_TOOLS : []),
     ...(hasMemoryTools(taskId) ? [...MEMORY_TOOLS, ...LIBRARY_TOOLS] : []),
+    ...(isKanbanAgentTaskId(taskId) ? DECISION_FLAG_TOOLS : []),
   ];
   if (capabilities) {
     const taskTools =

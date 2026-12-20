@@ -8,6 +8,7 @@
 // main-side cache, and electron/remote/server.ts buildAgentList for how the
 // cached attention is attached to each RemoteAgent.
 
+import { projectChatDecision } from './project-chat-decision';
 import { createEffect, createRoot, onCleanup, untrack } from 'solid-js';
 import { store } from './store';
 import {
@@ -199,7 +200,10 @@ export function startRemoteStatusSync(): () => void {
           projectIcon: project.icon ?? '',
           agentName: agent?.def.name ?? '',
           suspended: isAgentSuspended(agent),
-          lastLine: agentId ? remoteOutputPreview(getAgentOutputTail(agentId)) : '',
+          // The decision Project chat flagged says what it waits on better than its output tail.
+          lastLine:
+            projectChatDecision(chatId)?.question ??
+            (agentId ? remoteOutputPreview(getAgentOutputTail(agentId)) : ''),
           ...(waiting > 0 && { waiting }),
         };
       }

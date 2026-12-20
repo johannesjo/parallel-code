@@ -11,6 +11,7 @@ import type { Task } from './types';
 import { finishRequest } from './finish-request-state';
 import { dismissFinishRequest } from './finish-requests';
 import { visualizationOffer } from './visualization-offers';
+import { projectChatDecision, resetProjectChatDecisions } from './project-chat-decision';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 vi.mock('./persistence', () => ({ saveState: vi.fn(async () => undefined) }));
@@ -1153,4 +1154,23 @@ it('hands a paired phone’s message to Project chat, for a code project only', 
     });
   }
   expect(store.projects[0]?.projectChatOutbox).toHaveLength(1);
+});
+
+it('flags a decision for Project chat only, and refuses any other task', async () => {
+  const chat = 'kanban-agent-project';
+  setStore('tasks', chat, { ...task, id: chat, agentIds: ['chat-agent'] });
+  setStore('agents', 'chat-agent', { id: 'chat-agent', status: 'running' } as never);
+  const ok = await request(IPC.MCP_FlagDecisionRequest, {
+    taskId: chat,
+    input: { question: 'API first?' },
+  });
+  expect(ok?.ok).toBe(true);
+  expect(projectChatDecision(chat)?.question).toBe('API first?');
+
+  const refused = await request(IPC.MCP_FlagDecisionRequest, {
+    taskId: 'task',
+    input: { question: 'Merge?' },
+  });
+  expect(refused).toMatchObject({ ok: false, error: 'Only Project chat can flag a decision.' });
+  resetProjectChatDecisions();
 });

@@ -143,7 +143,13 @@ Board only when it needs you:
   **Project chat** card to Needs you; **Answer** opens it in the panel. The
   text filter keeps it when it matches "Project chat" or the project's name. A
   question asked only in its reply text, without a prompt that waits, adds no
-  card.
+  card by itself, so Project chat is told to flag such a question with its
+  `flag_decision` tool whenever it ends a turn waiting on your choice. The flag
+  adds the same card, with the question in the card's tooltip, and lists
+  Project chat as needing input on the phone, with the question as its
+  preview. It clears when you send Project chat a message or it starts a new
+  turn, and it ends when its agent exits or restarts. Only Project chat has the
+  tool. The flag is not saved: an app restart drops it.
 
 ### Handing a task to Project chat
 
@@ -207,8 +213,9 @@ then is left out.
   Its terminal also has to be mounted, on Plan or kept running (below): the
   app can only tell an idle session from a busy one while it is. Until then,
   what the app sends waits in an outbox, listed above the prompt box with
-  **Discard**, and goes out oldest first, one per turn. Plan's heading shows
-  how many things wait beside the **Project chat** toggle.
+  **Discard**, and goes out oldest first, one per turn. Task reports also wait
+  while Project chat has flagged a decision, until your own message goes out.
+  Plan's heading shows how many things wait beside the **Project chat** toggle.
 
 The tray offers these ticks where they would have helped: **Always send
 automatically** beside a waiting batch's **Send**, **Keep Project chat

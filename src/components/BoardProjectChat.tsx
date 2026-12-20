@@ -13,6 +13,7 @@ import {
 import { store } from '../store/core';
 import { getProject } from '../store/projects';
 import { openKanban } from '../store/kanban';
+import { projectChatDecision } from '../store/project-chat-decision';
 import { taskProposals } from '../store/task-proposals';
 import { taskProjectFilter } from '../store/task-project-filter';
 import type { Project } from '../store/types';
@@ -136,8 +137,15 @@ export function ProjectChatAskCards(props: { query: string }) {
           <button
             type="button"
             class="task-board-title"
-            // The title's click area covers the card, so this names the project the label may cut.
-            title={`Open this Project chat\n${getProject(ask.projectId)?.name ?? ''}`.trim()}
+            // The title's click area covers the card, so this names the project the label may
+            // cut, and the decision Project chat flagged.
+            title={[
+              'Open this Project chat',
+              getProject(ask.projectId)?.name,
+              projectChatDecision(kanbanAgentTaskId(ask.projectId))?.question,
+            ]
+              .filter(Boolean)
+              .join('\n')}
             onClick={() => openBoardChat(ask.projectId)}
           >
             <TaskGlyph taskId={kanbanAgentTaskId(ask.projectId)} />

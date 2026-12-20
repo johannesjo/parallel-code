@@ -22,6 +22,7 @@ import {
 import { isAgentSuspended } from './agent-suspend';
 import { setStore, store } from './core';
 import { composerInputBlocker } from './delegation';
+import { projectChatDecision } from './project-chat-decision';
 import { sendPrompt } from './tasks';
 import { getAgentOutputTail, isAgentIdle, isAgentSettled } from './taskStatus';
 
@@ -159,11 +160,21 @@ export function projectChatWaitingCount(projectId: string): number {
   return (project?.projectChatOutbox?.length ?? 0) + (project?.projectChatReports ? 1 : 0);
 }
 
+// Reports would start a turn and clear a flagged decision before the user saw
+// it; the user's own words (from the phone or scheduled) may answer it, so
+// they go out, together with any reports queued ahead of them.
+function holdsForDecision(projectId: string): boolean {
+  return (
+    !!projectChatDecision(kanbanAgentTaskId(projectId)) &&
+    projectChatOutbox(projectId).every((item) => item.kind === 'reports')
+  );
+}
+
 function flushProject(projectId: string): void {
   const now = Date.now();
   if (delivering.has(projectId) || (retryAt.get(projectId) ?? 0) > now) return;
   const item = projectChatOutbox(projectId)[0];
-  if (!item || projectChatBlocker(projectId, now)) return;
+  if (!item || projectChatBlocker(projectId, now) || holdsForDecision(projectId)) return;
   const taskId = kanbanAgentTaskId(projectId);
   const agentId = store.tasks[taskId]?.agentIds[0];
   if (!agentId) return;

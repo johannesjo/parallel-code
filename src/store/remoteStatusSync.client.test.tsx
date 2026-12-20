@@ -13,6 +13,7 @@ import {
   setTaskExtraPrs,
   type PrChecksState,
 } from './pr-checks-state';
+import { flagProjectChatDecision, resetProjectChatDecisions } from './project-chat-decision';
 import { startRemoteStatusSync } from './remoteStatusSync';
 import { clearAgentActivity, markAgentOutput } from './taskStatus';
 
@@ -422,4 +423,29 @@ it('lists a Project chat on the phone only while it is in use', () => {
   });
   vi.advanceTimersByTime(2000);
   expect(contextIds()).toEqual(['kanban-agent-project', 'task']);
+});
+
+it('lists a Project chat that flagged a decision as needing input, with its question', () => {
+  setStore('projects', [{ id: 'project', name: 'App', path: '/tmp', color: '#fff' }]);
+  setStore('tasks', 'kanban-agent-project', {
+    id: 'kanban-agent-project',
+    name: 'App',
+    projectId: 'project',
+    branchName: '',
+    worktreePath: '/tmp',
+    agentIds: ['other'],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+    gitIsolation: 'none',
+  });
+  flagProjectChatDecision('kanban-agent-project', { question: 'Ship the API first?' });
+  stop = startRemoteStatusSync();
+  const { statuses, contexts } = vi.mocked(fireAndForget).mock.lastCall?.[1] as {
+    statuses: Record<string, string>;
+    contexts: Record<string, { lastLine: string }>;
+  };
+  expect(statuses['kanban-agent-project']).toBe('needs_input');
+  expect(contexts['kanban-agent-project'].lastLine).toBe('Ship the API first?');
+  resetProjectChatDecisions();
 });

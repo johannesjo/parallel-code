@@ -30,6 +30,7 @@ import {
 } from './agentHookStatus';
 import { getPrChecks, prBoardStatus, type PrBoardStatusKind } from './pr-checks-state';
 import { isLandedTaskState } from './landing';
+import { projectChatDecision } from './project-chat-decision';
 import { taskLeadWatchId } from './task-prs';
 import {
   AGENT_UPDATE_MENU_PATTERN,
@@ -1351,7 +1352,8 @@ export function getTaskAttentionState(taskId: string): TaskAttentionState {
   if (task.needsReview) return 'review';
 
   const hasQuestion = hasRunningTaskActivity(taskId, isAgentBlockedOnInput);
-  if (hasQuestion) return 'needs_input';
+  // Project chat flagged a decision it asked in its reply text.
+  if (hasQuestion || projectChatDecision(taskId)) return 'needs_input';
 
   if (isTaskWorking(taskId)) return 'active';
 
