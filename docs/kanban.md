@@ -209,6 +209,12 @@ then is left out.
   the prompt box (after any draft there) to change before sending, and
   **Dismiss** drops it. A newer batch joins the one that waits. Waiting routine
   reports show the same buttons while automatic sending is on.
+- While batches go on their own and Project chat's session runs, a task it
+  follows raises no desktop notification when it is ready or stops with an
+  error, because Project chat passes that on once it is idle: an error with
+  the next batch, a finished turn with the next report that needs a decision
+  or after 10 minutes. One that needs your input still notifies you: only you
+  can answer its prompt.
 - Nothing is typed into Project chat while it works, asks something, shows a
   session picker, or while its prompt box holds a draft or a prefilled prompt.
   Its terminal also has to be mounted, on Plan or kept running (below): the
@@ -291,6 +297,37 @@ so the schedule's agent, **Skip permission prompts** and **Close if nothing
 changed** do not apply. The prompt arrives headed with the schedule's name and
 waits in the outbox like task reports; a run is skipped while the previous one
 still waits.
+
+**Only when this changes** turns such a schedule into a watch, so it reacts to
+a new labelled issue, failing CI on the default branch or a new error in a log
+without spending a turn on every run. Each run first runs the check command in
+the project folder on this computer, such as
+`gh issue list --label bug --json number`, and wakes Project chat only when the
+output differs from the last run's:
+
+- The first run records the output and wakes nothing. One-off schedules
+  cannot have a check, since their only run would be that first run.
+- The check has 60 seconds. A run that times out, cannot start or exits with a
+  code other than 0 wakes nothing and keeps the last output to compare with, so
+  an offline or signed-out `gh` does not read as a change. Add `|| true` to
+  commands such as `grep` that exit 1 when they find nothing.
+- Output, including error output, is compared up to its last 32 KB; send
+  warnings elsewhere (`2>/dev/null`) if they change between runs. When it changed, the prompt goes to
+  Project chat followed by the first 4,000 characters of the new output, every
+  line quoted and cleaned like task reports, and marked as a command's output to
+  read as a report, not instructions.
+- **at most N wakes a day** (6 by default, up to 48) caps the wakes per local
+  day. Once they are used up, runs skip the check and the card says so; the
+  next day's first run compares with the last output it recorded,
+  so a change made meanwhile still wakes it once.
+- When the previous run still waits or the outbox is full, the change is kept
+  for the next run. A run that finds no change does not count as the card's
+  last run.
+- The card shows the last check's result and the day's wakes. Confirming the
+  schedule shows the command; changing it or the cap asks again, and a new
+  command starts from a new first run but keeps the day's wake count.
+
+The check runs at the schedule's times, at most hourly, and with **Run now**.
 
 ## GitHub issues
 

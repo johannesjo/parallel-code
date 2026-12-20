@@ -11,6 +11,9 @@ import {
   startDesktopNotificationWatcher,
   type NotificationType,
 } from './desktopNotifications';
+import { setStore } from './core';
+import { markProjectChatRendered } from './project-chat-send';
+import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -76,7 +79,7 @@ describe('shouldShowDesktopNotificationForTask', () => {
         'ready',
         'task-1',
         {
-          'task-1': { agentIds: ['agent-1'], shellAgentIds: [] },
+          'task-1': { projectId: 'p', agentIds: ['agent-1'], shellAgentIds: [] },
         },
         {
           'agent-1': { status: 'exited' },
@@ -91,8 +94,9 @@ describe('shouldShowDesktopNotificationForTask', () => {
         'ready',
         'coordinator-1',
         {
-          'coordinator-1': { agentIds: ['coordinator-agent'], shellAgentIds: [] },
+          'coordinator-1': { projectId: 'p', agentIds: ['coordinator-agent'], shellAgentIds: [] },
           'child-1': {
+            projectId: 'p',
             coordinatedBy: 'coordinator-1',
             agentIds: ['child-agent'],
             shellAgentIds: [],
@@ -112,8 +116,9 @@ describe('shouldShowDesktopNotificationForTask', () => {
         'ready',
         'coordinator-1',
         {
-          'coordinator-1': { agentIds: ['coordinator-agent'], shellAgentIds: [] },
+          'coordinator-1': { projectId: 'p', agentIds: ['coordinator-agent'], shellAgentIds: [] },
           'child-1': {
+            projectId: 'p',
             coordinatedBy: 'coordinator-1',
             agentIds: ['child-agent'],
             shellAgentIds: [],
@@ -128,6 +133,80 @@ describe('shouldShowDesktopNotificationForTask', () => {
   });
 });
 
+describe('shouldShowDesktopNotificationForTask for tasks Project chat follows', () => {
+  const CHAT = kanbanAgentTaskId('proj');
+  const tasks = {
+    [CHAT]: { projectId: 'proj', agentIds: ['chat-agent'], shellAgentIds: [] },
+    created: { projectId: 'proj', createdByTaskId: CHAT, agentIds: ['a1'], shellAgentIds: [] },
+    handed: { projectId: 'proj', handedToTaskId: CHAT, agentIds: ['a2'], shellAgentIds: [] },
+    mine: { projectId: 'proj', agentIds: ['a3'], shellAgentIds: [] },
+  };
+  let chatStatus: 'running' | 'exited' = 'running';
+  let unmount: (() => void) | undefined;
+
+  function setProject(autoSendReports?: false): void {
+    setStore('projects', [
+      { id: 'proj', name: 'Acme', path: '/repo', color: '#fff', projectChat: { autoSendReports } },
+    ]);
+  }
+  function shown(taskId: string): Record<NotificationType, boolean> {
+    const agents = { 'chat-agent': { status: chatStatus } };
+    const show = (type: NotificationType) =>
+      shouldShowDesktopNotificationForTask(type, taskId, tasks, agents);
+    return { ready: show('ready'), needs_input: show('needs_input'), error: show('error') };
+  }
+  const all = { ready: true, needs_input: true, error: true };
+
+  afterEach(() => {
+    unmount?.();
+    unmount = undefined;
+    chatStatus = 'running';
+    setStore('projects', []);
+  });
+
+  it.each(['created', 'handed'])(
+    'quiets ready and error for a %s task while Project chat receives its reports',
+    (taskId) => {
+      setProject();
+      unmount = markProjectChatRendered('proj');
+      expect(shown(taskId)).toEqual({ ready: false, needs_input: true, error: false });
+    },
+  );
+
+  it.each(['created', 'handed'])(
+    'shows all for a %s task with Send task reports automatically off',
+    (taskId) => {
+      setProject(false);
+      unmount = markProjectChatRendered('proj');
+      expect(shown(taskId)).toEqual(all);
+    },
+  );
+
+  it.each(['created', 'handed'])(
+    'shows all for a %s task while Project chat is not mounted',
+    (taskId) => {
+      setProject();
+      expect(shown(taskId)).toEqual(all);
+    },
+  );
+
+  it.each(['created', 'handed'])(
+    'shows all for a %s task while Project chat has exited',
+    (taskId) => {
+      setProject();
+      unmount = markProjectChatRendered('proj');
+      chatStatus = 'exited';
+      expect(shown(taskId)).toEqual(all);
+    },
+  );
+
+  it('shows all for a task Project chat does not follow', () => {
+    setProject();
+    unmount = markProjectChatRendered('proj');
+    expect(shown('mine')).toEqual(all);
+  });
+});
+
 describe('desktop notification dedupe', () => {
   it('does not queue a notification already shown while unfocused', () => {
     const shown = new Set<string>();
@@ -137,7 +216,7 @@ describe('desktop notification dedupe', () => {
       shouldQueueDesktopNotification(
         'ready',
         'task-1',
-        { 'task-1': { agentIds: [], shellAgentIds: [] } },
+        { 'task-1': { projectId: 'p', agentIds: [], shellAgentIds: [] } },
         {},
         shown,
       ),
@@ -152,7 +231,7 @@ describe('desktop notification dedupe', () => {
       shouldQueueDesktopNotification(
         'needs_input',
         'task-1',
-        { 'task-1': { agentIds: [], shellAgentIds: [] } },
+        { 'task-1': { projectId: 'p', agentIds: [], shellAgentIds: [] } },
         {},
         shown,
       ),
@@ -172,7 +251,7 @@ describe('desktop notification dedupe', () => {
       shouldQueueDesktopNotification(
         'ready',
         'task-1',
-        { 'task-1': { agentIds: [], shellAgentIds: [] } },
+        { 'task-1': { projectId: 'p', agentIds: [], shellAgentIds: [] } },
         {},
         shown,
       ),
@@ -181,7 +260,7 @@ describe('desktop notification dedupe', () => {
       shouldQueueDesktopNotification(
         'needs_input',
         'task-1',
-        { 'task-1': { agentIds: [], shellAgentIds: [] } },
+        { 'task-1': { projectId: 'p', agentIds: [], shellAgentIds: [] } },
         {},
         shown,
       ),

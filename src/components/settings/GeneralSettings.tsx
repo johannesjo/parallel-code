@@ -13,6 +13,13 @@ import {
 import { setFeatureHintsEnabled } from '../../store/onboarding';
 import { SuperProductivitySettings } from '../SuperProductivitySettings';
 import { SyncIcon } from '../icons';
+import {
+  KEEP_AWAKE_LABEL,
+  keepAwakeEnabled,
+  keepAwakeLoaded,
+  loadKeepAwake,
+  setKeepAwake,
+} from '../../lib/keep-awake';
 import { invoke } from '../../lib/ipc';
 import { IPC } from '../../../electron/ipc/channels';
 import type { TaskCpuLimitStatus } from '../../ipc/types';
@@ -154,6 +161,7 @@ function TaskCpuLimitSettings() {
 }
 
 export function GeneralSettings() {
+  onMount(() => void loadKeepAwake());
   // Styles shared across the Updates and Feedback sections' rows, buttons and messages.
   const updateRowStyle = {
     display: 'flex',
@@ -212,6 +220,13 @@ export function GeneralSettings() {
           checked={store.featureHintsEnabled}
           onChange={setFeatureHintsEnabled}
           description="One-time tips when a feature first becomes useful, such as change tours. Turning this on shows every tip again"
+        />
+        <SettingsCheckboxRow
+          label={KEEP_AWAKE_LABEL}
+          checked={keepAwakeEnabled()}
+          disabled={!keepAwakeLoaded()}
+          onChange={(checked) => void setKeepAwake(checked)}
+          description="Stops the computer from sleeping so agents keep running and a paired phone can reach it. Closing a laptop lid may still put it to sleep"
         />
       </SettingsSection>
       <Show

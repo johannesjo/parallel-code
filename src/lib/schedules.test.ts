@@ -213,6 +213,44 @@ describe('saved schedules', () => {
     );
   });
 
+  it('confirms a check by its command and daily wakes, leaving runs without one as they were', () => {
+    const toChat = { agentId: '', skipPermissions: false, prompt: 'Check' } as const;
+    const plain = scheduleFingerprint({ ...toChat, target: 'project-chat' });
+    // The FNV-1a hash of "project-chat\nCheck", as before checks existed.
+    expect(plain).toBe('92b3d849');
+    const check = { command: 'gh issue list', dailyWakes: 6 };
+    const checked = scheduleFingerprint({ ...toChat, target: 'project-chat', check });
+    expect(checked).not.toBe(plain);
+    for (const other of [
+      { ...check, command: 'rm -rf /' },
+      { ...check, dailyWakes: 48 },
+    ])
+      expect(scheduleFingerprint({ ...toChat, target: 'project-chat', check: other })).not.toBe(
+        checked,
+      );
+  });
+
+  it('restores a check only on a Project chat schedule, and refuses an empty command', () => {
+    const check = { command: 'gh issue list', dailyWakes: 3 };
+    const toChat = { ...valid, target: 'project-chat', agentId: '', check };
+    const confirmed = { ...toChat, confirmed: scheduleFingerprint(toChat as ProjectSchedule) };
+    expect(restoreSchedules([confirmed])?.[0]).toMatchObject({ check, enabled: true });
+    expect(restoreSchedules([{ ...valid, check }])?.[0]).not.toHaveProperty('check');
+    expect(
+      scheduleDraftError({ ...toChat, check: { command: ' ', dailyWakes: 6 } } as ProjectSchedule),
+    ).toBe('Write the command the check runs.');
+    expect(
+      scheduleDraftError({ ...toChat, check: { command: 'x', dailyWakes: 0 } } as ProjectSchedule),
+    ).toBe('Allow 1 to 48 wakes a day.');
+    // A one-off's only run would record the first output and wake nothing.
+    expect(
+      scheduleDraftError({
+        ...toChat,
+        preset: { kind: 'once', at: '2026-12-08T09:00' },
+      } as ProjectSchedule),
+    ).toBe('A one-off run has nothing to compare with; choose a repeating time.');
+  });
+
   it('restores the Project chat target and needs no agent for it', () => {
     const toChat = { ...valid, target: 'project-chat', agentId: '' };
     const confirmed = { ...toChat, confirmed: scheduleFingerprint(toChat as ProjectSchedule) };

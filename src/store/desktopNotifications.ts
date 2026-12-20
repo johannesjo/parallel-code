@@ -4,6 +4,9 @@ import { getTaskAttentionState, type TaskAttentionState } from './taskStatus';
 import { setActiveTask } from './navigation';
 import { fireAndForget } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
+import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
+import { autoSends } from './project-chat-reports';
+import { projectChatRendered } from './project-chat-send';
 import type { Agent, Task } from './types';
 
 const DEBOUNCE_MS = 3_000;
@@ -20,7 +23,15 @@ export function shouldShowDesktopNotification(
   return type === 'needs_input';
 }
 
-type DesktopNotificationTask = Pick<Task, 'coordinatedBy' | 'agentIds' | 'shellAgentIds'>;
+type DesktopNotificationTask = Pick<
+  Task,
+  | 'coordinatedBy'
+  | 'agentIds'
+  | 'shellAgentIds'
+  | 'projectId'
+  | 'createdByTaskId'
+  | 'handedToTaskId'
+>;
 type DesktopNotificationAgent = Pick<Agent, 'status'>;
 
 function taskHasRunningAgent(
@@ -42,6 +53,23 @@ export function hasRunningCoordinatedChild(
   );
 }
 
+/**
+ * Whether Project chat relays this task's events to the user: it follows the
+ * task, sends reports on its own, and its session is mounted and running, so a
+ * report reaches it instead of waiting in its outbox.
+ */
+function projectChatRelays(
+  task: DesktopNotificationTask,
+  tasks: Readonly<Record<string, DesktopNotificationTask | undefined>>,
+  agents: Readonly<Record<string, DesktopNotificationAgent | undefined>>,
+): boolean {
+  const chatId = kanbanAgentTaskId(task.projectId);
+  if (!coordinatorFollows(chatId, task) || !autoSends(task.projectId)) return false;
+  if (!projectChatRendered(task.projectId)) return false;
+  const agentId = tasks[chatId]?.agentIds[0];
+  return !!agentId && agents[agentId]?.status === 'running';
+}
+
 export function shouldShowDesktopNotificationForTask(
   type: NotificationType,
   taskId: string,
@@ -51,6 +79,8 @@ export function shouldShowDesktopNotificationForTask(
   const task = tasks[taskId];
   if (!task) return false;
   if (!shouldShowDesktopNotification(type, task.coordinatedBy)) return false;
+  // Project chat cannot answer a task's permission prompt, so input stays a ping.
+  if (type !== 'needs_input' && projectChatRelays(task, tasks, agents)) return false;
   return type !== 'ready' || !hasRunningCoordinatedChild(taskId, tasks, agents);
 }
 

@@ -91,6 +91,7 @@ import { readCoverageSummary } from './coverage.js';
 import { loadEslintQualityFindings } from './eslint-quality-findings.js';
 import { buildVerifyEnv, validateVerifyCommand, verificationRunner } from './verify.js';
 import { cardRunKey, cardRunKeyPrefix, runCardCheck } from './card-check.js';
+import { runScheduleCheck } from './schedule-check.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 import { CARD_ID_PATTERN, CARD_PUBLISH_MAX_BYTES } from '../shared/card-publish.js';
 import {
@@ -251,6 +252,7 @@ import { createAgentMemoryOps } from '../projects/memory-agent.js';
 import { createAgentLibraryOps } from '../projects/library-agent.js';
 import { parseCreatedTaskDetails } from '../shared/created-tasks.js';
 import { registerVoiceHandlers } from '../voice/register.js';
+import { setKeepAwakePhoneAccess } from '../keep-awake/register.js';
 import { registerSuperProductivityHandlers } from '../super-productivity/register.js';
 import { registerGitHubHandlers } from '../github/register.js';
 import { listSessionsForCwd } from '../sessions/scan.js';
@@ -741,6 +743,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
     defaultPort: defaultRemotePort,
     serverOptions: () => remoteServerOptions(),
     rememberedDevicesPath: () => path.join(getUserDataDir(), 'paired-phones.json'),
+    onPhoneAccessChange: setKeepAwakePhoneAccess,
     onCoordinatorLoaded: () => registerCoordinatorHandlers(),
     createIndependentTask: (request) =>
       callRenderer<IndependentTaskResult>(IPC.MCP_CreateIndependentTaskRequest, { ...request }),
@@ -1716,6 +1719,8 @@ If you allow it, this agent session can start more tasks in that project until t
       diff: args.diff,
     });
   });
+  // A Project chat schedule's change check, in the project root.
+  ipcMain.handle(IPC.RunScheduleCheck, (_e, args) => runScheduleCheck(args));
   ipcMain.handle(IPC.CancelTaskVerification, (_e, args) => {
     assertString(args.taskId, 'taskId');
     assertOptionalBoolean(args.checkSuite, 'checkSuite');
