@@ -809,18 +809,12 @@ class RemoteClient(
         if (socketOpen) send(JSONObject().put("type", "chat-unsubscribe").put("agentId", agentId))
     }
 
-    /** One of the desktop's chat actions (send, interrupt, respond, …); needs pairing. */
+    /** One of the desktop's chat actions (send, interrupt, respond, selectModel, …); needs pairing. */
     override suspend fun sendChatAction(agentId: String, action: String, params: JSONObject) {
         if (params.toString().toByteArray().size > MAX_CHAT_MESSAGE_LENGTH) {
             throw IOException("This message is too long to send from a phone.")
         }
-        request(
-            JSONObject()
-                .put("type", "chat-action")
-                .put("agentId", agentId)
-                .put("action", action)
-                .put("params", params),
-        )
+        request(chatActionMessage(agentId, action, params))
     }
 
     /** Send a message the server confirms with an input-result for its requestId. */

@@ -26,7 +26,7 @@ Native companion app for the desktop's **Connect phone** (Remote Access) feature
 - **Continue in cloud:** from the ⋮ menu on an agent’s screen, for Claude Code tasks outside Docker; needs pairing. Edit the prompt, optionally push the branch first, and the desktop starts a claude.ai cloud session from the task's branch. Follow it in the Claude app or on claude.ai/code; the local agent keeps running.
 - **Close task:** from the ⋮ menu on an agent’s screen, next to Merge and Fix CI; needs pairing. Like the desktop, it warns before losing uncommitted or unmerged work.
 
-- **Built-in chat:** read the conversation, send messages, stop the agent, and answer its approvals and questions once paired. Choosing the model and attaching images stay on the computer.
+- **Built-in chat:** read the conversation, send messages, stop the agent, and answer its approvals and questions once paired. Below the message box, change the model and reasoning level for the next message while the agent is not working; the choices come from the desktop and are hidden when it reports none. Attaching images stays on the computer.
 - **Files in the chat:** tap a link, an embedded image, or a path in inline code with a folder and an extension (`src/app.ts:12`) in an agent's message to open that image, text, code or Markdown file from the task's folder. Paths in plain text and bare names such as `README.md` are not links. Text files need pairing; files outside the folder, files that usually hold secrets (such as `.env`) and links to `localhost` do not open. Text is cut off after 512 KB.
 
 ## Looks
@@ -134,6 +134,7 @@ See `electron/remote/server.ts` and `electron/remote/protocol.ts`.
 | Close task   | `POST /api/mobile/tasks/<taskId>/close` with `{ force }` (paired); `409` with `{ warnings }` when work would be lost          |
 | Changes      | `GET /api/mobile/tasks/<taskId>/diff` → `{ diff, truncated, unsupported }`; readable view-only                                |
 | Reply        | `input` with `submit: true` and a `requestId`; confirmed by `input-result`                                                    |
+| Chat model   | `chat-action` `selectModel` with `{ model, reasoningEffort? }` (paired); choices come from `models` in `chat-state`           |
 | Close `4001` | Paired token rejected: drop it and reconnect view-only. QR token rejected: scan again                                         |
 | Close `4003` | Typing rights lost: drop the paired token                                                                                     |
 | HTTP 401     | On a paired-token request: drop the paired token and reconnect view-only                                                      |

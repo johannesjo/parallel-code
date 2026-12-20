@@ -233,9 +233,10 @@ fun ChatScreen(
                     sendQuickReplies = sendQuickReplies,
                     promptHistory = promptHistory,
                     enabled = canSend && current != null && current.status != "closed",
-                    working = current?.status == "working",
+                    chat = current,
                     send = { text -> client.sendChatAction(agentId, "send", JSONObject().put("text", text)) },
                     stop = { client.sendChatAction(agentId, "interrupt") },
+                    selectModel = { model, effort -> client.selectChatModel(agentId, model, effort) },
                 )
             }
         }
@@ -247,7 +248,7 @@ private fun chatStatusLabel(chat: ChatState) = when (chat.status) {
     "working" -> "Working"
     "closed" -> "Stopped"
     else -> if (chat.requests.isNotEmpty()) "Needs input" else "Ready"
-} + (chat.model?.let { " · $it" } ?: "")
+} + ((chat.selectedModel?.displayName ?: chat.model)?.let { " · $it" } ?: "")
 
 @Composable
 private fun Banner(text: String, error: Boolean = false) {
@@ -651,10 +652,12 @@ private fun ChatComposer(
     sendQuickReplies: Boolean = false,
     promptHistory: PromptHistoryStore? = null,
     enabled: Boolean,
-    working: Boolean,
+    chat: ChatState?,
     send: suspend (String) -> Unit,
     stop: suspend () -> Unit,
+    selectModel: suspend (String, String?) -> Unit,
 ) {
+    val working = chat?.status == "working"
     val scope = rememberCoroutineScope()
     var draft by rememberSaveable(draftKey) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -717,6 +720,12 @@ private fun ChatComposer(
                 },
                 modifier = Modifier.padding(bottom = 8.dp),
             )
+        }
+        if (chat != null) {
+            // The desktop refuses a change while the agent works, so the choice waits with it.
+            ChatModelPicker(chat, enabled = enabled && !busy && chat.status == "ready") { model, effort ->
+                run({ selectModel(model, effort) }, clearDraft = false)
+            }
         }
         if (showHistory) {
             val history = remember(showHistory) { promptHistory?.history(draftKey).orEmpty() }

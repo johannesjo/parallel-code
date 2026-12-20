@@ -42,11 +42,27 @@ class DemoSessionTest {
         val working = client.watchChat("demo-working")
         assertEquals("working", working.value?.status)
         client.sendChatAction("demo-working", "interrupt")
-        assertEquals("idle", working.value?.status)
+        assertEquals("ready", working.value?.status)
         client.sendChatAction("demo-working", "send", JSONObject().put("text", "Continue"))
         assertEquals("Continue", working.value!!.items.dropLast(1).last().text)
         assertTrue(working.value!!.items.last().text.contains("no AI service"))
         assertEquals(working.value!!.items.size, working.value!!.items.map { it.id }.distinct().size)
+    }
+
+    @Test
+    fun changesTheModelAndReasoningLevelOfAReadyChat() = runBlocking<Unit> {
+        val client: PhoneClient = DemoSession()
+        val chat = client.watchChat("demo-review")
+        assertEquals("medium", chat.value?.effectiveReasoningEffort)
+        client.selectChatModel("demo-review", "demo-model", "low")
+        assertEquals("low", chat.value?.reasoningEffort)
+        client.selectChatModel("demo-review", "demo-model-large", null)
+        assertEquals("demo-model-large" to "high", chat.value?.let { it.model to it.reasoningEffort })
+        fails { client.selectChatModel("demo-review", "demo-model-fast", "low") }
+        fails { client.selectChatModel("demo-review", "unknown", null) }
+        client.watchChat("demo-working")
+        fails { client.selectChatModel("demo-working", "demo-model", "low") }
+        assertEquals("demo-model-large", chat.value?.model)
     }
 
     @Test
