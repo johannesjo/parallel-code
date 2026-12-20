@@ -27,7 +27,7 @@ Native companion app for the desktop's **Connect phone** (Remote Access) feature
 - **Close task:** from the ⋮ menu on an agent’s screen, next to Merge and Fix CI; needs pairing. Like the desktop, it warns before losing uncommitted or unmerged work.
 
 - **Built-in chat:** read the conversation, send messages, stop the agent, and answer its approvals and questions once paired. Below the message box, change the model and reasoning level for the next message while the agent is not working; the choices come from the desktop and are hidden when it reports none. Attaching images stays on the computer.
-- **Files in the chat:** tap a link, an embedded image, or a path in inline code with a folder and an extension (`src/app.ts:12`) in an agent's message to open that image, text, code or Markdown file from the task's folder. Paths in plain text and bare names such as `README.md` are not links. Text files need pairing; files outside the folder, files that usually hold secrets (such as `.env`) and links to `localhost` do not open. Text is cut off after 512 KB.
+- **Files in the chat:** tap a link, an embedded image, or a path in inline code with a folder and an extension (`src/app.ts:12`) in an agent's message to open that image, text, code or Markdown file from the task's folder. Paths in plain text and bare names such as `README.md` are not links. Text files need pairing; files outside the folder, files that usually hold secrets (such as `.env`) and links to `localhost` do not open. Text is cut off after 4 MB.
 
 ## Looks
 

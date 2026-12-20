@@ -7,8 +7,11 @@ import { isInside } from './task-image.js';
 const OUTSIDE = 'Only files inside the task folder can be opened from a phone';
 const SECRET = 'This file may hold secrets, so it opens only on your computer';
 
-/** More than anyone reads on a phone; the rest is on the computer. */
-export const MAX_TASK_FILE_BYTES = 512 * 1024;
+/**
+ * Enough for long logs and generated files; the rest is on the computer. The
+ * phone lists plain text lazily, so only a large Markdown file costs it much.
+ */
+export const MAX_TASK_FILE_BYTES = 4 * 1024 * 1024;
 
 /**
  * Names that usually hold credentials. The connection to a phone is plain HTTP on
