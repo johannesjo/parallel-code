@@ -97,6 +97,7 @@ function confirmGreen(facts: FinishFacts, c: PrChecksState, view: FinishView): F
 }
 
 function describePr(facts: FinishFacts, pr: NonNullable<FinishFacts['pr']>): FinishView {
+  // The card's badge names the PR, so a status that needs no subject leaves it out.
   const name = `PR #${pr.number}`;
   if (pr.onOtherBranch)
     return { kind: 'blocked', text: `${name} is on another branch; choose how to finish.` };
@@ -118,19 +119,19 @@ function describePr(facts: FinishFacts, pr: NonNullable<FinishFacts['pr']>): Fin
     return { kind: 'blocked', text: `${name} has conflicts with its base branch`, conflicts: true };
   const noCi = c.overall === 'none' && facts.now - facts.request.requestedAt >= NO_CI_GRACE_MS;
   if (c.overall === 'none' && !noCi)
-    return { kind: 'waiting', text: `${name}: waiting for CI to start`, refresh: true };
+    return { kind: 'waiting', text: 'Waiting for CI to start', refresh: true };
   const status = prBoardStatus(noCi ? { ...c, overall: 'success' } : c);
   // CI that registers late could still come, so only the user decides there is none.
   if (status?.kind === 'ready' && noCi)
-    return { kind: 'ready', text: `${name}: no CI checks`, needsClick: true };
+    return { kind: 'ready', text: 'No CI checks', needsClick: true };
   if (status?.kind === 'ready')
-    return confirmGreen(facts, c, { kind: 'ready', text: `${name}: all checks passed` });
-  if (status?.kind === 'failed') return { kind: 'failed', text: `${name}: CI failed` };
-  if (status?.kind === 'running') return { kind: 'waiting', text: `${name}: CI running` };
+    return confirmGreen(facts, c, { kind: 'ready', text: 'All checks passed' });
+  if (status?.kind === 'failed') return { kind: 'failed', text: 'CI failed' };
+  if (status?.kind === 'running') return { kind: 'waiting', text: 'CI running' };
   if (mergeStateUnknown(c))
-    return { kind: 'waiting', text: `${name}: GitHub is checking whether it can merge` };
-  const label = (status?.label ?? 'cannot merge yet').replace(/^CI passed · /, '');
-  return { kind: 'blocked', text: `${name}: ${label}` };
+    return { kind: 'waiting', text: 'GitHub is checking whether it can merge' };
+  const label = (status?.label ?? 'Cannot merge yet').replace(/^CI passed · /, '');
+  return { kind: 'blocked', text: label };
 }
 
 const LOCAL: Record<FinishVerify, FinishView> = {

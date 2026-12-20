@@ -5,7 +5,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { setStore, store } from '../store/core';
 import { checkFinishConflicts } from '../store/finish-conflicts';
 import { finishRequest, setFinishRuntime } from '../store/finish-request-state';
-import { setPrChecks } from '../store/pr-checks-state';
+import { markPrimaryPrClosed, setPrChecks } from '../store/pr-checks-state';
 import type { Task } from '../store/types';
 import { FinishRequestCard } from './FinishRequestCard';
 import { startFinishRequestWatcher } from './finish-request-watcher';
@@ -79,6 +79,28 @@ it('says who vouches for which commit, what it closes, and merges on one click',
   expect(text).toContain('Close by hand after merging: #12 · Follow-ups: #34');
   button('Merge')?.click();
   expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1');
+});
+
+it('badges the pull request the merge goes through, and nothing when it merges locally', () => {
+  const badge = () => document.querySelector<HTMLButtonElement>('.finish-request-head button');
+  const invoke = vi.spyOn(ipc, 'invoke').mockResolvedValue(undefined);
+  onTestFinished(() => invoke.mockRestore());
+  ask();
+  expect(badge()).toBeNull();
+  setStore('tasks', 't1', 'prUrl', 'https://github.com/o/r/pull/7');
+  expect(badge()?.textContent).toBe('PR #7');
+  badge()?.click();
+  expect(invoke).toHaveBeenCalledWith(IPC.ShellOpenExternal, {
+    url: 'https://github.com/o/r/pull/7',
+  });
+  // Still named while it merges.
+  setFinishRuntime('t1', { merging: true });
+  expect(badge()?.textContent).toBe('PR #7');
+  setFinishRuntime('t1', {});
+  // Closed without merging: the merge is local again.
+  onTestFinished(() => markPrimaryPrClosed('t1', undefined));
+  markPrimaryPrClosed('t1', 'https://github.com/o/r/pull/7');
+  expect(badge()).toBeNull();
 });
 
 it('never heads a merge that stopped for another reason as ready', () => {
@@ -204,7 +226,7 @@ it('says an approved PR without CI checks still waits for the click', () => {
   });
   ask({ userApproved: true });
   const text = document.body.textContent;
-  expect(text).toContain('PR #7: no CI checks · no CI to wait for, so Merge needs your click');
+  expect(text).toContain('No CI checks · no CI to wait for, so Merge needs your click');
   expect(text).not.toContain('merges by itself');
 });
 
@@ -257,7 +279,7 @@ it('says an approved PR with green checks is confirming them, while Merge still 
   });
   ask({ userApproved: true });
   const text = document.body.textContent;
-  expect(text).toContain('PR #7: all checks passed · confirming before merging, as you asked');
+  expect(text).toContain('All checks passed · confirming before merging, as you asked');
   expect(text).not.toContain('merges by itself');
   button('Merge')?.click();
   expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1');

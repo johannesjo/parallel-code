@@ -18,6 +18,7 @@ import type { Task } from '../store/types';
 import { buildMergeConflictPrompt } from '../lib/github-prompts';
 import { errMessage } from '../lib/log';
 import { parseGitHubUrl } from '../lib/github-url';
+import { LinkBadge } from './board/TaskStatus';
 import { mergeFinishRequest } from './finish-request-merge';
 import { AlertIcon } from './icons';
 import { oneClickPrStep } from './one-click-pr';
@@ -66,6 +67,12 @@ export function FinishRequestCard(props: { task: Task }) {
     view()?.prNumber
       ? `through PR #${view()?.prNumber}`
       : `into ${props.task.baseBranch ?? 'the base branch'}`;
+  /** The pull request the merge goes through; undefined merges locally. */
+  const mergePr = () => {
+    const number = view()?.prNumber;
+    const url = number && taskPrUrl(props.task);
+    return url ? { number, url } : undefined;
+  };
   // Found before merging, or by a merge that stopped on them: merging again would stop
   // on the same conflicts until the branch takes the base in.
   const conflicted = () => runtime().conflicts === true || view()?.conflicts === true;
@@ -114,10 +121,9 @@ export function FinishRequestCard(props: { task: Task }) {
   const askAgent = async () => {
     const agentId = props.task.agentIds[0];
     if (!agentId) return;
-    const prUrl = (view()?.prNumber && taskPrUrl(props.task)) || undefined;
     // The conflict's own words: a note from a merge that failed for another reason misleads.
     const why = runtime().conflicts ? runtime().note : view()?.text;
-    const prompt = conflictPrompt(props.task, why, prUrl);
+    const prompt = conflictPrompt(props.task, why, mergePr()?.url);
     setAsking(true);
     try {
       await sendPrompt(props.task.id, agentId, prompt);
@@ -156,6 +162,9 @@ export function FinishRequestCard(props: { task: Task }) {
             {/* Only the status sits beside the buttons; what follows has the card's full width. */}
             <div class="finish-request-head">
               <div class="task-suggestion-label">{heading()}</div>
+              <Show when={mergePr()}>
+                {(pr) => <LinkBadge url={pr().url} kind="pr" text={`PR #${pr().number}`} />}
+              </Show>
               <div
                 class="task-suggestion-title"
                 classList={{

@@ -128,6 +128,13 @@
   gap: 0 8px;
   min-width: 0;
 }
+/* Outranks `.task-suggestion button`, so the PR badge keeps its size from the board.
+   Centred, since its baseline would be the icon's. */
+.finish-request .finish-request-head .task-board-link {
+  flex-shrink: 0;
+  align-self: center;
+  font-size: 11px;
+}
 .finish-request-details {
   min-width: 0;
 }

@@ -163,7 +163,7 @@ export function TaskPr(props: {
 }
 
 /** A neutral badge that opens a GitHub link in the browser. */
-function LinkBadge(props: { url: string; kind: 'issue' | 'pr'; text: string }) {
+export function LinkBadge(props: { url: string; kind: 'issue' | 'pr'; text: string }) {
   const noun = () => (props.kind === 'pr' ? 'pull request' : 'issue');
   return (
     <button
