@@ -25,6 +25,8 @@ interface PhoneClient {
     suspend fun fetchNotes(taskId: String): String
     suspend fun saveNotes(taskId: String, notes: String)
     suspend fun fetchDiff(taskId: String): TaskDiff
+    suspend fun fetchTaskFile(taskId: String, path: String): TaskFile
+    suspend fun fetchTaskImage(taskId: String, path: String): ByteArray
     suspend fun fetchUsage(): List<ProviderUsage>
     suspend fun fetchMergeReadiness(taskId: String): MergeReadiness
     suspend fun mergeTask(taskId: String, squash: Boolean, cleanup: Boolean)

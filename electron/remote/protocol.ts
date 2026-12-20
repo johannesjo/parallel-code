@@ -114,6 +114,12 @@ export interface RemoteTaskDiff {
   unsupported?: boolean;
 }
 
+/** A text file in a task's folder; `truncated` when only its start was sent. */
+export interface RemoteTaskFile {
+  content: string;
+  truncated: boolean;
+}
+
 /** An image in a task's folder, for the phone's image list. */
 export interface RemoteTaskImage {
   /** Relative to the task folder, with `/` separators. */

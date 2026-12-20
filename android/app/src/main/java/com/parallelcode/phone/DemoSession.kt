@@ -161,6 +161,12 @@ internal class DemoSession : PhoneClient {
         return diffs[taskId] ?: TaskDiff(SAMPLE_DIFF, false, false)
     }
 
+    override suspend fun fetchTaskFile(taskId: String, path: String): TaskFile =
+        throw ApiException("The offline demo has no files.")
+
+    override suspend fun fetchTaskImage(taskId: String, path: String): ByteArray =
+        throw ApiException("The offline demo has no files.")
+
     override suspend fun fetchUsage() = usage
 
     override suspend fun fetchMergeReadiness(taskId: String): MergeReadiness {

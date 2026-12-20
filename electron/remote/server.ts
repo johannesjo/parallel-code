@@ -39,6 +39,7 @@ import {
   type RemoteMergeReadiness,
   type RemoteProjectChatSendResult,
   type RemoteTaskDiff,
+  type RemoteTaskFile,
   type RemoteTaskImage,
 } from './protocol.js';
 import {
@@ -1349,6 +1350,8 @@ export function startRemoteServer(opts: {
   getTaskDiff?: (taskId: string) => Promise<RemoteTaskDiff>;
   /** An image in a task's folder as a data URL; refuses paths outside it. */
   getTaskImage?: (taskId: string, filePath: string) => Promise<string>;
+  /** A text file in a task's folder; refuses paths outside it and files that hold secrets. */
+  getTaskFile?: (taskId: string, filePath: string) => Promise<RemoteTaskFile>;
   /** The newest images in a task's folder (renderer-backed folder lookup). */
   listTaskImages?: (taskId: string) => Promise<RemoteTaskImage[]>;
   /** Renderer-derived task attention state (needs input, working, ready, …). */
@@ -2030,6 +2033,35 @@ export function startRemoteServer(opts: {
         if (!filePath || filePath.length > 4096 || filePath.includes('\0'))
           return jsonEnd(400, { error: 'invalid path' });
         void reply(getTaskImage(taskId, filePath).then((dataUrl) => ({ dataUrl })));
+        return;
+      }
+
+      // --- Paired-mobile task file ---
+      // A text file the chat links to. Unlike a diff or an image this can name any
+      // source file, so it needs the paired token, not just the connection link.
+      const fileMatch = url.pathname.match(/^\/api\/mobile\/tasks\/([^/]+)\/file$/);
+      if (fileMatch) {
+        if (tokenClass !== 'paired') return jsonEnd(403, { error: 'forbidden' });
+        if (req.method !== 'GET') return jsonEnd(405, { error: 'method not allowed' });
+        if (!opts.getTaskFile) return jsonEnd(503, { error: 'files unavailable' });
+        let taskId: string;
+        try {
+          taskId = decodeURIComponent(fileMatch[1]);
+        } catch {
+          return jsonEnd(400, { error: 'invalid task id' });
+        }
+        if (taskId === '__proto__' || taskId === 'constructor' || taskId === 'prototype') {
+          return jsonEnd(400, { error: 'invalid task id' });
+        }
+        const filePath = url.searchParams.get('path');
+        if (!filePath || filePath.length > 4096 || filePath.includes('\0'))
+          return jsonEnd(400, { error: 'invalid path' });
+        void opts
+          .getTaskFile(taskId, filePath)
+          .then((file) => jsonEnd(200, file))
+          .catch((err: unknown) =>
+            jsonEnd(400, { error: err instanceof Error ? err.message : String(err) }),
+          );
         return;
       }
 

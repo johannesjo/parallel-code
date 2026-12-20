@@ -29,6 +29,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 enum class ConnectionStatus { CONNECTING, CONNECTED, DISCONNECTED, WAITING_FOR_VPN }
@@ -442,6 +443,30 @@ class RemoteClient(
             slow = true,
         )
         return TaskDiff.from(json)
+    }
+
+    /** A text file in the task's folder. Needs pairing: it can name any source file there. */
+    override suspend fun fetchTaskFile(taskId: String, path: String): TaskFile =
+        TaskFile.from(
+            api("GET", "/api/mobile/tasks/${encodePath(taskId)}/file?path=${encodePath(path)}", null, pairedTokenOrThrow(), slow = true),
+        )
+
+    /** An image in the task's folder; readable with the view-only token, like the diff. */
+    override suspend fun fetchTaskImage(taskId: String, path: String): ByteArray {
+        val json = api(
+            "GET",
+            "/api/mobile/tasks/${encodePath(taskId)}/image?path=${encodePath(path)}",
+            null,
+            credentials.pairedToken ?: credentials.link?.token,
+            slow = true,
+        )
+        return withContext(Dispatchers.Default) {
+            try {
+                Base64.getDecoder().decode(json.optString("dataUrl").substringAfter(";base64,", ""))
+            } catch (_: IllegalArgumentException) {
+                throw ApiException("Your computer sent an unexpected reply.")
+            }
+        }
     }
 
     /**

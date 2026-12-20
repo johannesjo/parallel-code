@@ -25,6 +25,7 @@ import {
 } from './pty.js';
 import { resolveClipboardPaste } from './clipboard-paste.js';
 import { listSiblingImageNames, readImageDataUrl } from './image-file.js';
+import { readTaskFile } from '../remote/task-file.js';
 import { listTaskImages, readTaskImage, taskImageError } from '../remote/task-image.js';
 import { openHtmlPage } from '../html-page/register.js';
 import { loadEnvFile } from './env-file.js';
@@ -2309,6 +2310,12 @@ If you allow it, this agent session can start more tasks in that project until t
       const folder = await taskFolder(taskId);
       return readTaskImage(folder, filePath).catch((err: unknown) => {
         throw new Error(taskImageError(err));
+      });
+    },
+    getTaskFile: async (taskId: string, filePath: string) => {
+      const folder = await taskFolder(taskId);
+      return readTaskFile(folder, filePath).catch((err: unknown) => {
+        throw new Error(taskImageError(err, 'Could not read the file'));
       });
     },
     listTaskImages: async (taskId: string) => {
