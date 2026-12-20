@@ -203,6 +203,12 @@ then is left out.
   the prompt box (after any draft there) to change before sending, and
   **Dismiss** drops it. A newer batch joins the one that waits. Waiting routine
   reports show the same buttons while automatic sending is on.
+- While batches go on their own and Project chat's session runs, a task it
+  follows raises no desktop notification when it is ready or stops with an
+  error, because Project chat passes that on once it is idle: an error with
+  the next batch, a finished turn with the next report that needs a decision
+  or after 10 minutes. One that needs your input still notifies you: only you
+  can answer its prompt.
 - Nothing is typed into Project chat while it works, asks something, shows a
   session picker, or while its prompt box holds a draft or a prefilled prompt.
   Its terminal also has to be mounted, on Plan or kept running (below): the
