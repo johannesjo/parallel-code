@@ -244,11 +244,12 @@ answer it with a message to the task, when the task's assignment, its card on
 the plan or the project memory settles the answer. With **Send task reports
 automatically** on, such a report goes out at once, without the hold for
 routine reports. Project chat then writes in its own chat what it answered and
-why ("Answered “Fix login”: …, because …"), so you can correct it. A question
-that is uncertain, asks for permission, or affects scope, cost, data or
-anything outside the repository still comes to you. The app reads the reply
-from chat mode or from the agent's lifecycle hooks, as Claude Code reports it;
-a terminal agent without them is reported as before.
+why ("Answered “Fix login”: …, because …"), so you can correct it. It skips a
+question the task has moved past, and puts a task's next question to you after
+answering one. A question that is uncertain, asks for permission, or affects
+scope, cost, data or anything outside the repository still comes to you. The
+app reads the reply from chat mode or from the agent's lifecycle hooks, as
+Claude Code reports it; a terminal agent without them is reported as before.
 
 A task waiting for an answer at a prompt is never answered this way: the
 prompt may ask for permission, and a message to the task waits until you

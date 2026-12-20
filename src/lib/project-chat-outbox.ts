@@ -186,8 +186,10 @@ export interface TaskReportsOptions {
 // task sits at a dialog, possibly a permission prompt; the message would wait
 // until the user answers it, and the report cannot tell which dialog it is.
 // It needs the task's id to address the answer.
+// A queued report can be stale, and one answer per question streak stops the
+// task and Project chat from answering each other without the user.
 function answerLine(report: TaskReport, name: string, lane: string): string {
-  return `${name}${lane} finished a turn with a question: ${quote(report.question ?? '')} Answer it yourself only if its assignment, its card in KANBAN.md or project memory settles it and the choice does not ask for permission or approval or affect scope, cost, data or anything outside the repository: send the answer with send_agent_prompt to the session list_created_tasks gives for task ${report.taskId} (get_agent_output reads its full reply if the question needs it), then write in this chat “Answered ${name}: <answer>, because <reason>.” so the user can correct it. Otherwise put the question to the user.`;
+  return `${name}${lane} finished a turn with a question: ${quote(report.question ?? '')} Skip it if list_created_tasks no longer shows the task idle or its output shows the user answered. Answer it yourself only if its assignment, its card in KANBAN.md or project memory settles it and the choice does not ask for permission or approval or affect scope, cost, data or anything outside the repository: send the answer with send_agent_prompt to the session list_created_tasks gives for task ${report.taskId} (get_agent_output reads its full reply if the question needs it), then write in this chat “Answered ${name}: <answer>, because <reason>.” so the user can correct it. Otherwise, or if you answered its previous question, put the question to the user.`;
 }
 
 // Each line says what Project chat is expected to do next: weaker models

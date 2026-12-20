@@ -159,7 +159,7 @@ describe('answering routine questions', () => {
 
   it('lets Project chat answer a finished turn’s question, and say so in its chat', () => {
     expect(line(asks, true)).toBe(
-      `“Fix login” (Working) finished a turn with a question: “Should I also update the docs?” Answer it yourself only if its assignment, its card in KANBAN.md or project memory settles it and the choice does not ask for permission or approval or affect scope, cost, data or anything outside the repository: send the answer with send_agent_prompt to the session list_created_tasks gives for task a (get_agent_output reads its full reply if the question needs it), then write in this chat “Answered “Fix login”: <answer>, because <reason>.” so the user can correct it. Otherwise put the question to the user. ${ANSWER_POINTER('a')}`,
+      `“Fix login” (Working) finished a turn with a question: “Should I also update the docs?” Skip it if list_created_tasks no longer shows the task idle or its output shows the user answered. Answer it yourself only if its assignment, its card in KANBAN.md or project memory settles it and the choice does not ask for permission or approval or affect scope, cost, data or anything outside the repository: send the answer with send_agent_prompt to the session list_created_tasks gives for task a (get_agent_output reads its full reply if the question needs it), then write in this chat “Answered “Fix login”: <answer>, because <reason>.” so the user can correct it. Otherwise, or if you answered its previous question, put the question to the user. ${ANSWER_POINTER('a')}`,
     );
   });
 
