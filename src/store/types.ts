@@ -880,6 +880,18 @@ export interface RemoteAccess {
   wifiUrl: string | null;
   tailscaleUrl: string | null;
   connectedClients: number;
+  pairedPhones: PairedPhone[];
+}
+
+/** A phone paired with the PIN, as the main process lists it; carries no credential. */
+export interface PairedPhone {
+  id: string;
+  /** Null for phones paired before names were recorded. */
+  name: string | null;
+  pairedAt: number | null;
+  /** False when the phone chose not to stay authenticated across restarts. */
+  remembered: boolean;
+  connected: boolean;
 }
 
 export type SettingsTab = 'general' | 'appearance' | 'agents' | 'ai' | 'cards' | 'experimental';

@@ -2474,6 +2474,11 @@ If you allow it, this agent session can start more tasks in that project until t
     return server.generatePairingPin();
   });
 
+  ipcMain.handle(IPC.RevokePairedPhone, (_e, args: { id?: unknown }) => {
+    if (typeof args?.id !== 'string') throw new Error('Invalid phone');
+    return transport.current()?.revokePairedDevice(args.id) ?? false;
+  });
+
   // --- Remote access ---
   ipcMain.handle(IPC.StartRemoteServer, (_e, args: { port?: number }) =>
     transport.startRemoteAccess(args.port),
@@ -2484,11 +2489,12 @@ If you allow it, this agent session can start more tasks in that project until t
   ipcMain.handle(IPC.GetRemoteStatus, () => {
     const server = transport.current();
     if (!server || server.bindHost === '127.0.0.1') {
-      return { enabled: false, connectedClients: 0 };
+      return { enabled: false, connectedClients: 0, pairedPhones: [] };
     }
     return {
       enabled: true,
       connectedClients: server.connectedClients(),
+      pairedPhones: server.listPairedDevices(),
       url: server.url,
       wifiUrl: server.wifiUrl,
       tailscaleUrl: server.tailscaleUrl,

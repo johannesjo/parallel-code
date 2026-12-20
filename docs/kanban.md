@@ -199,15 +199,16 @@ lane, what happened, its pull request, the first sentence of its completion
 report and how many loose ends it recorded. A task that is working again by
 then is left out.
 
-- By default a batch waits above Project chat's prompt box as **Task reports
-  (N)**: **Send** gives it to Project chat, **Edit** moves its text into the
-  prompt box (after any draft there) to change before sending, and
-  **Dismiss** drops it. A newer batch joins the one that waits.
-- With **Send task reports automatically** ticked in the chat's **⋯** menu,
-  batches go to Project chat on their own. Routine reports, such as a
+- **Send task reports automatically**, in the chat's **⋯** menu, is ticked by
+  default: batches go to Project chat on their own. Routine reports, such as a
   finished turn, wait in the tray until a report that needs a decision goes
   (a question, finished work, an error, an exit, a Finish request or a hand-over),
   or for 10 minutes, after which those about tasks working again are dropped.
+- With it unticked, a batch waits above Project chat's prompt box as **Task
+  reports (N)**: **Send** gives it to Project chat, **Edit** moves its text into
+  the prompt box (after any draft there) to change before sending, and
+  **Dismiss** drops it. A newer batch joins the one that waits. Waiting routine
+  reports show the same buttons while automatic sending is on.
 - Nothing is typed into Project chat while it works, asks something, shows a
   session picker, or while its prompt box holds a draft or a prefilled prompt.
   Its terminal also has to be mounted, on Plan or kept running (below): the
@@ -217,12 +218,12 @@ then is left out.
   while Project chat has flagged a decision, until your own message goes out.
   Plan's heading shows how many things wait beside the **Project chat** toggle.
 
-The tray offers these ticks where they would have helped: **Always send
-automatically** beside a waiting batch's **Send**, **Keep Project chat
-running** beside what waits while Project chat is not running, and, after you
-untick **Confirm tasks before they start**, **Approve tasks before they
-start?** once it has started a task on its own. Taking an offer ticks the setting (and sends the waiting batch);
-its **×** hides that offer for the project.
+After you untick one of these settings, the tray offers it back where it would
+have helped: **Always send automatically** beside a waiting batch's **Send**,
+**Keep Project chat running** beside what waits while Project chat is not
+running, and **Approve tasks before they start?** once Project chat has started
+a task on its own. Taking an offer ticks the setting again (and sends the
+waiting batch); its **×** hides that offer for the project.
 
 Task names and report summaries are written by the tasks' own agents. The app
 quotes them, strips control characters and marks the batch as reports to read,
@@ -230,9 +231,11 @@ not instructions to follow.
 
 ### Keeping Project chat running
 
-With **Keep Project chat running** ticked in the chat's **⋯** menu, the
-project's Project chat starts with the app and stays mounted off screen while
-Plan does not show it, so task reports and scheduled prompts reach it with Plan
+**Keep Project chat running**, in the chat's **⋯** menu, is ticked by default.
+It applies once Project chat has been opened in the project, so the app does
+not start a session for every project at launch. From then on, the project's
+Project chat starts with the app and stays mounted off screen while Plan does
+not show it, so task reports and scheduled prompts reach it with Plan
 closed. When its session exits, the app starts it again after 5 seconds, then
 30 seconds, 2 minutes and 10 minutes for exits in a row; a run of 10 minutes
 starts the count over. A restart resumes the conversation, except after a

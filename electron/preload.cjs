@@ -92,6 +92,7 @@ const ALLOWED_CHANNELS = new Set([
   'start_remote_server',
   'stop_remote_server',
   'get_remote_status',
+  'revoke_paired_phone',
   'get_tailscale_state',
   'generate_pairing_pin',
   'remote_get_projects_request',

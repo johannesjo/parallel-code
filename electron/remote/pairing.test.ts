@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import http from 'http';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import { createHash } from 'crypto';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -457,5 +458,96 @@ describe('toFriendlyListenError', () => {
   it('passes other errors through unchanged', () => {
     const other = Object.assign(new Error('boom'), { code: 'EACCES' }) as NodeJS.ErrnoException;
     expect(toFriendlyListenError(other, 7777)).toBe(other);
+  });
+});
+
+describe('paired phone list', () => {
+  const file = () => join(credentialsDir, 'phones.json');
+
+  it('revokes one phone and keeps the others paired, now and after a restart', async () => {
+    await stop();
+    const srv = await startServer();
+    const kept = await pair(true);
+    const revoked = await pair(true);
+    const sessionOnly = await pair();
+    const listed = srv.listPairedDevices();
+    expect(listed).toHaveLength(3);
+    expect(srv.revokePairedDevice(listed[1].id)).toBe(true);
+    expect((await req('GET', '/api/mobile/projects', revoked)).status).toBe(401);
+    expect((await req('GET', '/api/mobile/projects', kept)).status).toBe(200);
+    expect((await req('GET', '/api/mobile/projects', sessionOnly)).status).toBe(200);
+    expect(srv.listPairedDevices().map((d) => d.id)).toEqual([listed[0].id, listed[2].id]);
+    expect(srv.revokePairedDevice(listed[1].id)).toBe(false);
+    await stop();
+    await startServer();
+    expect((await req('GET', '/api/mobile/projects', revoked)).status).toBe(401);
+    expect((await req('GET', '/api/mobile/projects', kept)).status).toBe(200);
+  });
+
+  it('also ends the revoked phone’s view-only access through the QR link', async () => {
+    await stop();
+    const srv = await startServer();
+    const kept = await pair();
+    await pair();
+    const qrToken = srv.mobileToken;
+    srv.revokePairedDevice(srv.listPairedDevices()[1].id);
+    // A refused paired token falls back to the QR token on the phone; that must not keep it watching.
+    expect((await req('GET', '/api/agents', qrToken)).status).toBe(401);
+    expect(srv.mobileToken).not.toBe(qrToken);
+    expect((await req('GET', '/api/agents', srv.mobileToken)).status).toBe(200);
+    expect((await req('GET', '/api/mobile/projects', kept)).status).toBe(200);
+  });
+
+  it('refuses a revoked phone after restart even when the file cannot be rewritten', async () => {
+    await stop();
+    const srv = await startServer();
+    const revoked = await pair(true);
+    await pair(true);
+    failAtomicWrite.value = true;
+    try {
+      srv.revokePairedDevice(srv.listPairedDevices()[0].id);
+    } finally {
+      failAtomicWrite.value = false;
+    }
+    await stop();
+    await startServer();
+    expect((await req('GET', '/api/mobile/projects', revoked)).status).toBe(401);
+  });
+
+  it('lists name, pairing date and persistence without credentials', async () => {
+    await stop();
+    const srv = await startServer();
+    const before = Date.now();
+    const token = await pair(true);
+    const [device] = srv.listPairedDevices();
+    expect(device).toMatchObject({ remembered: true, connected: false });
+    expect(device.name).toEqual(expect.any(String));
+    expect(device.pairedAt).toBeGreaterThanOrEqual(before);
+    const json = JSON.stringify(srv.listPairedDevices());
+    expect(json).not.toContain(token);
+    expect(json).not.toContain(
+      (JSON.parse(readFileSync(file(), 'utf8')) as { hash: string }[])[0].hash,
+    );
+    await stop();
+    const restarted = await startServer();
+    expect(restarted.listPairedDevices()).toEqual([
+      expect.objectContaining({ name: device.name, pairedAt: device.pairedAt, remembered: true }),
+    ]);
+  });
+
+  it('loads a remembered-phones file written before phones had names', async () => {
+    await stop();
+    const token = 'legacy-paired-token';
+    writeFileSync(file(), JSON.stringify([createHash('sha256').update(token).digest('hex')]));
+    const srv = await startServer();
+    expect((await req('GET', '/api/mobile/projects', token)).status).toBe(200);
+    expect(srv.listPairedDevices()).toEqual([
+      expect.objectContaining({ name: null, pairedAt: null, remembered: true }),
+    ]);
+    // Pairing another phone rewrites the file; the old phone must survive that.
+    await pair(true);
+    await stop();
+    await startServer();
+    expect((await req('GET', '/api/mobile/projects', token)).status).toBe(200);
   });
 });

@@ -4,11 +4,24 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'http';
 import { existsSync, readFile, readFileSync, rmSync, statSync } from 'fs';
 import { join, resolve, relative, extname, isAbsolute, dirname } from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
-import { randomBytes, randomInt, timingSafeEqual, createHash, createHmac } from 'crypto';
+import {
+  randomBytes,
+  randomInt,
+  randomUUID,
+  timingSafeEqual,
+  createHash,
+  createHmac,
+} from 'crypto';
 import { networkInterfaces, type NetworkInterfaceInfo } from 'os';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { warn } from '../log.js';
 import { createMobilePush, parsePushSubscription } from './push.js';
+import {
+  deviceNameFromUserAgent,
+  parsePairedDevicesFile,
+  type PairedDeviceInfo,
+  type StoredPairedDevice,
+} from './paired-devices.js';
 import {
   writeToAgent,
   resizeAgent,
@@ -301,6 +314,10 @@ interface RemoteServer {
    * while the server keeps running for canvas agents.
    */
   forgetRememberedDevices: () => void;
+  /** Paired phones, oldest first, without credentials or anything derived from them. */
+  listPairedDevices: () => PairedDeviceInfo[];
+  /** Revoke one paired phone; false when no phone has this ID. */
+  revokePairedDevice: (id: string) => boolean;
   /** The token a coordinator's agent authenticates with; it is valid only with that task ID. */
   coordinatorTokenFor: (coordinatorTaskId: string) => string;
   /** App-wide coordinator credential; main process only, never written into an agent config. */
@@ -1462,24 +1479,26 @@ export function startRemoteServer(opts: {
   // Keep at most eight phones. Only hashes persist; bearer credentials stay on the phones.
   // Eviction rejects future authentication; existing sockets stay open until reconnect.
   const MAX_PAIRED_TOKENS = 8;
-  let rememberedHashes: string[] = [];
-  let pairedTokenBufs: Buffer[] = [];
+  /** `id` is random per run, so the desktop UI never sees anything derived from a credential. */
+  type PairedDevice = Omit<StoredPairedDevice, 'hash'> & {
+    id: string;
+    hash: Buffer;
+    remembered: boolean;
+  };
+  let pairedDevices: PairedDevice[] = [];
   let pairedDevicesPath: string | undefined;
   const push = createMobilePush((hash) => isPairedToken(Buffer.from(hash, 'hex')));
+  const rememberedHexes = () =>
+    pairedDevices.filter((d) => d.remembered).map((d) => d.hash.toString('hex'));
 
   function enableRememberedDevices(filePath: string): void {
     if (pairedDevicesPath === filePath) return;
-    let hashes: string[] = [];
+    let stored: StoredPairedDevice[] = [];
     try {
       if (existsSync(filePath)) {
-        const stored: unknown = JSON.parse(readFileSync(filePath, 'utf8'));
-        if (
-          !Array.isArray(stored) ||
-          !stored.every((v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v))
-        ) {
-          throw new Error('Invalid remembered phone credentials');
-        }
-        hashes = stored.slice(-MAX_PAIRED_TOKENS);
+        stored = parsePairedDevicesFile(JSON.parse(readFileSync(filePath, 'utf8'))).slice(
+          -MAX_PAIRED_TOKENS,
+        );
       }
     } catch {
       // A damaged/unreadable credential file must not strand a running server.
@@ -1490,48 +1509,96 @@ export function startRemoteServer(opts: {
       );
     }
     pairedDevicesPath = filePath;
-    rememberedHashes = hashes;
-    pairedTokenBufs = [...hashes.map((hash) => Buffer.from(hash, 'hex')), ...pairedTokenBufs].slice(
-      -MAX_PAIRED_TOKENS,
-    );
-    push.enable(join(dirname(filePath), 'phone-push.json'), rememberedHashes);
+    const restored = stored.map((device) => ({
+      ...device,
+      id: randomUUID(),
+      hash: Buffer.from(device.hash, 'hex'),
+      remembered: true,
+    }));
+    pairedDevices = [...restored, ...pairedDevices].slice(-MAX_PAIRED_TOKENS);
+    push.enable(join(dirname(filePath), 'phone-push.json'), rememberedHexes());
   }
 
-  function saveRememberedDevices(hashes: string[]): void {
+  function saveRememberedDevices(devices: readonly PairedDevice[]): void {
     if (!pairedDevicesPath) throw new Error('Remembering devices is unavailable');
-    atomicWriteFileSync(pairedDevicesPath, JSON.stringify(hashes), { mode: 0o600 });
-    rememberedHashes = hashes;
+    const stored: StoredPairedDevice[] = devices
+      .filter((d) => d.remembered)
+      .map(({ hash, name, pairedAt }) => ({ hash: hash.toString('hex'), name, pairedAt }));
+    atomicWriteFileSync(pairedDevicesPath, JSON.stringify(stored), { mode: 0o600 });
   }
 
   const describe = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+  /** Persist a revocation already applied in memory. A file that cannot be rewritten is deleted
+   *  instead: a stale file the next run reads back would revive the revoked phone, and an absent
+   *  one only means pairing again. Deleting needs a writable directory, which a full disk still
+   *  has even when the atomic write's temp file does not. */
+  function persistRevocation(): void {
+    if (!pairedDevicesPath) return;
+    try {
+      saveRememberedDevices(pairedDevices);
+    } catch (error) {
+      try {
+        rmSync(pairedDevicesPath, { force: true });
+        warn(
+          'remote',
+          `Could not update the remembered devices file, so it was removed; remembered phones must pair again after a restart: ${describe(error)}`,
+        );
+      } catch (removeError) {
+        warn(
+          'remote',
+          `Could not update the remembered devices file; revoked phones are refused for this run but the next start will accept them again: ${describe(error)}; ${describe(removeError)}`,
+        );
+      }
+    }
+  }
+
   /** Disconnect every paired phone, session-only ones included. Clearing the credential file
-   *  alone would not revoke anything: `isPairedToken` authenticates against `pairedTokenBufs`,
+   *  alone would not revoke anything: `isPairedToken` authenticates against `pairedDevices`,
    *  and re-enabling the same file is a no-op, so the file is never re-read. Sockets authenticate
    *  once on connect, so an open one keeps reading output and sending input until it is closed. */
   function revokePairedDevices(): void {
     // Revoke before persisting. A credential file that cannot be written — read-only directory,
     // full disk — must not leave every paired phone holding a working token.
-    pairedTokenBufs = [];
-    rememberedHashes = [];
+    pairedDevices = [];
     push.revoke();
     for (const [client, type] of clientTokenTypes) if (type === 'paired') client.terminate();
-    if (!pairedDevicesPath) return;
-    try {
-      saveRememberedDevices([]);
-    } catch (error) {
-      // Rewriting the file failed, so delete it instead: a stale file the next run reads back is
-      // the whole problem, and an absent one pairs from scratch. Deleting needs a writable
-      // directory, which a full disk still has even when the atomic write's temp file does not.
-      try {
-        rmSync(pairedDevicesPath, { force: true });
-      } catch (removeError) {
-        warn(
-          'remote',
-          `Could not clear the remembered devices file; phones are revoked for this run but the next start will accept them again: ${describe(error)}; ${describe(removeError)}`,
-        );
-      }
+    persistRevocation();
+  }
+
+  /** Revoke one phone: its token, its open sockets and its notifications. Others stay paired. */
+  function revokePairedDevice(id: string): boolean {
+    const device = pairedDevices.find((d) => d.id === id);
+    if (!device) return false;
+    pairedDevices = pairedDevices.filter((d) => d !== device);
+    push.retainOwners();
+    for (const [client, hash] of clientPairedHashes) {
+      if (hash.equals(device.hash)) client.terminate();
     }
+    if (device.remembered) persistRevocation();
+    // A phone whose paired token is refused falls back to the QR link's view-only token, so
+    // that token goes too. Other paired phones keep their own tokens; phones that only watch
+    // through the QR link scan the new code.
+    rotateMobileToken();
+    return true;
+  }
+
+  function listPairedDevices(): PairedDeviceInfo[] {
+    const connected = [...clientPairedHashes.values()];
+    return pairedDevices.map((d) => ({
+      id: d.id,
+      name: d.name ?? null,
+      pairedAt: d.pairedAt ?? null,
+      remembered: d.remembered,
+      connected: connected.some((hash) => hash.equals(d.hash)),
+    }));
+  }
+
+  /** Replace the QR code's view-only token and close the sockets that used it. */
+  function rotateMobileToken(): void {
+    mobileToken = randomBytes(24).toString('base64url');
+    mobileTokenBuf = Buffer.from(mobileToken);
+    for (const [client, type] of clientTokenTypes) if (type === 'mobile') client.terminate();
   }
 
   /** End every phone's access while the server keeps running for canvas agents. */
@@ -1539,9 +1606,7 @@ export function startRemoteServer(opts: {
     revokePairedDevices();
     // The QR code's view-only token too: enabling remote access again must not revive
     // a link shared before the disconnect.
-    mobileToken = randomBytes(24).toString('base64url');
-    mobileTokenBuf = Buffer.from(mobileToken);
-    for (const [client, type] of clientTokenTypes) if (type === 'mobile') client.terminate();
+    rotateMobileToken();
   }
 
   // At most one pending PIN at a time — a fresh mint replaces any prior one.
@@ -1550,7 +1615,9 @@ export function startRemoteServer(opts: {
 
   function isPairedToken(buf: Buffer): boolean {
     // Timing-safe membership check; length guard avoids timingSafeEqual throwing.
-    return pairedTokenBufs.some((t) => t.length === buf.length && timingSafeEqual(buf, t));
+    return pairedDevices.some(
+      ({ hash }) => hash.length === buf.length && timingSafeEqual(buf, hash),
+    );
   }
 
   function classifyCandidate(candidate: string | null | undefined): TokenClass | null {
@@ -1620,6 +1687,7 @@ export function startRemoteServer(opts: {
   function verifyPairingPin(
     submitted: string,
     remember: boolean,
+    name: string,
   ): { ok: true; token: string } | { ok: false } {
     if (stopping || !pairing || Date.now() > pairing.expiresAt) {
       pairing = null;
@@ -1638,15 +1706,14 @@ export function startRemoteServer(opts: {
     pairing = null; // single-use
     const pairedToken = randomBytes(24).toString('base64url');
     const hash = createHash('sha256').update(pairedToken).digest();
-    const nextTokens = [...pairedTokenBufs, hash].slice(-MAX_PAIRED_TOKENS);
-    const nextRemembered = rememberedHashes.filter((h) =>
-      nextTokens.some((t) => t.toString('hex') === h),
-    );
-    if (remember) nextRemembered.push(hash.toString('hex'));
-    if (remember || nextRemembered.length !== rememberedHashes.length) {
-      saveRememberedDevices(nextRemembered);
+    const device = { id: randomUUID(), hash, name, pairedAt: Date.now(), remembered: remember };
+    const next = [...pairedDevices, device].slice(-MAX_PAIRED_TOKENS);
+    const rememberedCount = (list: PairedDevice[]) => list.filter((d) => d.remembered).length;
+    // Saved when this phone is remembered or the cap evicted a remembered one.
+    if (remember || rememberedCount(next) !== rememberedCount(pairedDevices)) {
+      saveRememberedDevices(next);
     }
-    pairedTokenBufs = nextTokens;
+    pairedDevices = next;
     push.retainOwners();
     return { ok: true, token: pairedToken };
   }
@@ -1871,7 +1938,11 @@ export function startRemoteServer(opts: {
             }
             let outcome;
             try {
-              outcome = verifyPairingPin(pin, body.remember === true);
+              outcome = verifyPairingPin(
+                pin,
+                body.remember === true,
+                deviceNameFromUserAgent(req.headers['user-agent']),
+              );
             } catch {
               return jsonEnd(500, {
                 error:
@@ -2606,6 +2677,8 @@ export function startRemoteServer(opts: {
   const viewSizeOwners = new Map<string, WebSocket>();
   const authenticatedClients = new Set<WebSocket>();
   const clientTokenTypes = new Map<WebSocket, 'coordinator' | 'mobile' | 'paired'>();
+  /** Credential hash of each paired phone's socket, so revoking one phone closes only its sockets. */
+  const clientPairedHashes = new Map<WebSocket, Buffer>();
   const pendingSubmissions = new Map<string, ReturnType<typeof setTimeout>>();
   const authTimers = new WeakMap<WebSocket, ReturnType<typeof setTimeout>>();
   const clientChats = new WeakMap<WebSocket, ReturnType<typeof createChatSubscriptions>>();
@@ -2801,6 +2874,9 @@ export function startRemoteServer(opts: {
         if (tokenType === 'coordinator' || tokenType === 'mobile' || tokenType === 'paired') {
           authenticatedClients.add(ws);
           clientTokenTypes.set(ws, tokenType);
+          if (tokenType === 'paired') {
+            clientPairedHashes.set(ws, createHash('sha256').update(msg.token).digest());
+          }
           const timer = authTimers.get(ws);
           if (timer) clearTimeout(timer);
           const list = agentList();
@@ -3025,6 +3101,7 @@ export function startRemoteServer(opts: {
       }
       authenticatedClients.delete(ws);
       clientTokenTypes.delete(ws);
+      clientPairedHashes.delete(ws);
       const timer = authTimers.get(ws);
       if (timer) clearTimeout(timer);
       const subs = clientSubs.get(ws);
@@ -3158,6 +3235,8 @@ export function startRemoteServer(opts: {
     generatePairingPin,
     enableRememberedDevices,
     forgetRememberedDevices: disconnectPhones,
+    listPairedDevices,
+    revokePairedDevice,
     stop: (forgetDevices = false) => {
       if (forgetDevices) revokePairedDevices();
       // server.close() drains pending HTTP bodies. They must not mint new
