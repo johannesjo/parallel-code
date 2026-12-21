@@ -241,6 +241,15 @@ select:focus-visible {
   background: color-mix(in srgb, var(--error) 14%, var(--bg));
   color: var(--error);
 }
+/* A stack trace can be longer than the screen, so the error scrolls. As a block, not
+   the banner's centred flex row, its first lines stay within reach. */
+.mobile-chat-error {
+  display: block;
+  max-height: min(35%, 200px);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  overflow-wrap: anywhere;
+}
 .mobile-error {
   color: var(--error);
   background: color-mix(in srgb, var(--error) 12%, var(--bg));

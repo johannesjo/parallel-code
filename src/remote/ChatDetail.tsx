@@ -85,7 +85,7 @@ export function ChatDetail(props: {
       </Show>
       <Show when={chat.state?.error}>
         {(error) => (
-          <div class="mobile-banner" role="alert">
+          <div class="mobile-banner mobile-chat-error" role="alert">
             {error()}
           </div>
         )}
