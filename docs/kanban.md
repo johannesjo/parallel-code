@@ -207,6 +207,9 @@ lane, what happened, its pull request, the first sentence of its completion
 report and how many loose ends it recorded. A task that is working again by
 then is left out.
 
+- Expand **Task reports** in the tray or outbox to see each update. Click an
+  underlined report to open its task without sending or discarding the batch.
+  Reports stay readable after a task closes or you take it back.
 - **Send task reports automatically**, in the chat's **⋯** menu, is ticked by
   default: batches go to Project chat on their own. Routine reports, such as a
   finished turn, wait in the tray until a report that needs a decision goes

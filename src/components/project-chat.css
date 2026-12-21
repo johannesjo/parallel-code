@@ -131,9 +131,28 @@
   min-height: 26px;
 }
 
-.project-chat-tray-item > span {
+.project-chat-tray-item > :is(span, details) {
   flex: 1;
   min-width: 0;
+}
+
+.project-chat-tray-item > details[open] + button {
+  align-self: flex-start;
+}
+
+.project-chat-report-link {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.project-chat-report-link:hover,
+.project-chat-report-link:focus-visible {
+  color: var(--fg);
 }
 
 .project-chat-tray-item > button {

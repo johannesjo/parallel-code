@@ -86,6 +86,9 @@ afterEach(() => {
       s.projects = [];
       s.tasks = {};
       s.agents = {};
+      s.taskOrder = [];
+      s.libraryProjectId = null;
+      s.activeTaskId = null;
     }),
   );
 });
@@ -478,6 +481,36 @@ it('does not offer keeping a suspended Project chat running', () => {
   setStore('agents', 'agent-chat', 'signal', SUSPENDED_SIGNAL);
   dispose = render(() => <ProjectChatTray projectId="proj" />, host);
   expect(hasButton('Keep Project chat running')).toBe(false);
+});
+
+it('opens a followed task from staged and queued reports without sending or discarding them', () => {
+  startedByChat();
+  setStore('taskOrder', ['task-1']);
+  setStore('libraryProjectId', 'proj');
+  setStore('projects', 0, 'projectChatReports', 'reports', 0, 'taskId', 'task-1');
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  const label = '“Fix login” is waiting for an answer';
+  button(label).click();
+  expect(store.projects[0]?.projectChatThreadTaskId).toBe('task-1');
+  expect(store.projects[0]?.projectChatReports?.reports).toHaveLength(2);
+  expect(hasButton('“Docs” finished a turn')).toBe(false);
+
+  setStore('projects', 0, 'projectChatThreadTaskId', undefined);
+  button('Send').click();
+  const summary = host.querySelector<HTMLElement>('.project-chat-tray-item summary');
+  expect(summary?.textContent).toBe('Task reports (2)');
+  summary?.click();
+  button(label).click();
+  expect(store.projects[0]?.projectChatThreadTaskId).toBe('task-1');
+  expect(store.projects[0]?.projectChatOutbox).toHaveLength(2);
+
+  setStore('tasks', 'task-1', 'collapsed', true);
+  expect(hasButton(label)).toBe(false);
+  setStore('tasks', 'task-1', { collapsed: false, createdByTaskId: undefined });
+  expect(hasButton(label)).toBe(false);
+  expect(host.textContent).toContain(label);
+  button('Discard Task reports (2)').click();
+  expect(store.projects[0]?.projectChatOutbox?.map((item) => item.kind)).toEqual(['schedule']);
 });
 
 it('folds only routine reports waiting for automatic delivery', () => {

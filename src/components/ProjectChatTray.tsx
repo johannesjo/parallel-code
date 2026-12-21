@@ -1,12 +1,13 @@
 import './TaskSuggestionCards.css';
 import './project-chat.css';
-import { For, Show, onCleanup, untrack } from 'solid-js';
+import { For, Show, createMemo, onCleanup, untrack } from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
+import { agentThreads, openThread } from '../store/agent-threads';
 import { store } from '../store/core';
 import { triggerFocus } from '../store/focused-panel';
 import { projectChatDecision } from '../store/project-chat-decision';
 import { setPrefillPrompt } from '../store/tasks';
-import { outboxItemLabel, taskReportLabel } from '../lib/project-chat-outbox';
+import { outboxItemLabel, taskReportLabel, type TaskReport } from '../lib/project-chat-outbox';
 import {
   autoSends,
   dismissStagedReports,
@@ -30,6 +31,36 @@ import {
   outboxWaitsForStart,
 } from './ProjectChatHints';
 import { TaskProposalCards } from './TaskSuggestionCards';
+
+function ReportList(props: { chatTaskId: string; reports: TaskReport[] }) {
+  // A saved report can outlive its task or the user's handover.
+  const threads = createMemo(() => agentThreads(props.chatTaskId));
+  return (
+    <ul class="project-chat-tray-list">
+      <For each={props.reports}>
+        {(report) => (
+          <li>
+            <Show
+              when={threads().find((task) => task.id === report.taskId && !task.closingStatus)}
+              fallback={taskReportLabel(report)}
+            >
+              {(task) => (
+                <button
+                  type="button"
+                  class="project-chat-report-link"
+                  title={`Open the task ${task().name}`}
+                  onClick={() => openThread(task().id)}
+                >
+                  {taskReportLabel(report)}
+                </button>
+              )}
+            </Show>
+          </li>
+        )}
+      </For>
+    </ul>
+  );
+}
 
 /**
  * Suggestions, staged reports and pending deliveries beside the composer.
@@ -111,9 +142,7 @@ export function ProjectChatTray(props: { projectId: string }) {
                   ? 'sent within 10 minutes, or sooner with a report that needs a decision'
                   : 'not sent yet'}
               </summary>
-              <ul class="project-chat-tray-list">
-                <For each={batch().reports}>{(report) => <li>{taskReportLabel(report)}</li>}</For>
-              </ul>
+              <ReportList chatTaskId={chatTaskId()} reports={batch().reports} />
               <div class="task-suggestion-actions">
                 <button
                   type="button"
@@ -158,7 +187,17 @@ export function ProjectChatTray(props: { projectId: string }) {
               <For each={outbox()}>
                 {(item) => (
                   <li class="project-chat-tray-item">
-                    <span>{outboxItemLabel(item)}</span>
+                    <Show
+                      when={item.kind === 'reports' && item.reports}
+                      fallback={<span>{outboxItemLabel(item)}</span>}
+                    >
+                      {(reports) => (
+                        <details>
+                          <summary>{outboxItemLabel(item)}</summary>
+                          <ReportList chatTaskId={chatTaskId()} reports={reports()} />
+                        </details>
+                      )}
+                    </Show>
                     <button
                       type="button"
                       aria-label={`Discard ${outboxItemLabel(item)}`}
