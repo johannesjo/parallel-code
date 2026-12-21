@@ -2,6 +2,7 @@
 // checks a saved schedule passes when it is restored. Pure: the runner lives in
 // `src/store/schedules.ts`.
 
+import { SCHEDULE_PROPOSAL_LIMITS } from '../../electron/shared/schedule-proposal';
 import {
   fnv1a,
   restoreChangeCheck,
@@ -50,11 +51,13 @@ export interface ProjectSchedule {
   skipped?: { at: string; reason: string };
   /** What the user confirmed: a fingerprint of the agent, permissions and prompt. */
   confirmed?: string;
+  /** Project chat proposed it and the user has not saved it or turned it on yet. */
+  proposed?: true;
 }
 
 export const SCHEDULE_LIMITS = {
-  nameChars: 100,
-  promptChars: 20_000,
+  nameChars: SCHEDULE_PROPOSAL_LIMITS.nameLength,
+  promptChars: SCHEDULE_PROPOSAL_LIMITS.promptLength,
   maxHours: 24 * 7,
   perProject: 20,
   /** Open scheduled tasks per project; further runs are recorded as skipped. */
@@ -358,6 +361,7 @@ function restoreSchedule(value: unknown): ProjectSchedule | null {
   // damaged file cannot start agents nobody agreed to.
   if (schedule.enabled && schedule.confirmed !== scheduleFingerprint(schedule))
     schedule.enabled = false;
+  if (value.proposed === true && !schedule.enabled) schedule.proposed = true;
   return schedule;
 }
 

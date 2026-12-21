@@ -284,6 +284,15 @@ describe('request_finish', () => {
   });
 });
 
+describe('schedule_propose', () => {
+  it('is offered to Project chat only', () => {
+    const names = (taskId: string) => selectTools(taskId, '', true).map((tool) => tool.name);
+    expect(names('kanban-agent-p1')).toContain('schedule_propose');
+    expect(names('gh-agent-p1')).not.toContain('schedule_propose');
+    expect(names('task')).not.toContain('schedule_propose');
+  });
+});
+
 describe('flag_decision', () => {
   const names = (...args: Parameters<typeof selectTools>) =>
     selectTools(...args).map((tool) => tool.name);

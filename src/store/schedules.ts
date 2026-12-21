@@ -167,6 +167,8 @@ export function saveSchedule(
     schedule.checkState = { wakeDay, wakes };
   }
   if (draft.enabled) schedule.confirmed = scheduleFingerprint(draft);
+  // Saving it, on or off, is the user's decision about a proposal.
+  delete schedule.proposed;
   const schedules = projectSchedules(projectId);
   setStore(
     'projects',
@@ -176,6 +178,18 @@ export function saveSchedule(
       ? schedules.map((s) => (s.id === existing.id ? schedule : s))
       : [...schedules, schedule],
   );
+  return schedule;
+}
+
+/** Adds a schedule Project chat proposes: off, and marked until the user decides. */
+export function saveProposedSchedule(
+  projectId: string,
+  draft: Pick<ScheduleDraft, 'name' | 'preset' | 'prompt' | 'target' | 'agentId'>,
+  now = new Date(),
+): ProjectSchedule {
+  const off = { ...draft, skipPermissions: false, closeIfUnchanged: false, enabled: false };
+  const schedule = saveSchedule(projectId, off, undefined, now);
+  updateSchedule(projectId, schedule.id, { proposed: true });
   return schedule;
 }
 
@@ -200,7 +214,7 @@ export function setScheduleEnabled(
   updateSchedule(
     projectId,
     scheduleId,
-    enabled ? { enabled, activeSince: now.toISOString() } : { enabled },
+    enabled ? { enabled, activeSince: now.toISOString(), proposed: undefined } : { enabled },
   );
 }
 
@@ -227,6 +241,10 @@ export function openScheduledTask(scheduleId: string): Task | undefined {
  * run and a Run now could both start, or quick clicks pass the project's cap.
  */
 const starting = new Map<string, string>();
+
+export function scheduleRunStarting(scheduleId: string): boolean {
+  return starting.has(scheduleId);
+}
 
 function openScheduledTaskCount(projectId: string): number {
   const open = Object.values(store.tasks).filter(
@@ -500,6 +518,9 @@ export async function runScheduleNow(
     updateSchedule(projectId, scheduleId, { confirmed: scheduleFingerprint(schedule) });
   const run = await startRun(projectId, scheduleId, null, new Date());
   if (!run) throw new Error('The run did not start.');
+  // A run decides on a proposal too: Project chat must not replace it after that.
+  // One that did not start leaves the proposal waiting.
+  updateSchedule(projectId, scheduleId, { proposed: undefined });
   return run;
 }
 

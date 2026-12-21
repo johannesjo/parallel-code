@@ -118,6 +118,7 @@ const ALLOWED_CHANNELS = new Set([
   'mcp_visualization_offer_request',
   'mcp_finish_request',
   'mcp_flag_decision_request',
+  'mcp_propose_schedule_request',
   'mcp_create_independent_task_request',
   'mcp_import_worktree_request',
   'remote_get_notes_request',

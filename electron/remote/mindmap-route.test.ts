@@ -13,6 +13,7 @@ import { startRemoteServer } from './server.js';
 import type { AgentTourPayload } from '../shared/agent-tour.js';
 import type { FinishRequestInput } from '../shared/finish-request.js';
 import type { DecisionFlagInput } from '../shared/project-chat-decision.js';
+import type { ScheduleProposalInput } from '../shared/schedule-proposal.js';
 import { appendReasoningUpdate, readReasoningFeed } from '../ipc/reasoning.js';
 import { parseReasoningFeed } from '../shared/reasoning-feed.js';
 import type { ReasoningDocument } from '../shared/reasoning.js';
@@ -108,6 +109,10 @@ const flagDecision = vi.fn(async (_taskId: string, _input: DecisionFlagInput) =>
   ok: true as const,
   message: 'Flagged.',
 }));
+const proposeSchedule = vi.fn(async (_taskId: string, _input: ScheduleProposalInput) => ({
+  scheduleId: 'sched_1',
+  status: 'awaiting_approval' as const,
+}));
 const read = vi.fn(async (_taskId: string) => structuredClone(map));
 const update = vi.fn(
   async (
@@ -155,6 +160,7 @@ beforeEach(async () => {
     offerVisualization,
     requestFinish,
     flagDecision,
+    proposeSchedule,
     consult,
   });
   token = server.registerCanvasAgent('task-1', 'agent-1');
@@ -449,6 +455,37 @@ it('flags a decision only for the calling Project chat', async () => {
   const shared = new MCPClient(url, server.token, 'kanban-agent-p1');
   await expect(shared.flagDecision('kanban-agent-p1', flag)).rejects.toThrow('403');
   expect(flagDecision).toHaveBeenCalledTimes(1);
+});
+
+it('saves a proposed schedule only for the calling Project chat', async () => {
+  const input = {
+    name: 'Check',
+    when: { kind: 'daily', time: '09:00' },
+    prompt: 'Look.',
+    target: 'task' as const,
+  };
+  await expect(client.proposeSchedule('task-1', input)).rejects.toThrow('403');
+  vi.mocked(getAgentMeta).mockReturnValue({
+    taskId: 'kanban-agent-p1',
+    agentId: 'chat-agent',
+    command: 'claude',
+    isShell: false,
+  });
+  const url = `http://127.0.0.1:${server.port}`;
+  const chat = new MCPClient(url, server.registerCanvasAgent('kanban-agent-p1', 'chat-agent'));
+  await expect(chat.proposeSchedule('kanban-agent-p1', input)).resolves.toMatchObject({
+    status: 'awaiting_approval',
+  });
+  expect(proposeSchedule).toHaveBeenCalledWith('kanban-agent-p1', input);
+  await expect(chat.proposeSchedule('kanban-agent-p2', input)).rejects.toThrow('403');
+  const unsafe = { ...input, skipPermissions: true };
+  await expect(chat.proposeSchedule('kanban-agent-p1', unsafe)).rejects.toThrow('400');
+  coordinator = {
+    isRegisteredCoordinator: (id: string) => id === 'kanban-agent-p1',
+  } as unknown as Coordinator;
+  const shared = new MCPClient(url, server.token, 'kanban-agent-p1');
+  await expect(shared.proposeSchedule('kanban-agent-p1', input)).rejects.toThrow('403');
+  expect(proposeSchedule).toHaveBeenCalledTimes(1);
 });
 
 it("consults only for the calling agent's own task, and passes on the service's status", async () => {

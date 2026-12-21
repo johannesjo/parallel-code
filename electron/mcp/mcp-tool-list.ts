@@ -19,6 +19,7 @@ import {
   isProjectPageAgentTaskId,
 } from '../shared/project-page-agents.js';
 import { DECISION_FLAG_LIMITS } from '../shared/project-chat-decision.js';
+import { SCHEDULE_PROPOSAL_LIMITS, SCHEDULE_WHEN_FORMS } from '../shared/schedule-proposal.js';
 import { TASK_SUGGESTION_LIMITS } from '../shared/task-suggestion.js';
 import { VISUALIZATION_LIMITS } from '../shared/visualization.js';
 import { MEMORY_KINDS, MEMORY_LIMITS } from '../shared/memory.js';
@@ -562,6 +563,41 @@ export const DECISION_FLAG_TOOLS: ToolDef[] = [
         },
       },
       required: ['question'],
+    },
+  },
+];
+
+/** Project chat's own too: it proposes, and the user turns the schedule on. */
+export const SCHEDULE_PROPOSAL_TOOLS: ToolDef[] = [
+  {
+    name: 'schedule_propose',
+    description:
+      'Propose recurring or timed work for this project, when the user asks for it or while setting the project up. ' +
+      'The user sees a card above this chat’s prompt box on the desktop and turns the schedule on, edits it or dismisses it; nothing runs until then, so say that it waits for them. ' +
+      'Each run starts a new task with your agent, which stops at its first permission prompt; with target "project-chat" the prompt comes to you as a message instead. ' +
+      'A run does not see this conversation: write a prompt that stands on its own and says what to report. {{lastRun}} in it becomes the time of the previous run, or "never". ' +
+      'Runs cost the user money, so choose the lowest frequency that does the job. ' +
+      'A proposal replaces the one of the same name that still waits. The status "on" or "off" means the user already decided about this very schedule.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', maxLength: SCHEDULE_PROPOSAL_LIMITS.nameLength },
+        when: {
+          type: 'object',
+          description: SCHEDULE_WHEN_FORMS,
+          properties: {
+            kind: { type: 'string', enum: ['daily', 'weekdays', 'weekly', 'every-hours', 'once'] },
+            time: { type: 'string' },
+            day: { type: 'integer', minimum: 0, maximum: 6 },
+            hours: { type: 'integer', minimum: 1, maximum: 168 },
+            at: { type: 'string' },
+          },
+          required: ['kind'],
+        },
+        prompt: { type: 'string', maxLength: SCHEDULE_PROPOSAL_LIMITS.promptLength },
+        target: { type: 'string', enum: ['task', 'project-chat'] },
+      },
+      required: ['name', 'when', 'prompt'],
     },
   },
 ];
@@ -1186,7 +1222,7 @@ export function selectTools(
     // works with orchestration off.
     ...(hasFinishRequestTool(taskId, canvasOnly, capabilities) ? FINISH_REQUEST_TOOLS : []),
     ...(hasMemoryTools(taskId) ? [...MEMORY_TOOLS, ...LIBRARY_TOOLS] : []),
-    ...(isKanbanAgentTaskId(taskId) ? DECISION_FLAG_TOOLS : []),
+    ...(isKanbanAgentTaskId(taskId) ? [...DECISION_FLAG_TOOLS, ...SCHEDULE_PROPOSAL_TOOLS] : []),
   ];
   if (capabilities) {
     const taskTools =

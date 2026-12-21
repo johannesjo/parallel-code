@@ -1013,6 +1013,32 @@ describe('mind map tools', () => {
     expect(client.requestFinish).toHaveBeenCalledTimes(2);
   });
 
+  it('proposes a schedule for Project chat only, and checks it before transport', async () => {
+    const result = { scheduleId: 'sched_1', status: 'awaiting_approval' };
+    const client = {
+      proposeSchedule: vi.fn().mockResolvedValue(result),
+    } as unknown as MCPClient;
+    const input = { name: 'Check', when: { kind: 'daily', time: '09:00' }, prompt: 'Look.' };
+    const chat = { client, taskId: 'kanban-agent-p1', coordinatorId: '', canvasOnly: true };
+    expect(await handleMCPToolCall(chat, 'schedule_propose', input)).toMatchObject({
+      content: [{ text: expect.stringContaining('awaiting_approval') }],
+    });
+    expect(client.proposeSchedule).toHaveBeenCalledWith('kanban-agent-p1', {
+      ...input,
+      target: 'task',
+    });
+    const refused: [object, object][] = [
+      [chat, { ...input, skipPermissions: true }],
+      [{ ...chat, taskId: 'own-task' }, input],
+      [{ ...chat, taskId: 'gh-agent-p1' }, input],
+    ];
+    for (const [context, params] of refused)
+      expect(
+        await handleMCPToolCall(context as typeof chat, 'schedule_propose', params as typeof input),
+      ).toMatchObject({ isError: true });
+    expect(client.proposeSchedule).toHaveBeenCalledTimes(1);
+  });
+
   it('flags a decision for Project chat only, and checks the question before transport', async () => {
     const client = {
       flagDecision: vi.fn().mockResolvedValue({ ok: true, message: 'Flagged.' }),

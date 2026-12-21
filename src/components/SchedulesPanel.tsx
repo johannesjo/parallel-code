@@ -65,7 +65,7 @@ function agentLabel(agentId: string): string {
 
 /** When it runs next, as the runner will see it at its next check, within a minute. */
 export function nextRunLabel(schedule: ProjectSchedule, now = new Date()): string {
-  if (!schedule.enabled) return 'Off';
+  if (!schedule.enabled) return schedule.proposed ? 'Proposed by Project chat' : 'Off';
   const check = checkSchedule(schedule.preset, scheduleAnchor(schedule), now);
   if (check.kind === 'due') return 'Starting within a minute';
   // A missed run is only recorded, so the next one counts from now.
@@ -663,7 +663,7 @@ function CheckFields(props: {
 }
 
 /** What each run will do, shown before a schedule is turned on or its run changes. */
-function ScheduleConfirmation(props: {
+export function ScheduleConfirmation(props: {
   project: Project;
   draft: ScheduleDraft;
   next: Date | null;

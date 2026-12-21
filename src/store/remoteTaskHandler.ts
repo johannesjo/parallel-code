@@ -32,6 +32,7 @@ import { sendToProjectChatFromPhone } from './project-chat-send';
 import { offerVisualization } from './visualization-offers';
 import { requestFinish } from './finish-requests';
 import { flagProjectChatDecision } from './project-chat-decision';
+import { proposeSchedule } from './schedule-proposals';
 import { createdTaskDetails } from './created-tasks';
 import { codeProjects, getProject, getProjectPath } from './projects';
 import {
@@ -954,6 +955,19 @@ export function startRemoteTaskHandlers(): () => void {
       }
     },
   );
+  const offProposeSchedule = window.electron.ipcRenderer.on(
+    IPC.MCP_ProposeScheduleRequest,
+    (data: unknown) => {
+      if (!data || typeof data !== 'object') return;
+      const req = data as GetNotesRequest & { input: unknown };
+      // Validated again here, for the same reason.
+      try {
+        reply(req.reqId, true, proposeSchedule(req.taskId, req.input));
+      } catch (error) {
+        reply(req.reqId, false, undefined, errMessage(error));
+      }
+    },
+  );
   const offPublishGitHubList = window.electron.ipcRenderer.on(
     IPC.MCP_PublishGitHubListRequest,
     (data: unknown) => {
@@ -1020,6 +1034,7 @@ export function startRemoteTaskHandlers(): () => void {
     offVisualizationOffer();
     offFinishRequest();
     offFlagDecision();
+    offProposeSchedule();
     offPublishGitHubList();
     offProjects();
     offCreate();

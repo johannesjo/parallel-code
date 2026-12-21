@@ -24,7 +24,7 @@ describe('appMessageLabel', () => {
   });
 
   it("knows a fresh session's brief", () => {
-    const brief = freshProjectChatBrief({ tasks: [], proposals: [], reports: [] });
+    const brief = freshProjectChatBrief({ tasks: [], proposals: [], schedules: [], reports: [] });
     expect(appMessageLabel(brief)).toBe('Fresh session brief');
   });
 

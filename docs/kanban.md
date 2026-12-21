@@ -361,18 +361,18 @@ goes ahead without a note and a notice says why.
 
 The app then ends the session, even mid-turn, and starts a new one. Its first
 prompt is a brief from the app: a pointer to `KANBAN.md`, the open tasks it
-follows with their lane, state and pull request, its proposals still waiting
-for you, the task reports it had not seen, which leave the tray and the outbox,
-and the handover note. The note is quoted as the previous session's own
-account, cleaned like task reports and capped at 1,500 characters; the brief
-says to keep to the instructions it records and to ask before acting on the
-rest, and suggests "remember that …" for rules meant to last. A reply of "None"
-adds nothing. Scheduled prompts and phone messages stay queued for the new
-session. The project memory follows, as after any first prompt, and the brief
-asks it to wait for you. The old conversation stays in the session history. It
-is refused while the prompt box holds a draft, the terminal has unsent input,
-or a prompt still waits to go out, also when one of these appears while the
-note is written.
+follows with their lane, state and pull request, the tasks and schedules it
+proposed that still wait for you, the task reports it had not seen, which leave
+the tray and the outbox, and the handover note. The note is quoted as the
+previous session's own account, cleaned like task reports and capped at 1,500
+characters; the brief says to keep to the instructions it records and to ask
+before acting on the rest, and suggests "remember that …" for rules meant to
+last. A reply of "None" adds nothing. Scheduled prompts and phone messages stay
+queued for the new session. The project memory follows, as after any first
+prompt, and the brief asks it to wait for you. The old conversation stays in the
+session history. It is refused while the prompt box holds a draft, the terminal
+has unsent input, or a prompt still waits to go out, also when one of these
+appears while the note is written.
 
 ### Project chat on the phone
 
@@ -382,6 +382,27 @@ send it messages, which go to Project chat by the same rules as task reports and
 prompts: never over an unsent draft, after its current turn, and
 kept in its outbox while it is not running, where the desktop lists them as
 "From your phone". See [phone.md](phone.md#project-chat).
+
+### Schedules Project chat proposes
+
+Ask Project chat for recurring work, such as "look at new issues every weekday
+at 8:30 and tell me what needs me". It proposes a schedule, and a card at its
+prompt box names it, its time and whether each run starts a task or sends a
+prompt to Project chat:
+
+- **Turn on…** shows what each run does, with its full prompt, before you
+  switch the schedule on.
+- **Edit** opens the project page's Schedules tab, which lists it as
+  **Proposed by Project chat**. Change it there like any other schedule.
+- **Dismiss** deletes it. Project chat is not told, so it can propose the same
+  schedule again when you next ask for one.
+
+Nothing runs before you turn the schedule on, or choose **Run now** on the
+Schedules tab; once such a run starts, the card goes. Times are your computer's
+local time. Its tasks use Project chat's agent and stop at their first permission
+prompt: a proposal cannot ask to skip those or to run a check command, which
+only you set, on the Schedules tab. A corrected proposal replaces the waiting
+one of the same name, and at most five wait at a time.
 
 ### Scheduled prompts to Project chat
 

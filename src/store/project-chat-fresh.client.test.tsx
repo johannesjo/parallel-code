@@ -168,6 +168,29 @@ describe('startFreshProjectChat', () => {
     expect(brief).not.toContain('Drop the cache');
   });
 
+  it('lists the schedules it proposed that still wait in the brief, not the user’s own', () => {
+    const schedule = (id: string, name: string, proposed: boolean) => ({
+      id,
+      name,
+      preset: { kind: 'daily', time: '09:00' } as const,
+      prompt: 'Look at new issues.',
+      agentId: 'claude',
+      skipPermissions: false,
+      closeIfUnchanged: false,
+      enabled: !proposed,
+      activeSince: '2026-12-08T10:00:00.000Z',
+      ...(proposed && { proposed: true as const }),
+    });
+    setStore('projects', 0, 'schedules', [
+      schedule('sched_00000001', 'Triage', true),
+      schedule('sched_00000002', 'Release notes', false),
+    ]);
+    expect(startFreshProjectChat('proj')).toBeNull();
+    const brief = store.tasks[CHAT]?.initialPrompt ?? '';
+    expect(brief).toContain('- “Triage”, Every day at 09:00.');
+    expect(brief).not.toContain('Release notes');
+  });
+
   it('puts the reports it had not seen into the brief, keeping scheduled prompts queued', () => {
     setStore('projects', 0, {
       projectChatOutbox: [

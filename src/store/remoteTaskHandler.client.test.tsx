@@ -1260,6 +1260,22 @@ it('hands a paired phone’s message to Project chat, for a code project only', 
   expect(store.projects[0]?.projectChatOutbox).toHaveLength(1);
 });
 
+it('saves a schedule Project chat proposes, and answers with a refusal it can act on', async () => {
+  const chat = 'kanban-agent-project';
+  setStore('tasks', chat, { ...task, id: chat, agentIds: ['chat-agent'] });
+  setStore('agents', 'chat-agent', { id: 'chat-agent', def: { id: 'claude' } } as never);
+  const input = { name: 'Check', when: { kind: 'daily', time: '09:00' }, prompt: 'Look.' };
+  const ok = await request(IPC.MCP_ProposeScheduleRequest, { taskId: chat, input });
+  expect(ok).toMatchObject({ ok: true, data: { status: 'awaiting_approval' } });
+  expect(store.projects[0]?.schedules).toMatchObject([{ name: 'Check', enabled: false }]);
+
+  const refused = await request(IPC.MCP_ProposeScheduleRequest, {
+    taskId: chat,
+    input: { ...input, when: { kind: 'monthly' } },
+  });
+  expect(refused).toMatchObject({ ok: false, error: expect.stringContaining('when is one of') });
+});
+
 it('flags a decision for Project chat only, and refuses any other task', async () => {
   const chat = 'kanban-agent-project';
   setStore('tasks', chat, { ...task, id: chat, agentIds: ['chat-agent'] });

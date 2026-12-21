@@ -91,7 +91,8 @@ export function isTaskSuggestionId(value: unknown): value is string {
   return typeof value === 'string' && ID.test(value);
 }
 
-function line(value: unknown, name: string, max: number): string {
+/** One visible line of an agent's input; throws with a message that names the field. */
+export function line(value: unknown, name: string, max: number): string {
   if (typeof value !== 'string') throw new Error(`${name} must be a string.`);
   if (UNSAFE_TEXT.test(value))
     throw new Error(`${name} must not contain control, bidi or other hidden characters.`);
@@ -101,7 +102,8 @@ function line(value: unknown, name: string, max: number): string {
   return result;
 }
 
-function prompt(value: unknown): string {
+/** A prompt an agent wrote for another session; throws with a message it can act on. */
+export function prompt(value: unknown): string {
   if (typeof value !== 'string') throw new Error('prompt must be a string.');
   if (UNSAFE_TEXT.test(value))
     throw new Error('prompt must not contain control, bidi or other hidden characters.');

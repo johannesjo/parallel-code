@@ -22,6 +22,7 @@ import {
   outboxWaitsForDecision,
   projectChatOutbox,
 } from '../store/project-chat-send';
+import { scheduleProposals } from '../store/schedule-proposals';
 import { taskProposals } from '../store/task-proposals';
 import { createProjectMemory } from './MemoryPanel';
 import {
@@ -32,6 +33,7 @@ import {
   outboxWaitsForStart,
 } from './ProjectChatHints';
 import { MemoryProposalCards, MemoryReadError, memoryProposals } from './ProjectMemoryCards';
+import { ScheduleProposalCards } from './ProjectScheduleCards';
 import { TaskProposalCards } from './TaskSuggestionCards';
 
 function ReportList(props: { chatTaskId: string; reports: TaskReport[] }) {
@@ -103,6 +105,7 @@ export function ProjectChatTray(props: { projectId: string }) {
         taskProposals(chatTaskId()).length > 0 ||
         memory.view.error ||
         memoryProposals(memory).length > 0 ||
+        scheduleProposals(props.projectId).length > 0 ||
         staged() ||
         outbox().length > 0 ||
         startedTask()
@@ -137,6 +140,7 @@ export function ProjectChatTray(props: { projectId: string }) {
         <MemoryProposalCards projectId={props.projectId} memory={memory} from="project-chat" />
         <TaskProposalCards creatorTaskId={chatTaskId()} />
         <MemoryProposalCards projectId={props.projectId} memory={memory} from="tasks" />
+        <ScheduleProposalCards projectId={props.projectId} />
         <Show when={staged()}>
           {(batch) => (
             <details
