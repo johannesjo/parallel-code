@@ -1,7 +1,7 @@
 import { render } from 'solid-js/web';
 import { batch } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatView, type ChatProps } from './ChatView';
 import { appendComposerImages, composerMemoryFor } from './composer-memory';
 import type { AgentChatState, ChatItem } from '../../../electron/shared/agent-chat-types';
@@ -86,6 +86,12 @@ const enter = (init: KeyboardEventInit = {}) =>
   composer().dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init }),
   );
+
+// The first highlight loads shiki and its grammar, which on a busy machine takes
+// longer than `vi.waitFor` waits; loaded here, it counts against no test's wait.
+beforeAll(async () => {
+  await highlightLines('const a = 1;', 'ts');
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

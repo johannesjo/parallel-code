@@ -1,5 +1,5 @@
 import { createRoot, createSignal } from 'solid-js';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   FILE_LINK_PREFIX,
   createChatMarkdown,
@@ -7,8 +7,15 @@ import {
   renderChatMarkdown,
 } from './chat-markdown';
 import type { ChatFiles } from '../../lib/chat-file-lookup';
+import { highlightLines } from '../../lib/shiki-highlighter';
 
 const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map((match) => match[1]);
+
+// The first highlight loads shiki and its grammars, which on a busy machine takes
+// longer than `vi.waitFor` waits; loaded here, it counts against no test's wait.
+beforeAll(async () => {
+  await Promise.all(['js', 'ts'].map((lang) => highlightLines('const a = 1;', lang)));
+});
 
 // happy-dom's DOM does not let DOMPurify strip attributes as a browser does, so the
 // shared sanitize policy is not asserted here; the link rules below do not rely on it.
