@@ -42,6 +42,15 @@ vi.mock('./TerminalPanel', () => ({
 let dispose: (() => void) | undefined;
 let container: HTMLDivElement;
 
+/** The layout closes a document whose project is not in the store. */
+function showDocumentProject(id: string): void {
+  setStore('projects', (projects) => [
+    ...projects.filter((p) => p.id !== id),
+    { id, name: id, path: `/${id}`, color: '#abc', kind: 'document' as const },
+  ]);
+  setStore('activeDocumentProjectId', id);
+}
+
 beforeEach(() => {
   vi.mocked(invoke).mockImplementation(async (channel) => {
     if (channel === IPC.GetBranches) return ['main'];
@@ -457,7 +466,7 @@ describe('inline task creation', () => {
     other.dispatchEvent(arrow);
     expect(arrow.defaultPrevented).toBe(false);
     expect(document.activeElement).toBe(other);
-    setStore('activeDocumentProjectId', 'documents');
+    showDocumentProject('documents');
     toggleNewTaskPanel(true);
     expect(store.activeDocumentProjectId).toBe('documents');
     expect(container.querySelectorAll('textarea')).toHaveLength(1);
@@ -830,7 +839,7 @@ describe('inline document workspace', () => {
       lastPrompt: '',
     });
     setStore('taskOrder', ['task']);
-    setStore('activeDocumentProjectId', 'docs');
+    showDocumentProject('docs');
     setActiveTask('doc-agent-docs');
     const code = container.querySelector<HTMLElement>('[data-task-id="task"]');
     const doc = container.querySelector<HTMLElement>('[data-task-id="doc-agent-docs"]');
@@ -850,7 +859,7 @@ describe('inline document workspace', () => {
     expect(container.querySelector('[data-task-id="doc-agent-docs"]')).toBe(doc);
     setStore('focusMode', false);
     expect(doc.parentElement?.style.visibility).not.toBe('hidden');
-    setStore('activeDocumentProjectId', 'other-docs');
+    showDocumentProject('other-docs');
     expect(container.querySelector('[data-task-id="doc-agent-other-docs"]')).toBe(doc);
     setStore('activeDocumentProjectId', null);
     expect(container.querySelector('[data-task-id="doc-agent-other-docs"]')).toBeNull();
@@ -858,7 +867,7 @@ describe('inline document workspace', () => {
   });
 
   it('shows a document without coding tasks, including in focus mode without an agent', () => {
-    setStore('activeDocumentProjectId', 'docs');
+    showDocumentProject('docs');
     setActiveTask('doc-agent-docs');
     setStore('focusMode', true);
     expect(store.activeTaskId).toBe('doc-agent-docs');

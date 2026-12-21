@@ -7,6 +7,6 @@ export function isOnDocumentFrame(frame: Element, target: EventTarget | null): b
   return (
     target instanceof Element &&
     frame.contains(target) &&
-    target.closest('.docws-workspace') === null
+    target.closest('.docws-workspace, .docws-crash') === null
   );
 }

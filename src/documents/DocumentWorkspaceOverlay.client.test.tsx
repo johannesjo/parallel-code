@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { setStore, store } from '../store/core';
 import { DocumentWorkspacePanel } from './DocumentWorkspacePanel';
 import {
+  closeDocumentWorkspace,
   documentStore,
   setDocumentComposerDraft,
   setDocumentSelection,
@@ -46,6 +47,8 @@ const disposers: Array<() => void> = [];
 
 afterEach(() => {
   while (disposers.length > 0) disposers.pop()?.();
+  // The column around the panel does this in the app.
+  closeDocumentWorkspace();
   for (const id of Object.keys(store.agents)) clearAgentActivity(id);
   document.body.replaceChildren();
   setStore({

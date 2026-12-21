@@ -487,7 +487,7 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   annotations, setup, IPC shapes and the registrar for every channel it owns;
   `src/documents/` holds the UI with its store, types and markdown helpers. The seams are
   `registerDocumentHandlers(win)` and `stopAllDocumentWork()` in main,
-  `<DocumentWorkspacePanel />` in `TilingLayout.tsx`, and the sidebar's Documents list
+  `<DocumentWorkspaceColumn />` in `TilingLayout.tsx`, and the sidebar's Documents list
   (`src/documents/document-list.ts`).
   The one runtime module the renderer imports across the process boundary is
   `electron/documents/shared.ts`.
