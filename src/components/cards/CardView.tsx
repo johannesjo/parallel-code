@@ -61,7 +61,7 @@ function MetaText(props: { card: CardDefinition; reading: CardReading; now: numb
 
 interface RunState {
   running?: boolean;
-  /** Running, but still waiting for a slot; only check cards queue. */
+  /** Running, but its check still waits for a slot; a card without a check never queues. */
   queued?: boolean;
   error?: string;
   changed?: boolean;
