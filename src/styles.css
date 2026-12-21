@@ -3406,6 +3406,11 @@ textarea::placeholder {
   outline-offset: 1px;
 }
 
+/* The chevron every such heading turns when it folds. */
+.projects-toggle > svg {
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
 .project-row {
   transition: background-color var(--motion-fast) var(--ease-out);
 }
@@ -5833,7 +5838,6 @@ html[data-look='islands-light'] .window-title-icon {
 
 .sidebar-footer-toggle > svg {
   flex-shrink: 0;
-  transition: transform var(--motion-fast) var(--ease-out);
 }
 
 .sidebar-footer-toggle[aria-expanded='false'] > svg {
@@ -7129,7 +7133,7 @@ button.tour-save-state:not(:disabled):hover {
     transition: none;
   }
 
-  .sidebar-footer-toggle > svg {
+  .projects-toggle > svg {
     transition: none;
   }
 

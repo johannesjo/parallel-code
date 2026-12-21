@@ -46,7 +46,6 @@ export function ArchivedChildrenGroup(props: {
           style={{
             'flex-shrink': '0',
             transform: shown() ? 'none' : 'rotate(-90deg)',
-            transition: 'transform var(--motion-fast) var(--ease-out)',
           }}
         />
         {props.count} archived
