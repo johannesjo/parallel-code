@@ -266,8 +266,13 @@ export class ClaudeChat implements AgentChat {
       await this.connect();
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      const launch = this.launchDiagnostics.join('').trim();
-      throw launch ? new Error(`${detail}\n${launch}`) : error;
+      const launch = this.launchDiagnostics.join('').split('\n');
+      const missing = launch.filter((line) => !detail.includes(line.trim()));
+      // After an exit, the SDK's message ends with the last 2048 characters of this output,
+      // secrets replaced. For a longer output, show just that end: a crash of a bundled CLI
+      // prints its source before the reason.
+      const shown = !missing.length || detail.includes('. stderr: ');
+      throw shown ? error : new Error([detail, ...missing].join('\n'));
     } finally {
       this.connecting = false;
       this.launchDiagnostics = [];

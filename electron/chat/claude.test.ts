@@ -1766,6 +1766,43 @@ describe('Claude chat adapter', () => {
     );
   });
 
+  it.each([
+    [
+      'after an exit',
+      'Error: no config\n    at main',
+      'Claude Code process exited with code 1. stderr: Error: no config\n    at main',
+    ],
+    [
+      'cut to its end with a token replaced',
+      'Error: 401 for Bearer abcd1234',
+      'Claude Code process exited with code 1. stderr: 401 for Bearer <token>',
+    ],
+    [
+      'as an error result',
+      'No conversation found with session ID: abc',
+      'Claude Code returned an error result: No conversation found with session ID: abc',
+    ],
+  ])('shows the CLI output once when the SDK reports it %s', async (_name, output, message) => {
+    const h = harness();
+    h.controls.initializationResult.mockImplementationOnce(async () => {
+      h.options().stderr?.(`${output}\n`);
+      throw new Error(message);
+    });
+    await expect(h.chat.start()).rejects.toHaveProperty('message', message);
+  });
+
+  it('adds only the CLI output that an error result lacks', async () => {
+    const h = harness();
+    h.controls.initializationResult.mockImplementationOnce(async () => {
+      h.options().stderr?.('\nBacked up to /backup\n\nConfig error: bad JSON\nFix the file\n');
+      throw new Error('Claude Code returned an error result: Config error: bad JSON\nFix the file');
+    });
+    await expect(h.chat.start()).rejects.toHaveProperty(
+      'message',
+      'Claude Code returned an error result: Config error: bad JSON\nFix the file\nBacked up to /backup',
+    );
+  });
+
   it('starts a session under a handed-over id that Claude never wrote', async () => {
     // A terminal launched with --session-id writes nothing until its first turn, so
     // resuming the id it hands to Chat would fail with "No conversation found".

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -105,4 +105,20 @@ it('uses the real SDK for streaming, approval, model controls, interruption and 
   const summaries = wire.filter((message) => message.request?.subtype === 'get_context_usage');
   expect(summaries.length).toBeGreaterThan(1);
   expect(summaries.every((message) => message.request?.detail === 'summary')).toBe(true);
+}, 20_000);
+
+// The chat relies on how the SDK words its message and which part of a long output it keeps.
+it('shows the end of a long output once when the CLI fails to launch with the real SDK', async () => {
+  directory = await realpath(await mkdtemp(join(tmpdir(), 'claude-chat-sdk-')));
+  vi.stubEnv('CLAUDE_CONFIG_DIR', directory);
+  const command = join(directory, 'claude.mjs');
+  await writeFile(
+    command,
+    "process.stderr.write('x'.repeat(5000) + ' No config found', () => process.exit(1));",
+  );
+  const env = { ...process.env } as Record<string, string>;
+  const opts = { provider: 'claude' as const, agentId: 'a', command, cwd: directory, env };
+  chat = new ClaudeChat(sdk, opts, () => {});
+  const error = String(await chat.start().catch((reason: unknown) => reason));
+  expect(error.match(/No config found/g)).toHaveLength(1);
 }, 20_000);
