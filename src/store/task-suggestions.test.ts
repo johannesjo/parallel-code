@@ -193,12 +193,62 @@ describe('startTaskSuggestion', () => {
     expect(mockCreateTask.mock.calls[0][0].agentDef.args).toEqual([]);
   });
 
+  /** The full command line the started task would launch with. */
+  function launchArgs(): string[] {
+    const { agentDef, skipPermissions } = mockCreateTask.mock.calls[0][0];
+    return buildTaskAgentArgs(agentDef, { skipPermissions }, false);
+  }
+
+  // Typed into "Resume with flags…" for the suggesting pane alone.
+  it.each([
+    ['claude', '--dangerously-skip-permissions'],
+    ['codex', '--dangerously-bypass-approvals-and-sandbox'],
+  ])('starts %s without a bypass flag typed for the pane', async (command, bypass) => {
+    setStore('agents', 'agent-1', 'def', {
+      command,
+      extra_args: ['--chrome', bypass, '--debug'],
+    });
+    await startTaskSuggestion('t1', suggest());
+    expect(launchArgs()).toEqual(['--chrome', '--debug']);
+    // The pane itself keeps what the user typed.
+    expect(store.agents['agent-1'].def.extra_args).toEqual(['--chrome', bypass, '--debug']);
+  });
+
+  it('drops a short bypass flag typed for a pane whose command wraps the agent', async () => {
+    setStore('agents', 'agent-1', 'def', {
+      command: 'npx',
+      args: ['-y', '@google/gemini-cli'],
+      extra_args: ['-y', '--debug'],
+    });
+    await startTaskSuggestion('t1', suggest());
+    expect(launchArgs()).toEqual(['-y', '@google/gemini-cli', '--debug']);
+  });
+
+  it('keeps bypass flags the user configured on the agent itself', async () => {
+    setStore('agents', 'agent-1', 'def', {
+      args: ['--dangerously-skip-permissions'],
+      resume_args: ['--continue', '--dangerously-skip-permissions'],
+    });
+    await startTaskSuggestion('t1', suggest());
+    expect(mockCreateTask.mock.calls[0][0].agentDef).toMatchObject({
+      args: ['--dangerously-skip-permissions'],
+      resume_args: ['--continue', '--dangerously-skip-permissions'],
+    });
+  });
+
+  it.each([
+    ['claude', '--dangerously-skip-permissions'],
+    ['codex', '--dangerously-bypass-approvals-and-sandbox'],
+  ])('still skips %s’s prompts when the New task default does', async (command, bypass) => {
+    setStore('defaultSkipPermissions', true);
+    setStore('agents', 'agent-1', 'def', { command, extra_args: [bypass, '--debug'] });
+    await startTaskSuggestion('t1', suggest());
+    expect(launchArgs()).toEqual(['--debug', bypass]);
+  });
+
   // Those flags come last on the command line: Claude lets the last model win, Codex
   // refuses to start with two.
   describe('from a pane with a model typed into "Resume with flags…"', () => {
-    const launchArgs = () =>
-      buildTaskAgentArgs(mockCreateTask.mock.calls[0][0].agentDef, {}, false);
-
     it('starts Claude with only the model and level picked on the card', async () => {
       setStore('agents', 'agent-1', 'def', {
         extra_args: ['--model', 'sonnet', '--effort=max', '--chrome'],

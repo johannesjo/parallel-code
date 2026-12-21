@@ -24,7 +24,9 @@ The flags in the examples are illustrations: check your agent's `--help`, since 
 <command> <launch args or resume args> <pane flags> <skip permissions args> <MCP args>
 ```
 
-- **Pane flags** are what **Resume with flags…** on an agent pane added to that one pane. For Claude Code and Codex in the terminal, a model set there wins over one in the launch or resume args. Tasks that the pane's agent suggests, creates or imports can inherit flags such as `--chrome`, but never a model or reasoning level.
+- **Pane flags** are what **Resume with flags…** on an agent pane added to that one pane. For Claude Code and Codex in the terminal, a model set there wins over one in the launch or resume args. Three kinds of new task inherit pane flags such as `--chrome`: one you start directly from the agent's suggestion card, an independent task the agent creates, and a worktree the agent imports. Two sorts of flag are held back:
+  - Flags Parallel Code knows to skip permission prompts. Only independent tasks in the same project and imported worktrees get them, and only if you ticked **Propagate skip-permissions to sub-tasks** for the agent's task. Parallel Code doesn't recognise a skip flag that only your custom agent has, so that one is passed on.
+  - A model or reasoning level, which always stays with the pane.
 - **Skip permissions args** are added only for tasks that skip permissions.
 - **MCP args** are added only when the task takes part in agent orchestration (see below).
 
