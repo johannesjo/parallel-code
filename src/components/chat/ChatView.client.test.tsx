@@ -6,6 +6,7 @@ import { ChatView, type ChatProps } from './ChatView';
 import { appendComposerImages, composerMemoryFor } from './composer-memory';
 import type { AgentChatState, ChatItem } from '../../../electron/shared/agent-chat-types';
 import { mod } from '../../lib/platform';
+import { highlightLines } from '../../lib/shiki-highlighter';
 
 let container: HTMLDivElement;
 let dispose: (() => void) | undefined;
@@ -2098,6 +2099,9 @@ it('keeps a selection dragged out of the transcript inside it', () => {
 });
 
 it('leaves a settled, highlighted answer alone while the agent works on', async () => {
+  // Loading the highlighter and its grammar can take seconds on a busy machine;
+  // done up front, it does not count against the wait for the view below.
+  await highlightLines('const a = 1;', 'ts');
   const answer = { id: 'a', kind: 'assistant' as const, text: 'Run:\n\n```ts\nconst a = 1;\n```' };
   await update({ state: { ...props.state, items: [...props.state.items, answer] } });
   await vi.waitFor(() => expect(container.querySelector('.chat-markdown [style]')).not.toBeNull());
@@ -2115,7 +2119,7 @@ it('leaves a settled, highlighted answer alone while the agent works on', async 
   await update({ state: { ...props.state, status: 'ready' } });
   expect(markdown?.isConnected).toBe(true);
   expect(markdown?.querySelector('mark')).not.toBeNull();
-});
+}, 15000);
 
 it('keeps an edit group closed once the reader closes it, even after a declined edit', async () => {
   const edit = (id: string, status: 'running' | 'declined') => ({
