@@ -45,6 +45,8 @@ export interface TaskAuthorityInput {
   coordinatorMessagesHeld?: boolean;
   agentCommand: string;
   agentArgs: string[];
+  /** `skip_permissions_args` of the agent definition; absent when it names none. */
+  agentSkipArgs?: string[];
   agentEnvFile?: string;
   dockerMode?: boolean;
   dockerImage?: string;
@@ -159,6 +161,7 @@ export interface DelegateAssignment {
   baseOnParent?: boolean;
   agentCommand?: string;
   agentArgs?: string[];
+  agentSkipArgs?: string[];
   agentEnvFile?: string;
   propagateSkipPermissions?: boolean;
 }

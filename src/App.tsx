@@ -602,6 +602,7 @@ function App() {
           verifyCommand: getProject(task.projectId)?.verifyCommand,
           agentCommand: agentDef?.command ?? 'claude',
           agentArgs: agentDef?.args ?? [],
+          agentSkipArgs: agentDef?.skip_permissions_args,
           agentEnvFile: agentDef ? store.agentEnvFiles[agentDef.id] : undefined,
           dockerContainerName,
           dockerImage: task.dockerMode ? task.dockerImage : undefined,

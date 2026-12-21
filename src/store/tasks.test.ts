@@ -712,6 +712,65 @@ describe('MCP_TaskCreated IPC handler', () => {
     const agent = mockAgents['agent-sub-1'] as { def: { skip_permissions_args: string[] } };
     expect(agent.def.skip_permissions_args).toEqual([]);
   });
+
+  describe('with a custom agent', () => {
+    const aider = {
+      id: 'custom-aider',
+      name: 'Aider',
+      description: '',
+      command: 'aider',
+      args: ['--yes-always', '--model', 'x'],
+      resume_args: ['--restore-chat-history', '--yes-always'],
+      skip_permissions_args: ['--yes-always'],
+    };
+    const event = {
+      ...baseEvent,
+      agentCommand: 'aider',
+      agentArgs: ['--model', 'x'],
+      agentSkipArgs: ['--yes-always'],
+    };
+    const createdDef = () => (mockAgents['agent-sub-1'] as { def: typeof aider }).def;
+    const setAvailableAgents = (agents: unknown[]) => {
+      expectDefined(core.harness, 'mock store harness').store.availableAgents = agents;
+    };
+    afterEach(() => setAvailableAgents([]));
+
+    it('strips its skip flag from the resume args when permissions do not propagate', () => {
+      setAvailableAgents([aider]);
+      taskCreatedHandler({ ...event, skipPermissions: false });
+      expect(createdDef().args).toEqual(['--model', 'x']);
+      expect(createdDef().resume_args).toEqual(['--restore-chat-history']);
+    });
+
+    it("strips a built-in agent's bypass flag from the resume args too", () => {
+      setAvailableAgents([
+        {
+          ...aider,
+          command: 'claude',
+          resume_args: ['--continue', '--dangerously-skip-permissions'],
+        },
+      ]);
+      taskCreatedHandler({ ...baseEvent, agentCommand: 'claude', skipPermissions: false });
+      expect(createdDef().resume_args).toEqual(['--continue']);
+    });
+
+    it('keeps the resume args when permissions propagate', () => {
+      setAvailableAgents([aider]);
+      taskCreatedHandler({ ...event, skipPermissions: true });
+      expect(createdDef().resume_args).toEqual(aider.resume_args);
+    });
+
+    it('keeps its skip args on a definition synthesised for an unknown agent', () => {
+      taskCreatedHandler({ ...event, skipPermissions: true });
+      expect(createdDef().skip_permissions_args).toEqual(['--yes-always']);
+    });
+
+    it('tells apart two agents with the same command by their skip args', () => {
+      setAvailableAgents([{ ...aider, id: 'custom-other', skip_permissions_args: [] }, aider]);
+      taskCreatedHandler({ ...event, skipPermissions: false });
+      expect(createdDef().id).toBe('custom-aider');
+    });
+  });
 });
 
 describe('task automation activity lease', () => {
@@ -1310,6 +1369,28 @@ describe('MCP startup status transitions', () => {
 
     expect(mockTasks['coord-1'].mcpStartupStatus).toBe('ready');
     expect(mockTasks['coord-1'].mcpLaunchArgs).toEqual(['--mcp-config', '/tmp/coord.json']);
+  });
+
+  it("sends the coordinator agent's own skip args to the main process", async () => {
+    mockTasks['coord-1'] = {
+      agentIds: ['agent-coord'],
+      shellAgentIds: [],
+      coordinatorMode: true,
+      projectId: 'proj-1',
+      gitIsolation: 'worktree',
+      worktreePath: '/repo/.worktrees/coord',
+    };
+    mockAgents['agent-coord'] = {
+      def: { command: 'aider', args: [], skip_permissions_args: ['--yes-always'] },
+    };
+    mockInvoke.mockResolvedValueOnce({ mcpLaunchArgs: [] });
+
+    await retryTaskMcpStartup('coord-1');
+
+    expect(mockInvoke).toHaveBeenCalledWith(
+      IPC.StartMCPServer,
+      expect.objectContaining({ agentSkipArgs: ['--yes-always'] }),
+    );
   });
 
   it('allows Claude Docker coordinator MCP startup with no launch args', async () => {

@@ -3836,6 +3836,23 @@ describe('task automation settings persistence', () => {
     },
   );
 
+  it("registers a saved task with its custom agent's skip args", async () => {
+    const def = { ...agentDef(), skip_permissions_args: ['--yes-always'] };
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: '' }],
+        taskOrder: ['task-1'],
+        collapsedTaskOrder: [],
+        tasks: { 'task-1': persistedTask(def) },
+      }),
+    );
+    await loadState();
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+      action: 'register',
+      task: expect.objectContaining({ agentSkipArgs: ['--yes-always'] }),
+    });
+  });
+
   it('restores legacy task transport while ignoring the retired global coordinator switch', async () => {
     mockInvoke.mockResolvedValueOnce(
       JSON.stringify({

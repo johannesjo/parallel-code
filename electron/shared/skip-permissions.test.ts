@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { getSkipPermissionsArgs, stripPermissionBypassArgs } from './skip-permissions.js';
+import {
+  getSkipPermissionsArgs,
+  missingSkipArgs,
+  stripPermissionBypassArgs,
+} from './skip-permissions.js';
 
 describe('getSkipPermissionsArgs', () => {
   it('answers for each built-in agent that takes a flag', () => {
@@ -202,5 +206,29 @@ describe('stripPermissionBypassArgs', () => {
         '@google/gemini-cli',
       ]);
     });
+  });
+});
+
+describe('missingSkipArgs', () => {
+  it('returns the skip args a launch does not carry yet', () => {
+    expect(missingSkipArgs('aider', ['--model', 'x'], ['--yes-always'])).toEqual(['--yes-always']);
+    expect(missingSkipArgs('aider', ['--yes-always'], ['--yes-always'])).toEqual([]);
+    expect(missingSkipArgs('aider', ['--yes'], ['--yes', '--no-ask'])).toEqual(['--no-ask']);
+  });
+
+  it('compares a flag together with its value', () => {
+    const skip = ['--mode', 'auto'];
+    expect(missingSkipArgs('kimi', ['--mode=auto'], skip)).toEqual([]);
+    expect(missingSkipArgs('kimi', ['--mode', 'plan'], skip)).toEqual(['--mode', 'auto']);
+    expect(missingSkipArgs('kimi', ['--theme', 'auto'], skip)).toEqual(['--mode', 'auto']);
+  });
+
+  it("does not take npx's own -y for the wrapped agent's", () => {
+    expect(missingSkipArgs('npx', ['-y', 'some-agent'], ['-y'])).toEqual(['-y']);
+    expect(missingSkipArgs('npx', ['-y', 'some-agent', '-y'], ['-y'])).toEqual([]);
+  });
+
+  it('keeps skip args that are not flags', () => {
+    expect(missingSkipArgs('kimi', [], ['unattended'])).toEqual(['unattended']);
   });
 });

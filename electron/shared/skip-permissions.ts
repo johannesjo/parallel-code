@@ -222,6 +222,35 @@ function matchedLength(args: readonly string[], start: number, groups: string[][
   return Math.max(0, ...lengths);
 }
 
+/** For each arg, how many args from there on spell one of the flags in `groups`. */
+function matchedLengths(command: string, args: readonly string[], groups: string[][]): number[] {
+  // What precedes the package name is for npx itself: its `-y` skips no agent's prompts.
+  const firstPositional = args.findIndex((arg) => !arg.startsWith('-'));
+  const isNpxOwn = (index: number) =>
+    commandBasename(command) === 'npx' && (firstPositional === -1 || index < firstPositional);
+  return args.map((_, index) => (isNpxOwn(index) ? 0 : matchedLength(args, index, groups)));
+}
+
+/**
+ * The `skipArgs` that `args` do not carry yet: some CLIs (clap) reject a repeated
+ * flag. A flag counts as present only with the same values, so `--mode plan` does
+ * not stand in for `--mode auto`.
+ */
+export function missingSkipArgs(
+  command: string,
+  args: readonly string[],
+  skipArgs: readonly string[],
+): string[] {
+  const flags: string[][] = [];
+  for (const arg of skipArgs) {
+    if (arg.startsWith('-') || flags.length === 0) flags.push([arg]);
+    else flags[flags.length - 1].push(arg);
+  }
+  return flags
+    .filter((flag) => matchedLengths(command, args, groupByFlag(flag)).every((n) => n === 0))
+    .flat();
+}
+
 /**
  * Drop every argument that makes a child agent skip permission prompts, for use
  * when the parent did not opt into propagating skip-permissions. Value-aware:
@@ -245,17 +274,14 @@ export function stripPermissionBypassArgs(
   ownSkipArgs: readonly string[] = [],
 ): string[] {
   const rules = bypassRulesFor(command);
-  const ownFlags = groupByFlag(ownSkipArgs);
-  // What precedes the package name is for npx itself: its `-y` skips no agent's prompts.
-  const isNpx = commandBasename(command) === 'npx';
+  const ownLengths = matchedLengths(command, args, groupByFlag(ownSkipArgs));
   const out: string[] = [];
   let afterPositional = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     afterPositional ||= !arg.startsWith('-');
-    const own = isNpx && !afterPositional ? 0 : matchedLength(args, i, ownFlags);
-    if (own > 0) {
-      i += own - 1;
+    if (ownLengths[i] > 0) {
+      i += ownLengths[i] - 1;
       continue;
     }
     const { name, attached } = splitArg(arg, rules.valued);

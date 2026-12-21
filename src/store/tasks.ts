@@ -16,7 +16,11 @@ import { invoke, Channel } from '../lib/ipc';
 import { asStoreVerificationRun } from '../lib/verification-run';
 import { sanitizeExtraFolders, supportsExtraFolders } from '../lib/extra-folders';
 import { IPC } from '../../electron/ipc/channels';
-import { getSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
+import {
+  getSkipPermissionsArgs,
+  resolveSkipPermissionsArgs,
+} from '../../electron/shared/skip-permissions';
+import { withoutBypassArgs } from '../lib/agent-handoff';
 import { CANVAS_INSTRUCTIONS } from '../../electron/shared/canvas-view';
 import { taskSuggestionIdeaText } from '../../electron/shared/task-suggestion';
 import { AGENT_INPUT_WAITING_MESSAGE } from '../../electron/shared/terminal-input';
@@ -1637,8 +1641,29 @@ interface MCPTaskCreatedEvent {
   preambleFileExistedBefore?: boolean;
   agentCommand?: string;
   agentArgs?: string[];
+  agentSkipArgs?: string[];
   mcpLaunchArgs?: string[];
   skipPermissions?: boolean;
+}
+
+/** The definition a sub-task's pane keeps for its later launches and resumes. */
+function createdTaskAgentDef(evt: MCPTaskCreatedEvent): AgentDef {
+  const cmd = evt.agentCommand ?? 'claude';
+  // Resolved, not empty: a def without skip args strands a sub-task carrying
+  // skipPermissions: true on a bare launch.
+  const skipArgs = evt.agentSkipArgs ?? getSkipPermissionsArgs(cmd);
+  const sameCommand = store.availableAgents.filter((a) => a.command === cmd);
+  // Custom agents can share a command (`npx`) and differ in their skip args.
+  const matchedDef =
+    sameCommand.find((a) => resolveSkipPermissionsArgs(a).join(' ') === skipArgs.join(' ')) ??
+    sameCommand[0];
+  const def: AgentDef = {
+    ...(matchedDef ?? { id: cmd, name: cmd, command: cmd, resume_args: [], description: '' }),
+    args: evt.agentArgs ?? matchedDef?.args ?? [],
+    skip_permissions_args: skipArgs,
+  };
+  // The main process strips only the launch args; it never sees the resume args.
+  return evt.skipPermissions ? def : withoutBypassArgs(def);
 }
 
 let activeMCPListenersCleanup: (() => void) | undefined;
@@ -1694,25 +1719,10 @@ export function initMCPListeners(): () => void {
         ...dockerSubTaskFields(store.tasks[evt.coordinatorTaskId]),
       };
 
-      const cmd = evt.agentCommand ?? 'claude';
-      const matchedDef = store.availableAgents?.find((a) => a.command === cmd);
-      const agentDef = matchedDef ?? {
-        id: cmd,
-        name: cmd,
-        command: cmd,
-        args: evt.agentArgs ?? [],
-        resume_args: [],
-        // Resolved, not empty: this def is synthesised when availableAgents has
-        // no entry for the coordinator's command, and an empty list here strands
-        // a sub-task carrying skipPermissions: true on a bare launch.
-        skip_permissions_args: getSkipPermissionsArgs(cmd),
-        description: '',
-      };
-
       const agent = createAgentRecord({
         id: evt.agentId,
         taskId: evt.taskId,
-        def: matchedDef ? { ...matchedDef, args: evt.agentArgs ?? matchedDef.args } : agentDef,
+        def: createdTaskAgentDef(evt),
         attachExisting: true,
       });
 
@@ -2075,6 +2085,7 @@ export function retryTaskMcpStartup(taskId: string): Promise<void> {
       verifyCommand: getProject(task.projectId)?.verifyCommand,
       agentCommand: agentDef?.command ?? 'claude',
       agentArgs: agentDef?.args ?? [],
+      agentSkipArgs: agentDef?.skip_permissions_args,
       // Sub-tasks are spawned by the coordinator in the main process, which has
       // no access to the settings store — hand it the env file up front.
       agentEnvFile: agentDef ? store.agentEnvFiles[agentDef.id] : undefined,

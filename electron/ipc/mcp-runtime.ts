@@ -164,7 +164,11 @@ export function createMcpRuntime(opts: McpRuntimeOptions): McpRuntime {
       projectRoot: task.projectRoot,
       worktreePath: task.worktreePath,
       branchName: task.branchName,
-      spawnDefaults: { command: task.agentCommand, args: task.agentArgs },
+      spawnDefaults: {
+        command: task.agentCommand,
+        args: task.agentArgs,
+        skipArgs: task.agentSkipArgs ?? [],
+      },
       agentEnvFile: task.agentEnvFile,
       automaticNotifications: task.autoSendChildUpdates ?? task.coordinatorMode ?? false,
       paused: task.delegationPaused,

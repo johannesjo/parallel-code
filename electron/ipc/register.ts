@@ -377,6 +377,7 @@ export function validateStartMCPServerArgs(args: Record<string, unknown>): void 
   }
   if (args.agentCommand !== undefined) assertString(args.agentCommand, 'agentCommand');
   if (args.agentArgs !== undefined) assertStringArray(args.agentArgs, 'agentArgs');
+  if (args.agentSkipArgs !== undefined) assertStringArray(args.agentSkipArgs, 'agentSkipArgs');
   assertOptionalString(args.agentEnvFile, 'agentEnvFile');
   assertOptionalBoolean(args.skipPermissions, 'skipPermissions');
   assertOptionalBoolean(args.propagateSkipPermissions, 'propagateSkipPermissions');
@@ -2759,6 +2760,7 @@ If you allow it, this agent session can start more tasks in that project until t
         propagateSkipPermissions?: boolean;
         agentCommand?: string;
         agentArgs?: string[];
+        agentSkipArgs?: string[];
         agentEnvFile?: string;
         dockerContainerName?: string;
         dockerImage?: string;
@@ -2904,11 +2906,11 @@ If you allow it, this agent session can start more tasks in that project until t
         server.subtaskToken,
         mcpServerPath,
       );
-      coordinator.setCoordinatorSpawnDefaults(
-        args.coordinatorTaskId,
-        args.agentCommand ?? 'claude',
-        args.agentArgs ?? [],
-      );
+      coordinator.setCoordinatorSpawnDefaults(args.coordinatorTaskId, {
+        command: args.agentCommand ?? 'claude',
+        args: args.agentArgs ?? [],
+        skipArgs: args.agentSkipArgs ?? [],
+      });
       coordinator.setCoordinatorAgentEnvFile(args.coordinatorTaskId, args.agentEnvFile);
 
       // In docker mode the coordinator agent auto-discovers .mcp.json in the project root.

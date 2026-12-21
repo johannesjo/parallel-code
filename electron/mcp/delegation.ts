@@ -222,6 +222,9 @@ function text(value: unknown, name: string, max = 200): string {
     throw new DelegationError(`${name} must be nonempty and at most ${max} characters`);
   return value;
 }
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
 function id(value: unknown, name = 'ID'): string {
   const result = text(value, name, 128);
   if (!ID.test(result)) throw new DelegationError(`Invalid ${name}`);
@@ -435,7 +438,7 @@ export class DelegationService {
     text(input.worktreePath, 'worktreePath', 16_384);
     if (input.createdByTaskId !== undefined) id(input.createdByTaskId, 'createdByTaskId');
     if (input.handedToTaskId !== undefined) id(input.handedToTaskId, 'handedToTaskId');
-    if (!Array.isArray(input.agentArgs) || input.agentArgs.some((arg) => typeof arg !== 'string'))
+    if (!isStringArray(input.agentArgs) || !isStringArray(input.agentSkipArgs ?? []))
       throw new DelegationError('Invalid agent arguments');
     if (typeof input.agentCommand !== 'string') throw new DelegationError('Invalid agent command');
     const [projectRoot, worktreePath] = await Promise.all([
@@ -668,6 +671,9 @@ export class DelegationService {
       const command = assignment.agentCommand ?? task.agentCommand;
       // createTask strips bypass flags itself unless permissions propagate.
       const args = assignment.agentArgs ?? task.agentArgs;
+      const skipArgs =
+        assignment.agentSkipArgs ??
+        (command === task.agentCommand ? task.agentSkipArgs : undefined);
       if (!canConfigureCanvasMcp(command, args))
         throw new DelegationError('Select a supported agent without custom MCP configuration');
       task.branchName = snapshot.branchName;
@@ -684,6 +690,7 @@ export class DelegationService {
           : {}),
         agentCommand: command,
         agentArgs: args,
+        agentSkipArgs: skipArgs,
         integrationPolicy: task.autoMergeChildren === true ? 'automatic' : 'review',
         agentEnvFile: assignment.agentEnvFile ?? task.agentEnvFile,
         skipPermissions:
@@ -696,6 +703,7 @@ export class DelegationService {
       if (childAuthority) {
         childAuthority.agentCommand = command;
         childAuthority.agentArgs = args;
+        childAuthority.agentSkipArgs = skipArgs;
       }
       this.options.persist();
       attempt.status = 'created';

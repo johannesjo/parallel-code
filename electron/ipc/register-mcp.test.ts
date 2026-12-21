@@ -397,6 +397,15 @@ describe('Layer 4 — StartMCPServer input validation', () => {
     expect(copyFileSpy).not.toHaveBeenCalled();
   });
 
+  it('accepts agentSkipArgs and rejects a non-string element', () => {
+    expect(() =>
+      validateStartMCPServerArgs({ ...VALID_ARGS, agentSkipArgs: ['--yes-always'] }),
+    ).not.toThrow();
+    expect(() => validateStartMCPServerArgs({ ...VALID_ARGS, agentSkipArgs: [1] })).toThrow(
+      'agentSkipArgs must be a string array',
+    );
+  });
+
   it('rejects dockerContainerName with shell-special characters', () => {
     const writeFileSpy = vi.spyOn(fs, 'writeFileSync');
     const copyFileSpy = vi.spyOn(fs, 'copyFileSync');

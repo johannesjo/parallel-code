@@ -693,6 +693,49 @@ describe('buildTaskAgentArgs — skip-permissions on a degraded definition', () 
   });
 });
 
+describe("buildTaskAgentArgs — a custom agent's own skip flag", () => {
+  const aider = {
+    id: 'custom-aider',
+    name: 'Aider',
+    description: '',
+    command: 'aider',
+    args: ['--yes-always', '--model', 'x'],
+    resume_args: ['--restore', '--yes-always'],
+    skip_permissions_args: ['--yes-always'],
+  };
+  const subTask = { coordinatedBy: 'coord-1', mcpConfigPath: undefined, mcpLaunchArgs: undefined };
+
+  // Editing the custom agent writes its args, flag included, to the sub-task's def again.
+  it('keeps it from a sub-task whose coordinator did not propagate it', () => {
+    const task = { ...subTask, skipPermissions: false };
+    expect(buildTaskAgentArgs(aider, task, false)).toEqual(['--model', 'x']);
+    expect(buildTaskAgentArgs(aider, task, true)).toEqual(['--restore']);
+  });
+
+  it("keeps a flag the user typed into a sub-task's pane", () => {
+    const def = { ...aider, extra_args: ['--yes-always'] };
+    expect(buildTaskAgentArgs(def, { ...subTask, skipPermissions: false }, true)).toEqual([
+      '--restore',
+      '--yes-always',
+    ]);
+  });
+
+  it('passes it once to a sub-task that skips permissions', () => {
+    const task = { ...subTask, skipPermissions: true };
+    expect(buildTaskAgentArgs(aider, task, false)).toEqual(aider.args);
+    expect(buildTaskAgentArgs(aider, task, true)).toEqual(aider.resume_args);
+    expect(buildTaskAgentArgs({ ...aider, resume_args: ['--restore'] }, task, true)).toEqual([
+      '--restore',
+      '--yes-always',
+    ]);
+  });
+
+  it("leaves a top-level task's configured flag alone", () => {
+    const task = { ...subTask, coordinatedBy: undefined, skipPermissions: false };
+    expect(buildTaskAgentArgs(aider, task, true)).toEqual(aider.resume_args);
+  });
+});
+
 it('resumes the handed-off Codex session with its selected model and reasoning', () => {
   const agent = {
     id: 'codex',

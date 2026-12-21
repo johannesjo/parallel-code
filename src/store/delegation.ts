@@ -63,6 +63,7 @@ export function taskAuthorityInput(
     delegationParent: task.delegationParent,
     agentCommand: agent?.command ?? '',
     agentArgs: agent?.args ?? [],
+    agentSkipArgs: agent?.skip_permissions_args,
     agentEnvFile,
     dockerMode: task.dockerMode,
     dockerImage: task.dockerImage,

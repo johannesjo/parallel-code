@@ -58,7 +58,7 @@ vi.mock('../ipc/tasks.js', () => ({ deleteTask: mocks.remove }));
 vi.mock('./worktree-diff.js', () => ({ getWorktreeDiff: mocks.worktreeDiff }));
 vi.mock('./canvas-config.js', () => ({
   canConfigureCanvasMcp: (command: string, args: string[]) =>
-    command === 'codex' && !args.includes('--mcp-config'),
+    ['codex', 'claude'].includes(command) && !args.includes('--mcp-config'),
 }));
 const { DelegationService } = await import('./delegation.js');
 const { linkChatSession } = await import('../chat/peer-sessions.js');
@@ -870,6 +870,34 @@ describe('delegation authority and creation', () => {
     });
     expect(core.createTask).toHaveBeenLastCalledWith(
       expect.objectContaining({ integrationPolicy: 'review' }),
+    );
+  });
+
+  it("hands a child the skip args its agent's definition names", async () => {
+    await register('parent', { agentCommand: 'codex', agentSkipArgs: ['--auto'] });
+    await service.create(assignment());
+    expect(core.createTask).toHaveBeenLastCalledWith(
+      expect.objectContaining({ agentCommand: 'codex', agentSkipArgs: ['--auto'] }),
+    );
+    expect(service.getTask('child')?.agentSkipArgs).toEqual(['--auto']);
+  });
+
+  it.each([
+    { name: 'own skip args', extra: { agentSkipArgs: ['--own'] }, expected: ['--own'] },
+    { name: 'own args only', extra: { agentArgs: ['--verbose'] }, expected: ['--auto'] },
+    { name: 'another command', extra: { agentCommand: 'claude' }, expected: undefined },
+  ])('resolves skip args for an assignment with $name', async ({ extra, expected }) => {
+    await register('parent', { agentCommand: 'codex', agentSkipArgs: ['--auto'] });
+    await service.create(assignment(extra));
+    expect(core.createTask.mock.calls[0][0].agentSkipArgs).toEqual(expected);
+    expect(service.getTask('child')?.agentSkipArgs).toEqual(expected);
+  });
+
+  it('accepts a task without skip args and rejects malformed ones', async () => {
+    await register('parent');
+    await expect(service.create(assignment())).resolves.toMatchObject({ taskId: 'child' });
+    await expect(register('bad', { agentSkipArgs: [1] as unknown as string[] })).rejects.toThrow(
+      'Invalid agent arguments',
     );
   });
 
