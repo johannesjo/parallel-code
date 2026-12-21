@@ -57,6 +57,7 @@ import {
   buildDockerImage,
   resolveProjectDockerfile,
   projectImageTag,
+  projectDockerImage,
 } from './pty.js';
 import {
   ensurePlansDirectory,
@@ -256,6 +257,7 @@ import { listSessionsForCwd } from '../sessions/scan.js';
 import { validateBranchName as sharedValidateBranchName, validateUUID } from '../mcp/validation.js';
 import { debug as logDebug, warn as logWarn, errMessage } from '../log.js';
 import { getMCPRemoteServerUrl, detectStaleDockerMCPUrl } from '../mcp/config.js';
+import { crossProjectCreateDialog } from '../mcp/cross-project-creates.js';
 import { redactServerUrl } from '../remote/server.js';
 import { readTailscaleState } from '../remote/tailscale-status.js';
 
@@ -779,19 +781,10 @@ export function registerAllHandlers(win: BrowserWindow): void {
     confirmCrossProjectCreate: (request) =>
       oneDialogAtATime(async () => {
         if (win.isDestroyed()) throw new Error('Desktop app is not available');
-        // Agent-chosen text: flattened so a newline cannot forge lines of the dialog.
-        const line = (value: string, max: number) =>
-          value.replace(/\s+/g, ' ').trim().slice(0, max);
         const { response } = await dialog.showMessageBox(win, {
           type: 'question',
           title: 'Allow starting a task in another project?',
-          message: `An agent in project "${request.projectName}" wants to start a task in project "${request.targetProjectName}".`,
-          // Task names can come from agents, so they stay out of the headline the user acts on.
-          detail: `Asking task: ${line(request.taskName, 80)}
-New task: ${line(request.newTaskName, 80)}
-Prompt: ${line(request.newTaskPrompt, 300)}
-
-If you allow it, this agent session can start more tasks in that project until the session ends without asking again. The new task uses the asking task's agent and sandbox in its own worktree, and starts with permission prompts on.`,
+          ...crossProjectCreateDialog(request),
           buttons: ['Allow', 'Deny'],
           // Deny is the default: Enter or Escape on an unexpected dialog must not grant access.
           defaultId: 1,
@@ -799,6 +792,8 @@ If you allow it, this agent session can start more tasks in that project until t
         });
         return response === 0;
       }),
+    projectDockerImage: async (projectRoot) =>
+      path.isAbsolute(projectRoot) ? projectDockerImage(projectRoot) : null,
   });
   const { transport, delegation, pendingSpawns, canvasOwners, wideBindAgents, needsWideBind } = mcp;
   const taskNames = new Map<string, string>();

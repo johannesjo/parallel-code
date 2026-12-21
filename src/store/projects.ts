@@ -574,6 +574,7 @@ export function delegationPolicy(project: Project): ProjectDelegationPolicy {
     allowPeerAccess: project.allowPeerAccess === true,
     confirmTasks: project.projectChat?.confirmTasks !== false,
     takesTasks: !isDocumentProject(project) && project.isGitRepo !== false,
+    projectRoot: project.path,
   };
 }
 
