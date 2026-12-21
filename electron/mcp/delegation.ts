@@ -330,7 +330,7 @@ export class DelegationService {
       confirmCrossProjectRead: (request: CrossProjectReadRequest) => Promise<boolean>;
       /** Asks the user; resolves true to allow. The creating agent waits for it. */
       confirmCrossProjectCreate: (request: CrossProjectCreateRequest) => Promise<boolean>;
-      /** Asks the renderer for lane, state and PR of tasks the coordinator follows. */
+      /** Asks the renderer for lane, state and PR of the tasks the coordinator lists. */
       createdTaskDetails?: (request: {
         coordinatorTaskId: string;
         taskIds: string[];
@@ -507,8 +507,8 @@ export class DelegationService {
   capabilities(taskId: string): SessionCapabilities | undefined {
     const task = this.tasks.get(taskId);
     if (!task || task.closed || task.closing) return undefined;
-    // The Kanban agent is the project coordinator: it follows up on the tasks it created
-    // through peer tools, and canContact keeps it to those.
+    // The Kanban agent is the project coordinator: it follows up on its tasks through peer
+    // tools, and projectAccess keeps its messages to those.
     if (isCheckoutCreator(task))
       return this.orchestrationEnabled
         ? {
@@ -947,24 +947,22 @@ export class DelegationService {
   }
 
   /**
-   * The coordinator's view of what it started, from app state; it keeps none of its own.
-   * Its proposals still waiting for the user come last.
+   * The coordinator's view of the tasks it follows, from app state; it keeps none of its own.
+   * With peer access the project's other open tasks come next, so it can spot overlap with
+   * work it does not follow. Its proposals still waiting for the user come last.
    */
   private async listCreatedTasks(caller: SessionCaller): Promise<unknown[]> {
     const coordinator = this.requireTask(caller.taskId);
-    const followed = [...this.tasks.values()].filter(
-      (task) =>
-        !task.closed &&
-        !task.closing &&
-        !task.parentTaskId &&
-        task.projectId === coordinator.projectId &&
-        coordinatorFollows(coordinator.taskId, task),
-    );
+    const withAccess = (access: 'read' | 'write') =>
+      [...this.tasks.values()].filter(
+        (task) => this.projectAccess(coordinator.taskId, task.taskId) === access,
+      );
+    const listed = [...withAccess('write'), ...withAccess('read')];
     const [details, proposals] = await Promise.all([
-      followed.length && this.options.createdTaskDetails
+      listed.length && this.options.createdTaskDetails
         ? this.options.createdTaskDetails({
             coordinatorTaskId: coordinator.taskId,
-            taskIds: followed.map((task) => task.taskId),
+            taskIds: listed.map((task) => task.taskId),
           })
         : [],
       // Only Project chat proposes. Its tasks still answer when its cards cannot be read.
@@ -983,13 +981,17 @@ export class DelegationService {
     ]);
     this.requireCaller(caller);
     const sessions = this.options.sessions();
-    const tasks = followed.map((task) => {
+    // Peer access, a hand-over or the task itself can end while the app answers.
+    const open = listed.filter((task) => this.projectAccess(coordinator.taskId, task.taskId));
+    const tasks = open.map((task) => {
       const detail = details.find((d) => d.taskId === task.taskId);
       return {
         taskId: task.taskId,
         name: detail?.name ?? task.name,
         // How it came to be followed: started by Project chat, or handed to it by the user.
-        createdBy: task.createdByTaskId === coordinator.taskId ? 'project-chat' : 'user',
+        ...(coordinatorFollows(coordinator.taskId, task)
+          ? { createdBy: task.createdByTaskId === coordinator.taskId ? 'project-chat' : 'user' }
+          : { readOnly: true }),
         branchName: task.branchName,
         lane: detail?.lane ?? 'unknown',
         state: detail?.state ?? 'idle',
@@ -1025,7 +1027,7 @@ export class DelegationService {
       !coordinatorFollows(coordinator.taskId, task)
     )
       throw new DelegationError(
-        'merge_impact checks only an open task you follow; list_created_tasks shows them',
+        'merge_impact checks only an open task you follow: one that list_created_tasks shows without readOnly',
         403,
       );
     if (task.gitIsolation !== 'worktree')
@@ -1252,7 +1254,11 @@ export class DelegationService {
     }
   }
 
-  private canContact(senderId: string, targetId: string): boolean {
+  /**
+   * What a task may do with another one of its project: 'write' messages and reads it,
+   * 'read' only reads it.
+   */
+  private projectAccess(senderId: string, targetId: string): 'read' | 'write' | undefined {
     const sender = this.tasks.get(senderId),
       target = this.tasks.get(targetId);
     if (
@@ -1267,13 +1273,23 @@ export class DelegationService {
       // No peer reaches a page agent; it works in the checkout the user shares.
       isPageAgent(target)
     )
-      return false;
-    // A page agent reaches only the tasks it follows as project coordinator. The user asked
-    // it to run that work, so the project's peer access setting is not needed.
-    if (isPageAgent(sender)) return coordinatorFollows(senderId, target) && !target.parentTaskId;
-    if (sender.parentTaskId) return sender.parentTaskId === targetId;
-    if (target.parentTaskId === senderId) return true;
-    return !target.parentTaskId && this.policies.get(sender.projectId)?.allowPeerAccess === true;
+      return undefined;
+    const peerAccess = this.policies.get(sender.projectId)?.allowPeerAccess === true;
+    if (isPageAgent(sender)) {
+      if (target.parentTaskId) return undefined;
+      // A page agent messages only the tasks it follows as project coordinator. The user asked
+      // it to run that work, so the project's peer access setting is not needed.
+      if (coordinatorFollows(senderId, target)) return 'write';
+      // The setting shows the coordinator the rest; to message a task it needs the hand-over.
+      return peerAccess && isKanbanAgentTaskId(senderId) ? 'read' : undefined;
+    }
+    if (sender.parentTaskId) return sender.parentTaskId === targetId ? 'write' : undefined;
+    if (target.parentTaskId === senderId) return 'write';
+    return !target.parentTaskId && peerAccess ? 'write' : undefined;
+  }
+
+  private canContact(senderId: string, targetId: string): boolean {
+    return this.projectAccess(senderId, targetId) === 'write';
   }
 
   /** Another top-level task: its diff is readable once peer access or cross-project reads allow. */
@@ -1356,15 +1372,14 @@ export class DelegationService {
     const target = this.options
       .sessions()
       .find((s) => s.agentId === agentId && s.sessionInstanceId === instance);
+    const within = target && this.projectAccess(caller.taskId, target.taskId);
     const across =
-      target && !this.canContact(caller.taskId, target.taskId)
-        ? this.crossProjectTarget(caller.taskId, target.taskId)
-        : undefined;
+      target && !within ? this.crossProjectTarget(caller.taskId, target.taskId) : undefined;
     if (
       !target ||
       target.agentId === caller.agentId ||
       !isPeerTarget(target) ||
-      (!across && !this.canContact(caller.taskId, target.taskId))
+      (!within && !across)
     )
       throw new DelegationError(
         'Recipient unavailable or outside your scope. For your own child tasks, use send_prompt with their taskId.',
@@ -1373,6 +1388,11 @@ export class DelegationService {
     if (across && access === 'write')
       throw new DelegationError(
         'Sessions in other projects are read-only: send_agent_prompt reaches only sessions in your own project.',
+        403,
+      );
+    if (within === 'read' && access === 'write')
+      throw new DelegationError(
+        'You may only read this task. To message it, ask the user to hand it to you: right-click the task, then Hand to Project chat.',
         403,
       );
     if (across) this.assertCrossProjectRead(caller, across);
@@ -1398,7 +1418,7 @@ export class DelegationService {
           (s) =>
             s.agentId !== caller.agentId &&
             isPeerTarget(s) &&
-            (this.canContact(caller.taskId, s.taskId) || this.listableAcross(caller, s.taskId)),
+            (this.projectAccess(caller.taskId, s.taskId) || this.listableAcross(caller, s.taskId)),
         )
         .map((s) => ({ ...this.peer(s), readOnly: !this.canContact(caller.taskId, s.taskId) }));
     if (name === 'wait_for_agent_prompt') {

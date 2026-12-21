@@ -1,4 +1,4 @@
-// What the renderer reports about tasks the project coordinator follows, for
+// What the renderer reports about the tasks the project coordinator sees, for
 // `list_created_tasks`. Shared so both sides agree on the shape; the main
 // process parses the reply rather than trusting it.
 

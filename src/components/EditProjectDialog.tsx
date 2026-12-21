@@ -288,9 +288,11 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
                         <>
                           Eligible top-level agents in this project can discover each other, read
                           output and diffs, and send each other messages. A message is delivered
-                          once the recipient is ready and you are not typing there. Running sessions
-                          get the tools after a supported restart and resume; sessions with custom
-                          MCP configuration need separate setup.
+                          once the recipient is ready and you are not typing there. Project chat can
+                          see the status of every open top-level task and read the output of running
+                          agents, but messages only tasks it started or you handed to it. Running
+                          sessions get the tools after a supported restart and resume; sessions with
+                          custom MCP configuration need separate setup.
                         </>
                       }
                     />

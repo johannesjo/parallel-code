@@ -2705,6 +2705,69 @@ describe('project coordinator', () => {
     await expect(send(owned, lead, 'back')).rejects.toThrow('scope');
   });
 
+  it('reads the other open tasks with peer access, and messages only those it follows', async () => {
+    const lead = await coordinator();
+    await register('other');
+    await register('checkout', { gitIsolation: 'direct', worktreePath: '/repo' });
+    await register('owned', { createdByTaskId: coordinatorId });
+    const other = session('other');
+    session('checkout');
+    session('owned');
+    const read = () =>
+      service.callTool(lead, 'get_agent_output', {
+        agentId: other.agentId,
+        sessionInstanceId: other.sessionInstanceId,
+      });
+    policy(true);
+
+    await expect(service.callTool(lead, 'list_agent_sessions', {})).resolves.toEqual([
+      expect.objectContaining({ taskId: 'other', readOnly: true }),
+      expect.objectContaining({ taskId: 'checkout', readOnly: true }),
+      expect.objectContaining({ taskId: 'owned', readOnly: false }),
+    ]);
+    await expect(read()).resolves.toMatchObject({ output: 'Hello peer' });
+    await expect(send(lead, other)).rejects.toThrow('hand it to you');
+    expect(service.state('other').messages).toEqual([]);
+
+    // The hand-over is what lets it write; taking the task back leaves the reading.
+    await service.request({ action: 'handOver', taskId: 'other', to: coordinatorId });
+    await expect(send(lead, other)).resolves.toMatchObject({ state: 'waiting' });
+    await service.request({ action: 'handOver', taskId: 'other', to: null });
+    await expect(send(lead, other, 'again')).rejects.toThrow('hand it to you');
+    await expect(read()).resolves.toMatchObject({ output: 'Hello peer' });
+
+    policy(false);
+    await expect(read()).rejects.toThrow('scope');
+  });
+
+  it('reads no sub-task, page agent, closing task or other project with peer access', async () => {
+    const lead = await coordinator();
+    const page = { gitIsolation: 'none' as const, worktreePath: '/repo', branchName: '' };
+    await register('gh-agent-project', page);
+    await register('parent');
+    service.registerChild(childRecord());
+    await register('closing');
+    Object.assign(service.getTask('closing') ?? {}, { closing: true });
+    await register('foreign', { projectId: 'elsewhere', projectRoot: '/elsewhere' });
+    const github = { ...session('gh-agent-project'), capabilities: lead.capabilities };
+    for (const taskId of ['parent', 'child', 'closing', 'foreign']) session(taskId);
+    policy(true);
+    service.updatePolicy({
+      projectId: 'elsewhere',
+      projectName: 'Elsewhere',
+      allowPeerAccess: true,
+    });
+
+    await expect(service.callTool(lead, 'list_agent_sessions', {})).resolves.toEqual([
+      expect.objectContaining({ taskId: 'parent', readOnly: true }),
+    ]);
+    await expect(service.callTool(lead, 'list_created_tasks', {})).resolves.toEqual([
+      expect.objectContaining({ taskId: 'parent', readOnly: true }),
+    ]);
+    // The GitHub page's agent coordinates nothing, so it reads nothing.
+    await expect(service.callTool(github, 'list_agent_sessions', {})).resolves.toEqual([]);
+  });
+
   it('holds its messages to a task the user paused', async () => {
     const lead = await coordinator();
     await register('owned', { createdByTaskId: coordinatorId });
@@ -3047,6 +3110,41 @@ describe('project coordinator', () => {
     ).rejects.toMatchObject({ statusCode: 403 });
   });
 
+  it('lists the other open tasks as read-only with peer access, after those it follows', async () => {
+    const lead = await coordinator();
+    await register('other');
+    // Its agents are stopped: nothing to read, but still work Project chat could duplicate.
+    await register('minimized');
+    await register('owned', { createdByTaskId: coordinatorId });
+    session('other');
+    policy(true);
+
+    const listed = (await service.callTool(lead, 'list_created_tasks', {})) as unknown[];
+    expect(listed).toEqual([
+      expect.objectContaining({ taskId: 'owned', createdBy: 'project-chat' }),
+      expect.objectContaining({
+        taskId: 'other',
+        readOnly: true,
+        sessions: [{ agentId: 'agent-other', sessionInstanceId: 'instance-other' }],
+      }),
+      expect.objectContaining({ taskId: 'minimized', readOnly: true, sessions: [] }),
+    ]);
+    // Marked only where it limits something, and no claim about who started a task it was not given.
+    expect(listed[0]).not.toHaveProperty('readOnly');
+    expect(listed[1]).not.toHaveProperty('createdBy');
+  });
+
+  it('leaves out a task whose access ended while the app answered', async () => {
+    const lead = await coordinator();
+    await register('other');
+    await register('handed', { handedToTaskId: coordinatorId });
+    policy(true);
+    const answer = service.callTool(lead, 'list_created_tasks', {});
+    policy(false);
+    await service.request({ action: 'handOver', taskId: 'handed', to: null });
+    await expect(answer).resolves.toEqual([]);
+  });
+
   // Without the session IDs Project chat could not read a Chat task's answer or prompt it.
   it('gives the session IDs of a task it follows whose agent runs in the Chat view', async () => {
     const lead = await coordinator();
@@ -3090,6 +3188,8 @@ describe('project coordinator', () => {
       impacts: [],
     });
     expect(mergeImpact).toHaveBeenCalledWith({ coordinatorTaskId: coordinatorId, taskId: 'owned' });
+    // Not even with peer access, which only lets it read the task.
+    policy(true);
     await expect(service.callTool(lead, 'merge_impact', { taskId: 'other' })).rejects.toMatchObject(
       { statusCode: 403 },
     );

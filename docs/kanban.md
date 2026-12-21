@@ -197,6 +197,15 @@ section or its menu, ends the hand-over and drops the messages Project chat
 queued for it; **Stop Project chat messages** there holds them without taking
 the task back. Project chat is told about both.
 
+Project chat does not see the project's other tasks, so it may propose work
+that is already running. **Allow peer access between tasks** in the project's
+settings (**Tasks**, **Agent collaboration**) lets it read them: its task list
+then also shows the other open top-level tasks as read-only, with their lane,
+state and pull request, and it can read the output of running agents that have
+the app's tools. It still messages, and gets reports on, only the tasks it
+started or you handed to it. The setting is off by default and also lets the
+project's tasks read and message each other.
+
 ### Confirming tasks before they start
 
 **Confirm tasks before they start**, in the chat's **⋯** menu, is ticked by

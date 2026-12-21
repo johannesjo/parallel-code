@@ -52,7 +52,7 @@ export async function projectChatMergeImpact(
   const task = Object.hasOwn(store.tasks, taskId) ? store.tasks[taskId] : undefined;
   if (!task || task.closingStatus || !coordinatorFollows(coordinatorTaskId, task))
     throw new Error(
-      'merge_impact checks only an open task you follow; list_created_tasks shows them.',
+      'merge_impact checks only an open task you follow: one that list_created_tasks shows without readOnly.',
     );
   if (task.gitIsolation !== 'worktree' || !task.branchName)
     throw new Error('This task has no branch of its own to merge.');

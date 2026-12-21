@@ -405,6 +405,16 @@ it('gives the project coordinator its created-task list and peer tools, nothing 
   ).not.toContain('list_created_tasks');
 });
 
+it('tells Project chat that readOnly tasks count as overlap but take no messages', () => {
+  const capabilities = { profile: 'page' as const, canCreate: true, peers: true };
+  expect(sessionInstructions(capabilities)).toContain(
+    'if it is readOnly, ask the user to hand it to you',
+  );
+  const tools = selectTools('kanban-agent-p1', '', false, capabilities);
+  for (const name of ['list_created_tasks', 'list_agent_sessions', 'send_agent_prompt'])
+    expect(tools.find((tool) => tool.name === name)?.description).toContain('readOnly');
+});
+
 it('offers merge_impact to Project chat only', () => {
   const names = (taskId: string, peers: boolean) =>
     selectTools(taskId, '', false, { profile: 'page', canCreate: true, peers }).map(
