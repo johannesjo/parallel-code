@@ -131,6 +131,42 @@ describe('importWorktreeForAgent', () => {
     });
   });
 
+  // A custom agent names its own flag; no built-in list knows it.
+  describe('the skip flag a custom agent defines', () => {
+    const def = {
+      ...claude,
+      command: 'aider',
+      args: ['--mode', 'auto', '--dark-mode'],
+      resume_args: ['--restore', '--mode', 'auto'],
+      skip_permissions_args: ['--mode', 'auto'],
+      extra_args: ['--mode', 'auto', '--chrome'],
+    };
+
+    it('is dropped when propagation is off', async () => {
+      state.agents['agent-1'] = { def };
+      await importWorktreeForAgent(request());
+      expect(mocks.createImportedTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentDef: {
+            ...def,
+            args: ['--dark-mode'],
+            resume_args: ['--restore'],
+            extra_args: ['--chrome'],
+          },
+        }),
+      );
+    });
+
+    it('is handed on when the user allowed it', async () => {
+      state.tasks.creator = { ...(state.tasks.creator as object), propagateSkipPermissions: true };
+      state.agents['agent-1'] = { def };
+      await importWorktreeForAgent(request());
+      expect(mocks.createImportedTask).toHaveBeenCalledWith(
+        expect.objectContaining({ agentDef: def }),
+      );
+    });
+  });
+
   it('resumes a requested session only if the worktree recorded it', async () => {
     await expect(importWorktreeForAgent(request({ sessionId: older }))).resolves.toMatchObject({
       resumedSessionId: older,

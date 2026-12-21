@@ -224,6 +224,31 @@ describe('startTaskSuggestion', () => {
     expect(launchArgs()).toEqual(['-y', '@google/gemini-cli', '--debug']);
   });
 
+  // A custom agent names its own flag; no built-in list knows it.
+  it.each([
+    { own: ['--yes-always'], typed: ['--yes-always', '--chrome'], left: ['--chrome'] },
+    { own: ['--mode', 'auto'], typed: ['--mode', 'auto', '--chrome'], left: ['--chrome'] },
+    { own: ['--mode', 'auto'], typed: ['--mode', 'plan'], left: ['--mode', 'plan'] },
+  ])(
+    'starts a custom agent that skips with $own and has $typed typed for the pane with $left',
+    async ({ own, typed, left }) => {
+      setStore('agents', 'agent-1', 'def', {
+        command: 'aider',
+        args: [...own, '--dark-mode'],
+        resume_args: ['--restore', ...own],
+        skip_permissions_args: own,
+        extra_args: typed,
+      });
+      await startTaskSuggestion('t1', suggest());
+      // Only the pane's flags go: the agent's own args apply to every task started with it.
+      expect(mockCreateTask.mock.calls[0][0].agentDef).toMatchObject({
+        args: [...own, '--dark-mode'],
+        resume_args: ['--restore', ...own],
+        extra_args: left,
+      });
+    },
+  );
+
   it('keeps bypass flags the user configured on the agent itself', async () => {
     setStore('agents', 'agent-1', 'def', {
       args: ['--dangerously-skip-permissions'],

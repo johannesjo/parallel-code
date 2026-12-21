@@ -68,13 +68,19 @@ export function withoutExtraModelArgs(def: AgentDef): AgentDef {
   };
 }
 
+/** Drops the bypass flags of built-in agents and the skip args the def names itself. */
+function stripBypass(def: AgentDef, args: string[]): string[] {
+  return stripPermissionBypassArgs(def.command, args, def.skip_permissions_args);
+}
+
 /** The def without permission bypass flags typed into its pane's "Resume with flags…". */
 export function withoutExtraBypassArgs(def: AgentDef): AgentDef {
   if (!def.extra_args) return def;
-  const strip = (args: string[]) => stripPermissionBypassArgs(def.command, args);
   // Read after the agent's own args, as on the command line: in `npx gemini-cli -y`
   // the typed `-y` is only recognised as the wrapped agent's once its name came before.
-  const extra = strip([...def.args, ...def.extra_args]).slice(strip(def.args).length);
+  const extra = stripBypass(def, [...def.args, ...def.extra_args]).slice(
+    stripBypass(def, def.args).length,
+  );
   return { ...def, extra_args: extra };
 }
 
@@ -82,9 +88,9 @@ export function withoutExtraBypassArgs(def: AgentDef): AgentDef {
 export function withoutBypassArgs(def: AgentDef): AgentDef {
   return {
     ...withoutExtraBypassArgs(def),
-    args: stripPermissionBypassArgs(def.command, def.args),
+    args: stripBypass(def, def.args),
     // A def restored from an older profile can lack them.
-    resume_args: stripPermissionBypassArgs(def.command, def.resume_args ?? []),
+    resume_args: stripBypass(def, def.resume_args ?? []),
   };
 }
 

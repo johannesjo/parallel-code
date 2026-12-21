@@ -164,4 +164,43 @@ describe('stripPermissionBypassArgs', () => {
       '@google/gemini-cli',
     ]);
   });
+
+  describe('with the skip args an agent definition names itself', () => {
+    const strip = (own: string[], args: string[], command = 'aider') =>
+      stripPermissionBypassArgs(command, args, own);
+
+    it('drops each flag wherever it stands, along with the built-in ones', () => {
+      expect(strip(['--yes-always', '-q'], ['-q', '--dark', '--yes-always', '--yolo'])).toEqual([
+        '--dark',
+      ]);
+    });
+
+    it('drops a flag only together with its value, in every spelling', () => {
+      const own = ['--mode', 'auto'];
+      expect(strip(own, ['--mode', 'auto', 'x'])).toEqual(['x']);
+      expect(strip(own, ['--mode=auto', 'x'])).toEqual(['x']);
+      expect(strip(['--mode=auto'], ['--mode', 'auto', 'x'])).toEqual(['x']);
+      expect(strip(['-m', 'auto'], ['-mauto', '-m=auto', '-mplan'])).toEqual(['-mplan']);
+      expect(strip(own, ['--mode', 'plan'])).toEqual(['--mode', 'plan']);
+      expect(strip(own, ['--mode=plan', '--mode'])).toEqual(['--mode=plan', '--mode']);
+      expect(strip(own, ['--name', 'auto'])).toEqual(['--name', 'auto']);
+    });
+
+    it('does not take a longer flag for a short one with a value attached', () => {
+      expect(strip(['-a'], ['-a', '-auto-commit'])).toEqual(['-auto-commit']);
+    });
+
+    it('drops a flag that takes several values as a whole', () => {
+      const own = ['--allow', 'edit', 'shell'];
+      expect(strip(own, ['--allow', 'edit', 'shell', 'x'])).toEqual(['x']);
+      expect(strip(own, ['--allow', 'edit', 'x'])).toEqual(['--allow', 'edit', 'x']);
+    });
+
+    it('keeps the same flag where it belongs to npx itself', () => {
+      expect(strip(['-y'], ['-y', '@google/gemini-cli', '-y'], 'npx')).toEqual([
+        '-y',
+        '@google/gemini-cli',
+      ]);
+    });
+  });
 });

@@ -621,6 +621,36 @@ describe('createTaskForAgent', () => {
     });
   });
 
+  // A custom agent names its own flag; no built-in list knows it.
+  it.each([
+    {
+      propagate: false,
+      args: ['--dark-mode'],
+      resume_args: ['--restore'],
+      extra_args: ['--chrome'],
+    },
+    {
+      propagate: true,
+      args: ['--yes-always', '--dark-mode'],
+      resume_args: ['--restore', '--yes-always'],
+      extra_args: ['--yes-always', '--chrome'],
+    },
+  ])(
+    'hands on the skip flag a custom agent defines only when allowed ($propagate)',
+    async ({ propagate, ...expected }) => {
+      setStore('agents', 'agent-chat', 'def', {
+        command: 'aider',
+        args: ['--yes-always', '--dark-mode'],
+        resume_args: ['--restore', '--yes-always'],
+        skip_permissions_args: ['--yes-always'],
+        extra_args: ['--yes-always', '--chrome'],
+      });
+      setStore('tasks', CHAT, 'propagateSkipPermissions', propagate);
+      await createTaskForAgent(store.tasks[CHAT], { name: 'Own', prompt: 'Do it.' });
+      expect(launchedAgentDef()).toMatchObject(expected);
+    },
+  );
+
   // Another project never opted in, even when the creator may hand the bypass on.
   it('drops bypass flags from a task in another project', async () => {
     setStore('projects', [
