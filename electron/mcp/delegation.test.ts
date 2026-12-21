@@ -1303,6 +1303,59 @@ describe('held peer messages and access', () => {
     });
   });
 
+  describe('what the panel shows for a message to a chat', () => {
+    let parent: SessionCaller;
+    let chat: SessionCaller;
+    const shown = () =>
+      service.state('peer').messages.map(({ toChat, reason }) => ({ toChat, reason }));
+
+    beforeEach(async () => {
+      vi.useFakeTimers();
+      await register('parent');
+      await register('peer');
+      policy(true);
+      parent = session('parent');
+      chat = session('peer', 'chat-instance');
+      chat.agentId = 'chat-canvas-id';
+      const busyChat = fakeChat([]);
+      busyChat.state.status = 'working';
+      unlinks.push(linkChatSession(chat.agentId, () => busyChat));
+    });
+
+    // The renderer knows no chat session, so only the mark tells it from an ended terminal.
+    it('marks the message, and leaves one to a terminal unmarked', async () => {
+      await send(parent, chat, 'to-chat');
+      await send(parent, session('peer', 'terminal-instance'), 'to-terminal');
+      expect(shown()).toEqual([
+        { toChat: true, reason: 'Recipient is working' },
+        { toChat: undefined, reason: undefined },
+      ]);
+    });
+
+    it('closes the message when the chat ends, instead of keeping its last reason', async () => {
+      await send(parent, chat);
+      // What a closing chat does to its session.
+      for (const unlink of unlinks.splice(0)) unlink();
+      sessions = sessions.filter((entry) => entry !== chat);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(shown()).toEqual([]);
+    });
+
+    it('drops an ended pause from a message behind the first', async () => {
+      await send(parent, chat, 'first');
+      await send(parent, chat, 'second');
+      await service.request({ action: 'pause', taskId: 'peer', paused: true });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(shown().map(({ reason }) => reason)).toEqual([
+        'Delivery is paused',
+        'Delivery is paused',
+      ]);
+      await service.request({ action: 'pause', taskId: 'peer', paused: false });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(shown().map(({ reason }) => reason)).toEqual(['Recipient is working', undefined]);
+    });
+  });
+
   it('lets a top-level peer read another top-level task diff only after opt-in', async () => {
     await register('parent');
     await register('peer');

@@ -190,6 +190,11 @@ export interface PeerMessage {
   origin?: 'user';
   sender: PeerSession;
   recipient: PeerSession;
+  /**
+   * The recipient is a Chat view session. The renderer does not know it, so main alone
+   * delivers the message and says in `reason` why it waits.
+   */
+  toChat?: boolean;
   prompt: string;
   createdAt: string;
   state: 'waiting' | 'delivered' | 'handled' | 'closed';

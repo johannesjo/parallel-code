@@ -444,9 +444,10 @@ export function DelegationPanel(props: {
           >
             <summary>Queued messages ({messages().length})</summary>
             <p>
-              Messages send automatically when the recipient is ready and your drafts and terminal
-              input are clear. Copying text leaves delivery queued. Cancel delivery to prevent a
-              queued message from being sent.
+              Messages send automatically: to a terminal once it is ready and your drafts and
+              terminal input are clear, to a chat once it is idle with no open approval or question.
+              Copying text leaves delivery queued. Cancel delivery to prevent a queued message from
+              being sent.
             </p>
             <For each={messages()}>
               {(message) => (
