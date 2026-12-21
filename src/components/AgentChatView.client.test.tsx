@@ -1209,6 +1209,97 @@ describe('Codex chat view', () => {
     });
   });
 
+  describe('errors', () => {
+    const alertText = () => container.querySelector('[role="alert"]')?.textContent ?? '';
+    const failStart = () =>
+      mocks.invoke.mockImplementation(async (_channel, args) => {
+        if ((args as { action?: string }).action === 'start') throw new Error('Not signed in');
+      });
+    async function failToOpenFile() {
+      mocks.openFileInEditor.mockRejectedValueOnce(new Error('File not found'));
+      mocks.chatProps?.onOpenFile?.('src/gone.ts');
+      await vi.waitFor(() => expect(alertText()).toContain('File not found'));
+    }
+    async function renderReadyChat() {
+      dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+      await vi.waitFor(() => expect(mocks.chatProps?.disabled).toBe(false));
+    }
+
+    it('shows a failed file open in a ready chat without Reconnect', async () => {
+      await renderReadyChat();
+      await failToOpenFile();
+      expect(alertText()).toBe('Error: File not found');
+    });
+
+    it.each([
+      ['prompt', () => mocks.chatProps?.onSubmit?.()],
+      ['opened file', () => mocks.chatProps?.onOpenFile?.('src/app.ts')],
+      ['opened document', () => mocks.chatProps?.onOpenFile?.('README.md')],
+    ])('clears a failed file open with the next %s', async (_name, act) => {
+      await renderReadyChat();
+      await failToOpenFile();
+      act();
+      await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).toBeNull());
+    });
+
+    it('shows a failed reveal without Reconnect until the chat disconnects', async () => {
+      await renderReadyChat();
+      mocks.revealItemInDir.mockRejectedValueOnce(new Error('No such folder'));
+      mocks.chatProps?.onOpenFile?.('/elsewhere/gone.csv');
+      await vi.waitFor(() => expect(alertText()).toBe('Error: No such folder'));
+      mocks.channel?.onmessage?.(state({ status: 'closed' }));
+      expect(alertText()).toContain('Error: No such folderDisconnected.Reconnect');
+    });
+
+    it('keeps the newer error when an earlier file opens late', async () => {
+      await renderReadyChat();
+      let finishFirst = () => {};
+      mocks.openFileInEditor.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (finishFirst = resolve)),
+      );
+      const first = mocks.chatProps?.onOpenFile?.('src/app.ts') as unknown as Promise<void>;
+      await failToOpenFile();
+      finishFirst();
+      await first;
+      expect(alertText()).toBe('Error: File not found');
+    });
+
+    it('shows a rejected permission mode without Reconnect', async () => {
+      setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
+      await renderReadyChat();
+      mocks.invoke.mockRejectedValueOnce(new Error('Mode refused'));
+      await expect(mocks.chatProps?.onPermissionMode?.('auto')).rejects.toThrow('Mode refused');
+      expect(alertText()).toBe('Error: Mode refused');
+    });
+
+    it('offers Reconnect and the sign-in hint after a failed connection', async () => {
+      failStart();
+      await renderReadyChat();
+      expect(alertText()).toBe(
+        'Error: Not signed inReconnectIf sign-in is needed, use Codex’s login flow in Terminal, then reconnect.',
+      );
+    });
+
+    it('keeps the failed connection and its Reconnect beside a failed file open', async () => {
+      failStart();
+      await renderReadyChat();
+      await failToOpenFile();
+      expect(alertText()).toContain('Not signed inReconnect');
+      mocks.chatProps?.onOpenFile?.('src/app.ts');
+      await vi.waitFor(() => expect(alertText()).not.toContain('File not found'));
+      expect(alertText()).toContain('Not signed inReconnect');
+    });
+
+    it('drops a failed first prompt’s error once a prompt sent by hand arrives', async () => {
+      setStore('tasks', 'task-1', { initialPrompt: 'Original request', promptDraft: '' });
+      mocks.sendPrompt.mockRejectedValueOnce(new Error('Send failed'));
+      await renderReadyChat();
+      expect(alertText()).toContain('Send failedReconnect');
+      await mocks.chatProps?.onSend('Original request', []);
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+    });
+  });
+
   it('interrupts the running turn', async () => {
     setStore('agents', 'agent-1', 'chatState', state({ status: 'working' }));
     dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);

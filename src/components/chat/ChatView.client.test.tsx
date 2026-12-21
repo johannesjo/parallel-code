@@ -386,6 +386,27 @@ it('adds a viewer image to the existing draft while the agent is working', async
   expect(send).toHaveBeenCalledWith('Keep my draft', [shot]);
 });
 
+it('reports a prompt as submitted when the user queues it, not when the queue delivers it', async () => {
+  const onSubmit = vi.fn();
+  await update({ onSubmit, state: { ...props.state, status: 'working' } });
+  await act(() => button('Queue message').click());
+  expect(onSubmit).toHaveBeenCalledOnce();
+  await update({ state: { ...props.state, status: 'ready' } });
+  expect(props.onSend).toHaveBeenCalledOnce();
+  expect(onSubmit).toHaveBeenCalledOnce();
+});
+
+it('reports an interrupting prompt as submitted, but not a plain stop', async () => {
+  const onSubmit = vi.fn();
+  await update({ onSubmit, draft: '', state: { ...props.state, status: 'working' } });
+  await act(() => button('Stop response').click());
+  expect(props.onStop).toHaveBeenCalledOnce();
+  expect(onSubmit).not.toHaveBeenCalled();
+  await type('Next');
+  await act(() => button('Interrupt and send now').click());
+  expect(onSubmit).toHaveBeenCalledOnce();
+});
+
 it('queues follow-ups while the agent is still acknowledging the current message', async () => {
   let accept = () => {};
   send.mockImplementationOnce(() => new Promise<void>((resolve) => (accept = resolve)));

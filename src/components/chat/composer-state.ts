@@ -20,6 +20,8 @@ export interface ComposerInput {
   draft: string;
   disabled: boolean;
   onDraft: (text: string) => void;
+  /** The user sent a prompt or command, which may still wait in the queue before `onSend`. */
+  onSubmit?: () => void;
   onSend: (text: string, images: ChatImage[]) => Promise<void>;
   /** Runs a `!` command; without it, a message starting with `!` goes to the agent. */
   onShell?: (command: string) => Promise<void>;
@@ -169,6 +171,7 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
       setError(TOO_LONG);
       return;
     }
+    props.onSubmit?.();
     if (willQueue()) {
       // A pause holds the messages queued before it; a Stop or failed send from an
       // earlier turn must not hold back a queue the user starts afresh.
@@ -259,6 +262,7 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
       setError(TOO_LONG);
       return;
     }
+    if (interruptAndSend) props.onSubmit?.();
     batch(() => {
       setStopping(true);
       setQueuePaused(true);

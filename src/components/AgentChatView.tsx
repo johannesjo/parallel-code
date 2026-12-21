@@ -109,7 +109,13 @@ export function AgentChatView(props: {
   // (and every open disclosure) while only the changed items re-render. The store
   // is also where a remount picks the conversation back up.
   const state = () => store.agents[props.agentId]?.chatState;
-  const [error, setError] = createSignal('');
+  // Only a lost or failed connection offers Reconnect. A failed action, such as opening
+  // a deleted file, leaves the chat working, so its error clears as the user moves on.
+  const [connectError, setConnectError] = createSignal('');
+  const [actionError, setActionError] = createSignal('');
+  const disconnected = () => !!connectError() || state()?.status === 'closed';
+  const chatError = () =>
+    connectError() || state()?.error || (disconnected() ? 'Disconnected.' : '');
   let actions: ChatActions | undefined;
   let root: HTMLDivElement | undefined;
   let disposed = false;
@@ -171,7 +177,8 @@ export function AgentChatView(props: {
     )
       return;
     setConnecting('starting');
-    setError('');
+    setConnectError('');
+    setActionError('');
     try {
       if (fresh) {
         await invoke(IPC.AgentChat, { action: 'stop', agentId: props.agentId });
@@ -243,7 +250,7 @@ export function AgentChatView(props: {
         }
       }
     } catch (error) {
-      if (!disposed) setError(String(error));
+      if (!disposed) setConnectError(String(error));
     } finally {
       setConnecting(undefined);
     }
@@ -321,7 +328,7 @@ export function AgentChatView(props: {
     setMenu({ x: event.clientX, y: event.clientY, text });
   }
   async function selectPermissionMode(mode: ChatPermissionMode) {
-    setError('');
+    setActionError('');
     try {
       await invoke(IPC.AgentChat, {
         action: 'setPermissionMode',
@@ -332,7 +339,7 @@ export function AgentChatView(props: {
       setStore('tasks', props.task.id, 'chatPermissionMode', mode);
       void saveState();
     } catch (error) {
-      setError(String(error));
+      setActionError(String(error));
       throw error;
     }
   }
@@ -405,6 +412,7 @@ export function AgentChatView(props: {
   const callbacks: Pick<
     ChatProps,
     | 'onDraft'
+    | 'onSubmit'
     | 'onSend'
     | 'onStop'
     | 'onRespond'
@@ -423,25 +431,36 @@ export function AgentChatView(props: {
     },
     onOpenFile: async (path) => {
       const request = ++fileOpenRequest;
+      // Cleared once a file opens, not on the click, so a repeated failure does not flicker.
+      const opened = () => {
+        if (request === fileOpenRequest) setActionError('');
+      };
+      const failed = (error: unknown) => setActionError(String(error));
       const relative = relativePath(terminalLinkFilePath(path)).replace(/^\.\//, '');
       const line = terminalLinkLine(path);
       const editorCommand = store.editorCommand.trim();
       const absolute = /^(?:\/|[a-z]:[\\/])/i.test(relative);
       const docFile = asDocument(relative) && resolveLinkedFile(path, props.task.worktreePath);
       // Opening as a document only reads a copy, so a file outside the worktree may open too.
-      if (docFile) editAsDocument(docFile, props.task.id);
-      else if (isMarkdownPath(relative) && !absolute && !relative.split('/').includes('..')) {
+      if (docFile) {
+        editAsDocument(docFile, props.task.id);
+        opened();
+      } else if (isMarkdownPath(relative) && !absolute && !relative.split('/').includes('..')) {
         openInCanvas(relative);
+        opened();
       }
       // Showing an image runs nothing, so one outside the worktree may open too.
       else if (isImagePath(relative)) {
         const file = resolveLinkedFile(path, props.task.worktreePath);
-        if (file) openImage(file);
+        if (file) {
+          openImage(file);
+          opened();
+        }
       }
       // Outside the worktree (a dropped download, say) the editor channel refuses the
       // path, and opening it with its default app would run whatever an agent cites.
       else if (absolute) {
-        await revealItemInDir(relative).catch((error) => setError(String(error)));
+        await revealItemInDir(relative).then(opened, failed);
       } else {
         if (
           line &&
@@ -464,11 +483,13 @@ export function AgentChatView(props: {
           }
           if (match) {
             props.onReview(match.path, line);
+            opened();
             return;
           }
         }
-        await openFileInEditor(props.task.worktreePath, relative, { line, editorCommand }).catch(
-          (error) => setError(String(error)),
+        await openFileInEditor(props.task.worktreePath, relative, { line, editorCommand }).then(
+          opened,
+          failed,
         );
       }
     },
@@ -481,8 +502,11 @@ export function AgentChatView(props: {
       }),
     onReloadModels: () => invoke(IPC.AgentChat, { action: 'models', agentId: props.agentId }),
     onDraft: (text) => setTaskPromptDraft(props.task.id, text),
+    onSubmit: () => setActionError(''),
     onSend: async (text, images) => {
       await sendPrompt(props.task.id, props.agentId, text, { images });
+      // A delivered prompt proves the chat is connected, as after a failed first prompt.
+      setConnectError('');
       if (props.task.initialPrompt) clearInitialPrompt(props.task.id);
       // Sent by hand from the composer: "remember that…" also saves a note.
       void rememberFromPrompt(props.task.id, text);
@@ -614,10 +638,13 @@ export function AgentChatView(props: {
           )}
         </Show>
       </div>
-      <Show when={error() || state()?.error || state()?.status === 'closed'}>
+      <Show when={actionError() || chatError()}>
         <div role="alert" class="codex-chat-error">
-          {error() || state()?.error || 'Disconnected.'}
-          <Show when={error() || state()?.status === 'closed'}>
+          <Show when={actionError()}>
+            <div>{actionError()}</div>
+          </Show>
+          {chatError()}
+          <Show when={disconnected()}>
             <div class="codex-chat-reconnect">
               <button
                 class="btn-with-icon"
