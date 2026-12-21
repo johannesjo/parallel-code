@@ -22,6 +22,7 @@ import { restoreTaskSuggestions } from '../../electron/shared/task-suggestion';
 import { restoreFinishRequest } from '../../electron/shared/finish-request';
 import { restoreReviewDismissed } from '../lib/review-summary';
 import type { PrBabysit } from '../lib/pr-babysit';
+import type { PrFollowUp } from '../lib/pr-feedback';
 import { parseProjectChecks } from '../../electron/shared/check-settings';
 import { delegationRequest, taskAuthorityInput } from './delegation';
 import { restoreCanvasTaskLinks } from '../lib/canvas-task-links';
@@ -431,12 +432,15 @@ function validBranch(value: unknown, exclude?: string): string | undefined {
   return typeof value === 'string' && value.length > 0 && value !== exclude ? value : undefined;
 }
 
+function restoredCount(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0;
+}
+
 function restoredPrBabysit(value: unknown): PrBabysit | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const { attempts, lastSentSha, stalled } = value as Record<string, unknown>;
   return {
-    attempts:
-      typeof attempts === 'number' && Number.isInteger(attempts) && attempts > 0 ? attempts : 0,
+    attempts: restoredCount(attempts),
     ...(typeof lastSentSha === 'string' && lastSentSha ? { lastSentSha } : {}),
     ...(stalled === true ? { stalled } : {}),
   };
@@ -446,6 +450,17 @@ function restoredStringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const list = value.filter((item): item is string => typeof item === 'string' && item !== '');
   return list.length > 0 ? list : undefined;
+}
+
+function restoredPrFollowUp(value: unknown): PrFollowUp | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { sentFeedback, rounds, readyHeads, gaveUpHeads } = value as Record<string, unknown>;
+  return {
+    sentFeedback: restoredStringList(sentFeedback) ?? [],
+    rounds: restoredCount(rounds),
+    ...(typeof readyHeads === 'string' && readyHeads ? { readyHeads } : {}),
+    ...(typeof gaveUpHeads === 'string' && gaveUpHeads ? { gaveUpHeads } : {}),
+  };
 }
 
 function isTaskIdea(value: unknown): value is TaskIdea {
@@ -540,6 +555,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     snoozedUntilCi: task.snoozedUntilCi,
     snoozedUntilTaskId: task.snoozedUntilTaskId,
     prBabysit: task.prBabysit,
+    prFollowUp: task.prFollowUp,
     autoBabysatPrs: task.autoBabysatPrs,
     ...(collapsed ? { collapsed: true } : {}),
     delegationParent: task.delegationParent,
@@ -1042,6 +1058,7 @@ export async function loadState(): Promise<void> {
     p.evidenceChecks = parseProjectChecks(p.evidenceChecks);
     p.schedules = restoreSchedules(p.schedules);
     p.projectChat = restoreProjectChatSettings(p.projectChat);
+    p.babysitSince = Number.isFinite(p.babysitSince) ? p.babysitSince : undefined;
     p.projectChatModels = restoreProjectChatModels(p.projectChatModels);
     p.projectChatOutbox = restoreProjectChatOutbox(p.projectChatOutbox);
     p.projectChatReports = restoreStagedReports(p.projectChatReports);
@@ -1554,6 +1571,7 @@ export async function loadState(): Promise<void> {
           snoozedUntilTaskId:
             typeof pt.snoozedUntilTaskId === 'string' ? pt.snoozedUntilTaskId : undefined,
           prBabysit: restoredPrBabysit(pt.prBabysit),
+          prFollowUp: restoredPrFollowUp(pt.prFollowUp),
           autoBabysatPrs: restoredStringList(pt.autoBabysatPrs),
           notes: pt.notes,
           ...revealingDraft(
@@ -1780,6 +1798,7 @@ export async function loadState(): Promise<void> {
           snoozedUntil: restoredSnoozedUntil(pt.snoozedUntil),
           // A collapsed task keeps its PR: babysitting picks up where it left off.
           prBabysit: restoredPrBabysit(pt.prBabysit),
+          prFollowUp: restoredPrFollowUp(pt.prFollowUp),
           autoBabysatPrs: restoredStringList(pt.autoBabysatPrs),
           savedAgentSessionIds: Array.isArray(pt.savedAgentSessionIds)
             ? agentDefs.map((_, index) => {

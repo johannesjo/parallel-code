@@ -48,12 +48,12 @@ export function combinedBabysitChecks(
   return { overall: has('success') ? 'success' : 'none' };
 }
 
-/** Every failing head in `headSha` was already sent, so nothing new failed;
- *  a PR fixed meanwhile drops out of the key without making the rest new. */
-function alreadySent(headSha: string, lastSentSha: string | undefined): boolean {
-  if (!lastSentSha) return false;
-  const sent = new Set(lastSentSha.split(','));
-  return headSha.split(',').every((head) => sent.has(head));
+/** Every head commit in `heads` is in `known` (both joined by `,`), so none is
+ *  new; a PR fixed or merged meanwhile drops out without making the rest new. */
+export function headsWithin(heads: string, known: string | undefined): boolean {
+  if (!known) return false;
+  const knownHeads = new Set(known.split(','));
+  return heads.split(',').every((head) => knownHeads.has(head));
 }
 
 export type BabysitStep =
@@ -75,7 +75,7 @@ export function nextBabysitStep(
   // Pending wins over failed in the summary, so this waits for the whole run
   // and sends its failures together.
   if (checks.overall !== 'failure' || !checks.headSha) return { kind: 'wait' };
-  if (alreadySent(checks.headSha, babysit.lastSentSha)) return { kind: 'wait' };
+  if (headsWithin(checks.headSha, babysit.lastSentSha)) return { kind: 'wait' };
   if (babysit.attempts >= MAX_BABYSIT_ATTEMPTS) return { kind: 'give-up' };
   return { kind: 'send', headSha: checks.headSha };
 }
@@ -86,7 +86,7 @@ export function isAwaitingFixPush(babysit: PrBabysit, checks: BabysitChecks | un
   return (
     checks?.overall === 'failure' &&
     checks.headSha !== undefined &&
-    alreadySent(checks.headSha, babysit.lastSentSha)
+    headsWithin(checks.headSha, babysit.lastSentSha)
   );
 }
 
@@ -101,6 +101,6 @@ export function babysitCiWaitReason(
   if (checks.overall === 'none') return 'Waiting for CI checks to start';
   if (checks.overall === 'success') return 'CI is passing';
   if (!checks.headSha) return 'Waiting for the PR checks to load';
-  if (alreadySent(checks.headSha, babysit.lastSentSha)) return 'Waiting for a new push';
+  if (headsWithin(checks.headSha, babysit.lastSentSha)) return 'Waiting for a new push';
   return null;
 }

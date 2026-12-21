@@ -819,8 +819,15 @@ describe('completion report persistence', () => {
             path: '/repo',
             color: 'hsl(0, 70%, 75%)',
             projectChat: { closed: true, keepRunning: 'yes', confirmTasks: false, extra: true },
+            babysitSince: 1_766_000_000_000,
           },
-          { id: 'project-2', name: 'Other', path: '/other', color: 'hsl(0, 70%, 75%)' },
+          {
+            id: 'project-2',
+            name: 'Other',
+            path: '/other',
+            color: 'hsl(0, 70%, 75%)',
+            babysitSince: '2025-12-17',
+          },
         ],
         taskOrder: [],
         collapsedTaskOrder: [],
@@ -837,6 +844,8 @@ describe('completion report persistence', () => {
       confirmTasks: false,
     });
     expect(byId(store.projects, 'project-2')?.projectChat).toBeUndefined();
+    expect(byId(store.projects, 'project-1')?.babysitSince).toBe(1_766_000_000_000);
+    expect(byId(store.projects, 'project-2')?.babysitSince).toBeUndefined();
     // Confirming Project chat's tasks is on unless the user turned it off.
     for (const [projectId, confirmTasks] of [
       ['project-1', false],
@@ -855,6 +864,7 @@ describe('completion report persistence', () => {
       closed: true,
       confirmTasks: false,
     });
+    expect(byId(saved.projects, 'project-1')?.babysitSince).toBe(1_766_000_000_000);
   });
 
   it("keeps what waits for a project's Project chat across a restart", async () => {
@@ -1798,6 +1808,52 @@ describe('PR URL persistence', () => {
     expect(store.tasks['task-3'].prBabysit).toBeUndefined();
     expect(store.tasks['task-1'].autoBabysatPrs).toEqual(['https://github.com/a/b/pull/1']);
     expect(store.tasks['task-2'].autoBabysatPrs).toBeUndefined();
+  });
+
+  it('round-trips what became of a PR beyond its checks, and repairs malformed values', async () => {
+    const def = agentDef();
+    const prFollowUp = {
+      sentFeedback: ['PRRC_1', 'PRR_2'],
+      rounds: 2,
+      readyHeads: 'abc',
+      gaveUpHeads: 'def',
+    };
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        lastProjectId: 'project-1',
+        lastAgentId: null,
+        taskOrder: ['task-1', 'task-2', 'task-3'],
+        collapsedTaskOrder: ['task-4'],
+        tasks: {
+          'task-1': { ...persistedTask(def), prFollowUp },
+          'task-2': {
+            ...persistedTask(def),
+            id: 'task-2',
+            prFollowUp: { sentFeedback: [], rounds: 'x', readyHeads: 7 },
+          },
+          'task-3': { ...persistedTask(def), id: 'task-3' },
+          'task-4': { ...persistedTask(def), id: 'task-4', collapsed: true, prFollowUp },
+        },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+
+    await loadState();
+
+    expect(store.tasks['task-1'].prFollowUp).toEqual(prFollowUp);
+    // An empty list stays: without it, the feedback open now would count as from before an update.
+    expect(store.tasks['task-2'].prFollowUp).toEqual({ sentFeedback: [], rounds: 0 });
+    expect(store.tasks['task-3'].prFollowUp).toBeUndefined();
+    expect(store.tasks['task-4'].prFollowUp).toEqual(prFollowUp);
+
+    await saveState();
+    const saved = JSON.parse(
+      mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState)?.[1].json,
+    );
+    expect(saved.tasks['task-1'].prFollowUp).toEqual(prFollowUp);
+    expect(saved.tasks['task-4'].prFollowUp).toEqual(prFollowUp);
   });
 
   it('restores PR babysitting on a collapsed task', async () => {

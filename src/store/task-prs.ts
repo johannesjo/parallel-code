@@ -1,9 +1,12 @@
+import type { PrRefLike } from '../lib/github-prompts';
 import { parseGitHubUrl } from '../lib/github-url';
+import { headsWithin } from '../lib/pr-babysit';
 import {
   closedPrimaryPrUrl,
   extraPrWatchId,
   getPrChecks,
   getTaskExtraPrs,
+  isPrReadyToMerge,
   prBoardStatus,
   pullRequestsLane,
   type PrBoardStatusKind,
@@ -42,20 +45,69 @@ export function taskPrs(task: Task): { url: string; watchId: string; repo?: stri
   ];
 }
 
+/** Whether the task has PRs of its own. A source link alone may point to the PR
+ *  it reviews or builds on, from a separate branch. */
+export function hasOwnPrs(task: Task): boolean {
+  return (
+    !!task.prUrl ||
+    getTaskExtraPrs(task.id).length > 0 ||
+    getPrChecks(task.id)?.headRefName === task.branchName
+  );
+}
+
+/** The task's PRs not known to be merged. */
+export function openTaskPrs(task: Task): ReturnType<typeof taskPrs> {
+  return taskPrs(task).filter((pr) => getPrChecks(pr.watchId)?.merged !== true);
+}
+
+/** Whether the task has PRs of its own to merge and all of them can be merged now. */
+export function taskPrsReady(task: Task): boolean {
+  const open = openTaskPrs(task);
+  return (
+    hasOwnPrs(task) &&
+    open.length > 0 &&
+    open.every((pr) => isPrReadyToMerge(getPrChecks(pr.watchId)))
+  );
+}
+
+/** A PR as the prompts about it name it; null for a URL without a number. */
+export function prRef({ url, repo }: { url: string; repo?: string }): PrRefLike | null {
+  const number = parseGitHubUrl(url)?.number;
+  return number ? { number: Number(number), url, ...(repo ? { repo } : {}) } : null;
+}
+
+/** Head commits of the task's open PRs as one key; compare with `headsWithin`. */
+export function taskPrHeads(task: Task): string {
+  return openTaskPrs(task)
+    .flatMap((pr) => getPrChecks(pr.watchId)?.headSha ?? [])
+    .join(',');
+}
+
+/** Whether the user heard that the task's open PRs can be merged at their commits,
+ *  and no trusted reviewer asked for a change since. */
+export function toldPrsReady(task: Task): boolean {
+  return headsWithin(taskPrHeads(task), task.prFollowUp?.readyHeads);
+}
+
 /** The checks of each of a task's PRs; undefined for a PR not reported yet. */
 export function taskPrsChecks(task: Task): (PrChecksState | undefined)[] {
   return taskPrs(task).map((pr) => getPrChecks(pr.watchId));
+}
+
+/** A landing that needs review, or a landed result to review: it needs you
+ *  whatever the task's PRs do. */
+export function needsReviewAnyway(task: Task): boolean {
+  return !!task.needsReview || task.landingState === 'landed_pending_review';
 }
 
 /**
  * Whether a finished task waits on its open PRs (CI, reviewers, Babysit) rather
  * than on you: one is still open and none needs you by the board's PR rules. A
  * PR not reported yet counts as open; once all have merged the result is yours
- * to review again. A landing that needs review, or a landed result to review,
- * needs you whatever its PRs do.
+ * to review again.
  */
 export function awaitsOpenPr(task: Task, babysat: boolean): boolean {
-  if (task.needsReview || task.landingState === 'landed_pending_review') return false;
+  if (needsReviewAnyway(task)) return false;
   const checks = taskPrsChecks(task);
   return checks.some((c) => !c?.merged) && pullRequestsLane(checks, babysat) !== 'needs';
 }

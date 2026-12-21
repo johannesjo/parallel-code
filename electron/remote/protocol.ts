@@ -68,7 +68,7 @@ export interface RemoteTaskPr {
   /** The board's status line, such as "CI failed" or "CI passed · Review needed". */
   label?: string;
   kind?: RemotePrStatusKind;
-  /** Babysitting is on: the desktop sends failing checks to the agent until CI passes. */
+  /** Babysitting is on: the desktop sends the agent what the PR needs until it is merged. */
   babysit?: boolean;
 }
 

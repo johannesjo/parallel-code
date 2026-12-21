@@ -127,6 +127,7 @@ afterEach(() => {
   clearProjectChatDecision(chat);
   forgetTaskPrsDetected();
   removePrChecks('Cache');
+  removePrChecks('Dates');
   removePrChecks('Docs');
   removePrChecks(extraPrWatchId('Docs', nestedUrl));
   setTaskExtraPrs('Docs', []);
@@ -471,6 +472,48 @@ it('does not announce a finished turn when checks change during ongoing work', (
   show(true);
   expect(text()).toMatch(/Working.*Dates.*npm test passed/);
   expect(text()).not.toContain('Turn finished');
+});
+
+it('recaps a finished turn under Landing while the checks of its pull request run', () => {
+  setStore('tasks', 'Dates', 'prUrl', 'https://github.com/acme/dates/pull/7');
+  setPrChecks('Dates', checksFromUpdate({ headSha: 'abc', overall: 'pending', pending: 2 }));
+  setStore('agents', 'Dates', 'chatState', 'status', 'working');
+  show(false);
+  setStore('agents', 'Dates', 'chatState', 'status', 'ready');
+  show(true);
+  expect(text()).toMatch(/Landing.*Dates.*CI 2 pending/);
+  show(false);
+  setStore('agents', 'Dates', 'chatState', 'items', [
+    { id: 'one', kind: 'assistant', text: 'Leap days are handled.' },
+  ]);
+  show(true);
+  expect(text()).toMatch(/Landing.*Dates.*Leap days are handled\..*CI 2 pending/);
+});
+
+it('recaps that Babysit gave up on the reviews', () => {
+  setStore('tasks', 'Dates', 'prUrl', 'https://github.com/acme/dates/pull/7');
+  setPrChecks('Dates', checksFromUpdate({ headSha: 'abc', overall: 'success', passing: 2 }));
+  show(false);
+  const prFollowUp = { sentFeedback: ['c1'], rounds: 3, gaveUpHeads: 'abc' };
+  setStore('tasks', 'Dates', 'prFollowUp', prFollowUp);
+  show(true);
+  expect(text()).toMatch(/Failed.*Dates.*Babysit stopped: reviewers still ask for changes/);
+});
+
+it('keeps a thread under Landing as its agent works with Babysit on', () => {
+  setStore('agents', 'Dates', 'chatState', 'status', 'working');
+  show(false);
+  setStore('tasks', 'Dates', {
+    prUrl: 'https://github.com/acme/dates/pull/7',
+    prBabysit: { attempts: 1, lastSentSha: 'abc' },
+    verificationRun: pass,
+  });
+  setPrChecks('Dates', { ...failedCi });
+  show(true);
+  expect(text()).toMatch(/Landing.*Dates.*CI 1 failed/);
+  expect(text()).not.toContain('Turn finished');
+  setStore('agents', 'Dates', 'chatState', 'status', 'ready');
+  expect(text()).toMatch(/Landing.*Dates.*CI 1 failed/);
 });
 
 it('shows the first CI result for a known PR even if the watcher starts after the return', () => {

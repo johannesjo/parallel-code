@@ -2,8 +2,8 @@ import { isHiddenAgentTaskId } from '../documents/task-id';
 import { store } from '../store/core';
 import { isTaskBackgrounded } from '../store/background-tasks';
 import { isPrBabysat } from '../store/pr-babysit';
-import { getPrChecks, getTaskExtraPrs, pullRequestsLane } from '../store/pr-checks-state';
-import { awaitsOpenPr, taskPrsChecks } from '../store/task-prs';
+import { pullRequestsLane } from '../store/pr-checks-state';
+import { awaitsOpenPr, hasOwnPrs, taskPrsChecks } from '../store/task-prs';
 import { isTaskReadyToMergeLocally } from '../store/local-merge';
 import { getProject } from '../store/projects';
 import { sortByProjectGroup } from '../store/sidebar-order';
@@ -140,9 +140,7 @@ function liveLaneOf(task: Task): BoardLaneId {
   if (state === 'active' || checking || subtaskWaitLabel(task)) return 'working';
   // Additional PRs count too, e.g. one in a nested repository with none in the task's own.
   const checks = taskPrsChecks(task);
-  // A source link alone may point to the PR this task reviews on a separate branch.
-  const sourceIsTaskBranch = getPrChecks(task.id)?.headRefName === task.branchName;
-  if (checks.length && (task.prUrl || sourceIsTaskBranch || getTaskExtraPrs(task.id).length)) {
+  if (checks.length && hasOwnPrs(task)) {
     const wrap = taskWrapUp(task);
     if (wrap.done) return 'done';
     // Merged with something left over: nothing waits on GitHub any more, only on

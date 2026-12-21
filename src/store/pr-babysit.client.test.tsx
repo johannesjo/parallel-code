@@ -35,6 +35,7 @@ vi.mock('./taskStatus', async (importOriginal) => ({
 vi.mock('./github', () => ({
   // Babysit sends only the CI logs of PRs the user opened.
   getPullRequestDetails: vi.fn(() => Promise.resolve({ authoredByViewer: true })),
+  getPrReviewFeedback: vi.fn(() => Promise.resolve({ reviews: [], threads: [], truncated: false })),
   loadFailedChecksPrompt: vi.fn(() => Promise.resolve('fix CI')),
 }));
 

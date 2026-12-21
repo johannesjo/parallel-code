@@ -252,6 +252,9 @@ describe('texts', () => {
     expect(line('exited')).toBe(
       '“Fix login”: its agent exited. Tell the user if its work looks unfinished.',
     );
+    expect(line('pr-ready')).toBe(
+      '“Fix login” can be merged now: its checks pass and no trusted reviewer is known to wait for a change. The app told the user, who merges it: nothing to do unless asked.',
+    );
     expect(line('started')).toBe(
       'The user started “Fix login” from your proposal: follow up when it reports.',
     );
@@ -317,10 +320,20 @@ describe('texts', () => {
     expect(taskReportLabel(report('a', { name: 'Fix login', event: 'started' }))).toBe(
       'You started “Fix login” from a proposal',
     );
+    expect(taskReportLabel(report('a', { name: 'Fix login', event: 'pr-ready' }))).toBe(
+      '“Fix login” can be merged',
+    );
   });
 });
 
 describe('restoring', () => {
+  it('keeps the report that a task can be merged', () => {
+    const saved = { createdAt: AT, reports: [report('pr:a', { event: 'pr-ready' })] };
+    expect(restoreStagedReports(saved)?.reports).toMatchObject([
+      { key: 'pr:a', event: 'pr-ready' },
+    ]);
+  });
+
   it('keeps well-formed items and drops the rest', () => {
     const restored = restoreProjectChatOutbox([
       scheduled,

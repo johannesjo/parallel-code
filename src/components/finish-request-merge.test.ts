@@ -58,6 +58,7 @@ const pr = (over: Partial<PullRequestDetails> = {}): PullRequestDetails => ({
   headRefOid: SHA,
   mergeMethods: ['squash'],
   authoredByViewer: true,
+  createdAt: null,
   ...over,
 });
 

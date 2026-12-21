@@ -293,6 +293,10 @@ describe('autosave snapshot covers how a task is shown', () => {
     ['showing its agents as tabs', (id) => setStore('tasks', id, 'aiTerminalLayout', 'tabs')],
     ['suspending its worktree', (id) => setStore('tasks', id, 'worktreeSuspended', true)],
     ['finding its pull request', (id) => setStore('tasks', id, 'prUrl', 'https://x/pull/1')],
+    [
+      'sending review feedback to its agent',
+      (id) => setStore('tasks', id, 'prFollowUp', { sentFeedback: ['PRRC_1'], rounds: 1 }),
+    ],
     ['switching its canvas tab', (id) => setStore('tasks', id, 'canvasActiveTab', 'graph')],
     [
       'handing it to Project chat',

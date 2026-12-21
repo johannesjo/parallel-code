@@ -2,6 +2,7 @@
 import type {
   PrFailedCheck,
   PrMergeMethod,
+  PrReviewComment,
   PrReviewFeedback,
   PrReviewThread,
   PullRequestDetails,
@@ -30,7 +31,7 @@ export async function getPullRequestDetails(prUrl: string): Promise<PullRequestD
       'view',
       prUrl,
       '--json',
-      'number,title,url,state,isDraft,mergeable,mergeStateStatus,baseRefName,headRefName,headRefOid,author',
+      'number,title,url,state,isDraft,mergeable,mergeStateStatus,baseRefName,headRefName,headRefOid,author,createdAt',
     ]),
     runGhJson([
       'repo',
@@ -56,6 +57,7 @@ export async function getPullRequestDetails(prUrl: string): Promise<PullRequestD
     headRefOid: asString(pr?.['headRefOid']) ?? '',
     mergeMethods: parseMergeMethods(repoRaw),
     authoredByViewer: viewer === null ? null : authorLogin(pr?.['author']).toLowerCase() === viewer,
+    createdAt: asString(pr?.['createdAt']) ?? null,
   };
 }
 
@@ -228,10 +230,16 @@ export function actionsJobId(
 
 const ACTIONABLE_REVIEW_STATES = new Set(['CHANGES_REQUESTED', 'COMMENTED']);
 
+// 100 is the most GitHub returns at once. Further threads are reported as `truncated`;
+// further comments of one thread, and reviews before the last 100, are not read. Each
+// reply to a thread counts as a review too.
 const REVIEW_QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
-      reviews(last: 30) { nodes { state body author { login } } }
+      author { login }
+      reviews(last: 100) {
+        nodes { id state body author { __typename login } authorCanPushToRepository }
+      }
       reviewThreads(first: 100) {
         pageInfo { hasNextPage }
         nodes {
@@ -239,7 +247,15 @@ const REVIEW_QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
           isOutdated
           path
           line
-          comments(first: 30) { nodes { body author { login } } }
+          comments(first: 100) {
+            nodes {
+              id
+              state
+              body
+              author { __typename login }
+              pullRequestReview { author { login } authorCanPushToRepository }
+            }
+          }
         }
       }
     }
@@ -266,8 +282,50 @@ export async function getReviewFeedback(prUrl: string): Promise<PrReviewFeedback
   return parseReviewFeedback(raw);
 }
 
+/**
+ * Whether a review item was written by a person who can push to the repository,
+ * by GitHub's own account; whatever GitHub leaves open is not trusted. Its
+ * `authorAssociation` does not settle this: a MEMBER may lack push access. The
+ * account type does matter: bots can have push access too.
+ */
+function byTrustedPerson(
+  item: Record<string, unknown>,
+  review: Record<string, unknown> | null,
+): boolean {
+  const author = asRecord(item['author']);
+  const login = asString(author?.['login']);
+  return (
+    !!asString(item['id']) &&
+    !!login &&
+    author?.['__typename'] === 'User' &&
+    // GitHub reports push access for the author of the whole review.
+    asString(asRecord(review?.['author'])?.['login']) === login &&
+    review?.['authorCanPushToRepository'] === true
+  );
+}
+
+function parseReviewComment(
+  c: Record<string, unknown>,
+  prAuthor: string | undefined,
+): PrReviewComment {
+  const author = authorLogin(c['author']);
+  return {
+    id: asString(c['id']) ?? '',
+    author,
+    body: asString(c['body'])?.trim() ?? '',
+    trusted:
+      !!prAuthor &&
+      // The signed-in user also gets the drafts of a review they are still writing.
+      c['state'] === 'SUBMITTED' &&
+      byTrustedPerson(c, asRecord(c['pullRequestReview'])),
+    byPrAuthor: author.toLowerCase() === prAuthor,
+  };
+}
+
 export function parseReviewFeedback(raw: unknown): PrReviewFeedback {
   const pr = asRecord(asRecord(asRecord(asRecord(raw)?.['data'])?.['repository'])?.['pullRequest']);
+  // Without it the agent's own replies cannot be told apart, so nothing is trusted then.
+  const prAuthor = asString(asRecord(pr?.['author'])?.['login'])?.toLowerCase();
   const reviewNodes = asArray(asRecord(pr?.['reviews'])?.['nodes']).map((n) => asRecord(n));
   // Reviews come oldest first; a later approval settles that reviewer's earlier asks.
   const lastApproval = new Map<string, number>();
@@ -281,7 +339,13 @@ export function parseReviewFeedback(raw: unknown): PrReviewFeedback {
     // Approvals and dismissed reviews ask for nothing.
     if (!r || !body || !ACTIONABLE_REVIEW_STATES.has(asString(r['state']) ?? '')) return;
     if (i < (lastApproval.get(author) ?? -1)) return;
-    reviews.push({ author, state: asString(r['state']) ?? '', body });
+    reviews.push({
+      id: asString(r['id']) ?? '',
+      author,
+      state: asString(r['state']) ?? '',
+      body,
+      trusted: !!prAuthor && byTrustedPerson(r, r),
+    });
   });
   const threads: PrReviewThread[] = [];
   for (const node of asArray(asRecord(pr?.['reviewThreads'])?.['nodes'])) {
@@ -290,7 +354,7 @@ export function parseReviewFeedback(raw: unknown): PrReviewFeedback {
     const comments = asArray(asRecord(t['comments'])?.['nodes'])
       .map((c) => asRecord(c))
       .filter((c): c is Record<string, unknown> => !!c && !!asString(c['body'])?.trim())
-      .map((c) => ({ author: authorLogin(c['author']), body: asString(c['body'])?.trim() ?? '' }));
+      .map((c) => parseReviewComment(c, prAuthor));
     if (comments.length === 0) continue;
     threads.push({
       path: asString(t['path']) ?? '',

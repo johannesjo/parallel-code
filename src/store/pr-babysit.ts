@@ -1,10 +1,10 @@
-/** PR babysitting: sends a task's failing PR checks and merge conflicts to its
- *  agent until CI passes.
+/** PR babysitting: sends a task's failing PR checks, merge conflicts and what
+ *  trusted reviewers ask for to its agent.
  *  One toggle per task covers all its PRs, since they share the task's agent. */
 import { reconcile } from 'solid-js/store';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { buildMergeConflictPrompt } from '../lib/github-prompts';
-import { parseGitHubUrl } from '../lib/github-url';
+import { MAX_FEEDBACK_ROUNDS } from '../lib/pr-feedback';
 import {
   MAX_BABYSIT_ATTEMPTS,
   babysitCiWaitReason,
@@ -22,8 +22,23 @@ import { showNotification } from './notification';
 import { saveState } from './persistence';
 import { getPrChecks } from './pr-checks-state';
 import { taskPrsKnown } from './pr-checks';
-import { taskPrs, taskPrsChecks } from './task-prs';
-import { isAgentIdle, isAgentSettled } from './taskStatus';
+import {
+  hasOpenFeedback,
+  loadTrustedFeedback,
+  recordFeedbackSent,
+  setPrFollowUp,
+  type TaskFeedback,
+} from './pr-follow-up';
+import {
+  openTaskPrs,
+  prRef,
+  taskPrHeads,
+  taskPrs,
+  taskPrsChecks,
+  taskPrsReady,
+  toldPrsReady,
+} from './task-prs';
+import { isAgentIdle, isAgentSettled, worktreeDiffersFromPr } from './taskStatus';
 import { AgentInputBusyError, sendPrompt } from './tasks';
 import type { Task } from './types';
 
@@ -36,6 +51,12 @@ const START_CHECK_MS = 10_000;
 // the 5-minute settled refresh; idle past that with no push means it stopped,
 // often on a command it could not run.
 const STALL_MS = 6 * 60_000;
+// shortcut: reads the reviews again at this pace whether or not something was
+// written; have the PR checks watcher report new reviews if the calls add up.
+const FEEDBACK_LOOK_MS = 2 * 60_000;
+// Checks still running may fail, which then goes in the same turn. Not worth more
+// than this wait: a check that needs somebody's approval never finishes by itself.
+const RUNNING_CHECKS_LOOK_MS = 30 * 60_000;
 const STALLED_STATUS = 'Stuck: checks still fail and no fix was pushed';
 
 export function getPrBabysit(taskId: string): PrBabysit | undefined {
@@ -53,9 +74,7 @@ function babysitChecks(taskId: string): BabysitChecks | undefined {
 
 /** URLs of the task's PRs not known to be merged: the ones Babysit covers. */
 export function openTaskPrUrls(task: Task): string[] {
-  return taskPrs(task)
-    .filter((pr) => getPrChecks(pr.watchId)?.merged !== true)
-    .map((pr) => pr.url);
+  return openTaskPrs(task).map((pr) => pr.url);
 }
 
 /** Whether the task has an open PR for Babysit to watch. */
@@ -102,6 +121,8 @@ export async function startPrBabysit(taskId: string): Promise<boolean> {
   }
   if (!store.tasks[taskId]) return false;
   setPrBabysit(taskId, { attempts: 0 });
+  // What the agent was sent before stays sent.
+  setPrFollowUp(taskId, { rounds: 0, gaveUpHeads: undefined });
   return true;
 }
 
@@ -152,6 +173,15 @@ export function babysitAgentBlocker(taskId: string): string | null {
   return composerInputBlocker(task, true);
 }
 
+function isAgentWorking(taskId: string): boolean {
+  const agentId = store.tasks[taskId]?.agentIds[0];
+  return !!agentId && store.agents[agentId]?.status === 'running' && !isAgentIdle(agentId);
+}
+
+function taskName(taskId: string): string {
+  return store.tasks[taskId]?.name ?? 'the task';
+}
+
 /** The task's first agent when it can take an automatic prompt now. */
 function readyAgentId(taskId: string): string | null {
   return babysitAgentBlocker(taskId) === null ? (store.tasks[taskId]?.agentIds[0] ?? null) : null;
@@ -187,12 +217,11 @@ async function loadFailurePrompts(
     : [];
   const prompts: string[] = [];
   for (const pr of failing) {
-    const number = parseGitHubUrl(pr.url)?.number;
-    if (!number) continue;
+    const ref = prRef(pr);
+    if (!ref) continue;
     // Confirmed already unless found after Babysit was turned on.
     const refusal = await babysitRefusal(taskId, pr.url);
     if (refusal) return { refusal };
-    const ref = { number: Number(number), url: pr.url, ...(pr.repo ? { repo: pr.repo } : {}) };
     // The conflict is the watcher's own check, so GitHub's failed checks never list it.
     if (getPrChecks(pr.watchId)?.mergeable === 'CONFLICTING')
       prompts.push(buildMergeConflictPrompt(ref));
@@ -202,10 +231,48 @@ async function loadFailurePrompts(
   return prompts;
 }
 
+/** What trusted reviewers ask for; null when it cannot be read now, or must not
+ *  be sent because the user did not open one of the PRs. */
+async function loadFeedback(taskId: string): Promise<TaskFeedback | null> {
+  const task = store.tasks[taskId];
+  if (!task) return null;
+  try {
+    for (const url of openTaskPrUrls(task)) {
+      if ((await babysitRefusal(taskId, url)) !== null) return null;
+    }
+    return await loadTrustedFeedback(task);
+  } catch (err) {
+    logWarn('pr-babysit', 'Reading review feedback failed', { err: errMessage(err) });
+    return null;
+  }
+}
+
+/** Feedback to send along with failing checks; null when there is none. */
+async function loadFeedbackBesideFailures(taskId: string): Promise<TaskFeedback | null> {
+  const followUp = store.tasks[taskId]?.prFollowUp;
+  // The next look decides what happens to the rest.
+  if (!followUp || followUp.rounds >= MAX_FEEDBACK_ROUNDS) return null;
+  const feedback = await loadFeedback(taskId);
+  return feedback && feedback.prompts.length > 0 ? feedback : null;
+}
+
+/** Tells the user when the agent holds a paste instead of submitting it, which
+ *  would otherwise fail silently. */
+async function warnUnlessStarted(taskId: string, agentId: string, what: string): Promise<void> {
+  // shortcut: one late look — a turn that ends inside the window is a false alarm.
+  await new Promise((r) => setTimeout(r, START_CHECK_MS));
+  if (readyAgentId(taskId) !== agentId) return;
+  showNotification(
+    `Babysit pasted ${what} into “${taskName(taskId)}”, but the agent did not start. Check its terminal; it may need Enter.`,
+  );
+}
+
 async function deliverFailures(taskId: string, headSha: string): Promise<void> {
   const lastSent = store.tasks[taskId]?.prBabysit?.lastSentSha;
   const sentHeads = new Set(lastSent ? lastSent.split(',') : []);
   const prompts = await loadFailurePrompts(taskId, sentHeads);
+  const hasFailures = Array.isArray(prompts) && prompts.length > 0;
+  const feedback = hasFailures ? await loadFeedbackBesideFailures(taskId) : null;
   // Collecting logs takes seconds; anything may have changed meanwhile.
   const babysit = store.tasks[taskId]?.prBabysit;
   if (!babysit || babysitChecks(taskId)?.headSha !== headSha) return;
@@ -227,24 +294,82 @@ async function deliverFailures(taskId: string, headSha: string): Promise<void> {
     );
     return;
   }
-  const prompt = prompts.join('\n\n');
+  const prompt = [...prompts, ...(feedback?.prompts ?? [])].join('\n\n');
   const agentId = readyAgentId(taskId);
   if (!agentId) return;
   const attempts = babysit.attempts + 1;
   await sendPrompt(taskId, agentId, prompt, { appPrompt: true, stopOnQuestion: true });
+  // The agent has it now, even if Babysit was turned off meanwhile.
+  if (feedback) recordFeedbackSent(taskId, feedback.ids);
   // The watcher holds inFlight throughout delivery. Count the attempt only after submission.
   if (getPrBabysit(taskId) !== babysit) return;
   setPrBabysit(taskId, { attempts, lastSentSha: headSha });
-  showNotification(
-    `Babysit sent CI failures or conflicts to the agent (${attempts}/${MAX_BABYSIT_ATTEMPTS}).`,
-  );
-  // A paste the agent holds instead of submitting would otherwise fail silently.
-  // shortcut: one late look — a turn that ends inside the window is a false alarm.
-  await new Promise((r) => setTimeout(r, START_CHECK_MS));
-  if (readyAgentId(taskId) === agentId) {
-    const name = store.tasks[taskId]?.name ?? 'the task';
+  const what = `CI failures or conflicts${feedback ? ' and review feedback' : ''}`;
+  showNotification(`Babysit sent ${what} to the agent (${attempts}/${MAX_BABYSIT_ATTEMPTS}).`);
+  await warnUnlessStarted(taskId, agentId, what);
+}
+
+async function deliverFeedback(taskId: string, feedback: TaskFeedback): Promise<void> {
+  const agentId = readyAgentId(taskId);
+  // Nothing is noted, so the next look tries again.
+  if (!agentId) return;
+  const prompt = feedback.prompts.join('\n\n');
+  await sendPrompt(taskId, agentId, prompt, { appPrompt: true, stopOnQuestion: true });
+  recordFeedbackSent(taskId, feedback.ids);
+  const round = store.tasks[taskId]?.prFollowUp?.rounds;
+  showNotification(`Babysit sent review feedback to the agent (${round}/${MAX_FEEDBACK_ROUNDS}).`);
+  await warnUnlessStarted(taskId, agentId, 'review feedback');
+}
+
+/** Whether to read the reviews again. A working agent takes no prompt, but the notice
+ *  that a task can be merged waits for them once it asked to finish. */
+function isLookDue(taskId: string, lookedAt = 0): boolean {
+  const checks = babysitChecks(taskId);
+  if (!checks || (isAgentWorking(taskId) && !store.tasks[taskId]?.finishRequest)) return false;
+  const pause = checks.overall === 'pending' ? RUNNING_CHECKS_LOOK_MS : FEEDBACK_LOOK_MS;
+  return Date.now() - lookedAt >= pause;
+}
+
+/** Whether all of the task's open PRs are known and can be merged, with nothing left to
+ *  push. While Babysit is on, it alone says so, since only it reads the reviews. */
+export function canMergePrs(task: Task): boolean {
+  return taskPrsKnown(task) && taskPrsReady(task) && !worktreeDiffersFromPr(task.id);
+}
+
+/** Notes commits that can be merged, which the user and Project chat then hear. */
+function noteReady(task: Task): void {
+  if (canMergePrs(task) && !toldPrsReady(task))
+    setPrFollowUp(task.id, { readyHeads: taskPrHeads(task) });
+}
+
+/** Reads the reviews of the task's open PRs and acts on what is new in them. */
+async function lookForFeedback(taskId: string): Promise<void> {
+  const before = store.tasks[taskId];
+  const heads = before ? taskPrHeads(before) : '';
+  const feedback = await loadFeedback(taskId);
+  const task = store.tasks[taskId];
+  // Reading takes a moment; anything may have changed meanwhile.
+  if (!task?.prBabysit || taskPrHeads(task) !== heads) return;
+  // Not ready any more; the user and Project chat hear it again once this is settled.
+  if (feedback?.open && task.prFollowUp?.readyHeads)
+    setPrFollowUp(taskId, { readyHeads: undefined });
+  if (!task.prFollowUp) {
+    // Babysat before the app could send feedback: what is open by now stays with the user.
+    if (feedback) setPrFollowUp(taskId, { sentFeedback: feedback.ids });
+  } else if (!feedback) {
+    // Unreadable reviews don't hold up a task that asked to finish, unless some were open.
+    if (task.finishRequest && !hasOpenFeedback(task)) noteReady(task);
+  } else if (feedback.prompts.length === 0) {
+    if (feedback.open) return;
+    if (task.prFollowUp.rounds) setPrFollowUp(taskId, { rounds: 0 });
+    noteReady(task);
+  } else if (task.prFollowUp.rounds < MAX_FEEDBACK_ROUNDS) {
+    await deliverFeedback(taskId, feedback);
+  } else {
+    stopPrBabysit(taskId);
+    setPrFollowUp(taskId, { gaveUpHeads: heads });
     showNotification(
-      `Babysit pasted CI failures or conflicts into “${name}”, but the agent did not start. Check its terminal; it may need Enter.`,
+      `Babysit stopped on “${taskName(taskId)}”: reviewers still ask for changes after ${MAX_FEEDBACK_ROUNDS} rounds.`,
     );
   }
 }
@@ -266,9 +391,7 @@ function trackStall(taskId: string, babysit: PrBabysit, idleSince: Map<string, n
   }
   if (babysit.stalled) {
     // Nudged back to work, the agent gets a fresh STALL_MS to push its fix.
-    const agentId = store.tasks[taskId]?.agentIds[0];
-    if (agentId && store.agents[agentId]?.status === 'running' && !isAgentIdle(agentId))
-      clearStall();
+    if (isAgentWorking(taskId)) clearStall();
     return;
   }
   // Only a ready agent counts: a question or a paused task already says why it waits.
@@ -281,9 +404,8 @@ function trackStall(taskId: string, babysit: PrBabysit, idleSince: Map<string, n
   if (Date.now() - since < STALL_MS) return;
   idleSince.delete(taskId);
   setPrBabysit(taskId, { ...babysit, stalled: true });
-  const name = store.tasks[taskId]?.name ?? 'the task';
   showNotification(
-    `Babysit is stuck on “${name}”: the agent stopped and no fix was pushed. It may have hit a command it could not run.`,
+    `Babysit is stuck on “${taskName(taskId)}”: the agent stopped and no fix was pushed. It may have hit a command it could not run.`,
   );
 }
 
@@ -291,10 +413,25 @@ function trackStall(taskId: string, babysit: PrBabysit, idleSince: Map<string, n
 export function startPrBabysitWatcher(): () => void {
   const inFlight = new Set<string>();
   const idleSince = new Map<string, number>();
+  const lookedAt = new Map<string, number>();
+  const run = (taskId: string, delivery: Promise<void>): void => {
+    inFlight.add(taskId);
+    delivery
+      .catch((err: unknown) => {
+        if (err instanceof AgentInputBusyError) return; // Retried later.
+        // Retrying every tick would hammer GitHub, so stop and tell the user.
+        stopPrBabysit(taskId);
+        logWarn('pr-babysit', 'Sending to the agent failed', { err: errMessage(err) });
+        showNotification(`Babysit stopped: ${errMessage(err)}`);
+      })
+      .finally(() => inFlight.delete(taskId));
+  };
 
   const tick = (): void => {
     for (const [taskId, task] of Object.entries(store.tasks)) {
       const babysit = task?.prBabysit;
+      // Turned on again, Babysit looks at once.
+      if (!babysit) lookedAt.delete(taskId);
       if (!babysit || inFlight.has(taskId)) continue;
       // Its last PR closed unmerged: no toggle shows any more to turn Babysit off.
       if (taskPrs(task).length === 0 && taskPrsKnown(task)) {
@@ -310,17 +447,11 @@ export function startPrBabysitWatcher(): () => void {
         showNotification(
           `Babysit stopped: checks still fail after ${MAX_BABYSIT_ATTEMPTS} fix attempts.`,
         );
-      } else if (step.kind === 'send' && readyAgentId(taskId)) {
-        inFlight.add(taskId);
-        deliverFailures(taskId, step.headSha)
-          .catch((err: unknown) => {
-            if (err instanceof AgentInputBusyError) return; // Retry on the next tick.
-            // Retrying every tick would hammer GitHub, so stop and tell the user.
-            stopPrBabysit(taskId);
-            logWarn('pr-babysit', 'Sending CI failures failed', { err: errMessage(err) });
-            showNotification(`Babysit stopped: ${errMessage(err)}`);
-          })
-          .finally(() => inFlight.delete(taskId));
+      } else if (step.kind === 'send') {
+        if (readyAgentId(taskId)) run(taskId, deliverFailures(taskId, step.headSha));
+      } else if (isLookDue(taskId, lookedAt.get(taskId))) {
+        lookedAt.set(taskId, Date.now());
+        run(taskId, lookForFeedback(taskId));
       }
     }
   };

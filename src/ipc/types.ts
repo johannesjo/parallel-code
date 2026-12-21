@@ -34,6 +34,7 @@ export type {
   PrMergeMethod,
   PrReviewDecision,
   PrReviewFeedback,
+  PrReviewThread,
   PullRequestDetails,
   PtyOutput,
   RemoteBranchState,

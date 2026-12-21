@@ -1,4 +1,5 @@
 import type { PrBabysit } from '../lib/pr-babysit';
+import type { PrFollowUp } from '../lib/pr-feedback';
 import type { ProjectIconId } from '../lib/project-icon';
 import type { ProjectChatSettings } from '../lib/project-chat';
 import type { ProjectChatModels } from '../lib/project-chat-models';
@@ -240,6 +241,9 @@ export interface Project {
   memoryInPrompts?: boolean;
   /** Project chat (the Plan page's coordinator); unset when every choice is the default. */
   projectChat?: ProjectChatSettings;
+  /** When Babysit began to start by itself for Project chat's tasks (epoch ms);
+   *  PRs opened before are left alone. Unset while the project has that off. */
+  babysitSince?: number;
   /** Project chat's front desk and strategist models; unset uses the defaults. */
   projectChatModels?: ProjectChatModels;
   /** What waits until Project chat can take it, oldest first. */
@@ -448,8 +452,11 @@ export interface Task {
   snoozedUntilCi?: boolean;
   /** Backgrounded until this other task is merged or closed, retained across app restarts. */
   snoozedUntilTaskId?: string;
-  /** Auto-sends the PR's CI failures and merge conflicts to the agent while set. */
+  /** Auto-sends the PR's CI failures, merge conflicts and trusted review feedback to the agent while set. */
   prBabysit?: PrBabysit;
+  /** Set from the first time Babysit is on. A babysat task without it is from
+   *  before Babysit read review feedback. */
+  prFollowUp?: PrFollowUp;
   /** PR URLs auto-babysit already turned Babysit on for (or tried to), so each gets one try. */
   autoBabysatPrs?: string[];
   collapsed?: boolean;
@@ -651,8 +658,11 @@ export interface PersistedTask {
   snoozedUntilCi?: boolean;
   /** Backgrounded until this other task is merged or closed, retained across app restarts. */
   snoozedUntilTaskId?: string;
-  /** Auto-sends the PR's CI failures and merge conflicts to the agent while set. */
+  /** Auto-sends the PR's CI failures, merge conflicts and trusted review feedback to the agent while set. */
   prBabysit?: PrBabysit;
+  /** Set from the first time Babysit is on. A babysat task without it is from
+   *  before Babysit read review feedback. */
+  prFollowUp?: PrFollowUp;
   /** PR URLs auto-babysit already turned Babysit on for (or tried to), so each gets one try. */
   autoBabysatPrs?: string[];
   collapsed?: boolean;

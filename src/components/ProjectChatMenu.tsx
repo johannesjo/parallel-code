@@ -109,6 +109,11 @@ export function ProjectChatMenu(props: { project: Project }) {
       'Answer routine questions from tasks',
       'When a task it follows ends its turn with a question that the task’s assignment, its card or project memory settles, Project chat answers it and says so in its chat. Questions about scope, cost or data, requests for permission, and prompts a task waits at still come to you',
     ),
+    setting(
+      'babysitTasks',
+      'Babysit its pull requests',
+      'When a task Project chat created opens a pull request, its failing checks, conflicts and review comments from people who can push to the repository go to the task’s agent. Only for pull requests you opened; turning Babysit off on a task keeps it off for that pull request. Unticking this leaves it on where it is on already',
+    ),
     {
       label: 'Confirm tasks before they start',
       title:

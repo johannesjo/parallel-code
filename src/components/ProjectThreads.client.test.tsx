@@ -1,11 +1,21 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import { produce, reconcile } from 'solid-js/store';
+import { IPC } from '../../electron/ipc/channels';
 import { kanbanAgentTaskId } from '../documents/task-id';
+import type { PrReviewThread } from '../ipc/types';
 import { setStore, store } from '../store/core';
 import { libraryView, openLibrary, setLibraryView } from '../store/library-page';
+import {
+  checksFromUpdate,
+  extraPrWatchId,
+  removePrChecks,
+  setPrChecks,
+  setTaskExtraPrs,
+} from '../store/pr-checks-state';
+import { loadTrustedFeedback } from '../store/pr-follow-up';
 import { closeProjectThread } from '../store/project-thread';
-import type { Task } from '../store/types';
+import type { Agent, Task } from '../store/types';
 import { LibraryPage } from './LibraryPage';
 import { threadLine } from './ProjectThreads';
 import { ProjectThreadBack, boardSidePanelBasis } from './BoardSidePanel';
@@ -82,7 +92,7 @@ afterEach(() => {
   dispose();
   host.remove();
   setStore('libraryProjectId', null);
-  setStore('missingProjectIds', {});
+  setStore('missingProjectIds', reconcile({}));
 });
 
 it('opens on Threads and calls the overview Context', async () => {
@@ -196,4 +206,235 @@ it("says what a working thread is doing from its plan's step in progress", () =>
   const idle = store.tasks.idle;
   expect(idle && threadLine(idle, 'active')).toBe('Find what draws the straight line');
   expect(idle && threadLine(idle, 'needs_input')).toMatch(/^Needs input/);
+});
+
+describe('a thread with an open pull request', () => {
+  type Report = Parameters<typeof checksFromUpdate>[0];
+
+  /** Has GitHub call a pull request ready to merge, but for `report`. */
+  function prIs(watchId: string, report: Report): void {
+    setPrChecks(
+      watchId,
+      checksFromUpdate({
+        overall: 'success',
+        passing: 2,
+        headSha: 'a',
+        headRefName: 'idle',
+        mergeable: 'MERGEABLE',
+        mergeStateStatus: 'CLEAN',
+        ...report,
+      }),
+    );
+  }
+
+  /** Gives “Update docs” a pull request. */
+  function docsPr(report: Report = {}, extra: Partial<Task> = {}): void {
+    setStore('tasks', 'idle', { prUrl: 'https://github.com/o/r/pull/600', ...extra });
+    prIs('idle', report);
+  }
+  const red = { overall: 'failure', passing: 1, failing: 1 } as const;
+  const docs = async () => {
+    await settle();
+    const group = groups().find((g) => g.names.includes('Update docs'));
+    return {
+      group: group?.title?.split(' · ')[0],
+      line: rowOf('Update docs')?.querySelector('.thread-line')?.textContent?.trim(),
+    };
+  };
+
+  /** Gives “Update docs” an agent, in the middle of a turn or ready for a prompt. */
+  function agentIs(status: 'working' | 'ready'): void {
+    setStore('agents', 'docs-agent', {
+      id: 'docs-agent',
+      taskId: 'idle',
+      status: 'running',
+      def: { id: 'codex' },
+      chatState: { status, items: [], requests: [] },
+    } as unknown as Agent);
+    setStore('tasks', 'idle', { agentIds: ['docs-agent'], mainAgentView: 'chat' });
+  }
+
+  /** The commits of “Update docs” are pushed, with or without changes left behind. */
+  function worktreeIs(state: 'clean' | 'dirty'): void {
+    setStore('taskGitStatus', 'idle', {
+      head_sha: 'a',
+      refreshedAt: Date.now(),
+      has_committed_changes: true,
+      has_uncommitted_changes: state === 'dirty',
+      current_branch: 'idle',
+      base_branch: 'main',
+    });
+  }
+
+  const openThread: PrReviewThread = {
+    path: 'docs.md',
+    line: 1,
+    isOutdated: false,
+    comments: [{ id: 'c1', author: 'ann', body: 'Typo', trusted: true, byPrAuthor: false }],
+  };
+
+  /** Has Babysit read which threads on the pull request of “Update docs” are unresolved. */
+  async function babysitReads(threads: PrReviewThread[]): Promise<void> {
+    mockInvoke.mockImplementation((channel) =>
+      Promise.resolve(
+        channel === IPC.GetPrReviewFeedback
+          ? { reviews: [], threads, truncated: false }
+          : undefined,
+      ),
+    );
+    const docsTask = store.tasks.idle;
+    if (docsTask) await loadTrustedFeedback(docsTask);
+  }
+
+  afterEach(() => {
+    removePrChecks('idle');
+    setTaskExtraPrs('idle', []);
+    setStore('taskGitStatus', reconcile({}));
+  });
+
+  it('is Landing while its checks run', async () => {
+    docsPr({ overall: 'pending', pending: 2 });
+    expect(await docs()).toEqual({ group: 'Landing', line: 'Checks running' });
+  });
+
+  it('is Landing while it waits for a review', async () => {
+    docsPr({ reviewDecision: 'REVIEW_REQUIRED', mergeStateStatus: 'BLOCKED' });
+    expect(await docs()).toEqual({ group: 'Landing', line: 'Waiting for a review' });
+  });
+
+  it('is Landing while Babysit has its failing checks fixed', async () => {
+    agentIs('ready');
+    docsPr(red, { prBabysit: { attempts: 1, lastSentSha: 'a' } });
+    expect(await docs()).toEqual({
+      group: 'Landing',
+      line: 'Babysit · Waiting for a new push',
+    });
+  });
+
+  it('is Failed while the user has paused the task, although Babysit is on', async () => {
+    agentIs('ready');
+    docsPr(red, { prBabysit: { attempts: 0 }, delegationPaused: true });
+    expect((await docs()).group).toBe('Failed');
+  });
+
+  it('stays Landing while the user types a prompt, and says that Babysit waits for it', async () => {
+    agentIs('ready');
+    docsPr(red, { prBabysit: { attempts: 0 } });
+    expect(await docs()).toEqual({
+      group: 'Landing',
+      line: 'Babysit · Sending CI failures and conflicts to the agent',
+    });
+    setStore('tasks', 'idle', 'promptDraft', 'Also rename the page');
+    expect(await docs()).toEqual({
+      group: 'Landing',
+      line: 'Babysit · Checks failed; waiting: Your draft in the task prompt is unsent',
+    });
+  });
+
+  it('is Landing, not Working, while its agent works with Babysit on', async () => {
+    agentIs('working');
+    docsPr(red, { prBabysit: { attempts: 0 } });
+    expect((await docs()).group).toBe('Landing');
+
+    setStore('tasks', 'idle', 'prBabysit', undefined);
+    expect((await docs()).group).toBe('Working');
+  });
+
+  it('still is Landing once its agent has said it is done', async () => {
+    docsPr({ overall: 'pending', pending: 2 }, { signalDoneReceived: true });
+    expect((await docs()).group).toBe('Landing');
+  });
+
+  it('is Failed when nothing fixes its failing checks', async () => {
+    docsPr(red);
+    expect((await docs()).group).toBe('Failed');
+
+    // Babysit found no fix was pushed.
+    docsPr(red, { prBabysit: { attempts: 1, lastSentSha: 'a', stalled: true } });
+    expect((await docs()).group).toBe('Failed');
+  });
+
+  it('is Failed when Babysit gave up on the review, until an approval or a new commit', async () => {
+    docsPr({}, { prFollowUp: { sentFeedback: ['t1'], rounds: 3, gaveUpHeads: 'a' } });
+    expect(await docs()).toEqual({
+      group: 'Failed',
+      line: 'Babysit stopped: reviewers still ask for changes',
+    });
+
+    docsPr({ reviewDecision: 'APPROVED' });
+    expect((await docs()).group).toBe('Ready for review');
+
+    docsPr({ headSha: 'b', overall: 'pending', pending: 2 });
+    expect((await docs()).group).toBe('Landing');
+  });
+
+  it('is Ready for review once it can be merged, whatever is left in the worktree', async () => {
+    worktreeIs('dirty');
+    docsPr();
+    expect((await docs()).group).toBe('Ready for review');
+  });
+
+  it.each([
+    ['can be merged', {}, { group: 'Ready for review', line: 'Ready to merge' }],
+    [
+      'waits for a review',
+      { reviewDecision: 'REVIEW_REQUIRED', mergeStateStatus: 'BLOCKED' },
+      { group: 'Landing', line: 'Waiting for a review' },
+    ],
+  ] as const)(
+    'says that review comments are open, rather than that it %s',
+    async (_, report, resolved) => {
+      worktreeIs('clean');
+      docsPr(report, { prBabysit: { attempts: 0 } });
+      await babysitReads([openThread]);
+      expect(await docs()).toEqual({ group: 'Ready for review', line: 'Review comments open' });
+
+      // Somebody resolved the thread on GitHub.
+      await babysitReads([]);
+      expect(await docs()).toEqual(resolved);
+    },
+  );
+
+  it('forgets open review comments once Babysit, which reads them, is off', async () => {
+    worktreeIs('clean');
+    docsPr({}, { prBabysit: { attempts: 0 } });
+    await babysitReads([openThread]);
+    setStore('tasks', 'idle', 'prBabysit', undefined);
+    expect(await docs()).toEqual({ group: 'Ready for review', line: 'Ready to merge' });
+  });
+
+  it('is not Landing while it waits for the user', async () => {
+    docsPr({ overall: 'pending', pending: 2 }, { needsReview: true });
+    expect((await docs()).group).toBe('Ready for review');
+
+    // Only they can end the draft, and nobody reviews it before.
+    docsPr(
+      { isDraft: true, mergeStateStatus: 'DRAFT', reviewDecision: 'REVIEW_REQUIRED' },
+      { needsReview: false },
+    );
+    expect((await docs()).group).toBe('Idle');
+
+    docsPr({ reviewDecision: 'CHANGES_REQUESTED', mergeStateStatus: 'BLOCKED' });
+    expect((await docs()).group).toBe('Idle');
+  });
+
+  it('is Landing with two pull requests only if neither waits for the user', async () => {
+    const url = 'https://github.com/o/lib/pull/3';
+    const watchId = extraPrWatchId('idle', url);
+    setTaskExtraPrs('idle', [{ url, repo: 'lib' }]);
+    docsPr({ overall: 'pending', pending: 2 });
+    prIs(watchId, {});
+    expect(await docs()).toEqual({ group: 'Landing', line: 'Checks running' });
+
+    prIs(watchId, { reviewDecision: 'CHANGES_REQUESTED', mergeStateStatus: 'BLOCKED' });
+    expect((await docs()).group).toBe('Idle');
+  });
+
+  it('is not Landing for a pull request it only links to', async () => {
+    docsPr(
+      { overall: 'pending', pending: 2, headRefName: 'someone-elses-branch' },
+      { prUrl: undefined, githubUrl: 'https://github.com/o/r/pull/600' },
+    );
+    expect((await docs()).group).toBe('Idle');
+  });
 });

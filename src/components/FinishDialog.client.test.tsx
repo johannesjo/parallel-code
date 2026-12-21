@@ -1464,6 +1464,7 @@ function prDetails(overrides: Partial<PullRequestDetails> = {}): PullRequestDeta
     headRefOid: 'local',
     mergeMethods: ['squash', 'merge'],
     authoredByViewer: true,
+    createdAt: null,
     ...overrides,
   };
 }

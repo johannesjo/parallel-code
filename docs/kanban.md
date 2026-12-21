@@ -146,7 +146,9 @@ across restarts.
 
 - **Decisions** shows questions and approvals, including choices Project chat
   flags. **Failed** separates agent and check failures from **Ready for review**.
-  Select a task name to open it. Collapse the recap to give the chat more room.
+  **Landing** holds tasks whose [pull request moves on without
+  you](#following-pull-requests-to-the-merge). Select a task name to open it.
+  Collapse the recap to give the chat more room.
 - The recap covers open tasks Project chat started or you handed to it. It
   shows the latest recorded checks, flags missing or outdated results and
   labels what an agent reported. Ready for review doesn't guarantee a pass.
@@ -264,7 +266,8 @@ CLI lists.
 The app tells Project chat what happened to the tasks it started, so it can
 follow up without checking on each one. A report is recorded when such a task
 finishes a turn, starts waiting for an answer, reports its work done, stops
-with an error, exits, or asks to be finished. Reports gather for 30 seconds,
+with an error, exits, asks to be finished, or [can be
+merged](#following-pull-requests-to-the-merge). Reports gather for 30 seconds,
 keeping the newest per task, and then become one batch: each task's name, Board
 lane, what happened, its pull request, the first sentence of its completion
 report and how many loose ends it recorded. A task that is working again by
@@ -337,6 +340,67 @@ you.
 A task waiting for an answer at a prompt is never answered this way: the
 prompt may ask for permission, and a message to the task waits until you
 answer it anyway.
+
+### Following pull requests to the merge
+
+When a task Project chat created opens a pull request, **Babysit** (the eye
+button beside a pull request) turns on by itself. Until the merge it sends the
+task's agent what the pull request needs: failing checks, merge conflicts and
+review feedback. Untick **Babysit its pull requests**, in the chat's **⋯**
+menu, to turn this off for the project. **Babysit new pull requests
+automatically** (Settings → Agents, off by default) does the same for all other
+tasks and doesn't change this choice.
+
+- Only pull requests you opened qualify. Each one turns Babysit on once, so
+  turning it off on a task keeps it off. Pull requests opened before the app
+  had this choice, or while it was unticked, are left alone; turn Babysit on
+  there yourself. Unticking the choice leaves Babysit on where it already is.
+- **Whose comments are sent:** unresolved review threads and "changes
+  requested" reviews by people who, according to GitHub, can push to the
+  repository. Anyone can comment on a public repository, and the agent that
+  reads the text can run commands. So comments by bots, by everyone else and
+  by authors GitHub doesn't vouch for are never sent on their own. An
+  automation that uses an ordinary account with push access counts as a person,
+  because GitHub doesn't tell them apart. In a mixed thread only the trusted
+  comments go. **Address review** on the pull request still puts all of them
+  into the prompt box, for you to read first. In a repository you can't push to
+  yourself, that includes your own comments. Two things aren't sent and don't
+  count as open: comments in the pull request's general conversation, and the
+  summary of a review that doesn't request changes.
+- Each comment goes once. A thread goes again when a trusted person other than
+  the pull request's author adds to it. Replies from your own account don't
+  count, because agents reply from it too, but a new thread you start does.
+- Babysit reads the reviews every two minutes, or every half hour while checks
+  are running. While the agent works it doesn't, unless the task asked to be
+  finished. Failing checks and feedback that both wait go in one turn.
+- Feedback goes in at most three turns in a row. When reviewers then add more,
+  Babysit stops and says so. The count starts over once no trusted feedback is
+  open, or when you turn Babysit on again.
+- When the checks pass and no trusted feedback is open, the app tells you once
+  that the task can be merged, and Project chat gets a routine report. Both come
+  again only after a new commit or after new trusted feedback was settled. A
+  thread is open until someone resolves it on GitHub, even if the agent has
+  dealt with it; the **Threads** tab says "Review comments open" until then.
+  A pull request with more than 100 review threads never gets this notice.
+  Without Babysit, without checks, or while GitHub doesn't give the reviews, you
+  get it only if the task asked to be finished. The desktop notification "Checks
+  passed" is a different one: it covers every pull request and says nothing
+  about reviews.
+
+On the project page's **Threads** tab, **Landing** holds the tasks whose pull
+request moves on without you: its checks are running, Babysit is at work, or it
+waits for a review. While Babysit is on, a task whose agent works is here too,
+not under **Working**. What waits on you stays where you look for it. A task that
+can be merged is under **Ready for review**, and so is one whose agent has dealt
+with a review, since the app doesn't ask the reviewer to look again. Under
+**Failed** are the tasks that Babysit gave up on, and paused ones with failing
+checks. A prompt you left unsent also keeps Babysit from sending; the task stays
+under **Landing** then, and its line says so. Once Babysit has stopped because of
+reviews, it no longer reads them, so resolving the threads doesn't move the task
+out of **Failed**. Turning Babysit on again does, and so does a new commit or an
+approval the repository requires.
+
+Babysit posts nothing on GitHub, resolves no threads and never merges.
 
 ### Keeping Project chat running
 
@@ -481,3 +545,6 @@ The check runs at the schedule's times, at most hourly, and with **Run now**.
 - `src/components/board/`: lanes, rails and task status shared with the running-tasks
   board.
 - `electron/ipc/kanban.ts`: the main-process file access.
+- `src/lib/pr-feedback.ts`, `src/store/pr-follow-up.ts`: which review feedback
+  Babysit sends. `src/store/pr-auto-babysit.ts` turns Babysit on by itself, and
+  `src/store/pr-landing.ts` tells which pull requests move on without you.

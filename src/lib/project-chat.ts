@@ -17,6 +17,8 @@ export interface ProjectChatSettings {
   confirmTasks?: boolean;
   /** It answers a question that ends a task's turn when the answer is routine, and says so; off unless `true`. */
   answerTaskQuestions?: boolean;
+  /** Babysit turns on by itself for pull requests of the tasks it created; on unless `false`. */
+  babysitTasks?: boolean;
   /** The user hid the tray's offer to send task reports automatically. */
   autoSendHintHidden?: boolean;
   /** The user hid the tray's offer to keep Project chat running. */
@@ -38,6 +40,8 @@ const DEFAULTS: Readonly<Record<ProjectChatSetting, boolean>> = {
   confirmTasks: true,
   // Answering for the user is a judgement call it makes unseen, so the user opts in.
   answerTaskQuestions: false,
+  // It works through the user's own pull requests, and merging stays with the user.
+  babysitTasks: true,
   autoSendHintHidden: false,
   keepRunningHintHidden: false,
   confirmTasksHintHidden: false,

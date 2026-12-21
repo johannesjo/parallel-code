@@ -14,6 +14,7 @@ export type TaskReportEvent =
   | 'failed'
   | 'exited'
   | 'finish-request'
+  | 'pr-ready'
   | 'started'
   | 'dismissed'
   | 'handed-over'
@@ -26,6 +27,7 @@ const EVENTS: ReadonlySet<string> = new Set<TaskReportEvent>([
   'failed',
   'exited',
   'finish-request',
+  'pr-ready',
   'started',
   'dismissed',
   'handed-over',
@@ -216,6 +218,8 @@ function eventLine(report: TaskReport, options: TaskReportsOptions): string {
       return `${name}${lane}: its agent exited. Tell the user if its work looks unfinished.`;
     case 'finish-request':
       return `${name}${lane} asks to be finished; the user decides: nothing to do unless asked.`;
+    case 'pr-ready':
+      return `${name}${lane} can be merged now: its checks pass and no trusted reviewer is known to wait for a change. The app told the user, who merges it: nothing to do unless asked.`;
     case 'started':
       return `The user started ${name} from your proposal: follow up when it reports.`;
     case 'dismissed':
@@ -294,6 +298,8 @@ export function taskReportLabel(report: TaskReport): string {
       return `${name}: its agent exited`;
     case 'finish-request':
       return `${name} asks to be finished`;
+    case 'pr-ready':
+      return `${name} can be merged`;
     case 'started':
       return `You started ${name} from a proposal`;
     case 'dismissed':

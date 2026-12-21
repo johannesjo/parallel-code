@@ -15,7 +15,8 @@ import { getTaskChecks } from './check-suite-state';
 import { setStore, store } from './core';
 import { projectChatDecision } from './project-chat-decision';
 import { getPrChecks, type PrChecksState } from './pr-checks-state';
-import { taskPrs } from './task-prs';
+import { gaveUpOnFeedback, isBabysitFixing, landingLine } from './pr-landing';
+import { taskPrs, taskPrsReady } from './task-prs';
 import { taskWrapUp } from './task-wrap-up';
 import {
   getTaskOpenQuestion,
@@ -28,7 +29,14 @@ import type { Project, Task } from './types';
 type Visit = NonNullable<Project['projectChatVisit']>;
 type Marker = Visit[number];
 
-export const threadGroups = ['Decisions', 'Failed', 'Ready for review', 'Working', 'Idle'] as const;
+export const threadGroups = [
+  'Decisions',
+  'Failed',
+  'Ready for review',
+  'Landing',
+  'Working',
+  'Idle',
+] as const;
 type Group = (typeof threadGroups)[number];
 
 const fingerprint = (values: unknown) => diffFingerprint(JSON.stringify(values));
@@ -127,7 +135,8 @@ function evidence(task: Task, head: string | undefined) {
     // A nested repository has an independent history.
     const outdated = watchId === task.id && worktreeDiffersFromPr(task.id);
     const broken = checks.failing > 0 || checks.overall === 'failure';
-    (broken && !outdated ? failures : lines).push(
+    // Babysit has them fixed; they are the user's once it cannot.
+    (broken && !outdated && !isBabysitFixing(task) ? failures : lines).push(
       `${prefix}CI ${ciSummary(checks)}${outdated ? ' (different commit)' : ''}`,
     );
   }
@@ -173,8 +182,11 @@ function threadUpdate(task: Task, ownChat: boolean) {
   const checks = ownChat ? undefined : evidence(task, head);
   const finish = task.finishRequest;
   const working = state === 'active' || isTaskWorking(task.id);
+  const gaveUp = gaveUpOnFeedback(task);
   let group: Group = 'Idle';
   let detail = '';
+  // What moves the PR on, once nothing else says where the task belongs.
+  let landing = '';
   let event: string | undefined;
   if (flag || ask || state === 'needs_input') {
     group = 'Decisions';
@@ -201,7 +213,7 @@ function threadUpdate(task: Task, ownChat: boolean) {
         : leadChatState(task)?.error || hook?.detail || 'Agent failed';
     event = fingerprint([group, detail, hook?.updatedAt]);
   } else if (working) {
-    group = 'Working';
+    group = task.prBabysit ? 'Landing' : 'Working';
     if (!ownChat) event = 'working';
   } else {
     const reply = !ownChat && turnAgentReplies(task)[0];
@@ -213,11 +225,17 @@ function threadUpdate(task: Task, ownChat: boolean) {
     } else if (checks?.failed) {
       // The reply may predate the failure. Lead with the actual check instead.
       group = 'Failed';
+    } else if (gaveUp) {
+      group = 'Failed';
+      detail = 'Babysit stopped: reviewers still ask for changes';
     } else if (!checks?.done) {
-      if (
+      landing = landingLine(task);
+      if (landing) group = 'Landing';
+      else if (
         state === 'review' ||
         (git?.has_committed_changes && !git.has_uncommitted_changes) ||
-        (finish && finish.headSha === head)
+        (finish && finish.headSha === head) ||
+        taskPrsReady(task)
       )
         group = 'Ready for review';
       detail =
@@ -239,6 +257,8 @@ function threadUpdate(task: Task, ownChat: boolean) {
       task.landingState,
       finish?.requestedAt,
       checks?.key,
+      // Only when set, so an update does not make every saved thread look changed.
+      ...(gaveUp ? ['gave up'] : []),
     ]),
   };
   return {
@@ -246,6 +266,7 @@ function threadUpdate(task: Task, ownChat: boolean) {
     marker,
     group,
     detail: plainMarkdownLine(replyExcerpt(detail, 140)),
+    landing,
     checks: checks?.text,
     done: checks?.done,
     ownChat,
@@ -262,11 +283,17 @@ export function createThreadUpdates(tasks: Accessor<Task[]>, chatId?: string) {
         a.group === b.group &&
         a.done === b.done &&
         a.detail === b.detail &&
+        a.landing === b.landing &&
         a.checks === b.checks &&
         JSON.stringify(a.marker) === JSON.stringify(b.marker),
     });
     return update;
   });
+}
+
+/** Whether the agent works, under Working or, with Babysit on, under Landing. */
+function isWorking(row: ThreadUpdate): boolean {
+  return row.group === 'Working' || row.marker.event === 'working';
 }
 
 function changed(before: Marker | undefined, row: ThreadUpdate): boolean {
@@ -276,7 +303,9 @@ function changed(before: Marker | undefined, row: ThreadUpdate): boolean {
     !before ||
     before.result !== now.result ||
     (now.event !== 'working' &&
-      (!!now.event || (before.event === 'working' && row.group === 'Ready for review')) &&
+      (!!now.event ||
+        (before.event === 'working' &&
+          (row.group === 'Ready for review' || row.group === 'Landing'))) &&
       now.event !== before.event)
   );
 }
@@ -364,17 +393,16 @@ export function createProjectCatchUp(projectId: string, focused: Accessor<boolea
               ? 'New commits'
               : !before
                 ? 'New thread'
-                : before.event === 'working' && row.group !== 'Working'
+                : before.event === 'working' && !isWorking(row)
                   ? 'Turn finished'
                   : 'Task updated';
-            const explain =
-              !row.detail && (moved || row.group === 'Idle' || row.group === 'Working');
+            const explain = !row.detail && (moved || row.group === 'Idle' || isWorking(row));
             remaining.set(id, explain ? { ...row, detail: fallback } : row);
           } else if (
             first &&
             (row.marker.event === first.marker.event ||
-              first.group === 'Working' ||
-              (!first.marker.event && row.group === 'Working')) &&
+              isWorking(first) ||
+              (!first.marker.event && isWorking(row))) &&
             (row.group === first.group || row.marker.result === first.marker.result)
           ) {
             // Restarting agents can briefly look busy. Keep the same result

@@ -49,6 +49,12 @@ describe('restoreProjectChatSettings', () => {
     expect(restoreProjectChatSettings({ answerTaskQuestions: false })).toBeUndefined();
   });
 
+  it('babysits the pull requests of its tasks unless the user turned that off', () => {
+    expect(projectChatSettingOn(undefined, 'babysitTasks')).toBe(true);
+    expect(restoreProjectChatSettings({ babysitTasks: false })).toEqual({ babysitTasks: false });
+    expect(restoreProjectChatSettings({ babysitTasks: true })).toBeUndefined();
+  });
+
   it('reads nothing from a missing or malformed value', () => {
     for (const value of [undefined, null, 'closed', 1, [], [true], {}, { closed: false }])
       expect(restoreProjectChatSettings(value)).toBeUndefined();

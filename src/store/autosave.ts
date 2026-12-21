@@ -158,6 +158,7 @@ export function structuralSnapshot(): string {
           snoozedUntilCi: t.snoozedUntilCi,
           snoozedUntilTaskId: t.snoozedUntilTaskId,
           prBabysit: t.prBabysit,
+          prFollowUp: t.prFollowUp,
           autoBabysatPrs: t.autoBabysatPrs,
           agentSessionIds: t.agentSessionIds,
           savedAgentSessionIds: t.savedAgentSessionIds,

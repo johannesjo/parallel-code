@@ -9,6 +9,7 @@ import { agentThreads, openThread } from '../store/agent-threads';
 import { latestAgentMessage } from '../store/agent-message';
 import { setLibraryView } from '../store/library-page';
 import { taskPlanView } from '../store/task-plan';
+import { hasOpenFeedback } from '../store/pr-follow-up';
 import { createThreadUpdates, threadGroups, type ThreadUpdate } from '../store/project-catch-up';
 import { projectThreadId, threadReplacesPage } from '../store/project-thread-view';
 import type { Project, Task } from '../store/types';
@@ -41,7 +42,9 @@ export function threadLine(task: Task, state: CardTaskState): string {
     (reply.isReply ? plainMarkdownLine(firstLine(reply.text)) : '') ||
     activityLine(task).text;
   if (state === 'active' || state === 'idle') return said;
-  const label = stateLabel(task, state);
+  // GitHub may take the merge already, but the user hears so only once these are resolved.
+  const isReviewOpen = state === 'ready' && hasOpenFeedback(task);
+  const label = isReviewOpen ? 'Review comments open' : stateLabel(task, state);
   return said ? `${label} · ${said}` : label;
 }
 
@@ -123,9 +126,10 @@ function restoreFocusOnReturn(): void {
 
 function ThreadRow(props: { task: Task; update: ThreadUpdate }) {
   const line = createMemo(() => {
-    const { group, detail, checks } = props.update;
+    const { group, detail, landing, checks } = props.update;
     if (group === 'Decisions') return detail;
     if (group === 'Failed') return detail || checks || 'Failed';
+    if (landing) return landing;
     if (group === 'Idle' && props.update.done) return 'PR merged';
     return threadLine(props.task, cardTaskState(props.task));
   });
