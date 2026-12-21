@@ -94,7 +94,9 @@ export function FinishRequestCard(props: { task: Task }) {
   const waiting = () => view()?.kind === 'waiting';
   // Without motion, checks that take minutes look stuck.
   const working = () =>
-    !reworking() && (waiting() || view()?.kind === 'merging' || view()?.confirming === true);
+    !reworking() &&
+    !view()?.queued &&
+    (waiting() || view()?.kind === 'merging' || view()?.confirming === true);
   // A local merge waits only on verify. Beside the heading, as the status line is announced
   // and the details could wrap, moving the buttons once it goes.
   const verifyAge = () =>

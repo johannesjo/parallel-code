@@ -66,6 +66,11 @@ function channelOf(call: number): FakeChannel {
   return args.onOutput;
 }
 
+function startChannelOf(call: number): FakeChannel {
+  const args = mockInvoke.mock.calls[call]?.[1] as { onStart: FakeChannel };
+  return args.onStart;
+}
+
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
@@ -137,6 +142,43 @@ describe('runTaskVerification', () => {
     expect(getVerificationOutput('t1')).toBe('all good\n');
     expect(channelOf(0).dispose).toHaveBeenCalled();
     expect(mockSaveState).toHaveBeenCalled();
+  });
+
+  it('is queued until the runner starts it, then counts from that start', async () => {
+    let resolveRun: (run: VerificationRun) => void = () => {};
+    mockInvoke.mockReturnValueOnce(new Promise<VerificationRun>((r) => (resolveRun = r)));
+    const pending = runTaskVerification('t1');
+    await flush();
+    expect(store.tasks.t1.verificationRun).toMatchObject({ status: 'running', queued: true });
+    // In flight like a running one, so nothing starts a second run over it.
+    expect(isUserVerifyRunning('t1')).toBe(true);
+
+    const startedAt = '2099-01-01T00:00:00.000Z';
+    startChannelOf(0).onmessage?.(startedAt);
+    expect(store.tasks.t1.verificationRun).toMatchObject({ status: 'running', startedAt });
+    expect(store.tasks.t1.verificationRun?.queued).toBeUndefined();
+
+    resolveRun(finishedRun());
+    await pending;
+    expect(startChannelOf(0).dispose).toHaveBeenCalled();
+  });
+
+  it('records a run cancelled while queued as cancelled, no longer queued', async () => {
+    mockInvoke.mockResolvedValueOnce(finishedRun({ status: 'cancelled', exitCode: null }));
+    await runTaskVerification('t1');
+    expect(store.tasks.t1.verificationRun?.status).toBe('cancelled');
+    expect(store.tasks.t1.verificationRun?.queued).toBeUndefined();
+  });
+
+  it('ignores the start of a run a newer one replaced', async () => {
+    mockInvoke.mockReturnValue(new Promise<VerificationRun>(() => {}));
+    void runTaskVerification('t1');
+    await flush();
+    void runTaskVerification('t1');
+    await flush();
+    startChannelOf(0).onmessage?.('2099-01-01T00:00:00.000Z');
+    expect(store.tasks.t1.verificationRun?.queued).toBe(true);
+    mockInvoke.mockReset();
   });
 
   it('does nothing when the project has no verify command', async () => {

@@ -41,6 +41,9 @@ export interface VerifyRequest {
   container?: string;
   timeoutMs?: number;
   onOutput?: (chunk: string) => void;
+  /** Called once when the run gets its slot, with the `startedAt` its result will
+   *  carry. Never called for a run cancelled while it was queued. */
+  onStart?: (startedAt: string) => void;
 }
 
 export interface VerifyRunnerDeps {
@@ -311,6 +314,7 @@ async function execute(
   deps: SpawnDeps,
 ): Promise<VerificationRun> {
   const startedAt = new Date().toISOString();
+  request.onStart?.(startedAt);
   const snapshot = await snapshotGitState(request.worktreePath);
   if (
     request.expectedHeadSha !== undefined &&

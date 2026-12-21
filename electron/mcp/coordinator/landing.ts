@@ -201,7 +201,7 @@ export class CoordinatorLanding {
     container: string | undefined,
   ): Promise<void> {
     const pending = pendingVerificationRun(command);
-    this.syncVerificationRun(task, pending);
+    this.syncVerificationRun(task, { ...pending, queued: true });
     const run = await verificationRunner
       .start({
         key: task.id,
@@ -210,6 +210,7 @@ export class CoordinatorLanding {
         command,
         container,
         env: buildVerifyEnv({ taskId: task.id, branchName: task.branchName, worktreePath }),
+        onStart: (startedAt) => this.syncVerificationRun(task, { ...pending, startedAt }),
       })
       // A rejected start means the runner could not even spawn. Report it as an
       // error run so it escalates like any failure instead of leaving the task

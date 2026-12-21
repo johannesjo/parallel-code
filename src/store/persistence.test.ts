@@ -296,7 +296,7 @@ describe('landing state persistence', () => {
         projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
         lastProjectId: 'project-1',
         lastAgentId: null,
-        taskOrder: ['task-1', 'task-2'],
+        taskOrder: ['task-1', 'task-2', 'task-3'],
         collapsedTaskOrder: [],
         tasks: {
           'task-1': { ...persistedTask(def), verificationRun: finished },
@@ -304,6 +304,17 @@ describe('landing state persistence', () => {
             ...persistedTask(def),
             id: 'task-2',
             verificationRun: { ...finished, status: 'running', exitCode: null, finishedAt: null },
+          },
+          'task-3': {
+            ...persistedTask(def),
+            id: 'task-3',
+            verificationRun: {
+              ...finished,
+              status: 'running',
+              queued: true,
+              exitCode: null,
+              finishedAt: null,
+            },
           },
         },
         activeTaskId: 'task-1',
@@ -315,6 +326,7 @@ describe('landing state persistence', () => {
 
     expect(store.tasks['task-1'].verificationRun).toEqual(finished);
     expect(store.tasks['task-2'].verificationRun).toBeUndefined();
+    expect(store.tasks['task-3'].verificationRun).toBeUndefined();
   });
 });
 

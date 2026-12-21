@@ -127,6 +127,14 @@ export function readinessLine(input: ReadinessLineInput): ReadinessLine {
   const summary = summarizeVerificationRun(run, input.headSha);
   const sha = run.headSha ? shortSha(run.headSha) : '';
   switch (summary.kind) {
+    case 'queued':
+      return {
+        tone: 'neutral',
+        text: 'Verify queued',
+        command,
+        detail: 'waits for other checks to finish',
+        action: 'cancel',
+      };
     case 'running':
       return {
         tone: 'neutral',

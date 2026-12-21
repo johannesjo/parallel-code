@@ -1784,6 +1784,28 @@ describe('Coordinator land_self', () => {
       expect(syncedStatuses.slice(0, 2)).toEqual(['running', 'passed']);
     });
 
+    it('shows the run as queued until the runner starts it', async () => {
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      const startedAt = '2026-09-03T10:00:30.000Z';
+      mockVerifyStart.mockImplementationOnce(
+        async (request: { onStart?: (startedAt: string) => void }) => {
+          request.onStart?.(startedAt);
+          return passedRun;
+        },
+      );
+
+      await coordinator.landSelf('task-1', { verification, summary: 'done' });
+
+      const synced = mockNotifyRenderer.mock.calls
+        .filter(([channel]) => channel === 'mcp_task_state_sync')
+        .map(([, payload]) => (payload as { verificationRun?: object }).verificationRun)
+        .filter(Boolean);
+      expect(synced[0]).toMatchObject({ status: 'running', queued: true });
+      expect(synced[1]).toMatchObject({ status: 'running', startedAt });
+      expect(synced[1]).not.toHaveProperty('queued');
+      expect(synced[2]).toMatchObject({ status: 'passed' });
+    });
+
     /** Answers `merge-base --is-ancestor` with the given results in turn: false = base moved. */
     function mockBaseContained(...results: boolean[]) {
       const base = mockExecFile.getMockImplementation();

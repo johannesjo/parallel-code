@@ -178,6 +178,32 @@ it('shows that verify is at work and since when, until it ends', () => {
   expect(heading()).toBe('Ready to merge');
 });
 
+it('shows a queued verify as queued until it starts, and merges no sooner than a running one', () => {
+  setStore('projects', 0, 'verifyCommand', 'npm test');
+  setStore('tasks', 't1', 'verificationRun', {
+    command: 'npm test',
+    status: 'running',
+    queued: true,
+    startedAt: '2026-12-04T10:00:00.000Z',
+    headSha: null,
+    dirty: false,
+  } as never);
+  ask();
+  const heading = () => document.querySelector('.task-suggestion-label')?.textContent;
+  const status = () => document.querySelector('[role="status"]')?.textContent;
+  expect(status()).toBe('Verify queued');
+  // Nothing is at work yet, so no spinner and no start time.
+  expect(spinner()).toBeNull();
+  expect(heading()).toBe('Waiting to merge');
+  expect(button('Merge')).toBeUndefined();
+  expect(button('Merge when ready')).toBeDefined();
+  setStore('tasks', 't1', 'verificationRun', 'queued', undefined);
+  expect(status()).toBe('Verify running');
+  expect(spinner()).not.toBeNull();
+  expect(heading()).toContain('verify started');
+  expect(button('Merge when ready')).toBeDefined();
+});
+
 it('sends a request gone stale to the Finish dialog instead of merging', () => {
   ask();
   setStore('taskGitStatus', 't1', { head_sha: 'fff9999eee8888', refreshedAt: 2 } as never);

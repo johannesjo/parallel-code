@@ -109,6 +109,9 @@ export type VerificationRunStatus =
 export interface VerificationRun {
   command: string;
   status: VerificationRunStatus;
+  /** Set while a `running` run still waits for a free slot. A flag rather than a
+   *  status, so everything that treats a run as in flight covers it too. */
+  queued?: boolean;
   exitCode: number | null;
   /** HEAD sha when the run started; null outside a git checkout. */
   headSha: string | null;
