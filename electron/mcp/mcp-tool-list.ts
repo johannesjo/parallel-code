@@ -586,7 +586,7 @@ export const MEMORY_TOOLS: ToolDef[] = [
   {
     name: 'memory_read',
     description:
-      "Read the project's memory: the accepted project brief (goals, standing constraints and open decisions), decisions and facts. New tasks get them in their first prompt, in full or, once the memory is large, as one line per note with its id; pass those ids in ids to get the full text of the notes you need. Without ids, every note is returned; read them before proposing, so you do not repeat one. Entries whose cited files left the base branch are withheld; a note marks entries whose cited code changed since.",
+      "Read the project's memory: the accepted project brief (goals, standing constraints and open decisions), decisions and facts. New tasks get them in their first prompt, in full or, once the memory is large, as one line per note with its id; pass those ids in ids to get the full text of the notes you need. Without ids, every note is returned; read them before proposing, so you do not repeat one. Entries whose cited files left the base branch are withheld; a note marks entries whose cited code changed since, and your own proposals that still wait for the user.",
     inputSchema: {
       type: 'object',
       properties: {

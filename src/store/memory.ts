@@ -198,13 +198,17 @@ async function forgetRemembered(projectId: string, entryId: string): Promise<voi
  * Accepts proposals one at a time, as the Finish dialog does for the ticked
  * ones. Two proposals may replace the same entry: the first replaces it, and a
  * later one keeps only replacements that are still active instead of failing.
- * One that is no longer a proposal is skipped.
+ * One that is no longer a proposal is skipped. Returns the ids it accepted.
  */
-export async function acceptProposals(projectId: string, ids: readonly string[]): Promise<void> {
+export async function acceptProposals(
+  projectId: string,
+  ids: readonly string[],
+): Promise<string[]> {
   const project = store.projects.find((p) => p.id === projectId);
   if (!project) throw new Error('The project is no longer open.');
   const view = await invoke<MemoryView>(IPC.MemoryRead, { projectId, projectPath: project.path });
   const active = new Set(view.entries.filter((e) => e.status === 'active').map((e) => e.id));
+  const accepted: string[] = [];
   const failures: string[] = [];
   for (const id of ids) {
     const proposal = view.entries.find((e) => e.id === id);
@@ -221,9 +225,11 @@ export async function acceptProposals(projectId: string, ids: readonly string[])
       });
       for (const target of kept) active.delete(target);
       active.add(id);
+      accepted.push(id);
     } catch (error) {
       failures.push(errMessage(error));
     }
   }
   if (failures.length) throw new Error(failures.join(' '));
+  return accepted;
 }

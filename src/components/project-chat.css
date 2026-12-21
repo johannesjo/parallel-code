@@ -116,6 +116,11 @@
   max-height: min(30vh, 33cqh);
 }
 
+.project-chat-memory-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .project-chat-tray-list {
   margin: 4px 0 0;
   padding: 0;

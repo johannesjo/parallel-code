@@ -124,7 +124,7 @@ it('skips ticked proposals the user already decided on elsewhere, instead of fai
         : null,
     ),
   );
-  await expect(acceptProposals('proj', ['mem_a', 'mem_b', 'mem_c'])).resolves.toBeUndefined();
+  await expect(acceptProposals('proj', ['mem_a', 'mem_b', 'mem_c'])).resolves.toEqual(['mem_a']);
   const accepted = mockInvoke.mock.calls
     .filter(([channel]) => channel === IPC.MemoryChange)
     .map(([, args]) => (args as { change: { id: string } }).change.id);

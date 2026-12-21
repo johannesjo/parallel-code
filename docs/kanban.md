@@ -111,9 +111,12 @@ starts its CLI but sends nothing.
   prompt box. An unsent draft there is never replaced, and an open new-task
   draft has to be created or closed before the chat takes its place.
 - **Project brief** in the same menu opens the project's goals, standing
-  instructions and open decisions. Edit them in **Memory**. Suggestions from
-  agents only reach new tasks after you accept them. **Models and reasoning…**
-  sets the chat and strategist models for the next session.
+  instructions and open decisions. Edit them in **Memory**. **Models and
+  reasoning…** sets the chat and strategist models for the next session.
+- What the project's agents suggest to remember appears at the prompt box,
+  each with its full text and what it would replace. **Save** adds it to the
+  project memory, **Edit** opens it in **Memory** to change first, and
+  **Dismiss** drops it. Nothing reaches new tasks until you save it.
 - Project chat is asked to check existing work and reuse a matching task for
   follow-ups. Native chats link to open tasks from creation and follow-up
   calls. When a question has suggested answers, click one to draft a reply.

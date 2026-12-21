@@ -1,8 +1,5 @@
-import { batch, createSignal } from 'solid-js';
+import { createSignal } from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
-import { closeBoardChat } from '../store/board-chat';
-import { openLibrary } from '../store/library-page';
-import { closeProjectThread } from '../store/project-thread';
 import { confirm } from '../lib/dialog';
 import { projectChatSettingOn, type ProjectChatSetting } from '../lib/project-chat';
 import { triggerFocus } from '../store/focused-panel';
@@ -19,6 +16,8 @@ import {
   startFreshProjectChatWithHandover,
   writingHandover,
 } from '../store/project-chat-fresh-handover';
+import { openProjectTab } from '../store/project-tab';
+
 import type { Project } from '../store/types';
 import { MoreMenu, type MoreMenuItem } from './chat/MoreMenu';
 import { KebabIcon } from './icons';
@@ -80,12 +79,7 @@ export function ProjectChatMenu(props: { project: Project }) {
   const items = (): MoreMenuItem[] => [
     {
       label: 'Project brief',
-      run: () =>
-        batch(() => {
-          closeBoardChat();
-          openLibrary(props.project.id, 'overview');
-          closeProjectThread();
-        }),
+      run: () => openProjectTab(props.project.id, 'overview'),
     },
     {
       label: 'Plan a goal…',

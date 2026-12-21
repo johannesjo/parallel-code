@@ -48,7 +48,7 @@ export async function memoryView(root: string, context: MemoryProjectContext): P
   return { entries, staleness: await memoryStaleness(context.projectPath, base, entries), base };
 }
 
-/** Active entries an agent may see: proposed, superseded, archived and withheld ones never are. */
+/** The entries agents go by: proposed, superseded, archived and withheld ones never are. */
 export async function servedMemory(
   root: string,
   context: MemoryProjectContext,

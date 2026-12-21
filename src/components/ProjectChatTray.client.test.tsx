@@ -39,7 +39,12 @@ function button(name: string): HTMLButtonElement {
   return found;
 }
 
+/** The main process, asked only for the project memory, which holds nothing yet. */
+const emptyMemory = async (channel: string) =>
+  channel === IPC.MemoryRead ? { entries: [], staleness: {} } : undefined;
+
 beforeEach(() => {
+  vi.mocked(invoke).mockImplementation(emptyMemory);
   host = document.createElement('div');
   document.body.appendChild(host);
   setStore(
@@ -143,7 +148,6 @@ function chatAgent(status: 'running' | 'exited'): void {
 
 function nativeChat(id: string) {
   vi.useFakeTimers();
-  vi.mocked(invoke).mockResolvedValue(undefined);
   const taskId = 'kanban-agent-proj';
   chatAgent('running');
   setStore('tasks', taskId, { mainAgentView: 'chat' });
@@ -289,7 +293,8 @@ it('inserts a suggested answer as a draft without sending or replacing other inp
   button('API').click();
   expect(store.tasks[id].prefillPrompt).toBe('API');
   expect(button('Docs').disabled).toBe(true);
-  expect(invoke).not.toHaveBeenCalled();
+  // The tray reads the project memory when it opens; nothing else goes out.
+  expect(vi.mocked(invoke).mock.calls.map(([channel]) => channel)).toEqual([IPC.MemoryRead]);
 });
 
 it('offers to keep Project chat running while the outbox waits for it to start', () => {
