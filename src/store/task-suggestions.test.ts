@@ -27,8 +27,8 @@ import {
   pickSuggestionModel,
   startTaskSuggestion,
 } from './task-suggestions';
-import { buildTaskAgentArgs } from '../lib/agent-args';
 import { TASK_SUGGESTION_LIMITS } from '../../electron/shared/task-suggestion';
+import { buildTaskAgentArgs } from '../lib/agent-args';
 
 const input = {
   title: 'Fix stale README badge',
@@ -244,6 +244,37 @@ describe('startTaskSuggestion', () => {
     setStore('agents', 'agent-1', 'def', { command, extra_args: [bypass, '--debug'] });
     await startTaskSuggestion('t1', suggest());
     expect(launchArgs()).toEqual(['--debug', bypass]);
+  });
+
+  // Those flags come last on the command line: Claude lets the last model win, Codex
+  // refuses to start with two.
+  describe('from a pane with a model typed into "Resume with flags…"', () => {
+    it('starts Claude with only the model and level picked on the card', async () => {
+      setStore('agents', 'agent-1', 'def', {
+        extra_args: ['--model', 'sonnet', '--effort=max', '--chrome'],
+      });
+      const id = suggest();
+      pickSuggestionModel('t1', id, { model: 'haiku', effort: 'low' });
+      await startTaskSuggestion('t1', id);
+      expect(launchArgs()).toEqual(['--model', 'haiku', '--effort', 'low', '--chrome']);
+    });
+
+    it('starts Codex with only the model picked on the card', async () => {
+      setStore('agents', 'agent-1', 'def', { command: 'codex', extra_args: ['-m', 'old'] });
+      const id = suggest();
+      pickSuggestionModel('t1', id, { model: 'gpt-x', effort: '' });
+      await startTaskSuggestion('t1', id);
+      expect(launchArgs()).toEqual(['--model', 'gpt-x']);
+    });
+
+    it('starts with the agent’s own model when the card is left on "Default model"', async () => {
+      setStore('agents', 'agent-1', 'def', {
+        args: ['--model', 'opus'],
+        extra_args: ['--model', 'sonnet', '--chrome'],
+      });
+      await startTaskSuggestion('t1', suggest());
+      expect(launchArgs()).toEqual(['--model', 'opus', '--chrome']);
+    });
   });
 
   it('keeps the card when creation fails', async () => {

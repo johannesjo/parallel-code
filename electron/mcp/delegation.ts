@@ -1550,6 +1550,7 @@ export class DelegationService {
       ...(origin ? { origin } : {}),
       sender: this.peer(caller),
       recipient: this.peer(target),
+      ...(chatForSession(target.agentId) ? { toChat: true } : {}),
       prompt,
       createdAt: new Date().toISOString(),
       state: 'waiting',
@@ -1560,7 +1561,7 @@ export class DelegationService {
     this.messageRequests.set(caller.sessionInstanceId, requests);
     this.messageRequestCount++;
     this.messageChanged(message);
-    if (chatForSession(target.agentId)) this.scheduleChatDelivery();
+    if (message.toChat) this.scheduleChatDelivery();
     return this.receipt(message);
   }
 
@@ -1572,6 +1573,8 @@ export class DelegationService {
   private scheduleChatDelivery(): void {
     if (this.chatDeliveryTimer) return;
     const tick = () => {
+      // Nothing else reports that a chat ended; its messages would keep their last reason.
+      this.expireMessages();
       const waiting = [...this.messages.values()].filter(
         (m) => m.state === 'waiting' && chatForSession(m.recipient.agentId),
       );
@@ -1680,7 +1683,11 @@ export class DelegationService {
         entry.recipient.agentId === agentId &&
         this.heldReason(entry) === undefined,
     );
-    if (first !== message) return;
+    if (first !== message) {
+      // All messages to a chat are tried, so one behind the first drops a hold that ended.
+      if (message.toChat) this.setWaitingReason(message, undefined);
+      return;
+    }
     const coordinator = this.options.currentCoordinator();
     if (coordinator?.hasPendingPrompt(taskId)) {
       this.readyMessages.delete(message.deliveryId);

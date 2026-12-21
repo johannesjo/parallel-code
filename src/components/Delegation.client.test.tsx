@@ -534,6 +534,40 @@ it('opens a queued handoff and says why it is still waiting', async () => {
   expect(host.textContent).toContain('Waiting for the recipient to be ready');
 });
 
+// Neither recipient is in this store: a chat's session never is, a terminal's only once it ended.
+it.each([
+  { recipient: 'a busy chat', toChat: true, shown: 'Recipient is working' },
+  { recipient: 'an ended terminal', toChat: undefined, shown: 'Recipient session ended' },
+])('says why a message waits for $recipient', async ({ toChat, shown }) => {
+  const session = {
+    agentId: 'a-session-this-store-does-not-know',
+    sessionInstanceId: 'exact-instance',
+    taskId: 'parent',
+    name: 'Parent',
+    projectId: 'project',
+    projectName: 'Project',
+    agentLabel: 'Claude',
+    branchName: 'task/parent',
+    status: 'running',
+  };
+  state.messages = [
+    {
+      deliveryId: 'peer-message',
+      sender: { ...session, agentId: 'sender', taskId: 'other' },
+      recipient: session,
+      prompt: 'Please inspect this patch',
+      state: 'waiting',
+      reason: 'Recipient is working',
+      createdAt: new Date().toISOString(),
+      toChat,
+    },
+  ];
+  dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
+  await vi.waitFor(() => expect(host.textContent).toContain('Please inspect this patch'));
+  const lines = [...host.querySelectorAll('article .delegation-message-meta')];
+  expect(lines.map((line) => line.textContent)).toContain(shown);
+});
+
 it('drops the typing reason once the typing hold ends', async () => {
   vi.useFakeTimers();
   const session = {

@@ -38,14 +38,14 @@ export function launchAgentDef(task: Pick<Task, 'id' | 'projectId'>, def: AgentD
 
 /**
  * The agent def a task that `creator` asks for starts with: the creator's own. A model
- * or level added to Project chat's pane through "Resume with flags…" is for the chat
- * alone: extra flags come last, so in its tasks they would beat the agent's own model
+ * or level added to the creator's pane through "Resume with flags…" is for that pane
+ * alone: extra flags come last, so in the new task they would beat the agent's own model
  * and one chosen for the task.
  */
-export function newTaskAgentDef(creator: Pick<Task, 'id' | 'agentIds'>): AgentDef | undefined {
+export function newTaskAgentDef(creator: Pick<Task, 'agentIds'>): AgentDef | undefined {
   const agentId = creator.agentIds[0];
   const def = agentId ? store.agents[agentId]?.def : undefined;
-  return def && isKanbanAgentTaskId(creator.id) ? withoutExtraModelArgs(def) : def;
+  return def && withoutExtraModelArgs(def);
 }
 
 /** Project chat's front desk choice for this agent; undefined for other tasks and agents. */

@@ -66,6 +66,56 @@ describe('buildTaskAgentArgs with pane flags', () => {
       '--chrome',
     ]);
   });
+
+  it('lets a model typed for a Claude pane win by coming last', () => {
+    const def = {
+      ...claudeAgent,
+      args: ['--model', 'opus'],
+      resume_args: ['--continue', '--model', 'opus'],
+      extra_args: ['--model', 'sonnet'],
+    };
+    expect(modelInArgs(buildTaskAgentArgs(def, {}, false))).toBe('sonnet');
+    expect(modelInArgs(buildTaskAgentArgs(def, {}, true))).toBe('sonnet');
+  });
+
+  // Codex refuses to start with two model flags.
+  it('launches Codex with only the model typed for its pane', () => {
+    const def = {
+      ...codexAgent,
+      args: ['--model', 'gpt-own', '--search'],
+      resume_args: ['resume', '--last', '--model=gpt-own'],
+      extra_args: ['-m', 'gpt-typed'],
+    };
+    expect(buildTaskAgentArgs(def, {}, false)).toEqual(['--search', '-m', 'gpt-typed']);
+    expect(buildTaskAgentArgs(def, {}, true)).toEqual(['resume', '--last', '-m', 'gpt-typed']);
+    expect(buildTaskAgentArgs(def, {}, true, undefined, SESSION)).toEqual([
+      'resume',
+      SESSION,
+      '-m',
+      'gpt-typed',
+    ]);
+  });
+
+  it('continues a Codex chat in the terminal with only the model typed for its pane', () => {
+    const task = {
+      agentIds: ['primary'],
+      codexChatHandoff: { threadId: 'thread', model: 'gpt-chat', reasoningEffort: 'high' },
+    };
+    const def = { ...codexAgent, extra_args: ['--model', 'gpt-typed'] };
+    expect(buildTaskAgentArgs(def, task, true, 'primary')).toEqual([
+      'resume',
+      'thread',
+      '-c',
+      'model_reasoning_effort="high"',
+      '--model',
+      'gpt-typed',
+    ]);
+  });
+
+  it("keeps Codex's own model when only other flags were typed", () => {
+    const def = { ...codexAgent, args: ['--model', 'gpt-own'], extra_args: ['--search'] };
+    expect(buildTaskAgentArgs(def, {}, false)).toEqual(['--model', 'gpt-own', '--search']);
+  });
 });
 
 describe('buildTaskAgentArgs with extra folders', () => {

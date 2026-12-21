@@ -12,6 +12,7 @@ import {
   parseRememberedNote,
   selectMemoryEntries,
   utf8Bytes,
+  type MemoryEntry,
   type MemoryKind,
 } from '../shared/memory.js';
 import {
@@ -53,6 +54,28 @@ function promptEntry(day: number, kind: MemoryKind, text: string) {
 
 /** Text of exactly `bytes` UTF-8 bytes, starting with `label`. */
 const sized = (label: string, bytes: number) => `${label} ${'x'.repeat(bytes - label.length - 1)}`;
+
+/** How many entries of the longest text active memory holds. */
+const FULL = Math.floor(MEMORY_LIMITS.activeBytes / MEMORY_LIMITS.text);
+
+/**
+ * Writes a memory file with room for one more entry of the longest text. In one
+ * write, because each `add` waits for the disk: over a hundred of them time out
+ * on a busy machine.
+ */
+async function writeNearlyFullMemory(): Promise<void> {
+  const entries = Array.from(
+    { length: FULL - 1 },
+    (_, i): MemoryEntry => ({
+      ...promptEntry(i, 'fact', sized(`${i}`, MEMORY_LIMITS.text)),
+      status: 'active',
+      source: { kind: 'user' },
+    }),
+  );
+  const dir = path.join(root, 'projects', 'proj');
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, 'memory.json'), JSON.stringify({ version: 1, entries }));
+}
 
 describe('memory in first prompts', () => {
   it('carries every entry in full within the prompt budget', () => {
@@ -456,11 +479,10 @@ describe('proposals and review', () => {
   });
 
   it('restores nothing that would overfill active memory', async () => {
-    const text = 'x'.repeat(MEMORY_LIMITS.text);
-    const archived = await add(`old ${text}`.slice(0, MEMORY_LIMITS.text));
+    await writeNearlyFullMemory();
+    const archived = await add(sized('old', MEMORY_LIMITS.text));
     await changeMemory(root, 'proj', { action: 'archive', id: archived?.id ?? '' }, undefined);
-    const fit = Math.floor(MEMORY_LIMITS.activeBytes / MEMORY_LIMITS.text);
-    for (let i = 0; i < fit; i++) await add(`${i}${text}`.slice(0, MEMORY_LIMITS.text));
+    await add(sized('last', MEMORY_LIMITS.text));
     await expect(
       changeMemory(root, 'proj', { action: 'restore', id: archived?.id ?? '' }, undefined),
     ).rejects.toThrow('Archive an entry first');
@@ -522,11 +544,10 @@ describe('proposals and review', () => {
   });
 
   it('asks the user to archive first once active memory is full', async () => {
-    const text = 'x'.repeat(MEMORY_LIMITS.text);
-    const fit = Math.floor(MEMORY_LIMITS.activeBytes / MEMORY_LIMITS.text);
-    for (let i = 0; i < fit; i++) await add(`${i}${text}`.slice(0, MEMORY_LIMITS.text));
-    await expect(add(text)).rejects.toThrow('Archive an entry first');
-    expect(countMemory(await readMemory(root, 'proj')).active).toBe(fit);
+    await writeNearlyFullMemory();
+    await add(sized('last', MEMORY_LIMITS.text));
+    await expect(add('x'.repeat(MEMORY_LIMITS.text))).rejects.toThrow('Archive an entry first');
+    expect(countMemory(await readMemory(root, 'proj')).active).toBe(FULL);
   });
 
   it('refuses invalid project ids before touching the disk', async () => {
