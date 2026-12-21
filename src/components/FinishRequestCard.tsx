@@ -2,6 +2,7 @@ import './TaskSuggestionCards.css';
 import { createSignal, Show } from 'solid-js';
 import { store } from '../store/core';
 import {
+  finishClock,
   finishRequest,
   finishRuntime,
   finishView,
@@ -17,6 +18,7 @@ import { sendPrompt } from '../store/tasks';
 import type { Task } from '../store/types';
 import { buildMergeConflictPrompt } from '../lib/github-prompts';
 import { errMessage } from '../lib/log';
+import { ago } from '../lib/readiness-line';
 import { parseGitHubUrl } from '../lib/github-url';
 import { LinkBadge } from './board/TaskStatus';
 import { mergeFinishRequest } from './finish-request-merge';
@@ -90,6 +92,15 @@ export function FinishRequestCard(props: { task: Task }) {
     reworking() || conflicted() || ['blocked', 'stale', 'failed'].includes(view()?.kind ?? '');
   // While checks run, the click approves merging once they pass, as GitHub's auto-merge does.
   const waiting = () => view()?.kind === 'waiting';
+  // Without motion, checks that take minutes look stuck.
+  const working = () =>
+    !reworking() && (waiting() || view()?.kind === 'merging' || view()?.confirming === true);
+  // A local merge waits only on verify. Beside the heading, as the status line is announced
+  // and the details could wrap, moving the buttons once it goes.
+  const verifyAge = () =>
+    working() && waiting() && !view()?.prNumber
+      ? ago(props.task.verificationRun?.startedAt, finishClock())
+      : '';
   // A running merge stays unclickable even when its agent works again.
   const enabled = () =>
     view()?.kind !== 'merging' &&
@@ -161,7 +172,10 @@ export function FinishRequestCard(props: { task: Task }) {
           >
             {/* Only the status sits beside the buttons; what follows has the card's full width. */}
             <div class="finish-request-head">
-              <div class="task-suggestion-label">{heading()}</div>
+              <div class="task-suggestion-label">
+                {heading()}
+                <Show when={verifyAge()}>{(age) => <> · verify started {age()}</>}</Show>
+              </div>
               <Show when={mergePr()}>
                 {(pr) => <LinkBadge url={pr().url} kind="pr" text={`PR #${pr().number}`} />}
               </Show>
@@ -172,6 +186,9 @@ export function FinishRequestCard(props: { task: Task }) {
                 }}
                 role="status"
               >
+                <Show when={working()}>
+                  <span class="inline-spinner finish-request-spinner" aria-hidden="true" />
+                </Show>
                 <Show when={reworking()} fallback={view()?.text}>
                   {agentName()} is working on this task again; it asks to finish again when done
                 </Show>

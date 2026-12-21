@@ -160,6 +160,11 @@
   }
 }
 
+.finish-request-spinner {
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+
 /* Conflicts block the merge: the one urgent line on the card. */
 .task-suggestion .finish-request-conflict {
   color: var(--error);
