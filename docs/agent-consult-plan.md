@@ -21,7 +21,7 @@ An agent running in Parallel Code asks another agent a question, carries on or e
 - **Consults that write.** A consult never changes the caller's worktree. Work that changes code goes to a child task in its own worktree or to a **Second opinion** pane (`docs/agent-handoff-plan.md`).
 - **Agents beyond Claude and Codex.** `docs/acp-chat-spike.md` says "Not now" to ACP.
 - **Automatic loops.** A consulted agent cannot consult, and nothing consults on a schedule or from a hook.
-- **In the first version:** follow-up questions in the same session, **Open as pane**, chat-view callers, coordinator-mode parents and Docker tasks. Each has a blocker, described below.
+- **In the first version:** follow-up questions in the same session, **Open as pane**, chat-view callers, coordinator-mode parents and Docker tasks. Each has a blocker, described below. Chat-view callers were added on 2026-12-09; see **Phase 1 as built**.
 
 ## Prior art
 
@@ -52,7 +52,7 @@ An agent running in Parallel Code asks another agent a question, carries on or e
   - Without bracketed paste, every newline in typed text becomes a space (`electron/ipc/pty.ts:1133-1135`).
   - The delivery primitives underneath are reusable: `getAgentPromptReadiness`, `getAgentInputBlocker`, `writeAgentPrompt` and the renderer's `composerInputBlocker`.
 - **Resuming panes by recency.** Claude and Codex panes resume `--continue` / `resume --last`, the most recent session in the directory (`electron/ipc/agents.ts:25, 52`; `electron/shared/session-resume.ts:5-9`). Only Claude can pin a session id. A Codex session saved by a consult in the caller's worktree would become the session the next Codex pane restart resumes.
-- **Chat-view agents** register a canvas agent with no session and no PTY (`electron/ipc/register.ts:593-616`), so terminal delivery cannot reach them.
+- **Chat-view agents** registered a canvas agent with no session and no PTY (`electron/ipc/register.ts`) when this was planned, so terminal delivery could not reach them. **Cleared on 2026-12-09:** the notice now goes to the chat as a message; see **Phase 1 as built**.
 - **What the main process knows.** It knows only the caller's own agent command and env file (`electron/shared/delegation-types.ts:40-42`). Other agents' env files live in the renderer (`src/store/delegation.ts:82`).
 
 ## Design
@@ -74,7 +74,7 @@ consult_cancel { consultId } → { state }
 - **`includeDiff`** adds the task's branch diff to the prompt (`getWorktreeDiff`, size-capped). The consulted agent also reads the live worktree, so it sees uncommitted changes either way.
 - **`files`** lists paths for the consulted agent to start with. They are checked with `validateDocumentPath` plus the symlink check in `documentFilePath` (`runs.ts:63-72, 213-218`). They only go into the prompt, so this is hygiene, not a boundary.
 - **`consult_result` and `consult_cancel` authorise by task.** Any agent in the caller's task may read its consults, including after its session restarts.
-- **Who gets the tools:** worktree and direct tasks with canvas MCP, top-level and child. Not coordinator-mode parents, chat-view agents or Docker tasks. The tool list is fixed when a session launches, so turning the setting on needs a restart and resume of open sessions, as `canCreate` does. The setting says so.
+- **Who gets the tools:** worktree and direct tasks with canvas MCP, top-level and child. In the first version, not coordinator-mode parents, chat-view agents or Docker tasks; chat-view agents have had them since 2026-12-09. The tool list is fixed when a session launches, so turning the setting on needs a restart and resume of open sessions, as `canCreate` does. The setting says so.
 
 ### Consult service (main process)
 
@@ -171,11 +171,12 @@ A small queue of its own in the consult service, not peer messages:
 - A Codex consult answers with Codex's final message only; its earlier progress notes are dropped. A failed Claude run whose whole output is one line, with nothing on stderr, reports that line as the reason, since Claude prints login errors there. A timed-out Codex consult keeps no partial text.
 - Codex consults are refused on Windows until its read-only sandbox is checked there.
 - Archiving a task does not cancel its consults: a running one finishes, its notice is dropped, and the answer stays in the strip.
-- Gaps: a coordinator child's own main pane and chat-view sessions don't get the consult tools yet, and the opt-in real-CLI smoke test is not written.
+- Chat-view sessions were a gap at first. Since 2026-12-09, Claude Code and Codex chats both get the consult tools by the same rule as terminals: the setting is on, or the chat is Project chat. The notice is sent to the chat as a message once the chat is idle with no open question or approval, and the agent reads the answer with `consult_result`, as in a terminal.
+- Gaps: a coordinator child's own main pane doesn't get the consult tools yet, and the opt-in real-CLI smoke test is not written.
 
 **Phase 2:** follow-up questions in the same session, a streamed log, **Open as pane**. Each needs saved sessions, so each waits on pinned resume ids for both CLIs, and on checking stdin with resume.
 
-**Phase 3, when needed:** chat-view callers (delivery through the chat adapter), coordinator-mode parents, consults started by the user from the UI, consult status on the phone, more agents through ACP.
+**Phase 3, when needed:** chat-view callers (delivery through the chat adapter; done 2026-12-09), coordinator-mode parents, consults started by the user from the UI, consult status on the phone, more agents through ACP.
 
 ## Open questions
 
