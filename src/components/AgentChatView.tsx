@@ -596,11 +596,19 @@ export function AgentChatView(props: {
         <div role="alert" class="codex-chat-error">
           {error() || state()?.error || 'Disconnected.'}
           <Show when={error() || state()?.status === 'closed'}>
-            <button class="btn-with-icon" disabled={!!connecting()} onClick={() => void connect()}>
-              <SyncIcon size={12} />
-              Reconnect
-            </button>
-            <p>If sign-in is needed, use {agentName()}’s login flow in Terminal, then reconnect.</p>
+            <div class="codex-chat-reconnect">
+              <button
+                class="btn-with-icon"
+                disabled={!!connecting()}
+                onClick={() => void connect()}
+              >
+                <SyncIcon size={12} />
+                Reconnect
+              </button>
+              <p>
+                If sign-in is needed, use {agentName()}’s login flow in Terminal, then reconnect.
+              </p>
+            </div>
           </Show>
         </div>
       </Show>
