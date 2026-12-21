@@ -1,7 +1,7 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKeepAwake, readKeepAwakeSetting, writeKeepAwakeSetting } from './keep-awake.js';
 
 function mockBlocker() {
@@ -74,20 +74,28 @@ describe('createKeepAwake', () => {
 });
 
 describe('keep-awake setting file', () => {
-  const dir = () => mkdtempSync(join(tmpdir(), 'keep-awake-'));
+  let dir: string;
+  let file: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'keep-awake-'));
+    file = join(dir, 'keep-awake.json');
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
 
   it('is off when no file exists', () => {
-    expect(readKeepAwakeSetting(join(dir(), 'keep-awake.json'))).toBe(false);
+    expect(readKeepAwakeSetting(file)).toBe(false);
   });
 
   it('is off when the file is unreadable JSON', () => {
-    const file = join(dir(), 'keep-awake.json');
     writeFileSync(file, '{not json');
     expect(readKeepAwakeSetting(file)).toBe(false);
   });
 
   it('round-trips the saved value', () => {
-    const file = join(dir(), 'keep-awake.json');
     writeKeepAwakeSetting(file, true);
     expect(readKeepAwakeSetting(file)).toBe(true);
     writeKeepAwakeSetting(file, false);

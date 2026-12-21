@@ -1,7 +1,7 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, args?: unknown) => unknown>(),
@@ -58,6 +58,10 @@ beforeEach(() => {
   mocks.start.mockClear();
   mocks.stop.mockClear();
   mocks.dir = mkdtempSync(join(tmpdir(), 'keep-awake-register-'));
+});
+
+afterEach(() => {
+  rmSync(mocks.dir, { recursive: true, force: true });
 });
 
 describe('keep-awake wiring', () => {
