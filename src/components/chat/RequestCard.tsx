@@ -116,9 +116,11 @@ export function RequestCard(props: {
       (autoFocus) => {
         if (!autoFocus || modalOpen()) return;
         const active = getDeepActiveElement();
-        // Focus elsewhere in the app (a dialog, another panel) belongs to that place.
-        if (active && active !== document.body && !card?.closest('.chat-ui')?.contains(active))
-          return;
+        const inChat =
+          card?.closest('.chat-ui')?.contains(active) && !active?.closest('.chat-cards');
+        // Focus elsewhere in the app (a dialog, another panel, a card the host shows in the
+        // chat) belongs to that place.
+        if (active && active !== document.body && !inChat) return;
         // Never pull the caret out of a half-written message — Enter there means "send
         // my message" — and never re-grab focus this card already holds.
         if (card?.contains(active) || holdsUnsentText(active)) return;

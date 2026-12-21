@@ -70,6 +70,7 @@ import { TaskAttentionBadges, TaskRoutineBadges } from './TaskHeaderBadges';
 import { TaskBranchAdoptionBanner } from './TaskBranchAdoptionBanner';
 import { ConsultStrip } from './ConsultStrip';
 import { TaskSuperProductivityBanner } from './TaskSuperProductivityBanner';
+import { CardsAbovePrompt } from './CardsAbovePrompt';
 import { TaskSuggestionCards } from './TaskSuggestionCards';
 import { VisualizationOfferCard } from './VisualizationOfferCard';
 import { FinishRequestCard } from './FinishRequestCard';
@@ -824,7 +825,8 @@ function TaskPanelBody(props: TaskPanelProps) {
   // <Show> branch), so when the user crosses the split threshold the DOM is
   // reparented instead of destroyed+recreated. That avoids the expensive
   // xterm.js teardown/reinit and scrollback replay on every layout flip.
-  // Suggested tasks sit under the terminal, next to the agent that proposed them.
+  // The agent's cards sit under its terminal, or above the prompt box of its chat.
+  const [cardsPlace, setCardsPlace] = createSignal<HTMLElement>();
   let aiTerminalNode: HTMLDivElement | undefined;
   let aiTerminalHome: HTMLDivElement | undefined;
   // The document workspace can borrow the terminal node; the slot is where it
@@ -859,11 +861,14 @@ function TaskPanelBody(props: TaskPanelProps) {
           onSelectAgent={setActiveAgent}
           promptHandle={promptHandle}
           onTranscriptMarksReady={handleTranscriptMarks}
+          onCardsPlace={setCardsPlace}
         />
       </div>
-      <TaskSuggestionCards task={props.task} />
-      <VisualizationOfferCard task={props.task} />
-      <FinishRequestCard task={props.task} />
+      <CardsAbovePrompt chatPlace={cardsPlace()}>
+        <TaskSuggestionCards task={props.task} />
+        <VisualizationOfferCard task={props.task} />
+        <FinishRequestCard task={props.task} />
+      </CardsAbovePrompt>
     </div>
   );
   const aiTerminalSlot = (

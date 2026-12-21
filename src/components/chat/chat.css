@@ -324,9 +324,9 @@
   color: var(--fg);
 }
 .chat-transcript a:focus-visible,
-.chat-ui button:focus-visible,
+.chat-ui button:where(:not(.chat-cards *)):focus-visible,
 .chat-ui .chat-linked-image:focus-visible,
-.chat-ui summary:focus-visible,
+.chat-ui summary:where(:not(.chat-cards *)):focus-visible,
 .chat-ui input:focus-visible,
 .chat-ui select:focus-visible {
   outline: 2px solid var(--border-focus);
@@ -643,7 +643,7 @@
 .chat-request:focus-within .chat-request-hint {
   visibility: visible;
 }
-.chat-ui button:disabled {
+.chat-ui button:where(:not(.chat-cards *)):disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -889,7 +889,7 @@
   font-size: 11px;
   font-weight: 600;
 }
-.chat-ui button {
+.chat-ui button:where(:not(.chat-cards *)) {
   font: inherit;
 }
 .chat-toolbar,
@@ -927,7 +927,7 @@
   justify-content: center;
   gap: 6px;
 }
-.chat-ui button:enabled:hover {
+.chat-ui button:where(:not(.chat-cards *)):enabled:hover {
   background-color: var(--chat-surface-strong);
   color: var(--fg);
 }
@@ -1507,6 +1507,22 @@
   color: var(--fg);
   font-weight: 600;
   cursor: pointer;
+}
+/* The conversation and, under it, the host's cards: they take their room from the
+   conversation alone, so the prompt box below stays where it is. */
+.chat-log {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* The cards look as they do outside the chat: its rules for every button leave them out. */
+.chat-cards {
+  /* However many cards wait, part of the conversation stays in sight. */
+  max-height: 75%;
+  overflow-y: auto;
+  /* Half of the pane, as beside a terminal; a percentage here is a share of the cards. */
+  --card-section-cap: 50cqh;
 }
 .chat-scroll-container {
   position: relative;

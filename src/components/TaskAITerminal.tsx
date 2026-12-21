@@ -95,6 +95,9 @@ interface TaskAITerminalProps {
   onReview?: (path?: string, line?: number) => void;
   /** Opens the tour the agent published through `tour_publish`. */
   onOpenTour?: () => void;
+  /** Reports where the lead agent's chat takes cards above its prompt box; undefined while
+   *  that chat is not on show. */
+  onCardsPlace?: (place: HTMLElement | undefined) => void;
 }
 
 export function TaskAITerminal(props: TaskAITerminalProps) {
@@ -222,6 +225,11 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
     props.task.agentIds.includes(props.selectedAgentId)
       ? props.selectedAgentId
       : (props.task.agentIds[0] ?? '');
+
+  const [chatCardsPlace, setChatCardsPlace] = createSignal<HTMLElement>();
+  // Behind another agent's tab, the chat would hide the cards with it.
+  const chatOnShow = () => !tabsMode() || visibleAgentId() === firstAgentId();
+  createEffect(() => props.onCardsPlace?.(chatOnShow() ? chatCardsPlace() : undefined));
 
   // In tabs mode only the selected pane is shown; the others stay mounted but
   // hidden (visibility:hidden) so their pty sessions and scrollback survive the
@@ -583,6 +591,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                 }
                 onReview={props.onReview}
                 onOpenTour={props.onOpenTour}
+                onCardsPlace={setChatCardsPlace}
                 onSendSelection={
                   canHandoff(agentId) && !handoff()
                     ? (selection, recipientAgentId) =>
@@ -752,6 +761,7 @@ function AgentTerminalPane(props: {
   task: Task;
   onReview?: (path?: string, line?: number) => void;
   onOpenTour?: () => void;
+  onCardsPlace: (place: HTMLElement | undefined) => void;
   agentId: string;
   canClose: boolean;
   /** When true the pane is one of several stacked tabs (only `visible` shown). */
@@ -927,6 +937,7 @@ function AgentTerminalPane(props: {
               <AgentChatView
                 onReview={props.onReview}
                 onOpenTour={props.onOpenTour}
+                onCardsPlace={props.onCardsPlace}
                 onOpenInSidePanel={props.onOpenInSidePanel}
                 changes={props.changes}
                 task={props.task}

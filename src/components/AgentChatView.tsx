@@ -100,6 +100,7 @@ export function AgentChatView(props: {
   onOpenInSidePanel?: (relativePath: string) => void;
   /** The task's changed files, whose links offer their diff as the terminal's do. */
   changes?: ChangesLink;
+  onCardsPlace?: (place: HTMLElement | undefined) => void;
 }) {
   const provider = () => agentChatProvider(props.agentId);
   const agentName = () => (provider() === 'claude' ? 'Claude' : 'Codex');
@@ -558,12 +559,13 @@ export function AgentChatView(props: {
   /** Any click in the pane re-focuses it, which lands on a pending request, the way a
    *  terminal shows the agent's prompt, or else on the composer, which also wins while it
    *  holds an unsent draft. Leave focus where the user put it inside the chat (the search,
-   *  a button) and leave a text selection alone, since focusing the composer would drop
-   *  it before it is copied. */
+   *  a button, but not one of the host's cards) and leave a text selection alone, since
+   *  focusing the composer would drop it before it is copied. */
   function focusUnlessBusy() {
     const focused = document.activeElement;
     const selection = window.getSelection();
-    if (focused && focused !== document.body && root?.contains(focused)) return;
+    const inChat = root?.contains(focused) && !focused?.closest('.chat-cards');
+    if (focused && focused !== document.body && inChat) return;
     // The agent is blocked on the answer, and copy-on-select copied the selection on mouseup.
     if (actions?.focusRequest()) return;
     if (selection && !selection.isCollapsed && root?.contains(selection.anchorNode)) return;
@@ -612,6 +614,7 @@ export function AgentChatView(props: {
               onReview={props.onReview ? reviewFile : undefined}
               // The published tour is runtime state; after a restart there is none to open.
               onOpenTour={props.task.agentTour ? props.onOpenTour : undefined}
+              onCardsPlace={props.onCardsPlace}
               threadsIn={(items) => chatThreadsIn(props.task.id, items)}
               // Tool calls are how the agent got there; most readers want the outcome.
               quiet={!store.showChatToolCalls}

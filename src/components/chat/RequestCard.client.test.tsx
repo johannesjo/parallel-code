@@ -134,6 +134,17 @@ describe('approval card keyboard handling', () => {
     }
   });
 
+  it('leaves focus in a card the host shows inside the chat', async () => {
+    const cards = document.createElement('div');
+    cards.className = 'chat-cards';
+    const start = document.createElement('button');
+    cards.append(start);
+    host.prepend(cards);
+    start.focus();
+    await show(approval());
+    expect(document.activeElement).toBe(start);
+  });
+
   it('does not focus an approval behind a modal even if its input has not focused yet', async () => {
     const modal = document.createElement('div');
     modal.setAttribute('aria-modal', 'true');

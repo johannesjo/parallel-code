@@ -111,8 +111,9 @@
      percentage there sizes the column for every card, then shows half of
      them, leaving the rest as a gap under the prompt box. Doubled class so
      this wins over .task-suggestions, whose stylesheet may load later.
-     The chat body's height caps it too: stacked under the project page in a
-     narrow window, 30vh alone left the conversation no room at all. */
+     The chat body's height caps it too, or in Chat view the chat's own: stacked
+     under the project page in a narrow window, 30vh alone left the conversation
+     no room at all. */
   max-height: min(30vh, 33cqh);
 }
 

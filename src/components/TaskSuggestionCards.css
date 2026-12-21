@@ -4,8 +4,9 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  /* Inside the terminal cell now, so a small tile keeps at least half for the terminal. */
-  max-height: min(30vh, 50%);
+  /* Inside the terminal cell now, so a small tile keeps at least half for the terminal.
+     A chat holds the cards in a box of their own, so it sets what half the cell is. */
+  max-height: min(30vh, var(--card-section-cap, 50%));
   overflow: auto;
   padding: 6px 12px;
   border-top: 1px solid var(--border);

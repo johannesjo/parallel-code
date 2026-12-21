@@ -85,6 +85,9 @@ export interface ChatProps {
   history?: ChatHistoryEntry[];
   /** Replaces the default invitation shown before the first message. */
   empty?: ChatEmptyState;
+  /** Offers the host a place for its own cards, between the conversation and the prompt box;
+   *  undefined once it is gone. Omitted on the phone. */
+  onCardsPlace?: (place: HTMLElement | undefined) => void;
 }
 
 function Conversation(props: { chat: ChatProps; threadId: string }) {
@@ -202,6 +205,19 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
       composer.setError(String(error));
     }
   }
+  function offerCardsPlace(place: HTMLElement) {
+    const offer = chat.onCardsPlace;
+    if (!offer) return;
+    offer(place);
+    // A request may need the whole chat, which leaves the cards no height until it is
+    // answered: meanwhile Tab must not reach buttons nobody can see.
+    const room = new ResizeObserver(() => (place.inert = place.clientHeight === 0));
+    room.observe(place);
+    onCleanup(() => {
+      room.disconnect();
+      offer(undefined);
+    });
+  }
   return (
     // Answers in the side panel link to files too.
     <div class="chat-body" onClick={openLink}>
@@ -217,25 +233,28 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
             </Show>
           </div>
         </Show>
-        <ChatScroll
-          onControls={(controls) => {
-            toLatest = controls.toLatest;
-            hold = controls.hold;
-          }}
-        >
-          <Transcript
-            state={chat.state}
-            pending={composer.pendingMessage()}
-            onReview={chat.onReview}
-            onOpenFile={chat.onOpenFile}
-            canOpenFile={chat.canOpenFile}
-            linkedImages={chat.linkedImages}
-            onOpenTour={chat.onOpenTour}
-            threadsIn={chat.threadsIn}
-            quiet={chat.quiet}
-            empty={chat.empty}
-          />
-        </ChatScroll>
+        <div class="chat-log">
+          <ChatScroll
+            onControls={(controls) => {
+              toLatest = controls.toLatest;
+              hold = controls.hold;
+            }}
+          >
+            <Transcript
+              state={chat.state}
+              pending={composer.pendingMessage()}
+              onReview={chat.onReview}
+              onOpenFile={chat.onOpenFile}
+              canOpenFile={chat.canOpenFile}
+              linkedImages={chat.linkedImages}
+              onOpenTour={chat.onOpenTour}
+              threadsIn={chat.threadsIn}
+              quiet={chat.quiet}
+              empty={chat.empty}
+            />
+          </ChatScroll>
+          <div ref={offerCardsPlace} class="chat-cards" />
+        </div>
         <Composer
           composer={composer}
           agentName={chat.agentName}

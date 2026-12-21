@@ -257,6 +257,69 @@ it('keeps an in-progress draft focused when a request arrives', async () => {
   expect(container.querySelector('.chat-request')?.textContent).toContain('Run tests?');
 });
 
+it('gives the host a place for its cards, with a pending request nearer the prompt box', async () => {
+  dispose?.();
+  let place: HTMLElement | undefined;
+  await update({ onCardsPlace: (next) => (place = next) });
+  mount();
+  const card = document.createElement('section');
+  card.className = 'host-card';
+  place?.append(card);
+  await update({
+    state: {
+      ...props.state,
+      requests: [{ id: 'approval', kind: 'approval', text: 'Run tests?', since: 1 }],
+    },
+  });
+  const order = Array.from(
+    container.querySelectorAll('.chat-transcript, .host-card, .chat-request, .chat-composer'),
+    (element) => element.classList[0],
+  );
+  expect(order).toEqual(['chat-transcript', 'host-card', 'chat-request', 'chat-composer']);
+});
+
+it('tells the host where its cards go in each conversation, and when the place is gone', async () => {
+  dispose?.();
+  let place: HTMLElement | undefined;
+  await update({ onCardsPlace: (next) => (place = next) });
+  mount();
+  const first = place;
+  expect(container.contains(first ?? null)).toBe(true);
+  await update({ state: { ...props.state, threadId: 'another-thread' } });
+  expect(place).not.toBe(first);
+  expect(container.contains(place ?? null)).toBe(true);
+  dispose?.();
+  dispose = undefined;
+  expect(place).toBeUndefined();
+});
+
+it("keeps the keyboard out of the host's cards while a request leaves them no room", async () => {
+  dispose?.();
+  const resized = new Map<Element, () => void>();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(element: Element) {
+        resized.set(element, () => this.callback([], this as unknown as ResizeObserver));
+      }
+      disconnect() {}
+    },
+  );
+  let place: HTMLElement | undefined;
+  await update({ onCardsPlace: (next) => (place = next) });
+  mount();
+  // happy-dom has no layout, so the height a request leaves the cards is faked.
+  const leave = (height: number) => {
+    if (!place) throw new Error('No place offered');
+    Object.defineProperty(place, 'clientHeight', { value: height, configurable: true });
+    resized.get(place)?.();
+    return place.inert;
+  };
+  expect(leave(0)).toBe(true);
+  expect(leave(120)).toBe(false);
+});
+
 it('returns focus to the surviving composer after a streamed request disappears', async () => {
   let release = () => {};
   respond.mockImplementationOnce(
