@@ -24,7 +24,7 @@ The flags in the examples are illustrations: check your agent's `--help`, since 
 <command> <launch args or resume args> <pane flags> <skip permissions args> <MCP args>
 ```
 
-- **Pane flags** are what **Resume with flags…** on an agent pane added to that one pane.
+- **Pane flags** are what **Resume with flags…** on an agent pane added to that one pane. For Claude Code and Codex in the terminal, a model set there wins over one in the launch or resume args. Tasks that the pane's agent suggests, creates or imports can inherit flags such as `--chrome`, but never a model or reasoning level.
 - **Skip permissions args** are added only for tasks that skip permissions.
 - **MCP args** are added only when the task takes part in agent orchestration (see below).
 

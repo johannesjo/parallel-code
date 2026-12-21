@@ -219,9 +219,14 @@ export function buildTaskAgentArgs(
         : []),
     ];
   }
+  const paneFlags = agentDef.extra_args ?? [];
+  // A model typed for the pane wins. Claude takes the last one; Codex refuses to start with two.
+  if (isCodexCommand(agentDef.command) && modelInArgs(paneFlags)) {
+    args = args.filter((_, index) => !isModelArg(args, index));
+  }
   return [
     ...args,
-    ...(agentDef.extra_args ?? []),
+    ...paneFlags,
     ...extraFolderArgs(agentDef.command, task.extraFolders),
     // Resolved, not read straight off the def: a def restored from an older
     // profile or synthesised from a bare command carries no skip args, and
