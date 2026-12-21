@@ -132,9 +132,7 @@ export function ProjectChatTray(props: { projectId: string }) {
             <details
               class="task-suggestion"
               aria-label="Task reports"
-              open={
-                !autoSends(props.projectId) || !routineReports(props.projectId, batch().reports)
-              }
+              open={!autoSends(props.projectId) || !routineReports(batch().reports)}
             >
               <summary>
                 Task reports ({batch().reports.length}),{' '}

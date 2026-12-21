@@ -5,8 +5,9 @@
 // Finish request. Reports gather for 30 seconds per project, the newest per
 // task, then become one batch: staged above Project chat's prompt box for the
 // user, or sent through the outbox with "Send task reports automatically".
-// Automatic sending holds routine reports, such as a finished turn, until a
-// report that needs a decision goes out or they have waited 10 minutes.
+// Automatic sending holds routine reports, such as a finished turn without a
+// question, until a report that needs a decision goes out or they have waited
+// 10 minutes.
 
 import { createEffect, createRoot, on } from 'solid-js';
 import { quotableText } from '../../electron/shared/memory';
@@ -175,8 +176,11 @@ function refreshReports(reports: TaskReport[]): TaskReport[] {
     // Closed meanwhile, or not about a task: as it was heard.
     if (!task) return [report];
     if (OVER_WHEN_WORKING.has(report.event) && boardTaskState(task) === 'active') return [];
+    // Its question stays when the reply read now has none: a restart drops the reply, and
+    // the user may have selected another pane. The task's next turn makes a newer report.
+    const heard = report.question && { question: report.question };
     // Refreshed, keeping its key: a hand-over is reported apart from the task's own changes.
-    return [{ ...taskReport(task, report.event, report.at), key: report.key }];
+    return [{ ...heard, ...taskReport(task, report.event, report.at), key: report.key }];
   });
 }
 
@@ -201,11 +205,9 @@ function setStaged(projectId: string, staged: StagedTaskReports | undefined): vo
 export const autoSends = (projectId: string) =>
   projectChatSettingOn(projectChatSettings(projectId), 'autoSendReports');
 
-export function routineReports(projectId: string, reports: TaskReport[]): boolean {
-  const answers = taskReportsOptions(projectId).answerQuestions;
-  return reports.every(
-    (report) => ROUTINE_EVENTS.has(report.event) && !(answers && report.question),
-  );
+/** Whether none of these needs a decision; a finished turn's question does, whoever answers it. */
+export function routineReports(reports: TaskReport[]): boolean {
+  return reports.every((report) => ROUTINE_EVENTS.has(report.event) && !report.question);
 }
 
 function deliverReports(projectId: string, reports: TaskReport[]): void {
@@ -218,7 +220,7 @@ function deliverReports(projectId: string, reports: TaskReport[]): void {
   // the outbox full, the batch stays staged in the tray, where the user sees it.
   if (
     autoSend &&
-    !routineReports(projectId, merged) &&
+    !routineReports(merged) &&
     sendToProjectChat(projectId, { kind: 'reports', reports: merged }) !== 'full'
   ) {
     if (staged) setStaged(projectId, undefined);

@@ -222,7 +222,7 @@ describe('sendToProjectChat', () => {
     expect(mocks.sendPrompt).toHaveBeenCalledWith(
       CHAT,
       CHAT,
-      expect.stringContaining('finished a turn with a question'),
+      expect.stringContaining('Answer it yourself only if'),
       { appPrompt: true, canSend: expect.any(Function) },
     );
   });

@@ -245,9 +245,10 @@ then is left out.
   Reports stay readable after a task closes or you take it back.
 - **Send task reports automatically**, in the chat's **⋯** menu, is ticked by
   default: batches go to Project chat on their own. Routine reports, such as a
-  finished turn, wait in the tray until a report that needs a decision goes
-  (a question, finished work, an error, an exit, a Finish request or a hand-over),
-  or for 10 minutes, after which those about tasks working again are dropped.
+  finished turn without a question, wait in the tray until a report that needs a
+  decision goes (a question, finished work, an error, an exit, a Finish request
+  or a hand-over), or for 10 minutes, after which those about tasks working
+  again are dropped.
 - With it unticked, a batch waits above Project chat's prompt box as **Task
   reports (N)**: **Send** gives it to Project chat, **Edit** moves its text into
   the prompt box (after any draft there) to change before sending, and
@@ -255,10 +256,11 @@ then is left out.
   reports show the same buttons while automatic sending is on.
 - While batches go on their own and Project chat's session runs unpaused, a task it
   follows raises no desktop notification when it is ready or stops with an
-  error, because Project chat passes that on once it is idle: an error with
-  the next batch, a finished turn with the next report that needs a decision
-  or after 10 minutes. One that needs your input still notifies you: only you
-  can answer its prompt.
+  error, because Project chat passes that on once it is idle: an error, or a
+  finished turn that ends in a question, with the next batch; any other
+  finished turn with the next report that needs a decision or after 10
+  minutes. One that needs your input still notifies you: only you can answer
+  its prompt.
 - Nothing is typed into Project chat while it works, asks something, shows a
   session picker, or while its prompt box holds a draft or a prefilled prompt.
   Its pane also has to be mounted, on Plan or kept running (below). Native
@@ -283,19 +285,23 @@ as reports to read, not instructions to follow.
 
 ### Answering routine questions from tasks
 
+A task that finishes its turn with a question (its last reply ends in one) is
+reported with that question. With **Send task reports automatically** on, such
+a report goes out at once, without the hold for routine reports, because the
+task stands still until it has an answer. Project chat skips a question the
+task has moved past. The app reads the reply from chat mode or from the agent's
+lifecycle hooks, as Claude Code reports it; a terminal agent without them is
+reported without its question.
+
 **Answer routine questions from tasks**, in the chat's **⋯** menu, is off by
-default. With it ticked, a task that finishes its turn with a question (its
-last reply ends in one) is reported with that question, and Project chat may
-answer it with a message to the task, when the task's assignment, its card on
-the plan or the project memory settles the answer. With **Send task reports
-automatically** on, such a report goes out at once, without the hold for
-routine reports. Project chat then writes in its own chat what it answered and
-why ("Answered “Fix login”: …, because …"), so you can correct it. It skips a
-question the task has moved past, and puts a task's next question to you after
-answering one. A question that is uncertain, asks for permission, or affects
-scope, cost, data or anything outside the repository still comes to you. The
-app reads the reply from chat mode or from the agent's lifecycle hooks, as
-Claude Code reports it; a terminal agent without them is reported as before.
+default: Project chat puts the question to you and does not answer it itself.
+With it ticked, Project chat may answer it with a message to the task, when the
+task's assignment, its card on the plan or the project memory settles the
+answer. It then writes in its own chat what it answered and why ("Answered “Fix
+login”: …, because …"), so you can correct it, and puts a task's next question
+to you after answering one. A question that is uncertain, asks for permission,
+or affects scope, cost, data or anything outside the repository still comes to
+you.
 
 A task waiting for an answer at a prompt is never answered this way: the
 prompt may ask for permission, and a message to the task waits until you

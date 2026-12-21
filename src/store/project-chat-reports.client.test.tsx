@@ -207,16 +207,18 @@ describe('the watcher', () => {
     setCardStates({ owned: 'idle' });
     await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
     const reports = staged()?.reports ?? [];
+    const question =
+      '“Task owned” (Working) finished a turn with a question: “Done. Should I also update the docs?”';
     editStagedReports('proj');
-    expect(store.tasks[CHAT]?.prefillPrompt).toContain('finished a turn and is idle');
+    expect(store.tasks[CHAT]?.prefillPrompt).toContain(question);
+    expect(store.tasks[CHAT]?.prefillPrompt).toContain('do not answer it yourself');
 
     setStore('projects', 0, 'projectChat', { autoSendReports: false, answerTaskQuestions: true });
     setStore('projects', 0, 'projectChatReports', { reports, createdAt: new Date().toISOString() });
     setStore('tasks', CHAT, 'prefillPrompt', undefined);
     editStagedReports('proj');
-    expect(store.tasks[CHAT]?.prefillPrompt).toContain(
-      '“Task owned” (Working) finished a turn with a question: “Done. Should I also update the docs?”',
-    );
+    expect(store.tasks[CHAT]?.prefillPrompt).toContain(question);
+    expect(store.tasks[CHAT]?.prefillPrompt).toContain('Answer it yourself only if');
   });
 
   // Project chat's own tasks are top-level: they never send a completion report.
@@ -270,6 +272,38 @@ describe('the watcher', () => {
     });
     await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
     expect(staged()?.reports.map((r) => r.event)).toEqual(['finish-request']);
+  });
+
+  it.each([
+    // An app restart drops the reply a terminal agent's hooks reported.
+    ['can no longer be read', { text: '', isReply: false }],
+    // The reply of the selected pane's agent is the one read.
+    ['gives way to another pane’s', { text: 'Done. All tests pass.', isReply: true }],
+  ])('keeps a staged question whose reply %s', async (_case, reply) => {
+    Object.assign(lastMessage, { text: 'Should I also update the docs?', isReply: true });
+    setCardStates('owned', 'idle');
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    Object.assign(lastMessage, reply);
+    setStore('tasks', 'other', 'createdByTaskId', CHAT);
+    setCardStates('other', 'error');
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    expect(staged()?.reports).toMatchObject([
+      { event: 'turn-done', question: 'Should I also update the docs?' },
+      { event: 'failed' },
+    ]);
+  });
+
+  it('drops a staged question once the task finishes a later turn without one', async () => {
+    Object.assign(lastMessage, { text: 'Should I also update the docs?', isReply: true });
+    setCardStates('owned', 'idle');
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    setCardStates('owned', 'active');
+    await vi.advanceTimersByTimeAsync(0);
+    Object.assign(lastMessage, { text: 'Done. The docs are up to date.', isReply: true });
+    setCardStates('owned', 'idle');
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    expect(staged()?.reports.map((r) => r.event)).toEqual(['turn-done']);
+    expect(staged()?.reports[0]).not.toHaveProperty('question');
   });
 
   it('sends batches through the outbox with Send task reports automatically', async () => {
@@ -326,8 +360,22 @@ describe('the watcher', () => {
     ]);
   });
 
-  it('holds a finished turn’s question like other routine reports with the setting off', async () => {
+  it('sends a finished turn’s question at once for the user to answer with the setting off', async () => {
     Object.assign(lastMessage, { text: 'Done. Should I also update the docs?', isReply: true });
+    setStore('projects', 0, 'projectChat', undefined);
+    setCardStates('owned', 'idle');
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    expect(staged()).toBeUndefined();
+    expect(outbox()).toMatchObject([
+      {
+        kind: 'reports',
+        reports: [{ event: 'turn-done', question: 'Done. Should I also update the docs?' }],
+      },
+    ]);
+  });
+
+  it('holds a finished turn whose reply ends without a question', async () => {
+    Object.assign(lastMessage, { text: 'Done. The docs are up to date.', isReply: true });
     setStore('projects', 0, 'projectChat', undefined);
     setCardStates('owned', 'idle');
     await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
