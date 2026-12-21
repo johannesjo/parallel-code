@@ -8,7 +8,7 @@ export function CheckCardActions(props: { card: CardDefinition; task: Task }) {
   const check = () => cardCheck(props.task.id, props.card.id);
   const run = () => getCheckCardRun(props.task.id, props.card.id);
   const label = () => {
-    if (run().running) return 'Running…';
+    if (run().running) return run().queued ? 'Queued…' : 'Running…';
     if (run().error) return 'Retry';
     return props.task.cards?.[props.card.id] ? 'Run again' : 'Run';
   };

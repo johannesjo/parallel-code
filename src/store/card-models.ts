@@ -86,7 +86,7 @@ async function checkInput(
   const { checkId } = card.source;
   const check = getTaskChecks(task.id).find((entry) => entry.id === checkId);
   if (!check) throw new Error(`This project has no check "${checkId}".`);
-  const { run } = await invokeCheck(task, card, check, rawDiff ?? '', askedByUser);
+  const { run } = await invokeCheck(task, card, check, { diff: rawDiff ?? '', askedByUser });
   return { name: check.name, status: run.status, output: run.outputTail };
 }
 

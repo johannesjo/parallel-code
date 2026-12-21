@@ -18,7 +18,12 @@ vi.mock('./agentHookStatus', async (importOriginal) => {
         : { lastAssistantMessage: mockHook.reply, updatedAt: 1 },
   };
 });
-vi.mock('../lib/ipc', () => ({ invoke: mockInvoke }));
+vi.mock('../lib/ipc', () => ({
+  Channel: class {
+    dispose = vi.fn();
+  },
+  invoke: mockInvoke,
+}));
 vi.mock('../lib/load-task-diff', () => ({
   loadTaskDiff: () => Promise.resolve({ rawDiff: mockDiff.raw, cwd: '/wt' }),
   getTaskDiffBaseBranch: (_mode: string, base?: string) => base,

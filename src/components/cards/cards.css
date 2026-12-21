@@ -753,6 +753,22 @@ button.pin-group:hover .pin:not([data-warn]) b {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Sized for its widest label from the start, whichever that is in the user's font, so a run going
+   from queued to running to done never resizes the button or the command beside it. Only a check's
+   button stands beside a command. Hidden content is left out of the button's accessible name. */
+.card-check code + .card-check-run {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+.card-check code + .card-check-run::after {
+  content: 'Run again\A Queued…\A Running…';
+  white-space: pre;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
 .card-check-output summary {
   font-size: 11px;
   color: var(--fg-muted);

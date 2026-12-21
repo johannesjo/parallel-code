@@ -1703,6 +1703,7 @@ If you allow it, this agent session can start more tasks in that project until t
     assertOptionalString(args.taskName, 'taskName');
     assertOptionalString(args.previous, 'previous');
     assertOptionalBoolean(args.askedByUser, 'askedByUser');
+    assertOptionalString(args.onStart?.__CHANNEL_ID__, 'onStart channelId');
     if ((args.taskName?.length ?? 0) > 500) throw new Error('taskName too long');
     if ((args.previous?.length ?? 0) > CARD_PUBLISH_MAX_BYTES)
       throw new Error('previous too large');
@@ -1710,6 +1711,7 @@ If you allow it, this agent session can start more tasks in that project until t
     // only when the user asks, whatever the renderer believes about the task.
     if (args.askedByUser !== true && sandboxedWorktreeOf(worktreePath) !== null)
       throw new Error("A Docker task's checks run only when you ask for them.");
+    const startChannel = args.onStart && `channel:${args.onStart.__CHANNEL_ID__}`;
     return runCardCheck(verificationRunner, {
       key: cardRunKey(args.taskId, args.cardId),
       taskId: args.taskId,
@@ -1723,6 +1725,9 @@ If you allow it, this agent session can start more tasks in that project until t
       },
       previous: args.previous,
       diff: args.diff,
+      onStart: (startedAt) => {
+        if (startChannel && !win.isDestroyed()) win.webContents.send(startChannel, startedAt);
+      },
     });
   });
   // A Project chat schedule's change check, in the project root.
