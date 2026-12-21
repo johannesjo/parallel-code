@@ -46,6 +46,11 @@
   color: var(--error);
   font-size: 12px;
 }
+/* Reconnect and its hint take about 60px, which in a short pane is all of the 35%.
+   130px leaves four lines for the text. Below about 280px the prompt box gives way. */
+.codex-chat-error:has(.codex-chat-reconnect) {
+  max-height: clamp(130px, 35%, 200px);
+}
 /* In a short pane the transcript gives way to the error, not the prompt box. */
 .codex-chat-island:has(+ .codex-chat-error) .chat-composer-dock {
   max-height: none;
