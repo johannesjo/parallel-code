@@ -126,6 +126,30 @@ starts its CLI but sends nothing.
   the tasks it follows would newly break, with the Finish dialog's check. No
   conflicting files does not mean a safe merge, and only you merge.
 
+### While you were away
+
+When you return to Project chat on desktop, **While you were away** appears
+above the conversation if something changed. The first visit sets a starting
+point for that project. Leaving the chat or switching away from the app
+pauses it, even if Project chat keeps running. The app remembers your visit
+across restarts.
+
+- **Decisions** shows questions and approvals, including choices Project chat
+  flags. **Failed** separates agent and check failures from **Ready for review**.
+  Select a task name to open it. Collapse the recap to give the chat more room.
+- The recap covers open tasks Project chat started or you handed to it. It
+  shows the latest recorded checks, flags missing or outdated results and
+  labels what an agent reported. Ready for review doesn't guarantee a pass.
+  Merged pull requests appear as merged. Tasks with all their changes merged
+  drop out of review suggestions. Threads shows the current list even after
+  you have seen the recap.
+- If work overlaps, the recap suggests where to start and names a file.
+  A predicted conflict differs from an overlap with uncommitted edits, which
+  Git can't check yet. The suggestion never starts a review, replies or merges.
+
+The recap is separate from task reports. Reading or collapsing it leaves
+your draft, the outbox and the project brief alone.
+
 ### Project chat on the Board
 
 The running-tasks Board lets you work with Project chat without switching to

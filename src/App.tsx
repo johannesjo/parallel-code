@@ -1159,7 +1159,7 @@ function App() {
           <WelcomeScreen />
         </Show>
         {/* Renders Project chat into its pane on Plan or the project page, or off screen while kept running. */}
-        <ProjectChatHost />
+        <ProjectChatHost focused={windowFocused()} />
         {/* Hidden rather than unmounted, so startup sees the workspace it always has. */}
         <main
           style={{ flex: '1', display: bare() ? 'none' : 'flex', overflow: 'hidden' }}

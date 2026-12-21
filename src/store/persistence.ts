@@ -1008,6 +1008,24 @@ export async function loadState(): Promise<void> {
     p.projectChatModels = restoreProjectChatModels(p.projectChatModels);
     p.projectChatOutbox = restoreProjectChatOutbox(p.projectChatOutbox);
     p.projectChatReports = restoreStagedReports(p.projectChatReports);
+    // Drop a malformed visit as a whole. A partial baseline would announce old tasks as new.
+    const visit = p.projectChatVisit;
+    if (
+      !Array.isArray(visit) ||
+      !visit.every(
+        (entry) =>
+          entry &&
+          typeof entry.id === 'string' &&
+          typeof entry.result === 'string' &&
+          [entry.event, entry.head].every((v) => v === undefined || typeof v === 'string') &&
+          (entry.ci === undefined ||
+            (entry.ci &&
+              typeof entry.ci === 'object' &&
+              !Array.isArray(entry.ci) &&
+              Object.values(entry.ci).every((v) => typeof v === 'string'))),
+      )
+    )
+      p.projectChatVisit = undefined;
     // A task closed since is skipped when shown; see projectThreadId.
     p.projectChatThreadTaskId =
       typeof p.projectChatThreadTaskId === 'string' ? p.projectChatThreadTaskId : undefined;

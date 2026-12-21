@@ -95,7 +95,7 @@ it('opens on Threads and calls the overview Context', async () => {
 it("lists the tasks Project chat follows, waiting first, and leaves out the user's own and archived ones", async () => {
   await settle();
   expect(groups()).toEqual([
-    { title: 'Waiting on you · 1', names: ['Fix login redirect'] },
+    { title: 'Ready for review · 1', names: ['Fix login redirect'] },
     { title: 'Idle · 2', names: ['Update docs', 'Handed over'] },
   ]);
   const review = host.querySelector('.thread-row');

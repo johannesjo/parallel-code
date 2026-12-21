@@ -867,6 +867,7 @@ describe('completion report persistence', () => {
             color: 'hsl(0, 70%, 75%)',
             projectChatOutbox: [scheduled, { id: 'x', kind: 'nope', createdAt: at }],
             projectChatReports: staged,
+            projectChatVisit: [{ id: 'a', result: 'one', head: 'abc' }],
             projectChatThreadTaskId: 'a',
           },
           {
@@ -876,6 +877,7 @@ describe('completion report persistence', () => {
             color: 'hsl(0, 70%, 75%)',
             projectChatOutbox: 'junk',
             projectChatReports: { createdAt: at, reports: [] },
+            projectChatVisit: [{ id: 'a', result: 'one' }, null],
             projectChatThreadTaskId: 42,
           },
         ],
@@ -891,11 +893,18 @@ describe('completion report persistence', () => {
     expect(byId(store.projects, 'project-1')).toMatchObject({
       projectChatOutbox: [scheduled],
       projectChatReports: staged,
+      projectChatVisit: [{ id: 'a', result: 'one', head: 'abc' }],
       projectChatThreadTaskId: 'a',
     });
     expect(byId(store.projects, 'project-2')?.projectChatOutbox).toBeUndefined();
     expect(byId(store.projects, 'project-2')?.projectChatThreadTaskId).toBeUndefined();
     expect(byId(store.projects, 'project-2')?.projectChatReports).toBeUndefined();
+    expect(byId(store.projects, 'project-2')?.projectChatVisit).toBeUndefined();
+    await saveState();
+    const saved = JSON.parse(mockInvoke.mock.calls.at(-1)?.[1].json);
+    expect(byId(saved.projects, 'project-1')?.projectChatVisit).toEqual(
+      byId(store.projects, 'project-1')?.projectChatVisit,
+    );
   });
 
   it('registers a restored task without a malformed creator rather than not at all', async () => {

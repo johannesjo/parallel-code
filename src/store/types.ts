@@ -240,6 +240,14 @@ export interface Project {
   projectChatOutbox?: ProjectChatOutboxItem[];
   /** A task report batch waiting for the user above Project chat's prompt box. */
   projectChatReports?: StagedTaskReports;
+  /** Last visible Project chat visit. Only change markers, never replies or check output. */
+  projectChatVisit?: {
+    id: string;
+    result: string;
+    event?: string;
+    head?: string;
+    ci?: Record<string, string>;
+  }[];
   /** The task open to the right of Project chat on Plan and the project page. */
   projectChatThreadTaskId?: string;
   /** Recurring prompts that start a task. App state, for the same reason as `verifyCommand`. */

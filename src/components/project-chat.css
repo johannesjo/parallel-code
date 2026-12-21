@@ -291,3 +291,42 @@
   /* Overrides the cell's saved size, which leaves room for the page. */
   flex: 1 1 0 !important;
 }
+
+.project-catch-up {
+  max-height: 32cqh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border);
+  padding: 6px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.project-catch-up summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.project-catch-up h4 {
+  font-size: 12px;
+  margin: 8px 0 2px;
+}
+
+.project-catch-up p {
+  margin: 2px 0;
+}
+
+.project-catch-up p,
+.catch-up-row small {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.catch-up-row + .catch-up-row {
+  margin-top: 6px;
+}
+
+.project-catch-up .project-chat-report-link {
+  cursor: pointer;
+  font: inherit;
+}
