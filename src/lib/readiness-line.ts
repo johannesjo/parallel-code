@@ -44,7 +44,8 @@ export function shortSha(sha: string): string {
   return sha.slice(0, 7);
 }
 
-function ago(iso: string | null | undefined, now: number): string {
+/** "3m ago", "just now", or "" without a valid time. */
+export function ago(iso: string | null | undefined, now: number): string {
   const at = iso ? Date.parse(iso) : NaN;
   if (Number.isNaN(at)) return '';
   const age = formatRelativeAge(at, now);

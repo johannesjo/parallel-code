@@ -219,6 +219,11 @@ export function noteFirstGreen(taskId: string): void {
   });
 }
 
+/** The clock the watcher ticks, for ages on the card. */
+export function finishClock(): number {
+  return now();
+}
+
 /** Advances the clock the no-CI grace and the green confirmation are measured on; the watcher calls it. */
 export function tickFinishClock(): void {
   setNow(Date.now());

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { setStore, store } from '../store/core';
 import { checkFinishConflicts } from '../store/finish-conflicts';
-import { finishRequest, setFinishRuntime } from '../store/finish-request-state';
+import { finishRequest, setFinishRuntime, tickFinishClock } from '../store/finish-request-state';
 import { markPrimaryPrClosed, setPrChecks, type PrChecksState } from '../store/pr-checks-state';
 import type { Task } from '../store/types';
 import { FinishRequestCard } from './FinishRequestCard';
@@ -25,6 +25,8 @@ const SHA = 'abc1234def5678';
 let dispose: (() => void) | undefined;
 const button = (label: string) =>
   [...document.querySelectorAll('button')].find((b) => b.textContent === label);
+
+const spinner = () => document.querySelector('[role="status"] .inline-spinner');
 
 const ask = (over: Record<string, unknown> = {}) =>
   setStore('tasks', 't1', 'finishRequest', {
@@ -150,6 +152,30 @@ it('never merges while verify runs on the commit; the click waits for it to pass
   button('Merge when ready')?.click();
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
   expect(finishRequest('t1')?.userApproved).toBe(true);
+});
+
+it('shows that verify is at work and since when, until it ends', () => {
+  vi.useFakeTimers({ now: new Date('2026-12-04T10:03:00.000Z') });
+  onTestFinished(() => {
+    vi.useRealTimers();
+    tickFinishClock();
+  });
+  tickFinishClock();
+  setStore('projects', 0, 'verifyCommand', 'npm test');
+  setStore('tasks', 't1', 'verificationRun', {
+    command: 'npm test',
+    status: 'running',
+    startedAt: '2026-12-04T10:00:00.000Z',
+    headSha: SHA,
+    dirty: false,
+  } as never);
+  ask({ userApproved: true });
+  expect(spinner()).not.toBeNull();
+  const heading = () => document.querySelector('.task-suggestion-label')?.textContent;
+  expect(heading()).toBe('Waiting to merge · verify started 3m ago');
+  setStore('tasks', 't1', 'verificationRun', 'status', 'passed');
+  expect(spinner()).toBeNull();
+  expect(heading()).toBe('Ready to merge');
 });
 
 it('sends a request gone stale to the Finish dialog instead of merging', () => {
@@ -308,6 +334,7 @@ it('says an approved PR with green checks is confirming them, while Merge still 
   const text = document.body.textContent;
   expect(text).toContain('All checks passed · confirming before merging, as you asked');
   expect(text).not.toContain('merges by itself');
+  expect(spinner()).not.toBeNull();
   button('Merge')?.click();
   expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1');
 });
@@ -489,8 +516,14 @@ it('offers no one-click merge of a ready request while its agent works again', (
   onTestFinished(() => clearAgentActivity('a1'));
   ask({ requestedAt: Date.parse('2026-12-18T15:37:00Z') });
   expect(button('Merge')).toBeDefined();
+  expect(spinner()).toBeNull();
+  setFinishRuntime('t1', { merging: true });
+  expect(spinner()).not.toBeNull();
   setStore('tasks', 't1', 'lastInputAt', '2026-12-18T15:45:00Z');
   markAgentBusy('a1');
+  // The status line now talks about the agent, not the merge.
+  expect(spinner()).toBeNull();
+  setFinishRuntime('t1', {});
   expect(button('Merge')).toBeUndefined();
   button('Open Finish')?.click();
   expect(store.pendingAction).toEqual({ type: 'finish', taskId: 't1' });
