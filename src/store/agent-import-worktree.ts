@@ -2,6 +2,7 @@
 // which worktrees are already tasks. Mirrors the Import Worktrees dialog with
 // the creator's project and agent and the dialog's default session choice.
 
+import { withoutBypassArgs } from '../lib/agent-handoff';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { store } from './core';
@@ -41,7 +42,9 @@ export async function importWorktreeForAgent(
   const taskId = await createImportedTask({
     projectId: creator.projectId,
     worktree,
-    agentDef,
+    // Same rule as createTaskForAgent: no user starts this task, so bypass flags are
+    // handed on only when the user allowed the creator to.
+    agentDef: creator.propagateSkipPermissions === true ? agentDef : withoutBypassArgs(agentDef),
     resumeSessionId: sessionId,
     cleanupOnClose: req.cleanupOnClose,
     // The user did not ask for this task directly, so it must not take focus.

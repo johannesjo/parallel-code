@@ -19,7 +19,7 @@ vi.mock('./tasks', () => ({ createImportedTask: mocks.createImportedTask }));
 
 const { importWorktreeForAgent } = await import('./agent-import-worktree');
 
-const claude = { id: 'claude-code', name: 'Claude', command: 'claude', args: [] };
+const claude = { id: 'claude-code', name: 'Claude', command: 'claude', args: [], resume_args: [] };
 const lost = {
   path: '/repo/.worktrees/task/lost',
   branch_name: 'task/lost',
@@ -84,6 +84,51 @@ describe('importWorktreeForAgent', () => {
     expect(mocks.createImportedTask).toHaveBeenCalledWith(
       expect.objectContaining({ agentDef: { ...claude, extra_args: ['--debug'] } }),
     );
+  });
+
+  // Same rule as create_task: no user starts this task, so nothing vouches for the bypass.
+  describe.each([
+    ['claude', '--dangerously-skip-permissions'],
+    ['codex', '--dangerously-bypass-approvals-and-sandbox'],
+  ])('bypass flags on a %s pane', (command, bypass) => {
+    const def = {
+      ...claude,
+      command,
+      args: [bypass, '--verbose'],
+      resume_args: ['resume', bypass],
+      extra_args: [bypass, '--chrome'],
+    };
+
+    it.each([false, undefined])(
+      'are dropped when propagation is %s',
+      async (propagateSkipPermissions) => {
+        state.tasks.creator = { ...(state.tasks.creator as object), propagateSkipPermissions };
+        state.agents['agent-1'] = { def };
+        await importWorktreeForAgent(request());
+        expect(mocks.createImportedTask).toHaveBeenCalledWith(
+          expect.objectContaining({
+            agentDef: {
+              ...def,
+              args: ['--verbose'],
+              resume_args: ['resume'],
+              extra_args: ['--chrome'],
+            },
+          }),
+        );
+      },
+    );
+
+    it('are handed on when the user allowed it', async () => {
+      state.tasks.creator = {
+        ...(state.tasks.creator as object),
+        propagateSkipPermissions: true,
+      };
+      state.agents['agent-1'] = { def };
+      await importWorktreeForAgent(request());
+      expect(mocks.createImportedTask).toHaveBeenCalledWith(
+        expect.objectContaining({ agentDef: def }),
+      );
+    });
   });
 
   it('resumes a requested session only if the worktree recorded it', async () => {

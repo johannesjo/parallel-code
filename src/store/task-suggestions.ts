@@ -17,7 +17,11 @@ import { store, setStore } from './core';
 import { toggleNewTaskPanel } from './navigation';
 import { createTask } from './tasks';
 import { modelProvider } from '../lib/agent-args';
-import { DEFAULT_MODEL_CHOICE, reviewerWithModel } from '../lib/agent-handoff';
+import {
+  DEFAULT_MODEL_CHOICE,
+  reviewerWithModel,
+  withoutExtraBypassArgs,
+} from '../lib/agent-handoff';
 import { newTaskAgentDef } from './project-chat-models';
 import { newTaskGitDefaults } from './task-git-defaults';
 import { linkTaskToIssueReference } from './github-issue-link';
@@ -230,7 +234,9 @@ export async function startTaskSuggestion(taskId: string, suggestionId: string):
   try {
     const startedTaskId = await createTask({
       name: suggestion.title,
-      agentDef: reviewerWithModel(agentDef, choice.model, choice.effort),
+      // Bypass typed into the pane's "Resume with flags…" is for that pane alone; the
+      // agent's own args apply to every task the user starts with it, so they stay.
+      agentDef: reviewerWithModel(withoutExtraBypassArgs(agentDef), choice.model, choice.effort),
       projectId: project.id,
       ...(await newTaskGitDefaults(project)),
       initialPrompt: suggestion.prompt,

@@ -8,7 +8,6 @@
 
 import { quotableText } from '../../electron/shared/memory';
 import { isKanbanAgentTaskId } from '../../electron/shared/project-page-agents';
-import { stripPermissionBypassArgs } from '../../electron/shared/skip-permissions';
 import type {
   TaskProposalRequest,
   TaskProposalResult,
@@ -39,10 +38,9 @@ import {
   suggestionModel,
 } from './task-suggestions';
 import { createTask } from './tasks';
-import { reviewerWithModel } from '../lib/agent-handoff';
+import { reviewerWithModel, withoutBypassArgs } from '../lib/agent-handoff';
 import { requestedModelChoice } from '../lib/agent-model-choices';
 import type { ModelChoice } from '../../electron/shared/ask-code-models';
-import type { AgentDef } from '../ipc/types';
 import type { Project, Task } from './types';
 
 function ownTask(taskId: string): Task | undefined {
@@ -274,16 +272,6 @@ export async function createTaskForAgent(
       project.id,
     );
   return taskId;
-}
-
-function withoutBypassArgs(def: AgentDef): AgentDef {
-  return {
-    ...def,
-    args: stripPermissionBypassArgs(def.command, def.args),
-    resume_args: stripPermissionBypassArgs(def.command, def.resume_args),
-    // Flags the user added to the creator's pane through "Resume with flags…".
-    ...(def.extra_args && { extra_args: stripPermissionBypassArgs(def.command, def.extra_args) }),
-  };
 }
 
 // Apart from the started task's own reports, so a turn ending right after does not replace it.

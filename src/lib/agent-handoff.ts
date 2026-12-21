@@ -1,4 +1,5 @@
 import type { ModelChoice } from '../../electron/shared/ask-code-models';
+import { stripPermissionBypassArgs } from '../../electron/shared/skip-permissions';
 import type { AgentDef } from '../ipc/types';
 import type { GitIsolationMode } from '../store/types';
 import { getTaskDiffBaseBranch } from './load-task-diff';
@@ -64,6 +65,26 @@ export function withoutExtraModelArgs(def: AgentDef): AgentDef {
   return {
     ...def,
     extra_args: extra.filter((_, index) => !isModelArg(extra, index) && !isEffortArg(extra, index)),
+  };
+}
+
+/** The def without permission bypass flags typed into its pane's "Resume with flags…". */
+export function withoutExtraBypassArgs(def: AgentDef): AgentDef {
+  if (!def.extra_args) return def;
+  const strip = (args: string[]) => stripPermissionBypassArgs(def.command, args);
+  // Read after the agent's own args, as on the command line: in `npx gemini-cli -y`
+  // the typed `-y` is only recognised as the wrapped agent's once its name came before.
+  const extra = strip([...def.args, ...def.extra_args]).slice(strip(def.args).length);
+  return { ...def, extra_args: extra };
+}
+
+/** The def without any permission bypass flag, neither the agent's own nor its pane's. */
+export function withoutBypassArgs(def: AgentDef): AgentDef {
+  return {
+    ...withoutExtraBypassArgs(def),
+    args: stripPermissionBypassArgs(def.command, def.args),
+    // A def restored from an older profile can lack them.
+    resume_args: stripPermissionBypassArgs(def.command, def.resume_args ?? []),
   };
 }
 
