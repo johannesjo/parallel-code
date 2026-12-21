@@ -8,6 +8,7 @@ import { SUSPENDED_SIGNAL } from '../store/agent-suspend';
 import { holdTaskSuggestion } from '../store/task-suggestions';
 import type { Agent, Task } from '../store/types';
 import { ProjectChatTray } from './ProjectChatTray';
+import { flagProjectChatDecision, resetProjectChatDecisions } from '../store/project-chat-decision';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), Channel: vi.fn() }));
 
@@ -131,6 +132,26 @@ it('offers to keep Project chat running while the outbox waits for it to start',
   button('Keep Project chat running').click();
   expect(store.projects[0]?.projectChat).toBeUndefined();
   expect(hasButton('Keep Project chat running')).toBe(false);
+});
+
+it('says the outbox waits for the user’s answer while only reports wait on a decision', () => {
+  setStore('projects', 0, {
+    projectChatReports: undefined,
+    projectChatOutbox: [
+      {
+        id: 'r1',
+        kind: 'reports',
+        createdAt: AT,
+        reports: [{ key: 'task:a', name: 'Fix login', event: 'waiting', at: AT }],
+      },
+    ],
+  });
+  chatAgent('running');
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  expect(host.textContent).toContain('Waiting until Project chat is idle');
+  flagProjectChatDecision('kanban-agent-proj', { question: 'API first?' });
+  expect(host.textContent).toContain('Waiting until you answer Project chat');
+  resetProjectChatDecisions();
 });
 
 it('hides the keep-running offer for the project once dismissed', () => {

@@ -227,6 +227,7 @@ import { getCoordinatorChildren } from './sidebar-order';
 import { recordMergedLines, recordTaskMerged } from './completion';
 import { isAgentIdle, markAgentSpawned, rescheduleTaskStatusPolling } from './taskStatus';
 import { saveState } from './persistence';
+import { flagProjectChatDecision, projectChatDecision } from './project-chat-decision';
 import { MAX_PROMPT_HISTORY } from '../lib/prompt-history';
 import { getProject, getProjectBranchPrefix, getProjectPath, isProjectMissing } from './projects';
 import * as worktreeSetup from './worktree-setup';
@@ -2060,6 +2061,30 @@ describe('sendPrompt', () => {
     await manual;
     expect(writePayloads()).toEqual(['\x1b[I', 'Manual prompt', '\r']);
     vi.useRealTimers();
+  });
+
+  it('clears the decision Project chat flagged when it is sent a message', async () => {
+    const chat = 'kanban-agent-p1';
+    mockTasks = { [chat]: { agentIds: ['agent-1'], shellAgentIds: [], lastPrompt: '' } };
+    mockAgents['agent-1'] = { id: 'agent-1', taskId: chat, status: 'running' };
+    flagProjectChatDecision(chat, { question: 'API first?' });
+    await sendPrompt(chat, 'agent-1', 'API first');
+    expect(projectChatDecision(chat)).toBeUndefined();
+  });
+
+  it('keeps the decision Project chat flagged when the message fails to reach it', async () => {
+    const chat = 'kanban-agent-p1';
+    mockTasks = { [chat]: { agentIds: ['agent-1'], shellAgentIds: [], lastPrompt: '' } };
+    mockAgents['agent-1'] = { id: 'agent-1', taskId: chat, status: 'running' };
+    flagProjectChatDecision(chat, { question: 'API first?' });
+    await expect(
+      sendPrompt(chat, 'agent-1', 'API first', {
+        assertDocumentTarget: () => {
+          throw new Error('target moved');
+        },
+      }),
+    ).rejects.toThrow('target moved');
+    expect(projectChatDecision(chat)?.question).toBe('API first?');
   });
 
   it('wraps prompt text in bracketed paste when the agent enabled it', async () => {

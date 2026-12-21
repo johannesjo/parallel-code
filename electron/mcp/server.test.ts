@@ -1013,6 +1013,49 @@ describe('mind map tools', () => {
     expect(client.requestFinish).toHaveBeenCalledTimes(2);
   });
 
+  it('flags a decision for Project chat only, and checks the question before transport', async () => {
+    const client = {
+      flagDecision: vi.fn().mockResolvedValue({ ok: true, message: 'Flagged.' }),
+    } as unknown as MCPClient;
+    const page = { profile: 'page' as const, canCreate: true, peers: true };
+    const chat = {
+      client,
+      taskId: 'kanban-agent-p1',
+      coordinatorId: '',
+      sessionCapabilities: page,
+    };
+    expect(
+      await handleMCPToolCall(chat, 'flag_decision', { question: 'Ship the API first?' }),
+    ).not.toHaveProperty('isError');
+    expect(client.flagDecision).toHaveBeenCalledWith('kanban-agent-p1', {
+      question: 'Ship the API first?',
+    });
+    expect(await handleMCPToolCall(chat, 'flag_decision', { question: '' })).toMatchObject({
+      isError: true,
+    });
+    // Orchestration off: Project chat launches canvas-only and keeps the tool.
+    const canvasChat = { client, taskId: 'kanban-agent-p1', coordinatorId: '', canvasOnly: true };
+    expect(
+      await handleMCPToolCall(canvasChat, 'flag_decision', { question: 'Q?' }),
+    ).not.toHaveProperty('isError');
+    const refused = [
+      { client, taskId: 'own-task', coordinatorId: '', canvasOnly: true },
+      { client, taskId: 'gh-agent-p1', coordinatorId: '', sessionCapabilities: page },
+      { client, taskId: '', coordinatorId: 'coord-1', canvasOnly: false },
+      {
+        client,
+        taskId: 'own-task',
+        coordinatorId: '',
+        sessionCapabilities: { profile: 'ordinary' as const, canCreate: true, peers: true },
+      },
+    ];
+    for (const context of refused)
+      expect(await handleMCPToolCall(context, 'flag_decision', { question: 'Q?' })).toMatchObject({
+        isError: true,
+      });
+    expect(client.flagDecision).toHaveBeenCalledTimes(2);
+  });
+
   it('publishes a GitHub list for the session task and rejects a malformed one before transport', async () => {
     const client = {
       publishGitHubList: vi.fn().mockResolvedValue({ ok: true, name: 'This week' }),

@@ -26,6 +26,7 @@ import { projectChatMergeImpact } from './project-chat-merge-impact';
 import { sendToProjectChatFromPhone } from './project-chat-send';
 import { offerVisualization } from './visualization-offers';
 import { requestFinish } from './finish-requests';
+import { flagProjectChatDecision } from './project-chat-decision';
 import { createdTaskDetails } from './created-tasks';
 import { codeProjects, getProject, getProjectPath } from './projects';
 import {
@@ -967,6 +968,19 @@ export function startRemoteTaskHandlers(): () => void {
       );
     },
   );
+  const offFlagDecision = window.electron.ipcRenderer.on(
+    IPC.MCP_FlagDecisionRequest,
+    (data: unknown) => {
+      if (!data || typeof data !== 'object') return;
+      const req = data as GetNotesRequest & { input: unknown };
+      // Validated again here: the renderer is the boundary that stores it.
+      try {
+        reply(req.reqId, true, flagProjectChatDecision(req.taskId, req.input));
+      } catch (error) {
+        reply(req.reqId, false, undefined, errMessage(error));
+      }
+    },
+  );
   const offPublishGitHubList = window.electron.ipcRenderer.on(
     IPC.MCP_PublishGitHubListRequest,
     (data: unknown) => {
@@ -1032,6 +1046,7 @@ export function startRemoteTaskHandlers(): () => void {
     offTaskSuggestion();
     offVisualizationOffer();
     offFinishRequest();
+    offFlagDecision();
     offPublishGitHubList();
     offProjects();
     offCreate();

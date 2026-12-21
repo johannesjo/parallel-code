@@ -144,6 +144,7 @@ import type { GitHubCustomList } from '../shared/github-list.js';
 import type { TaskSuggestionRequest, TaskSuggestionResult } from '../shared/task-suggestion.js';
 import type { VisualizationOffer, VisualizationOfferResult } from '../shared/visualization.js';
 import type { FinishRequestInput, FinishRequestResult } from '../shared/finish-request.js';
+import type { DecisionFlagInput } from '../shared/project-chat-decision.js';
 import {
   buildMcpLaunchArgs,
   isAntigravityCommand,
@@ -2296,6 +2297,8 @@ If you allow it, this agent session can start more tasks in that project until t
       callRenderer<VisualizationOfferResult>(IPC.MCP_VisualizationOfferRequest, { taskId, offer }),
     requestFinish: (taskId: string, input: FinishRequestInput) =>
       callRenderer<FinishRequestResult>(IPC.MCP_FinishRequest, { taskId, input }),
+    flagDecision: (taskId: string, input: DecisionFlagInput) =>
+      callRenderer<{ ok: true; message: string }>(IPC.MCP_FlagDecisionRequest, { taskId, input }),
     consult: consultBridge(consults),
     publishGitHubList: (taskId: string, list: GitHubCustomList) =>
       callRenderer<{ ok: boolean }>(IPC.MCP_PublishGitHubListRequest, { taskId, list }),

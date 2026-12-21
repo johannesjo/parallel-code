@@ -75,6 +75,11 @@ import {
   type GitHubCustomList,
 } from '../shared/github-list.js';
 import {
+  DECISION_FLAG_LIMITS,
+  parseDecisionFlag,
+  type DecisionFlagInput,
+} from '../shared/project-chat-decision.js';
+import {
   DOCUMENT_AGENT_TASK_PREFIX,
   isKanbanAgentTaskId,
   kanbanAgentTaskId,
@@ -599,6 +604,7 @@ type CanvasOps = Pick<
   | 'changeTaskSuggestions'
   | 'offerVisualization'
   | 'requestFinish'
+  | 'flagDecision'
   | 'readMemory'
   | 'proposeMemory'
   | 'searchLibrary'
@@ -618,6 +624,7 @@ type CanvasRoute =
   | 'task-suggestions'
   | 'visualizations'
   | 'finish-requests'
+  | 'decision-flags'
   | 'memory'
   | 'library'
   | 'consults';
@@ -732,6 +739,12 @@ async function canvasRequest(
     if (!ops.requestFinish) throw httpError(503, 'Finish requests unavailable');
     const input = parseFinishRequest(await readJsonBody(req, FINISH_REQUEST_LIMITS.payloadBytes));
     return ops.requestFinish(taskId, input);
+  }
+  if (route === 'decision-flags') {
+    if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
+    if (!ops.flagDecision) throw httpError(503, 'Decision flags unavailable');
+    const input = parseDecisionFlag(await readJsonBody(req, DECISION_FLAG_LIMITS.payloadBytes));
+    return ops.flagDecision(taskId, input);
   }
   // The GitHub page's agent and a document workspace's agent change no code in
   // the project, so they have nothing to record about it or look up in its past.
@@ -1324,6 +1337,11 @@ export function startRemoteServer(opts: {
   /** Ask to finish the agent's own top-level task; the user merges from its card unless
    *  they approved merging, in the chat or on the card (renderer-backed). */
   requestFinish?: (taskId: string, input: FinishRequestInput) => Promise<FinishRequestResult>;
+  /** Mark Project chat as waiting for the user's decision (renderer-backed). */
+  flagDecision?: (
+    taskId: string,
+    input: DecisionFlagInput,
+  ) => Promise<{ ok: true; message: string }>;
   /** Start, read or cancel a consult the agent asks another agent; the caller is its own agent. */
   consult?: (taskId: string, agentId: string, body: unknown) => Promise<unknown>;
   /** The active project memory the agent's task may see (renderer resolves the project). */
@@ -1744,7 +1762,7 @@ export function startRemoteServer(opts: {
       const stillPaired = () => !stopping && classifyCandidate(rawToken) === 'paired';
 
       const mapMatch = url.pathname.match(
-        /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions|visualizations|finish-requests|memory|library|consults)\/([^/]+)$/,
+        /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions|visualizations|finish-requests|decision-flags|memory|library|consults)\/([^/]+)$/,
       );
       if (mapMatch) {
         const route = mapMatch[1] as CanvasRoute;
@@ -1777,6 +1795,9 @@ export function startRemoteServer(opts: {
           return jsonEnd(403, {
             error: 'Only a top-level task’s own agent can request its finish.',
           });
+        // Shared tokens reach many tasks; only Project chat's own agent flags itself.
+        if (route === 'decision-flags' && (tokenClass !== 'canvas' || !isKanbanAgentTaskId(taskId)))
+          return jsonEnd(403, { error: 'Only Project chat’s own agent can flag a decision.' });
         if (req.method !== 'GET' && req.method !== 'POST')
           return jsonEnd(405, { error: 'Method not allowed' });
         if (route === 'consults') {

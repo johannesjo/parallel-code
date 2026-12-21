@@ -15,6 +15,11 @@ import {
 } from './project-chat-send';
 import type { Agent, Task } from './types';
 import { PROJECT_CHAT_OUTBOX_LIMITS } from '../lib/project-chat-outbox';
+import {
+  flagProjectChatDecision,
+  projectChatDecision,
+  resetProjectChatDecisions,
+} from './project-chat-decision';
 
 const mocks = vi.hoisted(() => ({
   sendPrompt: vi.fn(),
@@ -90,6 +95,7 @@ beforeEach(() => {
   mocks.settled.mockReturnValue(true);
   mocks.tail.mockReturnValue('> ');
   resetProjectChatSendState();
+  resetProjectChatDecisions();
 });
 
 afterEach(() => {
@@ -138,6 +144,46 @@ describe('projectChatBlocker', () => {
     expect(projectChatBlocker('proj')).toBe('A prefilled prompt is unsent');
     setup({}, { initialPrompt: 'Queued' });
     expect(projectChatBlocker('proj')).toBe('Waiting for the task prompt to send first');
+  });
+});
+
+describe('a decision Project chat flagged', () => {
+  const reports = () => ({
+    kind: 'reports' as const,
+    reports: [
+      { key: 'task:a', name: 'A', event: 'turn-done' as const, at: new Date().toISOString() },
+    ],
+  });
+
+  it('holds the app’s reports, which would start a turn before the user answered', () => {
+    setup();
+    markProjectChatRendered('proj');
+    flagProjectChatDecision(CHAT, { question: 'API first?' });
+    expect(projectChatBlocker('proj')).toBeNull();
+    expect(sendToProjectChat('proj', reports())).toBe('waiting');
+    expect(mocks.sendPrompt).not.toHaveBeenCalled();
+    expect(projectChatDecision(CHAT)?.question).toBe('API first?');
+  });
+
+  it('lets the user’s own message through, with the reports queued ahead of it', () => {
+    setup();
+    markProjectChatRendered('proj');
+    flagProjectChatDecision(CHAT, { question: 'API first?' });
+    sendToProjectChat('proj', reports());
+    expect(sendToProjectChatFromPhone('proj', 'API first')).toEqual({
+      status: 'waiting',
+      reason: 'Older messages go to Project chat first.',
+    });
+    expect(mocks.sendPrompt).toHaveBeenCalledTimes(1);
+    expect(mocks.sendPrompt.mock.calls[0][2]).toContain('Task reports from the app');
+  });
+
+  it('sends a phone message at once when nothing else waits', () => {
+    setup();
+    markProjectChatRendered('proj');
+    flagProjectChatDecision(CHAT, { question: 'API first?' });
+    expect(sendToProjectChatFromPhone('proj', 'API first')).toEqual({ status: 'sending' });
+    expect(mocks.sendPrompt.mock.calls[0][2]).toBe('API first');
   });
 });
 

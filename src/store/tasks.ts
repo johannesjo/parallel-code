@@ -68,6 +68,7 @@ import { errMessage, warn as logWarn } from '../lib/log';
 import { cleanTaskName } from '../lib/clean-task-name';
 import { prefersMotion } from '../lib/reducedMotion';
 import { releaseBoardSidePanel } from './project-pages';
+import { clearProjectChatDecision } from './project-chat-decision';
 import type {
   AgentDef,
   CreatePrTaskResult,
@@ -1068,6 +1069,7 @@ export async function sendPrompt(
       text: effectiveText,
       ...(options.images?.length ? { images: options.images } : {}),
     });
+    clearProjectChatDecision(taskId);
     if (withChatGuidance) markCanvasGuided(agentId, chatGeneration);
     setTaskLastInputAt(taskId);
     setLastPrompt(taskId, text, agentId);
@@ -1103,6 +1105,9 @@ export async function sendPrompt(
     await submitToAgent(taskId, agentId, effectiveText, options);
   }
   markAgentBusy(agentId);
+  // Whoever sends Project chat a message answers, or moves past, the decision it
+  // flagged; only once delivered, so a failed send keeps the card.
+  clearProjectChatDecision(taskId);
   if (!options.assertDocumentTarget) {
     // App sends bypass xterm's onData handler. A document send starts with an empty
     // terminal and replays new keystrokes after Enter, so its draft flag must stand.

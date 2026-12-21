@@ -24,6 +24,7 @@ import {
   VISUALIZATION_TOOLS,
   FINISH_REQUEST_TOOLS,
   FINISH_REQUEST_INSTRUCTIONS,
+  DECISION_FLAG_INSTRUCTIONS,
   MEMORY_TOOLS,
   LIBRARY_TOOLS,
   TASK_SUGGESTION_INSTRUCTIONS,
@@ -280,6 +281,41 @@ describe('request_finish', () => {
     expect(
       serverInstructions({ taskId: 'doc-agent-p1', coordinatorId: '', canvasOnly: true }),
     ).not.toContain(FINISH_REQUEST_INSTRUCTIONS);
+  });
+});
+
+describe('flag_decision', () => {
+  const names = (...args: Parameters<typeof selectTools>) =>
+    selectTools(...args).map((tool) => tool.name);
+  const page = { profile: 'page' as const, canCreate: true, peers: true };
+
+  it('is offered to Project chat only, with orchestration on or off', () => {
+    expect(names('kanban-agent-p1', '', false, page)).toContain('flag_decision');
+    expect(names('kanban-agent-p1', '', true)).toContain('flag_decision');
+    expect(names('gh-agent-p1', '', false, page)).not.toContain('flag_decision');
+    expect(names('doc-agent-p1', '', true)).not.toContain('flag_decision');
+    expect(names('task', '', true)).not.toContain('flag_decision');
+    expect(
+      names('task', '', false, { profile: 'ordinary', canCreate: true, peers: true }),
+    ).not.toContain('flag_decision');
+    expect(names('', 'coordinator-xyz')).not.toContain('flag_decision');
+  });
+
+  it('tells Project chat to flag every turn it ends on the user’s choice', () => {
+    const chat = serverInstructions({
+      taskId: 'kanban-agent-p1',
+      coordinatorId: '',
+      canvasOnly: false,
+      sessionCapabilities: page,
+    });
+    expect(chat).toContain(DECISION_FLAG_INSTRUCTIONS);
+    // Current Claude Code cuts server instructions at 4096 characters.
+    expect(
+      chat.indexOf(DECISION_FLAG_INSTRUCTIONS) + DECISION_FLAG_INSTRUCTIONS.length,
+    ).toBeLessThanOrEqual(4096);
+    expect(
+      serverInstructions({ taskId: 'gh-agent-p1', coordinatorId: '', canvasOnly: true }),
+    ).not.toContain(DECISION_FLAG_INSTRUCTIONS);
   });
 });
 
