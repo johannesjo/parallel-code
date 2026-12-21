@@ -28,7 +28,10 @@ const mocks = vi.hoisted(() => ({
   tail: vi.fn(() => '> '),
 }));
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), Channel: vi.fn() }));
-vi.mock('./tasks', () => ({ sendPrompt: mocks.sendPrompt }));
+vi.mock('./tasks', () => ({
+  sendPrompt: mocks.sendPrompt,
+  AgentInputBusyError: class extends Error {},
+}));
 vi.mock('./taskStatus', () => ({
   isAgentIdle: mocks.idle,
   isAgentSettled: mocks.settled,
@@ -196,7 +199,7 @@ describe('sendToProjectChat', () => {
       CHAT,
       CHAT,
       expect.stringContaining('Scheduled prompt “Triage”'),
-      { appPrompt: false },
+      { appPrompt: false, canSend: expect.any(Function) },
     );
     await flush();
     expect(outbox()).toEqual([]);
@@ -220,7 +223,7 @@ describe('sendToProjectChat', () => {
       CHAT,
       CHAT,
       expect.stringContaining('finished a turn with a question'),
-      { appPrompt: true },
+      { appPrompt: true, canSend: expect.any(Function) },
     );
   });
 
@@ -251,7 +254,7 @@ describe('sendToProjectChat', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(mocks.sendPrompt).toHaveBeenCalledTimes(2);
     expect(mocks.sendPrompt.mock.calls[1][2]).toContain('Task reports from the app');
-    expect(mocks.sendPrompt.mock.calls[1][3]).toEqual({ appPrompt: true });
+    expect(mocks.sendPrompt.mock.calls[1][3]).toMatchObject({ appPrompt: true });
     expect(outbox()).toEqual([]);
     stop();
   });
@@ -292,6 +295,7 @@ describe('sendToProjectChatFromPhone', () => {
     // The user's own words: not the app's, so not marked as an app prompt.
     expect(mocks.sendPrompt).toHaveBeenCalledWith(CHAT, CHAT, 'How far is it?\nAnd the docs?', {
       appPrompt: false,
+      canSend: expect.any(Function),
     });
   });
 

@@ -33,8 +33,9 @@ type DesktopNotificationTask = Pick<
   | 'handedToTaskId'
   | 'closingStatus'
   | 'delegationPaused'
+  | 'mainAgentView'
 >;
-type DesktopNotificationAgent = Pick<Agent, 'status'>;
+type DesktopNotificationAgent = Pick<Agent, 'status' | 'chatState'>;
 
 function taskHasRunningAgent(
   task: DesktopNotificationTask,
@@ -72,7 +73,11 @@ function projectChatRelays(
   const chat = tasks[chatId];
   const agentId = chat?.agentIds[0];
   // A paused Project chat keeps reports in its outbox until the user resumes it.
-  return !!agentId && agents[agentId]?.status === 'running' && !chat.delegationPaused;
+  const agent = agentId ? agents[agentId] : undefined;
+  if (!chat || chat.delegationPaused || agent?.status !== 'running') return false;
+  if (chat.mainAgentView !== 'chat') return true;
+  const state = agent.chatState;
+  return !!state && (state.status === 'working' || state.status === 'ready') && !state.error;
 }
 
 export function shouldShowDesktopNotificationForTask(

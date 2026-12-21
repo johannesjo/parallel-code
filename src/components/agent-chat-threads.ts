@@ -1,24 +1,40 @@
 import type { ChatItem } from '../../electron/shared/agent-chat-types';
 import { agentThreads, openThread } from '../store/agent-threads';
+import { store } from '../store/core';
 import { getTaskDotStatus } from '../store/store';
 import { getTaskAttentionState } from '../store/taskStatus';
 import type { ChatThread } from './chat/ActivityGroup';
 import { getDotTooltip } from './StatusDot';
 
 /** Claude labels MCP calls `mcp__server__tool`; Codex labels them `server / tool`. */
-const CREATE_TASK = /(?:__| \/ )create_task$/;
+const THREAD_CALL = /^(?:mcp__parallel-code__|parallel-code \/ )(?:create_task|send_agent_prompt)$/;
 
 /**
- * The open tasks that `items`' create_task calls started for the agent of
- * `ownerTaskId`. A call's text holds the new task's ID in its result.
+ * Both providers put the JSON receipt last, after a blank line. Read that
+ * alone, since a task's instructions can mention other tasks by id.
  */
 export function chatThreadsIn(ownerTaskId: string, items: readonly ChatItem[]): ChatThread[] {
-  // shortcut: Codex records no MCP result, so its calls link nothing; adding the
-  // call's result to its item text in electron/ipc/codex-chat.ts would link them.
-  const calls = items.filter((item) => item.activity && CREATE_TASK.test(item.activity.label));
-  if (!calls.length) return [];
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (item.activity?.status !== 'completed' || !THREAD_CALL.test(item.activity.label)) continue;
+    try {
+      const receipt: unknown = JSON.parse(item.text.split('\n\n').at(-1) ?? '');
+      if (!receipt || typeof receipt !== 'object') continue;
+      if ('proposalId' in receipt) {
+        const proposal = store.tasks[ownerTaskId]?.taskSuggestions?.find(
+          (s) => s.id === receipt.proposalId,
+        );
+        if (proposal?.startedTaskId) ids.add(proposal.startedTaskId);
+      }
+      if ('taskId' in receipt && typeof receipt.taskId === 'string') ids.add(receipt.taskId);
+      else if ('id' in receipt && typeof receipt.id === 'string') ids.add(receipt.id);
+    } catch {
+      // A tool response can be truncated or plain text.
+    }
+  }
+  if (!ids.size) return [];
   return agentThreads(ownerTaskId)
-    .filter((task) => calls.some((call) => call.text.includes(task.id)))
+    .filter((task) => ids.has(task.id))
     .map((task) => {
       const attention = getTaskAttentionState(task.id);
       return {

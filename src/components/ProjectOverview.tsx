@@ -3,6 +3,7 @@
 
 import { For, Show, createMemo, createResource, type JSX } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
+import { isServed } from '../../electron/shared/memory';
 import {
   outcomeLabel,
   type LibraryIndexEntry,
@@ -49,6 +50,7 @@ export function ProjectOverview(props: { project: Project; memory: ProjectMemory
     >
       <div class="overview-grid">
         <div class="overview-column">
+          <ProjectBrief memory={props.memory} />
           <OpenTasks projectId={props.project.id} />
           <RecentCard projectId={props.project.id} />
         </div>
@@ -59,6 +61,50 @@ export function ProjectOverview(props: { project: Project; memory: ProjectMemory
         </div>
       </div>
     </div>
+  );
+}
+
+const BRIEF_SECTIONS = [
+  { kind: 'goal', title: 'Current goal', empty: 'No goal set' },
+  { kind: 'constraint', title: 'Standing instructions', empty: 'No instructions yet' },
+  { kind: 'open-decision', title: 'Open decisions', empty: 'No pending decisions' },
+];
+
+function ProjectBrief(props: { memory: ProjectMemory }) {
+  const view = () => props.memory.current();
+  return (
+    <Panel
+      title="Project brief"
+      action={{ label: 'Edit in Memory', run: () => setLibraryView('memory') }}
+    >
+      <Show
+        when={view()}
+        fallback={
+          <p class="overview-note">{props.memory.view.error ? 'Brief unavailable' : 'Loading…'}</p>
+        }
+      >
+        {(current) => (
+          <For each={BRIEF_SECTIONS}>
+            {(section) => (
+              <>
+                <h4>{section.title}</h4>
+                <For
+                  each={current().entries.filter(
+                    (entry) =>
+                      entry.status === 'active' &&
+                      entry.kind === section.kind &&
+                      isServed(current().staleness[entry.id]),
+                  )}
+                  fallback={<p class="overview-note">{section.empty}</p>}
+                >
+                  {(entry) => <p class="overview-note brief-entry">{entry.text}</p>}
+                </For>
+              </>
+            )}
+          </For>
+        )}
+      </Show>
+    </Panel>
   );
 }
 
@@ -228,8 +274,7 @@ function MemoryCard(props: { memory: ProjectMemory }) {
           >
             <Show when={props.memory.current()}>
               <p class="overview-note">
-                Decisions and constraints every new task starts with. Agents propose them; you
-                accept.
+                Review changes to the brief, decisions and facts before sharing them with new tasks.
               </p>
             </Show>
           </Show>

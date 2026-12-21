@@ -1022,6 +1022,8 @@ export async function sendPrompt(
   options: TerminalWriteOptions & {
     /** Recheck a document prompt's target, then let the PTY submit it without interleaving input. */
     assertDocumentTarget?: () => void;
+    /** Recheck automatic input after an asynchronous first-prompt memory read. */
+    canSend?: () => boolean;
     /** App-composed prompts carry their own canvas contract, so none is appended. */
     appPrompt?: boolean;
     /** Images attached in the chat composer; terminal agents take text only. */
@@ -1058,6 +1060,7 @@ export async function sendPrompt(
     if (memory) effectiveText += `\n\n---\n${memory}`;
   }
 
+  if (options.canSend && !options.canSend()) throw new AgentInputBusyError('Delivery deferred.');
   options.assertDocumentTarget?.();
   if (isAgentChat(task, agentId)) {
     const withChatGuidance = !options.appPrompt && canvasGuidanceDue(agentId, text);

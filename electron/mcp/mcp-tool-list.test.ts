@@ -386,6 +386,15 @@ it('gives the project coordinator its created-task list and peer tools, nothing 
   for (const forbidden of ['merge_task', 'close_task', 'land_self', 'send_prompt', 'list_tasks'])
     expect(names).not.toContain(forbidden);
   expect(sessionInstructions(capabilities)).toContain('list_created_tasks');
+  expect(sessionInstructions(capabilities)).toContain(
+    'Reuse a matching task via send_agent_prompt',
+  );
+  expect(sessionInstructions(capabilities)).toContain('memory_propose');
+  const create = selectTools('kanban-agent-p1', '', false, capabilities).find(
+    (tool) => tool.name === 'create_task',
+  );
+  expect(create?.description).toContain('Check list_created_tasks first');
+  expect(create?.description).not.toContain('neither supervise');
   expect(sessionInstructions({ ...capabilities, peers: false })).toContain(
     'You cannot supervise, message or merge',
   );

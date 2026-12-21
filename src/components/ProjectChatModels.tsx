@@ -51,16 +51,6 @@ function withModel(provider: ModelProvider, choice: ModelChoice, model: string):
   };
 }
 
-// Plain text in the header: a routine choice stays quiet beside the title.
-const TRIGGER_STYLE = {
-  background: 'transparent',
-  border: 'none',
-  color: 'var(--fg-muted)',
-  'font-size': '12px',
-  'white-space': 'nowrap',
-  cursor: 'pointer',
-} as const;
-
 /**
  * Project chat's two models: the fast front desk it answers with, and the
  * strategist it consults for harder calls. Both apply from its next session.
@@ -88,7 +78,7 @@ export function ProjectChatModels(props: { projectId: string }) {
           return (
             <ModelMenu
               label="Project chat model"
-              text={choiceText(at(), choice())}
+              text={`Chat: ${choiceText(at(), choice())}`}
               title="The model and reasoning level Project chat answers with; a fast one keeps replies quick. Applies from its next session."
               groups={[{ heading: PROVIDER_NAME[at()], choices: modelChoices(at()) }]}
               value={choice().model}
@@ -100,7 +90,7 @@ export function ProjectChatModels(props: { projectId: string }) {
                 onSelect: (effort) => setFrontDesk(at(), { ...choice(), effort }),
               }}
               onOpen={loadCodexModels}
-              style={TRIGGER_STYLE}
+              class="btn-secondary"
             />
           );
         }}
@@ -129,7 +119,7 @@ export function ProjectChatModels(props: { projectId: string }) {
           onSelect: (effort) => setStrategist(strategist().agent, { ...strategist(), effort }),
         }}
         onOpen={loadCodexModels}
-        style={TRIGGER_STYLE}
+        class="btn-secondary"
       />
     </>
   );

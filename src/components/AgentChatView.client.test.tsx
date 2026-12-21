@@ -195,12 +195,12 @@ describe('Codex chat view', () => {
     dispose();
     mocks.chatProps = undefined;
 
-    const projectChat = { ...task(), id: 'kanban-agent-proj' };
+    const projectChat = { ...task(), id: 'kanban-agent-proj', name: 'Acme' };
     dispose = render(
       () => <AgentChatView task={projectChat} agentId="agent-1" active />,
       container,
     );
-    expect((await tick()).empty?.title).toBe('What should this project do next?');
+    expect((await tick()).empty?.title).toBe('What’s next for Acme?');
   });
 
   it('routes a Codex shell command to the desktop shell action', async () => {

@@ -41,6 +41,8 @@ export interface ChatProps {
   onSelectModel: (model: string, reasoningEffort?: string) => Promise<void>;
   onReloadModels: () => Promise<void>;
   onDraft: (text: string) => void;
+  /** Input the host cannot see in the draft text, including queued messages. */
+  onComposerBusy?: (busy: boolean) => void;
   onSend: (text: string, images: ChatImage[]) => Promise<void>;
   /** Runs a `!` draft as a shell command; omitted where the agent cannot record one. */
   onShell?: (command: string) => Promise<void>;
@@ -94,6 +96,25 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
     // eslint-disable-next-line solid/reactivity -- see above
     composerMemoryFor(chat.memoryScope, chat.agentName, props.threadId),
   );
+  onMount(() => {
+    const report = chat.onComposerBusy;
+    if (!report) return;
+    const busy = createMemo(
+      () =>
+        !!(
+          composer.images().length ||
+          composer.files().length ||
+          composer.readingImages() ||
+          composer.queue().length ||
+          composer.sending() ||
+          composer.stopping()
+        ),
+    );
+    createEffect(on(busy, report));
+    onCleanup(() => {
+      if (busy()) report(false);
+    });
+  });
   let root: HTMLDivElement | undefined;
   let textarea: HTMLTextAreaElement | undefined;
   let toLatest: (() => void) | undefined;

@@ -245,6 +245,34 @@ describe('validation', () => {
 });
 
 describe('proposals and review', () => {
+  it('keeps the approved brief across reads and prioritises it over routine notes', async () => {
+    await add('Ship the beta.', { kind: 'goal' });
+    await add('Keep API compatibility.', { kind: 'constraint' });
+    const choice = await proposeMemory(
+      root,
+      'proj',
+      { text: 'Support offline mode?', kind: 'open-decision' },
+      agent,
+    );
+    const prompt = async (tools: boolean) =>
+      memoryPromptBlock(
+        [
+          ...(await readMemory(root, 'proj')).filter((e) => e.status === 'active'),
+          promptEntry(20, 'fact', sized('large', MEMORY_LIMITS.promptBytes)),
+        ],
+        { tools },
+      );
+    expect(await prompt(true)).not.toContain('offline');
+    await changeMemory(root, 'proj', { action: 'accept', id: choice.id }, undefined);
+    for (const tools of [true, false]) {
+      const block = await prompt(tools);
+      expect(block).toContain('(goal) Ship the beta.');
+      expect(block).toContain('(constraint) Keep API compatibility.');
+      expect(block).toContain('(open-decision) Support offline mode?');
+    }
+    await add('Online only.', { kind: 'decision', supersedes: [choice.id] });
+    expect(await prompt(true)).not.toContain('offline');
+  });
   it('keeps every one of concurrent proposals', async () => {
     await Promise.all(
       Array.from({ length: 5 }, (_, i) =>

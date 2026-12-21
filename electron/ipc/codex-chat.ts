@@ -171,12 +171,20 @@ function chatItem(item: RecordValue, completed: boolean): ChatItem | undefined {
     };
   }
   if (item.type === 'mcpToolCall') {
+    // Retain only the app's task receipts for thread links, never arbitrary MCP output.
+    const receipt =
+      item.server === 'parallel-code' &&
+      status === 'completed' &&
+      (item.tool === 'create_task' || item.tool === 'send_agent_prompt');
+    const content = record(item.result).content;
+    const result = receipt && Array.isArray(content) ? string(record(content[0]).text) : '';
     return {
       id,
       kind: 'tool',
       text: [
         `${string(item.server)} / ${string(item.tool)}: ${string(item.status)}`,
         string(record(item.error).message),
+        result && `\n${result}`,
       ]
         .filter(Boolean)
         .join('\n'),

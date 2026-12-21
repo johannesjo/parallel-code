@@ -5,6 +5,7 @@
 import { randomBytes } from 'crypto';
 import path from 'path';
 import {
+  MEMORY_KINDS,
   MEMORY_LIMITS,
   activeMemoryBytes,
   defaultMemorySummary,
@@ -31,7 +32,7 @@ import {
 } from './storage.js';
 
 const STATUSES: readonly MemoryStatus[] = ['proposed', 'active', 'superseded', 'archived'];
-const KINDS: readonly string[] = ['decision', 'constraint', 'fact'];
+const KINDS: readonly string[] = MEMORY_KINDS;
 
 interface MemoryFile {
   version: 1;

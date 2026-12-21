@@ -7,16 +7,20 @@
 // if a restart should keep the card.
 
 import { createSignal } from 'solid-js';
-import { parseDecisionFlag } from '../../electron/shared/project-chat-decision';
+import {
+  parseDecisionFlag,
+  type DecisionFlagInput,
+} from '../../electron/shared/project-chat-decision';
 import { isKanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { store } from './core';
 
-export interface ProjectChatDecision {
-  question: string;
+export interface ProjectChatDecision extends DecisionFlagInput {
   /** The agent that flagged it; another agent, or this one once exited, has not asked it. */
   agentId: string;
   /** The agent's session when it flagged it; a restart starts a session that never asked. */
   generation: number | undefined;
+  /** Switching native conversations preserves the agent generation. */
+  threadId?: string;
   /** When it was flagged (epoch ms); a turn that started earlier does not clear it. */
   since: number;
 }
@@ -32,10 +36,11 @@ export function flagProjectChatDecision(
   if (!isKanbanAgentTaskId(taskId)) throw new Error('Only Project chat can flag a decision.');
   const agentId = store.tasks[taskId]?.agentIds[0];
   if (!agentId) throw new Error('Project chat is not open.');
-  const { question } = parseDecisionFlag(input);
+  const decision = parseDecisionFlag(input);
   const generation = store.agents[agentId]?.generation;
+  const threadId = store.agents[agentId]?.chatState?.threadId;
   setFlags((current) =>
-    new Map(current).set(taskId, { question, agentId, generation, since: now }),
+    new Map(current).set(taskId, { ...decision, agentId, generation, threadId, since: now }),
   );
   return {
     ok: true,
@@ -49,7 +54,11 @@ export function projectChatDecision(taskId: string): ProjectChatDecision | undef
   const flag = flags().get(taskId);
   if (!flag || store.tasks[taskId]?.agentIds[0] !== flag.agentId) return undefined;
   const agent = store.agents[flag.agentId];
-  return agent?.status === 'running' && agent.generation === flag.generation ? flag : undefined;
+  return agent?.status === 'running' &&
+    agent.generation === flag.generation &&
+    agent.chatState?.threadId === flag.threadId
+    ? flag
+    : undefined;
 }
 
 /**

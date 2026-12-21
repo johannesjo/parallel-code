@@ -1450,7 +1450,8 @@ export class DelegationService {
         observedAt: new Date().toISOString(),
       };
     }
-    return this.queueMessage(caller, target, params);
+    // Let the conversation link back to the thread even after its agent restarts.
+    return { ...this.queueMessage(caller, target, params), taskId: target.taskId };
   }
 
   /** What a peer reads of a session: its terminal scrollback, or its chat transcript. */

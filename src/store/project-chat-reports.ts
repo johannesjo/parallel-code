@@ -201,21 +201,24 @@ function setStaged(projectId: string, staged: StagedTaskReports | undefined): vo
 export const autoSends = (projectId: string) =>
   projectChatSettingOn(projectChatSettings(projectId), 'autoSendReports');
 
+export function routineReports(projectId: string, reports: TaskReport[]): boolean {
+  const answers = taskReportsOptions(projectId).answerQuestions;
+  return reports.every(
+    (report) => ROUTINE_EVENTS.has(report.event) && !(answers && report.question),
+  );
+}
+
 function deliverReports(projectId: string, reports: TaskReport[]): void {
   if (!store.projects.some((p) => p.id === projectId)) return;
   const staged = stagedTaskReports(projectId);
   // Refreshed: a held report may be moot by now, its task working again.
   const merged = staged ? mergeReports(refreshReports(staged.reports), reports) : reports;
   const autoSend = autoSends(projectId);
-  // A question Project chat may answer is a decision: its task idles until answered.
-  const answers = taskReportsOptions(projectId).answerQuestions;
-  const decides = (report: TaskReport) =>
-    !ROUTINE_EVENTS.has(report.event) || Boolean(answers && report.question);
   // One stream: a batch staged before the setting was turned on goes with it. With
   // the outbox full, the batch stays staged in the tray, where the user sees it.
   if (
     autoSend &&
-    merged.some(decides) &&
+    !routineReports(projectId, merged) &&
     sendToProjectChat(projectId, { kind: 'reports', reports: merged }) !== 'full'
   ) {
     if (staged) setStaged(projectId, undefined);

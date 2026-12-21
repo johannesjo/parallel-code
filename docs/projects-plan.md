@@ -1,5 +1,9 @@
 # Project memory, library and coordinator plan
 
+**Separate follow-up — “While you were away”**
+
+Design a catch-up view for changes since the last visit. Distinguish decisions waiting on the user, failed work and tasks ready for review. Include test evidence and suggest a review order when changes overlap. Keep this separate from Project chat delivery, routing and the project brief.
+
 Status: Built. Phase 1 is built: step 0 (merge-tree fix), step 1 (Library), step 2 (overlap hints), step 3 (project memory), step 4 (project coordinator), step 5 (scheduled runs). Phase 2 is built: steps 1 to 6 of the **Phase 2 build plan** below, with where the build differs in its **As built**. The Android app does not show Project chat apart from the tasks yet. Written 2026-12-07; revised after two reviews against the code, a survey of prior art and a comparison with Claude Projects (see **Prior art**, **Phase 2** and **Review log**). A visual explainer of the same plan is in [projects-plan.html](projects-plan.html).
 
 Claude's redesigned Projects (beta since 2026-09-17) makes a project the unit of work: one coordinator chat routes work to parallel threads, every thread reads and writes one shared project memory, a Library keeps files and everything the threads produce, and projects can run scheduled tasks. Parallel Code already isolates work per task, sorts tasks by what they need on the Board, lets agents create tasks over MCP and keeps a project plan in `KANBAN.md`. What it lacks is anything that outlives a single task.

@@ -1,6 +1,6 @@
 // What the app sends to Project chat on its own: task reports, scheduled
 // prompts and the user's messages from a paired phone. Each waits in the project's outbox, saved with the project, until
-// Project chat can take it: its terminal is mounted (a session nothing renders
+// Project chat can take it: its pane is mounted (a session nothing renders
 // cannot be read for readiness), its agent runs and looks idle, and nothing of
 // the user's or of another automatic sender waits at its input. One item goes
 // out per turn, oldest first: sending marks the agent busy, so the next waits
@@ -21,11 +21,12 @@ import {
   type TaskReportsOptions,
 } from '../lib/project-chat-outbox';
 import { projectChatSettingOn } from '../lib/project-chat';
+import { isAgentChat } from './agent-chat';
 import { isAgentSuspended } from './agent-suspend';
 import { setStore, store } from './core';
 import { composerInputBlocker } from './delegation';
 import { projectChatDecision } from './project-chat-decision';
-import { sendPrompt } from './tasks';
+import { AgentInputBusyError, sendPrompt } from './tasks';
 import { getAgentOutputTail, isAgentIdle, isAgentSettled } from './taskStatus';
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -40,9 +41,8 @@ const FLUSH_INTERVAL_MS = 1_000;
 const [rendered, setRendered] = createSignal<ReadonlyMap<string, number>>(new Map());
 
 /**
- * Called while a project's Project chat terminal is mounted; the returned
- * function says it unmounted. Only a mounted terminal shows whether the agent
- * is idle, so nothing is sent to one that is not.
+ * The mounted pane keeps the session and its composer state up to date.
+ * The returned function releases it on unmount.
  */
 export function markProjectChatRendered(projectId: string): () => void {
   setRendered((counts) => new Map(counts).set(projectId, (counts.get(projectId) ?? 0) + 1));
@@ -84,21 +84,28 @@ export function projectChatBlocker(projectId: string, now = Date.now()): string 
   if (!task || !agentId || agent?.status !== 'running') return 'Project chat is not running';
   if (isAgentSuspended(agent)) return 'Project chat is suspended';
   if (task.delegationPaused) return 'Project chat is paused';
-  // A resume without a known session opens a picker; prose must never land in it.
-  if (
-    agent.def &&
-    taskAgentOpensSessionPicker(
-      agent.def,
-      task,
-      agent.resumed,
-      agent.id,
-      task.agentSessionIds?.[agentId],
+  if (isAgentChat(task, agentId)) {
+    // A native chat never produces PTY output, even on resume.
+    const state = agent.chatState;
+    if (!state || state.status === 'starting') return 'Project chat is starting';
+    if (state.status === 'closed') return 'Project chat is disconnected';
+    if (state.requests.length) return 'Project chat is waiting for an answer';
+    if (state.error) return 'Project chat needs attention after an error';
+  } else {
+    // A terminal resume without a known session can open a picker.
+    if (
+      agent.def &&
+      taskAgentOpensSessionPicker(
+        agent.def,
+        task,
+        agent.resumed,
+        agent.id,
+        task.agentSessionIds?.[agentId],
+      )
     )
-  )
-    return 'Project chat shows a session picker';
-  // Mounting resets the output tail; a quiet terminal that has shown nothing
-  // yet is still starting, not idle.
-  if (!getAgentOutputTail(agentId).trim()) return 'Project chat is starting';
+      return 'Project chat shows a session picker';
+    if (!getAgentOutputTail(agentId).trim()) return 'Project chat is starting';
+  }
   if (!isAgentIdle(agentId)) return 'Project chat is working';
   if (!isAgentSettled(agentId)) return 'Project chat is waiting for an answer';
   return composerInputBlocker(task, true, now);
@@ -187,16 +194,24 @@ function flushProject(projectId: string): void {
   const taskId = kanbanAgentTaskId(projectId);
   const agentId = store.tasks[taskId]?.agentIds[0];
   if (!agentId) return;
+  const generation = store.agents[agentId]?.generation;
   delivering.set(projectId, item.id);
   // Reports are the app's own text; a scheduled prompt is the user's, sent as typed.
   sendPrompt(taskId, agentId, outboxItemText(item, taskReportsOptions(projectId)), {
     appPrompt: item.kind === 'reports',
+    canSend: () =>
+      projectChatOutbox(projectId)[0]?.id === item.id &&
+      store.tasks[taskId]?.agentIds[0] === agentId &&
+      store.agents[agentId]?.generation === generation &&
+      !projectChatBlocker(projectId) &&
+      !outboxWaitsForDecision(projectId),
   })
     .then(() => {
       retryAt.delete(projectId);
       discardFromOutbox(projectId, item.id);
     })
     .catch((err: unknown) => {
+      if (err instanceof AgentInputBusyError) return; // Check again on the next tick.
       retryAt.set(projectId, Date.now() + PROJECT_CHAT_RETRY_MS);
       warn('project-chat', 'Could not send to Project chat', {
         projectId,

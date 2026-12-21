@@ -2,11 +2,16 @@ import './TaskSuggestionCards.css';
 import './project-chat.css';
 import { For, Show, onCleanup, untrack } from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
+import { store } from '../store/core';
+import { triggerFocus } from '../store/focused-panel';
+import { projectChatDecision } from '../store/project-chat-decision';
+import { setPrefillPrompt } from '../store/tasks';
 import { outboxItemLabel, taskReportLabel } from '../lib/project-chat-outbox';
 import {
   autoSends,
   dismissStagedReports,
   editStagedReports,
+  routineReports,
   sendStagedReports,
   stagedTaskReports,
 } from '../store/project-chat-reports';
@@ -27,37 +32,85 @@ import {
 import { TaskProposalCards } from './TaskSuggestionCards';
 
 /**
- * Above Project chat's prompt box: the tasks it proposed while the user
- * confirms tasks first, a staged batch of task reports with Send, Edit and
- * Dismiss, and what waits in the outbox with Discard. Rendered with the chat's
- * terminal (see HiddenAgentPane's `beforePrompt`), so it also tells the outbox
- * that the terminal is mounted and its readiness can be read.
+ * Suggestions, staged reports and pending deliveries beside the composer.
+ * Mounted with the chat or terminal, so the outbox knows when to check readiness.
  */
 export function ProjectChatTray(props: { projectId: string }) {
-  // One mount per terminal: the pane keys it by task, and a task is one project's.
+  // One mount per session: the pane keys it by task, and a task is one project's.
   onCleanup(markProjectChatRendered(untrack(() => props.projectId)));
   const chatTaskId = () => kanbanAgentTaskId(props.projectId);
+  const decision = () => projectChatDecision(chatTaskId());
+  const draftBusy = () => {
+    const task = store.tasks[chatTaskId()];
+    return (
+      !task ||
+      !!(
+        task.promptDraftActive ||
+        task.promptDraft ||
+        task.prefillPrompt ||
+        task.initialPrompt ||
+        task.terminalInputPending
+      )
+    );
+  };
+  function draftAnswer(answer: string) {
+    if (draftBusy() || !decision()?.answers?.includes(answer)) return;
+    const taskId = chatTaskId();
+    setPrefillPrompt(taskId, answer);
+    queueMicrotask(() => triggerFocus(`${taskId}:prompt`));
+  }
   const staged = () => stagedTaskReports(props.projectId);
   const outbox = () => projectChatOutbox(props.projectId);
   const startedTask = createConfirmHintTask(untrack(() => props.projectId));
   return (
     <Show
       when={
-        taskProposals(chatTaskId()).length > 0 || staged() || outbox().length > 0 || startedTask()
+        decision()?.answers ||
+        taskProposals(chatTaskId()).length > 0 ||
+        staged() ||
+        outbox().length > 0 ||
+        startedTask()
       }
     >
       <section class="task-suggestions project-chat-tray" aria-label="For Project chat">
+        <Show when={decision()?.answers}>
+          {(answers) => (
+            <article class="task-suggestion" aria-label="Suggested answers">
+              <div class="task-suggestion-title">{decision()?.question}</div>
+              <div class="task-suggestion-actions">
+                <For each={answers()}>
+                  {(answer) => (
+                    <button
+                      type="button"
+                      disabled={draftBusy()}
+                      title="Put this answer in the prompt box to edit before sending"
+                      onClick={() => draftAnswer(answer)}
+                    >
+                      {answer}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </article>
+          )}
+        </Show>
         <ConfirmTasksHint projectId={props.projectId} task={startedTask()} />
         <TaskProposalCards creatorTaskId={chatTaskId()} />
         <Show when={staged()}>
           {(batch) => (
-            <article class="task-suggestion" aria-label="Task reports">
-              <div class="task-suggestion-label">
+            <details
+              class="task-suggestion"
+              aria-label="Task reports"
+              open={
+                !autoSends(props.projectId) || !routineReports(props.projectId, batch().reports)
+              }
+            >
+              <summary>
                 Task reports ({batch().reports.length}),{' '}
                 {autoSends(props.projectId)
                   ? 'sent within 10 minutes, or sooner with a report that needs a decision'
                   : 'not sent yet'}
-              </div>
+              </summary>
               <ul class="project-chat-tray-list">
                 <For each={batch().reports}>{(report) => <li>{taskReportLabel(report)}</li>}</For>
               </ul>
@@ -86,7 +139,7 @@ export function ProjectChatTray(props: { projectId: string }) {
                 </button>
                 <AutoSendHint projectId={props.projectId} />
               </div>
-            </article>
+            </details>
           )}
         </Show>
         <Show when={outbox().length > 0}>

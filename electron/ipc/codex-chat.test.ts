@@ -97,6 +97,27 @@ function harness() {
 afterEach(() => vi.useRealTimers());
 
 describe('Codex chat app-server protocol', () => {
+  it('keeps task receipts for links without exposing other tool results', async () => {
+    const h = harness();
+    await h.start();
+    for (const tool of ['create_task', 'send_agent_prompt', 'get_agent_output']) {
+      const item = {
+        id: tool,
+        type: 'mcpToolCall',
+        server: 'parallel-code',
+        tool,
+        status: 'completed',
+        result: { content: [{ type: 'text', text: '{"taskId":"abc"}' }] },
+      };
+      h.receive({ method: 'item/completed', params: { item } });
+    }
+    expect(h.chat.state.items.map((item) => item.text)).toEqual([
+      'parallel-code / create_task: completed\n\n{"taskId":"abc"}',
+      'parallel-code / send_agent_prompt: completed\n\n{"taskId":"abc"}',
+      'parallel-code / get_agent_output: completed',
+    ]);
+  });
+
   const prUrl = 'https://github.com/acme/app/pull/42';
 
   it('restores a printed PR and waits for a complete reply before reporting a new one', async () => {

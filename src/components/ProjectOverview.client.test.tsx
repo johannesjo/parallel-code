@@ -4,6 +4,7 @@ import { produce, reconcile } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
 import type { LibraryIndexEntry } from '../../electron/shared/library';
 import type { MemoryEntry, MemoryView } from '../../electron/shared/memory';
+import { bumpMemoryRevision } from '../store/memory';
 import type { ProjectSchedule } from '../lib/schedules';
 import { setStore, store } from '../store/core';
 import { openLibrary } from '../store/library-page';
@@ -150,6 +151,31 @@ afterEach(() => {
   dispose();
   host.remove();
   setStore('libraryProjectId', null);
+});
+
+it('shows only accepted and current brief entries and opens their editor', async () => {
+  const removed = memoryEntry('8', { kind: 'goal', text: 'Old goal' });
+  memory = {
+    entries: [
+      memoryEntry('4', { kind: 'goal', text: 'Ship the beta' }),
+      memoryEntry('5', { kind: 'constraint', text: 'No new dependencies' }),
+      memoryEntry('6', { kind: 'open-decision', text: 'Support offline mode?' }),
+      memoryEntry('7', { kind: 'goal', status: 'proposed', text: 'Unreviewed goal' }),
+      removed,
+    ],
+    staleness: { [removed.id]: { state: 'removed', files: ['gone.ts'] } },
+  };
+  await settle();
+  bumpMemoryRevision();
+  await settle();
+  const brief = card('Project brief');
+  expect([...(brief?.querySelectorAll('.brief-entry') ?? [])].map((e) => e.textContent)).toEqual([
+    'Ship the beta',
+    'No new dependencies',
+    'Support offline mode?',
+  ]);
+  button(brief, 'Edit in Memory')?.click();
+  expect(host.querySelector('#library-tab-memory')?.getAttribute('aria-selected')).toBe('true');
 });
 
 it('titles the page with the project and selects the Overview tab', async () => {

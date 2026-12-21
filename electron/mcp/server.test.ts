@@ -1025,10 +1025,14 @@ describe('mind map tools', () => {
       sessionCapabilities: page,
     };
     expect(
-      await handleMCPToolCall(chat, 'flag_decision', { question: 'Ship the API first?' }),
+      await handleMCPToolCall(chat, 'flag_decision', {
+        question: 'Ship the API first?',
+        answers: ['API first', 'UI first'],
+      }),
     ).not.toHaveProperty('isError');
     expect(client.flagDecision).toHaveBeenCalledWith('kanban-agent-p1', {
       question: 'Ship the API first?',
+      answers: ['API first', 'UI first'],
     });
     expect(await handleMCPToolCall(chat, 'flag_decision', { question: '' })).toMatchObject({
       isError: true,

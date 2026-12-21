@@ -42,6 +42,7 @@ import { isMarkdownPath } from '../lib/canvas-tabs';
 import { isImagePath } from '../../electron/shared/image-file';
 import { ChatView, type ChatActions, type ChatProps } from './chat/ChatView';
 import { chatThreadsIn } from './agent-chat-threads';
+import { agentThreads } from '../store/agent-threads';
 import { TerminalSelectionMenu, type TerminalLinkAction } from './TerminalSelectionMenu';
 import { createResumeWithFlags } from './resume-with-flags';
 import { setAgentExtraArgs } from '../store/agents';
@@ -63,10 +64,16 @@ const initialPromptReceipts = new Map<string, Promise<void>>();
 
 // Project chat plans and delegates rather than editing code itself, so the
 // generic "describe a change" invitation would point people the wrong way.
-const PROJECT_CHAT_EMPTY = {
-  title: 'What should this project do next?',
-  text: 'Describe a goal to plan it on the board, ask it to start tasks, or ask how running tasks are going.',
-};
+function projectChatWelcome(task: Task) {
+  if (!isKanbanAgentTaskId(task.id)) return undefined;
+  const count = agentThreads(task.id).length;
+  return {
+    title: task.name ? `What’s next for ${task.name}?` : 'What should this project do next?',
+    text: count
+      ? `I’m following ${count} open ${count === 1 ? 'task' : 'tasks'}. Ask for an update, add a follow-up or describe a new goal.`
+      : 'Ask a question, plan a goal on the board or describe several tasks in one message.',
+  };
+}
 
 export function AgentChatView(props: {
   task: Task;
@@ -517,14 +524,19 @@ export function AgentChatView(props: {
     if (selection && !selection.isCollapsed && root?.contains(selection.anchorNode)) return;
     actions?.focus();
   }
+  let composerBusy = false;
+  function reportComposerBusy(busy: boolean) {
+    composerBusy = busy;
+    setTaskPromptDraftActive(props.task.id, busy);
+  }
   createEffect(() => {
     const prefill = props.task.prefillPrompt;
     if (prefill !== undefined) {
       setTaskPromptDraft(props.task.id, prefill);
       clearPrefillPrompt(props.task.id);
-      // Only the terminal prompt input clears this flag, so the chat must not keep it:
-      // left set, it holds back staged notifications and shows "waiting for your draft".
-      setTaskPromptDraftActive(props.task.id, false);
+      // Clear any terminal prefill hold without releasing the native composer's
+      // attachments or queued messages when the user clears the prefilled text.
+      if (!composerBusy) setTaskPromptDraftActive(props.task.id, false);
     }
   });
   return (
@@ -548,7 +560,7 @@ export function AgentChatView(props: {
               {...callbacks}
               files={files}
               hideToolbar
-              empty={isKanbanAgentTaskId(props.task.id) ? PROJECT_CHAT_EMPTY : undefined}
+              empty={projectChatWelcome(props.task)}
               onNewChat={() => void connect(true)}
               history={history()}
               onReview={props.onReview ? reviewFile : undefined}
@@ -567,6 +579,7 @@ export function AgentChatView(props: {
               state={current()}
               memoryScope={props.task}
               draft={props.task.promptDraft ?? ''}
+              onComposerBusy={isKanbanAgentTaskId(props.task.id) ? reportComposerBusy : undefined}
               disabled={
                 connecting() === 'starting' ||
                 (connecting() === 'sending-initial' && current().status !== 'working') ||

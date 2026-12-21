@@ -64,7 +64,7 @@ export const FINISH_REQUEST_INSTRUCTIONS =
   'When this task is done (committed, checks passing, pushed if it has a pull request), call request_finish so the user sees a Finish card; call it again after any later commit. Do not run git in the main checkout to merge: Parallel Code merges for you once the user clicks Merge.';
 
 export const DECISION_FLAG_INSTRUCTIONS =
-  'Whenever you end a turn waiting on the user’s choice, ask in your reply and also call flag_decision with the question in one short line, so the Board and the phone show that you wait for them.';
+  'Whenever you end a turn waiting on the user’s choice, ask in your reply and call flag_decision with the question in one short line. Include suggested answers when the choices are clear.';
 
 /**
  * Without this, "list them in Parallel Code" matches the canvas guidance and the
@@ -550,11 +550,16 @@ export const DECISION_FLAG_TOOLS: ToolDef[] = [
       'Mark yourself as waiting for the user’s decision: Parallel Code shows a Needs you card for this Project chat on the Board and lists it as needing input on the phone. ' +
       'Call it whenever you end a turn on a question or a choice only the user can make, then end your turn; ask the question in your reply as well. ' +
       `question is that decision in one short line, at most ${DECISION_FLAG_LIMITS.questionLength} characters. ` +
-      'The flag clears by itself when the user sends you a message or your next turn starts; calling again replaces the question.',
+      'Optional answers are short alternatives the user may put in their draft. Never offer approvals or commands. The flag clears on the next turn.',
     inputSchema: {
       type: 'object',
       properties: {
         question: { type: 'string', maxLength: DECISION_FLAG_LIMITS.questionLength },
+        answers: {
+          type: 'array',
+          maxItems: DECISION_FLAG_LIMITS.answers,
+          items: { type: 'string', maxLength: DECISION_FLAG_LIMITS.answerLength },
+        },
       },
       required: ['question'],
     },
@@ -581,7 +586,7 @@ export const MEMORY_TOOLS: ToolDef[] = [
   {
     name: 'memory_read',
     description:
-      "Read the project's memory: decisions, constraints and facts the user accepted from earlier tasks. New tasks get them in their first prompt, in full or, once the memory is large, as one line per note with its id; pass those ids in ids to get the full text of the notes you need. Without ids, every note is returned; read them before proposing, so you do not repeat one. Entries whose cited files left the base branch are withheld; a note marks entries whose cited code changed since.",
+      "Read the project's memory: the accepted project brief (goals, standing constraints and open decisions), decisions and facts. New tasks get them in their first prompt, in full or, once the memory is large, as one line per note with its id; pass those ids in ids to get the full text of the notes you need. Without ids, every note is returned; read them before proposing, so you do not repeat one. Entries whose cited files left the base branch are withheld; a note marks entries whose cited code changed since.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -596,7 +601,7 @@ export const MEMORY_TOOLS: ToolDef[] = [
   {
     name: 'memory_propose',
     description:
-      'Propose one durable fact for the project memory, for tasks that come later: a decision and why it was made, a constraint that is not obvious from the code, or a fact that took effort to find. Not progress notes, to-dos or anything already in the code, its comments or the guidance files. ' +
+      'Propose one project brief entry (goal, constraint for a standing instruction, open-decision for an unresolved choice), a decision and its rationale, or a hard-won fact. Read memory first. Use supersedes for a changed goal or rule, or when a decision resolves an open-decision. Skip progress, to-dos and existing guidance. ' +
       'The user reviews each proposal in the app; nothing reaches other tasks until they accept it. ' +
       `text is one paragraph of at most ${MEMORY_LIMITS.text} characters that stands alone; summary is one line of at most ${MEMORY_LIMITS.summary} characters (optional). citations are at most ${MEMORY_LIMITS.citations} repository-relative paths it is about, so the app can tell when that code changes. supersedes names ids of entries from memory_read it replaces. ` +
       `At most ${MEMORY_LIMITS.pendingPerTask} proposals per task wait at a time.`,
@@ -1033,10 +1038,12 @@ const ORDINARY_TOOLS: ToolDef[] = [
   IMPORT_WORKTREE_TOOL,
 ];
 
+const PAGE_TASK_DESCRIPTION = `Create a visible top-level Parallel Code task in its own worktree from the main branch. Include the context it needs in prompt because it inherits no conversation. Use requestId for identical retries. ${CROSS_PROJECT_HINT}`;
+
 /** A page agent works in the checkout, so it may only start tasks the user reviews on their own. */
 const PAGE_CREATE_TASK_TOOL: ToolDef = {
   name: 'create_task',
-  description: `Create a visible top-level Parallel Code task with its own Git worktree and agent terminal, branched from the main branch. Use this for requests to create a Parallel Code task or PC task, not native sub-agent tools. The task is independent: the user reviews it on its own, and you neither supervise nor merge it. It inherits no conversation, so include the required context (such as the issue link and what to do) in prompt. Use requestId for identical retries. ${CROSS_PROJECT_HINT} The result reports only its taskId.`,
+  description: `${PAGE_TASK_DESCRIPTION} The user reviews it independently. You neither supervise nor merge it. The result reports only its taskId.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -1052,10 +1059,9 @@ const PAGE_CREATE_TASK_TOOL: ToolDef = {
 /** Only Project chat's tasks can wait for the user's confirmation, or start from a plan card. */
 const PROJECT_CHAT_CREATE_TASK_TOOL: ToolDef = {
   ...PAGE_CREATE_TASK_TOOL,
-  description: PAGE_CREATE_TASK_TOOL.description.replace(
-    'The result reports only its taskId.',
-    'Pass card, the exact title of a card on KANBAN.md, to start the task from that card: it is linked to the card, and the board moves the card to In progress. The result reports its taskId, or, while the user confirms tasks before they start, status awaiting_approval and a proposalId: then nothing starts until the user starts it, so do not create it again or do its work yourself. Keep names to 80 characters.',
-  ),
+  description:
+    PAGE_TASK_DESCRIPTION +
+    ' Check list_created_tasks first. Follow up on existing work with send_agent_prompt. The user reviews and merges. Pass card, the exact title of a card on KANBAN.md, to start the task from that card: it is linked to the card, and the board moves the card to In progress. The result reports its taskId, or, while the user confirms tasks before they start, status awaiting_approval and a proposalId: then nothing starts until the user starts it, so do not create it again or do its work yourself. Keep names to 80 characters.',
   inputSchema: {
     ...PAGE_CREATE_TASK_TOOL.inputSchema,
     properties: { ...PAGE_CREATE_TASK_TOOL.inputSchema.properties, card: { type: 'string' } },
@@ -1090,12 +1096,11 @@ export function sessionInstructions(capabilities: SessionCapabilities): string {
           : 'This launch cannot create Parallel Code tasks. Enable orchestration in Settings > Agents, then restart and resume the session. You may supervise existing children. ') +
         'Follow each child’s returned integrationPolicy. Review-policy children commit and call signal_done for user approval. Automatic-policy children commit, verify, and call land_self to merge and clean up through Parallel Code. Never directly merge or delete child worktrees. Use list_tasks and bounded wait_for_signal_done for progress; self-landed children leave the active list, so reconcile status and app completion summaries rather than expecting signal_done from them. Empty child lists end waiting. After timeout check status once and wait again while work remains; without a blocking wait leave at least 10 seconds between unchanged status checks. Idle and consumed completion events are not integration. Do not resend original assignments. If a wait lists stalled children, tell the user at once.'
       : capabilities.profile === 'page'
-        ? "Use create_task with relation 'independent' to create Parallel Code tasks, for example one per issue. Each starts from the main branch in its own worktree and inherits neither your conversation nor the checkout, so include the context it needs in its prompt. " +
-          (capabilities.peers
-            ? 'Never change code in this session, even a one-line fix: this is the project’s main checkout, so hand every code change to a task. Edit only KANBAN.md here. You coordinate this project: list_created_tasks lists the tasks you created or were handed, with session IDs; get_agent_output reads one and send_agent_prompt asks it something. You reach no other tasks and cannot merge or close them; the user does. Keep no state: read status, memory and KANBAN.md. ' +
-              // Project chat runs a fast model; this keeps it routing and hands depth to others.
-              'Stay quick: plan, route and track; tasks read code and diffs. Review and /cf rules bind your tasks, not you. Use consult, if listed, for a large goal, overlapping tasks, a task failing twice, architecture or merge order, or when told to think hard.'
-            : 'You cannot supervise, message or merge the tasks you create; the user reviews them.')
+        ? capabilities.peers
+          ? 'You are Project chat. Answer quick questions here. Never change code in this session. Edit only KANBAN.md. Your tasks read code and diffs and handle reviews and /cf. Only the user merges or closes. ' +
+            "Before routing work, check list_created_tasks for overlap with tasks you follow and pending proposals. Read get_agent_output if unsure. Reuse a matching task via send_agent_prompt. Never duplicate a proposal. Group related requests, split independent ones. For new work use create_task with relation 'independent' and full context. " +
+            'Read memory_read for the current brief. Propose changed goals, standing rules and open decisions via memory_propose. Use consult, if listed, for large goals, overlap, repeated failure, architecture, merge order or when told to think hard. In 1–3 sentences name tasks proposed, started or updated and any decision needed. Skip tool logs.'
+          : "Use create_task with relation 'independent' to create Parallel Code tasks, for example one per issue. Each starts from the main branch in its own worktree and inherits neither your conversation nor the checkout, so include the context it needs in its prompt. You cannot supervise, message or merge the tasks you create; the user reviews them."
         : capabilities.profile === 'child-review'
           ? 'Commit and verify your assigned work, then call signal_done. Your result requires user review before merging; do not call land_self. This is a child task and cannot create further Parallel Code tasks; direct creation requests to a top-level task.'
           : 'Commit and verify your assigned work before land_self. Use signal_done when manual review is needed. This is a child task and cannot create further Parallel Code tasks; direct creation requests to a top-level task.';

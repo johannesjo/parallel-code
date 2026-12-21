@@ -14,6 +14,36 @@
   container-type: size;
 }
 
+.project-chat-models {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+}
+.project-chat-models > span {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+.project-chat-models > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.project-chat-tray .task-suggestion-actions > button {
+  overflow-wrap: anywhere;
+}
+.project-chat-tray summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
 /* The project page with its Project chat on the left, or the page above its chat in a narrow window. */
 .project-page-split {
   display: flex;

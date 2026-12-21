@@ -110,6 +110,14 @@ starts its CLI but sends nothing.
   Project chat** on a project without a plan, puts a planning prompt in its
   prompt box. An unsent draft there is never replaced, and an open new-task
   draft has to be created or closed before the chat takes its place.
+- **Project brief** in the same menu opens the project's goals, standing
+  instructions and open decisions. Edit them in **Memory**. Suggestions from
+  agents only reach new tasks after you accept them. **Models and reasoning…**
+  sets the chat and strategist models for the next session.
+- Project chat is asked to check existing work and reuse a matching task for
+  follow-ups. Native chats link to open tasks from creation and follow-up
+  calls. When a question has suggested answers, click one to draft a reply.
+  You can edit it before sending. Existing drafts stay intact.
 - A task it starts from a card on the plan is linked to that card, as starting
   it with the card's play button would: its branch is recorded under the card
   and the card moves to In progress. It names the card by its exact title, and
@@ -217,8 +225,10 @@ then is left out.
   can answer its prompt.
 - Nothing is typed into Project chat while it works, asks something, shows a
   session picker, or while its prompt box holds a draft or a prefilled prompt.
-  Its terminal also has to be mounted, on Plan or kept running (below): the
-  app can only tell an idle session from a busy one while it is. Until then,
+  Its pane also has to be mounted, on Plan or kept running (below). Native
+  chats use the session's readiness signal. Attachments, queued replies and
+  unresolved chat errors hold delivery too. Terminals wait for output first.
+  Routine reports waiting for automatic delivery start collapsed. Until ready,
   what the app sends waits in an outbox, listed above the prompt box with
   **Discard**, and goes out oldest first, one per turn. Task reports also wait
   while Project chat has flagged a decision, until your own message goes out.

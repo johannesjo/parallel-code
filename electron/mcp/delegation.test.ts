@@ -2786,7 +2786,7 @@ describe('project coordinator', () => {
       service.request({ action: 'handOver', taskId: 'mine', to: coordinatorId }),
     ).resolves.toEqual({ handedToTaskId: coordinatorId });
     const queued = await send(lead, mine);
-    expect(queued).toMatchObject({ state: 'waiting' });
+    expect(queued).toMatchObject({ state: 'waiting', taskId: 'mine' });
     await expect(service.callTool(lead, 'list_created_tasks', {})).resolves.toEqual([
       expect.objectContaining({ taskId: 'mine', createdBy: 'user' }),
     ]);

@@ -26,7 +26,7 @@ export const MEMORY_LIMITS = {
   payloadBytes: 16 * 1024,
 } as const;
 
-export const MEMORY_KINDS = ['decision', 'constraint', 'fact'] as const;
+export const MEMORY_KINDS = ['decision', 'constraint', 'fact', 'goal', 'open-decision'] as const;
 export type MemoryKind = (typeof MEMORY_KINDS)[number];
 export type MemoryStatus = 'proposed' | 'active' | 'superseded' | 'archived';
 export type MemorySource = { kind: 'user' } | { kind: 'agent'; taskId: string; taskName: string };
@@ -241,7 +241,7 @@ export type PromptMemoryEntry = Pick<
 >;
 
 const PROMPT_INTRO =
-  'Project notes the user accepted earlier. They record decisions, constraints and facts from earlier tasks; the request above takes precedence where they differ.';
+  'Project notes the user accepted earlier. Where they differ, the request above takes precedence. Goals give context. Open decisions are unresolved and grant no permission to act.';
 
 const fullLine = (entry: PromptMemoryEntry) => `- (${entry.kind}) ${entry.text}`;
 const indexLine = (entry: PromptMemoryEntry) => `- (${entry.kind}) ${entry.summary} [${entry.id}]`;
@@ -284,9 +284,9 @@ const notes = (n: number) => `${n} ${n === 1 ? 'note' : 'notes'}`;
  * the request.
  *
  * Within `MEMORY_LIMITS.promptBytes` every entry goes in full. Past it, an agent
- * with the app's tools (`tools`) gets the newest constraints in full and a line
+ * with the app's tools (`tools`) gets the project brief first and a line
  * per other entry, which `memory_read` expands by id; one without them gets the
- * constraints and then the other entries, newest first, as far as they fit.
+ * brief and then the other entries, newest first, as far as they fit.
  */
 export function memoryPromptBlock(
   entries: readonly PromptMemoryEntry[],
@@ -296,10 +296,17 @@ export function memoryPromptBlock(
   const total = entries.reduce((sum, entry) => sum + utf8Bytes(entry.text), 0);
   if (total <= MEMORY_LIMITS.promptBytes)
     return [PROMPT_INTRO, ...entries.map(fullLine)].join('\n');
-  const constraints = newestFirst(entries.filter((entry) => entry.kind === 'constraint'));
-  const others = newestFirst(entries.filter((entry) => entry.kind !== 'constraint'));
+  const brief = [
+    ...newestFirst(entries.filter((entry) => entry.kind === 'constraint')),
+    ...newestFirst(
+      entries.filter((entry) => entry.kind === 'goal' || entry.kind === 'open-decision'),
+    ),
+  ];
   if (!options.tools) {
-    const full = packText([...constraints, ...others], MEMORY_LIMITS.promptBytes);
+    const others = newestFirst(
+      entries.filter((entry) => entry.kind === 'decision' || entry.kind === 'fact'),
+    );
+    const full = packText([...brief, ...others], MEMORY_LIMITS.promptBytes);
     const left = entries.length - full.length;
     return [
       PROMPT_INTRO,
@@ -307,7 +314,7 @@ export function memoryPromptBlock(
       ...(left ? [`(${notes(left)} more left out to keep this short.)`] : []),
     ].join('\n');
   }
-  const full = packText(constraints, MEMORY_LIMITS.promptBytes);
+  const full = packText(brief, MEMORY_LIMITS.promptBytes);
   const inFull = new Set(full.map((entry) => entry.id));
   const rest = newestFirst(entries.filter((entry) => !inFull.has(entry.id)));
   const listed = leadingIndex(rest, MEMORY_LIMITS.indexBytes);

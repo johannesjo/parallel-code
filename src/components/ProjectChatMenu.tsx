@@ -1,4 +1,8 @@
+import { batch, createSignal } from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
+import { closeBoardChat } from '../store/board-chat';
+import { openLibrary } from '../store/library-page';
+import { closeProjectThread } from '../store/project-thread';
 import { confirm } from '../lib/dialog';
 import { projectChatSettingOn, type ProjectChatSetting } from '../lib/project-chat';
 import { triggerFocus } from '../store/focused-panel';
@@ -18,6 +22,9 @@ import {
 import type { Project } from '../store/types';
 import { MoreMenu, type MoreMenuItem } from './chat/MoreMenu';
 import { KebabIcon } from './icons';
+import { Dialog } from './Dialog';
+import { DialogFooter } from './DialogFooter';
+import { ProjectChatModels } from './ProjectChatModels';
 
 function planGoal(project: Project): void {
   prefillKanbanPlanPrompt(project);
@@ -60,6 +67,7 @@ export function ProjectChatHandoverStatus(props: { projectId: string }) {
 
 /** Project chat's own menu, beside its title: its per-project choices and actions. */
 export function ProjectChatMenu(props: { project: Project }) {
+  const [modelsOpen, setModelsOpen] = createSignal(false);
   const on = (key: ProjectChatSetting) =>
     projectChatSettingOn(projectChatSettings(props.project.id), key);
   const setting = (key: ProjectChatSetting, label: string, title: string): MoreMenuItem => ({
@@ -71,11 +79,21 @@ export function ProjectChatMenu(props: { project: Project }) {
   });
   const items = (): MoreMenuItem[] => [
     {
+      label: 'Project brief',
+      run: () =>
+        batch(() => {
+          closeBoardChat();
+          openLibrary(props.project.id, 'overview');
+          closeProjectThread();
+        }),
+    },
+    {
       label: 'Plan a goal…',
       title:
         'Puts a planning prompt in the prompt box to fill in with your goal; a draft there is kept',
       run: () => planGoal(props.project),
     },
+    { label: 'Models and reasoning…', run: () => setModelsOpen(true) },
     setting(
       'autoSendReports',
       'Send task reports automatically',
@@ -117,12 +135,34 @@ export function ProjectChatMenu(props: { project: Project }) {
         },
   ];
   return (
-    <MoreMenu
-      class="github-agent-menu"
-      label="Project chat menu"
-      icon={<KebabIcon size={14} />}
-      iconOnly
-      items={items()}
-    />
+    <>
+      <MoreMenu
+        class="github-agent-menu"
+        label="Project chat menu"
+        icon={<KebabIcon size={14} />}
+        iconOnly
+        items={items()}
+      />
+      <Dialog
+        open={modelsOpen()}
+        onClose={() => setModelsOpen(false)}
+        width="380px"
+        ariaLabel="Project chat models"
+      >
+        <div class="project-chat-models">
+          <strong>Project chat models</strong>
+          <span>
+            Changes apply to the next session. The strategist helps with harder decisions such as
+            task overlap and merge order.
+          </span>
+          <ProjectChatModels projectId={props.project.id} />
+        </div>
+        <DialogFooter>
+          <button type="button" class="btn-primary" onClick={() => setModelsOpen(false)}>
+            Done
+          </button>
+        </DialogFooter>
+      </Dialog>
+    </>
   );
 }

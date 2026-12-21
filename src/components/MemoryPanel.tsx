@@ -4,6 +4,7 @@
 import {
   For,
   Show,
+  createEffect,
   createMemo,
   createResource,
   createSignal,
@@ -68,7 +69,9 @@ export function createProjectMemory(project: () => Project): ProjectMemory {
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const kindLabel: Record<string, string> = {
   decision: 'Decision',
-  constraint: 'Constraint',
+  constraint: 'Standing instruction',
+  goal: 'Current goal',
+  'open-decision': 'Open decision',
   fact: 'Fact',
 };
 
@@ -141,9 +144,8 @@ export function MemoryPanel(props: { project: Project; memory: ProjectMemory }) 
         <Show when={activeBytes() > MEMORY_LIMITS.promptBytes}>
           <p class="library-meta memory-budget">
             {kb(activeBytes())} of {MEMORY_LIMITS.activeBytes / 1024} KB active. Past{' '}
-            {MEMORY_LIMITS.promptBytes / 1024} KB, new tasks get the newest constraints in full and
-            one line for each other entry, which their agent reads in full when it needs it. An
-            agent without the app's tools gets the newest entries that fit.
+            {MEMORY_LIMITS.promptBytes / 1024} KB, new tasks get the newest constraints first, then
+            goals and open decisions as space allows. Agents with memory tools also get an index.
           </p>
         </Show>
         <Show when={byStatus('proposed').length}>
@@ -227,6 +229,7 @@ function KindSelect(props: { value: string; onChange: (kind: string) => void }) 
 function AddEntry(props: { projectId: string; replacing: MemoryEntry | null; onDone: () => void }) {
   const [text, setText] = createSignal('');
   const [kind, setKind] = createSignal<string>('decision');
+  createEffect(() => setKind(props.replacing?.kind ?? 'decision'));
   const [error, setError] = createSignal('');
   const [busy, setBusy] = createSignal(false);
 
@@ -268,7 +271,7 @@ function AddEntry(props: { projectId: string; replacing: MemoryEntry | null; onD
       </Show>
       <textarea
         aria-label={props.replacing ? 'Replacement entry' : 'New memory entry'}
-        placeholder="A decision, constraint or fact every new task should know"
+        placeholder="A goal, instruction, decision or fact new tasks should know"
         maxLength={MEMORY_LIMITS.text}
         rows={2}
         value={text()}
