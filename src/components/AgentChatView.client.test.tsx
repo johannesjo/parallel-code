@@ -1136,6 +1136,157 @@ describe('Codex chat view', () => {
     expect(focusComposer).toHaveBeenCalledTimes(1);
   });
 
+  it('takes the keyboard back on a click that left it on the page', async () => {
+    dispose = render(
+      () => <AgentChatView task={task()} agentId="agent-1" active onReady={() => {}} />,
+      container,
+    );
+    const chat = await tick();
+    const focusComposer = vi.fn();
+    const focusRequest = vi.fn(() => false);
+    chat.onActions({ focus: focusComposer, focusRequest, send: async () => {} });
+    mocks.channel?.onmessage?.(state({ items: [{ id: 'a', kind: 'assistant', text: 'Copy me' }] }));
+    const text = container.querySelector<HTMLElement>('.mock-chat p');
+    const button = container.querySelector<HTMLButtonElement>('.mock-chat button');
+    if (!text || !button) throw new Error('Missing transcript');
+
+    const click = async (target: HTMLElement) => {
+      target.click();
+      await new Promise((resolve) => setTimeout(resolve));
+    };
+
+    // The browser blurs on mousedown, which happy-dom leaves out: nothing holds focus here.
+    await click(text);
+    expect(focusComposer).toHaveBeenCalledTimes(1);
+
+    // A pending request comes first.
+    focusRequest.mockReturnValueOnce(true);
+    await click(text);
+    expect(focusComposer).toHaveBeenCalledTimes(1);
+
+    // The click that ends a drag must not drop the selected text, which a request's text
+    // field would do too.
+    focusRequest.mockClear();
+    window.getSelection()?.selectAllChildren(text);
+    await click(text);
+    expect(focusRequest).not.toHaveBeenCalled();
+    expect(focusComposer).toHaveBeenCalledTimes(1);
+
+    // Clicking on selected text clears it, but only once the click is over.
+    const clicked = click(text);
+    window.getSelection()?.removeAllRanges();
+    await clicked;
+    expect(focusComposer).toHaveBeenCalledTimes(2);
+    focusComposer.mockClear();
+
+    // A clicked control keeps the focus the browser gave it, and so does what a click opened.
+    button.focus();
+    await click(button);
+    const opened = document.createElement('input');
+    document.body.append(opened);
+    opened.focus();
+    await click(text);
+    opened.remove();
+    expect(focusComposer).not.toHaveBeenCalled();
+
+    // The host's cards sit inside the chat, but a click in one is no click in the chat.
+    text.insertAdjacentHTML('afterend', '<div class="chat-cards"><p>Suggested task</p></div>');
+    const card = container.querySelector<HTMLElement>('.chat-cards p');
+    if (!card) throw new Error('Missing card');
+    await click(card);
+    expect(focusComposer).not.toHaveBeenCalled();
+  });
+
+  it('gives a click on text back to the answer or side question being written', async () => {
+    dispose = render(
+      () => <AgentChatView task={task()} agentId="agent-1" active onReady={() => {}} />,
+      container,
+    );
+    const chat = await tick();
+    const focusComposer = vi.fn();
+    const focusRequest = vi.fn(() => true);
+    chat.onActions({ focus: focusComposer, focusRequest, send: async () => {} });
+    mocks.channel?.onmessage?.(state({ items: [{ id: 'a', kind: 'assistant', text: 'Copy me' }] }));
+    const text = container.querySelector<HTMLElement>('.mock-chat p');
+    if (!text) throw new Error('Missing transcript');
+    text.insertAdjacentHTML(
+      'afterend',
+      `<section class="chat-request"><b>Approval</b><button>Allow once</button><input></section>
+       <section class="chat-request"><button>Allow once</button><input id="second"></section>
+       <aside class="chat-aside"><p>Side answer</p><textarea></textarea></aside>`,
+    );
+    const find = (selector: string) => {
+      const element = container.querySelector<HTMLElement>(selector);
+      if (!element) throw new Error(`Missing ${selector}`);
+      return element;
+    };
+    const write = (selector: string, value: string) => {
+      const field = find(selector) as HTMLInputElement | HTMLTextAreaElement;
+      field.value = value;
+      field.focus();
+    };
+    // The pane may focus a request on pointerdown; the browser's mousedown then moves focus
+    // off plain text, which happy-dom leaves out.
+    const press = async (target: HTMLElement) => {
+      target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      if (document.activeElement === document.body) find('.chat-request button').focus();
+      (document.activeElement as HTMLElement | null)?.blur();
+      target.click();
+      await new Promise((resolve) => setTimeout(resolve));
+    };
+
+    // Enter on the first request's default would approve it.
+    write('#second', 'Use pnpm');
+    await press(text);
+    expect(document.activeElement).toBe(find('#second'));
+
+    // Enter in the composer would send the follow-up to the agent, and Esc stop its turn.
+    write('.chat-aside textarea', 'And why');
+    await press(text);
+    expect(document.activeElement).toBe(find('.chat-aside textarea'));
+
+    // A selection still stays, and the field is remembered for the click after it.
+    window.getSelection()?.selectAllChildren(text);
+    await press(text);
+    expect(document.activeElement).toBe(document.body);
+    window.getSelection()?.removeAllRanges();
+    await press(text);
+    expect(document.activeElement).toBe(find('.chat-aside textarea'));
+    expect(focusRequest).not.toHaveBeenCalled();
+
+    // A click on a request is about that request, not the side question or another request.
+    await press(find('.chat-request b'));
+    expect(focusRequest).toHaveBeenCalledTimes(1);
+    expect(focusRequest).toHaveBeenLastCalledWith(find('.chat-request b').parentElement);
+    find('#second').focus();
+    await press(find('.chat-request b'));
+    expect(focusRequest).toHaveBeenCalledTimes(2);
+    expect(focusRequest).toHaveBeenLastCalledWith(find('.chat-request b').parentElement);
+
+    // With nothing typed there is nothing to protect.
+    write('.chat-aside textarea', '');
+    await press(text);
+    expect(focusRequest).toHaveBeenCalledTimes(3);
+
+    // Once the user has moved on to another control, a click goes to the request again.
+    write('.chat-aside textarea', 'And why');
+    find('.mock-chat > button').focus();
+    await press(text);
+    expect(focusRequest).toHaveBeenCalledTimes(4);
+
+    // The field may be gone by the time the click is over.
+    write('#second', 'Use pnpm');
+    const pressed = press(text);
+    find('#second').remove();
+    await pressed;
+    expect(focusRequest).toHaveBeenCalledTimes(5);
+
+    // The side panel's own text leads to its own field, wherever focus was.
+    await press(find('.chat-aside p'));
+    expect(document.activeElement).toBe(find('.chat-aside textarea'));
+    expect(focusComposer).not.toHaveBeenCalled();
+  });
+
   it('enters the pane on a pending request, even over a selection', async () => {
     let focusPane: (() => void) | undefined;
     dispose = render(

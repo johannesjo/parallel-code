@@ -41,15 +41,21 @@ const PREVIOUS_KEYS = new Set(['ArrowUp', 'ArrowLeft']);
  */
 const placedFocus = new WeakSet<Element>();
 
+export const writtenAnswer = (card: Element): HTMLInputElement | undefined =>
+  [...card.querySelectorAll('input')].find(holdsUnsentText);
+
 /**
  * Gives the keyboard to a request card's default choice so Enter alone answers it.
  * Questions have nothing safe to preselect, so they start on their first control.
+ * An answer already given goes first: typing on and pressing Enter must not approve
+ * or switch to another option.
  * Returns whether the card now holds focus.
  */
 export function focusRequestCard(card: Element | null | undefined): boolean {
   if (!card) return false;
   (
-    card.querySelector<HTMLElement>('.chat-request-default') ??
+    writtenAnswer(card) ??
+    card.querySelector<HTMLElement>('.chat-request-default, [aria-pressed="true"]') ??
     card.querySelector<HTMLElement>('button, input')
   )?.focus();
   const holds = card.contains(getDeepActiveElement());

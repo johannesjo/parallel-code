@@ -14,7 +14,7 @@ import { containSelection } from './contain-selection';
 import { enableCopyOnSelect } from './copy-on-select';
 import { ChatFilesContext, linkedFile } from './chat-markdown';
 import type { ChatFiles } from '../../lib/chat-file-lookup';
-import { focusRequestCard, type RespondToRequest } from './RequestCard';
+import { focusRequestCard, writtenAnswer, type RespondToRequest } from './RequestCard';
 import type { LinkedImageSource } from './LinkedImages';
 import { Transcript, type ChatEmptyState } from './Transcript';
 import { TranscriptSearch } from './TranscriptSearch';
@@ -24,9 +24,10 @@ import './chat.css';
 
 export interface ChatActions {
   focus: () => void;
-  /** Gives the keyboard to the first pending request; false when there is none, or when
-   *  the composer holds an unsent message, since Enter there means "send my message". */
-  focusRequest: () => boolean;
+  /** Gives the keyboard to the clicked request, or else to the one with a half-written
+   *  answer or the first; false when there is none, or when the composer holds
+   *  an unsent message, since Enter there means "send my message". */
+  focusRequest: (clicked?: Element | null) => boolean;
   send: () => Promise<void>;
 }
 
@@ -149,16 +150,20 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
       (running) => running && toLatest?.(),
     ),
   );
+  const pendingRequest = () => {
+    const cards = [...(root?.querySelectorAll('.chat-request') ?? [])];
+    return cards.find(writtenAnswer) ?? cards[0];
+  };
   onMount(() =>
     chat.onActions({
       focus,
       // Attachments can be the whole message and a shell draft can hide its `!`.
-      focusRequest: () =>
+      focusRequest: (clicked) =>
         !textarea?.value.trim() &&
         !composer.images().length &&
         !composer.files().length &&
         !composer.shellMode() &&
-        focusRequestCard(root?.querySelector('.chat-request')),
+        focusRequestCard(clicked ?? pendingRequest()),
       send: () => composer.send(),
     }),
   );
@@ -175,6 +180,10 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
     element.scrollIntoView({ block: 'center' });
     element.tabIndex = -1;
     element.focus({ preventScroll: true });
+    // Left focusable, the message would take the keyboard on every later click on its text.
+    element.addEventListener('pointerdown', () => element.removeAttribute('tabindex'), {
+      once: true,
+    });
   }
   function findShortcut(event: KeyboardEvent) {
     const mod = event.metaKey || event.ctrlKey;

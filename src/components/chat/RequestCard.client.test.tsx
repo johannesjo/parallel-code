@@ -231,6 +231,24 @@ describe('approval card keyboard handling', () => {
     expect(later.defaultPrevented).toBe(false);
   });
 
+  it('returns to a half-written answer, where Enter cannot approve', async () => {
+    await show(approval(), false);
+    const instead = container.querySelector<HTMLInputElement>('.chat-request-instead');
+    if (!instead) throw new Error('Missing note field');
+    instead.value = 'Use pnpm';
+    composer.focus();
+    expect(focusRequestCard(container.querySelector('.chat-request'))).toBe(true);
+    expect(document.activeElement).toBe(instead);
+  });
+
+  it('returns to the option already picked, so Enter sends that one', async () => {
+    await show(twoQuestions(), false);
+    button('Wide')?.click();
+    composer.focus();
+    expect(focusRequestCard(container.querySelector('.chat-request'))).toBe(true);
+    expect(focused()).toBe('Wide');
+  });
+
   it('lets Space press a choice the user tabbed to', async () => {
     await show(approval(), false);
     tabTo(button('Decline'));

@@ -397,6 +397,37 @@ it('lets the app hand the keyboard to a pending question', async () => {
   }
 });
 
+it('hands the keyboard to the request with a half-written answer, not the first one', async () => {
+  const approval = { kind: 'approval' as const, text: 'Run this command', since: 1 };
+  await update({
+    draft: '',
+    state: {
+      ...props.state,
+      status: 'working',
+      requests: [
+        { ...approval, id: 'first' },
+        { ...approval, id: 'second' },
+      ],
+    },
+  });
+  const notes = container.querySelectorAll<HTMLInputElement>('.chat-request-instead');
+  expect(notes).toHaveLength(2);
+  const actions = vi.mocked(props.onActions).mock.calls[0]?.[0];
+  expect(actions?.focusRequest()).toBe(true);
+  expect(document.activeElement?.textContent).toContain('Allow once');
+
+  // Enter on the first request's default would approve it.
+  const cards = container.querySelectorAll('.chat-request');
+  expect(actions?.focusRequest(cards[1])).toBe(true);
+  expect(cards[1].contains(document.activeElement)).toBe(true);
+  notes[1].value = 'Use pnpm';
+  expect(actions?.focusRequest()).toBe(true);
+  expect(document.activeElement).toBe(notes[1]);
+  // A click on the other request is about that one.
+  expect(actions?.focusRequest(cards[0])).toBe(true);
+  expect(cards[0].contains(document.activeElement)).toBe(true);
+});
+
 // The composer must not move under the cursor: the controls a draft unlocks keep their
 // place and only turn visible or enabled.
 it('reveals Interrupt and Send in place when the user types while the agent works', async () => {
@@ -1382,6 +1413,12 @@ it('finds tool output inside collapsed activity and opens the matching entry', a
   expect(thought?.textContent).toContain('Thinking');
   await act(() => thought?.click());
   expect(container.querySelector<HTMLDetailsElement>('.chat-thinking')?.open).toBe(true);
+
+  // The jump put focus on the message; a click on its text must not leave the keyboard there.
+  const match = document.activeElement;
+  expect(match?.matches('[data-chat-id="thought"]')).toBe(true);
+  match?.firstElementChild?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  expect(match?.hasAttribute('tabindex')).toBe(false);
 });
 
 it('opens search from Ctrl+F without a toolbar and hands focus back on Escape', async () => {

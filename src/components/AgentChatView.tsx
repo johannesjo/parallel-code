@@ -525,7 +525,7 @@ export function AgentChatView(props: {
     },
   };
   onMount(() => {
-    props.onReady?.(focusUnlessBusy);
+    props.onReady?.(() => focusUnlessBusy());
     const focusKey = `${props.task.id}:prompt`;
     const actionKey = `${props.task.id}:send-prompt`;
     // Chat mode hides the prompt row, so reaching it lands on this pane, where a pending
@@ -556,20 +556,62 @@ export function AgentChatView(props: {
         title: session.title,
         open: () => void connect(true, session.threadId),
       }));
+  function hasSelection() {
+    const selection = window.getSelection();
+    return !!selection && !selection.isCollapsed && !!root?.contains(selection.anchorNode);
+  }
   /** Any click in the pane re-focuses it, which lands on a pending request, the way a
    *  terminal shows the agent's prompt, or else on the composer, which also wins while it
    *  holds an unsent draft. Leave focus where the user put it inside the chat (the search,
    *  a button, but not one of the host's cards) and leave a text selection alone, since
    *  focusing the composer would drop it before it is copied. */
-  function focusUnlessBusy() {
+  function focusUnlessBusy(clickedRequest?: Element | null) {
     const focused = document.activeElement;
-    const selection = window.getSelection();
     const inChat = root?.contains(focused) && !focused?.closest('.chat-cards');
     if (focused && focused !== document.body && inChat) return;
     // The agent is blocked on the answer, and copy-on-select copied the selection on mouseup.
-    if (actions?.focusRequest()) return;
-    if (selection && !selection.isCollapsed && root?.contains(selection.anchorNode)) return;
+    if (actions?.focusRequest(clickedRequest)) return;
+    if (hasSelection()) return;
     actions?.focus();
+  }
+  /** The answer or side question the user was typing in before the click. Sent from elsewhere,
+   *  what they type next would approve a request or message the agent. Finding the unsent
+   *  text is not enough: the composer may hold a draft too, and then the last one used wins. */
+  let typedIn: HTMLInputElement | HTMLTextAreaElement | undefined;
+  /** Runs before the pane's own pointerdown focus. With focus on the page, as after selecting
+   *  text, the field from the click before still counts. */
+  function rememberField() {
+    const focused = document.activeElement;
+    if (focused === document.body) return;
+    const isField = focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement;
+    typedIn =
+      isField && root?.contains(focused) && focused.closest('.chat-request, .chat-aside')
+        ? focused
+        : undefined;
+  }
+  function fieldForClick(target: Element | null, request: Element | null | undefined) {
+    const aside = target?.closest('.chat-aside');
+    if (aside) return aside.querySelector('textarea');
+    // A click on a request is about that request, not a side question or another one.
+    if (!typedIn?.value.trim() || (request && !request.contains(typedIn))) return null;
+    return typedIn;
+  }
+  /** The pane also focuses on pointerdown, but the browser's mousedown then moves focus off
+   *  plain text to the page. Waits for the click to finish: Chromium clears a selection that
+   *  was clicked on only afterwards, and what the click opened may have taken the keyboard. */
+  function focusAfterClick(event: MouseEvent) {
+    const target = event.target instanceof Element ? event.target : null;
+    // The host's cards behave as they do outside the chat.
+    if (target?.closest('.chat-cards')) return;
+    const request = target?.closest('.chat-request');
+    const field = fieldForClick(target, request);
+    setTimeout(() => {
+      // Focus in a text field, a request's included, would drop the selection.
+      if (!root || !document.activeElement?.contains(root) || hasSelection()) return;
+      field?.focus();
+      // Also covers a field that is gone or disabled by now.
+      focusUnlessBusy(request);
+    });
   }
   let composerBusy = false;
   function reportComposerBusy(busy: boolean) {
@@ -593,6 +635,10 @@ export function AgentChatView(props: {
       role="region"
       aria-label={`${agentName()} conversation`}
       onContextMenu={openMenu}
+      // Native: delegated events would also arrive from this view's dialogs and menus,
+      // which are elsewhere in the document.
+      on:pointerdown={rememberField}
+      on:click={focusAfterClick}
     >
       <Show when={state()?.permissionNote}>
         <p class="codex-chat-note">{state()?.permissionNote}</p>
