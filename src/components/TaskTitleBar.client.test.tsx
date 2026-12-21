@@ -105,6 +105,20 @@ it('keeps a place for the branch bar between the title and the actions', () => {
   expect(container.querySelector('.task-title-branch-slot')).toBe(slot);
 });
 
+it('offers focus mode, not its exit, while a project page covers it', () => {
+  const focus = () =>
+    container.querySelector('[title="Exit focus mode"], [title="Focus on this task"]');
+  setStore({
+    focusMode: true,
+    projects: [{ id: 'project', name: 'project', path: '/tmp/project', color: 'red' }],
+  });
+  expect(focus()?.getAttribute('title')).toBe('Exit focus mode');
+  setStore('libraryProjectId', 'project');
+  const title = focus()?.getAttribute('title');
+  setStore({ libraryProjectId: null, projects: [] });
+  expect(title).toBe('Focus on this task');
+});
+
 it('names the full title first on hover, then the prompt it started from', () => {
   setStore('tasks', 'one', {
     name: 'Review older small fix PRs (#12173, #11543)',

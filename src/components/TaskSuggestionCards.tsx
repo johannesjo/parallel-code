@@ -18,7 +18,7 @@ import {
   taskProposals,
 } from '../store/task-proposals';
 import { newTaskAgentDef } from '../store/project-chat-models';
-import { setActiveTask } from '../store/navigation';
+import { openThread } from '../store/agent-threads';
 import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
 import { store } from '../store/core';
 import { errMessage } from '../lib/log';
@@ -61,7 +61,7 @@ async function start(title: string, starting: Promise<string>) {
       action: {
         label: 'Open',
         run: () => {
-          if (taskId in store.tasks) setActiveTask(taskId);
+          if (taskId in store.tasks) openThread(taskId);
         },
       },
     });

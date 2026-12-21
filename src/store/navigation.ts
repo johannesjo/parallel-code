@@ -15,6 +15,7 @@ import { showNotification } from './notification';
 import { isPlannableProject, pickAndAddProject } from './projects';
 import { matchProject, reorderTaskInTileOrder } from './tasks';
 import { closeProjectPages } from './project-pages';
+import { projectThreadId } from './project-thread-view';
 import { restoreFailedDraft } from './task-creation';
 import { computeTileOrder, reorderBlock } from './sidebar-order';
 
@@ -80,7 +81,9 @@ export function setActiveTask(
     });
   }
   if (!isDocument && !matchesTaskProjectFilter(id)) setStore('taskProjectFilter', null);
-  if (!opts.besidePage) closeProjectPages(opts);
+  // A task already open beside Project chat is activated again by every click
+  // in it; that must not close the page around it.
+  if (!opts.besidePage && projectThreadId() !== id) closeProjectPages(opts);
   setStore('newTaskPanelFocused', false);
   setStore('placeholderFocused', false);
   let activeAgentId: string | null = null;

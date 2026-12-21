@@ -17,7 +17,7 @@ import { shownProjectId } from './project-thread-view';
 export function openProjectThread(taskId: string): boolean {
   const projectId = shownProjectId();
   const task = store.tasks[taskId];
-  if (!projectId || !task || task.collapsed || task.projectId !== projectId) return false;
+  if (!projectId || !task || task.collapsed) return false;
   if (!coordinatorFollows(kanbanAgentTaskId(projectId), task)) return false;
   batch(() => {
     setThread(projectId, taskId);

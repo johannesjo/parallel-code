@@ -3,9 +3,12 @@ import { setStore, store } from './core';
 import { openThread } from './agent-threads';
 import { sendTaskToBack } from './background-tasks';
 import { isSoloTaskColumn } from './focused-panel';
+import { activateTaskFromPointer, setActiveTask } from './navigation';
+import { wasTaskOpened } from './opened-tasks';
 import { closeProjectThread, syncThreadWithActive } from './project-thread';
 import { projectThreadId } from './project-thread-view';
 import type { Project, Task } from './types';
+import { toggleTaskFocusMode } from './ui';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => undefined) }));
 vi.mock('./persistence', () => ({ saveState: vi.fn() }));
@@ -57,6 +60,18 @@ it('opens it beside Plan too, closing Plan’s own side panel', () => {
   expect(projectThreadId()).toBe('b');
 });
 
+// Project chat can start a task in another project.
+it('opens a followed task of another project beside it too', () => {
+  setStore('tasks', 'elsewhere', task('elsewhere', 'p2', { createdByTaskId: 'kanban-agent-p1' }));
+  setStore('taskProjectFilter', 'p1');
+  openThread('elsewhere');
+  // As for any task opened from outside the filter.
+  expect(store.taskProjectFilter).toBeNull();
+  expect(store.libraryProjectId).toBe('p1');
+  expect(projectThreadId()).toBe('elsewhere');
+  expect(store.activeTaskId).toBe('elsewhere');
+});
+
 it('counts as a single column, so hidden tasks release their terminals', () => {
   setStore({ focusMode: false });
   openThread('a');
@@ -96,6 +111,39 @@ it('leaves the page for a task Project chat does not follow', () => {
   expect(store.activeTaskId).toBe('mine');
 });
 
+// Any click in the open task's panel activates it again.
+it('stays on the project page when the open task is clicked', () => {
+  openThread('a');
+  activateTaskFromPointer('a');
+  expect(store.libraryProjectId).toBe('p1');
+  expect(projectThreadId()).toBe('a');
+});
+
+it('stays on Plan when the open task is clicked', () => {
+  setStore({ libraryProjectId: null, boardView: true, kanbanProjectId: 'p1' });
+  openThread('a');
+  activateTaskFromPointer('a');
+  expect(store.boardView).toBe(true);
+  expect(store.kanbanProjectId).toBe('p1');
+});
+
+it('leaves the page when a task other than the open one is activated', () => {
+  openThread('a');
+  setActiveTask('mine');
+  expect(store.libraryProjectId).toBeNull();
+});
+
+it.each([false, true])('expands the open task into focus mode (already on: %s)', (focusMode) => {
+  vi.stubGlobal('requestAnimationFrame', vi.fn());
+  setStore({ focusMode });
+  openThread('a');
+  toggleTaskFocusMode('a');
+  expect(store.libraryProjectId).toBeNull();
+  expect(store.focusMode).toBe(true);
+  expect(store.activeTaskId).toBe('a');
+  vi.unstubAllGlobals();
+});
+
 it('stops showing a task once it is archived', () => {
   openThread('a');
   setStore('tasks', 'a', 'collapsed', true);
@@ -131,6 +179,20 @@ it('follows a move to another task it follows, and closes for one it does not', 
 });
 
 // Last: snoozing stays in module state that the store reset does not clear.
+it('stays on the project page when the open task is snoozed', () => {
+  const tabs = { agentIds: ['x1', 'x2'], selectedAgentId: 'x2' };
+  setStore('tasks', 'unopened', task('unopened', 'p1', tabs));
+  setStore('taskOrder', ['a', 'unopened']);
+  openThread('a');
+  sendTaskToBack('a', 1);
+  expect(store.libraryProjectId).toBe('p1');
+  expect(projectThreadId()).toBeNull();
+  // Active for when the page closes, but nobody opened it.
+  expect(store.activeTaskId).toBe('unopened');
+  expect(store.activeAgentId).toBe('x2');
+  expect(wasTaskOpened('unopened')).toBe(false);
+});
+
 it('leaves a snoozed task snoozed rather than waking it by showing it', () => {
   openThread('b');
   sendTaskToBack('b', 1);
