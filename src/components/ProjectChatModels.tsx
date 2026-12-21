@@ -1,16 +1,15 @@
 import { Show } from 'solid-js';
-import { ASK_CODE_CLAUDE_MODELS } from '../../electron/shared/ask-code-models';
+import {
+  ASK_CODE_CLAUDE_MODELS,
+  type ModelChoice,
+  type ModelProvider,
+} from '../../electron/shared/ask-code-models';
 import { reasoningEffortLabel } from '../../electron/shared/chat-messages';
 import { kanbanAgentTaskId } from '../documents/task-id';
 import { modelProvider } from '../lib/agent-args';
 import { effortChoices } from '../lib/ask-code-model';
 import { codexModels, loadCodexModels } from '../lib/codex-models';
-import {
-  frontDeskChoice,
-  strategistChoice,
-  type ModelChoice,
-  type ModelProvider,
-} from '../lib/project-chat-models';
+import { frontDeskChoice, strategistChoice } from '../lib/project-chat-models';
 import { store } from '../store/core';
 import { projectChatModels, setProjectChatModels } from '../store/project-chat-models';
 import { ModelMenu } from './ModelMenu';

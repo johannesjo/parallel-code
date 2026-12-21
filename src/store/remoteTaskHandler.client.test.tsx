@@ -7,7 +7,7 @@ import { invoke } from '../lib/ipc';
 import { setStore, store } from './core';
 import { startRemoteTaskHandlers } from './remoteTaskHandler';
 import { sendPrompt } from './tasks';
-import type { Task } from './types';
+import type { Agent, Task } from './types';
 import { finishRequest } from './finish-request-state';
 import { dismissFinishRequest } from './finish-requests';
 import { visualizationOffer } from './visualization-offers';
@@ -277,8 +277,10 @@ it('creates an agent-requested independent task with the creator agent and sandb
 
   const reply = await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
     creatorTaskId: 'task',
-    name: 'Sibling',
+    // Longer than a proposal card allows; only Project chat's tasks become cards.
+    name: `Sibling ${'with a long name '.repeat(6)}`,
     prompt: 'Fix the unrelated bug',
+    requestId: 'r1',
     launchId: 'launch-1',
   });
 
@@ -452,6 +454,108 @@ it('starts Project chat’s task from a plan card only when the board has the ca
   expect(reply).toMatchObject({ ok: true, data: { taskId: 'from-card' } });
   // Linked as starting it from the card would: its branch under the card, now In progress.
   expect(board).toContain('## In progress\n\n- [ ] Login flow\n  branch: `task/login`');
+});
+
+it('starts or proposes Project chat’s task with the model asked for, and never with another', async () => {
+  setStore('projects', [
+    { id: 'project', name: 'Project', path: '/tmp/project', color: '', defaultBaseBranch: 'main' },
+  ]);
+  setStore('agents', 'agent', {
+    id: 'agent',
+    taskId: 'task',
+    def: {
+      id: 'claude',
+      name: 'Claude',
+      command: 'claude',
+      args: [],
+      resume_args: [],
+      skip_permissions_args: [],
+      description: '',
+    },
+    resumed: false,
+    status: 'running',
+    exitCode: null,
+  });
+  const chat = 'kanban-agent-project';
+  setStore('tasks', chat, { ...task, id: chat, taskSuggestions: [] });
+  vi.mocked(invoke).mockImplementation(async (channel: string) => {
+    if (channel === IPC.GetGitignoredDirs) return [];
+    if (channel === IPC.CreateTask)
+      return { id: 'small', branch_name: 'task/small', worktree_path: '/tmp/small' };
+    return undefined;
+  });
+  const work = { creatorTaskId: chat, name: 'Fix auth', prompt: 'Fix the login flow' };
+
+  const unknown = await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
+    ...work,
+    model: 'gpt-5',
+    requestId: 'r1',
+    launchId: 'launch-1',
+  });
+  expect(unknown).toMatchObject({
+    ok: false,
+    error: 'Claude has no model “gpt-5”. Valid models: fable, opus, sonnet, haiku.',
+  });
+  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.CreateTask, expect.anything());
+
+  vi.mocked(invoke).mockClear();
+  const started = await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
+    ...work,
+    model: 'haiku',
+    effort: 'low',
+    requestId: 'r2',
+    launchId: 'launch-2',
+  });
+  expect(started).toMatchObject({ ok: true, data: { taskId: 'small' } });
+  const agentId = store.tasks.small?.agentIds[0] ?? '';
+  expect(store.agents[agentId]?.def.args).toEqual(['--model', 'haiku', '--effort', 'low']);
+
+  vi.mocked(invoke).mockClear();
+  const proposed = await phoneRequest(IPC.MCP_TaskProposalRequest, {
+    ...work,
+    action: 'propose',
+    model: 'opus',
+    effort: 'high',
+    requestId: 'r3',
+  });
+  expect(proposed).toMatchObject({ ok: true, data: { status: 'awaiting_approval' } });
+  expect(store.tasks[chat].taskSuggestions).toMatchObject([
+    { modelChoice: { provider: 'claude', model: 'opus', effort: 'high' } },
+  ]);
+});
+
+it('changes the model on a waiting card instead of starting its task beside it', async () => {
+  setStore('projects', [{ id: 'project', name: 'Project', path: '/tmp/project', color: '' }]);
+  setStore('agents', 'agent', {
+    id: 'agent',
+    taskId: 'task',
+    def: { id: 'claude', name: 'Claude', command: 'claude', args: [], resume_args: [] },
+  } as unknown as Agent);
+  const chat = 'kanban-agent-project';
+  setStore('tasks', chat, { ...task, id: chat, taskSuggestions: [] });
+  const work = { creatorTaskId: chat, name: 'Fix auth', prompt: 'Fix the login flow' };
+  const proposed = await phoneRequest(IPC.MCP_TaskProposalRequest, {
+    ...work,
+    action: 'propose',
+    requestId: 'r1',
+  });
+  vi.mocked(invoke).mockClear();
+
+  // Confirming was turned off meanwhile, so the main process asks for a start.
+  const reply = await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
+    ...work,
+    model: 'haiku',
+    requestId: 'r2',
+    launchId: 'launch-1',
+  });
+  expect(proposed).toMatchObject({ ok: true, data: { status: 'awaiting_approval' } });
+  const { proposalId } = proposed.data as { proposalId: string };
+  expect(reply).toMatchObject({
+    ok: true,
+    data: { proposal: { status: 'awaiting_approval', proposalId, model: 'haiku' } },
+  });
+  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.CreateTask, expect.anything());
+  expect(store.tasks[chat].taskSuggestions).toHaveLength(1);
 });
 
 it('answers for a request Project chat proposed before a restart instead of starting it', async () => {

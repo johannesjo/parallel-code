@@ -34,7 +34,12 @@ const older = '11111111-2222-3333-4444-555555555555';
 beforeEach(() => {
   vi.clearAllMocks();
   state.tasks = {
-    creator: { projectId: 'project', agentIds: ['agent-1'], worktreePath: '/repo/.worktrees/c' },
+    creator: {
+      id: 'creator',
+      projectId: 'project',
+      agentIds: ['agent-1'],
+      worktreePath: '/repo/.worktrees/c',
+    },
     open: { projectId: 'project', agentIds: [], worktreePath: tracked.path },
   };
   state.agents = { 'agent-1': { def: claude } };
@@ -68,6 +73,17 @@ describe('importWorktreeForAgent', () => {
       cleanupOnClose: false,
       activate: false,
     });
+  });
+
+  // Its small model, set with "Resume with flags…", is for the chat alone.
+  it('imports for Project chat without the model set on its own pane', async () => {
+    const chat = 'kanban-agent-project';
+    state.tasks[chat] = { ...(state.tasks.creator as object), id: chat };
+    state.agents['agent-1'] = { def: { ...claude, extra_args: ['--model', 'haiku', '--debug'] } };
+    await importWorktreeForAgent(request({ creatorTaskId: chat }));
+    expect(mocks.createImportedTask).toHaveBeenCalledWith(
+      expect.objectContaining({ agentDef: { ...claude, extra_args: ['--debug'] } }),
+    );
   });
 
   it('resumes a requested session only if the worktree recorded it', async () => {

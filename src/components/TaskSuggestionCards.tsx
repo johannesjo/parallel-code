@@ -7,7 +7,9 @@ import {
   isTaskSuggestionInHand,
   isTaskSuggestionStarting,
   pendingTaskSuggestions,
+  pickSuggestionModel,
   startTaskSuggestion,
+  suggestionModel,
 } from '../store/task-suggestions';
 import {
   dismissTaskProposal,
@@ -15,43 +17,25 @@ import {
   startTaskProposal,
   taskProposals,
 } from '../store/task-proposals';
+import { newTaskAgentDef } from '../store/project-chat-models';
 import { setActiveTask } from '../store/navigation';
 import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
 import { store } from '../store/core';
 import { errMessage } from '../lib/log';
 import { modelProvider } from '../lib/agent-args';
-import { DEFAULT_MODEL_CHOICE, type ModelChoice } from '../lib/agent-handoff';
+import type { ModelChoice } from '../../electron/shared/ask-code-models';
 import type { AgentDef } from '../ipc/types';
 import type { Task } from '../store/types';
 import { ChevronDownIcon, ChevronRightIcon } from './icons';
 import { NewTaskModelPicker } from './NewTaskModelPicker';
 
 function agentDefOf(taskId: string): AgentDef | undefined {
-  const agentId = store.tasks[taskId]?.agentIds[0];
-  return agentId ? store.agents[agentId]?.def : undefined;
+  const task = store.tasks[taskId];
+  return task && newTaskAgentDef(task);
 }
 
 function agentNameOf(taskId: string): string {
   return agentDefOf(taskId)?.name || 'its agent';
-}
-
-/**
- * The model and reasoning level picked per card, by suggestion id, like
- * `createExpanded`. A pick holds only for the CLI it was made for: the
- * suggesting task can switch agents while the card waits.
- */
-function createModelChoices(agent: () => AgentDef | undefined) {
-  const [choices, setChoices] = createSignal<
-    ReadonlyMap<string, { command: string; choice: ModelChoice }>
-  >(new Map());
-  return {
-    of: (id: string): ModelChoice => {
-      const picked = choices().get(id);
-      return picked && picked.command === agent()?.command ? picked.choice : DEFAULT_MODEL_CHOICE;
-    },
-    set: (id: string, choice: ModelChoice) =>
-      setChoices((prev) => new Map(prev).set(id, { command: agent()?.command ?? '', choice })),
-  };
 }
 
 /** Which prompts are shown, by suggestion id: kept apart from the list, which the store rebuilds. */
@@ -186,7 +170,6 @@ function SuggestionCard(props: {
 export function TaskSuggestionCards(props: { task: Task }) {
   const pending = () => pendingTaskSuggestions(props.task);
   const expanded = createExpanded();
-  const models = createModelChoices(() => agentDefOf(props.task.id));
   return (
     <Show when={pending().length > 0}>
       <section class="task-suggestions" aria-label="Suggested tasks">
@@ -198,14 +181,11 @@ export function TaskSuggestionCards(props: { task: Task }) {
               startTitle={`Starts a new task with ${agentNameOf(props.task.id)} in the background`}
               open={expanded.isOpen(suggestion.id)}
               agent={agentDefOf(props.task.id)}
-              model={models.of(suggestion.id)}
-              onModel={(choice) => models.set(suggestion.id, choice)}
+              model={suggestionModel(suggestion, agentDefOf(props.task.id))}
+              onModel={(choice) => pickSuggestionModel(props.task.id, suggestion.id, choice)}
               onToggle={() => expanded.toggle(suggestion.id)}
               onStart={() =>
-                void start(
-                  suggestion.title,
-                  startTaskSuggestion(props.task.id, suggestion.id, models.of(suggestion.id)),
-                )
+                void start(suggestion.title, startTaskSuggestion(props.task.id, suggestion.id))
               }
               onEdit={() => edit(props.task.id, suggestion.id)}
               onDismiss={() => dismissTaskSuggestion(props.task.id, suggestion.id)}
@@ -217,8 +197,8 @@ export function TaskSuggestionCards(props: { task: Task }) {
   );
 }
 
-async function startAll(creatorTaskId: string, modelFor: (proposalId: string) => ModelChoice) {
-  const { started, failed } = await startAllTaskProposals(creatorTaskId, modelFor);
+async function startAll(creatorTaskId: string) {
+  const { started, failed } = await startAllTaskProposals(creatorTaskId);
   if (started.length)
     showNotification(started.length === 1 ? 'Started 1 task' : `Started ${started.length} tasks`, {
       tone: 'success',
@@ -250,7 +230,6 @@ function proposalLabel(proposal: TaskSuggestion): string {
 export function TaskProposalCards(props: { creatorTaskId: string }) {
   const proposals = () => taskProposals(props.creatorTaskId);
   const expanded = createExpanded();
-  const models = createModelChoices(() => agentDefOf(props.creatorTaskId));
   // Starting every card at once holds them all, so the button waits for the last.
   const idle = () => proposals().filter((p) => !isTaskSuggestionInHand(p.id));
   return (
@@ -262,7 +241,7 @@ export function TaskProposalCards(props: { creatorTaskId: string }) {
             type="button"
             disabled={idle().length === 0}
             title={`Starts every proposed task with ${agentNameOf(props.creatorTaskId)} and the model picked on its card, one after another, in the background`}
-            onClick={() => void startAll(props.creatorTaskId, models.of)}
+            onClick={() => void startAll(props.creatorTaskId)}
           >
             Start all
           </button>
@@ -276,14 +255,11 @@ export function TaskProposalCards(props: { creatorTaskId: string }) {
             startTitle={`Starts the task as Project chat asked, with ${agentNameOf(props.creatorTaskId)}, in the background`}
             open={expanded.isOpen(proposal.id)}
             agent={agentDefOf(props.creatorTaskId)}
-            model={models.of(proposal.id)}
-            onModel={(choice) => models.set(proposal.id, choice)}
+            model={suggestionModel(proposal, agentDefOf(props.creatorTaskId))}
+            onModel={(choice) => pickSuggestionModel(props.creatorTaskId, proposal.id, choice)}
             onToggle={() => expanded.toggle(proposal.id)}
             onStart={() =>
-              void start(
-                proposal.title,
-                startTaskProposal(props.creatorTaskId, proposal.id, models.of(proposal.id)),
-              )
+              void start(proposal.title, startTaskProposal(props.creatorTaskId, proposal.id))
             }
             onEdit={() => edit(props.creatorTaskId, proposal.id)}
             onDismiss={() => dismissTaskProposal(props.creatorTaskId, proposal.id)}

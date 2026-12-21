@@ -520,11 +520,15 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
               await loadAgents();
             }
             if (cancelled) return;
-            setSelectedAgent(
-              store.availableAgents.find((a) => a.id === prefill?.agentId) ??
-                (teleport ? store.availableAgents.find(isInstalledClaude) : undefined) ??
-                pickDefaultAgent(store.availableAgents, store.lastAgentId),
-            );
+            const model = prefill?.taskModel;
+            const agent =
+              store.availableAgents.find((a) => a.id === (prefill?.agentId ?? model?.agentId)) ??
+              (teleport ? store.availableAgents.find(isInstalledClaude) : undefined) ??
+              pickDefaultAgent(store.availableAgents, store.lastAgentId);
+            setSelectedAgent(agent);
+            // After the agent, since changing it clears the model.
+            if (model && model.agentId === agent?.id)
+              setTaskModel({ model: model.model, effort: model.effort });
           })().catch((err) => {
             if (!cancelled) setError(errMessage(err));
           });
@@ -1204,6 +1208,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
             droppedNameUrl: droppedNameUrl(),
             projectId,
             agentId: agent.id,
+            taskModel: { agentId: agent.id, ...taskModel() },
             gitIsolation: gitIsolation(),
             baseBranch: baseBranch() || undefined,
             superProductivityBlock: spBlock(),
@@ -1249,6 +1254,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
   // A creation under way already holds its own draft for a retry.
   function openDraft() {
     if (!props.open || loading() || !isDirty()) return null;
+    const agent = selectedAgent();
     return {
       prefill: {
         ...store.newTaskPrefillPrompt,
@@ -1256,7 +1262,8 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
         name: name(),
         droppedNameUrl: droppedNameUrl(),
         projectId: selectedProjectId(),
-        agentId: selectedAgent()?.id,
+        agentId: agent?.id,
+        taskModel: agent ? { agentId: agent.id, ...taskModel() } : undefined,
         gitIsolation: gitIsolation(),
         baseBranch: baseBranch() || undefined,
         superProductivityBlock: spBlock(),

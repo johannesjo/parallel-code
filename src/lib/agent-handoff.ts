@@ -1,3 +1,4 @@
+import type { ModelChoice } from '../../electron/shared/ask-code-models';
 import type { AgentDef } from '../ipc/types';
 import type { GitIsolationMode } from '../store/types';
 import { getTaskDiffBaseBranch } from './load-task-diff';
@@ -56,10 +57,14 @@ export function withBrowserAccess(def: AgentDef, enabled: boolean): AgentDef {
   return { ...def, extra_args: [...extra, '--chrome'] };
 }
 
-/** A model and reasoning level picked for a launch; empty strings keep the agent's own. */
-export interface ModelChoice {
-  model: string;
-  effort: string;
+/** The def without a model or reasoning level typed into its pane's "Resume with flags…". */
+export function withoutExtraModelArgs(def: AgentDef): AgentDef {
+  const extra = def.extra_args;
+  if (!extra) return def;
+  return {
+    ...def,
+    extra_args: extra.filter((_, index) => !isModelArg(extra, index) && !isEffortArg(extra, index)),
+  };
 }
 
 /** The agent's own model and reasoning level: no flag is added. */

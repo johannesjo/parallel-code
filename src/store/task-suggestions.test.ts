@@ -24,6 +24,7 @@ import {
   holdTaskSuggestion,
   markTaskSuggestionStarted,
   pendingTaskSuggestions,
+  pickSuggestionModel,
   startTaskSuggestion,
 } from './task-suggestions';
 import { TASK_SUGGESTION_LIMITS } from '../../electron/shared/task-suggestion';
@@ -172,13 +173,23 @@ describe('startTaskSuggestion', () => {
       args: ['--model', 'sonnet'],
       resume_args: [],
     });
-    await startTaskSuggestion('t1', suggest(), { model: 'opus', effort: 'high' });
+    const id = suggest();
+    pickSuggestionModel('t1', id, { model: 'opus', effort: 'high' });
+    await startTaskSuggestion('t1', id);
     expect(mockCreateTask.mock.calls[0][0].agentDef.args).toEqual([
       '--model',
       'opus',
       '--effort',
       'high',
     ]);
+  });
+
+  it('starts without a pick made for the CLI the task ran before', async () => {
+    const id = suggest();
+    pickSuggestionModel('t1', id, { model: 'opus', effort: 'high' });
+    setStore('agents', 'agent-1', 'def', { name: 'Codex CLI', command: 'codex' });
+    await startTaskSuggestion('t1', id);
+    expect(mockCreateTask.mock.calls[0][0].agentDef.args).toEqual([]);
   });
 
   it('keeps the card when creation fails', async () => {
@@ -256,5 +267,20 @@ describe('editTaskSuggestion', () => {
     expect(pendingTaskSuggestions(task())).toHaveLength(1);
     setStore('showNewTaskPanel', true);
     expect(editTaskSuggestion('t1', id)).toBe(false);
+  });
+
+  it('hands the form the model on the card, for the agent it was picked for', () => {
+    const id = suggest();
+    editTaskSuggestion('t1', id);
+    // Nothing picked: the form decides on its own, as it did before cards had models.
+    expect(store.newTaskPrefillPrompt?.taskModel).toBeUndefined();
+    pickSuggestionModel('t1', id, { model: 'haiku', effort: 'low' });
+    setStore('newTaskPrefillPrompt', null);
+    editTaskSuggestion('t1', id);
+    expect(store.newTaskPrefillPrompt?.taskModel).toEqual({
+      agentId: 'claude',
+      model: 'haiku',
+      effort: 'low',
+    });
   });
 });

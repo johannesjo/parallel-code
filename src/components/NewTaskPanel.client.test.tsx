@@ -354,6 +354,7 @@ it('keeps the draft of a creation that fails before the panel finishes closing',
     await vi.waitFor(() => expect(submit?.disabled).toBe(false));
     const creation = deferCreateTask();
     typePrompt('Prepare a lot');
+    pickMenuRow('Claude Code', 'haiku');
     form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     creation.reject(new Error('Worktree creation failed'));
     await vi.waitFor(() => expect(store.notification).toContain('Worktree creation failed'));
@@ -365,6 +366,7 @@ it('keeps the draft of a creation that fails before the panel finishes closing',
       prompt: 'Prepare a lot',
       projectId: 'project',
       agentId: 'agent',
+      taskModel: { agentId: 'agent', model: 'haiku', effort: '' },
     });
   } finally {
     Reflect.deleteProperty(document, 'startViewTransition');
@@ -1259,6 +1261,31 @@ it('launches the task with the model and reasoning level picked for it', async (
   expect(effortInArgs(args)).toBe('high');
 });
 
+it.each([
+  ['agent', 'haiku · Low', ['--model', 'haiku', '--effort', 'low']],
+  // Picked for an agent this form does not offer, so its own agent runs with its default.
+  ['gone', 'Default model', []],
+])(
+  'opens with the model of the card it was opened from, picked for %s',
+  async (agentId, shown, args) => {
+    dispose();
+    host.replaceChildren();
+    setStore('newTaskPrefillPrompt', {
+      prompt: 'Fix the typo',
+      projectId: 'project',
+      taskModel: { agentId, model: 'haiku', effort: 'low' },
+    });
+    dispose = render(() => <NewTaskPanel open onClose={vi.fn()} />, host);
+    await vi.waitFor(() =>
+      expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
+    );
+    expect(host.querySelector('button[aria-label^="Task model"]')?.textContent).toBe(shown);
+    submitTask('carried');
+    await vi.waitFor(() => expect(store.tasks.carried).toBeDefined());
+    expect(store.agents[store.tasks.carried.agentIds[0]].def.args).toEqual(args);
+  },
+);
+
 it('launches Claude with browser access when that box is ticked', async () => {
   await vi.waitFor(() =>
     expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
@@ -1294,7 +1321,7 @@ it("gives the task the project's extra folders unless that box is unticked", asy
   expect(store.tasks['without-folders'].extraFolders).toBeUndefined();
 });
 
-it('brings an unticked extra-folders box back with a set-aside draft', async () => {
+it('brings the picked model and an unticked extra-folders box back with a set-aside draft', async () => {
   setStore('projects', 0, 'extraFolders', ['/code/web']);
   setStore('tasks', 'other', {
     id: 'other',
@@ -1312,6 +1339,8 @@ it('brings an unticked extra-folders box back with a set-aside draft', async () 
   try {
     openAdvanced();
     checkbox('Extra folders: web').click();
+    pickMenuRow('Claude Code', 'haiku');
+    pickMenuRow('Reasoning', 'Low');
     typePrompt('Half a thought');
     openBeside(store.tasks.other);
     toggleNewTaskPanel(true);
@@ -1321,6 +1350,7 @@ it('brings an unticked extra-folders box back with a set-aside draft', async () 
     dispose = render(() => <NewTaskPanel open onClose={vi.fn()} />, host);
     openAdvanced();
     expect(checkbox('Extra folders: web').checked).toBe(false);
+    expect(host.querySelector('button[aria-label^="Task model"]')?.textContent).toBe('haiku · Low');
   } finally {
     setStore({ boardView: false, boardPeek: false });
   }

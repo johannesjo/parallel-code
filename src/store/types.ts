@@ -29,7 +29,7 @@ import type {
   WorktreeStatus,
 } from '../ipc/types';
 import type { ChatPermissionMode, ChatSession } from '../../electron/shared/agent-chat-types';
-import type { AskCodeProvider } from '../../electron/shared/ask-code-models';
+import type { AskCodeProvider, ModelChoice } from '../../electron/shared/ask-code-models';
 import type {
   SpBlockChoice,
   SpGrouping,
@@ -1053,6 +1053,8 @@ export interface AppStore {
     documentProjectId?: string;
     /** Set when the form was opened from an agent's task suggestion; it counts as started once the task exists. */
     taskSuggestion?: { taskId: string; suggestionId: string };
+    /** Model and reasoning level to start with, for the agent they were chosen for. */
+    taskModel?: ModelChoice & { agentId: string };
     /** Settings of a draft offered again after its creation failed. */
     agentId?: string;
     gitIsolation?: GitIsolationMode;

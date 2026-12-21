@@ -146,7 +146,7 @@ type ProposedTask = TaskProposalResult & { relation: 'independent'; message: str
 
 const PROPOSAL_MESSAGES: Record<TaskProposalResult['status'], string> = {
   awaiting_approval:
-    'Not started: the user confirms tasks before they start, and this one waits for them as a proposal. Do not create it again or do the work yourself; list_created_tasks shows it until they answer, and as a task once started.',
+    'Not started: it waits as a proposal, and only the user starts it. Its card shows the model and effort in this result, or the agent’s own without them. Do not create it again, except to change those, or do the work yourself; list_created_tasks shows it until they answer, and as a task once started.',
   started: 'The user started it as a task; list_created_tasks shows it.',
   dismissed: 'The user dismissed this proposal. Do not create it again unless they ask.',
 };
@@ -226,6 +226,12 @@ function id(value: unknown, name = 'ID'): string {
   const result = text(value, name, 128);
   if (!ID.test(result)) throw new DelegationError(`Invalid ${name}`);
   return result;
+}
+/** What create_task names for a model or effort: 'default' is the agent's own, empty to the app. */
+function modelWish(value: unknown, name: string): string | undefined {
+  if (value === undefined) return undefined;
+  const wish = text(value, name, 100);
+  return wish === 'default' ? '' : wish;
 }
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -736,6 +742,10 @@ export class DelegationService {
       throw new DelegationError('Only Project chat starts tasks from cards on KANBAN.md');
     if (card !== undefined && /[\r\n]/.test(card))
       throw new DelegationError('card must be one line: the title of a card on KANBAN.md');
+    const model = modelWish(params.model, 'model');
+    const effort = modelWish(params.effort, 'effort');
+    if ((model ?? effort) !== undefined && !isKanbanAgentTaskId(creatorTaskId))
+      throw new DelegationError('Only Project chat chooses a model or effort for its tasks');
     let name = text(params.name, 'name');
     let prompt = text(params.prompt, 'prompt', MAX_PROMPT_BYTES);
     if (Buffer.byteLength(prompt) > MAX_PROMPT_BYTES) throw new DelegationError('Prompt too large');
@@ -754,6 +764,8 @@ export class DelegationService {
       prompt,
       ...(card !== undefined && { card }),
       ...(target && { projectId: target.projectId }),
+      ...(model !== undefined && { model }),
+      ...(effort !== undefined && { effort }),
     };
     const key = `${creatorTaskId}:${requestId}`;
     const payload = JSON.stringify(request);
@@ -792,9 +804,9 @@ export class DelegationService {
       },
     });
     this.openIndependent.set(key, undefined);
-    // shortcut: after a restart and confirming turned off, a retry of a request proposed
-    // for another project asks the dialog before the renderer answers with its card; ask
-    // the renderer first if that rare double confirmation ever matters.
+    // shortcut: with confirming turned off, a request whose task already waits on a card for
+    // another project asks the dialog before the renderer answers with that card; ask the
+    // renderer first if that rare double confirmation ever matters.
     const allowed = target
       ? this.allowCrossProjectCreate(caller, target, { name, prompt })
       : Promise.resolve();
@@ -802,8 +814,8 @@ export class DelegationService {
       .then(() => this.options.createIndependent({ ...request, requestId, launchId }))
       .then((created): CreatedIndependentTask | ProposedTask => {
         if (!('taskId' in created)) {
-          // Proposed before a restart made this process forget it: the user's answer
-          // stands, and a retry asks where the card stands, as for any proposal.
+          // Already on a card, from before a restart or under another request: the user's
+          // answer stands, and a retry asks where the card stands, as for any proposal.
           this.openIndependent.delete(key);
           this.independentRequests.delete(key);
           this.proposalRequests.set(key, payload);

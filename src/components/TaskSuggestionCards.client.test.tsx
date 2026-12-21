@@ -92,7 +92,7 @@ it('starts a suggestion and offers to open the new task in a notice', async () =
     return 'task-2';
   });
   button('Start task').click();
-  expect(startTaskSuggestion).toHaveBeenCalledWith('task-1', pending.id, { model: '', effort: '' });
+  expect(startTaskSuggestion).toHaveBeenCalledWith('task-1', pending.id);
   await vi.waitFor(() => expect(showNotification).toHaveBeenCalled());
   const [message, opts] = vi.mocked(showNotification).mock.calls[0];
   expect(message).toBe('Started “Fix stale README badge”');
@@ -128,7 +128,10 @@ it('starts a suggestion with the model and reasoning level picked on its card', 
     'opus · High',
   );
   button('Start task').click();
-  expect(startTaskSuggestion).toHaveBeenCalledWith('task-1', pending.id, {
+  expect(startTaskSuggestion).toHaveBeenCalledWith('task-1', pending.id);
+  // Kept with the suggestion, where Start and a restart find it.
+  expect(store.tasks['task-1'].taskSuggestions?.[0].modelChoice).toEqual({
+    provider: 'claude',
     model: 'opus',
     effort: 'high',
   });
@@ -147,11 +150,9 @@ it('drops a pick when the suggesting task switches to another CLI', () => {
     args: [],
     resume_args: [],
   });
-  button('Start task').click();
-  expect(startTaskSuggestion).toHaveBeenCalledWith('task-1', pending.id, {
-    model: '',
-    effort: '',
-  });
+  expect(document.querySelector('button[aria-label^="Task model"]')?.textContent).toBe(
+    'Default model',
+  );
 });
 
 it('locks the card while the user is starting it', () => {

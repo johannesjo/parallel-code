@@ -85,6 +85,9 @@ export interface IndependentTaskRequest {
   projectId?: string;
   /** A card title on the project's KANBAN.md to link the task to, as starting it there would. */
   card?: string;
+  /** Asked for by the user through Project chat, unchecked; empty for the agent's own. */
+  model?: string;
+  effort?: string;
   /** The agent's request ID: the renderer still knows a request Project chat proposed. */
   requestId: string;
   /** Pass to `assertIndependentLaunch` right before the agent starts. */
@@ -112,13 +115,17 @@ export type TaskProposalRequest =
       card?: string;
       /** Another project the task starts in; absent for Project chat's own project. */
       projectId?: string;
+      /** As on IndependentTaskRequest. */
+      model?: string;
+      effort?: string;
     }
   /** The proposals still waiting, for list_created_tasks. */
   | { action: 'list'; creatorTaskId: string };
 
 /** Where a proposal stands. The user's answer, started or dismissed, is final. */
 export type TaskProposalResult =
-  | { status: 'awaiting_approval'; proposalId: string }
+  /** With the model and effort its card shows; absent for the agent's own. */
+  | { status: 'awaiting_approval'; proposalId: string; model?: string; effort?: string }
   | { status: 'started'; proposalId: string; taskId?: string }
   | { status: 'dismissed'; proposalId: string };
 

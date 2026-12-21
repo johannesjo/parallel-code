@@ -171,12 +171,32 @@ describe('Project chat proposals', () => {
     expect(restoreTaskSuggestions(answered)?.[0].requestId).toBe('plan-1');
   });
 
+  it('keeps the model a card starts with through saving, but none its CLI refuses', () => {
+    const proposal = suggestion({
+      requestId: 'plan-1',
+      modelChoice: { provider: 'claude', model: 'haiku', effort: 'low' },
+    });
+    expect(restoreTaskSuggestions([proposal])).toEqual([proposal]);
+    // It becomes CLI arguments; the card stays, with the agent's own model.
+    for (const modelChoice of [
+      { provider: 'claude', model: '--debug', effort: '' },
+      { provider: 'opencode', model: '', effort: '' },
+    ])
+      expect(restoreTaskSuggestions([{ ...proposal, modelChoice }])).toEqual([
+        suggestion({ requestId: 'plan-1' }),
+      ]);
+  });
+
   it('checks the app’s answers before the main process passes them on', () => {
     const proposalId = 'suggestion_ab12cd34';
     expect(parseTaskProposalResult({ status: 'awaiting_approval', proposalId })).toEqual({
       status: 'awaiting_approval',
       proposalId,
     });
+    const waiting = { status: 'awaiting_approval', proposalId };
+    const chosen = { ...waiting, model: 'gpt-5.1-codex', effort: 'high' };
+    expect(parseTaskProposalResult(chosen)).toEqual(chosen);
+    expect(parseTaskProposalResult({ ...waiting, model: 'two words', effort: 7 })).toEqual(waiting);
     expect(parseTaskProposalResult({ status: 'started', proposalId, taskId: 'task-1' })).toEqual({
       status: 'started',
       proposalId,

@@ -216,8 +216,8 @@ name, the opening of its prompt and, on request, the whole prompt:
 
 - **Start task** creates it as Project chat would have: in the background, in a
   worktree from the main branch, followed by Project chat.
-- **Edit first** opens the New task form with it, to change the prompt, agent
-  or branch; Project chat still follows the task you create from it.
+- **Edit first** opens the New task form with it, to change the prompt, agent,
+  model or branch; Project chat still follows the task you create from it.
 - **Dismiss** drops it. **Start all**, shown once several wait, starts them one
   after another.
 
@@ -228,6 +228,26 @@ still starts, unlinked, and a notice says so.
 Project chat hears which ones you started or dismissed, and its task list shows
 the cards still waiting. Asking again with the same request returns the same
 card, even after you turn the tick off. At most eight cards wait at a time.
+
+### Asking for a model
+
+A task Project chat starts runs with the model its agent is set up with, not
+with the one **Models and reasoning…** sets for the chat itself. To use another,
+say so in the chat, as in "do this one with a smaller model", or name the model
+and reasoning level:
+
+- The task's card opens with that choice selected. Asking again while the card
+  waits changes it, and you can pick another on the card yourself. What the card
+  shows is what starts.
+- A choice belongs to the agent it was made for. If you switch Project chat to
+  another agent, a waiting card shows that agent's own model again.
+- With **Confirm tasks before they start** off, the task starts with it directly.
+  One already on a card stays there for you to start, with the new choice.
+- A model or reasoning level the agent does not offer is refused, and Project
+  chat is told which ones it does. The task never starts with another instead.
+
+Only Claude Code and Codex take a model here; Codex offers the models its own
+CLI lists.
 
 ### Task reports and what waits
 

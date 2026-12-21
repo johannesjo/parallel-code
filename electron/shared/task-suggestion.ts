@@ -7,6 +7,7 @@
  * user confirms tasks first, are suggestions too, marked by their request id.
  */
 
+import { isChatModelId, restoreModelChoice, type CliModelChoice } from './ask-code-models.js';
 import type { TaskProposalResult, WaitingTaskProposal } from './delegation-types.js';
 
 export const TASK_SUGGESTION_LIMITS = {
@@ -68,6 +69,8 @@ export interface TaskSuggestion extends TaskSuggestionInput {
   card?: string;
   /** Another project a proposal's task starts in; absent for its creator's own project. */
   projectId?: string;
+  /** The model and level its task starts with: what create_task asked for, or the user's pick since. */
+  modelChoice?: CliModelChoice;
 }
 
 export type TaskSuggestionRequest =
@@ -156,6 +159,14 @@ function restoredCard(value: unknown): string | undefined {
   }
 }
 
+function restoredModel(value: unknown): CliModelChoice | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { provider } = value as Record<string, unknown>;
+  if (provider !== 'claude' && provider !== 'codex') return undefined;
+  const choice = restoreModelChoice(provider, value);
+  return choice && { provider, ...choice };
+}
+
 export function isTaskProposalRequestId(value: unknown): value is string {
   return typeof value === 'string' && SAFE_ID.test(value);
 }
@@ -166,9 +177,16 @@ export function parseTaskProposalResult(value: unknown): TaskProposalResult {
     value && typeof value === 'object' && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : {};
-  const { status, proposalId, taskId } = raw;
+  const { status, proposalId, taskId, model, effort } = raw;
   if (!isTaskSuggestionId(proposalId)) throw new Error('The app returned no proposal.');
-  if (status === 'awaiting_approval' || status === 'dismissed') return { status, proposalId };
+  if (status === 'dismissed') return { status, proposalId };
+  if (status === 'awaiting_approval')
+    return {
+      status,
+      proposalId,
+      ...(isChatModelId(model) && { model }),
+      ...(isChatModelId(effort) && { effort }),
+    };
   if (status === 'started')
     return {
       status,
@@ -228,6 +246,7 @@ export function restoreTaskSuggestions(value: unknown): TaskSuggestion[] | undef
     const record = raw as Record<string, unknown>;
     const { id, createdAt, status, answeredAt, startedTaskId, requestId, projectId } = record;
     const card = restoredCard(record.card);
+    const modelChoice = restoredModel(record.modelChoice);
     if (!isTaskSuggestionId(id) || typeof createdAt !== 'number' || !Number.isFinite(createdAt))
       continue;
     if (!STATUSES.includes(status as TaskSuggestionStatus)) continue;
@@ -252,6 +271,7 @@ export function restoreTaskSuggestions(value: unknown): TaskSuggestion[] | undef
         ...(isTaskProposalRequestId(requestId) && { requestId }),
         ...(card && { card }),
         ...(typeof projectId === 'string' && { projectId }),
+        ...(modelChoice && { modelChoice }),
       });
     } catch {
       // Not worth keeping: the agent can suggest it again.

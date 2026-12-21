@@ -5,6 +5,7 @@
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { store } from './core';
+import { newTaskAgentDef } from './project-chat-models';
 import { getProjectPath } from './projects';
 import { listWorktreeSessions } from './sessions';
 import { createImportedTask } from './tasks';
@@ -27,7 +28,7 @@ export async function importWorktreeForAgent(
   if (creator.dockerMode) throw new Error('A task in a Docker sandbox cannot import worktrees');
   const projectRoot = getProjectPath(creator.projectId);
   if (!projectRoot) throw new Error('Project not found');
-  const agentDef = creator.agentIds[0] ? store.agents[creator.agentIds[0]]?.def : undefined;
+  const agentDef = newTaskAgentDef(creator);
   if (!agentDef) throw new Error('Importing agent not found');
 
   const worktree = await findImportable(projectRoot, req.path);

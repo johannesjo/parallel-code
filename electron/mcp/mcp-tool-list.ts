@@ -1061,10 +1061,15 @@ const PROJECT_CHAT_CREATE_TASK_TOOL: ToolDef = {
   ...PAGE_CREATE_TASK_TOOL,
   description:
     PAGE_TASK_DESCRIPTION +
-    ' Check list_created_tasks first. Follow up on existing work with send_agent_prompt. The user reviews and merges. Pass card, the exact title of a card on KANBAN.md, to start the task from that card: it is linked to the card, and the board moves the card to In progress. The result reports its taskId, or, while the user confirms tasks before they start, status awaiting_approval and a proposalId: then nothing starts until the user starts it, so do not create it again or do its work yourself. Keep names to 80 characters.',
+    ' Check list_created_tasks first. Follow up on existing work with send_agent_prompt. The user reviews and merges. Pass card, the exact title of a card on KANBAN.md, to start the task from that card: it is linked to the card, and the board moves the card to In progress. The result reports its taskId, or, while the user confirms tasks before they start, status awaiting_approval and a proposalId: then nothing starts until the user starts it, so do not create it again or do its work yourself. Keep names to 80 characters. Set model or effort (reasoning level) only when the user asked for a smaller, faster or stronger model for this work, and leave them out otherwise; "default" is the agent\'s own. An unknown value fails with the valid ones; correct it under a new requestId. To change a proposal still waiting, repeat its exact name, prompt and card with the new value and a new requestId; without the exact prompt, ask the user to pick it on the card.',
   inputSchema: {
     ...PAGE_CREATE_TASK_TOOL.inputSchema,
-    properties: { ...PAGE_CREATE_TASK_TOOL.inputSchema.properties, card: { type: 'string' } },
+    properties: {
+      ...PAGE_CREATE_TASK_TOOL.inputSchema.properties,
+      card: { type: 'string' },
+      model: { type: 'string' },
+      effort: { type: 'string' },
+    },
   },
 };
 

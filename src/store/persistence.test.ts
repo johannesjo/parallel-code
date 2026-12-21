@@ -982,6 +982,43 @@ describe('completion report persistence', () => {
     }
   });
 
+  it('keeps the model a Project chat card starts with across a restart', async () => {
+    const chat = 'kanban-agent-project-1';
+    const proposal = {
+      id: 'suggestion_ab12cd34',
+      title: 'Fix auth',
+      tldr: 'Fix the login flow.',
+      prompt: 'Fix the login flow.',
+      createdAt: 1,
+      status: 'pending',
+      requestId: 'r1',
+      modelChoice: { provider: 'claude', model: 'haiku', effort: 'low' },
+    };
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        taskOrder: [],
+        tasks: {
+          [chat]: {
+            ...persistedTask(agentDef()),
+            id: chat,
+            gitIsolation: 'none',
+            taskSuggestions: [proposal],
+          },
+        },
+        activeTaskId: null,
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    expect(store.tasks[chat].taskSuggestions).toEqual([proposal]);
+    await saveState();
+    const savedCall = [...mockInvoke.mock.calls]
+      .reverse()
+      .find(([channel]) => channel === IPC.SaveAppState);
+    expect(JSON.parse(savedCall?.[1].json).tasks[chat].taskSuggestions).toEqual([proposal]);
+  });
+
   // Cleanup deletes an instruction file left blank once the rules are out, unless it was there before.
   it('keeps whether the instruction file was there before the rules, for active and collapsed tasks', async () => {
     mockInvoke.mockResolvedValueOnce(

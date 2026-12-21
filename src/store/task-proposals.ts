@@ -28,6 +28,7 @@ import { showNotification } from './notification';
 import { openProjectChat, projectChatOnScreen } from './project-chat';
 import { isPlannableProject } from './projects';
 import { reportToProjectChat } from './project-chat-reports';
+import { newTaskAgentDef } from './project-chat-models';
 import { newTaskGitDefaults } from './task-git-defaults';
 import {
   dismissTaskSuggestion,
@@ -35,9 +36,12 @@ import {
   isTaskSuggestionInHand,
   markTaskSuggestionStarted,
   newTaskSuggestionId,
+  suggestionModel,
 } from './task-suggestions';
 import { createTask } from './tasks';
-import { DEFAULT_MODEL_CHOICE, reviewerWithModel, type ModelChoice } from '../lib/agent-handoff';
+import { reviewerWithModel } from '../lib/agent-handoff';
+import { requestedModelChoice } from '../lib/agent-model-choices';
+import type { ModelChoice } from '../../electron/shared/ask-code-models';
 import type { AgentDef } from '../ipc/types';
 import type { Project, Task } from './types';
 
@@ -58,9 +62,16 @@ export function taskProposals(creatorTaskId: string): TaskSuggestion[] {
   );
 }
 
-function resultOf(proposal: TaskSuggestion): TaskProposalResult {
-  if (proposal.status === 'pending')
-    return { status: 'awaiting_approval', proposalId: proposal.id };
+function resultOf(creator: Task, proposal: TaskSuggestion): TaskProposalResult {
+  if (proposal.status === 'pending') {
+    const { model, effort } = suggestionModel(proposal, newTaskAgentDef(creator));
+    return {
+      status: 'awaiting_approval',
+      proposalId: proposal.id,
+      ...(model && { model }),
+      ...(effort && { effort }),
+    };
+  }
   if (proposal.status === 'started')
     return {
       status: 'started',
@@ -70,8 +81,46 @@ function resultOf(proposal: TaskSuggestion): TaskProposalResult {
   return { status: 'dismissed', proposalId: proposal.id };
 }
 
-function sameRequest(creatorTaskId: string, requestId: string): TaskSuggestion | undefined {
-  return ownTask(creatorTaskId)?.taskSuggestions?.find((s) => s.requestId === requestId);
+type ProposedWork = Omit<Extract<TaskProposalRequest, { action: 'propose' }>, 'action'>;
+
+/** The card a request already has: its own, or the one still waiting with the same task. */
+function cardFor(creator: Task, request: ProposedWork): TaskSuggestion | undefined {
+  const own = creator.taskSuggestions?.find((s) => s.requestId === request.requestId);
+  if (own) return own;
+  const { title, prompt, card } = parseTaskProposalInput(request);
+  const projectId = request.projectId === creator.projectId ? undefined : request.projectId;
+  return taskProposals(creator.id).find(
+    (s) =>
+      s.title.toLowerCase() === title.toLowerCase() &&
+      s.prompt === prompt &&
+      s.card === card &&
+      s.projectId === projectId,
+  );
+}
+
+/**
+ * Answers a request from its card. The card's own request id, its latest, is a retry, which
+ * must not undo what the user picked since. Under another id the task is asked for again, as
+ * in "do this one with a smaller model": the card takes the model named, and keeps showing
+ * what was left out.
+ */
+async function answerFromCard(
+  creator: Task,
+  card: TaskSuggestion,
+  request: ProposedWork,
+): Promise<TaskProposalResult> {
+  if (card.requestId === request.requestId) return resultOf(creator, card);
+  const agent = newTaskAgentDef(creator);
+  const modelChoice = await requestedModelChoice(agent, request, suggestionModel(card, agent));
+  if (modelChoice && isTaskSuggestionInHand(card.id))
+    throw new Error(
+      'The user is starting or editing this proposal right now, so its model can no longer change.',
+    );
+  setStore('tasks', creator.id, 'taskSuggestions', (s) => s.id === card.id, {
+    requestId: request.requestId,
+    ...(modelChoice && { modelChoice }),
+  });
+  return resultOf(creator, suggestionOf(creator.id, card.id) ?? card);
 }
 
 /**
@@ -79,13 +128,13 @@ function sameRequest(creatorTaskId: string, requestId: string): TaskSuggestion |
  * task, it outlives the main process's memory of the request. Answered proposals are
  * kept as long as the newest answered suggestions are.
  */
-export function proposalResultFor(
-  creatorTaskId: string,
-  requestId: string,
-): TaskProposalResult | undefined {
-  if (!isKanbanAgentTaskId(creatorTaskId)) return undefined;
-  const same = sameRequest(creatorTaskId, requestId);
-  return same ? resultOf(same) : undefined;
+export async function answerFromProposal(
+  request: ProposedWork,
+): Promise<TaskProposalResult | undefined> {
+  const creator = ownTask(request.creatorTaskId);
+  if (!creator || !isKanbanAgentTaskId(creator.id)) return undefined;
+  const card = cardFor(creator, request);
+  return card && answerFromCard(creator, card, request);
 }
 
 async function propose(
@@ -93,32 +142,22 @@ async function propose(
 ): Promise<TaskProposalResult> {
   const creator = ownTask(request.creatorTaskId);
   if (!creator || !isKanbanAgentTaskId(creator.id)) throw new Error('Project chat not found.');
-  const same = sameRequest(creator.id, request.requestId);
-  if (same) return resultOf(same);
+  const card = cardFor(creator, request);
+  if (card) return answerFromCard(creator, card, request);
   const input = parseTaskProposalInput(request);
   // Checked now, as starting it will, so the agent hears at once that it cannot start there.
   const { id: projectId, name: projectName } = projectForTask(creator, request.projectId);
   const elsewhere = projectId !== creator.projectId ? projectId : undefined;
-  // Checked now, as a task started directly would be, so the agent can name the card again.
-  if (input.card !== undefined) {
-    if (!(await hasKanbanCard(creator.projectId, input.card)))
-      throw new Error(
-        `No card titled “${input.card}” on KANBAN.md; pass a card's exact title, or no card.`,
-      );
-    // The same request may have arrived again while the board was read.
-    const again = sameRequest(creator.id, request.requestId);
-    if (again) return resultOf(again);
-  }
+  // Checked now, as a task started directly would be, so the agent can correct its request.
+  if (input.card !== undefined && !(await hasKanbanCard(creator.projectId, input.card)))
+    throw new Error(
+      `No card titled “${input.card}” on KANBAN.md; pass a card's exact title, or no card.`,
+    );
+  const modelChoice = await requestedModelChoice(newTaskAgentDef(creator), request);
+  // The same task may have been proposed while the board or the models were read.
+  const proposed = cardFor(creator, request);
+  if (proposed) return answerFromCard(creator, proposed, request);
   const waiting = taskProposals(creator.id);
-  // A retry under a new request id finds the card already shown.
-  const repeat = waiting.find(
-    (s) =>
-      s.title.toLowerCase() === input.title.toLowerCase() &&
-      s.prompt === input.prompt &&
-      s.card === input.card &&
-      s.projectId === elsewhere,
-  );
-  if (repeat) return resultOf(repeat);
   if (waiting.length >= TASK_SUGGESTION_LIMITS.pending)
     throw new Error(
       `${waiting.length} proposals already wait for the user. Wait until they start or dismiss some before proposing more.`,
@@ -130,6 +169,7 @@ async function propose(
     status: 'pending',
     requestId: request.requestId,
     ...(elsewhere && { projectId: elsewhere }),
+    ...(modelChoice && { modelChoice }),
   };
   setStore('tasks', creator.id, 'taskSuggestions', (list) => [...(list ?? []), proposal]);
   // Off screen, the card would wait unseen; the Board shows it in its Proposed lane.
@@ -143,7 +183,7 @@ async function propose(
       { action: { label: 'Open Project chat', run: () => openProjectChat(chatProjectId) } },
     );
   }
-  return resultOf(proposal);
+  return resultOf(creator, proposal);
 }
 
 /** Answers the main process for Project chat: leaves a proposal, or lists those waiting. */
@@ -191,13 +231,13 @@ export async function createTaskForAgent(
     prompt: string;
     card?: string;
     projectId?: string;
-    /** Picked by the user on a proposal card; else the creator's agent as it is. */
+    /** Asked for through Project chat or picked on a proposal card; else the agent's own. */
     model?: ModelChoice;
   },
   launchGuard?: (taskId: string) => Promise<void>,
 ): Promise<string> {
   const project = projectForTask(creator, request.projectId);
-  const agentDef = creator.agentIds[0] ? store.agents[creator.agentIds[0]]?.def : undefined;
+  const agentDef = newTaskAgentDef(creator);
   if (!agentDef) throw new Error('Creating agent not found');
   // Same rule as children: an agent may hand on permission bypass only when the
   // user allowed it, and may not start work outside its own container. That
@@ -298,16 +338,12 @@ export function proposalCreatorFor(
     : undefined;
 }
 
-async function startHeld(
-  creator: Task,
-  proposal: TaskSuggestion,
-  model: ModelChoice,
-): Promise<string> {
+async function startHeld(creator: Task, proposal: TaskSuggestion): Promise<string> {
   const { id, title, prompt, card, projectId } = proposal;
   const taskId = await createTaskForAgent(creator, {
     name: title,
     prompt,
-    model,
+    model: suggestionModel(proposal, newTaskAgentDef(creator)),
     ...(card !== undefined && { card }),
     ...(projectId !== undefined && { projectId }),
   });
@@ -317,12 +353,11 @@ async function startHeld(
 
 /**
  * Starts a proposal as Project chat would have started the task, with the model
- * and reasoning level picked on its card; resolves to its id.
+ * and reasoning level its card shows; resolves to its id.
  */
 export async function startTaskProposal(
   creatorTaskId: string,
   proposalId: string,
-  model: ModelChoice = DEFAULT_MODEL_CHOICE,
 ): Promise<string> {
   const creator = ownTask(creatorTaskId);
   const proposal = taskProposals(creatorTaskId).find((p) => p.id === proposalId);
@@ -331,7 +366,7 @@ export async function startTaskProposal(
     throw new Error('This proposal is already being started or edited.');
   const release = holdTaskSuggestion(proposalId);
   try {
-    return await startHeld(creator, proposal, model);
+    return await startHeld(creator, proposal);
   } finally {
     release();
   }
@@ -340,11 +375,9 @@ export async function startTaskProposal(
 /**
  * Starts every waiting proposal the user is not already acting on, one after
  * another, since each builds a worktree. All of them show as starting at once.
- * `modelFor` gives the model and reasoning level picked on each card.
  */
 export async function startAllTaskProposals(
   creatorTaskId: string,
-  modelFor: (proposalId: string) => ModelChoice = () => DEFAULT_MODEL_CHOICE,
 ): Promise<{ started: string[]; failed: { title: string; error: string }[] }> {
   const creator = ownTask(creatorTaskId);
   const proposals = creator
@@ -359,7 +392,7 @@ export async function startAllTaskProposals(
       try {
         if (!creator || proposal.status !== 'pending')
           throw new Error('This proposal is no longer available.');
-        started.push(await startHeld(creator, proposal, modelFor(proposal.id)));
+        started.push(await startHeld(creator, proposal));
       } catch (error) {
         failed.push({ title, error: error instanceof Error ? error.message : String(error) });
       } finally {

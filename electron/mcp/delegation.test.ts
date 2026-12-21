@@ -3362,6 +3362,16 @@ describe('project coordinator', () => {
           card: 'Login flow',
         }),
       ).rejects.toThrow('Only Project chat starts tasks from cards');
+      // Nor choose a model: that is for the user, who asks Project chat for one.
+      await expect(
+        service.callTool(page, 'create_task', {
+          requestId: 'r3',
+          relation: 'independent',
+          name: 'Fix auth',
+          prompt: 'Fix the login flow',
+          model: 'haiku',
+        }),
+      ).rejects.toThrow('Only Project chat chooses a model or effort for its tasks');
     });
 
     it('starts or proposes Project chat’s task from a plan card', async () => {
@@ -3396,6 +3406,71 @@ describe('project coordinator', () => {
       await expect(fromCard('r3', 'Login\nflow')).rejects.toMatchObject({
         message: 'card must be one line: the title of a card on KANBAN.md',
         statusCode: 400,
+      });
+    });
+
+    it('passes on the model and effort Project chat asks for, started or proposed', async () => {
+      const lead = await coordinator();
+      const withModel = (requestId: string, choice: Record<string, unknown>) =>
+        service.callTool(lead, 'create_task', {
+          requestId,
+          relation: 'independent',
+          name: 'Fix auth',
+          prompt: 'Fix the login flow',
+          ...choice,
+        });
+      confirmTasks(false);
+      createIndependent.mockResolvedValueOnce({ taskId: 'direct' });
+      await expect(withModel('r1', { model: 'haiku', effort: 'low' })).resolves.toMatchObject({
+        taskId: 'direct',
+      });
+      expect(createIndependent).toHaveBeenCalledWith(
+        expect.objectContaining({ creatorTaskId: coordinatorId, model: 'haiku', effort: 'low' }),
+      );
+      // The model is part of the assignment a request id stands for.
+      await expect(withModel('r1', { model: 'opus' })).rejects.toThrow('Request ID reused');
+
+      confirmTasks(true);
+      await expect(withModel('r2', { effort: 'high' })).resolves.toMatchObject({
+        status: 'awaiting_approval',
+      });
+      expect(taskProposals).toHaveBeenCalledWith({
+        action: 'propose',
+        creatorTaskId: coordinatorId,
+        requestId: 'r2',
+        name: 'Fix auth',
+        prompt: 'Fix the login flow',
+        effort: 'high',
+      });
+      await expect(withModel('r3', { model: 7 })).rejects.toMatchObject({ statusCode: 400 });
+
+      // The app knows the agent's own model as an empty one, and answers what the card shows.
+      taskProposals.mockResolvedValueOnce({
+        status: 'awaiting_approval',
+        proposalId,
+        effort: 'high',
+      });
+      await expect(withModel('r4', { model: 'default' })).resolves.toEqual({
+        status: 'awaiting_approval',
+        proposalId,
+        effort: 'high',
+        relation: 'independent',
+        message: expect.any(String),
+      });
+      expect(taskProposals).toHaveBeenLastCalledWith(
+        expect.objectContaining({ requestId: 'r4', model: '' }),
+      );
+    });
+
+    it('says what is true of a card still waiting when the user no longer confirms tasks', async () => {
+      const lead = await coordinator();
+      confirmTasks(false);
+      const card = { status: 'awaiting_approval' as const, proposalId, model: 'haiku' };
+      createIndependent.mockResolvedValueOnce({ proposal: card });
+      await expect(create(lead, 'r1')).resolves.toEqual({
+        ...card,
+        relation: 'independent',
+        message: expect.not.stringContaining('confirms tasks'),
       });
     });
 
