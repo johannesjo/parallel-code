@@ -200,7 +200,9 @@ describe('Codex chat view', () => {
       () => <AgentChatView task={projectChat} agentId="agent-1" active />,
       container,
     );
-    expect((await tick()).empty?.title).toBe('What’s next for Acme?');
+    const invitation = (await tick()).empty;
+    expect(invitation?.title).toBe('What’s next for Acme?');
+    expect(invitation?.action).toMatchObject({ label: 'Set up this project', disabled: false });
   });
 
   it('routes a Codex shell command to the desktop shell action', async () => {

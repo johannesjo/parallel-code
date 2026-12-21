@@ -43,6 +43,7 @@ import { isImagePath } from '../../electron/shared/image-file';
 import { ChatView, type ChatActions, type ChatProps } from './chat/ChatView';
 import { chatThreadsIn } from './agent-chat-threads';
 import { agentThreads } from '../store/agent-threads';
+import { projectSetupWaits, setUpProject } from '../store/project-setup';
 import { TerminalSelectionMenu, type TerminalLinkAction } from './TerminalSelectionMenu';
 import { createResumeWithFlags } from './resume-with-flags';
 import { setAgentExtraArgs } from '../store/agents';
@@ -68,11 +69,22 @@ const initialPromptReceipts = new Map<string, Promise<void>>();
 function projectChatWelcome(task: Task) {
   if (!isKanbanAgentTaskId(task.id)) return undefined;
   const count = agentThreads(task.id).length;
+  const title = task.name ? `What’s next for ${task.name}?` : 'What should this project do next?';
+  if (count)
+    return {
+      title,
+      text: `I’m following ${count} open ${count === 1 ? 'task' : 'tasks'}. Ask for an update, add a follow-up or describe a new goal.`,
+    };
   return {
-    title: task.name ? `What’s next for ${task.name}?` : 'What should this project do next?',
-    text: count
-      ? `I’m following ${count} open ${count === 1 ? 'task' : 'tasks'}. Ask for an update, add a follow-up or describe a new goal.`
-      : 'Ask a question, plan a goal on the board or describe several tasks in one message.',
+    title,
+    text: 'Ask a question, plan a goal on the board or describe several tasks in one message.',
+    action: {
+      label: 'Set up this project',
+      // Not "until you confirm it": where created tasks start at once, a reply is a go-ahead too.
+      hint: 'I read the repository, then propose a goal, rules, first tasks and schedules. Nothing starts before you answer.',
+      disabled: projectSetupWaits(task.projectId),
+      run: () => setUpProject(task.projectId),
+    },
   };
 }
 

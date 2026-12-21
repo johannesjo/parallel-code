@@ -17,7 +17,7 @@ import {
   writingHandover,
 } from '../store/project-chat-fresh-handover';
 import { openProjectTab } from '../store/project-tab';
-
+import { setUpProject } from '../store/project-setup';
 import type { Project } from '../store/types';
 import { MoreMenu, type MoreMenuItem } from './chat/MoreMenu';
 import { KebabIcon } from './icons';
@@ -86,6 +86,12 @@ export function ProjectChatMenu(props: { project: Project }) {
       title:
         'Puts a planning prompt in the prompt box to fill in with your goal; a draft there is kept',
       run: () => planGoal(props.project),
+    },
+    {
+      label: 'Set up this project',
+      title:
+        'Project chat reads the repository, then proposes a goal, rules, first tasks and schedules; nothing starts before you answer',
+      run: () => setUpProject(props.project.id),
     },
     { label: 'Models and reasoning…', run: () => setModelsOpen(true) },
     setting(

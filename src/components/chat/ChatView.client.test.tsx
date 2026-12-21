@@ -143,6 +143,24 @@ it('replaces the default empty state with the one the host gives', async () => {
   expect(empty()).toBe('Plan the projectDescribe a goal.');
 });
 
+it('offers the host’s first step in the empty state, and not while it already waits', async () => {
+  const run = vi.fn();
+  const invitation = { title: 'Plan the project', text: 'Describe a goal.' };
+  const action = { label: 'Set up this project', hint: 'Nothing starts yet.', run };
+  await update({
+    state: { ...props.state, items: [] },
+    empty: { ...invitation, action: { ...action, disabled: false } },
+  });
+  const offered = () =>
+    container.querySelector<HTMLButtonElement>('.chat-empty-action button') ?? undefined;
+  expect(offered()?.textContent).toBe('Set up this project');
+  await act(() => offered()?.click());
+  expect(run).toHaveBeenCalledOnce();
+
+  await update({ empty: { ...invitation, action: { ...action, disabled: true } } });
+  expect(offered()?.disabled).toBe(true);
+});
+
 it('keeps a rejected draft in the composer and exposes its focus to the app', async () => {
   send.mockRejectedValueOnce(new Error('Agent disconnected'));
   await update();

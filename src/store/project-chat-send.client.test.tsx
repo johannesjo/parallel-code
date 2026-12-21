@@ -168,6 +168,15 @@ describe('a decision Project chat flagged', () => {
     expect(projectChatDecision(CHAT)?.question).toBe('API first?');
   });
 
+  it('holds a project setup too: the click asks for work and answers nothing', () => {
+    setup();
+    markProjectChatRendered('proj');
+    flagProjectChatDecision(CHAT, { question: 'API first?' });
+    expect(sendToProjectChat('proj', { kind: 'setup' })).toBe('waiting');
+    expect(mocks.sendPrompt).not.toHaveBeenCalled();
+    expect(projectChatDecision(CHAT)?.question).toBe('API first?');
+  });
+
   it('lets the user’s own message through, with the reports queued ahead of it', () => {
     setup();
     markProjectChatRendered('proj');
@@ -225,6 +234,36 @@ describe('sendToProjectChat', () => {
       expect.stringContaining('Answer it yourself only if'),
       { appPrompt: true, canSend: expect.any(Function) },
     );
+  });
+
+  it('words a project setup when it is sent, with the schedules of that moment', async () => {
+    vi.useFakeTimers();
+    setup();
+    expect(sendToProjectChat('proj', { kind: 'setup' })).toBe('waiting');
+    setStore('projects', 0, 'schedules', [
+      {
+        id: 'sched_00000001',
+        name: 'Triage',
+        preset: { kind: 'daily', time: '09:00' },
+        prompt: 'Look at new issues.',
+        agentId: 'claude',
+        skipPermissions: false,
+        closeIfUnchanged: false,
+        enabled: true,
+        activeSince: '2026-12-08T10:00:00.000Z',
+      },
+    ]);
+    const stop = startProjectChatOutbox();
+    markProjectChatRendered('proj');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mocks.sendPrompt).toHaveBeenCalledExactlyOnceWith(
+      CHAT,
+      CHAT,
+      expect.stringMatching(/^Set up this project: [^]*already has “Triage”/),
+      { appPrompt: true, canSend: expect.any(Function) },
+    );
+    expect(outbox()).toEqual([]);
+    stop();
   });
 
   it('waits in the outbox until Project chat can take one, then sends one per turn', async () => {

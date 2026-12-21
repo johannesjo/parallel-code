@@ -38,6 +38,8 @@ type TranscriptProps = ActivityActions & {
 export interface ChatEmptyState {
   title: string;
   text: string;
+  /** A first step the user can take with one click; `hint` says what it does. */
+  action?: { label: string; hint: string; disabled: boolean; run: () => void };
 }
 
 function CopyButton(props: { text: string; label?: string }) {
@@ -370,6 +372,16 @@ export function Transcript(props: TranscriptProps) {
               {props.empty?.text ??
                 'Describe a change or ask about the code. Type @ or drop files to reference them; paste or drop images.'}
             </p>
+            <Show when={props.empty?.action}>
+              {(action) => (
+                <div class="chat-empty-action">
+                  <button type="button" disabled={action().disabled} onClick={() => action().run()}>
+                    {action().label}
+                  </button>
+                  <span>{action().hint}</span>
+                </div>
+              )}
+            </Show>
           </div>
         }
       >

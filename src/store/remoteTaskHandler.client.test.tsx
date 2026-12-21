@@ -12,6 +12,7 @@ import { finishRequest } from './finish-request-state';
 import { dismissFinishRequest } from './finish-requests';
 import { visualizationOffer } from './visualization-offers';
 import { projectChatDecision, resetProjectChatDecisions } from './project-chat-decision';
+import { projectSetupText } from '../lib/project-setup';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 vi.mock('./persistence', () => ({ saveState: vi.fn(async () => undefined) }));
@@ -591,6 +592,66 @@ it('answers for a request Project chat proposed before a restart instead of star
     data: { proposal: { status: 'dismissed', proposalId: 'suggestion_abcd1234' } },
   });
   expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.CreateTask, expect.anything());
+});
+
+it('leaves a card for a task Project chat creates during a setup, until the next message', async () => {
+  setStore('projects', [
+    { id: 'project', name: 'Project', path: '/tmp/project', color: '', defaultBaseBranch: 'main' },
+  ]);
+  setStore('agents', 'agent', {
+    id: 'agent',
+    taskId: 'task',
+    def: {
+      id: 'codex',
+      name: 'Codex',
+      command: 'codex',
+      args: [],
+      resume_args: [],
+      skip_permissions_args: [],
+      description: '',
+    },
+    resumed: false,
+    status: 'running',
+    exitCode: null,
+  });
+  const chat = 'kanban-agent-project';
+  setStore('tasks', chat, {
+    ...task,
+    id: chat,
+    taskSuggestions: [],
+    lastPrompt: projectSetupText([]),
+  });
+  vi.mocked(invoke).mockImplementation(async (channel: string) => {
+    if (channel === IPC.GetGitignoredDirs) return [];
+    if (channel === IPC.CreateTask)
+      return { id: 'started', branch_name: 'task/started', worktree_path: '/tmp/started' };
+    return undefined;
+  });
+  const create = (requestId: string, name: string) =>
+    phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
+      creatorTaskId: chat,
+      name,
+      prompt: `${name}.`,
+      requestId,
+      launchId: `launch-${requestId}`,
+    });
+
+  const waiting = await create('r1', 'Test the parser');
+  expect(waiting).toMatchObject({
+    ok: true,
+    data: { proposal: { status: 'awaiting_approval' } },
+  });
+  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.CreateTask, expect.anything());
+  expect(store.tasks[chat]?.taskSuggestions).toMatchObject([
+    { title: 'Test the parser', status: 'pending', requestId: 'r1' },
+  ]);
+
+  setStore('tasks', chat, 'lastPrompt', 'Update the README too.');
+  vi.mocked(invoke).mockClear();
+  expect(await create('r2', 'Update the README')).toMatchObject({
+    ok: true,
+    data: { taskId: 'started' },
+  });
 });
 
 it('keeps the other project Project chat proposes a task in on its card', async () => {

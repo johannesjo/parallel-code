@@ -110,6 +110,13 @@ starts its CLI but sends nothing.
   Project chat** on a project without a plan, puts a planning prompt in its
   prompt box. An unsent draft there is never replaced, and an open new-task
   draft has to be created or closed before the chat takes its place.
+- **Set up this project**, in the same menu or in an empty chat that follows no
+  tasks yet, has Project chat read the repository and propose what is missing:
+  a goal, standing instructions, first tasks and schedules. Each proposal is a
+  card at the prompt box to accept, change or dismiss; an agent without the
+  app's tools puts its proposals in the reply. Tasks wait as cards also with
+  **Confirm tasks before they start** off, until the next message to Project
+  chat.
 - **Project brief** in the same menu opens the project's goals, standing
   instructions and open decisions. Edit them in **Memory**. **Models and
   reasoning…** sets the chat and strategist models for the next session.
@@ -291,8 +298,9 @@ then is left out.
   unresolved chat errors hold delivery too. Terminals wait for output first.
   Routine reports waiting for automatic delivery start collapsed. Until ready,
   what the app sends waits in an outbox, listed above the prompt box with
-  **Discard**, and goes out oldest first, one per turn. Task reports also wait
-  while Project chat has flagged a decision, until your own message goes out.
+  **Discard**, and goes out oldest first, one per turn. Task reports and a
+  project setup also wait while Project chat has flagged a decision, until your
+  own message goes out.
   Plan's heading shows how many things wait beside the **Project chat** toggle.
 
 After you untick one of these settings, the tray offers it back where it would
@@ -395,7 +403,7 @@ prompt to Project chat:
 - **Edit** opens the project page's Schedules tab, which lists it as
   **Proposed by Project chat**. Change it there like any other schedule.
 - **Dismiss** deletes it. Project chat is not told, so it can propose the same
-  schedule again when you next ask for one.
+  schedule again when you next ask for one or for a project setup.
 
 Nothing runs before you turn the schedule on, or choose **Run now** on the
 Schedules tab; once such a run starts, the card goes. Times are your computer's

@@ -330,10 +330,12 @@ describe('restoring', () => {
       reports('r2', []),
       { id: 'm1', kind: 'phone', text: 'Hi', createdAt: AT },
       { id: 'm2', kind: 'phone', text: '', createdAt: AT },
+      { id: 'p1', kind: 'setup', createdAt: AT },
       'junk',
     ]);
-    expect(restored?.map((item) => item.id)).toEqual(['s1', 'r1', 'm1']);
+    expect(restored?.map((item) => item.id)).toEqual(['s1', 'r1', 'm1', 'p1']);
     expect(restored?.[1]).toMatchObject({ reports: [{ key: 'a' }] });
+    expect(restored?.[3]).toEqual({ id: 'p1', kind: 'setup', createdAt: AT });
     expect(restoreProjectChatOutbox([])).toBeUndefined();
     expect(restoreProjectChatOutbox('nope')).toBeUndefined();
   });

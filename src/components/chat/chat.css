@@ -1491,6 +1491,23 @@
 .chat-empty p {
   margin-top: 8px;
 }
+.chat-empty-action {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-top: 20px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.chat-empty-action button {
+  padding: 6px 12px;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font-weight: 600;
+  cursor: pointer;
+}
 .chat-scroll-container {
   position: relative;
   flex: 1;

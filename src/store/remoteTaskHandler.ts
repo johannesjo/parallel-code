@@ -55,7 +55,9 @@ import { parseGitHubUrl } from '../lib/github-url';
 import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
 import { getTaskDiffBaseBranch, loadTaskDiff } from '../lib/load-task-diff';
+import { PROJECT_SETUP_HEAD } from '../lib/project-setup';
 import { IPC } from '../../electron/ipc/channels';
+import { isKanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
 import { reviewerWithModel } from '../lib/agent-handoff';
 import {
@@ -266,6 +268,13 @@ async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): P
         : undefined;
     if (proposed) {
       reply(req.reqId, true, { proposal: proposed });
+      return;
+    }
+    // "Set up this project" promises that nothing starts before the user answers, so until
+    // the next message its tasks wait also where created tasks start at once.
+    if (isKanbanAgentTaskId(creator.id) && creator.lastPrompt.startsWith(PROJECT_SETUP_HEAD)) {
+      const asProposal = proposalRequest({ ...req, action: 'propose' });
+      reply(req.reqId, true, { proposal: await answerTaskProposalRequest(asProposal) });
       return;
     }
     // Refused before anything starts, so the agent can name the card again.

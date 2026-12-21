@@ -76,7 +76,9 @@ export type ProjectChatOutboxItem =
       createdAt: string;
     }
   /** The user's own message from a paired phone, sent as typed. */
-  | { id: string; kind: 'phone'; text: string; createdAt: string };
+  | { id: string; kind: 'phone'; text: string; createdAt: string }
+  /** The user asked for a project setup; worded when it is sent (`project-setup.ts`). */
+  | { id: string; kind: 'setup'; createdAt: string };
 
 export const PROJECT_CHAT_OUTBOX_LIMITS = {
   /** Items waiting per project. More are refused, never dropped: each sender was told it waits. */
@@ -263,9 +265,9 @@ export function taskReportsText(
   ].join('\n');
 }
 
-/** The message an outbox item becomes in Project chat. */
+/** The message an outbox item becomes in Project chat; a setup's needs the project. */
 export function outboxItemText(
-  item: ProjectChatOutboxItem,
+  item: Exclude<ProjectChatOutboxItem, { kind: 'setup' }>,
   options: TaskReportsOptions = {},
 ): string {
   if (item.kind === 'reports') return taskReportsText(item.reports, options);
@@ -310,7 +312,7 @@ export function outboxItemLabel(item: ProjectChatOutboxItem): string {
     const line = item.text.replace(/\s+/g, ' ').trim();
     return `From your phone: ${line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line}`;
   }
-  return `Scheduled: ${item.name}`;
+  return item.kind === 'setup' ? 'Project setup' : `Scheduled: ${item.name}`;
 }
 
 function shortString(value: unknown, max: number): string | undefined {
@@ -412,6 +414,7 @@ function restoreOutboxItem(value: unknown): ProjectChatOutboxItem | null {
     const text = shortString(raw.text, PROJECT_CHAT_OUTBOX_LIMITS.text);
     return text ? { id, kind: 'phone', text, createdAt: raw.createdAt } : null;
   }
+  if (raw.kind === 'setup') return { id, kind: 'setup', createdAt: raw.createdAt };
   return null;
 }
 

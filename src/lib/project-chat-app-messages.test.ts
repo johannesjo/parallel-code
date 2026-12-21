@@ -35,6 +35,7 @@ describe('appMessageLabel', () => {
       'Scheduled prompt Morning triage keeps failing, why?',
       'Scheduled prompt “Morning triage” failed',
       'The user started this Project chat session fresh and lost context',
+      'Set up this project: add ESLint and a test runner',
       'Please look at the reports',
     ])
       expect(appMessageLabel(text)).toBeUndefined();

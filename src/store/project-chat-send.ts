@@ -20,6 +20,7 @@ import {
   type TaskReport,
   type TaskReportsOptions,
 } from '../lib/project-chat-outbox';
+import { projectSetupText } from '../lib/project-setup';
 import { projectChatSettingOn } from '../lib/project-chat';
 import { isAgentChat } from './agent-chat';
 import { isAgentSuspended } from './agent-suspend';
@@ -125,6 +126,12 @@ export function taskReportsOptions(projectId: string): TaskReportsOptions {
   return { answerQuestions: projectChatSettingOn(settings, 'answerTaskQuestions') };
 }
 
+/** An item's message, made when it is sent: settings and schedules may change while it waits. */
+function itemText(projectId: string, item: ProjectChatOutboxItem): string {
+  if (item.kind !== 'setup') return outboxItemText(item, taskReportsOptions(projectId));
+  return projectSetupText(store.projects.find((p) => p.id === projectId)?.schedules ?? []);
+}
+
 export function projectChatOutbox(projectId: string): readonly ProjectChatOutboxItem[] {
   return store.projects.find((p) => p.id === projectId)?.projectChatOutbox ?? [];
 }
@@ -175,14 +182,14 @@ export function projectChatWaitingCount(projectId: string): number {
   return (project?.projectChatOutbox?.length ?? 0) + (project?.projectChatReports ? 1 : 0);
 }
 
-// Reports would start a turn and clear a flagged decision before the user saw
-// it; the user's own words (from the phone or scheduled) may answer it, so
-// they go out, together with any reports queued ahead of them.
+// Reports or a project setup would start a turn and clear a flagged decision
+// before the user answered it; the user's own words (from the phone or scheduled)
+// may be that answer, so they go out, together with anything queued ahead of them.
 /** Whether the outbox waits for the user to answer a decision Project chat flagged. */
 export function outboxWaitsForDecision(projectId: string): boolean {
   return (
     !!projectChatDecision(kanbanAgentTaskId(projectId)) &&
-    projectChatOutbox(projectId).every((item) => item.kind === 'reports')
+    projectChatOutbox(projectId).every((item) => item.kind === 'reports' || item.kind === 'setup')
   );
 }
 
@@ -196,9 +203,9 @@ function flushProject(projectId: string): void {
   if (!agentId) return;
   const generation = store.agents[agentId]?.generation;
   delivering.set(projectId, item.id);
-  // Reports are the app's own text; a scheduled prompt is the user's, sent as typed.
-  sendPrompt(taskId, agentId, outboxItemText(item, taskReportsOptions(projectId)), {
-    appPrompt: item.kind === 'reports',
+  // Reports and a setup are the app's own text; a scheduled prompt is the user's, sent as typed.
+  sendPrompt(taskId, agentId, itemText(projectId, item), {
+    appPrompt: item.kind === 'reports' || item.kind === 'setup',
     canSend: () =>
       projectChatOutbox(projectId)[0]?.id === item.id &&
       store.tasks[taskId]?.agentIds[0] === agentId &&
