@@ -76,7 +76,9 @@ describe('requestFinish without a pull request', () => {
     expect(mocks.runTaskVerification).toHaveBeenCalledWith('t1', { expectedHeadSha: SHA });
     expect(result.status).toBe('waiting');
     expect(result.message).toContain('Nothing is merged yet.');
-    expect(result.message).toContain('Verify is running on this commit');
+    // Verify may still wait for a slot, so the agent is not told that it runs.
+    expect(result.message).toContain('Verify has not finished on this commit yet');
+    expect(result.message).not.toContain('is running');
   });
 
   it('is ready at once in a project without a verify command', async () => {

@@ -137,7 +137,7 @@ function resultMessage(
     : `merges it into ${task.baseBranch ?? 'the base branch'}`;
   return [
     `Nothing is merged yet. The user sees a Finish card for commit ${commit} and ${route}.`,
-    pr.verifying ? 'Verify is running on this commit; Merge waits for it to pass.' : '',
+    pr.verifying ? 'Verify has not finished on this commit yet; Merge waits for it to pass.' : '',
     request.userApproved
       ? 'As the user approved, the app merges by itself once checks pass, unless the user cancels; a pull request without CI checks still waits for their click.'
       : 'The user clicks Merge or dismisses the card; you are not told which.',

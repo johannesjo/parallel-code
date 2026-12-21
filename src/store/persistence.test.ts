@@ -655,6 +655,7 @@ describe('background verify persistence', () => {
       kind: 'custom',
       command: 'npm test',
       status: 'running',
+      queued: true,
       exitCode: null,
       headSha: 'a'.repeat(40),
       dirty: false,
@@ -685,6 +686,7 @@ describe('background verify persistence', () => {
     const pkg = store.tasks['task-1'].evidence;
     expect(pkg).toMatchObject({ id: 'pkg-1', assembling: false, skipped: [] });
     expect(pkg?.checks[0]).toMatchObject({ checkId: 'verify', status: 'cancelled' });
+    expect(pkg?.checks[0].queued).toBeUndefined();
     expect(store.projects[0]).not.toHaveProperty('evidenceModel');
     expect(store.projects[0]).not.toHaveProperty('evidenceAutoBuild');
 

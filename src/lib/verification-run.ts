@@ -8,6 +8,11 @@ export function isFailedRunStatus(status: string): boolean {
   return FAILED_STATUSES.has(status);
 }
 
+/** Whether a run in flight still waits for a free slot, so its command has not started. */
+export function isQueuedRun(run: VerificationRun | undefined): boolean {
+  return run?.status === 'running' && run.queued === true;
+}
+
 export type VerificationSummaryKind =
   | 'none'
   | 'queued'
@@ -73,7 +78,7 @@ export function summarizeVerificationRun(
   const olderCommit = stale ? ' at an older commit' : '';
   switch (run.status) {
     case 'running':
-      if (run.queued)
+      if (isQueuedRun(run))
         return {
           kind: 'queued',
           label: 'Queued',

@@ -18,12 +18,7 @@ import { activityLine, agentName, boardNow, stateLabel } from './board/task-stat
 import { ASK_ACTION, AskRow, TaskGlyph, TaskLine, TaskPr, openBeside } from './board/TaskStatus';
 import { openPromptPeek } from './PromptPeek';
 import { focusBoardCard } from './task-board-keys';
-import {
-  boardCheckLabel,
-  boardTaskState,
-  subtaskWaitLabel,
-  type BoardLaneId,
-} from './task-board-lanes';
+import { boardCheck, boardTaskState, subtaskWaitLabel, type BoardLaneId } from './task-board-lanes';
 import { createTaskContextMenu } from './task-context-menu';
 import { pendingTaskSuggestions } from '../store/task-suggestions';
 import { waitedTaskName } from '../store/snooze-until-task';
@@ -155,7 +150,7 @@ function cardTooltip(
 /** One task on the all-tasks board; clicking anywhere opens it beside the board. */
 export function TaskBoardCard(props: { task: Task; lane: BoardLaneId }) {
   const state = createMemo(() => boardTaskState(props.task));
-  const checking = createMemo(() => boardCheckLabel(props.task));
+  const checking = createMemo(() => boardCheck(props.task));
   const activity = createMemo(() => activityLine(props.task));
   // activityLine falls back to the agent's name, which the meta row already
   // shows; the branch says more and keeps the line from standing empty.
@@ -164,9 +159,11 @@ export function TaskBoardCard(props: { task: Task; lane: BoardLaneId }) {
     props.task.closingStatus === 'closing' || props.task.closingStatus === 'removing';
   const closeErrorText = () =>
     props.task.closingStatus === 'error' ? props.task.closingError : undefined;
-  // Names the cause of a card's spinner where its activity goes, so no row reflows.
+  // A queued check is not working yet, so the card keeps its resting glyph.
+  const spinning = () => (checking()?.queued ? undefined : checking()?.label);
+  // Names the cause of a card's spinner, or the wait for one, where its activity goes, so no row reflows.
   const busy = () =>
-    checking() ||
+    checking()?.label ||
     subtaskWaitLabel(props.task) ||
     (isTaskTerminalBusy(props.task.id) ? 'Terminal busy' : '');
   const activityText = () => {
@@ -259,7 +256,7 @@ export function TaskBoardCard(props: { task: Task; lane: BoardLaneId }) {
         })}
         onClick={() => openBeside(props.task)}
       >
-        <TaskGlyph taskId={props.task.id} checking={checking()} />
+        <TaskGlyph taskId={props.task.id} checking={spinning()} />
         <span class="task-board-name">{props.task.name}</span>
       </button>
       <CardMeta task={props.task} since={question()?.since ?? activity().since} />

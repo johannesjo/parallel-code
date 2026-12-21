@@ -202,6 +202,38 @@ it('distinguishes an agent failure from a reply that asks a question and drops i
   expect(recap()).toBeNull();
 });
 
+it('says a check waiting for a slot is queued until it starts', () => {
+  const running: VerificationRun = { ...pass, status: 'running', exitCode: null, finishedAt: null };
+  show(false);
+  setStore('tasks', 'Docs', {
+    needsReview: true,
+    verificationRun: { ...running, queued: true },
+    evidence: {
+      id: 'suite',
+      assembling: true,
+      scan: {
+        headSha: 'a'.repeat(40),
+        baseSha: 'b'.repeat(40),
+        dirty: false,
+        files: [],
+        flags: [],
+      },
+      checks: [{ ...running, queued: true, checkId: 'unit', name: 'Unit', kind: 'unit' }],
+      skipped: [],
+    },
+  });
+  show(true);
+  expect(text()).toMatch(/Unit queued/);
+  expect(text()).toMatch(/npm test queued/);
+  expect(text()).not.toContain('running');
+
+  setStore('tasks', 'Docs', 'verificationRun', 'queued', undefined);
+  setStore('tasks', 'Docs', 'evidence', 'checks', 0, 'queued', undefined);
+  expect(text()).toMatch(/Unit running/);
+  expect(text()).toMatch(/npm test running/);
+  expect(text()).not.toContain('queued');
+});
+
 it('keeps a failed check visible as a restarting agent settles', () => {
   show(false);
   setStore('tasks', 'Dates', 'verificationRun', { ...pass, status: 'failed', exitCode: 1 });

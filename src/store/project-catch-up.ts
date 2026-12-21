@@ -6,7 +6,7 @@ import type { VerificationRun } from '../ipc/types';
 import { diffFingerprint } from '../lib/diff-excerpt';
 import { plainMarkdownLine } from '../lib/plain-markdown';
 import { replyExcerpt, replyQuestion } from '../lib/project-chat-outbox';
-import { isFailedRunStatus, isVerificationStale } from '../lib/verification-run';
+import { isFailedRunStatus, isQueuedRun, isVerificationStale } from '../lib/verification-run';
 import { leadChatState } from './agent-chat';
 import { turnAgentReplies } from './agent-message';
 import { agentThreads } from './agent-threads';
@@ -74,7 +74,7 @@ function evidence(task: Task, head: string | undefined) {
   const dirty = store.taskGitStatus[task.id]?.has_uncommitted_changes;
   for (const [id, { run, name }] of runs) {
     const stale = isVerificationStale(run, head);
-    const status = run.status.replace('_', ' ');
+    const status = isQueuedRun(run) ? 'queued' : run.status.replace('_', ' ');
     const caveat = stale
       ? 'outdated'
       : run.dirty || dirty

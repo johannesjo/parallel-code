@@ -9,6 +9,7 @@ import { getReadyLabel, getTaskAttentionState, isAgentHookWorking } from '../../
 import type { Task } from '../../store/types';
 import { isUserVerifyRunning } from '../../store/verification';
 import { plainMarkdownLine } from '../../lib/plain-markdown';
+import { isQueuedRun } from '../../lib/verification-run';
 
 /** How a linked task is doing, from the card's point of view. */
 export type CardTaskState = 'needs_input' | 'error' | 'review' | 'active' | 'ready' | 'idle';
@@ -41,16 +42,30 @@ export function cardTaskState(task: Task): CardTaskState {
   return state === 'ready' ? 'ready' : 'idle';
 }
 
+/** A check started from Finish, as a card names it. */
+export interface FinishCheck {
+  label: string;
+  /** Waits for a free slot: in flight like a running one, but nothing works yet. */
+  queued: boolean;
+}
+
 /**
- * What a check started from Finish is doing, or '' when none runs. The
+ * What a check started from Finish is doing, or undefined when none runs. The
  * verify command's background run after each turn doesn't count: it would
  * hold every finished task back from Needs you until its tests end.
  */
-export function finishCheckLabel(task: Task): string {
-  if (task.reviewStatus?.state === 'running') return 'Reviewing';
-  if (task.evidence && isCheckSuiteBusy(task.evidence)) return 'Running checks';
-  if (isUserVerifyRunning(task.id)) return 'Running verify';
-  return '';
+export function finishCheck(task: Task): FinishCheck | undefined {
+  if (task.reviewStatus?.state === 'running') return { label: 'Reviewing', queued: false };
+  const suite = task.evidence && isCheckSuiteBusy(task.evidence) ? task.evidence : undefined;
+  const verifying = isUserVerifyRunning(task.id);
+  // Suite checks run one at a time, so a queued one means none of them is running.
+  const suiteQueued = suite?.checks.some(isQueuedRun);
+  if (suite && !suiteQueued) return { label: 'Running checks', queued: false };
+  // A verify run started by hand can hold a slot while the suite waits for one.
+  if (verifying && !isQueuedRun(task.verificationRun))
+    return { label: 'Running verify', queued: false };
+  if (suite) return { label: 'Checks queued', queued: true };
+  return verifying ? { label: 'Verify queued', queued: true } : undefined;
 }
 
 export function stateLabel(task: Task, state: CardTaskState): string {
