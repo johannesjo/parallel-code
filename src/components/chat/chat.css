@@ -325,6 +325,7 @@
 }
 .chat-transcript a:focus-visible,
 .chat-ui button:focus-visible,
+.chat-ui .chat-linked-image:focus-visible,
 .chat-ui summary:focus-visible,
 .chat-ui input:focus-visible,
 .chat-ui select:focus-visible {
@@ -1350,6 +1351,38 @@
 }
 .chat-image {
   margin: 6px;
+}
+/* Image files an answer links to. The size is fixed before an image loads, so the
+   log does not jump. */
+.chat-linked-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.chat-linked-image {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  /* Two fit side by side in a task column of the default width. */
+  width: 176px;
+  max-width: 100%;
+  height: 124px;
+  overflow: hidden;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--radius-md);
+  color: var(--fg-muted);
+  font-size: 12px;
+  text-decoration: none;
+  cursor: zoom-in;
+}
+.chat-linked-image:hover {
+  border-color: var(--fg-muted);
+}
+.chat-linked-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 122px;
 }
 .chat-mention-status {
   margin: 0 0 8px;

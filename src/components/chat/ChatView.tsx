@@ -15,6 +15,7 @@ import { enableCopyOnSelect } from './copy-on-select';
 import { ChatFilesContext, linkedFile } from './chat-markdown';
 import type { ChatFiles } from '../../lib/chat-file-lookup';
 import { focusRequestCard, type RespondToRequest } from './RequestCard';
+import type { LinkedImageSource } from './LinkedImages';
 import { Transcript, type ChatEmptyState } from './Transcript';
 import { TranscriptSearch } from './TranscriptSearch';
 import { SideQuestionPanel, createSideQuestions, type AskSideQuestion } from './SideQuestions';
@@ -57,6 +58,9 @@ export interface ChatProps {
   canOpenFile?: (path: string) => boolean;
   /** Finds files named relative to the worktree, so they link; omitted on the phone. */
   files?: ChatFiles;
+  /** Shows the image files answers link to as thumbnails; omitted on the phone, where
+   *  each would download in full. */
+  linkedImages?: LinkedImageSource;
   onOpenTour?: () => void;
   /** Links the tasks the agent started where it started them; omitted on the phone. */
   threadsIn?: (items: readonly ChatItem[]) => ChatThread[];
@@ -223,6 +227,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
             onReview={chat.onReview}
             onOpenFile={chat.onOpenFile}
             canOpenFile={chat.canOpenFile}
+            linkedImages={chat.linkedImages}
             onOpenTour={chat.onOpenTour}
             threadsIn={chat.threadsIn}
             quiet={chat.quiet}

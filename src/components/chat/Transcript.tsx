@@ -22,11 +22,14 @@ import { ActivityGroup, CommandOutput, type ActivityActions } from './ActivityGr
 import { createChatMarkdown } from './chat-markdown';
 import { messageTime, turnLength } from './chat-time';
 import { createReveal } from './create-reveal';
+import { LinkedImages, imageLinks, type LinkedImageSource } from './LinkedImages';
 
 type TranscriptProps = ActivityActions & {
   state: AgentChatState;
   /** The user's message while the agent has yet to confirm it. */
   pending?: { text: string; images: ChatImage[] };
+  /** Reads the image files answers link to; omitted where they show as links only. */
+  linkedImages?: LinkedImageSource;
   /** Replaces the default invitation shown before the first message. */
   empty?: ChatEmptyState;
 };
@@ -162,13 +165,25 @@ function ShellMessage(props: { item: ChatItem }) {
   );
 }
 
-function AssistantMessage(props: { item: ChatItem; streaming: boolean }) {
+function AssistantMessage(props: {
+  item: ChatItem;
+  streaming: boolean;
+  linkedImages?: LinkedImageSource;
+}) {
   const text = createReveal(
     () => props.item.text,
     () => props.streaming,
   );
   const html = createChatMarkdown(text, () => props.streaming);
   let markdown!: HTMLDivElement;
+  const [images, setImages] = createSignal<string[]>([]);
+  // Read from the rendered links, so a relative name counts once its file is found. A
+  // path still streaming in is incomplete. A finished answer counts as streaming again
+  // until the next turn's first item arrives; its thumbnails stay, or the log would jump.
+  createEffect(() => {
+    html();
+    if (!props.streaming) setImages(imageLinks(markdown));
+  });
   // The sanitizer forbids buttons in agent markup, so code-block copy buttons and
   // image openers are added to the rendered DOM. A block still streaming is incomplete; no button.
   createEffect(() => {
@@ -204,6 +219,9 @@ function AssistantMessage(props: { item: ChatItem; streaming: boolean }) {
     <div data-chat-id={props.item.id} class="chat-answer">
       {/* eslint-disable-next-line solid/no-innerhtml -- sanitized by renderChatMarkdown */}
       <div ref={markdown} class="plan-markdown chat-markdown" innerHTML={html()} />
+      <Show when={props.linkedImages}>
+        {(source) => <LinkedImages links={images()} source={source()} />}
+      </Show>
       <Show when={!props.streaming}>
         <div class="chat-message-actions">
           <Show when={props.item.tookMs !== undefined}>
@@ -312,7 +330,11 @@ function TranscriptEntry(
         <ShellMessage item={props.item} />
       </Match>
       <Match when={props.item.kind === 'assistant' && !member()}>
-        <AssistantMessage item={props.item} streaming={streaming()} />
+        <AssistantMessage
+          item={props.item}
+          streaming={streaming()}
+          linkedImages={props.linkedImages}
+        />
       </Match>
       <Match when={headsRun()}>
         <ActivityGroup

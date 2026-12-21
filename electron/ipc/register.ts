@@ -24,7 +24,7 @@ import {
   handoffClaudeTerminal,
 } from './pty.js';
 import { resolveClipboardPaste } from './clipboard-paste.js';
-import { listSiblingImageNames, readImageDataUrl } from './image-file.js';
+import { imageFileExists, listSiblingImageNames, readImageDataUrl } from './image-file.js';
 import { readTaskFile } from '../remote/task-file.js';
 import { listTaskImages, readTaskImage, taskImageError } from '../remote/task-image.js';
 import { openHtmlPage } from '../html-page/register.js';
@@ -1923,6 +1923,13 @@ If you allow it, this agent session can start more tasks in that project until t
     const filePath = expandHome(args.filePath);
     validatePath(filePath, 'filePath');
     return readImageDataUrl(filePath);
+  });
+
+  ipcMain.handle(IPC.ImageFileExists, (_e, args) => {
+    assertString(args.filePath, 'filePath');
+    const filePath = expandHome(args.filePath);
+    validatePath(filePath, 'filePath');
+    return imageFileExists(filePath);
   });
 
   ipcMain.handle(IPC.OpenHtmlPage, (_e, args) => {

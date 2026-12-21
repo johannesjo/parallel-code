@@ -371,6 +371,29 @@ describe('Codex chat view', () => {
     expect(images.lastSrc()).toBe('data:image/png;base64,AQID');
   });
 
+  it('reads linked images from the worktree, and never from a network path', async () => {
+    mocks.invoke.mockImplementation(async (channel) =>
+      channel === IPC.ReadImageFile
+        ? 'data:image/png;base64,AQID'
+        : channel === IPC.ImageFileExists || undefined,
+    );
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const { linkedImages } = await tick();
+    expect(await linkedImages?.locate('docs/shot.png')).toBe('/worktree/docs/shot.png');
+    expect(await linkedImages?.locate('./docs/shot.png')).toBe('/worktree/docs/shot.png');
+    expect(await linkedImages?.read('/worktree/docs/shot.png')).toBe('data:image/png;base64,AQID');
+    expect(mocks.invoke).toHaveBeenCalledWith(IPC.ImageFileExists, {
+      filePath: '/worktree/docs/shot.png',
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith(IPC.ReadImageFile, {
+      filePath: '/worktree/docs/shot.png',
+    });
+
+    mocks.invoke.mockClear();
+    expect(await linkedImages?.locate('\\\\host\\share\\shot.png')).toBeUndefined();
+    expect(mocks.invoke).not.toHaveBeenCalledWith(IPC.ImageFileExists, expect.anything());
+  });
+
   it('returns a cited image to this chat’s existing draft', async () => {
     mocks.invoke.mockImplementation(async (channel) =>
       channel === IPC.ReadImageFile ? 'data:image/png;base64,AQID' : undefined,

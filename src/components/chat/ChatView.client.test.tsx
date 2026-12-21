@@ -1,7 +1,7 @@
 import { render } from 'solid-js/web';
 import { batch } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatView, type ChatProps } from './ChatView';
 import { appendComposerImages, composerMemoryFor } from './composer-memory';
 import type { AgentChatState, ChatItem } from '../../../electron/shared/agent-chat-types';
@@ -2608,4 +2608,163 @@ it('opens a sent image and an image in an answer at full size, and Escape closes
     expect(document.getElementById('lightbox')).toBeNull();
     expect(document.activeElement).toBe(opener);
   }
+});
+
+/** happy-dom never reports an intersection; this one does when the test scrolls. */
+function stubIntersections() {
+  const observed = new Set<(isIntersecting: boolean) => void>();
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      private callback: (entries: { isIntersecting: boolean }[]) => void;
+      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+        this.callback = callback;
+      }
+      observe() {
+        observed.add((isIntersecting) => this.callback([{ isIntersecting }]));
+      }
+      disconnect() {}
+    },
+  );
+  const report = (near: boolean) => act(() => observed.forEach((run) => run(near)));
+  return { reveal: () => report(true), scrollAway: () => report(false) };
+}
+
+describe('images an answer links to', () => {
+  const src = 'data:image/png;base64,AQID';
+  const thumbnails = () =>
+    Array.from(container.querySelectorAll<HTMLAnchorElement>('.chat-linked-image'));
+  const answer = (text: string): ChatItem[] => [{ id: 'a', kind: 'assistant', text }];
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('shows each once as a thumbnail that opens the file, read only when scrolled near', async () => {
+    const { reveal } = stubIntersections();
+    const read = vi.fn(async () => src);
+    const onOpenFile = vi.fn();
+    const text =
+      'See `/tmp/before.png`, [after](docs/after.png), ![chart](/tmp/chart.webp), /tmp/before.png and /tmp/notes.md';
+    await update({
+      state: { ...props.state, items: answer(text) },
+      linkedImages: { locate: async (link) => link, read },
+      onOpenFile,
+    });
+    expect(thumbnails().map((link) => link.title)).toEqual([
+      '/tmp/before.png',
+      'docs/after.png',
+      '/tmp/chart.webp',
+    ]);
+    expect(read).not.toHaveBeenCalled();
+
+    await reveal();
+    expect(read.mock.calls).toEqual([['/tmp/before.png'], ['docs/after.png'], ['/tmp/chart.webp']]);
+    expect(thumbnails()[1].querySelector('img')?.getAttribute('src')).toBe(src);
+    await act(() => thumbnails()[1].click());
+    expect(onOpenFile.mock.calls).toEqual([['docs/after.png']]);
+  });
+
+  it('opens a file whose name holds characters a link escapes', async () => {
+    stubIntersections();
+    const onOpenFile = vi.fn();
+    await update({
+      state: { ...props.state, items: answer('[shot](</tmp/100%25 %231.png>)') },
+      linkedImages: { locate: async (link) => link, read: async () => src },
+      onOpenFile,
+    });
+    expect(thumbnails()[0].title).toBe('/tmp/100% #1.png');
+    await act(() => thumbnails()[0].click());
+    expect(onOpenFile).toHaveBeenCalledWith('/tmp/100% #1.png');
+  });
+
+  it('waits for the answer to finish, and leaves out files that are not there', async () => {
+    stubIntersections();
+    const locate = vi.fn(async (link: string) => (link === '/tmp/gone.png' ? undefined : link));
+    const linkedImages = { locate, read: async () => src };
+    const items = answer('/tmp/gone.png and /tmp/shot.png');
+    await update({ state: { ...props.state, status: 'working', items }, linkedImages });
+    expect(locate).not.toHaveBeenCalled();
+    await update({ state: { ...props.state, status: 'ready', items } });
+    await vi.waitFor(() =>
+      expect(thumbnails().map((link) => link.title)).toEqual(['/tmp/shot.png']),
+    );
+  });
+
+  it('keeps the thumbnails of a finished answer while the next turn starts', async () => {
+    stubIntersections();
+    const items = answer('/tmp/shot.png');
+    await update({
+      state: { ...props.state, items },
+      linkedImages: { locate: async (link) => link, read: async () => src },
+    });
+    const shown = thumbnails()[0];
+    expect(shown.title).toBe('/tmp/shot.png');
+    // The agent reports work before the new message is in the log.
+    await update({ state: { ...props.state, status: 'working', items } });
+    expect(thumbnails()).toEqual([shown]);
+  });
+
+  it('lets go of an image scrolled far away, and reads it again on return', async () => {
+    const { reveal, scrollAway } = stubIntersections();
+    const read = vi.fn(async () => src);
+    await update({
+      state: { ...props.state, items: answer('/tmp/shot.png') },
+      linkedImages: { locate: async (link) => link, read },
+    });
+    await reveal();
+    expect(thumbnails()[0].querySelector('img')).not.toBeNull();
+    await scrollAway();
+    expect(thumbnails()).toHaveLength(1);
+    expect(thumbnails()[0].querySelector('img')).toBeNull();
+    await reveal();
+    expect(thumbnails()[0].querySelector('img')?.getAttribute('src')).toBe(src);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a file once, however the answer writes its path', async () => {
+    stubIntersections();
+    const locate = async (link: string) => link.replace(/^\/worktree\//, '');
+    await update({
+      state: { ...props.state, items: answer('`/worktree/docs/a.png` and [a](docs/a.png)') },
+      linkedImages: { locate, read: async () => src },
+    });
+    expect(thumbnails().map((link) => link.title)).toEqual(['docs/a.png']);
+  });
+
+  it('shows the first twelve of a long list; the rest stay links in the text', async () => {
+    stubIntersections();
+    const paths = Array.from({ length: 13 }, (_, index) => `/tmp/${index}.png`);
+    await update({
+      state: { ...props.state, items: answer(paths.join(' ')) },
+      linkedImages: { locate: async (link) => link, read: async () => src },
+    });
+    expect(thumbnails().map((link) => link.title)).toEqual(paths.slice(0, 12));
+    expect(container.querySelectorAll('.chat-markdown a')).toHaveLength(13);
+  });
+
+  it('says so when a file is no image the app can show', async () => {
+    const { reveal } = stubIntersections();
+    await update({
+      state: { ...props.state, items: answer('/tmp/broken.png') },
+      linkedImages: { locate: async (link) => link, read: async () => src },
+    });
+    await reveal();
+    await act(() => thumbnails()[0].querySelector('img')?.dispatchEvent(new Event('error')));
+    expect(thumbnails()[0].textContent).toBe('No preview');
+  });
+
+  it('keeps the place of an image that cannot be read, so the log does not jump', async () => {
+    const { reveal } = stubIntersections();
+    const read = () => Promise.reject(new Error('Image too large to view'));
+    await update({
+      state: { ...props.state, items: answer('/tmp/huge.png') },
+      linkedImages: { locate: async (link) => link, read },
+    });
+    await reveal();
+    expect(thumbnails()[0].textContent).toBe('No preview');
+  });
+
+  it('shows none where the host cannot read files, as on the phone', async () => {
+    await update({ state: { ...props.state, items: answer('/tmp/shot.png') } });
+    expect(container.querySelector('.chat-answer a')?.textContent).toBe('/tmp/shot.png');
+    expect(thumbnails()).toEqual([]);
+  });
 });

@@ -52,6 +52,7 @@ import { createMarkdownViewer } from './MarkdownViewerDialog';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { copyPath, fileLinkMenu, withoutClickHints, type ChangesLink } from './file-link-menu';
 import { linkedFile } from './chat/chat-markdown';
+import type { LinkedImageSource } from './chat/LinkedImages';
 import { linkedImagePaths, resolveLinkedFile } from '../lib/linked-files';
 import { CopyIcon, SyncIcon } from './icons';
 import type { ChangedFile } from '../ipc/types';
@@ -381,6 +382,14 @@ export function AgentChatView(props: {
     props.onReview?.(path ? relativePath(path) : undefined);
   }
   const files = createChatFileLookup(() => props.task);
+  const linkedImages: LinkedImageSource = {
+    locate: async (link) => {
+      const filePath = resolveLinkedFile(link, props.task.worktreePath);
+      if (!filePath) return undefined;
+      return (await invoke<boolean>(IPC.ImageFileExists, { filePath })) ? filePath : undefined;
+    },
+    read: (filePath) => invoke<string>(IPC.ReadImageFile, { filePath }),
+  };
   const callbacks: Pick<
     ChatProps,
     | 'onDraft'
@@ -559,6 +568,7 @@ export function AgentChatView(props: {
             <ChatView
               {...callbacks}
               files={files}
+              linkedImages={linkedImages}
               hideToolbar
               empty={projectChatWelcome(props.task)}
               onNewChat={() => void connect(true)}

@@ -87,6 +87,44 @@ describe('chat markdown', () => {
     },
   );
 
+  it('links a local image, which has no web address to load from', () => {
+    for (const path of ['/tmp/shot.png', 'docs/shot.png'])
+      expect(renderChatMarkdown(`![The board](${path})`)).toContain(
+        `<a href="${FILE_LINK_PREFIX}${encodeURIComponent(path)}" title="${path}">The board</a>`,
+      );
+    expect(renderChatMarkdown('![](file:///tmp/shot.png)')).toContain('>/tmp/shot.png</a>');
+    // A network path stays text: reading it would send credentials to that host.
+    expect(renderChatMarkdown('![x](//host/share/a.png)')).not.toContain('<a ');
+  });
+
+  it.each([
+    ['[![Build](https://ci.example/b.svg)](https://ci.example/run)', 'https://ci.example/run'],
+    ['[**![Build](docs/b.png)**](https://ci.example/run)', 'https://ci.example/run'],
+    [
+      '[![Build](/tmp/b.png)](src/app.ts)',
+      `${FILE_LINK_PREFIX}${encodeURIComponent('src/app.ts')}`,
+    ],
+  ])('keeps the link around an image, with the image as its text: %s', async (markdown, href) => {
+    // A code block brings in the highlighting renderer, which parses on its own.
+    const highlighted = createRoot(() =>
+      createChatMarkdown(
+        () => `${markdown}\n\n\`\`\`js\nx\n\`\`\``,
+        () => false,
+      ),
+    );
+    await vi.waitFor(() => expect(highlighted()).toContain('shiki-block'));
+    for (const html of [renderChatMarkdown(markdown), highlighted()]) {
+      expect(hrefs(html)).toEqual([href]);
+      expect(html).toMatch(/>(<strong>)?Build(<\/strong>)?<\/a>/);
+    }
+  });
+
+  it('names an undescribed image inside a link by its address, so the link stays visible', () => {
+    const html = renderChatMarkdown('[![](docs/b.png)](https://ci.example/run)');
+    expect(hrefs(html)).toEqual(['https://ci.example/run']);
+    expect(html).toContain('>docs/b.png</a>');
+  });
+
   it('still shows an inline data image', () => {
     const html = renderChatMarkdown('![dot](data:image/png;base64,iVBORw0KGgo=)');
     expect(html).toContain('<img src="data:image/png;base64,iVBORw0KGgo=" alt="dot"');
