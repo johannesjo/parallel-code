@@ -86,7 +86,9 @@ export function TilingLayout() {
     store.activeDocumentProjectId ? documentAgentTaskId(store.activeDocumentProjectId) : null;
   // Snoozed tiles stay mounted, like filtered-out ones, so running agents keep
   // their terminals; hiding them means no click into one can end its snooze.
-  const isHiddenTask = (id: string) => !matchesTaskProjectFilter(id) || isTaskBackgrounded(id);
+  // The task beside Project chat shows whichever project the filter names.
+  const isHiddenTask = (id: string) =>
+    projectThreadId() !== id && (!matchesTaskProjectFilter(id) || isTaskBackgrounded(id));
   const hasPanels = () => store.taskOrder.some((id) => !isHiddenTask(id)) || !!documentTaskId();
   const hasSnoozedTasks = () =>
     [...store.taskOrder, ...store.collapsedTaskOrder].some(

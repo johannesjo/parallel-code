@@ -46,9 +46,10 @@ export function openKanban(projectId: string | null): void {
       setStore('githubIssuesProjectId', null);
       setStore('libraryProjectId', null);
       setStore('boardView', true);
-      setTaskProjectFilter(projectId);
     }
+    // Before the filter, which keeps the task open beside the plan it now belongs to.
     setStore('kanbanProjectId', projectId);
+    if (projectId) setTaskProjectFilter(projectId);
   });
 }
 

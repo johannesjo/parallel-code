@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { render } from 'solid-js/web';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { store, setStore } from '../store/core';
@@ -1017,4 +1017,45 @@ it('filters projects without unmounting panels and keeps navigation in the selec
   expect(openPanelOrder()).toEqual([]);
   setTaskProjectFilter('one');
   expect(store.activeTaskId).toBe('one');
+});
+
+it('shows the task beside Project chat even when the project filter leaves it out', () => {
+  setStore('projects', [
+    { id: 'one', name: 'One', path: '/one', color: '#abc', projectChatThreadTaskId: 'foreign' },
+    { id: 'two', name: 'Two', path: '/two', color: '#def' },
+  ]);
+  for (const [id, projectId] of [
+    ['foreign', 'two'],
+    ['unrelated', 'two'],
+  ]) {
+    setStore('tasks', id, {
+      id,
+      name: id,
+      projectId,
+      branchName: id,
+      worktreePath: `/${id}`,
+      gitIsolation: 'worktree',
+      agentIds: [],
+      shellAgentIds: [],
+      notes: '',
+      lastPrompt: '',
+    });
+  }
+  setStore({
+    taskOrder: ['foreign', 'unrelated'],
+    libraryProjectId: 'one',
+    taskProjectFilter: 'one',
+  });
+  onTestFinished(() => setStore({ libraryProjectId: null, taskProjectFilter: null }));
+  const tile = (id: string) =>
+    container.querySelector(`[data-task-id="${id}"]`)?.parentElement?.style;
+  expect(tile('foreign')?.display).not.toBe('none');
+  expect(tile('foreign')?.visibility).toBe('visible');
+  expect(tile('unrelated')?.display).toBe('none');
+
+  // The Visualizations side panel shows the active task, which is that one.
+  setStore({ activeTaskId: 'foreign', showVisualizations: true, vizSidePanel: true });
+  onTestFinished(() => setStore({ showVisualizations: false, vizSidePanel: false }));
+  expect(tile('foreign')?.display).not.toBe('none');
+  expect(tile('foreign')?.visibility).toBe('visible');
 });

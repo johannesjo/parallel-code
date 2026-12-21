@@ -3,7 +3,7 @@ import { LibraryPage } from './components/LibraryPage';
 import { KanbanPage } from './components/KanbanPage';
 import { ProjectChatHost } from './components/ProjectChatHost';
 import { TaskBoard } from './components/TaskBoard';
-import { openBesideBoard } from './components/board/TaskStatus';
+import { openBesideBoard } from './store/board-side-panel';
 import { navigateBoard, navigateBoardTask } from './components/task-board-keys';
 import { cycleBack, cycleForward } from './components/task-cycle';
 import { TaskCycleList } from './components/TaskCycleList';

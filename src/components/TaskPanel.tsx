@@ -40,6 +40,7 @@ import {
   isTaskPromptInputShown,
   runsInDocker,
 } from '../store/store';
+import { openThread } from '../store/agent-threads';
 import { markFeatureHintSeen } from '../store/onboarding';
 import { registerTaskTerminal } from '../lib/task-terminal-host';
 import { BorrowedTerminalNotice } from './BorrowedTerminalNotice';
@@ -1396,8 +1397,10 @@ function TaskPanelBody(props: TaskPanelProps) {
                     title={`${parent().collapsed ? 'Resume and open parent' : 'Parent task'}: ${parent().name}`}
                     onClick={(event) => {
                       event.stopPropagation();
-                      if (parent().collapsed) uncollapseTask(parent().id);
-                      activateTaskFromPointer(parent().id);
+                      const { id, collapsed } = parent();
+                      // openThread activates it, where the current view can show it.
+                      if (collapsed) uncollapseTask(id, { activate: false });
+                      openThread(id);
                     }}
                   >
                     {parent().collapsed ? 'Resume and open parent' : 'Parent task'}: {parent().name}

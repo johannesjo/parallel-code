@@ -36,6 +36,7 @@ import {
   setAgentTourFocus,
   setTaskSideCollapsed,
 } from '../store/store';
+import { openThread } from '../store/agent-threads';
 import { setStore as setCoreStore } from '../store/core';
 import { answerVisualizationOffer, offerVisualization } from '../store/visualization-offers';
 import { GIST_LABEL } from '../lib/understanding-tour';
@@ -151,6 +152,14 @@ vi.mock('../store/store', async () => {
     isTaskPromptInputShown: (task?: { promptInputRevealed?: boolean }) =>
       store.showPromptInput || task?.promptInputRevealed === true,
     showCanvasContext: vi.fn(),
+  };
+});
+// Where a thread opens has its own tests; here only which task it was asked for.
+vi.mock('../store/agent-threads', async (importOriginal) => {
+  const { setActiveTask } = await import('../store/store');
+  return {
+    ...(await importOriginal<typeof import('../store/agent-threads')>()),
+    openThread: vi.fn((id: string) => setActiveTask(id)),
   };
 });
 vi.mock('../lib/theme', () => ({ theme: {} }));
@@ -1850,7 +1859,10 @@ it.each([false, true])('labels parent navigation explicitly when collapsed=%s', 
   );
   expectDefined(link).click();
   expect(store.activeTaskId).toBe('parent');
-  if (collapsed) expect(uncollapseTask).toHaveBeenCalledWith('parent');
+  // As a thread, so the project page, Plan or Board around the task stays.
+  expect(openThread).toHaveBeenLastCalledWith('parent');
+  // Activating it already here would leave that page.
+  if (collapsed) expect(uncollapseTask).toHaveBeenCalledWith('parent', { activate: false });
   else expect(uncollapseTask).not.toHaveBeenCalled();
 });
 

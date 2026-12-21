@@ -5,7 +5,7 @@ import { previousTaskId } from '../store/previous-task';
 import { activateTaskFromPointer, samePanelKindIn } from '../store/store';
 import type { Task } from '../store/types';
 import { askingPanel, openTask } from './board/task-state';
-import { openBesideBoard } from './board/TaskStatus';
+import { openBesideBoard } from '../store/board-side-panel';
 import { forgetWorkingHolds } from './task-board-hold';
 import { boardLanes, boardTasks } from './task-board-lanes';
 

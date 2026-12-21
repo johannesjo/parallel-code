@@ -1,12 +1,15 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { openBesideBoard } from './board-side-panel';
 import { setStore, store } from './core';
 import { openThread } from './agent-threads';
 import { sendTaskToBack } from './background-tasks';
 import { isSoloTaskColumn } from './focused-panel';
-import { activateTaskFromPointer, setActiveTask } from './navigation';
+import { openKanban } from './kanban';
+import { activateTaskFromPointer, setActiveTask, setTaskProjectFilter } from './navigation';
 import { wasTaskOpened } from './opened-tasks';
 import { closeProjectThread, syncThreadWithActive } from './project-thread';
 import { projectThreadId } from './project-thread-view';
+import { uncollapseTask } from './tasks';
 import type { Project, Task } from './types';
 import { toggleTaskFocusMode } from './ui';
 
@@ -33,11 +36,14 @@ beforeEach(() => {
       b: task('b', 'p1'),
       mine: task('mine', 'p1', { createdByTaskId: undefined }),
       other: task('other', 'p2'),
+      sub: task('sub', 'p1', { createdByTaskId: undefined, coordinatedBy: 'a' }),
+      elsewhere: task('elsewhere', 'p2', { createdByTaskId: 'kanban-agent-p1' }),
     },
-    taskOrder: ['a', 'b', 'mine', 'other'],
+    taskOrder: ['a', 'sub', 'b', 'mine', 'other', 'elsewhere'],
     activeTaskId: null,
     boardView: false,
     boardPeek: false,
+    focusMode: false,
     kanbanProjectId: null,
     libraryProjectId: 'p1',
     githubIssuesProjectId: null,
@@ -62,11 +68,10 @@ it('opens it beside Plan too, closing Plan’s own side panel', () => {
 
 // Project chat can start a task in another project.
 it('opens a followed task of another project beside it too', () => {
-  setStore('tasks', 'elsewhere', task('elsewhere', 'p2', { createdByTaskId: 'kanban-agent-p1' }));
   setStore('taskProjectFilter', 'p1');
   openThread('elsewhere');
-  // As for any task opened from outside the filter.
-  expect(store.taskProjectFilter).toBeNull();
+  // It is part of p1's page, so the picker still names p1.
+  expect(store.taskProjectFilter).toBe('p1');
   expect(store.libraryProjectId).toBe('p1');
   expect(projectThreadId()).toBe('elsewhere');
   expect(store.activeTaskId).toBe('elsewhere');
@@ -109,6 +114,43 @@ it('leaves the page for a task Project chat does not follow', () => {
   openThread('mine');
   expect(store.libraryProjectId).toBeNull();
   expect(store.activeTaskId).toBe('mine');
+});
+
+const showPage = () => setStore({ libraryProjectId: 'p1' });
+const showPlan = () =>
+  setStore({
+    libraryProjectId: null,
+    boardView: true,
+    kanbanProjectId: 'p1',
+    taskProjectFilter: 'p1',
+  });
+const views: [string, () => void][] = [
+  ['project page', showPage],
+  ['Plan', showPlan],
+];
+
+it.each(views)(
+  'opens the open task’s subtask in its place, and the parent back (%s)',
+  (_, show) => {
+    show();
+    const shown = () => [store.libraryProjectId, store.boardView, store.kanbanProjectId];
+    const before = shown();
+    openThread('a');
+    openThread('sub');
+    expect(projectThreadId()).toBe('sub');
+    expect(store.activeTaskId).toBe('sub');
+    expect(shown()).toEqual(before);
+    openThread('a');
+    expect(projectThreadId()).toBe('a');
+    expect(shown()).toEqual(before);
+  },
+);
+
+it('leaves the page for the subtask of a task that is not open beside it', () => {
+  openThread('b');
+  openThread('sub');
+  expect(store.libraryProjectId).toBeNull();
+  expect(store.activeTaskId).toBe('sub');
 });
 
 // Any click in the open task's panel activates it again.
@@ -176,6 +218,107 @@ it('follows a move to another task it follows, and closes for one it does not', 
   syncThreadWithActive(['b', 'mine'], ['b', 'b']);
   expect(projectThreadId()).toBeNull();
   expect(store.activeTaskId).toBe('mine');
+});
+
+it('opens an archived parent in place once it is resumed', () => {
+  openThread('a');
+  openThread('sub');
+  setStore('tasks', 'a', 'collapsed', true);
+  setStore({ taskOrder: ['sub', 'b'], collapsedTaskOrder: ['a'] });
+  uncollapseTask('a', { activate: false });
+  openThread('a');
+  expect(store.libraryProjectId).toBe('p1');
+  expect(projectThreadId()).toBe('a');
+});
+
+describe('with a task of another project open', () => {
+  it('keeps naming the plan’s project when it opens and is clicked', () => {
+    showPlan();
+    openThread('elsewhere');
+    activateTaskFromPointer('elsewhere');
+    expect(store.taskProjectFilter).toBe('p1');
+    expect(store.kanbanProjectId).toBe('p1');
+    expect(projectThreadId()).toBe('elsewhere');
+  });
+
+  it.each(views)('stays open when its page’s project is chosen (%s)', (_, show) => {
+    show();
+    setStore({ taskProjectFilter: null });
+    openThread('elsewhere');
+    setTaskProjectFilter('p1');
+    expect(store.taskProjectFilter).toBe('p1');
+    expect(projectThreadId()).toBe('elsewhere');
+    expect(store.activeTaskId).toBe('elsewhere');
+  });
+
+  it('stays open when the project page is swapped for its Plan', () => {
+    openThread('elsewhere');
+    openKanban('p1');
+    expect(store.kanbanProjectId).toBe('p1');
+    expect(store.taskProjectFilter).toBe('p1');
+    expect(projectThreadId()).toBe('elsewhere');
+    expect(store.activeTaskId).toBe('elsewhere');
+  });
+
+  it('shows the all-tasks Board, not the plan, when a task of another project takes the side panel', () => {
+    showPlan();
+    openBesideBoard(() => activateTaskFromPointer('other'));
+    expect(store.boardView).toBe(true);
+    expect(store.activeTaskId).toBe('other');
+    // Choosing "All projects" on a plan does the same.
+    expect(store.taskProjectFilter).toBeNull();
+    expect(store.kanbanProjectId).toBeNull();
+  });
+
+  it('leaves the page when another project is chosen', () => {
+    openThread('elsewhere');
+    setStore('projects', 2, project('p3'));
+    setStore('tasks', 'third', task('third', 'p3'));
+    setStore('taskOrder', (order) => [...order, 'third']);
+    setTaskProjectFilter('p3');
+    expect(store.libraryProjectId).toBeNull();
+    expect(store.activeTaskId).toBe('third');
+  });
+
+  it.each(views)('selects a task of the shown project once it closes (%s)', async (_, show) => {
+    show();
+    setStore({ taskProjectFilter: 'p1' });
+    openThread('elsewhere');
+    closeProjectThread();
+    syncThreadWithActive([null, 'elsewhere'], ['elsewhere', 'elsewhere']);
+    await Promise.resolve();
+    expect(store.activeTaskId).toBe('a');
+    expect(store.taskProjectFilter).toBe('p1');
+    expect(store.kanbanProjectId ?? store.libraryProjectId).toBe('p1');
+  });
+
+  it('shows it in focus mode when expanded, though the filter named the page’s project', async () => {
+    vi.stubGlobal('requestAnimationFrame', vi.fn());
+    setStore({ taskProjectFilter: 'p1' });
+    openThread('elsewhere');
+    toggleTaskFocusMode('elsewhere');
+    syncThreadWithActive([projectThreadId(), store.activeTaskId], ['elsewhere', 'elsewhere']);
+    await Promise.resolve();
+    expect(store.focusMode).toBe(true);
+    expect(store.activeTaskId).toBe('elsewhere');
+    expect(store.taskProjectFilter).toBeNull();
+    vi.unstubAllGlobals();
+  });
+});
+
+it('opens the first task when all projects are chosen with no page and no task open', () => {
+  setStore('tasks', 'fresh', task('fresh', 'p1'));
+  setStore({ libraryProjectId: null, taskOrder: ['fresh'], taskProjectFilter: 'p2' });
+  setTaskProjectFilter(null);
+  expect(store.activeTaskId).toBe('fresh');
+  expect(wasTaskOpened('fresh')).toBe(true);
+});
+
+it('stays on the project page when its project is chosen and no task is open', () => {
+  setStore({ activeTaskId: 'other' });
+  setTaskProjectFilter('p1');
+  expect(store.libraryProjectId).toBe('p1');
+  expect(store.activeTaskId).toBe('a');
 });
 
 // Last: snoozing stays in module state that the store reset does not clear.

@@ -2,10 +2,9 @@ import { matchesTaskProjectFilter } from './task-project-filter';
 import { info as logInfo } from '../lib/log';
 import { batch, createEffect, createRoot, createSignal, onCleanup, untrack } from 'solid-js';
 import { store, setStore } from './core';
-import { effectiveAgentId } from './agent-select';
 import { AGENT_HOOK_STALE_MS, getAgentHookStatus, type AgentHookStatus } from './agentHookStatus';
 import { scrollTaskIntoView } from './focused-panel';
-import { setActiveTask } from './navigation';
+import { selectBehindPage, setActiveTask } from './navigation';
 import { projectThreadId } from './project-thread-view';
 import { collapseTask, uncollapseTask } from './tasks';
 import { closeVizSidePanel } from './visualizations';
@@ -256,12 +255,7 @@ function moveTaskToBack(
       // As on close: the neighbour is not what the user put beside the page.
       closeVizSidePanel();
       if (neighbor && !besidePage) setActiveTask(neighbor);
-      else {
-        const neighborTask = neighbor ? store.tasks[neighbor] : undefined;
-        // Under the page the neighbour stays unseen, so it does not count as opened.
-        setStore('activeTaskId', neighbor ?? null);
-        setStore('activeAgentId', neighborTask ? effectiveAgentId(neighborTask) : null);
-      }
+      else selectBehindPage(neighbor ?? null);
     }
   });
 }
