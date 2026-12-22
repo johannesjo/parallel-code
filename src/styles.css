@@ -2554,6 +2554,11 @@ html:not([data-look^='obsidian'], [data-look^='islands-'], [data-look='workbench
   background: color-mix(in srgb, var(--fg-muted) 55%, transparent);
 }
 
+/* Browsers set form fields in fonts of their own. :where, so any rule wins over it. */
+:where(input, select, textarea) {
+  font-family: inherit;
+}
+
 button {
   font-family: inherit;
   transition:
