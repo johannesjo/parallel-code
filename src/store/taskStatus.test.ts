@@ -315,6 +315,12 @@ describe('looksLikeQuestion', () => {
     expect(looksLikeQuestion(tail)).toBe(true);
   });
 
+  it('does not take prose about a trusted repository for a question', () => {
+    expect(looksLikeQuestion('● The key is only read from a trusted GitHub repository.')).toBe(
+      false,
+    );
+  });
+
   it("does not join Codex's update notice and its footer into one question", () => {
     // Codex 0.167.2 at start, drawn row by row with cursor moves; the prompt row
     // was drawn earlier and is not repainted, so only the redrawn rows follow.

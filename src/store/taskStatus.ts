@@ -374,7 +374,7 @@ const QUESTION_PATTERNS: RegExp[] = [
   /trust.*folder/i,
   // Claude Code 2.1.353 and later, in a Git worktree: "Trustthisrepository?".
   // Not in TRUST_PATTERNS: the user decides this one, also with auto-trust on.
-  /trust.*repository/i,
+  /trust\s*this\s*repository/i,
   // Copilot CLI header: "Confirm folder trust" (normal and TUI-garbled "Confirmfoldertrust").
   /confirm.*folder.*trust/i,
 ];
