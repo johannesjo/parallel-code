@@ -24,6 +24,7 @@ import {
 } from '../store/project-chat-send';
 import { scheduleProposals } from '../store/schedule-proposals';
 import { taskProposals } from '../store/task-proposals';
+import { createFinishedRows, FinishedTasks } from './FinishedTasks';
 import { createProjectMemory } from './MemoryPanel';
 import {
   AutoSendHint,
@@ -96,12 +97,14 @@ export function ProjectChatTray(props: { projectId: string }) {
   }
   const staged = () => stagedTaskReports(props.projectId);
   const outbox = () => projectChatOutbox(props.projectId);
+  const finished = createFinishedRows(untrack(() => props.projectId));
   const startedTask = createConfirmHintTask(untrack(() => props.projectId));
   const memory = createProjectMemory(() => store.projects.find((p) => p.id === props.projectId));
   return (
     <Show
       when={
         decision()?.answers ||
+        finished.rows().length > 0 ||
         taskProposals(chatTaskId()).length > 0 ||
         memory.view.error ||
         memoryProposals(memory).length > 0 ||
@@ -132,6 +135,9 @@ export function ProjectChatTray(props: { projectId: string }) {
               </div>
             </article>
           )}
+        </Show>
+        <Show when={finished.rows().length > 0}>
+          <FinishedTasks list={finished} />
         </Show>
         <ConfirmTasksHint projectId={props.projectId} task={startedTask()} />
         <MemoryReadError memory={memory} />

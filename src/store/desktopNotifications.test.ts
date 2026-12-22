@@ -1,4 +1,5 @@
 import { createRoot } from 'solid-js';
+import { reconcile } from 'solid-js/store';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   clearShownDesktopNotificationsForTask,
@@ -14,6 +15,7 @@ import {
 import { setStore } from './core';
 import { markProjectChatRendered } from './project-chat-send';
 import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
+import type { Task } from './types';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -165,16 +167,52 @@ describe('shouldShowDesktopNotificationForTask for tasks Project chat follows', 
     unmount = undefined;
     chatStatus = 'running';
     setStore('projects', []);
+    setStore('tasks', reconcile({}));
   });
 
   it.each(['created', 'handed'])(
-    'quiets ready and error for a %s task while Project chat receives its reports',
+    'leaves only the error of a %s task to Project chat while it receives its reports',
     (taskId) => {
       setProject();
       unmount = markProjectChatRendered('proj');
-      expect(shown(taskId)).toEqual({ ready: false, needs_input: true, error: false });
+      expect(shown(taskId)).toEqual({ ready: true, needs_input: true, error: false });
     },
   );
+
+  it('pings once for finished work: its Finish request says when it can be merged', () => {
+    const at = (ms: number) => new Date(ms).toISOString();
+    const finishRequest = {
+      headSha: 'abc1234',
+      requestedAt: 2_000,
+      closes: [],
+      followUps: [],
+      userApproved: false,
+    };
+    setProject();
+    unmount = markProjectChatRendered('proj');
+    setStore('tasks', 'created', {
+      ...tasks.created,
+      id: 'created',
+      lastInputAt: at(1_000),
+      finishRequest,
+    } as unknown as Task);
+    expect(shown('created')).toEqual({ ready: false, needs_input: true, error: false });
+
+    // The request was for an earlier turn, which it told the user of.
+    setStore('tasks', 'created', 'lastInputAt', at(3_000));
+    expect(shown('created').ready).toBe(true);
+
+    // Verify has not run, so the request stays silent until the user opens Finish.
+    setStore('tasks', 'created', 'lastInputAt', at(1_000));
+    setStore('projects', 0, 'verifyCommand', 'npm test');
+    expect(shown('created').ready).toBe(true);
+  });
+
+  it('shows what Project chat itself asks, not that it replied', () => {
+    setProject();
+    unmount = markProjectChatRendered('proj');
+    expect(shown(CHAT)).toEqual({ ready: false, needs_input: true, error: false });
+  });
 
   it.each(['created', 'handed'])(
     'shows all for a %s task with Send task reports automatically off',

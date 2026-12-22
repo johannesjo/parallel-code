@@ -20,7 +20,7 @@ import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
 import { searchTaskPrs } from '../store/pr-checks';
 import { cleansUpOnMerge, closesTaskOnMerge, getProjectPath } from '../store/projects';
 import { taskPrUrl } from '../store/task-prs';
-import { mergeTask } from '../store/tasks';
+import { hideFinishedTurn, mergeTask } from '../store/tasks';
 import type { Task } from '../store/types';
 import { closeIfMergedClean } from './close-after-pr-merge';
 import { prMergeBlocker } from './pr-actions';
@@ -37,6 +37,13 @@ class TargetChangesError extends Error {
   constructor(readonly target: MergeTargetChanges) {
     super(describeTargetChanges(target));
   }
+}
+
+/** The merge went through, and a task that stays open waits for nothing more. */
+function endFinish(taskId: string): void {
+  // Before the request goes, which on its own would offer Finish again for a moment.
+  hideFinishedTurn(taskId);
+  clearFinishRequest(taskId);
 }
 
 async function targetChanges(task: Task): Promise<MergeTargetChanges | undefined> {
@@ -71,7 +78,7 @@ async function mergeLocally(
     cleanup: !closesSeparately(task) && cleansUpOnMerge(projectId),
     allowDirtyTarget: setAside,
   });
-  clearFinishRequest(id);
+  endFinish(id);
   void advanceKanbanCard(projectId, branchName, 'done');
   // The card listing them goes with the merge, and no PR closes them.
   if (closes.length)
@@ -97,7 +104,7 @@ async function mergeThroughPr(
     headSha: options.headSha,
   });
   if (!merged) return 'queued';
-  clearFinishRequest(id);
+  endFinish(id);
   showNotification(`Merged PR #${pr.number}`, { tone: 'success' });
   if (closesSeparately(task) || !closesTaskOnMerge(task.projectId)) return 'merged';
   const closed = await closeIfMergedClean(
@@ -130,7 +137,7 @@ async function mergeRequested(
   const url = taskPrUrl(task);
   const pr = url ? await getPullRequestDetails(url) : undefined;
   if (pr?.state === 'MERGED') {
-    clearFinishRequest(task.id);
+    endFinish(task.id);
     return 'merged';
   }
   // Closing the PR takes back an approval given to merge it.

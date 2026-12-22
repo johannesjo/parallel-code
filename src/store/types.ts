@@ -46,6 +46,7 @@ import type { CloseSuggestion } from '../../electron/shared/close-suggestion';
 import type { TaskVisit } from '../lib/task-visit';
 import type { TaskFinishItems } from '../lib/finish-items';
 import type { TaskFinishRequest } from '../../electron/shared/finish-request';
+import type { FinishedTurn } from '../lib/finished-turn';
 import type { TaskSuggestion } from '../../electron/shared/task-suggestion';
 import type { ReviewDismissal } from '../lib/review-summary';
 import type { ReviewModelSettings } from '../lib/task-review';
@@ -580,6 +581,8 @@ export interface Task {
   finishItems?: TaskFinishItems;
   /** The agent's `request_finish`: the commit it declared ready, shown as a Finish card. */
   finishRequest?: TaskFinishRequest;
+  /** What its last finished turn came to, while Project chat follows it; see `finished-tasks.ts`. */
+  finishedTurn?: FinishedTurn;
   /** Separate tasks the agent suggested through `suggest_task`, previewed before anything starts. */
   taskSuggestions?: TaskSuggestion[];
   /** Runtime-only: a review is running, or the last one failed. */
@@ -738,6 +741,8 @@ export interface PersistedTask {
   finishItems?: unknown;
   /** Validated on load. */
   finishRequest?: unknown;
+  /** Validated on load. */
+  finishedTurn?: unknown;
   /** Validated on load. */
   taskSuggestions?: unknown;
   /** Validated on load. */

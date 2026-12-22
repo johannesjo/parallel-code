@@ -189,6 +189,7 @@ export function structuralSnapshot(): string {
           agentPlan: t.agentPlan,
           finishItems: t.finishItems,
           finishRequest: t.finishRequest,
+          finishedTurn: t.finishedTurn,
           taskSuggestions: t.taskSuggestions,
           reviewDismissed: t.reviewDismissed,
           reviewModel: t.reviewModel,

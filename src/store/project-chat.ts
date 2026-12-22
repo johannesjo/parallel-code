@@ -40,8 +40,8 @@ export function setProjectChatSetting(
 }
 
 /**
- * Turns confirming Project chat's tasks on or off. The main process holds its
- * create_task calls, so the change takes effect there before the menu shows it.
+ * Turns confirming the tasks Project chat creates unasked on or off. The main process
+ * goes by it too, so the change takes effect there before the menu shows it.
  */
 export async function setProjectChatConfirmTasks(projectId: string, on: boolean): Promise<void> {
   const project = store.projects.find((p) => p.id === projectId);
@@ -63,8 +63,8 @@ export function changeProjectChatConfirmTasks(projectId: string, on: boolean): v
 }
 
 /**
- * Whether the user started the task from one of Project chat's proposal cards,
- * which stay after confirming is turned off, rather than Project chat itself.
+ * Whether the task came from one of Project chat's proposal cards, which the
+ * user started, rather than from Project chat itself.
  */
 export function startedFromProjectChatCard(projectId: string, taskId: string): boolean {
   const cards = store.tasks[kanbanAgentTaskId(projectId)]?.taskSuggestions ?? [];

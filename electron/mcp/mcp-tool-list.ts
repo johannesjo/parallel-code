@@ -1003,7 +1003,7 @@ const ARCHIVE_TOOL: ToolDef = {
 
 /** Independent tasks may start in another of the user's projects, after the user allows it. */
 const CROSS_PROJECT_HINT =
-  "To start an independent task in another of the user's Parallel Code projects, pass project: its name. The user confirms in a dialog the call waits for, or on a proposal card while confirming tasks first; if the user denies, do not retry. An unknown name fails with the list of project names. Omit project for your own project; card applies only to your own project.";
+  "To start an independent task in another of the user's Parallel Code projects, pass project: its name. The user confirms in a dialog the call waits for, or on a proposal card; if the user denies, do not retry. An unknown name fails with the list of project names. Omit project for your own project; card applies only to your own project.";
 
 const SUPERVISION_TOOLS: ToolDef[] = COORDINATOR_TOOLS.filter(
   (tool) => !['merge_task', 'close_task'].includes(tool.name),
@@ -1092,12 +1092,12 @@ const PAGE_CREATE_TASK_TOOL: ToolDef = {
     required: ['name', 'prompt', 'relation', 'requestId'],
   },
 };
-/** Only Project chat's tasks can wait for the user's confirmation, or start from a plan card. */
+/** Only Project chat's tasks can wait for the user as a proposal, or start from a plan card. */
 const PROJECT_CHAT_CREATE_TASK_TOOL: ToolDef = {
   ...PAGE_CREATE_TASK_TOOL,
   description:
     PAGE_TASK_DESCRIPTION +
-    ' Check list_created_tasks first. Follow up on existing work with send_agent_prompt. The user reviews and merges. Pass card, the exact title of a card on KANBAN.md, to start the task from that card: it is linked to the card, and the board moves the card to In progress. The result reports its taskId, or, while the user confirms tasks before they start, status awaiting_approval and a proposalId: then nothing starts until the user starts it, so do not create it again or do its work yourself. Keep names to 80 characters. Set model or effort (reasoning level) only when the user asked for a smaller, faster or stronger model for this work, and leave them out otherwise; "default" is the agent\'s own. An unknown value fails with the valid ones; correct it under a new requestId. To change a proposal still waiting, repeat its exact name, prompt and card with the new value and a new requestId; without the exact prompt, ask the user to pick it on the card.',
+    ' Check list_created_tasks first. Follow up on existing work with send_agent_prompt. The user reviews and merges. Pass card, the exact title of a card on KANBAN.md, to start the task from that card: it is linked to the card, and the board moves the card to In progress. What the user\'s latest message asks for starts at once, and the result reports its taskId. A task they did not ask for, such as one you add after a task report, a scheduled prompt or a project setup, may wait as a proposal card, as one in another project or past your limit of open tasks does. The result then has status awaiting_approval and says how it starts; do not create it again or do its work yourself. Pass propose: true to leave such a card when the user asks for ideas or wants to see tasks first. To start a waiting proposal the user agrees to, pass its exact name and a new requestId without prompt; add propose: true to only change its model or effort. Keep names to 80 characters. Set model or effort (reasoning level) only when the user asked for a smaller, faster or stronger model for this work, and leave them out otherwise; "default" is the agent\'s own. An unknown value fails with the valid ones; correct it under a new requestId.',
   inputSchema: {
     ...PAGE_CREATE_TASK_TOOL.inputSchema,
     properties: {
@@ -1105,7 +1105,10 @@ const PROJECT_CHAT_CREATE_TASK_TOOL: ToolDef = {
       card: { type: 'string' },
       model: { type: 'string' },
       effort: { type: 'string' },
+      propose: { type: 'boolean' },
     },
+    // No prompt: a proposal still waiting has one, and starts by its name.
+    required: ['name', 'relation', 'requestId'],
   },
 };
 
@@ -1139,7 +1142,7 @@ export function sessionInstructions(capabilities: SessionCapabilities): string {
       : capabilities.profile === 'page'
         ? capabilities.peers
           ? 'You are Project chat. Answer quick questions here. Never change code in this session. Edit only KANBAN.md. Your tasks read code and diffs and handle reviews and /cf. Only the user merges or closes. ' +
-            "Before routing work, check list_created_tasks for overlap with open tasks and pending proposals. Read get_agent_output if unsure. Reuse a matching task via send_agent_prompt; if it is readOnly, ask the user to hand it to you. Never duplicate a proposal. Group related requests, split independent ones. For new work use create_task with relation 'independent' and full context. " +
+            "Before routing work, check list_created_tasks for overlap with open tasks and pending proposals. Read get_agent_output if unsure. Reuse a matching task via send_agent_prompt; if it is readOnly, ask the user to hand it to you. Once the user agrees, start a proposal by its name. Group related requests, split independent ones. For new work call create_task at once, with relation 'independent' and full context. " +
             'Read memory_read for the current brief. Propose changed goals, standing rules and open decisions via memory_propose. Use consult, if listed, for large goals, overlap, repeated failure, architecture, merge order or when told to think hard. In 1–3 sentences name tasks proposed, started or updated and any decision needed. Skip tool logs.'
           : "Use create_task with relation 'independent' to create Parallel Code tasks, for example one per issue. Each starts from the main branch in its own worktree and inherits neither your conversation nor the checkout, so include the context it needs in its prompt. You cannot supervise, message or merge the tasks you create; the user reviews them."
         : capabilities.profile === 'child-review'

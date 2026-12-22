@@ -3049,9 +3049,11 @@ describe('Super Productivity completion wiring', () => {
       headSha: 'abc1234def5678',
       requestedAt: 1,
     };
-    mockTasks['task-1'] = { ...worktreeTask(), finishRequest };
+    mockTasks['task-1'] = { ...worktreeTask(), finishRequest, finishedTurn: { at: 5 } };
     await mergeTask('task-1', { cleanup: false });
     expect(mockTasks['task-1'].finishRequest).toBeUndefined();
+    // Nor does Project chat go on listing it as finished.
+    expect(mockTasks['task-1'].finishedTurn).toMatchObject({ hidden: true });
   });
 
   it('closeTask fires on removal but never arms by itself (project removal relies on this)', async () => {

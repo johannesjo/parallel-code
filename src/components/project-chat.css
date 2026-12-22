@@ -130,6 +130,133 @@
   overflow-wrap: anywhere;
 }
 
+/* The finished tasks: a row each. The tray is short, so the buttons share the lines of
+   the name and status, and only a very narrow column gives them a line of their own. */
+.finished-tasks {
+  container-type: inline-size;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.finished-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px 12px;
+  padding: 6px 0;
+}
+
+.finished-task + .finished-task {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.finished-task:last-child {
+  padding-bottom: 0;
+}
+
+/* Cut, however long; the tooltips have the whole text. */
+.finished-task-name,
+.finished-task-standing,
+.finished-task-reason {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-suggestion .finished-task-name {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.task-suggestion .finished-task-name:disabled {
+  cursor: default;
+}
+
+/* Always one line, as it changes while the row waits and must not move the rows around it.
+   Without room for its first words, the reason wraps out of sight instead of being cut to
+   nothing readable. */
+.finished-task-status {
+  display: flex;
+  flex-wrap: wrap;
+  height: 1lh;
+  overflow: hidden;
+  color: var(--fg-muted);
+}
+
+.finished-task-reason {
+  flex: 1 1 10em;
+  white-space: pre;
+}
+
+.finished-task-result {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.finished-task > .task-suggestion-actions {
+  flex-wrap: nowrap;
+  margin-top: 4px;
+}
+
+/* Landed or gone, and only keeping its place under the pointer. */
+.finished-task-past {
+  opacity: 0.6;
+}
+
+.finished-task-past > .task-suggestion-actions {
+  visibility: hidden;
+}
+
+/* What the task came to, and why a merge failed, still get the full width. */
+@container (min-width: 340px) {
+  .finished-task {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .finished-task > * {
+    grid-column: 1 / -1;
+  }
+
+  .finished-task > .finished-task-head {
+    grid-column: 1;
+  }
+
+  .finished-task > .task-suggestion-actions {
+    grid-area: 1 / 2;
+    align-self: start;
+    margin-top: 0;
+  }
+}
+
+@container (min-width: 560px) {
+  .finished-task > * {
+    grid-column: 1;
+  }
+
+  .finished-task > .task-suggestion-actions {
+    grid-area: 1 / 2 / span 3;
+  }
+
+  .finished-task-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .finished-task-name {
+    flex: 0 1 auto;
+  }
+
+  /* Its basis is the least it gets beside a long name. */
+  .finished-task-status {
+    flex: 1 0 45%;
+  }
+}
+
 .project-chat-tray-item {
   display: flex;
   align-items: center;

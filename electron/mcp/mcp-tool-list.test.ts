@@ -446,12 +446,18 @@ it('tells only Project chat that its create_task may wait for the user, start fr
   expect(tool('kanban-agent-p1', true)?.description).toContain('awaiting_approval');
   expect(tool('gh-agent-p1', false)?.description).not.toContain('awaiting_approval');
   expect(tool('gh-agent-p1', false)?.description).toContain('The result reports only its taskId.');
-  for (const property of ['card', 'model', 'effort']) {
-    expect(tool('kanban-agent-p1', true)?.inputSchema.properties[property]).toEqual({
-      type: 'string',
-    });
+  for (const [property, type] of [
+    ['card', 'string'],
+    ['model', 'string'],
+    ['effort', 'string'],
+    ['propose', 'boolean'],
+  ]) {
+    expect(tool('kanban-agent-p1', true)?.inputSchema.properties[property]).toEqual({ type });
     expect(tool('gh-agent-p1', false)?.inputSchema.properties[property]).toBeUndefined();
   }
+  // It starts a proposal the user agrees to by its name, whose prompt the card holds.
+  expect(tool('kanban-agent-p1', true)?.inputSchema.required).not.toContain('prompt');
+  expect(tool('gh-agent-p1', false)?.inputSchema.required).toContain('prompt');
 });
 
 it('explains the canvases to every session that advertises canvas tools', () => {
