@@ -177,6 +177,48 @@ describe('DocumentWorkspacePanel', () => {
     expect(host.querySelector('[aria-label="Project files"]')).toBeNull();
   });
 
+  it('marks its column while the document agent needs the user, so that it is never dimmed', () => {
+    const host = openWorkspace();
+    const column = host.querySelector('.task-column');
+    expect(column?.classList.contains('needs-user')).toBe(false);
+    setStore('tasks', {
+      'doc-agent-docs': {
+        id: 'doc-agent-docs',
+        name: 'Release notes',
+        projectId: 'docs',
+        branchName: '',
+        worktreePath: '/projects/release',
+        agentIds: ['agent-1'],
+        shellAgentIds: [],
+        notes: '',
+        lastPrompt: '',
+        gitIsolation: 'none',
+      },
+    });
+    setStore('agents', {
+      'agent-1': {
+        id: 'agent-1',
+        taskId: 'doc-agent-docs',
+        def: {
+          id: 'claude',
+          name: 'Claude',
+          command: 'claude',
+          args: [],
+          resume_args: [],
+          skip_permissions_args: [],
+          description: '',
+        },
+        resumed: false,
+        status: 'exited',
+        exitCode: 1,
+        signal: null,
+        lastOutput: [],
+        generation: 0,
+      },
+    });
+    expect(column?.classList.contains('needs-user')).toBe(true);
+  });
+
   it('stacks the document above the agent in a narrow panel', () => {
     const host = openWorkspace();
     expect(host.querySelector('.docws-body .resize-handle-v')).not.toBeNull();

@@ -4276,6 +4276,11 @@ html:is(
   opacity: 1;
 }
 
+/* A task that waits for the user or failed is never dimmed, however much the rest is. */
+.task-column.needs-user {
+  opacity: 1;
+}
+
 .focusable-panel {
   position: relative;
 }

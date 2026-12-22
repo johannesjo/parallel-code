@@ -50,6 +50,7 @@ import {
   isTaskColumnHighlighted,
   scheduleTaskFocus,
 } from '../store/focused-panel';
+import { taskNeedsUser } from '../store/sidebar-attention';
 import { ResizablePanel, type PanelChild } from './ResizablePanel';
 import { CANVAS_DEFAULT_WIDTH, CANVAS_MIN_WIDTH } from '../lib/layout-sizes';
 import type { EditableTextHandle } from './EditableText';
@@ -102,7 +103,12 @@ import type { ChangedFile, CommitInfo } from '../ipc/types';
 import type { TranscriptMarks } from '../investigation/transcript';
 import { isLandedTaskState } from '../store/landing';
 import { shouldPollTaskCommits } from './task-commit-polling';
-import { ACTIVE_TASK_SETTLE_MS, createSettledFlag } from '../lib/settled-flag';
+import {
+  ACTIVE_TASK_SETTLE_MS,
+  createHeldFlag,
+  createSettledFlag,
+  NEEDS_USER_HOLD_MS,
+} from '../lib/settled-flag';
 import { devQualityFindingProvider } from './dev-quality-finding-fixture';
 import { createEslintQualityFindingProvider } from '../lib/eslint-quality-findings';
 import { createChangeTour } from '../lib/create-change-tour';
@@ -185,6 +191,7 @@ function TaskPanelBody(props: TaskPanelProps) {
       single ? undefined : store.taskViewportVisibility[props.task.id],
     );
   }, ACTIVE_TASK_SETTLE_MS);
+  const needsUser = createHeldFlag(() => taskNeedsUser(props.task.id), NEEDS_USER_HOLD_MS);
   const [showCloseConfirm, setShowCloseConfirm] = createSignal(false);
   const [planFullscreen, setPlanFullscreen] = createSignal(false);
 
@@ -1274,6 +1281,7 @@ function TaskPanelBody(props: TaskPanelProps) {
       classList={{
         active: isTaskColumnHighlighted(props.task.id) && !isSoloTaskColumn(),
         solo: isSoloTaskColumn(),
+        'needs-user': needsUser(),
         'focus-mode': store.focusMode,
       }}
       style={{

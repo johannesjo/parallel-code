@@ -47,6 +47,8 @@ import {
   isTaskColumnHighlighted,
   triggerFocus,
 } from '../store/focused-panel';
+import { taskNeedsUser } from '../store/sidebar-attention';
+import { createHeldFlag, NEEDS_USER_HOLD_MS } from '../lib/settled-flag';
 import { findAnchorTarget, headingSlug, resolveDocumentLink } from './links';
 import { normalizeLineEndings } from '../lib/canvas-blocks';
 import { liveMedia } from '../lib/live-markdown-media';
@@ -1150,6 +1152,10 @@ export function DocumentWorkspacePanel() {
     return p ? documentAgentTaskId(p.id) : null;
   };
   const isActive = () => !!taskId() && store.activeTaskId === taskId();
+  const needsUser = createHeldFlag(() => {
+    const id = taskId();
+    return id !== null && taskNeedsUser(id);
+  }, NEEDS_USER_HOLD_MS);
   let preserveInteractionFocus = false;
   function activate() {
     const id = taskId();
@@ -1312,6 +1318,7 @@ export function DocumentWorkspacePanel() {
       classList={{
         active: isTaskColumnHighlighted(taskId()) && !isSoloTaskColumn(),
         solo: isSoloTaskColumn(),
+        'needs-user': needsUser(),
       }}
       role="region"
       tabIndex={-1}
