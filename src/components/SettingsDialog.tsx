@@ -178,7 +178,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
               label="Document workspaces"
               checked={store.documentWorkspacesEnabled}
               onChange={setDocumentWorkspacesEnabled}
-              description="Open Markdown and HTML files as documents, listed under Documents in the sidebar. Select a passage, send the same instruction to one or more agents running headlessly in isolated worktrees, compare the proposals side by side, and accept one as a single readable commit."
+              description="Open Markdown and HTML files as documents, listed under Documents in the sidebar. Select a passage, send the same instruction to one or more agents, each working in the background on its own copy, compare the proposals side by side, and accept one as a single commit."
             />
           </SettingsSection>
         </SettingsTabPanel>

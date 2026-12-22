@@ -236,7 +236,7 @@ export function CardsSettings() {
           Add card
         </button>
         <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-          Drag to reorder. The popover and the card line use this order.
+          Drag to reorder. The line in the task header and the list it opens use this order.
           {store.showCards ? '' : ' Cards are hidden while Show cards is off.'}
         </span>
       </SettingsSection>

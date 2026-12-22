@@ -87,7 +87,7 @@ export function AgentSettings() {
           label="Dangerously skip all confirms by default"
           checked={store.defaultSkipPermissions}
           onChange={setDefaultSkipPermissions}
-          description="Pre-tick skip-permissions for every new task. The agent will run without asking for confirmation. Only honoured when the selected agent supports it."
+          description="Ticks “Dangerously skip all confirms” in every new task, so the agent never asks before it acts. Only for agents that have such a mode."
         />
       </SettingsSection>
       <SettingsSection title="Pull requests">
@@ -104,22 +104,21 @@ export function AgentSettings() {
           checked={store.mcpOrchestrationEnabled}
           disabled={savingMcpSetting()}
           onChange={(enabled) => void changeMcpOrchestration(enabled)}
-          description="Allow supported agents in top-level worktree tasks to create and manage Parallel Code tasks through MCP by default in new sessions. Peer access between tasks also requires project permission."
+          description="Claude Code, Codex and Copilot can start other tasks, give them instructions and check the results. Their own task needs its own worktree, and sub-tasks cannot start more tasks. To let your tasks message each other, also turn on “Allow peer access between tasks” in the project’s settings."
         />
         {/* Reserved under the toggle it reports on, so a failed save doesn't push the rows below. */}
         <span role="alert" style={{ 'font-size': '12px', color: theme.error, 'min-height': '1lh' }}>
           {mcpSettingError()}
         </span>
         <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-          Child tasks launch additional agent sessions and may incur provider charges. The default
-          concurrent child limit is {DEFAULT_COORDINATOR_CONCURRENT_TASKS}; each parent can have a
-          configured limit. This is not a spending cap.
+          Every sub-task runs its own agent, which uses your plan or API credits. A task has at most{' '}
+          {DEFAULT_COORDINATOR_CONCURRENT_TASKS} sub-tasks running at once, unless you choose
+          another number when you create it. That does not limit what they cost.
         </span>
         <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-          Turning this off blocks new agent orchestration actions. Existing tasks keep running,
-          worktrees are preserved, and canvas tools remain available. After enabling, restart agent
-          sessions if their orchestration tools are not available. Use restart and resume to
-          preserve the conversation where supported.
+          Agents that are already running can use this once you restart them; where the agent can
+          resume, the conversation is kept. If you turn it off, tasks keep running and their
+          worktrees stay, but agents can no longer start or steer other tasks.
         </span>
         {/* Disabled rather than hidden so toggling orchestration doesn't shift the rows below. */}
         <SettingsCheckboxRow
@@ -127,14 +126,14 @@ export function AgentSettings() {
           checked={store.defaultPropagateSkipPermissions}
           disabled={!store.mcpOrchestrationEnabled}
           onChange={setDefaultPropagateSkipPermissions}
-          description="Pre-tick Propagate to sub-tasks when skip-permissions are enabled for an eligible worktree task. Needs agent orchestration"
+          description="When a new task skips all confirms, its sub-tasks do so too. You can change this for each new task. Needs agent orchestration"
         />
         <SettingsCheckboxRow
           label="Allow agents to read tasks in other projects"
           checked={store.allowCrossProjectReads}
           disabled={!store.mcpOrchestrationEnabled || savingCrossProject()}
           onChange={(enabled) => void changeCrossProjectReads(enabled)}
-          description="Top-level worktree agents can find top-level worktree tasks in your other projects and read their output and diffs. They cannot send them prompts or change them. The first read of each project asks you to allow or deny it for that agent session. Turning this off revokes every approval at once. Needs agent orchestration"
+          description="Agents can find tasks in your other projects and read their output and changes, but cannot message or change them. The first time an agent wants to read a project, you are asked; your answer holds until that agent is restarted. Turning this off takes back every permission at once. Only between tasks with their own worktree that are not sub-tasks. Needs agent orchestration"
         />
         <span role="alert" style={{ 'font-size': '12px', color: theme.error, 'min-height': '1lh' }}>
           {crossProjectError()}
@@ -178,8 +177,9 @@ export function AgentSettings() {
             />
           </label>
           <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-            How long to wait before automatically sending an update after a child task completes.
-            Default: 60s. Failed sub-tasks use max(10s, delay ÷ 4).
+            How long to wait after a sub-task finishes before its parent task is told. Default: 60
+            seconds. A failed sub-task is reported sooner: after a quarter of this time, but at
+            least 10 seconds.
           </span>
         </SettingsCard>
         <SettingsCard>
@@ -213,8 +213,9 @@ export function AgentSettings() {
             />
           </label>
           <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-            How many independent tasks one agent may keep open at once. Closing or merging one frees
-            a slot. Guards against an agent starting worktrees in a loop. Default:{' '}
+            Agents can also start independent tasks, which you review yourself like any other task.
+            This is how many of them one agent may keep open; closing or merging one makes room for
+            the next. It stops an agent from starting tasks without end. Default:{' '}
             {DEFAULT_INDEPENDENT_TASKS_PER_CREATOR}.
           </span>
         </SettingsCard>
@@ -261,7 +262,7 @@ export function AgentSettings() {
             label="Share agent auth across Linux containers"
             checked={store.shareDockerAgentAuth}
             onChange={setShareDockerAgentAuth}
-            description="Persist agent credentials in a user-owned host directory so you only need to sign in once per agent type. Auth on first run is saved automatically for future containers."
+            description="Sign in once per agent instead of in every container. The sign-in is kept in ~/.parallel-code/agent-auth on this computer, where later containers find it."
           />
         </SettingsSection>
       </Show>

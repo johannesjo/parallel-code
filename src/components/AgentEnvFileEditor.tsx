@@ -24,9 +24,9 @@ export function AgentEnvFileEditor() {
     <div style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
       <div style={{ 'font-size': '12px', color: theme.fgSubtle, 'line-height': '1.5' }}>
         Environment variables for agents whose CLI needs an API key or custom headers. Point an
-        agent at a file of <code>KEY=VALUE</code> lines — it is read fresh on every spawn, so edits
-        apply to the next terminal without restarting the app. Same syntax as a <code>.env</code>{' '}
-        file, so quote any value containing <code>#</code> or newlines, e.g.{' '}
+        agent at a file of <code>KEY=VALUE</code> lines — it is read each time the agent starts, so
+        edits apply from its next start, without restarting the app. Same syntax as a{' '}
+        <code>.env</code> file, so quote any value containing <code>#</code> or newlines, e.g.{' '}
         <code>ANTHROPIC_CUSTOM_HEADERS="x-api-key: abc\nx-tenant: acme"</code>. Keep the file
         outside your repos — anything that can write it runs code as the agent.
       </div>

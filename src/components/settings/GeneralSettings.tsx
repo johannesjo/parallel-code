@@ -141,10 +141,10 @@ function TaskCpuLimitSettings() {
             disabled={disabled()}
             onChange={setEnabled}
             description={
-              'All native tasks share this percentage of the computer’s total CPU capacity.' +
+              'All tasks together get at most this share of the computer’s CPU. Docker tasks are not limited.' +
               (osPlatform === 'darwin'
-                ? ' The macOS target is approximate. Throttling turns off if a protected process prevents it from meeting the target. A process that detaches before the app detects it may run uncapped.'
-                : ' A process that fully detached before you enabled the limit may still run uncapped.')
+                ? ' On a Mac the limit is approximate, and it turns itself off when macOS does not let the app slow down one of the programs. A background program the app did not notice in time may use more.'
+                : ' A background program that an agent left running before you turned this on may still use more.')
             }
           />
           <div
@@ -295,7 +295,8 @@ export function GeneralSettings() {
             />
           </label>
           <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-            CLI command to open worktree folders. Click the path bar in a task to open it.
+            The command that starts your editor. Click a task’s branch name to open its folder
+            there; without a command, the folder opens in the file manager.
           </span>
         </SettingsCard>
       </SettingsSection>
@@ -335,7 +336,7 @@ export function GeneralSettings() {
           label="Verbose logging"
           checked={store.verboseLogging}
           onChange={setVerboseLogging}
-          description="Emit debug-level logs to the developer console. Verbose logs may include file paths, branch names, commit messages, IPC channel activity, and pty lifecycle events. Review the contents before sharing."
+          description="Writes detailed messages to the developer console, to help find the cause of a problem. They can contain file paths, branch names and commit messages, so read them before you share them."
         />
       </SettingsSection>
       <SettingsSection title="Updates">

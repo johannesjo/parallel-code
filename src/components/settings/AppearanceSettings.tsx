@@ -148,13 +148,13 @@ export function AppearanceSettings(props: { fonts: string[] }) {
           label="Pin actions that need attention to the top of the sidebar"
           checked={store.sidebarNeedsInputFirst}
           onChange={setSidebarNeedsInputFirst}
-          description="Questions, reviews, and coordination failures appear directly under New task"
+          description="Questions, results to review, and failed sub-tasks or merges appear directly under New task"
         />
         <SettingsCheckboxRow
           label="Show progress section in sidebar"
           checked={store.showSidebarProgress}
           onChange={setShowSidebarProgress}
-          description="Show today’s local task and tracked PR merge count when nonzero"
+          description="How many tasks and pull requests were merged today. Hidden until there is one"
         />
         <SettingsCheckboxRow
           label="Show tips section in sidebar"
@@ -166,7 +166,7 @@ export function AppearanceSettings(props: { fonts: string[] }) {
           label="Show usage as used"
           checked={store.showUsageAsUsed}
           onChange={setShowUsageAsUsed}
-          description="Fill usage meters as a window is consumed instead of showing what remains"
+          description="Usage meters show how much of your plan’s limit you have used, not how much is left"
         />
         <SettingsCheckboxRow
           label="Show ownership badges on canvases"
@@ -178,7 +178,7 @@ export function AppearanceSettings(props: { fonts: string[] }) {
           label="Font smoothing"
           checked={store.fontSmoothing}
           onChange={setFontSmoothing}
-          description="Enable antialiasing and geometric text rendering"
+          description="Draw text with smoother, slightly thinner letters"
           align="flex-start"
         />
         <SettingsCard gap="8px">
@@ -236,7 +236,7 @@ export function AppearanceSettings(props: { fonts: string[] }) {
           label="Show prompt input box below terminal"
           checked={store.showPromptInput}
           onChange={setShowPromptInput}
-          description="When hidden, the terminal occupies the full panel and auto-focuses on activation"
+          description="When off, the terminal fills the panel, and you type straight into it when you open the task"
         />
         <span id={fontLabelId} style={{ 'font-size': '14px', color: theme.fg }}>
           Terminal font
@@ -263,14 +263,14 @@ export function AppearanceSettings(props: { fonts: string[] }) {
         </div>
         <Show when={LIGATURE_FONTS.has(store.terminalFont)}>
           <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-            This font includes ligatures which may impact rendering performance.
+            The terminal shows this font without its ligatures (joined characters), to stay fast.
           </span>
         </Show>
         <SettingsCheckboxRow
           label="Terminal screen reader mode"
           checked={store.terminalScreenReaderMode}
           onChange={setTerminalScreenReaderMode}
-          description="Expose terminal output to assistive technologies. May reduce rendering performance."
+          description="Lets a screen reader read what the terminal shows. The terminal may get slower."
           align="flex-start"
         />
       </SettingsSection>

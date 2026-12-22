@@ -35,9 +35,9 @@ const ASK_CODE_PROVIDER_HINTS: Record<AskCodeProvider, string> = {
   claude:
     'Uses the claude CLI to answer questions about selected code. Requires Claude Code to be installed.',
   codex:
-    'Uses the codex CLI (codex exec, read-only sandbox) to answer questions about selected code. Requires Codex to be installed.',
+    'Uses the codex CLI to answer questions about selected code. It can read files on this computer, but not change them. Requires Codex to be installed.',
   minimax:
-    'Uses the selected MiniMax model for text-only code Q&A through the global API. Inline prompts are limited to 50,000 characters.',
+    'Sends selected code and your question to MiniMax’s international service (api.minimax.io), so the key must come from there. Both together can be up to 50,000 characters long.',
 };
 
 export function AiAssistSettings() {
@@ -192,7 +192,7 @@ export function AiAssistSettings() {
               <input
                 type="password"
                 onInput={(e) => setMinimaxApiKey(e.currentTarget.value)}
-                placeholder="Enter your MINIMAX_API_KEY (stored in memory only)"
+                placeholder="Your key (forgotten when you quit the app)"
                 style={{
                   flex: '1',
                   ...settingsFieldStyle,
