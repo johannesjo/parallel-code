@@ -3,6 +3,7 @@ import {
   buildTaskBlockPrompt,
   parseTaskBlockReply,
   selectPlannedBlocks,
+  missingSpBlockTags,
   suggestSpBlockTags,
   TASK_BLOCK_PROMPT_LIMIT,
   type SpBlockTask,
@@ -60,6 +61,14 @@ describe('suggestSpBlockTags', () => {
       categoryTagIds: ['Bugfix', 'WARTUNG'],
     });
     expect(suggestSpBlockTags([])).toEqual({ unplannedTagId: undefined, categoryTagIds: [] });
+    // Only what has no counterpart yet is offered for creating.
+    expect(missingSpBlockTags(tags)).toEqual([
+      'Feature',
+      'Community',
+      'Exploration',
+      'Business',
+      'Meeting',
+    ]);
   });
 });
 

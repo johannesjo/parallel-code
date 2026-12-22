@@ -286,6 +286,7 @@ const ALLOWED_CHANNELS = new Set([
   'super_productivity_remove_from_today',
   'super_productivity_plan_for_today',
   'super_productivity_list_tags',
+  'super_productivity_create_tag',
   'super_productivity_list_today',
   'super_productivity_open_unplanned',
   'super_productivity_finish_if_empty',

@@ -52,6 +52,8 @@ export type SpFailureReason =
   | Exclude<SpConnectionState, 'connected'>
   | 'not_found'
   | 'invalid_request'
+  /** The installed Super Productivity is too old for this request. */
+  | 'unsupported'
   | 'error';
 
 /** Longest title sent to Super Productivity; longer task names are shortened. */

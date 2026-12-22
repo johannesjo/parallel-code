@@ -117,6 +117,10 @@ export function registerSuperProductivityHandlers(): void {
 
   ipcMain.handle(IPC.SuperProductivityListTags, () => client.listTags());
 
+  ipcMain.handle(IPC.SuperProductivityCreateTag, (_e, args: IpcArgs) =>
+    client.createTag(boundedText(args?.title, 'title', SP_MAX_TITLE_LENGTH)),
+  );
+
   ipcMain.handle(IPC.SuperProductivityListToday, (_e, args: IpcArgs) =>
     client.listToday(spId(args?.projectId, 'projectId')),
   );

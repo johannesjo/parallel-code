@@ -334,6 +334,7 @@ export {
   setSpUnplannedTag,
   setSpCategoryTag,
   applySuggestedSpTags,
+  createSuggestedSpTags,
   listPlannedSpBlocks,
   picksSpBlock,
   placeNewTaskInSp,

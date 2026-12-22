@@ -74,6 +74,53 @@ describe('SpGroupingSettings', () => {
     expect(categories).toEqual(['Bugfix', 'Home']);
   });
 
+  const button = () =>
+    [...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Creat'));
+
+  it('creates the missing suggested tags and picks them', async () => {
+    setStore('superProductivityGrouping', 'block');
+    const created: string[] = [];
+    const base = mockInvoke.getMockImplementation();
+    mockInvoke.mockImplementation(async (channel: string, args?: { title: string }) => {
+      if (channel !== IPC.SuperProductivityCreateTag) return base?.(channel, args);
+      const title = args?.title ?? '';
+      created.push(title);
+      return { ok: true, value: { id: `new-${title}`, title } };
+    });
+    dispose = render(() => <SpGroupingSettings />, host);
+    await vi.waitFor(() => expect(button()).toBeDefined());
+    button()?.click();
+    await vi.waitFor(() => expect(button()).toBeUndefined());
+    // Ungeplant and Bugfix exist, so they are used as they are.
+    expect(created).toEqual([
+      'Feature',
+      'Maintenance',
+      'Community',
+      'Exploration',
+      'Business',
+      'Meeting',
+    ]);
+    expect(store.superProductivityUnplannedTag?.id).toBe('u');
+    expect(store.superProductivityCategoryTags.map((t) => t.title)).toEqual(['Bugfix', ...created]);
+  });
+
+  it('says so when Super Productivity is too old to create tags', async () => {
+    setStore('superProductivityGrouping', 'block');
+    const base = mockInvoke.getMockImplementation();
+    mockInvoke.mockImplementation(async (channel: string) =>
+      channel === IPC.SuperProductivityCreateTag
+        ? { ok: false, reason: 'unsupported' }
+        : base?.(channel),
+    );
+    dispose = render(() => <SpGroupingSettings />, host);
+    await vi.waitFor(() => expect(button()).toBeDefined());
+    button()?.click();
+    await vi.waitFor(() =>
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Update it'),
+    );
+    expect(store.superProductivityCategoryTags).toEqual([]);
+  });
+
   it('drops a category when it becomes the Unplanned tag', async () => {
     setStore('superProductivityGrouping', 'block');
     setStore('superProductivityCategoryTags', [TAGS[1], TAGS[2]]);

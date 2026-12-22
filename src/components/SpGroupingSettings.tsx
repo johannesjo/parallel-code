@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, on, Show } from 'solid-js';
 import {
   applySuggestedSpTags,
+  createSuggestedSpTags,
   listSpTags,
   setSpCategoryTag,
   setSpGrouping,
@@ -12,6 +13,7 @@ import {
 } from '../store/store';
 import {
   isSpGrouping,
+  missingSpBlockTags,
   type SpGrouping,
   type SpTag,
 } from '../../electron/shared/super-productivity-blocks';
@@ -53,6 +55,29 @@ export function SpGroupingSettings() {
       },
     ),
   );
+
+  const [creating, setCreating] = createSignal(false);
+  const [createError, setCreateError] = createSignal('');
+
+  async function createTags() {
+    if (creating()) return;
+    setCreating(true);
+    setCreateError('');
+    const res = await createSuggestedSpTags();
+    setCreating(false);
+    if (res.ok) {
+      setTags(res.value);
+      return;
+    }
+    setCreateError(
+      res.reason === 'unsupported'
+        ? 'This version of Super Productivity can’t create tags from here. Update it, or create them there.'
+        : 'Could not create the tags in Super Productivity',
+    );
+    // Some may have been created before it failed.
+    const list = await listSpTags();
+    if (list) setTags(list);
+  }
 
   function changeGrouping(value: string) {
     if (!isSpGrouping(value)) return;
@@ -109,9 +134,33 @@ export function SpGroupingSettings() {
           {(list) => (
             <SettingsCard gap="10px">
               <span style={{ 'font-size': '13px', color: theme.fg }}>Tags (optional)</span>
-              <span style={hintStyle}>
-                Tags show in Super Productivity where your time went. Create them there first.
-              </span>
+              <span style={hintStyle}>Tags show in Super Productivity where your time went.</span>
+              <Show when={missingSpBlockTags(list()).length > 0}>
+                <div style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
+                  <button
+                    type="button"
+                    class="btn-secondary"
+                    disabled={creating()}
+                    onClick={() => void createTags()}
+                    style={{
+                      ...settingsFieldStyle,
+                      'align-self': 'flex-start',
+                      'font-size': '13px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {creating() ? 'Creating…' : 'Create suggested tags'}
+                  </button>
+                  <span style={hintStyle}>
+                    Adds {missingSpBlockTags(list()).join(', ')} to Super Productivity.
+                  </span>
+                </div>
+              </Show>
+              <Show when={createError()}>
+                <div role="alert" style={{ 'font-size': '12px', color: theme.error }}>
+                  {createError()}
+                </div>
+              </Show>
               <label style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}>
                 <span style={{ 'font-size': '13px', color: theme.fg }}>Unplanned</span>
                 <select

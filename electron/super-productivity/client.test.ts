@@ -284,7 +284,7 @@ describe('createSpClient', () => {
         })),
       });
     expect(await respond('TASK_NOT_FOUND').getTask('t1')).toMatchObject({ reason: 'not_found' });
-    expect(await respond('NOT_FOUND').getTask('t1')).toMatchObject({ reason: 'error' });
+    expect(await respond('NOT_FOUND').getTask('t1')).toMatchObject({ reason: 'unsupported' });
     const html = createSpClient({
       getToken: () => 'tok',
       fetchImpl: vi.fn(async () => new Response('<html>nope</html>', { status: 404 })),
