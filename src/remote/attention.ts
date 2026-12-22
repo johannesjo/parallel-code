@@ -35,6 +35,11 @@ const BY_ATTENTION: Partial<Record<RemoteAttentionState, StatusDisplay>> = {
   ready: { label: 'Ready', color: GREEN, glow: false },
 };
 
+/** How many messages wait for Project chat; empty when none does. */
+export function messagesWait(count: number | undefined): string {
+  return count ? `${count} ${count === 1 ? 'message waits' : 'messages wait'}` : '';
+}
+
 type StatusInput = Pick<
   RemoteAgent,
   'status' | 'attention' | 'collapsed' | 'suspended' | 'ci' | 'projectChat'

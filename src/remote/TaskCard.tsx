@@ -1,5 +1,5 @@
 import { Show } from 'solid-js';
-import { agentStatusDisplay } from './attention';
+import { agentStatusDisplay, messagesWait } from './attention';
 import { TaskPr } from './TaskPr';
 import type { FinishStep } from './TaskActionsDialog';
 import { ProjectSwatch } from '../components/ProjectSwatch';
@@ -79,9 +79,7 @@ export function TaskCard(props: TaskCardProps) {
         <Show when={!action()}>
           <span class="agent-status">
             {display().label}
-            {props.agent.waiting
-              ? ` · ${props.agent.waiting} ${props.agent.waiting === 1 ? 'message waits' : 'messages wait'}`
-              : ''}
+            {props.agent.waiting ? ` · ${messagesWait(props.agent.waiting)}` : ''}
           </span>
         </Show>
       </div>

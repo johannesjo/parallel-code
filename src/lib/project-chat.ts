@@ -29,6 +29,17 @@ export interface ProjectChatSettings {
 
 export type ProjectChatSetting = keyof ProjectChatSettings;
 
+/**
+ * What Project chat shows before the first message. It plans and delegates rather
+ * than editing code itself, so a chat's usual "describe a change" would mislead.
+ */
+export function projectChatInvitation(projectName: string): { title: string; text: string } {
+  return {
+    title: projectName ? `What’s next for ${projectName}?` : 'What should this project do next?',
+    text: 'Ask a question, plan a goal on the board or describe several tasks in one message.',
+  };
+}
+
 const DEFAULTS: Readonly<Record<ProjectChatSetting, boolean>> = {
   closed: false,
   // A coordinator that only hears of a finished task when the user forwards it

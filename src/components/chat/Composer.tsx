@@ -7,7 +7,7 @@ import { mod } from '../../lib/platform';
 import { MentionList, createFileMention } from './file-mention';
 import { createInputHistory } from './input-history';
 import { CommandList, createCommandComplete } from './command-complete';
-import { shellCommand, type Composer as ComposerState } from './composer-state';
+import { shellCommand, type Composer as ComposerState, type HostQueue } from './composer-state';
 import { ModelPicker, PermissionPicker } from './ModelPicker';
 import { Progress } from './Progress';
 import { BTW_COMMAND } from './SideQuestions';
@@ -26,6 +26,7 @@ export interface ComposerProps {
   draft: string;
   disabled: boolean;
   active: boolean;
+  hostQueue?: HostQueue;
   onDraft: (text: string) => void;
   onRespond: RespondToRequest;
   onSelectModel: (model: string, reasoningEffort?: string) => Promise<void>;
@@ -79,11 +80,7 @@ function Queue(props: ComposerProps) {
         )}
       </For>
       <Show when={paused()}>
-        <button
-          class="btn-with-icon"
-          disabled={c.willQueue() || props.disabled || props.state.status !== 'ready'}
-          onClick={() => c.retryQueue()}
-        >
+        <button class="btn-with-icon" disabled={!c.canTransmit()} onClick={() => c.retryQueue()}>
           <SyncIcon size={12} />
           Retry queued message
         </button>
@@ -98,7 +95,7 @@ export function Composer(props: ComposerProps) {
   const c = props.composer;
   const working = () => props.state.status === 'working';
   // Leaving the conversation mid-turn or mid-start would orphan the turn.
-  const switchBlocked = () => props.disabled || c.willQueue() || props.state.status === 'starting';
+  const switchBlocked = () => props.disabled || c.turnTaken() || props.state.status === 'starting';
   const moreItems = (): MoreMenuItem[] => [
     ...(props.onNewChat
       ? [{ label: 'New chat', disabled: switchBlocked(), run: () => props.onNewChat?.() }]
@@ -173,6 +170,11 @@ export function Composer(props: ComposerProps) {
       ? !!shellCommand(props.draft)
       : !!props.draft.trim() || c.images().length > 0 || c.files().length > 0;
   const busy = () => c.sending() || c.readingImages() || c.stopping();
+  // A message on its way to the host's queue that the log does not show.
+  const handingOver = () =>
+    (c.sending() && !c.pendingMessage()) || (c.queue().length > 0 && !c.queuePaused());
+  const hostLine = () =>
+    props.hostQueue && (props.hostQueue.waiting || (handingOver() ? 'Sending…' : ''));
   let textarea: HTMLTextAreaElement | undefined;
   const mention = createFileMention({
     textarea: () => textarea,
@@ -222,8 +224,13 @@ export function Composer(props: ComposerProps) {
   return (
     <div class="chat-composer-dock">
       <Progress state={props.state} />
-      <Show when={c.queue().length}>
+      <Show when={c.queue().length && (!props.hostQueue || c.queuePaused())}>
         <Queue {...props} />
+      </Show>
+      <Show when={hostLine()}>
+        <div class="chat-queue" role="status">
+          {hostLine()}
+        </div>
       </Show>
       <Show when={props.state.requests.length}>
         <div class="chat-requests" aria-label="Pending requests">
@@ -251,8 +258,9 @@ export function Composer(props: ComposerProps) {
       <div class="chat-composer" classList={{ 'chat-composer-shell': c.shellMode() }}>
         {/* Laid out for the whole turn and shown once there is a draft, so typing moves nothing.
             Above the box: the composer is docked at the bottom, so a turn starting or ending
-            moves neither the box nor its controls. */}
-        <Show when={working()}>
+            moves neither the box nor its controls. A host's queue goes in order, so there
+            Stop does it: the message that waits goes next. */}
+        <Show when={working() && !props.hostQueue}>
           <button
             class="chat-interrupt btn-with-icon"
             style={{ visibility: hasContent() ? 'visible' : 'hidden' }}
