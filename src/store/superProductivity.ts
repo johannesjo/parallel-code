@@ -478,6 +478,21 @@ export function spParentGroup(
   return { taskId: parentId, isPlannedBlock: parentId !== own };
 }
 
+/**
+ * Whether what Super Productivity tracks belongs to this project's plan: one of
+ * its blocks, or a subtask of one (starting a block over there starts its first
+ * open subtask). The user started that block, not something else, so focusing a
+ * task here moves on from it without asking.
+ */
+async function isInSpPlan(projectId: string, tracked: SpTaskSummary): Promise<boolean> {
+  if (!groupsByBlock()) return false;
+  const blockId = tracked.parentId ?? tracked.id;
+  const own = store.projects.find((p) => p.id === projectId)?.superProductivityGroupTaskId;
+  if (blockId === own || linkedSpTaskIds().has(blockId)) return true;
+  const blocks = await listPlannedSpBlocks(projectId);
+  return !!blocks?.some((b) => b.id === blockId);
+}
+
 /** Whether a block was finished, archived or deleted over there. */
 async function isSpBlockOver(blockId: string): Promise<boolean> {
   const res = await callSp<SpTaskDetail>(IPC.SuperProductivityGetTask, { taskId: blockId });
@@ -774,6 +789,12 @@ async function evaluateFocus(taskId: string): Promise<void> {
       return;
     }
   }
+  const knownIds = linkedSpTaskIds();
+  const tracked = tracking.value.current;
+  if (tracked && !knownIds.has(tracked.id)) {
+    const projectId = store.tasks[taskId]?.projectId;
+    if (projectId && (await isInSpPlan(projectId, tracked))) knownIds.add(tracked.id);
+  }
   // The user moved on, tracking was started explicitly, or the integration
   // was disconnected, meanwhile.
   if (store.activeTaskId !== taskId || seq !== focusSeq || !isEnabled()) return;
@@ -783,7 +804,7 @@ async function evaluateFocus(taskId: string): Promise<void> {
     ownSpTaskId: own?.id ?? null,
     ownSpTaskIsDone: own?.isDone ?? false,
     ownSpTaskMissing: ownMissing,
-    linkedSpTaskIds: linkedSpTaskIds(),
+    linkedSpTaskIds: knownIds,
   });
   if (decision.kind === 'banner') {
     setSpBanner({ taskId, reason: decision.reason, trackingTitle: decision.trackingTitle });
