@@ -239,9 +239,18 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  position: relative;
+  min-width: 24px;
+  min-height: 24px;
   padding: 3px;
   line-height: 1;
   box-shadow: var(--shadow-soft);
+}
+/* Maps open at 70%, which shrinks the buttons; this keeps 24px to click there. */
+.investigation-graph-wrap .mindmap-node-actions button::before {
+  position: absolute;
+  inset: -5px;
+  content: '';
 }
 .mindmap-context-menu hr {
   margin: 4px 6px;

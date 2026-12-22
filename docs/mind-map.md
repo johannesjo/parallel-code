@@ -32,6 +32,9 @@ to change the share, which is remembered separately from the tiling width.
   creates a child; Shift+Tab moves the topic one level up; Alt+Shift+↑/↓ reorders it
   among its siblings. While editing, Enter saves the title and returns focus to the
   topic; Tab saves and creates a child. **Sibling** is disabled on the central topic.
+- Tab and Shift+Tab act on a topic you chose, by clicking it, with the arrow keys or by
+  editing it. When Tab only landed on a topic, the next Tab moves on, so the keyboard
+  can get past the map.
 - Arrow keys focus nearby visible nodes in the requested screen direction.
   Use the branch's +/− button to expand or collapse it; collapsing a branch that
   holds the selection selects the branch itself. Escape focuses the toolbar.
