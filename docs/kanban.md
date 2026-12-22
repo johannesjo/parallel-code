@@ -270,6 +270,32 @@ and reasoning level:
 Only Claude Code and Codex take a model here; Codex offers the models its own
 CLI lists.
 
+### Merging finished tasks
+
+**Finished tasks**, above the prompt box, lists each task Project chat follows
+as soon as it finishes a turn, the newest first, so you can merge without opening
+one task after another. The list doesn't wait for Project chat, and it survives a
+restart.
+
+- A row names the task and says where it stands and what it came to: the line its
+  agent published in its **TL;DR** or **Bottom line** card, else the start of its
+  last reply. Click the name to open the task.
+- Agents ask to finish once their work is committed and checked. The row then has
+  the button of the task's Finish card: **Merge**, **Merge when ready** while
+  checks run, or **Open Finish** when something needs your decision. A merge that
+  stops says why in the row. Other tasks with changes or a pull request offer
+  **Open Finish**. Only you merge; Project chat can't.
+- A task leaves the list when you merge or close it, send it a new prompt or
+  snooze it. **Hide** takes it off until it finishes another turn; the task stays
+  open.
+- A task whose pull request [moves on without
+  you](#following-pull-requests-to-the-merge), or that waits for its own subtasks,
+  is listed once that is over, or once it asks to finish. One that only ended in a
+  question isn't: Project chat puts the question to you.
+- The rows stand still while the pointer is over them, so a task that finishes
+  just then never puts another **Merge** under your click. The number in the
+  heading is always current.
+
 ### Task reports and what waits
 
 The app tells Project chat what happened to the tasks it started, so it can

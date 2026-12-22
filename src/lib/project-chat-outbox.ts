@@ -207,7 +207,7 @@ function eventLine(report: TaskReport, options: TaskReportsOptions): string {
         return answerLine(report, name, lane);
       if (report.question)
         return `${name}${lane} finished a turn with a question: ${quote(report.question)} Skip it if list_created_tasks no longer shows the task idle or its output shows the user answered. Otherwise put the question to the user, and do not answer it yourself.`;
-      return `${name}${lane} finished a turn and is idle, with no question pending: nothing to do unless it should still be working.`;
+      return `${name}${lane} finished a turn and is idle, with no question pending; the app shows the user its result: nothing to do unless it should still be working.`;
     case 'waiting':
       return `${name}${lane} is waiting for an answer from the user; suggest one to the user if you know it.${options.answerQuestions ? ' Never answer it yourself: it may ask for permission, and your message would only arrive after the user answers.' : ''}`;
     case 'review':
@@ -217,7 +217,7 @@ function eventLine(report: TaskReport, options: TaskReportsOptions): string {
     case 'exited':
       return `${name}${lane}: its agent exited. Tell the user if its work looks unfinished.`;
     case 'finish-request':
-      return `${name}${lane} asks to be finished; the user decides: nothing to do unless asked.`;
+      return `${name}${lane} asks to be finished; the app shows the user its result and a Merge button: nothing to do unless asked.`;
     case 'pr-ready':
       return `${name}${lane} can be merged now: its checks pass and no trusted reviewer is known to wait for a change. The app told the user, who merges it: nothing to do unless asked.`;
     case 'started':

@@ -873,6 +873,7 @@ export async function mergeTask(
   });
   // Merged by any route, e.g. the Finish dialog: the agent's request to finish is done,
   // and a saved one would keep offering Merge on a task that stays open.
+  hideFinishedTurn(taskId);
   if (store.tasks[taskId]?.finishRequest) setStore('tasks', taskId, 'finishRequest', undefined);
   const merged = `Merged “${task.name}” into ${mergeResult.main_branch} · +${mergeResult.lines_added} −${mergeResult.lines_removed}`;
   if (mergeResult.warning)
@@ -1017,6 +1018,12 @@ async function submitToAgent(
       { cause: err },
     );
   }
+}
+
+/** Takes the task off Project chat's list of finished tasks until it finishes another turn. */
+export function hideFinishedTurn(taskId: string): void {
+  if (store.tasks[taskId]?.finishedTurn)
+    setStore('tasks', taskId, 'finishedTurn', { hidden: true });
 }
 
 export async function sendPrompt(

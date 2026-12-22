@@ -20,6 +20,7 @@ import { restoreTaskVisit } from '../lib/task-visit';
 import { restoreTaskFinishItems } from '../lib/finish-items';
 import { restoreTaskSuggestions } from '../../electron/shared/task-suggestion';
 import { restoreFinishRequest } from '../../electron/shared/finish-request';
+import { restoreFinishedTurn } from '../lib/finished-turn';
 import { restoreReviewDismissed } from '../lib/review-summary';
 import type { PrBabysit } from '../lib/pr-babysit';
 import type { PrFollowUp } from '../lib/pr-feedback';
@@ -591,6 +592,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     lastVisit: task.lastVisit,
     finishItems: task.finishItems,
     finishRequest: task.finishRequest,
+    finishedTurn: task.finishedTurn,
     taskSuggestions: task.taskSuggestions,
     reviewDismissed: task.reviewDismissed,
     reviewModel: task.reviewModel,
@@ -1667,6 +1669,7 @@ export async function loadState(): Promise<void> {
           planHandoff: restorePlanHandoff(pt.planHandoff),
           finishItems: restoreTaskFinishItems(pt.finishItems),
           finishRequest: restoreFinishRequest(pt.finishRequest),
+          finishedTurn: restoreFinishedTurn(pt.finishedTurn),
           taskSuggestions: restoreTaskSuggestions(pt.taskSuggestions),
           reviewDismissed: restoreReviewDismissed(pt.reviewDismissed),
           reviewModel:
@@ -1857,6 +1860,7 @@ export async function loadState(): Promise<void> {
           planHandoff: restorePlanHandoff(pt.planHandoff),
           finishItems: restoreTaskFinishItems(pt.finishItems),
           finishRequest: restoreFinishRequest(pt.finishRequest),
+          finishedTurn: restoreFinishedTurn(pt.finishedTurn),
           taskSuggestions: restoreTaskSuggestions(pt.taskSuggestions),
           reviewDismissed: restoreReviewDismissed(pt.reviewDismissed),
           reviewModel:

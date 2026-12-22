@@ -626,6 +626,34 @@ describe('background verify persistence', () => {
     expect(JSON.parse(lastCall[1].json).tasks['task-1'].finishRequest).toEqual(finishRequest);
   });
 
+  it('keeps what a finished turn came to across a restart and drops a malformed one', async () => {
+    const def = agentDef();
+    const finishedTurn = { at: 5, result: 'Retries back off now.', asks: true, hidden: true };
+    mockInvoke.mockResolvedValueOnce(
+      stateWith(
+        {},
+        {
+          'task-1': { ...persistedTask(def), finishedTurn },
+          'task-2': {
+            ...persistedTask(def),
+            id: 'task-2',
+            branchName: 'task/task-2',
+            worktreePath: '/repo/.worktrees/task-2',
+            finishedTurn: { result: 'When was this?' },
+          },
+        },
+      ),
+    );
+    await loadState();
+    expect(store.tasks['task-1'].finishedTurn).toEqual(finishedTurn);
+    expect(store.tasks['task-2'].finishedTurn).toBeUndefined();
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[1].json).tasks['task-1'].finishedTurn).toEqual(finishedTurn);
+  });
+
   it.each([
     [false, false],
     [true, undefined],

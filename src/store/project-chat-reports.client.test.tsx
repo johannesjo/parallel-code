@@ -466,6 +466,124 @@ describe('the watcher', () => {
   });
 });
 
+describe('what a finished turn came to', () => {
+  const kept = () => store.tasks.owned?.finishedTurn;
+  const prompt = () => setStore('tasks', 'owned', 'lastInputAt', new Date().toISOString());
+  /** The task works, then stops in `state`. */
+  async function turn(state: CardTaskState = 'idle'): Promise<void> {
+    setCardStates({ owned: 'active' });
+    await vi.advanceTimersByTimeAsync(1000);
+    setCardStates({ owned: state });
+    await vi.advanceTimersByTimeAsync(1000);
+  }
+
+  beforeEach(() => {
+    // A top-level task sends no completion report.
+    setStore('tasks', 'owned', 'completion', undefined);
+  });
+
+  it('is kept with the task at once, as plain text of the agent’s reply', async () => {
+    Object.assign(lastMessage, {
+      text: '## Done\n\nRetries now **back off**, see `retry.ts`.',
+      isReply: true,
+    });
+    prompt();
+    await turn();
+    expect(kept()).toEqual({
+      at: expect.any(Number),
+      result: 'Retries now back off, see retry.ts.',
+    });
+  });
+
+  it('is the line the agent published for the user, where it did', async () => {
+    Object.assign(lastMessage, { text: 'I changed retry.ts and its tests.', isReply: true });
+    prompt();
+    await vi.advanceTimersByTimeAsync(1000);
+    setStore('tasks', 'owned', 'cards', {
+      'tl-dr': {
+        at: Date.now(),
+        values: { gist: { type: 'line', text: 'Retries back off now; ready to merge.' } },
+      },
+    });
+    await turn('ready');
+    expect(kept()?.result).toBe('Retries back off now; ready to merge.');
+  });
+
+  it('is kept when the turn ends on a Finish request, and notes a question', async () => {
+    Object.assign(lastMessage, {
+      text: 'Tags are per project.\n\nShould they be global?',
+      isReply: true,
+    });
+    prompt();
+    setCardStates({ owned: 'active' });
+    await vi.advanceTimersByTimeAsync(1000);
+    setStore(
+      produce((s) => {
+        s.tasks.owned.finishRequest = {
+          closes: [],
+          followUps: [],
+          userApproved: false,
+          headSha: 'abc1234',
+          requestedAt: Date.now(),
+        };
+      }),
+    );
+    setCardStates({ owned: 'ready' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept()).toMatchObject({ asks: true });
+    // The next turn's result replaces it whole.
+    Object.assign(lastMessage, { text: 'Tags are global.' });
+    await vi.advanceTimersByTimeAsync(1000);
+    prompt();
+    await turn('ready');
+    expect(kept()).toEqual({ at: expect.any(Number), result: 'Tags are global.' });
+  });
+
+  it('is not made up for an agent that only resumed after a restart', async () => {
+    Object.assign(lastMessage, { text: 'Retries back off now.', isReply: true });
+    // Nobody prompted it since the app started.
+    await turn();
+    expect(kept()).toBeUndefined();
+
+    const hidden = { at: Date.now(), result: 'Another turn’s result.', hidden: true as const };
+    setStore('tasks', 'owned', { finishedTurn: hidden });
+    await turn();
+    expect(kept()).toEqual(hidden);
+  });
+
+  it('follows an agent that goes on by itself only when it says something new', async () => {
+    Object.assign(lastMessage, { text: 'The tests still run.', isReply: true });
+    prompt();
+    await turn();
+    setStore('tasks', 'owned', 'finishedTurn', { hidden: true });
+    const first = kept();
+    await turn();
+    expect(kept()).toEqual(first);
+    Object.assign(lastMessage, { text: '', isReply: false });
+    await turn();
+    expect(kept()).toEqual(first);
+    Object.assign(lastMessage, { text: 'All tests pass.', isReply: true });
+    await turn();
+    expect(kept()).toEqual({ at: expect.any(Number), result: 'All tests pass.' });
+  });
+
+  it.each(['needs_input', 'error'] as const)('is not kept for a turn that stops on %s', (state) => {
+    prompt();
+    setCardStates({ owned: 'active' });
+    setCardStates({ owned: state });
+    expect(kept()).toBeUndefined();
+  });
+
+  it('is not kept for a task Project chat does not follow', async () => {
+    setStore('tasks', 'other', 'lastInputAt', new Date().toISOString());
+    setCardStates({ other: 'active' });
+    await vi.advanceTimersByTimeAsync(1000);
+    setCardStates({ other: 'idle' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(store.tasks.other?.finishedTurn).toBeUndefined();
+  });
+});
+
 describe('the staged batch', () => {
   beforeEach(async () => {
     setCardStates('owned', 'idle');
