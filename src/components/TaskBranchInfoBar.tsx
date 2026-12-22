@@ -64,7 +64,7 @@ const warningChipStyle: JSX.CSSProperties = {
 /** Red because a failed PR check is the kind of urgency the fill is reserved for. */
 const fixCiBtnStyle: JSX.CSSProperties = {
   background: theme.error,
-  color: '#fff',
+  color: theme.islandBg,
   border: 'none',
   'border-radius': 'var(--radius-xs)',
   ...rowChipBox,

@@ -6,6 +6,7 @@
  */
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
+import { colord } from 'colord';
 import { describe, it, expect } from 'vitest';
 import { checkThemeContrast } from './custom-theme';
 import type { CssVar } from './custom-theme';
@@ -86,6 +87,88 @@ describe('built-in theme contrast audit', () => {
         }
       }
       expect(warnings).toEqual([]);
+    });
+  }
+});
+
+type Rgba = { r: number; g: number; b: number; a: number };
+
+/** Paints one colour over an opaque one, as the translucent tints are. */
+function paint(top: Rgba, under: Rgba): Rgba {
+  const channel = (key: 'r' | 'g' | 'b') => top[key] * top.a + under[key] * (1 - top.a);
+  return { r: channel('r'), g: channel('g'), b: channel('b'), a: 1 };
+}
+
+/** The share a declaration in styles.css mixes in, so the test follows the stylesheet. */
+function shareIn(selector: string, property: string, mixed: CssVar): number {
+  const start = css.indexOf(`\n${selector} {`);
+  const body = css.slice(start, css.indexOf('}', start));
+  const share = new RegExp(`\\s${property}: color-mix\\(in srgb, var\\(${mixed}\\) (\\d+)%`).exec(
+    body,
+  );
+  if (start < 0 || !share) throw new Error(`${selector}: ${property} no longer mixes ${mixed}`);
+  return Number(share[1]) / 100;
+}
+
+describe('small text on the surfaces it sits on', () => {
+  const SURFACES: CssVar[] = [
+    '--island-bg',
+    '--task-container-bg',
+    '--task-panel-bg',
+    '--bg-elevated',
+  ];
+  // Contrast is the same both ways round, so this also covers badges and filled
+  // buttons, which put --island-bg on a status colour.
+  const TEXT: CssVar[] = [
+    '--fg-muted',
+    '--fg-subtle',
+    '--error',
+    '--warning',
+    '--success',
+    '--review',
+  ];
+  const trayTint = shareIn('.sidebar-attention-tray', 'background', '--warning');
+  const trayText = shareIn('.sidebar-attention-row > :not(.task-item-head)', '--fg-subtle', '--fg');
+
+  for (const [name, vars] of Object.entries(themes)) {
+    const colour = (value: string): Rgba => {
+      const reference = /^var\((--[\w-]+)\)$/.exec(value);
+      return reference ? of(reference[1] as CssVar) : colord(value).toRgb();
+    };
+    const of = (name: CssVar): Rgba => colour(vars[name] ?? '');
+    const tooFaint = (pairs: [string, Rgba, Rgba][]) =>
+      pairs
+        .map(([label, text, surface]) => [label, colord(text).contrast(colord(surface))] as const)
+        .filter(([, ratio]) => ratio < 4.5)
+        .map(([label, ratio]) => `${label} ${ratio.toFixed(2)}`);
+
+    it(`${name}: panels and dialogs`, () => {
+      const pairs = SURFACES.flatMap((surface) =>
+        TEXT.map((text): [string, Rgba, Rgba] => [`${text} on ${surface}`, of(text), of(surface)]),
+      );
+      expect(tooFaint(pairs)).toEqual([]);
+    });
+
+    it(`${name}: sidebar and its "Needs you" tray`, () => {
+      // The sidebar has no surface of its own, except in the Islands looks: it
+      // sits on the app background, where any stop of the gradient can be behind it.
+      const stops = name.startsWith('islands-')
+        ? [of('--island-bg')]
+        : (vars['--bg']?.match(/#[\da-f]{3,8}\b/gi) ?? []).map(colour);
+      expect(stops.length).toBeGreaterThan(0);
+      const [fg, muted, amber] = [of('--fg'), of('--fg-muted'), of('--warning')];
+      const secondary = paint({ ...fg, a: trayText }, muted);
+      const pairs = stops.flatMap((stop, i): [string, Rgba, Rgba][] => {
+        const tray = paint({ ...amber, a: trayTint }, stop);
+        const selected = paint(of('--bg-selected-subtle'), tray);
+        return [
+          [`--fg-subtle on stop ${i}`, of('--fg-subtle'), stop],
+          [`secondary text in the tray on stop ${i}`, secondary, tray],
+          [`--warning in the tray on stop ${i}`, amber, tray],
+          [`--warning on a selected row in the tray on stop ${i}`, amber, selected],
+        ];
+      });
+      expect(tooFaint(pairs)).toEqual([]);
     });
   }
 });
