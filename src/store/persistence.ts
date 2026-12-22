@@ -69,6 +69,11 @@ import {
   SP_FOCUS_SETTLE_MS,
   SP_MIN_FOCUS_CHOICES_MS,
 } from '../../electron/shared/super-productivity';
+import {
+  isSpGrouping,
+  type SpPlacement,
+  type SpTag,
+} from '../../electron/shared/super-productivity-blocks';
 import { parseAgentTourPayload } from '../../electron/shared/agent-tour';
 import {
   DEFAULT_BRIEF_MODEL,
@@ -393,14 +398,33 @@ function restoredCanvas(pt: PersistedTask): Pick<Task, 'canvasTabs' | 'canvasAct
 
 function restoreSuperProductivityLink(value: unknown): SuperProductivityLink | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { taskId, syncedTitle, groupTaskId, offToday } = value as Record<string, unknown>;
+  const { taskId, syncedTitle, groupTaskId, isPlannedBlock, offToday } = value as Record<
+    string,
+    unknown
+  >;
   if (!isValidSpId(taskId) || typeof syncedTitle !== 'string') return undefined;
   return {
     taskId,
     syncedTitle,
     ...(isValidSpId(groupTaskId) ? { groupTaskId } : {}),
+    ...(isValidSpId(groupTaskId) && isPlannedBlock === true ? { isPlannedBlock } : {}),
     ...(typeof offToday === 'boolean' ? { offToday } : {}),
   };
+}
+
+function restoreSpPlacement(value: unknown): SpPlacement | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { blockId, categoryTagId } = value as Record<string, unknown>;
+  return {
+    ...(isValidSpId(blockId) ? { blockId } : {}),
+    ...(isValidSpId(categoryTagId) ? { categoryTagId } : {}),
+  };
+}
+
+function restoreSpTag(value: unknown): SpTag | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { id, title } = value as Record<string, unknown>;
+  return isValidSpId(id) && typeof title === 'string' ? { id, title } : undefined;
 }
 
 function validBranch(value: unknown, exclude?: string): string | undefined {
@@ -494,6 +518,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     prUrl: task.prUrl,
     cloudSessionId: task.cloudSessionId,
     superProductivity: task.superProductivity,
+    superProductivityPlacement: task.superProductivityPlacement,
     savedInitialPrompt: task.savedInitialPrompt,
     savedSelectedAgentIndex: task.savedSelectedAgentIndex,
     savedAgentSessionIds: task.savedAgentSessionIds,
@@ -654,7 +679,14 @@ export async function saveState(): Promise<void> {
     // Always stored: a missing value marks an install that predates the tips.
     featureHintsEnabled: store.featureHintsEnabled,
     seenFeatureHints: store.seenFeatureHints.length > 0 ? [...store.seenFeatureHints] : undefined,
-    superProductivityGroupTasks: store.superProductivityGroupTasks || undefined,
+    superProductivityGrouping:
+      store.superProductivityGrouping !== 'off' ? store.superProductivityGrouping : undefined,
+    superProductivityPickBlock: store.superProductivityPickBlock || undefined,
+    superProductivityUnplannedTag: store.superProductivityUnplannedTag,
+    superProductivityCategoryTags:
+      store.superProductivityCategoryTags.length > 0
+        ? [...store.superProductivityCategoryTags]
+        : undefined,
     superProductivityMinFocusMs:
       store.superProductivityMinFocusMs !== SP_FOCUS_SETTLE_MS
         ? store.superProductivityMinFocusMs
@@ -895,7 +927,12 @@ interface LegacyPersistedState {
   terminals?: unknown;
   keybindingMigrationDismissed?: unknown;
   featureHintsEnabled?: unknown;
+  /** Before blocks, grouping was on or off; on meant by project. */
   superProductivityGroupTasks?: unknown;
+  superProductivityGrouping?: unknown;
+  superProductivityPickBlock?: unknown;
+  superProductivityUnplannedTag?: unknown;
+  superProductivityCategoryTags?: unknown;
   superProductivityMinFocusMs?: unknown;
   seenFeatureHints?: unknown;
   taskIdeas?: unknown;
@@ -1053,6 +1090,7 @@ export async function loadState(): Promise<void> {
     p.superProductivityGroupTaskId = isValidSpId(p.superProductivityGroupTaskId)
       ? p.superProductivityGroupTaskId
       : undefined;
+    p.superProductivityPickBlock = p.superProductivityPickBlock === false ? false : undefined;
     // Migrate defaultDirectMode -> defaultGitIsolation
     const legacy = p as Project & {
       defaultDirectMode?: boolean;
@@ -1439,7 +1477,16 @@ export async function loadState(): Promise<void> {
       s.seenFeatureHints = Array.isArray(raw.seenFeatureHints)
         ? raw.seenFeatureHints.filter(isFeatureHintId)
         : [];
-      s.superProductivityGroupTasks = raw.superProductivityGroupTasks === true;
+      s.superProductivityGrouping = isSpGrouping(raw.superProductivityGrouping)
+        ? raw.superProductivityGrouping
+        : raw.superProductivityGroupTasks === true
+          ? 'project'
+          : 'off';
+      s.superProductivityPickBlock = raw.superProductivityPickBlock === true;
+      s.superProductivityUnplannedTag = restoreSpTag(raw.superProductivityUnplannedTag);
+      s.superProductivityCategoryTags = Array.isArray(raw.superProductivityCategoryTags)
+        ? raw.superProductivityCategoryTags.flatMap((tag) => restoreSpTag(tag) ?? [])
+        : [];
       const rawMinFocus = raw.superProductivityMinFocusMs;
       s.superProductivityMinFocusMs =
         typeof rawMinFocus === 'number' && SP_MIN_FOCUS_CHOICES_MS.includes(rawMinFocus)
@@ -1539,6 +1586,7 @@ export async function loadState(): Promise<void> {
           prUrl: pt.prUrl,
           cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),
+          superProductivityPlacement: restoreSpPlacement(pt.superProductivityPlacement),
           savedInitialPrompt: pt.savedInitialPrompt,
           savedSelectedAgentIndex: validAgentIndex(pt.savedSelectedAgentIndex),
           savedPromptedAgentIndexes: validPromptedAgentIndexes(pt.savedPromptedAgentIndexes),
@@ -1714,6 +1762,7 @@ export async function loadState(): Promise<void> {
           prUrl: pt.prUrl,
           cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),
+          superProductivityPlacement: restoreSpPlacement(pt.superProductivityPlacement),
           savedInitialPrompt: pt.savedInitialPrompt,
           savedSelectedAgentIndex: validAgentIndex(pt.savedSelectedAgentIndex),
           savedPromptedAgentIndexes: validPromptedAgentIndexes(pt.savedPromptedAgentIndexes),

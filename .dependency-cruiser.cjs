@@ -11,10 +11,12 @@ module.exports = {
         path: '^src/',
         // End-to-end tests that drive main-process code into the renderer; never bundled:
         // the phone client against the real phone server, and recorded agent sessions
-        // through the hook pipeline into task status.
+        // through the hook pipeline into task status, and grouping by block through the
+        // real Super Productivity REST client.
         pathNot: [
           '^src/remote/live-updates\\.test\\.ts$',
           '^src/store/recorded-session-replay\\.test\\.ts$',
+          '^src/store/superProductivityBlocks\\.client\\.test\\.tsx$',
         ],
       },
       to: {

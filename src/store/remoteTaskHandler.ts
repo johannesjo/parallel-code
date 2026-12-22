@@ -37,6 +37,7 @@ import {
   sendPrompt,
   updateTaskNotes,
 } from './tasks';
+import { armSpCompletion } from './superProductivity';
 import { cloudHandoffForMobile, startCloudHandoffFromMobile } from './claude-cloud';
 import { getVerifyCommand } from './verification';
 import { getPrChecks } from './pr-checks-state';
@@ -426,6 +427,7 @@ async function handleCloseTask(req: CloseTaskRequest): Promise<void> {
         return;
       }
     }
+    armSpCompletion(req.taskId, { kind: 'closed' });
     await closeTask(req.taskId);
     // closeTask records backend failures on the task instead of throwing.
     const after = store.tasks[req.taskId];

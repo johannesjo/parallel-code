@@ -30,6 +30,12 @@ import type {
 } from '../ipc/types';
 import type { ChatPermissionMode, ChatSession } from '../../electron/shared/agent-chat-types';
 import type { AskCodeProvider } from '../../electron/shared/ask-code-models';
+import type {
+  SpBlockChoice,
+  SpGrouping,
+  SpPlacement,
+  SpTag,
+} from '../../electron/shared/super-productivity-blocks';
 import type { BriefModelId, TaskNameModelId } from '../../electron/shared/task-name-model';
 import type { CardDefinition, CardValues } from '../lib/cards';
 import type { VizPage } from '../viz/types';
@@ -255,8 +261,11 @@ export interface Project {
   /** Super Productivity project that tasks of this project are tracked in. */
   superProductivityProjectId?: string;
   /** Super Productivity task this project's tasks are created under while
-   *  grouping is on (see superProductivityGroupTasks). */
+   *  grouping is on (see superProductivityGrouping): the project's group, or its
+   *  Unplanned task. */
   superProductivityGroupTaskId?: string;
+  /** False keeps this project's prompts and block titles from the model that picks blocks. */
+  superProductivityPickBlock?: false;
 }
 
 /** The Kanban card a new task was started from; see src/store/kanban.ts. */
@@ -273,6 +282,8 @@ export interface SpNewTaskSource {
   taskId: string;
   title: string;
   projectId: string | null;
+  /** The block it is a subtask of, if any. */
+  parentId?: string;
 }
 
 /** The Super Productivity task a Parallel Code task tracks time on. */
@@ -280,8 +291,10 @@ export interface SuperProductivityLink {
   taskId: string;
   /** Last title both apps agreed on — the base for the three-way title sync. */
   syncedTitle: string;
-  /** The project's group task the linked task was created under, if any. */
+  /** The task the linked task is a subtask of, if any: the project's group task or a block. */
   groupTaskId?: string;
+  /** True when groupTaskId is a block the user planned, not a task Parallel Code made. */
+  isPlannedBlock?: boolean;
   /** Set while the task is set aside (minimized or snoozed) once that was
    *  handled: true when Parallel Code took it off Super Productivity's Today
    *  (and puts it back on restore), false when it wasn't there. */
@@ -427,6 +440,8 @@ export interface Task {
    *  Persisted: it is the only way back to that session after a restart. */
   cloudSessionId?: string;
   superProductivity?: SuperProductivityLink;
+  /** Where its Super Productivity task goes when grouping by block; unset until decided. */
+  superProductivityPlacement?: SpPlacement;
   /** Absolute return time for a timed snooze, retained across app restarts. */
   snoozedUntil?: number;
   /** Backgrounded until the PR checks stop pending, retained across app restarts. */
@@ -627,6 +642,8 @@ export interface PersistedTask {
   cloudSessionId?: unknown;
   /** Validated on load. */
   superProductivity?: unknown;
+  /** Validated on load. */
+  superProductivityPlacement?: unknown;
   savedInitialPrompt?: string;
   /** Absolute return time for a timed snooze, retained across app restarts. */
   snoozedUntil?: number;
@@ -809,7 +826,10 @@ export interface PersistedState {
   keybindingMigrationDismissed?: boolean;
   featureHintsEnabled?: boolean;
   seenFeatureHints?: FeatureHintId[];
-  superProductivityGroupTasks?: boolean;
+  superProductivityGrouping?: SpGrouping;
+  superProductivityPickBlock?: boolean;
+  superProductivityUnplannedTag?: SpTag;
+  superProductivityCategoryTags?: SpTag[];
   superProductivityMinFocusMs?: number;
   taskIdeas?: TaskIdea[];
   lastIdeaProjectId?: string | null;
@@ -1023,6 +1043,8 @@ export interface AppStore {
     githubPr?: import('../ipc/types').GitHubWorkItem;
     /** Set when the form was opened from a Super Productivity task. */
     superProductivity?: SpNewTaskSource;
+    /** The block to preselect: one the form was opened from, or a kept draft's choice. */
+    superProductivityBlock?: SpBlockChoice;
     /** Set when the form was opened from a Kanban card. */
     kanban?: KanbanNewTaskSource;
     /** Set when the form was opened from a board idea; the idea goes once the task exists. */
@@ -1068,9 +1090,15 @@ export interface AppStore {
   /** One-time feature tips; on for new installs, off for installs that predate them. */
   featureHintsEnabled: boolean;
   seenFeatureHints: FeatureHintId[];
-  /** Create Super Productivity tasks under one task per project, so its Today
-   *  shows one row per project. Off by default. */
-  superProductivityGroupTasks: boolean;
+  /** Create Super Productivity tasks under one task per project, or under the
+   *  blocks planned for today and one Unplanned task per project. Off by default. */
+  superProductivityGrouping: SpGrouping;
+  /** Ask the task-naming model which block a new task belongs to. Off by default. */
+  superProductivityPickBlock: boolean;
+  /** Marks Unplanned tasks over there; optional. */
+  superProductivityUnplannedTag: SpTag | undefined;
+  /** Kinds of work. With any picked, only tasks carrying one count as blocks. */
+  superProductivityCategoryTags: SpTag[];
   /** How long a task must have had focus, added up across visits, before it is
    *  added to Super Productivity (one of SP_MIN_FOCUS_CHOICES_MS). */
   superProductivityMinFocusMs: number;

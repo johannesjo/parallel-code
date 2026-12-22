@@ -106,7 +106,10 @@ export function structuralSnapshot(): string {
     coordinatorControlHintDismissed: store.coordinatorControlHintDismissed,
     featureHintsEnabled: store.featureHintsEnabled,
     seenFeatureHints: store.seenFeatureHints,
-    superProductivityGroupTasks: store.superProductivityGroupTasks,
+    superProductivityGrouping: store.superProductivityGrouping,
+    superProductivityPickBlock: store.superProductivityPickBlock,
+    superProductivityUnplannedTag: store.superProductivityUnplannedTag,
+    superProductivityCategoryTags: store.superProductivityCategoryTags,
     superProductivityMinFocusMs: store.superProductivityMinFocusMs,
     taskIdeas: store.taskIdeas,
     // A page's text never changes under its id (saveVisualization), so the id stands in for it.
@@ -193,6 +196,7 @@ export function structuralSnapshot(): string {
           landedMetadata: t.landedMetadata,
           controlledBy: t.controlledBy,
           superProductivity: t.superProductivity,
+          superProductivityPlacement: t.superProductivityPlacement,
           // Switching between chat and terminal, or between agents and shells,
           // writes only these.
           mainAgentView: t.mainAgentView,

@@ -7,6 +7,8 @@ const { mockStartRequest, mockUpdateTaskName, mockWarn } = vi.hoisted(() => ({
 }));
 
 vi.mock('../lib/model-request', () => ({ startModelRequest: mockStartRequest }));
+const { mockSort } = vi.hoisted(() => ({ mockSort: vi.fn() }));
+vi.mock('./superProductivity', () => ({ sortTaskIntoSpBlock: mockSort }));
 vi.mock('./tasks', () => ({ updateTaskName: mockUpdateTaskName }));
 vi.mock('../lib/log', () => ({ warn: mockWarn }));
 
@@ -20,6 +22,7 @@ function reply(text: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockSort.mockResolvedValue('');
   setStore('modelTaskNames', true);
   setStore('taskNameModel', 'haiku');
   setStore('tasks', {
@@ -60,6 +63,13 @@ describe('nameTaskWithModel', () => {
       }),
     );
     expect(mockUpdateTaskName).toHaveBeenCalledWith('t1', 'Haiku task naming');
+  });
+
+  it('takes the title from the request that picks the block instead of asking twice', async () => {
+    mockSort.mockResolvedValue('Fix sync crash');
+    await nameTaskWithModel('t1', 'prompt');
+    expect(mockStartRequest).not.toHaveBeenCalled();
+    expect(mockUpdateTaskName).toHaveBeenCalledWith('t1', 'Fix sync crash');
   });
 
   it('does nothing when the setting is off', async () => {

@@ -5,6 +5,7 @@ import { produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
 import { store, setStore } from './core';
 import type { Task } from './types';
+import type { SpTaskDetail } from '../../electron/shared/super-productivity';
 import { linkNewTaskToSp, startSpOpenListener } from './superProductivityOpen';
 import { dismissSpBanner, refreshSpConnection, spBanner } from './superProductivity';
 
@@ -20,6 +21,8 @@ const SP_TASK = {
   parentId: null,
   issueUrl: 'https://github.com/o/r/issues/7',
 };
+/** Replaces SP_TASK's fields for one test. */
+let spTaskExtra: Partial<SpTaskDetail> = {};
 
 describe('open a Super Productivity task in Parallel Code', () => {
   let pending: string | null;
@@ -28,6 +31,8 @@ describe('open a Super Productivity task in Parallel Code', () => {
 
   beforeEach(() => {
     pending = 'sp-1';
+    spTaskExtra = {};
+    setStore('superProductivityGrouping', 'off');
     listeners.clear();
     mockInvoke.mockReset();
     mockInvoke.mockImplementation(async (channel: string, args?: Record<string, unknown>) => {
@@ -38,7 +43,7 @@ describe('open a Super Productivity task in Parallel Code', () => {
       }
       if (channel === IPC.SuperProductivityGetTask) {
         return args?.taskId === 'sp-1'
-          ? { ok: true, value: SP_TASK }
+          ? { ok: true, value: { ...SP_TASK, ...spTaskExtra } }
           : { ok: false, reason: 'not_found' };
       }
       if (channel === IPC.SuperProductivityRenameTask) return { ok: true, value: null };
@@ -83,6 +88,27 @@ describe('open a Super Productivity task in Parallel Code', () => {
   afterEach(() => {
     stop?.();
     dismissSpBanner();
+  });
+
+  it('opens an empty form with the block chosen for a block', async () => {
+    setStore('superProductivityGrouping', 'block');
+    spTaskExtra = { hasSubTasks: true };
+    stop = startSpOpenListener();
+    await vi.waitFor(() => expect(store.showNewTaskPanel).toBe(true));
+    // No link to the block itself: merging the work must not finish the block.
+    expect(store.newTaskPrefillPrompt).toEqual({
+      prompt: '',
+      projectId: 'proj',
+      superProductivityBlock: 'sp-1',
+    });
+  });
+
+  it('still opens an imported issue as the task itself while grouping by block', async () => {
+    setStore('superProductivityGrouping', 'block');
+    spTaskExtra = { hasSubTasks: true, hasIssue: true };
+    stop = startSpOpenListener();
+    await vi.waitFor(() => expect(store.showNewTaskPanel).toBe(true));
+    expect(store.newTaskPrefillPrompt?.superProductivity?.taskId).toBe('sp-1');
   });
 
   it('pre-fills the New task form with title, notes, issue link and matched project', async () => {
