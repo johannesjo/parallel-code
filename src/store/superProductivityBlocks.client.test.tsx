@@ -385,6 +385,37 @@ describe('with tags and a model', () => {
   });
 });
 
+describe('when Super Productivity already tracks something', () => {
+  it('moves on from the block itself to a task started in it', async () => {
+    spTask('block', { dueDay: TODAY });
+    current = 'block';
+    addTask('a');
+    placeNewTaskInSp('a', 'block');
+    await focus('a');
+    expect(spBanner()).toBeNull();
+    expect(current).toBe(linkOf('a')?.taskId);
+  });
+
+  it("moves on from a block's own subtask, which starting the block starts", async () => {
+    spTask('block', { dueDay: TODAY });
+    spTask('by-hand', { parentId: 'block' });
+    current = 'by-hand';
+    addTask('a');
+    await focus('a');
+    expect(spBanner()).toBeNull();
+    expect(current).toBe(linkOf('a')?.taskId);
+  });
+
+  it('still asks before leaving a task outside the plan', async () => {
+    spTask('call', { projectId: 'sp-other', dueDay: TODAY });
+    current = 'call';
+    addTask('a');
+    await focus('a');
+    expect(spBanner()).toMatchObject({ taskId: 'a', reason: 'other_task' });
+    expect(current).toBe('call');
+  });
+});
+
 describe('lifetime', () => {
   it('finishes Unplanned once nothing in it is open and reopens it the same day', async () => {
     addTask('a');
