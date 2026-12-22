@@ -39,7 +39,8 @@
           "babysit": true
         },
         "projectChat": "project-1",
-        "waiting": 2
+        "waiting": 2,
+        "waitReason": "Project chat is working."
       }
     ]
   },

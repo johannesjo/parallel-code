@@ -786,14 +786,18 @@ export function startRemoteTaskHandlers(): () => void {
       if (!data || typeof data !== 'object') return;
       const req = data as RendererRequest & Record<string, unknown>;
       try {
-        const { projectId, text } = req;
+        const { projectId, text, onlyNow } = req;
         const project =
           typeof projectId === 'string'
             ? store.projects.find((p) => p.id === projectId)
             : undefined;
         if (!project || project.kind === 'document') throw new Error('Project not found');
         if (typeof text !== 'string' || !text.trim()) throw new Error('The message is empty');
-        reply(req.reqId, true, sendToProjectChatFromPhone(project.id, text));
+        reply(
+          req.reqId,
+          true,
+          sendToProjectChatFromPhone(project.id, text, { onlyNow: onlyNow === true }),
+        );
       } catch (err) {
         reply(req.reqId, false, undefined, errMessage(err));
       }

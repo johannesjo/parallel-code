@@ -1433,6 +1433,15 @@ it('hands a paired phone’s message to Project chat, for a code project only', 
   expect(store.projects[0]?.projectChatOutbox).toMatchObject([
     { kind: 'phone', text: 'How far is the login fix?' },
   ]);
+  // A phone that shows nothing of what waits gets the reason as a refusal.
+  vi.mocked(invoke).mockClear();
+  expect(
+    await phoneRequest(IPC.Remote_SendProjectChatRequest, {
+      projectId: 'project',
+      text: 'And the docs?',
+      onlyNow: true,
+    }),
+  ).toMatchObject({ ok: false, error: expect.stringMatching(/^Not sent\. .*not open/) });
 
   for (const payload of [
     { projectId: 'notes', text: 'Hi' },

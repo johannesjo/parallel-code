@@ -585,6 +585,174 @@ it('brings a scrolled reader back to the latest message when they interrupt and 
   expect(top()).toBe(700);
 });
 
+describe('messages the host queues for the agent', () => {
+  const add = vi.fn(async (_text: string): Promise<'sending' | 'waiting'> => 'sending');
+  const host = (waiting = '') => update({ hostQueue: { add, waiting } });
+  const status = (next: AgentChatState['status'], more: Partial<AgentChatState> = {}) =>
+    update({ state: { ...props.state, status: next, ...more } });
+  const say = async (text: string) => {
+    await update({ draft: text });
+    await act(() => enter());
+  };
+  const handed = () => add.mock.calls.map((call) => call[0]);
+  /** The message shown in the log until the agent's own copy arrives. */
+  const copy = () => container.querySelector('.chat-user-sending')?.textContent ?? '';
+  /** What the user is told above the prompt box. */
+  const line = () => container.querySelector('.chat-queue')?.textContent ?? '';
+  /** Leaves the next hand-over open until the returned function answers it. */
+  function pendingHandOver() {
+    let answer: (outcome: 'sending' | 'waiting') => void = () => {};
+    add.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    return (outcome: 'sending' | 'waiting') => act(() => answer(outcome));
+  }
+  beforeEach(() => host());
+
+  it('takes them at any time: mid-turn, after an error and while the chat is stopped', async () => {
+    for (const [now, error] of [
+      ['working', undefined],
+      ['ready', 'Usage limit reached'],
+      ['closed', undefined],
+      ['starting', undefined],
+    ] as const) {
+      await status(now, { error });
+      add.mockResolvedValueOnce('waiting');
+      await say(`Idea while ${now}`);
+      expect(handed().at(-1)).toBe(`Idea while ${now}`);
+      expect(composer().value).toBe('');
+    }
+    expect(send).not.toHaveBeenCalled();
+    // The host keeps the order, so nothing here can overtake what waits there.
+    await status('working');
+    await update({ draft: 'Next' });
+    expect(container.querySelector('.chat-interrupt')).toBeNull();
+    expect(button('Send message').disabled).toBe(false);
+  });
+
+  it('shows one as sending at once, until the agent has it', async () => {
+    const answer = pendingHandOver();
+    await say('Add a dark theme');
+    expect(copy()).toContain('Add a dark theme');
+    expect(line()).toBe('');
+    await answer('sending');
+    expect(copy()).toContain('Add a dark theme');
+    await status('working', { startedAt: 2 });
+    expect(copy()).toContain('Add a dark theme');
+    await status('working', {
+      items: [...props.state.items, { id: 'new', kind: 'user', text: 'Add a dark theme' }],
+    });
+    expect(copy()).toBe('');
+  });
+
+  it('leaves one that has to wait out of the log and says so above the prompt box', async () => {
+    await status('working');
+    const answer = pendingHandOver();
+    await say('And a light one');
+    expect(copy()).toBe('');
+    expect(line()).toBe('Sending…');
+    // The host says what waits before it answers.
+    await host('1 message waits. Project chat is working.');
+    expect(line()).toBe('1 message waits. Project chat is working.');
+    await answer('waiting');
+    expect(line()).toBe('1 message waits. Project chat is working.');
+    await host('');
+    expect(line()).toBe('');
+
+    // Idle, yet something only the host knows of holds it.
+    await status('ready');
+    add.mockResolvedValueOnce('waiting');
+    await say('Try blue');
+    expect(copy()).toBe('');
+
+    // Work the agent left running counts as busy as well.
+    await status('ready', { backgroundTasks: 1 });
+    const later = pendingHandOver();
+    await say('And green');
+    expect(copy()).toBe('');
+    await later('waiting');
+  });
+
+  it('keeps the order of messages sent in quick succession, and shows the first until it lands', async () => {
+    const first = pendingHandOver();
+    const second = pendingHandOver();
+    await say('One');
+    await say('Two');
+    expect(handed()).toEqual(['One']);
+    await first('sending');
+    expect(handed()).toEqual(['One', 'Two']);
+    await second('waiting');
+    expect(copy()).toContain('One');
+    expect(container.querySelectorAll('.chat-user-sending')).toHaveLength(1);
+    await status('working', {
+      startedAt: 2,
+      items: [...props.state.items, { id: 'one', kind: 'user', text: 'One' }],
+    });
+    expect(copy()).toBe('');
+  });
+
+  it('hands over the rest after the user has left the chat', async () => {
+    const first = pendingHandOver();
+    await say('One');
+    await say('Two');
+    dispose?.();
+    await first('sending');
+    expect(handed()).toEqual(['One', 'Two']);
+    mount();
+    await settle();
+    expect(line()).toBe('');
+    expect(add).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives one the host refuses back, or keeps it to retry beside a newer draft', async () => {
+    add.mockRejectedValueOnce(new Error('No connection'));
+    await say('Add a dark theme');
+    expect(composer().value).toBe('Add a dark theme');
+    expect(copy()).toBe('');
+    expect(container.querySelector('.chat-error')?.textContent).toContain('No connection');
+
+    let refuse: (err: Error) => void = () => {};
+    add.mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+    await status('working');
+    await act(() => enter());
+    await update({ draft: 'Next idea' });
+    await act(() => refuse(new Error('No connection')));
+    expect(composer().value).toBe('Next idea');
+    expect(line()).toContain('Queue paused');
+    expect(line()).toContain('Add a dark theme');
+    // The host takes it mid-turn as well.
+    add.mockResolvedValueOnce('waiting');
+    await act(() => button('Retry queued message').click());
+    expect(handed()).toEqual(['Add a dark theme', 'Add a dark theme', 'Add a dark theme']);
+    expect(line()).toBe('');
+  });
+
+  it('goes on once the connection is back', async () => {
+    const first = pendingHandOver();
+    await say('One');
+    await say('Two');
+    await update({ disabled: true });
+    await first('sending');
+    expect(handed()).toEqual(['One']);
+    expect(line()).toBe('Sending…');
+    await update({ disabled: false });
+    expect(handed()).toEqual(['One', 'Two']);
+  });
+
+  it('brings a scrolled reader back to the latest message', async () => {
+    const top = await scrolledBackMidTurn();
+    add.mockResolvedValueOnce('waiting');
+    await act(() => button('Send message').click());
+    expect(top()).toBe(700);
+  });
+
+  it('stops the turn without holding what waits', async () => {
+    await status('working');
+    await act(() => button('Stop response').click());
+    expect(props.onStop).toHaveBeenCalledOnce();
+    await say('Do this instead');
+    expect(handed()).toEqual(['Do this instead']);
+  });
+});
+
 it('retains a failed queued message and only retries on request', async () => {
   await update({ state: { ...props.state, status: 'working' } });
   await act(() => button('Queue message').click());

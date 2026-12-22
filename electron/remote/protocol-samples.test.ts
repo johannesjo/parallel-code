@@ -45,6 +45,7 @@ const agent: Required<RemoteAgent> = {
   pr,
   projectChat: 'project-1',
   waiting: 2,
+  waitReason: 'Project chat is working.',
 };
 
 const model: Required<ChatModel> = {

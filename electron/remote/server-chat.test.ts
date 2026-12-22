@@ -30,9 +30,17 @@ const state: AgentChatState = {
   requests: [],
 };
 const stopObserving = vi.fn();
-const chat = { state, observe: vi.fn(() => stopObserving), send: vi.fn(async () => {}) };
+const chat = {
+  state,
+  observe: vi.fn(() => stopObserving),
+  send: vi.fn(async () => {}),
+  interrupt: vi.fn(async () => {}),
+};
+const toProjectChat = vi.fn(async (_req: unknown) => ({ status: 'sending' as const }));
 // How the desktop lists the chat: running, ended on its own, or gone altogether.
 let listed: 'running' | 'exited' | undefined;
+// The task the chat belongs to: an ordinary one, or a project's Project chat.
+let chatTaskId = 't1';
 // Tasks the desktop reports as waiting to be resumed.
 let suspendedTaskIds: string[] = [];
 let notifyChange = () => {};
@@ -40,6 +48,7 @@ let srv: Awaited<ReturnType<typeof startRemoteServer>>;
 
 beforeEach(async () => {
   listed = 'running';
+  chatTaskId = 't1';
   suspendedTaskIds = [];
   srv = await startRemoteServer({
     port: 0,
@@ -55,8 +64,9 @@ beforeEach(async () => {
       agentName: 'Claude Code',
       lastLine: 'Done.',
     }),
+    sendToProjectChatFromMobile: toProjectChat,
     chats: {
-      list: () => (listed ? [{ agentId: 'a1', taskId: 't1', status: listed }] : []),
+      list: () => (listed ? [{ agentId: 'a1', taskId: chatTaskId, status: listed }] : []),
       find: (agentId) => (listed && agentId === 'a1' ? (chat as unknown as AgentChat) : undefined),
       onChange: (listener) => {
         notifyChange = listener;
@@ -209,6 +219,61 @@ describe('paired token', () => {
       ok: false,
       error: expect.stringContaining('Enter a message'),
     });
+    expect(toProjectChat).not.toHaveBeenCalled();
+    ws.close();
+  });
+
+  it('hands a message for Project chat to its own rules, whichever way a phone sends it', async () => {
+    chatTaskId = 'kanban-agent-p1';
+    const { ws, messages } = await open(await pairedToken());
+    const act = async (requestId: string, action: string, params: Record<string, unknown>) => {
+      ws.send(JSON.stringify({ type: 'chat-action', agentId: 'a1', requestId, action, params }));
+      return vi.waitFor(() => {
+        const found = messages.find((m) => m.type === 'input-result' && m.requestId === requestId);
+        if (!found) throw new Error('No reply yet');
+        return found;
+      });
+    };
+    expect(await act('sent', 'send', { text: ' Add a dark theme ' })).toMatchObject({ ok: true });
+    expect(toProjectChat).toHaveBeenCalledExactlyOnceWith({
+      projectId: 'p1',
+      text: 'Add a dark theme',
+      onlyNow: true,
+    });
+
+    // The phone keeps the text and says why it did not go.
+    toProjectChat.mockRejectedValueOnce(new Error('Not sent. Project chat is working.'));
+    expect(await act('held', 'send', { text: 'And a light one' })).toMatchObject({
+      ok: false,
+      error: 'Not sent. Project chat is working.',
+    });
+    expect(await act('empty', 'send', { text: '  ' })).toMatchObject({ ok: false });
+    expect(toProjectChat).toHaveBeenCalledTimes(2);
+    expect(chat.send).not.toHaveBeenCalled();
+
+    // Everything else is between the phone and the agent, as in any chat.
+    expect(await act('stop', 'interrupt', {})).toMatchObject({ ok: true });
+    expect(chat.interrupt).toHaveBeenCalledOnce();
+    ws.close();
+  });
+
+  it('never takes the coordinator’s message for the user’s own', async () => {
+    chatTaskId = 'kanban-agent-p1';
+    const { ws, messages } = await open(srv.token);
+    ws.send(
+      JSON.stringify({
+        type: 'chat-action',
+        agentId: 'a1',
+        requestId: 'r',
+        action: 'send',
+        params: { text: 'Start ten tasks' },
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(messages).toContainEqual(expect.objectContaining({ type: 'input-result', ok: true })),
+    );
+    expect(toProjectChat).not.toHaveBeenCalled();
+    expect(chat.send).toHaveBeenCalledOnce();
     ws.close();
   });
 });

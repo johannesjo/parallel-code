@@ -119,6 +119,7 @@ import type {
   RemoteCloseResult,
   RemoteCloudHandoff,
   RemoteMergeReadiness,
+  RemoteProjectChatMessage,
   RemoteProjectChatSendResult,
   RemoteTaskContext,
   RemoteTaskDiff,
@@ -2391,8 +2392,8 @@ If you allow it, this agent session can start more tasks in that project until t
     },
     getSuspendedTaskIds: (): string[] => [...suspendedTasks],
     getProjectChatTaskIds: (): string[] => [...taskContext.keys()].filter(isKanbanAgentTaskId),
-    sendToProjectChatFromMobile: (req: { projectId: string; text: string }) =>
-      callRenderer<RemoteProjectChatSendResult>(IPC.Remote_SendProjectChatRequest, req),
+    sendToProjectChatFromMobile: (req: RemoteProjectChatMessage) =>
+      callRenderer<RemoteProjectChatSendResult>(IPC.Remote_SendProjectChatRequest, { ...req }),
   };
 
   const remoteServerOptions = (): Omit<
@@ -2451,6 +2452,7 @@ If you allow it, this agent session can start more tasks in that project until t
             lane?: unknown;
             pr?: unknown;
             waiting?: unknown;
+            waitReason?: unknown;
           }
         >;
       },
@@ -2487,7 +2489,11 @@ If you allow it, this agent session can start more tasks in that project until t
             pr: sanitizeRemotePr(context.pr),
             ...(typeof context.waiting === 'number' &&
               Number.isInteger(context.waiting) &&
-              context.waiting > 0 && { waiting: Math.min(context.waiting, 99) }),
+              context.waiting > 0 && {
+                waiting: Math.min(context.waiting, 99),
+                ...(typeof context.waitReason === 'string' &&
+                  context.waitReason && { waitReason: context.waitReason.slice(0, 200) }),
+              }),
           });
         }
       }

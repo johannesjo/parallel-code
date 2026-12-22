@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { fireAndForget } from '../lib/ipc';
 import { applyAgentHookEvent } from './agentHookStatus';
-import { setStore } from './core';
+import { setStore, store } from './core';
 import {
   extraPrWatchId,
   getTaskExtraPrs,
@@ -360,9 +360,50 @@ it('describes each project’s Project chat for the phone, apart from the board'
     projectIcon: 'rocket',
     agentName: 'Claude',
     waiting: 1,
+    waitReason: expect.stringContaining('Project chat is not open on your computer.'),
   });
   // Not on the board, so it has no lane.
   expect(contexts['kanban-agent-project'].lane).toBeUndefined();
+});
+
+it('previews the last line Project chat wrote when it runs as a native chat', () => {
+  const chatId = 'kanban-agent-project';
+  setStore('projects', [{ id: 'project', name: 'App', path: '/tmp', color: '#fff' }]);
+  setStore('tasks', chatId, {
+    id: chatId,
+    name: 'App',
+    projectId: 'project',
+    branchName: '',
+    worktreePath: '/tmp',
+    agentIds: [chatId],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: 'Plan the release',
+    promptHistory: [{ text: 'Plan the release', sentAt: Date.now() }],
+    gitIsolation: 'none',
+    mainAgentView: 'chat',
+  });
+  setStore('agents', chatId, {
+    ...store.agents.agent,
+    id: chatId,
+    taskId: chatId,
+    def: { ...store.agents.agent.def, id: 'claude-code' },
+    chatState: {
+      status: 'ready',
+      requests: [],
+      items: [
+        { id: '1', kind: 'user', text: 'Plan the release' },
+        { id: '2', kind: 'assistant', text: 'Two tasks are left.\n\nThe docs go first.' },
+      ],
+    },
+  });
+  // A native chat writes nothing to a terminal; an earlier terminal's output is stale.
+  markAgentOutput(chatId, new TextEncoder().encode('old terminal line\r\n'), chatId);
+  stop = startRemoteStatusSync();
+  const { contexts } = vi.mocked(fireAndForget).mock.lastCall?.[1] as {
+    contexts: Record<string, { lastLine: string }>;
+  };
+  expect(contexts[chatId].lastLine).toBe('The docs go first.');
 });
 
 it('lists a Project chat on the phone only while it is in use', () => {
