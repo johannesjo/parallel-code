@@ -137,6 +137,17 @@ export function ChatDetail(props: {
               onActions={() => {}}
               onOpenFile={openFile}
               canOpenFile={canOpenFile}
+              empty={
+                viewOnly()
+                  ? {
+                      title: 'No messages yet',
+                      text: 'Messages show here once the conversation starts.',
+                    }
+                  : {
+                      title: 'What would you like to work on?',
+                      text: 'Describe a change or ask about the code.',
+                    }
+              }
             />
           )}
         </Show>

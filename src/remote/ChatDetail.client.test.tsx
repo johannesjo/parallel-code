@@ -179,6 +179,17 @@ it('shows a phone that may only watch what is asked, and leads it to pairing', a
   expect(sendChatAction).not.toHaveBeenCalled();
 });
 
+it('invites only to what a phone can do in an empty chat', async () => {
+  const empty = () => container.querySelector('.chat-empty')?.textContent;
+  await mount('a1', { ...frame, items: [] });
+  expect(empty()).toContain('What would you like to work on?');
+  expect(empty()).not.toMatch(/@|drop|paste/);
+  dispose();
+  control.viewOnly = true;
+  await mount('a1', { ...frame, items: [] });
+  expect(empty()).toContain('No messages yet');
+});
+
 it('keeps the answers on a paired phone while it reconnects', async () => {
   control.canControl = false;
   await mount('a1', waiting);

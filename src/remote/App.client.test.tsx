@@ -182,6 +182,16 @@ it('returns to the chat that asked for pairing once the phone is paired', async 
   expect(chat()?.textContent).toBe('a1');
 });
 
+it('does not call a task stopped before the computer has answered', () => {
+  localStorage.setItem('parallel-code-paired-token', 'remembered');
+  window.history.replaceState({}, '', '/#task=closed');
+  mount();
+  expect(host.textContent).toContain('Waiting for your computer');
+  expect(host.textContent).not.toContain('Task is not running');
+  Socket.current.authenticate();
+  expect(host.textContent).toContain('Task is not running');
+});
+
 describe('Finish from a board card', () => {
   it('opens the task on Finish once, and plainly when opened again', () => {
     localStorage.setItem('parallel-code-paired-token', 'remembered');

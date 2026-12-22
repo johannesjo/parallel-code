@@ -272,6 +272,10 @@ describe('pairing', () => {
     const res = await req('POST', '/api/pair/verify', mobileToken, { pin: '000000' });
     // A random wrong guess; if it happened to match, the test PIN space is 1e6.
     expect([401]).toContain(res.status);
+    // Phones show this text as it is.
+    expect(await res.json()).toEqual({
+      error: 'That code is wrong or has expired. Check Connect phone on your computer.',
+    });
   });
 
   it('rejects a non-6-digit PIN with 400', async () => {

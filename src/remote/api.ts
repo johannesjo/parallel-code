@@ -31,6 +31,9 @@ async function request<T>(
       ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+  }).catch(() => {
+    // Without an answer the browser only says "Failed to fetch".
+    throw new ApiError('Cannot reach your computer', 0);
   });
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;

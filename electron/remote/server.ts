@@ -1976,7 +1976,10 @@ export function startRemoteServer(opts: {
                   'Could not remember this device. Try a new code or uncheck Keep this device authenticated.',
               });
             }
-            if (!outcome.ok) return jsonEnd(401, { error: 'invalid or expired code' });
+            if (!outcome.ok)
+              return jsonEnd(401, {
+                error: 'That code is wrong or has expired. Check Connect phone on your computer.',
+              });
             jsonEnd(201, { token: outcome.token });
           })
           .catch(() => jsonEnd(400, { error: 'bad request' }));
