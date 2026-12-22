@@ -180,7 +180,7 @@ section below gives the reasons.
    agents; opens files in the configured editor. No Slack, Linear, Jira or GitLab.
 10. **Phone and remote:**
     - QR pairing and a phone web UI over Wi-Fi or Tailscale that follows, answers
-      and starts tasks. A sideloaded Android app (not in the Play Store) adds
+      and starts tasks. An Android app, on Google Play since October 2026, adds
       notifications, a widget, voice input, each task's diff and PR checks, a "Fix
       CI" prompt from failed checks, and several linked computers.
     - Web push for "needs input" needs HTTPS, for example Tailscale Serve.
