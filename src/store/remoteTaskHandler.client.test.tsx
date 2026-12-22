@@ -12,6 +12,7 @@ import { finishRequest } from './finish-request-state';
 import { dismissFinishRequest } from './finish-requests';
 import { visualizationOffer } from './visualization-offers';
 import { projectChatDecision, resetProjectChatDecisions } from './project-chat-decision';
+import { taskReportsText } from '../lib/project-chat-outbox';
 import { projectSetupText } from '../lib/project-setup';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
@@ -478,7 +479,8 @@ it('starts or proposes Project chat’s task with the model asked for, and never
     exitCode: null,
   });
   const chat = 'kanban-agent-project';
-  setStore('tasks', chat, { ...task, id: chat, taskSuggestions: [] });
+  const lastPrompt = 'Fix the login flow with the small model';
+  setStore('tasks', chat, { ...task, id: chat, taskSuggestions: [], lastPrompt });
   vi.mocked(invoke).mockImplementation(async (channel: string) => {
     if (channel === IPC.GetGitignoredDirs) return [];
     if (channel === IPC.CreateTask)
@@ -525,6 +527,66 @@ it('starts or proposes Project chat’s task with the model asked for, and never
   ]);
 });
 
+it('holds back what Project chat adds after a report, until the user tells it to start', async () => {
+  setStore('projects', [
+    { id: 'project', name: 'Project', path: '/tmp/project', color: '', defaultBaseBranch: 'main' },
+  ]);
+  setStore('agents', 'agent', {
+    id: 'agent',
+    taskId: 'task',
+    def: { id: 'claude', name: 'Claude', command: 'claude', args: [], resume_args: [] },
+    status: 'running',
+  } as unknown as Agent);
+  const chat = 'kanban-agent-project';
+  const report = { key: 'task:a', taskId: 'a', name: 'Docs', event: 'failed', at: '' } as const;
+  const lastPrompt = taskReportsText([report]);
+  setStore('tasks', chat, { ...task, id: chat, taskSuggestions: [], lastPrompt });
+  const created: unknown[] = [];
+  vi.mocked(invoke).mockImplementation(async (channel: string, args?: unknown) => {
+    if (channel === IPC.GetGitignoredDirs) return [];
+    if (channel === IPC.CreateTask) {
+      created.push(args);
+      return { id: 'fixed', branch_name: 'task/fix', worktree_path: '/tmp/fix' };
+    }
+    return undefined;
+  });
+  const create = (requestId: string, work: Record<string, unknown>) => {
+    vi.mocked(invoke).mockClear();
+    return phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
+      creatorTaskId: chat,
+      name: 'Fix the docs build',
+      requestId,
+      launchId: `launch-${requestId}`,
+      ...work,
+    });
+  };
+
+  expect(await create('r1', { prompt: 'Fix the docs build.' })).toMatchObject({
+    ok: true,
+    data: { proposal: { status: 'awaiting_approval' } },
+  });
+  expect(created).toHaveLength(0);
+
+  setStore('tasks', chat, 'lastPrompt', 'ok, start that one');
+  expect(await create('r2', {})).toMatchObject({ ok: true, data: { taskId: 'fixed' } });
+  expect(created).toHaveLength(1);
+  expect(store.tasks.fixed).toMatchObject({
+    name: 'Fix the docs build',
+    initialPrompt: 'Fix the docs build.',
+    createdByTaskId: chat,
+  });
+  expect(store.tasks[chat]?.taskSuggestions).toMatchObject([
+    { status: 'started', startedTaskId: 'fixed' },
+  ]);
+
+  // Nothing waits under that name any more, and there is no prompt to start a new task with.
+  expect(await create('r3', {})).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('No single proposal named “Fix the docs build” waits'),
+  });
+  expect(created).toHaveLength(1);
+});
+
 it('changes the model on a waiting card instead of starting its task beside it', async () => {
   setStore('projects', [{ id: 'project', name: 'Project', path: '/tmp/project', color: '' }]);
   setStore('agents', 'agent', {
@@ -542,7 +604,8 @@ it('changes the model on a waiting card instead of starting its task beside it',
   });
   vi.mocked(invoke).mockClear();
 
-  // Confirming was turned off meanwhile, so the main process asks for a start.
+  // Also where confirming is off, as the user has yet to answer the card.
+  setStore('projects', 0, 'projectChat', { confirmTasks: false });
   const reply = await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
     ...work,
     model: 'haiku',

@@ -372,7 +372,7 @@ it('offers to approve tasks first after Project chat started one on its own', as
   startedByChat();
   expect(host.textContent).toContain('Project chat started “Fix login” on its own.');
   vi.mocked(invoke).mockResolvedValueOnce(undefined);
-  button('Approve tasks before they start?').click();
+  button('Approve tasks you didn’t ask for?').click();
   // The main process applies the policy before the setting shows.
   expect(vi.mocked(invoke)).toHaveBeenCalledWith(
     expect.anything(),
@@ -391,7 +391,7 @@ it('hides the approve-first offer for the project once dismissed', () => {
   });
   dispose = render(() => <ProjectChatTray projectId="proj" />, host);
   startedByChat();
-  button('Hide “Approve tasks before they start?” for this project').click();
+  button('Hide “Approve tasks you didn’t ask for?” for this project').click();
   expect(store.projects[0]?.projectChat).toEqual({
     confirmTasks: false,
     confirmTasksHintHidden: true,
@@ -419,6 +419,23 @@ it('does not offer approving first for a task open before the tray, or started w
     createdByTaskId: 'kanban-agent-proj',
   } as unknown as Task);
   setStore('projects', 0, { projectChat: { confirmTasks: false } });
+  expect(host.querySelector('section')).toBeNull();
+});
+
+it('does not offer approving first for a task the user’s own message asked for', () => {
+  setStore('projects', 0, {
+    projectChatOutbox: undefined,
+    projectChatReports: undefined,
+    projectChat: { confirmTasks: false },
+  });
+  setStore('tasks', 'kanban-agent-proj', {
+    id: 'kanban-agent-proj',
+    projectId: 'proj',
+    agentIds: [],
+    lastPrompt: 'Fix the login',
+  } as unknown as Task);
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  startedByChat();
   expect(host.querySelector('section')).toBeNull();
 });
 

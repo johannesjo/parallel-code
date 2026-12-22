@@ -33,9 +33,11 @@ import { validateBranchName } from './validation.js';
 import { isSessionId } from '../shared/session-record.js';
 import type { CreatedTaskDetail } from '../shared/created-tasks.js';
 import {
+  line,
   parseTaskProposalInput,
   parseTaskProposalResult,
   parseWaitingTaskProposals,
+  TASK_SUGGESTION_LIMITS,
 } from '../shared/task-suggestion.js';
 import {
   clampIndependentTasksPerCreator,
@@ -141,15 +143,22 @@ interface CreatedIndependentTask {
   relation: 'independent';
 }
 
-/** Project chat's create_task held for the user, who confirms tasks before they start. */
+/** Project chat's create_task held as a card for the user to start. */
 type ProposedTask = TaskProposalResult & { relation: 'independent'; message: string };
 
-const PROPOSAL_MESSAGES: Record<TaskProposalResult['status'], string> = {
-  awaiting_approval:
-    'Not started: it waits as a proposal, and only the user starts it. Its card shows the model and effort in this result, or the agent’s own without them. Do not create it again, except to change those, or do the work yourself; list_created_tasks shows it until they answer, and as a task once started.',
-  started: 'The user started it as a task; list_created_tasks shows it.',
-  dismissed: 'The user dismissed this proposal. Do not create it again unless they ask.',
-};
+/** `clickOnly` says why the user's word in chat does not start a waiting proposal, if so. */
+function proposedTask(result: TaskProposalResult, clickOnly?: string): ProposedTask {
+  const messages: Record<TaskProposalResult['status'], string> = {
+    awaiting_approval: `Not started: it waits as a proposal card, with the model and effort in this result or else the agent’s own. ${
+      clickOnly
+        ? `Only the user starts it, on that card, because ${clickOnly}.`
+        : 'The user starts it there, or tells you to: then call create_task again with its exact name and a new requestId, and leave prompt out.'
+    } Until then do not do its work yourself, and create it again only to change its model or effort, with propose: true. list_created_tasks shows it until they answer, and as a task once started.`,
+    started: 'It was started as a task; list_created_tasks shows it.',
+    dismissed: 'The user dismissed this proposal. Do not create it again unless they ask.',
+  };
+  return { ...result, relation: 'independent', message: messages[result.status] };
+}
 
 /** A failed or timed-out teardown script still removes the worktree; the warning says so. */
 interface CloseParentResult {
@@ -724,7 +733,8 @@ export class DelegationService {
 
   /**
    * A top-level task the creator neither supervises nor integrates; the user reviews it.
-   * Project chat's waits as a proposal instead while the user confirms tasks first.
+   * Project chat's may wait as a proposal instead: here for what holds whoever asked for
+   * it, and in the renderer when it was not the user.
    */
   private createIndependent(
     creatorTaskId: string,
@@ -750,18 +760,29 @@ export class DelegationService {
       throw new DelegationError('Only Project chat starts tasks from cards on KANBAN.md');
     if (card !== undefined && /[\r\n]/.test(card))
       throw new DelegationError('card must be one line: the title of a card on KANBAN.md');
+    const isProjectChat = isKanbanAgentTaskId(creatorTaskId);
     const model = modelWish(params.model, 'model');
     const effort = modelWish(params.effort, 'effort');
-    if ((model ?? effort) !== undefined && !isKanbanAgentTaskId(creatorTaskId))
+    if ((model ?? effort) !== undefined && !isProjectChat)
       throw new DelegationError('Only Project chat chooses a model or effort for its tasks');
+    if (params.propose !== undefined && typeof params.propose !== 'boolean')
+      throw new DelegationError('propose must be true or false');
+    if (params.propose && !isProjectChat)
+      throw new DelegationError('Only Project chat proposes tasks through create_task');
     let name = text(params.name, 'name');
-    let prompt = text(params.prompt, 'prompt', MAX_PROMPT_BYTES);
-    if (Buffer.byteLength(prompt) > MAX_PROMPT_BYTES) throw new DelegationError('Prompt too large');
-    if (isKanbanAgentTaskId(creatorTaskId)) {
+    // Project chat starts a proposal still waiting by its name alone; an empty prompt means none.
+    let prompt =
+      isProjectChat && (params.prompt === undefined || params.prompt === '')
+        ? undefined
+        : text(params.prompt, 'prompt', MAX_PROMPT_BYTES);
+    if (prompt !== undefined && Buffer.byteLength(prompt) > MAX_PROMPT_BYTES)
+      throw new DelegationError('Prompt too large');
+    if (isProjectChat) {
       // Project chat's request may wait as a proposal card, so it meets the card's rules
-      // either way: whether the user confirms tasks never decides whether it fails.
+      // either way: whether it waits never decides whether it fails.
       try {
-        ({ title: name, prompt } = parseTaskProposalInput({ name, prompt, card }));
+        if (prompt === undefined) name = line(name, 'name', TASK_SUGGESTION_LIMITS.title);
+        else ({ title: name, prompt } = parseTaskProposalInput({ name, prompt, card }));
       } catch (error) {
         throw new DelegationError(error instanceof Error ? error.message : String(error));
       }
@@ -769,7 +790,7 @@ export class DelegationService {
     const request = {
       creatorTaskId,
       name,
-      prompt,
+      ...(prompt !== undefined && { prompt }),
       ...(card !== undefined && { card }),
       ...(target && { projectId: target.projectId }),
       ...(model !== undefined && { model }),
@@ -786,17 +807,28 @@ export class DelegationService {
     // The same task again from a retry under a new request ID; see crossProjectLaunches.
     const launched = target && this.crossProjectLaunches.get(payload);
     if (launched) return launched.promise;
-    // A request proposed once stays a proposal, even after the user turns confirming off.
     // Confirming is on until the renderer's policy says off, so a missing policy fails safe.
-    const confirmEach =
-      isKanbanAgentTaskId(creatorTaskId) &&
+    const confirms =
+      isProjectChat &&
       this.policies.get(this.requireTask(creatorTaskId).projectId)?.confirmTasks !== false;
-    // A proposal card names the project it starts in, so it confirms another project's
-    // task too; the session-wide dialog below is for agents that start tasks directly.
-    if (this.proposalRequests.has(key) || confirmEach)
-      return this.propose(key, payload, { action: 'propose', ...request, requestId });
     const open = this.openCreatedBy(creatorTaskId);
-    if (open >= this.maxIndependentPerCreator)
+    const full = open >= this.maxIndependentPerCreator;
+    // Why it takes the user's own click, even for a task they asked for in chat. The card
+    // names the other project, so starting it there confirms that too; the session-wide
+    // dialog below is for agents that start tasks directly, and shows the prompt.
+    const clickOnly = target
+      ? 'it is in another project'
+      : confirms && full
+        ? `${open} tasks you created are still open, the most you may keep open`
+        : undefined;
+    // A request proposed once stays a proposal, even after the user turns confirming off.
+    if (
+      this.proposalRequests.has(key) ||
+      params.propose ||
+      (clickOnly && (confirms || prompt === undefined))
+    )
+      return this.propose(key, payload, { action: 'propose', ...request, requestId }, clickOnly);
+    if (full)
       throw new DelegationError(
         `Independent task limit reached: ${open} independent tasks created by this task are still open, and each task may keep ${this.maxIndependentPerCreator} open. Close or merge one of them in the sidebar, or raise the limit in Settings > Agents`,
       );
@@ -815,15 +847,17 @@ export class DelegationService {
     // shortcut: with confirming turned off, a request whose task already waits on a card for
     // another project asks the dialog before the renderer answers with that card; ask the
     // renderer first if that rare double confirmation ever matters.
+    // Always with a prompt to show: a request without one waits on its card, above.
     const allowed = target
-      ? this.allowCrossProjectCreate(caller, target, { name, prompt })
+      ? this.allowCrossProjectCreate(caller, target, { name, prompt: prompt ?? '' })
       : Promise.resolve();
     const promise = allowed
       .then(() => this.options.createIndependent({ ...request, requestId, launchId }))
       .then((created): CreatedIndependentTask | ProposedTask => {
         if (!('taskId' in created)) {
-          // Already on a card, from before a restart or under another request: the user's
-          // answer stands, and a retry asks where the card stands, as for any proposal.
+          // It waits on a card: a new one, for a task the user did not ask for, or one from
+          // before a restart or another request, whose answer stands. A retry asks where
+          // the card stands, as for any proposal.
           this.openIndependent.delete(key);
           this.independentRequests.delete(key);
           this.proposalRequests.set(key, payload);
@@ -833,7 +867,7 @@ export class DelegationService {
           } catch (error) {
             throw new DelegationError(error instanceof Error ? error.message : String(error));
           }
-          return { ...result, relation: 'independent', message: PROPOSAL_MESSAGES[result.status] };
+          return proposedTask(result, clickOnly);
         }
         const { taskId } = created;
         // A task closed before its launch resolved never comes back to free the slot.
@@ -929,6 +963,7 @@ export class DelegationService {
     key: string,
     payload: string,
     request: Extract<TaskProposalRequest, { action: 'propose' }>,
+    clickOnly?: string,
   ): Promise<ProposedTask> {
     const previous = this.proposalRequests.get(key);
     if (previous !== undefined && previous !== payload)
@@ -943,7 +978,7 @@ export class DelegationService {
       if (previous === undefined) this.proposalRequests.delete(key);
       throw new DelegationError(error instanceof Error ? error.message : String(error));
     }
-    return { ...result, relation: 'independent', message: PROPOSAL_MESSAGES[result.status] };
+    return proposedTask(result, clickOnly);
   }
 
   /**

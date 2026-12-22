@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, on, Show, untrack, type Accessor } from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
 import { projectChatSettingOn, type ProjectChatSetting } from '../lib/project-chat';
+import { isUsersMessage } from '../lib/project-chat-app-messages';
 import {
   changeProjectChatConfirmTasks,
   projectChatSettings,
@@ -108,11 +109,17 @@ function cardInHand(projectId: string): boolean {
   );
 }
 
+/** Whether the user's own message is what Project chat acts on, so a task it starts now is theirs. */
+function askedByUser(projectId: string): boolean {
+  return isUsersMessage(store.tasks[kanbanAgentTaskId(projectId)]?.lastPrompt ?? '');
+}
+
 /**
  * The task Project chat started on its own while the tray was mounted, for the
- * confirm offer: one that appeared while confirming was off. Tasks open before
- * the tray mounted are not counted, so an old task, or one the user approved
- * from a card before turning confirming off, never raises it.
+ * confirm offer: one that appeared while confirming was off and that the user
+ * did not ask for. Tasks open before the tray mounted are not counted, so an
+ * old task, or one the user approved from a card before turning confirming off,
+ * never raises it.
  */
 export function createConfirmHintTask(projectId: string): Accessor<Task | undefined> {
   const seen = new Set(untrack(() => projectChatCreatedTaskIds(projectId)));
@@ -126,7 +133,10 @@ export function createConfirmHintTask(projectId: string): Accessor<Task | undefi
           seen.add(id);
           if (
             untrack(
-              () => projectChatSettings(projectId).confirmTasks === false && !cardInHand(projectId),
+              () =>
+                projectChatSettings(projectId).confirmTasks === false &&
+                !askedByUser(projectId) &&
+                !cardInHand(projectId),
             )
           )
             setStartedId(id);
@@ -147,7 +157,7 @@ export function createConfirmHintTask(projectId: string): Accessor<Task | undefi
   return task;
 }
 
-/** After Project chat started a task on its own: offers to confirm its tasks first. */
+/** After Project chat started a task on its own: offers to confirm such tasks first. */
 export function ConfirmTasksHint(props: { projectId: string; task: Task | undefined }) {
   return (
     <Show when={props.task}>
@@ -155,8 +165,8 @@ export function ConfirmTasksHint(props: { projectId: string; task: Task | undefi
         <p class="project-chat-offer-row">
           <span>Project chat started “{task().name}” on its own.</span>
           <HintOffer
-            label="Approve tasks before they start?"
-            title="Turns on Confirm tasks before they start: Project chat’s next tasks wait here for you"
+            label="Approve tasks you didn’t ask for?"
+            title="Turns on Confirm tasks you didn’t ask for: what Project chat creates after a task report or a scheduled prompt waits here for you"
             onAccept={() => changeProjectChatConfirmTasks(props.projectId, true)}
             onHide={() => setProjectChatSetting(props.projectId, 'confirmTasksHintHidden', true)}
           />

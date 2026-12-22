@@ -114,9 +114,8 @@ starts its CLI but sends nothing.
   tasks yet, has Project chat read the repository and propose what is missing:
   a goal, standing instructions, first tasks and schedules. Each proposal is a
   card at the prompt box to accept, change or dismiss; an agent without the
-  app's tools puts its proposals in the reply. Tasks wait as cards also with
-  **Confirm tasks before they start** off, until the next message to Project
-  chat.
+  app's tools puts its proposals in the reply. Its tasks always wait as cards,
+  whatever you ticked, until the next message to Project chat.
 - **Project brief** in the same menu opens the project's goals, standing
   instructions and open decisions. Edit them in **Memory**. **Models and
   reasoning…** sets the chat and strategist models for the next session.
@@ -218,16 +217,28 @@ the app's tools. It still messages, and gets reports on, only the tasks it
 started or you handed to it. The setting is off by default and also lets the
 project's tasks read and message each other.
 
-### Confirming tasks before they start
+### Which tasks start at once, and which wait for you
 
-**Confirm tasks before they start**, in the chat's **⋯** menu, is ticked by
-default: a task Project chat creates waits as a card above its prompt box
-instead of starting, and Project chat is told it waits for you. Untick it to let
-Project chat start tasks on its own. Each card shows the task's
-name, the opening of its prompt and, on request, the whole prompt:
+What you ask Project chat for starts at once: a task it creates on your own
+message, typed here or on a paired phone, runs in the background, in a worktree
+from the main branch, and Project chat follows it. Ask for ideas or proposals to
+see the tasks first.
 
-- **Start task** creates it as Project chat would have: in the background, in a
-  worktree from the main branch, followed by Project chat.
+**Confirm tasks you didn't ask for**, in the chat's **⋯** menu, is ticked by
+default: a task Project chat creates after a task report or a scheduled prompt
+waits as a card above its prompt box instead, and Project chat is told that it
+waits for you. Untick it to let those start on their own too. Two kinds of tasks
+wait even if you asked for them:
+
+- One in another project. With the setting unticked, a dialog asks you instead.
+- One past the number of tasks Project chat may keep open (Settings → Agents).
+  With the setting unticked, it is refused.
+
+Each card shows the task's name, the opening of its prompt and, on request, the
+whole prompt:
+
+- **Start task** creates it as Project chat would have. Or tell Project chat to
+  start it; the two kinds above take your click.
 - **Edit first** opens the New task form with it, to change the prompt, agent,
   model or branch; Project chat still follows the task you create from it.
 - **Dismiss** drops it. **Start all**, shown once several wait, starts them one
@@ -238,8 +249,8 @@ it is linked to the card. If the card has gone from the plan by then, the task
 still starts, unlinked, and a notice says so.
 
 Project chat hears which ones you started or dismissed, and its task list shows
-the cards still waiting. Asking again with the same request returns the same
-card, even after you turn the tick off. At most eight cards wait at a time.
+the cards still waiting. A task that already waits never gets a second card, even
+after you turn the tick off. At most eight cards wait at a time.
 
 ### Asking for a model
 
@@ -248,13 +259,11 @@ with the one **Models and reasoning…** sets for the chat itself. To use anothe
 say so in the chat, as in "do this one with a smaller model", or name the model
 and reasoning level:
 
-- The task's card opens with that choice selected. Asking again while the card
-  waits changes it, and you can pick another on the card yourself. What the card
-  shows is what starts.
+- The task starts with it. On a task that waits as a card, the choice is selected
+  there; ask again to change it, or pick another on the card yourself. What the
+  card shows is what starts.
 - A choice belongs to the agent it was made for. If you switch Project chat to
   another agent, a waiting card shows that agent's own model again.
-- With **Confirm tasks before they start** off, the task starts with it directly.
-  One already on a card stays there for you to start, with the new choice.
 - A model or reasoning level the agent does not offer is refused, and Project
   chat is told which ones it does. The task never starts with another instead.
 
@@ -309,7 +318,7 @@ then is left out.
 After you untick one of these settings, the tray offers it back where it would
 have helped: **Always send automatically** beside a waiting batch's **Send**,
 **Keep Project chat running** beside what waits while Project chat is not
-running, and **Approve tasks before they start?** once Project chat has started
+running, and **Approve tasks you didn't ask for?** once Project chat has started
 a task on its own. Taking an offer ticks the setting again (and sends the
 waiting batch); its **×** hides that offer for the project.
 

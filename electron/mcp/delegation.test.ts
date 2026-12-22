@@ -2726,7 +2726,7 @@ describe('project coordinator', () => {
     return caller;
   }
 
-  /** Confirming is on by default; tests of direct starts turn it off. */
+  /** Whether tasks the user did not ask for wait; on by default. */
   function confirmTasks(on: boolean) {
     service.updatePolicy({
       projectId: 'project',
@@ -3283,7 +3283,7 @@ describe('project coordinator', () => {
     expect(mergeImpact).toHaveBeenCalledTimes(1);
   });
 
-  describe('confirming tasks first', () => {
+  describe('tasks that wait for the user', () => {
     const proposalId = 'suggestion_abcd1234';
     let taskProposals: Mock<(request: TaskProposalRequest) => Promise<unknown>>;
 
@@ -3311,23 +3311,89 @@ describe('project coordinator', () => {
       });
     });
 
-    const create = (caller: SessionCaller, requestId: string, prompt = 'Fix the login flow') =>
+    const create = (
+      caller: SessionCaller,
+      requestId: string,
+      prompt = 'Fix the login flow',
+      extra: Record<string, unknown> = {},
+    ) =>
       service.callTool(caller, 'create_task', {
         requestId,
         relation: 'independent',
         name: 'Fix auth',
         prompt,
+        ...extra,
       });
+    const propose = (caller: SessionCaller, requestId: string, prompt?: string) =>
+      create(caller, requestId, prompt, { propose: true });
 
-    it('leaves Project chat’s create_task as a proposal, and a repeat finds it', async () => {
+    it('leaves the app to say whether the user asked for Project chat’s task', async () => {
       const lead = await coordinator();
       confirmTasks(true);
-
+      createIndependent.mockResolvedValueOnce({ taskId: 'asked-for' });
       await expect(create(lead, 'r1')).resolves.toEqual({
+        taskId: 'asked-for',
+        relation: 'independent',
+      });
+
+      // Not asked for: the app answers with the card it left, which the user's word can start.
+      service.setMaxIndependentPerCreator(2);
+      createIndependent.mockResolvedValueOnce({
+        proposal: { status: 'awaiting_approval', proposalId },
+      });
+      await expect(create(lead, 'r2')).resolves.toEqual({
         status: 'awaiting_approval',
         proposalId,
         relation: 'independent',
-        message: expect.stringContaining('Do not create it again'),
+        message: expect.stringContaining('leave prompt out'),
+      });
+      expect(createIndependent).toHaveBeenCalledTimes(2);
+      expect(taskProposals).not.toHaveBeenCalled();
+
+      // A retry asks where the card stands and starts nothing; the card holds no task slot.
+      await expect(create(lead, 'r2')).resolves.toMatchObject({ status: 'awaiting_approval' });
+      expect(taskProposals).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'propose', requestId: 'r2' }),
+      );
+      createIndependent.mockResolvedValueOnce({ taskId: 'next' });
+      await expect(create(lead, 'r3')).resolves.toMatchObject({ taskId: 'next' });
+    });
+
+    it('starts a waiting proposal by its name alone, which only Project chat can', async () => {
+      const lead = await coordinator();
+      confirmTasks(true);
+      const named = (caller: SessionCaller, requestId: string, extra = {}) =>
+        service.callTool(caller, 'create_task', {
+          requestId,
+          relation: 'independent',
+          name: 'Fix auth',
+          ...extra,
+        });
+      createIndependent.mockResolvedValue({ taskId: 'from-card' });
+      await expect(named(lead, 'r1')).resolves.toMatchObject({ taskId: 'from-card' });
+      // Agents often send an empty string for what they mean to leave out.
+      await expect(named(lead, 'r2', { prompt: '' })).resolves.toMatchObject({
+        taskId: 'from-card',
+      });
+      for (const [request] of createIndependent.mock.calls) {
+        expect(request).toMatchObject({ creatorTaskId: coordinatorId, name: 'Fix auth' });
+        expect(request).not.toHaveProperty('prompt');
+      }
+      await expect(named(lead, 'r3', { name: 'x'.repeat(81) })).rejects.toThrow('80 characters');
+
+      await register('lead');
+      await expect(named(session('lead'), 'r1')).rejects.toThrow('prompt must be nonempty');
+    });
+
+    it('leaves a card where Project chat only proposes, whoever asked', async () => {
+      const lead = await coordinator();
+      confirmTasks(false);
+
+      await expect(propose(lead, 'r1')).resolves.toEqual({
+        status: 'awaiting_approval',
+        proposalId,
+        relation: 'independent',
+        message: expect.stringContaining('Until then do not do its work yourself'),
       });
       expect(taskProposals).toHaveBeenCalledWith({
         action: 'propose',
@@ -3348,20 +3414,45 @@ describe('project coordinator', () => {
         'Request ID reused with a different assignment',
       );
 
-      // Turning confirming off starts new requests, but a proposed one stays a proposal.
-      confirmTasks(false);
+      // A proposed request stays a proposal, and a started one stays that task.
       createIndependent.mockResolvedValueOnce({ taskId: 'direct' });
-      await expect(create(lead, 'r2')).resolves.toEqual({
-        taskId: 'direct',
-        relation: 'independent',
-      });
+      await expect(create(lead, 'r2')).resolves.toMatchObject({ taskId: 'direct' });
       await expect(create(lead, 'r1')).resolves.toMatchObject({ status: 'awaiting_approval' });
+      await expect(propose(lead, 'r2')).resolves.toMatchObject({ taskId: 'direct' });
       expect(createIndependent).toHaveBeenCalledTimes(1);
 
-      // A request started before the user turned confirming on stays that task.
-      confirmTasks(true);
-      await expect(create(lead, 'r2')).resolves.toMatchObject({ taskId: 'direct' });
+      // A wish the app cannot read must not start the task it was meant to hold back.
+      await expect(create(lead, 'r3', 'Fix', { propose: 'true' })).rejects.toMatchObject({
+        message: 'propose must be true or false',
+        statusCode: 400,
+      });
+      await register('lead');
+      await expect(propose(session('lead'), 'r1')).rejects.toThrow('Only Project chat proposes');
       expect(createIndependent).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves a card past the open-task cap, which only a click there starts', async () => {
+      const lead = await coordinator();
+      service.setMaxIndependentPerCreator(1);
+      await register('open', { createdByTaskId: coordinatorId });
+      // Also before the project's policy arrives.
+      for (const [requestId, on] of [
+        ['r1', undefined],
+        ['r2', true],
+      ] as const) {
+        if (on !== undefined) confirmTasks(on);
+        await expect(create(lead, requestId)).resolves.toMatchObject({
+          status: 'awaiting_approval',
+          message: expect.stringMatching(/Only the user starts it.*1 tasks you created are still/),
+        });
+      }
+      // The user's word in chat does not go past it either.
+      await expect(create(lead, 'r3', '')).resolves.toMatchObject({ status: 'awaiting_approval' });
+      expect(createIndependent).not.toHaveBeenCalled();
+
+      // Where nothing waits for the user, the cap refuses as for any other agent.
+      confirmTasks(false);
+      await expect(create(lead, 'r4')).rejects.toThrow('Independent task limit reached');
     });
 
     it('proposes Project chat’s task in another project as a card, without the dialog', async () => {
@@ -3382,7 +3473,10 @@ describe('project coordinator', () => {
           ...extra,
         });
 
-      await expect(across('r1')).resolves.toMatchObject({ status: 'awaiting_approval' });
+      await expect(across('r1')).resolves.toMatchObject({
+        status: 'awaiting_approval',
+        message: expect.stringContaining('Only the user starts it, on that card'),
+      });
       expect(taskProposals).toHaveBeenCalledWith({
         action: 'propose',
         creatorTaskId: coordinatorId,
@@ -3395,18 +3489,28 @@ describe('project coordinator', () => {
       expect(createIndependent).not.toHaveBeenCalled();
       // A plan card still belongs to Project chat's own project.
       await expect(across('r2', { card: 'Some card' })).rejects.toThrow('own project');
+
+      // Named without its prompt, the dialog would have nothing to show: it stays on its card.
+      confirmTasks(false);
+      await expect(across('r3', { prompt: undefined })).resolves.toMatchObject({
+        status: 'awaiting_approval',
+      });
+      expect(confirmCrossProjectCreate).not.toHaveBeenCalled();
+      expect(createIndependent).not.toHaveBeenCalled();
     });
 
-    it('proposes Project chat’s tasks before any policy arrives, or one that leaves confirming out', async () => {
+    it('proposes a task in another project while a policy leaves confirming out', async () => {
       const lead = await coordinator();
-      await expect(create(lead, 'r1')).resolves.toMatchObject({ status: 'awaiting_approval' });
       // A new project's first push names it without the Project chat choices.
-      service.updatePolicy({
-        projectId: 'project',
-        projectName: 'Project',
-        allowPeerAccess: false,
-      });
-      await expect(create(lead, 'r2')).resolves.toMatchObject({ status: 'awaiting_approval' });
+      for (const [projectId, projectName] of [
+        ['project', 'Project'],
+        ['other', 'Other App'],
+      ])
+        service.updatePolicy({ projectId, projectName, allowPeerAccess: false });
+      await expect(
+        create(lead, 'r1', 'Fix the login flow', { project: 'Other App' }),
+      ).resolves.toMatchObject({ status: 'awaiting_approval' });
+      expect(confirmCrossProjectCreate).not.toHaveBeenCalled();
       expect(createIndependent).not.toHaveBeenCalled();
     });
 
@@ -3457,15 +3561,9 @@ describe('project coordinator', () => {
 
     it('starts or proposes Project chat’s task from a plan card', async () => {
       const lead = await coordinator();
-      confirmTasks(false);
-      const fromCard = (requestId: string, card: string) =>
-        service.callTool(lead, 'create_task', {
-          requestId,
-          relation: 'independent',
-          name: 'Fix auth',
-          prompt: 'Fix the login flow',
-          card,
-        });
+      confirmTasks(true);
+      const fromCard = (requestId: string, card: string, extra = {}) =>
+        create(lead, requestId, 'Fix the login flow', { card, ...extra });
       createIndependent.mockResolvedValueOnce({ taskId: 'from-card' });
       await expect(fromCard('r1', 'Login flow')).resolves.toEqual({
         taskId: 'from-card',
@@ -3477,8 +3575,7 @@ describe('project coordinator', () => {
       // The card is part of the assignment a request id stands for.
       await expect(fromCard('r1', 'Signup flow')).rejects.toThrow('Request ID reused');
 
-      confirmTasks(true);
-      await expect(fromCard('r2', 'Login flow')).resolves.toMatchObject({
+      await expect(fromCard('r2', 'Login flow', { propose: true })).resolves.toMatchObject({
         status: 'awaiting_approval',
       });
       expect(taskProposals).toHaveBeenCalledWith(
@@ -3493,14 +3590,8 @@ describe('project coordinator', () => {
     it('passes on the model and effort Project chat asks for, started or proposed', async () => {
       const lead = await coordinator();
       const withModel = (requestId: string, choice: Record<string, unknown>) =>
-        service.callTool(lead, 'create_task', {
-          requestId,
-          relation: 'independent',
-          name: 'Fix auth',
-          prompt: 'Fix the login flow',
-          ...choice,
-        });
-      confirmTasks(false);
+        create(lead, requestId, 'Fix the login flow', choice);
+      confirmTasks(true);
       createIndependent.mockResolvedValueOnce({ taskId: 'direct' });
       await expect(withModel('r1', { model: 'haiku', effort: 'low' })).resolves.toMatchObject({
         taskId: 'direct',
@@ -3511,8 +3602,7 @@ describe('project coordinator', () => {
       // The model is part of the assignment a request id stands for.
       await expect(withModel('r1', { model: 'opus' })).rejects.toThrow('Request ID reused');
 
-      confirmTasks(true);
-      await expect(withModel('r2', { effort: 'high' })).resolves.toMatchObject({
+      await expect(withModel('r2', { effort: 'high', propose: true })).resolves.toMatchObject({
         status: 'awaiting_approval',
       });
       expect(taskProposals).toHaveBeenCalledWith({
@@ -3531,7 +3621,7 @@ describe('project coordinator', () => {
         proposalId,
         effort: 'high',
       });
-      await expect(withModel('r4', { model: 'default' })).resolves.toEqual({
+      await expect(withModel('r4', { model: 'default', propose: true })).resolves.toEqual({
         status: 'awaiting_approval',
         proposalId,
         effort: 'high',
@@ -3543,27 +3633,14 @@ describe('project coordinator', () => {
       );
     });
 
-    it('says what is true of a card still waiting when the user no longer confirms tasks', async () => {
-      const lead = await coordinator();
-      confirmTasks(false);
-      const card = { status: 'awaiting_approval' as const, proposalId, model: 'haiku' };
-      createIndependent.mockResolvedValueOnce({ proposal: card });
-      await expect(create(lead, 'r1')).resolves.toEqual({
-        ...card,
-        relation: 'independent',
-        message: expect.not.stringContaining('confirms tasks'),
-      });
-    });
-
     it('passes on why the app refused a proposal, and lets a retry try again', async () => {
       const lead = await coordinator();
-      confirmTasks(true);
       taskProposals.mockRejectedValueOnce(new Error('name must be at most 80 characters.'));
-      await expect(create(lead, 'r1')).rejects.toMatchObject({
+      await expect(propose(lead, 'r1')).rejects.toMatchObject({
         message: 'name must be at most 80 characters.',
         statusCode: 400,
       });
-      await expect(create(lead, 'r1', 'A shorter request')).resolves.toMatchObject({
+      await expect(propose(lead, 'r1', 'A shorter request')).resolves.toMatchObject({
         status: 'awaiting_approval',
       });
     });
@@ -3591,26 +3668,20 @@ describe('project coordinator', () => {
       await expect(create(lead, 'r2')).resolves.toMatchObject({ taskId: 'direct' });
     });
 
-    it('holds Project chat’s requests to a proposal’s rules whether or not it confirms', async () => {
+    it('holds Project chat’s requests to a proposal’s rules whether or not it proposes', async () => {
       const lead = await coordinator();
-      const named = (requestId: string, name: string) =>
-        service.callTool(lead, 'create_task', {
-          requestId,
-          relation: 'independent',
-          name,
-          prompt: 'Fix the login flow',
-        });
-      for (const on of [false, true]) {
-        confirmTasks(on);
-        await expect(named(`long-${on}`, 'x'.repeat(81))).rejects.toMatchObject({
+      const named = (requestId: string, name: string, extra = {}) =>
+        create(lead, requestId, 'Fix the login flow', { name, ...extra });
+      for (const only of [false, true])
+        await expect(
+          named(`long-${only}`, 'x'.repeat(81), { propose: only }),
+        ).rejects.toMatchObject({
           message: 'name must be at most 80 characters.',
           statusCode: 400,
         });
-      }
       expect(createIndependent).not.toHaveBeenCalled();
       expect(taskProposals).not.toHaveBeenCalled();
       // Spacing is tidied as on a card, so a started task has the name its card would.
-      confirmTasks(false);
       createIndependent.mockResolvedValueOnce({ taskId: 'direct' });
       await named('r1', '  Fix   auth ');
       expect(createIndependent).toHaveBeenCalledWith(expect.objectContaining({ name: 'Fix auth' }));
