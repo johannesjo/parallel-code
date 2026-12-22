@@ -90,6 +90,10 @@ That is the core loop. Everything else is optional and stays out of the way unti
   <em><a href="screens/showcase.mp4">▶ Watch the showcase (MP4)</a></em>
 </p>
 
+<p align="center">
+  More videos on YouTube: <a href="https://youtu.be/4iCP_SDRRR0">Let your AI agent fix its own failing CI</a>
+</p>
+
 ## Getting started
 
 1. **Download** the latest release from the [releases page](https://github.com/johannesjo/parallel-code/releases/latest):
