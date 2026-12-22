@@ -167,7 +167,9 @@ it('points Android browsers to the app and leaves other phones alone', () => {
     host,
   );
   const link = host.querySelector<HTMLAnchorElement>('.mobile-notifications a');
-  expect(link?.href).toBe('https://github.com/johannesjo/parallel-code#android-app');
+  expect(link?.href).toBe(
+    'https://github.com/johannesjo/parallel-code/blob/main/docs/phone.md#android-app',
+  );
   dispose();
 
   userAgent.mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)');
