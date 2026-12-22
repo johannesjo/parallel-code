@@ -22,9 +22,11 @@ import { importWorktreeForAgent } from './agent-import-worktree';
 import { newTaskGitDefaults } from './task-git-defaults';
 import { changeTaskSuggestions } from './task-suggestions';
 import {
-  answerFromProposal,
+  answerFromProposals,
   answerTaskProposalRequest,
+  assertPlanCard,
   createTaskForAgent,
+  newTaskPrompt,
 } from './task-proposals';
 import { projectChatMergeImpact } from './project-chat-merge-impact';
 import { newTaskAgentDef } from './project-chat-models';
@@ -48,7 +50,7 @@ import { cloudHandoffForMobile, startCloudHandoffFromMobile } from './claude-clo
 import { getVerifyCommand } from './verification';
 import { getPrChecks } from './pr-checks-state';
 import { loadFailedChecksPrompt } from './github';
-import { advanceKanbanCard, hasKanbanCard } from './kanban';
+import { advanceKanbanCard } from './kanban';
 import { buildMergeReadiness, type MergeReadinessCheck } from '../components/merge-readiness';
 import { taskPrUrl } from '../components/pr-actions';
 import { parseGitHubUrl } from '../lib/github-url';
@@ -56,7 +58,6 @@ import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
 import { canSetAside, describeTargetChanges } from '../lib/merge-target';
 import { getTaskDiffBaseBranch, loadTaskDiff } from '../lib/load-task-diff';
-import { PROJECT_SETUP_HEAD } from '../lib/project-setup';
 import { IPC } from '../../electron/ipc/channels';
 import { isKanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
@@ -96,7 +97,7 @@ interface CreateTaskRequest extends RendererRequest {
 interface CreateIndependentTaskRequest extends RendererRequest {
   creatorTaskId: string;
   name: string;
-  prompt: string;
+  prompt?: string;
   projectId?: string;
   card?: string;
   model?: string;
@@ -261,47 +262,35 @@ async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): P
   try {
     if (!isKnownTask(store.tasks, req.creatorTaskId)) throw new Error('Creating task not found');
     const creator = store.tasks[req.creatorTaskId];
-    // Already on a card, from before a restart or before confirming was turned off: the
-    // user's answer stands, so the request stays a proposal and starts nothing.
-    const proposed =
-      typeof req.requestId === 'string'
-        ? await answerFromProposal({ ...req, requestId: req.requestId })
-        : undefined;
-    if (proposed) {
-      reply(req.reqId, true, { proposal: proposed });
+    // Building the worktree takes a while; the user may pause creation meanwhile. The
+    // task is named so that its creator's cap counts it as this launch's.
+    const launchGuard = async (taskId: string) => {
+      await delegationRequest({
+        action: 'assertIndependentLaunch',
+        launchId: req.launchId,
+        taskId,
+      });
+    };
+    const answer = isKanbanAgentTaskId(creator.id)
+      ? await answerFromProposals(proposedWork({ ...req }), launchGuard)
+      : undefined;
+    if (answer) {
+      reply(req.reqId, true, answer);
       return;
     }
-    // "Set up this project" promises that nothing starts before the user answers, so until
-    // the next message its tasks wait also where created tasks start at once.
-    if (isKanbanAgentTaskId(creator.id) && creator.lastPrompt.startsWith(PROJECT_SETUP_HEAD)) {
-      const asProposal = proposalRequest({ ...req, action: 'propose' });
-      reply(req.reqId, true, { proposal: await answerTaskProposalRequest(asProposal) });
-      return;
-    }
-    // Refused before anything starts, so the agent can name the card again.
-    if (typeof req.card === 'string' && !(await hasKanbanCard(creator.projectId, req.card)))
-      throw new Error(
-        `No card titled “${req.card}” on KANBAN.md; pass a card's exact title, or no card.`,
-      );
+    const prompt = newTaskPrompt(req);
+    if (typeof req.card === 'string') await assertPlanCard(creator.projectId, req.card);
     const model = await requestedModelChoice(newTaskAgentDef(creator), req);
     const taskId = await createTaskForAgent(
       creator,
       {
         name: req.name,
-        prompt: req.prompt,
+        prompt,
         ...(typeof req.card === 'string' && { card: req.card }),
         ...(typeof req.projectId === 'string' && { projectId: req.projectId }),
         ...(model && { model }),
       },
-      // Building the worktree takes a while; the user may pause creation meanwhile. The
-      // task is named so that its creator's cap counts it as this launch's.
-      async (taskId) => {
-        await delegationRequest({
-          action: 'assertIndependentLaunch',
-          launchId: req.launchId,
-          taskId,
-        });
-      },
+      launchGuard,
     );
     reply(req.reqId, true, { taskId });
   } catch (err) {
@@ -309,16 +298,14 @@ async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): P
   }
 }
 
-/** Project chat's create_task while the user confirms tasks first, or its list of what waits. */
-function proposalRequest(req: Record<string, unknown>): TaskProposalRequest {
-  const { action, creatorTaskId, requestId, name, prompt, card, projectId, model, effort } = req;
-  if (typeof creatorTaskId !== 'string') throw new Error('Invalid proposal request');
-  if (action === 'list') return { action, creatorTaskId };
+/** Project chat's create_task, as a card for it would hold the task. */
+function proposedWork(req: Record<string, unknown>) {
+  const { creatorTaskId, requestId, name, prompt, card, projectId, model, effort } = req;
   if (
-    action !== 'propose' ||
+    typeof creatorTaskId !== 'string' ||
     typeof requestId !== 'string' ||
     typeof name !== 'string' ||
-    typeof prompt !== 'string' ||
+    (prompt !== undefined && typeof prompt !== 'string') ||
     (card !== undefined && typeof card !== 'string') ||
     (projectId !== undefined && typeof projectId !== 'string') ||
     (model !== undefined && typeof model !== 'string') ||
@@ -326,16 +313,23 @@ function proposalRequest(req: Record<string, unknown>): TaskProposalRequest {
   )
     throw new Error('Invalid proposal request');
   return {
-    action,
     creatorTaskId,
     requestId,
     name,
-    prompt,
+    ...(prompt !== undefined && { prompt }),
     ...(card !== undefined && { card }),
     ...(projectId !== undefined && { projectId }),
     ...(model !== undefined && { model }),
     ...(effort !== undefined && { effort }),
   };
+}
+
+/** A create_task that only leaves a card, or Project chat's list of what waits. */
+function proposalRequest(req: Record<string, unknown>): TaskProposalRequest {
+  const { action, creatorTaskId } = req;
+  if (action === 'list' && typeof creatorTaskId === 'string') return { action, creatorTaskId };
+  if (action !== 'propose') throw new Error('Invalid proposal request');
+  return { action, ...proposedWork(req) };
 }
 
 async function handleTaskProposal(req: RendererRequest & Record<string, unknown>): Promise<void> {

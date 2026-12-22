@@ -223,9 +223,9 @@ function proposalLabel(proposal: TaskSuggestion): string {
 }
 
 /**
- * Tasks Project chat proposed while the user confirms tasks first, for its
- * tray above the prompt box: nothing starts until the user starts it. Cards
- * only; the tray around them is the list.
+ * Tasks Project chat proposed, for its tray above the prompt box: nothing
+ * starts until the user starts it here or tells Project chat to. Cards only;
+ * the tray around them is the list.
  */
 export function TaskProposalCards(props: { creatorTaskId: string }) {
   const proposals = () => taskProposals(props.creatorTaskId);

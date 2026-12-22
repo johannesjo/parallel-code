@@ -2,7 +2,7 @@
 // and proposes what the project is missing. Everything it proposes becomes a card
 // the user accepts, changes or dismisses. The app holds it to that: until the next
 // message, a task it creates waits as a card whatever the project's settings say
-// (`handleCreateIndependentTask` in `src/store/remoteTaskHandler.ts`).
+// (`waitsForUser` in `src/store/task-proposals.ts`).
 
 import { describePreset, type ProjectSchedule } from './schedules';
 
@@ -28,7 +28,7 @@ export function projectSetupText(
       'Then propose only what you can back with what you read. Each proposal is a card I accept, change or dismiss:',
       '- The goal, if the memory has none (memory_propose, kind goal): what the project is for and what matters next.',
       '- At most three standing instructions or decisions a new agent would get wrong and the agent instructions do not mention (memory_propose).',
-      '- Two to four first tasks (create_task), each small, useful on its own and independent of the others.',
+      '- Two to four first tasks (create_task with propose: true), each small, useful on its own and independent of the others.',
       `- At most two schedules (schedule_propose), only where recurring work is worth what each run costs, such as a look at new issues or failing CI.${existing ? ` The project already has ${existing}.` : ''}`,
     ].join('\n'),
     'Propose fewer rather than weaker ones, and nothing again that still waits for me. If you do not have the tool for one, put it in your reply. If the project says too little to tell what it is for, ask me instead of guessing.',

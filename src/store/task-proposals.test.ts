@@ -7,7 +7,7 @@ const { mockCreateTask, mockReport, mockNotify, mockHasCard, mockLinkCard, chat 
     mockNotify: vi.fn(),
     mockHasCard: vi.fn(),
     mockLinkCard: vi.fn(),
-    chat: { onScreen: true, open: vi.fn() },
+    chat: { onScreen: true, open: vi.fn(), confirmTasks: undefined as boolean | undefined },
   }),
 );
 vi.mock('./tasks', () => ({ createTask: mockCreateTask }));
@@ -25,12 +25,14 @@ vi.mock('./project-chat-reports', () => ({ reportToProjectChat: mockReport }));
 vi.mock('./notification', () => ({ showNotification: mockNotify }));
 vi.mock('./project-chat', () => ({
   projectChatOnScreen: () => chat.onScreen,
+  projectChatSettings: () => ({ confirmTasks: chat.confirmTasks }),
   openProjectChat: chat.open,
 }));
 
 import { store, setStore } from './core';
 import type { Agent, Project, Task } from './types';
 import {
+  answerFromProposals,
   answerTaskProposalRequest,
   createTaskForAgent,
   dismissTaskProposal,
@@ -51,6 +53,8 @@ import {
   TASK_SUGGESTION_LIMITS,
 } from '../../electron/shared/task-suggestion';
 import type { TaskProposalResult } from '../../electron/shared/delegation-types';
+import { projectSetupText } from '../lib/project-setup';
+import { taskReportsText } from '../lib/project-chat-outbox';
 
 const CHAT = 'kanban-agent-p1';
 
@@ -73,6 +77,7 @@ async function propose(
 beforeEach(() => {
   vi.clearAllMocks();
   chat.onScreen = true;
+  chat.confirmTasks = undefined;
   mockCreateTask.mockResolvedValue('t2');
   mockHasCard.mockResolvedValue(true);
   mockLinkCard.mockResolvedValue(undefined);
@@ -90,6 +95,7 @@ beforeEach(() => {
       projectId: 'p1',
       agentIds: ['agent-chat'],
       dockerMode: false,
+      lastPrompt: '',
     } as unknown as Task,
   });
 });
@@ -283,6 +289,141 @@ describe('proposing a task in another project', () => {
     await across('r2');
     await startAllTaskProposals(CHAT);
     expect(mockCreateTask.mock.calls.map(([options]) => options.projectId)).toEqual(['p1', 'p2']);
+  });
+});
+
+describe('creating a task', () => {
+  const USERS = 'Fix the login flow, please.';
+  const REPORT = taskReportsText([
+    { key: 'task:a', taskId: 'a', name: 'A', lane: 'In progress', event: 'turn-done', at: 'x' },
+  ]);
+  const guard = vi.fn(async () => undefined);
+
+  /** Project chat's create_task, right after `message` reached it. */
+  function create(message: string, requestId: string, extra: Record<string, unknown> = {}) {
+    setStore('tasks', CHAT, 'lastPrompt', message);
+    const task = { name: 'Fix auth', prompt: 'Fix the login flow.', ...extra };
+    return answerFromProposals({ creatorTaskId: CHAT, requestId, ...task }, guard);
+  }
+
+  it('waits for the user unless their own message was the last one', async () => {
+    // Undefined: no card is involved, and the handler creates the task.
+    await expect(create(USERS, 'r1')).resolves.toBeUndefined();
+    expect(taskProposals(CHAT)).toEqual([]);
+
+    await expect(create(REPORT, 'r2')).resolves.toEqual({
+      proposal: { status: 'awaiting_approval', proposalId: expect.any(String) },
+    });
+    // Without a message to go by, it is not known to be the user's wish.
+    await expect(create('', 'r3', { name: 'Docs' })).resolves.toHaveProperty('proposal');
+    expect(taskProposals(CHAT).map((p) => p.title)).toEqual(['Fix auth', 'Docs']);
+    expect(mockCreateTask).not.toHaveBeenCalled();
+  });
+
+  it('starts everything at once where confirming is off, except during a setup', async () => {
+    chat.confirmTasks = false;
+    await expect(create(REPORT, 'r1')).resolves.toBeUndefined();
+    await expect(create(projectSetupText([]), 'r2')).resolves.toHaveProperty('proposal');
+    // A card already waiting is not started beside: the user has yet to answer it.
+    await expect(create(REPORT, 'r3', { model: 'haiku' })).resolves.toEqual({
+      proposal: expect.objectContaining({ status: 'awaiting_approval', model: 'haiku' }),
+    });
+    expect(taskProposals(CHAT)).toHaveLength(1);
+  });
+
+  it('starts the waiting card the user’s message asks for by its name alone', async () => {
+    const { proposalId } = await propose('r1', 'Fix auth', 'Fix the login flow.', 'Auth');
+    pickSuggestionModel(CHAT, proposalId, { model: 'opus', effort: 'high' });
+    await expect(
+      create('yes, start it', 'r2', { name: 'fix  AUTH', prompt: undefined }),
+    ).resolves.toEqual({ taskId: 't2' });
+    expect(mockCreateTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Fix auth',
+        initialPrompt: 'Fix the login flow.',
+        createdByTaskId: CHAT,
+        agentDef: expect.objectContaining({ args: ['--model', 'opus', '--effort', 'high'] }),
+        launchGuard: guard,
+      }),
+    );
+    expect(mockLinkCard).toHaveBeenCalledWith('t2', { projectId: 'p1', title: 'Auth' }, 'p1');
+    expect(taskProposals(CHAT)).toEqual([]);
+    // Project chat has its answer already; a report would only cost it a turn.
+    expect(mockReport).not.toHaveBeenCalled();
+    // Its own request id again, as from a retry, finds the task rather than a new one.
+    await expect(create('and the docs', 'r1', { card: 'Auth' })).resolves.toEqual({
+      proposal: { status: 'started', proposalId, taskId: 't2' },
+    });
+  });
+
+  it('starts it with what the user changed in chat', async () => {
+    await propose('r1');
+    await expect(
+      create('do it, with the small model, and cover logout', 'r2', {
+        prompt: 'Fix the login and logout flows.',
+        model: 'haiku',
+      }),
+    ).resolves.toEqual({ taskId: 't2' });
+    expect(mockCreateTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        initialPrompt: 'Fix the login and logout flows.',
+        agentDef: expect.objectContaining({ args: ['--model', 'haiku'] }),
+      }),
+    );
+    expect(taskProposals(CHAT)).toEqual([]);
+  });
+
+  it('leaves the card waiting for a retry, a report turn, a taken card or a failed start', async () => {
+    const { proposalId } = await propose('r1');
+    const byName = { prompt: undefined };
+    await expect(create(USERS, 'r1')).resolves.toMatchObject({
+      proposal: { status: 'awaiting_approval', proposalId },
+    });
+    await expect(create(REPORT, 'r2', byName)).resolves.toMatchObject({
+      proposal: { status: 'awaiting_approval', proposalId },
+    });
+    const release = holdTaskSuggestion(proposalId);
+    await expect(create(USERS, 'r3', byName)).rejects.toThrow('already being started or edited');
+    release();
+    await expect(create(USERS, 'r4', { ...byName, model: 'gpt-5' })).rejects.toThrow('no model');
+    mockHasCard.mockResolvedValue(false);
+    await expect(create(USERS, 'r5', { card: 'Gone' })).rejects.toThrow('No card titled “Gone”');
+    expect(mockCreateTask).not.toHaveBeenCalled();
+    mockCreateTask.mockRejectedValueOnce(new Error('no space left'));
+    await expect(create(USERS, 'r6', byName)).rejects.toThrow('no space left');
+    expect(taskProposals(CHAT).map((p) => p.id)).toEqual([proposalId]);
+    expect(isTaskSuggestionInHand(proposalId)).toBe(false);
+  });
+
+  it('starts neither of two cards that share a name, unless its prompt says which', async () => {
+    const first = await propose('r1');
+    const second = await propose('r2', 'Fix auth', 'Fix the logout flow.');
+    await expect(create(USERS, 'r3', { prompt: undefined })).resolves.toBeUndefined();
+    await expect(create(REPORT, 'r4', { prompt: undefined })).rejects.toThrow(
+      'No single proposal named “Fix auth” waits',
+    );
+    await expect(create(USERS, 'r5', { prompt: 'Fix the logout flow.' })).resolves.toEqual({
+      taskId: 't2',
+    });
+    expect(taskProposals(CHAT).map((p) => p.id)).toEqual([first.proposalId]);
+    expect(first.proposalId).not.toBe(second.proposalId);
+  });
+
+  it('does not start another project’s card for the same task here', async () => {
+    setStore('projects', [
+      { id: 'p1', path: '/repo' },
+      { id: 'p2', name: 'Other', path: '/other' },
+    ] as Project[]);
+    await answerTaskProposalRequest({
+      action: 'propose',
+      creatorTaskId: CHAT,
+      requestId: 'r1',
+      name: 'Fix auth',
+      prompt: 'Fix the login flow.',
+      projectId: 'p2',
+    });
+    await expect(create(USERS, 'r2')).resolves.toBeUndefined();
+    expect(taskProposals(CHAT)).toHaveLength(1);
   });
 });
 

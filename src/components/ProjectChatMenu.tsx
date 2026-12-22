@@ -115,9 +115,9 @@ export function ProjectChatMenu(props: { project: Project }) {
       'When a task Project chat created opens a pull request, its failing checks, conflicts and review comments from people who can push to the repository go to the task’s agent. Only for pull requests you opened; turning Babysit off on a task keeps it off for that pull request. Unticking this leaves it on where it is on already',
     ),
     {
-      label: 'Confirm tasks before they start',
+      label: 'Confirm tasks you didn’t ask for',
       title:
-        'Tasks Project chat creates wait as cards above its prompt box until you start, edit or dismiss them',
+        'What you ask Project chat for starts at once. Tasks it creates after a task report or a scheduled prompt wait as cards above its prompt box until you start, edit or dismiss them',
       checked: projectChatSettings(props.project.id).confirmTasks !== false,
       toggle: true,
       run: () =>

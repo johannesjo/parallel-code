@@ -114,9 +114,8 @@ starts its CLI but sends nothing.
   tasks yet, has Project chat read the repository and propose what is missing:
   a goal, standing instructions, first tasks and schedules. Each proposal is a
   card at the prompt box to accept, change or dismiss; an agent without the
-  app's tools puts its proposals in the reply. Tasks wait as cards also with
-  **Confirm tasks before they start** off, until the next message to Project
-  chat.
+  app's tools puts its proposals in the reply. Its tasks always wait as cards,
+  whatever you ticked, until the next message to Project chat.
 - **Project brief** in the same menu opens the project's goals, standing
   instructions and open decisions. Edit them in **Memory**. **Models and
   reasoning…** sets the chat and strategist models for the next session.
@@ -194,6 +193,8 @@ Board only when it needs you:
   preview. It clears when you send Project chat a message or it starts a new
   turn, and it ends when its agent exits or restarts. Only Project chat has the
   tool. The flag is not saved: an app restart drops it.
+- While you are in another app, a desktop notification tells you that Project
+  chat stopped at a prompt or flagged a question. Clicking it opens the chat.
 
 ### Handing a task to Project chat
 
@@ -218,16 +219,28 @@ the app's tools. It still messages, and gets reports on, only the tasks it
 started or you handed to it. The setting is off by default and also lets the
 project's tasks read and message each other.
 
-### Confirming tasks before they start
+### Which tasks start at once, and which wait for you
 
-**Confirm tasks before they start**, in the chat's **⋯** menu, is ticked by
-default: a task Project chat creates waits as a card above its prompt box
-instead of starting, and Project chat is told it waits for you. Untick it to let
-Project chat start tasks on its own. Each card shows the task's
-name, the opening of its prompt and, on request, the whole prompt:
+What you ask Project chat for starts at once: a task it creates on your own
+message, typed here or on a paired phone, runs in the background, in a worktree
+from the main branch, and Project chat follows it. Ask for ideas or proposals to
+see the tasks first.
 
-- **Start task** creates it as Project chat would have: in the background, in a
-  worktree from the main branch, followed by Project chat.
+**Confirm tasks you didn't ask for**, in the chat's **⋯** menu, is ticked by
+default: a task Project chat creates after a task report or a scheduled prompt
+waits as a card above its prompt box instead, and Project chat is told that it
+waits for you. Untick it to let those start on their own too. Two kinds of tasks
+wait even if you asked for them:
+
+- One in another project. With the setting unticked, a dialog asks you instead.
+- One past the number of tasks Project chat may keep open (Settings → Agents).
+  With the setting unticked, it is refused.
+
+Each card shows the task's name, the opening of its prompt and, on request, the
+whole prompt:
+
+- **Start task** creates it as Project chat would have. Or tell Project chat to
+  start it; the two kinds above take your click.
 - **Edit first** opens the New task form with it, to change the prompt, agent,
   model or branch; Project chat still follows the task you create from it.
 - **Dismiss** drops it. **Start all**, shown once several wait, starts them one
@@ -238,8 +251,8 @@ it is linked to the card. If the card has gone from the plan by then, the task
 still starts, unlinked, and a notice says so.
 
 Project chat hears which ones you started or dismissed, and its task list shows
-the cards still waiting. Asking again with the same request returns the same
-card, even after you turn the tick off. At most eight cards wait at a time.
+the cards still waiting. A task that already waits never gets a second card, even
+after you turn the tick off. At most eight cards wait at a time.
 
 ### Asking for a model
 
@@ -248,18 +261,42 @@ with the one **Models and reasoning…** sets for the chat itself. To use anothe
 say so in the chat, as in "do this one with a smaller model", or name the model
 and reasoning level:
 
-- The task's card opens with that choice selected. Asking again while the card
-  waits changes it, and you can pick another on the card yourself. What the card
-  shows is what starts.
+- The task starts with it. On a task that waits as a card, the choice is selected
+  there; ask again to change it, or pick another on the card yourself. What the
+  card shows is what starts.
 - A choice belongs to the agent it was made for. If you switch Project chat to
   another agent, a waiting card shows that agent's own model again.
-- With **Confirm tasks before they start** off, the task starts with it directly.
-  One already on a card stays there for you to start, with the new choice.
 - A model or reasoning level the agent does not offer is refused, and Project
   chat is told which ones it does. The task never starts with another instead.
 
 Only Claude Code and Codex take a model here; Codex offers the models its own
 CLI lists.
+
+### Merging finished tasks
+
+**Finished tasks**, above the prompt box, lists each task Project chat follows
+as soon as it finishes a turn, the newest first, so you can merge without opening
+one task after another. The list doesn't wait for Project chat, and it survives a
+restart.
+
+- A row names the task and says where it stands and what it came to: the line its
+  agent published in its **TL;DR** or **Bottom line** card, else the start of its
+  last reply. Click the name to open the task.
+- Agents ask to finish once their work is committed and checked. The row then has
+  the button of the task's Finish card: **Merge**, **Merge when ready** while
+  checks run, or **Open Finish** when something needs your decision. A merge that
+  stops says why in the row. Other tasks with changes or a pull request offer
+  **Open Finish**. Only you merge; Project chat can't.
+- A task leaves the list when you merge or close it, send it a new prompt or
+  snooze it. **Hide** takes it off until it finishes another turn; the task stays
+  open.
+- A task whose pull request [moves on without
+  you](#following-pull-requests-to-the-merge), or that waits for its own subtasks,
+  is listed once that is over, or once it asks to finish. One that only ended in a
+  question isn't: Project chat puts the question to you.
+- The rows stand still while the pointer is over them, so a task that finishes
+  just then never puts another **Merge** under your click. The number in the
+  heading is always current.
 
 ### Task reports and what waits
 
@@ -288,12 +325,10 @@ then is left out.
   **Dismiss** drops it. A newer batch joins the one that waits. Waiting routine
   reports show the same buttons while automatic sending is on.
 - While batches go on their own and Project chat's session runs unpaused, a task it
-  follows raises no desktop notification when it is ready or stops with an
-  error, because Project chat passes that on once it is idle: an error, or a
-  finished turn that ends in a question, with the next batch; any other
-  finished turn with the next report that needs a decision or after 10
-  minutes. One that needs your input still notifies you: only you can answer
-  its prompt.
+  follows raises no desktop notification when it stops with an error, because
+  Project chat takes that up with the next batch. One that needs your input still
+  notifies you. So does finished work: once it is ready for review or, if the task
+  asked to finish, once it can be merged.
 - Nothing is typed into Project chat while it works, asks something, shows a
   session picker, or while its prompt box holds a draft or a prefilled prompt.
   Its pane also has to be mounted, on Plan or kept running (below). Native
@@ -309,7 +344,7 @@ then is left out.
 After you untick one of these settings, the tray offers it back where it would
 have helped: **Always send automatically** beside a waiting batch's **Send**,
 **Keep Project chat running** beside what waits while Project chat is not
-running, and **Approve tasks before they start?** once Project chat has started
+running, and **Approve tasks you didn't ask for?** once Project chat has started
 a task on its own. Taking an offer ticks the setting again (and sends the
 waiting batch); its **×** hides that offer for the project.
 

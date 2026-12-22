@@ -7,7 +7,8 @@
 // user, or sent through the outbox with "Send task reports automatically".
 // Automatic sending holds routine reports, such as a finished turn without a
 // question, until a report that needs a decision goes out or they have waited
-// 10 minutes.
+// 10 minutes. The user need not wait for them: what a finished turn came to is
+// also kept with its task, for the list of finished tasks (`finished-tasks.ts`).
 
 import { createEffect, createRoot, on } from 'solid-js';
 import { quotableText } from '../../electron/shared/memory';
@@ -15,6 +16,8 @@ import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/pro
 import type { CardTaskState } from '../components/board/task-state';
 import { taskPrUrl } from '../components/pr-actions';
 import { BOTTOM_LINE_CARD_ID, TLDR_CARD_ID } from '../lib/card-gallery';
+import { FINISHED_RESULT_CHARS } from '../lib/finished-turn';
+import { plainMarkdownText } from '../lib/plain-markdown';
 import { boardLaneOf, boardLaneTitle, boardTaskState } from '../components/task-board-lanes';
 import {
   mergeReports,
@@ -55,6 +58,9 @@ export interface ReportedState {
   /** The commits Babysit last found ready to merge. */
   readyHeads?: string;
 }
+
+/** States of a task whose turn ended without failing or asking at a prompt. */
+const RESTING: ReadonlySet<CardTaskState> = new Set(['idle', 'ready', 'review']);
 
 /** The report a change in a followed task calls for; null when none does. */
 export function reportEvent(before: ReportedState, now: ReportedState): TaskReportEvent | null {
@@ -149,6 +155,36 @@ export function taskReport(
     ...(question && { question }),
     ...(looseEnds > 0 && { looseEnds }),
   };
+}
+
+/** What a finished turn came to, for the user: the line its agent published, else its reply. */
+function turnResult(task: Task): string {
+  const published = reportSummary(task, 'review');
+  if (published) return plainMarkdownText(published);
+  const reply = latestAgentMessage(task, { thisTurn: true });
+  if (!reply.isReply) return '';
+  // On one line, a heading such as "Summary" would run into what it heads.
+  const body = reply.text.replace(/^#{1,6} .*$/gm, '');
+  return replyExcerpt(plainMarkdownText(body), FINISHED_RESULT_CHARS);
+}
+
+/**
+ * Keeps what a turn came to with its task. An agent that resumes looks busy for a moment
+ * too, which is no turn and must not bring back a task the user hid: so only one prompted
+ * since the app started counts, and without a newer prompt only if it says something new,
+ * as when the agent went on by itself.
+ */
+function keepFinishedTurn(task: Task): void {
+  if (!task.lastInputAt) return;
+  const last = task.finishedTurn;
+  const result = turnResult(task);
+  const prompted = !last || Date.parse(task.lastInputAt) > last.at;
+  if (!prompted && (!result || result === last.result)) return;
+  const asks = turnQuestion(task) !== '';
+  // Set from the task: at its own path the turn would be merged into the one before.
+  setStore('tasks', task.id, {
+    finishedTurn: { at: Date.now(), ...(result && { result }), ...(asks && { asks }) },
+  });
 }
 
 // Reports gathering per project, and the timer that ends each gathering.
@@ -352,6 +388,8 @@ export function startProjectChatReports(): () => void {
             if (!before) continue;
             const event = reportEvent(before, now);
             if (event) reportToProjectChat(task.projectId, taskReport(task, event));
+            // Whatever is reported: a turn also ends on a Finish request or a review.
+            if (before.state === 'active' && RESTING.has(now.state)) keepFinishedTurn(task);
             if (now.readyHeads && now.readyHeads !== before.readyHeads) reportReady(task);
           }
           for (const id of seen.keys()) if (!present.has(id)) seen.delete(id);

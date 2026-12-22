@@ -3,8 +3,8 @@
  * starts on its own: the creating task shows a preview card with the title, a
  * short summary and the full prompt, and the user starts, edits or dismisses it.
  * Shared by the MCP server, the remote route and the renderer, which each check
- * requests again. Project chat's proposals, its create_task calls held while the
- * user confirms tasks first, are suggestions too, marked by their request id.
+ * requests again. Project chat's proposals, its create_task calls held for the
+ * user to start, are suggestions too, marked by their request id.
  */
 
 import { isChatModelId, restoreModelChoice, type CliModelChoice } from './ask-code-models.js';

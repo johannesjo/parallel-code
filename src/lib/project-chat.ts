@@ -13,7 +13,7 @@ export interface ProjectChatSettings {
   autoSendReports?: boolean;
   /** Its session starts with the app and is restarted after it exits; on unless `false`. */
   keepRunning?: boolean;
-  /** Tasks it creates wait as cards until the user starts them; on unless `false`. */
+  /** Tasks it creates without the user asking wait as cards until they start them; on unless `false`. */
   confirmTasks?: boolean;
   /** It answers a question that ends a task's turn when the answer is routine, and says so; off unless `true`. */
   answerTaskQuestions?: boolean;
@@ -23,7 +23,7 @@ export interface ProjectChatSettings {
   autoSendHintHidden?: boolean;
   /** The user hid the tray's offer to keep Project chat running. */
   keepRunningHintHidden?: boolean;
-  /** The user hid the tray's offer to confirm tasks before they start. */
+  /** The user hid the tray's offer to confirm tasks they did not ask for. */
   confirmTasksHintHidden?: boolean;
 }
 
@@ -36,7 +36,8 @@ const DEFAULTS: Readonly<Record<ProjectChatSetting, boolean>> = {
   // before these defaults read `true` and so reads the same now.
   autoSendReports: true,
   keepRunning: true,
-  // Project chat can start paid tasks on a phone message or a schedule, so it asks first.
+  // A task report or a schedule can have it start paid tasks while nobody watches, so it
+  // asks first. What the user's own message asks for starts at once either way.
   confirmTasks: true,
   // Answering for the user is a judgement call it makes unseen, so the user opts in.
   answerTaskQuestions: false,

@@ -227,6 +227,29 @@ describe('mergeFinishRequest through a pull request', () => {
     expect(store.pendingAction).toBeNull();
   });
 
+  it('takes the task off Project chat’s finished tasks once the PR merged, before closing it', async () => {
+    const turn = { at: 5, result: 'Retries back off now.' };
+    setStore('tasks', 't1', 'finishedTurn', turn);
+    mocks.getPullRequestDetails.mockResolvedValue(pr());
+    mocks.closeIfMergedClean.mockImplementation(async () => {
+      expect(store.tasks.t1?.finishedTurn).toEqual({ ...turn, hidden: true });
+      expect(finishRuntime('t1').merging).toBeUndefined();
+      return false;
+    });
+    await mergeFinishRequest('t1');
+    expect(mocks.closeIfMergedClean).toHaveBeenCalled();
+    // Stays open with leftovers, which the task's panel asks about.
+    expect(store.pendingAction).toEqual({ type: 'close', taskId: 't1' });
+  });
+
+  it('keeps a task GitHub only queued among the finished ones', async () => {
+    setStore('tasks', 't1', 'finishedTurn', { at: 5 });
+    mocks.getPullRequestDetails.mockResolvedValue(pr());
+    mocks.mergePullRequestForTask.mockResolvedValue(false);
+    await mergeFinishRequest('t1');
+    expect(store.tasks.t1?.finishedTurn).toEqual({ at: 5 });
+  });
+
   it('refuses a PR at another commit than the one requested', async () => {
     mocks.getPullRequestDetails.mockResolvedValue(pr({ headRefOid: 'fff9999eee8888' }));
     await mergeFinishRequest('t1');

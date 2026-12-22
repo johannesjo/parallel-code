@@ -96,9 +96,9 @@ function proposingProjects(): string[] {
 }
 
 /**
- * Tasks Project chat proposed while the user confirms tasks first, from every
- * project the filter shows; shown only while one waits. The cards are the
- * chat tray's own, so Start, Edit first and Dismiss behave as on Plan.
+ * Tasks Project chat proposed for the user to start, from every project the
+ * filter shows; shown only while one waits. The cards are the chat tray's own,
+ * so Start, Edit first and Dismiss behave as on Plan.
  */
 export function ProposedLane() {
   const count = () =>
