@@ -2654,6 +2654,25 @@ describe('new task defaults persistence', () => {
     expect(store.defaultSkipPermissions).toBe(false);
   });
 
+  // --- keepCommitTimes ---
+
+  it.each([true, false, undefined, 'true', 1])(
+    'restores keepCommitTimes only from boolean true (%j)',
+    async (value) => {
+      setStore('keepCommitTimes', value !== true);
+      mockInvoke.mockResolvedValueOnce(basePayload({ keepCommitTimes: value }));
+      await loadState();
+      expect(store.keepCommitTimes).toBe(value === true);
+    },
+  );
+
+  it.each([true, false])('persists keepCommitTimes=%s', async (value) => {
+    setStore('keepCommitTimes', value);
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    expect(JSON.parse(mockInvoke.mock.calls[0][1].json).keepCommitTimes).toBe(value);
+  });
+
   // --- maxIndependentTasksPerCreator ---
 
   it('restores maxIndependentTasksPerCreator and clamps it into range', async () => {

@@ -21,6 +21,7 @@ import {
   statusPaths,
   PREAMBLE_ARTIFACT_PATHS,
 } from './child-git.js';
+import { taskCommitTimeEnv } from '../../ipc/commit-times.js';
 import { exec } from '../../ipc/git-exec.js';
 import { stageAll } from '../../ipc/sandboxed-git-ops.js';
 import type { CoordinatorNotifications } from './notifications.js';
@@ -293,12 +294,14 @@ export class CoordinatorLanding {
           `Unexpected non-preamble paths staged before cleanup commit: ${unexpectedPaths.join(', ')}`,
         );
       }
+      const env = await taskCommitTimeEnv(task.worktreePath, 'HEAD', task.baseBranch);
       assertAllowed();
       await stageAll(task.worktreePath, dirtyPaths);
       try {
         assertAllowed();
         await exec('git', ['commit', '-m', 'Remove Parallel Code sub-task preamble'], {
           cwd: task.worktreePath,
+          env,
         });
       } catch {
         /* no staged preamble cleanup */
@@ -525,12 +528,14 @@ export class CoordinatorLanding {
     // then auto-commit any uncommitted changes in the task worktree before merging.
     if (task.worktreePath) {
       await stripPreambleFromBranch(task);
+      const env = await taskCommitTimeEnv(task.worktreePath, 'HEAD', task.baseBranch);
       try {
         this.host.assertOrchestrationEnabled(epoch);
         await stageAll(task.worktreePath);
         this.host.assertOrchestrationEnabled(epoch);
         await exec('git', ['commit', '-m', 'WIP: auto-commit before merge'], {
           cwd: task.worktreePath,
+          env,
         });
       } catch {
         // Commit failed — check if uncommitted changes still exist

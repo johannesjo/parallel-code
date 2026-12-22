@@ -11,9 +11,15 @@ import { KANBAN_FILE } from './kanban.js';
 import { duplicatesCards, mergeAppBoardEdits } from './kanban-board-merge.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { debug as logDebug } from '../log.js';
+import { keepsCommitTimes, taskCommitTimeEnv } from './commit-times.js';
 import { exec, MAX_BUFFER, spawnGit } from './git-exec.js';
 import { mergeTrees } from './git-merge-tree.js';
-import { MergeConflictsError, mergeWithoutStash, rebaseWithoutTodo } from './sandboxed-git-ops.js';
+import {
+  isAncestor,
+  MergeConflictsError,
+  mergeWithoutStash,
+  rebaseWithoutTodo,
+} from './sandboxed-git-ops.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 import { originBranchState } from './git-origin-branch.js';
 import { repoHasOrigin } from './git-remotes.js';
@@ -679,6 +685,7 @@ export async function mergeTask(
       mainBranch,
       branchName,
     );
+    const commitEnv = await taskCommitTimeEnv(projectRoot, branchName, mainBranch);
 
     // When the target branch is already checked out in a worktree (e.g. a coordinator
     // worktree on a feature branch), we can't git checkout it in projectRoot — git
@@ -770,7 +777,7 @@ export async function mergeTask(
         }
         const msg = message ?? 'Squash merge';
         try {
-          await exec('git', ['commit', `--message=${msg}`], { cwd: mergeRoot });
+          await exec('git', ['commit', `--message=${msg}`], { cwd: mergeRoot, env: commitEnv });
         } catch (e) {
           await exec('git', ['reset', '--hard', 'HEAD'], { cwd: mergeRoot }).catch((recoverErr) =>
             console.warn('git reset --hard failed during commit recovery:', recoverErr),
@@ -808,10 +815,16 @@ export async function mergeTask(
         }
         try {
           if (sandboxedRoot) {
-            await mergeWithoutStash(mergeRoot, branchName, rebased ? 'ff-only' : 'merge');
+            await mergeWithoutStash(
+              mergeRoot,
+              branchName,
+              rebased ? 'ff-only' : 'merge',
+              commitEnv,
+            );
           } else {
-            const ff = rebased ? ['--ff-only'] : [];
-            await exec('git', ['merge', ...ff, '--', branchName], { cwd: mergeRoot });
+            const args = ['merge', ...(rebased ? ['--ff-only'] : []), '--', branchName];
+            // A fast-forward adds no commit to date, only an entry in the reflog.
+            await exec('git', args, { cwd: mergeRoot, env: rebased ? undefined : commitEnv });
           }
         } catch (e) {
           const conflicts =
@@ -1014,12 +1027,23 @@ async function syncWithBaseUnlocked(
   if (sandboxedWorktreeOf(worktreePath)) {
     return syncWithoutStash(worktreePath, mainBranch, operation, porcelain);
   }
-  const args =
-    operation === 'merge'
-      ? ['merge', '--no-edit', '--autostash', mainBranch]
-      : ['rebase', '--autostash', mainBranch];
+  const merging = operation === 'merge';
+  const env = merging ? await taskCommitTimeEnv(worktreePath, 'HEAD', mainBranch) : undefined;
+  // With this option git re-creates the commits even when the branch is up to
+  // date, which would give commits that are already pushed new ids. Without
+  // --merge it ignores the option where rebase.backend is set to apply.
+  const keepTimes =
+    !merging && (await keepsCommitTimes()) && !(await isAncestor(worktreePath, mainBranch, 'HEAD'));
+  const args = merging
+    ? ['merge', '--no-edit', '--autostash', mainBranch]
+    : [
+        'rebase',
+        ...(keepTimes ? ['--merge', '--committer-date-is-author-date'] : []),
+        '--autostash',
+        mainBranch,
+      ];
   try {
-    await exec('git', args, { cwd: worktreePath });
+    await exec('git', args, { cwd: worktreePath, env });
   } catch (e) {
     const conflicts = await conflictedFiles(worktreePath);
     // --abort also puts the autostash back.
@@ -1047,7 +1071,8 @@ async function syncWithoutStash(
 ): Promise<{ conflicts: string[]; error: unknown } | null> {
   if (operation === 'merge') {
     try {
-      await mergeWithoutStash(worktreePath, mainBranch, 'merge');
+      const env = await taskCommitTimeEnv(worktreePath, 'HEAD', mainBranch);
+      await mergeWithoutStash(worktreePath, mainBranch, 'merge', env);
     } catch (e) {
       return { conflicts: e instanceof MergeConflictsError ? e.files : [], error: e };
     }

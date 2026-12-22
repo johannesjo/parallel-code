@@ -145,6 +145,7 @@
   "SetProjectWorktreeSettings": "set_project_worktree_settings",
   "RunWorktreeLifecycleScript": "run_worktree_lifecycle_script",
   "ListCodexModels": "list_codex_models",
+  "CheckKeepCommitTimes": "check_keep_commit_times",
   "CheckDockerAvailable": "check_docker_available",
   "CheckDockerImageExists": "check_docker_image_exists",
   "BuildDockerImage": "build_docker_image",

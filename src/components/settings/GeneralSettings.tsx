@@ -4,7 +4,9 @@ import {
   store,
   setAutoTrustFolders,
   setDesktopNotificationsEnabled,
+  saveState,
   setEditorCommand,
+  setKeepCommitTimes,
   setResumeAgentsOnLaunch,
   setVerboseLogging,
   updateStatus,
@@ -23,7 +25,7 @@ import {
 import { invoke } from '../../lib/ipc';
 import { IPC } from '../../../electron/ipc/channels';
 import type { TaskCpuLimitStatus } from '../../ipc/types';
-import { errMessage } from '../../lib/log';
+import { errMessage, warn } from '../../lib/log';
 import { osPlatform } from '../../lib/platform';
 import { buildIssueUrl, describeRuntime, type IssueKind } from '../../lib/issue-report';
 import {
@@ -32,6 +34,38 @@ import {
   SettingsSection,
   settingsFieldStyle,
 } from './settings-ui';
+
+function KeepCommitTimesSetting() {
+  const [unsupported, setUnsupported] = createSignal<string | null>(null);
+  onMount(() => {
+    invoke<string | null>(IPC.CheckKeepCommitTimes).then(setUnsupported, (err: unknown) =>
+      warn('settings', 'Could not check whether git can keep commit times', { err }),
+    );
+  });
+
+  return (
+    <SettingsCheckboxRow
+      label="Keep original commit times when merging"
+      checked={store.keepCommitTimes}
+      disabled={unsupported() !== null && !store.keepCommitTimes}
+      onChange={(checked) => {
+        setKeepCommitTimes(checked);
+        // Merges read the saved setting, and autosave can take seconds.
+        void saveState();
+      }}
+      description={
+        <>
+          Merging a task, or updating it from its base, keeps each commit's own time instead of
+          replacing it with the time of the merge. History is then not strictly in order of
+          committer date, so filters such as git log --since can miss commits
+          <Show when={unsupported()}>
+            {(reason) => <span style={{ display: 'block', color: theme.fg }}>{reason()}</span>}
+          </Show>
+        </>
+      }
+    />
+  );
+}
 
 function TaskCpuLimitSettings() {
   const [applied, setApplied] = createSignal<TaskCpuLimitStatus>();
@@ -215,6 +249,7 @@ export function GeneralSettings() {
           onChange={setResumeAgentsOnLaunch}
           description="Start the agent of every open task when the app opens. When off, they wait, suspended, until you click Resume. The task you last had open and coordinator tasks with their sub-tasks still start"
         />
+        <KeepCommitTimesSetting />
         <SettingsCheckboxRow
           label="Show feature tips"
           checked={store.featureHintsEnabled}

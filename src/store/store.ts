@@ -197,6 +197,7 @@ export {
   setProjectsCollapsed,
   setFontSmoothing,
   setDesktopNotificationsEnabled,
+  setKeepCommitTimes,
   setVerboseLogging,
   setCoordinatorNotificationDelayMs,
   setMaxIndependentTasksPerCreator,

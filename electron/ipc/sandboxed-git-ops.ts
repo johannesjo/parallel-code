@@ -7,6 +7,7 @@
 import { isUtf8 } from 'buffer';
 import type { ChildProcess } from 'child_process';
 import { errMessage, warn as logWarn } from '../log.js';
+import { keepsCommitTimes } from './commit-times.js';
 import { exec } from './git-exec.js';
 import { mergeCommits, resolveCommit } from './git-merge-tree.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
@@ -68,7 +69,7 @@ export class MergeConflictsError extends Error {
   }
 }
 
-async function isAncestor(cwd: string, ancestor: string, commit: string): Promise<boolean> {
+export async function isAncestor(cwd: string, ancestor: string, commit: string): Promise<boolean> {
   try {
     await exec('git', ['merge-base', '--is-ancestor', ancestor, commit], { cwd });
     return true;
@@ -108,7 +109,7 @@ async function commitTree(
   tree: string,
   parents: readonly string[],
   message: string | Buffer,
-  options: { sign: boolean; env?: Record<string, string> },
+  options: { sign: boolean; env?: NodeJS.ProcessEnv },
 ): Promise<string> {
   const pending = exec(
     'git',
@@ -147,6 +148,8 @@ export async function mergeWithoutStash(
   cwd: string,
   theirs: string,
   mode: 'ff-only' | 'merge' | 'squash',
+  /** For the merge commit, such as the dates to give it. */
+  env?: NodeJS.ProcessEnv,
 ): Promise<void> {
   const [head, theirsId] = await Promise.all([
     resolveCommit(cwd, 'HEAD'),
@@ -170,7 +173,7 @@ export async function mergeWithoutStash(
     }
     const [branch, sign] = await Promise.all([currentBranch(cwd), signsCommits(cwd)]);
     const message = `Merge branch '${theirs}'${branch ? ` into ${branch}` : ''}\n`;
-    target = await commitTree(cwd, merged.tree, [head, theirsId], message, { sign });
+    target = await commitTree(cwd, merged.tree, [head, theirsId], message, { sign, env });
   }
   await moveHead(cwd, head, target, `merge ${theirs}`);
 }
@@ -359,10 +362,11 @@ export async function rebaseWithoutTodo(cwd: string, onto: string): Promise<void
   if (!head) throw new Error('HEAD is not a commit');
   if (!ontoId) throw new Error(`${onto} is not a commit`);
   if (await isAncestor(cwd, ontoId, head)) return; // Already up to date.
-  const [commits, sign, ontoTree] = await Promise.all([
+  const [commits, sign, ontoTree, keepTimes] = await Promise.all([
     commitsToReplay(cwd, ontoId, head),
     signsCommits(cwd),
     treeOf(cwd, ontoId),
+    keepsCommitTimes(),
   ]);
   // Most parents are among the commits replayed, so their trees are known.
   const trees = new Map(commits.map((commit) => [commit.id, commit.tree]));
@@ -382,7 +386,9 @@ export async function rebaseWithoutTodo(cwd: string, onto: string): Promise<void
     if (commit.picked && !(await startedEmpty(commit))) continue;
     const tree = await replayTree(cwd, commit, tipTree);
     if (tree === tipTree && !(await startedEmpty(commit))) continue;
-    tip = await commitTree(cwd, tree, [tip], commit.message, { sign, env: commit.author });
+    const { author, message } = commit;
+    const env = keepTimes ? { ...author, GIT_COMMITTER_DATE: author.GIT_AUTHOR_DATE } : author;
+    tip = await commitTree(cwd, tree, [tip], message, { sign, env });
     tipTree = tree;
   }
   await moveHead(cwd, head, tip, `rebase onto ${onto}`);

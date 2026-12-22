@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IPC } from '../../../electron/ipc/channels';
 import type { TaskCpuLimitStatus } from '../../ipc/types';
 import { invoke } from '../../lib/ipc';
+import { loadState, setKeepCommitTimes, store } from '../../store/store';
 import { GeneralSettings } from './GeneralSettings';
 
 const platform = vi.hoisted(() => ({ value: 'linux' }));
@@ -41,6 +42,15 @@ function controls(host: HTMLElement) {
   return { form, toggle, target, apply };
 }
 
+function commitTimesRow(host: HTMLElement) {
+  const row = [...host.querySelectorAll('label')].find((label) =>
+    label.textContent?.startsWith('Keep original commit times when merging'),
+  );
+  const toggle = row?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  if (!row || !toggle) throw new Error('Missing commit times switch');
+  return { row, toggle };
+}
+
 function edit(input: HTMLInputElement, value: string) {
   input.value = value;
   input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -52,11 +62,13 @@ beforeEach(() => {
   mockInvoke.mockImplementation(async (channel, args) => {
     if (channel === IPC.GetTaskCpuLimit) return { enabled: false, percent: 50 };
     if (channel === IPC.SetTaskCpuLimit) return args;
+    if (channel === IPC.CheckKeepCommitTimes || channel === IPC.LoadAppState) return null;
     return 'connected';
   });
 });
 
 afterEach(() => {
+  setKeepCommitTimes(false);
   dispose?.();
   dispose = undefined;
   document.body.replaceChildren();
@@ -207,4 +219,40 @@ it.each(['Windows', 'browser'])('does not request the setting on %s', (surface) 
   expect(mount().querySelector('[aria-label="Task CPU limit"]')).toBeNull();
   expect(mockInvoke).not.toHaveBeenCalledWith(IPC.GetTaskCpuLimit);
   expect(subscribe).not.toHaveBeenCalled();
+});
+
+it('offers to keep commit times, off by default, and names the side effect', () => {
+  const { row, toggle } = commitTimesRow(mount());
+  expect(toggle.checked).toBe(false);
+  expect(toggle.disabled).toBe(false);
+  expect(row.textContent).toContain('not strictly in order of committer date');
+});
+
+it('saves the commit times switch at once, because merges read the saved setting', async () => {
+  await loadState();
+  const { toggle } = commitTimesRow(mount());
+  const saved = () =>
+    mockInvoke.mock.calls
+      .filter(([channel]) => channel === IPC.SaveAppState)
+      .map(([, args]) => JSON.parse(String(args?.json)).keepCommitTimes);
+
+  toggle.click();
+  expect(store.keepCommitTimes).toBe(true);
+  expect(saved()).toEqual([true]);
+  toggle.click();
+  expect(store.keepCommitTimes).toBe(false);
+  expect(saved()).toEqual([true, false]);
+});
+
+it('says why commit times cannot be kept with an old git, and still lets it be turned off', async () => {
+  const reason = 'Needs Git 2.29.2 or later; this is 2.25.1';
+  mockInvoke.mockImplementation(async (channel) =>
+    channel === IPC.CheckKeepCommitTimes ? reason : 'connected',
+  );
+  const { row, toggle } = commitTimesRow(mount());
+  await vi.waitFor(() => expect(row.textContent).toContain(reason));
+  expect(toggle.disabled).toBe(true);
+
+  setKeepCommitTimes(true);
+  expect(toggle.disabled).toBe(false);
 });

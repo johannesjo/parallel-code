@@ -823,6 +823,7 @@ export interface PersistedState {
   sidebarNeedsInputFirst?: boolean;
   projectsCollapsed?: boolean;
   desktopNotificationsEnabled?: boolean;
+  keepCommitTimes?: boolean;
   inactiveColumnOpacity?: number;
   editorCommand?: string;
   dockerImage?: string;
@@ -1027,6 +1028,8 @@ export interface AppStore {
   taskProjectFilter: string | null;
   projectsCollapsed: boolean;
   desktopNotificationsEnabled: boolean;
+  /** Merging a task, or updating it from its base, keeps its commits' own times. */
+  keepCommitTimes: boolean;
   inactiveColumnOpacity: number;
   editorCommand: string;
   dockerImage: string;
