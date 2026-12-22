@@ -196,7 +196,7 @@ describe('Super Productivity sync', () => {
         superProductivityProjectId: 'sp-proj',
       },
     ]);
-    setStore('superProductivityGroupTasks', false);
+    setStore('superProductivityGrouping', 'off');
     setStore('superProductivityMinFocusMs', SETTLE_MS);
     await refreshSpConnection();
     stop = startSuperProductivitySync(windowFocused);
@@ -964,7 +964,7 @@ describe('Super Productivity sync', () => {
 
   describe('grouped by project', () => {
     beforeEach(() => {
-      setStore('superProductivityGroupTasks', true);
+      setStore('superProductivityGrouping', 'project');
     });
 
     it('creates tasks under one group task per project and plans the group for today', async () => {

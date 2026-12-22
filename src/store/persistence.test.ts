@@ -1215,7 +1215,8 @@ describe('Super Productivity link persistence', () => {
       JSON.stringify({ ...state, superProductivityGroupTasks: true }),
     );
     await loadState();
-    expect(store.superProductivityGroupTasks).toBe(true);
+    // Saved before blocks existed, when grouping was only by project.
+    expect(store.superProductivityGrouping).toBe('project');
     expect(store.projects[0].superProductivityGroupTaskId).toBe('sp-group');
     expect(store.tasks['task-1'].superProductivity?.groupTaskId).toBe('sp-group');
 
@@ -1223,7 +1224,8 @@ describe('Super Productivity link persistence', () => {
     await saveState();
     const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
     const saved = JSON.parse(lastCall[1].json);
-    expect(saved.superProductivityGroupTasks).toBe(true);
+    expect(saved.superProductivityGrouping).toBe('project');
+    expect(saved.superProductivityGroupTasks).toBeUndefined();
     expect(saved.projects[0].superProductivityGroupTaskId).toBe('sp-group');
     expect(saved.tasks['task-1'].superProductivity.groupTaskId).toBe('sp-group');
     expect(saved.tasks['task-1'].superProductivity.offToday).toBe(true);
@@ -1231,8 +1233,57 @@ describe('Super Productivity link persistence', () => {
     // Off by default, and a malformed group id is dropped.
     mockInvoke.mockResolvedValueOnce(stateWith({}, { superProductivityGroupTaskId: '../x' }));
     await loadState();
-    expect(store.superProductivityGroupTasks).toBe(false);
+    expect(store.superProductivityGrouping).toBe('off');
     expect(store.projects[0].superProductivityGroupTaskId).toBeUndefined();
+  });
+
+  it('round-trips the block setup and drops malformed parts of it', async () => {
+    const def = agentDef();
+    const blockSetup = {
+      superProductivityGrouping: 'block',
+      superProductivityPickBlock: true,
+      superProductivityUnplannedTag: { id: 'tag-u', title: 'Unplanned' },
+      superProductivityCategoryTags: [{ id: 'tag-b', title: 'Bugfix' }],
+    };
+    const state = JSON.parse(
+      stateWith(
+        {
+          'task-1': {
+            ...persistedTask(def),
+            superProductivity: {
+              taskId: 'sp-1',
+              syncedTitle: 'Fix',
+              groupTaskId: 'block-1',
+              isPlannedBlock: true,
+            },
+            superProductivityPlacement: { blockId: 'block-1' },
+          },
+        },
+        { superProductivityPickBlock: false },
+      ),
+    ) as Record<string, unknown>;
+    mockInvoke.mockResolvedValueOnce(JSON.stringify({ ...state, ...blockSetup }));
+    await loadState();
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const saved = JSON.parse(mockInvoke.mock.calls.at(-1)?.[1].json);
+    expect(saved).toMatchObject(blockSetup);
+    expect(saved.projects[0].superProductivityPickBlock).toBe(false);
+    expect(saved.tasks['task-1'].superProductivity.isPlannedBlock).toBe(true);
+    expect(saved.tasks['task-1'].superProductivityPlacement).toEqual({ blockId: 'block-1' });
+
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        ...state,
+        superProductivityGrouping: 'weekly',
+        superProductivityUnplannedTag: { id: '../x', title: 'T' },
+        superProductivityCategoryTags: [{ id: 'ok', title: 'Ok' }, { id: 'no-title' }, null],
+      }),
+    );
+    await loadState();
+    expect(store.superProductivityGrouping).toBe('off');
+    expect(store.superProductivityUnplannedTag).toBeUndefined();
+    expect(store.superProductivityCategoryTags).toEqual([{ id: 'ok', title: 'Ok' }]);
   });
 
   it('round-trips the minimum focus time and falls back to 1.5 s for other values', async () => {

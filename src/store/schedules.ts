@@ -48,6 +48,7 @@ import {
   projectChatOutboxFull,
   sendToProjectChat,
 } from './project-chat-send';
+import { armSpCompletion } from './superProductivity';
 import { closeTask, createTask } from './tasks';
 import { getAgentOutputTail, getTaskAttentionState } from './taskStatus';
 import type { Project, Task } from './types';
@@ -652,6 +653,7 @@ export async function closeQuietRuns(): Promise<void> {
       const current = store.tasks[task.id];
       if (!current || !firstTurnEnded(current)) continue;
       armLibraryOutcome(task.id, 'nothing', { lastOutput: lastOutputLines(current) });
+      armSpCompletion(task.id, { kind: 'closed' });
       await closeTask(task.id);
       // closeTask reports a failure itself and keeps the task; whatever closes it
       // later is not this quiet run's close.

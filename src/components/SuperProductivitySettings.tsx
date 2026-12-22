@@ -3,12 +3,12 @@ import {
   connectSuperProductivity,
   disconnectSuperProductivity,
   refreshSpConnection,
-  setSpGroupTasks,
   setSpMinFocusMs,
   spConnection,
   store,
 } from '../store/store';
-import { SettingsCheckboxRow, settingsFieldStyle } from './settings/settings-ui';
+import { settingsFieldStyle } from './settings/settings-ui';
+import { SpGroupingSettings } from './SpGroupingSettings';
 import { theme } from '../lib/theme';
 import { errMessage } from '../lib/log';
 import {
@@ -168,12 +168,7 @@ export function SuperProductivitySettings() {
             Disconnect
           </button>
         </div>
-        <SettingsCheckboxRow
-          label="Group tasks by project"
-          checked={store.superProductivityGroupTasks}
-          onChange={setSpGroupTasks}
-          description="Create new tasks as subtasks of one task named after the project, so Super Productivity's Today shows one row per project"
-        />
+        <SpGroupingSettings />
         <label
           style={{ display: 'flex', 'flex-direction': 'column', gap: '2px', padding: '8px 0' }}
         >
