@@ -184,6 +184,7 @@ import {
   getCommitChangedFiles,
   getCommitDiffs,
 } from './git.js';
+import { commitTimesUnsupported, setKeepCommitTimes } from './commit-times.js';
 import { getMergeImpact } from './git-merge-impact.js';
 import {
   findNestedRepos,
@@ -1517,6 +1518,7 @@ If you allow it, this agent session can start more tasks in that project until t
         tasks?: Record<string, { id: string; name: string }>;
         coordinatorNotificationDelayMs?: unknown;
         maxIndependentTasksPerCreator?: unknown;
+        keepCommitTimes?: unknown;
       };
       if (state.tasks) {
         for (const t of Object.values(state.tasks)) {
@@ -1531,6 +1533,7 @@ If you allow it, this agent session can start more tasks in that project until t
       delegation.setMaxIndependentPerCreator(
         typeof independentLimit === 'number' ? independentLimit : Number.NaN,
       );
+      setKeepCommitTimes(state.keepCommitTimes === true);
     } catch (e) {
       console.warn('Ignoring malformed saved state:', e);
     }
@@ -3015,6 +3018,7 @@ If you allow it, this agent session can start more tasks in that project until t
   });
   ipcMain.handle(IPC.GetCodexUsage, () => fetchCodexUsage());
   ipcMain.handle(IPC.GetResourceUsage, () => getResourceSnapshot());
+  ipcMain.handle(IPC.CheckKeepCommitTimes, () => commitTimesUnsupported());
   ipcMain.handle(IPC.GetTaskCpuLimit, () => taskCpuLimit.get());
   ipcMain.handle(IPC.SetTaskCpuLimit, (_event, input: unknown) => taskCpuLimit.set(input));
 

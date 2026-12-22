@@ -131,6 +131,16 @@ export function stopPrBabysit(taskId: string): void {
   if (getPrBabysit(taskId)) setPrBabysit(taskId, undefined);
 }
 
+/** Babysit stops by itself and says why. Nobody follows open reviews from here on, so
+ *  it notes them: an approved merge must not pass them. */
+function giveUp(taskId: string, why: string): void {
+  const task = store.tasks[taskId];
+  // Before stopping, since feedback counts as open only while Babysit is on.
+  if (task && hasOpenFeedback(task)) setPrFollowUp(taskId, { gaveUpHeads: taskPrHeads(task) });
+  stopPrBabysit(taskId);
+  showNotification(why);
+}
+
 function setPrBabysit(taskId: string, next: PrBabysit | undefined): void {
   // Replace rather than merge, so a reset drops `lastSentSha` and `stalled`
   // cleanly; a plain object would be merged into the stored one.
@@ -277,8 +287,7 @@ async function deliverFailures(taskId: string, headSha: string): Promise<void> {
   const babysit = store.tasks[taskId]?.prBabysit;
   if (!babysit || babysitChecks(taskId)?.headSha !== headSha) return;
   if (!Array.isArray(prompts)) {
-    stopPrBabysit(taskId);
-    showNotification(`Babysit stopped: ${prompts.refusal}`);
+    giveUp(taskId, `Babysit stopped: ${prompts.refusal}`);
     return;
   }
   if (prompts.length === 0 && headSha.split(',').some((head) => sentHeads.has(head))) {
@@ -357,8 +366,9 @@ async function lookForFeedback(taskId: string): Promise<void> {
     // Babysat before the app could send feedback: what is open by now stays with the user.
     if (feedback) setPrFollowUp(taskId, { sentFeedback: feedback.ids });
   } else if (!feedback) {
-    // Unreadable reviews don't hold up a task that asked to finish, unless some were open.
-    if (task.finishRequest && !hasOpenFeedback(task)) noteReady(task);
+    // Unreadable reviews don't hold up a task that asked to finish, unless some were open:
+    // at the last reading, or, after a restart, sent and not seen settled since.
+    if (task.finishRequest && !hasOpenFeedback(task) && !task.prFollowUp.rounds) noteReady(task);
   } else if (feedback.prompts.length === 0) {
     if (feedback.open) return;
     if (task.prFollowUp.rounds) setPrFollowUp(taskId, { rounds: 0 });
@@ -366,9 +376,8 @@ async function lookForFeedback(taskId: string): Promise<void> {
   } else if (task.prFollowUp.rounds < MAX_FEEDBACK_ROUNDS) {
     await deliverFeedback(taskId, feedback);
   } else {
-    stopPrBabysit(taskId);
-    setPrFollowUp(taskId, { gaveUpHeads: heads });
-    showNotification(
+    giveUp(
+      taskId,
       `Babysit stopped on “${taskName(taskId)}”: reviewers still ask for changes after ${MAX_FEEDBACK_ROUNDS} rounds.`,
     );
   }
@@ -420,9 +429,8 @@ export function startPrBabysitWatcher(): () => void {
       .catch((err: unknown) => {
         if (err instanceof AgentInputBusyError) return; // Retried later.
         // Retrying every tick would hammer GitHub, so stop and tell the user.
-        stopPrBabysit(taskId);
         logWarn('pr-babysit', 'Sending to the agent failed', { err: errMessage(err) });
-        showNotification(`Babysit stopped: ${errMessage(err)}`);
+        giveUp(taskId, `Babysit stopped: ${errMessage(err)}`);
       })
       .finally(() => inFlight.delete(taskId));
   };
@@ -443,8 +451,8 @@ export function startPrBabysitWatcher(): () => void {
       if (step.kind === 'done') stopPrBabysit(taskId);
       else if (step.kind === 'reset') setPrBabysit(taskId, { attempts: 0 });
       else if (step.kind === 'give-up') {
-        stopPrBabysit(taskId);
-        showNotification(
+        giveUp(
+          taskId,
           `Babysit stopped: checks still fail after ${MAX_BABYSIT_ATTEMPTS} fix attempts.`,
         );
       } else if (step.kind === 'send') {

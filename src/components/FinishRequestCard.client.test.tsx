@@ -215,10 +215,16 @@ it('shows that verify is at work and since when, until it ends', () => {
   ask({ userApproved: true });
   expect(spinner()).not.toBeNull();
   const heading = () => document.querySelector('.task-suggestion-label')?.textContent;
-  expect(heading()).toBe('Waiting to merge · verify started 3m ago');
+  const status = () => document.querySelector('[role="status"]')?.textContent;
+  expect(heading()).toBe('Waiting to merge');
+  // The age stays out of the announced status, which would repeat itself every minute.
+  expect(status()).toBe('Verify running · merges by itself once ready, as you asked');
+  const age = () => document.querySelector('.finish-request-age')?.textContent;
+  expect(age()).toBe(' · started 3m ago');
   setStore('tasks', 't1', 'verificationRun', 'status', 'passed');
   expect(spinner()).toBeNull();
   expect(heading()).toBe('Ready to merge');
+  expect(age()).toBeUndefined();
 });
 
 it('shows a queued verify as queued until it starts, and merges no sooner than a running one', () => {
@@ -242,8 +248,8 @@ it('shows a queued verify as queued until it starts, and merges no sooner than a
   expect(button('Merge when ready')).toBeDefined();
   setStore('tasks', 't1', 'verificationRun', 'queued', undefined);
   expect(status()).toBe('Verify running');
+  expect(document.querySelector('.finish-request-age')).not.toBeNull();
   expect(spinner()).not.toBeNull();
-  expect(heading()).toContain('verify started');
   expect(button('Merge when ready')).toBeDefined();
 });
 

@@ -15,7 +15,7 @@ export interface PrFollowUp {
   /** Heads of the open PRs (see taskPrHeads) when they could last be merged. Setting
    *  it tells the user and Project chat; new trusted feedback takes it back. */
   readyHeads?: string;
-  /** Heads of the open PRs when Babysit stopped because feedback kept coming. */
+  /** Heads of the open PRs when Babysit stopped by itself with feedback open. */
   gaveUpHeads?: string;
 }
 

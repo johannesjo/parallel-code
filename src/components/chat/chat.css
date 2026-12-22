@@ -658,7 +658,7 @@
   width: 100%;
   max-width: 768px;
   margin: 0 auto;
-  padding: 8px 12px 12px;
+  padding: 2px 12px 12px;
 }
 .chat-composer {
   display: flex;
@@ -1141,6 +1141,15 @@
 .chat-plan li[data-status='in_progress'] {
   color: var(--chat-accent);
 }
+/* Lines up with the prompt box below. */
+.chat-status {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 768px;
+  margin: 0 auto;
+  padding: 10px 16px 4px;
+}
 .chat-progress {
   display: flex;
   align-items: center;
@@ -1148,13 +1157,12 @@
   /* Reserve the row between turns so the transcript and composer stay put. */
   min-height: 22px;
   box-sizing: border-box;
-  margin: 2px 4px 6px;
   color: var(--fg-muted);
   font-size: 12px;
 }
 .chat-progress:has(.inline-spinner) {
   width: fit-content;
-  max-width: calc(100% - 8px);
+  max-width: 100%;
   padding: 0 8px;
   border: 1px solid var(--chat-border);
   border-radius: 999px;
@@ -1471,6 +1479,9 @@
   .chat-composer-dock {
     padding-inline: 6px;
   }
+  .chat-status {
+    padding-inline: 10px;
+  }
   .chat-toolbar {
     padding-inline: 8px;
   }
@@ -1508,18 +1519,20 @@
   font-weight: 600;
   cursor: pointer;
 }
-/* The conversation and, under it, the host's cards: they take their room from the
+/* The conversation and, under it, the status row and the host's cards: they take their room from the
    conversation alone, so the prompt box below stays where it is. */
 .chat-log {
   flex: 1;
   min-height: 0;
+  /* A request that needs the whole chat leaves no room for the status row either. */
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
 /* The cards look as they do outside the chat: its rules for every button leave them out. */
 .chat-cards {
   /* However many cards wait, part of the conversation stays in sight. */
-  max-height: 75%;
+  max-height: calc((100% - 36px) * 0.75); /* 36px: the status row */
   overflow-y: auto;
   /* Half of the pane, as beside a terminal; a percentage here is a share of the cards. */
   --card-section-cap: 50cqh;

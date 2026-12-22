@@ -166,6 +166,13 @@
   vertical-align: -1px;
 }
 
+/* How long it runs is detail beside what runs. */
+.finish-request-age {
+  color: var(--fg-subtle);
+  font-size: 11px;
+  font-weight: 400;
+}
+
 /* Conflicts block the merge: the one urgent line on the card. */
 .task-suggestion .finish-request-conflict {
   color: var(--error);

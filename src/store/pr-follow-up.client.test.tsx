@@ -3,12 +3,14 @@ import { reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { startFinishRequestWatcher } from '../components/finish-request-watcher';
+import { mergeFinishRequest } from '../components/finish-request-merge';
 import { fireAndForget } from '../lib/ipc';
 import { setStore, store } from './core';
 import { setFinishRuntime } from './finish-request-state';
 import { getPrReviewFeedback, getPullRequestDetails, loadFailedChecksPrompt } from './github';
 import { showNotification } from './notification';
 import { startPrBabysit, startPrBabysitWatcher, stopPrBabysit } from './pr-babysit';
+import { loadTrustedFeedback } from './pr-follow-up';
 import {
   extraPrWatchId,
   forgetTaskPrsDetected,
@@ -546,6 +548,19 @@ describe('the notice that a task can be merged', () => {
     expect(store.tasks['task-1']?.prFollowUp?.readyHeads).toBeUndefined();
   });
 
+  it('waits for open feedback also on a pull request that has no checks', async () => {
+    setPrChecks('task-1', green({ overall: 'none', passing: 0 }));
+    feedbackIs(thread(comment('c1')));
+    startWatchers();
+    await pass(SOON_MS);
+    askToFinish();
+    await pass(2 * NEXT_LOOK_MS);
+    expect(notices()).toBe(0);
+    feedbackIs();
+    await pass(2 * NEXT_LOOK_MS);
+    expect(notices()).toBe(1);
+  });
+
   it('waits for an approval once Babysit gave up on the reviewers', async () => {
     setStore('tasks', 'task-1', 'prFollowUp', { sentFeedback: ['c1'], rounds: 3 });
     feedbackIs(thread(comment('c1')), thread(comment('c2')));
@@ -600,6 +615,61 @@ describe('the notice that a task can be merged', () => {
     askToFinish(true);
     await pass(NEXT_LOOK_MS);
     expect(notices()).toBe(0);
+  });
+
+  it.each([
+    ['cannot send them', () => {}],
+    [
+      'gave up on failing checks',
+      () => {
+        setStore('tasks', 'task-1', 'prBabysit', { attempts: 3, lastSentSha: 'z' });
+        setPrChecks('task-1', red());
+      },
+    ],
+    [
+      'found a failing pull request of somebody else',
+      () => {
+        vi.mocked(getPullRequestDetails).mockResolvedValue({
+          authoredByViewer: false,
+        } as PullRequestDetails);
+        setTaskExtraPrs('task-1', [{ url: extraUrl, repo: 'lib' }]);
+        setPrChecks(extraWatchId, { ...red(), headSha: 'x' });
+      },
+    ],
+  ])('does not let an approved merge past open reviews once Babysit %s', async (why, given) => {
+    if (why === 'cannot send them')
+      vi.mocked(sendPrompt).mockRejectedValueOnce(new Error('The agent needs your input.'));
+    feedbackIs(thread(comment('c1')));
+    startWatchers();
+    askToFinish(true);
+    await pass(SOON_MS);
+    given();
+    // Longer than the look at whether the agent started on what it was sent.
+    await pass(2 * SOON_MS);
+    expect(store.tasks['task-1']?.prBabysit).toBeUndefined();
+    setTaskExtraPrs('task-1', []);
+    setPrChecks('task-1', green({ checkedAt: '2026-10-23T00:02:00Z' }));
+    await pass(NEXT_LOOK_MS);
+    setPrChecks('task-1', green({ checkedAt: '2026-10-23T00:04:00Z' }));
+    await pass(NEXT_LOOK_MS);
+    expect(mergeFinishRequest).not.toHaveBeenCalled();
+  });
+
+  it('does not let an approved merge past reviews that cannot be read after a restart', async () => {
+    // A restart forgets what was open; only what was sent before it is saved.
+    await loadTrustedFeedback(store.tasks['task-1'] as Task);
+    setStore('tasks', 'task-1', 'prFollowUp', { sentFeedback: ['c1'], rounds: 1 });
+    vi.mocked(getPrReviewFeedback).mockRejectedValue(new Error('gh offline'));
+    startWatchers();
+    askToFinish(true);
+    await pass(SOON_MS);
+    setPrChecks('task-1', green({ checkedAt: '2026-10-23T00:02:00Z' }));
+    await pass(2 * NEXT_LOOK_MS);
+    expect(mergeFinishRequest).not.toHaveBeenCalled();
+
+    feedbackIs();
+    await pass(2 * NEXT_LOOK_MS);
+    expect(mergeFinishRequest).toHaveBeenCalled();
   });
 
   it('stays out while a merge is under way', async () => {

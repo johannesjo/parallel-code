@@ -96,6 +96,7 @@ export const [store, setStore] = createStore<AppStore>({
   taskProjectFilter: null,
   projectsCollapsed: false,
   desktopNotificationsEnabled: false,
+  keepCommitTimes: false,
   inactiveColumnOpacity: 0.9,
   editorCommand: '',
   dockerImage: 'parallel-code-agent:latest',

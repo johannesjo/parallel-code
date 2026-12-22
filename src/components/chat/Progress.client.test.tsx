@@ -2,7 +2,7 @@ import { render } from 'solid-js/web';
 import { createStore } from 'solid-js/store';
 import { afterEach, expect, it } from 'vitest';
 import type { AgentChatState } from '../../../electron/shared/agent-chat-types';
-import { Progress } from './Progress';
+import { ChatStatus, Progress } from './Progress';
 
 let dispose = () => {};
 afterEach(() => {
@@ -21,7 +21,7 @@ it('announces what the agent is doing without re-announcing the ticking clock', 
     requests: [],
     startedAt: Date.now() - 65_500,
   };
-  dispose = render(() => <Progress state={state} />, container);
+  dispose = render(() => <ChatStatus state={state} />, container);
   const status = container.querySelector('[role="status"]');
   expect(status?.textContent).toBe('Working…');
   expect(status?.querySelector('time')).toBeNull();
@@ -56,7 +56,7 @@ it('keeps a status row across working, waiting, completed and disconnected turns
     items: [],
     requests: [],
   });
-  dispose = render(() => <Progress state={state} />, container);
+  dispose = render(() => <ChatStatus state={state} />, container);
   const row = container.querySelector('.chat-progress');
   expect(row).not.toBeNull();
   expect(row?.textContent).toBe('');

@@ -152,6 +152,7 @@ const ALLOWED_CHANNELS = new Set([
   'set_project_worktree_settings',
   'run_worktree_lifecycle_script',
   'list_codex_models',
+  'check_keep_commit_times',
   'check_docker_available',
   'check_docker_image_exists',
   'build_docker_image',

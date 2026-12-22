@@ -12,6 +12,7 @@ import { dismissFinishRequest, setFinishAutoMerge } from '../store/finish-reques
 import { setPendingAction } from '../store/focus';
 import { isLandedTaskState } from '../store/landing';
 import { showNotification } from '../store/notification';
+import { reviewHold } from '../store/pr-landing';
 import { taskPrUrl, taskPrs } from '../store/task-prs';
 import { isTaskWorking } from '../store/taskStatus';
 import { sendPrompt } from '../store/tasks';
@@ -40,6 +41,13 @@ function conflictPrompt(task: Task, note: string | undefined, prUrl: string | un
   const base = task.baseBranch ?? 'the base branch';
   return `${sentence} Rebase this branch on ${base}, resolve the conflicts, run the checks, and commit. ${again}`;
 }
+
+/** Why an approved merge whose checks passed still waits, beside the status. */
+const REVIEW_NOTES: Record<NonNullable<ReturnType<typeof reviewHold>>, string> = {
+  open: ' · waiting until review comments are settled',
+  'gave-up': ' · reviews open, so Merge needs your click',
+  unread: ' · checking for open review comments first',
+};
 
 /** The card's heading: where the request stands, so a blocked one never reads as ready. */
 const HEADINGS: Record<FinishView['kind'], string> = {
@@ -99,8 +107,7 @@ export function FinishRequestCard(props: { task: Task }) {
     !reworking() &&
     !view()?.queued &&
     (waiting() || view()?.kind === 'merging' || view()?.confirming === true);
-  // A local merge waits only on verify. Beside the heading, as the status line is announced
-  // and the details could wrap, moving the buttons once it goes.
+  // A local merge waits only on verify, so only then does the status name what started.
   const verifyAge = () =>
     working() && waiting() && !view()?.prNumber
       ? ago(props.task.verificationRun?.startedAt, finishClock())
@@ -124,16 +131,24 @@ export function FinishRequestCard(props: { task: Task }) {
     if (target()) return setsAside() ? 'Set aside and merge' : 'Try again';
     return waiting() ? 'Merge when ready' : 'Merge';
   };
+  /** What reviewers hold an approved merge for; a click on Merge goes ahead regardless. */
+  const heldFor = () =>
+    request()?.userApproved && view()?.kind === 'ready' && !view()?.needsClick
+      ? reviewHold(props.task)
+      : undefined;
   // Close in length to each other, so the status line keeps its height as they swap.
   const approvalNote = () => {
     if (view()?.needsClick) return ' · no CI to wait for, so Merge needs your click';
+    const held = heldFor();
+    if (held) return REVIEW_NOTES[held];
     if (view()?.confirming) return ' · confirming before merging, as you asked';
     return ' · merges by itself once ready, as you asked';
   };
   // A stopped or queued merge leaves a note (which says which); the request's own state would read as ready.
   const heading = () => {
     if (reworking()) return 'Working again';
-    return runtime().note ? 'Not merged yet' : HEADINGS[view()?.kind ?? 'ready'];
+    if (runtime().note) return 'Not merged yet';
+    return HEADINGS[heldFor() === 'open' ? 'waiting' : (view()?.kind ?? 'ready')];
   };
   // Says what the Open Finish button leads to; a conflict's note and button already do.
   const next = () => (needsDialog() && !conflicted() && !reworking() ? (view()?.next ?? '') : '');
@@ -187,10 +202,7 @@ export function FinishRequestCard(props: { task: Task }) {
           >
             {/* Only the status sits beside the buttons; what follows has the card's full width. */}
             <div class="finish-request-head">
-              <div class="task-suggestion-label">
-                {heading()}
-                <Show when={verifyAge()}>{(age) => <> · verify started {age()}</>}</Show>
-              </div>
+              <div class="task-suggestion-label">{heading()}</div>
               <Show when={mergePr()}>
                 {(pr) => <LinkBadge url={pr().url} kind="pr" text={`PR #${pr().number}`} />}
               </Show>
@@ -199,15 +211,20 @@ export function FinishRequestCard(props: { task: Task }) {
                 classList={{
                   'finish-request-conflict': view()?.conflicts === true && !reworking(),
                 }}
-                role="status"
               >
-                <Show when={working()}>
-                  <span class="inline-spinner finish-request-spinner" aria-hidden="true" />
+                <span role="status">
+                  <Show when={working()}>
+                    <span class="inline-spinner finish-request-spinner" aria-hidden="true" />
+                  </Show>
+                  <Show when={reworking()} fallback={view()?.text}>
+                    {agentName()} is working on this task again; it asks to finish again when done
+                  </Show>
+                  <Show when={req().userApproved}>{approvalNote()}</Show>
+                </span>
+                {/* Outside the live region, or it is re-announced every minute. */}
+                <Show when={verifyAge()}>
+                  {(age) => <span class="finish-request-age"> · started {age()}</span>}
                 </Show>
-                <Show when={reworking()} fallback={view()?.text}>
-                  {agentName()} is working on this task again; it asks to finish again when done
-                </Show>
-                <Show when={req().userApproved}>{approvalNote()}</Show>
               </div>
             </div>
             <div class="finish-request-details">

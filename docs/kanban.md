@@ -386,6 +386,17 @@ tasks and doesn't change this choice.
   get it only if the task asked to be finished. The desktop notification "Checks
   passed" is a different one: it covers every pull request and says nothing
   about reviews.
+- A merge you approved with **Merge when ready**, or in the chat, waits for the
+  reviews too. While Babysit is on, the app merges only once it has read them
+  and no trusted feedback is open; the Finish card says what it waits for.
+  Babysit may need two minutes to notice that feedback was settled, or that new
+  feedback came in. If GitHub doesn't give the reviews, the app merges without
+  them, unless some were open when it could last read them. A pull request with
+  more than 100 review threads always needs your click while Babysit is on. If
+  Babysit stops by itself with review comments open, the merge needs your click
+  too, until a new commit or an approval that GitHub requires. **Merge** on the
+  card always merges at once. If you turn Babysit off, or never had it on, the
+  reviews hold nothing up.
 
 On the project page's **Threads** tab, **Landing** holds the tasks whose pull
 request moves on without you: its checks are running, Babysit is at work, or it

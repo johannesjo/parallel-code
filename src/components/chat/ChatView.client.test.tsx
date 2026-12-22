@@ -272,10 +272,19 @@ it('gives the host a place for its cards, with a pending request nearer the prom
     },
   });
   const order = Array.from(
-    container.querySelectorAll('.chat-transcript, .host-card, .chat-request, .chat-composer'),
+    container.querySelectorAll(
+      '.chat-transcript, .chat-progress, .host-card, .chat-request, .chat-composer',
+    ),
     (element) => element.classList[0],
   );
-  expect(order).toEqual(['chat-transcript', 'host-card', 'chat-request', 'chat-composer']);
+  // The status row is empty between turns: below the card, it would be a gap.
+  expect(order).toEqual([
+    'chat-transcript',
+    'chat-progress',
+    'host-card',
+    'chat-request',
+    'chat-composer',
+  ]);
 });
 
 it('tells the host where its cards go in each conversation, and when the place is gone', async () => {
