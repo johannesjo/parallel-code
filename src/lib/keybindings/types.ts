@@ -14,6 +14,7 @@ export interface KeyBinding {
   /** What the name leaves out, on a line below it in the shortcuts dialog. */
   note?: string;
   platform: 'mac' | 'linux' | 'both';
+  // Empty in a default that starts without a key
   key: string;
   modifiers: Modifiers;
   // App layer: action identifier (e.g., "navigateColumn:left")
@@ -23,7 +24,7 @@ export interface KeyBinding {
   // Shortcut flags carried over from existing system
   global?: boolean;
   dialogSafe?: boolean;
-  // Set by resolveAllBindings when a preset or user override unbinds this key
+  // Set by resolveAllBindings when the action has no key, or an override took it away
   unbound?: boolean;
 }
 

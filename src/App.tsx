@@ -59,10 +59,12 @@ import { CLOSE_DIALOG_BUTTONS, resolveCloseChoice } from './lib/close-decision';
 import { resolvePanelCloseTarget } from './store/close-target';
 import { Sidebar } from './components/Sidebar';
 import { TilingLayout } from './components/TilingLayout';
+import { AppNotice } from './components/AppNotice';
 import { HelpDialog } from './components/HelpDialog';
 import { HtmlPageViewer } from './components/HtmlPageViewer';
 import { IdeaDialog, toggleIdeaDialog } from './components/IdeaDialog';
 import { PromptPeek } from './components/PromptPeek';
+import { RecentMessages, showRecentMessages } from './components/RecentMessages';
 import { syncAttentionBadge } from './lib/attention-badge';
 import { SnoozeUntilTaskDialog } from './components/SnoozeUntilTaskDialog';
 import { TaskSwitcher } from './components/TaskSwitcher';
@@ -74,7 +76,7 @@ import { MacTitleBar } from './components/MacTitleBar';
 import { UsageStatusBar } from './components/UsageStatusBar';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { CardChangeRequest } from './components/cards/CardChangeRequest';
-import { linkButtonStyle, theme } from './lib/theme';
+import { theme } from './lib/theme';
 import * as log from './lib/log';
 import {
   store,
@@ -102,8 +104,6 @@ import {
   sendActivePrompt,
   spawnShellForTask,
   closeShell,
-  clearNotification,
-  notificationAction,
   setWindowState,
   createTerminal,
   closeTerminal,
@@ -198,7 +198,7 @@ import { startBackgroundChecks } from './store/background-checks';
 import { startPreviousTaskTracker } from './store/previous-task';
 import { startTaskVisitTracker } from './store/task-visits';
 import type { PlanContentMessage } from './store/canvas';
-import { CircleCheckIcon, GitHubMarkIcon, SyncIcon } from './components/icons';
+import { GitHubMarkIcon, SyncIcon } from './components/icons';
 
 const ThinkingSpace = lazy(() =>
   import('./components/thinking/ThinkingSpace').then((m) => ({ default: m.ThinkingSpace })),
@@ -894,6 +894,7 @@ function App() {
       toggleHelp: () => toggleHelpDialog(),
       openTaskSwitcher: () => setTaskSwitcherOpen(true),
       toggleSettings: () => toggleSettingsDialog(),
+      showRecentMessages: () => showRecentMessages(),
       newThinkingTour: () => openThinkingSpace('new'),
       closeDialogs: () => {
         if (store.showVisualizations) {
@@ -1242,6 +1243,7 @@ function App() {
         <HtmlPageViewer />
         <PromptPeek />
         <HelpDialog open={store.showHelpDialog} onClose={() => toggleHelpDialog(false)} />
+        <RecentMessages />
         <TaskCycleList />
         <SnoozeUntilTaskDialog />
         <PaletteDialogs />
@@ -1272,58 +1274,7 @@ function App() {
         <Show when={isMac && closeHandlerReady()}>
           <HoldToQuit />
         </Show>
-        {/* The live region stays mounted: screen readers announce changes to
-            an existing region, not a region that appears with its text. */}
-        <div role="status" aria-live="polite">
-          <Show when={store.notification}>
-            <div
-              class="app-notice"
-              onClick={() => clearNotification()}
-              style={{
-                position: 'fixed',
-                bottom: '24px',
-                left: '50%',
-                transform: 'translateX(-50%)',
-                'border-radius': 'var(--radius-md)',
-                padding: '10px 20px',
-                color: theme.fg,
-                'font-size': '14px',
-                'z-index': 'var(--z-overlay)',
-                cursor: 'pointer',
-                display: 'flex',
-                'align-items': 'center',
-                gap: '8px',
-              }}
-            >
-              <Show when={store.notificationBusy}>
-                <span class="inline-spinner" aria-hidden="true" />
-              </Show>
-              <Show when={store.notificationTone === 'success'}>
-                <span class="app-notice-check" aria-hidden="true">
-                  <CircleCheckIcon size={16} />
-                </span>
-              </Show>
-              {store.notification}
-              <Show when={notificationAction()}>
-                {(action) => (
-                  <button
-                    type="button"
-                    style={{ ...linkButtonStyle, color: theme.fg, 'font-size': 'inherit' }}
-                    onClick={(e) => {
-                      // The notice dismisses on any click; clear it before running, so a notice the action shows stays up.
-                      e.stopPropagation();
-                      const { run } = action();
-                      clearNotification();
-                      run();
-                    }}
-                  >
-                    {action().label}
-                  </button>
-                )}
-              </Show>
-            </div>
-          </Show>
-        </div>
+        <AppNotice onShowRecent={showRecentMessages} />
       </div>
     </ErrorBoundary>
   );

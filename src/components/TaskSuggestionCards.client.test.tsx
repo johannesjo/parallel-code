@@ -99,6 +99,9 @@ it('starts a suggestion and offers to open the new task in a notice', async () =
   expect(message).toBe('Started “Fix stale README badge”');
   opts?.action?.run();
   expect(openThread).toHaveBeenCalledWith('task-2');
+  expect(opts?.action?.available?.()).toBe(true);
+  setStore('tasks', 'task-2', undefined as unknown as Task);
+  expect(opts?.action?.available?.()).toBe(false);
   // The card leaves without a lingering receipt that would later shift the terminal.
   expect(document.querySelector('section')).toBeNull();
 });

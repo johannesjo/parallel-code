@@ -26,7 +26,7 @@ import { claudeAiActions } from './claude-ai-actions';
 import { confirm } from '../lib/dialog';
 import { errMessage } from '../lib/log';
 import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
-import { openProjectChat } from '../store/project-chat';
+import { openProjectChatAction } from '../store/project-chat';
 import {
   handOverBlocker,
   handTaskToProjectChat,
@@ -108,7 +108,7 @@ async function handOver(task: Task): Promise<void> {
   try {
     await handTaskToProjectChat(task.id);
     showNotification('Project chat follows this task now.', {
-      action: { label: 'Open Project chat', run: () => openProjectChat(task.projectId) },
+      action: openProjectChatAction(task.projectId),
     });
   } catch (error) {
     showNotification(`Could not hand the task over: ${errMessage(error)}`, {

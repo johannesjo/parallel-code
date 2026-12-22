@@ -16,7 +16,7 @@ import { delegationRequest } from './delegation';
 import { triggerFocus } from './focused-panel';
 import { openKanban, planViewProjectId } from './kanban';
 import { errMessage } from '../lib/log';
-import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
+import { NOTIFICATION_ERROR_MS, showNotification, type NotificationAction } from './notification';
 import { boardShown, boardSidePanelOpen, closeBoardSidePanel } from './project-pages';
 import { delegationPolicy, isPlannableProject } from './projects';
 
@@ -148,6 +148,13 @@ export function openProjectChat(projectId: string): boolean {
   queueMicrotask(() => triggerFocus(promptKey(projectId)));
   return true;
 }
+
+/** The button of a notice about something in the project's chat. */
+export const openProjectChatAction = (projectId: string): NotificationAction => ({
+  label: 'Open Project chat',
+  run: () => openProjectChat(projectId),
+  available: () => isPlannableProject(projectId),
+});
 
 /**
  * The project the shortcut opens Project chat for: the project page or plan on

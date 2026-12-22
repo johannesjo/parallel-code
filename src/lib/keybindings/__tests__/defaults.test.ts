@@ -34,6 +34,7 @@ const APP_LAYER_IDS = [
   'app.toggle-help',
   'app.toggle-help-f1',
   'app.toggle-settings',
+  'app.recent-messages',
   'app.close-dialogs',
   'app.zoom-in',
   'app.zoom-out',

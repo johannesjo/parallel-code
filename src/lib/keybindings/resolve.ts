@@ -29,13 +29,14 @@ function resolveOneBindingState(
     ? preset.overrides[binding.id]
     : undefined;
 
-  const unbound = userOverride === null || (presetOverride === null && userOverride === undefined);
+  const removed = userOverride === null || (presetOverride === null && userOverride === undefined);
+  // Empty for an action that has no key until a preset or the user gives it one.
+  const key = userOverride?.key ?? presetOverride?.key ?? binding.key;
 
-  if (unbound) {
+  if (removed || !key) {
     return { binding: { ...binding, unbound: true }, unbound: true };
   }
 
-  const key = userOverride?.key ?? presetOverride?.key ?? binding.key;
   const modifiers: Modifiers =
     userOverride?.modifiers ?? presetOverride?.modifiers ?? binding.modifiers;
 

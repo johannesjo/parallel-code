@@ -188,12 +188,15 @@ describe('runDueSchedules', () => {
     const [message, opts] = mocks.notify.mock.calls[0];
     expect(message).toMatch(/^“Nightly check” missed its run at /);
     expect(opts.action.label).toBe('Run now');
+    expect(opts.action.available()).toBe(true);
     // The next tick finds the same missed run and says nothing more.
     await runDueSchedules(at(9, 31));
     expect(mocks.notify).toHaveBeenCalledOnce();
     opts.action.run();
     await vi.waitFor(() => expect(mocks.createTask).toHaveBeenCalledOnce());
     expect(current()?.missedAt).toBeUndefined();
+    // Caught up, so the list of recent messages offers no second run.
+    expect(opts.action.available()).toBe(false);
   });
 
   it('names the day of a run missed on an earlier day', async () => {

@@ -254,7 +254,7 @@ export type { WorkspaceView } from './ui';
 export { setShellLayoutOverride, setTaskShellAutoLayout, getTaskShellLayout } from './shell-layout';
 export { isTaskUnread, noteAgentTerminalInput } from './agentHookStatus';
 export type { TaskAgentHookStatus } from './agentHookStatus';
-export { showNotification, clearNotification, notificationAction } from './notification';
+export { showNotification } from './notification';
 export {
   startPrChecksSubscription,
   getPrChecks,

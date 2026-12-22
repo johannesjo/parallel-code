@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_BINDINGS } from './keybindings/defaults';
+import { resolveAllBindings } from './keybindings/resolve';
 import type { KeyBinding } from './keybindings/types';
 import {
   ACTION_INFO,
@@ -59,6 +60,17 @@ describe('switcherActions', () => {
   it('keeps unbound actions runnable, without a shortcut', () => {
     const [action] = switcherActions([binding({ action: 'zoomIn', unbound: true })], nothing);
     expect(action?.shortcut).toBe('');
+  });
+
+  it('lists the recent messages, which have no key by default', () => {
+    const bindings = resolveAllBindings(DEFAULT_BINDINGS, { preset: 'default', userOverrides: {} });
+    expect(switcherActions(bindings, nothing)).toContainEqual(
+      expect.objectContaining({
+        id: 'showRecentMessages',
+        name: 'Show recent messages',
+        shortcut: '',
+      }),
+    );
   });
 
   it('leaves out terminal keys, Escape, the switcher itself, jump-to-N and focus-relative keys', () => {

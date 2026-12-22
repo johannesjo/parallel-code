@@ -73,10 +73,18 @@ describe('PlanHandoffActions', () => {
       durationMs: 10_000,
       action: expect.objectContaining({ label: 'Back to planning' }),
     });
-    const [, opts] = handoff.notify.mock.calls[0] as [string, { action: { run: () => void } }];
+    const [, opts] = handoff.notify.mock.calls[0] as [
+      string,
+      { action: { run: () => void; available: () => boolean } },
+    ];
     opts.action.run();
     expect(handoff.goBack).toHaveBeenCalledWith('t1');
     expect(handoff.confirm).not.toHaveBeenCalled();
+    // The list of recent messages offers it for as long as there is a session to go back to.
+    handoff.planningSession.mockReturnValue('s1');
+    expect(opts.action.available()).toBe(true);
+    handoff.planningSession.mockReturnValue(undefined);
+    expect(opts.action.available()).toBe(false);
   });
 
   it('says why when going back from the handoff notice is refused', async () => {

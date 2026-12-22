@@ -25,9 +25,10 @@ export function PlanHandoffActions(props: { taskId: string; onHandedOff: () => v
   const backBlocker = () => returnToPlanningBlocker(props.taskId);
 
   async function implement() {
+    const taskId = props.taskId;
     setBusy(true);
     try {
-      const refused = await implementPlanInFreshSession(props.taskId);
+      const refused = await implementPlanInFreshSession(taskId);
       if (refused) {
         showNotification(refused, { durationMs: NOTIFICATION_ERROR_MS });
         return;
@@ -37,7 +38,11 @@ export function PlanHandoffActions(props: { taskId: string; onHandedOff: () => v
       // the undo, so it doesn't ask again. The longer error duration leaves time to click.
       showNotification('Plan sent to a fresh session.', {
         durationMs: NOTIFICATION_ERROR_MS,
-        action: { label: 'Back to planning', run: returnNow },
+        action: {
+          label: 'Back to planning',
+          run: () => returnNow(taskId),
+          available: () => planningSessionToReturnTo(taskId) !== undefined,
+        },
       });
     } catch (err) {
       showNotification(`Could not hand over the plan: ${errMessage(err)}`, {
@@ -54,12 +59,12 @@ export function PlanHandoffActions(props: { taskId: string; onHandedOff: () => v
         'The stopped session stays in the session history.',
       { title: 'Back to planning session', okLabel: 'Go back' },
     );
-    if (ok && returnNow()) props.onHandedOff();
+    if (ok && returnNow(props.taskId)) props.onHandedOff();
   }
 
   /** Goes back, or says why not; true once the pane is restarting. */
-  function returnNow(): boolean {
-    const refused = returnToPlanningSession(props.taskId);
+  function returnNow(taskId: string): boolean {
+    const refused = returnToPlanningSession(taskId);
     if (refused) showNotification(refused, { durationMs: NOTIFICATION_ERROR_MS });
     return !refused;
   }

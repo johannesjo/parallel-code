@@ -176,21 +176,29 @@ export async function rememberFromPrompt(taskId: string, sent: string): Promise<
       showNotification('Already in project memory');
       return;
     }
+    const [undone, setUndone] = createSignal(false);
     showNotification(`Remembered as a ${note.kind}: ${entry.summary}`, {
       durationMs: REMEMBERED_NOTICE_MS,
-      action: { label: 'Undo', run: () => void forgetRemembered(project.id, entry.id) },
+      action: {
+        label: 'Undo',
+        run: () => void forgetRemembered(project.id, entry.id).then(setUndone),
+        available: () => !undone(),
+      },
     });
   } catch (err) {
     showNotification(`Not remembered: ${errMessage(err)}`, { durationMs: NOTIFICATION_ERROR_MS });
   }
 }
 
-async function forgetRemembered(projectId: string, entryId: string): Promise<void> {
+/** True once the note is gone. */
+async function forgetRemembered(projectId: string, entryId: string): Promise<boolean> {
   try {
     await changeMemory(projectId, { action: 'remove', id: entryId });
     showNotification('Removed from project memory');
+    return true;
   } catch (err) {
     showNotification(`Could not undo: ${errMessage(err)}`, { durationMs: NOTIFICATION_ERROR_MS });
+    return false;
   }
 }
 

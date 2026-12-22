@@ -195,6 +195,7 @@ export async function startTaskReview(
               return store.tasks[taskId]?.collapsed ? 'Resume and open review' : 'Open review';
             },
             run: () => openTaskReview(taskId),
+            available: () => canFinish(store.tasks[taskId]),
           },
         }),
     });

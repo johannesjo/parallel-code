@@ -4021,8 +4021,7 @@ html:is(
   animation: taskItemAppear var(--motion-enter) var(--ease-out);
 }
 
-/* Notices rise in so a confirmation is noticed; `translate` leaves the inline
-   centring transform alone. */
+/* Notices rise in so a confirmation is noticed. */
 @keyframes noticeEnter {
   from {
     opacity: 0;
@@ -4034,12 +4033,78 @@ html:is(
    Mixing in the foreground raises it a step in every look, light or dark,
    without borrowing an accent colour reserved for urgency. */
 .app-notice {
+  position: fixed;
+  inset: auto 24px 24px;
+  z-index: var(--z-overlay);
+  display: flex;
+  gap: 8px;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 10px 8px 10px 20px;
   border: 1px solid color-mix(in srgb, var(--fg) 28%, var(--island-bg));
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--fg) 12%, var(--island-bg));
   box-shadow:
     0 2px 6px rgba(0, 0, 0, 0.25),
     0 10px 32px rgba(0, 0, 0, 0.45);
+  color: var(--fg);
+  font-size: 14px;
+  line-height: 20px;
+  cursor: pointer;
   animation: noticeEnter var(--motion-enter) var(--ease-out);
+}
+
+/* Centred on the first line of the text, however many follow. */
+.app-notice > .inline-spinner {
+  margin-top: 4px;
+}
+
+.app-notice-check,
+.app-notice-error {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 20px;
+}
+
+/* Buttons sit beside a short text and below a long one. */
+.app-notice-body,
+.recent-messages-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  min-width: 0;
+}
+
+/* A command's whole output can arrive as one message; it scrolls rather than fill the window. */
+.app-notice-text {
+  max-height: min(240px, 40vh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.app-notice-close {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -2px 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.app-notice-close:hover {
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+  color: var(--fg);
 }
 
 /* A finished merge earns a brief success colour; the check settles as the notice lands. */
@@ -4050,9 +4115,71 @@ html:is(
 }
 
 .app-notice-check {
-  display: inline-flex;
   color: var(--success);
+}
+
+.app-notice > .app-notice-check {
   animation: noticeCheck var(--motion-enter) var(--ease-out);
+}
+
+.app-notice-error {
+  color: var(--error);
+}
+
+.recent-messages-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.recent-messages-header h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.recent-messages {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.recent-messages li {
+  display: flex;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Kept for messages without an icon too, so every text starts at the same place. */
+.recent-messages-icon {
+  display: flex;
+  flex: 0 0 16px;
+}
+
+.recent-messages-body {
+  flex: 1;
+}
+
+.recent-messages-body p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.recent-messages time {
+  flex-shrink: 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.recent-messages-empty {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 13px;
 }
 
 @keyframes taskRemove {
@@ -7184,7 +7311,7 @@ button.tour-save-state:not(:disabled):hover {
 
   .finish-followup-below > *,
   .app-notice,
-  .app-notice-check,
+  .app-notice > .app-notice-check,
   .task-appearing,
   .new-task-appearing,
   .task-item-appearing,

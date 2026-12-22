@@ -525,6 +525,19 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
     dialogSafe: true,
   },
   {
+    // No key by default: the command palette runs it, and a user can give it one.
+    id: 'app.recent-messages',
+    layer: 'app',
+    category: 'App',
+    description: 'Show recent messages',
+    platform: 'both',
+    key: '',
+    modifiers: {},
+    action: 'showRecentMessages',
+    global: true,
+    dialogSafe: true,
+  },
+  {
     id: 'app.close-dialogs',
     layer: 'app',
     category: 'App',

@@ -558,6 +558,8 @@ function notifyMissedRuns(missed: MissedRun[], now: Date): void {
           }),
         );
       },
+      // Not once it was caught up or dismissed on the project's page.
+      available: () => findSchedule(projectId, schedule.id)?.missedAt === slot.toISOString(),
     },
   });
 }

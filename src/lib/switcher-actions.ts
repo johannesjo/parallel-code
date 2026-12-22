@@ -50,6 +50,7 @@ export const ACTION_INFO: Record<string, ActionInfo> = {
   openPreviousTask: { keywords: 'back last recent return toggle' },
   toggleHelp: { keywords: 'toggle open help dialog keys' },
   toggleSettings: { keywords: 'toggle dialog preferences options config' },
+  showRecentMessages: { keywords: 'notices notifications errors failed missed history' },
   newThinkingTour: { keywords: 'thinking space explain' },
   zoomIn: { keywords: 'bigger larger font size' },
   zoomOut: { keywords: 'smaller font size' },

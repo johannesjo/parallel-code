@@ -14,7 +14,10 @@ vi.mock('../lib/load-task-diff', () => ({
   loadTaskDiff: mockDiff,
 }));
 vi.mock('./notification', () => ({ showNotification: vi.fn(), NOTIFICATION_ERROR_MS: 10_000 }));
-vi.mock('./task-review', () => ({ openTaskReview: vi.fn() }));
+vi.mock('./task-review', () => ({
+  openTaskReview: vi.fn(),
+  canFinish: (task: unknown) => task !== undefined,
+}));
 
 import { IPC } from '../../electron/ipc/channels';
 import { ScreensFollowUp } from '../components/ScreensSection';
@@ -292,6 +295,10 @@ describe('captureTaskScreens', () => {
     expect(vi.mocked(showNotification).mock.calls[0][0]).toBe(
       'No screenshots of “Fix login”: No visible change.',
     );
+    const action = vi.mocked(showNotification).mock.calls[0][1]?.action;
+    expect(action?.available?.()).toBe(true);
+    setStore('tasks', 't1', undefined as unknown as Task);
+    expect(action?.available?.()).toBe(false);
   });
 
   it('keeps all of a long CLI error', async () => {

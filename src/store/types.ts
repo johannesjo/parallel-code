@@ -983,8 +983,9 @@ export interface AppStore {
   notification: string | null;
   /** The notice describes ongoing work (see showProgressNotification). */
   notificationBusy: boolean;
-  /** A success notice confirms finished work with a check, e.g. a merge. */
-  notificationTone: 'success' | null;
+  /** A success notice confirms finished work with a check, e.g. a merge; an error says
+   *  that something failed or got stuck. */
+  notificationTone: 'success' | 'error' | null;
   completedTaskDate: string;
   completedTaskCount: number;
   countedMergedPrs: string[];

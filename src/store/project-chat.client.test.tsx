@@ -6,6 +6,7 @@ import { showNotification } from './notification';
 import { boardChatOpen, boardChatProjectId, resetBoardChatState } from './board-chat';
 import {
   openProjectChat,
+  openProjectChatAction,
   projectChatOnScreen,
   projectChatOpenOnPlan,
   setProjectChatClosed,
@@ -152,6 +153,13 @@ describe('openProjectChat', () => {
   it('refuses a project without a plan', () => {
     expect(openProjectChat('docs')).toBe(false);
     expect(store.kanbanProjectId).toBeNull();
+  });
+
+  it('is offered by a notice for as long as the project has a chat', () => {
+    const action = openProjectChatAction('p1');
+    expect(action.available?.()).toBe(true);
+    setStore({ projects: [] });
+    expect(action.available?.()).toBe(false);
   });
 });
 

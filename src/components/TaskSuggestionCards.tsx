@@ -60,9 +60,8 @@ async function start(title: string, starting: Promise<string>) {
       tone: 'success',
       action: {
         label: 'Open',
-        run: () => {
-          if (taskId in store.tasks) openThread(taskId);
-        },
+        run: () => openThread(taskId),
+        available: () => taskId in store.tasks,
       },
     });
   } catch (error) {
