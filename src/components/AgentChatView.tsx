@@ -398,6 +398,12 @@ export function AgentChatView(props: {
       !isHiddenAgentTaskId(props.task.id)
     );
   }
+  async function isMissing(path: string): Promise<boolean> {
+    const file = resolveLinkedFile(path, props.task.worktreePath);
+    return (
+      !!file && !(await invoke<boolean>(IPC.CheckPathExists, { path: file }).catch(() => true))
+    );
+  }
   function reviewFile(path?: string) {
     props.onReview?.(path ? relativePath(path) : undefined);
   }
@@ -441,6 +447,18 @@ export function AgentChatView(props: {
       const line = terminalLinkLine(path);
       const editorCommand = store.editorCommand.trim();
       const absolute = /^(?:\/|[a-z]:[\\/])/i.test(relative);
+      // An edit that only adds lines may be about to create the file it names.
+      const mayBeNew = state()?.requests.some((waiting) =>
+        waiting.diffs?.some((diff) => diff.path === path && !diff.removed),
+      );
+      if (mayBeNew && (await isMissing(path))) {
+        if (!disposed && request === fileOpenRequest)
+          setActionError(
+            `${relative} does not exist yet. The edit waiting for approval would create it.`,
+          );
+        return;
+      }
+      if (disposed || request !== fileOpenRequest) return;
       const docFile = asDocument(relative) && resolveLinkedFile(path, props.task.worktreePath);
       // Opening as a document only reads a copy, so a file outside the worktree may open too.
       if (docFile) {
@@ -513,13 +531,15 @@ export function AgentChatView(props: {
       void rememberFromPrompt(props.task.id, text);
     },
     onStop: () => invoke(IPC.AgentChat, { action: 'interrupt', agentId: props.agentId }),
-    onRespond: (request, reply) =>
-      invoke(IPC.AgentChat, {
+    onRespond: (request, reply) => {
+      setActionError('');
+      return invoke(IPC.AgentChat, {
         action: 'respond',
         agentId: props.agentId,
         requestId: request.id,
         ...reply,
-      }),
+      });
+    },
     onActions: (next) => {
       actions = next;
     },

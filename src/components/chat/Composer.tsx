@@ -28,6 +28,8 @@ export interface ComposerProps {
   active: boolean;
   onDraft: (text: string) => void;
   onRespond: RespondToRequest;
+  onOpenFile?: (path: string) => void;
+  canOpenFile?: (path: string) => boolean;
   onSelectModel: (model: string, reasoningEffort?: string) => Promise<void>;
   onReloadModels: () => Promise<void>;
   onListFiles?: () => Promise<string[]>;
@@ -236,6 +238,8 @@ export function Composer(props: ComposerProps) {
                 respond={props.onRespond}
                 autoFocus={props.active && index() === 0}
                 onResolved={props.focus}
+                onOpenFile={props.onOpenFile}
+                canOpenFile={props.canOpenFile}
               />
             )}
           </For>

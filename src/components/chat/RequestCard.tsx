@@ -74,6 +74,8 @@ export function RequestCard(props: {
   /** The user is looking at this chat and this is the request they should answer first. */
   autoFocus: boolean;
   onResolved: () => void;
+  onOpenFile?: (path: string) => void;
+  canOpenFile?: (path: string) => boolean;
 }) {
   // Options and typed text are kept apart, so a click never writes into the text field.
   const [selected, setSelected] = createSignal<Record<string, string[]>>({});
@@ -245,6 +247,11 @@ export function RequestCard(props: {
         userFocus();
         navigate();
       }}
+      // Opening the file or unfolding the diff keeps the keyboard where it was, so Enter
+      // still answers.
+      onMouseDown={(event) => {
+        if (event.target.closest('.chat-diff button')) event.preventDefault();
+      }}
       onFocusIn={arrive}
     >
       <strong>
@@ -257,7 +264,16 @@ export function RequestCard(props: {
         <p class="chat-request-text">
           <LinkifiedText text={props.request.text} />
         </p>
-        <For each={props.request.diffs}>{(diff) => <DiffView diff={diff} applied={false} />}</For>
+        <For each={props.request.diffs}>
+          {(diff) => (
+            <DiffView
+              diff={diff}
+              applied={false}
+              onOpenFile={props.onOpenFile}
+              canOpenFile={props.canOpenFile}
+            />
+          )}
+        </For>
         <Show when={props.request.details}>
           <details class="chat-request-details">
             <summary>Details</summary>

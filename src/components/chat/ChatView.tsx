@@ -275,6 +275,8 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
           active={chat.active}
           onDraft={chat.onDraft}
           onRespond={chat.onRespond}
+          onOpenFile={chat.onOpenFile}
+          canOpenFile={chat.canOpenFile}
           onSelectModel={chat.onSelectModel}
           onReloadModels={chat.onReloadModels}
           onListFiles={chat.onListFiles}

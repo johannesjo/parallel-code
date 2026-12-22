@@ -894,6 +894,52 @@ it('opens failed activity and connects file actions to the existing review surfa
   expect(onOpenFile).toHaveBeenCalledWith('src/app.ts');
 });
 
+it('opens the file an approval names, and only files the host can open', async () => {
+  const onOpenFile = vi.fn();
+  await update({
+    onOpenFile,
+    canOpenFile: (path) => path.endsWith('.svg'),
+    state: {
+      ...props.state,
+      status: 'working',
+      items: [
+        {
+          id: 'read',
+          kind: 'tool',
+          text: '',
+          activity: {
+            type: 'tool',
+            label: 'Read',
+            files: ['src/app.ts', 'art/logo.svg'],
+            status: 'completed',
+          },
+        },
+      ],
+      requests: [
+        {
+          id: 1,
+          since: 1,
+          kind: 'approval',
+          text: 'Edit two files',
+          diffs: [
+            { path: 'src/dates.ts', diff: '+a', added: 1, removed: 0 },
+            { path: 'art/icon.svg', diff: '+b', added: 1, removed: 0 },
+          ],
+        },
+      ],
+    },
+  });
+  const names = Array.from(container.querySelectorAll('.chat-file-path, .chat-diff-path'));
+  expect(names.map((name) => [name.textContent, name.tagName])).toEqual([
+    ['src/app.ts', 'SPAN'],
+    ['art/logo.svg', 'BUTTON'],
+    ['src/dates.ts', 'SPAN'],
+    ['art/icon.svg', 'BUTTON'],
+  ]);
+  await act(() => button('art/icon.svg').click());
+  expect(onOpenFile.mock.calls).toEqual([['art/icon.svg']]);
+});
+
 it('names no placeholder model before the session reports its own', async () => {
   await update({ state: { ...props.state, model: undefined, models: [] } });
   const select = container.querySelector<HTMLSelectElement>('[aria-label="Model"]');

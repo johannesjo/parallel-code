@@ -432,10 +432,16 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--link);
   font-family: var(--font-mono);
   text-align: left;
   overflow-wrap: anywhere;
+}
+.chat-diff-header button.chat-diff-path {
+  /* Room around the name for the hover fill; the margin keeps the name in its place. */
+  margin: -2px 0 -2px -4px;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  color: var(--link);
   cursor: pointer;
 }
 .chat-diff-header button:not(.chat-diff-path),
@@ -642,6 +648,12 @@
 }
 .chat-request:focus-within .chat-request-hint {
   visibility: visible;
+}
+/* An approval's hint is about its default choice or its note. With the focus on the file,
+   the diff or another button, Enter does that instead. */
+.chat-request:has(.chat-request-default):not(:has(:is(.chat-request-default, input):focus))
+  .chat-request-hint {
+  visibility: hidden;
 }
 .chat-ui button:where(:not(.chat-cards *)):disabled {
   opacity: 0.5;
@@ -1073,13 +1085,17 @@
   gap: 8px;
   padding: 4px 10px;
 }
-.chat-file button:first-child {
+.chat-file-path {
   min-width: 0;
-  overflow-wrap: anywhere;
+  padding: 4px 7px;
+  font-size: 11px;
   text-align: left;
+  overflow-wrap: anywhere;
+}
+.chat-file button.chat-file-path {
   color: var(--link);
 }
-.chat-file button:last-child {
+.chat-file button:not(.chat-file-path) {
   flex-shrink: 0;
 }
 .chat-plan {

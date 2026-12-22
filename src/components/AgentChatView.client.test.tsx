@@ -1415,6 +1415,56 @@ describe('Codex chat view', () => {
       expect(alertText()).toBe('Error: File not found');
     });
 
+    it('says that a file is still to be created by an edit waiting for approval', async () => {
+      const change = (path: string, removed: number) => ({ path, diff: '+a', added: 1, removed });
+      setStore(
+        'agents',
+        'agent-1',
+        'chatState',
+        state({
+          requests: [
+            {
+              id: 1,
+              since: 1,
+              kind: 'approval',
+              text: 'Edit files',
+              diffs: [change('/worktree/src/new.ts', 0), change('src/gone.ts', 1)],
+            },
+          ],
+        }),
+      );
+      let exists = false;
+      mocks.invoke.mockImplementation(async (channel) =>
+        channel === IPC.CheckPathExists ? exists : undefined,
+      );
+      await renderReadyChat();
+      mocks.chatProps?.onOpenFile?.('/worktree/src/new.ts');
+      await vi.waitFor(() =>
+        expect(alertText()).toBe(
+          'src/new.ts does not exist yet. The edit waiting for approval would create it.',
+        ),
+      );
+      expect(mocks.openFileInEditor).not.toHaveBeenCalled();
+      // The answer decides about the file, so what was said about it no longer holds.
+      container.querySelector<HTMLButtonElement>('.mock-chat button')?.click();
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+
+      // The same kind of edit replaces a file that is there, which opens as any other.
+      exists = true;
+      mocks.chatProps?.onOpenFile?.('/worktree/src/new.ts');
+      await vi.waitFor(() =>
+        expect(mocks.openFileInEditor).toHaveBeenCalledWith(
+          '/worktree',
+          'src/new.ts',
+          expect.anything(),
+        ),
+      );
+      // One that removes lines expects its file, so a missing one is a plain failure.
+      exists = false;
+      await failToOpenFile();
+      expect(alertText()).toBe('Error: File not found');
+    });
+
     it('shows a rejected permission mode without Reconnect', async () => {
       setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
       await renderReadyChat();

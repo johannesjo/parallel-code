@@ -12,6 +12,8 @@ let dispose: () => void;
 let shown: (next: { request: ChatRequest; autoFocus: boolean } | undefined) => void;
 const respond = vi.fn(async () => undefined);
 const onResolved = vi.fn(() => composer.focus());
+/** What the host can open; none by default, as in a card outside a task's chat. */
+let files: { onOpenFile?: (path: string) => void; canOpenFile?: (path: string) => boolean };
 const approval = (overrides: Partial<ChatRequest> = {}): ChatRequest => ({
   id: 7,
   since: 1,
@@ -19,6 +21,12 @@ const approval = (overrides: Partial<ChatRequest> = {}): ChatRequest => ({
   text: 'Run npm test?',
   ...overrides,
 });
+const edit = () =>
+  approval({
+    action: 'Edit',
+    text: 'Edit: src/dates.ts',
+    diffs: [{ path: 'src/dates.ts', diff: '-old line\n+new line', added: 1, removed: 1 }],
+  });
 const question = (): ChatRequest =>
   approval({
     kind: 'question',
@@ -65,6 +73,7 @@ const hide = () => act(() => shown(undefined));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  files = {};
   host = document.createElement('div');
   document.body.append(host);
   host.className = 'chat-ui';
@@ -83,6 +92,7 @@ beforeEach(() => {
             agentName="Claude"
             autoFocus={current()?.autoFocus ?? false}
             onResolved={onResolved}
+            {...files}
           />
         )}
       </Show>
@@ -633,13 +643,7 @@ describe('approval card contents', () => {
   });
 
   it('shows the change an edit asks to make without unfolding anything', async () => {
-    await show(
-      approval({
-        action: 'Edit',
-        text: 'Edit: src/dates.ts',
-        diffs: [{ path: 'src/dates.ts', diff: '-old line\n+new line', added: 1, removed: 1 }],
-      }),
-    );
+    await show(edit());
     const diff = container.querySelector('.chat-diff');
     expect(diff?.closest('details')).toBeNull();
     expect(diff?.querySelector('.chat-diff-path')?.textContent).toBe('src/dates.ts');
@@ -649,6 +653,48 @@ describe('approval card contents', () => {
       'add',
     ]);
     expect(Array.from(lines ?? [], (line) => line.textContent)).toEqual(['old line', 'new line']);
+  });
+
+  it('opens the file an edit names on a click, which leaves Enter to the approval', async () => {
+    const onOpenFile = vi.fn();
+    files = { onOpenFile };
+    await show(edit());
+    expect(focused()).toBe('Allow once');
+    const path = button('src/dates.ts');
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    path?.dispatchEvent(press);
+    // The press alone would move the focus here, and Enter would then open the file again.
+    expect(press.defaultPrevented).toBe(true);
+    await act(() => path?.click());
+    expect(onOpenFile.mock.calls).toEqual([['src/dates.ts']]);
+    expect(focused()).toBe('Allow once');
+    expect(respond).not.toHaveBeenCalled();
+  });
+
+  it('keeps the file name out of the choices the arrow keys walk', async () => {
+    files = { onOpenFile: vi.fn() };
+    await show(edit());
+    const arrow = async (key: string) =>
+      act(() =>
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })),
+      );
+    await arrow('ArrowRight');
+    expect(focused()).toBe('Decline');
+    await arrow('ArrowRight');
+    expect(focused()).toBe('Allow once');
+    tabTo(button('src/dates.ts'));
+    await arrow('ArrowDown');
+    expect(focused()).toBe('src/dates.ts');
+  });
+
+  it('shows the file name as plain text where the file cannot be opened', async () => {
+    await show(edit());
+    const path = () => container.querySelector('.chat-diff-path');
+    expect(path()?.tagName).toBe('SPAN');
+    files = { onOpenFile: vi.fn(), canOpenFile: () => false };
+    await show(edit());
+    expect(path()?.tagName).toBe('SPAN');
+    expect(path()?.textContent).toBe('src/dates.ts');
   });
 });
 
