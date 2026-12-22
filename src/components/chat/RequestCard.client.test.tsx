@@ -726,6 +726,8 @@ describe('declining with a note', () => {
     expect(container.querySelector('.chat-request-hint')?.textContent).toBe(
       'Enter declines and sends your note',
     );
+    // A phone shows no hint, so its keyboard's Enter key has to say it.
+    expect(note()?.getAttribute('enterkeyhint')).toBe('send');
     await enter();
     expect(respond).toHaveBeenCalledWith(approval(), {
       decision: 'decline',

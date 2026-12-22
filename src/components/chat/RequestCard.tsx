@@ -418,6 +418,8 @@ export function RequestCard(
           class="chat-request-instead"
           aria-label={`Decline and tell ${props.agentName} what to do instead`}
           placeholder={`Or tell ${props.agentName} what to do instead`}
+          // Names the on-screen keyboard's Enter key, where the hint below is not shown.
+          enterkeyhint="send"
           disabled={pending()}
           value={note()}
           onInput={(event) => setNote(event.currentTarget.value)}

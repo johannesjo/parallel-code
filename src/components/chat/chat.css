@@ -663,6 +663,12 @@
   .chat-request-hint {
   visibility: hidden;
 }
+/* No keys to press on a touch-only screen, so the line needs no space there either. */
+@media (hover: none) and (pointer: coarse) {
+  .chat-request-hint {
+    display: none;
+  }
+}
 .chat-ui button:where(:not(.chat-cards *)):disabled {
   opacity: 0.5;
   cursor: not-allowed;
