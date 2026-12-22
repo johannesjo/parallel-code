@@ -43,14 +43,26 @@ interface TaskMenuActions {
   confirmCloudHandoff: () => void;
 }
 
+/** Whether the task has a branch of its own left to finish. */
+export function canFinishTask(task: Task): boolean {
+  return (
+    task.gitIsolation === 'worktree' && !isLandedTaskState(task.landingState) && !task.closingStatus
+  );
+}
+
+export function canCreateTaskPr(task: Task): boolean {
+  return canFinishTask(task) && !taskPrUrl(task);
+}
+
 /** Finish and its pull request; both open the task with the dialog requested. */
 function finishMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
-  const canFinish = task.gitIsolation === 'worktree' && !isLandedTaskState(task.landingState);
   // Finishing usually ends the task, so the menu pre-checks closing it. Where the Finish
   // dialog cannot (imported worktrees, coordinated tasks), it offers a plain Finish.
   const closeAfter = !task.externalWorktree && !task.delegationParent && !task.coordinatorMode;
   const finish = {
     label: closeAfter ? 'Finish and close' : 'Finish',
+    action: closeAfter ? undefined : 'finishTask',
+    keywords: 'merge push done complete land',
     title: closeAfter
       ? 'Opens Finish with deleting the branch and worktree after merge checked.'
       : undefined,
@@ -64,6 +76,8 @@ function finishMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
   const prItem = (type: 'create-pr' | 'write-pr', label: string, title: string) => ({
     label,
     title,
+    action: type === 'create-pr' ? 'createPullRequest' : undefined,
+    keywords: 'pr github',
     icon: <GitPullRequestIcon size={14} />,
     run: () => {
       actions.open();
@@ -78,7 +92,7 @@ function finishMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
     ),
     prItem('write-pr', 'Write pull request…', 'Write or edit the title and description first.'),
   ];
-  return [...(canFinish ? [finish] : []), ...(canFinish && !taskPrUrl(task) ? createPr : [])];
+  return [...(canFinishTask(task) ? [finish] : []), ...(canCreateTaskPr(task) ? createPr : [])];
 }
 
 /** Hands the task over once the user agrees, asking first for one that skips permission prompts. */
@@ -134,11 +148,10 @@ function projectChatMenuItems(task: Task): MoreMenuItem[] {
   ];
 }
 
-function taskMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
+/** Ways to open the task from where its menu was opened. */
+function openItems(actions: TaskMenuActions): MoreMenuItem[] {
   const otherSide = actions.openOnOtherSide;
-  // The PR the card links, which may be one in a nested repository.
-  const prUrl = taskLinkedPrUrl(task);
-  const opens: MoreMenuItem[] = [
+  return [
     { label: 'Open', icon: <ArrowRightThinIcon size={14} />, run: actions.open },
     // Moving the panel lives here rather than on the panel, which rarely needs it.
     ...(otherSide
@@ -155,10 +168,24 @@ function taskMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
           },
         ]
       : []),
+  ];
+}
+
+/** What a task's menu offers below `opens`; the command palette lists it for the task on screen. */
+export function taskMenuItems(
+  task: Task,
+  actions: TaskMenuActions,
+  opens: MoreMenuItem[] = [],
+): MoreMenuItem[] {
+  // The PR the card links, which may be one in a nested repository.
+  const prUrl = taskLinkedPrUrl(task);
+  const first: MoreMenuItem[] = [
+    ...opens,
     ...(prUrl
       ? [
           {
             label: 'Open PR in browser',
+            keywords: 'pull request github',
             icon: <ExternalLinkIcon size={14} />,
             run: () => void invoke(IPC.ShellOpenExternal, { url: prUrl }),
           },
@@ -166,7 +193,7 @@ function taskMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
       : []),
   ];
   // A closing task is on its way out; setting it aside would race the teardown.
-  if (task.closingStatus) return opens;
+  if (task.closingStatus) return first;
   // Snoozing a minimized task means nothing: its agents are already stopped.
   const setAside: MoreMenuItem[] = task.collapsed
     ? [
@@ -178,7 +205,7 @@ function taskMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
       ]
     : laterMenuItems(task);
   return menuSections(
-    opens,
+    first,
     [
       ...claudeAiActions(task, actions, 'task').map((action) => ({
         ...action,
@@ -189,7 +216,14 @@ function taskMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
     setAside,
     finishMenuItems(task, actions),
     // Apart from the rest: it leads to deleting the worktree.
-    [{ label: 'Close', icon: <CloseIcon size={14} />, run: actions.confirmClose }],
+    [
+      {
+        label: 'Close',
+        action: 'closeTask',
+        icon: <CloseIcon size={14} />,
+        run: actions.confirmClose,
+      },
+    ],
   );
 }
 
@@ -235,7 +269,7 @@ export function createTaskContextMenu(options: {
         <Show when={at()}>
           {(point) => (
             <ContextMenu
-              items={taskMenuItems(options.task(), actions)}
+              items={taskMenuItems(options.task(), actions, openItems(actions))}
               at={point()}
               label={`Task ${options.task().name}`}
               onClose={() => setAt(undefined)}

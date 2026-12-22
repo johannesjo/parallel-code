@@ -25,8 +25,20 @@ function binding(overrides: Partial<KeyBinding>): KeyBinding {
   };
 }
 
-const onTask: ActionContext = { activeName: 'Fix login', taskActive: true, documentOpen: false };
-const nothing: ActionContext = { activeName: null, taskActive: false, documentOpen: false };
+const onTask: ActionContext = {
+  activeName: 'Fix login',
+  taskActive: true,
+  canFinish: true,
+  canCreatePr: true,
+  documentOpen: false,
+};
+const nothing: ActionContext = {
+  activeName: null,
+  taskActive: false,
+  canFinish: false,
+  canCreatePr: false,
+  documentOpen: false,
+};
 
 describe('switcherActions', () => {
   it('lists each app action once, named by its first binding, with its shortcut', () => {
@@ -114,12 +126,21 @@ describe('switcherActions', () => {
       ]);
     });
 
+    it('offers finishing and a pull request only while the task can still have them', () => {
+      const pr = [...bindings, binding({ action: 'createPullRequest', description: 'Create PR' })];
+      const ids = (context: ActionContext) => switcherActions(pr, context).map((a) => a.id);
+      expect(ids(onTask)).toEqual(expect.arrayContaining(['finishTask', 'createPullRequest']));
+      expect(ids({ ...onTask, canCreatePr: false })).not.toContain('createPullRequest');
+      const landed = ids({ ...onTask, canFinish: false, canCreatePr: false });
+      expect(landed).toEqual(['closeTask', 'sendPrompt', 'zoomIn']);
+    });
+
     it('hides actions that would do nothing with no active item', () => {
       expect(listed(nothing)).toEqual([['zoomIn', '']]);
     });
 
     it('keeps item actions but hides task-only ones for a terminal', () => {
-      const terminal = { activeName: 'Terminal 1', taskActive: false, documentOpen: false };
+      const terminal = { ...nothing, activeName: 'Terminal 1' };
       expect(listed(terminal)).toEqual([
         ['closeTask', 'Terminal 1'],
         ['zoomIn', ''],
@@ -127,7 +148,7 @@ describe('switcherActions', () => {
     });
 
     it('offers switching document and sending its prompt inside a document workspace', () => {
-      const document = { activeName: 'Notes', taskActive: false, documentOpen: true };
+      const document = { ...nothing, activeName: 'Notes', documentOpen: true };
       expect(listed(document).map(([id]) => id)).toEqual([
         'closeTask',
         'switchDocument',

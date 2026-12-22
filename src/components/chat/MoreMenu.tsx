@@ -19,6 +19,10 @@ interface MenuEntry {
   checked?: boolean;
   /** With `checked`: an on/off choice of its own, a checkbox, not one of a set. */
   toggle?: boolean;
+  /** Words the command palette finds it by, beside its label. */
+  keywords?: string;
+  /** The shortcut action that does the same; the command palette lists only that one. */
+  action?: string;
 }
 
 export type MenuAction = MenuEntry & { run: () => void; children?: never };

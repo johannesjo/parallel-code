@@ -25,7 +25,7 @@ function ensureSelectedFont(available: string[]): string[] {
   return [store.terminalFont, ...available];
 }
 
-const SETTINGS_TABS: DialogTab<SettingsTab>[] = [
+export const SETTINGS_TABS: DialogTab<SettingsTab>[] = [
   { id: 'general', label: 'General' },
   { id: 'appearance', label: 'Appearance' },
   { id: 'agents', label: 'Agents' },

@@ -35,11 +35,13 @@ function startItems(project: Project): MoreMenuItem[] {
   return [
     {
       label: 'Project page',
+      keywords: 'threads context overview',
       icon: <InfoIcon size={14} />,
       run: () => openLibrary(project.id, 'threads'),
     },
     {
       label: 'New task',
+      keywords: 'create add start agent worktree',
       icon: <PlusIcon size={14} />,
       run: () => withViewTransitionOffBoard(() => startProjectTask(project.id)),
     },
@@ -50,12 +52,14 @@ function viewItems(project: Project): MoreMenuItem[] {
   return [
     {
       label: 'Plan',
+      keywords: 'board kanban cards',
       icon: <PlanIcon size={14} />,
       // Opens the board at once, as switchWorkspaceView does.
       run: () => withoutViewTransition(() => openKanban(project.id)),
     },
     {
       label: 'Project chat',
+      action: 'toggleProjectChat',
       icon: <SparkleIcon size={14} />,
       title: "The project's agent: plans on the board, starts tasks and follows up on them",
       // Opens Plan at once too, as switchWorkspaceView does the board.
@@ -63,21 +67,25 @@ function viewItems(project: Project): MoreMenuItem[] {
     },
     {
       label: 'GitHub issues',
+      action: 'toggleGitHubIssues',
       icon: <GitHubIcon size={14} />,
       run: () => openGitHubIssues(project.id),
     },
     {
       label: 'History',
+      keywords: 'finished merged tasks',
       icon: <HistoryIcon size={14} />,
       run: () => openLibrary(project.id),
     },
     {
       label: 'Memory',
+      keywords: 'notes',
       icon: <BookmarkIcon size={14} />,
       run: () => openLibrary(project.id, 'memory'),
     },
     {
       label: 'Schedules',
+      keywords: 'recurring cron',
       icon: <ClockIcon size={14} />,
       run: () => openLibrary(project.id, 'schedules'),
     },
@@ -93,6 +101,7 @@ function openItem(project: Project): MoreMenuItem {
       }
     : {
         label: store.editorCommand ? 'Open in editor' : 'Show in file manager',
+        keywords: 'open folder',
         icon: <FolderIcon size={14} />,
         run: () => openProjectFolder(project.path),
       };
@@ -115,6 +124,7 @@ export function projectMenuItems(
       ...(folderMissing ? [] : [openItem(project)]),
       {
         label: 'Settings…',
+        keywords: 'edit',
         icon: <PencilIcon size={14} />,
         run: () => dialogs.editSettings(project),
       },
@@ -122,6 +132,7 @@ export function projectMenuItems(
     [
       {
         label: 'Remove project…',
+        keywords: 'delete',
         icon: <TrashIcon size={14} />,
         run: () => dialogs.remove(project.id),
       },

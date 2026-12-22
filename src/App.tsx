@@ -66,6 +66,8 @@ import { PromptPeek } from './components/PromptPeek';
 import { syncAttentionBadge } from './lib/attention-badge';
 import { SnoozeUntilTaskDialog } from './components/SnoozeUntilTaskDialog';
 import { TaskSwitcher } from './components/TaskSwitcher';
+import { PaletteDialogs, paletteEntries } from './components/palette-entries';
+import { canCreateTaskPr, canFinishTask } from './components/task-context-menu';
 import { SettingsDialog } from './components/SettingsDialog';
 import { WindowTitleBar } from './components/WindowTitleBar';
 import { MacTitleBar } from './components/MacTitleBar';
@@ -285,13 +287,20 @@ function App() {
     !projectPageOpen() && store.tasks[id] !== undefined && !isHiddenAgentTaskId(id);
   // Filled in on mount; the switcher only runs actions after that.
   let actionHandlers: Record<string, (e: KeyboardEvent) => void> = {};
+  const paletteTask = () => {
+    const id = store.activeTaskId;
+    return id !== null && listedTask(id) ? store.tasks[id] : undefined;
+  };
   // The same actions the shortcuts reach right now, unbound ones included,
   // less those whose handler would do nothing without an active item.
   const paletteActions = createMemo(() => {
     const id = store.activeTaskId;
+    const task = paletteTask();
     return switcherActions(allBindings().filter(fitsScreen), {
       activeName: id && !projectPageOpen() ? openItemName(id) : null,
-      taskActive: id !== null && listedTask(id),
+      taskActive: task !== undefined,
+      canFinish: task !== undefined && canFinishTask(task),
+      canCreatePr: task !== undefined && canCreateTaskPr(task),
       documentOpen: store.activeDocumentProjectId !== null && isDocumentAgentTaskId(id),
     });
   });
@@ -1235,12 +1244,14 @@ function App() {
         <HelpDialog open={store.showHelpDialog} onClose={() => toggleHelpDialog(false)} />
         <TaskCycleList />
         <SnoozeUntilTaskDialog />
+        <PaletteDialogs />
         <TaskSwitcher
           open={taskSwitcherOpen()}
           onClose={() => setTaskSwitcherOpen(false)}
           actions={paletteActions()}
           // A fresh event: no handler sees auto-repeat from a palette pick.
           onAction={(action) => actionHandlers[action]?.(new KeyboardEvent('keydown'))}
+          moreActions={() => paletteEntries(paletteTask())}
         />
         <SettingsDialog
           open={store.showSettingsDialog}

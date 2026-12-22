@@ -175,6 +175,7 @@ export {
   setAppearanceMode,
   setLightTheme,
   setDarkTheme,
+  showTheme,
   saveCustomTheme,
   deleteCustomTheme,
   setAutoTrustFolders,
