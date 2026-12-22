@@ -170,6 +170,34 @@ describe('phone message delivery', () => {
     await rejected;
     expect(socket.sent.filter((m) => m.type === 'input')).toHaveLength(1);
   });
+  it('says it is not connected, and keeps the draft only of a message', async () => {
+    const { client, socket } = await connected();
+    socket.disconnect();
+    const offline = 'Not connected to your computer. Reconnect and try again.';
+    const kept = `${offline} Your draft has been kept.`;
+    const failure = (sent: Promise<void>) =>
+      sent.catch((error: unknown) => (error instanceof Error ? error.message : error));
+    expect(await failure(client.sendInput('a', 'hello', { submit: true }))).toBe(kept);
+    expect(await failure(client.sendInput('a', '\r'))).toBe(offline);
+    expect(await failure(client.sendChatAction('a', 'send', { text: 'hello' }))).toBe(kept);
+    expect(await failure(client.sendChatAction('a', 'respond', { requestId: 1 }))).toBe(offline);
+    // The phone is still paired, so its screens keep their answers and Send.
+    expect(client.viewOnly()).toBe(false);
+  });
+  it('tells a phone that may only watch how to reply, and sends nothing for it', async () => {
+    localStorage.removeItem('parallel-code-paired-token');
+    const { client, socket } = await connected();
+    expect(client.viewOnly()).toBe(true);
+    expect(client.canControl()).toBe(false);
+    const sent = socket.sent.length;
+    await expect(client.sendChatAction('a', 'respond', { requestId: 1 })).rejects.toThrow(
+      /^This phone can only watch\. Enable replies first\.$/,
+    );
+    await expect(client.sendInput('a', '\r')).rejects.toThrow('Enable replies first.');
+    expect(socket.sent).toHaveLength(sent);
+    socket.disconnect();
+    expect(client.viewOnly()).toBe(true);
+  });
   it('reports uncertain delivery on a disconnect and never replays the input', async () => {
     const { client, socket } = await connected();
     const pending = client.sendInput('a', 'hello', { submit: true });

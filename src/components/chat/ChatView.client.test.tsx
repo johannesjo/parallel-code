@@ -940,6 +940,55 @@ it('opens the file an approval names, and only files the host can open', async (
   expect(onOpenFile.mock.calls).toEqual([['art/icon.svg']]);
 });
 
+it('lets a reader who may only watch read a request, not answer it', async () => {
+  const onEnableReplies = vi.fn();
+  await update({
+    onEnableReplies,
+    disabled: true,
+    state: {
+      ...props.state,
+      status: 'working',
+      modelsError: 'offline',
+      requests: [
+        {
+          id: 1,
+          since: 1,
+          kind: 'question',
+          text: 'Claude needs your input',
+          questions: [
+            {
+              id: 'cache',
+              question: 'Where should forecasts be cached?',
+              isSecret: false,
+              options: [
+                { label: 'IndexedDB', description: 'Survives restarts' },
+                { label: 'localStorage', description: '' },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const card = container.querySelector('.chat-request');
+  expect(card?.textContent).toContain('Where should forecasts be cached?');
+  expect(Array.from(card?.querySelectorAll('li') ?? [], (option) => option.textContent)).toEqual([
+    'IndexedDBSurvives restarts',
+    'localStorage',
+  ]);
+  expect(card?.querySelectorAll('input')).toHaveLength(0);
+  const buttons = card?.querySelectorAll('button') ?? [];
+  expect(Array.from(buttons, (each) => each.textContent)).toEqual(['Enable replies']);
+  // No key answers it, so there is no key to hint at and nothing to put the focus on.
+  expect(card?.querySelector('.chat-request-hint')).toBeNull();
+  expect(card?.contains(document.activeElement)).toBe(false);
+  await act(() => button('Enable replies').click());
+  expect(onEnableReplies).toHaveBeenCalledOnce();
+  expect(button('Stop response').disabled).toBe(true);
+  expect(button('Retry').disabled).toBe(true);
+  expect(respond).not.toHaveBeenCalled();
+});
+
 it('names no placeholder model before the session reports its own', async () => {
   await update({ state: { ...props.state, model: undefined, models: [] } });
   const select = container.querySelector<HTMLSelectElement>('[aria-label="Model"]');

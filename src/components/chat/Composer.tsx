@@ -11,7 +11,7 @@ import { shellCommand, type Composer as ComposerState } from './composer-state';
 import { ModelPicker, PermissionPicker } from './ModelPicker';
 import { Progress } from './Progress';
 import { BTW_COMMAND } from './SideQuestions';
-import { RequestCard, type RespondToRequest } from './RequestCard';
+import { RequestCard, ViewOnlyRequest, type RespondToRequest } from './RequestCard';
 import { ArrowUpAltIcon, PencilIcon, SendIcon, StopSmallIcon, SyncIcon } from '../icons';
 
 export interface ChatHistoryEntry {
@@ -28,6 +28,7 @@ export interface ComposerProps {
   active: boolean;
   onDraft: (text: string) => void;
   onRespond: RespondToRequest;
+  onEnableReplies?: () => void;
   onOpenFile?: (path: string) => void;
   canOpenFile?: (path: string) => boolean;
   onSelectModel: (model: string, reasoningEffort?: string) => Promise<void>;
@@ -141,6 +142,7 @@ export function Composer(props: ComposerProps) {
       c.canRunShell() ? '! shell' : '',
     ].filter(Boolean);
   const placeholder = () => {
+    if (props.onEnableReplies) return `Enable replies to message ${props.agentName}`;
     if (c.shellMode()) return 'Command to run in this worktree… Backspace to leave';
     // Same lead while working: the send button already says the message queues.
     const lead = `Message ${props.agentName}`;
@@ -232,15 +234,30 @@ export function Composer(props: ComposerProps) {
           {/* Keyed by request, so a card keeps its half-typed answers when one ahead resolves. */}
           <For each={props.state.requests}>
             {(request, index) => (
-              <RequestCard
-                request={request}
-                agentName={props.agentName}
-                respond={props.onRespond}
-                autoFocus={props.active && index() === 0}
-                onResolved={props.focus}
-                onOpenFile={props.onOpenFile}
-                canOpenFile={props.canOpenFile}
-              />
+              <Show
+                when={props.onEnableReplies}
+                fallback={
+                  <RequestCard
+                    request={request}
+                    agentName={props.agentName}
+                    respond={props.onRespond}
+                    autoFocus={props.active && index() === 0}
+                    onResolved={props.focus}
+                    onOpenFile={props.onOpenFile}
+                    canOpenFile={props.canOpenFile}
+                  />
+                }
+              >
+                {(onEnableReplies) => (
+                  <ViewOnlyRequest
+                    request={request}
+                    agentName={props.agentName}
+                    onEnableReplies={onEnableReplies()}
+                    onOpenFile={props.onOpenFile}
+                    canOpenFile={props.canOpenFile}
+                  />
+                )}
+              </Show>
             )}
           </For>
         </div>
@@ -391,7 +408,7 @@ export function Composer(props: ComposerProps) {
             <button
               class="chat-stop"
               style={{ visibility: working() ? 'visible' : 'hidden' }}
-              disabled={c.stopping()}
+              disabled={c.stopping() || !!props.onEnableReplies}
               aria-label={stopLabel()}
               title={stopLabel()}
               onClick={() => void c.stop()}

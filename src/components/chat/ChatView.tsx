@@ -55,6 +55,8 @@ export interface ChatProps {
   onSideQuestion?: AskSideQuestion;
   onStop: () => Promise<void>;
   onRespond: RespondToRequest;
+  /** Set where the reader may only watch: requests then offer this instead of answers. */
+  onEnableReplies?: () => void;
   onActions: (actions: ChatActions) => void;
   onReview?: (path?: string) => void;
   onOpenFile?: (path: string) => void;
@@ -275,6 +277,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
           active={chat.active}
           onDraft={chat.onDraft}
           onRespond={chat.onRespond}
+          onEnableReplies={chat.onEnableReplies}
           onOpenFile={chat.onOpenFile}
           canOpenFile={chat.canOpenFile}
           onSelectModel={chat.onSelectModel}

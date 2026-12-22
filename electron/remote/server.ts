@@ -3002,6 +3002,12 @@ export function startRemoteServer(opts: {
               );
             }
           };
+          // Only a message has a draft; a key press comes without `submit`.
+          const unavailable = () =>
+            reply(
+              false,
+              `This agent is no longer available.${msg.submit ? ' Your draft has been kept.' : ''}`,
+            );
           if (pendingSubmissions.has(msg.agentId)) {
             reply(false, 'Another message is being submitted. Try again in a moment.');
             break;
@@ -3010,7 +3016,7 @@ export function startRemoteServer(opts: {
             try {
               writeToAgent(msg.agentId, msg.data);
             } catch {
-              reply(false, 'This agent is no longer available. Your draft has been kept.');
+              unavailable();
               return;
             }
             if (!msg.submit) {
@@ -3042,7 +3048,7 @@ export function startRemoteServer(opts: {
           try {
             writeToAgent(msg.agentId, msg.prefixKey);
           } catch {
-            reply(false, 'This agent is no longer available. Your draft has been kept.');
+            unavailable();
             break;
           }
           // Keep holding the agent across the gap: the prefix needs its own

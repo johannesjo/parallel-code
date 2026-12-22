@@ -626,6 +626,14 @@
   border-color: var(--chat-accent);
   background: color-mix(in srgb, var(--chat-accent) 18%, var(--chat-surface-strong));
 }
+/* Options that can only be read: boxes would look like buttons. */
+.chat-option-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.chat-option-list > li + li {
+  margin-top: 6px;
+}
 .chat-option-description {
   display: block;
   color: var(--fg-muted);

@@ -8,7 +8,7 @@ import { ChatView } from '../components/chat/ChatView';
 import { readLocal, writeLocal } from './storage';
 import { TaskHeader } from './TaskHeader';
 import { TaskImageViewer } from './TaskImage';
-import { agents, canControl, sendChatAction, status, watchChat } from './ws';
+import { agents, canControl, sendChatAction, status, viewOnly, watchChat } from './ws';
 
 // The server caps a socket message at 64 KiB and drops the connection past it;
 // leave room for the rest of the envelope.
@@ -133,6 +133,7 @@ export function ChatDetail(props: {
               }}
               onStop={() => act('interrupt')}
               onRespond={(request, reply) => act('respond', { requestId: request.id, ...reply })}
+              onEnableReplies={viewOnly() ? props.onNeedsPairing : undefined}
               onActions={() => {}}
               onOpenFile={openFile}
               canOpenFile={canOpenFile}

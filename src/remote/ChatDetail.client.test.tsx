@@ -5,7 +5,7 @@ import { ChatDetail } from './ChatDetail';
 import { fetchTaskImage } from './api';
 import { sendChatAction, watchChat } from './ws';
 
-const control = vi.hoisted(() => ({ canControl: true }));
+const control = vi.hoisted(() => ({ canControl: true, viewOnly: false }));
 vi.mock('./ws', () => ({
   agents: () => [
     {
@@ -29,6 +29,7 @@ vi.mock('./ws', () => ({
   ],
   status: () => 'connected',
   canControl: () => control.canControl,
+  viewOnly: () => control.viewOnly,
   watchChat: vi.fn(() => vi.fn()),
   sendChatAction: vi.fn(async () => {}),
 }));
@@ -39,6 +40,7 @@ vi.mock('./api', () => ({
 
 let container: HTMLDivElement;
 let dispose: () => void;
+const onNeedsPairing = vi.fn();
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const frame: AgentChatState = {
   status: 'ready',
@@ -53,7 +55,12 @@ const frame: AgentChatState = {
 async function mount(agentId = 'a1', initial = frame) {
   dispose = render(
     () => (
-      <ChatDetail agentId={agentId} taskName="Chat" onBack={() => {}} onNeedsPairing={() => {}} />
+      <ChatDetail
+        agentId={agentId}
+        taskName="Chat"
+        onBack={() => {}}
+        onNeedsPairing={onNeedsPairing}
+      />
     ),
     container,
   );
@@ -85,6 +92,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   control.canControl = true;
+  control.viewOnly = false;
   container = document.createElement('div');
   document.body.append(container);
 });
@@ -139,9 +147,42 @@ it('keeps a late rejection in the queue and preserves the draft typed after retu
   expect(composer().value).toBe('Next draft');
 });
 
-it('keeps the composer disabled until the phone is paired', async () => {
+const waiting: AgentChatState = {
+  ...frame,
+  status: 'working',
+  requests: [
+    {
+      id: 1,
+      since: 1,
+      kind: 'approval',
+      text: 'Edit: src/dates.ts',
+      diffs: [{ path: 'src/dates.ts', diff: '-old line\n+new line', added: 1, removed: 1 }],
+    },
+  ],
+};
+/** The buttons in the request card, by name. */
+const answers = () =>
+  Array.from(container.querySelectorAll('.chat-request button'), (button) => button.textContent);
+
+it('shows a phone that may only watch what is asked, and leads it to pairing', async () => {
   control.canControl = false;
-  await mount();
+  control.viewOnly = true;
+  await mount('a1', waiting);
+  expect(container.querySelector('.chat-request')?.textContent).toContain('new line');
+  expect(answers()).toEqual(['Enable replies']);
+  container.querySelector<HTMLButtonElement>('.chat-request button')?.click();
+  expect(onNeedsPairing).toHaveBeenCalledOnce();
+  expect(composer().disabled).toBe(true);
+  expect(composer().placeholder).toBe('Enable replies to message Claude Code');
+  const stop = container.querySelector<HTMLButtonElement>('[aria-label="Stop response"]');
+  expect(stop?.disabled).toBe(true);
+  expect(sendChatAction).not.toHaveBeenCalled();
+});
+
+it('keeps the answers on a paired phone while it reconnects', async () => {
+  control.canControl = false;
+  await mount('a1', waiting);
+  expect(answers()).toEqual(['Allow once', 'Decline']);
   expect(composer().disabled).toBe(true);
 });
 

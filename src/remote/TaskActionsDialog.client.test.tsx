@@ -104,6 +104,7 @@ function mount(canAct: boolean, startOnClose = false) {
   document.body.append(host);
   const done = vi.fn();
   const cloud = vi.fn();
+  const pair = vi.fn();
   disposers.push(
     render(
       () => (
@@ -112,7 +113,7 @@ function mount(canAct: boolean, startOnClose = false) {
           taskName="Demo"
           canAct={canAct}
           onClose={() => {}}
-          onNeedsPairing={() => {}}
+          onNeedsPairing={pair}
           onDone={done}
           onContinueInCloud={cloud}
           startOnClose={startOnClose}
@@ -123,7 +124,7 @@ function mount(canAct: boolean, startOnClose = false) {
   );
   const button = (label: string) =>
     [...host.querySelectorAll('button')].find((b) => b.textContent === label);
-  return { host, done, cloud, button };
+  return { host, done, cloud, pair, button };
 }
 
 describe('TaskActionsDialog as Finish', () => {
@@ -235,14 +236,16 @@ describe('TaskActionsDialog as Finish', () => {
     expect(done).not.toHaveBeenCalled();
   });
 
-  it('shows a view-only phone the checks but no actions', async () => {
-    const { host, button } = mount(false);
+  it('shows a view-only phone the checks and the way to act on them', async () => {
+    const { host, pair, button } = mount(false);
     await vi.waitFor(() => expect(host.querySelectorAll('.mobile-readiness-row').length).toBe(3));
     expect(button('Merge')).toBeUndefined();
     expect(button('Close task…')).toBeUndefined();
     expect(button('Continue in cloud…')).toBeUndefined();
-    expect(host.textContent).toContain('Pair this phone to merge or close tasks.');
+    expect(host.textContent).toContain('Enable replies to merge or close tasks from this phone.');
     expect(button('Done')).toBeDefined();
+    button('Enable replies')?.click();
+    expect(pair).toHaveBeenCalledOnce();
   });
 
   it('says the readiness check failed instead of checking forever', async () => {
@@ -257,6 +260,6 @@ describe('TaskActionsDialog as Finish', () => {
     expect(mount(true, true).host.textContent).toContain('Close Demo?');
     const viewOnly = mount(false, true);
     expect(viewOnly.host.textContent).not.toContain('Close Demo?');
-    expect(viewOnly.host.textContent).toContain('Pair this phone to merge or close tasks.');
+    expect(viewOnly.button('Enable replies')).toBeDefined();
   });
 });

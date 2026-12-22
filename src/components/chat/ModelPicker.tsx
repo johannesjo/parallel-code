@@ -136,7 +136,10 @@ export function ModelPicker(props: {
         <div class="chat-model-error" role="alert">
           {error() || `Models unavailable: ${props.state.modelsError}`}
           <Show when={props.state.modelsError}>
-            <button disabled={pending()} onClick={() => void change(props.onReloadModels)}>
+            <button
+              disabled={props.disabled || pending()}
+              onClick={() => void change(props.onReloadModels)}
+            >
               Retry
             </button>
           </Show>

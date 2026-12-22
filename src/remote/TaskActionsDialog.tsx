@@ -231,7 +231,7 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
 
           <Show
             when={props.canAct}
-            fallback={<p class="muted">Pair this phone to merge or close tasks.</p>}
+            fallback={<p class="muted">Enable replies to merge or close tasks from this phone.</p>}
           >
             <section class="mobile-finish-merge" aria-label="Merge options">
               <h3>Merge into {baseBranch()}</h3>
@@ -271,7 +271,14 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
             <button class="mobile-button" disabled={busy()} onClick={() => props.onClose()}>
               {props.canAct ? 'Cancel' : 'Done'}
             </button>
-            <Show when={props.canAct}>
+            <Show
+              when={props.canAct}
+              fallback={
+                <button class="mobile-button primary" onClick={() => props.onNeedsPairing()}>
+                  Enable replies
+                </button>
+              }
+            >
               <button class="mobile-button" disabled={busy()} onClick={startClose}>
                 Close task…
               </button>

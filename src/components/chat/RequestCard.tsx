@@ -63,20 +63,98 @@ export function focusRequestCard(card: Element | null | undefined): boolean {
   return holds;
 }
 
+interface RequestProps {
+  agentName: string;
+  request: ChatRequest;
+  onOpenFile?: (path: string) => void;
+  canOpenFile?: (path: string) => boolean;
+}
+
+/** What the agent wants to do, with the change it would make; a question has only the heading. */
+function RequestSubject(props: RequestProps) {
+  return (
+    <>
+      <strong>
+        {props.request.kind === 'question'
+          ? `${props.agentName} needs your input`
+          : // Naming the action still has to read as a gate, not as a status line.
+            `Approval needed${props.request.action ? `: ${props.request.action}` : ''}`}
+      </strong>
+      <Show when={props.request.kind === 'approval'}>
+        <p class="chat-request-text">
+          <LinkifiedText text={props.request.text} />
+        </p>
+        <For each={props.request.diffs}>
+          {(diff) => (
+            <DiffView
+              diff={diff}
+              applied={false}
+              onOpenFile={props.onOpenFile}
+              canOpenFile={props.canOpenFile}
+            />
+          )}
+        </For>
+        <Show when={props.request.details}>
+          <details class="chat-request-details">
+            <summary>Details</summary>
+            <pre>{props.request.details}</pre>
+          </details>
+        </Show>
+      </Show>
+    </>
+  );
+}
+
+/** A request shown to someone who may only watch: what the agent asks, with the way to
+ *  be allowed to reply in place of the answers. */
+export function ViewOnlyRequest(props: RequestProps & { onEnableReplies: () => void }) {
+  return (
+    <section
+      class="chat-request"
+      data-default={props.request.defaultToNo ? 'decline' : 'allow'}
+      aria-label={`${props.agentName} request`}
+    >
+      <RequestSubject {...props} />
+      <For each={props.request.questions}>
+        {(q) => (
+          <div class="chat-request-question">
+            <LinkifiedText text={q.question} />
+            <Show when={q.options.length}>
+              <ul class="chat-option-list">
+                <For each={q.options}>
+                  {(option) => (
+                    <li>
+                      {option.label}
+                      <Show when={option.description}>
+                        <span class="chat-option-description">{option.description}</span>
+                      </Show>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+          </div>
+        )}
+      </For>
+      <div class="chat-options">
+        <button onClick={() => props.onEnableReplies()}>Enable replies</button>
+      </div>
+    </section>
+  );
+}
+
 /**
  * One pending approval or question from the agent, answerable from the keyboard:
  * the card opens on its default choice so Enter alone resolves it.
  */
-export function RequestCard(props: {
-  agentName: string;
-  request: ChatRequest;
-  respond: RespondToRequest;
-  /** The user is looking at this chat and this is the request they should answer first. */
-  autoFocus: boolean;
-  onResolved: () => void;
-  onOpenFile?: (path: string) => void;
-  canOpenFile?: (path: string) => boolean;
-}) {
+export function RequestCard(
+  props: RequestProps & {
+    respond: RespondToRequest;
+    /** The user is looking at this chat and this is the request they should answer first. */
+    autoFocus: boolean;
+    onResolved: () => void;
+  },
+) {
   // Options and typed text are kept apart, so a click never writes into the text field.
   const [selected, setSelected] = createSignal<Record<string, string[]>>({});
   const [typed, setTyped] = createSignal<Record<string, string>>({});
@@ -254,33 +332,7 @@ export function RequestCard(props: {
       }}
       onFocusIn={arrive}
     >
-      <strong>
-        {props.request.kind === 'question'
-          ? `${props.agentName} needs your input`
-          : // Naming the action still has to read as a gate, not as a status line.
-            `Approval needed${props.request.action ? `: ${props.request.action}` : ''}`}
-      </strong>
-      <Show when={props.request.kind === 'approval'}>
-        <p class="chat-request-text">
-          <LinkifiedText text={props.request.text} />
-        </p>
-        <For each={props.request.diffs}>
-          {(diff) => (
-            <DiffView
-              diff={diff}
-              applied={false}
-              onOpenFile={props.onOpenFile}
-              canOpenFile={props.canOpenFile}
-            />
-          )}
-        </For>
-        <Show when={props.request.details}>
-          <details class="chat-request-details">
-            <summary>Details</summary>
-            <pre>{props.request.details}</pre>
-          </details>
-        </Show>
-      </Show>
+      <RequestSubject {...props} />
       <For each={props.request.questions}>
         {(q) => (
           // Not a <label>: a label forwards a click on its text to the first option.
