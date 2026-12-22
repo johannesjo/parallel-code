@@ -82,6 +82,21 @@ describe('remote chat previews', () => {
       }),
     ).toBe('Fixed the test.');
   });
+  it.each([
+    ['`dayKey()` uses **UTC**, see [the docs](https://x.test)', 'dayKey() uses UTC, see the docs'],
+    ['Two notes:\n\n- an icon\n- no new dependency', 'no new dependency'],
+    ['Run the tests:\n\n```sh\nnpm test\n```\n', 'npm test'],
+    ['The wind scale:\n\n```\n```', 'The wind scale:'],
+    ['| Force | Name |\n| --- | --- |\n| 0 | Calm |', '0 · Calm'],
+  ])('shows the text of a reply without its Markdown marks: %j', (text, preview) => {
+    expect(
+      remoteChatPreview({
+        status: 'ready',
+        requests: [],
+        items: [{ id: '1', kind: 'assistant', text }],
+      }),
+    ).toBe(preview);
+  });
   it('is empty before the agent replies', () => {
     expect(remoteChatPreview(undefined)).toBe('');
     expect(

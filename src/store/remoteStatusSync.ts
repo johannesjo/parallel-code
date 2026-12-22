@@ -24,6 +24,7 @@ import { getPrChecks } from './pr-checks-state';
 import { hasOpenTaskPr } from './pr-babysit';
 import { taskLeadPr, taskLinkedPrUrl } from './task-prs';
 import { fireAndForget } from '../lib/ipc';
+import { plainMarkdownText } from '../lib/plain-markdown';
 import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { boardLaneOf } from '../components/task-board-lanes';
 import { IPC } from '../../electron/ipc/channels';
@@ -73,10 +74,17 @@ function projectChatUsedRecently(chat: Task, now = Date.now()): boolean {
   return now - sentAt < PROJECT_CHAT_PHONE_RECENT_MS;
 }
 
-/** The last line the agent wrote in a chat, as the phone's task card preview. */
+// The line that opens or closes a code block.
+const CODE_FENCE = /^\s*(?:`{3,}[^`]*|~{3,}.*)$/;
+
+/** The last line the agent wrote in a chat, as the phone's task card preview: plain text,
+ *  since a card shows no Markdown. */
 export function remoteChatPreview(state: AgentChatState | undefined): string {
   const reply = state?.items.findLast((item) => item.kind === 'assistant' && item.text.trim());
-  return (reply?.text.trim().split('\n').at(-1) ?? '').trim().slice(0, 300);
+  const last = reply?.text
+    .split('\n')
+    .findLast((line) => !CODE_FENCE.test(line) && plainMarkdownText(line));
+  return plainMarkdownText(last ?? '').slice(0, 300);
 }
 
 /** A merged PR no longer gates anything, and 'none' means GitHub reported no checks.
@@ -191,6 +199,7 @@ export function startRemoteStatusSync(): () => void {
         const agent = agentId ? store.agents[agentId] : undefined;
         const waiting = project.projectChatOutbox?.length ?? 0;
         const status = getTaskOpenQuestion(chatId) ? 'needs_input' : getTaskAttentionState(chatId);
+        const decision = projectChatDecision(chatId);
         if (waiting === 0 && status !== 'needs_input' && !projectChatUsedRecently(chat)) continue;
         statuses[chatId] = status;
         contexts[chatId] = {
@@ -201,9 +210,11 @@ export function startRemoteStatusSync(): () => void {
           agentName: agent?.def.name ?? '',
           suspended: isAgentSuspended(agent),
           // The decision Project chat flagged says what it waits on better than its output tail.
-          lastLine:
-            projectChatDecision(chatId)?.question ??
-            (agentId ? remoteOutputPreview(getAgentOutputTail(agentId)) : ''),
+          lastLine: decision
+            ? plainMarkdownText(decision.question)
+            : agentId
+              ? remoteOutputPreview(getAgentOutputTail(agentId))
+              : '',
           ...(waiting > 0 && { waiting }),
         };
       }

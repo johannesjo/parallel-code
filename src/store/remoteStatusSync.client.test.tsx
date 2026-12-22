@@ -439,7 +439,7 @@ it('lists a Project chat that flagged a decision as needing input, with its ques
     lastPrompt: '',
     gitIsolation: 'none',
   });
-  flagProjectChatDecision('kanban-agent-project', { question: 'Ship the API first?' });
+  flagProjectChatDecision('kanban-agent-project', { question: 'Ship the `API` first?' });
   stop = startRemoteStatusSync();
   const { statuses, contexts } = vi.mocked(fireAndForget).mock.lastCall?.[1] as {
     statuses: Record<string, string>;
