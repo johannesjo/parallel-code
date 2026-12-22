@@ -18,12 +18,14 @@ import { sendPrompt } from '../store/tasks';
 import type { Task } from '../store/types';
 import { buildMergeConflictPrompt } from '../lib/github-prompts';
 import { errMessage } from '../lib/log';
+import { canSetAside } from '../lib/merge-target';
 import { ago } from '../lib/readiness-line';
 import { parseGitHubUrl } from '../lib/github-url';
 import { LinkBadge } from './board/TaskStatus';
 import { mergeFinishRequest } from './finish-request-merge';
 import { AlertIcon } from './icons';
 import { oneClickPrStep } from './one-click-pr';
+import { openProjectFolder } from './open-folder';
 
 /** Asks the agent to clear the conflicts that stop the merge, then to ask again. */
 function conflictPrompt(task: Task, note: string | undefined, prUrl: string | undefined): string {
@@ -107,9 +109,19 @@ export function FinishRequestCard(props: { task: Task }) {
   const enabled = () =>
     view()?.kind !== 'merging' &&
     (needsDialog() || view()?.kind === 'ready' || (waiting() && !request()?.userApproved));
+  // Uncommitted changes that stopped a local merge; a request in any other state has its own next step.
+  const target = () =>
+    ['ready', 'merging'].includes(view()?.kind ?? '') && !needsDialog() && !view()?.prNumber
+      ? runtime().target
+      : undefined;
+  const setsAside = () => {
+    const changes = target();
+    return changes !== undefined && canSetAside(changes);
+  };
   const label = () => {
     if (view()?.kind === 'merging') return 'Merging…';
     if (needsDialog()) return 'Open Finish';
+    if (target()) return setsAside() ? 'Set aside and merge' : 'Try again';
     return waiting() ? 'Merge when ready' : 'Merge';
   };
   // Close in length to each other, so the status line keeps its height as they swap.
@@ -161,6 +173,7 @@ export function FinishRequestCard(props: { task: Task }) {
   const primary = () => {
     if (needsDialog()) setPendingAction({ type: 'finish', taskId: props.task.id });
     else if (waiting()) setFinishAutoMerge(props.task.id, true);
+    else if (setsAside()) void mergeFinishRequest(props.task.id, { setAside: true });
     else void mergeFinishRequest(props.task.id);
   };
 
@@ -252,6 +265,17 @@ export function FinishRequestCard(props: { task: Task }) {
                 >
                   Ask {agentName()} to fix
                 </button>
+              </Show>
+              <Show when={target()}>
+                {(changes) => (
+                  <button
+                    type="button"
+                    title={`Open ${changes().path}, which has the uncommitted changes`}
+                    onClick={() => openProjectFolder(changes().path)}
+                  >
+                    Open folder
+                  </button>
+                )}
               </Show>
               <Show when={canCreatePr()}>
                 <button

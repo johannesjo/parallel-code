@@ -225,6 +225,12 @@ export interface MergeTargetChanges {
   path: string;
   files: string[];
   overlap: string[];
+  /**
+   * Why a merge never stashes these changes, whichever files they are in: a Docker
+   * agent can write the checkout, a merge, rebase, cherry-pick or revert is under way
+   * (possibly with no uncommitted files), or files have unresolved conflicts.
+   */
+  blocked?: 'docker' | 'operation' | 'conflicts';
 }
 
 export type RemoteBranchState = 'unpushed' | 'differs' | 'pushed';

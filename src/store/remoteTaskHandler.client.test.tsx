@@ -1232,6 +1232,69 @@ it.each([
   },
 );
 
+it.each([
+  [[], 'set-aside', 'warning', true],
+  [['notes.txt'], 'blocked', 'blocked', false],
+])(
+  'tells the phone about edits where the merge lands (overlap %j: %s)',
+  async (overlap, targetChanges, status, canMerge) => {
+    setStore('projects', [{ id: 'project', name: 'Project', path: '/tmp/project', color: '' }]);
+    vi.mocked(invoke).mockImplementation(async (channel: string) => {
+      if (channel === IPC.CheckMergeStatus)
+        return {
+          main_ahead_count: 0,
+          conflicting_files: [],
+          target_uncommitted: { path: '/tmp/project', files: ['notes.txt'], overlap },
+        };
+      if (channel === IPC.GetWorktreeStatus)
+        return { has_committed_changes: true, current_branch: 'task/test' };
+      return undefined;
+    });
+    listeners.get(IPC.Remote_GetMergeReadinessRequest)?.({ reqId: 'req', taskId: 'task' });
+    await vi.waitFor(() =>
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+        IPC.Remote_RendererReply,
+        expect.objectContaining({
+          data: expect.objectContaining({
+            targetChanges,
+            canMerge,
+            readiness: expect.objectContaining({
+              checks: expect.arrayContaining([
+                {
+                  label: 'Merge target',
+                  status,
+                  detail: expect.stringContaining('/tmp/project'),
+                },
+              ]),
+            }),
+          }),
+        }),
+      ),
+    );
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+      IPC.CheckMergeStatus,
+      expect.objectContaining({ projectRoot: '/tmp/project' }),
+    );
+  },
+);
+
+it.each([
+  [true, true],
+  [undefined, false],
+])(
+  'sets edits aside for a phone merge only when asked (setAside=%s)',
+  async (setAside, expected) => {
+    setStore('projects', [{ id: 'project', name: 'Project', path: '/tmp/project', color: '' }]);
+    listeners.get(IPC.Remote_MergeTaskRequest)?.({ reqId: 'req', taskId: 'task', setAside });
+    await vi.waitFor(() =>
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+        IPC.MergeTask,
+        expect.objectContaining({ allowDirtyTarget: expected }),
+      ),
+    );
+  },
+);
+
 /** Like `request`, for handlers that await IPC before replying. */
 async function settledRequest(channel: string, payload: Record<string, unknown>) {
   vi.mocked(invoke).mockClear();

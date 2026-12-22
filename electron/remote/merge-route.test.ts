@@ -213,26 +213,28 @@ describe('POST /api/mobile/tasks/:taskId/merge', () => {
     expect(mergeTaskFromMobile).not.toHaveBeenCalled();
   });
 
-  it('merges for a paired token and defaults both flags to false', async () => {
+  it('merges for a paired token and defaults every flag to false', async () => {
     const res = await request('POST', MERGE_PATH, { token: await pair(), body: {} });
     expect(res.status).toBe(200);
     expect(mergeTaskFromMobile).toHaveBeenCalledWith({
       taskId: 'task-1',
       squash: false,
       cleanup: false,
+      setAside: false,
     });
   });
 
-  it('forwards explicit squash and cleanup', async () => {
+  it('forwards explicit squash, cleanup and setAside', async () => {
     const res = await request('POST', MERGE_PATH, {
       token: await pair(),
-      body: { squash: true, cleanup: true },
+      body: { squash: true, cleanup: true, setAside: true },
     });
     expect(res.status).toBe(200);
     expect(mergeTaskFromMobile).toHaveBeenCalledWith({
       taskId: 'task-1',
       squash: true,
       cleanup: true,
+      setAside: true,
     });
   });
 
@@ -243,6 +245,7 @@ describe('POST /api/mobile/tasks/:taskId/merge', () => {
       400,
     );
     expect((await request('POST', MERGE_PATH, { token, body: { cleanup: 1 } })).status).toBe(400);
+    expect((await request('POST', MERGE_PATH, { token, body: { setAside: 1 } })).status).toBe(400);
     expect(mergeTaskFromMobile).not.toHaveBeenCalled();
   });
 

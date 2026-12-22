@@ -158,6 +158,11 @@ export interface RemoteMergeReadiness {
     checks: RemoteReadinessCheck[];
   };
   canMerge: boolean;
+  /**
+   * Uncommitted changes in the checkout the merge lands in, named in `checks`:
+   * the merge can set them aside, or waits until the user clears them.
+   */
+  targetChanges?: 'set-aside' | 'blocked';
   baseBranch: string;
   branchName: string;
 }

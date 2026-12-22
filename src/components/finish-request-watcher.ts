@@ -194,7 +194,7 @@ export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () 
   async function mergeUnattended(taskId: string): Promise<void> {
     // Read first: a local merge's cleanup removes the task.
     const name = taskName(taskId);
-    await mergeFinishRequest(taskId, true);
+    await mergeFinishRequest(taskId, { unattended: true });
     const note = finishRequest(taskId) && finishRuntime(taskId).note;
     const focused = windowFocused();
     // Shown as long as errors are: it explains why nothing merged.

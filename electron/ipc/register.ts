@@ -2371,8 +2371,12 @@ If you allow it, this agent session can start more tasks in that project until t
       callRenderer<{ ok: boolean }>(IPC.Remote_StartCloudHandoffRequest, req, 15 * 60_000).then(
         () => {},
       ),
-    mergeTaskFromMobile: (req: { taskId: string; squash: boolean; cleanup: boolean }) =>
-      callRenderer<{ ok: boolean }>(IPC.Remote_MergeTaskRequest, req).then(() => {}),
+    mergeTaskFromMobile: (req: {
+      taskId: string;
+      squash: boolean;
+      cleanup: boolean;
+      setAside: boolean;
+    }) => callRenderer<{ ok: boolean }>(IPC.Remote_MergeTaskRequest, req).then(() => {}),
     getTaskAttention: (taskId: string): RemoteAttentionState => taskAttention.get(taskId) ?? 'idle',
     getTaskContext: (taskId: string) => taskContext.get(taskId),
     getCollapsedTaskIds: (): string[] => {

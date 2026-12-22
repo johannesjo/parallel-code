@@ -1,6 +1,4 @@
 import { openDocumentWorkspace } from '../documents/store';
-import { errMessage } from '../lib/log';
-import { openInEditor, revealItemInDir } from '../lib/shell';
 import { withoutViewTransition } from '../lib/viewTransition';
 import { withViewTransitionOffBoard } from '../store/project-pages';
 import { openGitHubIssues } from '../store/github';
@@ -8,9 +6,10 @@ import { openKanban } from '../store/kanban';
 import { openLibrary } from '../store/library-page';
 import { openProjectChat } from '../store/project-chat';
 import { isDocumentProject } from '../store/projects';
-import { isProjectMissing, showNotification, startProjectTask, store } from '../store/store';
+import { isProjectMissing, startProjectTask, store } from '../store/store';
 import type { Project } from '../store/types';
 import { ContextMenu, type MoreMenuItem } from './chat/MoreMenu';
+import { openProjectFolder } from './open-folder';
 import {
   BookmarkIcon,
   ClockIcon,
@@ -29,13 +28,6 @@ import {
 export interface ProjectMenuDialogs {
   editSettings: (project: Project) => void;
   remove: (projectId: string) => void;
-}
-
-function openFolder(path: string): void {
-  const action = store.editorCommand
-    ? openInEditor(store.editorCommand, path)
-    : revealItemInDir(path);
-  action.catch((err) => showNotification(`Could not open project folder: ${errMessage(err)}`));
 }
 
 /** Views that need the project's folder; a missing folder only offers settings and removal. */
@@ -95,7 +87,7 @@ function viewItems(project: Project): MoreMenuItem[] {
     {
       label: store.editorCommand ? 'Open in editor' : 'Show in file manager',
       icon: <FolderIcon size={14} />,
-      run: () => openFolder(project.path),
+      run: () => openProjectFolder(project.path),
     },
   ];
 }

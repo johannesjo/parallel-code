@@ -54,6 +54,7 @@ import { taskPrUrl } from '../components/pr-actions';
 import { parseGitHubUrl } from '../lib/github-url';
 import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
+import { canSetAside, describeTargetChanges } from '../lib/merge-target';
 import { getTaskDiffBaseBranch, loadTaskDiff } from '../lib/load-task-diff';
 import { PROJECT_SETUP_HEAD } from '../lib/project-setup';
 import { IPC } from '../../electron/ipc/channels';
@@ -67,7 +68,7 @@ import {
   requestedModelChoice,
 } from '../lib/agent-model-choices';
 import { effortInArgs, modelInArgs, modelProvider } from '../lib/agent-args';
-import type { AgentDef, MergeStatus, WorktreeStatus } from '../ipc/types';
+import type { AgentDef, MergeStatus, MergeTargetChanges, WorktreeStatus } from '../ipc/types';
 import type { Task } from './types';
 import type {
   ImportWorktreeRequest as ImportWorktreeInput,
@@ -476,6 +477,7 @@ interface MergeTaskRequest extends RendererRequest {
   taskId: string;
   squash?: boolean;
   cleanup?: boolean;
+  setAside?: boolean;
 }
 
 /**
@@ -516,6 +518,8 @@ async function handleGetMergeReadiness(req: GetTaskDiffRequest): Promise<void> {
       invoke<MergeStatus>(IPC.CheckMergeStatus, {
         worktreePath: task.worktreePath,
         baseBranch: task.baseBranch,
+        // Also reports uncommitted changes where the merge would land.
+        projectRoot: getProjectPath(task.projectId),
       }),
       invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
         worktreePath: task.worktreePath,
@@ -536,10 +540,13 @@ async function handleGetMergeReadiness(req: GetTaskDiffRequest): Promise<void> {
       // the check reports "no task coverage report" instead of guessing.
       coverage: null,
     });
-    const overall = summarizeReadiness(readiness.checks);
+    const target = targetChangesCheck(mergeStatus.target_uncommitted);
+    const checks = target ? [...readiness.checks, target.check] : readiness.checks;
+    const overall = summarizeReadiness(checks);
     reply(req.reqId, true, {
-      readiness: { overall, checks: readiness.checks },
+      readiness: { overall, checks },
       canMerge: overall !== 'blocked',
+      ...(target && { targetChanges: target.targetChanges }),
       baseBranch: task.baseBranch ?? mergeStatus.base_branch ?? '',
       branchName: task.branchName,
       // Same rule closeTask applies, so the phone's close copy matches what happens.
@@ -550,6 +557,22 @@ async function handleGetMergeReadiness(req: GetTaskDiffRequest): Promise<void> {
   } catch (err) {
     reply(req.reqId, false, undefined, errMessage(err));
   }
+}
+
+/** The desktop's notice about the checkout a merge lands in, as a row the phone shows. */
+function targetChangesCheck(
+  target: MergeTargetChanges | undefined,
+): { check: MergeReadinessCheck; targetChanges: 'set-aside' | 'blocked' } | undefined {
+  if (!target) return undefined;
+  const ok = canSetAside(target);
+  return {
+    check: {
+      label: 'Merge target',
+      status: ok ? 'warning' : 'blocked',
+      detail: describeTargetChanges(target),
+    },
+    targetChanges: ok ? 'set-aside' : 'blocked',
+  };
 }
 
 /** The phone shows one headline state; the worst check decides it. */
@@ -576,6 +599,8 @@ async function handleMergeTask(req: MergeTaskRequest): Promise<void> {
       // Cleanup is opt-in and defaults off: a phone tap should not delete a
       // worktree and branch the way the desktop checkbox explicitly allows.
       cleanup: req.cleanup === true,
+      // Only a phone that named the changes asks for this.
+      allowDirtyTarget: req.setAside === true,
     });
     void advanceKanbanCard(projectId, branchName, 'done');
     reply(req.reqId, true, { ok: true });

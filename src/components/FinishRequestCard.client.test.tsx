@@ -113,8 +113,7 @@ it('never heads a merge that stopped for another reason as ready', () => {
 
 it('shows a failed merge as an alert, and a merge GitHub only queued as plain status', () => {
   ask();
-  const failure =
-    'Working tree has uncommitted changes. Please commit or stash them before merging.';
+  const failure = 'Commit failed: the pre-commit hook rejected it.';
   setFinishRuntime('t1', { note: failure, failed: true });
   const alert = document.querySelector('[role="alert"]');
   expect(alert?.textContent).toContain(failure);
@@ -122,6 +121,50 @@ it('shows a failed merge as an alert, and a merge GitHub only queued as plain st
   setFinishRuntime('t1', { note: 'GitHub accepted the merge but has not merged it yet.' });
   expect(document.querySelector('[role="alert"]')).toBeNull();
   expect(document.querySelector('.finish-request-failure')).toBeNull();
+});
+
+it('offers to set aside edits in the main checkout the merge does not touch', () => {
+  ask();
+  const target = { path: '/repo', files: ['notes.txt'], overlap: [] };
+  setFinishRuntime('t1', { note: 'why', failed: true, target });
+  expect(button('Merge')).toBeUndefined();
+  button('Set aside and merge')?.click();
+  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', { setAside: true }]]);
+});
+
+it.each([
+  ['the merge touches them', { overlap: ['a.ts'] }],
+  ['a Docker agent can write there', { overlap: [], blocked: 'docker' as const }],
+])('offers the folder and another try, never to set edits aside, when %s', (_why, over) => {
+  const invoke = vi.fn(async () => undefined);
+  Object.assign(window, { electron: { ipcRenderer: { invoke } } });
+  setStore('editorCommand', '');
+  ask();
+  setFinishRuntime('t1', {
+    note: 'why',
+    failed: true,
+    target: { path: '/repo', files: ['a.ts'], ...over },
+  });
+  expect(button('Set aside and merge')).toBeUndefined();
+  button('Open folder')?.click();
+  expect(invoke).toHaveBeenCalledWith(IPC.ShellReveal, { filePath: '/repo' });
+  button('Try again')?.click();
+  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1']]);
+  // The buttons stay where they are while it tries.
+  const target = { path: '/repo', files: ['a.ts'], ...over };
+  setFinishRuntime('t1', { merging: true, target });
+  expect(button('Merging…')?.disabled).toBe(true);
+  expect(button('Open folder')).toBeDefined();
+});
+
+it('drops the offer to set edits aside once the request needs something else', () => {
+  ask();
+  const target = { path: '/repo', files: ['notes.txt'], overlap: [] };
+  setFinishRuntime('t1', { note: 'why', failed: true, target });
+  // A pull request opened since: the merge goes through it, not the main checkout.
+  setStore('tasks', 't1', 'prUrl', 'https://github.com/o/r/pull/7');
+  expect(button('Set aside and merge')).toBeUndefined();
+  expect(button('Open folder')).toBeUndefined();
 });
 
 it('heads a request verify has not passed as a decision, and says what Finish offers', () => {
@@ -241,7 +284,7 @@ it('merges once after a card click and a repeated local finish request during ve
     await requestFinish('t1', {});
     expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
     setStore('tasks', 't1', 'verificationRun', 'status', 'passed');
-    expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', true]]);
+    expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', { unattended: true }]]);
   } finally {
     stop();
     vi.restoreAllMocks();

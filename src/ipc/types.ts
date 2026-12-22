@@ -24,6 +24,7 @@ export type {
   ImportableWorktree,
   MergeResult,
   MergeStatus,
+  MergeTargetChanges,
   NestedRepo,
   PrCheckBucket,
   PrCheckRun,

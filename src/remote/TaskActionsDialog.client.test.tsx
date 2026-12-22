@@ -1,7 +1,13 @@
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TaskActionsDialog } from './TaskActionsDialog';
-import { closeTask, fetchMergeReadiness, mergeTask, type ReadinessCheck } from './api';
+import {
+  closeTask,
+  fetchMergeReadiness,
+  mergeTask,
+  type MergeReadiness,
+  type ReadinessCheck,
+} from './api';
 
 // The dialog is driven entirely by the readiness resource; hand it a fixed
 // payload so the rows below render deterministically.
@@ -73,6 +79,26 @@ describe('TaskActionsDialog readiness symbols', () => {
   });
 });
 
+function withTarget(targetChanges: 'set-aside' | 'blocked'): MergeReadiness {
+  const blocked = targetChanges === 'blocked';
+  return {
+    readiness: {
+      overall: blocked ? 'blocked' : 'attention',
+      checks: [
+        {
+          label: 'Merge target',
+          status: blocked ? 'blocked' : 'warning',
+          detail: '/repo has uncommitted changes in 1 file: notes.txt.',
+        },
+      ],
+    },
+    canMerge: !blocked,
+    targetChanges,
+    baseBranch: 'main',
+    branchName: 'task/demo',
+  };
+}
+
 function mount(canAct: boolean, startOnClose = false) {
   const host = document.createElement('div');
   document.body.append(host);
@@ -114,7 +140,70 @@ describe('TaskActionsDialog as Finish', () => {
     squash?.querySelector('input')?.click();
     button('Merge')?.click();
     await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
-    expect(mergeTask).toHaveBeenCalledWith('task-1', { squash: true, cleanup: false });
+    expect(mergeTask).toHaveBeenCalledWith('task-1', {
+      squash: true,
+      cleanup: false,
+      setAside: false,
+    });
+  });
+
+  it('names edits that appeared where it merges, then merges past them on the next tap', async () => {
+    vi.mocked(mergeTask).mockClear();
+    vi.mocked(mergeTask).mockRejectedValueOnce(new Error('/repo has uncommitted changes'));
+    const { host, done, button } = mount(true);
+    await vi.waitFor(() => expect(button('Merge')?.disabled).toBe(false));
+    vi.mocked(fetchMergeReadiness).mockResolvedValueOnce(withTarget('set-aside'));
+    button('Merge')?.click();
+    await vi.waitFor(() => expect(button('Set aside and merge')?.disabled).toBe(false));
+    expect(host.textContent).toContain('notes.txt');
+    expect(done).not.toHaveBeenCalled();
+    button('Set aside and merge')?.click();
+    await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
+    expect(vi.mocked(mergeTask).mock.calls.map(([, options]) => options.setAside)).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it('waits for edits the merge touches, and checks again without losing the options', async () => {
+    vi.mocked(fetchMergeReadiness).mockResolvedValueOnce(withTarget('blocked'));
+    const { host, button } = mount(true);
+    await vi.waitFor(() => expect(button('Check again')).toBeDefined());
+    expect(button('Merge')?.disabled).toBe(true);
+    const squash = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    squash?.click();
+    button('Check again')?.click();
+    // The checks stay while it looks again.
+    expect(host.textContent).toContain('notes.txt');
+    await vi.waitFor(() => expect(button('Merge')?.disabled).toBe(false));
+    expect(button('Check again')).toBeUndefined();
+    expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
+  });
+
+  it('keeps the checks and the choices when it cannot look again', async () => {
+    vi.mocked(fetchMergeReadiness).mockResolvedValueOnce(withTarget('blocked'));
+    vi.mocked(fetchMergeReadiness).mockRejectedValueOnce(new Error('offline'));
+    const { host, button } = mount(true);
+    await vi.waitFor(() => expect(button('Check again')).toBeDefined());
+    button('Check again')?.click();
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('offline');
+    expect(host.textContent).toContain('notes.txt');
+    // Its error goes with the next look.
+    button('Check again')?.click();
+    await vi.waitFor(() => expect(button('Merge')?.disabled).toBe(false));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('can still merge after a merge and the look after it both failed', async () => {
+    vi.mocked(mergeTask).mockRejectedValueOnce(new Error('connection lost'));
+    const { host, button } = mount(true);
+    await vi.waitFor(() => expect(button('Merge')?.disabled).toBe(false));
+    vi.mocked(fetchMergeReadiness).mockRejectedValueOnce(new Error('offline'));
+    button('Merge')?.click();
+    await vi.waitFor(() => expect(host.textContent).toContain('connection lost'));
+    await vi.waitFor(() => expect(button('Merge')?.disabled).toBe(false));
+    expect(host.textContent).not.toContain('offline');
   });
 
   it('still confirms before closing the task', async () => {

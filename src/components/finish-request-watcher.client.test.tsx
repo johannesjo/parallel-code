@@ -218,7 +218,9 @@ it('checks a local request again each minute, and merges an approved one once th
   mocks.invoke.mockResolvedValue(mergeStatus([]));
   vi.advanceTimersByTime(15_000);
   expect(mocks.invoke).toHaveBeenCalledTimes(2);
-  await vi.waitFor(() => expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', true));
+  await vi.waitFor(() =>
+    expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', { unattended: true }),
+  );
 });
 
 it('leaves a pull request’s conflicts to GitHub, without a local check', async () => {
@@ -233,7 +235,7 @@ it('merges by itself once ready only when the user approved in the chat', async 
   await conflictsChecked();
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
   setStore('tasks', 't1', 'verificationRun', verifyRun('passed'));
-  expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', true);
+  expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', { unattended: true });
   expect(finishRequest('t1')?.userApproved).toBe(true);
 });
 
@@ -269,7 +271,7 @@ it('merges an approved pull request only once a later report still shows every c
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
 
   setPrChecks('t1', greenReport(['lint', 'unit', 'e2e'], '2026-12-04T10:02:00.000Z'));
-  expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', true);
+  expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', { unattended: true });
   expect(mocks.showNotification).not.toHaveBeenCalled();
 });
 
@@ -290,7 +292,7 @@ it.each([prReport({ overall: 'pending', pending: 1 }), prReport({ mergeable: 'UN
     vi.advanceTimersByTime(60_000);
     expect(mocks.refreshPrChecks).toHaveBeenCalledTimes(3);
     setPrChecks('t1', greenReport(['lint'], new Date().toISOString()));
-    expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', true]]);
+    expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', { unattended: true }]]);
   },
 );
 
@@ -308,7 +310,7 @@ it('asks GitHub again once the first green report of an approved pull request is
 
   // The answer: unchanged, but fetched a minute later.
   setPrChecks('t1', greenReport(['lint'], '2026-12-04T10:01:02.000Z'));
-  expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', true);
+  expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', { unattended: true });
 });
 
 it('tells the user, who may have walked away, when an automatic merge stops', async () => {
