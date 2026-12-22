@@ -96,6 +96,8 @@ A few features hand short pieces of data to your operating system itself:
 Configuration and state are kept in standard per-OS application directories — on macOS under `~/Library/Application Support/Parallel Code`, on Linux under `~/.config/Parallel Code`. Files in those directories include:
 
 - `state.json` and a rolling `state.json.bak` (overwritten on the next save) so a corrupted write does not lose your tasks.
+- `state-backups/` — a copy of `state.json` from the start of each of the last seven days you used the app, so the content of a task you closed can remain there for that long.
+- `state*.unreadable-<timestamp>` — only if Parallel Code once could not read its saved state. It sets such a file aside instead of overwriting it and never deletes it.
 - `keybindings.json` and `keybindings.json.bak` for custom keybindings.
 - `themes/` — custom theme CSS files.
 - `voice/` — the downloaded voice models, only if you downloaded them for voice tours. **Remove** in Settings › Experimental deletes them.

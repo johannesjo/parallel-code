@@ -10,7 +10,6 @@ import fs from 'fs';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { registerAllHandlers } from './ipc/register.js';
 import { registerLogHandler, warn as logWarn } from './log.js';
-import { loadAppState } from './ipc/persistence.js';
 import { cancelAllConsults } from './ipc/ask-code.js';
 import { reconcileWorktreeIntents } from './ipc/worktree-intents.js';
 import { loadSandboxedWorktrees } from './ipc/sandboxed-worktrees.js';
@@ -19,6 +18,7 @@ import { taskCpuLimit } from './task-cpu/controller.js';
 import { installIpcTracing } from './ipc/trace.js';
 import { acceptIpcOnlyFrom } from './ipc/sender-guard.js';
 import { startAgentHookRuntime, stopAgentHookRuntime } from './agent-hooks/runtime.js';
+import { openSavedState, reportRestoredState } from './saved-state.js';
 import { killAllAgents } from './ipc/pty.js';
 import { stopAllTaskScreens } from './ipc/task-screens.js';
 import { removeAllCanvasConfigs } from './mcp/canvas-config.js';
@@ -144,9 +144,9 @@ function reportOrphanedWorktrees(savedState: string | null): void {
   }
 }
 
-function createWindow() {
+function createWindow(savedState: string | null) {
   const initial = initialWindowBounds(
-    loadAppState(),
+    savedState,
     screen.getAllDisplays().map((d) => d.workArea),
   );
   mainWindow = new BrowserWindow({
@@ -311,7 +311,10 @@ if (shouldStartApp) {
     // agent that misses its hooks. Failure falls back to PTY heuristics.
     await startAgentHookRuntime(() => mainWindow);
     setupApplicationMenu();
-    const savedState = loadAppState();
+    // Before anything reads or saves it. Null: the user quits rather than start without it.
+    const opened = await openSavedState();
+    if (!opened) return app.quit();
+    const savedState = opened.json;
     taskCpuLimit.onFailure = (status) => {
       if (mainWindow && !mainWindow.isDestroyed())
         mainWindow.webContents.send(IPC.TaskCpuLimitFailed, status);
@@ -320,7 +323,8 @@ if (shouldStartApp) {
     // Before the window exists: the app runs git in task worktrees from then on.
     loadSandboxedWorktrees(path.join(getUserDataDir(), 'sandboxed-worktrees.json'), savedState);
     reportOrphanedWorktrees(savedState);
-    createWindow();
+    createWindow(savedState);
+    if (opened.restored && mainWindow) void reportRestoredState(mainWindow, opened.restored);
     registerParallelCodeProtocol();
     // Linux/Windows cold start: the link is a launch argument.
     const launchUrl = findProtocolUrl(process.argv);

@@ -280,9 +280,11 @@ function App() {
   const [taskSwitcherOpen, setTaskSwitcherOpen] = createSignal(false);
   const [stateLoaded, setStateLoaded] = createSignal(false);
   const [stateRestored, setStateRestored] = createSignal(false);
+  // Set when the saved state could not be opened. Running on without it would show no
+  // projects, and nothing done from there would be saved.
+  const [stateError, setStateError] = createSignal<unknown>();
   // A new install sees only the welcome screen, whatever view is selected; and
-  // nothing flashes up before the saved state says whether it is one. An
-  // unreadable state is no first run: its projects would not be saved.
+  // nothing flashes up before the saved state says whether it is one.
   const welcome = () => stateRestored() && store.projects.length === 0;
   // The welcome screen hides the workspace; only shortcuts that open their own UI work there.
   const fitsScreen = (binding: { action?: string }) =>
@@ -566,10 +568,14 @@ function App() {
     );
     try {
       await loadState();
-    } finally {
-      setStateRestored(isStateLoaded());
-      setStateLoaded(true);
+      if (!isStateLoaded()) throw new Error('They were not saved in a form this version knows.');
+    } catch (err) {
+      log.error('persistence', 'Could not open the saved state', err);
+      setStateError(err);
+      return;
     }
+    setStateRestored(true);
+    setStateLoaded(true);
     const stopTransientQuickEdits = startTransientQuickEdits();
     const themesLoaded = await loadCustomThemes();
     // Only unlock slot-ID sanitization when the IPC call succeeded. On failure
@@ -1035,6 +1041,7 @@ function App() {
     <ErrorBoundary
       fallback={(err, reset) => {
         const stale = isStaleBuildError(err);
+        const noState = stateError() !== undefined;
         return (
           <div
             style={{
@@ -1057,7 +1064,11 @@ function App() {
                 color: stale ? theme.fg : theme.error,
               }}
             >
-              {stale ? 'Parallel Code was updated' : 'Something went wrong'}
+              {stale
+                ? 'Parallel Code was updated'
+                : noState
+                  ? 'Your projects and tasks could not be opened'
+                  : 'Something went wrong'}
             </div>
             <div
               style={{
@@ -1069,11 +1080,13 @@ function App() {
             >
               {stale
                 ? 'A newer version was installed while the app was running. Restart to load it.'
-                : String(err)}
+                : noState
+                  ? `Nothing was changed. ${log.errMessage(err)}`
+                  : String(err)}
             </div>
             <button
               class="btn-with-icon"
-              onClick={() => (stale ? restartApp() : reset())}
+              onClick={() => (stale ? restartApp() : noState ? location.reload() : reset())}
               style={{
                 background: theme.bgElevated,
                 border: `1px solid ${theme.border}`,
@@ -1116,6 +1129,11 @@ function App() {
           overflow: 'hidden',
         }}
       >
+        <Show when={stateError()}>
+          {(err) => {
+            throw err();
+          }}
+        </Show>
         <CrashBoundary name="Title bar" place="bar">
           <Show when={!isMac}>
             <WindowTitleBar bare={bare()} />
