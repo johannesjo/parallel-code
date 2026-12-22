@@ -152,6 +152,7 @@ vi.mock('../store/store', async () => {
     isTaskPromptInputShown: (task?: { promptInputRevealed?: boolean }) =>
       store.showPromptInput || task?.promptInputRevealed === true,
     showCanvasContext: vi.fn(),
+    runsInDocker: (task: Task) => task.dockerMode === true,
   };
 });
 // Where a thread opens has its own tests; here only which task it was asked for.
@@ -306,6 +307,7 @@ vi.mock('./DiffViewerDialog', () => ({
       data-file={props.scrollToFile}
       data-line={props.scrollToLine ?? ''}
       data-commit={props.selectedCommit ?? 'all'}
+      data-findings={props.findingProvider ? (props.findingProvider.request?.label ?? 'auto') : ''}
     >
       <button class="test-diff-select" onClick={() => props.onCommitNavigate?.('old-commit')}>
         Select commit
@@ -622,6 +624,23 @@ function agentTask(): Task {
     lastPrompt: '',
   };
 }
+
+it.each<[string, Partial<Task>, string]>([
+  ['a task of your own', {}, 'auto'],
+  ['one that opened a pull request itself', { prUrl: 'https://github.com/o/r/pull/5' }, 'auto'],
+  ['one on an issue', { githubUrl: 'https://github.com/o/r/issues/5' }, 'auto'],
+  ['one started from a pull request', { githubUrl: 'https://github.com/o/r/pull/5' }, 'Run ESLint'],
+  ['a sub-task of one that was', { fromPullRequest: true }, 'Run ESLint'],
+  ['a Docker task', { dockerMode: true, githubUrl: 'https://github.com/o/r/pull/5' }, ''],
+])('loads the lint findings of %s by its rule', (_name, fields, findings) => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const task: Task = { ...agentTask(), gitIsolation: 'worktree', branchName: 'work', ...fields };
+  dispose = render(() => <TaskPanel task={task} isActive />, container);
+  expect(expectDefined(container.querySelector<HTMLElement>('.test-diff')).dataset.findings).toBe(
+    findings,
+  );
+});
 
 it("shows the agent's cards in the place its chat offers, else under its terminal", () => {
   const task: Task = {

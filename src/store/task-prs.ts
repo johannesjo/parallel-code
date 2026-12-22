@@ -29,6 +29,15 @@ export function taskPrUrl(task: Task): string | null {
   return parsePrUrl(task.prUrl) ?? parsePrUrl(task.githubUrl);
 }
 
+/**
+ * Whether the task's worktree may hold the code of someone's pull request: it was
+ * started from one, or a task that was is its parent. Such code runs on the host
+ * only when the user asks for it.
+ */
+export function holdsPullRequestCode(task: Pick<Task, 'githubUrl' | 'fromPullRequest'>): boolean {
+  return task.fromPullRequest === true || parsePrUrl(task.githubUrl) !== null;
+}
+
 /** A task's PRs, each with the watcher ID its checks are stored under: the
  *  primary one first, then its additional ones. A closed primary PR is left
  *  out: its checks are gone, and it no longer holds the task up. */

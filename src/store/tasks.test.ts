@@ -149,8 +149,10 @@ vi.mock('./sidebar-order', async (importOriginal) => {
     ),
   };
 });
-vi.mock('../lib/github-url', () => ({
-  parseGitHubUrl: vi.fn(),
+vi.mock('../lib/github-url', async (importOriginal) => ({
+  parseGitHubUrl: vi.fn(
+    (await importOriginal<typeof import('../lib/github-url')>()).parseGitHubUrl,
+  ),
   taskNameFromGitHubUrl: vi.fn(),
 }));
 vi.mock('./superProductivity', () => ({
@@ -666,6 +668,22 @@ describe('MCP_TaskCreated IPC handler', () => {
         dockerImage: 'team/agent:1',
         dockerSource: 'custom',
       });
+    } finally {
+      delete mockTasks['coordinator-1'];
+    }
+  });
+
+  it.each([
+    [{ githubUrl: 'https://github.com/o/r/pull/5' }, true],
+    [{ fromPullRequest: true }, true],
+    [{ githubUrl: 'https://github.com/o/r/issues/5' }, undefined],
+    // Its own pull request holds its own code.
+    [{ prUrl: 'https://github.com/o/r/pull/5' }, undefined],
+  ])('records whether the parent %o holds a pull request on its sub-task', (parent, expected) => {
+    mockTasks['coordinator-1'] = { agentIds: [], shellAgentIds: [], ...parent };
+    try {
+      taskCreatedHandler(baseEvent);
+      expect(mockTasks['sub-task-1'].fromPullRequest).toBe(expected);
     } finally {
       delete mockTasks['coordinator-1'];
     }

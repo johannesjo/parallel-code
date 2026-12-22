@@ -34,6 +34,7 @@ import type { TeleportTarget } from '../lib/claude-session-url';
 import { AI_TERMINAL_PANEL, setTaskFocusedPanel, shellPanelId } from './focused-panel';
 import { hasShellToolbar } from './shell-toolbar';
 import { dockerSubTaskFields } from './docker-task';
+import { holdsPullRequestCode } from './task-prs';
 import { getProject, getProjectPath, getProjectBranchPrefix, isProjectMissing } from './projects';
 import {
   isProgramShell,
@@ -1694,6 +1695,7 @@ export function initMCPListeners(): () => void {
   cleanups.push(
     window.electron.ipcRenderer.on(IPC.MCP_TaskCreated, (data: unknown) => {
       const evt = data as MCPTaskCreatedEvent;
+      const parent = store.tasks[evt.coordinatorTaskId];
       const task: Task = {
         ...createBaseTaskRecord({
           id: evt.taskId,
@@ -1704,7 +1706,7 @@ export function initMCPListeners(): () => void {
           worktreePath: evt.worktreePath,
           agentId: evt.agentId,
         }),
-        baseBranch: evt.baseBranch ?? store.tasks[evt.coordinatorTaskId]?.branchName,
+        baseBranch: evt.baseBranch ?? parent?.branchName,
         integrationPolicy: evt.integrationPolicy,
         coordinatedBy: evt.coordinatorTaskId,
         controlledBy: 'coordinator',
@@ -1723,7 +1725,8 @@ export function initMCPListeners(): () => void {
         // Backend-spawned children are already attached to a live MCP server;
         // restore-created MCP tasks start pending until hydration marks them ready.
         mcpStartupStatus: 'ready' as const,
-        ...dockerSubTaskFields(store.tasks[evt.coordinatorTaskId]),
+        ...dockerSubTaskFields(parent),
+        ...(parent && holdsPullRequestCode(parent) && { fromPullRequest: true }),
       };
 
       const agent = createAgentRecord({

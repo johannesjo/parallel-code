@@ -37,6 +37,16 @@ export interface QualityFindingLoadContext {
 
 export interface QualityFindingProvider {
   loadFindings(context: QualityFindingLoadContext): Promise<QualityFinding[]>;
+  /**
+   * The button that starts loading, set while loading would run code the user has not
+   * vouched for. Findings then load on a click only, never because a diff opened.
+   */
+  readonly request?: QualityFindingRequest;
+}
+
+export interface QualityFindingRequest {
+  label: string;
+  title: string;
 }
 
 function cloneFinding(finding: QualityFinding): QualityFinding {

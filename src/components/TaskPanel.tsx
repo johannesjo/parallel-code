@@ -87,6 +87,7 @@ import { PinRow } from './cards/PinRow';
 import { showsInPinRowOn } from '../lib/card-display';
 import { TaskAITerminal } from './TaskAITerminal';
 import { isAgentChat } from '../store/agent-chat';
+import { holdsPullRequestCode } from '../store/task-prs';
 import { TaskClosingOverlay } from './TaskClosingOverlay';
 import { invoke } from '../lib/ipc';
 import { isWindowVisible } from '../lib/windowVisibility';
@@ -173,6 +174,7 @@ function TaskPanelBody(props: TaskPanelProps) {
   const autoSendChildUpdates = () => props.task.autoSendChildUpdates ?? props.task.coordinatorMode;
   const eslintQualityFindingProvider = createEslintQualityFindingProvider(
     () => props.task.worktreePath,
+    () => holdsPullRequestCode(props.task),
   );
   // Git checks wait until the task stays active; UI and focus react at once.
   const isSettledActive = createSettledFlag(() => props.isActive, ACTIVE_TASK_SETTLE_MS);
@@ -1589,7 +1591,8 @@ function TaskPanelBody(props: TaskPanelProps) {
           findingProvider={
             devQualityFindingProvider ??
             // Linting runs the worktree's ESLint and its config on the host. A Docker
-            // task's agent writes both, so like its checks this never runs unasked.
+            // task's agent writes both, so like its checks this never runs unasked. For
+            // a pull request's code the provider itself waits for a click.
             (runsInDocker(props.task) ? undefined : eslintQualityFindingProvider)
           }
         />

@@ -268,6 +268,40 @@ describe('ReviewProvider client lifecycle', () => {
     ]);
   });
 
+  it('runs a provider that asks first only on a click, for each diff anew', async () => {
+    const loadFindings = vi.fn(async () => [finding('finding-1')]);
+    const { review, setOpen } = mountReview({
+      loadFindings,
+      request: { label: 'Run it', title: 'Runs code you have not read' },
+    });
+    review.completeDiffLoad('diff-a', renderedDiff());
+    await flushAsyncWork();
+    expect(loadFindings).not.toHaveBeenCalled();
+    expect(review.findingsLoading()).toBe(false);
+
+    review.refreshFindings();
+    await flushAsyncWork();
+    expect(loadFindings).toHaveBeenCalledTimes(1);
+    expect(review.findings()).toMatchObject([{ id: 'finding-1', freshness: 'current' }]);
+
+    // Reopened on the same diff, the results are still there and nothing runs again.
+    setOpen(false);
+    await flushAsyncWork();
+    setOpen(true);
+    await flushAsyncWork();
+    review.beginDiffLoad();
+    review.completeDiffLoad('diff-a', renderedDiff());
+    await flushAsyncWork();
+    expect(review.findings()).toMatchObject([{ id: 'finding-1', freshness: 'current' }]);
+
+    // Another diff may hold other code, so the click does not carry over.
+    review.beginDiffLoad();
+    review.completeDiffLoad('diff-b', renderedDiff('runAsync(2);'));
+    await flushAsyncWork();
+    expect(review.findings()).toEqual([]);
+    expect(loadFindings).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores a completed submission after navigation moves to another diff', async () => {
     let resolveSend: (() => void) | undefined;
     vi.mocked(sendPrompt).mockImplementation(

@@ -442,6 +442,10 @@ export interface Task {
    *  its agent can commit. Kept once it is detached from the coordinator. */
   dockerSubTask?: boolean;
   githubUrl?: string;
+  /** Made as a sub-task of one that holds a pull request's code (see
+   *  `holdsPullRequestCode`), so its worktree holds that too. Kept once it is
+   *  detached from its parent. */
+  fromPullRequest?: boolean;
   prUrl?: string;
   /** claude.ai session the latest cloud handoff started, read from its terminal.
    *  Persisted: it is the only way back to that session after a restart. */
@@ -649,6 +653,7 @@ export interface PersistedTask {
   dockerImage?: string;
   dockerSubTask?: boolean;
   githubUrl?: string;
+  fromPullRequest?: boolean;
   prUrl?: string;
   /** Validated on load. */
   cloudSessionId?: unknown;
