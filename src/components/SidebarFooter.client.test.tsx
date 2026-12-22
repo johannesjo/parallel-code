@@ -7,6 +7,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { getLocalDateKey } from '../lib/date';
 import { setStore, store } from '../store/core';
+import { IdeaIcon } from './icons';
 import { SidebarFooter } from './SidebarFooter';
 
 const disposers: (() => void)[] = [];
@@ -86,4 +87,14 @@ describe('SidebarFooter contribute entry', () => {
       'Contribute to Parallel Code',
     );
   });
+});
+
+it('marks Thinking with an icon of its own, not the light bulb of an idea', () => {
+  mountWithMergesToday(0);
+  const host = document.createElement('div');
+  disposers.push(render(() => <IdeaIcon />, host));
+  expect(host.innerHTML).toContain('<path');
+  expect(button('Thinking')?.querySelector('svg')?.innerHTML).not.toBe(
+    host.querySelector('svg')?.innerHTML,
+  );
 });

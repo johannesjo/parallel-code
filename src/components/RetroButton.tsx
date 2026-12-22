@@ -7,7 +7,7 @@ import { showNotification } from '../store/notification';
 import { babysitAgentBlocker } from '../store/pr-babysit';
 import { sendPrompt } from '../store/tasks';
 import type { Task } from '../store/types';
-import { IdeaIcon } from './icons';
+import { RetroIcon } from './icons';
 
 const RETRO_STEPS = `1. Look back at where you or I lost time: failed or repeated commands, wrong assumptions, missing or misleading instructions, slow or flaky checks, permission prompts, and manual steps that could be scripted.
 2. For each real problem, propose one concrete change to our tooling, such as project instructions (AGENTS.md, CLAUDE.md), agent settings or hooks, skills or commands, scripts, tests, or checks. Name the file and show the exact edit.
@@ -89,7 +89,7 @@ export function RetroButton(props: { task: Task; prompt?: string; onSent: () => 
               title={`Ask ${agentName()} what would have made this session smoother`}
               onClick={() => toggle(true)}
             >
-              <IdeaIcon size={14} />
+              <RetroIcon size={14} />
               <span class="change-tour-action-label">Retro</span>
             </button>
           </div>

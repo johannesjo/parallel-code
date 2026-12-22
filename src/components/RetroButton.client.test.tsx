@@ -5,6 +5,7 @@ import { setStore, store } from '../store/core';
 import { sendPrompt } from '../store/tasks';
 import { isAgentIdle } from '../store/taskStatus';
 import type { Agent, Task } from '../store/types';
+import { IdeaIcon } from './icons';
 import { RETRO_PROMPT, RetroButton, closeRetroPrompt } from './RetroButton';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));
@@ -78,6 +79,17 @@ function openRetro(onSent = vi.fn()) {
   button('Retro').click();
   return onSent;
 }
+
+it('has an icon of its own, not the light bulb of an idea', () => {
+  const host = document.createElement('div');
+  dispose = render(
+    () => [<RetroButton task={store.tasks['task-1'] as Task} onSent={vi.fn()} />, <IdeaIcon />],
+    host,
+  );
+  const [retro, idea] = [...host.querySelectorAll('svg')].map((svg) => svg.innerHTML);
+  expect(idea).toContain('<path');
+  expect(retro).not.toBe(idea);
+});
 
 it('names the main agent before sending the retro prompt to it', async () => {
   const onSent = openRetro();

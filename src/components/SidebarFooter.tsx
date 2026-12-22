@@ -14,7 +14,7 @@ import { theme } from '../lib/theme';
 import { alt, mod } from '../lib/platform';
 import { ContributeDialog } from './ContributeDialog';
 import { FeatureHint } from './FeatureHint';
-import { GitPullRequestIcon, IdeaIcon, KeyboardIcon, PhoneIcon } from './icons';
+import { GitPullRequestIcon, KeyboardIcon, PhoneIcon, ThinkingIcon } from './icons';
 
 const REPO_URL = 'https://github.com/johannesjo/parallel-code';
 /** Merges in a day that show the app is earning its keep, so asking for a star is fair. */
@@ -92,7 +92,7 @@ export function SidebarFooter(props: { onConnectPhone: () => void }) {
             type="button"
             class="sidebar-footer-action"
           >
-            <IdeaIcon size={14} />
+            <ThinkingIcon size={14} />
             Thinking
           </button>
           <button
