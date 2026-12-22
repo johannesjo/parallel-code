@@ -7,6 +7,8 @@ import {
   mockExecFile,
   mockNotifyRenderer,
   mockOnPtyEvent,
+  getAgentId,
+  getExitHandler,
   getSpawnHandler,
   getHookEventHandler,
 } from './coordinator-test-harness.js';
@@ -114,6 +116,72 @@ describe('completion capture', () => {
     const { completion } = await coordinator.signalDone('task-1', { result: report });
     expect(await waiter).toMatchObject({ completion, remaining: 0 });
     expect(await coordinator.waitForSignalDone('parent')).toEqual({ remaining: 0 });
+  });
+
+  describe('after the parent took a result', () => {
+    async function takeResult(): Promise<string> {
+      const waiter = coordinator.waitForSignalDone('parent');
+      const { completion } = await coordinator.signalDone('task-1', { result: report });
+      await waiter;
+      return completion.id;
+    }
+
+    it('waits again for a child it sent back', async () => {
+      const firstId = await takeResult();
+      const sent = coordinator.sendPrompt('task-1', 'Also fix the tests');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await sent).toEqual({ queued: false });
+      expect(mockNotifyRenderer).toHaveBeenCalledWith(
+        'mcp_task_state_sync',
+        expect.objectContaining({ taskId: 'task-1', signalDoneConsumed: false }),
+      );
+
+      const settled = vi.fn();
+      const waiter = coordinator.waitForSignalDone('parent');
+      void waiter.then(settled);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(settled).not.toHaveBeenCalled();
+
+      const { completion } = await coordinator.signalDone('task-1', { result: report });
+      expect(completion.id).not.toBe(firstId);
+      expect(await waiter).toMatchObject({ taskId: 'task-1', completion, remaining: 0 });
+      expect(await coordinator.waitForSignalDone('parent')).toEqual({ remaining: 0 });
+    });
+
+    it('waits for a follow-up that is being typed right now', async () => {
+      await takeResult();
+      const sent = coordinator.sendPrompt('task-1', 'Also fix the tests');
+      const waiter = coordinator.waitForSignalDone('parent', 60_000);
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(await sent).toEqual({ queued: false });
+      expect(await waiter).toMatchObject({ timedOut: true, remaining: 1 });
+    });
+
+    it('waits for a follow-up that is still queued, and names it when that stalls', async () => {
+      await takeResult();
+      coordinator.setTaskControl('task-1', 'human');
+      expect(await coordinator.sendPrompt('task-1', 'Also fix the tests')).toEqual({
+        queued: true,
+      });
+
+      const waiter = coordinator.waitForSignalDone('parent', 120_000);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(await waiter).toMatchObject({
+        timedOut: true,
+        remaining: 1,
+        stalled: [{ taskId: 'task-1', delivery: { state: 'queued', blockedBy: 'user_activity' } }],
+      });
+    });
+
+    it('does not wait for a queued follow-up once the agent exited', async () => {
+      await takeResult();
+      coordinator.setTaskControl('task-1', 'human');
+      await coordinator.sendPrompt('task-1', 'Also fix the tests');
+      getExitHandler()(getAgentId(), { exitCode: 0 });
+
+      expect(await coordinator.waitForSignalDone('parent')).toEqual({ remaining: 0 });
+    });
   });
 
   it('keeps a wait timeout free of a fabricated completion', async () => {

@@ -673,8 +673,10 @@ export class CoordinatorPrompts {
   stalledChildren(coordinatorTaskId: string): StalledChild[] {
     const stalled: StalledChild[] = [];
     for (const task of this.host.tasks.values()) {
-      // A child that signalled done took its prompt, whatever its screen shows.
-      if (task.coordinatorTaskId !== coordinatorTaskId || task.signalDoneAt) continue;
+      if (task.coordinatorTaskId !== coordinatorTaskId) continue;
+      // A child that signalled done took its prompt, whatever its screen shows; a
+      // follow-up queued since has not reached it.
+      if (task.signalDoneAt && !this.hasQueuedWork(task)) continue;
       // The parent already gave this child up; reporting it again would only nag the user.
       if (task.closeSuggestion) continue;
       const delivery = this.promptDelivery(task);
@@ -831,7 +833,9 @@ export class CoordinatorPrompts {
     task.status = 'running';
     this.state.tailBuffers.set(task.agentId, '');
     if (prompt === undefined) return;
+    // The child is back at work, so its earlier result no longer settles the parent's waits.
     task.signalDoneAt = undefined;
+    task.signalDoneConsumed = false;
     task.lastPromptEchoText = stripAnsi(prompt)
       // eslint-disable-next-line no-control-regex -- compare printable prompt echo text only.
       .replace(/[\x00-\x1f\x7f]/g, ' ')

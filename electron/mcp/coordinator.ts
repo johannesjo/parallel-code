@@ -184,6 +184,7 @@ export class Coordinator implements CoordinatorInternals {
     notifications: this.notifications,
     isClosingOrIntegrating: (taskId) => isClosingOrIntegrating(this, taskId),
     withdrawCloseSuggestion: (task) => withdrawCloseSuggestion(this, task),
+    hasQueuedWork: (task) => this.prompts.hasQueuedWork(task),
     stalledChildren: (coordinatorTaskId) => this.prompts.stalledChildren(coordinatorTaskId),
     notifyRenderer: (channel, data) => notifyRenderer(this, channel, data),
   });
