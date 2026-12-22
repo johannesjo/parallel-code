@@ -2,6 +2,9 @@
 /* Fonts are bundled locally via @fontsource — see src/App.tsx for the imports. */
 
 :root {
+  /* The browser's own parts, such as checkboxes and number arrows. Light looks say so. */
+  color-scheme: dark;
+
   /* One UI face in every look; only Parallel Code sets headings apart.
      The Android app mirrors this in android/.../phone/Fonts.kt. */
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -981,7 +984,6 @@ body:has(
 
 /* Parallel Code website palette: parallelcode.app. */
 html[data-look='parallel-code'] {
-  color-scheme: dark;
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-display: 'Sora', var(--font-ui);
   --bg: #080c10;
@@ -1138,7 +1140,6 @@ html[data-look='parallel-code']
 /* Noir: a quiet frame, softly rounded workspaces, and a single focus accent.
    Keep geometry stable when controls appear so parallel tasks never shift. */
 html[data-look='noir'] {
-  color-scheme: dark;
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-display: var(--font-ui);
   --bg: #0c0c10;
@@ -1289,7 +1290,6 @@ html[data-look='noir'] .settings-theme-card.active {
    Structural rules match both variants via [data-look^='obsidian'].
    Amber is the accent, so "needs you" (--warning) uses a distinct orange. */
 html[data-look='obsidian'] {
-  color-scheme: dark;
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-display: var(--font-ui);
   --bg: #171717;
@@ -1778,7 +1778,6 @@ html[data-look='catppuccin-mocha'] .task-column.active {
    Frame uses a color→gray radial reminiscent of JetBrains' "Project Gradient".
    Accent and frame tint use Parallel Code's cyan instead of JetBrains blue. */
 html[data-look='islands-dark'] {
-  color-scheme: dark;
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-display: var(--font-ui);
   --bg: radial-gradient(circle at 0% 0%, #1f4652 0%, #29343a 8%, #26282c 18%);
@@ -1811,6 +1810,7 @@ html[data-look='islands-dark'] {
    Same structural rules as Islands Dark (matched via [data-look^='islands-']);
    only the color tokens differ. Frame uses a soft blue-tinted radial. */
 html[data-look='islands-light'] {
+  color-scheme: light;
   --bg: radial-gradient(circle at 0% 0%, #b3d4ff 0%, #cdd6e4 8%, #dfe1e5 18%);
   --bg-elevated: #ffffff;
   --bg-input: #f3f4f6;
