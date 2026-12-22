@@ -68,6 +68,16 @@ const DEFAULT_AGENTS: AgentDef[] = [
     // Antigravity paints a TUI that needs a beat to settle before auto-send.
     prompt_ready_delay_ms: 1_000,
   },
+  {
+    id: 'omh',
+    name: 'Oh My Hermes',
+    command: 'omh',
+    args: [],
+    // Without a captured native session id, OMH opens its resume picker.
+    resume_args: ['--resume'],
+    skip_permissions_args: [],
+    description: 'Hermes workflow layer with the Oh My Hermes terminal frontend',
+  },
 ];
 
 async function isCommandAvailable(command: string): Promise<boolean> {

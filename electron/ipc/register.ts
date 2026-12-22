@@ -147,6 +147,7 @@ import type { FinishRequestInput, FinishRequestResult } from '../shared/finish-r
 import type { DecisionFlagInput } from '../shared/project-chat-decision.js';
 import {
   buildMcpLaunchArgs,
+  isOmhCommand,
   isAntigravityCommand,
   isCodexCommand,
   type ParallelCodeMcpConfig,
@@ -374,7 +375,14 @@ export function validateStartMCPServerArgs(args: Record<string, unknown>): void 
   if (args.coordinatorBranch !== undefined) {
     validateBranchName(args.coordinatorBranch, 'coordinatorBranch');
   }
-  if (args.agentCommand !== undefined) assertString(args.agentCommand, 'agentCommand');
+  if (args.agentCommand !== undefined) {
+    assertString(args.agentCommand, 'agentCommand');
+    if (isOmhCommand(args.agentCommand)) {
+      throw new Error(
+        'Oh My Hermes does not support automatic MCP coordinator setup; choose another coordinator agent.',
+      );
+    }
+  }
   if (args.agentArgs !== undefined) assertStringArray(args.agentArgs, 'agentArgs');
   assertOptionalString(args.agentEnvFile, 'agentEnvFile');
   assertOptionalBoolean(args.skipPermissions, 'skipPermissions');

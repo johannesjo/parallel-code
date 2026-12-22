@@ -49,6 +49,56 @@ const copilotAgent = {
   skip_permissions_args: ['--yolo'],
 };
 
+const omhAgent = {
+  id: 'omh',
+  name: 'Oh My Hermes',
+  description: 'OMH terminal',
+  command: 'omh',
+  args: [],
+  resume_args: ['--resume'],
+  skip_permissions_args: [],
+};
+
+describe('OMH resume picker', () => {
+  it('does not inherit explicit or legacy task MCP flags in an auxiliary terminal', () => {
+    for (const command of ['omh', '/tools with spaces/omh', 'C:\\tools\\omh.exe']) {
+      const def = { ...omhAgent, command, extra_args: ['-p', 'work'] };
+      expect(
+        buildTaskAgentArgs(
+          def,
+          { mcpLaunchArgs: ['--mcp-config', '/isolated/config.json'] },
+          false,
+        ),
+      ).toEqual(['-p', 'work']);
+      expect(buildTaskAgentArgs(def, { mcpConfigPath: '/isolated/config.json' }, false)).toEqual([
+        '-p',
+        'work',
+      ]);
+    }
+  });
+
+  it.each(['/tools with spaces/omh', 'C:\\tools\\omh.exe'])(
+    'recognizes a profiled picker but not a configured native session: %s',
+    (command) => {
+      const def = { ...omhAgent, command, extra_args: ['-p', 'work'] };
+      expect(taskAgentOpensSessionPicker(def, {}, true)).toBe(true);
+      expect(
+        taskAgentOpensSessionPicker(
+          { ...def, resume_args: ['--resume', 'native-session'] },
+          {},
+          true,
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it('holds initial prompt delivery for the builtin resume picker', () => {
+    expect(buildTaskAgentArgs(omhAgent, {}, true)).toEqual(['--resume']);
+    expect(taskAgentOpensSessionPicker(omhAgent, {}, true)).toBe(true);
+    expect(taskAgentOpensSessionPicker(omhAgent, {}, false)).toBe(false);
+  });
+});
+
 describe('buildTaskAgentArgs with pane flags', () => {
   const SESSION = 'fb4f2bc6-62d9-4b29-a795-240caf2fc459';
   const claudeWithFlags = { ...claudeAgent, extra_args: ['--chrome'] };
