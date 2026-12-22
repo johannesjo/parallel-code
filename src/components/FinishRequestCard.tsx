@@ -105,8 +105,7 @@ export function FinishRequestCard(props: { task: Task }) {
     !reworking() &&
     !view()?.queued &&
     (waiting() || view()?.kind === 'merging' || view()?.confirming === true);
-  // A local merge waits only on verify. Beside the heading, as the status line is announced
-  // and the details could wrap, moving the buttons once it goes.
+  // A local merge waits only on verify, so only then does the status name what started.
   const verifyAge = () =>
     working() && waiting() && !view()?.prNumber
       ? ago(props.task.verificationRun?.startedAt, finishClock())
@@ -190,10 +189,7 @@ export function FinishRequestCard(props: { task: Task }) {
           >
             {/* Only the status sits beside the buttons; what follows has the card's full width. */}
             <div class="finish-request-head">
-              <div class="task-suggestion-label">
-                {heading()}
-                <Show when={verifyAge()}>{(age) => <> · verify started {age()}</>}</Show>
-              </div>
+              <div class="task-suggestion-label">{heading()}</div>
               <Show when={mergePr()}>
                 {(pr) => <LinkBadge url={pr().url} kind="pr" text={`PR #${pr().number}`} />}
               </Show>
@@ -202,15 +198,20 @@ export function FinishRequestCard(props: { task: Task }) {
                 classList={{
                   'finish-request-conflict': view()?.conflicts === true && !reworking(),
                 }}
-                role="status"
               >
-                <Show when={working()}>
-                  <span class="inline-spinner finish-request-spinner" aria-hidden="true" />
+                <span role="status">
+                  <Show when={working()}>
+                    <span class="inline-spinner finish-request-spinner" aria-hidden="true" />
+                  </Show>
+                  <Show when={reworking()} fallback={view()?.text}>
+                    {agentName()} is working on this task again; it asks to finish again when done
+                  </Show>
+                  <Show when={req().userApproved}>{approvalNote()}</Show>
+                </span>
+                {/* Outside the live region, or it is re-announced every minute. */}
+                <Show when={verifyAge()}>
+                  {(age) => <span class="finish-request-age"> · started {age()}</span>}
                 </Show>
-                <Show when={reworking()} fallback={view()?.text}>
-                  {agentName()} is working on this task again; it asks to finish again when done
-                </Show>
-                <Show when={req().userApproved}>{approvalNote()}</Show>
               </div>
             </div>
             <div class="finish-request-details">

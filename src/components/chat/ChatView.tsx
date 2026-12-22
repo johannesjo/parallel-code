@@ -8,6 +8,7 @@ import type {
 import type { ChatThread } from './ActivityGroup';
 import { ChatScroll } from './ChatScroll';
 import { Composer, type ChatHistoryEntry } from './Composer';
+import { ChatStatus } from './Progress';
 import { createComposer } from './composer-state';
 import { composerMemoryFor } from './composer-memory';
 import { containSelection } from './contain-selection';
@@ -262,6 +263,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
               empty={chat.empty}
             />
           </ChatScroll>
+          <ChatStatus state={chat.state} />
           <div ref={offerCardsPlace} class="chat-cards" />
         </div>
         <Composer

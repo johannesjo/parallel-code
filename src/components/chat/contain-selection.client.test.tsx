@@ -159,6 +159,28 @@ it('keeps a selection started in an approval card out of the transcript', () => 
   expect(selection.focusOffset).toBe(4);
 });
 
+it('keeps a selection started in the status row out of the transcript', () => {
+  mouse('mouseup', scroller, 250, 150, { buttons: 0 });
+  const row = document.createElement('div');
+  row.className = 'chat-status';
+  const text = document.createTextNode('Working… · npm test');
+  row.append(text);
+  chat.append(row);
+  row.getBoundingClientRect = () => new DOMRect(200, 200, 100, 36);
+  Object.defineProperty(row, 'clientWidth', { value: 100 });
+  Object.defineProperty(row, 'clientHeight', { value: 36 });
+  selection.anchorNode = text;
+  mouse('mousedown', row, 250, 210);
+  row.dispatchEvent(new Event('selectstart', { bubbles: true }));
+  caret = { offsetNode: text, offset: 4 };
+  mouse('mousemove', document.body, 250, 20);
+  nativeSelect(answer, 0);
+  frame();
+  // Looked up at the row's own edge, not at the pointer over the transcript.
+  expect(caretAt).toHaveBeenLastCalledWith(250, 201);
+  expect(selection.focusNode).toBe(text);
+});
+
 it('leaves a drag from the message box to the browser', () => {
   mouse('mouseup', scroller, 250, 150, { buttons: 0 });
   const field = document.createElement('textarea');

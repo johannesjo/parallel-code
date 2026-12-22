@@ -1,8 +1,8 @@
 import { EDITABLE } from './copy-on-select';
 
-/** The transcript, the side answers, and the approval cards and queue above the message box:
- *  a selection started in one of these ends at its edge. */
-const AREAS = '.chat-scroll, .chat-aside-log, .chat-composer-dock';
+/** The transcript, the side answers, the status row, and the approval cards and queue above
+ *  the message box: a selection started in one of these ends at its edge. */
+const AREAS = '.chat-scroll, .chat-aside-log, .chat-status, .chat-composer-dock';
 
 interface CaretPoint {
   node: Node;
