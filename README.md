@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  Works with Claude Code, Codex, OpenCode, Copilot, and Antigravity · Every change isolated in its own git worktree · Free, open source, no extra platform fee
+  Parallel Code is a free, open-source desktop app for macOS and Linux that runs Claude Code, Codex, OpenCode, Copilot CLI and Antigravity CLI side by side, each in its own git worktree.
 </p>
 
 <p align="center">
@@ -66,7 +66,7 @@ That is the core loop. Everything else is optional and stays out of the way unti
 - **Every change isolated** — each task gets its own branch and worktree, and optionally its own Docker container.
 - **Free, open source, local** — MIT licensed, no account, no extra subscription. Parallel Code has no server of its own: your code goes only to the agent CLIs you run and to the models you choose in Settings.
 - **Keyboard-first** — every action has a shortcut.
-- **Check in from your phone** — scan a QR code to follow and answer your agents over Wi-Fi or Tailscale.
+- **Check in from your phone** — scan a QR code to follow and answer your agents in any phone browser or the Android app, over Wi-Fi or Tailscale.
 
 ### Where it fits
 
@@ -122,7 +122,7 @@ Each feature is described in [docs/features.md](docs/features.md).
 - **Review** — inline review comments, a guided tour of the changes, confidence ratings from a separate reviewer model, per-file test coverage, before-and-after screenshots of UI changes, and tours that explain a plan or a file
 - **Planning** — a Kanban project plan kept in `KANBAN.md`, agents that start and manage their own subtasks, a mind map and the agent's live reasoning graph, a live Markdown canvas, and notes
 - **Running code** — shell terminals per task, a browser preview of your local app, per-project Docker sandboxes (not for Antigravity), direct mode without a worktree, folders without git, and importing existing worktrees
-- **Phone** — a phone UI in any mobile browser, an Android app, and notifications when a task needs you. See [docs/phone.md](docs/phone.md)
+- <a id="android-app"></a>**Phone** — a phone UI in any mobile browser, an [Android app](https://play.google.com/store/apps/details?id=com.parallelcode.phone), and notifications when a task needs you. See [docs/phone.md](docs/phone.md)
 - **Integrations** — PR CI status notifications, [Super Productivity](https://super-productivity.com) time tracking (an open-source to-do list and time tracker by the same developer), and a choice of model for code Q&A
 - **Customization** — Focus, Tiles and Board layouts, configurable shortcuts, custom agents, and 16 themes
 
