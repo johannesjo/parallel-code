@@ -8,7 +8,7 @@ import { openProjectChat } from '../store/project-chat';
 import { isDocumentProject } from '../store/projects';
 import { isProjectMissing, startProjectTask, store } from '../store/store';
 import type { Project } from '../store/types';
-import { ContextMenu, type MoreMenuItem } from './chat/MoreMenu';
+import { ContextMenu, menuSections, type MoreMenuItem } from './chat/MoreMenu';
 import { openProjectFolder } from './open-folder';
 import {
   BookmarkIcon,
@@ -30,16 +30,8 @@ export interface ProjectMenuDialogs {
   remove: (projectId: string) => void;
 }
 
-/** Views that need the project's folder; a missing folder only offers settings and removal. */
-function viewItems(project: Project): MoreMenuItem[] {
-  if (isDocumentProject(project))
-    return [
-      {
-        label: 'Open workspace',
-        icon: <DocumentIcon size={14} />,
-        run: () => void openDocumentWorkspace(project.id),
-      },
-    ];
+/** What starts work in the project or shows it as a whole. */
+function startItems(project: Project): MoreMenuItem[] {
   return [
     {
       label: 'Project page',
@@ -51,6 +43,11 @@ function viewItems(project: Project): MoreMenuItem[] {
       icon: <PlusIcon size={14} />,
       run: () => withViewTransitionOffBoard(() => startProjectTask(project.id)),
     },
+  ];
+}
+
+function viewItems(project: Project): MoreMenuItem[] {
+  return [
     {
       label: 'Plan',
       icon: <PlanIcon size={14} />,
@@ -84,33 +81,52 @@ function viewItems(project: Project): MoreMenuItem[] {
       icon: <ClockIcon size={14} />,
       run: () => openLibrary(project.id, 'schedules'),
     },
-    {
-      label: store.editorCommand ? 'Open in editor' : 'Show in file manager',
-      icon: <FolderIcon size={14} />,
-      run: () => openProjectFolder(project.path),
-    },
   ];
 }
 
-/** What a project's menu offers: right-click on its sidebar row, or a click when its folder is missing. */
+function openItem(project: Project): MoreMenuItem {
+  return isDocumentProject(project)
+    ? {
+        label: 'Open workspace',
+        icon: <DocumentIcon size={14} />,
+        run: () => void openDocumentWorkspace(project.id),
+      }
+    : {
+        label: store.editorCommand ? 'Open in editor' : 'Show in file manager',
+        icon: <FolderIcon size={14} />,
+        run: () => openProjectFolder(project.path),
+      };
+}
+
+/**
+ * What a project's menu offers: right-click on its sidebar row, or a click when its folder is
+ * missing, which leaves only settings and removal.
+ */
 export function projectMenuItems(
   project: Project,
   folderMissing: boolean,
   dialogs: ProjectMenuDialogs,
 ): MoreMenuItem[] {
-  return [
-    ...(folderMissing ? [] : viewItems(project)),
-    {
-      label: 'Settings…',
-      icon: <PencilIcon size={14} />,
-      run: () => dialogs.editSettings(project),
-    },
-    {
-      label: 'Remove project…',
-      icon: <TrashIcon size={14} />,
-      run: () => dialogs.remove(project.id),
-    },
-  ];
+  return menuSections(
+    ...(folderMissing || isDocumentProject(project)
+      ? []
+      : [startItems(project), viewItems(project)]),
+    [
+      ...(folderMissing ? [] : [openItem(project)]),
+      {
+        label: 'Settings…',
+        icon: <PencilIcon size={14} />,
+        run: () => dialogs.editSettings(project),
+      },
+    ],
+    [
+      {
+        label: 'Remove project…',
+        icon: <TrashIcon size={14} />,
+        run: () => dialogs.remove(project.id),
+      },
+    ],
+  );
 }
 
 /** A project's menu opened at a point; shared by the sidebar rows and the task header chip. */

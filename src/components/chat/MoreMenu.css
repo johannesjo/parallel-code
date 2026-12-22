@@ -21,6 +21,12 @@
   color: var(--fg-muted);
   font-size: 11px;
 }
+.chat-menu hr {
+  /* Clear of the focus ring around the entries beside it. */
+  margin: 5px 8px;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
 .chat-menu button {
   display: flex;
   align-items: center;

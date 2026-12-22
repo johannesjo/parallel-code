@@ -6,9 +6,18 @@ import { setPendingAction } from '../store/focus';
 import { isLandedTaskState } from '../store/landing';
 import { uncollapseTask } from '../store/tasks';
 import type { Task } from '../store/types';
-import { ContextMenu, type MoreMenuItem } from './chat/MoreMenu';
+import { ContextMenu, menuSections, type MoreMenuItem } from './chat/MoreMenu';
 import { CloseTaskDialog } from './CloseTaskDialog';
-import { CloseIcon, ExternalLinkIcon, GitMergeIcon, GitPullRequestIcon, UndoIcon } from './icons';
+import {
+  ArrowRightThinIcon,
+  CloseIcon,
+  ExternalLinkIcon,
+  GitMergeIcon,
+  GitPullRequestIcon,
+  PanelRightIcon,
+  SparkleIcon,
+  UndoIcon,
+} from './icons';
 import { taskPrUrl } from './pr-actions';
 import { taskLinkedPrUrl } from '../store/task-prs';
 import { laterMenuItems } from './task-later-menu';
@@ -34,8 +43,8 @@ interface TaskMenuActions {
   confirmCloudHandoff: () => void;
 }
 
-/** Ending actions: Finish opens the task with its dialog requested; Close confirms in place. */
-function endMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
+/** Finish and its pull request; both open the task with the dialog requested. */
+function finishMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
   const canFinish = task.gitIsolation === 'worktree' && !isLandedTaskState(task.landingState);
   // Finishing usually ends the task, so the menu pre-checks closing it. Where the Finish
   // dialog cannot (imported worktrees, coordinated tasks), it offers a plain Finish.
@@ -69,11 +78,7 @@ function endMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
     ),
     prItem('write-pr', 'Write pull request…', 'Write or edit the title and description first.'),
   ];
-  return [
-    ...(canFinish ? [finish] : []),
-    ...(canFinish && !taskPrUrl(task) ? createPr : []),
-    { label: 'Close', icon: <CloseIcon size={14} />, run: actions.confirmClose },
-  ];
+  return [...(canFinish ? [finish] : []), ...(canFinish && !taskPrUrl(task) ? createPr : [])];
 }
 
 /** Hands the task over once the user agrees, asking first for one that skips permission prompts. */
@@ -112,6 +117,7 @@ function projectChatMenuItems(task: Task): MoreMenuItem[] {
     return [
       {
         label: 'Take back from Project chat',
+        icon: <UndoIcon size={14} />,
         title: 'Project chat stops following this task; messages it queued for it are dropped.',
         run: () => takeBack(task),
       },
@@ -120,6 +126,7 @@ function projectChatMenuItems(task: Task): MoreMenuItem[] {
   return [
     {
       label: 'Hand to Project chat',
+      icon: <SparkleIcon size={14} />,
       title:
         'Project chat follows up on it as on the tasks it started: it gets reports on it and may send it prompts.',
       run: () => void handOver(task),
@@ -132,10 +139,21 @@ function taskMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
   // The PR the card links, which may be one in a nested repository.
   const prUrl = taskLinkedPrUrl(task);
   const opens: MoreMenuItem[] = [
-    { label: 'Open', run: actions.open },
+    { label: 'Open', icon: <ArrowRightThinIcon size={14} />, run: actions.open },
     // Moving the panel lives here rather than on the panel, which rarely needs it.
     ...(otherSide
-      ? [{ label: `Open on the ${store.boardSidePanelLeft ? 'right' : 'left'}`, run: otherSide }]
+      ? [
+          {
+            label: `Open on the ${store.boardSidePanelLeft ? 'right' : 'left'}`,
+            icon: (
+              <PanelRightIcon
+                size={14}
+                style={{ transform: store.boardSidePanelLeft ? undefined : 'scaleX(-1)' }}
+              />
+            ),
+            run: otherSide,
+          },
+        ]
       : []),
     ...(prUrl
       ? [
@@ -159,13 +177,20 @@ function taskMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
         },
       ]
     : laterMenuItems(task);
-  return [
-    ...opens,
-    ...claudeAiActions(task, actions, 'task').map((action) => ({ ...action, icon: action.icon() })),
-    ...projectChatMenuItems(task),
-    ...setAside,
-    ...endMenuItems(task, actions),
-  ];
+  return menuSections(
+    opens,
+    [
+      ...claudeAiActions(task, actions, 'task').map((action) => ({
+        ...action,
+        icon: action.icon(),
+      })),
+      ...projectChatMenuItems(task),
+    ],
+    setAside,
+    finishMenuItems(task, actions),
+    // Apart from the rest: it leads to deleting the worktree.
+    [{ label: 'Close', icon: <CloseIcon size={14} />, run: actions.confirmClose }],
+  );
 }
 
 const stop = (event: Event) => event.stopPropagation();

@@ -13,6 +13,8 @@ interface MenuEntry {
   disabled?: boolean;
   /** Items sharing a group are listed under it as a heading. */
   group?: string;
+  /** Draws a divider above this item; see `menuSections`. */
+  separator?: boolean;
   /** Makes the entry one of a set of choices; the chosen one shows a check. */
   checked?: boolean;
   /** With `checked`: an on/off choice of its own, a checkbox, not one of a set. */
@@ -22,6 +24,16 @@ interface MenuEntry {
 export type MenuAction = MenuEntry & { run: () => void; children?: never };
 type Submenu = MenuEntry & { children: MenuAction[]; run?: never };
 export type MoreMenuItem = MenuAction | Submenu;
+
+/** One menu of several sections with a divider between them; empty ones leave none behind. */
+export function menuSections(...sections: MoreMenuItem[][]): MoreMenuItem[] {
+  return sections
+    .filter((section) => section.length > 0)
+    .flatMap(([first, ...rest], index) => [
+      index === 0 ? first : { ...first, separator: true },
+      ...rest,
+    ]);
+}
 
 function MenuButtons(props: {
   items: MoreMenuItem[];
@@ -37,6 +49,9 @@ function MenuButtons(props: {
             <div class="chat-menu-group" role="presentation">
               {item.group}
             </div>
+          </Show>
+          <Show when={item.separator}>
+            <hr />
           </Show>
           <button
             type="button"
