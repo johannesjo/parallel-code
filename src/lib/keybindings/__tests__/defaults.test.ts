@@ -96,6 +96,12 @@ describe('DEFAULT_BINDINGS', () => {
     expect(ids.length).toBe(unique.size);
   });
 
+  it('names what a shortcut does in plain words, with explanations in the note', () => {
+    for (const binding of DEFAULT_BINDINGS) {
+      expect(binding.description, binding.id).not.toMatch(/toggle|spawn|\(|;/i);
+    }
+  });
+
   it('every app-layer binding has an action', () => {
     const appBindings = DEFAULT_BINDINGS.filter((b) => b.layer === 'app');
     for (const binding of appBindings) {

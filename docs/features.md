@@ -93,19 +93,19 @@ The bundled image still ships the `agy` binary, and `~/.gemini/antigravity-cli` 
 | `Alt+Shift+Left/Right` | Move task (macOS: `Ctrl+Shift`)    |
 | `Ctrl+Shift+J`         | Switch task or run action (Linux)  |
 | `Cmd+K`                | Switch task or run action (macOS)  |
-| `Ctrl+B`               | Toggle sidebar                     |
-| `Ctrl+Shift+F`         | Toggle focus mode                  |
-| `Ctrl+Shift+G`         | Toggle the board of running tasks  |
-| `Ctrl+Shift+E`         | Toggle GitHub issues               |
-| `Ctrl+Shift+Y`         | Toggle Project chat                |
+| `Ctrl+B`               | Show or hide the sidebar           |
+| `Ctrl+Shift+F`         | Switch between one task and tiles  |
+| `Ctrl+Shift+G`         | Show or hide the board             |
+| `Ctrl+Shift+E`         | Show or hide GitHub issues         |
+| `Ctrl+Shift+Y`         | Show or hide Project chat          |
 | `Ctrl+Tab`             | Next waiting task (Ctrl on macOS)  |
 | `Ctrl+Shift+Tab`       | Previous task                      |
 | **Terminals**          |                                    |
-| `Ctrl+Shift+T`         | New shell terminal                 |
-| `Ctrl+Shift+D`         | New standalone terminal            |
+| `Ctrl+Shift+T`         | Open a terminal in the task        |
+| `Ctrl+Shift+D`         | New terminal, outside any task     |
 | **App**                |                                    |
 | `Ctrl+,`               | Open settings                      |
-| `Ctrl+/` or `F1`       | Show all shortcuts                 |
+| `Ctrl+/` or `F1`       | Show keyboard shortcuts            |
 | `Ctrl+=` / `Ctrl+-`    | Zoom in / out                      |
 | `Ctrl+0`               | Reset zoom                         |
 | `Ctrl+Scroll`          | Adjust zoom                        |

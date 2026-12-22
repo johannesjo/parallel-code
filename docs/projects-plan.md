@@ -503,7 +503,7 @@ One place: a **⋯** menu in Project chat's own header, beside its title. **Send
 
 - `Project.projectChat.closed` (stored only when true). Plan opens with Project chat unless the user closed it there; the toggle in Plan's heading is renamed **Project chat** and only opens or closes it. Planning a goal, which prefilled the planning prompt on every open, moves to **Plan a goal…** in the chat's menu and the empty board's **Create and plan with Project chat**.
 - The board's side panel (a task or a draft) still takes the chat's place while open, but that is not the user closing it: the chat comes back when the side panel closes. Only the toggle, the close button and the scrim record a close.
-- **Open Project chat** in the project menu opens Plan with the chat and focuses its prompt box; a new global shortcut (**Toggle Project chat**, ⌘/Ctrl+Shift+Y) does the same for the current project, and closes the chat when Plan already shows it.
+- **Open Project chat** in the project menu opens Plan with the chat and focuses its prompt box; a new global shortcut (**Show or hide Project chat**, ⌘/Ctrl+Shift+Y) does the same for the current project, and closes the chat when Plan already shows it.
 - Opening Plan therefore starts the planning agent's CLI when it is not running. Nothing is sent, so no turn is paid for; the comment in `createAgentPaneState` that forbade this changes with it.
 
 ### Step 2: Memory index, "remember that…", restoring entries

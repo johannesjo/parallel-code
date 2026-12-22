@@ -101,7 +101,7 @@ starts its CLI but sends nothing.
 - The **Project chat** toggle in Plan's heading opens or closes it, and the
   project remembers a close. A task or new-task draft shown beside the board
   takes the chat's place while it is open; the chat comes back when it closes.
-- **Project chat** in a project's menu, or **Toggle Project chat**
+- **Project chat** in a project's menu, or **Show or hide Project chat**
   (⌘/Ctrl+Shift+Y), opens Plan with the chat and focuses its prompt box; on the
   project page, which already shows it, they only focus it, and on the
   running-tasks Board they open it in the Board's panel (see below). The

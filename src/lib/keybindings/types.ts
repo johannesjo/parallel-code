@@ -11,6 +11,8 @@ export interface KeyBinding {
   layer: 'app' | 'terminal';
   category: string;
   description: string;
+  /** What the name leaves out, on a line below it in the shortcuts dialog. */
+  note?: string;
   platform: 'mac' | 'linux' | 'both';
   key: string;
   modifiers: Modifiers;

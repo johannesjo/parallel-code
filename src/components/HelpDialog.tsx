@@ -194,6 +194,7 @@ export function HelpDialog(props: HelpDialogProps) {
   const sections = () => groupByCategory(allBindings());
 
   function secondaryText(binding: KeyBinding): string | null {
+    if (binding.note) return binding.note;
     if (binding.escapeSequence) {
       return '\u2192 ' + escapeSequenceName(binding.escapeSequence);
     }

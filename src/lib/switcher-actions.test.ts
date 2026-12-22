@@ -10,6 +10,7 @@ import {
   switcherActions,
   type ActionContext,
 } from './switcher-actions';
+import { filterSwitcherItems } from './task-switcher';
 
 function binding(overrides: Partial<KeyBinding>): KeyBinding {
   return {
@@ -31,14 +32,14 @@ describe('switcherActions', () => {
   it('lists each app action once, named by its first binding, with its shortcut', () => {
     const actions = switcherActions(
       [
-        binding({ action: 'toggleSidebar', description: 'Toggle sidebar' }),
+        binding({ action: 'toggleSidebar', description: 'Show or hide the sidebar' }),
         binding({ action: 'newTask', description: 'New task', unbound: true }),
-        binding({ action: 'newTask', description: 'New task (alternate shortcut)', key: 'n' }),
+        binding({ action: 'newTask', description: 'New task again', key: 'n' }),
       ],
       nothing,
     );
     expect(actions.map((a) => [a.id, a.name, a.shortcut])).toEqual([
-      ['toggleSidebar', 'Toggle sidebar', 'Ctrl + B'],
+      ['toggleSidebar', 'Show or hide the sidebar', 'Ctrl + B'],
       ['newTask', 'New task', 'Ctrl + N'],
     ]);
   });
@@ -74,6 +75,23 @@ describe('switcherActions', () => {
   it('carries search keywords the description lacks', () => {
     const [finish] = switcherActions([binding({ action: 'finishTask' })], onTask);
     expect(finish?.keywords).toContain('merge');
+  });
+
+  it.each([
+    ['toggle sidebar', 'toggleSidebar'],
+    ['toggle focus mode', 'toggleFocusMode'],
+    ['side-by-side view', 'toggleFocusMode'],
+    ['toggle the board of running tasks', 'toggleBoardView'],
+    ['toggle github issues', 'toggleGitHubIssues'],
+    ['toggle project chat', 'toggleProjectChat'],
+    ['toggle help dialog', 'toggleHelp'],
+    ['toggle settings dialog', 'toggleSettings'],
+    ['spawn shell', 'spawnShell'],
+    ['create terminal', 'createTerminal'],
+  ])('still finds an action by its earlier name, "%s"', (query, action) => {
+    const actions = switcherActions(DEFAULT_BINDINGS, onTask);
+    const found = filterSwitcherItems(actions, query, { searchDetail: false });
+    expect(found.map((item) => item.id)).toEqual([action]);
   });
 
   describe('context', () => {
