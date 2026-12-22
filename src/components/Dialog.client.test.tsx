@@ -1,5 +1,5 @@
 import type { JSX } from 'solid-js';
-import { createSignal } from 'solid-js';
+import { createSignal, ErrorBoundary } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dialog } from './Dialog';
@@ -68,6 +68,45 @@ describe('Dialog focus trap with stacked dialogs', () => {
     pressTab();
     expect(focusedLabel()).toBe('lower two');
     expect(lower.contains(document.activeElement)).toBe(true);
+  });
+});
+
+describe('Dialog whose content crashes', () => {
+  it('shows the error in the dialog, keeps what is behind it, and recovers on Retry', () => {
+    const [broken, setBroken] = createSignal(false);
+    const onClose = vi.fn();
+    const content = () => {
+      if (broken()) throw new Error('Unreadable diff');
+      return 'The diff';
+    };
+    const host = document.createElement('div');
+    document.body.append(host);
+    disposers.push(
+      render(
+        () => (
+          <ErrorBoundary fallback={<p>Whole window replaced</p>}>
+            <p>Terminals</p>
+            <Dialog open={true} onClose={onClose}>
+              <p>{content()}</p>
+            </Dialog>
+          </ErrorBoundary>
+        ),
+        host,
+      ),
+    );
+    const button = (label: string) =>
+      [...panels()[0].querySelectorAll('button')].find((el) => el.textContent === label);
+    expect(panels()[0].textContent).toBe('The diff');
+
+    setBroken(true);
+    expect(host.textContent).toBe('Terminals');
+    expect(panels()[0].textContent).toContain('Unreadable diff');
+    button('Close')?.click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    setBroken(false);
+    button('Retry')?.click();
+    expect(panels()[0].textContent).toBe('The diff');
   });
 });
 

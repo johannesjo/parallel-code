@@ -83,6 +83,7 @@ import { TaskCanvasPanel } from './TaskCanvasPanel';
 import { CardLine, type CardLineHandle } from './cards/CardLine';
 import { revealCard } from './cards/flash';
 import { CardsPane } from './cards/CardsPane';
+import { CrashBoundary } from './CrashBoundary';
 import { PinRow } from './cards/PinRow';
 import { showsInPinRowOn } from '../lib/card-display';
 import { TaskAITerminal } from './TaskAITerminal';
@@ -828,6 +829,8 @@ function TaskPanelBody(props: TaskPanelProps) {
   // <Show> branch), so when the user crosses the split threshold the DOM is
   // reparented instead of destroyed+recreated. That avoids the expensive
   // xterm.js teardown/reinit and scrollback replay on every layout flip.
+  // The panes beside the terminals each contain their own crash: one that reached
+  // the column would end its shells.
   // The agent's cards sit under its terminal, or above the prompt box of its chat.
   const [cardsPlace, setCardsPlace] = createSignal<HTMLElement>();
   let aiTerminalNode: HTMLDivElement | undefined;
@@ -912,37 +915,43 @@ function TaskPanelBody(props: TaskPanelProps) {
   const reasoningMounted = canvasMounted('reasoning');
   const mindMapEl = createMemo(() =>
     mindMapMounted() ? (
-      <TaskMindMap
-        task={props.task}
-        visible={mindMapActive() && canvasVisible() && (!store.focusMode || props.isActive)}
-        wide={graphPrimary()}
-      />
+      <CrashBoundary name="Mind map">
+        <TaskMindMap
+          task={props.task}
+          visible={mindMapActive() && canvasVisible() && (!store.focusMode || props.isActive)}
+          wide={graphPrimary()}
+        />
+      </CrashBoundary>
     ) : undefined,
   );
   const reasoningGraphEl = createMemo(() =>
     reasoningMounted() ? (
-      <TaskReasoningGraphHost
-        taskId={props.task.id}
-        transcriptMarks={(agentId) => transcriptMarks().get(agentId)}
-        visible={
-          canvasVisible() &&
-          props.task.canvasActiveTab === 'reasoning' &&
-          (!store.focusMode || props.isActive)
-        }
-        wide={graphPrimary()}
-      />
+      <CrashBoundary name="Reasoning graph">
+        <TaskReasoningGraphHost
+          taskId={props.task.id}
+          transcriptMarks={(agentId) => transcriptMarks().get(agentId)}
+          visible={
+            canvasVisible() &&
+            props.task.canvasActiveTab === 'reasoning' &&
+            (!store.focusMode || props.isActive)
+          }
+          wide={graphPrimary()}
+        />
+      </CrashBoundary>
     ) : undefined,
   );
   const canvasEl = (
-    <TaskCanvasPanel
-      task={props.task}
-      agentId={firstAgentId()}
-      isActive={props.isActive}
-      reasoning={reasoningGraphEl()}
-      mindmap={mindMapEl()}
-      understanding={docTour.tour.controller}
-      onTakeTour={openDocumentTour}
-    />
+    <CrashBoundary name="Canvas">
+      <TaskCanvasPanel
+        task={props.task}
+        agentId={firstAgentId()}
+        isActive={props.isActive}
+        reasoning={reasoningGraphEl()}
+        mindmap={mindMapEl()}
+        understanding={docTour.tour.controller}
+        onTakeTour={openDocumentTour}
+      />
+    </CrashBoundary>
   );
   // A task without notes shows only the notes pane's action bar in the side
   // column, and the changed files get the height. Once open the editor stays,
@@ -954,34 +963,38 @@ function TaskPanelBody(props: TaskPanelProps) {
   // Without git the notes are what fills the column; see `rightColChild`.
   const notesCollapsed = () => useSplit() && !isGitUnavailable() && !notesOpen();
   const notesBodyEl = (
-    <TaskNotesBody
-      task={props.task}
-      agentId={firstAgentId()}
-      onPlanFullscreen={() => setPlanFullscreen(true)}
-      understanding={understanding}
-      planTour={docTour.tour.controller}
-      onPlanTour={openPlanTour}
-      onAgentTour={openAgentTour}
-      collapsed={notesCollapsed()}
-      onOpenChange={setNotesOpen}
-    />
+    <CrashBoundary name="Notes">
+      <TaskNotesBody
+        task={props.task}
+        agentId={firstAgentId()}
+        onPlanFullscreen={() => setPlanFullscreen(true)}
+        understanding={understanding}
+        planTour={docTour.tour.controller}
+        onPlanTour={openPlanTour}
+        onAgentTour={openAgentTour}
+        collapsed={notesCollapsed()}
+        onOpenChange={setNotesOpen}
+      />
+    </CrashBoundary>
   );
   const changedFilesEl = (
-    <TaskChangedFilesSection
-      task={props.task}
-      isActive={isSettledActive()}
-      isShown={shouldPollCommits()}
-      commitList={commitList()}
-      selectedCommit={selectedCommit()}
-      onCommitNavigate={setSelectedCommit}
-      onDiffFileClick={openChangedFile}
-      tour={tour}
-      onTourClick={openOrGenerateTour}
-      tourDisabled={changedFileCount() === 0}
-      onFilesChange={setChangedFiles}
-      onUnderstandClick={(file) => openFileTour(file.path)}
-      understanding={understanding}
-    />
+    <CrashBoundary name="Changed files">
+      <TaskChangedFilesSection
+        task={props.task}
+        isActive={isSettledActive()}
+        isShown={shouldPollCommits()}
+        commitList={commitList()}
+        selectedCommit={selectedCommit()}
+        onCommitNavigate={setSelectedCommit}
+        onDiffFileClick={openChangedFile}
+        tour={tour}
+        onTourClick={openOrGenerateTour}
+        tourDisabled={changedFileCount() === 0}
+        onFilesChange={setChangedFiles}
+        onUnderstandClick={(file) => openFileTour(file.path)}
+        understanding={understanding}
+      />
+    </CrashBoundary>
   );
   // Prompt wrapper carries its own intrinsic height so the flex-first panel
   // tree sizes it to 72 px by default and lets a user-drag pin override.
@@ -1091,7 +1104,11 @@ function TaskPanelBody(props: TaskPanelProps) {
         ? CARDS_PANEL_AUTO_MAX_WITH_SHELLS
         : CARDS_PANEL_AUTO_MAX;
     },
-    content: () => <CardsPane task={props.task} linkPlaces={cardLinkPlaces} />,
+    content: () => (
+      <CrashBoundary name="Cards">
+        <CardsPane task={props.task} linkPlaces={cardLinkPlaces} />
+      </CrashBoundary>
+    ),
   };
 
   // Stack-mode row containing notes (absorbs horizontally) and changed files.

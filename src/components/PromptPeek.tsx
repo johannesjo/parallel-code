@@ -30,6 +30,10 @@ export function openPromptPeek(taskId: string, anchor: HTMLElement, reply = fals
   if (agentId) setTarget({ taskId, agentId, anchor, reply });
 }
 
+export function closePromptPeek(): void {
+  setTarget(null);
+}
+
 /** A terminal agent's question can be read and answered here; a chat agent's opens its chat. */
 export function canPeekTask(taskId: string): boolean {
   const agentId = getTaskOpenQuestion(taskId)?.agentId;

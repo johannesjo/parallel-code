@@ -5,7 +5,7 @@ import { ProjectChatHost } from './components/ProjectChatHost';
 import { TaskBoard } from './components/TaskBoard';
 import { openBesideBoard } from './store/board-side-panel';
 import { navigateBoard, navigateBoardTask } from './components/task-board-keys';
-import { cycleBack, cycleForward } from './components/task-cycle';
+import { cancelCycle, cycle, cycleBack, cycleForward } from './components/task-cycle';
 import { TaskCycleList } from './components/TaskCycleList';
 import {
   BoardSidePanelClose,
@@ -19,6 +19,7 @@ import {
   boardShown,
   boardSidePanelOpen,
   closeBoard,
+  closeProjectPages,
   documentFocused,
   projectPageOpen,
   sidebarShown,
@@ -61,10 +62,16 @@ import { Sidebar } from './components/Sidebar';
 import { TilingLayout } from './components/TilingLayout';
 import { HelpDialog } from './components/HelpDialog';
 import { HtmlPageViewer } from './components/HtmlPageViewer';
-import { IdeaDialog, toggleIdeaDialog } from './components/IdeaDialog';
-import { PromptPeek } from './components/PromptPeek';
+import { CrashBoundary } from './components/CrashBoundary';
+import {
+  IdeaDialog,
+  closeIdeaDialog,
+  ideaDialogOpen,
+  toggleIdeaDialog,
+} from './components/IdeaDialog';
+import { PromptPeek, closePromptPeek } from './components/PromptPeek';
 import { syncAttentionBadge } from './lib/attention-badge';
-import { SnoozeUntilTaskDialog } from './components/SnoozeUntilTaskDialog';
+import { SnoozeUntilTaskDialog, closeSnoozeUntilTask } from './components/SnoozeUntilTaskDialog';
 import { TaskSwitcher } from './components/TaskSwitcher';
 import { SettingsDialog } from './components/SettingsDialog';
 import { WindowTitleBar } from './components/WindowTitleBar';
@@ -180,6 +187,7 @@ import { startFinishRequestWatcher } from './components/finish-request-watcher';
 import { startSuperProductivitySync, startSpOpenListener } from './store/store';
 import { isTaskBackgrounded, startBackgroundTaskWatcher } from './store/background-tasks';
 import { startTurnWatcher } from './store/turn-watcher';
+import { closeHtmlPage, viewedHtmlPage } from './store/html-page';
 import { showPlanTasks, startKanbanAutomation } from './store/kanban';
 import { startPrChecksSubscription } from './store/pr-checks';
 import { startPrBabysitWatcher } from './store/pr-babysit';
@@ -1108,12 +1116,14 @@ function App() {
           overflow: 'hidden',
         }}
       >
-        <Show when={!isMac}>
-          <WindowTitleBar bare={bare()} />
-        </Show>
-        <Show when={isMac}>
-          <MacTitleBar bare={bare()} />
-        </Show>
+        <CrashBoundary name="Title bar" place="bar">
+          <Show when={!isMac}>
+            <WindowTitleBar bare={bare()} />
+          </Show>
+          <Show when={isMac}>
+            <MacTitleBar bare={bare()} />
+          </Show>
+        </CrashBoundary>
         <Show when={!bare() && !store.keybindingMigrationDismissed}>
           <div
             class="keybinding-migration-notice"
@@ -1154,7 +1164,9 @@ function App() {
         </Show>
         {/* Waits for the shortcut notice, which sits in the same place. */}
         <Show when={!bare() && store.keybindingMigrationDismissed}>
-          <CardChangeRequest />
+          <CrashBoundary name="Card change request" place="bar">
+            <CardChangeRequest />
+          </CrashBoundary>
         </Show>
         <Show when={welcome()}>
           <WelcomeScreen />
@@ -1170,12 +1182,16 @@ function App() {
           }}
         >
           <Show when={sidebarShown()}>
-            <Sidebar />
+            <CrashBoundary name="Sidebar" width="240px">
+              <Sidebar />
+            </CrashBoundary>
           </Show>
           <Show when={boardShown()}>
-            <Show when={store.kanbanProjectId} fallback={<TaskBoard />}>
-              <KanbanPage />
-            </Show>
+            <CrashBoundary name="Board" shows={store.kanbanProjectId} onClose={closeBoard}>
+              <Show when={store.kanbanProjectId} fallback={<TaskBoard />}>
+                <KanbanPage />
+              </Show>
+            </CrashBoundary>
           </Show>
           {/* Keep terminals mounted while a page or the board occupies the
               workspace; the board shows it as its side panel, and the
@@ -1223,34 +1239,103 @@ function App() {
             </Show>
             <TilingLayout />
           </div>
-          <GitHubIssuesPage />
-          <LibraryPage />
+          <CrashBoundary
+            name="GitHub page"
+            shows={store.githubIssuesProjectId}
+            onClose={() => closeProjectPages({ keepBoard: true })}
+          >
+            <GitHubIssuesPage />
+          </CrashBoundary>
+          <CrashBoundary
+            name="Library"
+            shows={store.libraryProjectId}
+            onClose={() => closeProjectPages({ keepBoard: true })}
+          >
+            <LibraryPage />
+          </CrashBoundary>
         </main>
         <Show when={!bare()}>
-          <UsageStatusBar />
+          <CrashBoundary name="Status bar" place="bar">
+            <UsageStatusBar />
+          </CrashBoundary>
         </Show>
-        <IdeaDialog />
-        <HtmlPageViewer />
-        <PromptPeek />
-        <HelpDialog open={store.showHelpDialog} onClose={() => toggleHelpDialog(false)} />
-        <TaskCycleList />
-        <SnoozeUntilTaskDialog />
-        <TaskSwitcher
-          open={taskSwitcherOpen()}
+        <CrashBoundary
+          name="Idea dialog"
+          place="dialog"
+          shows={ideaDialogOpen()}
+          onClose={closeIdeaDialog}
+        >
+          <IdeaDialog />
+        </CrashBoundary>
+        <CrashBoundary
+          name="Page viewer"
+          place="dialog"
+          shows={viewedHtmlPage()}
+          onClose={closeHtmlPage}
+        >
+          <HtmlPageViewer />
+        </CrashBoundary>
+        <CrashBoundary name="Question view" place="dialog" onClose={closePromptPeek}>
+          <PromptPeek />
+        </CrashBoundary>
+        <CrashBoundary
+          name="Help"
+          place="dialog"
+          shows={store.showHelpDialog}
+          onClose={() => toggleHelpDialog(false)}
+        >
+          <HelpDialog open={store.showHelpDialog} onClose={() => toggleHelpDialog(false)} />
+        </CrashBoundary>
+        <CrashBoundary name="Task list" place="dialog" shows={cycle()} onClose={cancelCycle}>
+          <TaskCycleList />
+        </CrashBoundary>
+        <CrashBoundary name="Snooze dialog" place="dialog" onClose={closeSnoozeUntilTask}>
+          <SnoozeUntilTaskDialog />
+        </CrashBoundary>
+        <CrashBoundary
+          name="Task switcher"
+          place="dialog"
+          shows={taskSwitcherOpen()}
           onClose={() => setTaskSwitcherOpen(false)}
-          actions={paletteActions()}
-          // A fresh event: no handler sees auto-repeat from a palette pick.
-          onAction={(action) => actionHandlers[action]?.(new KeyboardEvent('keydown'))}
-        />
-        <SettingsDialog
-          open={store.showSettingsDialog}
+        >
+          <TaskSwitcher
+            open={taskSwitcherOpen()}
+            onClose={() => setTaskSwitcherOpen(false)}
+            actions={paletteActions()}
+            // A fresh event: no handler sees auto-repeat from a palette pick.
+            onAction={(action) => actionHandlers[action]?.(new KeyboardEvent('keydown'))}
+          />
+        </CrashBoundary>
+        <CrashBoundary
+          name="Settings"
+          place="dialog"
+          shows={store.showSettingsDialog}
           onClose={() => toggleSettingsDialog(false)}
-        />
+        >
+          <SettingsDialog
+            open={store.showSettingsDialog}
+            onClose={() => toggleSettingsDialog(false)}
+          />
+        </CrashBoundary>
         <Show when={store.thinkingSpace}>
-          {(mode) => <ThinkingSpace mode={mode()} onClose={() => openThinkingSpace(null)} />}
+          {(mode) => (
+            <CrashBoundary
+              name="Thinking space"
+              place="dialog"
+              onClose={() => openThinkingSpace(null)}
+            >
+              <ThinkingSpace mode={mode()} onClose={() => openThinkingSpace(null)} />
+            </CrashBoundary>
+          )}
         </Show>
         <Show when={store.showVisualizations}>
-          <VisualizationsOverlay onClose={() => toggleVisualizations(false)} />
+          <CrashBoundary
+            name="Visualizations"
+            place="dialog"
+            onClose={() => toggleVisualizations(false)}
+          >
+            <VisualizationsOverlay onClose={() => toggleVisualizations(false)} />
+          </CrashBoundary>
         </Show>
         <Show when={showDropOverlay()}>
           <DropOverlay />

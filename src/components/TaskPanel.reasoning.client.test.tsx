@@ -6,6 +6,7 @@ import {
   createEffect,
   createRoot,
   createSignal,
+  ErrorBoundary,
   onCleanup,
   type ComponentProps,
   type JSX,
@@ -56,6 +57,15 @@ const fileInventory = vi.hoisted(() => ({
   mounts: 0,
   disposals: 0,
 }));
+
+/** The pane beside the terminals whose stand-in throws; backed by a signal below. */
+const panes = vi.hoisted(() => ({ broken: (): string | null => null }));
+const [brokenPane, setBrokenPane] = createSignal<string | null>(null);
+panes.broken = brokenPane;
+const pane = vi.hoisted(() => (name: string) => () => {
+  if (panes.broken() === name) throw new Error(`${name} broke`);
+  return undefined;
+});
 
 const parentNavigation = vi.hoisted(() => ({ setCollapsed: (_value: boolean) => {} }));
 const pending = vi.hoisted(() => ({ set: (_action: unknown) => {} }));
@@ -254,7 +264,9 @@ vi.mock('./TaskAITerminal', async () => {
 vi.mock('./cards/CardLine', () => ({
   CardLine: () => <div class="test-card-line" />,
 }));
-vi.mock('./cards/CardsPane', () => ({ CardsPane: () => <div class="test-cards-pane" /> }));
+vi.mock('./cards/CardsPane', () => ({
+  CardsPane: () => <div class="test-cards-pane">{pane('cards')()}</div>,
+}));
 vi.mock('./PromptInput', () => ({
   PromptInput: (props: { ref?: (el: HTMLTextAreaElement) => void }) => (
     <textarea class="test-prompt" value="Draft" ref={(el) => props.ref?.(el)} />
@@ -368,6 +380,7 @@ vi.mock('./TaskNotesBody', async (importOriginal) => ({
   TOUR_FOOTER_HEIGHT: (await importOriginal<typeof import('./TaskNotesBody')>()).TOUR_FOOTER_HEIGHT,
   TaskNotesBody: (props: ComponentProps<typeof TaskNotesBody>) => (
     <div>
+      {pane('notes')()}
       <textarea class="test-notes" />
       <button class="test-plan-tour" onClick={() => props.onPlanTour()}>
         Take tour
@@ -475,6 +488,7 @@ vi.mock('./TaskChangedFilesSection', () => ({
     onCleanup(() => fileInventory.disposals++);
     return (
       <div class="test-files">
+        {pane('files')()}
         <For each={props.commitList}>
           {(commit) => <span data-commit-hash={commit.hash}>{commit.message}</span>}
         </For>
@@ -624,6 +638,44 @@ function agentTask(): Task {
     lastPrompt: '',
   };
 }
+
+it.each(['cards', 'notes', 'files'])(
+  "keeps the task's terminals when its %s crash, and brings them back on Retry",
+  (name) => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const columnCrash = vi.fn();
+    // Wide enough for the split, where all three have a pane beside the shells.
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+    dispose = render(
+      () => (
+        <ErrorBoundary fallback={(err) => void columnCrash(err)}>
+          <TaskPanel
+            task={{ ...agentTask(), gitIsolation: 'worktree', branchName: 'work' }}
+            isActive
+          />
+        </ErrorBoundary>
+      ),
+      container,
+    );
+    const terminals = ['.test-terminal', '.test-shells'].map((selector) =>
+      expectDefined(container.querySelector(selector), selector),
+    );
+    setBrokenPane(name);
+    onTestFinished(() => void setBrokenPane(null));
+    expect(columnCrash).not.toHaveBeenCalled();
+    expect(container.textContent).toContain(`${name} broke`);
+    expect(terminals.every((terminal) => terminal.isConnected)).toBe(true);
+
+    setBrokenPane(null);
+    const retry = [...container.querySelectorAll('button')].find(
+      (el) => el.textContent?.trim() === 'Retry',
+    );
+    expectDefined(retry).click();
+    expect(container.textContent).not.toContain('broke');
+    expect(terminals.every((terminal) => terminal.isConnected)).toBe(true);
+  },
+);
 
 it.each<[string, Partial<Task>, string]>([
   ['a task of your own', {}, 'auto'],

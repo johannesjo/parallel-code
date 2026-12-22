@@ -18,6 +18,7 @@ import {
   projectChatSlot,
 } from '../store/project-chat-host';
 import type { Project } from '../store/types';
+import { CrashBoundary } from './CrashBoundary';
 import { AgentPaneFallback, GitHubAgentPane, type AgentPaneState } from './GitHubAgentPane';
 import { HiddenAgentPane } from './HiddenAgentPane';
 import { ProjectChatHandoverStatus, ProjectChatMenu } from './ProjectChatMenu';
@@ -50,20 +51,22 @@ function HostedProjectChat(props: { projectId: string; focused: boolean }) {
   // its owner, so Plan's own handlers, such as Escape, would miss them.
   const body = (
     <div class="project-chat-body">
-      <Show when={placed() && placed() !== holder}>
-        <ProjectCatchUp projectId={projectId} focused={props.focused} />
-      </Show>
-      {/* Keyed: a new place remounts the terminal, which re-attaches to the session. */}
-      <Show when={placed()} keyed>
-        {(place) => (
-          <ProjectChatBody
-            projectId={projectId}
-            onScreen={place !== holder}
-            // The project page lists them in its Threads view beside the chat.
-            showTasks={!place.closest('.project-page-split')}
-          />
-        )}
-      </Show>
+      <CrashBoundary name="Project chat">
+        <Show when={placed() && placed() !== holder}>
+          <ProjectCatchUp projectId={projectId} focused={props.focused} />
+        </Show>
+        {/* Keyed: a new place remounts the terminal, which re-attaches to the session. */}
+        <Show when={placed()} keyed>
+          {(place) => (
+            <ProjectChatBody
+              projectId={projectId}
+              onScreen={place !== holder}
+              // The project page lists them in its Threads view beside the chat.
+              showTasks={!place.closest('.project-page-split')}
+            />
+          )}
+        </Show>
+      </CrashBoundary>
     </div>
   ) as HTMLDivElement;
   createEffect(() => {

@@ -8,6 +8,8 @@ import type { Project, Task } from '../store/types';
 import { ProjectChatHost, ProjectChatSlot } from './ProjectChatHost';
 
 const counts = vi.hoisted(() => ({ mounts: 0, unmounts: 0 }));
+/** Project whose chat throws while it renders; backed by a signal below. */
+const broken = vi.hoisted(() => ({ projectId: (): string | null => null }));
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), Channel: vi.fn() }));
 vi.mock('./HiddenAgentPane', () => ({
   HiddenAgentPane: (props: { visible: boolean; beforePrompt?: JSX.Element }) => {
@@ -21,7 +23,15 @@ vi.mock('./HiddenAgentPane', () => ({
     );
   },
 }));
-vi.mock('./ProjectChatTray', () => ({ ProjectChatTray: () => <p class="chat-tray" /> }));
+vi.mock('./ProjectChatTray', () => ({
+  ProjectChatTray: (props: { projectId: string }) => {
+    const content = () => {
+      if (broken.projectId() === props.projectId) throw new Error('Unreadable report');
+      return undefined;
+    };
+    return <p class="chat-tray">{content()}</p>;
+  },
+}));
 vi.mock('./GitHubAgentPane', () => ({ AgentPaneFallback: () => <p>Starting the agent…</p> }));
 vi.mock('../store/projects', async () => {
   const { store } = await import('../store/core');
@@ -105,6 +115,29 @@ afterEach(() => {
 });
 
 describe('ProjectChatHost', () => {
+  it("shows a chat's crash in its own place and keeps the other chats running", () => {
+    const [brokenProject, setBrokenProject] = createSignal<string | null>(null);
+    broken.projectId = brokenProject;
+    openChatTask();
+    setStore('projects', [project(true), { ...project(true), id: 'other', path: '/other' }]);
+    setStore('tasks', 'kanban-agent-other', { id: 'kanban-agent-other' } as Task);
+    setPlanOpen(true);
+    mount();
+    expect(inPlan() && inHolder()).toBe(true);
+    const unmounts = counts.unmounts;
+
+    setBrokenProject('proj');
+    expect(host.querySelector('.plan')?.textContent).toContain('Unreadable report');
+    expect(counts.unmounts).toBe(unmounts + 1);
+    expect(inHolder()).toBe(true);
+
+    setBrokenProject(null);
+    [...host.querySelectorAll<HTMLButtonElement>('.plan button')]
+      .find((el) => el.textContent?.trim() === 'Retry')
+      ?.click();
+    expect(inPlan()).toBe(true);
+  });
+
   it('renders nothing for a project Plan does not show and nothing keeps running', () => {
     // Keep running is on by default, but Project chat was never opened here.
     mount();

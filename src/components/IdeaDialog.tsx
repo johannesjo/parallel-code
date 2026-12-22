@@ -22,7 +22,7 @@ export function toggleIdeaDialog(from?: HTMLElement): void {
   setReturnFocus(from ?? (active instanceof HTMLElement ? active : document.body));
 }
 
-function closeIdeaDialog(): void {
+export function closeIdeaDialog(): void {
   const target = returnFocus();
   setReturnFocus(null);
   target?.focus();

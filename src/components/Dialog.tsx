@@ -1,4 +1,5 @@
 import {
+  ErrorBoundary,
   Show,
   createEffect,
   createMemo,
@@ -12,6 +13,7 @@ import { createFocusRestore } from '../lib/focus-restore';
 import { createFocusTrap } from '../lib/focus-trap';
 import { DialogsHiddenContext, isTopmost, popDialog, pushDialog } from '../lib/dialog-stack';
 import { theme } from '../lib/theme';
+import { PanelCrash } from './PanelCrash';
 
 interface DialogProps {
   open: boolean;
@@ -200,7 +202,20 @@ export function Dialog(props: DialogProps) {
               if (e.target instanceof HTMLElement) lastFocused = e.target;
             }}
           >
-            {props.children}
+            {/* A crash in what a dialog shows must not take down what is behind it. */}
+            <ErrorBoundary
+              fallback={(err, reset) => (
+                <PanelCrash
+                  err={err}
+                  title="Dialog crashed"
+                  onRetry={reset}
+                  onClose={props.onClose}
+                  style={{ background: 'transparent', border: 'none' }}
+                />
+              )}
+            >
+              {props.children}
+            </ErrorBoundary>
           </div>
         </div>
       </Show>
