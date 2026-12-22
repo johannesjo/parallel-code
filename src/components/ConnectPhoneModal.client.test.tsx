@@ -186,7 +186,7 @@ it('opens the Android app guide in the browser', async () => {
   if (!link) throw new Error('Missing Android app link');
   link.click();
   expect(invoke).toHaveBeenCalledWith(IPC.ShellOpenExternal, {
-    url: 'https://github.com/johannesjo/parallel-code#android-app',
+    url: 'https://github.com/johannesjo/parallel-code/blob/main/docs/phone.md#android-app',
   });
 });
 

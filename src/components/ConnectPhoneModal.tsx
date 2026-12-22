@@ -38,7 +38,8 @@ import {
 
 type NetworkMode = 'wifi' | 'tailscale';
 
-const ANDROID_APP_GUIDE = 'https://github.com/johannesjo/parallel-code#android-app';
+const ANDROID_APP_GUIDE =
+  'https://github.com/johannesjo/parallel-code/blob/main/docs/phone.md#android-app';
 type RemoteAccessUrls = Pick<RemoteAccess, 'enabled' | 'url' | 'wifiUrl' | 'tailscaleUrl'>;
 
 interface ConnectPhoneModalProps {
