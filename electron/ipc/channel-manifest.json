@@ -282,6 +282,7 @@
   "SuperProductivityRemoveFromToday": "super_productivity_remove_from_today",
   "SuperProductivityPlanForToday": "super_productivity_plan_for_today",
   "SuperProductivityListTags": "super_productivity_list_tags",
+  "SuperProductivityCreateTag": "super_productivity_create_tag",
   "SuperProductivityListToday": "super_productivity_list_today",
   "SuperProductivityOpenUnplanned": "super_productivity_open_unplanned",
   "SuperProductivityFinishIfEmpty": "super_productivity_finish_if_empty",

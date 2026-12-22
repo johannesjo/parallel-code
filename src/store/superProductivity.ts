@@ -33,6 +33,7 @@ import {
   type SpTrackingState,
 } from '../../electron/shared/super-productivity';
 import {
+  missingSpBlockTags,
   selectPlannedBlocks,
   SP_BLOCK_WAIT_MS,
   suggestSpBlockTags,
@@ -189,6 +190,29 @@ export function setSpCategoryTag(tag: SpTag, enabled: boolean): void {
     'superProductivityCategoryTags',
     enabled ? [...others, { id: tag.id, title: tag.title }] : others,
   );
+}
+
+/**
+ * Create the suggested tags that are missing over there and pick all of them.
+ * Resolves to the tags that exist then, or to why it stopped.
+ */
+export async function createSuggestedSpTags(): Promise<SpResult<SpTag[]>> {
+  const listed = await callSp<SpTag[]>(IPC.SuperProductivityListTags);
+  if (!listed.ok) return listed;
+  const tags = [...listed.value];
+  for (const title of missingSpBlockTags(tags)) {
+    const created = await callSp<SpTag>(IPC.SuperProductivityCreateTag, { title });
+    if (!created.ok) return created;
+    tags.push(created.value);
+  }
+  const { unplannedTagId, categoryTagIds } = suggestSpBlockTags(tags);
+  if (!store.superProductivityUnplannedTag)
+    setSpUnplannedTag(tags.find((t) => t.id === unplannedTagId));
+  for (const tag of tags) {
+    if (categoryTagIds.includes(tag.id) && tag.id !== store.superProductivityUnplannedTag?.id)
+      setSpCategoryTag(tag, true);
+  }
+  return { ok: true, value: tags };
 }
 
 /** Pick tags with well-known names while none are picked, so the usual setup needs no clicks. */

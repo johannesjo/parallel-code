@@ -130,7 +130,10 @@ function reasonForStatus(status: number, code: string | undefined): SpFailureRea
   // Only a missing *entity* (TASK_NOT_FOUND, PARENT_NOT_FOUND, …) counts as
   // gone; an unknown route (NOT_FOUND) or a non-JSON 404 is some other app or
   // version, and must not make callers drop their links.
-  if (status === 404) return code?.endsWith('_NOT_FOUND') ? 'not_found' : 'error';
+  if (status === 404) {
+    if (code === 'NOT_FOUND') return 'unsupported';
+    return code?.endsWith('_NOT_FOUND') ? 'not_found' : 'error';
+  }
   if (status === 400) return 'invalid_request';
   if (status === 503) return code === 'APP_NOT_READY' ? 'not_ready' : 'disabled';
   return 'error';
@@ -270,6 +273,15 @@ export function createSpClient(deps: SpClientDeps) {
           : [],
       );
       return { ok: true, value: tags };
+    },
+
+    async createTag(title: string): Promise<SpResult<SpTag>> {
+      const res = await request('POST', '/tags', { title });
+      if (!res.ok) return res;
+      const tag = isRecord(res.value) ? res.value : {};
+      return isValidSpId(tag.id) && typeof tag.title === 'string'
+        ? { ok: true, value: { id: tag.id, title: tag.title } }
+        : failure('error', 'Unexpected tag shape');
     },
 
     /** The project's open top-level tasks on Super Productivity's Today. */

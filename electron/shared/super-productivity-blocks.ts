@@ -79,33 +79,40 @@ export function toSpUnplannedTitle(tagTitle: string | undefined, projectName: st
   return `${tagTitle?.trim() || 'Unplanned'}: ${projectName.trim()}`;
 }
 
-const UNPLANNED_TAG_NAMES = new Set(['unplanned', 'ungeplant']);
-const CATEGORY_TAG_NAMES = new Set([
-  'bug',
-  'bugfix',
-  'bugfixing',
-  'feature',
-  'maintenance',
-  'wartung',
-  'community',
-  'exploration',
-  'research',
-  'business',
-  'meeting',
-  'meetings',
-]);
+/** The tags offered for a start, and the names that count as each: the first is
+ *  the one created when none of them exists. */
+const UNPLANNED_TAG_NAMES = ['Unplanned', 'Ungeplant'];
+const CATEGORY_TAG_NAMES = [
+  ['Bugfix', 'Bug', 'Bugfixing'],
+  ['Feature'],
+  ['Maintenance', 'Wartung'],
+  ['Community'],
+  ['Exploration', 'Research'],
+  ['Business'],
+  ['Meeting', 'Meetings'],
+];
+
+function findTag(tags: readonly SpTag[], names: readonly string[]): SpTag | undefined {
+  const known = names.map((name) => name.toLowerCase());
+  return tags.find((tag) => known.includes(tag.title.trim().toLowerCase()));
+}
 
 /** A starting selection by name, so tags set up the usual way need no picking. */
 export function suggestSpBlockTags(tags: readonly SpTag[]): {
   unplannedTagId?: string;
   categoryTagIds: string[];
 } {
-  const named = (names: ReadonlySet<string>) =>
-    tags.filter((tag) => names.has(tag.title.trim().toLowerCase())).map((tag) => tag.id);
   return {
-    unplannedTagId: named(UNPLANNED_TAG_NAMES)[0],
-    categoryTagIds: named(CATEGORY_TAG_NAMES),
+    unplannedTagId: findTag(tags, UNPLANNED_TAG_NAMES)?.id,
+    categoryTagIds: CATEGORY_TAG_NAMES.flatMap((names) => findTag(tags, names)?.id ?? []),
   };
+}
+
+/** Titles of the suggested tags that don't exist yet under any of their names. */
+export function missingSpBlockTags(tags: readonly SpTag[]): string[] {
+  return [UNPLANNED_TAG_NAMES, ...CATEGORY_TAG_NAMES]
+    .filter((names) => !findTag(tags, names))
+    .map((names) => names[0]);
 }
 
 // ---------------------------------------------------------------------------
