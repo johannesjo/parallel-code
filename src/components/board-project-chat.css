@@ -17,7 +17,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   overflow: hidden;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  box-shadow: var(--shadow-menu);
   animation: board-chat-in var(--motion-enter) var(--ease-out);
 }
 .board-chat-sheet > .github-agent {

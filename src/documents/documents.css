@@ -445,7 +445,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
-  box-shadow: 0 6px 24px rgb(0 0 0 / 0.3);
+  box-shadow: var(--shadow-menu);
 }
 
 .docws-files-filter {

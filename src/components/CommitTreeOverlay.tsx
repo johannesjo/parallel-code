@@ -123,7 +123,7 @@ export function CommitTreeOverlay(props: CommitTreeOverlayProps) {
                 background: theme.taskPanelBg,
                 border: `1px solid ${theme.border}`,
                 'border-radius': 'var(--radius-md)',
-                'box-shadow': '0 8px 28px rgba(0, 0, 0, 0.4)',
+                'box-shadow': 'var(--shadow-menu)',
                 display: 'flex',
                 'flex-direction': 'column',
                 overflow: 'hidden',

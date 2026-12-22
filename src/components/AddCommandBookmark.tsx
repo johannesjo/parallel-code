@@ -123,7 +123,7 @@ export function AddCommandBookmark(props: { projectId: string }) {
               background: theme.bgElevated,
               border: `1px solid ${theme.border}`,
               'border-radius': 'var(--radius-md)',
-              'box-shadow': '0 4px 16px rgba(0, 0, 0, 0.3)',
+              'box-shadow': 'var(--shadow-menu)',
             }}
           >
             <ProjectField label="Command" hint="Saved for all tasks in this project.">

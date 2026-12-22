@@ -232,7 +232,7 @@ export function BranchCombobox(props: BranchComboboxProps) {
             background: theme.bgElevated,
             border: `1px solid ${theme.border}`,
             'border-radius': 'var(--radius-md)',
-            'box-shadow': '0 8px 24px rgba(0,0,0,0.4)',
+            'box-shadow': 'var(--shadow-menu)',
           }}
         >
           <Show

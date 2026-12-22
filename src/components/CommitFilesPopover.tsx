@@ -35,7 +35,7 @@ export function CommitFilesPopover(props: CommitFilesPopoverProps) {
           background: theme.bgElevated,
           border: `1px solid ${theme.border}`,
           'border-radius': 'var(--radius-sm)',
-          'box-shadow': '0 4px 16px rgba(0, 0, 0, 0.3)',
+          'box-shadow': 'var(--shadow-menu)',
           padding: '6px',
           'font-size': sf(11),
           display: 'flex',

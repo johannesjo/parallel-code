@@ -69,6 +69,9 @@
   --shadow-pop:
     0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent),
     0 14px 36px color-mix(in srgb, var(--accent) 16%, transparent);
+  /* Under whatever floats over the app, such as menus, popovers and hints. Light
+     looks get a paler one: the same black looks like dirt on white. */
+  --shadow-menu: 0 8px 24px light-dark(rgba(15, 23, 42, 0.16), rgba(0, 0, 0, 0.35));
 
   /* Corner radius scale. Every rounded control picks one of these so
      badges, buttons, cards and panels read as one family. */
@@ -441,7 +444,7 @@ body.font-smoothing {
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-menu);
   font-family: var(--font-ui);
   font-size: 12px;
   font-weight: 400;
@@ -3384,8 +3387,8 @@ textarea::placeholder {
 }
 
 /* The shell of PopupMenu: a layer over the window that takes the press closing
-   the menu, and the menu floating on it. Padding, corners and shadow stay each
-   menu's own. */
+   the menu, and the menu floating on it. Padding and corners stay each menu's
+   own. */
 .popup-menu-layer {
   position: fixed;
   inset: 0;
@@ -3395,6 +3398,7 @@ textarea::placeholder {
   overflow-y: auto;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
+  box-shadow: var(--shadow-menu);
 }
 
 /* Rows in small pop-up menus light up under the pointer; keyboard focus gets
@@ -3915,7 +3919,7 @@ html:is(
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-menu);
   padding: 4px;
 }
 
@@ -5310,7 +5314,7 @@ html[data-look='islands-light'] .window-title-icon {
   border: 1px solid var(--island-border);
   border-radius: var(--radius-lg);
   background: var(--island-bg);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-menu);
 }
 
 /* Shown to teach the key, so it reads as a plain hint, not a control. */
@@ -5360,7 +5364,7 @@ html[data-look='islands-light'] .window-title-icon {
   border: 1px solid var(--island-border);
   border-radius: var(--radius-md);
   background: var(--island-bg);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-menu);
   color: var(--fg);
   font-size: 13px;
   line-height: 1.45;
@@ -5413,7 +5417,7 @@ html[data-look='islands-light'] .window-title-icon {
   border: 1px solid var(--island-border);
   border-radius: var(--radius-md);
   background: var(--island-bg);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-menu);
   color: var(--fg);
   font-size: 14px;
   text-align: center;
@@ -7113,7 +7117,7 @@ button.tour-save-state:not(:disabled):hover {
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-menu);
   font-size: 12px;
   line-height: 1.45;
   pointer-events: none;

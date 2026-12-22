@@ -254,7 +254,7 @@ export function FeatureHint(props: FeatureHintProps) {
               background: theme.bgElevated,
               border: `1px solid ${theme.border}`,
               'border-radius': 'var(--radius-sm)',
-              'box-shadow': '0 4px 16px rgba(0, 0, 0, 0.3)',
+              'box-shadow': 'var(--shadow-menu)',
               'font-size': sf(12),
               'line-height': '1.5',
             }}
