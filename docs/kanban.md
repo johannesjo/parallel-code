@@ -193,6 +193,8 @@ Board only when it needs you:
   preview. It clears when you send Project chat a message or it starts a new
   turn, and it ends when its agent exits or restarts. Only Project chat has the
   tool. The flag is not saved: an app restart drops it.
+- While you are in another app, a desktop notification tells you that Project
+  chat stopped at a prompt or flagged a question. Clicking it opens the chat.
 
 ### Handing a task to Project chat
 
@@ -323,12 +325,10 @@ then is left out.
   **Dismiss** drops it. A newer batch joins the one that waits. Waiting routine
   reports show the same buttons while automatic sending is on.
 - While batches go on their own and Project chat's session runs unpaused, a task it
-  follows raises no desktop notification when it is ready or stops with an
-  error, because Project chat passes that on once it is idle: an error, or a
-  finished turn that ends in a question, with the next batch; any other
-  finished turn with the next report that needs a decision or after 10
-  minutes. One that needs your input still notifies you: only you can answer
-  its prompt.
+  follows raises no desktop notification when it stops with an error, because
+  Project chat takes that up with the next batch. One that needs your input still
+  notifies you. So does finished work: once it is ready for review or, if the task
+  asked to finish, once it can be merged.
 - Nothing is typed into Project chat while it works, asks something, shows a
   session picker, or while its prompt box holds a draft or a prefilled prompt.
   Its pane also has to be mounted, on Plan or kept running (below). Native
