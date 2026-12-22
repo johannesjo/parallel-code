@@ -3,6 +3,7 @@
  * Parses styles.css, extracts CSS variable values per theme, and runs
  * checkThemeContrast() against each. Any warning fails the test so built-in
  * presets cannot regress below the supported contrast thresholds.
+ * Highlighted code is checked the same way, on the backgrounds of diff lines.
  */
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
@@ -11,6 +12,8 @@ import { describe, it, expect } from 'vitest';
 import { checkThemeContrast } from './custom-theme';
 import type { CssVar } from './custom-theme';
 import { CSS_VARS } from './custom-theme';
+import { LOOK_PRESETS } from './look';
+import { highlightLines } from './shiki-highlighter';
 
 const CSS_VAR_SET = new Set<string>(CSS_VARS);
 const VAR_RE = /^\s*(--[\w-]+)\s*:\s*(.+?)\s*;?\s*$/;
@@ -172,4 +175,63 @@ describe('small text on the surfaces it sits on', () => {
       expect(tooFaint(pairs)).toEqual([]);
     });
   }
+});
+
+describe('code colours', () => {
+  const rule = /((?:html\[data-look='[^']+'\],?\s*)+)\{(\s*--code-[^}]*)\}/.exec(css);
+  const lightLooks = Array.from(rule?.[1].matchAll(/data-look='([^']+)'/g) ?? [], (m) => m[1]);
+  const lightColors = new Map(
+    Array.from(rule?.[2].matchAll(/(--code-\w+):\s*(#\w{6})/g) ?? [], (m) => [m[1], m[2]]),
+  );
+
+  /** The variables highlighted code is coloured with, each with its colour on dark looks. */
+  async function codeColors(): Promise<Map<string, string>> {
+    const samples = [
+      ['tsx', '// Converted once.\nexport const Wind = (props) => <b id="a">{label(12)}</b>;'],
+      ['tsx', 'const metric = /^(km|m)\\.$/.test(`${unit}`);'],
+      ['json', '{"km" 12}'],
+    ];
+    const html = await Promise.all(samples.map(([lang, code]) => highlightLines(code, lang)));
+    const styles =
+      html
+        .flat()
+        .join('')
+        .match(/(?<=style="color:)[^"]*/g) ?? [];
+    return new Map(
+      styles.map((style) => {
+        const variable = /^var\((--code-\w+), (#\w{6})\)$/.exec(style);
+        if (!variable) throw new Error(`Not a code colour: ${style}`);
+        return [variable[1], variable[2]];
+      }),
+    );
+  }
+
+  it('are set for every light look, and only there', async () => {
+    const light = LOOK_PRESETS.filter(({ tone }) => tone === 'light').map(({ id }) => id);
+    expect(lightLooks.sort()).toEqual(light.sort());
+    expect([...lightColors.keys()].sort()).toEqual([...(await codeColors()).keys()].sort());
+  });
+
+  /** What a tint shows as over an opaque colour. */
+  const over = (tint: string, backdrop: string, a = colord(tint).alpha()): string =>
+    colord(paint({ ...colord(tint).toRgb(), a }, colord(backdrop).toRgb())).toHex();
+
+  it.each(Object.entries(themes))('%s — readable on diff lines', async (look, vars) => {
+    const colors = lightLooks.includes(look) ? lightColors : await codeColors();
+    // The backgrounds ScrollingDiffView draws lines on.
+    const plain = over(vars['--fg'] ?? '', vars['--bg-elevated'] ?? '', 0.06);
+    const lines = {
+      plain,
+      added: over(vars['--diff-add-bg'] ?? '', plain),
+      removed: over(vars['--diff-remove-bg'] ?? '', plain),
+    };
+    const faint = Object.entries(lines).flatMap(([line, background]) =>
+      Array.from(colors, ([name, color]) => ({
+        line,
+        name,
+        ratio: colord(color).contrast(background),
+      })).filter(({ ratio }) => ratio < 4.5),
+    );
+    expect(faint).toEqual([]);
+  });
 });

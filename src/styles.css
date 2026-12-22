@@ -1848,6 +1848,21 @@ html[data-look='islands-dark'] {
   --task-panel-bg: #181a1d;
 }
 
+/* Code on the light looks; the dark colours are in src/lib/shiki-highlighter.ts. */
+html[data-look='obsidian-light'],
+html[data-look='islands-light'] {
+  --code-text: #24292e;
+  --code-comment: #5a626c;
+  --code-keyword: #be1c35;
+  --code-function: #6f42c1;
+  --code-constant: #005cc5;
+  --code-string: #032f62;
+  --code-regexp: #032f62;
+  --code-variable: #a44402;
+  --code-tag: #037128;
+  --code-invalid: #b31d28;
+}
+
 /* Islands Light — the JetBrains-inspired Islands look on a light palette.
    Same structural rules as Islands Dark (matched via [data-look^='islands-']);
    only the color tokens differ. Frame uses a soft blue-tinted radial. */

@@ -184,7 +184,7 @@ describe('ScrollingDiffView large-diff collapsing', () => {
     frames.shift()?.(0);
     expect(other.style.opacity, 'still dimmed while the dimmed frame paints').toBe('0.25');
     while (frames.length > 0) frames.shift()?.(0);
-    expect(other.style.opacity).toBe('0.9');
+    expect(other.style.opacity).toBe('1');
     expect(other.style.transition).toContain('opacity');
   });
 });

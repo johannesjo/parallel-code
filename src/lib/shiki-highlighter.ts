@@ -1,14 +1,26 @@
 import type { Highlighter, BundledLanguage, BundledTheme, SpecialLanguage } from 'shiki';
-import { isLightPreset } from './look';
 
-const THEMES: BundledTheme[] = ['github-dark', 'github-light'];
+const THEME: BundledTheme = 'github-dark';
 
-/** Pick the shiki theme that pairs with the active look preset. Read from the
- *  page rather than the store, so the phone UI can render chat code without it;
- *  the phone sets no look and gets dark, which is its only palette. */
-function activeTheme(): BundledTheme {
-  return isLightPreset(document.documentElement.dataset.look) ? 'github-light' : 'github-dark';
-}
+/**
+ * The theme's colours as CSS variables, so code on screen follows the look when
+ * it changes. The values here suit the dark looks and the phone, which sets no
+ * look; styles.css sets the variables for the light looks. Comments, keywords
+ * and functions are lighter than in the theme, to stay readable on added and
+ * removed diff lines.
+ */
+const CODE_COLORS: Record<string, string> = {
+  '#e1e4e8': 'var(--code-text, #e1e4e8)',
+  '#6a737d': 'var(--code-comment, #abb5bf)',
+  '#f97583': 'var(--code-keyword, #ff959d)',
+  '#b392f0': 'var(--code-function, #c3a3ff)',
+  '#79b8ff': 'var(--code-constant, #79b8ff)',
+  '#9ecbff': 'var(--code-string, #9ecbff)',
+  '#dbedff': 'var(--code-regexp, #dbedff)',
+  '#ffab70': 'var(--code-variable, #ffab70)',
+  '#85e89d': 'var(--code-tag, #85e89d)',
+  '#fdaeb7': 'var(--code-invalid, #fdaeb7)',
+};
 
 /** Map file extensions to Shiki language identifiers. */
 const EXT_TO_LANG: Record<string, BundledLanguage> = {
@@ -82,7 +94,7 @@ function getGrammars(): Promise<Grammars> {
     const supportedIds = new Set([...SUPPORTED_LANGS].flatMap((name) => idOf.get(name) ?? []));
     // Grammars load as code needs them: compiling all supported ones up front
     // held the first Markdown document with a code block back by about a second.
-    const highlighter = await shiki.createHighlighter({ themes: THEMES, langs: [] });
+    const highlighter = await shiki.createHighlighter({ themes: [THEME], langs: [] });
     return { highlighter, idOf, supportedIds };
   });
   return grammarsPromise;
@@ -168,7 +180,8 @@ export async function highlightLines(code: string, lang: string): Promise<string
 
   const { tokens } = grammars.highlighter.codeToTokens(code, {
     lang: effectiveLang,
-    theme: activeTheme(),
+    theme: THEME,
+    colorReplacements: CODE_COLORS,
   });
   warm = true;
 

@@ -502,7 +502,7 @@ function FileSection(props: {
         'border-radius': 'var(--radius-md)',
         overflow: 'hidden',
         background: theme.bgElevated,
-        opacity: props.dimmed ? '0.25' : '0.9',
+        opacity: props.dimmed ? '0.25' : '1',
         // Dims at once; only the return to full strength fades.
         transition: props.dimmed ? 'none' : 'opacity var(--motion-enter) var(--ease-out)',
       }}
