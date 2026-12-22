@@ -88,8 +88,12 @@ export function SettingsDialog(props: SettingsDialogProps) {
       width="640px"
       zIndex={1100}
       labelledBy={titleId}
+      // Fixed height: switching tabs must not resize the dialog under the pointer.
+      // The 32px margin keeps the backdrop visible on short windows.
       panelStyle={{
         'max-width': 'calc(100vw - 32px)',
+        height: 'min(720px, calc(100vh - 32px))',
+        'max-height': 'calc(100vh - 32px)',
         padding: '24px',
         gap: '18px',
         overflow: 'hidden',
