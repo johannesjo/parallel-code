@@ -1090,7 +1090,7 @@ describe('FinishDialog merge blocker', () => {
     mount();
     await flush();
     expect(document.querySelector('[data-testid="target-uncommitted"]')?.textContent).toBe(
-      '/repo has uncommitted changes in 2 files. Merging sets them aside and puts them back afterwards.',
+      '/repo has uncommitted changes in 2 files: notes.txt, b.txt. This merge does not touch them: merging sets them aside and puts them back afterwards.',
     );
     expect(confirmButton()?.disabled).toBe(false);
     confirmButton()?.click();
@@ -1121,6 +1121,26 @@ describe('FinishDialog merge blocker', () => {
       'Commit or stash the changes in main that this merge touches.',
     );
     expect(footerNoteBlocks()).toBe('true');
+  });
+
+  it.each([
+    ['docker', 'Commit or discard the changes in main first.'],
+    ['operation', 'Finish or abort the Git operation in progress in main first.'],
+  ])('blocks the merge on changes it never sets aside (%s)', async (blocked, note) => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return {
+          conflicting_files: [],
+          main_ahead_count: 0,
+          target_uncommitted: { path: '/repo', files: ['b.txt'], overlap: [], blocked },
+        };
+      return { current_branch: 'task/parent', has_committed_changes: true };
+    });
+    mount();
+    await flush();
+    expect(confirmButton()?.disabled).toBe(true);
+    expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(note);
   });
 
   it('asks for a commit when the changes are not committed yet', async () => {

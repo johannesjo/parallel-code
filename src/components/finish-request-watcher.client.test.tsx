@@ -229,7 +229,9 @@ it('checks a local request again each minute, and merges an approved one once th
   mocks.invoke.mockResolvedValue(mergeStatus([]));
   vi.advanceTimersByTime(15_000);
   expect(mocks.invoke).toHaveBeenCalledTimes(2);
-  await vi.waitFor(() => expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', true));
+  await vi.waitFor(() =>
+    expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', { unattended: true }),
+  );
 });
 
 it('leaves a pull request’s conflicts to GitHub, without a local check', async () => {
@@ -244,7 +246,7 @@ it('merges by itself once ready only when the user approved in the chat', async 
   await conflictsChecked();
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
   setStore('tasks', 't1', 'verificationRun', verifyRun('passed'));
-  expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', true);
+  expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', { unattended: true });
   expect(finishRequest('t1')?.userApproved).toBe(true);
 });
 
@@ -280,7 +282,7 @@ it('merges an approved pull request only once a later report still shows every c
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
 
   setPrChecks('t1', greenReport(['lint', 'unit', 'e2e'], '2026-12-04T10:02:00.000Z'));
-  expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', true);
+  expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', { unattended: true });
   expect(mocks.showNotification).not.toHaveBeenCalled();
 });
 
@@ -301,7 +303,7 @@ it.each([prReport({ overall: 'pending', pending: 1 }), prReport({ mergeable: 'UN
     vi.advanceTimersByTime(60_000);
     expect(mocks.refreshPrChecks).toHaveBeenCalledTimes(3);
     setPrChecks('t1', greenReport(['lint'], new Date().toISOString()));
-    expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', true]]);
+    expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', { unattended: true }]]);
   },
 );
 
@@ -319,7 +321,7 @@ it('asks GitHub again once the first green report of an approved pull request is
 
   // The answer: unchanged, but fetched a minute later.
   setPrChecks('t1', greenReport(['lint'], '2026-12-04T10:01:02.000Z'));
-  expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', true);
+  expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', { unattended: true });
 });
 
 it('tells the user, who may have walked away, when an automatic merge stops', async () => {
@@ -416,7 +418,7 @@ it('holds an approved merge while trusted reviewers wait for something, then mer
 
   reviews = NO_REVIEWS;
   await vi.advanceTimersByTimeAsync(3 * NEXT_LOOK_MS);
-  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', true]]);
+  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', { unattended: true }]]);
 });
 
 it('holds an approved merge until the reviews were read', async () => {
@@ -428,7 +430,7 @@ it('holds an approved merge until the reviews were read', async () => {
   expect(status(showCard())).toBe('All checks passed · checking for open review comments first');
   answer(NO_REVIEWS);
   await vi.advanceTimersByTimeAsync(20_000);
-  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', true]]);
+  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', { unattended: true }]]);
 });
 
 it('merges an approved pull request whose reviews can never be read', async () => {
@@ -440,7 +442,7 @@ it('merges an approved pull request whose reviews can never be read', async () =
   await vi.advanceTimersByTimeAsync(20_000);
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(NEXT_LOOK_MS);
-  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', true]]);
+  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', { unattended: true }]]);
 });
 
 it('merges as soon as the checks are confirmed when Babysit is off, whatever reviewers wrote', async () => {
@@ -448,7 +450,7 @@ it('merges as soon as the checks are confirmed when Babysit is off, whatever rev
   await vi.advanceTimersByTimeAsync(NEXT_LOOK_MS);
   setStore('tasks', 't1', 'prBabysit', undefined);
   confirmGreen();
-  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', true]]);
+  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', { unattended: true }]]);
 });
 
 it('leaves an approved merge to the user once Babysit gave up on the reviews', async () => {

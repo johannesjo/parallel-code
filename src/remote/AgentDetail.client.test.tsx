@@ -747,7 +747,11 @@ describe('phone terminal viewport', () => {
     }
     dialogButton('Merge').click();
     await vi.waitFor(() =>
-      expect(mergeTask).toHaveBeenCalledWith('t1', { squash: true, cleanup: true }),
+      expect(mergeTask).toHaveBeenCalledWith('t1', {
+        squash: true,
+        cleanup: true,
+        setAside: false,
+      }),
     );
     // A merged task may be gone, so the list is where the user should land.
     await vi.waitFor(() => expect(back).toHaveBeenCalled());

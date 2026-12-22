@@ -657,7 +657,7 @@ function syncClaudeSettingsExcludes(worktreePath: string, repoRoot: string | nul
  * Keep the worktree container out of the project's `git status`. `.worktrees/`
  * sits inside the repo's own working tree, so in a project whose `.gitignore`
  * doesn't list it every task leaves the root dirty — and merging then fails on
- * the clean-tree guard with "Working tree has uncommitted changes". Writing to
+ * the clean-tree guard with "… has uncommitted changes". Writing to
  * `.git/info/exclude` leaves a tracked `.gitignore` alone; the leading `/`
  * keeps a nested `foo/.worktrees/` visible. Also runs as a backfill on agent
  * spawn, for worktrees created before this rule existed. `pathInRepo` may be

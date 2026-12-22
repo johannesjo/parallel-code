@@ -106,10 +106,10 @@
   font-weight: 600;
 }
 
-/* Fits "Merge when ready" with room for wider system fonts, so the Finish card's
-   buttons stay put when the label turns into Merge, Merging… or Open Finish. */
+/* Fits "Set aside and merge", so the Finish card's buttons stay put when the
+   label turns into Merge when ready, Merging… or Open Finish. */
 .task-suggestion-actions .finish-request-primary {
-  min-width: 11.5em;
+  min-width: 12em;
 }
 
 /* In a wide column the finish card's buttons sit beside its status, and a note or

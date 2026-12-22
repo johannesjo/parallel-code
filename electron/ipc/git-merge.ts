@@ -14,6 +14,7 @@ import { debug as logDebug } from '../log.js';
 import { keepsCommitTimes, taskCommitTimeEnv } from './commit-times.js';
 import { exec, MAX_BUFFER, spawnGit } from './git-exec.js';
 import { mergeTrees } from './git-merge-tree.js';
+import { fileList } from '../shared/file-list.js';
 import {
   isAncestor,
   MergeConflictsError,
@@ -277,12 +278,6 @@ async function uncommittedOverlap(
   return { files, overlap: files.filter((file) => changed.has(file)), porcelain };
 }
 
-/** `a, b, c and 2 more`: short enough for an error message. */
-function fileList(files: string[], max = 5): string {
-  const shown = files.slice(0, max).join(', ');
-  return files.length > max ? `${shown} and ${files.length - max} more` : shown;
-}
-
 /** Git's own explanation of a failed command, without Node's "Command failed: …" preamble. */
 function gitErrorText(e: unknown): string {
   const stderr = typeof e === 'object' && e !== null ? (e as { stderr?: unknown }).stderr : null;
@@ -331,6 +326,29 @@ async function findStash(
     if (sha && ref && subject?.endsWith(message)) return { sha, ref };
   }
   return undefined;
+}
+
+/**
+ * Whether a merge, rebase, cherry-pick or revert waits to be finished in a
+ * checkout. A stash drops that state and applying it does not bring it back, so
+ * the user's next commit would no longer be the merge they were making.
+ */
+async function operationInProgress(cwd: string): Promise<boolean> {
+  const states = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'];
+  const { stdout } = await exec(
+    'git',
+    ['rev-parse', ...states.flatMap((state) => ['--git-path', state])],
+    { cwd },
+  );
+  return stdout
+    .split('\n')
+    .filter(Boolean)
+    .some((file) => fs.existsSync(path.resolve(cwd, file)));
+}
+
+/** Whether `git status --porcelain` lists unresolved conflicts, which git refuses to stash. */
+function hasUnresolvedConflicts(porcelain: string): boolean {
+  return /^(?:DD|AU|UD|UA|DU|AA|UU) /m.test(porcelain);
 }
 
 /**
@@ -501,8 +519,16 @@ async function mergeTargetChanges(
   try {
     const mergeRoot = (await getBranchWorktreePath(projectRoot, mainBranch))?.path ?? projectRoot;
     const { stdout: head } = await exec('git', ['rev-parse', 'HEAD'], { cwd: worktreePath });
-    const { files, overlap } = await uncommittedOverlap(mergeRoot, mainBranch, head.trim());
-    return files.length ? { path: mergeRoot, files, overlap } : undefined;
+    const { files, overlap, porcelain } = await uncommittedOverlap(
+      mergeRoot,
+      mainBranch,
+      head.trim(),
+    );
+    const target = { path: mergeRoot, files, overlap };
+    if (await operationInProgress(mergeRoot)) return { ...target, blocked: 'operation' };
+    if (!files.length) return undefined;
+    if (hasUnresolvedConflicts(porcelain)) return { ...target, blocked: 'conflicts' };
+    return sandboxedWorktreeOf(mergeRoot) ? { ...target, blocked: 'docker' } : target;
   } catch (err) {
     // The merge checks again; a missing notice must not hide the rest of the status.
     logDebug('git', `mergeTargetChanges failed for ${projectRoot}: ${err}`);
@@ -704,9 +730,17 @@ export async function mergeTask(
     // Other changes block it unless the caller allows setting them aside too,
     // and the merge leaves the files they touch alone.
     const local = await uncommittedOverlap(mergeRoot, mainBranch, branchName);
+    // Even without uncommitted changes: git refuses to merge, and the recovery would abort theirs.
+    if (await operationInProgress(mergeRoot))
+      throw new Error(
+        `A merge, rebase, cherry-pick or revert is in progress in ${mergeRoot}. Finish or abort it first.`,
+      );
+    if (hasUnresolvedConflicts(local.porcelain))
+      throw new Error(`${mergeRoot} has unresolved conflicts. Resolve them first.`);
     if (local.files.length && !allowDirtyTarget)
       throw new Error(
-        'Working tree has uncommitted changes. Please commit or stash them before merging.',
+        `${mergeRoot} has uncommitted changes: ${fileList(local.files)}. ` +
+          'Commit or stash them before merging.',
       );
     if (local.overlap.length)
       throw new Error(

@@ -147,7 +147,7 @@ it('flags a PR GitHub reports as conflicting, with the approval taken back', asy
     },
   } as never);
 
-  await mergeFinishRequest('t1', true);
+  await mergeFinishRequest('t1', { unattended: true });
 
   expect(finishRuntime('t1')).toEqual({
     note: 'Automatic merge stopped: The branch has conflicts with its base branch.',

@@ -7,6 +7,7 @@
 import { createSignal } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
 import { VERIFY_CHECK_ID } from '../../electron/shared/checks';
+import type { MergeTargetChanges } from '../../electron/ipc/shared-types';
 import type { TaskFinishRequest } from '../../electron/shared/finish-request';
 import { reusableVerifyRun } from '../lib/check-plan';
 import { parseGitHubUrl } from '../lib/github-url';
@@ -190,6 +191,8 @@ export interface FinishRuntime {
   failed?: boolean;
   /** The last merge stopped on conflicts with the base, so merging again would too. */
   conflicts?: boolean;
+  /** The last merge stopped on uncommitted changes in the checkout it would land in. */
+  target?: MergeTargetChanges;
   // Kept while CI runs again on the same commit: a later green report with as
   // many checks is still the second look, e.g. after a slow check registered.
   firstGreen?: FirstGreen;

@@ -4,6 +4,7 @@ import { isAdoptableBranch } from '../lib/branch-divergence';
 import type { CoverageComparison } from '../lib/coverage-comparison';
 import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
+import { canSetAside } from '../lib/merge-target';
 import {
   backgroundVerifyEnabled,
   getPrChecks,
@@ -227,8 +228,15 @@ export function createMergeState(props: MergeStateProps) {
         : 'Could not confirm whether this branch has commits to merge.';
     }
     if (hasConflicts()) return `Resolve the conflicts with ${baseBranchName()} first.`;
-    if (targetUncommitted()?.overlap.length)
+    const target = targetUncommitted();
+    if (target?.blocked === 'operation')
+      return `Finish or abort the Git operation in progress in ${baseBranchName()} first.`;
+    if (target?.blocked === 'conflicts')
+      return `Resolve the conflicts in ${baseBranchName()} first.`;
+    if (target?.overlap.length)
       return `Commit or stash the changes in ${baseBranchName()} that this merge touches.`;
+    if (target && !canSetAside(target))
+      return `Commit or discard the changes in ${baseBranchName()} first.`;
     if (squash() && !squashTitle().trim()) return EMPTY_TITLE_NOTE;
     return undefined;
   };

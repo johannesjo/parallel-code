@@ -1397,6 +1397,7 @@ export function startRemoteServer(opts: {
     taskId: string;
     squash: boolean;
     cleanup: boolean;
+    setAside: boolean;
   }) => Promise<void>;
   /** Persist a task's notes (renderer-backed). */
   setTaskNotes?: (taskId: string, notes: string) => Promise<void>;
@@ -2331,10 +2332,13 @@ export function startRemoteServer(opts: {
               return jsonEnd(400, { error: 'squash must be a boolean' });
             if (body.cleanup !== undefined && typeof body.cleanup !== 'boolean')
               return jsonEnd(400, { error: 'cleanup must be a boolean' });
+            if (body.setAside !== undefined && typeof body.setAside !== 'boolean')
+              return jsonEnd(400, { error: 'setAside must be a boolean' });
             return mergeTaskFromMobile({
               taskId,
               squash: body.squash === true,
               cleanup: body.cleanup === true,
+              setAside: body.setAside === true,
             }).then(
               () => jsonEnd(200, { ok: true }),
               (err: unknown) => jsonEnd(500, { error: String(err) }),

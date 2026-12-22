@@ -7,6 +7,7 @@ import {
 } from '../store/store';
 import { bannerStyle, sectionLabelStyle, theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
+import { describeTargetChanges } from '../lib/merge-target';
 import type { Task } from '../store/types';
 import type { ChangedFile } from '../ipc/types';
 import { ChangedFilesList } from './ChangedFilesList';
@@ -152,19 +153,7 @@ export function MergeBlockers(props: MergeSectionProps & { showBaseSync: boolean
               'font-size': '13px',
             }}
           >
-            <Show
-              when={target().overlap.length > 0}
-              fallback={
-                <>
-                  {target().path} has uncommitted changes in {target().files.length} file
-                  {target().files.length > 1 ? 's' : ''}. Merging sets them aside and puts them back
-                  afterwards.
-                </>
-              }
-            >
-              Uncommitted changes in {target().path} touch files this merge changes:{' '}
-              {target().overlap.join(', ')}. Commit or stash them first.
-            </Show>
+            {describeTargetChanges(target())}
           </div>
         )}
       </Show>
