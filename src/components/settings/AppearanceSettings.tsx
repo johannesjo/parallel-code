@@ -1,4 +1,4 @@
-import { For, Show, createSignal } from 'solid-js';
+import { For, Show, createSignal, createUniqueId } from 'solid-js';
 import { CustomThemeDialog } from '../CustomThemeDialog';
 import { getTerminalFontFamily, LIGATURE_FONTS } from '../../lib/fonts';
 import type { AppearanceMode } from '../../lib/look';
@@ -24,6 +24,8 @@ import { SettingsCard, SettingsCheckboxRow, SettingsSection } from './settings-u
 import { ThemeGrid, type ThemeSlot } from './ThemeCards';
 
 export function AppearanceSettings(props: { fonts: string[] }) {
+  const opacityLabelId = createUniqueId();
+  const fontLabelId = createUniqueId();
   const [customThemeDialogOpen, setCustomThemeDialogOpen] = createSignal(false);
   const [editingThemeId, setEditingThemeId] = createSignal<string | null>(null);
   const [cloneCss, setCloneCss] = createSignal<string | undefined>(undefined);
@@ -46,6 +48,8 @@ export function AppearanceSettings(props: { fonts: string[] }) {
     <>
       <SettingsSection title="Mode">
         <div
+          role="group"
+          aria-label="Mode"
           style={{
             display: 'flex',
             gap: '4px',
@@ -59,6 +63,7 @@ export function AppearanceSettings(props: { fonts: string[] }) {
             {(mode) => (
               <button
                 type="button"
+                aria-pressed={store.appearanceMode === mode}
                 style={{
                   flex: '1',
                   padding: '6px',
@@ -184,7 +189,9 @@ export function AppearanceSettings(props: { fonts: string[] }) {
               'justify-content': 'space-between',
             }}
           >
-            <span style={{ 'font-size': '14px', color: theme.fg }}>Inactive column opacity</span>
+            <span id={opacityLabelId} style={{ 'font-size': '14px', color: theme.fg }}>
+              Inactive column opacity
+            </span>
             <span
               style={{
                 'font-size': '13px',
@@ -199,6 +206,7 @@ export function AppearanceSettings(props: { fonts: string[] }) {
           </div>
           <input
             type="range"
+            aria-labelledby={opacityLabelId}
             min="10"
             max="100"
             step="5"
@@ -230,12 +238,16 @@ export function AppearanceSettings(props: { fonts: string[] }) {
           onChange={setShowPromptInput}
           description="When hidden, the terminal occupies the full panel and auto-focuses on activation"
         />
-        <div class="settings-font-grid">
+        <span id={fontLabelId} style={{ 'font-size': '14px', color: theme.fg }}>
+          Terminal font
+        </span>
+        <div role="group" aria-labelledby={fontLabelId} class="settings-font-grid">
           <For each={props.fonts}>
             {(font) => (
               <button
                 type="button"
                 class={`settings-font-card${store.terminalFont === font ? ' active' : ''}`}
+                aria-pressed={store.terminalFont === font}
                 onClick={() => setTerminalFont(font)}
               >
                 <span class="settings-font-name">{font}</span>

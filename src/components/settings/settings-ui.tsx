@@ -1,4 +1,4 @@
-import { For, Show, type JSX } from 'solid-js';
+import { For, Show, createUniqueId, type JSX } from 'solid-js';
 import { theme, sectionLabelStyle } from '../../lib/theme';
 
 export function SettingsSection(props: { title: string; children: JSX.Element }) {
@@ -46,6 +46,8 @@ export function SettingsCheckboxRow(props: {
   align?: 'center' | 'flex-start';
   disabled?: boolean;
 }) {
+  const labelId = createUniqueId();
+  const descriptionId = createUniqueId();
   return (
     <label
       style={{
@@ -59,6 +61,10 @@ export function SettingsCheckboxRow(props: {
     >
       <input
         type="checkbox"
+        // The whole row is the click target, but the label alone is the name: a screen
+        // reader would otherwise read all of the help text before saying what is ticked.
+        aria-labelledby={labelId}
+        aria-describedby={descriptionId}
         checked={props.checked}
         disabled={props.disabled}
         onChange={(e) => {
@@ -68,8 +74,12 @@ export function SettingsCheckboxRow(props: {
         style={{ 'accent-color': theme.accent, cursor: 'inherit' }}
       />
       <div style={{ display: 'flex', 'flex-direction': 'column', gap: '2px' }}>
-        <span style={{ 'font-size': '14px', color: theme.fg }}>{props.label}</span>
-        <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>{props.description}</span>
+        <span id={labelId} style={{ 'font-size': '14px', color: theme.fg }}>
+          {props.label}
+        </span>
+        <span id={descriptionId} style={{ 'font-size': '12px', color: theme.fgSubtle }}>
+          {props.description}
+        </span>
       </div>
     </label>
   );

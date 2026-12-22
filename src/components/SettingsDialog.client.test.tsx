@@ -1,8 +1,9 @@
 import { render } from 'solid-js/web';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { setStore, store } from '../store/core';
+import { refreshSpConnection } from '../store/superProductivity';
 import { SettingsDialog } from './SettingsDialog';
 import * as codexModelsModule from '../lib/codex-models';
 
@@ -40,13 +41,17 @@ function orchestrationCheckbox(): HTMLInputElement {
   return input;
 }
 
+function mount(): void {
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(() => <SettingsDialog open onClose={() => {}} />, host);
+}
+
 beforeEach(() => {
   vi.mocked(invoke).mockResolvedValue(undefined);
   setStore('mcpOrchestrationEnabled', true);
   setStore('preferUiMode', false);
-  const host = document.createElement('div');
-  document.body.append(host);
-  dispose = render(() => <SettingsDialog open onClose={() => {}} />, host);
+  mount();
 });
 
 afterEach(() => {
@@ -247,4 +252,90 @@ it('opens a pre-filled bug report from the General tab', () => {
   );
   expect(url.searchParams.get('template')).toBe('bug_report.yml');
   expect(url.searchParams.get('agents')).toBe('Claude Code');
+});
+
+describe('with every setting that depends on another one shown', () => {
+  const TAB_LABELS = ['General', 'Appearance', 'Agents', 'AI assist', 'Cards', 'Experimental'];
+  const conditions = {
+    dockerAvailable: true,
+    superProductivityGrouping: 'block',
+    superProductivityPickBlock: true,
+    modelTaskNames: true,
+    finishReview: true,
+    askCodeProvider: 'minimax',
+    voiceToursEnabled: true,
+  } as const;
+  let before: Partial<typeof store>;
+
+  beforeEach(async () => {
+    dispose?.();
+    document.body.replaceChildren();
+    before = Object.fromEntries(
+      Object.keys(conditions).map((key) => [key, store[key as keyof typeof store]]),
+    );
+    setStore(conditions);
+    vi.stubGlobal('electron', { ipcRenderer: { on: () => () => undefined } });
+    vi.mocked(invoke).mockImplementation(async (channel) => {
+      if (channel === IPC.GetTaskCpuLimit) return { enabled: false, percent: 50 };
+      if (channel === IPC.SuperProductivityGetState) return 'connected';
+      if (channel === IPC.SuperProductivityListTags)
+        return { ok: true, value: [{ id: 'bugfix', title: 'Bugfix' }] };
+      return undefined;
+    });
+    mount();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Bugfix'));
+  });
+
+  afterEach(async () => {
+    setStore(before);
+    vi.unstubAllGlobals();
+    vi.mocked(invoke).mockResolvedValue('not_configured');
+    await refreshSpConnection();
+  });
+
+  /** What a screen reader calls a field: the words that label it. */
+  function nameOf(field: Element): string {
+    const labelledBy = field.getAttribute('aria-labelledby');
+    return (
+      (labelledBy
+        ? document.getElementById(labelledBy)?.textContent
+        : (field.getAttribute('aria-label') ?? field.closest('label')?.textContent)
+      )?.trim() ?? ''
+    );
+  }
+
+  it('gives every field a name', () => {
+    const names: Record<string, string[]> = {};
+    for (const label of TAB_LABELS) {
+      selectTab(label);
+      const fields = document.querySelectorAll('[role="tabpanel"] :is(input, select, textarea)');
+      names[label] = [...fields].map(nameOf);
+      expect(names[label], label).not.toContain('');
+    }
+    expect(names.Appearance).toContain('Inactive column opacity');
+    // The label alone; the help text describes the field instead of naming it.
+    expect(names.General).toContain('Desktop notifications');
+    // The conditions above did their part: these four are easily lost.
+    expect(names.General).toEqual(expect.arrayContaining(['CPU target (%)', 'Bugfix']));
+    expect(names.Agents).toContain('Default image');
+    expect(names['AI assist']).toContain('MiniMax API key');
+  });
+
+  it('names each group of choices and says which one is on', () => {
+    setStore('appearanceMode', 'system');
+    selectTab('Appearance');
+    const chosen = Object.fromEntries(
+      [...document.querySelectorAll('[role="tabpanel"] [role="group"]')].map((group) => [
+        nameOf(group),
+        group.querySelectorAll('[aria-pressed="true"]').length,
+      ]),
+    );
+    expect(chosen).toEqual({
+      Mode: 1,
+      'Dark theme': 1,
+      'Light theme': 1,
+      'Terminal font': 1,
+    });
+    setStore('appearanceMode', 'dark');
+  });
 });

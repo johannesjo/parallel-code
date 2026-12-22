@@ -18,6 +18,7 @@ export function PresetThemeCard(props: {
       <button
         type="button"
         class={`settings-theme-card${props.active ? ' active' : ''}`}
+        aria-pressed={props.active}
         onClick={() => props.onSelect()}
       >
         <span class="settings-theme-title">
@@ -69,6 +70,7 @@ function CustomThemeCard(props: {
       <button
         type="button"
         class={`settings-theme-card${props.active ? ' active' : ''}`}
+        aria-pressed={props.active}
         onClick={() => props.onSelect()}
       >
         <span class="settings-theme-title">{props.customTheme.name}</span>
@@ -110,7 +112,11 @@ export function ThemeGrid(props: {
   onEditCustom: (themeId: string) => void;
 }) {
   return (
-    <div class="settings-theme-grid">
+    <div
+      role="group"
+      aria-label={props.slot === 'light' ? 'Light theme' : 'Dark theme'}
+      class="settings-theme-grid"
+    >
       <For each={presetsForTone(props.slot)}>
         {(preset) => {
           const active = () =>

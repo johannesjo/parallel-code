@@ -237,6 +237,7 @@ export function HelpDialog(props: HelpDialogProps) {
         }}
       >
         <select
+          aria-label="Shortcut preset"
           value={store.keybindingPreset}
           onChange={(e) => selectPreset(e.currentTarget.value)}
           style={{
