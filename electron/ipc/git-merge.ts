@@ -27,11 +27,10 @@ import { repoHasOrigin } from './git-remotes.js';
 import {
   detectMainBranch,
   detectOneWayDiffRange,
-  detectRepoLockKey,
   getCurrentBranchName,
   invalidateDiffBaseCache,
 } from './git-diff-base.js';
-import { getBranchWorktreePath, removeWorktree, withWorktreeLock } from './git-worktree.js';
+import { getBranchWorktreePath, removeWorktree, withRepoLock } from './git-worktree.js';
 import { utf8Text } from './utf8-text.js';
 import {
   baseUpstreamDivergence,
@@ -187,8 +186,8 @@ const KANBAN_CLASH_WARNING =
 /**
  * Moves unstaged Kanban board edits out of the way for a merge and returns
  * a function that puts them back. The file returns to its committed state (or
- * is removed when untracked), so the merge, its checkout and any recovery
- * (`reset --hard`) run on a clean tree and can never touch the board's edits.
+ * is removed when untracked), so the merge, its checkout and any recovery run
+ * on a clean tree and can never touch the board's edits.
  *
  * Putting them back compares the board at HEAD before and after the merge.
  * Unchanged: the saved text is written back as is. Changed (the task branch
@@ -357,7 +356,7 @@ function hasUnresolvedConflicts(porcelain: string): boolean {
  * warning when they could not be put back, or `keep` asks to leave them; the
  * stash then stays for the user.
  * Untracked files stay in place: neither the merge nor its recovery
- * (`reset --hard`, `merge --abort`) removes them.
+ * (`undoSquash`, `merge --abort`) removes them.
  */
 async function setAsideLocalChanges(
   mergeRoot: string,
@@ -391,6 +390,26 @@ async function setAsideLocalChanges(
       );
     return undefined;
   };
+}
+
+/** The tree a commit of everything staged in `root` would have. */
+async function stagedTree(root: string): Promise<string> {
+  const { stdout } = await exec('git', ['write-tree'], { cwd: root });
+  return stdout.trim();
+}
+
+/**
+ * Takes a squash that was not committed back out of `root`; `squashed` is the tree it staged.
+ * `reset --hard` would also wipe what an agent or an editor wrote to other files meanwhile, and
+ * a commit hook can run for minutes before it refuses.
+ */
+async function undoSquash(root: string, squashed: string): Promise<void> {
+  const takeOut = (tree: string) =>
+    exec('git', ['read-tree', '--reset', '-u', tree, 'HEAD'], { cwd: root });
+  // git refuses when the hook staged other versions of these files; the index then has them.
+  await takeOut(squashed).catch(async () => takeOut(await stagedTree(root)));
+  // Drops the message prepared for the squash, or the next commit there would open with it.
+  await exec('git', ['reset', '--soft', 'HEAD'], { cwd: root });
 }
 
 /** A git read in a checkout: its trimmed output, or undefined when it fails. */
@@ -678,9 +697,7 @@ export async function mergeTask(
   /** Merge into a checkout with uncommitted changes by setting them aside. */
   allowDirtyTarget = false,
 ): Promise<MergeResult> {
-  const lockKey = await detectRepoLockKey(projectRoot).catch(() => projectRoot);
-
-  return withWorktreeLock(lockKey, async () => {
+  return withRepoLock(projectRoot, async () => {
     const mainBranch = baseBranch ?? (await detectMainBranch(projectRoot));
 
     // Safety check: verify the worktree is actually on the expected branch.
@@ -747,7 +764,7 @@ export async function mergeTask(
         `Uncommitted changes in ${mergeRoot} touch files this merge changes: ` +
           `${fileList(local.overlap)}. Commit or stash them first.`,
       );
-    // Nor are its changes stashed, so the recovery's `reset --hard` finds none.
+    // Nor are its changes stashed, so the merge and its recovery find none.
     if (local.files.length && sandboxedRoot)
       throw new Error(
         `Commit or discard the changes in ${mergeRoot} first: Parallel Code doesn't stash ` +
@@ -796,15 +813,18 @@ export async function mergeTask(
         conflictSourcesNote(mergeRoot, { mainBranch, branch: branchName }, files);
 
       if (squash) {
+        let squashed: string;
         try {
           await fastForwardBaseToTaskStart(mergeRoot, mainBranch, branchName);
           if (sandboxedRoot) await mergeWithoutStash(mergeRoot, branchName, 'squash');
           else await exec('git', ['merge', '--squash', '--', branchName], { cwd: mergeRoot });
+          squashed = await stagedTree(mergeRoot);
         } catch (e) {
           const conflicts =
             e instanceof MergeConflictsError ? e.files : await conflictedFiles(mergeRoot);
-          await exec('git', ['reset', '--hard', 'HEAD'], { cwd: mergeRoot }).catch((recoverErr) =>
-            console.warn('git reset --hard failed during squash recovery:', recoverErr),
+          // As `merge --abort` does, which needs a merge commit in the making.
+          await exec('git', ['reset', '--merge', 'HEAD'], { cwd: mergeRoot }).catch((recoverErr) =>
+            console.warn('git reset --merge failed during squash recovery:', recoverErr),
           );
           await restoreBranch();
           throw mergeFailure('Squash merge', conflicts, e, await conflictSources(conflicts));
@@ -813,8 +833,8 @@ export async function mergeTask(
         try {
           await exec('git', ['commit', `--message=${msg}`], { cwd: mergeRoot, env: commitEnv });
         } catch (e) {
-          await exec('git', ['reset', '--hard', 'HEAD'], { cwd: mergeRoot }).catch((recoverErr) =>
-            console.warn('git reset --hard failed during commit recovery:', recoverErr),
+          await undoSquash(mergeRoot, squashed).catch((recoverErr) =>
+            console.warn('Undoing the squash failed during commit recovery:', recoverErr),
           );
           await restoreBranch();
           throw new Error(`Commit failed: ${gitErrorText(e)}`);
@@ -980,9 +1000,7 @@ async function syncWithBase(
   /** What a rebase does about merge commits the task holds: refuse, or merge instead. */
   ifMerged: 'refuse' | 'merge' = 'refuse',
 ): Promise<void> {
-  const lockKey = await detectRepoLockKey(worktreePath).catch(() => worktreePath);
-
-  return withWorktreeLock(lockKey, async () => {
+  return withRepoLock(worktreePath, async () => {
     const mainBranch = baseBranch ?? (await detectMainBranch(worktreePath));
     let operation = requested;
     if (operation === 'rebase' && (await hasMergeCommits(worktreePath, mainBranch))) {
@@ -1044,7 +1062,7 @@ async function hasMergeCommits(worktreePath: string, mainBranch: string): Promis
 }
 
 /**
- * `syncWithBase` for callers that already hold the repo's worktree lock.
+ * `syncWithBase` for callers that already hold the repo's lock.
  * Returns an aborted operation's failure, so each caller can word it.
  */
 async function syncWithBaseUnlocked(
@@ -1143,8 +1161,7 @@ export async function resetBaseToUpstream(
   mainBranch: string,
   expectedHead: string,
 ): Promise<string> {
-  const lockKey = await detectRepoLockKey(projectRoot).catch(() => projectRoot);
-  return withWorktreeLock(lockKey, async () => {
+  return withRepoLock(projectRoot, async () => {
     const upstream = await upstreamOf(projectRoot, mainBranch);
     if (!upstream) throw new Error(`${mainBranch} does not track a remote branch.`);
     const { stdout } = await exec('git', ['rev-parse', `refs/heads/${mainBranch}`], {

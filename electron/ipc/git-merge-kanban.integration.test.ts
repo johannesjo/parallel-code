@@ -1,6 +1,6 @@
 // Integration test against real git: unstaged edits to the project's Kanban
 // board (KANBAN.md), which the app makes as tasks move, survive every merge
-// outcome, including the `reset --hard` that recovers a failed squash merge.
+// outcome, including the recovery from a failed squash merge.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execFileSync } from 'child_process';
 import fs from 'fs';

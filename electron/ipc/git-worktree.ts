@@ -1,7 +1,7 @@
 // Task worktrees: creating and removing them, the symlinks and Claude sandbox
 // files they get from the main checkout, the .git/info/exclude entries that
-// keep those out of commits, and the per-worktree lock that serializes git
-// operations on one worktree.
+// keep those out of commits, and the lock that lets one operation at a time
+// change a repository.
 
 import fs from 'fs';
 import path from 'path';
@@ -29,26 +29,40 @@ import {
 } from './worktree-node-modules.js';
 import type { GitIgnoredEntry } from './shared-types.js';
 
-const worktreeLocks = new Map<string, Promise<void>>();
+const locks = new Map<string, Promise<void>>();
 
 const sandboxSetups = new Map<string, Promise<void>>();
 
 const worktreeRemovals = new Map<string, Promise<void>>();
 
-export function withWorktreeLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const prev = worktreeLocks.get(key) ?? Promise.resolve();
+function withLock<T>(key: string, fn: () => T | Promise<T>): Promise<T> {
+  const prev = locks.get(key) ?? Promise.resolve();
   const next = prev.then(fn, fn);
   const voidNext = next.then(
     () => {},
     () => {},
   );
-  worktreeLocks.set(key, voidNext);
+  locks.set(key, voidNext);
   voidNext.then(() => {
-    if (worktreeLocks.get(key) === voidNext) {
-      worktreeLocks.delete(key);
+    if (locks.get(key) === voidNext) {
+      locks.delete(key);
     }
   });
   return next;
+}
+
+/**
+ * Runs `fn` while nothing else in the app changes the repository `dir` belongs to. Merges,
+ * branch switches, commits and document edits share its main checkout, where one would commit or
+ * wipe what another is halfway through. Calls for the same folder run in the order they were
+ * made. `fn` must not take the lock again: it would wait for itself.
+ */
+export function withRepoLock<T>(dir: string, fn: () => T | Promise<T>): Promise<T> {
+  // Looking up the repository starts a process, and two of those may finish in any order.
+  return withLock(`folder ${path.resolve(dir)}`, async () => {
+    const key = await detectRepoLockKey(dir).catch(() => path.resolve(dir));
+    return withLock(key, fn);
+  });
 }
 
 // --- Symlink candidates ---
@@ -869,7 +883,7 @@ export async function removeWorktree(
 }
 
 /**
- * `removeWorktree` under the repository's worktree lock, for a removal that
+ * `removeWorktree` under the repository's lock, for a removal that
  * runs after a merge has released it (a merge whose teardown script ran first).
  */
 export async function removeWorktreeLocked(
@@ -878,8 +892,7 @@ export async function removeWorktreeLocked(
   deleteBranch: boolean,
   explicitWorktreePath?: string,
 ): Promise<void> {
-  const lockKey = await detectRepoLockKey(repoRoot).catch(() => repoRoot);
-  await withWorktreeLock(lockKey, () =>
+  await withRepoLock(repoRoot, () =>
     removeWorktree(repoRoot, branchName, deleteBranch, explicitWorktreePath),
   );
 }

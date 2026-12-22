@@ -6,8 +6,8 @@ import { exec } from '../ipc/git-exec.js';
 const MAX_BUFFER = 20 * 1024 * 1024;
 /**
  * Generous enough for slow commit hooks and signing, but one hung git (a hook
- * waiting for input, a stalled network drive) must not hold the project lock,
- * and with it every save, forever.
+ * waiting for input, a stalled network drive) must not hold the repository's
+ * lock, and with it every save, forever.
  */
 const TIMEOUT_MS = 5 * 60_000;
 

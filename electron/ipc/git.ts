@@ -18,6 +18,7 @@ import {
   parseWorktreeList,
   safeRealpath,
   splitContentLines,
+  withRepoLock,
   worktreePathFor,
 } from './git-worktree.js';
 import type {
@@ -264,7 +265,9 @@ export async function getCurrentBranch(projectRoot: string): Promise<string> {
 }
 
 export async function checkoutBranch(projectRoot: string, branchName: string): Promise<void> {
-  await exec('git', ['checkout', branchName], { cwd: projectRoot });
+  await withRepoLock(projectRoot, () =>
+    exec('git', ['checkout', branchName], { cwd: projectRoot }),
+  );
 }
 
 export async function getBranches(projectRoot: string): Promise<string[]> {
@@ -951,7 +954,15 @@ export async function listImportableWorktrees(projectRoot: string): Promise<Impo
  * failing closed when git cannot list them, and unstages and refuses one that
  * appears while it stages.
  */
-export async function commitAll(
+export function commitAll(
+  worktreePath: string,
+  message: string,
+  shownPaths?: readonly string[],
+): Promise<void> {
+  return withRepoLock(worktreePath, () => commitAllUnlocked(worktreePath, message, shownPaths));
+}
+
+async function commitAllUnlocked(
   worktreePath: string,
   message: string,
   shownPaths?: readonly string[],
@@ -1032,8 +1043,10 @@ function stagedAdditions(worktreePath: string): Promise<string[]> {
 
 /** Discard all uncommitted changes in a worktree (keeps committed work). */
 export async function discardUncommitted(worktreePath: string): Promise<void> {
-  await exec('git', ['checkout', '.'], { cwd: worktreePath });
-  await exec('git', ['clean', '-fd'], { cwd: worktreePath });
+  await withRepoLock(worktreePath, async () => {
+    await exec('git', ['checkout', '.'], { cwd: worktreePath });
+    await exec('git', ['clean', '-fd'], { cwd: worktreePath });
+  });
 }
 
 export async function getBranchLog(worktreePath: string, baseBranch?: string): Promise<string> {
