@@ -88,14 +88,17 @@ function FinishedRow(props: { task: Task; waits: boolean; onHide: () => void }) 
         : before,
     { merging: false, step: '', busy: false },
   );
-  const status = () => {
+  /** Where the task stands, in a few words. */
+  const standing = () => {
     if (!props.waits) {
       if (last().merging) return 'Merged';
       return id in store.tasks ? stateLabel(props.task, boardTaskState(props.task)) : 'Closed';
     }
-    if (!action.request()) return restingStatus(props.task);
-    return last().merging ? action.heading() : `${action.heading()} · ${action.status()}`;
+    return action.request() ? action.heading() : restingStatus(props.task);
   };
+  /** Why its request stands there; left out where the line has no room to read it. */
+  const reason = () =>
+    props.waits && action.request() && !last().merging ? ` · ${action.status()}` : '';
   const result = () => props.task.finishedTurn?.result;
   return (
     <li class="finished-task" classList={{ 'finished-task-past': !props.waits }}>
@@ -112,12 +115,15 @@ function FinishedRow(props: { task: Task; waits: boolean; onHide: () => void }) 
         <span
           class="finished-task-status"
           classList={{ 'finish-request-conflict': action.view()?.conflicts === true }}
-          title={status()}
+          title={standing() + reason()}
         >
-          <Show when={action.working()}>
-            <span class="inline-spinner finish-request-spinner" aria-hidden="true" />
-          </Show>
-          {status()}
+          <span class="finished-task-standing">
+            <Show when={action.working()}>
+              <span class="inline-spinner finish-request-spinner" aria-hidden="true" />
+            </Show>
+            {standing()}
+          </span>
+          <span class="finished-task-reason">{reason()}</span>
         </span>
       </div>
       <Show when={result()}>

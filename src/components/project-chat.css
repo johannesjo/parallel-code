@@ -154,10 +154,10 @@
   padding-bottom: 0;
 }
 
-/* Cut, however long; the tooltips have the whole text. The status keeps to one line, as it
-   changes while the row waits and must not move the rows around it. */
+/* Cut, however long; the tooltips have the whole text. */
 .finished-task-name,
-.finished-task-status {
+.finished-task-standing,
+.finished-task-reason {
   display: block;
   max-width: 100%;
   overflow: hidden;
@@ -174,8 +174,20 @@
   cursor: default;
 }
 
+/* Always one line, as it changes while the row waits and must not move the rows around it.
+   Without room for its first words, the reason wraps out of sight instead of being cut to
+   nothing readable. */
 .finished-task-status {
+  display: flex;
+  flex-wrap: wrap;
+  height: 1lh;
+  overflow: hidden;
   color: var(--fg-muted);
+}
+
+.finished-task-reason {
+  flex: 1 1 10em;
+  white-space: pre;
 }
 
 .finished-task-result {
