@@ -2,7 +2,7 @@ import { createStore } from 'solid-js/store';
 import { DEFAULT_TERMINAL_FONT } from '../lib/fonts';
 import { defaultCards, linksCard } from '../lib/app-facts';
 import { getLocalDateKey } from '../lib/date';
-import { defaultPresetForTone } from '../lib/look';
+import { DEFAULT_INACTIVE_COLUMN_OPACITY, defaultPresetForTone } from '../lib/look';
 import {
   DEFAULT_BRIEF_MODEL,
   DEFAULT_TASK_NAME_MODEL,
@@ -97,7 +97,7 @@ export const [store, setStore] = createStore<AppStore>({
   projectsCollapsed: false,
   desktopNotificationsEnabled: false,
   keepCommitTimes: false,
-  inactiveColumnOpacity: 0.9,
+  inactiveColumnOpacity: DEFAULT_INACTIVE_COLUMN_OPACITY,
   editorCommand: '',
   dockerImage: 'parallel-code-agent:latest',
   dockerAvailable: false,

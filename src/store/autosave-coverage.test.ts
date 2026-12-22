@@ -15,6 +15,7 @@ const WATCHED_ELSEWHERE: Record<string, string> = {
   panelUserSize: 'panelSizeSnapshot',
   panelUserSizeMigratedV2: 'always true',
   linksCardAdded: 'always true',
+  inactiveColumnOpacityRaised: 'always true',
   cards: 'cardDefinitions, saved under another name',
 };
 

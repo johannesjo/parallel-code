@@ -830,6 +830,8 @@ export interface PersistedState {
   desktopNotificationsEnabled?: boolean;
   keepCommitTimes?: boolean;
   inactiveColumnOpacity?: number;
+  /** Set once a saved 60%, the former default, was raised; a user who picks 60% again keeps it. */
+  inactiveColumnOpacityRaised?: boolean;
   editorCommand?: string;
   dockerImage?: string;
   shareDockerAgentAuth?: boolean;

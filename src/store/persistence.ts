@@ -129,7 +129,7 @@ import type { AgentDef } from '../ipc/types';
 import { inferDockerSource } from '../lib/docker';
 import { dockerSubTaskFields } from './docker-task';
 import { DEFAULT_TERMINAL_FONT } from '../lib/fonts';
-import { defaultPresetForTone, isLookPreset } from '../lib/look';
+import { DEFAULT_INACTIVE_COLUMN_OPACITY, defaultPresetForTone, isLookPreset } from '../lib/look';
 import { validateCustomTheme, parseThemeCss, themeToCss } from '../lib/custom-theme';
 import type { CustomTheme } from '../lib/custom-theme';
 import { syncTerminalCounter } from './terminals';
@@ -681,6 +681,8 @@ export async function saveState(): Promise<void> {
     desktopNotificationsEnabled: store.desktopNotificationsEnabled,
     keepCommitTimes: store.keepCommitTimes,
     inactiveColumnOpacity: store.inactiveColumnOpacity,
+    // Restore raises a 60% saved without this, so every save after it says it did.
+    inactiveColumnOpacityRaised: true,
     editorCommand: store.editorCommand || undefined,
     dockerImage: store.dockerImage !== 'parallel-code-agent:latest' ? store.dockerImage : undefined,
     askCodeProvider: store.askCodeProvider !== 'claude' ? store.askCodeProvider : undefined,
@@ -934,6 +936,7 @@ interface LegacyPersistedState {
   desktopNotificationsEnabled?: unknown;
   keepCommitTimes?: unknown;
   inactiveColumnOpacity?: unknown;
+  inactiveColumnOpacityRaised?: unknown;
   editorCommand?: unknown;
   dockerImage?: unknown;
   askCodeProvider?: unknown;
@@ -1354,7 +1357,11 @@ export async function loadState(): Promise<void> {
         rawOpacity >= 0.1 &&
         rawOpacity <= 1.0
           ? Math.round(rawOpacity * 100) / 100
-          : 0.6;
+          : DEFAULT_INACTIVE_COLUMN_OPACITY;
+      // 60% used to be the default and left text too faint to read. It is raised once, as a
+      // saved one was seldom chosen; whoever picks it again keeps it.
+      if (s.inactiveColumnOpacity === 0.6 && raw.inactiveColumnOpacityRaised !== true)
+        s.inactiveColumnOpacity = DEFAULT_INACTIVE_COLUMN_OPACITY;
 
       const rawEditorCommand = raw.editorCommand;
       s.editorCommand = typeof rawEditorCommand === 'string' ? rawEditorCommand.trim() : '';
