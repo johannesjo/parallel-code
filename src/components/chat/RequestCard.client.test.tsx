@@ -647,6 +647,10 @@ describe('approval card contents', () => {
     const diff = container.querySelector('.chat-diff');
     expect(diff?.closest('details')).toBeNull();
     expect(diff?.querySelector('.chat-diff-path')?.textContent).toBe('src/dates.ts');
+    // It scrolls, so it can take the keyboard focus and needs a name to be read out.
+    expect(diff?.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe(
+      'Changes to src/dates.ts',
+    );
     const lines = diff?.querySelectorAll('.chat-diff-line');
     expect(Array.from(lines ?? [], (line) => line.getAttribute('data-kind'))).toEqual([
       'del',

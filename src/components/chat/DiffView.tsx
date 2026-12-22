@@ -68,7 +68,13 @@ export function DiffView(props: {
           </button>
         </Show>
       </div>
-      <pre class="chat-diff-body" data-numbered={numbered()}>
+      <pre
+        class="chat-diff-body"
+        // Chromium lets a diff that scrolls take the focus; this is what is read out then.
+        role="group"
+        aria-label={`Changes to ${props.diff.path}`}
+        data-numbered={numbered()}
+      >
         <For each={shown()}>
           {(line) => (
             <span class="chat-diff-line" data-kind={line.kind}>
