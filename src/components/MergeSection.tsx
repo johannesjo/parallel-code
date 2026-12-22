@@ -10,6 +10,7 @@ import { sf } from '../lib/fontScale';
 import { describeTargetChanges } from '../lib/merge-target';
 import type { Task } from '../store/types';
 import type { ChangedFile } from '../ipc/types';
+import { AskToCommit } from './AskToCommit';
 import { ChangedFilesList } from './ChangedFilesList';
 import { MergeCommitList } from './MergeCommitList';
 import { BaseUpstreamNotice } from './BaseUpstreamNotice';
@@ -172,6 +173,7 @@ export function MergeBlockers(props: MergeSectionProps & { showBaseSync: boolean
         >
           Nothing to merge: this branch has no committed changes compared to{' '}
           {props.state.baseBranchName()}.
+          <AskToCommit task={props.task} onDone={props.onDone} />
         </div>
       </Show>
       {/* Before the conflict banner: it explains conflicts that banner lists. */}
