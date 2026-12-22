@@ -122,6 +122,7 @@ describe('small text on the surfaces it sits on', () => {
   const TEXT: CssVar[] = [
     '--fg-muted',
     '--fg-subtle',
+    '--link',
     '--error',
     '--warning',
     '--success',

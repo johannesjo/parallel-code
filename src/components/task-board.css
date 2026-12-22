@@ -933,7 +933,7 @@ html[data-look^='islands-'] .task-board {
 .task-board-chip.task-pr-babysit[aria-pressed='true'] {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--accent);
+  color: var(--link);
 }
 .task-board-chip.task-pr-babysit[aria-pressed='true']:hover {
   background: color-mix(in srgb, var(--accent) 22%, transparent);

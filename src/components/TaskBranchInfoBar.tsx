@@ -53,7 +53,7 @@ const infoBarBtnStyle: JSX.CSSProperties = {
 const prChipStyle: JSX.CSSProperties = {
   ...infoBarBtnStyle,
   'margin-right': '8px',
-  color: theme.accent,
+  color: theme.link,
 };
 
 const warningChipStyle: JSX.CSSProperties = {
@@ -458,7 +458,7 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
           style={{
             'align-items': 'center',
             gap: '4px',
-            color: theme.accent,
+            color: theme.link,
           }}
         >
           Existing worktree

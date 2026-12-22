@@ -164,7 +164,7 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
               'text-overflow': 'ellipsis',
             }}
           >
-            <span style={{ color: theme.accent, 'font-weight': '600' }}>
+            <span style={{ color: theme.link, 'font-weight': '600' }}>
               {commit().hash.slice(0, 7)}
             </span>{' '}
             {commit().message}

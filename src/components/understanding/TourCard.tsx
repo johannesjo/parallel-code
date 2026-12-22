@@ -108,7 +108,7 @@ export function TourCard(props: {
       <p
         class="understanding-card-label"
         style={{
-          color: warned() ? theme.warning : tone() === 'important' ? theme.accent : theme.fgMuted,
+          color: warned() ? theme.warning : tone() === 'important' ? theme.link : theme.fgMuted,
         }}
       >
         {warned() ? '⚠ ' : ''}

@@ -83,7 +83,7 @@ export function SegmentedButtons<T extends string>(props: SegmentedButtonsProps<
                 background: isActive()
                   ? `color-mix(in srgb, ${theme.accent} 15%, transparent)`
                   : theme.bgInput,
-                color: isActive() ? theme.accent : theme.fgMuted,
+                color: isActive() ? theme.fg : theme.fgMuted,
                 cursor: opt.disabled ? 'not-allowed' : 'pointer',
                 opacity: opt.disabled ? '0.5' : '1',
                 'font-weight': isActive() ? '600' : '400',

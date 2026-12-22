@@ -187,6 +187,7 @@ export function CommitNavBar(props: CommitNavBarProps) {
           props.onNavigate(UNCOMMITTED_SELECTION);
         }}
         title={uncommittedTitle()}
+        aria-pressed={isUncommittedOnly()}
         style={{ ...pillStyle(isUncommittedOnly()), gap: '3px' }}
       >
         U
@@ -206,6 +207,7 @@ export function CommitNavBar(props: CommitNavBarProps) {
           props.onNavigate(null);
         }}
         title="All changes (including uncommitted)"
+        aria-pressed={isAllChanges()}
         style={pillStyle(isAllChanges())}
       >
         All
@@ -240,7 +242,7 @@ export function CommitNavBar(props: CommitNavBarProps) {
             }}
             title={`${commit().hash.slice(0, 7)} ${commit().message}`}
           >
-            <span style={{ color: theme.accent, 'font-weight': '600' }}>
+            <span style={{ color: theme.link, 'font-weight': '600' }}>
               {commit().hash.slice(0, 7)}
             </span>{' '}
             {commit().message}

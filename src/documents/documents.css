@@ -764,7 +764,7 @@
 }
 
 .docws-tab[aria-pressed='true'] {
-  color: var(--accent);
+  color: var(--link);
   background: var(--bg-input);
 }
 
@@ -1399,7 +1399,7 @@
    accent as the task title bar's toggles do: both change what clicks in the
    document do, so the state must read at a glance. */
 .docws-toolbar-task[aria-pressed='true'] {
-  color: var(--accent);
+  color: var(--link);
   background: var(--bg-selected-subtle);
   border-color: var(--border-focus);
 }
@@ -1505,7 +1505,7 @@
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--accent);
+  color: var(--link);
   font-weight: 600;
 }
 
@@ -2747,7 +2747,7 @@
 }
 
 .docws-candidate-main:hover {
-  color: var(--accent);
+  color: var(--link);
 }
 
 .docws-candidate > .docws-btn {
