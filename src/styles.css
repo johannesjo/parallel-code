@@ -5769,6 +5769,45 @@ html[data-look='islands-light'] .window-title-icon {
   scrollbar-width: none;
 }
 
+.canvas-tab,
+.canvas-tab-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.canvas-tab {
+  min-width: 0;
+  height: 100%;
+  padding: 0 2px 0 8px;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-tab-close {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+
+.canvas-tab-close:hover {
+  background: var(--bg-hover);
+}
+
+/* Inside, because the strip scrolls and would cut a ring around it. */
+.canvas-tab:focus-visible,
+.canvas-tab-close:focus-visible {
+  outline-offset: -2px;
+}
+
 .task-canvas-editor {
   color: var(--fg);
 }

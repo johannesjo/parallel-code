@@ -268,20 +268,22 @@ describe('TaskCanvasPanel', () => {
     mockIpc();
     const { container } = mount('docs/design.md');
     await editorLine(container, 'Keep state in one store.');
-    const tab = container.querySelector<HTMLElement>('[role="tab"]');
+    const tab = container.querySelector<HTMLElement>('.canvas-tab');
     tab?.focus();
     const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
     tab?.dispatchEvent(enter);
-    expect(activateCanvasTab).toHaveBeenCalledWith('task-1', 'markdown:docs/design.md');
     expect(document.activeElement).toBe(tab);
+    // Left alone, the browser turns the key into a click.
     expect(enter.defaultPrevented).toBe(false);
+    tab?.click();
+    expect(activateCanvasTab).toHaveBeenCalledWith('task-1', 'markdown:docs/design.md');
   });
 
   it('opens a markdown tab title context menu in the default editor', async () => {
     mockIpc();
     const { container } = mount('docs/design.md');
     await editorLine(container, 'Keep state in one store.');
-    const title = container.querySelector<HTMLElement>('[role="tab"] > span');
+    const title = container.querySelector<HTMLElement>('.canvas-tab');
 
     title?.dispatchEvent(
       new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 23, clientY: 41 }),
@@ -1089,7 +1091,7 @@ describe('TaskCanvasPanel', () => {
     const documents = container.querySelectorAll<HTMLElement>('[data-testid="canvas-document"]');
     expect(documents[0].style.display).toBe('none');
     expect(documents[1].style.display).toBe('flex');
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain(
+    expect(container.querySelector('.canvas-tab[aria-current="true"]')?.textContent).toBe(
       'notes.md',
     );
 
