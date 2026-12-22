@@ -500,6 +500,39 @@ it('asks the agent to merge the base into a pushed PR branch, never to rebase it
   expect(prompt).toContain('request_finish');
 });
 
+const REBASE =
+  'Merge stopped on conflicts in a.ts; nothing was merged. Rebase this branch on main, resolve the conflicts, run the checks, and commit.';
+const KEEP_TIMES =
+  'Rebase with `git rebase --merge --committer-date-is-author-date main`, which keeps the commit times.';
+const AGAIN = 'Then call request_finish again.';
+it.each([
+  ['setting off', false, null, 1, `${REBASE} ${AGAIN}`],
+  ['setting on', true, null, 1, `${REBASE} ${KEEP_TIMES} ${AGAIN}`],
+  ['setting on, git too old', true, 'Needs Git 2.29.2 or later', 1, `${REBASE} ${AGAIN}`],
+  // As when the note came from a pull request that was closed since.
+  ['setting on, base not moved', true, null, 0, `${REBASE} ${AGAIN}`],
+])('asks the agent to keep commit times: %s', async (_name, keep, unsupported, ahead, prompt) => {
+  const invoke = vi.spyOn(ipc, 'invoke').mockImplementation((async (channel: string) => {
+    if (channel === IPC.CheckKeepCommitTimes) return unsupported;
+    if (channel === IPC.CheckMergeStatus)
+      return { main_ahead_count: ahead, conflicting_files: [], base_branch: 'main' };
+    return undefined;
+  }) as typeof ipc.invoke);
+  setStore('keepCommitTimes', keep);
+  onTestFinished(() => {
+    invoke.mockRestore();
+    setStore('keepCommitTimes', false);
+  });
+  ask();
+  setFinishRuntime('t1', {
+    note: 'Merge stopped on conflicts in a.ts; nothing was merged.',
+    conflicts: true,
+  });
+  button('Ask Codex to fix')?.click();
+  await vi.waitFor(() => expect(mocks.sendPrompt).toHaveBeenCalledTimes(1));
+  expect(mocks.sendPrompt).toHaveBeenCalledWith('t1', 'a1', prompt);
+});
+
 it('drops the ask once the agent’s new commit turns the request stale', () => {
   ask();
   setFinishRuntime('t1', { note: 'Merge stopped on conflicts in a.ts.', conflicts: true });

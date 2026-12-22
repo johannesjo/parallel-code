@@ -20,6 +20,7 @@ import type { Task } from '../store/types';
 import { buildMergeConflictPrompt } from '../lib/github-prompts';
 import { errMessage } from '../lib/log';
 import { ago } from '../lib/readiness-line';
+import { keepTimesSentence } from '../lib/rebase-prompt';
 import { parseGitHubUrl } from '../lib/github-url';
 import { LinkBadge } from './board/TaskStatus';
 import { mergeFinishRequest } from './finish-request-merge';
@@ -27,7 +28,11 @@ import { AlertIcon } from './icons';
 import { oneClickPrStep } from './one-click-pr';
 
 /** Asks the agent to clear the conflicts that stop the merge, then to ask again. */
-function conflictPrompt(task: Task, note: string | undefined, prUrl: string | undefined): string {
+async function conflictPrompt(
+  task: Task,
+  note: string | undefined,
+  prUrl: string | undefined,
+): Promise<string> {
   const again = 'Then call request_finish again.';
   const number = Number(prUrl && parseGitHubUrl(prUrl)?.number);
   // A pushed branch takes the base in by a merge commit; a rebase would need a force push.
@@ -37,7 +42,9 @@ function conflictPrompt(task: Task, note: string | undefined, prUrl: string | un
   // The card's status line has no full stop; a merge's note does.
   const sentence = /[.!?]$/.test(why) ? why : `${why}.`;
   const base = task.baseBranch ?? 'the base branch';
-  return `${sentence} Rebase this branch on ${base}, resolve the conflicts, run the checks, and commit. ${again}`;
+  const rebase = `Rebase this branch on ${base}, resolve the conflicts, run the checks, and commit.`;
+  const keepTimes = await keepTimesSentence(task.worktreePath, task.baseBranch);
+  return [sentence, rebase, keepTimes, again].filter(Boolean).join(' ');
 }
 
 /** Why an approved merge whose checks passed still waits, beside the status. */
@@ -151,9 +158,9 @@ export function FinishRequestCard(props: { task: Task }) {
     if (!agentId) return;
     // The conflict's own words: a note from a merge that failed for another reason misleads.
     const why = runtime().conflicts ? runtime().note : view()?.text;
-    const prompt = conflictPrompt(props.task, why, mergePr()?.url);
     setAsking(true);
     try {
+      const prompt = await conflictPrompt(props.task, why, mergePr()?.url);
       await sendPrompt(props.task.id, agentId, prompt);
       showNotification(`Asked ${agentName()} to resolve the conflicts.`);
     } catch (err) {
