@@ -14,8 +14,7 @@ import { checkFinishConflicts, finishConflictsChecked } from '../store/finish-co
 import { clearFinishRequest } from '../store/finish-requests';
 import { refreshPrChecks } from '../store/github';
 import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
-import { canMergePrs } from '../store/pr-babysit';
-import { gaveUpOnFeedback } from '../store/pr-landing';
+import { reviewHold } from '../store/pr-landing';
 import { toldPrsReady } from '../store/task-prs';
 import { mergeFinishRequest } from './finish-request-merge';
 
@@ -60,7 +59,8 @@ function notifyReady(taskId: string, focused: boolean): void {
  * checks a local one for conflicts with its base and says when it has them,
  * tells the user when Merge unlocks, and merges by itself only when the user
  * approved (in the chat or with "Merge when ready") and the view allows it,
- * a PR once a later report confirms its green checks, then says how it ended.
+ * a PR once a later report confirms its green checks and no review holds it
+ * (see `reviewHold`), then says how it ended.
  * Requests known at startup do not notify. Also tells the user when Babysit
  * finds a task's PRs ready; while it is on, a request for them leaves that to it.
  */
@@ -173,19 +173,22 @@ export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () 
     if (view.conflicts) return notifyConflicts(taskId, view);
     if (view.kind !== 'ready') return;
     const request = finishRequest(taskId);
-    if (request?.userApproved && !view.needsClick) {
+    const task = store.tasks[taskId];
+    if (!request || !task) return;
+    // Asked again at the next tick.
+    const waitForReviews = () => void previous.set(taskId, 'waiting');
+    if (request.userApproved && !view.needsClick) {
       // The tick asks GitHub again once this green report is old enough to confirm.
       if (view.confirming) return noteFirstGreen(taskId);
+      if (reviewHold(task)) return waitForReviews();
       return void mergeUnattended(taskId);
     }
     // An arrival ready at once or an unlock notifies; a failed merge does not.
-    if (before === 'ready' || before === 'merging' || !request) return;
+    if (before === 'ready' || before === 'merging') return;
     if (notifiedFor.get(taskId) === request.requestedAt) return;
-    const task = store.tasks[taskId];
-    if (!task || toldPrsReady(task)) return;
-    // While Babysit is on, only it says so: it reads the reviews. Asked again at the next tick.
-    if (gaveUpOnFeedback(task) || (task.prBabysit && canMergePrs(task)))
-      return void previous.set(taskId, 'waiting');
+    // While Babysit is on, only it says so: it reads the reviews.
+    if (toldPrsReady(task)) return;
+    if (reviewHold(task)) return waitForReviews();
     notifiedFor.set(taskId, request.requestedAt);
     notifyReady(taskId, windowFocused());
   }

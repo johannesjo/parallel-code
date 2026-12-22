@@ -1,10 +1,21 @@
 import { createRoot } from 'solid-js';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { render } from 'solid-js/web';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
-import { setStore } from '../store/core';
+import type { PrReviewFeedback } from '../ipc/types';
+import { setStore, store } from '../store/core';
 import { finishConflictsChecked } from '../store/finish-conflicts';
 import { finishRequest, setFinishRuntime } from '../store/finish-request-state';
-import { setPrChecks, type PrChecksState } from '../store/pr-checks-state';
+import { startPrBabysitWatcher } from '../store/pr-babysit';
+import {
+  forgetTaskPrsDetected,
+  markTaskPrsDetected,
+  setPrChecks,
+  type PrChecksState,
+} from '../store/pr-checks-state';
+import { loadTrustedFeedback } from '../store/pr-follow-up';
+import type { Task } from '../store/types';
+import { FinishRequestCard } from './FinishRequestCard';
 import { startFinishRequestWatcher } from './finish-request-watcher';
 
 const mocks = vi.hoisted(() => ({
@@ -341,4 +352,123 @@ it('tells a user away from the window that the automatic merge went through', as
     }),
   );
   expect(mocks.showNotification).not.toHaveBeenCalled();
+});
+
+const NO_REVIEWS: PrReviewFeedback = { reviews: [], threads: [], truncated: false };
+const OPEN_REVIEWS: PrReviewFeedback = {
+  ...NO_REVIEWS,
+  reviews: [
+    { id: 'r1', author: 'ann', body: 'Rename it', state: 'CHANGES_REQUESTED', trusted: true },
+  ] as never,
+};
+// Room for Babysit's look every two minutes and the ticks that act on it.
+const NEXT_LOOK_MS = 2 * 60_000 + 30_000;
+
+/** An approved, green PR with Babysit on, which reads its reviews through `readReviews`.
+ *  Returns what confirms the green checks, so that only the reviews can hold the merge. */
+function startBabysat(readReviews: () => Promise<PrReviewFeedback>): () => void {
+  vi.useFakeTimers({ now: Date.parse('2026-12-04T10:00:00.000Z') });
+  mocks.invoke.mockImplementation(async (channel: string) => {
+    if (channel === IPC.GetPrReviewFeedback) return readReviews();
+    if (channel === IPC.GetPullRequestDetails) return { authoredByViewer: true };
+  });
+  markTaskPrsDetected('t1');
+  setPrChecks('t1', greenReport(['lint'], '2026-12-04T10:00:00.000Z'));
+  start(true, 'passed', PR_URL);
+  setStore('tasks', 't1', {
+    prBabysit: { attempts: 0 },
+    prFollowUp: { sentFeedback: [], rounds: 0 },
+  });
+  // As the real merge does first, so that it starts once.
+  mocks.mergeFinishRequest.mockImplementation(async (taskId: string) =>
+    setFinishRuntime(taskId, { merging: true }),
+  );
+  const stopBabysit = startPrBabysitWatcher();
+  onTestFinished(async () => {
+    stopBabysit();
+    forgetTaskPrsDetected();
+    mocks.mergeFinishRequest.mockReset();
+    // Without PRs nothing is open: what was read here must not carry over.
+    await loadTrustedFeedback({ id: 't1' } as Task);
+  });
+  return () => setPrChecks('t1', greenReport(['lint'], '2026-12-04T10:01:02.000Z'));
+}
+
+function showCard(): HTMLElement {
+  const host = document.body.appendChild(document.createElement('div'));
+  const unmount = render(() => <FinishRequestCard task={store.tasks.t1 as Task} />, host);
+  onTestFinished(() => {
+    unmount();
+    host.remove();
+  });
+  return host;
+}
+
+const status = (host: HTMLElement) => host.querySelector('.task-suggestion-title')?.textContent;
+
+it('holds an approved merge while trusted reviewers wait for something, then merges once', async () => {
+  let reviews = OPEN_REVIEWS;
+  const confirmGreen = startBabysat(async () => reviews);
+  await vi.advanceTimersByTimeAsync(NEXT_LOOK_MS);
+  confirmGreen();
+  await vi.advanceTimersByTimeAsync(2 * NEXT_LOOK_MS);
+  expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+
+  reviews = NO_REVIEWS;
+  await vi.advanceTimersByTimeAsync(3 * NEXT_LOOK_MS);
+  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', true]]);
+});
+
+it('holds an approved merge until the reviews were read', async () => {
+  let answer: (reviews: PrReviewFeedback) => void = () => {};
+  const confirmGreen = startBabysat(() => new Promise((resolve) => (answer = resolve)));
+  confirmGreen();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+  expect(status(showCard())).toBe('All checks passed · checking for open review comments first');
+  answer(NO_REVIEWS);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', true]]);
+});
+
+it('merges an approved pull request whose reviews can never be read', async () => {
+  // The backend gives up on an unanswered request to GitHub after 30 seconds.
+  const confirmGreen = startBabysat(
+    () => new Promise((_, reject) => setTimeout(() => reject(new Error('gh timed out')), 30_000)),
+  );
+  confirmGreen();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(NEXT_LOOK_MS);
+  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', true]]);
+});
+
+it('merges as soon as the checks are confirmed when Babysit is off, whatever reviewers wrote', async () => {
+  const confirmGreen = startBabysat(async () => OPEN_REVIEWS);
+  await vi.advanceTimersByTimeAsync(NEXT_LOOK_MS);
+  setStore('tasks', 't1', 'prBabysit', undefined);
+  confirmGreen();
+  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', true]]);
+});
+
+it('leaves an approved merge to the user once Babysit gave up on the reviews', async () => {
+  const confirmGreen = startBabysat(async () => OPEN_REVIEWS);
+  setStore('tasks', 't1', 'prBabysit', undefined);
+  setStore('tasks', 't1', 'prFollowUp', { sentFeedback: ['r1'], rounds: 3, gaveUpHeads: SHA });
+  confirmGreen();
+  await vi.advanceTimersByTimeAsync(NEXT_LOOK_MS);
+  expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+  expect(status(showCard())).toBe('All checks passed · reviews open, so Merge needs your click');
+});
+
+it('says that an approved merge waits for reviews, and still merges at once on a click', async () => {
+  const confirmGreen = startBabysat(async () => OPEN_REVIEWS);
+  await vi.advanceTimersByTimeAsync(NEXT_LOOK_MS);
+  confirmGreen();
+  const host = showCard();
+  expect(host.querySelector('.task-suggestion-label')?.textContent).toBe('Waiting to merge');
+  expect(status(host)).toBe('All checks passed · waiting until review comments are settled');
+  expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+  [...host.querySelectorAll('button')].find((b) => b.textContent === 'Merge')?.click();
+  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1']]);
 });

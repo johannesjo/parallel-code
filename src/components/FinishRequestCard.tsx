@@ -12,6 +12,7 @@ import { dismissFinishRequest, setFinishAutoMerge } from '../store/finish-reques
 import { setPendingAction } from '../store/focus';
 import { isLandedTaskState } from '../store/landing';
 import { showNotification } from '../store/notification';
+import { reviewHold } from '../store/pr-landing';
 import { taskPrUrl, taskPrs } from '../store/task-prs';
 import { isTaskWorking } from '../store/taskStatus';
 import { sendPrompt } from '../store/tasks';
@@ -38,6 +39,13 @@ function conflictPrompt(task: Task, note: string | undefined, prUrl: string | un
   const base = task.baseBranch ?? 'the base branch';
   return `${sentence} Rebase this branch on ${base}, resolve the conflicts, run the checks, and commit. ${again}`;
 }
+
+/** Why an approved merge whose checks passed still waits, beside the status. */
+const REVIEW_NOTES: Record<NonNullable<ReturnType<typeof reviewHold>>, string> = {
+  open: ' · waiting until review comments are settled',
+  'gave-up': ' · reviews open, so Merge needs your click',
+  unread: ' · checking for open review comments first',
+};
 
 /** The card's heading: where the request stands, so a blocked one never reads as ready. */
 const HEADINGS: Record<FinishView['kind'], string> = {
@@ -112,16 +120,24 @@ export function FinishRequestCard(props: { task: Task }) {
     if (needsDialog()) return 'Open Finish';
     return waiting() ? 'Merge when ready' : 'Merge';
   };
+  /** What reviewers hold an approved merge for; a click on Merge goes ahead regardless. */
+  const heldFor = () =>
+    request()?.userApproved && view()?.kind === 'ready' && !view()?.needsClick
+      ? reviewHold(props.task)
+      : undefined;
   // Close in length to each other, so the status line keeps its height as they swap.
   const approvalNote = () => {
     if (view()?.needsClick) return ' · no CI to wait for, so Merge needs your click';
+    const held = heldFor();
+    if (held) return REVIEW_NOTES[held];
     if (view()?.confirming) return ' · confirming before merging, as you asked';
     return ' · merges by itself once ready, as you asked';
   };
   // A stopped or queued merge leaves a note (which says which); the request's own state would read as ready.
   const heading = () => {
     if (reworking()) return 'Working again';
-    return runtime().note ? 'Not merged yet' : HEADINGS[view()?.kind ?? 'ready'];
+    if (runtime().note) return 'Not merged yet';
+    return HEADINGS[heldFor() === 'open' ? 'waiting' : (view()?.kind ?? 'ready')];
   };
   // Says what the Open Finish button leads to; a conflict's note and button already do.
   const next = () => (needsDialog() && !conflicted() && !reworking() ? (view()?.next ?? '') : '');
