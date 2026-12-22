@@ -137,11 +137,12 @@ export function createImageViewer(): ImageViewer {
         // A lightbox over everything (--z-top), popovers and dialogs it opened from included.
         zIndex={3000}
         width="96vw"
+        fullWindow
         // A stroke that slips onto the backdrop must not throw the drawing away.
         closeOnBackdrop={drafts().size === 0 && !message().trim()}
         panelStyle={{
-          height: '92dvh',
-          'max-height': '92dvh',
+          height: '92%',
+          'max-height': '92%',
           'box-sizing': 'border-box',
           padding: '0',
           overflow: 'hidden',

@@ -1,7 +1,8 @@
 import type { JSX } from 'solid-js';
-import { createSignal } from 'solid-js';
+import { batch, createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DialogsHiddenContext, ShownViewContext } from '../lib/dialog-stack';
 import { Dialog } from './Dialog';
 
 const disposers: (() => void)[] = [];
@@ -122,6 +123,131 @@ describe('Dialog backdrop', () => {
     press(overlay, 'click');
 
     expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('Dialog that fills the window', () => {
+  /** A viewer opened from a task's dialog, as the diff viewer is from Finish. */
+  function mountViewer(options: { holdsWork?: boolean } = {}) {
+    const [view, setView] = createSignal('tiles');
+    const [hidden, setHidden] = createSignal(false);
+    const [open, setOpen] = createSignal(true);
+    const onCloseBelow = vi.fn();
+    const onClose = vi.fn(() => setOpen(false));
+    const host = document.createElement('div');
+    document.body.append(host);
+    disposers.push(
+      render(
+        () => (
+          <ShownViewContext.Provider value={view}>
+            <DialogsHiddenContext.Provider value={hidden}>
+              <Dialog open={true} onClose={onCloseBelow}>
+                Finish
+              </Dialog>
+              <Dialog
+                open={open()}
+                fullWindow
+                closeOnBackdrop={!options.holdsWork}
+                onClose={onClose}
+              >
+                Changes
+              </Dialog>
+            </DialogsHiddenContext.Provider>
+          </ShownViewContext.Provider>
+        ),
+        host,
+      ),
+    );
+    return { setView, setHidden, setOpen, onClose, onCloseBelow };
+  }
+  const starts = () =>
+    [...document.querySelectorAll<HTMLElement>('.dialog-overlay')].map((o) => o.style.top);
+  const belowTitleBar = 'var(--full-window-top, 0px)';
+
+  it('leaves the title bar in reach, past the dialog it was opened from too', () => {
+    const { setOpen } = mountViewer();
+    expect(starts()).toEqual([belowTitleBar, belowTitleBar]);
+
+    // Alone again, a dialog's backdrop covers the whole window.
+    setOpen(false);
+    expect(starts()).toEqual(['0px']);
+  });
+
+  it('closes when the user goes to another view, and nothing else does', () => {
+    const { setView, onClose, onCloseBelow } = mountViewer();
+    setView('board');
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onCloseBelow).not.toHaveBeenCalled();
+  });
+
+  it('stays, unseen, while its task is in the background', () => {
+    const { setView, setHidden, onClose } = mountViewer();
+    batch(() => {
+      setView('another task');
+      setHidden(true);
+    });
+    setView('board');
+    batch(() => {
+      setView('tiles');
+      setHidden(false);
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    setView('board');
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('stays when closing it would throw work away', () => {
+    const { setView, onClose } = mountViewer({ holdsWork: true });
+    setView('board');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('closes for what the board opens from the title bar, not for the window buttons there', () => {
+    const { onClose } = mountViewer();
+    const titleBar = document.createElement('div');
+    titleBar.innerHTML =
+      '<div class="task-board-controls"><button>Add idea</button></div><button>Minimize</button>';
+    document.body.append(titleBar);
+    const [addIdea, minimize] = titleBar.querySelectorAll('button');
+
+    minimize.click();
+    expect(onClose).not.toHaveBeenCalled();
+    addIdea.click();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('lies over everything until a dialog such as Settings opens over it', () => {
+    const [settings, setSettings] = createSignal(false);
+    const host = document.createElement('div');
+    document.body.append(host);
+    disposers.push(
+      render(
+        () => (
+          <>
+            <Dialog open={settings()} zIndex={1100} onClose={vi.fn()}>
+              Settings
+            </Dialog>
+            <Dialog open={true} fullWindow zIndex={3000} onClose={vi.fn()}>
+              Image
+            </Dialog>
+          </>
+        ),
+        host,
+      ),
+    );
+    const layers = () =>
+      [...document.querySelectorAll<HTMLElement>('.dialog-overlay')].map((o) => [
+        o.textContent,
+        o.style.zIndex,
+      ]);
+    expect(layers()).toEqual([['Image', '3000']]);
+    setSettings(true);
+    expect(layers()).toEqual([
+      ['Settings', '1100'],
+      ['Image', 'var(--z-modal)'],
+    ]);
+    setSettings(false);
+    expect(layers()).toEqual([['Image', '3000']]);
   });
 });
 

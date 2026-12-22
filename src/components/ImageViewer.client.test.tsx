@@ -87,6 +87,14 @@ it('says why an image could not be shown, without the IPC wrapper', async () => 
   );
 });
 
+it('leaves the title bar in reach', () => {
+  mocks.invoke.mockReturnValue(new Promise(() => {}));
+  mount().show('/repo/a.png');
+  expect(document.querySelector<HTMLElement>('.dialog-overlay')?.style.top).toBe(
+    'var(--full-window-top, 0px)',
+  );
+});
+
 it('keeps the newest image when an older one finishes loading later', async () => {
   let finishFirst: (url: string) => void = () => {};
   mocks.invoke

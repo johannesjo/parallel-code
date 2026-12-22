@@ -75,6 +75,12 @@ it('closes on Escape from inside the page, and ignores what other windows post',
   expect(frame()).toBeNull();
 });
 
+it('leaves the title bar in reach', async () => {
+  viewHtmlPage('/work/app/recap.html');
+  const overlay = (await shownFrame()).closest<HTMLElement>('.dialog-overlay');
+  expect(overlay?.style.top).toBe('var(--full-window-top, 0px)');
+});
+
 it('says when the page tried to load from the internet, without moving the header', async () => {
   viewHtmlPage('/work/app/recap.html');
   const shown = await shownFrame();

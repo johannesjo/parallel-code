@@ -37,8 +37,13 @@ export function openLightbox(content: Element, label: string, returnFocusTo?: HT
   function dismiss() {
     overlay.remove();
     window.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('click', onOutsideClick, true);
     popDialog(LIGHTBOX_ID);
     returnFocusTo?.focus();
+  }
+  // Only the title bar lies outside it; what a click opens there would be behind it.
+  function onOutsideClick(e: MouseEvent) {
+    if (e.target instanceof Node && !overlay.contains(e.target)) dismiss();
   }
   // Capture phase, so the dialog underneath does not take the same Escape.
   function onKey(e: KeyboardEvent) {
@@ -52,7 +57,8 @@ export function openLightbox(content: Element, label: string, returnFocusTo?: HT
     if (e.target === overlay || e.target === body) dismiss();
   });
   window.addEventListener('keydown', onKey, true);
-  pushDialog(LIGHTBOX_ID);
+  document.addEventListener('click', onOutsideClick, true);
+  pushDialog(LIGHTBOX_ID, undefined, true);
   document.body.append(overlay);
   close.focus();
 }

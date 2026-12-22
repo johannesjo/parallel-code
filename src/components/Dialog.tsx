@@ -3,6 +3,7 @@ import {
   createEffect,
   createMemo,
   createUniqueId,
+  on,
   onCleanup,
   useContext,
   type JSX,
@@ -10,7 +11,14 @@ import {
 import { Portal } from 'solid-js/web';
 import { createFocusRestore } from '../lib/focus-restore';
 import { createFocusTrap } from '../lib/focus-trap';
-import { DialogsHiddenContext, isTopmost, popDialog, pushDialog } from '../lib/dialog-stack';
+import {
+  DialogsHiddenContext,
+  ShownViewContext,
+  isTopmost,
+  isUnderFullWindow,
+  popDialog,
+  pushDialog,
+} from '../lib/dialog-stack';
 import { theme } from '../lib/theme';
 
 interface DialogProps {
@@ -18,8 +26,14 @@ interface DialogProps {
   onClose: () => void;
   width?: string;
   zIndex?: number;
+  /**
+   * For a view that fills the window: it starts below the app's own title bar, so
+   * the window can still be moved and minimised, and closes once the user goes to
+   * another view from there. macOS has no such bar.
+   */
+  fullWindow?: boolean;
   panelStyle?: JSX.CSSProperties;
-  /** Overrides on the backdrop, e.g. a top inset that keeps the window chrome reachable. */
+  /** Overrides on the backdrop, e.g. a darker one for a dialog that is all there is to read. */
   overlayStyle?: JSX.CSSProperties;
   /** Element id whose text labels this dialog (sets aria-labelledby). */
   labelledBy?: string;
@@ -60,9 +74,33 @@ export function Dialog(props: DialogProps) {
   // topmost panel claims aria-modal.
   createEffect(() => {
     if (!props.open) return;
-    pushDialog(dialogId, hidden);
+    pushDialog(dialogId, hidden, props.fullWindow);
     onCleanup(() => popDialog(dialogId));
   });
+
+  // A view the user goes to from the title bar would stay hidden behind this one,
+  // yet its fields take the keyboard, and so would what the board's controls there
+  // open. So this one closes, as on a click beside it, unless it holds work.
+  const view = useContext(ShownViewContext);
+  const giveWay = () => {
+    if (props.closeOnBackdrop !== false) props.onClose();
+  };
+  createEffect(() => {
+    if (!props.fullWindow || !shown()) return;
+    createEffect(on(view, giveWay, { defer: true }));
+    const onClick = (e: MouseEvent) => {
+      if (e.target instanceof Element && e.target.closest('.task-board-controls')) giveWay();
+    };
+    document.addEventListener('click', onClick, true);
+    onCleanup(() => document.removeEventListener('click', onClick, true));
+  });
+
+  // A viewer may lie over everything, popovers included, but not over Settings
+  // opened from the title bar while it shows.
+  const layer = () =>
+    props.zIndex === undefined || (props.fullWindow && !isTopmost(dialogId))
+      ? 'var(--z-modal)'
+      : String(props.zIndex);
 
   // Hiding drops focus, so the field last focused gets it back on return.
   let lastFocused: HTMLElement | undefined;
@@ -142,11 +180,13 @@ export function Dialog(props: DialogProps) {
           style={{
             position: 'fixed',
             inset: '0',
+            top:
+              props.fullWindow || isUnderFullWindow(dialogId) ? 'var(--full-window-top, 0px)' : '0',
             display: hidden() ? 'none' : 'flex',
             'align-items': 'center',
             'justify-content': 'center',
             background: 'rgba(0,0,0,0.55)',
-            'z-index': props.zIndex === undefined ? 'var(--z-modal)' : String(props.zIndex),
+            'z-index': layer(),
             ...props.overlayStyle,
           }}
           // Shortcuts treat any visible .dialog-overlay as modal (see shortcuts.ts).

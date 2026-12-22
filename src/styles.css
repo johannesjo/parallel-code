@@ -5303,6 +5303,14 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
 }
 
 /* Frameless window chrome */
+
+/* Where a view that fills the window starts: below this bar, so the window can
+   still be moved, minimised and closed. macOS has no such bar, and the
+   Visualizations view covers it. */
+:root:has(.window-titlebar):not(:has(.viz-overlay)) {
+  --full-window-top: 34px;
+}
+
 .window-titlebar {
   height: 34px;
   min-height: 34px;

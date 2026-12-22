@@ -6,6 +6,7 @@ import { EditorView } from '@codemirror/view';
 import { undo } from '@codemirror/commands';
 import { IPC } from '../../electron/ipc/channels';
 import { applyBlockWrite } from '../lib/canvas-blocks';
+import { ShownViewContext } from '../lib/dialog-stack';
 import { invoke } from '../lib/ipc';
 import { openFileInEditor } from '../lib/shell';
 import {
@@ -156,23 +157,26 @@ function baseTask(canvasPath?: string): Task {
 function mount(canvasPath?: string, tour?: { onTakeTour: (path: string) => void }) {
   const [task, setTask] = createStore<Task>(baseTask(canvasPath));
   const [active, setActive] = createSignal(true);
+  const [view, setView] = createSignal('tiles');
   const container = document.createElement('div');
   document.body.append(container);
   disposers.push(
     render(
       () => (
-        <TaskCanvasPanel
-          task={task}
-          agentId="agent-1"
-          isActive={active()}
-          understanding={tour ? createUnderstandingTour() : undefined}
-          onTakeTour={tour?.onTakeTour}
-        />
+        <ShownViewContext.Provider value={view}>
+          <TaskCanvasPanel
+            task={task}
+            agentId="agent-1"
+            isActive={active()}
+            understanding={tour ? createUnderstandingTour() : undefined}
+            onTakeTour={tour?.onTakeTour}
+          />
+        </ShownViewContext.Provider>
       ),
       container,
     ),
   );
-  return { container, setTask, setActive };
+  return { container, setTask, setActive, setView };
 }
 
 function closeActiveCanvasTab(): void {
@@ -394,6 +398,22 @@ describe('TaskCanvasPanel', () => {
     // The panel stays mounted per task, so a left-behind fixed overlay would cover the
     // task the user switched to — and Escape no longer reaches it once focus moves away.
     expect(canvas?.dataset.fullscreen).toBe('false');
+  });
+
+  it('leaves the title bar in reach in fullscreen, and gives way to the view it leads to', async () => {
+    mockIpc();
+    const { container, setView } = mount('docs/design.md');
+    await editorLine(container, 'Keep state in one store.');
+    const canvas = container.querySelector<HTMLElement>('[data-testid="task-canvas"]');
+    container
+      .querySelector<HTMLButtonElement>('[title="Fill the window with this canvas"]')
+      ?.click();
+    expect(canvas?.dataset.fullscreen).toBe('true');
+    expect(canvas?.style.top).toBe('var(--full-window-top, 0px)');
+
+    setView('board');
+    expect(canvas?.dataset.fullscreen).toBe('false');
+    expect(canvas?.style.top).toBe('');
   });
 
   it('returns focus from the editor to the canvas with Escape without losing edits', async () => {

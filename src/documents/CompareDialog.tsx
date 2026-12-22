@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createUniqueId, type JSX } from 'solid-js';
 import { Dialog } from '../components/Dialog';
-import { isMac, windowChromeTopInset } from '../lib/platform';
+import { isMac } from '../lib/platform';
 import { closeDocumentCompare, documentStore, openDocumentCompare, reviewableRuns } from './store';
 import { closeTopCompareForm } from './workspace-ui';
 import { CompareView } from './CompareView';
@@ -51,7 +51,7 @@ export function CompareDialog() {
       onClose={dismiss}
       width="100%"
       panelStyle={PANEL}
-      overlayStyle={isMac ? undefined : { top: `${windowChromeTopInset}px` }}
+      fullWindow
       labelledBy={titleId}
     >
       <div ref={root} class="docws-compare-dialog" classList={{ 'is-mac': isMac }} tabIndex={-1}>

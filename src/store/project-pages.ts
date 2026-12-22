@@ -42,6 +42,22 @@ export function boardCoversWorkspace(): boolean {
 }
 
 /**
+ * Which view is on screen, as one value: it changes with every move to another
+ * task, page or view the title bar offers, and with nothing else.
+ */
+export function shownView(): string {
+  return JSON.stringify([
+    store.activeTaskId,
+    store.focusMode,
+    // On the board a new-task draft takes the place of the task beside it.
+    store.boardView && [store.kanbanProjectId, store.showNewTaskPanel],
+    store.githubIssuesProjectId,
+    store.libraryProjectId,
+    store.showVisualizations,
+  ]);
+}
+
+/**
  * Whether a document fills the window in focus mode: checking a document needs
  * full attention, so the sidebar steps aside and the document reads as a dialog.
  * Side panels and project pages keep their own layout.

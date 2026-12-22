@@ -89,9 +89,10 @@ function MarkdownViewerDialog(props: {
     <Dialog
       open={props.open}
       onClose={props.onClose}
-      width="100vw"
+      width="100%"
+      fullWindow
       panelStyle={{
-        height: '100vh',
+        height: '100%',
         'max-height': 'none',
         'max-width': 'none',
         'border-radius': '0',

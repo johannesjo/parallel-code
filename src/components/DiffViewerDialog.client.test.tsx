@@ -46,7 +46,9 @@ vi.mock('../store/store', async () => {
   };
 });
 vi.mock('./Dialog', () => ({
-  Dialog: (props: { children: JSX.Element }) => <div>{props.children}</div>,
+  Dialog: (props: { fullWindow?: boolean; children: JSX.Element }) => (
+    <div data-full-window={props.fullWindow}>{props.children}</div>
+  ),
 }));
 vi.mock('./ChangedFilesList', () => ({
   ChangedFilesList: (props: { filesOverride?: ChangedFile[] }) => (
@@ -279,6 +281,7 @@ it('does not show a duplicate tour control in the ordinary changes overlay', asy
   await vi.waitFor(() =>
     expect(host.querySelector('[data-testid="diff-target"]')?.textContent).toContain('new'),
   );
+  expect(host.querySelector('[data-full-window="true"]')).not.toBeNull();
   expect(host.querySelector('aside')?.style.width).toBe('300px');
   expect(host.textContent).not.toContain('Generate tour');
   expect(host.textContent).not.toContain('Start tour');

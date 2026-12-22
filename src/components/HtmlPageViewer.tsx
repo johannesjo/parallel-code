@@ -20,9 +20,10 @@ export function HtmlPageViewer() {
       // A lightbox over everything, like the image viewer: pages open from popovers and dialogs too.
       zIndex={3000}
       width="96vw"
+      fullWindow
       panelStyle={{
-        height: '92dvh',
-        'max-height': '92dvh',
+        height: '92%',
+        'max-height': '92%',
         'box-sizing': 'border-box',
         padding: '0',
         overflow: 'hidden',

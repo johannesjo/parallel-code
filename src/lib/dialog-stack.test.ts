@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { _resetForTests, isTopmost, popDialog, pushDialog, topDialog } from './dialog-stack';
+import {
+  _resetForTests,
+  isTopmost,
+  isUnderFullWindow,
+  popDialog,
+  pushDialog,
+  topDialog,
+} from './dialog-stack';
 
 afterEach(() => {
   _resetForTests();
@@ -66,6 +73,21 @@ describe('dialog-stack', () => {
     expect(isTopmost('absent')).toBe(false);
     pushDialog('a');
     expect(isTopmost('absent')).toBe(false);
+  });
+
+  it('knows which dialogs lie under one that fills the window, while it shows', () => {
+    let backgrounded = false;
+    pushDialog('finish');
+    pushDialog('viewer', () => backgrounded, true);
+    pushDialog('confirm');
+    expect(isUnderFullWindow('finish')).toBe(true);
+    expect(isUnderFullWindow('viewer')).toBe(false);
+    expect(isUnderFullWindow('confirm')).toBe(false);
+    backgrounded = true;
+    expect(isUnderFullWindow('finish')).toBe(false);
+    backgrounded = false;
+    popDialog('viewer');
+    expect(isUnderFullWindow('finish')).toBe(false);
   });
 
   it('topDialog is null when empty', () => {

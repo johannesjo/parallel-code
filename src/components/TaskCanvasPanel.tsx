@@ -4,8 +4,10 @@ import {
   createEffect,
   createSignal,
   lazy,
+  on,
   onCleanup,
   onMount,
+  useContext,
   type JSX,
 } from 'solid-js';
 import {
@@ -25,6 +27,7 @@ import {
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import { canvasTabKey, tabFromKey } from '../lib/canvas-tabs';
+import { ShownViewContext } from '../lib/dialog-stack';
 import { isTourFilePath } from '../lib/tour-file';
 import { useFocusRegistration } from '../lib/focus-registration';
 import { openFileInEditor } from '../lib/shell';
@@ -88,11 +91,13 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
   const [confirmClose, setConfirmClose] = createSignal<string | null | false>(false);
   const [fullscreen, setFullscreen] = createSignal(false);
   // Fullscreen is a fixed, viewport-filling overlay, and this panel stays mounted per task.
-  // Left set, a background task's canvas would cover the task the user switched to, and its
-  // Escape handler is scoped to panelRef, so it no longer fires once focus has moved away.
-  createEffect(() => {
-    if (!props.isActive) setFullscreen(false);
-  });
+  // Left set, it would cover the task or view the user switched to, and its Escape handler
+  // is scoped to panelRef, so it no longer fires once focus has moved away.
+  createEffect(
+    on([() => props.isActive, useContext(ShownViewContext)], () => setFullscreen(false), {
+      defer: true,
+    }),
+  );
 
   /** Enters fullscreen from a control that unmounts itself in the act.
    *  Focus would land on the document body, out of reach of the Escape
@@ -261,12 +266,13 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
       on:keydown={handleEditorFocusKey}
       onContextMenu={openDocumentContextMenu}
       style={{
-        height: fullscreen() ? '100vh' : '100%',
-        width: fullscreen() ? '100vw' : undefined,
+        height: fullscreen() ? undefined : '100%',
         display: 'flex',
         'flex-direction': 'column',
         position: fullscreen() ? 'fixed' : 'relative',
         inset: fullscreen() ? '0' : undefined,
+        // Below the app's own title bar, as a full-window dialog is.
+        top: fullscreen() ? 'var(--full-window-top, 0px)' : undefined,
         'z-index': fullscreen() ? '1400' : undefined,
         'border-left': `1px solid ${theme.border}`,
         background: theme.taskPanelBg,

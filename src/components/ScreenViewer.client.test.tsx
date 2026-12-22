@@ -114,6 +114,13 @@ describe('ScreenViewer', () => {
     disposeSettings();
   });
 
+  it('leaves the title bar in reach', () => {
+    mount(0);
+    expect(document.querySelector<HTMLElement>('.dialog-overlay')?.style.top).toBe(
+      'var(--full-window-top, 0px)',
+    );
+  });
+
   it('closes on Escape', () => {
     const { index } = mount(1);
     press('Escape');

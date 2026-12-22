@@ -14,16 +14,28 @@ import { createContext, createSignal } from 'solid-js';
  */
 export const DialogsHiddenContext = createContext<() => boolean>(() => false);
 
+/**
+ * Which view the user is on, as one value that changes when they go to another.
+ * A dialog that fills the window leaves the title bar in reach, and with it the
+ * other views. The phone provides none: it has no title bar.
+ */
+export const ShownViewContext = createContext<() => string>(() => '');
+
 interface StackEntry {
   id: string;
   hidden: () => boolean;
+  fullWindow: boolean;
 }
 
 const [stack, setStack] = createSignal<readonly StackEntry[]>([]);
 const never = () => false;
 
-export function pushDialog(id: string, hidden: () => boolean = never): void {
-  setStack((s) => (s.some((e) => e.id === id) ? s : [...s, { id, hidden }]));
+export function pushDialog(
+  id: string,
+  hidden: () => boolean = never,
+  fullWindow: boolean = false,
+): void {
+  setStack((s) => (s.some((e) => e.id === id) ? s : [...s, { id, hidden, fullWindow }]));
 }
 
 export function popDialog(id: string): void {
@@ -47,6 +59,13 @@ export function isUnderAnotherDialog(el: Element | undefined): boolean {
 
 export function isTopmost(id: string): boolean {
   return topDialog() === id;
+}
+
+/** True while a dialog that fills the window is open over this one. */
+export function isUnderFullWindow(id: string): boolean {
+  const s = stack();
+  const at = s.findIndex((e) => e.id === id);
+  return at >= 0 && s.slice(at + 1).some((e) => e.fullWindow && !e.hidden());
 }
 
 /** For tests: empty the stack. Not exported to consumers under normal use. */
