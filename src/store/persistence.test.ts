@@ -2503,6 +2503,44 @@ describe('projects section collapsed persistence', () => {
   });
 });
 
+describe('workspace tools collapsed persistence', () => {
+  it('defaults to expanded when not in saved state', async () => {
+    setStore('workspaceToolsCollapsed', true);
+    mockInvoke.mockResolvedValueOnce(basePayload());
+
+    await loadState();
+
+    expect(store.workspaceToolsCollapsed).toBe(false);
+  });
+
+  it('restores the collapsed state', async () => {
+    mockInvoke.mockResolvedValueOnce(basePayload({ workspaceToolsCollapsed: true }));
+
+    await loadState();
+
+    expect(store.workspaceToolsCollapsed).toBe(true);
+  });
+
+  it('ignores a non-boolean value', async () => {
+    setStore('workspaceToolsCollapsed', true);
+    mockInvoke.mockResolvedValueOnce(basePayload({ workspaceToolsCollapsed: 'yes' }));
+
+    await loadState();
+
+    expect(store.workspaceToolsCollapsed).toBe(false);
+  });
+
+  it('persists the collapsed flag through saveState', async () => {
+    setStore('workspaceToolsCollapsed', true);
+    mockInvoke.mockResolvedValueOnce(undefined);
+
+    await saveState();
+
+    const saved = JSON.parse(mockInvoke.mock.calls[0][1].json);
+    expect(saved.workspaceToolsCollapsed).toBe(true);
+  });
+});
+
 describe('project task group collapsed persistence', () => {
   it('restores boolean state and rejects malformed values', async () => {
     mockInvoke.mockResolvedValueOnce(

@@ -4,6 +4,7 @@ import {
   getMergedTasksTodayCount,
   toggleHelpDialog,
   openThinkingSpace,
+  setWorkspaceToolsCollapsed,
   hasAnyCoordinatorTask,
   startMCPStatusPolling,
   stopMCPStatusPolling,
@@ -14,7 +15,7 @@ import { theme } from '../lib/theme';
 import { alt, mod } from '../lib/platform';
 import { ContributeDialog } from './ContributeDialog';
 import { FeatureHint } from './FeatureHint';
-import { GitPullRequestIcon, IdeaIcon, KeyboardIcon, PhoneIcon } from './icons';
+import { ChevronDownAltIcon, GitPullRequestIcon, IdeaIcon, KeyboardIcon, PhoneIcon } from './icons';
 
 const REPO_URL = 'https://github.com/johannesjo/parallel-code';
 /** Merges in a day that show the app is earning its keep, so asking for a star is fair. */
@@ -65,60 +66,91 @@ export function SidebarFooter(props: { onConnectPhone: () => void }) {
       </Show>
 
       <div class="sidebar-footer-tools">
-        <h2 class="sidebar-footer-heading">Workspace</h2>
-        <div class="sidebar-footer-actions">
+        <h2 class="sidebar-footer-heading">
           <button
-            onClick={() => props.onConnectPhone()}
-            title={
-              phoneConnected()
-                ? 'Phone connected: manage remote access'
-                : 'Connect a phone for remote access'
-            }
             type="button"
-            class="sidebar-footer-action"
-            aria-label={
-              phoneConnected() ? 'Phone connected: manage remote access' : 'Connect phone'
+            class="projects-toggle sidebar-footer-toggle"
+            onClick={() => setWorkspaceToolsCollapsed(!store.workspaceToolsCollapsed)}
+            aria-expanded={!store.workspaceToolsCollapsed}
+            aria-controls="sidebar-workspace-tools"
+            title={
+              store.workspaceToolsCollapsed ? 'Expand workspace tools' : 'Collapse workspace tools'
             }
           >
-            <PhoneIcon size={14} />
-            <span>Phone access</span>
-            <Show when={phoneConnected()}>
-              <span class="sidebar-footer-connected-dot" aria-hidden="true" />
+            <ChevronDownAltIcon size={16} />
+            <span>Workspace</span>
+            {/* The Phone access row shows this while it is in view. */}
+            <Show when={store.workspaceToolsCollapsed && phoneConnected()}>
+              <span
+                class="sidebar-footer-connected-dot"
+                role="img"
+                aria-label="Phone connected"
+                title="Phone connected"
+              />
             </Show>
           </button>
-          <button
-            onClick={() => openThinkingSpace('list')}
-            title={`Thinking tours: write an idea out card by card (${mod}+Shift+K for a new one)`}
-            type="button"
-            class="sidebar-footer-action"
-          >
-            <IdeaIcon size={14} />
-            Thinking
-          </button>
-          <button
-            onClick={() => setShowContribute(true)}
-            title="Contribute to Parallel Code: pick an upstream issue and work on it as a task"
-            type="button"
-            class="sidebar-footer-action"
-          >
-            <GitPullRequestIcon size={14} />
-            Contribute
-          </button>
+        </h2>
+        <div
+          class="projects-collapser"
+          classList={{ 'is-collapsed': store.workspaceToolsCollapsed }}
+          inert={store.workspaceToolsCollapsed}
+        >
+          <div class="projects-clip">
+            <div id="sidebar-workspace-tools" class="sidebar-footer-actions">
+              <button
+                onClick={() => props.onConnectPhone()}
+                title={
+                  phoneConnected()
+                    ? 'Phone connected: manage remote access'
+                    : 'Connect a phone for remote access'
+                }
+                type="button"
+                class="sidebar-footer-action"
+                aria-label={
+                  phoneConnected() ? 'Phone connected: manage remote access' : 'Connect phone'
+                }
+              >
+                <PhoneIcon size={14} />
+                <span>Phone access</span>
+                <Show when={phoneConnected()}>
+                  <span class="sidebar-footer-connected-dot" aria-hidden="true" />
+                </Show>
+              </button>
+              <button
+                onClick={() => openThinkingSpace('list')}
+                title={`Thinking tours: write an idea out card by card (${mod}+Shift+K for a new one)`}
+                type="button"
+                class="sidebar-footer-action"
+              >
+                <IdeaIcon size={14} />
+                Thinking
+              </button>
+              <button
+                onClick={() => setShowContribute(true)}
+                title="Contribute to Parallel Code: pick an upstream issue and work on it as a task"
+                type="button"
+                class="sidebar-footer-action"
+              >
+                <GitPullRequestIcon size={14} />
+                Contribute
+              </button>
 
-          <Show when={store.showSidebarTips}>
-            <button
-              type="button"
-              class="sidebar-footer-action sidebar-footer-shortcuts"
-              onClick={() => toggleHelpDialog(true)}
-              title={`Keyboard shortcuts (${mod}+/). Switch panels with ${alt}+Arrows.`}
-            >
-              <span class="sidebar-footer-action-label">
-                <KeyboardIcon size={14} />
-                Shortcuts
-              </span>
-              <kbd>{mod} /</kbd>
-            </button>
-          </Show>
+              <Show when={store.showSidebarTips}>
+                <button
+                  type="button"
+                  class="sidebar-footer-action sidebar-footer-shortcuts"
+                  onClick={() => toggleHelpDialog(true)}
+                  title={`Keyboard shortcuts (${mod}+/). Switch panels with ${alt}+Arrows.`}
+                >
+                  <span class="sidebar-footer-action-label">
+                    <KeyboardIcon size={14} />
+                    Shortcuts
+                  </span>
+                  <kbd>{mod} /</kbd>
+                </button>
+              </Show>
+            </div>
+          </div>
         </div>
       </div>
 

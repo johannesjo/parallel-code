@@ -221,6 +221,10 @@ export function setSidebarNeedsInputFirst(enabled: boolean): void {
   setStore('sidebarNeedsInputFirst', enabled);
 }
 
+export function setWorkspaceToolsCollapsed(collapsed: boolean): void {
+  setStore('workspaceToolsCollapsed', collapsed);
+}
+
 export function setProjectsCollapsed(collapsed: boolean): void {
   batch(() => {
     setStore('projectsCollapsed', collapsed);

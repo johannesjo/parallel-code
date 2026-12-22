@@ -827,6 +827,7 @@ export interface PersistedState {
   showUsageAsUsed?: boolean;
   sidebarNeedsInputFirst?: boolean;
   projectsCollapsed?: boolean;
+  workspaceToolsCollapsed?: boolean;
   desktopNotificationsEnabled?: boolean;
   keepCommitTimes?: boolean;
   inactiveColumnOpacity?: number;
@@ -1032,6 +1033,8 @@ export interface AppStore {
   /** Session-only project filter for task navigation and panels. */
   taskProjectFilter: string | null;
   projectsCollapsed: boolean;
+  /** Folds the tools under the sidebar's Workspace heading. */
+  workspaceToolsCollapsed: boolean;
   desktopNotificationsEnabled: boolean;
   /** Merging a task, or updating it from its base, keeps its commits' own times. */
   keepCommitTimes: boolean;

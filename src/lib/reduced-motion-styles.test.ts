@@ -39,6 +39,8 @@ describe('main stylesheet reduced-motion styles', () => {
     const block = rawBlock.replace(/\/\*[\s\S]*?\*\//g, '');
 
     expectRule(block, ['.projects-collapser'], /transition:\s*none\s*;/);
+    // Every folding heading's chevron: Projects, a project's tasks, archived sub-tasks, Workspace.
+    expectRule(block, ['.projects-toggle > svg'], /transition:\s*none\s*;/);
     expectRule(
       block,
       [
