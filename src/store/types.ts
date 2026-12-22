@@ -341,6 +341,8 @@ export interface Agent {
   /** The session generation that `/remote-control` was sent to; a restart ends Remote Control. */
   remoteControlGeneration?: number;
   spawnDelayMs?: number;
+  /** False while the next launch must replace a process that may still run (see
+   *  markAgentLaunched); otherwise a mount attaches to the agent's live session. */
   attachExisting?: boolean;
 }
 

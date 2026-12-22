@@ -41,7 +41,7 @@ import {
   noteAgentTerminalInput,
 } from '../store/store';
 import { getAgentHookStatus } from '../store/agentHookStatus';
-import { setAgentCanvasTools } from '../store/agents';
+import { markAgentLaunched, setAgentCanvasTools } from '../store/agents';
 import { markAgentBusy } from '../store/taskStatus';
 import { clearTerminalInputPendingFromQuestion } from '../store/tasks';
 import { isLandedTaskState } from '../store/landing';
@@ -525,6 +525,7 @@ export function TerminalView(props: TerminalViewProps) {
     const agentId = props.agentId;
     const initialFontSize = props.fontSize ?? 13;
     const attachExisting = props.attachExisting ?? true;
+    const generation = store.agents[agentId]?.generation;
     const preserveSessionOnCleanup = props.preserveSessionOnCleanup === true;
     let ptyDetachedByLanding = false;
     // Set once the PTY reports exit or never spawned; the backend no longer
@@ -1429,6 +1430,8 @@ export function TerminalView(props: TerminalViewProps) {
       })
         // eslint-disable-next-line solid/reactivity -- promise callbacks are not reactive contexts
         .then((result) => {
+          // Also when this view is gone: the session it started lives on for the next one.
+          markAgentLaunched(agentId, generation);
           if (spawnDisposed) return;
           ptyReady = true;
           setAgentCanvasTools(agentId, result?.canvasTools === true);

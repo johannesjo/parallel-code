@@ -116,16 +116,17 @@ describe('ensureDocumentAgentTask', () => {
 });
 
 describe('rearmDocumentAgents', () => {
-  it('attaches to a live session again after a restart cleared the flag', () => {
+  it('leaves a running agent to attach, or to be replaced when a restart asked for that', () => {
     install('codex');
     const task = ensureDocumentAgentTask(project);
     const id = task?.id ?? '';
-    setStore('agents', id, 'attachExisting', false);
 
     rearmDocumentAgents(store.tasks[id] as Task);
+    expect(store.agents[id]).toMatchObject({ attachExisting: true, status: 'running' });
 
-    expect(store.agents[id]?.attachExisting).toBe(true);
-    expect(store.agents[id]?.status).toBe('running');
+    setStore('agents', id, 'attachExisting', false);
+    rearmDocumentAgents(store.tasks[id] as Task);
+    expect(store.agents[id]).toMatchObject({ attachExisting: false, status: 'running' });
   });
 
   it('resets an agent that exited, since the mount spawns it afresh', () => {

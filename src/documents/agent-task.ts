@@ -77,18 +77,16 @@ export function ensureHiddenAgentTask(
 const mountedAgents = new WeakSet<object>();
 
 /**
- * Readies the task's agents for a terminal about to mount. A live session is
- * attached to again: restart and switch clear the flag for the one spawn that
- * replaces a session, and the next mount must not spawn a second time. A
- * session that exited is resumed by the mount, so its record is reset
- * the way a restart resets it, or the exit badge would sit over a live agent.
+ * Readies the task's agents for a terminal about to mount, which attaches to a
+ * live session. A session that exited is resumed by the mount, so its record
+ * is reset the way a restart resets it, or the exit badge would sit over a
+ * live agent.
  */
 export function rearmDocumentAgents(task: Task): void {
   for (const id of task.agentIds) {
     const agent = store.agents[id];
     if (!agent) continue;
     if (agent.status === 'exited') restartAgent(id, true);
-    else setStore('agents', id, 'attachExisting', true);
     // The process starts with its terminal's first mount, which can come long
     // after the task was created: until it has booted it is not idle, so a
     // prompt sent meanwhile waits instead of being typed into a starting CLI.
