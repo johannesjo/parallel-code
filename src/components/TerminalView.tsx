@@ -549,6 +549,10 @@ export function TerminalView(props: TerminalViewProps) {
       fontFamily: getTerminalFontFamily(store.terminalFont),
       screenReaderMode: store.terminalScreenReaderMode,
       theme: activeTerminalTheme(),
+      // Programs pick colours for backgrounds they don't know. xterm lightens or
+      // darkens only text that falls below this against its own cell. Without
+      // WebGL it also turns reversed text grey, down to this ratio.
+      minimumContrastRatio: 4.5,
       allowProposedApi: true,
       // TUIs that capture the mouse (Claude Code's fullscreen mode) keep their
       // own selection, so Cmd+C and Edit > Copy find nothing in xterm. Shift+drag
