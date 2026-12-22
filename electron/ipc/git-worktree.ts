@@ -7,6 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { exec, execFileSync, MAX_BUFFER } from './git-exec.js';
 import { WORKTREES_FOLDER, forgetSandboxedWorktree } from './sandboxed-worktrees.js';
+import { PLANS_ONLY_SETTINGS } from './plans.js';
 import { detectRepoLockKey, findLocalBranchPrefixConflict } from './git-diff-base.js';
 import {
   appendGitInfoExcludeBlockAtPath,
@@ -563,9 +564,18 @@ async function seedClaudeSandboxFiles(
   syncClaudeSettingsExcludes(worktreePath, root);
 }
 
+/** The app adds its plans folder to settings.local.json only; in settings.json it is the user's. */
+function isAppWrittenSettings(file: string, content: string): boolean {
+  return (
+    content === CLAUDE_SETTINGS_PLACEHOLDER ||
+    (file === 'settings.local.json' && content === PLANS_ONLY_SETTINGS)
+  );
+}
+
 /**
  * Keep the seeded `.claude/` settings placeholders out of `git status` and
- * `git add -A`, but only while they still hold the placeholder `{}`. A
+ * `git add -A`, but only while they still hold the placeholder `{}` or
+ * nothing but the plans folder the app itself set there. A
  * settings file with real content — written by the user, the agent, or
  * seeded from the source checkout — gets its exclude entry removed so it
  * surfaces like any other change instead of needing `git add -f` for no
@@ -629,7 +639,7 @@ function syncClaudeSettingsExcludes(worktreePath: string, repoRoot: string | nul
     for (const root of checkoutRoots) {
       try {
         if (
-          fs.readFileSync(path.join(root, '.claude', file), 'utf8') !== CLAUDE_SETTINGS_PLACEHOLDER
+          !isAppWrittenSettings(file, fs.readFileSync(path.join(root, '.claude', file), 'utf8'))
         ) {
           allPlaceholder = false;
           break;
