@@ -39,7 +39,8 @@ export interface SlotDefinition {
 
 export type ItemSeverity = 'info' | 'warn' | 'block';
 export type ChecklistState = 'done' | 'current' | 'todo';
-export type StatusState = 'ok' | 'warn' | 'fail' | 'running' | 'unknown';
+/** `info` is a plain fact, neither good nor bad; `unknown` is one that could not be found out. */
+export type StatusState = 'ok' | 'info' | 'warn' | 'fail' | 'running' | 'unknown';
 
 export interface CardItem {
   text: string;
@@ -118,7 +119,7 @@ export const SLOT_LIMITS = {
 
 const SEVERITIES: readonly ItemSeverity[] = ['info', 'warn', 'block'];
 const CHECKLIST_STATES: readonly ChecklistState[] = ['done', 'current', 'todo'];
-const STATUS_STATES: readonly StatusState[] = ['ok', 'warn', 'fail', 'running', 'unknown'];
+const STATUS_STATES: readonly StatusState[] = ['ok', 'info', 'warn', 'fail', 'running', 'unknown'];
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
