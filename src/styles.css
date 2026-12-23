@@ -8539,7 +8539,7 @@ html[data-look^='clean'] .dialog-footer .btn-secondary:not(:hover) {
 }
 
 /* The room for the fade comes out of the gap below. */
-html[data-look^='clean'] .dialog-panel > [data-dialog-scroll] {
+html[data-look^='clean'] :is(.dialog-panel, .settings-body) > [data-dialog-scroll] {
   margin-bottom: -16px !important;
 }
 
@@ -8556,13 +8556,29 @@ html[data-look^='clean'] .dialog-panel > [role='tabpanel'] {
   margin-inline: -4px;
 }
 
-html[data-look^='clean'] .settings-card {
-  padding: 0 !important;
-  background: none !important;
+/* Settings keeps its list of pages beside the open one, so only their outer
+   edges reach out: a page's groups by the padding of its rows. */
+html[data-look^='clean'] .settings-body > .dialog-tabs {
+  margin-inline: -14px 10px;
+}
+
+html[data-look^='clean'] .settings-page {
+  margin-inline: -10px -18px;
+  padding-inline: 14px;
+}
+
+html[data-look^='clean'] .settings-group {
+  margin-inline: -14px;
+  border: 0;
+  background: none;
+}
+
+html[data-look^='clean'] .settings-row {
+  border-radius: var(--radius-sm);
 }
 
 html[data-look^='clean']
-  .settings-card
+  .settings-group
   :is(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea) {
   background-color: var(--bg-input) !important;
 }

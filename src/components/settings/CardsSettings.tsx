@@ -2,7 +2,6 @@ import { For, Show, createSignal } from 'solid-js';
 import { BRIEF_MODELS, type BriefModelId } from '../../../electron/shared/task-name-model';
 import { sourceLabel, triggerLabel } from '../../lib/card-display';
 import { cardKind, pinnableSlots, type CardDefinition } from '../../lib/cards';
-import { theme } from '../../lib/theme';
 import { ConfirmDialog } from '../ConfirmDialog';
 import {
   store,
@@ -18,7 +17,14 @@ import {
 import { CardBarPins } from './cards/CardBarPins';
 import { CardEditor } from './cards/CardEditor';
 import { NewCardDialog } from './cards/NewCardDialog';
-import { ModelSelect, SettingsCheckboxRow, SettingsSection } from './settings-ui';
+import {
+  SettingsCheckboxRow,
+  SettingsGroup,
+  SettingsNote,
+  SettingsSection,
+  SettingsSelect,
+  modelOptions,
+} from './settings-ui';
 import './cards-settings.css';
 
 function callsNote(): string {
@@ -198,20 +204,27 @@ export function CardsSettings() {
   const [removing, setRemoving] = createSignal<CardDefinition>();
   return (
     <>
-      <SettingsCheckboxRow
-        label="Show cards"
-        checked={store.showCards}
-        onChange={setShowCards}
-        description="A line in each task header with what your cards say. Click it for all cards."
-      />
-      <ModelSelect
-        label="Default AI model"
-        value={store.briefModel}
-        choices={BRIEF_MODELS}
-        onChange={(id) => setBriefModel(id as BriefModelId)}
-        hint={callsNote()}
-      />
-      <SettingsSection title="Cards">
+      <SettingsSection
+        title="Cards"
+        description="Small panels of facts about a task, such as its diff size or what an AI model says about it."
+      >
+        <SettingsGroup>
+          <SettingsCheckboxRow
+            label="Show cards"
+            checked={store.showCards}
+            onChange={setShowCards}
+            description="A line in each task header with what your cards say. Click it for all cards."
+          />
+          <SettingsSelect
+            label="Default AI model"
+            value={store.briefModel}
+            options={modelOptions(BRIEF_MODELS)}
+            onChange={(id) => setBriefModel(id as BriefModelId)}
+            description={callsNote()}
+          />
+        </SettingsGroup>
+      </SettingsSection>
+      <SettingsSection title="Your cards">
         <ul
           class="cards-list"
           aria-label="Cards"
@@ -235,10 +248,10 @@ export function CardsSettings() {
         <button type="button" class="btn-secondary cards-new" onClick={() => setPicking(true)}>
           Add card
         </button>
-        <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
+        <SettingsNote>
           Drag to reorder. The popover and the card line use this order.
           {store.showCards ? '' : ' Cards are hidden while Show cards is off.'}
-        </span>
+        </SettingsNote>
       </SettingsSection>
       <Show when={picking()}>
         <NewCardDialog

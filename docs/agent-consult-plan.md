@@ -124,7 +124,7 @@ A small queue of its own in the consult service, not peer messages:
   - A running row has the `statusPulse` working indicator and **Cancel**. An answered row has **View**.
   - A failed row shows its reason in the error colour. Everything else stays neutral, per `AGENTS.md`.
 - **No attention entry.** The caller handles the answer, and the user sees the strip.
-- **Setting:** Settings › Agents › **Let agents consult other agents**, off by default.
+- **Setting:** Settings › Orchestration › **Let agents consult other agents**, off by default.
   - The description says that a consult runs on this computer with your logins.
   - It says that Codex consults can read any file you can, because Codex's shell can't be turned off; they can't write or reach the network.
   - It says that open sessions need a restart and resume to get the tools.
