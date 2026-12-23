@@ -126,10 +126,11 @@ export function AppearanceSettings() {
             label="Inactive column opacity"
             description="Fades the tasks you are not working in. At 100% nothing is dimmed."
           >
-            {(id) => (
+            {(id, descriptionId) => (
               <div class="settings-controls">
                 <input
                   id={id}
+                  aria-describedby={descriptionId}
                   type="range"
                   min="10"
                   max="100"

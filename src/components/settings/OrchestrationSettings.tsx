@@ -103,7 +103,7 @@ export function OrchestrationSettings() {
             disabled={!store.mcpOrchestrationEnabled || crossProject.saving()}
             error={crossProject.error()}
             onChange={crossProject.change}
-            description="Top-level worktree agents can read the output and diffs of such tasks in your other projects, but not prompt or change them. You are asked once per project and agent session. Turning this off revokes every approval at once. Needs agent orchestration."
+            description="Agents in top-level worktree tasks can see such tasks in your other projects. You are asked, once per project and agent session, before they read the output or diffs. They cannot prompt or change these tasks. Turning this off revokes every approval at once. Needs agent orchestration."
           />
         </SettingsGroup>
         <SettingsNote>
@@ -122,8 +122,8 @@ export function OrchestrationSettings() {
         </SettingsGroup>
         <SettingsNote>
           Works without orchestration. Each consult stops after 15 minutes. Not available in Docker
-          tasks, or for Codex on Windows. Restart and resume open agent sessions to give them the
-          consult tools.
+          tasks, and Codex can't be consulted on Windows yet. Restart and resume open agent sessions
+          to give them the consult tools.
         </SettingsNote>
       </SettingsSection>
     </>

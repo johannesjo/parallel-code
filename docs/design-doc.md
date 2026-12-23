@@ -6,7 +6,7 @@ Latest product direction: users should orchestrate from their current agent term
 
 ## MCP settings
 
-Settings has a dedicated **MCP** tab containing **Allow agents to orchestrate tasks** and the automatic child-update delay. There is no Coordinator mode setting or new-task preset. The global orchestration switch defaults on and is the sole creation enable control. Fresh eligible ordinary sessions expose `create_task` without a separate project opt-in. The old project creation flag is retired; existing saved values do not override this switch. Project-level peer-access permissions still apply.
+Settings has a dedicated **Orchestration** page containing **Allow agents to orchestrate tasks** and the automatic child-update delay. There is no Coordinator mode setting or new-task preset. The global orchestration switch defaults on and is the sole creation enable control. Fresh eligible ordinary sessions expose `create_task` without a separate project opt-in. The old project creation flag is retired; existing saved values do not override this switch. Project-level peer-access permissions still apply.
 
 Turning orchestration off immediately denies further agent orchestration requests, including requests from already-running ordinary and legacy coordinator sessions. It cancels pending launches, discards queued automated prompts, closes unhandled peer messages, and holds coordinator result notifications for review. Re-enabling does not replay discarded prompts or canceled launches. A terminal paste already started cannot be undone; its delayed Enter is suppressed. Git operations already issued may finish.
 

@@ -27,7 +27,7 @@ const PROVIDER_HINTS: Record<AskCodeProvider, string> = {
   claude: 'Runs the claude CLI. Requires Claude Code to be installed.',
   codex: 'Runs the codex CLI in its read-only sandbox. Requires Codex to be installed.',
   minimax:
-    'Sends text to the global MiniMax API, up to 50,000 characters per question. It cannot read your files.',
+    'Sends the selected code, or the diff, file or document a tour is about, to the global MiniMax API. Questions are limited to 50,000 characters.',
 };
 
 const plain = (model: string): SettingsOption => ({ value: model, label: model });

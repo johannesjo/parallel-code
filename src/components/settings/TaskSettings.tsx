@@ -95,7 +95,11 @@ export function TaskSettings() {
             description="Runs apart from the task's agent, so no agent rates its own work."
             disabled={!store.finishReview}
           >
-            <fieldset class="settings-controls" disabled={!store.finishReview}>
+            <fieldset
+              class="settings-controls"
+              aria-label="Reviewer model"
+              disabled={!store.finishReview}
+            >
               <ReviewModelFields
                 value={withReviewEffort(store.reviewModel)}
                 onChange={(change) => setReviewModel({ ...store.reviewModel, ...change })}
@@ -109,9 +113,10 @@ export function TaskSettings() {
             description="Optional notes for the reviewer, such as what matters in your codebase."
             disabled={!store.finishReview}
           >
-            {(id) => (
+            {(id, descriptionId) => (
               <textarea
                 id={id}
+                aria-describedby={descriptionId}
                 rows={3}
                 value={store.reviewGuidance}
                 disabled={!store.finishReview}

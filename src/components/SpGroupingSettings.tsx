@@ -128,14 +128,19 @@ export function SpGroupingSettings() {
                   error={createError()}
                   description={`Optional. Adds ${missingSpBlockTags(list()).join(', ')} to Super Productivity, to show there where your time went.`}
                 >
-                  <SettingsButton disabled={creating()} onClick={() => void createTags()}>
-                    {creating() ? 'Creating…' : 'Create suggested tags'}
+                  <SettingsButton
+                    disabled={creating()}
+                    busy={creating()}
+                    busyLabel="Creating…"
+                    onClick={() => void createTags()}
+                  >
+                    Create suggested tags
                   </SettingsButton>
                 </SettingsRow>
               </Show>
               <SettingsRow
                 label="Category tags"
-                description="With categories picked, only tasks carrying one of them count as blocks, and the model tags unplanned work with the one that fits."
+                description="Optional. With categories picked, only tasks carrying one of them count as blocks, and the model tags unplanned work with the one that fits."
               >
                 <fieldset class="settings-controls" aria-label="Categories">
                   <For each={list().filter((tag) => tag.id !== unplannedId())}>
@@ -155,6 +160,7 @@ export function SpGroupingSettings() {
               </SettingsRow>
               <SettingsSelect
                 label="Unplanned tag"
+                description="Optional. Marks the Unplanned tasks in Super Productivity."
                 value={unplannedId()}
                 options={[
                   { value: '', label: 'No tag' },

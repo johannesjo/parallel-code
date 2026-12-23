@@ -66,7 +66,7 @@ export function VoiceSettings(): JSX.Element {
           label="Voice tours"
           checked={store.voiceToursEnabled}
           onChange={setVoiceToursEnabled}
-          description="Tours get a Play button that narrates them like a presentation. In document and plan tours you can also hold V or the mic button to ask a question out loud. Runs on this computer after a one-time download; your voice never leaves it. English only."
+          description="Tours get a Play button that narrates them like a presentation. In document and plan tours you can also hold V or the mic button to ask a question out loud. Speech and listening run on this computer after a one-time download; your voice never leaves it. English only."
         />
         <Show when={showModel()}>
           <DownloadRow model={model} />

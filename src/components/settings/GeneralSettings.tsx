@@ -130,12 +130,13 @@ function TaskCpuLimitSettings() {
             onInput={(event) => setPercent(event.currentTarget.value)}
             style={{ ...settingsFieldStyle, width: '80px', 'text-align': 'right' }}
           />
-          <SettingsButton type="submit" disabled={!canApply()}>
-            {/* Both labels take their space, so the button keeps its width. */}
-            <span class="settings-button-label">
-              <span data-hidden={saving() ? '' : undefined}>Apply</span>
-              <span data-hidden={saving() ? undefined : ''}>Applying…</span>
-            </span>
+          <SettingsButton
+            type="submit"
+            disabled={!canApply()}
+            busy={saving()}
+            busyLabel="Applying…"
+          >
+            Apply
           </SettingsButton>
         </div>
       </SettingsRow>
@@ -183,10 +184,12 @@ function UpdateRow() {
       <Show when={canCheckForUpdates()}>
         <SettingsButton
           disabled={updateStatus().phase === 'checking'}
+          busy={updateStatus().phase === 'checking'}
+          busyLabel="Checking…"
           onClick={() => void checkForUpdates()}
         >
           <SyncIcon size={14} />
-          {updateStatus().phase === 'checking' ? 'Checking…' : 'Check for updates'}
+          Check for updates
         </SettingsButton>
       </Show>
       <Show when={updateStatus().phase === 'downloading'}>
@@ -212,7 +215,9 @@ function openIssue(kind: IssueKind) {
 function openShortcuts() {
   // Settings lies above the shortcuts dialog, so it makes way.
   toggleSettingsDialog(false);
-  toggleHelpDialog(true);
+  // A frame later, once focus is back where it was before Settings: that is
+  // where the shortcuts dialog returns it.
+  requestAnimationFrame(() => toggleHelpDialog(true));
 }
 
 export function GeneralSettings() {

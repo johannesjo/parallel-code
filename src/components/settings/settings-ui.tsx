@@ -110,23 +110,29 @@ export function SettingsRow(props: RowProps & RowError & { children: JSX.Element
   );
 }
 
-/** A row for one form field, which takes the id its label points at. */
+/** A row for one form field, which takes the ids of itself and of the text describing it. */
 export function SettingsField(
   props: RowProps & {
     /** Puts the field below its text, for one that needs the full width. */
     stacked?: boolean;
-    children: (id: string) => JSX.Element;
+    children: (id: string, descriptionId: string) => JSX.Element;
   },
 ) {
   const id = createUniqueId();
+  const descriptionId = `${id}-description`;
   return (
     <div
       class="settings-row"
       data-stacked={props.stacked ? '' : undefined}
       data-disabled={props.disabled ? '' : undefined}
     >
-      <RowText for={id} label={props.label} description={props.description} />
-      {props.children(id)}
+      <RowText
+        for={id}
+        descriptionId={descriptionId}
+        label={props.label}
+        description={props.description}
+      />
+      {props.children(id, descriptionId)}
     </div>
   );
 }
@@ -186,10 +192,11 @@ export function SettingsSelect(
   });
   return (
     <SettingsField label={props.label} description={props.description} disabled={props.disabled}>
-      {(id) => (
+      {(id, descriptionId) => (
         <select
           ref={select}
           id={id}
+          aria-describedby={descriptionId}
           class="settings-select"
           disabled={props.disabled}
           onChange={(e) => props.onChange(e.currentTarget.value)}
@@ -206,7 +213,7 @@ export function SettingsSelect(
 
 /** Two or three choices side by side, all visible without opening a menu. */
 export function SettingsChoice<T extends string>(
-  props: RowProps & {
+  props: Omit<RowProps, 'disabled'> & {
     value: T;
     options: readonly SettingsOption<T>[];
     onChange: (value: T) => void;
@@ -242,22 +249,26 @@ export function SettingsNumber(
 ) {
   return (
     <SettingsField label={props.label} description={props.description} disabled={props.disabled}>
-      {(id) => (
+      {(id, descriptionId) => (
         <input
           id={id}
+          aria-describedby={descriptionId}
           type="number"
           min={props.min}
           max={props.max}
           step={props.step ?? 1}
           value={props.value}
           disabled={props.disabled}
-          // Only a value in range is saved while typing: clamping the "1" of
-          // "120" to the minimum would rewrite the field under the cursor.
+          // Too small a value waits until the field is left: raising the "1" of
+          // "120" to the minimum would rewrite it under the cursor. Too large a
+          // one can only grow, so it becomes the maximum at once.
           onInput={(e) => {
             const value = e.currentTarget.valueAsNumber;
-            if (value >= props.min && value <= props.max) props.onChange(value);
+            if (value >= props.min) props.onChange(Math.min(value, props.max));
           }}
           onChange={(e) => {
+            const value = e.currentTarget.valueAsNumber;
+            if (value < props.min) props.onChange(props.min);
             e.currentTarget.value = String(props.value);
           }}
           style={{ ...monoFieldStyle, width: '80px', 'text-align': 'right' }}
@@ -279,9 +290,10 @@ export function SettingsText(
 ) {
   return (
     <SettingsField label={props.label} description={props.description} disabled={props.disabled}>
-      {(id) => (
+      {(id, descriptionId) => (
         <input
           id={id}
+          aria-describedby={descriptionId}
           type={props.type ?? 'text'}
           class="settings-text"
           value={props.value ?? ''}
@@ -301,6 +313,9 @@ export function SettingsButton(props: {
   type?: 'button' | 'submit';
   disabled?: boolean;
   onClick?: () => void;
+  /** Shown instead of the children while busy; the button is as wide as the wider one. */
+  busyLabel?: string;
+  busy?: boolean;
   children: JSX.Element;
 }) {
   return (
@@ -310,7 +325,12 @@ export function SettingsButton(props: {
       disabled={props.disabled}
       onClick={() => props.onClick?.()}
     >
-      {props.children}
+      <Show when={props.busyLabel} fallback={props.children}>
+        <span class="settings-button-labels">
+          <span data-hidden={props.busy ? '' : undefined}>{props.children}</span>
+          <span data-hidden={props.busy ? undefined : ''}>{props.busyLabel}</span>
+        </span>
+      </Show>
     </button>
   );
 }

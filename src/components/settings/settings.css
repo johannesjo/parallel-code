@@ -3,11 +3,15 @@
 .settings-body {
   display: flex;
   flex: 1 1 auto;
-  gap: 20px;
+  gap: 16px;
   min-height: 0;
 }
 .settings-body > [role='tablist'] {
-  width: 160px;
+  width: 168px;
+  /* Scrolls in a window too short for all pages, with room for focus rings. */
+  overflow-y: auto;
+  margin-left: -4px;
+  padding: 4px;
 }
 .settings-page {
   flex: 1 1 auto;
@@ -60,6 +64,10 @@
   /* Keeps a hovered row inside the rounded corners. */
   overflow: hidden;
 }
+/* No agents found, say: no box around nothing. */
+.settings-group:empty {
+  display: none;
+}
 /* Also on a form inside a group, whose rows continue the group's. */
 .settings-rows {
   display: flex;
@@ -80,7 +88,7 @@ label.settings-row {
   flex-wrap: nowrap;
   cursor: pointer;
 }
-label.settings-row:hover {
+label.settings-row:not([data-disabled]):hover {
   background: color-mix(in srgb, var(--fg) 3%, transparent);
 }
 .settings-row[data-stacked] {
@@ -177,13 +185,17 @@ fieldset.settings-controls {
   cursor: default;
 }
 
-.settings-button-label {
+.settings-button-labels {
   display: grid;
+  justify-items: center;
 }
-.settings-button-label > * {
+.settings-button-labels > * {
   grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
-.settings-button-label > [data-hidden] {
+.settings-button-labels > [data-hidden] {
   visibility: hidden;
 }
 .settings-tag {
@@ -223,6 +235,7 @@ fieldset.settings-controls {
   }
   .settings-body > [role='tablist'] {
     width: auto;
+    overflow-y: visible;
     flex-flow: row wrap;
   }
 }

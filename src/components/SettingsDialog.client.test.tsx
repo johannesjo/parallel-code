@@ -4,6 +4,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { setStore, store } from '../store/core';
 import { openSettingsTab } from '../store/store';
+import { HelpDialog } from './HelpDialog';
 import { SettingsDialog } from './SettingsDialog';
 import * as codexModelsModule from '../lib/codex-models';
 
@@ -164,7 +165,7 @@ it('names a switch by its label and describes it by the text below', () => {
   expect(text('aria-describedby')).toBe('Applies to new Claude Code and Codex tasks.');
 });
 
-it('saves a typed number once it is in range, and drops one that never was', () => {
+it('keeps a typed number within its limits without rewriting it half typed', () => {
   selectTab('Orchestration');
   const label = [...document.querySelectorAll('label')].find((element) =>
     element.textContent?.startsWith('Child update delay'),
@@ -178,21 +179,81 @@ it('saves a typed number once it is in range, and drops one that never was', () 
   expect(type('1')).toEqual(['1', 60_000]);
   expect(type('12')).toEqual(['12', 12_000]);
   expect(type('120')).toEqual(['120', 120_000]);
-  expect(type('1200')).toEqual(['1200', 120_000]);
-  field.dispatchEvent(new Event('change', { bubbles: true }));
-  expect(field.value).toBe('120');
+  expect(type('1200')).toEqual(['300', 300_000]);
+  const leave = (value: string) => {
+    type(value);
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    return [field.value, store.coordinatorNotificationDelayMs];
+  };
+  expect(leave('')).toEqual(['300', 300_000]);
+  expect(leave('2')).toEqual(['5', 5_000]);
   setStore('coordinatorNotificationDelayMs', 60_000);
 });
 
-it('closes for the keyboard shortcuts, which would open below it', () => {
+it('makes way for the keyboard shortcuts, which return focus to where it was', async () => {
+  dispose?.();
+  setStore('showSettingsDialog', false);
+  const terminal = document.createElement('textarea');
+  const host = document.createElement('div');
+  document.body.replaceChildren(terminal, host);
+  dispose = render(
+    () => (
+      <>
+        <SettingsDialog
+          open={store.showSettingsDialog}
+          onClose={() => setStore('showSettingsDialog', false)}
+        />
+        <HelpDialog open={store.showHelpDialog} onClose={() => setStore('showHelpDialog', false)} />
+      </>
+    ),
+    host,
+  );
+  terminal.focus();
   setStore('showSettingsDialog', true);
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('dialog'));
+
   const button = [...document.querySelectorAll('button')].find(
     (element) => element.textContent === 'Open shortcuts',
   );
+  button?.focus();
   button?.click();
+  await vi.waitFor(() => expect(store.showHelpDialog).toBe(true));
   expect(store.showSettingsDialog).toBe(false);
-  expect(store.showHelpDialog).toBe(true);
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('dialog'));
   setStore('showHelpDialog', false);
+  await vi.waitFor(() => expect(document.activeElement).toBe(terminal));
+});
+
+it('describes a field by the text below its label', () => {
+  selectTab('Q&A and tours');
+  const provider = document.querySelector('[role="tabpanel"] select');
+  const description = document.getElementById(provider?.getAttribute('aria-describedby') ?? '');
+  expect(description?.textContent).toContain('Requires Claude Code to be installed');
+});
+
+it('fills the usage meters with what is left or what is used', () => {
+  selectTab('Appearance');
+  const group = document.querySelector('[role="group"][aria-label="Usage meters show"]');
+  const [left, used] = [...(group?.querySelectorAll('button') ?? [])];
+  expect(left.getAttribute('aria-pressed')).toBe('true');
+  used.click();
+  expect(store.showUsageAsUsed).toBe(true);
+  expect(used.getAttribute('aria-pressed')).toBe('true');
+  left.click();
+  expect(store.showUsageAsUsed).toBe(false);
+});
+
+it('shows the picked model when picking it drops the saved one from the list', () => {
+  setStore({ askCodeProvider: 'minimax', askCodeModel: 'MiniMax-Old' });
+  selectTab('Q&A and tours');
+  const model = document.querySelectorAll<HTMLSelectElement>('[role="tabpanel"] select')[1];
+  expect(model.value).toBe('MiniMax-Old');
+  model.value = 'MiniMax-M3';
+  model.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(store.askCodeModel).toBe('MiniMax-M3');
+  expect(model.value).toBe('MiniMax-M3');
+  expect([...model.options].map((option) => option.value)).not.toContain('MiniMax-Old');
+  setStore({ askCodeProvider: 'claude', askCodeModel: 'sonnet' });
 });
 
 it('scrolls the active tab from the dialog while keeping its heading and tabs outside', () => {
