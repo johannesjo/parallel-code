@@ -24,6 +24,7 @@ import {
   cancelWhileHanging,
   createRepo,
   git,
+  hangingDriver,
   hangingFilter,
   hangingHook,
   hookRuns,
@@ -332,6 +333,15 @@ describeOnPosix('the time limit', () => {
         'waiting for the lint server',
     );
     expect(isAlive(await hookRuns(repo))).toBe(false);
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it('ends a merge driver that hangs, also while it undoes the merge', async () => {
+    const repo = createRepo(base, 'conflict');
+    const before = snapshot(repo);
+    hangingDriver(repo, 'README.md');
+    limit.ms = 1_500;
+    await expect(merge(repo, true)).rejects.toThrow('Git did not finish within 1.5 s');
     expect(snapshot(repo)).toEqual(before);
   });
 

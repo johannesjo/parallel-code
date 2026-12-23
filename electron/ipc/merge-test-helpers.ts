@@ -246,6 +246,21 @@ export function hangingFilter(
   fs.appendFileSync(path.join(root, '.git', 'info', 'attributes'), `${file} filter=hanging\n`);
 }
 
+/** Has git hang when it merges `file`, which both sides have changed, until `releaseHook`. */
+export function hangingDriver({ root, state }: TestRepo, file: string): void {
+  write(state, 'hang', '');
+  const script = path.join(state, 'driver');
+  const lines = [
+    '#!/bin/sh',
+    `echo $$ > "${state}/pid"`,
+    `while [ -e "${state}/hang" ]; do sleep 0.05; done`,
+    '',
+  ];
+  fs.writeFileSync(script, lines.join('\n'), { mode: 0o755 });
+  git(root, 'config', 'merge.hanging.driver', script);
+  fs.appendFileSync(path.join(root, '.git', 'info', 'attributes'), `${file} merge=hanging\n`);
+}
+
 /** Lets a hook that waits go on. */
 export function releaseHook({ state }: TestRepo): void {
   fs.rmSync(path.join(state, 'hang'));

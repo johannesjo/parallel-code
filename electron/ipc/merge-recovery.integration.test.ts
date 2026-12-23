@@ -17,6 +17,7 @@ import {
   createRepo,
   EDITED_BOARD,
   git,
+  hangingDriver,
   hangingFilter,
   hangingHook,
   hookRuns,
@@ -447,6 +448,17 @@ describeOnPosix.concurrent('killed together with git, among the files it was wri
     expect(fs.existsSync(path.join(gitDir, 'index.lock'))).toBe(true);
     expect(await restart(repo)).toEqual([report(repo, action, done)]);
     expect(expectPutBack(repo, action, before)).toBe(done);
+  });
+
+  it('while it waited for a merge driver', async () => {
+    const repo = createRepo(base, 'conflict');
+    const before = snapshot(repo);
+    hangingDriver(repo, 'README.md');
+    await crashWithGit(repo, 'merge-base');
+    expect(git(repo.worktree, 'status', '--porcelain')).toContain('?? .merge_file_');
+    releaseHook(repo);
+    expect(await restart(repo)).toEqual([report(repo, 'merge-base', false)]);
+    expect(expectPutBack(repo, 'merge-base', before)).toBe(false);
   });
 
   it('as it began a rebase', async () => {

@@ -6,6 +6,7 @@ import fs from 'fs';
 import { errMessage, warn as logWarn } from '../log.js';
 import { detectRepoLockKey } from './git-diff-base.js';
 import {
+  dropDriverFiles,
   dropLeftLocks,
   exec,
   gitErrorText,
@@ -348,8 +349,12 @@ async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise
   try {
     await stopLeftBehind(merge);
     const refs = ['refs/stash', ...(progress ? [progress.ref] : [])];
-    for (const dir of new Set([root, progress?.cwd ?? root]))
-      if (fs.existsSync(dir)) await dropLeftLocks(dir, Date.parse(merge.startedAt), refs);
+    const since = Date.parse(merge.startedAt);
+    for (const dir of new Set([root, progress?.cwd ?? root])) {
+      if (!fs.existsSync(dir)) continue;
+      await dropLeftLocks(dir, since, refs);
+      await dropDriverFiles(dir, since);
+    }
     // Later, git had got there, or someone has gone elsewhere since.
     if (returnTo && merge.switching && merge.switching === (await lastSwitch(root)))
       await undoMove(root, revisionOf((await isAt(root, [base])) ? returnTo : [base]));

@@ -30,6 +30,9 @@ import { type GitProgress, noteMerge, type UnfinishedMerge } from './merge-journ
 import { isAncestor } from './sandboxed-git-ops.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
+/** For merges in memory, as the user waits for them: without one, more is saved than has to be. */
+const LIMIT = { timeoutMs: 30_000 };
+
 /**
  * Notes that git is about to merge `other` into what `cwd` has checked out, or
  * to rebase that onto it.
@@ -119,7 +122,10 @@ async function treeToWrite(
   const name = kind === 'merge' ? branch : base;
   // Git marks conflicts with the names it was given.
   const named = !sandboxedWorktreeOf(cwd) && (await resolveCommit(cwd, name)) === other;
-  const merged = await mergeCommits(cwd, head, other, named ? { names: ['HEAD', name] } : {});
+  const merged = await mergeCommits(cwd, head, other, {
+    ...(named && { names: ['HEAD', name] as const }),
+    ...LIMIT,
+  });
   return merged.kind === 'unknown' ? undefined : merged.tree;
 }
 
@@ -129,7 +135,7 @@ async function treeToReplay(cwd: string): Promise<string | undefined> {
   const picked = /^(?:pick|fixup|squash) (?:-[cC] )?([0-9a-f]{40,})\b/.exec(last)?.[1];
   const head = await resolveCommit(cwd, 'HEAD');
   if (!picked || !head) return undefined;
-  const merged = await mergeCommits(cwd, head, picked, { base: `${picked}^` });
+  const merged = await mergeCommits(cwd, head, picked, { base: `${picked}^`, ...LIMIT });
   return merged.kind === 'unknown' ? undefined : merged.tree;
 }
 

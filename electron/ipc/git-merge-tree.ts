@@ -2,7 +2,7 @@
 // would conflict in, without touching any worktree. A failed check reads as
 // "unknown", never as "no conflicts".
 
-import { exec } from './git-exec.js';
+import { exec, type GitStep, runGit } from './git-exec.js';
 
 export type MergeTreeResult =
   | { kind: 'clean'; tree: string }
@@ -10,8 +10,8 @@ export type MergeTreeResult =
   | { kind: 'unknown'; reason: string };
 
 const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
-// Untranslated messages; nothing else in the output is parsed as text.
-const GIT_ENV = { ...process.env, LC_ALL: 'C' };
+/** Untranslated messages; nothing else in the output is parsed as text. */
+const gitEnv = () => ({ ...process.env, LC_ALL: 'C' });
 const MAX_OUTPUT = 16 * 1024 * 1024;
 
 /**
@@ -48,7 +48,7 @@ export async function resolveCommit(cwd: string, ref: string): Promise<string | 
     const { stdout } = await exec(
       'git',
       ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`],
-      { cwd, env: GIT_ENV },
+      { cwd, env: gitEnv() },
     );
     const oid = stdout.trim();
     return OID.test(oid) ? oid : null;
@@ -76,6 +76,11 @@ export async function mergeTrees(
   return mergeCommits(cwd, oursId, theirsId);
 }
 
+/** Limits a merge in memory: git runs the repository's merge drivers for it, and one may hang. */
+interface MergeStep extends GitStep {
+  timeoutMs?: number;
+}
+
 /**
  * Merges two commits, given by id, in memory. Exit code 1 with a parsable
  * tree means conflicts; any other failure, including git older than 2.38
@@ -88,12 +93,13 @@ export async function mergeCommits(
   {
     names = [oursId, theirsId],
     base,
+    ...step
   }: {
     /** Mark the conflicts in the tree, and have to name the same commits. */
     names?: readonly [string, string];
     /** The commit to merge from instead of the one both have in common; needs Git 2.40. */
     base?: string;
-  } = {},
+  } & MergeStep = {},
 ): Promise<MergeTreeResult> {
   for (const id of [oursId, theirsId]) {
     if (!OID.test(id)) return { kind: 'unknown', reason: `${id} is not a commit id` };
@@ -101,7 +107,12 @@ export async function mergeCommits(
   const from = base ? [`--merge-base=${base}`] : [];
   const args = ['merge-tree', '--write-tree', '--name-only', '-z', ...from, ...names];
   try {
-    const { stdout } = await exec('git', args, { cwd, env: GIT_ENV, maxBuffer: MAX_OUTPUT });
+    const { stdout } = await runGit(args, {
+      cwd,
+      env: gitEnv(),
+      maxBuffer: MAX_OUTPUT,
+      ...step,
+    });
     const parsed = parseMergeTreeOutput(stdout);
     if (!parsed) return { kind: 'unknown', reason: 'unexpected output from git merge-tree' };
     return { kind: 'clean', tree: parsed.tree };

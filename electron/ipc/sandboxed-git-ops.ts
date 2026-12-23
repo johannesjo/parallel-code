@@ -156,7 +156,7 @@ export async function mergeWithoutStash(
   } else if (mode === 'ff-only') {
     throw new Error(`Not possible to fast-forward to ${theirs}`);
   } else {
-    const merged = await mergeCommits(cwd, head, theirsId);
+    const merged = await mergeCommits(cwd, head, theirsId, step);
     if (merged.kind === 'conflicts') throw new MergeConflictsError(merged.files);
     if (merged.kind === 'unknown') throw new Error(`git merge-tree failed: ${merged.reason}`);
     if (mode === 'squash') {
@@ -346,7 +346,7 @@ async function replayTree(
     env: SCRATCH_IDENTITY,
     ...step,
   });
-  const merged = await mergeCommits(cwd, ours, commit.id);
+  const merged = await mergeCommits(cwd, ours, commit.id, step);
   if (merged.kind === 'conflicts') throw new MergeConflictsError(merged.files);
   if (merged.kind === 'unknown') throw new Error(`git merge-tree failed: ${merged.reason}`);
   return merged.tree;

@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
-import { dropLeftLocks, GitStoppedError, runGit } from './git-exec.js';
+import { dropDriverFiles, dropLeftLocks, GitStoppedError, runGit } from './git-exec.js';
 import { createRepo, git, isAlive, tempFolder, write } from './merge-test-helpers.js';
 import { forgetSandboxedWorktree, markSandboxedCheckout } from './sandboxed-worktrees.js';
 
@@ -177,4 +177,15 @@ describe('dropLeftLocks', () => {
       forgetSandboxedWorktree(repo);
     }
   });
+});
+
+it('removes what a git that ran since has left of a merge driver', async () => {
+  const files = ['.merge_file_a1B2c3', '.merge_file_from_before', '.merge_file_d4E5f6'];
+  for (const file of files) write(repo, file, 'copy\n');
+  const before = new Date(Date.now() - 60_000);
+  fs.utimesSync(path.join(repo, '.merge_file_d4E5f6'), before, before);
+  const folder = path.join(repo, 'folder');
+  fs.mkdirSync(folder);
+  await dropDriverFiles(folder, Date.now());
+  expect(files.filter((file) => fs.existsSync(path.join(repo, file)))).toEqual(files.slice(1));
 });

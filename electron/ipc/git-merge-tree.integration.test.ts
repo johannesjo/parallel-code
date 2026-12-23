@@ -14,18 +14,16 @@ import { checkMergeStatus } from './git.js';
 const failMergeTree = vi.hoisted(() => ({ on: false }));
 vi.mock('./git-exec.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./git-exec.js')>();
-  const exec = ((cmd: string, args: string[], opts: unknown) => {
-    if (failMergeTree.on && args[0] === 'merge-tree') {
-      const err = Object.assign(new Error('usage'), {
-        code: 129,
-        stdout: '',
-        stderr: 'usage: git merge-tree <base-tree> <branch1> <branch2>\n',
-      });
-      return Promise.reject(err);
-    }
-    return (real.exec as unknown as (...a: unknown[]) => unknown)(cmd, args, opts);
-  }) as unknown as typeof real.exec;
-  return { ...real, exec };
+  const runGit: typeof real.runGit = (args, options) => {
+    if (!failMergeTree.on || args[0] !== 'merge-tree') return real.runGit(args, options);
+    const err = Object.assign(new Error('usage'), {
+      code: 129,
+      stdout: '',
+      stderr: 'usage: git merge-tree <base-tree> <branch1> <branch2>\n',
+    });
+    return Promise.reject(err);
+  };
+  return { ...real, runGit };
 });
 
 let base: string;

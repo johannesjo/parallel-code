@@ -222,6 +222,25 @@ export async function dropLeftLocks(
   }
 }
 
+/** Copies of a file that git makes for a merge driver of the repository, in the checkout's top folder. */
+const DRIVER_FILE = /^\.merge_file_\w{6}$/;
+
+/** Removes those that a git started after `since` left, which it does even when it is asked to end. */
+export async function dropDriverFiles(cwd: string, since: number): Promise<void> {
+  try {
+    const { stdout } = await exec('git', ['rev-parse', '--show-toplevel'], { cwd });
+    const top = path.resolve(cwd, stdout.trim());
+    for (const name of (await fs.promises.readdir(top)).filter((name) => DRIVER_FILE.test(name))) {
+      const file = path.join(top, name);
+      const stat = await fs.promises.lstat(file).catch(() => null);
+      if (stat && stat.mtimeMs >= since - FILE_TIME_SLACK_MS)
+        await fs.promises.rm(file, { force: true });
+    }
+  } catch (err) {
+    logWarn('git', 'could not remove the files of a merge driver', { cwd, err: gitErrorText(err) });
+  }
+}
+
 /** What lets the user stop a git command. */
 export interface GitStep {
   /** Stops the command, with any hook it runs. */
@@ -296,6 +315,7 @@ export function runGit(
         .then(async (killed) => {
           // Git removes its locks when it is asked to end.
           if (killed || child.signalCode === 'SIGKILL') await dropLeftLocks(cwd, startedAt);
+          await dropDriverFiles(cwd, startedAt);
         })
         .then(() => settle(() => reject(why())));
     };
