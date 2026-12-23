@@ -155,7 +155,7 @@ across restarts.
   you](#following-pull-requests-to-the-merge). Select a task name to open it.
   Collapse the recap to give the chat more room.
 - The recap covers open tasks Project chat started or you handed to it. It
-  shows the latest recorded checks, flags missing or outdated results and
+  shows the latest recorded checks, flags outdated results and
   labels what an agent reported. Ready for review doesn't guarantee a pass.
   Merged pull requests appear as merged. Tasks with all their changes merged
   drop out of review suggestions. Threads shows the current list even after
