@@ -27,6 +27,44 @@ export function describeToolCall(tool: string, input: Record<string, unknown>): 
   return `${tool}: ${short}${more}`;
 }
 
+/** What an edit's diff shows of its call. */
+const DIFFED = new Set(['file_path', 'content', 'old_string', 'new_string', 'edits']);
+/** What a shell call says about its command without changing what that does. */
+const SHELL_ASIDES = new Set(['description', 'timeout']);
+
+/** Whether an approval card with this text, and a diff or not, leaves out part of the call. */
+export function leavesOutArguments(
+  tool: string,
+  input: Record<string, unknown>,
+  shown: { text: string; diff: boolean },
+): boolean {
+  return Object.entries(input).some(([key, value]) => {
+    // An option that is off asks for nothing.
+    if (value === false || value === null || value === undefined) return false;
+    if ((shown.diff && DIFFED.has(key)) || (tool === 'Bash' && SHELL_ASIDES.has(key))) return false;
+    return typeof value !== 'string' || !shown.text.includes(value);
+  });
+}
+
+/**
+ * The whole call: the tool and its arguments as JSON or, once one spans several lines,
+ * written out. As JSON a script would be one long line, which nobody can check. Its lines
+ * are indented so that none reads as another argument.
+ */
+export function callDetails(tool: string, input: Record<string, unknown>): string {
+  const entries = Object.entries(input);
+  const isBlock = (value: unknown): value is string =>
+    typeof value === 'string' && value.includes('\n');
+  if (!entries.some(([, value]) => isBlock(value)))
+    return `${tool}\n${JSON.stringify(input, null, 2)}`;
+  const lines = entries.map(([key, value]) =>
+    isBlock(value)
+      ? `${key}:\n${value.replace(/^/gm, '  ')}`
+      : `${key}: ${JSON.stringify(value, null, 2)}`,
+  );
+  return [tool, ...lines].join('\n');
+}
+
 const DESTINATIONS: Record<PermissionUpdate['destination'], string> = {
   userSettings: 'your user settings',
   projectSettings: 'this project’s settings',

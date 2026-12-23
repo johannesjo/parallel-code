@@ -6,7 +6,7 @@
  * change the canonical document only on acceptance; block edits are manual saves.
  */
 import type { ChildProcess } from 'child_process';
-import { spawnTask } from '../task-cpu/controller.js';
+import { spawnTask } from '../task-resources/controller.js';
 import { isUtf8 } from 'buffer';
 import fs from 'fs';
 import path from 'path';
@@ -1062,6 +1062,7 @@ function spawnCandidate(
       stdio: ['ignore', 'pipe', 'pipe'],
       // Own process group, so cancelling reaches the CLI's children too.
       detached: true,
+      taskGroup: run.id,
     }),
     { kind: 'document-run', runId: run.id, documentPath: run.documentPath },
   );

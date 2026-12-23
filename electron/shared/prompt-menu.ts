@@ -24,6 +24,12 @@ export interface PromptMenu {
   /** The dialog's text above the choices, borders removed; blank rows collapsed. */
   body: string[];
   options: PromptMenuOption[];
+  /**
+   * Part of the dialog is not on the screen: its top, so `body` is only its last rows,
+   * or lines the agent left out itself. A choice must not be offered then: what it
+   * approves may be in the part that is missing.
+   */
+  cut?: true;
 }
 
 /** What an agent's screen asks right now, for the board's peek. */
@@ -35,16 +41,36 @@ export interface AgentPromptPeek {
 }
 
 export const ESC = '\x1b';
-const MAX_BODY_LINES = 12;
+const CUT_BODY_LINES = 12;
 // Gemini marks the selected radio option with ●; elsewhere ● is an output bullet,
 // so it only counts before a number.
 const OPTION_LINE = /^(?:[❯›●]\s*)?(\d+)\.\s+(.+)$/;
+/** All of an option's row before its label. */
+const OPTION_INDENT = /^\s*(?:[❯›●]\s*)?\d+\.\s+/;
 const CURSOR_OPTION = /^[❯›●]\s*\d+\.\s/;
 /** An input prompt back below the choices means they are history, already answered. */
 const INPUT_PROMPT = /^[❯›](?!\s*\d+\.)/;
-/** A dialog's top edge or separator: nothing above it belongs to the dialog. */
-const RULE_LINE = /^[─━═╭╮┌┐╰╯└┘\-\s]+$/;
+/** Claude's top edge. From the first column, where nothing inside the dialog starts. */
+const TOP_RULE = /^[─━═]{3,}\s*$/;
+const BOX_TOP = /^\s*[╭┌][─━]+[╮┐]\s*$/;
+const IN_BOX = /^\s*[│┃|]/;
+/** What agents write in place of lines they leave out: `[… 34 lines]`, `... 48 hidden`, `… +12 lines`. */
+const LEFT_OUT = /(?:…|\.\.\.)\s*(?:first |last |\+)?\d+ (?:lines?|hidden)\b/;
+/**
+ * Codex draws no edge: its dialogs start with a heading. An approval has its cursor in the
+ * first column and a form has it further in, so that a command with a line such as
+ * `Question 1/2` is not taken to start there.
+ */
+const CODEX_CURSOR = /^(\s*)›/;
+const CODEX_APPROVAL =
+  /^\s*(?:Would you like to (?:run|make|grant|send)\b|Do you want to approve\b|Implement this plan\?)/;
+const CODEX_FORM =
+  /^\s*(?:(?:Field|Question) \d+\/\d+(?: \(.*unanswered\).*)?\s*$|Submit with unanswered questions\?)/;
 const KEY_HINT = /\s*\((esc|[a-z])\)$/i;
+/** How agents word a decline that goes on, so it can wrap. A bare "No" is whole: below it is a description. */
+const DECLINE = /^no,/i;
+/** The choice Claude adds to its questions, whose other choices have descriptions. */
+const OWN_ANSWER = /^type something\b/i;
 const TYPED_OPTION = /\bwhat to do differently\b|\btype something\b/i;
 
 /** The row without a surrounding box border (`│ … │`) and outer spaces. */
@@ -61,31 +87,83 @@ interface RawOption {
   detail: string[];
 }
 
+type WrapRule = (raw: RawOption) => boolean;
+
 /**
- * `letterKeys`: every choice names a letter key, as Codex's do. Otherwise a
- * bracketed letter is part of the label ("Use plan (b)"); only (esc) is a key.
+ * Tells whether the rows below an option are its own text, wrapped. Otherwise they may be
+ * a description, which looks the same but must name no key. Codex's approvals have none, nor
+ * do the declines of other permission dialogs; the choices of a question or a form do.
  */
-function toOption(raw: RawOption, letterKeys: boolean): PromptMenuOption {
-  const hint = KEY_HINT.exec(raw.text)?.[1]?.toLowerCase();
-  const isKey = hint === 'esc' || (hint !== undefined && letterKeys);
-  const label = isKey ? raw.text.replace(KEY_HINT, '').trim() : raw.text.trim();
-  const key = !isKey ? String(raw.n) : hint === 'esc' ? ESC : (hint ?? '');
-  const detail = raw.detail.join(' ');
-  return { n: raw.n, label, key, typed: TYPED_OPTION.test(label), ...(detail ? { detail } : {}) };
+function wrapRule(options: RawOption[], cursorLine: string): WrapRule {
+  const codex = CODEX_CURSOR.exec(cursorLine);
+  if (codex) return () => !codex[1];
+  if (options.some((o) => OWN_ANSWER.test(o.text))) return () => false;
+  return (raw) => DECLINE.test(raw.text);
 }
 
-/** The rows above the first choice that belong to the dialog. */
-function dialogBody(rows: string[], firstOption: number): string[] {
-  const body: string[] = [];
-  for (let i = firstOption - 1; i >= 0 && body.length < MAX_BODY_LINES; i--) {
-    const row = rows[i] ?? '';
-    if (row && RULE_LINE.test(row)) break;
-    // One blank row keeps paragraphs apart; more say nothing.
-    if (!row && !body[0]) continue;
-    body.unshift(row);
+/** The option with its key hint, if any, taken out of its text. */
+function takeHint(raw: RawOption, isWrapped: WrapRule): { raw: RawOption; hint?: string } {
+  const end = isWrapped(raw) ? raw.detail.join(' ') : '';
+  const wrapped = KEY_HINT.exec(end)?.[1];
+  if (wrapped) {
+    const rest = end.replace(KEY_HINT, '');
+    return { raw: { ...raw, detail: rest ? [rest] : [] }, hint: wrapped.toLowerCase() };
   }
-  while (body[0] === '') body.shift();
-  return body;
+  const hint = KEY_HINT.exec(raw.text)?.[1]?.toLowerCase();
+  return hint ? { raw: { ...raw, text: raw.text.replace(KEY_HINT, '') }, hint } : { raw };
+}
+
+/**
+ * A letter is a key only when every choice names one, as Codex's do. Otherwise a
+ * bracketed letter is part of the label ("Use plan (b)"); only (esc) is a key.
+ */
+function toOptions(raws: RawOption[], isWrapped: WrapRule): PromptMenuOption[] {
+  const taken = raws.map((raw) => takeHint(raw, isWrapped));
+  const letterKeys = taken.every(({ hint }) => hint);
+  return taken.map(({ raw, hint }, i) => {
+    const isKey = hint !== undefined && (hint === 'esc' || letterKeys);
+    const { n, text, detail: rows } = isKey ? raw : (raws[i] ?? raw);
+    const label = text.trim();
+    const detail = rows.join(' ');
+    const key = !isKey ? String(n) : hint === 'esc' ? ESC : hint;
+    const typed = TYPED_OPTION.test(isWrapped(raw) ? `${label} ${detail}` : label);
+    return { n, label, key, typed, ...(detail ? { detail } : {}) };
+  });
+}
+
+/** The dialog's first row, or -1 when its top is not on the screen. */
+function dialogStart(lines: string[], firstOption: number, cursorRow: number): number {
+  const above = lines.slice(0, firstOption);
+  const codex = CODEX_CURSOR.exec(lines[cursorRow] ?? '');
+  if (codex) {
+    const heading = codex[1] ? CODEX_FORM : CODEX_APPROVAL;
+    // The topmost one, so a command that contains such a line hides nothing above it.
+    return above.findIndex((line) => heading.test(line));
+  }
+  const edge = IN_BOX.test(lines[firstOption] ?? '') ? BOX_TOP : TOP_RULE;
+  for (let i = above.length - 1; i >= 0; i--) if (edge.test(above[i] ?? '')) return i + 1;
+  return -1;
+}
+
+/**
+ * The rows right below the last option that belong to it. Agents indent those to its
+ * label and hints like "Esc to cancel" less. A hint indented as far is kept too: an extra
+ * row does no harm, a missing one can hide what the choice approves.
+ */
+function lastOptionRest(lines: string[], lastOption: number): string[] {
+  // A box border still takes up its column.
+  const inset = (line = '') => line.replace(/^(\s*)[│┃|]/, '$1 ');
+  const labelColumn = OPTION_INDENT.exec(inset(lines[lastOption]))?.[0].length ?? 0;
+  const below = lines.slice(lastOption + 1);
+  const end = below.findIndex((line) => !unbox(line) || inset(line).search(/\S/) < labelColumn);
+  return below.slice(0, end < 0 ? undefined : end).map(unbox);
+}
+
+/** The dialog's text without blank rows at its ends; one keeps paragraphs apart, more say nothing. */
+function tidy(rows: string[]): string[] {
+  const text = rows.filter((row, i) => row || rows[i - 1]);
+  if (!text[text.length - 1]) text.pop();
+  return text;
 }
 
 /**
@@ -94,7 +172,8 @@ function dialogBody(rows: string[], firstOption: number): string[] {
  * Option text wrapped onto following rows is joined back up.
  */
 export function parsePromptMenu(screen: string): PromptMenu | null {
-  const rows = screen.split(/\r?\n/).map(unbox);
+  const lines = screen.split(/\r?\n/);
+  const rows = lines.map(unbox);
   // Older lib target: no findLastIndex.
   let cursorRow = -1;
   rows.forEach((row, i) => {
@@ -112,8 +191,9 @@ export function parsePromptMenu(screen: string): PromptMenu | null {
     } else if (!rows[i]) break;
   }
   const options: RawOption[] = [];
-  // Rows between two options are the first one's description or wrapped text;
-  // rows after the last option are hints like "Esc to cancel" and are dropped.
+  let last = first;
+  // Rows between two options are the first one's description or wrapped text. Below
+  // the last option there may be hints as well, so `lastOptionRest` sorts those rows.
   let between: string[] = [];
   for (let i = first; i < rows.length; i++) {
     const row = rows[i] ?? '';
@@ -122,14 +202,20 @@ export function parsePromptMenu(screen: string): PromptMenu | null {
       options[options.length - 1]?.detail.push(...between);
       between = [];
       options.push({ n: Number(match[1]), text: match[2] ?? '', detail: [] });
+      last = i;
     } else if (row) between.push(row);
     else if (i > cursorRow) break;
   }
   if (options[0]?.n !== 1) return null;
-  const letterKeys = options.every((o) => KEY_HINT.test(o.text));
+  options[options.length - 1]?.detail.push(...lastOptionRest(lines, last));
+  const start = dialogStart(lines, first, cursorRow);
+  const body = tidy(rows.slice(Math.max(start, 0), first));
+  // Joined, since the note wraps in a narrow terminal.
+  const cut = start < 0 || LEFT_OUT.test(body.join(' '));
   return {
-    body: dialogBody(rows, first),
-    options: options.map((o) => toOption(o, letterKeys)),
+    body: start < 0 ? tidy(body.slice(-CUT_BODY_LINES)) : body,
+    options: toOptions(options, wrapRule(options, lines[cursorRow] ?? '')),
+    ...(cut && { cut }),
   };
 }
 

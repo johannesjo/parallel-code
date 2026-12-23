@@ -25,6 +25,7 @@ import { isUserVerifyRunning } from '../store/verification';
 import { holdsUnsentMessages } from './chat/composer-memory';
 import { isMergedClean } from './close-after-pr-merge';
 import { closeTaskNow } from './CloseTaskDialog';
+import { hasUnsentReply } from './thread-reply-drafts';
 import { hasUnsentReviewComments } from './unsent-review-comments';
 
 const LOOK_EVERY_MS = 60_000;
@@ -75,7 +76,7 @@ function holdsUnsent(task: Task): boolean {
   return (
     [task.promptDraft, task.prefillPrompt, task.initialPrompt].some((text) => text?.trim()) ||
     !!task.terminalInputPending ||
-    task.agentIds.some((id) => store.agents[id]?.terminalInputPending) ||
+    task.agentIds.some((id) => store.agents[id]?.terminalInputPending || hasUnsentReply(id)) ||
     !!task.stagedNotification ||
     !!task.coordinatorMessagesHeld ||
     holdsUnsentMessages(task) ||

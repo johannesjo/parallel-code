@@ -98,6 +98,17 @@
   cursor: default;
 }
 
+/* Set to start by itself: a state, so it may take the accent. */
+.task-suggestion-actions button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--fg);
+}
+
+.task-suggestion-actions button[aria-pressed='true']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
 /* The primary action is marked by full-strength text, not colour. */
 .task-suggestion-actions .task-suggestion-start {
   /* Fits "Starting…", so the row does not move when the label swaps. */
@@ -174,13 +185,13 @@
 }
 
 /* Conflicts block the merge: the one urgent line on the card. */
-.task-suggestion .finish-request-conflict {
+:is(.task-suggestion, .thread-finish) .finish-request-conflict {
   color: var(--error);
 }
 
 /* A failed merge blocks finishing until the user acts: tinted, so it is not
    read past as one more detail line. */
-.task-suggestion .finish-request-failure {
+:is(.task-suggestion, .thread-finish) .finish-request-failure {
   display: flex;
   align-items: flex-start;
   gap: 6px;
@@ -192,7 +203,7 @@
   color: var(--error);
 }
 
-.task-suggestion .finish-request-failure svg {
+:is(.task-suggestion, .thread-finish) .finish-request-failure svg {
   flex-shrink: 0;
   margin-top: 2px;
 }

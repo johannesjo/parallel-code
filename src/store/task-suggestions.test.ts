@@ -25,7 +25,9 @@ import {
   markTaskSuggestionStarted,
   pendingTaskSuggestions,
   pickSuggestionModel,
+  setStartWhenDone,
   startTaskSuggestion,
+  suggestionsStartingWhenDone,
 } from './task-suggestions';
 import { TASK_SUGGESTION_LIMITS } from '../../electron/shared/task-suggestion';
 import { buildTaskAgentArgs } from '../lib/agent-args';
@@ -48,7 +50,11 @@ function task(): Task {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockCreateTask.mockResolvedValue('t2');
+  // As the real one: it says when the task is added, before it is saved.
+  mockCreateTask.mockImplementation(async ({ onAdded }) => {
+    onAdded?.('t2');
+    return 't2';
+  });
   setStore('showNewTaskPanel', false);
   setStore('defaultSkipPermissions', false);
   setStore('newTaskPrefillPrompt', null);
@@ -139,6 +145,24 @@ describe('changeTaskSuggestions', () => {
     expect(() =>
       changeTaskSuggestions('t1', { action: 'withdraw', suggestionId: 'suggestion_00000000' }),
     ).toThrow('No suggestion');
+  });
+});
+
+describe('setStartWhenDone', () => {
+  it('sets and clears the choice, which the agent cannot take back', () => {
+    const id = suggest();
+    setStartWhenDone('t1', id, true);
+    expect(suggestionsStartingWhenDone(task()).map((s) => s.id)).toEqual([id]);
+    expect(changeTaskSuggestions('t1', { action: 'withdraw', suggestionId: id })).toMatchObject({
+      withdrawn: false,
+      status: 'pending',
+      message: expect.stringContaining('once this task is done'),
+    });
+    setStartWhenDone('t1', id, false);
+    expect(suggestionsStartingWhenDone(task())).toEqual([]);
+    expect(changeTaskSuggestions('t1', { action: 'withdraw', suggestionId: id })).toMatchObject({
+      withdrawn: true,
+    });
   });
 });
 
@@ -305,15 +329,22 @@ describe('startTaskSuggestion', () => {
   it('keeps the card when creation fails', async () => {
     mockCreateTask.mockRejectedValue(new Error('worktree failed'));
     const id = suggest();
+    setStartWhenDone('t1', id, true);
     await expect(startTaskSuggestion('t1', id)).rejects.toThrow('worktree failed');
     expect(pendingTaskSuggestions(task())).toHaveLength(1);
+    // The task is not done yet, so what the user set for then still holds.
+    expect(suggestionsStartingWhenDone(task())).toHaveLength(1);
   });
 });
 
 describe('a suggestion in the user’s hands', () => {
   function deferredCreate() {
     let resolve: (id: string) => void = () => {};
-    mockCreateTask.mockReturnValue(new Promise<string>((r) => (resolve = r)));
+    mockCreateTask.mockImplementation(async ({ onAdded }) => {
+      const id = await new Promise<string>((r) => (resolve = r));
+      onAdded?.(id);
+      return id;
+    });
     return (id: string) => resolve(id);
   }
 

@@ -26,7 +26,7 @@ import { recoverMerges, reopenMerges } from './ipc/merge-checkout.js';
 import { reconcileWorktreeIntents } from './ipc/worktree-intents.js';
 import { loadSandboxedWorktrees } from './ipc/sandboxed-worktrees.js';
 import { getUserDataDir } from './user-data-dir.js';
-import { taskCpuLimit } from './task-cpu/controller.js';
+import { taskResources } from './task-resources/controller.js';
 import { installIpcTracing } from './ipc/trace.js';
 import { acceptIpcOnlyFrom } from './ipc/sender-guard.js';
 import { startAgentHookRuntime, stopAgentHookRuntime } from './agent-hooks/runtime.js';
@@ -262,7 +262,9 @@ function createWindow(savedState: string | null) {
   guardFrameNavigation(mainWindow.webContents);
 
   mainWindow.webContents.on('did-finish-load', () => {
-    taskCpuLimit.notifyCurrentFailure();
+    // Only now, because Electron moves this process to a control group of its own
+    // while it starts, and tasks can't always be moved out of the first one.
+    if (process.platform === 'linux') void taskResources.start();
     // Inject CSS to make data-tauri-drag-region work in Electron.
     mainWindow?.webContents.insertCSS(`
       [data-tauri-drag-region] { -webkit-app-region: drag; }
@@ -356,11 +358,10 @@ if (shouldStartApp) {
     const opened = await openSavedState();
     if (!opened) return app.quit();
     const savedState = opened.json;
-    taskCpuLimit.onFailure = (status) => {
+    taskResources.onOutOfMemory = (taskGroup) => {
       if (mainWindow && !mainWindow.isDestroyed())
-        mainWindow.webContents.send(IPC.TaskCpuLimitFailed, status);
+        mainWindow.webContents.send(IPC.TaskOutOfMemory, taskGroup);
     };
-    await taskCpuLimit.restore(getUserDataDir());
     // Before the window exists: the app runs git in task worktrees from then on.
     loadSandboxedWorktrees(path.join(getUserDataDir(), 'sandboxed-worktrees.json'), savedState);
     reportOrphanedWorktrees(savedState);
@@ -405,7 +406,7 @@ app.on('will-quit', (event) => {
     void stopGitOperations().finally(() => app.quit());
     return;
   }
-  taskCpuLimit.dispose();
+  taskResources.dispose();
   // Hand the lock over before the blocking teardown below, not at process exit.
   // electron-updater's AppImage path spawns the replacement *before* quitting
   // (`doInstall` → `spawnLog(destination)`, then `setImmediate(() =>

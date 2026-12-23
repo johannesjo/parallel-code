@@ -49,11 +49,17 @@ function HostedProjectChat(props: { projectId: string; focused: boolean }) {
   const [placed, setPlaced] = createSignal<HTMLElement>();
   // Built once and moved, not a portal: Solid delivers a portal's events to
   // its owner, so Plan's own handlers, such as Escape, would miss them.
+  // The project page lists the chat's tasks in its Threads view beside it.
+  const besideThreads = (place: HTMLElement | undefined) => !!place?.closest('.project-page-split');
   const body = (
     <div class="project-chat-body">
       <CrashBoundary name="Project chat">
         <Show when={placed() && placed() !== holder}>
-          <ProjectCatchUp projectId={projectId} focused={props.focused} />
+          <ProjectCatchUp
+            projectId={projectId}
+            focused={props.focused}
+            besideThreads={besideThreads(placed())}
+          />
         </Show>
         {/* Keyed: a new place remounts the terminal, which re-attaches to the session. */}
         <Show when={placed()} keyed>
@@ -61,8 +67,7 @@ function HostedProjectChat(props: { projectId: string; focused: boolean }) {
             <ProjectChatBody
               projectId={projectId}
               onScreen={place !== holder}
-              // The project page lists them in its Threads view beside the chat.
-              showTasks={!place.closest('.project-page-split')}
+              besideThreads={besideThreads(place)}
             />
           )}
         </Show>
@@ -81,12 +86,12 @@ function HostedProjectChat(props: { projectId: string; focused: boolean }) {
   return <div ref={holder} class="project-chat-holder" />;
 }
 
-function ProjectChatBody(props: { projectId: string; onScreen: boolean; showTasks: boolean }) {
+function ProjectChatBody(props: { projectId: string; onScreen: boolean; besideThreads: boolean }) {
   const taskId = kanbanAgentTaskId(untrack(() => props.projectId));
   return (
     <>
       {/* The tasks it started, as a task's own strip lists its subtasks. */}
-      <Show when={props.showTasks}>
+      <Show when={!props.besideThreads}>
         <SubTaskStrip coordinatorTaskId={taskId} label="Tasks" />
       </Show>
       <HiddenAgentPane
@@ -94,7 +99,9 @@ function ProjectChatBody(props: { projectId: string; onScreen: boolean; showTask
         visible={props.onScreen}
         fallback={<AgentPaneFallback />}
         onSelectAgent={(agentId) => setStore('tasks', taskId, 'selectedAgentId', agentId)}
-        beforePrompt={<ProjectChatTray projectId={props.projectId} />}
+        beforePrompt={
+          <ProjectChatTray projectId={props.projectId} besideThreads={props.besideThreads} />
+        }
       />
     </>
   );

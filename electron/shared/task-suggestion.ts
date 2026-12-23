@@ -6,7 +6,8 @@
  * requests again. Project chat's proposals, its create_task calls held for the
  * user to start, are suggestions too, marked by their request id. So are the
  * tasks it was to start while as many as it may keep open already were: those
- * wait in line and do start on their own.
+ * wait in line and do start on their own. A suggestion also does once the user sets
+ * it to start when its task is done.
  */
 
 import { isChatModelId, restoreModelChoice, type CliModelChoice } from './ask-code-models.js';
@@ -71,6 +72,8 @@ export interface TaskSuggestion extends TaskSuggestionInput {
   requestId?: string;
   /** When it joined the line for a free place, where it starts by itself; else it waits for the user. */
   queuedAt?: number;
+  /** The user's choice to have it start by itself once the suggesting task is merged or closed. */
+  startWhenDone?: true;
   /** The KANBAN.md card a proposal's task starts from, by title. */
   card?: string;
   /** Another project a proposal's task starts in; absent for its creator's own project. */
@@ -296,6 +299,7 @@ export function restoreTaskSuggestions(value: unknown): TaskSuggestion[] | undef
           isTaskProposalRequestId(requestId) &&
           typeof queuedAt === 'number' &&
           Number.isFinite(queuedAt) && { queuedAt }),
+        ...(status === 'pending' && record.startWhenDone === true && { startWhenDone: true }),
         ...(card && { card }),
         ...(typeof projectId === 'string' && { projectId }),
         ...(modelChoice && { modelChoice }),

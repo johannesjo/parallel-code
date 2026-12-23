@@ -21,6 +21,7 @@ Electron desktop app for running coding agents in isolated Git worktrees. Deskto
 - A test run uses at most 6 workers, because agents in other worktrees often test at the same time. `--maxWorkers` overrides the limit for one run.
 - `npm test` runs both test suites. `npm run test:ci` adds unit coverage thresholds. `npm run check:static` includes dead-code and architecture checks as well as type checking and lint; use it when changing exports or module dependencies.
 - See `.github/workflows/ci.yml` for the complete CI sequence, including security-rule fixture tests and the real-PTY coordinator test. Ordinary test runs skip opt-in PTY, Docker, and real-agent suites; real-agent tests can launch paid services. Report skipped or unavailable verification.
+- After changing `electron/task-resources/`, run its tests against the real kernel and systemd, which CI skips: `RUN_TASK_GROUPS_TEST=1 npm run test:unit -- electron/task-resources/linux.test.ts` (Linux only).
 - CI tests that Semgrep rules work on fixtures; it does not scan the repository with Semgrep. `npm run lint:security` and `npm run lint:secrets` run separate scans and require Semgrep and Gitleaks respectively.
 - happy-dom cannot verify native Electron views. For browser-preview changes, follow the native smoke checks in `docs/browser-preview.md`.
 

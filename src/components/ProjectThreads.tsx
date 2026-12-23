@@ -5,13 +5,16 @@
 
 import { For, Show, createEffect, createMemo, on, onCleanup } from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
+import { isAgentChat } from '../store/agent-chat';
 import { agentThreads, openThread } from '../store/agent-threads';
 import { latestAgentMessage } from '../store/agent-message';
-import { setLibraryView } from '../store/library-page';
+import { chatTabShown, setLibraryView } from '../store/library-page';
 import { taskPlanView } from '../store/task-plan';
 import { hasOpenFeedback } from '../store/pr-follow-up';
 import { createThreadUpdates, threadGroups, type ThreadUpdate } from '../store/project-catch-up';
 import { projectThreadId, threadReplacesPage } from '../store/project-thread-view';
+import { finishRequest } from '../store/finish-request-state';
+import { threadNews } from '../store/thread-news';
 import type { Project, Task } from '../store/types';
 import { formatRelativeAge } from '../lib/relativeAge';
 import { plainMarkdownLine } from '../lib/plain-markdown';
@@ -26,6 +29,10 @@ import {
 } from './board/task-state';
 import { TaskGlyph } from './board/TaskStatus';
 import { taskPrUrl } from './pr-actions';
+import { ReviewOrder } from './ProjectCatchUp';
+import { ThreadAnswer } from './ThreadAnswer';
+import { ThreadFinish } from './ThreadFinish';
+import { guardThreadList } from './thread-list-guard';
 
 /**
  * One line on the thread: the plan step in progress while it works, else what
@@ -59,9 +66,19 @@ export function ProjectThreads(props: { project: Project }) {
   const tasks = createMemo(() => agentThreads(kanbanAgentTaskId(props.project.id)));
   // Keep the row and its focus while a different thread changes groups.
   const rows = createThreadUpdates(() => tasks());
+  const watching = () => !threadReplacesPage() && !chatTabShown();
+  const news = () => threadNews(props.project.id);
+  const changedReviews = createMemo(() =>
+    rows().flatMap((row) =>
+      row().group === 'Ready for review' && news().has(row().task.id) ? [row().task] : [],
+    ),
+  );
+  const unmerged = createMemo(() => rows().flatMap((row) => (row().done ? [] : [row().task])));
   restoreFocusOnReturn();
+  const guard = (list: HTMLElement) => createEffect(on(watching, guardThreadList(list)));
   return (
     <div
+      ref={guard}
       class="threads-body"
       id="library-view"
       role="tabpanel"
@@ -88,9 +105,21 @@ export function ProjectThreads(props: { project: Project }) {
                   </h3>
                   <ul>
                     <For each={members()}>
-                      {(row) => <ThreadRow task={row().task} update={row()} />}
+                      {(row) => (
+                        <ThreadRow
+                          update={row()}
+                          news={news().get(row().task.id)}
+                          watching={watching()}
+                        />
+                      )}
                     </For>
                   </ul>
+                  {/* Below the rows it is about: Git finds it out only after they show. */}
+                  <Show when={group === 'Ready for review'}>
+                    <div class="threads-order">
+                      <ReviewOrder reviews={changedReviews()} threads={unmerged()} />
+                    </div>
+                  </Show>
                 </section>
               </Show>
             );
@@ -124,43 +153,79 @@ function restoreFocusOnReturn(): void {
   );
 }
 
-function ThreadRow(props: { task: Task; update: ThreadUpdate }) {
+function ThreadRow(props: {
+  update: ThreadUpdate;
+  /** What changed on it while the user was away. */
+  news?: ThreadUpdate;
+  watching: boolean;
+}) {
+  const task = () => props.update.task;
   const line = createMemo(() => {
-    const { group, detail, landing, checks } = props.update;
+    const { group, detail, landing, failures, answer } = props.update;
+    if (answer) {
+      // A question that ends a long message is shown with what leads up to it, not all of it.
+      return answer.question ?? (answer.approval ? 'Approval requested' : 'Needs input');
+    }
     if (group === 'Decisions') return detail;
-    if (group === 'Failed') return detail || checks || 'Failed';
+    if (group === 'Failed') return detail || failures || 'Failed';
     if (landing) return landing;
     if (group === 'Idle' && props.update.done) return 'PR merged';
-    return threadLine(props.task, cardTaskState(props.task));
+    // Its request, with the button below, says where it stands.
+    if (group === 'Ready for review' && finishRequest(task().id)) return detail;
+    return threadLine(task(), cardTaskState(task()));
   });
+  // The request below opens with the same words.
+  const asksBelow = () => {
+    const answer = props.update.answer;
+    return !!answer && !answer.question && isAgentChat(task(), answer.agentId);
+  };
+  const changes = () => [props.news?.detail, props.news?.checks].filter(Boolean).join(' · ');
   const since = createMemo(() => {
-    const at = activityLine(props.task).since;
+    const at = activityLine(task()).since;
     if (at) return at;
-    const input = props.task.lastInputAt ? Date.parse(props.task.lastInputAt) : NaN;
+    const input = Date.parse(task().lastInputAt ?? '');
     return Number.isNaN(input) ? undefined : input;
   });
   return (
-    <li>
+    <li class="thread-item">
       <button
         type="button"
         class="thread-row"
-        data-task-id={props.task.id}
-        title={`Open ${props.task.name} beside Project chat`}
-        onClick={() => openThread(props.task.id)}
+        data-task-id={task().id}
+        title={`Open ${task().name} beside Project chat`}
+        onClick={() => openThread(task().id)}
       >
-        <TaskGlyph taskId={props.task.id} />
+        <TaskGlyph taskId={task().id} />
         <span class="thread-text">
-          <span class="thread-name">{props.task.name}</span>
-          <small class="thread-line" title={line()}>
-            {/* Reserved when empty, so a line arriving does not move the rows below. */}
-            {line() || ' '}
-          </small>
+          <span class="thread-name">{task().name}</span>
+          <Show when={!asksBelow()}>
+            <small
+              class="thread-line"
+              classList={{ whole: !!props.update.answer?.question }}
+              title={props.update.answer ? undefined : line()}
+            >
+              {/* Reserved when empty, so a line arriving does not move the rows below. */}
+              {line() || ' '}
+            </small>
+          </Show>
         </span>
         <span class="thread-meta">
-          <Show when={since()}>{(at) => <span>{formatRelativeAge(at(), boardNow())}</span>}</Show>
-          <Show when={prNumber(props.task)}>{(pr) => <span class="thread-pr">{pr()}</span>}</Show>
+          <span>
+            <Show when={props.news}>
+              <span
+                class="thread-new"
+                title={`While you were away: ${changes() || 'Task updated'}`}
+              >
+                New
+              </span>
+            </Show>
+            <Show when={since()}>{(at) => formatRelativeAge(at(), boardNow())}</Show>
+          </span>
+          <Show when={prNumber(task())}>{(pr) => <span class="thread-pr">{pr()}</span>}</Show>
         </span>
       </button>
+      <ThreadAnswer update={props.update} watching={props.watching} />
+      <ThreadFinish update={props.update} />
     </li>
   );
 }

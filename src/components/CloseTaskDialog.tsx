@@ -3,6 +3,7 @@ import { armSpCompletion, closeTask, getProject, getCoordinatorCloseWarning } fr
 import { store } from '../store/core';
 import { armLibraryOutcome } from '../store/library';
 import { boardSidePanelOpen } from '../store/project-pages';
+import { closeStartsNotice } from '../store/task-suggestions';
 import { readCloseLosses } from '../store/task-close-losses';
 import { closeSidePanel } from './BoardSidePanel';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -157,6 +158,9 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
                 </>
               );
             })()}
+          </Show>
+          <Show when={closeStartsNotice(props.task)}>
+            {(notice) => <p style={{ margin: '12px 0 0' }}>{notice()}</p>}
           </Show>
           {/* Abandoned sessions are where the most time was lost, and they never reach Finish. */}
           <Show when={agentRunning()}>

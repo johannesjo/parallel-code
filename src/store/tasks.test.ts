@@ -238,6 +238,8 @@ import {
 import { armLibraryOutcome, disarmLibraryOutcome, fireLibrarySnapshot } from './library';
 import { memoryForFirstPrompt } from './memory';
 import { updateTaskBranch } from './task-branch';
+import { isTaskDone } from './task-done';
+import type { Task } from './types';
 import { getCoordinatorChildren } from './sidebar-order';
 import { recordMergedLines, recordTaskMerged } from './completion';
 import { isAgentIdle, markAgentSpawned, rescheduleTaskStatusPolling } from './taskStatus';
@@ -397,7 +399,8 @@ describe('task removal beside the board', () => {
     forgetTask('shown', []);
     expect(state().taskIdeas).toEqual([
       {
-        id: expect.any(String),
+        // The suggestion's own, so one that starts later can remove it.
+        id: 'suggestion_ab12cd34',
         text: 'Fix badge\n\nEdit README.md.',
         projectId: 'p1',
         createdAt: expect.any(Number),
@@ -3232,6 +3235,34 @@ describe('Super Productivity completion wiring', () => {
     answer({}, async () => ({}));
     await closeTask('task-1', { mergedHead: 'merged' });
     expect(fireSpCompletion).toHaveBeenCalledWith('task-1');
+  });
+
+  it('counts a merged task that stays open as done, but not one whose merge failed', async () => {
+    mockTasks['task-kept'] = { ...worktreeTask(), id: 'task-kept' };
+    const kept = () => mockTasks['task-kept'] as unknown as Task;
+    mockInvoke.mockRejectedValueOnce(new Error('conflict'));
+    await expect(mergeTask('task-kept', { cleanup: false })).rejects.toThrow('conflict');
+    expect(isTaskDone(kept())).toBe(false);
+    await mergeTask('task-kept', { cleanup: false });
+    expect(isTaskDone(kept())).toBe(true);
+  });
+
+  it('counts a merged task that stays for its work as done, but not one that is being removed', async () => {
+    const task = (id: string) => mockTasks[id] as unknown as Task;
+    mockTasks['task-left'] = { ...worktreeTask(), id: 'task-left' };
+    answer({}, async () => ({ kept: ['Has a.js.'] }));
+    await mergeTask('task-left', { cleanup: true });
+    expect(isTaskDone(task('task-left'))).toBe(true);
+
+    mockTasks['task-gone'] = { ...worktreeTask(), id: 'task-gone' };
+    const done: boolean[] = [];
+    answer({}, async () => {
+      done.push(isTaskDone(task('task-gone')));
+      return {};
+    });
+    await mergeTask('task-gone', { cleanup: true });
+    done.push(isTaskDone(task('task-gone')));
+    expect(done).toEqual([false, true]);
   });
 
   it('confirms a merge with its target branch and line counts', async () => {

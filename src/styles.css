@@ -7840,8 +7840,7 @@ html[data-look^='clean'] .docws-content:not(.docws-page) .doc-block.is-declined 
 
 html[data-look^='clean'] .commit-rail-line,
 html[data-look^='clean'] .task-board-card.subtask::before,
-html[data-look^='clean'] :is(.github-page, .github-issues-content) .resize-handle-h::before,
-html[data-look^='clean'] .project-page-split.stacked .resize-handle-v::before {
+html[data-look^='clean'] :is(.github-page, .github-issues-content) .resize-handle-h::before {
   background: var(--hairline) !important;
 }
 

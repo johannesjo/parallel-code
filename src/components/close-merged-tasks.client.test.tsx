@@ -32,6 +32,7 @@ import { closeProjectThread } from '../store/project-thread';
 import type { Agent, Project, Task } from '../store/types';
 import { composerMemoryFor } from './chat/composer-memory';
 import { startMergedTaskCloser } from './close-merged-tasks';
+import { replyDraft } from './thread-reply-drafts';
 import { noteReviewComments } from './unsent-review-comments';
 
 const MERGED_HEAD = 'abc1234';
@@ -167,6 +168,7 @@ beforeEach(() => {
 afterEach(() => {
   stop?.();
   forget?.();
+  replyDraft('agent-t1').setText('');
   forget = undefined;
   for (const id of Object.keys(store.tasks)) setStore('tasks', id, undefined as unknown as Task);
   setStore('agents', 'agent-t1', undefined as unknown as Agent);
@@ -280,6 +282,10 @@ describe('stays open', () => {
     ],
     ['a file waits in its chat', () => void composer().setFiles(['src/a.ts'])],
     ['a message is on its way to its chat', () => void composer().setSending(true)],
+    [
+      'a reply to it is half written on the project page',
+      () => replyDraft('agent-t1').setText('Use the old one'),
+    ],
     [
       'the user has not sent their comments on its changes',
       () => void (forget = noteReviewComments('t1', () => true)),

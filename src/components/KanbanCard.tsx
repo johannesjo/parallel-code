@@ -85,6 +85,7 @@ function TaskRow(props: { task: Task }) {
     () => props.task.id,
     () => state() === 'needs_input',
   );
+  const [whole, setWhole] = createSignal(false);
   const activityText = () => {
     const shownQuestion = answers();
     if (shownQuestion) return questionText(shownQuestion.menu);
@@ -134,13 +135,15 @@ function TaskRow(props: { task: Task }) {
         text={activityText()}
         classList={{ branch: fromAgent() && !answers(), question: !!answers() }}
         prUrl={taskLinkedPrUrl(props.task)}
+        onQuestionFit={setWhole}
       />
       <Show when={answers()}>
         {(a) => (
           <CardAnswers
             target={a().target}
             menu={a().menu}
-            onReply={(anchor) => openPromptPeek(props.task.id, anchor, true)}
+            whole={whole()}
+            onPeek={(anchor, reply) => openPromptPeek(props.task.id, anchor, reply)}
           />
         )}
       </Show>

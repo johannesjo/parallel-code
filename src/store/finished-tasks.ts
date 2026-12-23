@@ -17,7 +17,7 @@ import type { Task } from './types';
 const finishedAt = (task: Task) => task.finishedTurn?.at ?? 0;
 
 /** Whether the task's last turn left something for the user, who has not merged or hidden it. */
-function isListed(task: Task): boolean {
+export function hasFinished(task: Task): boolean {
   const turn = task.finishedTurn;
   if (!turn || turn.hidden || task.closingStatus || isTaskBackgrounded(task.id)) return false;
   // Prompted since, also when the app closed before that turn ended.
@@ -36,6 +36,6 @@ function isListed(task: Task): boolean {
 /** The finished tasks of the project's Project chat, the newest first. */
 export function finishedTasks(projectId: string): Task[] {
   return agentThreads(kanbanAgentTaskId(projectId))
-    .filter(isListed)
+    .filter(hasFinished)
     .sort((a, b) => finishedAt(b) - finishedAt(a));
 }

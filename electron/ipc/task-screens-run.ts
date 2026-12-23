@@ -1,5 +1,5 @@
 import type { ChildProcess, ChildProcessWithoutNullStreams } from 'child_process';
-import { spawnTask } from '../task-cpu/controller.js';
+import { spawnTask } from '../task-resources/controller.js';
 import { trackOwnedProcess } from './process-owners.js';
 import { randomUUID } from 'crypto';
 import { askCodeEnv } from './ask-code.js';
@@ -83,7 +83,13 @@ function spawnClaude(opts: {
   ];
   // Its own process group, so a stop reaches what it runs in the foreground.
   return trackOwnedProcess(
-    spawnTask('claude', args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: 'pipe' }),
+    spawnTask('claude', args, {
+      cwd: opts.cwd,
+      env: opts.env,
+      detached: true,
+      stdio: 'pipe',
+      taskGroup: opts.taskId,
+    }),
     { kind: 'task', taskId: opts.taskId },
   );
 }

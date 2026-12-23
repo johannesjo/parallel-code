@@ -1,6 +1,6 @@
 import { CONSULT_LIMITS } from '../shared/consult.js';
 import type { ChildProcess } from 'child_process';
-import { spawnTask } from '../task-cpu/controller.js';
+import { spawnTask } from '../task-resources/controller.js';
 import { trackOwnedProcess, type ProcessOwner } from './process-owners.js';
 import type { BrowserWindow } from 'electron';
 import { validateCommand, ENV_BLOCK_LIST } from './pty.js';
@@ -235,6 +235,7 @@ function askAboutCodeClaude(
         cwd: away ? neutralFolder() : cwd,
         env: away ? { ...login.env, ...neutralFolderEnv() } : login.env,
         stdio: [isStructured ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+        taskGroup: args.taskId,
         windowsHide: consult,
       },
     ),
@@ -419,6 +420,7 @@ function askAboutCodeCodex(
         },
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: consult,
+        taskGroup: args.taskId,
       },
     ),
     taskOwner(args),

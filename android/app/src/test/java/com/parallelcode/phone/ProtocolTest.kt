@@ -148,6 +148,16 @@ class ProtocolTest {
     }
 
     @Test
+    fun readsWhetherARequestLeavesOutArguments() {
+        val msg = parseServerMessage(
+            """{"type":"chat-state","agentId":"a","state":{"status":"ready","items":[],"requests":[
+              {"id":1,"kind":"approval","text":"Run ls","details":"{}","partial":true},
+              {"id":2,"kind":"approval","text":"Run ls","details":"{}"}]}}""",
+        ) as ServerMessage.Chat
+        assertEquals(listOf(true, false), msg.state.requests.map { it.partial })
+    }
+
+    @Test
     fun preparesRepliesLikeThePhoneWebUi() {
         assertEquals("one two", messageForTerminal(" one\r\ntwo\u0003 ", bracketedPaste = false))
         assertEquals("\u001b[200~one\ntwo\u001b[201~", messageForTerminal("one\rtwo", bracketedPaste = true))

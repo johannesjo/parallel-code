@@ -229,3 +229,19 @@ it('sends the close retro to the running agent and keeps the task open', async (
   });
   expect(closeTask).not.toHaveBeenCalled();
 });
+
+it('names the suggested task that closing starts', () => {
+  const suggestion = {
+    id: 'suggestion_ab12cd34',
+    title: 'Fix the badge',
+    tldr: 'It is stale.',
+    prompt: 'Fix it.',
+    createdAt: 1,
+    status: 'pending' as const,
+  };
+  openDialog({ ...task, taskSuggestions: [suggestion] });
+  expect(document.body.textContent).not.toContain('Closing it starts');
+  dispose?.();
+  openDialog({ ...task, taskSuggestions: [{ ...suggestion, startWhenDone: true }] });
+  expect(document.body.textContent).toContain('Closing it starts “Fix the badge”');
+});

@@ -142,6 +142,17 @@ it('names what goes with a task whose panel crashed before closing it', async ()
     shellAgentIds: [],
     notes: '',
     lastPrompt: '',
+    taskSuggestions: [
+      {
+        id: 's1',
+        title: 'Fix login',
+        tldr: '',
+        prompt: 'Fix it.',
+        createdAt: 1,
+        status: 'pending',
+        startWhenDone: true,
+      },
+    ],
   });
   setStore('taskOrder', ['crashing']);
   const close = [...container.querySelectorAll('button')].find((b) =>
@@ -154,6 +165,7 @@ it('names what goes with a task whose panel crashed before closing it', async ()
   expect(confirm.mock.calls[0][0]).toContain(
     '1 uncommitted changed file (a.ts) will be permanently lost.',
   );
+  expect(confirm.mock.calls[0][0]).toContain('Closing it starts “Fix login”');
   expect(closeTask).not.toHaveBeenCalled();
   confirm.mockReturnValue(true);
   close?.click();

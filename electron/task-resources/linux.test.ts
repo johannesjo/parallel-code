@@ -1,0 +1,275 @@
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, readFileSync } from 'node:fs';
+import { totalmem } from 'node:os';
+import { dirname } from 'node:path';
+import { createInterface } from 'node:readline';
+import type { IPty } from 'node-pty';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseProcStat } from '../ipc/process-stats.js';
+import { TaskResources } from './controller.js';
+import { openLinuxTaskGroups } from './linux.js';
+
+vi.mock('node:child_process', { spy: true });
+vi.mock('node:os', { spy: true });
+
+const MB = 1024 ** 2;
+const membership = (pid: number | undefined) =>
+  readFileSync(`/proc/${pid}/cgroup`, 'utf8').match(/^0::(.*)$/m)?.[1] ?? '';
+const readGroup = (group: string, file: string) =>
+  readFileSync(`/sys/fs/cgroup${group}/${file}`, 'utf8').trim();
+
+const events = () => ({ onStop: vi.fn(), onOutOfMemory: vi.fn() });
+
+const cleanups: (() => void)[] = [];
+
+/** Starts a task's process, whose whole session ends with the test. */
+function launch(command: string, args: string[]) {
+  const child = spawn(command, args, { detached: true });
+  const { pid } = child;
+  if (!pid) throw new Error(`Failed to launch ${command}`);
+  cleanups.push(() => {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      // It has already ended.
+    }
+  });
+  return Object.assign(child, { pid });
+}
+
+async function openGroups(listeners = events()) {
+  const groups = await openLinuxTaskGroups(listeners);
+  cleanups.push(() => groups.dispose());
+  return groups;
+}
+
+async function firstLine({ stdout }: ChildProcess): Promise<string> {
+  if (!stdout) throw new Error('Expected a process with output');
+  const [line] = await once(createInterface({ input: stdout }), 'line');
+  return line;
+}
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+  vi.unstubAllEnvs();
+});
+
+describe.skipIf(process.platform !== 'linux')('Linux task groups', () => {
+  it.each([
+    [
+      'no user session',
+      { XDG_RUNTIME_DIR: '/dev/null', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/dev/null' },
+    ],
+    ['no systemd', { PATH: '/nonexistent' }],
+  ])('reports missing support with %s', async (_case, env) => {
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    const listeners = events();
+    await expect(openLinuxTaskGroups(listeners)).rejects.toThrow(/require.*cgroup v2/);
+    expect(listeners.onStop).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(!existsSync('/sys/fs/cgroup/cgroup.controllers'))(
+    'rejects a scope that tasks cannot enter, and closes it',
+    async () => {
+      // Simulate a user manager reporting a delegated path that the app's own
+      // session cannot write. The enrollment probe itself runs as a real child.
+      let closed: Promise<unknown> | undefined;
+      vi.mocked(spawn).mockImplementationOnce((_cmd, args) => {
+        const unit = Array.isArray(args) && args.find((arg: string) => arg.startsWith('--unit='));
+        if (!unit) throw new Error('Expected the systemd scope unit.');
+        // systemd-run 259 fills in ${…} itself and would break the script.
+        expect(args.join(' ')).not.toContain('${');
+        const holder = spawn('/bin/sh', [
+          '-c',
+          'echo "/sys/fs/cgroup/$1/tasks"; read -r ignored',
+          'test',
+          unit.slice(7),
+        ]);
+        closed = once(holder, 'close');
+        return holder;
+      });
+      await expect(openLinuxTaskGroups(events())).rejects.toThrow(/cannot enter the task cgroup/);
+      expect(closed).toBeDefined();
+      await closed;
+    },
+  );
+});
+
+// Requires the real user's systemd manager and a writable delegated cgroup v2 hierarchy.
+describe.skipIf(process.env.RUN_TASK_GROUPS_TEST !== '1')('real Linux task groups', () => {
+  it('keeps the whole tree of a task in its group until everything in it ended', async () => {
+    const listeners = events();
+    const groups = await openGroups(listeners);
+    const original = membership(process.pid);
+    const tree = launch('/bin/sh', ['-c', 'sleep 30 & echo "$!"; wait']);
+    const other = launch('/bin/sleep', ['30']);
+    const unrelated = launch('/bin/sleep', ['30']);
+    const grandchild = Number(await firstLine(tree));
+    const pty = await import('node-pty');
+    const terminal: IPty = pty.spawn('/bin/sleep', ['30'], {});
+    cleanups.push(() => terminal.kill());
+
+    groups.adopt(
+      new Map([
+        [tree.pid, 'one'],
+        [terminal.pid, 'one'],
+      ]),
+    );
+    groups.adopt(new Map([[other.pid, 'two']]));
+
+    const group = membership(tree.pid);
+    expect(group).toMatch(/\/parallel-code-tasks-.*\.scope\/tasks\/task-one$/);
+    expect(membership(terminal.pid)).toBe(group);
+    expect(membership(grandchild)).toBe(group);
+    expect(membership(other.pid)).toBe(group.replace(/one$/, 'two'));
+    expect(membership(unrelated.pid)).toBe(original);
+    expect(membership(process.pid)).toBe(original);
+
+    groups.dispose();
+    expect(membership(grandchild)).toBe(group);
+    for (const cleanup of cleanups.splice(0)) cleanup();
+    await vi.waitFor(() => expect(existsSync(`/sys/fs/cgroup${group}`)).toBe(false), 3000);
+    expect(listeners.onStop).not.toHaveBeenCalled();
+  });
+
+  it.each(['before', 'after'])(
+    'finds an orphaned worker of a task that started %s the groups opened',
+    async (order) => {
+      const early = order === 'after' ? await openGroups() : undefined;
+      // The intermediary exits before the task reports the worker. The worker
+      // keeps the private session but no longer has the task as its parent.
+      const task = launch('/bin/sh', [
+        '-c',
+        `worker=$(sh -c 'sleep 30 >/dev/null 2>&1 & echo "$!"'); echo "$worker"; read -r done`,
+      ]);
+      const worker = Number(await firstLine(task));
+      const stat = parseProcStat(readFileSync(`/proc/${worker}/stat`, 'utf8'));
+      expect(stat?.sessionId).toBe(task.pid);
+      expect(stat?.ppid).not.toBe(task.pid);
+
+      (early ?? (await openGroups())).adopt(new Map([[task.pid, 'task']]));
+      expect(membership(task.pid)).toMatch(/\/task-task$/);
+      expect(membership(worker)).toBe(membership(task.pid));
+    },
+  );
+
+  it('leaves alone a process that is already ending', async () => {
+    const groups = await openGroups();
+    // Its first thread has ended. The kernel accepts a move of such a process, but
+    // keeps listing it where it was.
+    const ending = `import ctypes, threading, time
+threading.Thread(target=time.sleep, args=(30,)).start()
+print('ready', flush=True)
+ctypes.CDLL(None).pthread_exit(None)`;
+    const task = launch('/bin/sh', ['-c', 'python3 -c "$1" & wait', 'agent', ending]);
+    await firstLine(task);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    groups.adopt(new Map([[task.pid, 'task']]));
+    expect(membership(task.pid)).toMatch(/\/task-task$/);
+  });
+
+  it('gives a small task as much CPU as a heavy one', async () => {
+    const groups = await openGroups();
+    // On one core the five loops would get 20% each if every process counted the same.
+    const loops = (count: number) =>
+      launch('taskset', [
+        ...['-c', '0', '/bin/sh', '-c'],
+        `${'(while :; do :; done) & '.repeat(count)} wait`,
+      ]);
+    const tasks = [loops(4), loops(1)];
+    groups.adopt(new Map(tasks.map(({ pid }, i) => [pid, `task-${i}`])));
+    const used = () =>
+      tasks.map(({ pid }) =>
+        Number(readGroup(membership(pid), 'cpu.stat').match(/^usage_usec (\d+)/)?.[1]),
+      );
+    const before = used();
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const [heavy, light] = used().map((value, i) => value - before[i]);
+    const share = light / (heavy + light);
+    expect(share).toBeGreaterThan(0.4);
+    expect(share).toBeLessThan(0.6);
+  });
+
+  it('stops only the process that uses too much memory, and says whose it was', async () => {
+    // As on a computer with 400 MB, so that the test needs no more than that.
+    vi.mocked(totalmem).mockReturnValue(400 * MB);
+    cleanups.push(() => vi.mocked(totalmem).mockReset());
+    const listeners = events();
+    const groups = await openGroups(listeners);
+    const hog = `const kept = []; setInterval(() => kept.push(Buffer.alloc(${10 * MB}, 1)), 5)`;
+    const heavy = launch('/bin/sh', [
+      '-c',
+      `read -r go; "$1" -e "$2"; echo "$?"; read -r done`,
+      ...['agent', process.execPath, hog],
+    ]);
+    const light = launch('/bin/sleep', ['30']);
+    groups.adopt(
+      new Map([
+        [heavy.pid, 'heavy'],
+        [light.pid, 'light'],
+      ]),
+    );
+    const group = membership(heavy.pid);
+    expect(readGroup(group, 'memory.max')).toBe(String(200 * MB));
+    expect(readGroup(group, 'memory.swap.max')).toBe(String(40 * MB));
+    expect(readGroup(dirname(group), 'memory.max')).toBe(String(320 * MB));
+    expect(readGroup(dirname(group), 'memory.swap.max')).toBe(String(80 * MB));
+
+    heavy.stdin.write('go\n');
+    const status = await firstLine(heavy);
+    expect(status).toBe('137'); // ended by SIGKILL
+    await vi.waitFor(() => expect(listeners.onOutOfMemory).toHaveBeenCalledWith('heavy'));
+    expect(listeners.onOutOfMemory).toHaveBeenCalledOnce();
+    expect(membership(heavy.pid)).toBe(group);
+    expect(light.exitCode ?? light.signalCode).toBeNull();
+    // systemd stops a whole unit after such a kill unless told otherwise.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(heavy.exitCode ?? heavy.signalCode).toBeNull();
+    expect(listeners.onStop).not.toHaveBeenCalled();
+  });
+
+  it('opens new groups for the next task after the scope keeper died', async () => {
+    const resources = new TaskResources(openLinuxTaskGroups);
+    cleanups.push(() => resources.dispose());
+    await resources.start();
+    const keeper = vi.mocked(spawn).mock.results.slice(-1)[0].value as ChildProcess;
+    expect(keeper.spawnfile).toBe('systemd-run');
+    const survivor = launch('/bin/sleep', ['30']);
+    resources.track(survivor.pid, 'task');
+    const group = membership(survivor.pid);
+    expect(group).toMatch(/\/tasks\/task-task$/);
+
+    keeper.kill('SIGKILL');
+    await once(keeper, 'close');
+    expect(membership(survivor.pid)).toBe(group);
+    const next = launch('/bin/sleep', ['30']);
+    resources.track(next.pid, 'task');
+    await vi.waitFor(() => expect(membership(next.pid)).toMatch(/\/tasks\/task-task$/), 5000);
+    expect(membership(next.pid)).not.toBe(group);
+  });
+
+  // Keep last: it leaves the test process in another cgroup.
+  it('still groups tasks after Electron moved the app to its own scope', async () => {
+    const early = launch('/bin/sleep', ['30']);
+    const groups = await openGroups();
+    const original = membership(process.pid);
+    // The call Chromium makes while it starts.
+    const manager = 'org.freedesktop.systemd1';
+    execFileSync('busctl', [
+      ...['--user', 'call', manager, '/org/freedesktop/systemd1', `${manager}.Manager`],
+      ...['StartTransientUnit', 'ssa(sv)a(sa(sv))', `app-parallel-code-test-${process.pid}.scope`],
+      ...['replace', '1', 'PIDs', 'au', '1', String(process.pid), '0'],
+    ]);
+    await vi.waitFor(() => expect(membership(process.pid)).not.toBe(original));
+    const late = launch('/bin/sleep', ['30']);
+    groups.adopt(
+      new Map([
+        [early.pid, 'early'],
+        [late.pid, 'late'],
+      ]),
+    );
+    expect(membership(early.pid)).toMatch(/\/tasks\/task-early$/);
+    expect(membership(late.pid)).toMatch(/\/tasks\/task-late$/);
+  });
+});

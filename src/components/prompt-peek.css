@@ -4,6 +4,10 @@
   z-index: var(--z-modal);
   width: 384px;
   max-height: calc(100vh - 16px);
+  /* Up by what would reach past the window, so a long question gets its whole height. */
+  translate: 0 min(0px, 100vh - 8px - var(--peek-top) - 100%);
+  display: flex;
+  flex-direction: column;
   overflow: auto;
   box-sizing: border-box;
   padding: 12px 14px 10px;
@@ -30,6 +34,13 @@
   flex-direction: column;
   gap: 10px;
 }
+/* The text gives up height first, so the choices below it stay in view. */
+.prompt-peek-body:has(> .prompt-peek-screen) {
+  min-height: 0;
+}
+.prompt-peek-body > :not(.prompt-peek-screen) {
+  flex-shrink: 0;
+}
 .prompt-peek-head {
   margin: 0;
   font-weight: 600;
@@ -42,9 +53,34 @@
   color: var(--fg-muted);
   font-size: 12px;
 }
+.prompt-peek-screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+/* As tall as its text, and where room is short no less than 96px of it: with an automatic
+   minimum, `height` caps that minimum. Past that the panel scrolls. */
+.prompt-peek-body > .prompt-peek-screen {
+  flex: 0 1 content;
+  height: 96px;
+  min-height: auto;
+}
+/* Over the text, so nothing moves when it goes. */
+.prompt-peek-more {
+  position: absolute;
+  inset: auto 1px 1px;
+  margin: 0;
+  padding: 5px 8px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  background: var(--bg-elevated);
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
 .prompt-peek-text {
   margin: 0;
-  max-height: 240px;
+  min-height: 0;
   overflow: auto;
   padding: 6px 8px;
   border-radius: var(--radius-sm);
@@ -53,6 +89,22 @@
   font: 12px/1.4 var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.prompt-peek-text:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+/* A choice wraps rather than hide what it permits. */
+.answer-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* On a line of its own, which reads well both as a description and as the label's next row. */
+.answer-detail {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--fg-muted);
 }
 .prompt-peek-choices {
   list-style: none;
@@ -65,7 +117,7 @@
 .prompt-peek-choices button {
   width: 100%;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
   padding: 5px 8px;
   text-align: left;
@@ -78,8 +130,11 @@
   cursor: pointer;
   transition: background var(--motion-fast) var(--ease-out);
 }
-.prompt-peek-choices button:hover,
-.prompt-peek-choices button:focus-visible {
+.prompt-peek-choices button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.prompt-peek-choices button:is(:hover, :focus-visible):not(:disabled) {
   background: var(--bg-hover);
 }
 .prompt-peek kbd {

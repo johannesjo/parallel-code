@@ -1182,6 +1182,22 @@ it('names what closing would lose, as the desktop dialog does', async () => {
   });
 });
 
+it('names what closing starts', async () => {
+  const card = { id: 's1', title: 'Fix login', tldr: '', prompt: 'Fix it.', createdAt: 1 };
+  setStore('tasks', 'task', 'taskSuggestions', [
+    { ...card, status: 'pending', startWhenDone: true },
+    { ...card, id: 's2', title: 'Other', status: 'pending' },
+  ]);
+  worktreeAnswers({});
+
+  expect(await closeRequest(false)).toMatchObject({
+    data: {
+      closed: false,
+      warnings: ['Closing it starts “Fix login”, set to start when this task is done.'],
+    },
+  });
+});
+
 it('closes a clean task without forcing', async () => {
   worktreeAnswers({});
 

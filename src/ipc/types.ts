@@ -45,7 +45,6 @@ export type {
   ResourceProcess,
   ResourceSnapshot,
   ShownWork,
-  TaskCpuLimitStatus,
   TaskExtraPr,
   CreditUsage,
   UncommittedFile,

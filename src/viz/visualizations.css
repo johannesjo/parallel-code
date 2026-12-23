@@ -114,11 +114,6 @@ select.viz-control {
   top: 12px;
   right: 12px;
   max-height: calc(100% - 24px);
-  /* A chat agent's request cards, styled as in its chat. */
-  --chat-border: var(--border);
-  --chat-accent: var(--accent);
-  --chat-surface: color-mix(in srgb, var(--fg) 5%, var(--bg-elevated));
-  --chat-surface-strong: color-mix(in srgb, var(--fg) 10%, var(--bg-elevated));
 }
 
 /* Room for the close button. */
@@ -147,15 +142,6 @@ select.viz-control {
 .viz-answer :is(button, input, summary):focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 1px;
-}
-
-.viz-answer .chat-requests {
-  margin: 0;
-}
-
-.viz-answer .chat-request button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 /* Takes the frame's place, so the header above it does not move. */

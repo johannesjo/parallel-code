@@ -23,6 +23,7 @@ vi.mock('../store/taskStatus', async (importOriginal) => ({
 
 const menu = parsePromptMenu(
   [
+    '─'.repeat(60),
     ' Bash command',
     '',
     '   npm test',
@@ -107,6 +108,7 @@ beforeEach(() => {
 afterEach(() => {
   dispose();
   container.remove();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
@@ -155,4 +157,19 @@ it('reads nothing while the task is not waiting on you', () => {
   dispose();
   renderCard();
   expect(vi.mocked(invoke).mock.calls.some(([c]) => c === IPC.PeekAgentPrompt)).toBe(false);
+});
+
+it('offers no choice while the dialog is clipped, only Answer for the whole of it', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(112);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(96);
+  dispose();
+  renderCard();
+  await vi.waitFor(() =>
+    expect(container.querySelector('.task-board-activity.question')).toBeTruthy(),
+  );
+  expect(answerButtons()).toEqual([]);
+  const answer = container.querySelector<HTMLButtonElement>('.task-board-act');
+  expect(answer?.textContent).toBe('Answer');
+  answer?.click();
+  expect(openPromptPeek).toHaveBeenCalledWith('one', answer, false);
 });

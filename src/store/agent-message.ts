@@ -11,7 +11,8 @@ export interface AgentMessage {
   isReply: boolean;
 }
 
-interface Reply {
+export interface AgentReply {
+  agentId: string;
   /** When the hook reported it; chat replies carry no time and count as 0. */
   at: number;
   /** Newest first, never empty. */
@@ -25,8 +26,8 @@ const isReplyText = (item: ChatItem) => item.kind === 'assistant' && !!item.text
  * message, or with `wholeTurn` every message since the user's last; a
  * terminal agent's hook-reported message, the only one its hook keeps.
  */
-function pickReply(task: Task, thisTurn: boolean, wholeTurn: boolean): Reply | undefined {
-  const replies = new Map<string, Reply>();
+function pickReply(task: Task, thisTurn: boolean, wholeTurn: boolean): AgentReply | undefined {
+  const replies = new Map<string, AgentReply>();
   for (const agentId of task.agentIds) {
     if (isAgentChat(task, agentId)) {
       const items = store.agents[agentId]?.chatState?.items ?? [];
@@ -35,15 +36,16 @@ function pickReply(task: Task, thisTurn: boolean, wholeTurn: boolean): Reply | u
       const last = turn.findLast(isReplyText);
       const found = wholeTurn ? turn.filter(isReplyText).reverse() : last ? [last] : [];
       // Chat items carry no time, so a hook-reported message counts as newer.
-      if (found.length) replies.set(agentId, { at: 0, texts: found.map((i) => i.text.trim()) });
+      if (found.length)
+        replies.set(agentId, { agentId, at: 0, texts: found.map((i) => i.text.trim()) });
       continue;
     }
     const hook = getAgentHookStatus(agentId);
     const text = hook?.lastAssistantMessage?.trim();
-    if (hook && text) replies.set(agentId, { at: hook.updatedAt, texts: [text] });
+    if (hook && text) replies.set(agentId, { agentId, at: hook.updatedAt, texts: [text] });
   }
   const selected = task.selectedAgentId ? replies.get(task.selectedAgentId) : undefined;
-  const newest = [...replies.values()].reduce<Reply | undefined>(
+  const newest = [...replies.values()].reduce<AgentReply | undefined>(
     (best, reply) => (!best || reply.at > best.at ? reply : best),
     undefined,
   );
@@ -67,10 +69,10 @@ export function latestAgentMessage(task: Task, { thisTurn = false } = {}): Agent
 }
 
 /**
- * Every message the agent wrote in its latest turn, newest first, from the
- * same agent `latestAgentMessage` reads. A chat keeps them all; a terminal
- * agent's hook reports only the last. Empty when there is no reply.
+ * Every message the agent wrote in its latest turn, newest first, and which
+ * agent that is: the same one `latestAgentMessage` reads. A chat keeps them
+ * all; a terminal agent's hook reports only the last.
  */
-export function turnAgentReplies(task: Task): string[] {
-  return pickReply(task, true, true)?.texts ?? [];
+export function turnAgentReply(task: Task): AgentReply | undefined {
+  return pickReply(task, true, true);
 }
