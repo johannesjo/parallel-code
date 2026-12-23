@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import { createWorktree, removeWorktree, worktreeCleanupWarning, worktreePathFor } from './git.js';
-import { withRepoLock } from './git-worktree.js';
+import { withRepoLock } from './repo-lock.js';
 import { killAgent, notifyAgentListChanged, stopAgents } from './pty.js';
 import { stopPlanWatcher } from './plans.js';
 import { recordWorktreeIntent } from './worktree-intents.js';
@@ -207,7 +207,7 @@ async function deleteMergedTask(
   const kept = teardownScript && (await unmergedWork(task));
   if (kept) return { kept };
   const teardownWarning = await runTeardown(opts, worktreePath);
-  return withRepoLock(projectRoot, async () => {
+  const remove = async (): Promise<DeleteTaskResult> => {
     const left = await (teardownScript ? unmergedCommits(task) : unmergedWork(task));
     if (left) return { kept: left, ...(teardownWarning && { teardownWarning }) };
     if (taskId) stopPlanWatcher(taskId);
@@ -226,5 +226,6 @@ async function deleteMergedTask(
       ...(teardownWarning && { teardownWarning }),
       ...(removalWarning && { removalWarning }),
     };
-  });
+  };
+  return withRepoLock(projectRoot, remove, worktreePath);
 }

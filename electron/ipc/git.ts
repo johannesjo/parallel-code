@@ -22,9 +22,9 @@ import {
   parseWorktreeList,
   safeRealpath,
   splitContentLines,
-  withRepoLock,
   worktreePathFor,
 } from './git-worktree.js';
+import { withRepoLock } from './repo-lock.js';
 import type {
   ChangedFile,
   CommitInfo,

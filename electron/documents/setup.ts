@@ -6,7 +6,7 @@
 import fs from 'fs';
 import path from 'path';
 import { ensureWorktreeContainerExclude } from '../ipc/git.js';
-import { withRepoLock } from '../ipc/git-worktree.js';
+import { withRepoLock } from '../ipc/repo-lock.js';
 import { git, gitCommit, gitOk, literalPathspec } from './git.js';
 import { errMessage, warn } from '../log.js';
 import { validateDocumentPath } from './runs.js';

@@ -18,7 +18,7 @@ import {
   rejectDocumentRun,
   stopAllDocumentRuns,
 } from './runs.js';
-import { withRepoLock } from '../ipc/git-worktree.js';
+import { withRepoLock } from '../ipc/repo-lock.js';
 import { getOwnedProcessRoots } from '../ipc/process-owners.js';
 import { inspectDocumentFolder } from './setup.js';
 import type { DocumentRunEvent, DocumentRunRecord } from './types.js';

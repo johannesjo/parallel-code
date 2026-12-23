@@ -496,7 +496,8 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
 
 Proposal runs isolate their edits in separate worktrees. Dispatch, candidate completion,
 manual block saves, comments and acceptance change the project's checkout one at a time, and
-wait for a coding task that is merging or rebasing in the same repository. The warm
+wait for a coding task that is merging into it. Dispatch and acceptance also wait for one that
+is merging or rebasing elsewhere in the repository. The warm
 main proposal session accepts one run at a time; alternates can run concurrently.
 
 The integration test starts three revisions from the same base. Two change different

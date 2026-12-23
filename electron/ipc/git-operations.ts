@@ -3,10 +3,11 @@
 
 import path from 'path';
 import { GitStoppedError } from './git-exec.js';
-import { withRepoLock } from './git-worktree.js';
+import { allUnlocked, anyLocked, type HoldCheckout, withRepoLock } from './repo-lock.js';
 
 /** What lets the user stop an operation through `cancelGitOperations`. */
 interface Cancellable {
+  /** The task's worktree, which is what the operation changes files in. */
   folder: string;
   /** What to tell them when it had not begun yet. */
   message: string;
@@ -15,8 +16,6 @@ interface Cancellable {
 interface Operation {
   folder?: string;
   controller: AbortController;
-  /** Settles once the operation no longer touches the repository. */
-  done: Promise<void>;
 }
 
 const operations = new Set<Operation>();
@@ -30,26 +29,30 @@ const operations = new Set<Operation>();
 export function gitOperation<T>(
   dir: string,
   cancellable: Cancellable | null,
-  work: (signal: AbortSignal) => Promise<T>,
+  work: (signal: AbortSignal, hold: HoldCheckout) => Promise<T>,
 ): Promise<T> {
   const controller = new AbortController();
   const { signal } = controller;
   let waiting = true;
   const stopped = () => new GitStoppedError('cancelled', cancellable?.message);
-  const running = withRepoLock(dir, () => {
-    waiting = false;
-    if (signal.aborted) throw stopped();
-    return work(signal);
-  });
-  const settled = () => {
-    operations.delete(operation);
-  };
+  const running = withRepoLock(
+    dir,
+    (hold) => {
+      waiting = false;
+      if (signal.aborted) throw stopped();
+      return work(signal, hold);
+    },
+    cancellable?.folder,
+  );
   const operation: Operation = {
     folder: cancellable ? path.resolve(cancellable.folder) : undefined,
     controller,
-    done: running.then(settled, settled),
   };
   operations.add(operation);
+  const settled = () => {
+    operations.delete(operation);
+  };
+  running.then(settled, settled);
   const stoppedWaiting = new Promise<never>((_resolve, reject) => {
     signal.addEventListener('abort', () => {
       if (waiting) reject(stopped());
@@ -66,20 +69,23 @@ export function cancelGitOperations(folder: string): boolean {
   return found.length > 0;
 }
 
+/** Whether the app is changing a repository, or a document that waited for one. */
 export function gitOperationsRunning(): boolean {
-  return operations.size > 0;
+  return anyLocked();
 }
 
 /** Git needs a moment to end, and then what it was doing has to be undone. */
 const STOP_LIMIT_MS = 10_000;
 
-/** Stops them all and waits until each has undone its work, for `limitMs` at most. */
+/**
+ * Stops them all, and waits until each has undone its work and the edits that
+ * waited for that are written, for `limitMs` at most.
+ */
 export async function stopGitOperations(limitMs = STOP_LIMIT_MS): Promise<void> {
-  const all = [...operations];
-  for (const { controller } of all) controller.abort();
+  for (const { controller } of operations) controller.abort();
   let limit: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
-    Promise.all(all.map(({ done }) => done)),
+    allUnlocked(),
     new Promise((resolve) => {
       limit = setTimeout(resolve, limitMs);
     }),

@@ -520,7 +520,7 @@ export function mergeTask(
   // managed ones we fall back to the conventional .worktrees/<branch> layout.
   const taskWorktree = worktreePath ?? path.join(projectRoot, '.worktrees', branchName);
   const cancellable = { folder: taskWorktree, message: MERGE_CANCELLED };
-  return gitOperation(projectRoot, cancellable, async (signal) => {
+  return gitOperation(projectRoot, cancellable, async (signal, hold) => {
     const mainBranch = baseBranch ?? (await detectMainBranch(projectRoot));
     await requireBranch(taskWorktree, branchName);
     const { linesAdded, linesRemoved } = await computeBranchDiffStats(
@@ -537,6 +537,7 @@ export function mergeTask(
     const targetWorktree =
       mergeWorktreePath ?? (await getBranchWorktreePath(projectRoot, mainBranch))?.path;
     const root = targetWorktree ?? projectRoot;
+    await hold(root);
 
     const { merge, notes } = await beginMerge(root, branchName, mainBranch);
     const landing: Landing = { merge, projectRoot, taskWorktree, env, step: { signal }, notes };
@@ -981,7 +982,7 @@ export async function resetBaseToUpstream(
   mainBranch: string,
   expectedHead: string,
 ): Promise<string> {
-  return gitOperation(projectRoot, null, async (signal) => {
+  return gitOperation(projectRoot, null, async (signal, hold) => {
     const upstream = await upstreamOf(projectRoot, mainBranch);
     if (!upstream) throw new Error(`${mainBranch} does not track a remote branch.`);
     const { stdout } = await exec('git', ['rev-parse', `refs/heads/${mainBranch}`], {
@@ -991,6 +992,7 @@ export async function resetBaseToUpstream(
     if (head !== expectedHead)
       throw new Error(`${mainBranch} changed since it was checked. Review it again first.`);
     const checkout = await getBranchWorktreePath(projectRoot, mainBranch);
+    if (checkout) await hold(checkout.path);
     try {
       // `branch -f` itself refuses a branch another worktree is rebasing.
       if (checkout)

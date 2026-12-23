@@ -1,14 +1,13 @@
 // Task worktrees: creating and removing them, the symlinks and Claude sandbox
-// files they get from the main checkout, the .git/info/exclude entries that
-// keep those out of commits, and the lock that lets one operation at a time
-// change a repository.
+// files they get from the main checkout, and the .git/info/exclude entries that
+// keep those out of commits.
 
 import fs from 'fs';
 import path from 'path';
 import { exec, execFileSync, MAX_BUFFER } from './git-exec.js';
 import { WORKTREES_FOLDER, forgetSandboxedWorktree } from './sandboxed-worktrees.js';
 import { PLANS_ONLY_SETTINGS } from './plans.js';
-import { detectRepoLockKey, findLocalBranchPrefixConflict } from './git-diff-base.js';
+import { findLocalBranchPrefixConflict } from './git-diff-base.js';
 import {
   appendGitInfoExcludeBlockAtPath,
   gitInfoExcludePath,
@@ -29,41 +28,9 @@ import {
 } from './worktree-node-modules.js';
 import type { GitIgnoredEntry } from './shared-types.js';
 
-const locks = new Map<string, Promise<void>>();
-
 const sandboxSetups = new Map<string, Promise<void>>();
 
 const worktreeRemovals = new Map<string, Promise<void>>();
-
-function withLock<T>(key: string, fn: () => T | Promise<T>): Promise<T> {
-  const prev = locks.get(key) ?? Promise.resolve();
-  const next = prev.then(fn, fn);
-  const voidNext = next.then(
-    () => {},
-    () => {},
-  );
-  locks.set(key, voidNext);
-  voidNext.then(() => {
-    if (locks.get(key) === voidNext) {
-      locks.delete(key);
-    }
-  });
-  return next;
-}
-
-/**
- * Runs `fn` while nothing else in the app changes the repository `dir` belongs to. Merges,
- * branch switches, commits and document edits share its main checkout, where one would commit or
- * wipe what another is halfway through. Calls for the same folder run in the order they were
- * made. `fn` must not take the lock again: it would wait for itself.
- */
-export function withRepoLock<T>(dir: string, fn: () => T | Promise<T>): Promise<T> {
-  // Looking up the repository starts a process, and two of those may finish in any order.
-  return withLock(`folder ${path.resolve(dir)}`, async () => {
-    const key = await detectRepoLockKey(dir).catch(() => path.resolve(dir));
-    return withLock(key, fn);
-  });
-}
 
 // --- Symlink candidates ---
 

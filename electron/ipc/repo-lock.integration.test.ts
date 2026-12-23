@@ -1,6 +1,6 @@
 // Integration test against real git: a document workspace or a direct task changes the same main
-// checkout a finishing task merges into. The app's own changes wait for the merge, and undoing a
-// merge leaves alone what an agent or an editor wrote there meanwhile.
+// checkout a finishing task merges into. The app's own changes there wait for the merge, and undoing
+// a merge leaves alone what an agent or an editor wrote there meanwhile.
 import { afterEach, expect, it, vi } from 'vitest';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
@@ -9,7 +9,8 @@ import path from 'path';
 import { readAnnotations, saveAnnotation } from '../documents/annotations.js';
 import { commitDocumentEdits, writeDocumentBlock } from '../documents/runs.js';
 import { checkoutBranch, commitAll, mergeTask } from './git.js';
-import { withRepoLock } from './git-worktree.js';
+import { gitOperationsRunning, stopGitOperations } from './git-operations.js';
+import { withRepoLock } from './repo-lock.js';
 
 const roots: string[] = [];
 
@@ -68,18 +69,28 @@ function repo(hookEnd = 'exit 0'): string {
   return root;
 }
 
-/** Runs `act` while the merge waits in its commit hook, then lets both finish. */
-async function duringMerge(root: string, act: () => Promise<unknown>): Promise<string> {
-  const merge = mergeTask(root, 'task/x', true, 'Task X', false, 'main').then(
+/** Begins the merge, and resolves to its outcome to be once it waits in its commit hook. */
+async function beginMerge(root: string, base = 'main'): Promise<{ outcome: Promise<string> }> {
+  const outcome = mergeTask(root, 'task/x', true, 'Task X', false, base).then(
     () => 'merged',
     (error: Error) => error.message,
   );
   await vi.waitFor(() => expect(fs.existsSync(gitFile(root, 'held'))).toBe(true), 5000);
+  return { outcome };
+}
+
+/** Runs `act` while the merge waits in its commit hook, then lets both finish. */
+async function duringMerge(
+  root: string,
+  act: () => Promise<unknown>,
+  base?: string,
+): Promise<string> {
+  const merge = await beginMerge(root, base);
   const acting = act();
   // Time enough for an operation that does not wait to get in between.
   await new Promise((resolve) => setTimeout(resolve, 400));
   fs.writeFileSync(gitFile(root, 'release'), '');
-  const outcome = await merge;
+  const outcome = await merge.outcome;
   await acting;
   return outcome;
 }
@@ -172,6 +183,49 @@ it.each([
   expect(fs.readFileSync(path.join(root, 'spec.md'), 'utf8')).toBe('Agent edit\n');
   expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe('let a = 1;\n');
   expect(fs.existsSync(gitFile(root, 'SQUASH_MSG'))).toBe(false);
+});
+
+it.each([
+  { edited: 'the project', base: 'main', waits: true },
+  { edited: 'task/x', base: 'main', waits: true },
+  { edited: 'other', base: 'main', waits: false },
+  // As a sub-task merges into the branch of its parent.
+  { edited: 'other', base: 'other', waits: true },
+  { edited: 'the project', base: 'other', waits: false },
+])(
+  'has an edit in $edited wait for a merge into $base: $waits',
+  async ({ edited, base, waits }) => {
+    const root = repo();
+    fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), '/.worktrees/\n');
+    const folders: Record<string, string> = { 'the project': root };
+    for (const branch of ['task/x', 'other']) {
+      folders[branch] = path.join(root, '.worktrees', branch);
+      git(root, 'worktree', 'add', '-q', folders[branch], branch);
+    }
+    let waited: boolean | undefined;
+    const outcome = await duringMerge(
+      root,
+      async () => {
+        await rewriteSpec(folders[edited]);
+        waited = fs.existsSync(gitFile(root, 'release'));
+      },
+      base,
+    );
+    expect(outcome).toBe('merged');
+    expect(waited).toBe(waits);
+  },
+);
+
+it('writes an edit that waited for a merge before the app quits', async () => {
+  const root = repo();
+  const { outcome } = await beginMerge(root);
+  const edit = rewriteSpec(root);
+  expect(gitOperationsRunning()).toBe(true);
+  await stopGitOperations();
+  expect(fs.readFileSync(path.join(root, 'spec.md'), 'utf8')).toContain('New text.');
+  expect(gitOperationsRunning()).toBe(false);
+  await edit;
+  expect(await outcome).toContain('nothing was merged');
 });
 
 it('runs calls for one folder in the order they were made', async () => {

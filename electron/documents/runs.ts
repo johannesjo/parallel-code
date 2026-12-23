@@ -23,7 +23,8 @@ import {
   parseStatusV2,
   removeWorktree,
 } from '../ipc/git.js';
-import { parseWorktreeList, withRepoLock } from '../ipc/git-worktree.js';
+import { parseWorktreeList } from '../ipc/git-worktree.js';
+import { withCheckoutLock, withRepoLock } from '../ipc/repo-lock.js';
 import { realpathOrResolve } from '../ipc/worktree-scripts.js';
 import { trackOwnedProcess } from '../ipc/process-owners.js';
 import { plainPatchArgs } from '../ipc/git-exec.js';
@@ -274,7 +275,7 @@ function readRewritableText(file: string): string {
   return bytes.toString('utf8');
 }
 
-/** Manual block edits take the same lock as acceptance, dispatch and the merges of tasks. */
+/** Manual block edits wait for whatever else changes this checkout, such as acceptance or a merge. */
 export async function writeDocumentBlock(
   projectRoot: string,
   args: Record<string, unknown>,
@@ -295,7 +296,7 @@ export async function writeDocumentBlock(
     endOffset > expectedContent.length
   )
     throw new Error('Invalid block range.');
-  return withRepoLock(projectRoot, async () => {
+  return withCheckoutLock(projectRoot, async () => {
     const target = documentFilePath(projectRoot, documentPath);
     if (readRewritableText(target) !== expectedContent)
       throw new Error(
@@ -995,7 +996,7 @@ async function finalizeCandidate(
 }
 
 /**
- * Persists a finished candidate under the repository's lock, re-reading the
+ * Persists a finished candidate under the checkout's lock, re-reading the
  * record so a note or a rejection written meanwhile survives. Returns the
  * record as stored. The candidate counts as active until then: a merge may hold
  * the lock for minutes, and a run without active candidates reads as one the
@@ -1007,7 +1008,7 @@ async function storeCandidateResult(
   candidate: DocumentCandidateRecord,
   active: ActiveRun,
 ): Promise<DocumentRunRecord | null> {
-  return withRepoLock(projectRoot, async () => {
+  return withCheckoutLock(projectRoot, async () => {
     active.candidates.delete(candidate.id);
     const allSettled = active.candidates.size === 0 && !active.spawning;
     if (allSettled) activeRuns.delete(runId);
@@ -1607,7 +1608,7 @@ export function setDocumentCandidateNote(
   const runId = validateRunId(runIdRaw);
   const candidateId = validateCandidateId(candidateIdRaw);
   if (typeof note !== 'string') throw new Error('note must be a string');
-  return withRepoLock(projectRoot, async () => {
+  return withCheckoutLock(projectRoot, async () => {
     const run = requireRunRecord(projectRoot, runId);
     const candidate = run.candidates.find((c) => c.id === candidateId);
     if (!candidate) throw new Error('Candidate not found');
