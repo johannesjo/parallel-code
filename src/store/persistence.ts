@@ -1098,6 +1098,7 @@ export async function loadState(): Promise<void> {
     p.worktreeResumeScript = sanitizeWorktreeScript(p.worktreeResumeScript);
     p.worktreeIncludes = sanitizeWorktreeIncludes(p.worktreeIncludes);
     p.extraFolders = sanitizeExtraFolders(p.extraFolders);
+    if (!Array.isArray(p.foreignBranches)) p.foreignBranches = undefined;
     p.runCommands = sanitizeRunCommands(p.runCommands);
     // Background evidence builds and the evidence review model are gone; drop
     // their old settings. Check suggestions use the review model instead.

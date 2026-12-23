@@ -47,6 +47,7 @@ let mockProjects: {
   path: string;
   tasksCollapsed?: boolean;
   terminalBookmarks?: { id: string; command: string }[];
+  foreignBranches?: string[];
 }[] = [];
 let mockAgentEnvFiles: Record<string, string> = {};
 const ipcHandlers = new Map<string, (data: unknown) => void>();
@@ -1905,6 +1906,8 @@ describe('createTask initial agent state', () => {
   it.each([
     ['fix-typo', true],
     ['origin/fix-typo', true],
+    // Kept from a task that is closed.
+    ['left', true],
     // The branch of a task that opened its own pull request, one of another project, and the
     // one that a task without a worktree reviews a pull request on.
     ['own-work', undefined],
@@ -1912,6 +1915,7 @@ describe('createTask initial agent state', () => {
     ['main', undefined],
   ])('records whether a task from %s starts with code from outside', async (branch, expected) => {
     const pr = 'https://github.com/o/r/pull/5';
+    mockProjects = [{ id: 'proj-1', path: '/repo', foreignBranches: ['left'] }];
     const task = {
       agentIds: [],
       shellAgentIds: [],
@@ -2754,6 +2758,37 @@ describe('closeTask — IPC cleanup ordering', () => {
         removes ? { worktreePath: '/repo', taskId: 'task-1' } : undefined,
       );
       expect(mockTasks['task-1']?.closingStatus).toBe('removing');
+    },
+  );
+
+  it.each([
+    ['a branch that goes with its task', {}, true, undefined],
+    ['the user’s own branch', { githubUrl: undefined }, false, undefined],
+    ['a branch the project keeps', {}, false, ['left', 'fix-typo']],
+    [
+      'an imported one',
+      { githubUrl: undefined, externalWorktree: true },
+      true,
+      ['left', 'fix-typo'],
+    ],
+  ])(
+    'remembers that a branch holds code from outside: %s',
+    async (_, task, deleteBranchOnClose, remembered) => {
+      mockProjects = [
+        { id: 'proj-1', path: '/repo', ...(remembered && { foreignBranches: ['left'] }) },
+      ];
+      vi.mocked(getProject).mockReturnValueOnce({ deleteBranchOnClose } as never);
+      mockTasks['task-1'] = {
+        agentIds: [],
+        shellAgentIds: [],
+        projectId: 'proj-1',
+        gitIsolation: 'worktree',
+        branchName: 'fix-typo',
+        githubUrl: 'https://github.com/o/r/pull/5',
+        ...task,
+      };
+      await closeTask('task-1');
+      expect(mockProjects[0]?.foreignBranches).toEqual(remembered);
     },
   );
 

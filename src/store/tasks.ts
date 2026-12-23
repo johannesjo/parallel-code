@@ -34,7 +34,7 @@ import type { TeleportTarget } from '../lib/claude-session-url';
 import { AI_TERMINAL_PANEL, setTaskFocusedPanel, shellPanelId } from './focused-panel';
 import { hasShellToolbar } from './shell-toolbar';
 import { dockerSubTaskFields } from './docker-task';
-import { holdsForeignCode, isForeignBranch } from './task-prs';
+import { holdsForeignCode, isForeignBranch, rememberForeignBranch } from './task-prs';
 import { getProject, getProjectPath, getProjectBranchPrefix, isProjectMissing } from './projects';
 import {
   isProgramShell,
@@ -713,6 +713,7 @@ export async function closeTask(
   const deleteBranch = task.externalWorktree
     ? false
     : (getProject(task.projectId)?.deleteBranchOnClose ?? true);
+  if (!deleteBranch) rememberForeignBranch(task);
 
   // Mark as closing — task stays visible but UI shows closing state
   setStore('tasks', taskId, 'closingStatus', 'closing');
