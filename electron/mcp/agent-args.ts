@@ -48,6 +48,8 @@ export function buildMcpLaunchArgs(
   config: ParallelCodeMcpConfig,
 ): string[] {
   if (isCodexCommand(command)) {
+    // Codex calls the flag deprecated, but its terminal UI has no other way in:
+    // docs/codex-config-flag.md.
     return ['--config', buildCodexMcpConfigOverride(config)];
   }
   // Antigravity (agy) has no `--mcp-config` flag; it reads the workspace

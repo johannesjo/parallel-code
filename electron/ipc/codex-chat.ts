@@ -301,6 +301,7 @@ export class CodexChat {
       effort?: string;
       extraFolders?: string[];
       autoReview?: boolean;
+      mcpServers?: object;
     } = {},
   ): Promise<void> {
     this.cwd = cwd;
@@ -330,6 +331,8 @@ export class CodexChat {
         ...(launch.extraFolders?.length
           ? { runtimeWorkspaceRoots: [cwd, ...launch.extraFolders] }
           : {}),
+        // Counts like `-c` on the command line: on top of the user's own config, and only here.
+        ...(launch.mcpServers ? { config: { mcp_servers: launch.mcpServers } } : {}),
       }),
     );
     const thread = record(result.thread);

@@ -4,6 +4,7 @@
  * a final message and a session id.
  */
 import { restrictedClaudeLogin } from '../ipc/claude-login.js';
+import { codexExecEffort } from '../ipc/codex-cli-flags.js';
 import { sandboxedWorktreeOf } from '../ipc/sandboxed-worktrees.js';
 import { documentAgentSupport } from './shared.js';
 
@@ -26,6 +27,8 @@ export interface HeadlessLaunchOptions {
   model?: string;
   /** Reasoning level; ignored for CLIs without such a flag. */
   effort?: string;
+  /** Whether this Codex has a flag for the level (`codexExecHasFlags`). */
+  codexHasFlags?: boolean;
   /** Set by `dockerFolderLaunch` for a project whose checkout a Docker agent writes. */
   dockerFolder?: { claudeLoginArgs: string[] };
 }
@@ -110,8 +113,7 @@ export function buildHeadlessLaunch(opts: HeadlessLaunchOptions): HeadlessLaunch
         '--skip-git-repo-check',
       ];
       if (opts.model) args.push('--model', opts.model);
-      // Codex has no effort flag; the config override takes a TOML value.
-      if (opts.effort) args.push('-c', `model_reasoning_effort="${opts.effort}"`);
+      if (opts.effort) args.push(...codexExecEffort(opts.effort, opts.codexHasFlags === true));
       if (resume) args.push('resume', resume, opts.prompt);
       else args.push(opts.prompt);
       return { command: opts.command, args };

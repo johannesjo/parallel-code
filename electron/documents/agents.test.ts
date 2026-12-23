@@ -80,24 +80,32 @@ describe('buildHeadlessLaunch', () => {
     expect(launch.args[launch.args.indexOf('--effort') + 1]).toBe('high');
   });
 
-  it('gives codex its model flag and effort override before the resume subcommand', () => {
-    const launch = buildHeadlessLaunch({
-      agentId: 'codex',
-      command: 'codex',
-      prompt: 'P',
-      sessionId: 'thread-1',
-      newSessionId: 's',
-      model: 'gpt-5-codex',
-      effort: 'xhigh',
-    });
-    const resumeAt = launch.args.indexOf('resume');
-    expect(launch.args.indexOf('--model')).toBeLessThan(resumeAt);
-    expect(launch.args[launch.args.indexOf('--model') + 1]).toBe('gpt-5-codex');
-    const configAt = launch.args.indexOf('-c');
-    expect(configAt).toBeLessThan(resumeAt);
-    expect(launch.args[configAt + 1]).toBe('model_reasoning_effort="xhigh"');
-    expect(launch.args.slice(-2)).toEqual(['thread-1', 'P']);
-  });
+  it.each([
+    ['as a config override', undefined, ['-c', 'model_reasoning_effort="xhigh"']],
+    ['by flag, where it has one', true, ['--effort', 'xhigh']],
+  ])(
+    'gives codex its model and effort before the resume subcommand, the effort %s',
+    (_, codexHasFlags, effortArgs) => {
+      const { args } = buildHeadlessLaunch({
+        agentId: 'codex',
+        command: 'codex',
+        prompt: 'P',
+        sessionId: 'thread-1',
+        newSessionId: 's',
+        model: 'gpt-5-codex',
+        effort: 'xhigh',
+        codexHasFlags,
+      });
+      expect(args.slice(args.indexOf('--model'))).toEqual([
+        '--model',
+        'gpt-5-codex',
+        ...effortArgs,
+        'resume',
+        'thread-1',
+        'P',
+      ]);
+    },
+  );
 
   it('rejects agents without a headless mode', () => {
     expect(() =>

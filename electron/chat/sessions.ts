@@ -5,6 +5,8 @@ import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { ClaudeChat } from './claude.js';
 import { CodexChat } from '../ipc/codex-chat.js';
+import { codexServerDeprecatesConfigFlag } from '../ipc/codex-cli-flags.js';
+import type { ParallelCodeMcpConfig } from '../mcp/agent-args.js';
 import type { ChatStateMessage } from '../shared/chat-patch.js';
 import type { AgentChat, ChatStartOptions } from './types.js';
 import type { PtyRoot } from '../ipc/process-stats.js';
@@ -52,11 +54,19 @@ async function resolveExecutable(opts: ChatStartOptions): Promise<string> {
   throw new Error(`Could not find "${opts.command}" on PATH. Use its full path instead.`);
 }
 
+/** What a chat gets from the app for as long as it runs. */
+interface ChatResources {
+  /** Launch flags with the app's MCP server. */
+  args: string[];
+  /** The same server as Codex takes it with a conversation. */
+  mcpServers?: ParallelCodeMcpConfig['mcpServers'];
+  dispose: () => void;
+}
+
 export async function startAgentChat(
   opts: ChatStartOptions,
   publish: (state: ChatStateMessage) => void,
-  prepare: () => Promise<{ args: string[]; dispose: () => void } | undefined> = async () =>
-    undefined,
+  prepare: () => Promise<ChatResources | undefined> = async () => undefined,
 ): Promise<{ canvasTools: boolean }> {
   const pending = starts.get(opts.agentId);
   if (pending) {
@@ -110,7 +120,14 @@ export async function startAgentChat(
             },
           );
       } else {
-        const proc = spawnTask(command, ['app-server', ...(resources?.args ?? [])], {
+        // A Codex that is dropping `-c` gets the app's tools with the conversation instead.
+        const mcpServers =
+          resources?.mcpServers && (await codexServerDeprecatesConfigFlag(command, opts.cwd))
+            ? resources.mcpServers
+            : undefined;
+        assertStarting();
+        const configArgs = mcpServers ? [] : (resources?.args ?? []);
+        const proc = spawnTask(command, ['app-server', ...configArgs], {
           cwd: opts.cwd,
           env: opts.env,
           stdio: 'pipe',
@@ -126,6 +143,7 @@ export async function startAgentChat(
             effort: opts.effort,
             extraFolders: opts.extraFolders,
             autoReview: opts.autoReview,
+            mcpServers,
           });
       }
       chats.set(opts.agentId, {
