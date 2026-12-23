@@ -419,6 +419,48 @@ describe('with edits that git was told not to look for', () => {
     },
   );
 
+  // The app has git merge in memory first, which goes by the attributes that are there then.
+  it.each([
+    ['of the branch that is checked out', true],
+    ['that are not committed', false],
+  ])('refuses one that conflicts without the attributes %s', async (_, committed) => {
+    const { root, worktree } = repo();
+    for (const dir of [root, worktree]) {
+      // Git does not merge what is binary.
+      fs.writeFileSync(path.join(dir, 'notes.txt'), `\0${dir}\n`);
+      run(dir, ['commit', '-am', 'other notes']);
+    }
+    run(root, ['config', 'merge.ours.driver', 'true']);
+    if (committed) run(root, ['checkout', '-b', 'dev']);
+    fs.writeFileSync(path.join(root, '.gitattributes'), 'notes.txt merge=ours\n');
+    run(root, ['add', '.gitattributes']);
+    if (committed) run(root, ['commit', '-m', 'keep our notes']);
+    run(root, ['update-index', '--assume-unchanged', 'notes.txt']);
+    fs.writeFileSync(path.join(root, 'notes.txt'), 'my own settings\n');
+
+    await expect(merge(root, worktree, false)).rejects.toThrow(
+      `This merge may have to write notes.txt in ${root}, but you have edits there. ${BY_NAME}`,
+    );
+    expectHidden(root);
+  });
+
+  it('does not mind attributes that change when the task does not come near the file', async () => {
+    const { root, worktree } = repo();
+    fs.writeFileSync(path.join(root, 'later.txt'), 'later\n');
+    fs.writeFileSync(path.join(root, '.gitattributes'), '*.md merge=union\n');
+    run(root, ['add', 'later.txt']);
+    run(root, ['commit', '-m', 'later']);
+    run(root, ['add', '.gitattributes']);
+    run(root, ['update-index', '--assume-unchanged', 'later.txt']);
+    fs.writeFileSync(path.join(root, 'later.txt'), 'my own\n');
+
+    await merge(root, worktree, false);
+
+    expect(read(root, 'feature.txt')).toBe('work\n');
+    expect(read(root, 'later.txt')).toBe('my own\n');
+    expect(run(root, ['status', '--porcelain'])).toBe('A  .gitattributes\n');
+  });
+
   it('leaves alone what git was told to skip', async () => {
     const { root, worktree } = repo();
     run(root, ['update-index', '--skip-worktree', 'notes.txt']);
@@ -656,6 +698,27 @@ it.each([
   );
 
   expect(listed()).toEqual(before);
+  expect(run(root, ['status', '--porcelain'])).toBe('');
+});
+
+it.each([
+  ['merge', false],
+  ['squash', true],
+])('has git still skip a file that it was told to when a %s stops', async (_, squash) => {
+  const { root, worktree } = repo();
+  fs.writeFileSync(path.join(worktree, 'notes.txt'), 'of the task\n');
+  run(worktree, ['commit', '-am', 'notes']);
+  fs.writeFileSync(path.join(root, 'README.md'), 'hello from main\n');
+  run(root, ['commit', '-am', 'main edit']);
+  // As it is now, for edits to come.
+  run(root, ['update-index', '--skip-worktree', 'notes.txt']);
+
+  await expect(mergeTask(root, 'task/a', squash, null, false, 'main', worktree)).rejects.toThrow(
+    'stopped on conflicts in README.md',
+  );
+
+  expect(read(root, 'notes.txt')).toBe('notes\n');
+  expect(run(root, ['ls-files', '-v', 'notes.txt'])).toBe('S notes.txt\n');
   expect(run(root, ['status', '--porcelain'])).toBe('');
 });
 

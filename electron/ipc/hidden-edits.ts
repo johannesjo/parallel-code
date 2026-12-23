@@ -5,6 +5,7 @@
 // file in conflict it then writes by force, so a merge does not begin where one of them would be.
 
 import fs from 'fs';
+import path from 'path';
 import { warn as logWarn } from '../log.js';
 import { fileList } from '../shared/file-list.js';
 import { exec, gitErrorText, type GitStep } from './git-exec.js';
@@ -46,17 +47,34 @@ async function filesMerged(cwd: string, { from, to, signal }: BringIn): Promise<
   // Not all of them differ: of some, git writes our version again.
   if (merged.kind === 'conflicts')
     return [...(await filesIn(cwd, [from, merged.tree])), ...merged.files];
-  // Where `from` has another name for a file, a change to it goes to that.
-  const names = await filesIn(cwd, ['--diff-filter=A', `${to}...${from}`]);
-  return [...(await filesIn(cwd, [`${from}...${to}`])), ...names];
+  return filesToMerge(cwd, from, to);
 }
 
-/** The files that git may write for that. */
-async function filesWritten(cwd: string, bringIn: BringIn): Promise<Set<string>> {
+/** The files that a merge may write, whatever git makes of the changes to them. */
+async function filesToMerge(cwd: string, from: string, to: string): Promise<string[]> {
+  const changed = await filesIn(cwd, [`${from}...${to}`]);
+  const gone = new Set(await filesIn(cwd, ['--diff-filter=D', `${to}...${from}`]));
+  if (!changed.some((file) => gone.has(file))) return changed;
+  // If `from` has another name for that file, the change goes there.
+  return [...changed, ...(await filesIn(cwd, ['--diff-filter=A', `${to}...${from}`]))];
+}
+
+/** The files that git may write for that, once the `others` are as committed. */
+async function filesWritten(
+  cwd: string,
+  bringIn: BringIn,
+  others: readonly string[],
+): Promise<Set<string>> {
   const { operation, from, to } = bringIn;
   if (operation === 'rebase') return new Set(await filesRebased(cwd, from, to));
   // The checkout may have to switch to `from` first.
-  return new Set([...(await filesIn(cwd, ['HEAD', from])), ...(await filesMerged(cwd, bringIn))]);
+  const switched = await filesIn(cwd, ['HEAD', from]);
+  // A merge in memory goes by the attributes that are in the checkout now.
+  const isMergedAlike = ![...switched, ...others].some(
+    (file) => path.posix.basename(file) === '.gitattributes',
+  );
+  const merged = isMergedAlike ? filesMerged(cwd, bringIn) : filesToMerge(cwd, from, to);
+  return new Set([...switched, ...(await merged)]);
 }
 
 /**
@@ -104,7 +122,7 @@ export async function findHiddenEdits(
       staged,
       skipped,
     );
-  const written = await filesWritten(cwd, bringIn);
+  const written = await filesWritten(cwd, bringIn, others);
   const changed = hidden.filter((file) => written.has(file));
   if (changed.length > 0)
     throw refusal(

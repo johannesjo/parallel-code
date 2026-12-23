@@ -369,10 +369,12 @@ export async function restoreFiles(cwd: string, files: readonly string[]): Promi
   const submodules = new Set(changed.filter((c) => c.submodule).map(({ file }) => file));
   const existing = names.filter((file) => !submodules.has(file) && committed.has(file));
   const added = names.filter((file) => !submodules.has(file) && !committed.has(file));
+  // Git forgets that it is to skip a file when it writes that, and an older one when it resets it.
+  const skipped = new Set(existing.length > 0 ? await filesFlagged(cwd, 'sS') : []);
   // Of what a sparse checkout leaves out, git has only changed the index.
   const gone = existing.filter((file) => isFolder(path.join(cwd, file)) === undefined);
   await gitOn(cwd, ['reset', '-q'], [...submodules, ...added, ...gone]);
-  const skipped = new Set(gone.length > 0 ? await filesFlagged(cwd, 'sS') : []);
+  if (gone.length > 0) for (const file of await filesFlagged(cwd, 'sS')) skipped.add(file);
   const leftOut = new Set(gone.filter((file) => skipped.has(file)));
   await gitOn(cwd, ['clean', '-fq'], added);
   // That leaves what is ignored, which in a folder is not git's.
@@ -381,6 +383,11 @@ export async function restoreFiles(cwd: string, files: readonly string[]): Promi
   // What git has made of a file is empty by now, if that is a folder.
   const free = existing.filter((file) => !leftOut.has(file) && !isUsedFolder(path.join(cwd, file)));
   await gitOn(cwd, ['checkout', '-q', 'HEAD'], free);
+  await flagFiles(
+    cwd,
+    '--skip-worktree',
+    [...leftOut, ...free].filter((file) => skipped.has(file)),
+  );
   // This needs no names, but would also drop what someone else has staged.
   const others = all.filter(({ file }) => !wanted.has(file));
   if (changed.some(({ file }) => isGarbled(file)) && others.every(({ state }) => !isStaged(state)))
