@@ -300,14 +300,19 @@ export function createSpClient(deps: SpClientDeps) {
      * else the one finished today (reopened), else a new one. Found by its
      * tag, so a second computer shares it, or without a tag by the id
      * Parallel Code remembered.
+     *
+     * The remembered task may date from grouping by project. It is still named
+     * `projectGroupTitle` then, which hides what it is now, so it gets `title`.
+     * Any other name is the user's own and stays.
      */
     async openUnplanned(input: {
       title: string;
+      projectGroupTitle?: string;
       projectId?: string;
       tagId?: string;
       knownId?: string;
     }): Promise<SpResult<string>> {
-      const { title, projectId, tagId, knownId } = input;
+      const { title, projectGroupTitle, projectId, tagId, knownId } = input;
       const candidates: Record<string, unknown>[] = [];
       if (tagId) {
         const tagged = await listTasks({
@@ -342,7 +347,9 @@ export function createSpClient(deps: SpClientDeps) {
       }
       if (chosen) {
         const tagIds = toIds(chosen.tagIds);
+        const isProjectGroup = chosen.id === knownId && chosen.title === projectGroupTitle;
         const changes = {
+          ...(isProjectGroup ? { title, isIgnoreShortSyntax: true } : {}),
           ...(chosen.isDone === true ? { isDone: false } : {}),
           ...(tagId && !tagIds.includes(tagId) ? { tagIds: [...tagIds, tagId] } : {}),
         };
