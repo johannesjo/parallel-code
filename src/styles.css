@@ -5366,6 +5366,16 @@ html[data-look='islands-light'] .window-title-icon {
     opacity var(--motion-fast) var(--ease-out);
 }
 
+/* Where the sidebar hides by itself, the other tasks' names give way first, down to
+   the status symbol, so that the current one stays readable. */
+@media (width < 1120px) {
+  .focus-mode-task-indicator:not(.active) {
+    flex-shrink: 1000;
+    min-width: 18px;
+    padding-inline: min(8px, 2%);
+  }
+}
+
 .focus-mode-task-indicator-name {
   min-width: 0;
   overflow: hidden;
