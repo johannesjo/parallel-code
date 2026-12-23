@@ -40,12 +40,12 @@
   --link: #73dfff;
 
   --success: #2fd198;
-  --error: #ff5f73;
+  --error: #ff8593;
   --warning: #ffc569;
   /* Secondary semantic hues: "ready for review" and neutral-informational
      (steps, sub-task states). Kept off the accent so they stay distinguishable
      from "active". */
-  --review: #c084fc;
+  --review: #c997fc;
   --info: #60a5fa;
   --diff-add-bg: rgba(47, 209, 152, 0.1);
   --diff-remove-bg: rgba(255, 95, 115, 0.1);
@@ -766,7 +766,7 @@ body.font-smoothing {
 .task-pr-babysit[aria-pressed='true'] {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--accent);
+  color: var(--fg);
 }
 
 .task-pr-babysit[aria-pressed='true']:hover {
@@ -1312,11 +1312,6 @@ html[data-look='noir'] .file-row {
   padding-bottom: 5px !important;
 }
 
-html[data-look='noir'] textarea::placeholder {
-  color: var(--fg-subtle);
-  opacity: 1;
-}
-
 html[data-look='noir'] .task-notes-body textarea::placeholder {
   color: var(--fg-muted);
 }
@@ -1493,10 +1488,6 @@ html[data-look^='obsidian'] .prompt-textarea {
   background: transparent !important;
   border-color: transparent !important;
   box-shadow: none !important;
-}
-
-html[data-look^='obsidian'] textarea::placeholder {
-  color: var(--fg-subtle);
 }
 
 html[data-look^='obsidian'] .prompt-send-btn {
@@ -1684,7 +1675,7 @@ html[data-look='ember'] {
   --accent-text: #201006;
   --link: #ffb47f;
   --success: #33c791;
-  --error: #ff6a7f;
+  --error: #ff6e81;
   --warning: #ffd27a;
   --island-bg: #1e1514;
   --island-border: #4e3831;
@@ -1710,7 +1701,7 @@ html[data-look='glacier'] {
   --accent-text: #041413;
   --link: #8cf2e8;
   --success: #4ed59f;
-  --error: #ff6f88;
+  --error: #ff8a9d;
   --warning: #ffd57d;
   --island-bg: #212b36;
   --island-border: #3b5363;
@@ -1772,8 +1763,8 @@ html[data-look='zenburnesque'] {
   --accent-hover: #d8a8a8;
   --accent-text: #1a0e0e;
   --link: #d8a8a8;
-  --success: #7f9f7f;
-  --error: #e37271;
+  --success: #92ad92;
+  --error: #e99290;
   --warning: #f0dfaf;
   --island-bg: #262523;
   --island-border: #484640;
@@ -1797,7 +1788,7 @@ html[data-look='catppuccin-mocha'] {
   --border-focus: #cba6f7;
   --fg: #cdd6f4;
   --fg-muted: #a6adc8;
-  --fg-subtle: #878ca4;
+  --fg-subtle: #969bb0;
   --accent: #cba6f7;
   --accent-hover: #d6b8fa;
   --accent-text: #1e1e2e;
@@ -1840,7 +1831,7 @@ html[data-look='islands-dark'] {
   --border-focus: #67d9ed;
   --fg: #bcbec4;
   --fg-muted: #9a9da4;
-  --fg-subtle: #81848b;
+  --fg-subtle: #85888e;
   --accent: #67d9ed;
   --accent-hover: #91e5f3;
   --accent-text: #080c10;
@@ -1886,11 +1877,11 @@ html[data-look='islands-light'] {
   --border-focus: #2c6def;
   --fg: #1f2329;
   --fg-muted: #5e6066;
-  --fg-subtle: #70757e;
+  --fg-subtle: #6b7079;
   --accent: #2c6def;
   --accent-hover: #5a8dff;
   --accent-text: #ffffff;
-  --link: #2c6def;
+  --link: #2266ee;
   --success: #0e7a36;
   --error: #cd1f39;
   --warning: #8f6105;
@@ -2194,13 +2185,13 @@ html[data-look='workbench'] {
   --border-focus: #0078d4;
   --fg: #cccccc;
   --fg-muted: #9d9d9d;
-  --fg-subtle: #8d8d8d;
+  --fg-subtle: #999999;
   --accent: #0078d4;
   --accent-hover: #1e90e0;
   --accent-text: #ffffff;
   --link: #4daafc;
   --success: #89d185;
-  --error: #f65150;
+  --error: #f76c6c;
   --warning: #cca700;
   --island-bg: #252526;
   --island-border: #2b2b2b;
@@ -2550,12 +2541,6 @@ html:not([data-look^='obsidian'], [data-look^='islands-'], [data-look='workbench
 
 html:is([data-look^='islands-'], [data-look='workbench']) .prompt-needs-you {
   left: 8px;
-}
-
-/* The html prefix outranks the faint base placeholder further down. */
-html .prompt-textarea::placeholder {
-  color: var(--fg-subtle);
-  opacity: 1;
 }
 
 /* Without its own border, the textarea needs the panel-level focus ring back.
@@ -3268,8 +3253,11 @@ button {
   cursor: default;
 }
 
+/* The browser's own grey is the same in every look, and too dark for most. */
+input::placeholder,
 textarea::placeholder {
-  color: color-mix(in srgb, var(--fg-subtle) 65%, transparent);
+  color: var(--fg-subtle);
+  opacity: 1;
 }
 
 .task-item {
@@ -5177,15 +5165,6 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
   box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 3%, transparent);
 }
 
-.prompt-textarea::placeholder {
-  opacity: 0.35;
-  transition: opacity var(--motion-fast) var(--ease-out);
-}
-
-.prompt-textarea:focus::placeholder {
-  opacity: 0.6;
-}
-
 .prompt-send-btn {
   box-shadow: none;
 }
@@ -5470,7 +5449,6 @@ html[data-look='islands-light'] .window-title-icon {
   font-size: 11px;
   line-height: 1;
   cursor: pointer;
-  opacity: 0.8;
   pointer-events: auto;
   /* Carve the pills out of the OS window-drag region. On Linux the titlebar's
      [data-tauri-drag-region] is a sibling the pills overlay (not an ancestor),
@@ -5480,8 +5458,7 @@ html[data-look='islands-light'] .window-title-icon {
   transition:
     background var(--motion-fast) var(--ease-out),
     color var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out),
-    opacity var(--motion-fast) var(--ease-out);
+    border-color var(--motion-fast) var(--ease-out);
 }
 
 /* Where the sidebar hides by itself, the other tasks' names give way first, down to
@@ -5502,13 +5479,11 @@ html[data-look='islands-light'] .window-title-icon {
 }
 
 .focus-mode-task-indicator:hover {
-  opacity: 1;
   color: var(--fg);
   background: var(--bg-hover);
 }
 
 .focus-mode-task-indicator.active {
-  opacity: 1;
   color: var(--fg);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
@@ -5565,6 +5540,11 @@ html[data-look='islands-light'] .window-title-icon {
 .task-switcher-empty {
   color: var(--fg-muted);
   font-size: 12px;
+}
+
+/* Muted text drops below 4.5:1 on some themes' selected tint (Classic). */
+.task-switcher-option[aria-selected='true'] .task-switcher-detail {
+  color: var(--fg);
 }
 
 .task-switcher-empty {
@@ -5690,7 +5670,7 @@ html[data-look='islands-light'] .window-title-icon {
 .keybinding-migration-notice-close {
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--link);
   cursor: pointer;
   font: inherit;
 }
@@ -6382,11 +6362,6 @@ html[data-look='islands-light'] .window-title-icon {
 /* Room in the bottom-right corner, so text never runs under the send button. */
 .tour-notes-input--sendable {
   padding-bottom: 28px;
-}
-
-.tour-notes-input::placeholder {
-  color: var(--fg-subtle);
-  opacity: 0.7;
 }
 
 .tour-notes-input:focus {
@@ -7321,11 +7296,6 @@ span.tour-outline-twisty[data-open] {
   color: var(--fg);
   font-family: var(--font-ui);
   font-size: 13px;
-}
-
-.understanding-ask-input::placeholder {
-  color: var(--fg-subtle);
-  opacity: 0.7;
 }
 
 .understanding-ask-input:focus {

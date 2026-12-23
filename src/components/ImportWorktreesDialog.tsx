@@ -385,7 +385,8 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
                           <div
                             style={{
                               'font-size': '11px',
-                              color: theme.fgSubtle,
+                              // Subtle, it is too faint on some themes' selected background.
+                              color: selected() ? theme.fg : theme.fgSubtle,
                               'font-family': "'JetBrains Mono', monospace",
                               'word-break': 'break-all',
                             }}
@@ -444,11 +445,7 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
 
 function StatusBadge(props: { label: string; tone: 'accent' | 'warning' | 'muted' }) {
   const color = () =>
-    props.tone === 'accent'
-      ? theme.accent
-      : props.tone === 'warning'
-        ? theme.warning
-        : theme.fgMuted;
+    props.tone === 'accent' ? theme.link : props.tone === 'warning' ? theme.warning : theme.fgMuted;
   return (
     <span
       style={{
@@ -457,8 +454,9 @@ function StatusBadge(props: { label: string; tone: 'accent' | 'warning' | 'muted
         padding: '2px 7px',
         'border-radius': '999px',
         color: color(),
-        background: `color-mix(in srgb, ${color()} 12%, transparent)`,
-        border: `1px solid color-mix(in srgb, ${color()} 20%, transparent)`,
+        // Its own surface, so that a selected row's background does not swallow the text.
+        background: theme.bgElevated,
+        border: `1px solid color-mix(in srgb, ${color()} 35%, transparent)`,
       }}
     >
       {props.label}

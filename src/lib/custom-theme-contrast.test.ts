@@ -65,6 +65,7 @@ function parseThemesFromCss(css: string): Record<string, Partial<Record<CssVar, 
 
 const cssPath = resolve(__dirname, '../styles.css');
 const css = readFileSync(cssPath, 'utf8');
+const boardCss = readFileSync(resolve(__dirname, '../components/task-board.css'), 'utf8');
 const themes = parseThemesFromCss(css);
 
 describe('built-in theme contrast audit', () => {
@@ -102,16 +103,19 @@ function paint(top: Rgba, under: Rgba): Rgba {
   return { r: channel('r'), g: channel('g'), b: channel('b'), a: 1 };
 }
 
-/** The share a declaration in styles.css mixes in, so the test follows the stylesheet. */
-function shareIn(selector: string, property: string, mixed: CssVar): number {
-  const start = css.indexOf(`\n${selector} {`);
-  const body = css.slice(start, css.indexOf('}', start));
-  const share = new RegExp(`\\s${property}: color-mix\\(in srgb, var\\(${mixed}\\) (\\d+)%`).exec(
-    body,
-  );
-  if (start < 0 || !share) throw new Error(`${selector}: ${property} no longer mixes ${mixed}`);
-  return Number(share[1]) / 100;
+/** The percentage after `before` in a rule, so the test follows the stylesheet. */
+function percentIn(sheet: string, selector: string, before: string): number {
+  const start = sheet.indexOf(`\n${selector} {`);
+  const body = sheet.slice(start, sheet.indexOf('}', start));
+  const at = body.indexOf(` ${before}`);
+  const percent = /^[\d.]+(?=%)/.exec(body.slice(at + before.length + 1).trimStart());
+  if (start < 0 || at < 0 || !percent) throw new Error(`${selector}: no percentage in ${before}`);
+  return Number(percent[0]) / 100;
 }
+
+/** The share of one colour a declaration mixes in. */
+const shareIn = (sheet: string, selector: string, property: string, mixed: CssVar): number =>
+  percentIn(sheet, selector, `${property}: color-mix(in srgb, var(${mixed})`);
 
 describe('small text on the surfaces it sits on', () => {
   const SURFACES: CssVar[] = [
@@ -119,6 +123,7 @@ describe('small text on the surfaces it sits on', () => {
     '--task-container-bg',
     '--task-panel-bg',
     '--bg-elevated',
+    '--bg-input',
   ];
   // Contrast is the same both ways round, so this also covers badges and filled
   // buttons, which put --island-bg on a status colour.
@@ -131,8 +136,26 @@ describe('small text on the surfaces it sits on', () => {
     '--success',
     '--review',
   ];
-  const trayTint = shareIn('.sidebar-attention-tray', 'background', '--warning');
-  const trayText = shareIn('.sidebar-attention-row > :not(.task-item-head)', '--fg-subtle', '--fg');
+  const trayTint = shareIn(css, '.sidebar-attention-tray', 'background', '--warning');
+  const trayRow = '.sidebar-attention-row > :not(.task-item-head)';
+  const trayText = shareIn(css, trayRow, '--fg-subtle', '--fg');
+  const CARDS = [
+    { card: '.task-board-card', tint: '--fg' },
+    { card: '.task-board-card:hover', tint: '--fg' },
+    { card: '.task-board-card.shown', tint: '--accent' },
+    { card: '.task-board-card.shown:hover', tint: '--accent' },
+  ] as const;
+  const cards = CARDS.map(({ card, tint }) => ({
+    card,
+    tint,
+    share: shareIn(boardCss, card, 'background', tint),
+    step: percentIn(boardCss, card, '--step:'),
+  }));
+  const failedTint = shareIn(boardCss, '.task-board-card.close-failed', 'background', '--error');
+  const diffShare = {
+    '--success': shareIn(boardCss, '.task-board-diff .add', 'color', '--success'),
+    '--error': shareIn(boardCss, '.task-board-diff .rem', 'color', '--error'),
+  };
 
   for (const [name, vars] of Object.entries(themes)) {
     const colour = (value: string): Rgba => {
@@ -153,12 +176,13 @@ describe('small text on the surfaces it sits on', () => {
       expect(tooFaint(pairs)).toEqual([]);
     });
 
+    // The sidebar and the board have no surface of their own, except in the Islands looks: they
+    // sit on the app background, where any stop of the gradient can be behind them.
+    const stops = name.startsWith('islands-')
+      ? [of('--island-bg')]
+      : (vars['--bg']?.match(/#[\da-f]{3,8}\b/gi) ?? []).map(colour);
+
     it(`${name}: sidebar and its "Needs you" tray`, () => {
-      // The sidebar has no surface of its own, except in the Islands looks: it
-      // sits on the app background, where any stop of the gradient can be behind it.
-      const stops = name.startsWith('islands-')
-        ? [of('--island-bg')]
-        : (vars['--bg']?.match(/#[\da-f]{3,8}\b/gi) ?? []).map(colour);
       expect(stops.length).toBeGreaterThan(0);
       const [fg, muted, amber] = [of('--fg'), of('--fg-muted'), of('--warning')];
       const secondary = paint({ ...fg, a: trayText }, muted);
@@ -166,13 +190,44 @@ describe('small text on the surfaces it sits on', () => {
         const tray = paint({ ...amber, a: trayTint }, stop);
         const selected = paint(of('--bg-selected-subtle'), tray);
         return [
-          [`--fg-subtle on stop ${i}`, of('--fg-subtle'), stop],
+          ...TEXT.map((text): [string, Rgba, Rgba] => [`${text} on stop ${i}`, of(text), stop]),
           [`secondary text in the tray on stop ${i}`, secondary, tray],
           [`--warning in the tray on stop ${i}`, amber, tray],
           [`--warning on a selected row in the tray on stop ${i}`, amber, selected],
         ];
       });
       expect(tooFaint(pairs)).toEqual([]);
+    });
+
+    it(`${name}: board cards`, () => {
+      const stepped = (text: CssVar, step: number) => paint({ ...of('--fg'), a: step }, of(text));
+      const small = stops.flatMap((stop, i) =>
+        cards.flatMap(({ card, tint, share, step }) => {
+          const surface = paint({ ...of(tint), a: share }, stop);
+          return (['--fg-muted', '--fg-subtle'] as const).map((text): [string, Rgba, Rgba] => [
+            `${text} on ${card} on stop ${i}`,
+            stepped(text, step),
+            surface,
+          ]);
+        }),
+      );
+      const [plain] = cards;
+      const lines = (colour: '--success' | '--error') =>
+        paint({ ...of(colour), a: diffShare[colour] }, stepped('--fg-muted', plain.step));
+      const status = stops.flatMap((stop, i): [string, Rgba, Rgba][] => {
+        const card = paint({ ...of('--fg'), a: plain.share }, stop);
+        const failed = paint({ ...of('--error'), a: failedTint }, stop);
+        return [
+          [`--warning on stop ${i}`, of('--warning'), card],
+          [`--error on stop ${i}`, of('--error'), card],
+          [`lines added on stop ${i}`, lines('--success'), card],
+          [`lines removed on stop ${i}`, lines('--error'), card],
+          [`--error on a failed card on stop ${i}`, of('--error'), failed],
+          [`--fg-muted on a failed card on stop ${i}`, stepped('--fg-muted', plain.step), failed],
+          [`--fg-subtle on a failed card on stop ${i}`, stepped('--fg-subtle', plain.step), failed],
+        ];
+      });
+      expect(tooFaint([...small, ...status])).toEqual([]);
     });
   }
 });

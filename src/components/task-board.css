@@ -540,17 +540,28 @@ html[data-look^='islands-'] .task-board {
   padding: 10px 12px;
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--fg) 4.5%, transparent);
+  /* A tint takes contrast from the small text on it, so that text steps up with it. */
+  --step: 19%;
+  --stepped-muted: color-mix(in srgb, var(--fg) var(--step), var(--fg-muted));
+  --stepped-subtle: color-mix(in srgb, var(--fg) var(--step), var(--fg-subtle, var(--fg-muted)));
+}
+.task-board-card > * {
+  --fg-muted: var(--stepped-muted);
+  --fg-subtle: var(--stepped-subtle);
 }
 .task-board-card:hover {
   background: color-mix(in srgb, var(--fg) 7%, transparent);
+  --step: 24%;
 }
 /* The task beside the board. An accent tint, as state may use: several looks'
    --bg-selected-subtle is no lighter than the card's own fill. */
 .task-board-card.shown {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
+  --step: 32%;
 }
 .task-board-card.shown:hover {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
+  --step: 45%;
 }
 /* :focus, not :focus-visible: the board hands cards the keyboard itself, also
    after a click or an Alt+Arrow, which :focus-visible would leave unmarked. */
@@ -965,7 +976,7 @@ html[data-look^='islands-'] .task-board {
 .task-board-chip.task-pr-babysit[aria-pressed='true'] {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--link);
+  color: var(--fg);
 }
 .task-board-chip.task-pr-babysit[aria-pressed='true']:hover {
   background: color-mix(in srgb, var(--accent) 22%, transparent);

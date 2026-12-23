@@ -106,7 +106,8 @@ export function AgentSelector(props: AgentSelectorProps) {
                   <span
                     style={{
                       'font-size': '11px',
-                      color: theme.fgMuted,
+                      // Muted, it is too faint on some themes' selected background.
+                      color: isSelected() ? theme.fg : theme.fgMuted,
                       'margin-left': '4px',
                     }}
                   >
