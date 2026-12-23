@@ -121,6 +121,34 @@ describe('starting a chat', () => {
     );
   });
 
+  it('passes on whether Codex’s automatic review answers its requests', async () => {
+    const { started, result } = start({ provider: 'codex', command: 'codex', autoReview: true });
+    await result;
+    expect(started.mock.calls[0]?.[0]).toMatchObject({ provider: 'codex', autoReview: true });
+    await expect(start({ autoReview: 'yes' }).result).rejects.toThrow('autoReview');
+  });
+
+  it('switches a running chat’s automatic review, and takes it without one', async () => {
+    registerWithChat();
+    const setAutoReview = vi.fn();
+    const find = vi.spyOn(chats, 'startedAgentChat');
+    find.mockResolvedValue({ setAutoReview } as unknown as AgentChat);
+    const change = async (autoReview: unknown) =>
+      handlers.get(IPC.AgentChat)?.(undefined, {
+        action: 'setAutoReview',
+        agentId: 'agent',
+        autoReview,
+      });
+    await change(true);
+    expect(setAutoReview.mock.calls).toEqual([[true]]);
+    setAutoReview.mockRejectedValueOnce(new Error('Not allowed'));
+    await expect(change(true)).rejects.toThrow('Not allowed');
+    await expect(change('yes')).rejects.toThrow('autoReview');
+    // The next chat starts with the choice.
+    find.mockResolvedValue(undefined);
+    await change(false);
+  });
+
   // A chat continuing Project chat's terminal session once relaunched it without these.
   it("keeps Project chat's coordinator tools in Chat, and lets peers reach it", async () => {
     const { started, result } = start({ consultTools: true });

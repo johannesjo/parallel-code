@@ -130,6 +130,7 @@ import {
   writeAgentPrompt,
   writeDocumentPrompt,
   getAgentInputBlocker,
+  userMayHaveStopped,
 } from './pty.js';
 import { startAgentHookServer } from '../agent-hooks/server.js';
 import { setProjectAgentEnv } from './project-env.js';
@@ -1128,7 +1129,11 @@ describe('PTY hook launch ownership', () => {
   it('waits for a visible Codex approval while hooks also report automatic reviews', async () => {
     const agentId = 'codex-auto-review';
     const dir = makeTempHome([]);
-    const server = await startAgentHookServer({ dir, onEvent: observeAgentHook });
+    const server = await startAgentHookServer({
+      dir,
+      onEvent: observeAgentHook,
+      userStopped: () => true,
+    });
     try {
       hookCodex(() => Promise.resolve(['-c', 'hooks.Stop=[]']));
       await spawnAgent(createMockNotify(), codexSpawnArgs(agentId, []));
@@ -1840,6 +1845,32 @@ describe('peer prompt delivery', () => {
       expect(getAgentInputBlocker(args.agentId)).toBeNull();
     },
   );
+
+  it('tells a stop by the user from the prompt that began the turn', async () => {
+    const { args } = await launch();
+    const stopped = (turnStart: number) => userMayHaveStopped(args.agentId, turnStart);
+    writeToAgent(args.agentId, 'Fix it');
+    writeToAgent(args.agentId, '\r');
+    await vi.advanceTimersByTimeAsync(100);
+    const turnStart = Date.now();
+    await vi.advanceTimersByTimeAsync(100);
+    // A focus report is the terminal's own.
+    writeToAgent(args.agentId, '\x1b[I');
+    expect(stopped(turnStart)).toBe(false);
+    // Any key may have been a "No" to a question, which ends the turn as well.
+    writeToAgent(args.agentId, '3');
+    expect(stopped(turnStart)).toBe(true);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(stopped(turnStart)).toBe(false);
+  });
+
+  it('counts an Esc pressed before the turn was reported', async () => {
+    const { args } = await launch();
+    writeToAgent(args.agentId, '\r');
+    writeToAgent(args.agentId, '\x1b');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(userMayHaveStopped(args.agentId, Date.now())).toBe(true);
+  });
 
   it.each(['\x1b[A', '\x1bOB', '\x1b[1;2A', '\x1b[97u', 'x'])(
     'keeps holding delivery after draft-creating input %j',

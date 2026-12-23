@@ -125,6 +125,7 @@ export async function startAgentChat(
             model: opts.model,
             effort: opts.effort,
             extraFolders: opts.extraFolders,
+            autoReview: opts.autoReview,
           });
       }
       chats.set(opts.agentId, {
@@ -222,6 +223,13 @@ export function getChatProcessRoots(): PtyRoot[] {
 /** The agent's chat, ended or not, or undefined — unlike getAgentChat, absence is not an error. */
 export function findAgentChat(agentId: string): AgentChat | undefined {
   return chats.get(agentId)?.chat;
+}
+
+/** As `findAgentChat`, once a start under way is done, so that a change reaches that chat too. */
+export async function startedAgentChat(agentId: string): Promise<AgentChat | undefined> {
+  // Whoever started it hears of a failure.
+  await starts.get(agentId)?.promise.catch(() => undefined);
+  return findAgentChat(agentId);
 }
 
 /** Called when a chat starts or ends. Returns the unsubscribe function. */

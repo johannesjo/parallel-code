@@ -226,6 +226,7 @@ export function AgentChatView(props: {
         // Flags such as --chrome from "Resume with flags…"; Codex's app-server takes none.
         extraArgs: provider() === 'claude' ? agent.def.extra_args : undefined,
         extraFolders: props.task.extraFolders,
+        autoReview: props.task.codexAutoReview,
         channelId: channel.id,
         // As for the terminal: lists the tools; each consult checks the setting when it starts.
         consultTools: store.consultEnabled || isKanbanAgentTaskId(props.task.id),

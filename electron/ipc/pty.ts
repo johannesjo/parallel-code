@@ -76,6 +76,8 @@ interface PtySession {
   scrollback: RingBuffer;
   queries: TerminalQueryResponder;
   lastInputAt: number;
+  /** When someone last pressed Esc or Ctrl+C. */
+  lastInterruptKeyAt: number;
   inputDraft: TerminalDraft;
   /** Present while a peer prompt and any competing input are being written. */
   peerInputQueue?: { data: string; at: number }[];
@@ -1004,6 +1006,7 @@ export async function spawnAgent(
     resizeSubscribers: new Map(),
     scrollback: new RingBuffer(),
     lastInputAt: -Infinity,
+    lastInterruptKeyAt: -Infinity,
     inputDraft: { pending: false, partialKill: false },
     queries: createTerminalQueryResponder({
       cols: args.cols,
@@ -1094,8 +1097,10 @@ function writeSessionInput(session: PtySession, data: string): void {
   }
   // Claude Code fires no Stop hook for a user interrupt, so consumers that
   // trust hook state (the coordinator) need to hear about the keystroke.
-  if (!session.isShell && INTERRUPT_KEYSTROKES.has(data))
+  if (!session.isShell && INTERRUPT_KEYSTROKES.has(data)) {
+    session.lastInterruptKeyAt = Date.now();
     emitPtyEvent('interrupt', session.agentId);
+  }
 }
 
 export function getAgentPromptSnapshot(
@@ -1114,6 +1119,22 @@ export function getAgentInputBlocker(
   if (session.inputDraft.pending) return 'unsent-input';
   if (Date.now() - session.lastInputAt < 5_000) return 'recent-input';
   return null;
+}
+
+/** An agent reports a stop through a hook script, which a busy machine runs late. */
+const STOP_REPORT_MS = 15_000;
+
+/**
+ * Whether the user may have stopped the agent's turn, here or on a phone: with Esc or Ctrl+C,
+ * or with any key since the turn began, as "No" to a question ends it too. What was typed
+ * before is the prompt, which is often the app's own.
+ */
+export function userMayHaveStopped(agentId: string, turnStart = -Infinity): boolean {
+  const session = sessions.get(agentId);
+  if (!session) return true;
+  const { lastInputAt, lastInterruptKeyAt } = session;
+  const keyAt = lastInputAt > turnStart ? lastInputAt : lastInterruptKeyAt;
+  return Date.now() - keyAt < STOP_REPORT_MS;
 }
 
 /**

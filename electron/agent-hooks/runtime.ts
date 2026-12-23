@@ -2,7 +2,7 @@ import { type BrowserWindow } from 'electron';
 import path from 'path';
 import { IPC } from '../ipc/channels.js';
 import { getUserDataDir } from '../user-data-dir.js';
-import { getAgentPromptSnapshot, setAgentHookRuntime } from '../ipc/pty.js';
+import { getAgentPromptSnapshot, setAgentHookRuntime, userMayHaveStopped } from '../ipc/pty.js';
 import { error as logError, info as logInfo } from '../log.js';
 import { onClaudeUsageChanged, recordClaudeStatusLine } from '../ipc/claude-usage.js';
 import { emitAgentHookEvent } from './events.js';
@@ -79,6 +79,7 @@ export async function startAgentHookRuntime(getWindow: () => BrowserWindow | nul
       onCodexEvent: turns.note,
       onUsage,
       onBackgroundWork,
+      userStopped: userMayHaveStopped,
     });
   } catch (err) {
     logError('agent-hooks', 'failed to start hook server; using PTY heuristics only', err);

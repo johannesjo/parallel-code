@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reconcile } from 'solid-js/store';
+import { IPC } from '../../electron/ipc/channels';
+import { invoke } from '../lib/ipc';
 import { setStore, store } from './core';
 import { triggerFocus } from './focused-panel';
 import { showNotification } from './notification';
@@ -9,12 +11,14 @@ import {
   openProjectChatAction,
   projectChatOnScreen,
   projectChatOpenOnPlan,
+  setProjectChatAutoReview,
   setProjectChatClosed,
   setProjectChatSetting,
   toggleProjectChat,
 } from './project-chat';
 import type { Task } from './types';
 
+vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => undefined) }));
 vi.mock('./core', async () => {
   const { createStore } = await import('solid-js/store');
   const [store, setStore] = createStore({
@@ -88,6 +92,28 @@ describe('Project chat settings', () => {
     expect(store.projects[0]).toMatchObject({ projectChat: { keepRunning: false, closed: true } });
     setProjectChatSetting('p1', 'keepRunning', true);
     setProjectChatClosed('p1', false);
+    expect((store.projects[0] as { projectChat?: unknown }).projectChat).toBeUndefined();
+  });
+
+  it('tells its own conversation whether Codex’s automatic review answers for the user', async () => {
+    const id = 'kanban-agent-p1';
+    setStore('tasks', id, { id, projectId: 'p1', agentIds: ['a1'] } as Task);
+    await setProjectChatAutoReview('p1', true);
+    expect(invoke).toHaveBeenLastCalledWith(IPC.AgentChat, {
+      action: 'setAutoReview',
+      agentId: 'a1',
+      autoReview: true,
+    });
+    expect(store.projects[0]).toMatchObject({ projectChat: { codexAutoReview: true } });
+    expect(store.tasks[id].codexAutoReview).toBe(true);
+    await setProjectChatAutoReview('p1', false);
+    expect((store.projects[0] as { projectChat?: unknown }).projectChat).toBeUndefined();
+    // Not back to undefined: a resumed conversation keeps the review it had until told.
+    expect(store.tasks[id].codexAutoReview).toBe(false);
+    // As when the organization's policy forbids it: nothing is ticked.
+    vi.mocked(invoke).mockRejectedValueOnce(new Error('Not allowed'));
+    await expect(setProjectChatAutoReview('p1', true)).rejects.toThrow('Not allowed');
+    expect(store.tasks[id].codexAutoReview).toBe(false);
     expect((store.projects[0] as { projectChat?: unknown }).projectChat).toBeUndefined();
   });
 

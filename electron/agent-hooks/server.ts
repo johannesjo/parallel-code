@@ -20,6 +20,7 @@ import {
   buildHookScript,
   buildStatusLineScript,
 } from './hook-script.js';
+import { CODEX_ENDED_TURN } from './codex-status.js';
 import { createHookPayloadMapper } from './hook-pipeline.js';
 import { createBackgroundWorkClock, type AgentBackgroundWork } from '../shared/background-work.js';
 import { isCurrentAgentLaunch, reconcileCodexHook } from './observations.js';
@@ -44,6 +45,8 @@ export interface AgentHookServerOptions {
   onBackgroundWork?: (work: AgentBackgroundWork) => void;
   /** A Claude Code status line payload, which carries the rate-limit windows. */
   onUsage?: (payload: unknown) => void;
+  /** Whether the user may have stopped the turn that began at `turnStart`. */
+  userStopped: (agentId: string, turnStart?: number) => boolean;
   now?: () => number;
 }
 
@@ -177,6 +180,8 @@ export function startAgentHookServer(options: AgentHookServerOptions): Promise<A
   const now = options.now ?? Date.now;
   const mapPayload = createHookPayloadMapper();
   const clockWork = createBackgroundWorkClock(now);
+  /** When each Codex agent's latest turn began, by agent. */
+  const turnStarts = new Map<string, number>();
   const server = http.createServer(async (req, res) => {
     if (req.method !== 'POST' || !ROUTES.has(req.url ?? '')) {
       res.writeHead(404).end();
@@ -206,7 +211,13 @@ export function startAgentHookServer(options: AgentHookServerOptions): Promise<A
     // Before the status check: a sub-agent's stop often changes no status, only the work.
     const work = clockWork(agentId, launchId, mapPayload.running(launchId));
     if (work) options.onBackgroundWork?.({ agentId, work });
-    const update = fromCodex && mapped ? reconcileCodexHook(agentId, mapped) : mapped;
+    let update = mapped;
+    if (fromCodex && mapped) {
+      if (mapped.event === 'UserPromptSubmit') turnStarts.set(agentId, now());
+      const endedByCodex =
+        mapped.event === 'Interrupt' && !options.userStopped(agentId, turnStarts.get(agentId));
+      update = reconcileCodexHook(agentId, endedByCodex ? CODEX_ENDED_TURN : mapped);
+    }
     if (!update) return;
     const event = { ...update, agentId, taskId, launchId, at: now() };
     options.onEvent(event);

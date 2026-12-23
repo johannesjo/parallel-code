@@ -20,7 +20,10 @@ import {
   getSkipPermissionsArgs,
   resolveSkipPermissionsArgs,
 } from '../../electron/shared/skip-permissions';
+import { isCodexCommand } from '../lib/agent-args';
 import { withoutBypassArgs } from '../lib/agent-handoff';
+import { projectChatSettingOn } from '../lib/project-chat';
+import { kanbanAgentTaskId } from '../documents/task-id';
 import { CANVAS_INSTRUCTIONS } from '../../electron/shared/canvas-view';
 import { taskSuggestionIdeaText } from '../../electron/shared/task-suggestion';
 import { AGENT_INPUT_WAITING_MESSAGE } from '../../electron/shared/terminal-input';
@@ -387,6 +390,17 @@ export interface CreateTaskOptions {
   onAdded?: (taskId: string) => void;
 }
 
+/**
+ * Who answers what a new Codex task of Project chat asks, see `Task.codexAutoReview`. Only the
+ * tick lets the review do it. After an untick the task is told that the user does, as newer
+ * Codex versions use the review by themselves.
+ */
+function projectChatReviewChoice(projectId: string): boolean | undefined {
+  if (projectChatSettingOn(getProject(projectId)?.projectChat, 'codexAutoReview')) return true;
+  const chat = store.tasks[kanbanAgentTaskId(projectId)];
+  return chat?.codexAutoReview === undefined ? undefined : false;
+}
+
 /** Removes a worktree whose task was refused before it registered, then rethrows. */
 async function refuseLaunch(
   err: unknown,
@@ -523,6 +537,12 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
       dockerMode || !supportsExtraFolders(agentDef.command)
         ? undefined
         : sanitizeExtraFolders(opts.extraFolders),
+    // Only for the Codex tasks Project chat starts in its own project: no other project opted
+    // in, and a Codex agent added later to another agent's task must not get the review.
+    codexAutoReview:
+      opts.createdByTaskId === kanbanAgentTaskId(projectId) && isCodexCommand(agentDef.command)
+        ? projectChatReviewChoice(projectId)
+        : undefined,
     dockerMode: dockerMode ?? undefined,
     dockerSource: dockerSource ?? undefined,
     dockerImage: dockerImage ?? undefined,
@@ -2065,10 +2085,6 @@ export function markTaskMcpReady(taskId: string): void {
 
 export function setTaskMcpLaunchArgs(taskId: string, args: string[] | undefined): void {
   if (store.tasks[taskId]) setStore('tasks', taskId, 'mcpLaunchArgs', args);
-}
-
-function isCodexCommand(command: string | undefined): boolean {
-  return command?.split('/').pop()?.includes('codex') === true;
 }
 
 function isAntigravityCommand(command: string | undefined): boolean {

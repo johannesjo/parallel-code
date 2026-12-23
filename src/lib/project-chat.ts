@@ -19,6 +19,8 @@ export interface ProjectChatSettings {
   answerTaskQuestions?: boolean;
   /** Babysit turns on by itself for pull requests of the tasks it created; on unless `false`. */
   babysitTasks?: boolean;
+  /** Codex's automatic review answers what Codex asks, in it and in the tasks it starts; off unless `true`. */
+  codexAutoReview?: boolean;
   /** The user hid the tray's offer to send task reports automatically. */
   autoSendHintHidden?: boolean;
   /** The user hid the tray's offer to keep Project chat running. */
@@ -54,6 +56,8 @@ const DEFAULTS: Readonly<Record<ProjectChatSetting, boolean>> = {
   answerTaskQuestions: false,
   // It works through the user's own pull requests, and merging stays with the user.
   babysitTasks: true,
+  // It decides for the user what may leave Codex's sandbox, so the user opts in.
+  codexAutoReview: false,
   autoSendHintHidden: false,
   keepRunningHintHidden: false,
   confirmTasksHintHidden: false,

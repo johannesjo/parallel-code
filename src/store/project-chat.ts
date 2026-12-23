@@ -4,7 +4,9 @@
 // start tasks and follow up on them; see `coordinatorFollows`.
 
 import { batch } from 'solid-js';
+import { IPC } from '../../electron/ipc/channels';
 import { kanbanAgentTaskId } from '../documents/task-id';
+import { invoke } from '../lib/ipc';
 import {
   withProjectChatSetting,
   type ProjectChatSetting,
@@ -60,6 +62,30 @@ export async function setProjectChatConfirmTasks(projectId: string, on: boolean)
 export function changeProjectChatConfirmTasks(projectId: string, on: boolean): void {
   setProjectChatConfirmTasks(projectId, on).catch((error: unknown) =>
     showNotification(`Could not change confirming tasks: ${errMessage(error)}`, { tone: 'error' }),
+  );
+}
+
+/**
+ * Lets Codex's automatic review answer what Codex asks, or has it ask the user again: in
+ * Project chat from its next message, or in a terminal from its next start, and in the
+ * tasks it starts from now on.
+ */
+export async function setProjectChatAutoReview(projectId: string, on: boolean): Promise<void> {
+  const taskId = kanbanAgentTaskId(projectId);
+  const agentId = store.tasks[taskId]?.agentIds[0];
+  if (agentId) {
+    await invoke(IPC.AgentChat, { action: 'setAutoReview', agentId, autoReview: on });
+    setStore('tasks', taskId, 'codexAutoReview', on);
+  }
+  setProjectChatSetting(projectId, 'codexAutoReview', on);
+}
+
+/** `setProjectChatAutoReview` for a click: a failure is shown, not thrown. */
+export function changeProjectChatAutoReview(projectId: string, on: boolean): void {
+  setProjectChatAutoReview(projectId, on).catch((error: unknown) =>
+    showNotification(`Could not change who answers Codex: ${errMessage(error)}`, {
+      tone: 'error',
+    }),
   );
 }
 

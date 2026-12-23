@@ -4,6 +4,17 @@ import { mapClaudeHookPayload, type AgentHookStatusUpdate } from './status.js';
 const SUBAGENT_TOOL_EVENTS: ReadonlySet<string> = new Set(['PreToolUse', 'PostToolUse']);
 
 /**
+ * In place of an `Interrupt` the user did not ask for: Codex ends a turn itself when its
+ * automatic review has refused several steps, and reports it as it does the user's Esc.
+ * The work is not done, so the turn failed.
+ */
+export const CODEX_ENDED_TURN: AgentHookStatusUpdate = {
+  state: 'done',
+  event: 'StopFailure',
+  detail: 'Codex ended the turn itself',
+};
+
+/**
  * Maps a Codex hook payload to a status update, or null when it says nothing
  * about status. Codex names its events and fields as Claude Code does, so the
  * shared mapping applies; only `Interrupt` (Esc, or a declined approval) is its
