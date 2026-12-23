@@ -57,19 +57,14 @@ export function ensurePlansDirectory(worktreePath: string): void {
     }
   }
   if (raw !== undefined) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      parsed = undefined;
-    }
+    const parsed = parseSettings(raw);
     // Replacing a file being edited, or one that is merely malformed, would drop the
     // user's permissions and hooks; Claude then keeps its default plans directory.
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    if (!parsed) {
       console.warn('[plans] settings.local.json is not a JSON object; leaving it alone');
       return;
     }
-    settings = parsed as Record<string, unknown>;
+    settings = parsed;
   }
 
   if (settings.plansDirectory === PLANS_DIRECTORY) {
@@ -81,6 +76,25 @@ export function ensurePlansDirectory(worktreePath: string): void {
   fs.mkdirSync(claudeDir, { recursive: true });
   atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
   fs.mkdirSync(plansDir, { recursive: true });
+}
+
+function parseSettings(text: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether `after` is the settings `before` with nothing but the app's plans folder set. */
+export function onlyPlansDirectorySet(before: string, after: string): boolean {
+  const [old, current] = [parseSettings(before), parseSettings(after)];
+  if (!old || current?.plansDirectory !== PLANS_DIRECTORY) return false;
+  delete old.plansDirectory;
+  delete current.plansDirectory;
+  return JSON.stringify(old) === JSON.stringify(current);
 }
 
 function isSymbolicLink(filePath: string): boolean {

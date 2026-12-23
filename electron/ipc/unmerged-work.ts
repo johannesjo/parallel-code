@@ -6,6 +6,7 @@ import path from 'path';
 import { fileList } from '../shared/file-list.js';
 import { unquoteGitPath } from '../shared/git-quoted-path.js';
 import { ownDirtyPaths } from '../mcp/coordinator/child-git.js';
+import { claudeFolderWork, inClaudeFolder } from './claude-folder.js';
 import { exec, gitErrorText } from './git-exec.js';
 import { isAncestor } from './sandboxed-git-ops.js';
 
@@ -21,15 +22,21 @@ interface MergedTask {
 }
 
 /**
- * The worktree's uncommitted files, apart from the instructions the app itself
- * writes there. Throws when Git cannot read the worktree: that is not the same
- * as finding nothing.
+ * The worktree's uncommitted files, apart from what the app itself writes there.
+ * Throws when Git cannot read the worktree: that is not the same as finding
+ * nothing.
  */
 export async function uncommittedWork(worktreePath: string): Promise<string[]> {
   // Without its `.git` file Git would answer for the repository around the folder.
   if (!fs.existsSync(path.join(worktreePath, '.git')))
     throw new Error(`${worktreePath} is no longer a Git worktree`);
-  return (await ownDirtyPaths(worktreePath, EVERY_CHANGE)).map(unquoteGitPath);
+  const files = (await ownDirtyPaths(worktreePath, EVERY_CHANGE)).map(unquoteGitPath);
+  if (!files.some(inClaudeFolder)) return files;
+  // Git lists a new folder as one entry, but not everything in this one is work.
+  return [
+    ...files.filter((file) => !inClaudeFolder(file)),
+    ...(await claudeFolderWork(worktreePath)),
+  ];
 }
 
 /** `ref`'s commit, or undefined where it does not exist. */

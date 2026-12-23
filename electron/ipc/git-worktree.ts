@@ -97,7 +97,7 @@ const CLAUDE_DIR_EXCLUDE = new Set(['plans', 'steps.json', 'worktrees']);
 const CLAUDE_REQUIRED_FILES = ['settings.json', 'settings.local.json'];
 
 /** Content written for a missing sandbox settings file — and the "still a placeholder" check. */
-const CLAUDE_SETTINGS_PLACEHOLDER = '{}\n';
+export const CLAUDE_SETTINGS_PLACEHOLDER = '{}\n';
 
 const CLAUDE_SETTINGS_EXCLUDE_MARKER = '# parallel-code: claude settings placeholders';
 const CLAUDE_SETTINGS_EXCLUDE_PATTERNS = CLAUDE_REQUIRED_FILES.map((file) => `/.claude/${file}`);
