@@ -22,6 +22,7 @@ const { dismissFinishRequest, requestFinish, setFinishAutoMerge } =
 const SHA = 'abc1234def5678';
 const PR_URL = 'https://github.com/acme/app/pull/7';
 let scan: { headSha: string; dirty: boolean; files: unknown[]; flags: unknown[] };
+let status: { has_uncommitted_changes: boolean; head_sha?: string };
 
 const pr = (over: Partial<PullRequestDetails> = {}): PullRequestDetails => ({
   number: 7,
@@ -62,8 +63,9 @@ beforeEach(() => {
     },
   } as never);
   scan = { headSha: SHA, dirty: false, files: [{ path: 'src/a.ts' }], flags: [] };
+  status = { has_uncommitted_changes: true, head_sha: SHA };
   mocks.invoke.mockImplementation(async (channel: string) =>
-    channel === IPC.GetChangeScan ? scan : undefined,
+    channel === IPC.GetChangeScan ? scan : channel === IPC.GetWorktreeStatus ? status : undefined,
   );
   mocks.searchTaskPrs.mockResolvedValue('done');
   mocks.runTaskVerification.mockReturnValue(new Promise(() => undefined));
@@ -80,6 +82,15 @@ describe('requestFinish without a pull request', () => {
     // Verify may still wait for a slot, so the agent is not told that it runs.
     expect(result.message).toContain('Verify has not finished on this commit yet');
     expect(result.message).not.toContain('is running');
+  });
+
+  it('does not take a repository inside the worktree for uncommitted work', async () => {
+    scan = { ...scan, dirty: true };
+    status = { has_uncommitted_changes: false, head_sha: SHA };
+    await requestFinish('t1', {});
+    expect(finishRequest('t1')).toMatchObject({ headSha: SHA });
+    // Verify still waits for a click in a worktree with files no commit holds.
+    expect(mocks.runTaskVerification).not.toHaveBeenCalled();
   });
 
   it('is ready at once in a project without a verify command', async () => {
@@ -189,6 +200,9 @@ describe('requestFinish with a pull request', () => {
 describe('requestFinish refuses', () => {
   it('uncommitted work and branches without changes', async () => {
     scan = { ...scan, dirty: true };
+    await expect(requestFinish('t1', {})).rejects.toThrow('uncommitted or untracked changes');
+    // Git could not read the worktree.
+    status = { has_uncommitted_changes: false };
     await expect(requestFinish('t1', {})).rejects.toThrow('uncommitted or untracked changes');
     scan = { ...scan, dirty: false, files: [] };
     await expect(requestFinish('t1', {})).rejects.toThrow('no changes against its base branch');

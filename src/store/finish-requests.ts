@@ -20,6 +20,7 @@ import {
   type TaskFinishRequest,
 } from '../../electron/shared/finish-request';
 import { isHiddenAgentTaskId } from '../documents/task-id';
+import type { WorktreeStatus } from '../ipc/types';
 import { planChecks, reusableVerifyRun } from '../lib/check-plan';
 import { invoke } from '../lib/ipc';
 import { warn as logWarn } from '../lib/log';
@@ -73,11 +74,25 @@ export async function scanCommitted(task: Task): Promise<ChangeScan> {
     worktreePath: task.worktreePath,
     baseBranch: task.baseBranch,
   });
-  if (scan.dirty)
+  if (scan.dirty && (await hasOwnChanges(task, scan.headSha)))
     throw new Error(
       'The worktree has uncommitted or untracked changes, and only committed work is merged. Commit or remove them, then call again.',
     );
   return scan;
+}
+
+/**
+ * Whether changes belong to the task. A repository inside the worktree makes it dirty for good:
+ * no commit here takes it, and an agent told to remove it would delete the work in it.
+ */
+async function hasOwnChanges(task: Task, headSha: string): Promise<boolean> {
+  const status = await invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
+    worktreePath: task.worktreePath,
+    baseBranch: task.baseBranch,
+    forTaskClose: true,
+  });
+  // One that git could not read has no HEAD and counts as clean.
+  return status.has_uncommitted_changes || status.head_sha !== headSha;
 }
 
 /**
