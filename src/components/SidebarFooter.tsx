@@ -76,9 +76,7 @@ export function SidebarFooter(props: { onConnectPhone: () => void }) {
             }
             type="button"
             class="sidebar-footer-action"
-            aria-label={
-              phoneConnected() ? 'Phone connected: manage remote access' : 'Connect phone'
-            }
+            aria-label={phoneConnected() ? 'Phone access: connected' : undefined}
           >
             <PhoneIcon size={14} />
             <span>Phone access</span>

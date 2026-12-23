@@ -49,6 +49,25 @@ const starTip = () =>
 const button = (label: string) =>
   [...document.querySelectorAll('button')].find((b) => b.textContent === label);
 
+describe('SidebarFooter entries', () => {
+  afterEach(() => setStore('remoteAccess', { enabled: false, connectedClients: 0 }));
+
+  it.each([
+    ['no phone', false, null],
+    ['a connected phone', true, 'Phone access: connected'],
+  ])('are announced by the words they show, with %s', (_state, connected, phoneLabel) => {
+    setStore('showSidebarTips', true);
+    setStore('remoteAccess', { enabled: connected, connectedClients: connected ? 1 : 0 });
+    mountWithMergesToday(0);
+
+    const entries = [...document.querySelectorAll('.sidebar-footer-action')];
+    expect(entries.map((entry) => entry.textContent)).toContain('Phone access');
+    for (const entry of entries)
+      expect(entry.getAttribute('aria-label') ?? entry.textContent).toContain(entry.textContent);
+    expect(entries[0].getAttribute('aria-label')).toBe(phoneLabel);
+  });
+});
+
 describe('SidebarFooter star request', () => {
   it('waits for the third merge of the day', () => {
     mountWithMergesToday(2);
