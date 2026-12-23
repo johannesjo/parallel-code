@@ -148,6 +148,7 @@ import {
   dismissMigrationBanner,
 } from './store/keybindings';
 import { switcherActions } from './lib/switcher-actions';
+import { followWindowWidth } from './store/narrow-window';
 import { openItemName } from './store/navigation';
 import { setupAutosave } from './store/autosave';
 import { closeVizSidePanel, toggleVisualizations, vizSidePanelOpen } from './store/visualizations';
@@ -432,6 +433,8 @@ function App() {
     osIsDark(); // reactive dependency
     applyAppearanceMode();
   });
+
+  followWindowWidth();
 
   // Sync theme to <html> so Portal content (dialogs, tooltips) inherits CSS variables.
   // data-look always holds the base preset so structural rules (islands, workbench, etc.)

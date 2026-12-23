@@ -7,6 +7,7 @@ import { setTaskFocusedPanel } from './focused-panel';
 import { closeBoard, closeProjectPages, projectPageOpen } from './project-pages';
 import type { LookPreset, AppearanceMode } from '../lib/look';
 import { osIsDark } from '../lib/os-appearance';
+import { windowIsNarrow } from '../lib/window-size';
 import type { CustomTheme } from '../lib/custom-theme';
 import { themeToCss } from '../lib/custom-theme';
 import type { ReviewModelSettings } from '../lib/task-review';
@@ -87,8 +88,10 @@ export function setTaskViewportVisibility(entries: Record<string, TaskViewportVi
 
 // --- Sidebar ---
 
+/** A narrow window has a choice of its own, so it never changes the one for a wide window. */
 export function toggleSidebar(): void {
-  setStore('sidebarVisible', !store.sidebarVisible);
+  if (windowIsNarrow()) setStore('sidebarInNarrowWindow', !store.sidebarInNarrowWindow);
+  else setStore('sidebarVisible', !store.sidebarVisible);
 }
 
 export function setTerminalFont(terminalFont: string): void {

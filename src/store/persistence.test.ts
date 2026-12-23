@@ -2384,6 +2384,33 @@ describe('inactive column opacity persistence', () => {
   });
 });
 
+describe('sidebar in a narrow window persistence', () => {
+  it('keeps a sidebar opened there over a restart', async () => {
+    setStore('sidebarInNarrowWindow', true);
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const call = mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState);
+    setStore('sidebarInNarrowWindow', false);
+
+    mockInvoke.mockResolvedValueOnce(call?.[1].json);
+    await loadState();
+
+    expect(store.sidebarInNarrowWindow).toBe(true);
+  });
+
+  it.each([undefined, null, 'true', 1])(
+    'hides it for a missing or unusable value (%s)',
+    async (value) => {
+      setStore('sidebarInNarrowWindow', true);
+      mockInvoke.mockResolvedValueOnce(basePayload({ sidebarInNarrowWindow: value }));
+
+      await loadState();
+
+      expect(store.sidebarInNarrowWindow).toBe(false);
+    },
+  );
+});
+
 describe('coordinator control hint persistence', () => {
   it('does not persist dismissed=false', async () => {
     setStore('coordinatorControlHintDismissed', false);

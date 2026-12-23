@@ -1,6 +1,7 @@
 import { batch } from 'solid-js';
 import { isDocumentAgentTaskId } from '../documents/task-id';
 import { withViewTransition, withoutViewTransition } from '../lib/viewTransition';
+import { windowIsNarrow } from '../lib/window-size';
 import { store, setStore } from './core';
 import { vizSidePanelOpen } from './visualizations';
 
@@ -57,9 +58,14 @@ export function documentFocused(): boolean {
   );
 }
 
+/** Whether the sidebar is switched on: a narrow window hides it until the user opens it there. */
+export function sidebarOpen(): boolean {
+  return windowIsNarrow() ? store.sidebarInNarrowWindow : store.sidebarVisible;
+}
+
 /** Whether the sidebar is on screen: a focused document hides it without changing the setting. */
 export function sidebarShown(): boolean {
-  return store.sidebarVisible && !documentFocused();
+  return sidebarOpen() && !documentFocused();
 }
 
 /** Opens the board's side panel; the task to show is whichever becomes active. */

@@ -4,6 +4,7 @@ import { setStore, store } from '../store/core';
 import { toggleGitHubIssues } from '../store/github-issues-target';
 import { openKanban } from '../store/kanban';
 import { setTaskProjectFilter } from '../store/navigation';
+import { resizeWindow } from '../store/test-helpers';
 import { TaskBoardControls } from './TaskBoardControls';
 
 let flakyCalls = 0;
@@ -216,6 +217,14 @@ describe('TaskBoardControls', () => {
     expect(host.querySelector('.task-project-filter')).toBeNull();
     setStore('sidebarVisible', false);
     expect(host.querySelector('.task-project-filter')).not.toBeNull();
+  });
+
+  it('shows the project filter while a narrow window hides the sidebar', () => {
+    const host = mount();
+    resizeWindow({ width: 1000 });
+    expect(host.querySelector('.task-project-filter')).not.toBeNull();
+    resizeWindow({ width: 1400 });
+    expect(host.querySelector('.task-project-filter')).toBeNull();
   });
 
   // In a narrow window only the plus sign and the icon are left of the two labels.

@@ -789,6 +789,7 @@ export interface PersistedState {
   terminals?: Record<string, PersistedTerminal>;
   activeTaskId: string | null;
   sidebarVisible: boolean;
+  sidebarInNarrowWindow?: boolean;
   panelUserSize?: Record<string, number>;
   /** Marks that panelUserSize has been migrated past v1-style flex-weight
    *  values. Absent = pre-v2 data, wipe task:* entries on load. */
@@ -961,7 +962,11 @@ export interface AppStore {
   agentEnvFiles: Record<string, string>;
   showNewTaskPanel: boolean;
   newTaskPanelFocused: boolean;
+  /** The user's choice for a window wide enough for the sidebar. */
   sidebarVisible: boolean;
+  /** Their choice in a window too narrow for it, which hides it until they open it there.
+   *  Off again once the window is wide. */
+  sidebarInNarrowWindow: boolean;
   /** User-dragged sizes keyed by `${persistKey}:${childId}`. Presence of an
    *  entry means that panel is pinned; absence means it's content-sized or
    *  flex-absorbing. */

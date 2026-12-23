@@ -642,6 +642,7 @@ export async function saveState(): Promise<void> {
     tasks: {},
     activeTaskId: store.activeTaskId,
     sidebarVisible: store.sidebarVisible,
+    sidebarInNarrowWindow: store.sidebarInNarrowWindow,
     panelUserSize: { ...store.panelUserSize },
     panelUserSizeMigratedV2: true,
     globalScale: store.globalScale,
@@ -896,6 +897,7 @@ interface LegacyPersistedState {
   activeTaskId: string | null;
   sidebarVisible: boolean;
   // Fields that may be present in newer state files (validated at runtime)
+  sidebarInNarrowWindow?: unknown;
   panelUserSize?: unknown;
   panelUserSizeMigratedV2?: unknown;
   /** Legacy field name — accepted on load as pins, never written on save. */
@@ -1246,6 +1248,7 @@ export async function loadState(): Promise<void> {
       s.taskOrder = raw.taskOrder;
       s.activeTaskId = raw.activeTaskId;
       s.sidebarVisible = raw.sidebarVisible;
+      s.sidebarInNarrowWindow = raw.sidebarInNarrowWindow === true;
       s.panelUserSize = resolveIncomingPanelUserSize(
         raw.panelUserSize,
         raw.panelSizes,

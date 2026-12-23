@@ -6,7 +6,7 @@ import { isGitHubProject, openGitHubIssues } from '../store/github';
 import { selectedGitHubProjectId } from '../store/github-issues-target';
 import { openKanban, openPlanView, planViewProjectId } from '../store/kanban';
 import { toggleNewTaskPanel } from '../store/navigation';
-import { boardShown } from '../store/project-pages';
+import { boardShown, sidebarShown } from '../store/project-pages';
 import { isPlannableProject } from '../store/projects';
 import type { Project } from '../store/types';
 import { BoardSearch } from './BoardSearch';
@@ -135,7 +135,7 @@ export function TaskBoardControls() {
           <IdeasControl />
         </Show>
         {/* The plan follows the selected project, so it needs a picker in reach. */}
-        <Show when={!store.sidebarVisible}>
+        <Show when={!sidebarShown()}>
           {/* Board keys only work from a card, so hand the keyboard back after a pick. */}
           <TaskProjectFilter hideLabel onPick={() => focusBoardCard(store.activeTaskId)} />
         </Show>

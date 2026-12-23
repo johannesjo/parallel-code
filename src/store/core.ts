@@ -39,6 +39,7 @@ export const [store, setStore] = createStore<AppStore>({
   showNewTaskPanel: false,
   newTaskPanelFocused: false,
   sidebarVisible: true,
+  sidebarInNarrowWindow: false,
   panelUserSize: {},
   globalScale: 1,
   taskGitStatus: {},
