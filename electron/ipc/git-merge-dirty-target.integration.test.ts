@@ -444,6 +444,39 @@ describe('with edits that git was told not to look for', () => {
     expectHidden(root);
   });
 
+  // Git takes what one side does in a folder to the name that the other has given it.
+  it.each([
+    ['the task has', 'lib/mine.txt'],
+    ['the checkout has', 'src/mine.txt'],
+  ])('refuses one that may write such a file as %s renamed its folder', async (who, file) => {
+    const { root, worktree } = repo();
+    fs.mkdirSync(path.join(root, 'lib'));
+    fs.writeFileSync(path.join(root, 'lib', 'a.txt'), 'a\n');
+    run(root, ['add', '.']);
+    run(root, ['commit', '-m', 'lib']);
+    run(worktree, ['merge', 'main']);
+    if (who === 'the task has') run(worktree, ['mv', 'lib', 'src']);
+    else {
+      run(root, ['mv', 'lib', 'src']);
+      fs.writeFileSync(path.join(worktree, 'lib', 'mine.txt'), 'of the task\n');
+    }
+    fs.writeFileSync(path.join(root, file), 'of the base\n');
+    for (const dir of [root, worktree]) {
+      run(dir, ['add', '.']);
+      run(dir, ['commit', '-m', 'folders']);
+    }
+    // Without these, a newer git can tell what it is going to write.
+    fs.writeFileSync(path.join(root, '.gitattributes'), '*.md merge=union\n');
+    run(root, ['add', '.gitattributes']);
+    run(root, ['update-index', '--assume-unchanged', file]);
+    fs.writeFileSync(path.join(root, file), 'my own\n');
+
+    await expect(merge(root, worktree, false)).rejects.toThrow(
+      `This merge may have to write ${file} in ${root}, but you have edits there. ${BY_NAME}`,
+    );
+    expect(read(root, file)).toBe('my own\n');
+  });
+
   it('does not mind attributes that change when the task does not come near the file', async () => {
     const { root, worktree } = repo();
     fs.writeFileSync(path.join(root, 'later.txt'), 'later\n');

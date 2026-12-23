@@ -52,11 +52,14 @@ async function filesMerged(cwd: string, { from, to, signal }: BringIn): Promise<
 
 /** The files that a merge may write, whatever git makes of the changes to them. */
 async function filesToMerge(cwd: string, from: string, to: string): Promise<string[]> {
-  const changed = await filesIn(cwd, [`${from}...${to}`]);
-  const gone = new Set(await filesIn(cwd, ['--diff-filter=D', `${to}...${from}`]));
-  if (!changed.some((file) => gone.has(file))) return changed;
-  // If `from` has another name for that file, the change goes there.
-  return [...changed, ...(await filesIn(cwd, ['--diff-filter=A', `${to}...${from}`]))];
+  const sides = [`${from}...${to}`, `${to}...${from}`];
+  const [changed, ...gone] = await Promise.all([
+    filesIn(cwd, [sides[0]]),
+    ...sides.map((side) => filesIn(cwd, ['--diff-filter=D', side])),
+  ]);
+  if (gone.every((files) => files.length === 0)) return changed;
+  // Where one side has another name for a file or a folder, what the other did there goes to that.
+  return [...changed, ...(await filesIn(cwd, ['--diff-filter=A', sides[1]]))];
 }
 
 /** The files that git may write for that, once the `others` are as committed. */
