@@ -261,6 +261,10 @@ select:focus-visible {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+.mobile-error ul {
+  margin-top: 4px;
+  padding-left: 18px;
+}
 .mobile-success {
   color: var(--success);
 }
