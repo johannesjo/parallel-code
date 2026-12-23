@@ -229,6 +229,7 @@ export function structuralSnapshot(): string {
           chatSessions: t.chatSessions,
           skipPermissions: t.skipPermissions,
           extraFolders: t.extraFolders,
+          codexAutoReview: t.codexAutoReview,
           dockerMode: t.dockerMode,
           dockerSource: t.dockerSource,
           dockerImage: t.dockerImage,

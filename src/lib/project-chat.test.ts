@@ -49,6 +49,14 @@ describe('restoreProjectChatSettings', () => {
     expect(restoreProjectChatSettings({ answerTaskQuestions: false })).toBeUndefined();
   });
 
+  it('leaves Codex’s requests to the user until they turn its automatic review on', () => {
+    expect(projectChatSettingOn(undefined, 'codexAutoReview')).toBe(false);
+    expect(restoreProjectChatSettings({ codexAutoReview: true })).toEqual({
+      codexAutoReview: true,
+    });
+    expect(restoreProjectChatSettings({ codexAutoReview: 'yes' })).toBeUndefined();
+  });
+
   it('babysits the pull requests of its tasks unless the user turned that off', () => {
     expect(projectChatSettingOn(undefined, 'babysitTasks')).toBe(true);
     expect(restoreProjectChatSettings({ babysitTasks: false })).toEqual({ babysitTasks: false });

@@ -2,7 +2,7 @@ import type { AgentBackgroundWork } from '../shared/background-work.js';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { startAgentHookServer, type AgentHookServer } from './server.js';
 import { registerAgentLaunch, retireAgentLaunch } from './observations.js';
 import {
@@ -24,6 +24,7 @@ describe('startAgentHookServer', () => {
   let usage: unknown[];
   let codexEvents: AgentHookEventPayload[];
   let work: AgentBackgroundWork[];
+  let userStopped: Mock<(agentId: string, turnStart?: number) => boolean>;
 
   beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-hooks-'));
@@ -31,6 +32,7 @@ describe('startAgentHookServer', () => {
     usage = [];
     codexEvents = [];
     work = [];
+    userStopped = vi.fn(() => true);
     registerAgentLaunch('agent-1', 'task-1', 'launch-1');
     registerAgentLaunch('agent-sh', 'task-sh', 'launch-sh');
     server = await startAgentHookServer({
@@ -39,6 +41,7 @@ describe('startAgentHookServer', () => {
       onUsage: (p) => usage.push(p),
       onCodexEvent: (e) => codexEvents.push(e),
       onBackgroundWork: (w) => work.push(w),
+      userStopped,
       now: () => 1234,
     });
   });
@@ -421,6 +424,27 @@ describe('startAgentHookServer', () => {
     await runHookScript(server.hookScriptPath, { hook_event_name: 'UserPromptSubmit' });
     await vi.waitFor(() => expect(events).toHaveLength(2));
     expect(codexEvents).toHaveLength(1);
+  });
+
+  it('reports a turn that Codex ended itself as failed, and one the user stopped as before', async () => {
+    const report = (hook_event_name: string) =>
+      runHookScript(server.codexHookScriptPath, { hook_event_name });
+    // Its automatic review does that after refusing several requests.
+    userStopped.mockReturnValue(false);
+    await report('UserPromptSubmit');
+    await report('Interrupt');
+    await vi.waitFor(() => expect(events).toHaveLength(2));
+    expect(events[1]).toMatchObject({
+      state: 'done',
+      event: 'StopFailure',
+      detail: 'Codex ended the turn itself',
+    });
+    // The prompt that began the turn is no key press during it.
+    expect(userStopped).toHaveBeenCalledWith('agent-sh', 1234);
+    userStopped.mockReturnValue(true);
+    await report('Interrupt');
+    await vi.waitFor(() => expect(events).toHaveLength(3));
+    expect(events[2]).toMatchObject({ state: 'done', event: 'Interrupt' });
   });
 
   async function runStatusLine(input: unknown, userCommand?: string): Promise<string> {

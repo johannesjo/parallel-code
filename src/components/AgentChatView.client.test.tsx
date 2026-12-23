@@ -724,6 +724,17 @@ describe('Codex chat view', () => {
     await vi.waitFor(() => expect(lastStart()?.extraFolders).toEqual(['/code/api']));
   });
 
+  it('starts a Codex chat with the task’s choice of automatic review', async () => {
+    setStore('tasks', 'task-1', 'codexAutoReview', true);
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await vi.waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        IPC.AgentChat,
+        expect.objectContaining({ action: 'start', provider: 'codex', autoReview: true }),
+      ),
+    );
+  });
+
   it('resumes a Claude chat on the same session with flags picked from its context menu', async () => {
     setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
     setStore('agents', 'agent-1', 'def', 'command', 'claude');

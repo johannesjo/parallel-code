@@ -20,7 +20,10 @@ import {
   getSkipPermissionsArgs,
   resolveSkipPermissionsArgs,
 } from '../../electron/shared/skip-permissions';
+import { isCodexCommand } from '../lib/agent-args';
 import { withoutBypassArgs } from '../lib/agent-handoff';
+import { projectChatSettingOn } from '../lib/project-chat';
+import { kanbanAgentTaskId } from '../documents/task-id';
 import { CANVAS_INSTRUCTIONS } from '../../electron/shared/canvas-view';
 import { taskSuggestionIdeaText } from '../../electron/shared/task-suggestion';
 import { AGENT_INPUT_WAITING_MESSAGE } from '../../electron/shared/terminal-input';
@@ -521,6 +524,13 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
       dockerMode || !supportsExtraFolders(agentDef.command)
         ? undefined
         : sanitizeExtraFolders(opts.extraFolders),
+    // Project chat's choice covers the Codex tasks it starts in its own project: no other
+    // project opted in, and an agent added to the task later must not inherit it.
+    codexAutoReview:
+      (opts.createdByTaskId === kanbanAgentTaskId(projectId) &&
+        isCodexCommand(agentDef.command) &&
+        projectChatSettingOn(getProject(projectId)?.projectChat, 'codexAutoReview')) ||
+      undefined,
     dockerMode: dockerMode ?? undefined,
     dockerSource: dockerSource ?? undefined,
     dockerImage: dockerImage ?? undefined,
@@ -2063,10 +2073,6 @@ export function markTaskMcpReady(taskId: string): void {
 
 export function setTaskMcpLaunchArgs(taskId: string, args: string[] | undefined): void {
   if (store.tasks[taskId]) setStore('tasks', taskId, 'mcpLaunchArgs', args);
-}
-
-function isCodexCommand(command: string | undefined): boolean {
-  return command?.split('/').pop()?.includes('codex') === true;
 }
 
 function isAntigravityCommand(command: string | undefined): boolean {

@@ -593,6 +593,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
       assertOptionalString(args.projectId, 'projectId');
       assertOptionalString(args.threadId, 'threadId');
       assertOptionalBoolean(args.skipPermissions, 'skipPermissions');
+      assertOptionalBoolean(args.autoReview, 'autoReview');
       assertOptionalBoolean(args.consultTools, 'consultTools');
       if (args.extraArgs !== undefined) assertStringArray(args.extraArgs, 'extraArgs');
       if (args.extraFolders !== undefined) {
@@ -629,6 +630,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
           effort: args.effort,
           extraArgs: args.extraArgs,
           extraFolders: args.extraFolders,
+          autoReview: args.autoReview,
           env: withAddDirMemory(
             buildPtySpawnEnv(
               {},
@@ -715,6 +717,12 @@ export function registerAllHandlers(win: BrowserWindow): void {
       // Ending the session is how a new conversation starts: the next start has no
       // running chat to reuse, and the caller decides whether to resume a thread.
       stopAgentChat(args.agentId);
+      return;
+    }
+    if (args.action === 'setAutoReview') {
+      if (typeof args.autoReview !== 'boolean') throw new Error('autoReview must be a boolean');
+      // Without a running chat nothing has to change: the next one starts with the choice.
+      await findAgentChat(args.agentId)?.setAutoReview?.(args.autoReview);
       return;
     }
     const chat = getAgentChat(args.agentId);

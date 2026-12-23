@@ -56,12 +56,14 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it('starts Codex with the task’s extra folders', async () => {
-  await startAgentChat({ ...opts, threadId: 'saved', extraFolders: ['/code/api'] }, () => {});
+it('starts Codex with the task’s extra folders and choice of reviewer', async () => {
+  const task = { threadId: 'saved', extraFolders: ['/code/api'], autoReview: true };
+  await startAgentChat({ ...opts, ...task }, () => {});
   expect(mocks.start).toHaveBeenCalledExactlyOnceWith('/worktree', 'saved', undefined, {
     model: undefined,
     effort: undefined,
     extraFolders: ['/code/api'],
+    autoReview: true,
   });
 });
 

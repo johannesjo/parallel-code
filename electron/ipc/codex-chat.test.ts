@@ -31,6 +31,8 @@ const models = [
   },
 ];
 
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
 function harness() {
   const proc = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(),
@@ -52,7 +54,8 @@ function harness() {
     threadId?: string,
     turns: unknown[] = [],
     skills: unknown[] = [],
-    launch: { model?: string; effort?: string; extraFolders?: string[] } = {},
+    launch: Parameters<CodexChat['start']>[3] = {},
+    requirements: unknown = null,
   ) {
     const ready = chat.start('/worktree', threadId, false, launch);
     expect(messages[0]).toMatchObject({
@@ -62,7 +65,12 @@ function harness() {
     reply({});
     await Promise.resolve();
     expect(messages[1]).toEqual({ method: 'initialized' });
-    expect(messages[2]).toMatchObject({
+    if (launch.autoReview !== undefined) {
+      expect(messages[2]).toMatchObject({ method: 'configRequirements/read' });
+      reply({ requirements });
+      await flush();
+    }
+    expect(messages[messages.length - 1]).toMatchObject({
       method: threadId ? 'thread/resume' : 'thread/start',
       params: {
         cwd: '/worktree',
@@ -91,7 +99,19 @@ function harness() {
     reply({ data: [{ cwd: '/worktree', skills, errors: [] }] });
     await ready;
   }
-  return { proc, chat, messages, receive, reply, start, publish };
+  /** Who a message asks to answer Codex's requests; the one that starts the conversation, or a turn. */
+  const reviewer = (method: 'thread/' | 'turn/start') => {
+    const asked = messages.filter((message) => String(message.method).startsWith(method));
+    return (asked[asked.length - 1]?.params as { approvalsReviewer?: unknown }).approvalsReviewer;
+  };
+  async function turnReviewer() {
+    const sent = chat.send('Go on');
+    reply({ turn: { id: 'turn' } });
+    await sent;
+    receive({ method: 'turn/completed', params: { turn: { status: 'completed' } } });
+    return reviewer('turn/start');
+  }
+  return { proc, chat, messages, receive, reply, start, publish, reviewer, turnReviewer };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -907,6 +927,60 @@ describe('Codex chat app-server protocol', () => {
     }
   });
 
+  it('lets Codex’s automatic review answer requests only where the task chose it', async () => {
+    for (const threadId of [undefined, 'saved']) {
+      const h = harness();
+      await h.start(threadId, [], [], { autoReview: true });
+      expect(h.reviewer('thread/')).toBe('auto_review');
+      h.chat.stop();
+      // A resumed conversation keeps the review it had, so ending it has to be said.
+      const ended = harness();
+      await ended.start(threadId, [], [], { autoReview: false });
+      expect(ended.reviewer('thread/')).toBe('user');
+      ended.chat.stop();
+      // Left out, the user's own Codex settings decide.
+      const plain = harness();
+      await plain.start(threadId);
+      expect(plain.reviewer('thread/')).toBeUndefined();
+      plain.chat.stop();
+    }
+  });
+
+  it('switches who answers its requests with the next message', async () => {
+    const h = harness();
+    await h.start();
+    expect(await h.turnReviewer()).toBeUndefined();
+    const on = h.chat.setAutoReview(true);
+    h.reply({ requirements: null });
+    await on;
+    expect(await h.turnReviewer()).toBe('auto_review');
+    const off = h.chat.setAutoReview(false);
+    // A version that cannot say what a policy allows.
+    h.receive({ id: h.messages[h.messages.length - 1]?.id, error: { message: 'Unknown' } });
+    await off;
+    expect(await h.turnReviewer()).toBe('user');
+    h.chat.stop();
+  });
+
+  it('leaves out a reviewer that the organization’s policy rules out', async () => {
+    // Codex would refuse every turn that asks for it or, in older versions, let it pass.
+    const h = harness();
+    const policy = (...allowed: string[]) => ({ allowedApprovalsReviewers: allowed });
+    await h.start(undefined, [], [], { autoReview: true }, policy('user'));
+    expect(h.reviewer('thread/')).toBeUndefined();
+    expect(await h.turnReviewer()).toBeUndefined();
+    const refused = h.chat.setAutoReview(true);
+    h.reply({ requirements: policy('user') });
+    await expect(refused).rejects.toThrow('policy');
+    expect(await h.turnReviewer()).toBeUndefined();
+    // An older version's name for the automatic review.
+    const allowed = h.chat.setAutoReview(true);
+    h.reply({ requirements: policy('user', 'guardian_subagent') });
+    await allowed;
+    expect(await h.turnReviewer()).toBe('auto_review');
+    h.chat.stop();
+  });
+
   it('restores the resolved model and effort and applies a selection to subsequent turns', async () => {
     const h = harness();
     await h.start('saved');
@@ -1097,6 +1171,90 @@ describe('Codex chat app-server protocol', () => {
     h.receive({ method: 'turn/completed', params: { turn: { status: 'interrupted' } } });
     expect(h.chat.state.status).toBe('ready');
     h.chat.stop();
+  });
+
+  describe('Codex’s automatic review', () => {
+    const review = (targetItemId: string, status: string, rationale: string | null) => ({
+      method: 'item/autoApprovalReview/completed',
+      params: { threadId: 'thread-1', targetItemId, review: { status, rationale } },
+    });
+    const command = (id: string, status: string) => ({
+      method: status === 'inProgress' ? 'item/started' : 'item/completed',
+      params: {
+        threadId: 'thread-1',
+        item: {
+          id,
+          type: 'commandExecution',
+          command: 'git push',
+          status,
+          aggregatedOutput: null,
+        },
+      },
+    });
+    const stopped = {
+      method: 'turn/completed',
+      params: { turn: { id: 'turn-1', status: 'interrupted', error: null } },
+    };
+    async function working() {
+      const h = harness();
+      await h.start();
+      const send = async () => {
+        const sent = h.chat.send('Publish it');
+        h.reply({ turn: { id: 'turn-1' } });
+        await sent;
+      };
+      await send();
+      return { ...h, send };
+    }
+
+    it('says on a refused step why it did not run', async () => {
+      const h = await working();
+      h.receive(command('refused', 'inProgress'));
+      h.receive(review('refused', 'denied', 'It would send private code away.'));
+      h.receive(command('refused', 'declined'));
+      h.receive(command('allowed', 'inProgress'));
+      h.receive(review('allowed', 'approved', 'Harmless.'));
+      h.receive(command('allowed', 'completed'));
+      expect(h.chat.state.items.map((item) => [item.activity?.status, item.text])).toEqual([
+        ['declined', 'Codex’s automatic review refused this: It would send private code away.'],
+        ['completed', ''],
+      ]);
+      h.chat.stop();
+    });
+
+    it('fails a turn it ended, and the next message clears that', async () => {
+      const h = await working();
+      h.receive(review('a', 'denied', 'It would send private code away.'));
+      h.receive(review('b', 'timedOut', null));
+      h.receive(stopped);
+      expect(h.chat.state).toMatchObject({ status: 'ready', interrupted: true });
+      expect(h.chat.state.error).toBe(
+        'Codex’s automatic review ended this turn after refusing several steps. The last reason it gave: It would send private code away.',
+      );
+      await h.send();
+      expect(h.chat.state.error).toBeUndefined();
+      h.receive(stopped);
+      // Nothing was refused in this one.
+      expect(h.chat.state.error).toBeUndefined();
+      h.chat.stop();
+    });
+
+    it('leaves a turn the user stopped alone, also when it refused something before', async () => {
+      const h = await working();
+      h.receive(review('a', 'denied', 'It would send private code away.'));
+      const stop = h.chat.interrupt();
+      h.reply({});
+      await stop;
+      h.receive(stopped);
+      expect(h.chat.state).toMatchObject({ status: 'ready', interrupted: true });
+      expect(h.chat.state.error).toBeUndefined();
+      // The user's Stop counts for that turn alone.
+      await h.send();
+      h.receive(review('b', 'denied', 'It would delete the database.'));
+      h.receive(stopped);
+      expect(h.chat.state.error).toContain('It would delete the database.');
+      h.chat.stop();
+    });
   });
 
   it('asks before an MCP tool call and answers in the elicitation shape', async () => {

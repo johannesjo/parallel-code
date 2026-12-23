@@ -118,6 +118,41 @@ describe('buildTaskAgentArgs with pane flags', () => {
   });
 });
 
+describe('buildTaskAgentArgs with Codex’s automatic review', () => {
+  const task = {
+    codexAutoReview: true,
+    agentIds: ['primary'],
+    codexChatHandoff: { threadId: 'thread' },
+  };
+  const review = ['-c', 'approvals_reviewer="auto_review"'];
+
+  it('asks for it on a fresh launch, on resume and after a chat', () => {
+    expect(buildTaskAgentArgs(codexAgent, task, false)).toEqual(review);
+    expect(buildTaskAgentArgs(codexAgent, { codexAutoReview: true }, true)).toEqual([
+      ...codexAgent.resume_args,
+      ...review,
+    ]);
+    expect(buildTaskAgentArgs(codexAgent, task, true, 'primary')).toEqual([
+      'resume',
+      'thread',
+      ...review,
+    ]);
+  });
+
+  it('says so when it has ended, as a resumed session keeps the review it had', () => {
+    expect(buildTaskAgentArgs(codexAgent, { codexAutoReview: false }, true)).toEqual([
+      ...codexAgent.resume_args,
+      '-c',
+      'approvals_reviewer="user"',
+    ]);
+  });
+
+  it('leaves other agents and tasks alone', () => {
+    expect(buildTaskAgentArgs(claudeAgent, task, false)).toEqual([]);
+    expect(buildTaskAgentArgs(codexAgent, {}, false)).toEqual([]);
+  });
+});
+
 describe('buildTaskAgentArgs with extra folders', () => {
   const SESSION = 'fb4f2bc6-62d9-4b29-a795-240caf2fc459';
   const task = { extraFolders: ['/home/me/web', '/home/me/api'] };

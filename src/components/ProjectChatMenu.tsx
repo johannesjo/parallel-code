@@ -1,11 +1,14 @@
 import { createSignal } from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
+import { isCodexCommand } from '../lib/agent-args';
 import { confirm } from '../lib/dialog';
 import { projectChatSettingOn, type ProjectChatSetting } from '../lib/project-chat';
+import { store } from '../store/core';
 import { triggerFocus } from '../store/focused-panel';
 import { prefillKanbanPlanPrompt } from '../store/kanban';
 import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
 import {
+  changeProjectChatAutoReview,
   changeProjectChatConfirmTasks,
   projectChatSettings,
   setProjectChatSetting,
@@ -16,6 +19,7 @@ import {
   startFreshProjectChatWithHandover,
   writingHandover,
 } from '../store/project-chat-fresh-handover';
+import { newTaskAgentDef } from '../store/project-chat-models';
 import { openProjectTab } from '../store/project-tab';
 import { setUpProject } from '../store/project-setup';
 import type { Project } from '../store/types';
@@ -76,6 +80,11 @@ export function ProjectChatMenu(props: { project: Project }) {
     toggle: true,
     run: () => setProjectChatSetting(props.project.id, key, !on(key)),
   });
+  // Its tasks run on the same agent, and only Codex has a review that can answer for the user.
+  const runsOnCodex = () => {
+    const chat = store.tasks[kanbanAgentTaskId(props.project.id)];
+    return isCodexCommand(chat && newTaskAgentDef(chat)?.command);
+  };
   const items = (): MoreMenuItem[] => [
     {
       label: 'Project brief',
@@ -114,6 +123,18 @@ export function ProjectChatMenu(props: { project: Project }) {
       'Babysit its pull requests',
       'When a task Project chat created opens a pull request, its failing checks, conflicts and review comments from people who can push to the repository go to the task’s agent. Only for pull requests you opened; turning Babysit off on a task keeps it off for that pull request. Unticking this leaves it on where it is on already',
     ),
+    ...(runsOnCodex()
+      ? [
+          {
+            label: 'Let Codex work unattended',
+            title:
+              'Codex asks before a step its sandbox does not allow, such as a commit or network access, and before Project chat starts a task. Ticked, Codex’s automatic review answers instead of you, in Project chat (its terminal view after a restart) and in the tasks it starts from now on; it can refuse a step it finds risky. Unticked, Codex asks you, unless its own settings say otherwise',
+            checked: on('codexAutoReview'),
+            toggle: true,
+            run: () => changeProjectChatAutoReview(props.project.id, !on('codexAutoReview')),
+          },
+        ]
+      : []),
     {
       label: 'Confirm tasks you didn’t ask for',
       title:

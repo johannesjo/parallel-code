@@ -125,6 +125,7 @@ export async function startAgentChat(
             model: opts.model,
             effort: opts.effort,
             extraFolders: opts.extraFolders,
+            autoReview: opts.autoReview,
           });
       }
       chats.set(opts.agentId, {
