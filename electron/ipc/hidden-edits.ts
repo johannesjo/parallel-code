@@ -152,21 +152,32 @@ export async function skipFiles(
 }
 
 /**
- * Ends `skipFiles`, for one checkout or for all of them. Resolves to what to tell the user, if
- * anything.
+ * Ends `skipFiles`, for one checkout or for all of them. What it cannot end stays noted, for the
+ * next merge there or the next start. Resolves to what to tell the user of that, if anything.
  */
 export async function endSkip(merge: UnfinishedMerge, cwd?: string): Promise<string | undefined> {
+  if (!merge.skipped) return undefined;
   const left: SkippedFiles[] = [];
   const notes: string[] = [];
-  for (const skipped of merge.skipped ?? []) {
-    if (cwd !== undefined && skipped.cwd !== cwd) left.push(skipped);
-    else if (fs.existsSync(skipped.cwd)) notes.push(...(await endSkipIn(skipped)));
+  for (const skipped of merge.skipped) {
+    const isMeant = cwd === undefined || skipped.cwd === cwd;
+    if (isMeant && (!fs.existsSync(skipped.cwd) || (await isSkipEnded(skipped)))) continue;
+    left.push(skipped);
+    if (isMeant)
+      notes.push(
+        `Git may still skip ${fileList(skipped.files)} in ${skipped.cwd}, where you have edits ` +
+          'that it was told not to look for. Parallel Code ends that at the next merge or start; ' +
+          '`git update-index --no-skip-worktree <file>` does so now.',
+      );
   }
-  if (merge.skipped) tryToNote(merge, { skipped: left.length > 0 ? left : undefined });
+  // This has been done, also where it cannot be written down.
+  merge.skipped = left.length > 0 ? left : undefined;
+  tryToNote(merge, { skipped: merge.skipped });
   return notes.join(' ') || undefined;
 }
 
-async function endSkipIn({ cwd, files }: SkippedFiles): Promise<string[]> {
+/** Has git look at the files again. Resolves to whether that worked. */
+async function isSkipEnded({ cwd, files }: SkippedFiles): Promise<boolean> {
   try {
     // Git takes none at all where it does not know one of them any more.
     const flagged = new Set(await filesFlagged(cwd, 'sS'));
@@ -175,12 +186,9 @@ async function endSkipIn({ cwd, files }: SkippedFiles): Promise<string[]> {
       '--no-skip-worktree',
       files.filter((file) => flagged.has(file)),
     );
-    return [];
+    return true;
   } catch (err) {
     logWarn('git', 'could not have git look at files again', { cwd, err: gitErrorText(err) });
-    return [
-      `Git may still skip ${fileList(files)} in ${cwd}, where you have edits that it was told not ` +
-        'to look for; `git update-index --no-skip-worktree <file>` ends that.',
-    ];
+    return false;
   }
 }

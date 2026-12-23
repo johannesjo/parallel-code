@@ -369,6 +369,10 @@ export async function filesFlagged(cwd: string, letters: string): Promise<string
   return flagged.map((entry) => entry.slice(entry.indexOf('\t') + 1));
 }
 
+/** How long to wait for a git that has the index locked, such as the `git status` of an editor. */
+const INDEX_LOCKED_MS = 2_000;
+const INDEX_POLL_MS = 50;
+
 /** Sets such a flag for files in the index, or takes it off, with an option of `git update-index`. */
 export async function flagFiles(
   cwd: string,
@@ -378,7 +382,18 @@ export async function flagFiles(
 ): Promise<void> {
   if (files.length === 0) return;
   const input = files.map((file) => `${file}\0`).join('');
-  await runGit([...NO_HOOKS, 'update-index', option, '-z', '--stdin'], { cwd, env, input });
+  const started = Date.now();
+  for (;;) {
+    try {
+      await runGit([...NO_HOOKS, 'update-index', option, '-z', '--stdin'], { cwd, env, input });
+      return;
+    } catch (err) {
+      const reason = gitErrorText(err);
+      if (!reason.includes('index.lock') || Date.now() - started > INDEX_LOCKED_MS)
+        throw new Error(reason);
+      await new Promise((resolve) => setTimeout(resolve, INDEX_POLL_MS));
+    }
+  }
 }
 
 /** Whether something else is where a file that is gone was, or where a folder it was in was. */

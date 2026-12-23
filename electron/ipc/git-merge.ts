@@ -577,7 +577,8 @@ export function mergeTask(
       mergeWorktreePath ?? (await getBranchWorktreePath(projectRoot, mainBranch))?.path;
     const root = targetWorktree ?? projectRoot;
 
-    const { merge, notes } = await beginMerge(root, branchName, mainBranch, hold);
+    const checkouts = { root, worktree: taskWorktree };
+    const { merge, notes } = await beginMerge(checkouts, branchName, mainBranch, hold);
     const landing: Landing = { merge, projectRoot, taskWorktree, env, step: { signal }, notes };
     const mergedHead = await inOperation(merge.id, async () => {
       let landed: Landed;
@@ -982,7 +983,8 @@ async function bringInBase(
     );
   } finally {
     const note = await endSkip(merge, worktreePath);
-    if (note) notes.push(note);
+    // Otherwise `putBack` tries again, and says so if it has to.
+    if (note && merge.kind === 'update') notes.push(note);
   }
 }
 

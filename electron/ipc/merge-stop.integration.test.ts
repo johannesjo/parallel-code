@@ -593,6 +593,11 @@ describeOnPosix.concurrent('git that ends without cleaning up, as on Windows', (
     await running;
     expect(fs.existsSync(lock)).toBe(true);
     fs.rmSync(lock);
+    // Git could not be told to look at the edits hidden from it again. The next merge does that.
+    expect(git(repo.root, 'ls-files', '-v', 'settings.txt')).toBe('s settings.txt');
+    removeHook(repo, 'post-checkout');
+    await merge(repo);
+    expect(git(repo.root, 'ls-files', '-v', 'settings.txt')).toBe('h settings.txt');
   });
 });
 

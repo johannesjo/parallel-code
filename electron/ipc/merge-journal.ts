@@ -62,7 +62,7 @@ export interface UnfinishedMerge {
   board?: { bytes: string; base: string };
   skipped?: SkippedFiles[];
   progress?: GitProgress;
-  /** It is over, but its board could not be written. */
+  /** It is over, but its board could not be written, or git not be told to look at files again. */
   ended?: boolean;
 }
 
@@ -205,7 +205,7 @@ export function tryToNote(merge: UnfinishedMerge, changes: Notes): void {
 
 /**
  * Takes a merge that has put everything back out of the journal, or notes that
- * only its board is left to put back.
+ * no more is left to put back than its board, or the files that git still skips.
  */
 export function settleMerge(merge: UnfinishedMerge, boardLeft = false): void {
   if (!unfinished.has(merge.id)) return;
@@ -213,9 +213,9 @@ export function settleMerge(merge: UnfinishedMerge, boardLeft = false): void {
   delete merge.switching;
   delete merge.stash;
   delete merge.stashId;
-  delete merge.skipped;
   delete merge.progress;
-  if (boardLeft) merge.ended = true;
+  if (!boardLeft) delete merge.board;
+  if (merge.board || merge.skipped) merge.ended = true;
   else unfinished.delete(merge.id);
   try {
     writeJournal();
@@ -229,10 +229,12 @@ export function isUnfinished(merge: UnfinishedMerge): boolean {
   return unfinished.has(merge.id);
 }
 
-/** Merges that could not put back everything they set aside in `folder` yet. */
+/** Merges that could not put back everything they set aside or changed in `folder` yet. */
 export function unfinishedMergesIn(folder: string): UnfinishedMerge[] {
   const target = realOrResolved(folder);
-  return [...unfinished.values()].filter(({ root, progress }) =>
-    [root, progress?.cwd].some((dir) => dir !== undefined && realOrResolved(dir) === target),
+  return [...unfinished.values()].filter(({ root, skipped = [], progress }) =>
+    [root, progress?.cwd, ...skipped.map(({ cwd }) => cwd)].some(
+      (dir) => dir !== undefined && realOrResolved(dir) === target,
+    ),
   );
 }

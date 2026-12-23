@@ -149,18 +149,19 @@ async function finishEarlier(folder: string, hold: HoldCheckout): Promise<string
 }
 
 /**
- * Begins a merge in the checkout `root`. From here on the app edits the board
- * without touching its file, so that no card moves under the merge. Has to end
- * in `putBack`. `notes` says what became of an earlier merge there.
+ * Begins a merge in the checkout `root` of what the task has in `worktree`. From
+ * here on the app edits the board without touching its file, so that no card
+ * moves under the merge. Has to end in `putBack`. `notes` says what became of an
+ * earlier merge in either.
  */
 export async function beginMerge(
-  root: string,
+  { root, worktree }: { root: string; worktree: string },
   branch: string,
   base: string,
   hold: HoldCheckout,
 ): Promise<{ merge: UnfinishedMerge; notes: string[] }> {
   await hold(root);
-  const notes = await finishEarlier(root, hold);
+  const notes = [...(await finishEarlier(worktree, hold)), ...(await finishEarlier(root, hold))];
   const repo = await detectRepoLockKey(root);
   const merge = newMerge({ kind: 'merge', root, repo, branch, base });
   takeBoard(merge);
@@ -338,8 +339,10 @@ async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise
   const { kind, root, repo, branch, base, returnTo, stash, board, progress } = merge;
   if (!fs.existsSync(root)) {
     const isRemoved = fs.existsSync(repo) && !(await isListed(repo, root).catch(() => true));
-    if (isRemoved) settleMerge(merge);
-    return null;
+    if (!isRemoved) return null;
+    const note = await endSkip(merge);
+    settleMerge(merge);
+    return note ?? null;
   }
   try {
     await exec('git', ['rev-parse', '--git-dir'], { cwd: root });
@@ -351,6 +354,7 @@ async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise
   }
   // An update that comes first holds the task's worktree only.
   await hold(root);
+  for (const { cwd } of merge.skipped ?? []) await hold(cwd);
   if (merge.ended) return (await putBack(merge)).join(' ') || null;
   if (progress) await hold(progress.cwd);
   const notes: string[] = [];

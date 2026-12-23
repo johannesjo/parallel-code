@@ -97,6 +97,8 @@ describe.skipIf(process.platform === 'win32')('while a merge runs', () => {
     releaseHook(repo);
     await running;
     expect(onDisk(repo)).toBe(EDITED_BOARD);
+    // Nothing is left to be done, though that could not be noted step by step.
+    expect(fs.existsSync(journal)).toBe(false);
   });
 
   it('keeps another version that someone wrote to the file', async () => {

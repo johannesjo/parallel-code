@@ -56,6 +56,7 @@ describe('merge journal', () => {
       { ...merge, ...stash, returnTo: ['dev'], switching: 1, board, skipped, progress },
     ]);
 
+    noteMerge(merge, { skipped: undefined });
     settleMerge(merge);
     expect(isUnfinished(merge)).toBe(false);
     expect(fs.existsSync(file)).toBe(false);
@@ -65,33 +66,32 @@ describe('merge journal', () => {
   it('keeps a board that is still to be put back, and nothing else of its merge', () => {
     openMergeJournal(file);
     const merge = start();
-    const { id, startedAt } = merge;
-    const halfway = { returnTo: ['dev'], switching: 1, skipped, progress };
-    noteMerge(merge, { stash: 'set aside', board, ...halfway });
+    const begun = { ...merge };
+    noteMerge(merge, { stash: 'set aside', board, returnTo: ['dev'], switching: 1, progress });
     settleMerge(merge, true);
-    expect(openMergeJournal(file)).toEqual([
-      {
-        id,
-        startedAt,
-        kind: 'merge',
-        root,
-        repo,
-        branch: 'task/a',
-        base: 'main',
-        board,
-        ended: true,
-      },
-    ]);
+    expect(openMergeJournal(file)).toEqual([{ ...begun, board, ended: true }]);
+  });
+
+  it('keeps the files that git still skips, and nothing else of its merge', () => {
+    openMergeJournal(file);
+    const merge = start();
+    const begun = { ...merge };
+    noteMerge(merge, { stash: 'set aside', board, returnTo: ['dev'], skipped, progress });
+    settleMerge(merge);
+    expect(openMergeJournal(file)).toEqual([{ ...begun, skipped, ended: true }]);
   });
 
   it('finds the merges that work in a folder', () => {
     openMergeJournal(file);
-    const [merge, other] = [start(), newMerge({ ...start(), root: path.resolve('/elsewhere') })];
+    const elsewhere = path.resolve('/elsewhere');
+    const [merge, other] = [start(), newMerge({ ...start(), root: elsewhere })];
     noteMerge(merge, { progress });
-    noteMerge(other, { board });
+    noteMerge(other, { board, skipped: [{ cwd: `${elsewhere}-too`, files: ['settings.json'] }] });
     expect(unfinishedMergesIn(root)).toEqual([merge]);
     expect(unfinishedMergesIn(`${worktree}${path.sep}`)).toEqual([merge]);
     expect(unfinishedMergesIn(path.join(root, '.worktrees'))).toEqual([]);
+    expect(unfinishedMergesIn(elsewhere)).toEqual([other]);
+    expect(unfinishedMergesIn(`${elsewhere}-too`)).toEqual([other]);
   });
 
   const journalOf = (changes: object) =>
