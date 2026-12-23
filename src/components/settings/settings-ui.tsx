@@ -23,6 +23,7 @@ export const settingsFieldStyle = {
 export function SettingsCard(props: { children: JSX.Element; gap?: string }) {
   return (
     <div
+      class="settings-card"
       style={{
         display: 'flex',
         'flex-direction': 'column',

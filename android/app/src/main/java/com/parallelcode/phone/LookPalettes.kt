@@ -112,6 +112,31 @@ private val TerminalLight =
             ),
     )
 
+private val TerminalClean =
+    TerminalTheme(
+        id = "clean",
+        foreground = -2171170,
+        ansi =
+            listOf(
+                -13421773,
+                -1404013,
+                -7550556,
+                -2113400,
+                -7096349,
+                -3953690,
+                -7419187,
+                -3618616,
+                -7566196,
+                -808278,
+                -5842502,
+                -1387610,
+                -5322003,
+                -2899472,
+                -5645347,
+                -855310,
+            ),
+    )
+
 private val TerminalObsidian =
     TerminalTheme(
         id = "obsidian",
@@ -216,6 +241,7 @@ private val TerminalHearthDark =
 val ALL_TERMINAL_THEMES: Map<String, TerminalTheme> =
     listOf(
         TerminalLight,
+        TerminalClean,
         TerminalObsidian,
         TerminalNoir,
         TerminalIslandsDark,
@@ -260,6 +286,46 @@ private val ParallelCode =
         radiusLg = 12.dp,
         radiusIsland = 12.dp,
         terminalThemeId = "noir",
+    )
+
+private val Clean =
+    LookPalette(
+        id = "clean",
+        label = "Clean",
+        description = "One quiet surface without boxes or lines, color only where it means something",
+        dark = true,
+        bg = Color(0xFF141414),
+        bgElevated = Color(0xFF1B1B1B),
+        bgInput = Color(0xFF202020),
+        bgHover = Color(0xFF282828),
+        bgSelected = Color(0xFF303030),
+        border = Color(0xFF2C2C2C),
+        borderSubtle = Color(0xFF242424),
+        borderFocus = Color(0xFF747474),
+        fg = Color(0xFFECECEC),
+        fgMuted = Color(0xFFABABAB),
+        fgSubtle = Color(0xFF999999),
+        accent = Color(0xFFECECEC),
+        accentHover = Color(0xFFFFFFFF),
+        accentText = Color(0xFF141414),
+        link = Color(0xFFA9C4E6),
+        success = Color(0xFF7FC8A0),
+        error = Color(0xFFF09090),
+        warning = Color(0xFFE8B765),
+        review = Color(0xFFBBA8EA),
+        info = Color(0xFF93B8E0),
+        islandBg = Color(0xFF181818),
+        islandBorder = Color(0xFF2C2C2C),
+        containerBg = Color(0xFF141414),
+        panelBg = Color(0xFF141414),
+        diffAddBg = Color(0x1A7FC8A0),
+        diffRemoveBg = Color(0x1AF09090),
+        radiusXs = 4.dp,
+        radiusSm = 6.dp,
+        radiusMd = 8.dp,
+        radiusLg = 12.dp,
+        radiusIsland = 12.dp,
+        terminalThemeId = "clean",
     )
 
 private val Noir =
@@ -379,6 +445,46 @@ private val ObsidianLight =
         radiusMd = 0.dp,
         radiusLg = 0.dp,
         radiusIsland = 0.dp,
+        terminalThemeId = "light",
+    )
+
+private val CleanLight =
+    LookPalette(
+        id = "clean-light",
+        label = "Clean Light",
+        description = "Clean on plain white with ink text",
+        dark = false,
+        bg = Color(0xFFFFFFFF),
+        bgElevated = Color(0xFFFAFAFA),
+        bgInput = Color(0xFFF5F5F5),
+        bgHover = Color(0xFFEEEEEE),
+        bgSelected = Color(0xFFE6E6E6),
+        border = Color(0xFFE2E2E2),
+        borderSubtle = Color(0xFFEBEBEB),
+        borderFocus = Color(0xFF868686),
+        fg = Color(0xFF1A1A1A),
+        fgMuted = Color(0xFF585858),
+        fgSubtle = Color(0xFF656565),
+        accent = Color(0xFF1A1A1A),
+        accentHover = Color(0xFF000000),
+        accentText = Color(0xFFFFFFFF),
+        link = Color(0xFF2B5C9E),
+        success = Color(0xFF197046),
+        error = Color(0xFFB83138),
+        warning = Color(0xFF8F5000),
+        review = Color(0xFF6A4CC0),
+        info = Color(0xFF2B62A8),
+        islandBg = Color(0xFFFFFFFF),
+        islandBorder = Color(0xFFE2E2E2),
+        containerBg = Color(0xFFFFFFFF),
+        panelBg = Color(0xFFFFFFFF),
+        diffAddBg = Color(0x14197046),
+        diffRemoveBg = Color(0x12B83138),
+        radiusXs = 4.dp,
+        radiusSm = 6.dp,
+        radiusMd = 8.dp,
+        radiusLg = 12.dp,
+        radiusIsland = 12.dp,
         terminalThemeId = "light",
     )
 
@@ -946,9 +1052,11 @@ private val Workbench =
 val ALL_LOOK_PALETTES: List<LookPalette> =
     listOf(
         ParallelCode,
+        Clean,
         Noir,
         Obsidian,
         ObsidianLight,
+        CleanLight,
         IslandsDark,
         IslandsLight,
         HearthDark,

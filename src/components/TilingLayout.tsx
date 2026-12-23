@@ -68,7 +68,7 @@ interface TileChild {
 
 /** The empty workspace's one action: neutral, as routine actions are. */
 const emptyStateButtonStyle = (): JSX.CSSProperties => ({
-  background: theme.bgElevated,
+  background: theme.controlBg,
   border: `1px solid ${theme.border}`,
   'border-radius': 'var(--radius-md)',
   padding: '8px 20px',
@@ -672,7 +672,7 @@ export function TilingLayout() {
                       or press{' '}
                       <kbd
                         style={{
-                          background: theme.bgElevated,
+                          background: theme.controlBg,
                           border: `1px solid ${theme.border}`,
                           'border-radius': 'var(--radius-xs)',
                           padding: '2px 6px',

@@ -10,7 +10,7 @@
 .mindmap-editor button {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg);
   padding: 5px 9px;
   font: inherit;

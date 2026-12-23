@@ -11,6 +11,8 @@ export const theme = {
   bg: 'var(--bg)',
   bgElevated: 'var(--bg-elevated)',
   bgInput: 'var(--bg-input)',
+  /** Fill of a framed button or field. A look that draws no frames sets its own. */
+  controlBg: 'var(--control-bg)',
   bgHover: 'var(--bg-hover)',
   bgSelected: 'var(--bg-selected)',
   bgSelectedSubtle: 'var(--bg-selected-subtle)',
@@ -154,6 +156,31 @@ const NOIR_TERMINAL_THEME = {
   brightWhite: '#f2f2f7',
 } as const;
 
+// Clean's neutral greys with soft, evenly weighted ANSI hues: colored output
+// stays distinguishable without any one hue standing out from the quiet UI.
+const CLEAN_TERMINAL_THEME = {
+  foreground: '#dedede',
+  cursor: '#ececec',
+  cursorAccent: '#141414',
+  selectionBackground: '#3b424b',
+  black: '#333333',
+  red: '#ea9393',
+  green: '#8cc9a4',
+  yellow: '#dfc088',
+  blue: '#93b7e3',
+  magenta: '#c3abe6',
+  cyan: '#8ecacd',
+  white: '#c8c8c8',
+  brightBlack: '#8c8c8c',
+  brightRed: '#f3aaaa',
+  brightGreen: '#a6d9ba',
+  brightYellow: '#ead3a6',
+  brightBlue: '#aecaed',
+  brightMagenta: '#d3c1f0',
+  brightCyan: '#a9dbdd',
+  brightWhite: '#f2f2f2',
+} as const;
+
 // Hearth's warm neutrals carried into ANSI. Red leans pink and yellow leans gold,
 // so neither reads as the copper cursor and focus accent between them.
 const HEARTH_DARK_TERMINAL_THEME = {
@@ -210,6 +237,9 @@ function buildTerminalTheme(preset: LookPreset, background: string) {
   }
   if (isLightPreset(preset)) {
     return { background, ...LIGHT_TERMINAL_THEME };
+  }
+  if (preset === 'clean') {
+    return { background, ...CLEAN_TERMINAL_THEME };
   }
   if (preset === 'obsidian') {
     return { background, ...OBSIDIAN_TERMINAL_THEME };
@@ -302,7 +332,7 @@ export function bannerStyle(color: string): Record<string, string> {
     background: `color-mix(in srgb, ${color} 8%, transparent)`,
     padding: '8px 12px',
     'border-radius': 'var(--radius-md)',
-    border: `1px solid color-mix(in srgb, ${color} 20%, transparent)`,
+    border: `1px solid var(--tint-border, color-mix(in srgb, ${color} 20%, transparent))`,
   };
 }
 
@@ -337,6 +367,6 @@ export function dialogButtonStyle(primary: boolean, disabled = false): Record<st
 export const sectionLabelStyle: Record<string, string> = {
   'font-size': '12px',
   color: 'var(--fg-muted)',
-  'text-transform': 'uppercase',
-  'letter-spacing': '0.05em',
+  'text-transform': 'var(--label-case, uppercase)',
+  'letter-spacing': 'var(--label-tracking, 0.05em)',
 };

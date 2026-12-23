@@ -246,8 +246,8 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
             style={{
               'font-size': '11px',
               color: theme.fgMuted,
-              'text-transform': 'uppercase',
-              'letter-spacing': '0.05em',
+              'text-transform': 'var(--label-case, uppercase)',
+              'letter-spacing': 'var(--label-tracking, 0.05em)',
             }}
           >
             Worktrees
@@ -325,6 +325,7 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
                   const selected = () => selectedPaths().has(candidate.path);
                   return (
                     <div
+                      class="import-candidate"
                       style={{
                         display: 'flex',
                         'flex-direction': 'column',
@@ -332,7 +333,7 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
                         padding: '12px 14px',
                         background: selected() ? theme.bgSelected : theme.bgInput,
                         border: selected()
-                          ? `1px solid ${theme.accent}`
+                          ? `1px solid var(--control-on-border, ${theme.accent})`
                           : `1px solid ${theme.border}`,
                         'border-radius': 'var(--radius-md)',
                       }}
@@ -458,7 +459,7 @@ function StatusBadge(props: { label: string; tone: 'accent' | 'warning' | 'muted
         'border-radius': '999px',
         color: color(),
         background: `color-mix(in srgb, ${color()} 12%, transparent)`,
-        border: `1px solid color-mix(in srgb, ${color()} 20%, transparent)`,
+        border: `1px solid var(--tint-border, color-mix(in srgb, ${color()} 20%, transparent))`,
       }}
     >
       {props.label}
