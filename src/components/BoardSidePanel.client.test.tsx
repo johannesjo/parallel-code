@@ -15,6 +15,8 @@ vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => ({})) }));
 
 let dispose: () => void;
 let handle: HTMLElement;
+/** Runs what the handle does when the panel or the board is resized. */
+let resized: () => void;
 
 function withWidth(el: HTMLElement, width: number): HTMLElement {
   el.getBoundingClientRect = () => ({ width }) as DOMRect;
@@ -28,6 +30,16 @@ function drag(fromX: number, toX: number): void {
 }
 
 beforeEach(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe = vi.fn();
+      disconnect = vi.fn();
+    },
+  );
   setStore('panelUserSize', {});
   setStore('boardSidePanelLeft', false);
   const board = withWidth(document.createElement('section'), 800);
@@ -42,6 +54,7 @@ beforeEach(() => {
 afterEach(() => {
   dispose();
   document.body.replaceChildren();
+  vi.unstubAllGlobals();
 });
 
 it('widens the side panel when its left edge is dragged left', () => {
@@ -99,8 +112,7 @@ it('leaves a draft to its own Cancel, which asks before discarding', () => {
   disposeBar();
 });
 
-it('reports its width range to assistive tech', () => {
-  handle.dispatchEvent(new FocusEvent('focus'));
+it('reports its width range to assistive tech, before it has the focus too', () => {
   expect(handle.getAttribute('aria-valuenow')).toBe('500');
   expect(handle.getAttribute('aria-valuemin')).toBe('360');
   expect(handle.getAttribute('aria-valuemax')).toBe('980');
@@ -109,11 +121,19 @@ it('reports its width range to assistive tech', () => {
 });
 
 it('reports the reset width after a double-click', () => {
-  handle.dispatchEvent(new FocusEvent('focus'));
   // The reset falls back to the CSS default width.
   withWidth(handle.parentElement as HTMLElement, 420);
   handle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
   expect(handle.getAttribute('aria-valuenow')).toBe('420');
+});
+
+it('keeps the reported range right when the window is resized', () => {
+  const board = document.querySelector<HTMLElement>('.task-board');
+  if (!board) throw new Error('missing board');
+  withWidth(board, 600);
+  resized();
+  expect(handle.getAttribute('aria-valuenow')).toBe('500');
+  expect(handle.getAttribute('aria-valuemax')).toBe('780');
 });
 
 function deferViewTransitions(): (() => void)[] {
