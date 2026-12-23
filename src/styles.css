@@ -2530,6 +2530,173 @@ html:not([data-look^='obsidian'], [data-look^='islands-'], [data-look='workbench
   transform: none;
 }
 
+/* Hearth: calm, warm neutrals with soft corners and a copper accent used
+   sparingly. Structural rules match both variants via [data-look^='hearth-'].
+   These follow the shared pane rules above, which they refine at equal
+   specificity. Copper is the accent, so errors lean pink and warnings gold. */
+html[data-look='hearth-dark'] {
+  color-scheme: dark;
+  --bg: #1a1613;
+  --bg-elevated: #2e2924;
+  --bg-input: #2a2520;
+  --bg-hover: #38322b;
+  --bg-selected: #43372d;
+  --bg-selected-subtle: #302821;
+  --border: #423a32;
+  --border-subtle: #332d27;
+  --border-focus: #d6976b;
+  --fg: #f1ebe3;
+  --fg-muted: #c9beb1;
+  --fg-subtle: #a99d8e;
+  --accent: #d6976b;
+  --accent-hover: #e4ae87;
+  --accent-text: #20150c;
+  --link: #e4ae87;
+  --success: #9dbf8a;
+  --error: #ee8a93;
+  --warning: #e5bd5c;
+  --review: #c0a8e2;
+  --info: #93b4d6;
+  --diff-add-bg: rgba(157, 191, 138, 0.13);
+  --diff-remove-bg: rgba(238, 138, 147, 0.13);
+  --search-match: #e5bd5c;
+  --search-match-active: #ea9a5a;
+  --island-bg: #211d19;
+  --island-border: #3a332c;
+  --task-container-bg: #211d19;
+  --task-panel-bg: #211d19;
+  --shadow-soft: 0 6px 20px rgba(10, 7, 4, 0.22);
+  --shadow-pop: 0 16px 44px rgba(10, 7, 4, 0.42);
+}
+
+/* Accent and status hues are darkened to keep AA text contrast on the paper. */
+html[data-look='hearth-light'] {
+  color-scheme: light;
+  --bg: #f0e9df;
+  --bg-elevated: #ffffff;
+  --bg-input: #f6f1e9;
+  --bg-hover: #ebe2d5;
+  --bg-selected: #e6d5c2;
+  --bg-selected-subtle: #e7dccd;
+  --border: #dbd0c1;
+  --border-subtle: #e9e0d4;
+  --border-focus: #8f4f24;
+  --fg: #2b2520;
+  --fg-muted: #5e5349;
+  --fg-subtle: #675c4f;
+  --accent: #8f4f24;
+  --accent-hover: #773f1a;
+  --accent-text: #ffffff;
+  --link: #8f4f24;
+  --success: #336839;
+  --error: #a92840;
+  --warning: #775500;
+  --review: #6448a6;
+  --info: #2d5d85;
+  --diff-add-bg: rgba(51, 104, 57, 0.13);
+  --diff-remove-bg: rgba(169, 40, 64, 0.1);
+  --search-match: #d6a52e;
+  --search-match-active: #dd7a36;
+  --island-bg: #fcf9f5;
+  --island-border: #dbd0c1;
+  --task-container-bg: #fcf9f5;
+  --task-panel-bg: #fcf9f5;
+  --shadow-soft: 0 1px 3px rgba(74, 52, 30, 0.08);
+  --shadow-pop: 0 14px 36px rgba(74, 52, 30, 0.18);
+}
+
+html[data-look^='hearth-'] {
+  --island-radius: 14px;
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+}
+
+.app-shell[data-look^='hearth-']::before {
+  background: none;
+}
+
+html[data-look^='hearth-']
+  .icon-btn:not(.sidebar-create-btn):is(:not(:hover), :disabled):not(:focus-visible) {
+  border-color: transparent !important;
+}
+
+/* The project colour is a 3px inline left border that every look repaints in
+   the neutral border colour; an even hairline keeps the rounded corners true. */
+html[data-look^='hearth-'] .task-column {
+  border-left-width: 1px !important;
+}
+
+html[data-look^='hearth-'] .task-title-actions {
+  background: transparent;
+}
+
+html[data-look^='hearth-'] .task-branch-info-bar,
+html[data-look^='hearth-'] .task-title-bar[data-one-row='true'] {
+  border-color: var(--border-subtle);
+}
+
+/* Prose and navigation use the UI face; code and terminal output remain mono. */
+html[data-look^='hearth-']
+  :is(
+    .info-bar,
+    .changed-files-list-panel,
+    .extra-folder-changes-list,
+    .prompt-textarea,
+    .task-notes-body textarea
+  ) {
+  font-family: var(--font-ui) !important;
+}
+
+html[data-look^='hearth-'] .info-bar button:not(:hover):not(:focus-visible) {
+  border-color: transparent !important;
+}
+
+/* Of several agents, the showing one keeps its outline, around its close button
+   too. A lone agent's tab has no close button and stays a quiet label. */
+html[data-look^='hearth-'] .info-bar .agent-tab[aria-pressed='true']:not(:last-child),
+html[data-look^='hearth-'] .info-bar .agent-tab[aria-pressed='true'] + button {
+  border-color: var(--accent) !important;
+}
+
+html[data-look^='hearth-'] .task-notes-body textarea {
+  padding: 12px 36px 32px 14px !important;
+  line-height: 1.65;
+}
+
+/* The composer is a card inside its pane, matching the chat composer's corners,
+   and the focus ring follows the card. */
+html[data-look^='hearth-'] .prompt-input-panel {
+  padding: 8px !important;
+}
+
+html[data-look^='hearth-'] .prompt-input-panel > div {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+/* The card's margin takes height from the text, so its own padding is tighter. */
+html[data-look^='hearth-'] .prompt-textarea {
+  padding-block: 6px !important;
+}
+
+html[data-look^='hearth-']
+  .prompt-input-panel:is(:focus-within, [data-panel-focused='true'])::after {
+  inset: 8px;
+  border-radius: var(--radius-lg);
+}
+
+html[data-look^='hearth-'] :is(.input-field, .project-select):focus {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+html[data-look^='hearth-'] .settings-theme-card.active {
+  background: var(--bg-selected-subtle);
+  box-shadow: none;
+}
+
 * {
   box-sizing: border-box;
   scrollbar-width: thin;
