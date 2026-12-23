@@ -28,6 +28,7 @@ import { applyAgentHookEvent } from '../store/agentHookStatus';
 import { bringTaskToFront, sendTaskToBack } from '../store/background-tasks';
 import { setStore, store } from '../store/core';
 import { markTaskPrsDetected, setPrChecks } from '../store/pr-checks-state';
+import { setProjectChatOpenOnPage } from '../store/project-chat';
 import { closeProjectThread } from '../store/project-thread';
 import type { Agent, Project, Task } from '../store/types';
 import { composerMemoryFor } from './chat/composer-memory';
@@ -373,6 +374,7 @@ it('closes it once the user leaves it', async () => {
 it('closes it once the user is back from it on the project page', async () => {
   mergedTask();
   setStore({ libraryProjectId: 'p1', activeTaskId: 't1' });
+  setProjectChatOpenOnPage('p1', true);
   setStore('projects', 0, 'projectChatThreadTaskId', 't1');
   await tick();
   await tick();

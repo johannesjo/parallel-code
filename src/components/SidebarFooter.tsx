@@ -12,18 +12,21 @@ import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { theme } from '../lib/theme';
 import { alt, mod } from '../lib/platform';
+import { MoreMenu } from './chat/MoreMenu';
+import { ConnectPhoneModal } from './ConnectPhoneModal';
 import { ContributeDialog } from './ContributeDialog';
 import { FeatureHint } from './FeatureHint';
-import { GitPullRequestIcon, KeyboardIcon, PhoneIcon, ThinkingIcon } from './icons';
+import { GitPullRequestIcon, KeyboardIcon, PhoneIcon, QuestionIcon, ThinkingIcon } from './icons';
 
 const REPO_URL = 'https://github.com/johannesjo/parallel-code';
 /** Merges in a day that show the app is earning its keep, so asking for a star is fair. */
 const STAR_HINT_MIN_MERGES = 3;
 
-/** Compact utilities and optional activity totals, shared by every theme. */
-export function SidebarFooter(props: { onConnectPhone: () => void }) {
+/** The app's own tools as icons, and what was merged today. */
+export function SidebarFooter() {
   const [clock, setClock] = createSignal(Date.now());
   const [showContribute, setShowContribute] = createSignal(false);
+  const [showConnectPhone, setShowConnectPhone] = createSignal(false);
   const dayTimer = setInterval(() => setClock(Date.now()), 60_000);
   onCleanup(() => clearInterval(dayTimer));
   const mergedTasksToday = createMemo(() => {
@@ -45,93 +48,77 @@ export function SidebarFooter(props: { onConnectPhone: () => void }) {
   onCleanup(() => stopMCPStatusPolling());
 
   const mcpOk = () => store.mcpStatus.running;
-  let mergedStat: HTMLDivElement | undefined;
+  let mergedStat: HTMLSpanElement | undefined;
 
   return (
     <div class="sidebar-footer">
       <Show when={hasCoordinator()}>
         <div class="sidebar-footer-connection">
-          <div
-            style={{
-              width: '8px',
-              height: '8px',
-              'border-radius': '50%',
-              background: mcpOk() ? theme.success : theme.error,
-              'flex-shrink': '0',
-            }}
+          <span
+            class="sidebar-footer-dot"
+            style={{ background: mcpOk() ? theme.success : theme.error }}
           />
           <span>MCP {mcpOk() ? 'Connected' : 'Disconnected'}</span>
         </div>
       </Show>
 
-      <div class="sidebar-footer-tools">
-        <h2 class="sidebar-footer-heading">Workspace</h2>
-        <div class="sidebar-footer-actions">
-          <button
-            onClick={() => props.onConnectPhone()}
-            title={
-              phoneConnected()
-                ? 'Phone connected: manage remote access'
-                : 'Connect a phone for remote access'
-            }
-            type="button"
-            class="sidebar-footer-action"
-            aria-label={phoneConnected() ? 'Connect phone: connected' : undefined}
-          >
-            <PhoneIcon size={14} />
-            <span>Connect phone</span>
-            <Show when={phoneConnected()}>
-              <span class="sidebar-footer-connected-dot" aria-hidden="true" />
-            </Show>
-          </button>
-          <button
-            onClick={() => openThinkingSpace('list')}
-            title={`Thinking tours: write an idea out card by card (${mod}+Shift+K for a new one)`}
-            type="button"
-            class="sidebar-footer-action"
-          >
-            <ThinkingIcon size={14} />
-            Thinking
-          </button>
-          <button
-            onClick={() => setShowContribute(true)}
-            title="Contribute to Parallel Code: pick an upstream issue and work on it as a task"
-            type="button"
-            class="sidebar-footer-action"
-          >
-            <GitPullRequestIcon size={14} />
-            Contribute
-          </button>
-
-          <Show when={store.showSidebarTips}>
-            <button
-              type="button"
-              class="sidebar-footer-action sidebar-footer-shortcuts"
-              onClick={() => toggleHelpDialog(true)}
-              title={`Keyboard shortcuts (${mod}+/). Switch panels with ${alt}+Arrows.`}
-            >
-              <span class="sidebar-footer-action-label">
-                <KeyboardIcon size={14} />
-                Shortcuts
-              </span>
-              <kbd>{mod} /</kbd>
-            </button>
+      <div class="sidebar-footer-row">
+        <button
+          type="button"
+          class="sidebar-footer-action"
+          aria-label={phoneConnected() ? 'Connect phone: connected' : 'Connect phone'}
+          title={
+            phoneConnected()
+              ? 'Phone connected: manage remote access'
+              : 'Connect a phone for remote access'
+          }
+          onClick={() => setShowConnectPhone(true)}
+        >
+          <PhoneIcon size={16} />
+          <Show when={phoneConnected()}>
+            <span class="sidebar-footer-dot sidebar-footer-connected" aria-hidden="true" />
           </Show>
-        </div>
-      </div>
-
-      <Show when={store.showSidebarProgress && mergedTasksToday() > 0}>
-        <div class="sidebar-footer-progress">
-          <div
+        </button>
+        <button
+          type="button"
+          class="sidebar-footer-action"
+          aria-label="Thinking"
+          title={`Thinking tours: write an idea out card by card (${mod}+Shift+K for a new one)`}
+          onClick={() => openThinkingSpace('list')}
+        >
+          <ThinkingIcon size={16} />
+        </button>
+        <MoreMenu
+          iconOnly
+          class="sidebar-footer-action"
+          label="Help"
+          icon={<QuestionIcon size={16} />}
+          items={[
+            {
+              label: 'Keyboard shortcuts',
+              hint: `${mod}+/`,
+              title: `Switch panels with ${alt}+Arrows`,
+              icon: <KeyboardIcon size={14} />,
+              run: () => toggleHelpDialog(true),
+            },
+            {
+              label: 'Contribute…',
+              title: 'Pick an upstream issue and work on it as a task',
+              icon: <GitPullRequestIcon size={14} />,
+              run: () => setShowContribute(true),
+            },
+          ]}
+        />
+        <Show when={store.showSidebarProgress && mergedTasksToday() > 0}>
+          <span
             ref={mergedStat}
             class="sidebar-footer-stat"
-            title="Local task merges and tracked PRs merged today"
+            title="Local task merges and tracked pull requests merged today"
           >
-            <span>Merged today</span>
-            <strong>{mergedTasksToday()}</strong>
-          </div>
-        </div>
-      </Show>
+            {mergedTasksToday()} merged today
+          </span>
+        </Show>
+      </div>
       {/* Asked once, after a productive day, not on a timer. */}
       <FeatureHint
         id="github-star"
@@ -148,6 +135,7 @@ export function SidebarFooter(props: { onConnectPhone: () => void }) {
       >
         If Parallel Code is saving you time, a star on GitHub helps other developers find it.
       </FeatureHint>
+      <ConnectPhoneModal open={showConnectPhone()} onClose={() => setShowConnectPhone(false)} />
       <ContributeDialog open={showContribute()} onClose={() => setShowContribute(false)} />
     </div>
   );

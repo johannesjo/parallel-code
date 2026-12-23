@@ -5,14 +5,6 @@
   min-width: 0;
   flex-shrink: 0;
 }
-.task-project-filter-label {
-  margin-right: auto;
-  color: var(--fg-muted);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: var(--label-tracking, 0.05em);
-  text-transform: var(--label-case, uppercase);
-}
 .task-project-filter-trigger,
 .task-project-filter-clear {
   display: flex;

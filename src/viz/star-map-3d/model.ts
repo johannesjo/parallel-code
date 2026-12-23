@@ -313,7 +313,6 @@ export const waits = (task: VizTask) => Boolean(task.attention) || task.status =
 
 const URGENCY = { question: 0, problem: 1, review: 2 };
 const urgency = (task: VizTask) => (task.attention ? URGENCY[task.attention.kind] : 0);
-const since = (task: VizTask) => task.attention?.since ?? 0;
-/** Most pressing first, as in the app: a blocked agent, then a problem, reviews last; among questions the newest first. */
-export const byUrgency = (a: VizTask, b: VizTask) =>
-  urgency(a) - urgency(b) || (urgency(a) === 0 ? since(b) - since(a) : 0);
+const since = (task: VizTask) => task.attention?.since ?? Number.MAX_VALUE;
+/** Most pressing first, as in the app: a blocked agent, then a problem, reviews last; then the longest wait first. */
+export const byUrgency = (a: VizTask, b: VizTask) => urgency(a) - urgency(b) || since(a) - since(b);

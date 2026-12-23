@@ -201,7 +201,9 @@ export interface Project {
   extraFolders?: string[];
   isGitRepo?: boolean; // undefined treated as true for backward compat
   tasksCollapsed?: boolean; // sidebar task group, defaults to expanded
-  /** Listed first in the sidebar's Projects and the command palette. Only `true` is stored. */
+  /** The sidebar shows the project's snoozed and minimized tasks; folded into one row by default. */
+  restingTasksShown?: boolean;
+  /** Listed first in the sidebar, the tiles and the command palette. Only `true` is stored. */
   favorite?: boolean;
   /** Document workspaces (experimental): a project whose surface is one
    *  rendered document rather than task terminals. Undefined means 'code'. */
@@ -833,11 +835,10 @@ export interface PersistedState {
   /** Set once the Links card was added; a user who removes it keeps it removed. */
   linksCardAdded?: boolean;
   reviewGuidance?: string;
-  showSidebarTips?: boolean;
   showSidebarProgress?: boolean;
   showUsageAsUsed?: boolean;
   sidebarNeedsInputFirst?: boolean;
-  projectsCollapsed?: boolean;
+  documentsCollapsed?: boolean;
   desktopNotificationsEnabled?: boolean;
   keepCommitTimes?: boolean;
   inactiveColumnOpacity?: number;
@@ -1053,7 +1054,6 @@ export interface AppStore {
   cardsOfferPending: boolean;
   /** The user's own notes for the task reviewer, added to its instructions. */
   reviewGuidance: string;
-  showSidebarTips: boolean;
   showSidebarProgress: boolean;
   showUsageAsUsed: boolean;
   /** Pin tasks that are waiting on an answer to the top of the sidebar task
@@ -1061,7 +1061,7 @@ export interface AppStore {
   sidebarNeedsInputFirst: boolean;
   /** Session-only project filter for task navigation and panels. */
   taskProjectFilter: string | null;
-  projectsCollapsed: boolean;
+  documentsCollapsed: boolean;
   desktopNotificationsEnabled: boolean;
   /** Merging a task, or updating it from its base, keeps its commits' own times. */
   keepCommitTimes: boolean;

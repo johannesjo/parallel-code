@@ -382,7 +382,7 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
     id: 'app.toggle-sidebar',
     layer: 'app',
     category: 'App',
-    description: 'Show or hide the sidebar',
+    description: 'Narrow or widen the sidebar',
     platform: 'both',
     key: 'b',
     modifiers: { cmdOrCtrl: true },

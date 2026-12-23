@@ -1,4 +1,4 @@
-// Lands a finished task from its row on the project page's Threads view, with the Finish
+// Lands a finished task from its row on the project page's Open tasks, with the Finish
 // card's own button, so the user merges without opening task after task.
 
 import './TaskSuggestionCards.css';
