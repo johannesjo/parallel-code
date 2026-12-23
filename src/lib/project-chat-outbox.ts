@@ -92,7 +92,7 @@ export type ProjectChatOutboxItem =
       kind: 'typed';
       text: string;
       images?: ChatImage[];
-      /** The user stopped Project chat while it waited, so it stays until they send it on. */
+      /** Paused, as when the user stopped Project chat: it stays until they send it on. */
       held?: true;
       createdAt: string;
     }
@@ -135,8 +135,11 @@ export const PROJECT_CHAT_OUTBOX_LIMITS = {
   prUrl: 2000,
   /** A scheduled prompt, as long as the schedule editor allows; a phone message is shorter. */
   text: 20_000,
-  /** A message from the chat's message box, as long as the chat takes. */
-  typed: 100_000,
+  /**
+   * A message from the chat's message box, and all of the user's that go in one turn. The chat
+   * takes 100,000 characters, and the project memory and the canvas text may follow them.
+   */
+  typed: 80_000,
 } as const;
 
 /**
@@ -485,8 +488,7 @@ function restoreOutboxItem(value: unknown): ProjectChatOutboxItem | null {
       kind: 'typed',
       text,
       ...(images.length && { images }),
-      // A command would run on its own as the app starts, long after the user asked for it.
-      ...(shellCommand(text) !== undefined ? ({ held: true } as const) : held),
+      ...held,
       createdAt: raw.createdAt,
     };
   }

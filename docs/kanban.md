@@ -266,12 +266,15 @@ among them, in the order you sent them.
   it. **Interrupt and send now** ends the turn, so your draft goes right away,
   together with what waits.
 - **Stop** pauses what waits, also over a restart, until you click **Send queued
-  messages**. A message you send in the meantime goes on its own.
+  messages**. A message you send in the meantime goes on its own. A new chat, or
+  an older one you reopen, pauses what waits too, since you wrote it for another
+  conversation.
 - A turn that ended in an error, such as a reached usage limit, pauses what
-  waits too. Your next message takes it along.
+  waits as well. Your next message takes it along. If you go to the terminal view
+  instead, it stays paused until you send it.
 - A `!`, `/` or `$` command takes a turn of its own, and a message with images
-  is the last of its turn. A `!` command that still waited when the app closed
-  stays paused until you send it.
+  is the last of its turn. A `!` command that still waited when the chat or the
+  app closed stays paused until you send it, as it may have run already.
 - In the terminal view, what still waits is listed above the prompt box and goes
   once that box is empty. Images and `!` commands wait until you go back to the
   chat view.
@@ -348,9 +351,11 @@ then is left out.
   reports show the same buttons while automatic sending is on.
 - While batches go on their own and Project chat's session runs unpaused, a task it
   follows raises no desktop notification when it stops with an error, because
-  Project chat takes that up with the next batch. One that needs your input still
-  notifies you. So does finished work: once it is ready for review or, if the task
-  asked to finish, once it can be merged.
+  Project chat takes that up with the next batch. While messages of yours are
+  [paused](#sending-while-project-chat-works), that batch waits behind them, so
+  you do get the notification. One that needs your input always notifies you. So
+  does finished work: once it is ready for review or, if the task asked to
+  finish, once it can be merged.
 - Nothing is typed into Project chat while it works, asks something, shows a
   session picker, or while its prompt box holds a draft or a prefilled prompt.
   Its pane also has to be mounted, on Plan or kept running (below). Native

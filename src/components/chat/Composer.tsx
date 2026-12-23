@@ -4,16 +4,12 @@ import { ChatContext } from './ChatContext';
 import { ContextMeter } from './ContextMeter';
 import { MoreMenu, type MoreMenuItem } from './MoreMenu';
 import { mod } from '../../lib/platform';
+import type { OwnMessage } from '../../lib/project-chat-outbox';
 import { shellCommand } from '../../lib/shell-command';
 import { MentionList, createFileMention } from './file-mention';
 import { createInputHistory } from './input-history';
 import { CommandList, createCommandComplete } from './command-complete';
-import type {
-  Composer as ComposerState,
-  HostQueue,
-  SavedMessage,
-  SavedQueue,
-} from './composer-state';
+import type { Composer as ComposerState, HostQueue, SavedQueue } from './composer-state';
 import { ModelPicker, PermissionPicker } from './ModelPicker';
 import { Progress } from './Progress';
 import { BTW_COMMAND } from './SideQuestions';
@@ -112,18 +108,18 @@ function Queue(props: ComposerProps) {
 function SavedQueueList(props: ComposerProps & { queue: SavedQueue }) {
   // eslint-disable-next-line solid/reactivity -- one composer per conversation, never replaced
   const c = props.composer;
-  const isPaused = (entry: SavedMessage) => props.queue.stuck || !!entry.held;
+  const isPaused = (entry: OwnMessage) => props.queue.stuck || !!entry.held;
   const paused = () => props.queue.messages.filter(isPaused);
   const waiting = () => props.queue.messages.filter((entry) => !isPaused(entry));
   const sends = () =>
     `Sends ${props.queue.together && waiting().length > 1 ? 'together ' : ''}when the agent ${
       props.state.status === 'working' ? 'finishes' : 'is ready'
     }`;
-  const row = (entry: SavedMessage) => (
+  const row = (entry: OwnMessage) => (
     <QueuedEntry
       text={entry.kind === 'phone' ? `From your phone: ${entry.text}` : entry.text}
       onEdit={() => {
-        if (!c.reuse(entry.text, entry.images)) return;
+        if (!c.reuse(entry.text, entry.kind === 'typed' ? entry.images : [])) return;
         props.queue.remove(entry.id);
         props.focus();
       }}

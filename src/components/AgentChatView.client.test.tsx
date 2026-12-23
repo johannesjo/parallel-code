@@ -226,6 +226,62 @@ describe('Codex chat view', () => {
     setStore('projects', []);
   });
 
+  it('pauses what waits for Project chat in another conversation, and commands on each connect', async () => {
+    const id = 'kanban-agent-proj';
+    const createdAt = '2026-12-22T10:00:00.000Z';
+    setStore('projects', [
+      {
+        id: 'proj',
+        name: 'Acme',
+        path: '/repo',
+        color: '#fff',
+        // As the app loads it after a restart. From a phone, `!` runs nothing.
+        projectChatOutbox: [
+          { id: 'c1', kind: 'typed', text: '!npm test', createdAt },
+          { id: 'c2', kind: 'phone', text: '!important', createdAt },
+        ],
+      },
+    ]);
+    setStore('tasks', id, {
+      ...task(),
+      id,
+      projectId: 'proj',
+      chatSessions: [{ provider: 'codex', threadId: 'older', title: 'Older', updatedAt: 1 }],
+    });
+    dispose = render(
+      () => <AgentChatView task={store.tasks[id]} agentId="agent-1" active />,
+      container,
+    );
+    const connected = () => vi.waitFor(() => expect(mocks.chatProps?.disabled).toBe(false));
+    await connected();
+    const queue = (await tick()).savedQueue;
+    const paused = () =>
+      queue?.messages.filter((message) => message.held).map((message) => message.text);
+    mocks.channel?.onmessage?.(state({ status: 'working' }));
+    expect(paused()).toEqual(['!npm test']);
+
+    queue?.add('Dark mode', []);
+    queue?.add('!git push', []);
+    mocks.channel?.onmessage?.(state({ status: 'closed' }));
+    [...container.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Reconnect')
+      ?.click();
+    expect(paused()).toEqual(['!npm test', '!git push']);
+    await connected();
+
+    const all = ['!npm test', '!important', 'Dark mode', '!git push'];
+    mocks.chatProps?.onNewChat?.();
+    expect(paused()).toEqual(all);
+    await connected();
+
+    queue?.sendOn();
+    expect(paused()).toEqual([]);
+    mocks.chatProps?.history?.[0].open();
+    expect(paused()).toEqual(all);
+    await connected();
+    setStore('projects', []);
+  });
+
   it('routes a Codex shell command to the desktop shell action', async () => {
     dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
     const chat = await tick();

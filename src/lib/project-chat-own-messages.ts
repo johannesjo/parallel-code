@@ -8,13 +8,11 @@ import {
   isOwnMessage,
   ownCommand,
   ownImages,
+  PROJECT_CHAT_OUTBOX_LIMITS,
   type OwnMessage,
   type ProjectChatOutboxItem,
 } from './project-chat-outbox';
 
-/** Characters of the user's in one turn. The chat takes 100,000, and the project memory and
- *  the canvas text may follow them. */
-const TURN_CHARS = 80_000;
 const BETWEEN = '\n\n';
 
 /** A command or skill, which only counts at the start of a message, or text that reads as
@@ -38,7 +36,11 @@ export function nextOwnMessages(items: readonly ProjectChatOutboxItem[]): OwnMes
   let length = 0;
   for (const item of items) {
     if (!isOwnMessage(item) || item.held) continue;
-    if (turn.length && (goesAlone(item) || length + item.text.length > TURN_CHARS)) break;
+    if (
+      turn.length &&
+      (goesAlone(item) || length + item.text.length > PROJECT_CHAT_OUTBOX_LIMITS.typed)
+    )
+      break;
     turn.push(item);
     length += item.text.length + BETWEEN.length;
     // Images follow the whole text, so one that brings some goes last: right before them.

@@ -36,7 +36,6 @@ import {
 import { projectSetupText } from '../lib/project-setup';
 import { projectChatSettingOn } from '../lib/project-chat';
 import { isAgentChat, leadChatState } from './agent-chat';
-import { isAgentSuspended } from './agent-suspend';
 import { setStore, store } from './core';
 import { composerInputBlocker } from './delegation';
 import { rememberFromPrompt } from './memory';
@@ -53,6 +52,8 @@ export type NewProjectChatItem = DistributiveOmit<ProjectChatOutboxItem, 'id' | 
 /** How long a project waits after a failed send before trying again. */
 export const PROJECT_CHAT_RETRY_MS = 10_000;
 const FLUSH_INTERVAL_MS = 1_000;
+/** What Electron puts before the main process's own words. */
+const REMOTE_ERROR_PREFIX = /^Error invoking remote method '[^']+': (?:Error: )?/;
 
 /** One value per project, which the interface can follow. */
 function perProject<T>() {
@@ -128,7 +129,6 @@ function sessionBlocker(projectId: string): string | null {
   const agentId = task?.agentIds[0];
   const agent = agentId ? store.agents[agentId] : undefined;
   if (!task || !agentId || agent?.status !== 'running') return 'Project chat is not running';
-  if (isAgentSuspended(agent)) return 'Project chat is suspended';
   if (isAgentChat(task, agentId)) {
     // A native chat never produces PTY output, even on resume.
     const state = agent.chatState;
@@ -220,14 +220,16 @@ function setOutbox(projectId: string, items: ProjectChatOutboxItem[]): void {
   setStore('projects', index, { projectChatOutbox: items.length ? items : undefined });
 }
 
-/** Takes an item out of the outbox, sent or discarded by the user. */
+/** Takes an item the user no longer wants sent out of the outbox. */
 export function discardFromOutbox(projectId: string, itemId: string): void {
   const items = projectChatOutbox(projectId);
-  if (items.some((item) => item.id === itemId))
-    setOutbox(
-      projectId,
-      items.filter((item) => item.id !== itemId),
-    );
+  if (!items.some((item) => item.id === itemId)) return;
+  setOutbox(
+    projectId,
+    items.filter((item) => item.id !== itemId),
+  );
+  // At once: after a crash it would still be saved as waiting, and go.
+  void saveState();
 }
 
 /**
@@ -278,8 +280,8 @@ function nextOwn(projectId: string): OwnMessage[] {
   return nextOwnMessages(ownMessages(projectId));
 }
 
-/** Whether the user stopped Project chat while messages of theirs waited, and has not sent
- *  them on. The app's items wait behind them. */
+/** Whether messages of the user's are paused until they send them on, as after they stopped
+ *  Project chat. The app's items wait behind them. */
 export function ownMessagesHeld(projectId: string): boolean {
   return ownMessages(projectId).some((item) => item.held);
 }
@@ -328,6 +330,8 @@ function endOnceShown(
 ): void {
   const shown = () => {
     const chat = chatState(projectId);
+    // Its pane closed: the state stands still, and may belong to another process after that.
+    if (!projectChatRendered(projectId)) return true;
     if (!chat || chat.threadId !== before.threadId) return true;
     if (chat.status === 'ready') return chat.startedAt !== before.startedAt;
     if (chat.status !== 'working' || !delivery.sending) return true;
@@ -418,7 +422,7 @@ function deliver(
         if (status && status !== 'ready') return;
         failures.set(projectId, {
           retryAt: Date.now() + PROJECT_CHAT_RETRY_MS,
-          ...(own.length && { reason: errMessage(err) }),
+          ...(own.length && { reason: errMessage(err).replace(REMOTE_ERROR_PREFIX, '') }),
         });
       }),
   );
@@ -429,8 +433,11 @@ function flushProject(projectId: string, arrived?: string): void {
   if ((failures.get(projectId)?.retryAt ?? 0) > Date.now()) return;
   const turn = nextTurn(projectId);
   if (!turn.length) return;
-  failures.set(projectId, undefined);
-  deliver(projectId, turn, arrived);
+  // One update: the watcher in `startProjectChatOutbox` would else send it between the two.
+  batch(() => {
+    failures.set(projectId, undefined);
+    deliver(projectId, turn, arrived);
+  });
 }
 
 /** Why nothing more of the app's can join a project's outbox: it holds as much as it keeps. */
@@ -506,6 +513,10 @@ function typeToProjectChat(
   text: string,
   images: readonly ChatImage[] = [],
 ): void {
+  if (text.length > PROJECT_CHAT_OUTBOX_LIMITS.typed)
+    throw new Error(
+      `Enter a message of at most ${PROJECT_CHAT_OUTBOX_LIMITS.typed.toLocaleString('en-US')} characters.`,
+    );
   const size = (list: readonly ChatImage[]) =>
     list.reduce((sum, image) => sum + image.data.length, 0);
   const waiting = projectChatOutbox(projectId).filter(isOwnMessage).flatMap(ownImages);
@@ -534,10 +545,13 @@ function changeOwnMessages(projectId: string, change: (item: OwnMessage) => OwnM
   void saveState();
 }
 
-/** The user stopped Project chat: their messages that wait stay until they send them on. */
-function holdOwnMessages(projectId: string): void {
-  if (projectChatOutbox(projectId).some((item) => isOwnMessage(item) && !item.held))
-    changeOwnMessages(projectId, (item) => (item.held ? item : { ...item, held: true }));
+/** Pauses the user's messages that wait, or only the commands among them: they stay until
+ *  the user sends them on. */
+function holdOwnMessages(projectId: string, commandsOnly = false): void {
+  const goes = (item: OwnMessage) =>
+    !item.held && (!commandsOnly || ownCommand(item) !== undefined);
+  if (projectChatOutbox(projectId).some((item) => isOwnMessage(item) && goes(item)))
+    changeOwnMessages(projectId, (item) => (goes(item) ? { ...item, held: true } : item));
 }
 
 /** Sends the user's paused messages on, or only `itemId`, as soon as Project chat takes them. */
@@ -584,7 +598,7 @@ export function projectChatQueue(projectId: string) {
     },
     add: (text: string, images: ChatImage[]) => typeToProjectChat(projectId, text, images),
     remove: (id: string) => discardFromOutbox(projectId, id),
-    hold: () => holdOwnMessages(projectId),
+    hold: (commandsOnly?: boolean) => holdOwnMessages(projectId, commandsOnly),
     sendOn: () => sendOwnMessagesOn(projectId),
   };
 }
@@ -600,17 +614,22 @@ const PHONE_REASONS: Record<string, string> = {
   'A prefilled prompt is unsent': 'A prefilled prompt waits unsent in Project chat’s prompt box.',
   'Waiting for the task prompt to send first': 'Another message waits to go to Project chat first.',
   [AFTER_ERROR]: 'Project chat stopped on an error. Send it a message to go on.',
-  'Your own messages are paused': 'You stopped Project chat on your computer, which paused them.',
+  'Your own messages are paused':
+    'Project chat was stopped or restarted on your computer, which paused them.',
 };
 
 const phoneReason = (blocker: string) => PHONE_REASONS[blocker] ?? `${blocker}.`;
 
 /** Why the next to go waits, as a phone puts it; undefined when it is about to go. */
 function phoneWaitReason(projectId: string): string | undefined {
-  const blocker = nextOwn(projectId).length
-    ? ownMessageBlocker(projectId)
-    : appItemBlocker(projectId);
-  return blocker ? phoneReason(blocker) : undefined;
+  const own = nextOwn(projectId).length > 0;
+  const blocker = own ? ownMessageBlocker(projectId) : appItemBlocker(projectId);
+  if (blocker) return phoneReason(blocker);
+  const failure = failures.get(projectId)?.reason;
+  if (failure) return `Not sent, trying again: ${failure}`;
+  // All that is left is what a terminal cannot take.
+  if (!own && projectChatOutbox(projectId).every(isOwnMessage))
+    return 'Images and commands wait for the chat view on your computer.';
 }
 
 /** What waits in the outbox and why, for the phones that list Project chat. */

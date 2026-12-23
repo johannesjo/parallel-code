@@ -4,9 +4,10 @@ import { createStore, reconcile } from 'solid-js/store';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatView, type ChatProps } from './ChatView';
 import { appendComposerImages, composerMemoryFor } from './composer-memory';
-import type { SavedMessage, SavedQueue } from './composer-state';
+import type { SavedQueue } from './composer-state';
 import type { AgentChatState, ChatItem } from '../../../electron/shared/agent-chat-types';
 import { mod } from '../../lib/platform';
+import type { OwnMessage } from '../../lib/project-chat-outbox';
 import { highlightLines } from '../../lib/shiki-highlighter';
 
 let container: HTMLDivElement;
@@ -757,13 +758,9 @@ describe('messages the host queues for the agent', () => {
 describe('messages the app saves until the agent takes them', () => {
   const add = vi.fn<SavedQueue['add']>();
   const actions = { add, remove: vi.fn(), hold: vi.fn(), sendOn: vi.fn() };
-  const typed = (text: string, more: Partial<SavedMessage> = {}): SavedMessage => ({
-    id: text,
-    kind: 'typed',
-    text,
-    ...more,
-  });
-  const saved = (messages: SavedMessage[] = [], more: Partial<SavedQueue> = {}) =>
+  const typed = (text: string, more: Partial<OwnMessage> = {}) =>
+    ({ id: text, kind: 'typed', text, createdAt: '', ...more }) as OwnMessage;
+  const saved = (messages: OwnMessage[] = [], more: Partial<SavedQueue> = {}) =>
     update({
       savedQueue: { messages, together: true, stuck: false, failure: '', ...actions, ...more },
     });

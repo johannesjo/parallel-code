@@ -179,6 +179,9 @@ export function AgentChatView(props: {
     setConnecting('starting');
     setConnectError('');
     setActionError('');
+    // What waits was not written for another conversation. The same one goes on with it, but
+    // for commands: one may have run already, or would run long after the user asked for it.
+    savedQueue()?.hold(!fresh);
     try {
       if (fresh) {
         await invoke(IPC.AgentChat, { action: 'stop', agentId: props.agentId });

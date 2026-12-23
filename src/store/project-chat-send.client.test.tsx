@@ -588,7 +588,7 @@ describe('projectChatQueue', () => {
     expect(sent()).toEqual([]);
     expect(projectChatWaitForPhones('proj')).toEqual({
       waiting: 3,
-      waitReason: 'You stopped Project chat on your computer, which paused them.',
+      waitReason: 'Project chat was stopped or restarted on your computer, which paused them.',
     });
 
     // What they write next goes without them.
@@ -602,6 +602,45 @@ describe('projectChatQueue', () => {
     expect(queue().messages.some((item) => item.held)).toBe(false);
     state({ status: 'ready' });
     expect(sent()[1]).toBe('First\n\nSecond\n\nThird');
+  });
+
+  it('pauses only commands when told to, as the chat connects again', () => {
+    state({ status: 'working', startedAt: 2 });
+    queue().add('First', []);
+    sendToProjectChatFromPhone('proj', '!not a command from a phone');
+    queue().hold(true);
+    expect(outbox().some((item) => 'held' in item)).toBe(false);
+    queue().add('!git push', []);
+    queue().add('Second', []);
+    queue().hold(true);
+    state({ status: 'ready' });
+    expect(sent()).toEqual(['First\n\n!not a command from a phone\n\nSecond']);
+    expect(queue().messages).toMatchObject([{ text: '!git push', held: true }]);
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
+  it('saves at once what the user takes out, so a crash does not bring it back', () => {
+    state({ status: 'working', startedAt: 2 });
+    queue().add('First', []);
+    mocks.saveState.mockClear();
+    queue().remove(queue().messages[0].id);
+    expect(outbox()).toEqual([]);
+    expect(mocks.saveState).toHaveBeenCalledOnce();
+  });
+
+  it('goes on after its pane closed before the chat showed the turn', async () => {
+    // A process that has run no turn yet; it dies while nothing shows its chat.
+    resetProjectChatSendState();
+    const release = markProjectChatRendered('proj');
+    state({ startedAt: undefined });
+    queue().add('First', []);
+    await flush();
+    expect(outbox()).toEqual([]);
+    release();
+    markProjectChatRendered('proj');
+    state({ status: 'ready', items: said('First') });
+    queue().add('Second', []);
+    expect(sent()).toEqual(['First', 'Second']);
   });
 
   it('keeps back a turn the user stops before the agent has it', async () => {
@@ -683,6 +722,14 @@ describe('projectChatQueue', () => {
     expect(waits()).toEqual(['One', 'Two', 'Three']);
   });
 
+  it('refuses a message that leaves no room for the project memory, which would block the rest', () => {
+    const tooLong = 'A'.repeat(PROJECT_CHAT_OUTBOX_LIMITS.typed + 1);
+    expect(() => queue().add(tooLong, [])).toThrow('at most 80,000 characters');
+    expect(outbox()).toEqual([]);
+    queue().add(tooLong.slice(1), []);
+    expect(sent()).toHaveLength(1);
+  });
+
   it('tries a failed send again and says why meanwhile; the user can hurry it', async () => {
     mocks.sendPrompt.mockRejectedValueOnce(new Error('Too long'));
     queue().add('First', []);
@@ -693,6 +740,28 @@ describe('projectChatQueue', () => {
     queue().add('Second', []);
     expect(sent()[1]).toBe('First\n\nSecond');
     expect(queue().failure).toBe('');
+  });
+
+  it('tries again once at a time, a message or a command, with a reason the user can read', async () => {
+    vi.useFakeTimers();
+    stop();
+    stop = startProjectChatOutbox();
+    const refused = new Error("Error invoking remote method 'agent_chat': Error: Not now");
+    mocks.sendPrompt.mockRejectedValueOnce(refused);
+    queue().add('First', []);
+    await vi.advanceTimersByTimeAsync(PROJECT_CHAT_RETRY_MS - 1_000);
+    expect(queue().failure).toBe('Not now');
+    expect(projectChatWaitForPhones('proj').waitReason).toBe('Not sent, trying again: Not now');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(sent()).toEqual(['First', 'First']);
+    expect(outbox()).toEqual([]);
+
+    state({ status: 'ready', startedAt: 2 });
+    mocks.invoke.mockRejectedValueOnce(refused);
+    queue().add('!npm test', []);
+    await vi.advanceTimersByTimeAsync(PROJECT_CHAT_RETRY_MS + 1_000);
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
+    expect(outbox()).toEqual([]);
   });
 
   it('waits after an error in the chat until the user sends it on', async () => {
@@ -727,6 +796,10 @@ describe('projectChatQueue', () => {
     expect(sent()).toEqual(['Bigger icons']);
     expect(waits()).toEqual(['Look at this', '!npm test']);
     expect(mocks.invoke).not.toHaveBeenCalled();
+    expect(projectChatWaitForPhones('proj')).toEqual({
+      waiting: 2,
+      waitReason: 'Images and commands wait for the chat view on your computer.',
+    });
     // They hold up nothing else.
     expect(sendToProjectChat('proj', schedule('Triage'))).toBe('sending');
   });
@@ -749,7 +822,10 @@ describe('projectChatWaitForPhones', () => {
 
     fail(new Error('gone'));
     await flush();
-    expect(projectChatWaitForPhones('proj')).toEqual({ waiting: 1 });
+    expect(projectChatWaitForPhones('proj')).toEqual({
+      waiting: 1,
+      waitReason: 'Not sent, trying again: gone',
+    });
     stop();
   });
 

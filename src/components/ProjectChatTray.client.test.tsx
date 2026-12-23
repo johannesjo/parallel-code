@@ -12,9 +12,11 @@ import {
 } from '../store/project-chat-send';
 import { IPC } from '../../electron/ipc/channels';
 import { shouldShowDesktopNotificationForTask } from '../store/desktopNotifications';
+import { switchMainAgentView } from '../store/agent-view';
 import { invoke } from '../lib/ipc';
 import { SUSPENDED_SIGNAL } from '../store/agent-suspend';
 import { holdTaskSuggestion } from '../store/task-suggestions';
+import { clearAgentActivity, markAgentOutput } from '../store/taskStatus';
 import type { ProjectChatOutboxItem } from '../lib/project-chat-outbox';
 import type { Agent, Task } from '../store/types';
 import { ProjectChatTray } from './ProjectChatTray';
@@ -82,6 +84,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetProjectChatDecisions();
+  clearAgentActivity('agent-chat');
   vi.useRealTimers();
   vi.clearAllMocks();
   dispose?.();
@@ -321,7 +324,11 @@ it('keeps what the user types while Project chat works, listed at its message bo
 
   // Nothing shows a suspended chat's message box.
   setStore('agents', 'agent-chat', { status: 'exited', signal: SUSPENDED_SIGNAL });
-  expect(rows()).toEqual(['Scheduled: Triage', 'Dark mode']);
+  const typed = store.projects[0]?.projectChatOutbox ?? [];
+  setStore('projects', 0, 'projectChatOutbox', [...typed, own('!npm test', true)]);
+  expect(rows()).toEqual(['Scheduled: Triage', 'Dark mode', '!npm test']);
+  expect(hasButton('Send !npm test')).toBe(false);
+  setStore('projects', 0, 'projectChatOutbox', typed);
   setStore('agents', 'agent-chat', { status: 'running', signal: null });
 
   working('ready');
@@ -332,6 +339,38 @@ it('keeps what the user types while Project chat works, listed at its message bo
   );
   expect(host.querySelector('.chat-queue')).toBeNull();
   stop();
+});
+
+it('keeps messages paused after an error in the chat when the user moves to the terminal', async () => {
+  const task = nativeChat('claude-code');
+  setStore('agents', 'agent-chat', 'chatState', { error: 'You’ve hit your usage limit' });
+  setStore('projects', 0, {
+    projectChatReports: undefined,
+    projectChatOutbox: [own('Dark mode'), own('!npm test')],
+  });
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  await switchMainAgentView(task.id, 'agent-chat', 'terminal');
+  expect(store.tasks[task.id].mainAgentView).toBe('terminal');
+  expect(rows()).toEqual(['Dark mode', '!npm test (needs the Chat view)']);
+  expect(hasButton('Send Dark mode')).toBe(true);
+});
+
+it('says why a message did not get through to a terminal, which has no message box to say so', async () => {
+  const task = nativeChat('claude-code');
+  setStore('tasks', task.id, 'mainAgentView', undefined);
+  setStore('agents', 'agent-chat', 'resumed', false);
+  setStore('projects', 0, { projectChatReports: undefined, projectChatOutbox: undefined });
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  markAgentOutput('agent-chat', new TextEncoder().encode('Welcome\r\n❯ '));
+  await vi.advanceTimersByTimeAsync(10_000);
+  vi.mocked(invoke).mockRejectedValue(new Error('The terminal is gone'));
+  expect(projectChatBlocker('proj')).toBeNull();
+  sendToProjectChatFromPhone('proj', 'Dark mode');
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(rows()).toEqual(['From your phone: Dark mode']);
+  expect(host.querySelector('.project-chat-tray-head > span')?.textContent).toBe(
+    'Not sent, trying again: The terminal is gone',
+  );
 });
 
 it('lists the user’s messages above a terminal, to send on or discard once they stopped it', () => {

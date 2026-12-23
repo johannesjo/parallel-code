@@ -393,16 +393,6 @@ describe('restoring', () => {
     ).toBeUndefined();
   });
 
-  it('holds a command, which would otherwise run on its own as the app starts', () => {
-    const restored = restoreProjectChatOutbox([
-      { id: 'c1', kind: 'typed', text: '!npm test', createdAt: AT },
-      // On the phone `!` runs nothing.
-      { id: 'c2', kind: 'phone', text: '!important', createdAt: AT },
-    ]);
-    expect(restored).toMatchObject([{ id: 'c1', held: true }, { id: 'c2' }]);
-    expect(restored?.[1]).not.toHaveProperty('held');
-  });
-
   it('cleans names and summaries and keeps https pull request links only', () => {
     const staged = restoreStagedReports({
       createdAt: AT,

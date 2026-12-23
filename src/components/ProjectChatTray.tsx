@@ -31,6 +31,7 @@ import {
   outboxWaitsForDecision,
   ownMessagesHeld,
   projectChatOutbox,
+  projectChatQueue,
   sendOwnMessagesOn,
 } from '../store/project-chat-send';
 import { scheduleProposals } from '../store/schedule-proposals';
@@ -87,6 +88,7 @@ function OutboxItem(props: { projectId: string; item: ProjectChatOutboxItem }) {
     const message = own();
     return !!message && !fitsTerminal(message);
   };
+  const inTerminal = () => !taskUsesAgentChat(store.tasks[kanbanAgentTaskId(props.projectId)]);
   return (
     <li class="project-chat-tray-item">
       <Show
@@ -94,7 +96,7 @@ function OutboxItem(props: { projectId: string; item: ProjectChatOutboxItem }) {
         fallback={
           <span>
             {label()}
-            {needsChat() ? ' (needs the Chat view)' : ''}
+            {needsChat() && inTerminal() ? ' (needs the Chat view)' : ''}
           </span>
         }
       >
@@ -109,7 +111,7 @@ function OutboxItem(props: { projectId: string; item: ProjectChatOutboxItem }) {
         <button
           type="button"
           aria-label={`Send ${label()}`}
-          title="You stopped Project chat while this waited. Send it once Project chat is idle."
+          title="Project chat was stopped or restarted while this waited. Send it once it is idle."
           onClick={() => sendOwnMessagesOn(props.projectId, props.item.id)}
         >
           Send
@@ -170,6 +172,8 @@ export function ProjectChatTray(props: { projectId: string }) {
       return 'Waiting until you send or remove your paused messages';
     if (outboxWaitsForDecision(props.projectId))
       return 'Waiting until you answer Project chat’s question';
+    const failure = !chatListsOwn() && projectChatQueue(props.projectId).failure;
+    if (failure) return `Not sent, trying again: ${failure}`;
     return 'Waiting until Project chat is idle and its prompt box is empty';
   }
   const finished = createFinishedRows(untrack(() => props.projectId));

@@ -14,6 +14,7 @@ import {
 import type { MarkupShape } from '../../lib/image-markup';
 import { errMessage } from '../../lib/log';
 import { markupFor, notesText, renderMarkup } from '../../lib/marked-image';
+import type { OwnMessage } from '../../lib/project-chat-outbox';
 import { shellCommand } from '../../lib/shell-command';
 import { sideQuestion } from './SideQuestions';
 
@@ -26,23 +27,14 @@ export interface HostQueue {
   waiting: string;
 }
 
-export interface SavedMessage {
-  id: string;
-  kind: 'typed' | 'phone';
-  text: string;
-  images?: ChatImage[];
-  /** It stays until the user sends it on. */
-  held?: boolean;
-}
-
 /** A queue the app keeps and saves, as for Project chat on the desktop. It takes every
  *  message, whatever the agent is doing, and sends what waits by itself. */
 export interface SavedQueue {
   /** What waits, oldest first. */
-  messages: SavedMessage[];
+  messages: OwnMessage[];
   /** What is on its way to the agent, as one message, until the log has it. */
   sending?: PendingMessage;
-  /** Everything that waits, but for what is held, goes in one turn. */
+  /** Everything that waits, but for what is paused, goes in one turn. */
   together: boolean;
   /** An error in the chat holds all of it until the user sends something or sends it on. */
   stuck: boolean;
