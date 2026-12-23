@@ -45,6 +45,8 @@ const CUT_BODY_LINES = 12;
 // Gemini marks the selected radio option with ●; elsewhere ● is an output bullet,
 // so it only counts before a number.
 const OPTION_LINE = /^(?:[❯›●]\s*)?(\d+)\.\s+(.+)$/;
+/** All of an option's row before its label. */
+const OPTION_INDENT = /^\s*(?:[❯›●]\s*)?\d+\.\s+/;
 const CURSOR_OPTION = /^[❯›●]\s*\d+\.\s/;
 /** An input prompt back below the choices means they are history, already answered. */
 const INPUT_PROMPT = /^[❯›](?!\s*\d+\.)/;
@@ -108,6 +110,20 @@ function dialogStart(lines: string[], firstOption: number, cursorRow: number): n
   return -1;
 }
 
+/**
+ * The rows right below the last option that belong to it. Agents indent those to its
+ * label and hints like "Esc to cancel" less. A hint indented as far is kept too: an extra
+ * row does no harm, a missing one can hide what the choice approves.
+ */
+function lastOptionRest(lines: string[], lastOption: number): string[] {
+  // A box border still takes up its column.
+  const inset = (line = '') => line.replace(/^(\s*)[│┃|]/, '$1 ');
+  const labelColumn = OPTION_INDENT.exec(inset(lines[lastOption]))?.[0].length ?? 0;
+  const below = lines.slice(lastOption + 1);
+  const end = below.findIndex((line) => !unbox(line) || inset(line).search(/\S/) < labelColumn);
+  return below.slice(0, end < 0 ? undefined : end).map(unbox);
+}
+
 /** The dialog's text without blank rows at its ends; one keeps paragraphs apart, more say nothing. */
 function tidy(rows: string[]): string[] {
   const text = rows.filter((row, i) => row || rows[i - 1]);
@@ -140,8 +156,9 @@ export function parsePromptMenu(screen: string): PromptMenu | null {
     } else if (!rows[i]) break;
   }
   const options: RawOption[] = [];
-  // Rows between two options are the first one's description or wrapped text;
-  // rows after the last option are hints like "Esc to cancel" and are dropped.
+  let last = first;
+  // Rows between two options are the first one's description or wrapped text. Below
+  // the last option there may be hints as well, so `lastOptionRest` sorts those rows.
   let between: string[] = [];
   for (let i = first; i < rows.length; i++) {
     const row = rows[i] ?? '';
@@ -150,10 +167,12 @@ export function parsePromptMenu(screen: string): PromptMenu | null {
       options[options.length - 1]?.detail.push(...between);
       between = [];
       options.push({ n: Number(match[1]), text: match[2] ?? '', detail: [] });
+      last = i;
     } else if (row) between.push(row);
     else if (i > cursorRow) break;
   }
   if (options[0]?.n !== 1) return null;
+  options[options.length - 1]?.detail.push(...lastOptionRest(lines, last));
   const letterKeys = options.every((o) => KEY_HINT.test(o.text));
   const start = dialogStart(lines, first, cursorRow);
   const body = tidy(rows.slice(Math.max(start, 0), first));

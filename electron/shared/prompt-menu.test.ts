@@ -101,6 +101,71 @@ describe('parsePromptMenu', () => {
     ]);
   });
 
+  /** The third and last option's detail once `below` follows it, without a blank row between. */
+  const lastDetail = (dialog: string, last: string, ...below: string[]) => {
+    const [above] = dialog.split(last);
+    return parsePromptMenu([`${above}${last}`, ...below].join('\n'))?.options[2]?.detail;
+  };
+  const CLAUDE_LAST = '   3. No, and tell Claude what to do differently (esc)';
+  const CODEX_LAST = '  3. No, and tell Codex what to do differently (esc)';
+
+  it('keeps the wrapped rest of the last option', () => {
+    const dialog = [
+      '─'.repeat(60),
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes',
+      '   2. No',
+      "   3. Yes, and don't ask again for npm test commands in",
+      '      /home/me/shop',
+      '      and /home/me/shop-api',
+      '',
+      '      Esc to cancel',
+    ].join('\n');
+    const last = {
+      n: 3,
+      label: "Yes, and don't ask again for npm test commands in",
+      detail: '/home/me/shop and /home/me/shop-api',
+      key: '3',
+      typed: false,
+    };
+    expect(parsePromptMenu(dialog)?.options[2]).toEqual(last);
+    // The cursor may be on the last option itself.
+    const moved = dialog.replace(' ❯ 1.', '   1.').replace('   3.', ' ❯ 3.');
+    expect(parsePromptMenu(moved)?.options[2]).toEqual(last);
+    expect(lastDetail(CODEX_APPROVAL, CODEX_LAST, '     in /home/me/shop')).toBe(
+      'in /home/me/shop',
+    );
+  });
+
+  it('drops a hint right below the last option', () => {
+    const claudeHint = ' Esc to cancel · Tab to amend';
+    const codexHint = '  Press enter to confirm or esc to cancel';
+    expect(lastDetail(CLAUDE_BASH, CLAUDE_LAST, claudeHint)).toBeUndefined();
+    expect(lastDetail(CODEX_APPROVAL, CODEX_LAST, codexHint)).toBeUndefined();
+    // Below wrapped text, only the hint goes.
+    expect(lastDetail(CLAUDE_BASH, CLAUDE_LAST, '      in /home/me/shop', claudeHint)).toBe(
+      'in /home/me/shop',
+    );
+  });
+
+  it('shows a row that lines up with the last label even if it reads like a hint', () => {
+    expect(lastDetail(CLAUDE_BASH, CLAUDE_LAST, '      Esc to cancel')).toBe('Esc to cancel');
+  });
+
+  it('keeps the wrapped rest of the last option inside a box, without the box', () => {
+    const boxed = [
+      '╭──────────────────────────╮',
+      '│ ❯ 1. Yes                 │',
+      '│   2. Yes, always in      │',
+      '│      /home/me/shop       │',
+      '│ Esc to cancel            │',
+      '╰──────────────────────────╯',
+    ];
+    expect(parsePromptMenu(boxed.join('\n'))?.options[1]?.detail).toBe('/home/me/shop');
+    const noHint = boxed.filter((row) => !row.includes('Esc'));
+    expect(parsePromptMenu(noHint.join('\n'))?.options[1]?.detail).toBe('/home/me/shop');
+  });
+
   it('reads a dialog drawn inside a box', () => {
     const boxed = [
       '╭──────────────────────────╮',
