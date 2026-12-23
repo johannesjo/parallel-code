@@ -191,9 +191,12 @@ function restoreState(
   badBackups: readonly UnreadableStateFile[],
 ): RestoredState {
   const savedAt = fs.statSync(backup).mtime;
+  // If this is interrupted, the last backup tells what is left from a new install. So there has
+  // to be one first, and a damaged one goes last.
+  const lastBackup = lastBackupPath(statePath);
+  if (!fs.existsSync(lastBackup)) copyState(backup, lastBackup);
   const keptAs = setAsideState([{ file: statePath, reason }]);
   atomicWriteFileSync(statePath, json);
-  // Last, so that if this is interrupted there is still a file to tell it from a new install.
   keptAs.push(...setAsideState(badBackups));
   return { reason, savedAt, keptAs };
 }

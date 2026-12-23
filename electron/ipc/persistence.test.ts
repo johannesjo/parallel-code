@@ -149,9 +149,12 @@ describe('opening the saved state', () => {
     expect(Object.values(files())).toEqual(expect.arrayContaining(['damaged', '']));
   });
 
-  it('is still no new install when putting the backup in place fails half way', () => {
+  it.each([
+    ['damaged', ['previous, damaged']],
+    ['missing', []],
+  ])('is no new install after a restore that failed, the last backup being %s', (_, previous) => {
     put(statePath(), 'newest, damaged');
-    put(lastBackup(), 'previous, damaged');
+    for (const content of previous) put(lastBackup(), content);
     put(daily('2026-05-04'), state('older'));
     atomic.fail = new Error('ENOSPC: no space left on device');
     expect(openAppState()).toEqual({
@@ -161,7 +164,7 @@ describe('opening the saved state', () => {
     atomic.fail = undefined;
     expect(openAppState()).toMatchObject({ json: state('older') });
     expect(Object.values(files())).toEqual(
-      expect.arrayContaining(['newest, damaged', 'previous, damaged']),
+      expect.arrayContaining(['newest, damaged', ...previous]),
     );
   });
 });
