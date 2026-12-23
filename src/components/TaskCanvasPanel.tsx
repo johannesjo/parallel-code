@@ -25,7 +25,7 @@ import {
 } from '../store/store';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
-import { canvasTabKey, tabFromKey } from '../lib/canvas-tabs';
+import { canvasTabKey, isTaskCanvasVisible, tabFromKey } from '../lib/canvas-tabs';
 import { topDialog, useViewWanted } from '../lib/dialog-stack';
 import { isTourFilePath } from '../lib/tour-file';
 import { useFocusRegistration } from '../lib/focus-registration';
@@ -110,6 +110,8 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
     if (!fullscreen()) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || topDialog()) return;
+      // Handled: the same press does not also leave focus mode or close the board's panel.
+      e.preventDefault();
       leaveFullscreen();
       panelRef?.focus();
     };
@@ -285,7 +287,10 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
       data-testid="task-canvas"
       data-fullscreen={fullscreen() ? 'true' : 'false'}
       data-panel-focused={isPanelFocused(props.task.id, 'canvas') ? 'true' : 'false'}
-      onClick={() => setTaskFocusedPanel(props.task.id, 'canvas')}
+      onClick={() => {
+        // The click may have closed the last tab, and the canvas with it.
+        if (isTaskCanvasVisible(props.task)) setTaskFocusedPanel(props.task.id, 'canvas');
+      }}
       on:focusin={() => setTaskFocusedPanel(props.task.id, 'canvas')}
       on:keydown={handleEditorFocusKey}
       onContextMenu={openDocumentContextMenu}

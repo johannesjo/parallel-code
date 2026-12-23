@@ -468,6 +468,7 @@ describe('TaskCanvasPanel', () => {
       });
       if (handled) event.preventDefault();
       document.body.dispatchEvent(event);
+      return event;
     };
     escape(true);
     expect(canvas?.dataset.fullscreen).toBe('true');
@@ -475,9 +476,24 @@ describe('TaskCanvasPanel', () => {
     escape();
     expect(canvas?.dataset.fullscreen).toBe('true');
     popDialog('settings');
-    escape();
+    // Handled, or the shortcuts would also leave focus mode with this press.
+    expect(escape().defaultPrevented).toBe(true);
     expect(canvas?.dataset.fullscreen).toBe('false');
     expect(document.activeElement).toBe(canvas);
+  });
+
+  it('leaves the keyboard to what comes next when its last tab is closed', async () => {
+    mockIpc();
+    const { container, setTask } = mount('docs/design.md');
+    await editorLine(container, 'Keep state in one store.');
+    vi.mocked(closeCanvasTab).mockImplementation(() =>
+      setTask({ canvasTabs: undefined, canvasActiveTab: undefined, canvasOpen: undefined }),
+    );
+    vi.mocked(setTaskFocusedPanel).mockClear();
+    container.querySelector<HTMLButtonElement>('[aria-label="Close design.md"]')?.click();
+    expect(closeCanvasTab).toHaveBeenCalledOnce();
+    // The click reaches the panel after the canvas is gone.
+    expect(setTaskFocusedPanel).not.toHaveBeenCalled();
   });
 
   it('keeps the keyboard in the canvas when its file list closes', async () => {
