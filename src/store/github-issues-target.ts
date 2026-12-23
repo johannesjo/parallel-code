@@ -15,12 +15,14 @@ export function selectedGitHubProjectId(): string | null {
 }
 
 /**
- * The project whose GitHub issues the shortcut opens: the selected one (see
- * selectedGitHubProjectId), else the active task's, else the only one there is.
- * A keystroke has no menu to pick from, so the active task stands in; the board
- * button offers a menu instead. Null without any of them.
+ * The project whose GitHub issues the shortcut opens: the project page's on
+ * screen, the selected one (see selectedGitHubProjectId), else the active
+ * task's, else the only one there is. A keystroke has no menu to pick from, so
+ * the active task stands in; the board button offers a menu instead. Null
+ * without any of them.
  */
 function githubIssuesTargetProjectId(): string | null {
+  if (isPlannableProject(store.libraryProjectId)) return store.libraryProjectId;
   const selected = selectedGitHubProjectId();
   if (selected) return selected;
   const id = store.activeTaskId;

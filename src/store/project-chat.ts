@@ -162,12 +162,13 @@ export const openProjectChatAction = (projectId: string): NotificationAction => 
 });
 
 /**
- * The project the shortcut opens Project chat for: the project page or plan on
- * screen, the selected project, the active task's, else the only one there is.
- * The plan stays set under the project page, so the page comes first.
+ * The project the shortcut opens Project chat for: the project page, GitHub
+ * issues or plan on screen, the selected project, the active task's, else the
+ * only one there is. The plan stays set under the pages, so they come first.
  */
 function projectChatTargetProjectId(): string | null {
   if (isPlannableProject(store.libraryProjectId)) return store.libraryProjectId;
+  if (isPlannableProject(store.githubIssuesProjectId)) return store.githubIssuesProjectId;
   if (isPlannableProject(store.kanbanProjectId)) return store.kanbanProjectId;
   const selected = planViewProjectId();
   if (selected) return selected;

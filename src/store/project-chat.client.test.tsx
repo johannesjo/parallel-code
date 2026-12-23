@@ -208,6 +208,13 @@ describe('toggleProjectChat', () => {
     expect(store.projects.some((p) => 'projectChat' in (p as object))).toBe(false);
   });
 
+  it('opens the project whose GitHub issues are on screen, over the plan below', () => {
+    setStore({ githubIssuesProjectId: 'p1', kanbanProjectId: 'p2', boardView: true } as never);
+    toggleProjectChat();
+    expect(store.kanbanProjectId).toBe('p1');
+    expect(projectChatOnScreen('p1')).toBe(true);
+  });
+
   it("opens and closes the running-tasks Board's panel, for the filtered project", () => {
     setStore({ boardView: true, taskProjectFilter: 'p2' } as never);
     toggleProjectChat();

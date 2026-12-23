@@ -295,6 +295,15 @@ describe('toggleGitHubIssues', () => {
     expect(store.githubIssuesProjectId).toBe('p2');
   });
 
+  it("opens the project page's project over the one selected before it", () => {
+    setStore('projects', 1, { id: 'p2', name: 'api', color: '#def', path: '/github-repo' });
+    setTaskProjectFilter('p1');
+    setStore('libraryProjectId', 'p2');
+    toggleGitHubIssues();
+    expect(store.githubIssuesProjectId).toBe('p2');
+    expect(store.libraryProjectId).toBeNull();
+  });
+
   it("prefers an open plan's project, and refuses a known non-GitHub project", async () => {
     setStore('projects', 1, { id: 'p2', name: 'api', color: '#def', path: '/github-repo' });
     openKanban('p2');
