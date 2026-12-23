@@ -3,6 +3,7 @@
 // everything back, whatever the merge had done by then.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { execFileSync, spawn } from 'child_process';
+import { once } from 'events';
 import { buildSync } from 'esbuild';
 import fs from 'fs';
 import path from 'path';
@@ -460,14 +461,19 @@ describeOnPosix.concurrent('killed together with git, among the files it was wri
   // Aborting the rebase then would drop the edits, which no stash holds any more.
   it.each<[Shape, boolean]>([
     ['rebase', true],
-    // Nothing to do, but with this setting git goes through all of it.
+    // Nothing to do, but git before 2.44 goes through all of it where `rebase.autoSquash` is set.
     ['fast-forward', false],
   ])('as it ended a rebase, with the edits back already (%s)', async (shape, done) => {
     const repo = createRepo(base, shape);
-    git(repo.root, 'config', 'rebase.autosquash', 'true');
     const before = snapshot(repo);
     hangingFilter(repo, 'plan.txt', repo.worktree, 2);
-    await crashWithGit(repo, 'rebase');
+    expect((await run(repo, 'rebase', 'rebase --merge').ended).killed).toBe(true);
+    // As every git does with the option of that name.
+    const args = ['rebase', '--merge', '--autostash', '--autosquash', 'main'];
+    const rebase = spawn('git', args, { cwd: repo.worktree, detached: true, stdio: 'ignore' });
+    const ended = once(rebase, 'close');
+    process.kill(-groupOf(await hookRuns(repo)), 'SIGKILL');
+    await ended;
     const gitDir = git(repo.worktree, 'rev-parse', '--absolute-git-dir');
     const autostash = path.join(gitDir, 'rebase-merge', 'autostash');
     expect(fs.existsSync(path.join(gitDir, 'rebase-merge', 'head-name'))).toBe(true);

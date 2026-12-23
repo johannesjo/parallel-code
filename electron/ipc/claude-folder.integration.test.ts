@@ -36,8 +36,8 @@ beforeEach(() => {
   git(root, 'config', 'user.email', 'test@test.local');
   git(root, 'config', 'user.name', 'Test');
   git(root, 'config', 'commit.gpgsign', 'false');
-  // Claude Code adds its local settings to the user's own ignore file.
-  git(root, 'config', 'core.excludesFile', os.devNull);
+  // Claude Code adds its local settings to the user's own ignore file. There is none here.
+  git(root, 'config', 'core.excludesFile', path.join(root, '.git', 'no-ignore-file'));
   write(root, 'app.js', 'let a = 1;\n');
   git(root, 'add', '-A');
   git(root, 'commit', '-qm', 'Initial');
