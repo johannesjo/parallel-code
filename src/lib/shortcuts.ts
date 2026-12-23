@@ -134,6 +134,12 @@ export function matchesGlobalShortcut(e: KeyboardEvent): boolean {
   );
 }
 
+/** An open list of a select closes on Escape by itself, and the press is spent on that:
+ *  nothing behind it closes too, and the app does not keep the key from the list. */
+function leaveToOpenList(e: KeyboardEvent): void {
+  if (e.key === 'Escape' && e.composedPath()[0] instanceof HTMLOptionElement) e.stopPropagation();
+}
+
 export function initShortcuts(): () => void {
   const handler = (e: KeyboardEvent) => {
     // Don't intercept when typing in input/textarea — unless the shortcut is global
@@ -167,8 +173,12 @@ export function initShortcuts(): () => void {
     }
   };
 
+  window.addEventListener('keydown', leaveToOpenList, true);
   window.addEventListener('keydown', handler);
-  return () => window.removeEventListener('keydown', handler);
+  return () => {
+    window.removeEventListener('keydown', leaveToOpenList, true);
+    window.removeEventListener('keydown', handler);
+  };
 }
 
 export function registerFromRegistry(
