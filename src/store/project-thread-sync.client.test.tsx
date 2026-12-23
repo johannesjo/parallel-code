@@ -10,6 +10,7 @@ import { openGitHubIssues } from './github';
 import { jumpToTask, setActiveTask, toggleNewTaskPanel } from './navigation';
 import { closeProjectThread, syncThreadWithActive } from './project-thread';
 import { projectThreadId } from './project-thread-view';
+import { uncollapseTask } from './tasks';
 import { createTerminal } from './terminals';
 import type { Project, Task } from './types';
 import { toggleTaskFocusMode } from './ui';
@@ -100,6 +101,40 @@ it('expands the task of another project, not one from the board under its page',
   await Promise.resolve();
   expect(store.focusMode).toBe(true);
   expect(store.activeTaskId).toBe('elsewhere');
+});
+
+it.each([
+  ['a task Project chat follows, in place of the open one', 'b', 'b', false],
+  ['any other task, in the side panel', 'other', null, true],
+])('shows %s, when activated over Plan', async (_, id, thread, beside) => {
+  setStore('tasks', 'other', { ...task('other', 'p1'), createdByTaskId: undefined });
+  setStore('taskOrder', ['a', 'b', 'other']);
+  setStore({ libraryProjectId: null, boardView: true, kanbanProjectId: 'p1' });
+  openThread('a');
+  expect(projectThreadId()).toBe('a');
+  setActiveTask(id);
+  await Promise.resolve();
+  expect(projectThreadId()).toBe(thread);
+  expect(store.boardView).toBe(true);
+  expect(store.boardPeek).toBe(beside);
+  expect(store.activeTaskId).toBe(id);
+});
+
+it('shows the all-tasks board once a minimized task of another project opens over Plan', () => {
+  setStore('tasks', 'elsewhere', 'collapsed', true);
+  setStore({
+    taskOrder: ['a', 'b'],
+    collapsedTaskOrder: ['elsewhere'],
+    libraryProjectId: null,
+    boardView: true,
+    kanbanProjectId: 'p1',
+  });
+  // Restoring it drops the project filter before it is activated.
+  uncollapseTask('elsewhere');
+  setActiveTask('elsewhere');
+  expect(store.boardView).toBe(true);
+  expect(store.boardPeek).toBe(true);
+  expect(store.kanbanProjectId).toBeNull();
 });
 
 it('lets the keyboard leave a task of another project', async () => {

@@ -247,7 +247,7 @@ export function navigateBoard(direction: Direction): boolean {
 export function navigateBoardTask(direction: Direction): boolean {
   if (!boardKeysEnabled()) return false;
   const sideways = direction === 'left' || direction === 'right';
-  // From the sidebar too: with no side panel, switching tasks would close the board.
+  // From the sidebar too: with no side panel, switching tasks would open it.
   if (!sidePanelHasKeys()) {
     if (!sideways) {
       moveBoardFocus(direction);

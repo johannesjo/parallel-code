@@ -886,8 +886,8 @@ function App() {
       },
       createTerminal: (e) => {
         if (e.repeat) return;
-        // On the board the new terminal opens in its side panel, not the tiled view.
-        if (boardShown()) openBesideBoard(createTerminal);
+        // On the board, also under a page, the new terminal opens in its side panel.
+        if (store.boardView) openBesideBoard(createTerminal);
         else createTerminal();
       },
       newTask: () => withViewTransitionOffBoard(() => toggleNewTaskPanel(true)),

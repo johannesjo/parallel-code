@@ -988,6 +988,7 @@ export function Sidebar() {
               if (taskId) {
                 if (store.tasks[taskId]?.collapsed) {
                   uncollapseTask(taskId);
+                  setActiveTask(taskId);
                 } else {
                   setActiveTask(taskId);
                   unfocusSidebar();
@@ -1265,6 +1266,12 @@ function CoordinatorFolder(props: TaskEntryProps) {
 
 function CollapsedTaskEntry(props: { taskId: string; indented?: boolean; coordinatorId?: string }) {
   const task = () => store.tasks[props.taskId];
+  const restore = () => {
+    if (props.coordinatorId) uncollapseTask(props.coordinatorId);
+    // An archived child is minimized itself too.
+    uncollapseTask(props.taskId);
+    setActiveTask(props.taskId);
+  };
   // Only top-level coordinators render children — indented entries never recurse
   const isCoordinator = () =>
     !props.indented && Boolean(task()?.coordinatorMode || task()?.delegationParent);
@@ -1282,23 +1289,11 @@ function CollapsedTaskEntry(props: { taskId: string; indented?: boolean; coordin
             taskId={props.taskId}
             class={`task-item task-item-minimized${isCoordinator() ? ' task-item-coordinator' : ''} task-item-appearing`}
             tabIndex={0}
-            onClick={() => {
-              if (props.coordinatorId) {
-                uncollapseTask(props.coordinatorId);
-                setActiveTask(props.taskId);
-              } else {
-                uncollapseTask(props.taskId);
-              }
-            }}
+            onClick={restore}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                if (props.coordinatorId) {
-                  uncollapseTask(props.coordinatorId);
-                  setActiveTask(props.taskId);
-                } else {
-                  uncollapseTask(props.taskId);
-                }
+                restore();
               }
             }}
             title={`${t().name}${t().closeSuggestion ? ` — Archived: ${t().closeSuggestion?.reason}` : ''} — Click to restore`}
