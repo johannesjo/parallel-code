@@ -32,6 +32,8 @@ export const NOTIFICATION_DEFAULT_MS = 3000;
  *  status message. `tone: 'error'` implies it. */
 export const NOTIFICATION_ERROR_MS = 10_000;
 const RECENT_LIMIT = 20;
+/** What Electron puts before an error from the main process; it tells the user nothing. */
+const REMOTE_ERROR_PREFIX = /(?:Error: )?Error invoking remote method '[^']+': (?:Error: )?/g;
 
 // Kept out of the store: the store is saved, and a function cannot be.
 const [action, setAction] = createSignal<NotificationAction | null>(null);
@@ -67,9 +69,10 @@ const isHeld = () => shown !== null && (holds.pointer || holds.focus);
 let waiting: TimedNotice[] = [];
 
 export function showNotification(
-  message: string,
+  text: string,
   opts?: { durationMs?: number; tone?: 'success' | 'error'; action?: NotificationAction },
 ): void {
+  const message = text.replace(REMOTE_ERROR_PREFIX, '');
   const tone = opts?.tone ?? null;
   const notice: TimedNotice = {
     message,
