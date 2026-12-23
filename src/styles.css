@@ -567,7 +567,7 @@ body.font-smoothing {
 
 .task-title-bar .task-title-actions .icon-btn[aria-pressed='true'] {
   background: var(--bg-selected-subtle) !important;
-  color: var(--accent) !important;
+  color: var(--link) !important;
 }
 
 .task-title-bar[data-active='true'] {
