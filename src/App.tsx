@@ -201,6 +201,7 @@ import { startRemoteTaskHandlers } from './store/remoteTaskHandler';
 import { startScheduleRunner } from './store/schedules';
 import { startTaskQueueRunner } from './store/task-queue-runner';
 import { startMergedTaskCloser } from './components/close-merged-tasks';
+import { startWhenDoneRunner } from './components/start-when-done';
 import { startRemoteStatusSync } from './store/remoteStatusSync';
 import { startAgentHookStatusListener } from './store/agentHookStatus';
 import { startAgentBackgroundWorkListener } from './store/agent-background-work';
@@ -745,6 +746,7 @@ function App() {
     const stopRemoteTaskHandlers = startRemoteTaskHandlers();
     const stopTaskQueueRunner = startTaskQueueRunner();
     const stopMergedTaskCloser = startMergedTaskCloser();
+    const stopWhenDoneRunner = startWhenDoneRunner();
     const stopRemoteStatusSync = startRemoteStatusSync();
     const stopScheduleRunner = startScheduleRunner();
 
@@ -1030,6 +1032,7 @@ function App() {
       stopRemoteTaskHandlers();
       stopTaskQueueRunner();
       stopMergedTaskCloser();
+      stopWhenDoneRunner();
       stopRemoteStatusSync();
       stopScheduleRunner();
       stopAgentHookStatusListener();

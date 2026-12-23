@@ -40,11 +40,13 @@ export function launchAgentDef(task: Pick<Task, 'id' | 'projectId'>, def: AgentD
  * The agent def a task that `creator` asks for starts with: the creator's own. A model
  * or level added to the creator's pane through "Resume with flags…" is for that pane
  * alone: extra flags come last, so in the new task they would beat the agent's own model
- * and one chosen for the task.
+ * and one chosen for the task. A minimized task has only the saved def of its agent.
  */
-export function newTaskAgentDef(creator: Pick<Task, 'agentIds'>): AgentDef | undefined {
+export function newTaskAgentDef(
+  creator: Pick<Task, 'agentIds' | 'savedAgentDef'>,
+): AgentDef | undefined {
   const agentId = creator.agentIds[0];
-  const def = agentId ? store.agents[agentId]?.def : undefined;
+  const def = agentId ? store.agents[agentId]?.def : creator.savedAgentDef;
   return def && withoutExtraModelArgs(def);
 }
 

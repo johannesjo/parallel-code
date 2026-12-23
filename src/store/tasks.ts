@@ -34,6 +34,7 @@ import type { TeleportTarget } from '../lib/claude-session-url';
 import { AI_TERMINAL_PANEL, setTaskFocusedPanel, shellPanelId } from './focused-panel';
 import { hasShellToolbar } from './shell-toolbar';
 import { dockerSubTaskFields } from './docker-task';
+import { noteTaskMerged } from './task-done';
 import { getProject, getProjectPath, getProjectBranchPrefix, isProjectMissing } from './projects';
 import {
   isProgramShell,
@@ -188,7 +189,8 @@ function removeTaskDraftEntries(
     const projectId = s.tasks[taskId].projectId;
     s.taskIdeas = [
       ...unanswered.map((suggestion) => ({
-        id: crypto.randomUUID(),
+        // The same id, so a suggestion that starts once its task closed can remove its idea.
+        id: suggestion.id,
         text: taskSuggestionIdeaText(suggestion),
         projectId,
         createdAt: Date.now(),
@@ -946,7 +948,7 @@ export async function mergeTask(
       logWarn('tasks', 'Failed to unregister merged task', { taskId, err: String(err) }),
     );
     removeTaskFromStore(taskId, [...agentIds, ...shellAgentIds]);
-  }
+  } else noteTaskMerged(taskId);
   return kept;
 }
 

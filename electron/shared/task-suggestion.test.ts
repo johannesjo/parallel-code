@@ -185,6 +185,15 @@ describe('Project chat proposals', () => {
     ).not.toHaveProperty('queuedAt');
   });
 
+  it('keeps “start when done” through saving, only for a card that still waits for its task', () => {
+    const armed = suggestion({ startWhenDone: true });
+    expect(restoreTaskSuggestions([armed])).toEqual([armed]);
+    expect(restoreTaskSuggestions([{ ...armed, startWhenDone: 'yes' }])).toEqual([suggestion()]);
+    expect(
+      restoreTaskSuggestions([{ ...armed, status: 'dismissed', answeredAt: 8 }])?.[0],
+    ).not.toHaveProperty('startWhenDone');
+  });
+
   it('keeps the model a card starts with through saving, but none its CLI refuses', () => {
     const proposal = suggestion({
       requestId: 'plan-1',

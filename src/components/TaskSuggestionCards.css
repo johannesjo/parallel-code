@@ -98,6 +98,17 @@
   cursor: default;
 }
 
+/* Set to start by itself: a state, so it may take the accent. */
+.task-suggestion-actions button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--fg);
+}
+
+.task-suggestion-actions button[aria-pressed='true']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
 /* The primary action is marked by full-strength text, not colour. */
 .task-suggestion-actions .task-suggestion-start {
   /* Fits "Starting…", so the row does not move when the label swaps. */
