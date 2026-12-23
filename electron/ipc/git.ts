@@ -957,7 +957,7 @@ export async function commitAll(
   shownPaths?: readonly string[],
 ): Promise<void> {
   // Git refuses to commit these, but staging would mark them resolved, conflict markers and all.
-  const conflicted = await gitPaths(worktreePath, ['diff', '--name-only', '--diff-filter=U', '-z']);
+  const conflicted = await filesWithConflictMarkers(worktreePath);
   if (conflicted.length > 0)
     throw new Error(`Resolve the merge conflicts in ${conflicted.slice(0, 5).join(', ')} first`);
   if (shownPaths) {
@@ -1019,6 +1019,21 @@ function isNestedRepoRoot(worktreePath: string, gitPath: string): boolean {
 async function gitPaths(worktreePath: string, args: string[]): Promise<string[]> {
   const { stdout } = await exec('git', args, { cwd: worktreePath, maxBuffer: MAX_BUFFER });
   return stdout.split('\0').filter(Boolean);
+}
+
+/** Unmerged files someone still has to edit. Git lists a file as unmerged until it is staged,
+ *  so one without markers is resolved, or has nothing in it to tell. */
+async function filesWithConflictMarkers(worktreePath: string): Promise<string[]> {
+  const unmerged = await gitPaths(worktreePath, ['diff', '--name-only', '--diff-filter=U', '-z']);
+  const marked = await Promise.all(
+    unmerged.map(async (file) => {
+      const text = await fs.promises
+        .readFile(path.join(worktreePath, file), 'utf8')
+        .catch(() => '');
+      return /^(?:<{7}|>{7}) /m.test(text);
+    }),
+  );
+  return unmerged.filter((_, i) => marked[i]);
 }
 
 /** Files the index adds to HEAD; without rename detection, which would hide one. */

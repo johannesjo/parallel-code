@@ -87,6 +87,12 @@ describe('commitAll with the files a person saw', () => {
     );
     expect(git(root, 'log', '--format=%s', '-1').trim()).toBe('theirs');
     expect(git(root, 'status', '--porcelain', '--', 'app.ts').trim()).toBe('UU app.ts');
+
+    // Resolved by hand; git still lists the file as unmerged, as nothing staged it.
+    writeFileSync(join(root, 'app.ts'), 'two and three\n');
+    await commitAll(root, 'handoff', ['app.ts', 'seen.ts']);
+    expect(git(root, 'show', 'HEAD:app.ts')).toBe('two and three\n');
+    expect(git(root, 'rev-list', '--parents', '-1', 'HEAD').trim().split(' ')).toHaveLength(3);
   });
 
   it('reads a repository shown as a folder as the folder staged', async () => {
