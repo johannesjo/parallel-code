@@ -174,6 +174,18 @@ describe('branch adoption against real git', () => {
     expect(status.has_committed_changes).toBe(false);
   });
 
+  it('getWorktreeStatus reports no branch and no base when git cannot read the worktree', async () => {
+    const { worktreePath } = makeRepo('unreadable');
+    fs.writeFileSync(path.join(worktreePath, 'work.txt'), 'uncommitted\n');
+    fs.writeFileSync(path.join(worktreePath, '.git'), 'gitdir: /nowhere\n');
+
+    // The Close task dialog tells by these that it could not check for lost work.
+    expect(await getWorktreeStatus(worktreePath, 'main', true)).toMatchObject({
+      current_branch: null,
+      base_branch: null,
+    });
+  });
+
   it('getWorktreeStatus does not rewrite the index an agent may be locking', async () => {
     const { worktreePath } = makeRepo('no-index-write');
     const indexPath = path.resolve(

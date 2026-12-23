@@ -8,6 +8,8 @@ import { getPrChecks } from './pr-checks-state';
 import { getProject } from './projects';
 import type { Task } from './types';
 
+const UNCHECKED = 'Could not check the worktree for work that would be lost.';
+
 /** A failed read must not stop a close: the warnings then say less, or that they cannot tell. */
 const readOr = <T>(read: Promise<T>, fallback: T): Promise<T> =>
   read.catch((err: unknown) => {
@@ -45,7 +47,7 @@ export async function readCloseLosses(task: Task): Promise<string[]> {
       0,
     ),
   ]);
-  if (!status) return ['Could not check the worktree for work that would be lost.'];
+  if (!status) return [UNCHECKED];
   const losses: string[] = [];
   if (files.length > 0) {
     const summary = summarizeUncommitted(files);
@@ -64,7 +66,8 @@ export async function readCloseLosses(task: Task): Promise<string[]> {
     !!pr.headSha &&
     pr.headSha === status.head_sha &&
     status.current_branch === task.branchName;
-  if (!kept && !merged && (status.has_commits_ahead ?? status.has_committed_changes)) {
+  if (kept || merged) return losses;
+  if (status.has_commits_ahead ?? status.has_committed_changes) {
     const base = status.base_branch ?? 'its base branch';
     losses.push(
       commits > 0
@@ -73,5 +76,7 @@ export async function readCloseLosses(task: Task): Promise<string[]> {
           `This branch has commits outside the history of ${base}.`,
     );
   }
+  // There is no base for a worktree git cannot read either, so finding nothing proves nothing.
+  if (losses.length === 0 && status.base_branch === null) return [UNCHECKED];
   return losses;
 }

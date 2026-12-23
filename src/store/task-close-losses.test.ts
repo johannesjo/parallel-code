@@ -124,6 +124,25 @@ describe('readCloseLosses', () => {
     ]);
   });
 
+  it('says so when git cannot read the worktree, which main reports as no changes', async () => {
+    const unreadable = { current_branch: null, base_branch: null, head_sha: undefined };
+    worktree({ status: unreadable, files: new Error('git failed') });
+    vi.mocked(getProject).mockReturnValue({ deleteBranchOnClose: false } as never);
+    expect(await readCloseLosses(task)).toEqual([
+      'Could not check the worktree for work that would be lost.',
+    ]);
+  });
+
+  it('needs no base to compare with when the branch stays or files are at stake', async () => {
+    worktree({ status: { base_branch: null, ...dirty } });
+    expect(await readCloseLosses(task)).toEqual([
+      'There are uncommitted changes that will be permanently lost.',
+    ]);
+    worktree({ status: { base_branch: null } });
+    vi.mocked(getProject).mockReturnValue({ deleteBranchOnClose: false } as never);
+    expect(await readCloseLosses(task)).toEqual([]);
+  });
+
   it('counts files of a repository cloned into the worktree, not of one linked into it', async () => {
     worktree({
       files: [
