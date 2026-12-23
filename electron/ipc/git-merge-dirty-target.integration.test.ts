@@ -563,6 +563,36 @@ describe('with edits to a file outside a sparse checkout', () => {
   });
 });
 
+it.each([
+  ['merge', false],
+  ['squash', true],
+])('leaves files out of a sparse checkout when a %s stops', async (_, squash) => {
+  const { root, worktree } = repo();
+  fs.mkdirSync(path.join(root, 'docs'));
+  for (const file of ['changed', 'deleted']) fs.writeFileSync(path.join(root, 'docs', file), 'a\n');
+  run(root, ['add', '.']);
+  run(root, ['commit', '-m', 'docs']);
+  run(worktree, ['rebase', '-q', 'main']);
+  fs.writeFileSync(path.join(worktree, 'docs', 'changed'), 'b\n');
+  fs.rmSync(path.join(worktree, 'docs', 'deleted'));
+  fs.writeFileSync(path.join(worktree, 'docs', 'added'), 'b\n');
+  run(worktree, ['add', '.']);
+  run(worktree, ['commit', '-m', 'more docs']);
+  fs.writeFileSync(path.join(root, 'README.md'), 'hello from main\n');
+  run(root, ['commit', '-am', 'main edit']);
+  run(root, ['sparse-checkout', 'set', '--no-cone', '/*', '!/docs/']);
+  const listed = () => [run(root, ['ls-files', '-v']), fs.readdirSync(root).sort()];
+  const before = listed();
+  expect(before[1]).not.toContain('docs');
+
+  await expect(mergeTask(root, 'task/a', squash, null, false, 'main', worktree)).rejects.toThrow(
+    'stopped on conflicts in README.md',
+  );
+
+  expect(listed()).toEqual(before);
+  expect(run(root, ['status', '--porcelain'])).toBe('');
+});
+
 // Windows has no room for such long paths.
 it.skipIf(process.platform === 'win32')('merges with any number of new files', async () => {
   const { root, worktree } = repo();

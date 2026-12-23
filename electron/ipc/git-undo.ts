@@ -247,13 +247,17 @@ export async function restoreFiles(cwd: string, files: readonly string[]): Promi
   const submodules = new Set(changed.filter((c) => c.submodule).map(({ file }) => file));
   const existing = names.filter((file) => !submodules.has(file) && committed.has(file));
   const added = names.filter((file) => !submodules.has(file) && !committed.has(file));
-  await gitOn(cwd, ['reset', '-q'], [...submodules, ...added]);
+  // Of what a sparse checkout leaves out, git has only changed the index.
+  const gone = existing.filter((file) => isFolder(path.join(cwd, file)) === undefined);
+  await gitOn(cwd, ['reset', '-q'], [...submodules, ...added, ...gone]);
+  const skipped = new Set(gone.length > 0 ? await filesFlagged(cwd, 'sS') : []);
+  const leftOut = new Set(gone.filter((file) => skipped.has(file)));
   await gitOn(cwd, ['clean', '-fq'], added);
   // That leaves what is ignored, which in a folder is not git's.
   const ignored = added.filter((file) => isFolder(path.join(cwd, file)) === false);
   await gitOn(cwd, ['clean', '-fqx'], ignored);
   // What git has made of a file is empty by now, if that is a folder.
-  const free = existing.filter((file) => !isUsedFolder(path.join(cwd, file)));
+  const free = existing.filter((file) => !leftOut.has(file) && !isUsedFolder(path.join(cwd, file)));
   await gitOn(cwd, ['checkout', '-q', 'HEAD'], free);
   // This needs no names, but would also drop what someone else has staged.
   const others = all.filter(({ file }) => !wanted.has(file));

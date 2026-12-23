@@ -231,12 +231,17 @@ function hasConflictMarkers(file: string): boolean {
 }
 
 /**
- * Whether git has written a file, if it does not note what it writes but has just ended in a
- * conflict. It begins only with nothing staged, and stages what it merges. A conflict can leave a
- * file alone, for example where the other side has deleted it, with any edits to it.
+ * Tells for sure that git has written a file, where it has not noted what it wrote in a `tree` but
+ * has just ended in a conflict. It begins only with nothing staged, and stages what it merges. A
+ * conflict can leave a file alone, for example where the other side has deleted it, with any edits
+ * to it.
  */
-const isJustWritten = (cwd: string, { file, unmerged, state }: ChangedFile) =>
-  unmerged ? hasConflictMarkers(path.join(cwd, file)) : state[1] === '.';
+const isJustWritten =
+  (cwd: string, tree: string | undefined, { conflicted }: Ended) =>
+  ({ file, unmerged, state }: ChangedFile): boolean =>
+    !!conflicted &&
+    !tree &&
+    (unmerged ? hasConflictMarkers(path.join(cwd, file)) : state[1] === '.');
 
 /** What a file may be like without being someone's work. */
 interface Known {
@@ -278,18 +283,24 @@ async function takeOut(
   merge: UnfinishedMerge,
   progress: GitProgress,
   add: (note: string | undefined) => void,
-  { conflicted }: Ended,
+  ended: Ended,
 ): Promise<void> {
   const { kind, cwd, ref, head, other, autostash, untracked } = progress;
   const all = await changedFiles(cwd);
   const tree = await treeWritten(cwd, all, () => mergeAgain(merge, progress));
+  const isGits = isJustWritten(cwd, tree, ended);
+  // The other side may have a file under another name, which git goes by as it merges.
+  const gits = new Set(all.filter(isGits).map(({ file }) => file));
   const differ = new Set(await filesIn(cwd, tree ? [head, tree] : [`${head}...${other}`]));
   const changed = all.filter(
-    (c) => c.unmerged || (differ.has(c.file) && !(c.state === '??' && untracked?.includes(c.file))),
+    (c) =>
+      c.unmerged ||
+      gits.has(c.file) ||
+      (differ.has(c.file) && !(c.state === '??' && untracked?.includes(c.file))),
   );
   const edited = await editedFiles(
     cwd,
-    changed.filter((c) => !c.submodule && !(conflicted && !tree && isJustWritten(cwd, c))),
+    changed.filter((c) => !c.submodule && !isGits(c)),
     { tree, versions: [head, other, autostash] },
   );
   // The index comes last. Until then git may not have come to a file, so the edits stay in it.
@@ -315,7 +326,7 @@ async function takeBack(
   merge: UnfinishedMerge,
   progress: GitProgress,
   add: (note: string | undefined) => void,
-  { crashed, conflicted }: Ended,
+  ended: Ended,
 ): Promise<void> {
   const { cwd, ref, head, other, autostash, untracked } = progress;
   const all = await changedFiles(cwd);
@@ -324,7 +335,9 @@ async function takeBack(
   const range = tree ? ['HEAD', tree] : picked && [`${picked}^`, picked];
   // The first commit of all has none before it.
   const replayed = range ? await filesIn(cwd, range).catch(() => []) : [];
-  const mayWrite = [...(await filesIn(cwd, [other, head])), ...replayed];
+  const isGits = isJustWritten(cwd, tree, ended);
+  const gits = all.filter(isGits).map(({ file }) => file);
+  const mayWrite = [...(await filesIn(cwd, [other, head])), ...replayed, ...gits];
   const written = new Set(mayWrite.filter((file) => !untracked?.includes(file)));
   const versions = ['HEAD', head, other, picked, autostash];
   const editedAmong = (changed: readonly ChangedFile[]) =>
@@ -333,11 +346,9 @@ async function takeBack(
       changed.filter((c) => !c.submodule && (c.state !== '??' || written.has(c.file))),
       { tree, versions },
     );
-  const edited = await editedAmong(
-    all.filter((c) => !(conflicted && !tree && isJustWritten(cwd, c))),
-  );
+  const edited = await editedAmong(all.filter((c) => !isGits(c)));
   const committed = await hasOwnCommits(cwd);
-  if (crashed && (edited.length > 0 || committed))
+  if (ended.crashed && (edited.length > 0 || committed))
     return add(
       `The rebase of “${merge.branch}” onto ${merge.base} is unfinished in ${cwd}. ` +
         'There, `git rebase --continue` goes on with it, and `git rebase --abort` undoes it' +
