@@ -57,6 +57,21 @@ textarea::placeholder {
   color: var(--fg-subtle);
   opacity: 1;
 }
+/* What src/styles.css gives an agent's answer on the desktop. index.html takes the
+   padding off every element, which would cut a list's numbers off at the screen's edge. */
+.plan-markdown {
+  overflow-wrap: break-word;
+}
+.plan-markdown :is(ul, ol) {
+  padding-left: 1.5em;
+}
+.plan-markdown .md-table-scroll {
+  overflow-x: auto;
+}
+.plan-markdown hr {
+  border: none;
+  border-top: 1px solid var(--border);
+}
 button,
 input,
 textarea,
