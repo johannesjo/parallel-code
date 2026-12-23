@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config';
-import solidPlugin from 'vite-plugin-solid';
 import { vizPagePlugin } from './electron/vite.viz-page.ts';
+import { solidPlugin } from './vite.solid.ts';
 import { testMaxWorkers } from './vitest.config.ts';
 
 export default defineConfig({

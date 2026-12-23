@@ -5,10 +5,6 @@ import { ProjectIconGlyph } from './ProjectIconGlyph';
 
 const label = (id: ProjectIconId) => id.replace(/-/g, ' ');
 
-/** Overrides the square size of `choiceStyle`. Solid applies literal style keys before
- *  any spread, so an override has to be a spread as well. */
-const wideChoice = { width: 'auto', padding: '0 8px' };
-
 /** Optional glyph that replaces a project's color square wherever it is shown. */
 export function ProjectIconField(props: {
   icon: ProjectIconId | undefined;
@@ -69,7 +65,8 @@ export function ProjectIconField(props: {
             onClick={() => props.onChange(undefined)}
             style={{
               ...choiceStyle(props.icon === undefined),
-              ...wideChoice,
+              width: 'auto',
+              padding: '0 8px',
               'align-self': 'flex-start',
               gap: '6px',
               color: theme.fg,
