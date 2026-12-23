@@ -87,11 +87,16 @@ async function nestedWorkNote(worktreePath: string): Promise<string> {
   const unchecked = repos.filter(({ work, submodule }) => !work && !submodule);
   const notes: string[] = [];
   if (holding.length > 0)
-    notes.push(`Its worktree has commits or stashes in ${named(holding)}. Save them elsewhere.`);
+    notes.push(
+      `Its worktree has commits or stashes in ${named(holding)}. Save them elsewhere, and call ` +
+        'land_self again.',
+    );
   if (unchecked.length > 0)
     notes.push(
       `Its worktree has repositories that could not be checked for commits: ${named(unchecked)}. ` +
-        'Save what you need from them elsewhere, and delete them.',
+        'Look into them: save what you committed there elsewhere, delete them if nobody else has ' +
+        'work in them, and call land_self again. If you are not sure about one, leave it as it ' +
+        'is and end your turn: the user decides about it.',
     );
   return notes.join(' ');
 }
@@ -327,9 +332,7 @@ export class CoordinatorLanding {
     }
     const nested = await nestedWorkNote(task.worktreePath);
     if (nested)
-      throw new Error(
-        `The task cannot land yet, as that deletes its worktree. ${nested} Then call land_self again.`,
-      );
+      throw new Error(`The task cannot land yet, as that deletes its worktree. ${nested}`);
 
     if (dirtyPaths.length > 0) {
       // nonPreamblePaths check above guarantees every path here is a preamble artifact.

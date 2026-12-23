@@ -250,7 +250,9 @@ it.skipIf(noDocker)('has a Docker sub-task delete a repository nobody can check'
   markSandboxedWorktree(child);
   const land = () => landing.landSelfUnchecked('child-1', PASSED, EPOCH);
 
-  await expect(land()).rejects.toThrow(/could not be checked for commits: tmp\/lib\. .* delete/);
+  await expect(land()).rejects.toThrow(
+    /could not be checked for commits: tmp\/lib\. .* delete .* If you are not sure .* leave it/,
+  );
   expect(git(root, 'log', '-1', '--format=%s', 'main')).toBe('base.txt');
   await expect(landing.mergeTaskUnchecked('child-1', { cleanup: true }, EPOCH)).rejects.toThrow(
     /^Merged into main, but .* tmp\/lib/,
