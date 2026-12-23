@@ -258,6 +258,26 @@ describe.each([
     }
   });
 
+  it('opens the menu of the row with the ring at the menu key, not at a press beside the rows', () => {
+    const ask = (button: number) =>
+      list().dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button }),
+      );
+    const menu = () => document.querySelector('[role="menu"]')?.getAttribute('aria-label');
+    ask(2);
+    expect(menu()).toBeUndefined();
+    ask(-1);
+    expect(menu()).toBe('Task two-a');
+    press('Escape');
+    expect(menu()).toBeUndefined();
+    expect(ringed()).toBe('two-a');
+
+    setStore('projectsCollapsed', false);
+    for (const _above of ['two', 'one', 'Website']) press('ArrowUp');
+    ask(-1);
+    expect(menu()).toBe('Website actions');
+  });
+
   it('drops the ring on a press beside every control, not when the window loses focus', () => {
     list().dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
     expect(ringed()).toBe('two-a');

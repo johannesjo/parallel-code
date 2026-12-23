@@ -949,6 +949,17 @@ export function Sidebar() {
             // A press beside every control; a window losing focus keeps its active element.
             if (!e.relatedTarget && document.activeElement !== taskListRef) clearSidebarRow();
           }}
+          onContextMenu={(e) => {
+            // The menu key asks the list, which has the keyboard; the row with the ring answers.
+            // A press beside the rows comes here too, but with a mouse button.
+            if (e.target !== e.currentTarget || e.button >= 0) return;
+            const row = document.getElementById(focusedRowId() ?? '');
+            if (!row) return;
+            e.preventDefault();
+            const { left: clientX, bottom: clientY } = row.getBoundingClientRect();
+            const init = { bubbles: true, cancelable: true, clientX, clientY };
+            row.dispatchEvent(new MouseEvent('contextmenu', init));
+          }}
           onKeyDown={(e) => {
             // Buttons in the list keep their keys, the pane shortcuts add a modifier.
             if (e.target !== e.currentTarget) return;

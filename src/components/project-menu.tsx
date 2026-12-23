@@ -24,6 +24,7 @@ import {
   SparkleIcon,
   TrashIcon,
 } from './icons';
+
 /** Dialogs the menu opens; whoever renders the menu owns them. */
 export interface ProjectMenuDialogs {
   editSettings: (project: Project) => void;
