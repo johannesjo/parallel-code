@@ -137,17 +137,14 @@ export function ChangeTourButton(props: {
               aria-busy={props.tour.loading()}
               aria-describedby={helpOpen() ? helpId : undefined}
               title={
-                props.tour.loading()
-                  ? undefined
-                  : props.tour.error() ||
-                    (ready()
-                      ? (props.tour.step() > 0
-                          ? `Resume guided tour at stop ${props.tour.step() + 1} of ${props.tour.stops().length}`
-                          : 'Start guided tour') +
-                        (props.outdated
-                          ? '. Made before the latest changes; regenerate to cover them.'
-                          : '')
-                      : undefined)
+                ready() && !props.tour.loading()
+                  ? (props.tour.step() > 0
+                      ? `Resume guided tour at stop ${props.tour.step() + 1} of ${props.tour.stops().length}`
+                      : 'Start guided tour') +
+                    (props.outdated
+                      ? '. Made before the latest changes; regenerate to cover them.'
+                      : '')
+                  : undefined
               }
               onClick={(event) => {
                 event.stopPropagation();
