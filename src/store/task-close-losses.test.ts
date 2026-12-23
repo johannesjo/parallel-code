@@ -22,7 +22,7 @@ const task = {
 /** What git answers about the worktree; a fact set to an Error fails to load. */
 function worktree(facts: {
   status?: object | Error;
-  files?: { path: string; status: string }[] | Error;
+  files?: { path: string; previous_path?: string; status: string }[] | Error;
   nested?: { name: string; linked?: boolean }[];
   nestedWork?: NestedWork[] | Error;
   commits?: number | Error;
@@ -91,6 +91,24 @@ describe('readCloseLosses', () => {
   ])('names the uncommitted files', async (files, sentence) => {
     worktree({ status: dirty, files });
     expect(await readCloseLosses(task)).toEqual([sentence]);
+  });
+
+  it('names also what no commit takes, and a moved file once', async () => {
+    const [old, staged, gone] = [
+      { path: 'old.ts', status: 'D' },
+      { path: 'new.ts', status: 'A' },
+      // Staged and then deleted.
+      { path: 'gone.ts', status: 'A' },
+    ];
+    const files = [{ path: 'new.ts', previous_path: 'old.ts', status: 'R' }];
+    worktree({ status: { ...dirty, uncommitted_files: [old, staged, gone] }, files });
+    expect(await readCloseLosses(task)).toEqual([
+      '2 uncommitted changed files (new.ts, gone.ts), 1 of them new, will be permanently lost.',
+    ]);
+    worktree({ status: { ...dirty, uncommitted_files: [gone] } });
+    expect(await readCloseLosses(task)).toEqual([
+      '1 uncommitted changed file (gone.ts), a new file, will be permanently lost.',
+    ]);
   });
 
   it('leaves out files that only the app itself put there', async () => {

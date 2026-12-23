@@ -8,11 +8,11 @@ import {
   summarizeUncommitted,
   uncommittedLabel,
 } from '../shared/uncommitted-work.js';
-import { isClaudeLeftover } from './claude-folder.js';
+import { claudeLeftovers } from './claude-folder.js';
 import { exec, gitErrorText } from './git-exec.js';
 import { findNestedWork, isNestedRepoRoot, listUncommitted } from './nested-work.js';
 import { isAncestor } from './sandboxed-git-ops.js';
-import type { ChangedFile, NestedWork, ShownWork } from './shared-types.js';
+import type { NestedWork, ShownWork, UncommittedFile } from './shared-types.js';
 
 /** What may go with a merged task's worktree although it is not in the merge. */
 export interface MayGo {
@@ -69,18 +69,14 @@ async function commitsLeft(task: MergedTask): Promise<string[]> {
  * there, nor a repository linked into it, which stays. Throws when git cannot read the worktree:
  * that is not the same as finding none.
  */
-export async function uncommittedWork(
-  worktreePath: string,
-): Promise<Pick<ChangedFile, 'path' | 'status'>[]> {
+export async function uncommittedWork(worktreePath: string): Promise<UncommittedFile[]> {
   const files = await listUncommitted(worktreePath);
-  const rules = await filesWithOnlyPreamble(worktreePath);
-  const work: typeof files = [];
-  for (const file of files) {
-    const linked = file.status === '?' && isNestedRepoRoot(worktreePath, file.path);
-    if (!rules.has(file.path) && !linked && !(await isClaudeLeftover(file, worktreePath)))
-      work.push(file);
-  }
-  return work;
+  const nobodys = await filesWithOnlyPreamble(worktreePath);
+  const leftovers = new Set(await claudeLeftovers(files, worktreePath));
+  return files.filter(({ path, status }) => {
+    if (nobodys.has(path) || leftovers.has(path)) return false;
+    return status !== '?' || !isNestedRepoRoot(worktreePath, path);
+  });
 }
 
 function nestedWorkLeft(found: NestedWork[], { shown, nestedChanges }: MayGo): string[] {
@@ -108,7 +104,8 @@ export function unmergedWork(task: MergedTask): Promise<string[]> {
         uncommittedWork(task.worktreePath),
         findNestedWork(task.worktreePath),
       ]);
-      if (files.some(({ path }) => !task.shown?.files.includes(path)))
+      const shown = new Set(task.shown?.files);
+      if (files.some(({ path }) => !shown.has(path)))
         left.push(`The worktree has ${uncommittedLabel(summarizeUncommitted(files))}.`);
       left.push(...nestedWorkLeft(nested, task));
     }

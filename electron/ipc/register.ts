@@ -1291,7 +1291,7 @@ If you allow it, this agent session can start more tasks in that project until t
     return getAllFileDiffsWithNested(worktreePath, optionalBaseBranch(args));
   });
   ipcMain.handle(IPC.GetUncommittedChangedFiles, (_e, args) => {
-    return getUncommittedChangedFilesWithNested(worktreePathArg(args));
+    return getUncommittedChangedFilesWithNested(worktreePathArg(args), args.forCommit === true);
   });
   ipcMain.handle(IPC.GetAllFileDiffsFromBranch, (_e, args) => {
     const projectRoot = projectRootArg(args);

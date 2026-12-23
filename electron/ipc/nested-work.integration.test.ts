@@ -12,7 +12,8 @@ vi.mock('./pty.js', async (original) => ({
   stopAgents: async () => {},
 }));
 
-import { getWorktreeStatus, mergeTask } from './git.js';
+import { describeNestedWork } from '../shared/uncommitted-work.js';
+import { getUncommittedChangedFiles, getWorktreeStatus, mergeTask } from './git.js';
 import { findNestedWork } from './nested-work.js';
 import { markSandboxedWorktree } from './sandboxed-worktrees.js';
 import { deleteTask } from './tasks.js';
@@ -91,6 +92,25 @@ it('holds only what the same clone in the main checkout lacks', async () => {
   expect(await findNestedWork(worktree)).toMatchObject([{ path: 'service', work: { commits: 2 } }]);
 });
 
+it.each([
+  ['a tag', ['tag', 'v2']],
+  ['a ref of a tool', ['update-ref', 'refs/tool/work', 'HEAD']],
+])('misses a commit that only %s names in the main checkout', async (_name, keep) => {
+  startTask();
+  // Without a remote, every commit is one of its own.
+  const original = path.join(root, 'service');
+  git(root, 'init', '-q', '-b', 'main', original);
+  commit(original, 'local.js');
+  const service = path.join(worktree, 'service');
+  fs.cpSync(original, service, { recursive: true });
+  expect(await findNestedWork(worktree)).toEqual([]);
+  git(service, 'checkout', '-q', '--detach');
+  commit(service, 'new.js');
+  git(service, ...keep);
+  git(service, 'checkout', '-q', 'main');
+  expect(await findNestedWork(worktree)).toEqual([holds('service', 2)]);
+});
+
 it('sees what Claude Code left in the worktrees it makes for its sub agents', async () => {
   startTask();
   const folder = '.claude/worktrees/agent-1';
@@ -163,13 +183,46 @@ describe('a submodule', () => {
     expect(fs.existsSync(worktree)).toBe(false);
   });
 
-  it('with changes of its own is a change of the worktree', async () => {
+  it.each(['none', 'dirty', 'all'])(
+    'has changes of its own, whatever Git is to ignore of it (%s)',
+    async (ignore) => {
+      git(worktree, 'config', '-f', '.gitmodules', 'submodule.vendor/lib.ignore', ignore);
+      git(worktree, 'commit', '-qam', 'Ignore the library');
+      checkOut();
+      write(lib, 'build.o', 'built\n');
+      write(lib, 'one.js', 'changed\n');
+      const found = await findNestedWork(worktree);
+      expect(describeNestedWork(found)).toEqual([
+        'The submodule vendor/lib in this worktree has 2 uncommitted changed files (one.js, build.o), 1 of them new.',
+      ]);
+      // A commit of the task does not take them.
+      expect(await getUncommittedChangedFiles(worktree, true)).toEqual([]);
+      const status = () => getWorktreeStatus(worktree, 'main', true);
+      expect(await status()).toMatchObject({ has_uncommitted_changes: false });
+
+      // It does take the commit that the project uses.
+      git(lib, 'checkout', '-q', '-f', 'v1');
+      fs.rmSync(path.join(lib, 'build.o'));
+      expect(await findNestedWork(worktree)).toEqual([]);
+      expect(await status()).toMatchObject({
+        has_uncommitted_changes: true,
+        uncommitted_files: [{ path: 'vendor/lib', status: 'M' }],
+      });
+    },
+  );
+
+  it('goes with a merged task once the user was told of its changes', async () => {
     checkOut();
     write(lib, 'build.o', 'built\n');
-    expect(await findNestedWork(worktree)).toEqual([]);
-    expect(await getWorktreeStatus(worktree, 'main', true)).toMatchObject({
-      has_uncommitted_changes: true,
-    });
+    const repositories = describeNestedWork(await findNestedWork(worktree));
+    const { merged_head: mergedHead } = await mergeTask(root, BRANCH, false, null, false, 'main');
+    const closing = {
+      ...{ agentIds: [], branchName: BRANCH, deleteBranch: true },
+      ...{ projectRoot: root, worktreePath: worktree, mergedHead },
+    };
+    expect(await deleteTask(closing)).toEqual({ kept: repositories });
+    expect(await deleteTask({ ...closing, shown: { files: [], repositories } })).toEqual({});
+    expect(fs.existsSync(worktree)).toBe(false);
   });
 
   it('may hold work in a submodule of its own', async () => {

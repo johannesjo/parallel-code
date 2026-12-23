@@ -92,6 +92,15 @@ describe('nested repositories', () => {
     expect((await findNestedRepos(parent)).map((repo) => repo.name)).toEqual(['api', 'web']);
   });
 
+  it('takes no folder for one that only has an empty .git folder', async () => {
+    const { parent } = workspace();
+    mkdirSync(join(parent, 'lib', '.git'), { recursive: true });
+    writeFileSync(join(parent, 'lib', 'lib.ts'), 'lib\n');
+    expect((await findNestedRepos(parent)).map((repo) => repo.name)).toEqual(['api', 'web']);
+    const files = await getUncommittedChangedFilesWithNested(parent, true);
+    expect(files.map((file) => file.path)).toContain('lib/lib.ts');
+  });
+
   /** What `findNestedWork` found: a repository's folder, its commits, the paths of its files, and
    *  what is stashed there, if anything. */
   const nestedWork = async (worktree: string) =>

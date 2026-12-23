@@ -49,6 +49,8 @@ export interface ChangedFile {
   committed: boolean;
 }
 
+export type UncommittedFile = Pick<ChangedFile, 'path' | 'previous_path' | 'status'>;
+
 export interface CoverageMetricSummary {
   total: number;
   covered: number;
@@ -82,6 +84,9 @@ export interface WorktreeStatus {
   task_branch_commits?: number;
   has_committed_changes: boolean;
   has_uncommitted_changes: boolean;
+  /** The files behind `has_uncommitted_changes`, when asked for a task about to close: what goes
+   *  with its worktree. A moved file is there by both its names. Absent when unreadable. */
+  uncommitted_files?: UncommittedFile[];
   current_branch: string | null;
   /** Resolved base branch (explicit or detected main); null when the worktree
    *  is unreadable. */
@@ -300,14 +305,14 @@ export interface NestedRepo {
 export interface NestedWork {
   /** Its folder in the worktree. */
   path: string;
-  /** Its changes are listed as those of the repository around it, and not here. */
+  /** The repository around it tracks which of its commits is checked out. */
   submodule?: boolean;
   /** How many of its commits no remote has, how many stashes it holds, and its uncommitted files;
    *  null when git could not tell, or may not run there. */
   work: {
     commits: number;
     stashes: number;
-    files: Pick<ChangedFile, 'path' | 'status'>[];
+    files: UncommittedFile[];
   } | null;
 }
 

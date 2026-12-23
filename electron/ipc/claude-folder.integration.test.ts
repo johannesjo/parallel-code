@@ -168,6 +168,27 @@ it('keeps what somebody wrote there', async () => {
   ]);
 });
 
+it('keeps every plan but the one in the Library', async () => {
+  const worktree = await startTask();
+  const plan = (name: string, minutes: number) => {
+    write(worktree, name, '# Plan\n');
+    const time = Date.UTC(2026, 0, 1, 12, minutes) / 1000;
+    fs.utimesSync(path.join(worktree, name), time, time);
+  };
+  const [first, second, third] = ['quiet-river.md', 'bright-lake.md', 'calm-sea.md'].map(
+    (name) => `.claude/plans/${name}`,
+  );
+  plan(first, 1);
+  plan(third, 3);
+  plan(second, 2);
+  expect(await work(worktree)).toEqual([second, first]);
+  // Then the newest of them all, and the only one kept, is one that a commit has.
+  plan('docs/plans/login.md', 4);
+  git(worktree, 'add', 'docs');
+  git(worktree, 'commit', '-qm', 'Plan the login');
+  expect(await work(worktree)).toEqual([second, third, first]);
+});
+
 it('keeps changes to tracked files there', async () => {
   commitToMain({
     [LOCAL]: PERMISSIONS,

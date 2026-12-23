@@ -48,6 +48,7 @@ export type {
   TaskCpuLimitStatus,
   TaskExtraPr,
   CreditUsage,
+  UncommittedFile,
   UsageProvider,
   UsageResult,
   UsageWindow,

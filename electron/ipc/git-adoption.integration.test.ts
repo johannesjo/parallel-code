@@ -126,18 +126,22 @@ describe('branch adoption against real git', () => {
     expect(status.has_committed_changes).toBe(false);
   });
 
-  it('sees untracked submodule files before closing even when Git hides them', async () => {
+  it('sees a submodule at another commit before closing even when Git hides it', async () => {
     const { root: moduleRepo } = makeRepo('module');
     const { root, worktreePath } = makeRepo('with-module');
     run(root, ['-c', 'protocol.file.allow=always', 'submodule', 'add', moduleRepo, 'module']);
     run(root, ['commit', '-m', 'add submodule']);
     run(worktreePath, ['merge', '--ff-only', 'main']);
     run(worktreePath, ['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init']);
-    run(worktreePath, ['config', 'submodule.module.ignore', 'dirty']);
-    fs.writeFileSync(path.join(worktreePath, 'module', 'new.txt'), 'unfinished work');
+    run(worktreePath, ['config', 'submodule.module.ignore', 'all']);
+    const module = path.join(worktreePath, 'module');
+    const settings = ['user.email=test@test.local', 'user.name=Test', 'commit.gpgsign=false'];
+    const identity = settings.flatMap((setting) => ['-c', setting]);
+    run(module, [...identity, 'commit', '--allow-empty', '-m', 'unfinished work']);
     expect(await getWorktreeStatus(worktreePath, 'main', true)).toMatchObject({
       has_commits_ahead: false,
       has_uncommitted_changes: true,
+      uncommitted_files: [{ path: 'module', status: 'M' }],
     });
   });
 

@@ -16,7 +16,12 @@ import type { CoverageComparison } from '../lib/coverage-comparison';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { canSetAside } from '../lib/merge-target';
-import { readNestedWork, readUncommittedFiles } from '../lib/uncommitted-files';
+import {
+  allUncommitted,
+  pathsOf,
+  readNestedWork,
+  readUncommittedFiles,
+} from '../lib/uncommitted-files';
 import {
   backgroundVerifyEnabled,
   getPrChecks,
@@ -34,7 +39,13 @@ import type { Task } from '../store/types';
 import { advanceKanbanCard } from '../store/kanban';
 import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
 import { cancelTaskGit, runTaskGit, taskGitCancelling, taskGitWork } from '../store/task-git';
-import type { ChangedFile, CommitInfo, MergeStatus, WorktreeStatus } from '../ipc/types';
+import type {
+  ChangedFile,
+  CommitInfo,
+  MergeStatus,
+  UncommittedFile,
+  WorktreeStatus,
+} from '../ipc/types';
 import { buildMergeReadiness } from './merge-readiness';
 import { buildSquashMessage, formatSquashMessage } from './squash-message';
 
@@ -45,6 +56,14 @@ interface MergeStateProps {
 }
 
 export type BaseSync = 'rebase' | 'merge';
+
+/** What is not committed in the task's worktree. */
+export interface Uncommitted {
+  /** Every such file, which goes when the worktree does. */
+  files: UncommittedFile[];
+  /** Those that a commit takes. */
+  committable: ChangedFile[];
+}
 
 /** Asked for while the user edits the title, so it stays quiet rather than moving the buttons. */
 export const EMPTY_TITLE_NOTE = 'Add a commit title.';
@@ -224,9 +243,12 @@ export function createMergeState(props: MergeStateProps) {
    * The task's uncommitted files, once both reads are in; empty when they could not be listed.
    * Kept while a commit runs, so the warning gives way to the outcome in one step.
    */
-  const uncommitted = createMemo<ChangedFile[] | undefined>((shown) => {
+  const uncommitted = createMemo<Uncommitted | undefined>((shown) => {
     if (committing()) return shown;
-    return worktreeStatus()?.has_uncommitted_changes ? uncommittedFiles() : undefined;
+    const status = worktreeStatus();
+    const committable = uncommittedFiles();
+    if (!status?.has_uncommitted_changes || !committable) return undefined;
+    return { files: allUncommitted(committable, status), committable };
   });
   /** Whether merging here also removes the worktree, with anything not committed in it. */
   const removesWorktree = () => !requiresSeparateClose() && cleanupAfterMerge();
@@ -417,8 +439,8 @@ export function createMergeState(props: MergeStateProps) {
 
   /** Commits the files the dialog names. A failure, such as a hook's refusal, lands in `commitError`. */
   async function commitUncommitted(message: string): Promise<void> {
-    const files = uncommitted() ?? [];
-    if (worktreeBusy() || merging() || !files.length) return;
+    const { files = [], committable = [] } = uncommitted() ?? {};
+    if (worktreeBusy() || merging() || !committable.length) return;
     // The last outcome stays up until this one is in, so nothing moves in between.
     setCommitting(true);
     let failure = '';
@@ -431,7 +453,7 @@ export function createMergeState(props: MergeStateProps) {
         shownPaths: files.map((file) => file.path),
       });
       // A moved file is in the commit by both its names.
-      const movedFrom = new Set(files.map((file) => file.previous_path));
+      const movedFrom = new Set(committable.map((file) => file.previous_path));
       count = paths.filter((path) => !movedFrom.has(path)).length;
       followBranch('commit');
     } catch (err) {
@@ -490,10 +512,7 @@ export function createMergeState(props: MergeStateProps) {
           : undefined,
         cleanup: removesWorktree(),
         shown: {
-          // Git lists a moved file by both its names.
-          files: (uncommitted() ?? []).flatMap(({ path, previous_path }) =>
-            previous_path ? [path, previous_path] : [path],
-          ),
+          files: pathsOf(uncommitted()?.files ?? []),
           repositories: nestedWork() ?? [],
         },
         // The dialog warned about them; the backend refuses if the merge touches them.

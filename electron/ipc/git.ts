@@ -38,6 +38,7 @@ import type {
   CommitInfo,
   FileDiffResult,
   ImportableWorktree,
+  UncommittedFile,
   WorktreeStatus,
 } from './shared-types.js';
 import { uncommittedWork } from './unmerged-work.js';
@@ -539,14 +540,22 @@ export async function getUncommittedFileDiffs(
   return parts.join('\n');
 }
 
-/** The files a commit would take, so without one that only has the app's rules for a sub-task. */
-export async function getUncommittedChangedFiles(worktreePath: string): Promise<ChangedFile[]> {
+/**
+ * The uncommitted files, without one that only has the app's rules for a sub-task. A submodule
+ * is there for any change in it, or `forCommit` just for what a commit takes: which of the
+ * submodule's commits is checked out.
+ */
+export async function getUncommittedChangedFiles(
+  worktreePath: string,
+  forCommit = false,
+): Promise<ChangedFile[]> {
   const base = await uncommittedBase(worktreePath);
+  const submodules = forCommit ? ['--ignore-submodules=dirty'] : [];
   let diffStr = '';
   try {
     const { stdout } = await exec(
       'git',
-      [...NO_INDEX_REFRESH, 'diff', '--raw', '--numstat', '-z', base],
+      [...NO_INDEX_REFRESH, 'diff', '--raw', '--numstat', '-z', ...submodules, base],
       {
         cwd: worktreePath,
         maxBuffer: MAX_BUFFER,
@@ -837,8 +846,8 @@ export async function getWorktreeStatus(
   if (!fs.existsSync(forTaskClose ? path.join(worktreePath, '.git') : worktreePath)) {
     return UNREADABLE_WORKTREE_STATUS;
   }
-  // Whatever the settings hide.
-  const everything = forTaskClose ? ['--untracked-files=normal', '--ignore-submodules=none'] : [];
+  // Whatever the settings hide. What a submodule holds, `findNestedWork` tells.
+  const everything = forTaskClose ? ['--untracked-files=normal', '--ignore-submodules=dirty'] : [];
   let statusOut: string;
   try {
     // Polled every few seconds while agents run git in the same worktree:
@@ -863,14 +872,15 @@ export async function getWorktreeStatus(
     return UNREADABLE_WORKTREE_STATUS;
   }
   const { currentBranch, headSha, ...status } = parseStatusV2(statusOut);
-  // Before a close, `findNestedWork` tells what a repository inside the worktree holds.
-  const hasUncommittedChanges =
-    status.hasUncommittedChanges &&
-    (!forTaskClose ||
-      (await uncommittedWork(worktreePath).then(
-        (files) => files.length > 0,
-        () => true,
-      )));
+  let hasUncommittedChanges = status.hasUncommittedChanges;
+  let uncommittedFiles: UncommittedFile[] | undefined;
+  if (forTaskClose) {
+    // The very list that decides, once the task is merged, whether its worktree may go.
+    uncommittedFiles = hasUncommittedChanges
+      ? await uncommittedWork(worktreePath).catch(() => undefined)
+      : [];
+    hasUncommittedChanges = !uncommittedFiles || uncommittedFiles.length > 0;
+  }
   // Started now so it overlaps the reads below instead of adding to the poll.
   const origin =
     currentBranch && headSha
@@ -940,6 +950,7 @@ export async function getWorktreeStatus(
     ...(remote?.divergence && { remote_divergence: remote.divergence }),
     has_committed_changes: hasCommittedChanges,
     has_uncommitted_changes: hasUncommittedChanges,
+    ...(uncommittedFiles && { uncommitted_files: uncommittedFiles }),
     current_branch: currentBranch,
     base_branch: resolvedBaseBranch,
     head_sha: headSha,

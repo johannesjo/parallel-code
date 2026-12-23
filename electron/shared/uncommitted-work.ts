@@ -1,6 +1,6 @@
 // How work in a worktree that no branch of its repository has is told to people.
 
-import type { ChangedFile, NestedWork } from '../ipc/shared-types.js';
+import type { NestedWork, UncommittedFile } from '../ipc/shared-types.js';
 
 /** Uncommitted changes, with a few paths to name in a dialog. */
 export interface UncommittedSummary {
@@ -12,9 +12,7 @@ export interface UncommittedSummary {
 
 export const NAMED_UNCOMMITTED_PATHS = 5;
 
-export function summarizeUncommitted(
-  files: readonly Pick<ChangedFile, 'path' | 'status'>[],
-): UncommittedSummary {
+export function summarizeUncommitted(files: readonly UncommittedFile[]): UncommittedSummary {
   return {
     count: files.length,
     untracked: files.filter((f) => f.status === '?' || f.status === 'A').length,

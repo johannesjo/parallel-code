@@ -3,7 +3,7 @@ import { summarizeUncommitted, uncommittedLabel } from '../../electron/shared/un
 import type { CommitInfo, WorktreeStatus } from '../ipc/types';
 import { invoke } from '../lib/ipc';
 import { warn as logWarn } from '../lib/log';
-import { readNestedWork, readUncommittedFiles } from '../lib/uncommitted-files';
+import { allUncommitted, readNestedWork, readUncommittedFiles } from '../lib/uncommitted-files';
 import { getPrChecks } from './pr-checks-state';
 import { getProject } from './projects';
 import type { Task } from './types';
@@ -26,7 +26,7 @@ export async function readCloseLosses(task: Task): Promise<string[]> {
   // An imported worktree stays.
   if (task.gitIsolation !== 'worktree' || task.externalWorktree) return [];
   const { worktreePath, baseBranch, branchName } = task;
-  const [status, files, commits, nestedWork] = await Promise.all([
+  const [status, committable, commits, nestedWork] = await Promise.all([
     // Also finds untracked files a repo hides from `git status` and merges outside the diff base.
     readOr(
       invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
@@ -49,7 +49,8 @@ export async function readCloseLosses(task: Task): Promise<string[]> {
   if (!status) return [UNCHECKED];
   const losses: string[] = [];
   // The files alone say nothing: they also hold what the app itself put there.
-  if (status.has_uncommitted_changes && files.length > 0) {
+  const files = status.has_uncommitted_changes ? allUncommitted(committable, status) : [];
+  if (files.length > 0) {
     const summary = summarizeUncommitted(files);
     const comma = summary.untracked > 0 ? ',' : '';
     losses.push(`${uncommittedLabel(summary)}${comma} will be permanently lost.`);

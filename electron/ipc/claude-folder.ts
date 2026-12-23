@@ -5,9 +5,9 @@ import fs from 'fs';
 import path from 'path';
 import { exec } from './git-exec.js';
 import { CLAUDE_SETTINGS_PLACEHOLDER } from './git-worktree.js';
-import { onlyPlansDirectorySet } from './plans.js';
+import { onlyPlansDirectorySet, readPlanForWorktree } from './plans.js';
 import { commonGitDirOf, realOrResolved } from './sandboxed-worktrees.js';
-import type { ChangedFile } from './shared-types.js';
+import type { UncommittedFile } from './shared-types.js';
 
 const FOLDER = '.claude/';
 const PLANS = '.claude/plans/';
@@ -47,10 +47,9 @@ async function sameAsOriginal(copy: string, original: string): Promise<boolean> 
   }
 }
 
-/** Whether a new file in the folder is nothing the user would miss. */
+/** Whether a new file in the folder is there because of the app or of Claude itself. */
 async function isLeftover(relative: string, worktreePath: string): Promise<boolean> {
-  // The Library keeps the newest plan of a closed task, which takes the place of older ones.
-  if (relative.startsWith(PLANS) || relative === LOCAL_SETTINGS) return true;
+  if (relative === LOCAL_SETTINGS) return true;
   const file = path.join(worktreePath, relative);
   if (relative === SETTINGS) {
     const text = (await regularFile(file))?.toString('utf8');
@@ -76,15 +75,25 @@ export function mainCheckoutOf(worktreePath: string): string | undefined {
 }
 
 /**
- * Whether an uncommitted file is nobody's work: a plan in the worktree's `.claude` folder,
- * Claude's settings for this one checkout, or what the app put there itself.
+ * The uncommitted files in the worktree's `.claude` folder that nobody would miss: the plan that
+ * is kept without it, Claude's settings for this one checkout, and what the app put there itself.
  */
-export async function isClaudeLeftover(
-  { path: relative, status }: Pick<ChangedFile, 'path' | 'status'>,
+export async function claudeLeftovers(
+  files: readonly UncommittedFile[],
   worktreePath: string,
-): Promise<boolean> {
-  if (!relative.startsWith(FOLDER)) return false;
-  return status === '?' || status === 'A'
-    ? isLeftover(relative, worktreePath)
-    : relative === LOCAL_SETTINGS && onlyAppChanged(worktreePath);
+): Promise<string[]> {
+  const inFolder = files.filter((file) => file.path.startsWith(FOLDER));
+  // The Library keeps the newest plan of a closed task, and no older one.
+  const keptPlan = inFolder.some((file) => file.path.startsWith(PLANS))
+    ? readPlanForWorktree(worktreePath)?.relativePath
+    : undefined;
+  const leftovers: string[] = [];
+  for (const { path: relative, status } of inFolder) {
+    const isNew = status === '?' || status === 'A';
+    const leftover = isNew
+      ? relative === keptPlan || (await isLeftover(relative, worktreePath))
+      : relative === LOCAL_SETTINGS && (await onlyAppChanged(worktreePath));
+    if (leftover) leftovers.push(relative);
+  }
+  return leftovers;
 }

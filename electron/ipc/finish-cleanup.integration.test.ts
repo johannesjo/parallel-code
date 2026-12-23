@@ -13,7 +13,9 @@ vi.mock('./pty.js', async (original) => ({
 }));
 
 import { injectSubTaskPreamble } from '../mcp/preamble.js';
+import { describeNestedWork } from '../shared/uncommitted-work.js';
 import { getWorktreeStatus, mergeTask } from './git.js';
+import { findNestedWork } from './nested-work.js';
 import { deleteTask } from './tasks.js';
 import type { MayGo } from './unmerged-work.js';
 
@@ -129,6 +131,76 @@ it('removes the changes the user was told about, but not one that came since', a
   expect(await finish({ shown })).toEqual({});
   expect(fs.existsSync(worktree)).toBe(false);
   expect(branches()).toEqual(['main']);
+});
+
+/** A repository in the worktree with a commit of its own. */
+function makeRepository(folder: string): string {
+  const repo = path.join(worktree, folder);
+  git(root, 'init', '-q', '-b', 'main', repo);
+  write(repo, 'one.js', 'one\n');
+  git(repo, 'add', '-A');
+  git(repo, '-c', 'user.email=t@t.test', '-c', 'user.name=T', 'commit', '-qm', 'One');
+  return repo;
+}
+
+// Git lists some of them in one way and not in another, so that a dialog could miss them.
+it.each<[string, () => void]>([
+  [
+    'a new file that was staged and then deleted',
+    () => {
+      write(worktree, 'gone.js', 'gone\n');
+      git(worktree, 'add', 'gone.js');
+      fs.rmSync(path.join(worktree, 'gone.js'));
+    },
+  ],
+  [
+    'a staged change that was taken back in the file',
+    () => {
+      write(worktree, 'app.js', 'let a = 3;\n');
+      git(worktree, 'add', 'app.js');
+      write(worktree, 'app.js', 'let a = 2;\n');
+    },
+  ],
+  [
+    'moved files, one of them staged',
+    () => {
+      git(worktree, 'mv', 'app.js', 'moved.js');
+      fs.renameSync(path.join(worktree, '.gitignore'), path.join(worktree, 'ignored'));
+    },
+  ],
+  [
+    'files next to an empty .git folder',
+    () => {
+      fs.mkdirSync(path.join(worktree, 'lib', '.git'), { recursive: true });
+      write(worktree, 'lib/one.js', 'one\n');
+    },
+  ],
+  [
+    'a staged link to a repository',
+    () => {
+      fs.symlinkSync(makeRepository('lib'), path.join(worktree, 'linked'), 'junction');
+      git(worktree, 'add', 'linked');
+    },
+  ],
+  [
+    'a new file in a repository that the task has committed',
+    () => {
+      const repo = makeRepository('lib');
+      git(worktree, 'add', 'lib');
+      git(worktree, 'commit', '-qm', 'Take the repository along');
+      write(repo, 'two.js', 'two\n');
+    },
+  ],
+])('removes %s once the user was told', async (_what, prepare) => {
+  prepare();
+  const squash = true;
+  expect((await finish({ squash })).kept).toBeDefined();
+  // What the dialog names, and hands over.
+  const { uncommitted_files: files = [] } = await getWorktreeStatus(worktree, 'main', true);
+  const repositories = describeNestedWork(await findNestedWork(worktree));
+  const shown = { files: files.map((file) => file.path), repositories };
+  expect(await finish({ squash, shown })).toEqual({});
+  expect(fs.existsSync(worktree)).toBe(false);
 });
 
 it('removes a repository inside the worktree only with the work the user was told of', async () => {

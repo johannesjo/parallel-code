@@ -33,7 +33,7 @@ import { GH_LOGGED_OUT_MESSAGE } from '../../electron/shared/gh-login';
 import { IPC } from '../../electron/ipc/channels';
 import type { ChangeTourController } from '../lib/create-change-tour';
 import { DialogHoldsContext } from '../lib/dialog-stack';
-import type { PullRequestDetails } from '../ipc/types';
+import type { PullRequestDetails, WorktreeStatus } from '../ipc/types';
 import type { Task } from '../store/types';
 
 vi.mock('../store/store', () => ({
@@ -1373,11 +1373,13 @@ describe('FinishDialog with uncommitted work', () => {
     document.querySelector<HTMLInputElement>('input[aria-label="Commit message"]');
 
   /**
-   * A worktree with FILES on top of `commits` commits. `commit` runs a commit: it may refuse
-   * it, or say which paths it took. `read` can hold every other answer back.
+   * A worktree with FILES on top of `commits` commits, and `others`, which no commit takes.
+   * `commit` runs a commit: it may refuse it, or say which paths it took. `read` can hold every
+   * other answer back.
    */
   function dirtyWorktree(options: {
     commits?: number;
+    others?: typeof FILES;
     mainAhead?: number;
     remote?: string;
     commit?: () => unknown;
@@ -1385,6 +1387,7 @@ describe('FinishDialog with uncommitted work', () => {
   }) {
     let commits = options.commits ?? 0;
     const files = [...FILES];
+    const others = options.others ?? [];
     mockInvoke(async (channel) => {
       if (channel !== IPC.CommitAll) await options.read?.(channel);
       const hashes = Array.from({ length: commits }, (_, i) => `a${i + 1}`);
@@ -1409,7 +1412,8 @@ describe('FinishDialog with uncommitted work', () => {
         current_branch: 'task/parent',
         has_commits_ahead: commits > 0,
         has_committed_changes: commits > 0,
-        has_uncommitted_changes: files.length > 0,
+        has_uncommitted_changes: files.length + others.length > 0,
+        uncommitted_files: [...files, ...others],
       };
     });
     return files;
@@ -1452,6 +1456,34 @@ describe('FinishDialog with uncommitted work', () => {
     document.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
     expect(text()).toContain('They are not part of this merge.');
     expect(confirmButton()?.disabled).toBe(false);
+  });
+
+  it('names what no commit takes, and hands that over with the rest', async () => {
+    // Staged and then deleted.
+    const files = dirtyWorktree({ commits: 1, others: [{ path: 'src/gone.ts', status: 'A' }] });
+    mount();
+    await flush();
+    expect(text()).toContain(
+      '3 uncommitted changed files (src/new.ts, src/a.ts, src/gone.ts), 2 of them new.They are',
+    );
+    confirmButton()?.click();
+    expect(vi.mocked(mergeTask).mock.lastCall?.[1]?.shown).toEqual({
+      files: ['src/new.ts', 'src/a.ts', 'src/gone.ts'],
+      repositories: [],
+    });
+    await flush();
+
+    // The button counts what the commit takes.
+    await writeMessage('Rest');
+    await submit();
+    expect(invoke).toHaveBeenCalledWith(
+      IPC.CommitAll,
+      expect.objectContaining({ shownPaths: ['src/new.ts', 'src/a.ts', 'src/gone.ts'] }),
+    );
+    expect(files).toEqual([]);
+    expect(text()).toContain('Committed 2 files.');
+    expect(text()).toContain('1 uncommitted changed file (src/gone.ts), a new file.It is');
+    expect(text()).not.toMatch(/Commit \d+ file/);
   });
 
   it('says the changes are not in the base once the PR is merged', async () => {
@@ -1665,13 +1697,15 @@ describe('FinishDialog with uncommitted work', () => {
 
   it('leaves out the files of repositories inside the worktree', async () => {
     const files = dirtyWorktree({});
-    files.push({ path: 'libs/sync/b.ts', status: 'M' });
     const answer = vi.mocked(invoke).getMockImplementation();
-    vi.mocked(invoke).mockImplementation(async (channel, args) =>
-      channel === IPC.GetNestedRepos
-        ? [{ name: 'libs/sync', path: '/repo/.worktrees/parent/libs/sync' }]
-        : answer?.(channel, args),
-    );
+    vi.mocked(invoke).mockImplementation(async (channel, args) => {
+      if (channel === IPC.GetNestedRepos)
+        return [{ name: 'libs/sync', path: '/repo/.worktrees/parent/libs/sync' }];
+      // The worktree's own status does not have them.
+      if (channel === IPC.GetUncommittedChangedFiles)
+        return [...files, { path: 'libs/sync/b.ts', status: 'M' }];
+      return answer?.(channel, args);
+    });
     mount();
     await flush();
     expect(text()).toContain('2 uncommitted changed files (src/new.ts, src/a.ts)');
@@ -1764,18 +1798,25 @@ describe('FinishDialog with uncommitted work', () => {
     expect(button('Ask the agent to commit')).toBeUndefined();
   });
 
-  it('still warns, offering only the agent, when the files cannot be listed', async () => {
+  it.each([
+    ['nothing lists them', undefined, 'Uncommitted changes in the worktree.'],
+    ['only the status does', FILES, '2 uncommitted changed files (src/new.ts, src/a.ts), 1 of'],
+  ])('still warns, offering only the agent, when %s', async (_, listed, warning) => {
     dirtyWorktree({});
     const answer = vi.mocked(invoke).getMockImplementation();
     vi.mocked(invoke).mockImplementation(async (channel, args) => {
       if (channel === IPC.GetUncommittedChangedFiles) throw new Error('no');
-      return answer?.(channel, args);
+      const said = await answer?.(channel, args);
+      return channel === IPC.GetWorktreeStatus
+        ? { ...(said as WorktreeStatus), uncommitted_files: listed }
+        : said;
     });
     mount({ task: task({ agentIds: ['stopped'] }) });
     await flush();
-    expect(text()).toContain('Uncommitted changes in the worktree.Nothing to merge yet.');
+    expect(text()).toContain(warning);
+    expect(text()).toContain('Nothing to merge yet.');
     expect(button('Ask the agent to commit')).toBeDefined();
-    expect(text()).not.toContain('Commit 0 files');
+    expect(text()).not.toMatch(/Commit \d+ file/);
   });
 });
 

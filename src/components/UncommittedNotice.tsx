@@ -1,13 +1,12 @@
 import { Show } from 'solid-js';
 import { summarizeUncommitted, uncommittedLabel } from '../../electron/shared/uncommitted-work';
-import type { ChangedFile } from '../ipc/types';
 import { useDialogHold } from '../lib/dialog-stack';
 import { bannerStyle, theme } from '../lib/theme';
 import type { Task } from '../store/types';
 import { AskToCommit } from './AskToCommit';
 import { buttonStyle } from './MergeConflictBanner';
 import { StableLabel } from './StableLabel';
-import type { MergeState } from './merge-state';
+import type { MergeState, Uncommitted } from './merge-state';
 
 /** Which merge the dialog offers; none is left once the work is `merged`. */
 export type FinishMode = 'local' | 'pr' | 'merged';
@@ -17,7 +16,7 @@ export function UncommittedNotice(props: {
   task: Task;
   state: MergeState;
   /** Empty when they could not be listed. */
-  files: ChangedFile[];
+  uncommitted: Uncommitted;
   mode: FinishMode;
   onDone: () => void;
 }) {
@@ -28,11 +27,12 @@ export function UncommittedNotice(props: {
     const message = props.state.commitMessage();
     return message !== null && message !== suggestedMessage();
   });
-  const count = () => props.files.length;
+  const count = () => props.uncommitted.files.length;
+  const committable = () => props.uncommitted.committable.length;
   const busy = () => props.state.worktreeBusy() || props.state.merging();
   const label = () =>
     count()
-      ? uncommittedLabel(summarizeUncommitted(props.files))
+      ? uncommittedLabel(summarizeUncommitted(props.uncommitted.files))
       : 'Uncommitted changes in the worktree';
   const consequence = () => {
     const they = count() === 1 ? 'It is' : 'They are';
@@ -61,7 +61,7 @@ export function UncommittedNotice(props: {
           when={props.state.commitMessage() !== null}
           fallback={
             <AskToCommit task={props.task} onDone={props.onDone}>
-              <Show when={count()}>
+              <Show when={committable()}>
                 <button
                   ref={commitButton}
                   type="button"
@@ -73,7 +73,7 @@ export function UncommittedNotice(props: {
                   }}
                   style={buttonStyle(!props.task.agentIds[0], busy())}
                 >
-                  Commit {count()} file{count() === 1 ? '' : 's'}…
+                  Commit {committable()} file{committable() === 1 ? '' : 's'}…
                 </button>
               </Show>
             </AskToCommit>

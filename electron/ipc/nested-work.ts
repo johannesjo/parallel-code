@@ -10,7 +10,7 @@ import {
   sameOrInside,
   sandboxedWorktreeOf,
 } from './sandboxed-worktrees.js';
-import type { ChangedFile, NestedWork } from './shared-types.js';
+import type { NestedWork, UncommittedFile } from './shared-types.js';
 
 /**
  * Repositories inside a worktree with work that goes when the worktree is deleted. Also those the
@@ -68,8 +68,7 @@ async function findWorkInside(repoPath: string, worktree: string): Promise<Neste
         countLocalCommits(at, ownGitDir),
         // A checkout shares the stash of its repository, which stays.
         ownGitDir ? countStashes(at) : 0,
-        // Git lists the changes in a submodule as those of the repository around it.
-        submodule ? [] : listUncommitted(at),
+        listUncommitted(at),
         findWorkInside(at, worktree),
       ]);
       const elsewhere = localCommits + ownStashes > 0 && (await inMainCheckout(at, worktree));
@@ -105,7 +104,9 @@ async function inMainCheckout(repoPath: string, worktree: string): Promise<boole
   const checkout = mainCheckoutOf(worktree);
   const copy = checkout && path.join(checkout, path.relative(worktree, realOrResolved(repoPath)));
   if (!copy || !fs.existsSync(path.join(copy, '.git'))) return false;
-  const tips = ['--no-walk', '--ignore-missing', 'HEAD', '--branches', 'refs/stash'];
+  // Tags too, and whatever else a tool keeps commits by.
+  const refs = ['--exclude=refs/remotes/*', '--all'];
+  const tips = ['--no-walk', '--ignore-missing', 'HEAD', ...refs];
   const commits = (await askRepo(repoPath, 'rev-list', ...tips)).split('\n').filter(Boolean);
   // Fails where the copy does not even know one of them.
   return askRepo(copy, 'rev-list', '-n1', ...commits, '--not', '--all').then(
@@ -125,11 +126,12 @@ export function isNestedRepoRoot(worktreePath: string, gitPath: string): boolean
   return !gitPath.includes('/') || !fs.lstatSync(at).isSymbolicLink();
 }
 
-/** Every uncommitted file. Unlike a list to look at, this fails when git cannot tell. */
-export async function listUncommitted(
-  repoPath: string,
-): Promise<Pick<ChangedFile, 'path' | 'status'>[]> {
-  const everything = ['--untracked-files=all', '--ignore-submodules=none', '--no-renames'];
+/**
+ * Every uncommitted file. Unlike a list to look at, this fails when git cannot tell. A submodule
+ * is one where another of its commits is checked out; its own files are listed for itself.
+ */
+export async function listUncommitted(repoPath: string): Promise<UncommittedFile[]> {
+  const everything = ['--untracked-files=all', '--ignore-submodules=dirty', '--no-renames'];
   const status = ['--no-optional-locks', 'status', '--porcelain', '-z', ...everything];
   return (
     (await askRepo(repoPath, ...status))
