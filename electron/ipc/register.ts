@@ -7,6 +7,7 @@ import { IPC } from './channels.js';
 import { getAgentActivitySnapshot } from '../agent-hooks/observations.js';
 import {
   startAgentChat,
+  startedAgentChat,
   getAgentChat,
   stopAgentChat,
   releaseChat,
@@ -721,7 +722,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
     if (args.action === 'setAutoReview') {
       if (typeof args.autoReview !== 'boolean') throw new Error('autoReview must be a boolean');
       // Without a running chat nothing has to change: the next one starts with the choice.
-      await findAgentChat(args.agentId)?.setAutoReview?.(args.autoReview);
+      const chat = await startedAgentChat(args.agentId);
+      await chat?.setAutoReview?.(args.autoReview);
       return;
     }
     const chat = getAgentChat(args.agentId);

@@ -56,3 +56,15 @@ it('leaves it out while Project chat and its tasks run on another agent', () => 
   expect(items.length).toBeGreaterThan(0);
   expect(choice(items)).toBeUndefined();
 });
+
+// It still covers a task that is changed to Codex before it starts.
+it('keeps a ticked choice in reach on another agent, until it is unticked', async () => {
+  setStore('projects', 0, 'projectChat', { codexAutoReview: true });
+  runsOn('claude');
+  dispose = render(() => <ProjectChatMenu project={store.projects[0]} />, host);
+  const offer = choice(openMenu());
+  expect(offer?.getAttribute('aria-checked')).toBe('true');
+  offer?.click();
+  await vi.waitFor(() => expect(store.projects[0].projectChat).toBeUndefined());
+  expect(choice(openMenu())).toBeUndefined();
+});

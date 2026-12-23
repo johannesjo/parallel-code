@@ -1129,7 +1129,11 @@ describe('PTY hook launch ownership', () => {
   it('waits for a visible Codex approval while hooks also report automatic reviews', async () => {
     const agentId = 'codex-auto-review';
     const dir = makeTempHome([]);
-    const server = await startAgentHookServer({ dir, onEvent: observeAgentHook });
+    const server = await startAgentHookServer({
+      dir,
+      onEvent: observeAgentHook,
+      userStopped: () => true,
+    });
     try {
       hookCodex(() => Promise.resolve(['-c', 'hooks.Stop=[]']));
       await spawnAgent(createMockNotify(), codexSpawnArgs(agentId, []));

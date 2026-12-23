@@ -45,8 +45,8 @@ export interface AgentHookServerOptions {
   onBackgroundWork?: (work: AgentBackgroundWork) => void;
   /** A Claude Code status line payload, which carries the rate-limit windows. */
   onUsage?: (payload: unknown) => void;
-  /** Whether the user may have stopped the turn that began at `turnStart`; assumed when left out. */
-  userStopped?: (agentId: string, turnStart?: number) => boolean;
+  /** Whether the user may have stopped the turn that began at `turnStart`. */
+  userStopped: (agentId: string, turnStart?: number) => boolean;
   now?: () => number;
 }
 
@@ -215,8 +215,7 @@ export function startAgentHookServer(options: AgentHookServerOptions): Promise<A
     if (fromCodex && mapped) {
       if (mapped.event === 'UserPromptSubmit') turnStarts.set(agentId, now());
       const endedByCodex =
-        mapped.event === 'Interrupt' &&
-        options.userStopped?.(agentId, turnStarts.get(agentId)) === false;
+        mapped.event === 'Interrupt' && !options.userStopped(agentId, turnStarts.get(agentId));
       update = reconcileCodexHook(agentId, endedByCodex ? CODEX_ENDED_TURN : mapped);
     }
     if (!update) return;

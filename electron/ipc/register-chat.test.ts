@@ -131,8 +131,8 @@ describe('starting a chat', () => {
   it('switches a running chat’s automatic review, and takes it without one', async () => {
     registerWithChat();
     const setAutoReview = vi.fn();
-    const find = vi.spyOn(chats, 'findAgentChat');
-    find.mockReturnValue({ setAutoReview } as unknown as AgentChat);
+    const find = vi.spyOn(chats, 'startedAgentChat');
+    find.mockResolvedValue({ setAutoReview } as unknown as AgentChat);
     const change = async (autoReview: unknown) =>
       handlers.get(IPC.AgentChat)?.(undefined, {
         action: 'setAutoReview',
@@ -145,7 +145,7 @@ describe('starting a chat', () => {
     await expect(change(true)).rejects.toThrow('Not allowed');
     await expect(change('yes')).rejects.toThrow('autoReview');
     // The next chat starts with the choice.
-    find.mockReturnValue(undefined);
+    find.mockResolvedValue(undefined);
     await change(false);
   });
 

@@ -1922,8 +1922,10 @@ describe('createTask initial agent state', () => {
       baseBranch: 'main',
       createdByTaskId: 'kanban-agent-proj-1',
     };
-    const reviewed = async (options: Parameters<typeof createTask>[0]) => {
-      mockTasks = {};
+    const reviewed = async (options: Parameters<typeof createTask>[0], chat?: boolean) => {
+      mockTasks = {
+        'kanban-agent-proj-1': { agentIds: [], shellAgentIds: [], codexAutoReview: chat },
+      };
       await createTask(options);
       return mockTasks['task-1'].codexAutoReview;
     };
@@ -1937,6 +1939,10 @@ describe('createTask initial agent state', () => {
     expect(await reviewed({ ...base, agentDef: agentDef('claude') })).toBeUndefined();
     vi.mocked(getProject).mockReturnValue({ ...project, projectChat: undefined } as never);
     expect(await reviewed(base)).toBeUndefined();
+    // Unticked again: a Codex that would use its review by itself has to be told.
+    expect(await reviewed(base, false)).toBe(false);
+    // Only the tick the user sees lets the review answer.
+    expect(await reviewed(base, true)).toBe(false);
     vi.mocked(getProject).mockReturnValue(undefined);
   });
 

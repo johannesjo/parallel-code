@@ -498,16 +498,19 @@ answer it anyway.
 
 ### Letting Codex work unattended
 
-Claude Code works in its auto mode where that is available. Codex asks you
-before each step its sandbox does not allow, such as a commit in a worktree or
-network access, and before Project chat uses one of the app's tools, such as the
-one that starts a task.
+Claude Code works in its auto mode where that is available. Codex needs an
+answer before each step its sandbox does not allow, such as a commit in a
+worktree or network access, and before Project chat uses one of the app's tools,
+such as the one that starts a task. Up to version 0.179 it asks you. From 0.180
+on, [its own automatic
+review](https://learn.chatgpt.com/docs/sandboxing/auto-review) answers by default
+when the session may write to its folder and uses OpenAI's own service: a second
+model reads each request and allows or refuses it. Your Codex settings can say
+otherwise in both cases.
 
 **Let Codex work unattended**, in the chat's **⋯** menu while Project chat runs
-on Codex, is off by default. Ticked, [Codex's automatic
-review](https://learn.chatgpt.com/docs/sandboxing/auto-review) answers instead
-of you: a second model reads each request and allows or refuses it. The sandbox
-itself stays as it is.
+on Codex, is off by default. Ticked, the review answers instead of you from
+version 0.124 on. The sandbox itself stays as it is.
 
 - It covers Project chat from your next message, or in its terminal view from
   its next start. Project chat works in your main checkout, so there too the
@@ -515,15 +518,18 @@ itself stays as it is.
   still waits for you.
 - It covers the tasks Project chat starts in this project from then on, also the
   ones you start from its cards. A task keeps the choice it started with.
-  Schedules, sub-tasks and tasks you hand to Project chat are left alone.
-- A refused step gives its reason in the chat view. After three refusals in a
-  row Codex ends the turn. The task then shows as failed, and Project chat gets
-  a report on it.
-- It needs Codex 0.124 or newer. If your organization's Codex policy rules the
-  review out, Codex keeps asking you.
-- Unticked again, Codex asks you. Until you first tick it, your own Codex
-  settings decide; from version 0.180 on, Codex uses the review by itself in
-  some sessions.
+  Sub-tasks, tasks you hand to Project chat and schedules that start a task of
+  their own are left alone; a schedule that goes to Project chat is not.
+- A refused step gives its reason in the chat view. After several refusals, such
+  as three in a row, Codex ends the turn. The task then shows as failed, and
+  Project chat gets a report on it. In a terminal the app learns that from
+  Codex's lifecycle hooks. It has none on Windows, in Docker and in older Codex
+  versions, so there the task only goes idle.
+- If your organization's Codex policy rules the review out, Codex keeps asking
+  you.
+- Unticked again, Codex asks you: Project chat as described above, and the tasks
+  it starts from then on. To be asked by version 0.180 or newer, tick it once
+  and untick it.
 
 ### Following pull requests to the merge
 

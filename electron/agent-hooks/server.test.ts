@@ -355,7 +355,11 @@ describe('startAgentHookServer', () => {
       const loose = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-hooks-loose-'));
       fs.chmodSync(loose, 0o755);
       fs.writeFileSync(path.join(loose, 'endpoint.env'), 'stale', { mode: 0o644 });
-      const second = await startAgentHookServer({ dir: loose, onEvent: () => undefined });
+      const second = await startAgentHookServer({
+        dir: loose,
+        onEvent: () => undefined,
+        userStopped,
+      });
       try {
         expect(fs.statSync(loose).mode & 0o777).toBe(0o700);
         expect(fs.statSync(path.join(loose, 'endpoint.env')).mode & 0o777).toBe(0o600);
@@ -370,7 +374,11 @@ describe('startAgentHookServer', () => {
     const blocked = path.join(dir, 'not-a-dir');
     fs.writeFileSync(blocked, '');
     await expect(
-      startAgentHookServer({ dir: path.join(blocked, 'child'), onEvent: () => undefined }),
+      startAgentHookServer({
+        dir: path.join(blocked, 'child'),
+        onEvent: () => undefined,
+        userStopped,
+      }),
     ).rejects.toThrow();
   });
 
