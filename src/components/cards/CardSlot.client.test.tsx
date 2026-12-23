@@ -557,7 +557,7 @@ describe('CardSlot links', () => {
     expect(link('docs/gone.md')?.closest('li')?.hasAttribute('data-missing')).toBe(true);
   });
 
-  it('stays plain text where the card has no task, as in the settings preview', () => {
+  it('stays plain text where the card has no task, as in the card editor', () => {
     dispose = render(
       () => linkItems([{ text: 'https://example.com' }, { text: 'src/a.ts', file: 'src/a.ts' }]),
       document.body,

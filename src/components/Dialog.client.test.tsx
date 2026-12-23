@@ -599,4 +599,28 @@ describe('Dialog initial focus', () => {
     await nextFrame();
     expect(focusedLabel()).toBe('name');
   });
+
+  it('passes over controls in an inert drawing, which cannot take the focus', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    disposers.push(
+      render(
+        () => (
+          <Dialog open={true} onClose={vi.fn()}>
+            <button aria-label="one" />
+            <div inert>
+              <button aria-label="drawn" />
+            </div>
+            <button aria-label="two" />
+          </Dialog>
+        ),
+        host,
+      ),
+    );
+    document.querySelector<HTMLElement>('[aria-label="one"]')?.focus();
+    pressTab();
+    expect(focusedLabel()).toBe('two');
+    pressTab(true);
+    expect(focusedLabel()).toBe('one');
+  });
 });

@@ -13,6 +13,11 @@ export function allProjectChecks() {
   return [...byId.values()];
 }
 
+/** The check a card names, once a project has it. */
+export function projectCheck(checkId: string) {
+  return allProjectChecks().find((check) => check.id === checkId);
+}
+
 /**
  * Drafts a card from the user's description with one call to the default AI
  * model. Sends only the description and the check names, never task content.

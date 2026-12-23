@@ -1,6 +1,6 @@
 /**
  * The Add card gallery: AI presets, the app facts not shown yet, and sample
- * values for the editor's preview. Presets are definitions with a filled-in
+ * values for the gallery and the editor. Presets are definitions with a filled-in
  * description, so a preset and a described card end in the same editor.
  */
 

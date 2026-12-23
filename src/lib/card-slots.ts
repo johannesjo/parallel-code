@@ -21,7 +21,7 @@ export interface SlotDefinition {
   id: string;
   type: SlotType;
   label: string;
-  /** Per-slot instruction for model cards. */
+  /** What belongs in the slot, for whoever fills it: read by model and agent cards. */
   hint?: string;
   /** score, scores: warning colour only below this. */
   warnBelow?: number;
