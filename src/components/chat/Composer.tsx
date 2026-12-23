@@ -126,6 +126,11 @@ export function Composer(props: ComposerProps) {
       run: entry.open,
     })),
   ];
+  /** After an answer, typing goes on in the message field. Not on a touch-only screen, where
+   *  the focus would open the keyboard over the reply. */
+  const focusAfterAnswer = () => {
+    if (!window.matchMedia('(hover: none) and (pointer: coarse)').matches) props.focus();
+  };
   // A terminal shows the `!` as its prompt, so the field holds only the command after it.
   const shellPrefix = () => (c.shellMode() ? props.draft.indexOf('!') + 1 : 0);
   const shown = () => props.draft.slice(shellPrefix());
@@ -242,7 +247,7 @@ export function Composer(props: ComposerProps) {
                     agentName={props.agentName}
                     respond={props.onRespond}
                     autoFocus={props.active && index() === 0}
-                    onResolved={props.focus}
+                    onResolved={focusAfterAnswer}
                     onOpenFile={props.onOpenFile}
                     canOpenFile={props.canOpenFile}
                   />

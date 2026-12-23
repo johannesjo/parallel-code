@@ -1,7 +1,7 @@
 import { render } from 'solid-js/web';
 import { batch } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ChatView, type ChatProps } from './ChatView';
 import { appendComposerImages, composerMemoryFor } from './composer-memory';
 import type { AgentChatState, ChatItem } from '../../../electron/shared/agent-chat-types';
@@ -351,6 +351,25 @@ it('returns focus to the surviving composer after a streamed request disappears'
   await update({ state: { ...props.state, requests: [] } });
   await act(() => release());
   expect(document.activeElement).toBe(composer());
+});
+
+it('leaves the keyboard closed on a touch-only screen once a request is answered', async () => {
+  const touchOnly = '(hover: none) and (pointer: coarse)';
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === touchOnly }));
+  onTestFinished(() => void vi.unstubAllGlobals());
+  await update({
+    draft: '',
+    state: {
+      ...props.state,
+      status: 'working',
+      requests: [{ id: 'approval', kind: 'approval', text: 'Run tests?', since: 1 }],
+    },
+  });
+  button('Allow once').focus();
+  await act(() => button('Allow once').click());
+  await update({ state: { ...props.state, requests: [] } });
+  expect(respond).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(document.body);
 });
 
 it('lets the app hand the keyboard to a pending question', async () => {
