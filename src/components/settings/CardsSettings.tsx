@@ -216,7 +216,7 @@ export function CardsSettings() {
           class="cards-list"
           aria-label="Cards"
           data-setting="Cards"
-          data-setting-keywords="add"
+          data-setting-keywords="add new"
           onDragLeave={(e) => {
             // Out of the list, a drop lands nowhere, so no row stays marked.
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) drag.over(undefined);

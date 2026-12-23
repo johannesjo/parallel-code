@@ -293,6 +293,11 @@ describe('search', () => {
     expect(search('dark mode')[0]).toBe('Mode, Appearance');
     expect(search('font size')).toEqual(['Terminal font, Appearance · Terminal']);
     expect(search('islands light')).toEqual(['Themes, Appearance']);
+    expect(search('custom theme')).toEqual(['Themes, Appearance']);
+    expect(search('new card')[0]).toBe('Cards, Cards');
+    expect(search('coordinator')).toContain(
+      'Allow agents to orchestrate tasks, Agents · Orchestration',
+    );
     expect(search('subtasks')).toContain(
       'Allow agents to orchestrate tasks, Agents · Orchestration',
     );

@@ -91,7 +91,7 @@ export function AppearanceSettings(props: { fonts: string[] }) {
 
       <div
         data-setting="Themes"
-        data-setting-keywords="dark light color colour scheme"
+        data-setting-keywords="dark light color colour scheme custom own new import"
         style={{ display: 'flex', 'flex-direction': 'column', gap: '18px' }}
       >
         {/* Theme section header with Create new button */}

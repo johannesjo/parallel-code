@@ -103,7 +103,7 @@ export function AgentSettings() {
       <SettingsSection title="Orchestration">
         <SettingsCheckboxRow
           label="Allow agents to orchestrate tasks"
-          keywords="mcp subtasks delegate"
+          keywords="mcp subtasks delegate coordinator"
           checked={store.mcpOrchestrationEnabled}
           disabled={savingMcpSetting()}
           onChange={(enabled) => void changeMcpOrchestration(enabled)}
