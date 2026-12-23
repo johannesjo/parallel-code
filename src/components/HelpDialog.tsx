@@ -22,9 +22,6 @@ interface HelpDialogProps {
   onClose: () => void;
 }
 
-/** Its shortcuts work from every dialog, so it opens above them all, and under a notice. */
-const LAYER = 1900;
-
 function escapeSequenceName(seq: string): string {
   if (seq === '\x1b[H') return 'Home';
   if (seq === '\x1b[F') return 'End';
@@ -215,7 +212,6 @@ export function HelpDialog(props: HelpDialogProps) {
       open={props.open}
       onClose={props.onClose}
       width="540px"
-      zIndex={LAYER}
       labelledBy={titleId}
       panelStyle={{ gap: '20px' }}
     >

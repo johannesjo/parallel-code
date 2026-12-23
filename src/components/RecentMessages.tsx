@@ -6,9 +6,6 @@ import { messageTime } from './chat/chat-time';
 import { Dialog } from './Dialog';
 import { DialogCloseButton } from './DialogCloseButton';
 
-/** Above every dialog a notice can point here from, and under the next notice. */
-const LAYER = 1900;
-
 const [open, setOpen] = createSignal(false);
 
 /** Opens the list of the last messages in place of the notice, which it includes. */
@@ -23,7 +20,7 @@ export function RecentMessages() {
   const close = () => setOpen(false);
 
   return (
-    <Dialog open={open()} onClose={close} labelledBy={titleId} width="560px" zIndex={LAYER}>
+    <Dialog open={open()} onClose={close} labelledBy={titleId} width="560px">
       <div class="recent-messages-header">
         <h2 id={titleId}>Recent messages</h2>
         <DialogCloseButton label="Close recent messages" onClick={close} />

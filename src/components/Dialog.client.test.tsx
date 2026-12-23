@@ -379,8 +379,9 @@ describe('Dialog that fills the window', () => {
     expect(closing.map((button) => button.textContent)).toEqual(['Add idea', 'Tiles', 'This task']);
   });
 
-  it('lies over everything until a dialog such as Settings opens over it', () => {
+  it('lies over everything until another dialog opens, which is then in front', () => {
     const [settings, setSettings] = createSignal(false);
+    const [help, setHelp] = createSignal(false);
     const host = document.createElement('div');
     document.body.append(host);
     disposers.push(
@@ -389,6 +390,9 @@ describe('Dialog that fills the window', () => {
           <>
             <Dialog open={settings()} zIndex={1100} onClose={vi.fn()}>
               Settings
+            </Dialog>
+            <Dialog open={help()} onClose={vi.fn()}>
+              Shortcuts
             </Dialog>
             <Dialog open={true} fullWindow zIndex={3000} onClose={vi.fn()}>
               Image
@@ -407,8 +411,15 @@ describe('Dialog that fills the window', () => {
     setSettings(true);
     expect(layers()).toEqual([
       ['Settings', '1100'],
-      ['Image', 'var(--z-modal)'],
+      ['Image', 'calc(var(--z-modal) - 1)'],
     ]);
+    setHelp(true);
+    expect(layers()).toEqual([
+      ['Settings', 'calc(var(--z-modal) - 1)'],
+      ['Shortcuts', 'var(--z-modal)'],
+      ['Image', 'calc(var(--z-modal) - 2)'],
+    ]);
+    setHelp(false);
     setSettings(false);
     expect(layers()).toEqual([['Image', '3000']]);
   });

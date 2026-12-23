@@ -1,5 +1,4 @@
 import { GH_LOGIN_COMMAND } from '../../electron/shared/gh-login';
-import { closeShownDialogs } from '../lib/dialog-stack';
 import { openBesideBoard } from './board-side-panel';
 import { store } from './core';
 import { runsInDocker } from './docker-task';
@@ -8,6 +7,7 @@ import { setActiveTask, toggleNewTaskPanel } from './navigation';
 import { setOpenDraftAside } from './task-creation';
 import { spawnShellForTask } from './tasks';
 import { createTerminal } from './terminals';
+import { uncover } from './uncover';
 import { toggleVisualizations } from './visualizations';
 
 /**
@@ -35,7 +35,7 @@ export function logInToGitHub(taskId?: string): void {
     open();
   }
   // Last: a dialog of the task just shown was hidden with it until now.
-  closeShownDialogs();
+  uncover('the GitHub login');
 }
 
 function openLoginShell(taskId: string): void {

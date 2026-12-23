@@ -74,9 +74,3 @@ it('takes other keys as a new try after that question', () => {
   expect(document.querySelector('[role="alert"]')).toBeNull();
   expect(key('Show or hide the sidebar')?.textContent).toBe('F9');
 });
-
-it('opens above whatever dialog its shortcut was pressed in', () => {
-  const layer = document.querySelector<HTMLElement>('.dialog-overlay')?.style.zIndex;
-  // A viewer, the highest of them, steps down while another dialog is on top.
-  expect(Number(layer)).toBeGreaterThan(1450);
-});

@@ -5,7 +5,6 @@
 
 import { batch } from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
-import { closeShownDialogs } from '../lib/dialog-stack';
 import {
   withProjectChatSetting,
   type ProjectChatSetting,
@@ -20,6 +19,8 @@ import { errMessage } from '../lib/log';
 import { showNotification, type NotificationAction } from './notification';
 import { boardShown, boardSidePanelOpen, closeBoardSidePanel } from './project-pages';
 import { delegationPolicy, isPlannableProject, onlyPlannableProjectId } from './projects';
+import { uncover } from './uncover';
+import { toggleVisualizations } from './visualizations';
 
 export function projectChatSettings(projectId: string): ProjectChatSettings {
   return store.projects.find((p) => p.id === projectId)?.projectChat ?? {};
@@ -152,9 +153,10 @@ export function openProjectChat(projectId: string): boolean {
 export const openProjectChatAction = (projectId: string): NotificationAction => ({
   label: 'Open Project chat',
   run: () => {
+    // The notice lies over these, the chat would open behind them.
+    toggleVisualizations(false);
     openProjectChat(projectId);
-    // The notice lies over them, the chat would open behind.
-    closeShownDialogs();
+    uncover('Project chat');
   },
   available: () => isPlannableProject(projectId),
 });

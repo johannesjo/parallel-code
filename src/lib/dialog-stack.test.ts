@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   _resetForTests,
   closeShownDialogs,
+  dialogsOver,
   isTopmost,
   isUnderFullWindow,
   popDialog,
@@ -70,6 +71,14 @@ describe('dialog-stack', () => {
     expect(topDialog()).toBe(null);
   });
 
+  it('counts the dialogs on screen that were opened over one', () => {
+    pushDialog('finish');
+    pushDialog('of another task', () => true);
+    pushDialog('settings');
+    pushDialog('confirm');
+    expect(['finish', 'settings', 'confirm', 'absent'].map(dialogsOver)).toEqual([2, 1, 0, 0]);
+  });
+
   it('isTopmost on an unknown id returns false', () => {
     expect(isTopmost('absent')).toBe(false);
     pushDialog('a');
@@ -106,7 +115,7 @@ describe('dialog-stack', () => {
     pushDialog('form', () => false, false, closes('form', 'form'));
     pushDialog('finish', () => false, false, closes('finish', 'finish', 'form'));
     pushDialog('another task', () => true, false, closes('another task', 'another task'));
-    closeShownDialogs();
+    expect(closeShownDialogs()).toBe(true);
     expect(closed).toEqual(['finish', 'settings']);
     expect(topDialog()).toBe(null);
   });
@@ -117,7 +126,7 @@ describe('dialog-stack', () => {
     pushDialog('finish', () => false, false, below);
     pushDialog('drawing', () => false, false, drawing);
     pushDialog('plain');
-    closeShownDialogs();
+    expect(closeShownDialogs()).toBe(false);
     expect(drawing).toHaveBeenCalledOnce();
     expect(below).not.toHaveBeenCalled();
     expect(topDialog()).toBe('plain');

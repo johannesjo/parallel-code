@@ -21,6 +21,8 @@ import { newTaskAgentDef } from '../store/project-chat-models';
 import { openThread } from '../store/agent-threads';
 import { showNotification } from '../store/notification';
 import { store } from '../store/core';
+import { uncover } from '../store/uncover';
+import { toggleVisualizations } from '../store/visualizations';
 import { errMessage } from '../lib/log';
 import { modelProvider } from '../lib/agent-args';
 import type { ModelChoice } from '../../electron/shared/ask-code-models';
@@ -60,7 +62,12 @@ async function start(title: string, starting: Promise<string>) {
       tone: 'success',
       action: {
         label: 'Open',
-        run: () => openThread(taskId),
+        run: () => {
+          // The notice lies over these, the task would show behind them.
+          toggleVisualizations(false);
+          openThread(taskId);
+          uncover('the task');
+        },
         available: () => taskId in store.tasks,
       },
     });

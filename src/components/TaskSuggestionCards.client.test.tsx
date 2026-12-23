@@ -2,10 +2,12 @@ import { render } from 'solid-js/web';
 import { reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setStore, store } from '../store/core';
+import { popDialog, pushDialog } from '../lib/dialog-stack';
 import { openThread } from '../store/agent-threads';
 import { showNotification } from '../store/notification';
 import { holdTaskSuggestion, startTaskSuggestion } from '../store/task-suggestions';
 import type { Agent, Project, Task } from '../store/types';
+import { toggleVisualizations } from '../store/visualizations';
 import type { TaskSuggestion } from '../../electron/shared/task-suggestion';
 import { TaskProposalCards, TaskSuggestionCards } from './TaskSuggestionCards';
 
@@ -94,8 +96,14 @@ it('starts a suggestion and offers to open the new task in a notice', async () =
   await vi.waitFor(() => expect(showNotification).toHaveBeenCalled());
   const [message, opts] = vi.mocked(showNotification).mock.calls[0];
   expect(message).toBe('Started “Fix stale README badge”');
+  // The notice lies over a dialog and the Visualizations view, which would cover the task.
+  const closeSettings = vi.fn(() => popDialog('settings'));
+  pushDialog('settings', undefined, false, () => (closeSettings(), true));
+  toggleVisualizations(true);
   opts?.action?.run();
   expect(openThread).toHaveBeenCalledWith('task-2');
+  expect(closeSettings).toHaveBeenCalled();
+  expect(store.showVisualizations).toBe(false);
   expect(opts?.action?.available?.()).toBe(true);
   setStore('tasks', 'task-2', undefined as unknown as Task);
   expect(opts?.action?.available?.()).toBe(false);

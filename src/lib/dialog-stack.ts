@@ -81,23 +81,34 @@ export function isTopmost(id: string): boolean {
   return topDialog() === id;
 }
 
-/** True while a dialog that fills the window is open over this one. */
-export function isUnderFullWindow(id: string): boolean {
+function shownOver(id: string): readonly StackEntry[] {
   const s = stack();
   const at = s.findIndex((e) => e.id === id);
-  return at >= 0 && s.slice(at + 1).some((e) => e.fullWindow && !e.hidden());
+  return at < 0 ? [] : s.slice(at + 1).filter((e) => !e.hidden());
+}
+
+/** How many dialogs on screen were opened over this one. */
+export function dialogsOver(id: string): number {
+  return shownOver(id).length;
+}
+
+/** True while a dialog that fills the window is open over this one. */
+export function isUnderFullWindow(id: string): boolean {
+  return shownOver(id).some((e) => e.fullWindow);
 }
 
 /**
  * Closes the dialogs on screen, topmost first; those of tasks in the background stay. One that
  * holds work stays too, with the ones under it: closing what it was opened from would close it.
+ * Returns whether none is left on screen.
  */
-export function closeShownDialogs(): void {
+export function closeShownDialogs(): boolean {
   for (const dialog of [...stack()].reverse()) {
     // One that closed may have taken others with it.
     if (!stack().includes(dialog) || dialog.hidden()) continue;
-    if (dialog.giveWay?.() === false) return;
+    if (dialog.giveWay?.() === false) break;
   }
+  return topDialog() === null;
 }
 
 /** Title-bar buttons that lead to the view already on screen: the pressed one, the current

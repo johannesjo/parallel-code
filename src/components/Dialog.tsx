@@ -16,6 +16,7 @@ import {
   DialogsHiddenContext,
   ShownViewContext,
   closeShownDialogs,
+  dialogsOver,
   isTopmost,
   isUnderFullWindow,
   useViewWanted,
@@ -97,12 +98,11 @@ export function Dialog(props: DialogProps) {
   // behind the dialog it was opened from.
   useViewWanted(() => !!props.fullWindow && shown(), closeShownDialogs);
 
-  // A viewer may lie over everything, popovers included, but not over Settings
-  // opened from the title bar while it shows.
-  const layer = () =>
-    props.zIndex === undefined || (props.fullWindow && !isTopmost(dialogId))
-      ? 'var(--z-modal)'
-      : String(props.zIndex);
+  // The dialog opened last lies in front, whatever layer the ones under it ask for.
+  const layer = () => {
+    const over = dialogsOver(dialogId);
+    return over ? `calc(var(--z-modal) - ${over})` : String(props.zIndex ?? 'var(--z-modal)');
+  };
 
   // Hiding drops focus, so the field last focused gets it back on return.
   let lastFocused: HTMLElement | undefined;

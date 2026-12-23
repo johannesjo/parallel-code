@@ -39,6 +39,7 @@ beforeEach(() => {
   setStore('terminals', reconcile({}));
   setStore({
     projects: [{ id: 'p1', name: 'p1', path: '/repo', color: 'red' }],
+    notification: null,
     taskOrder: ['a', 'b'],
     activeTaskId: 'b',
     focusedPanel: {},
@@ -140,4 +141,11 @@ it('closes the dialogs in front of the terminal, topmost first', () => {
   open('Settings');
   logInToGitHub('a');
   expect(closed).toEqual(['Settings', 'Finish of a']);
+  expect(store.notification).toBeNull();
+});
+
+it('says that the terminal is behind a dialog that holds typed text', () => {
+  pushDialog('Create pull request', undefined, false, () => false);
+  logInToGitHub('a');
+  expect(store.notification).toBe('Close this dialog to see the GitHub login');
 });

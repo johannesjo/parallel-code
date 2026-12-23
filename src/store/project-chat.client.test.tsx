@@ -28,6 +28,7 @@ vi.mock('./core', async () => {
     boardPeek: false,
     taskProjectFilter: null as string | null,
     activeTaskId: null as string | null,
+    showVisualizations: false,
   });
   return { store, setStore };
 });
@@ -153,6 +154,13 @@ describe('openProjectChat', () => {
   it('refuses a project without a plan', () => {
     expect(openProjectChat('docs')).toBe(false);
     expect(store.kanbanProjectId).toBeNull();
+  });
+
+  it('opens from a notice in place of the Visualizations view', () => {
+    setStore({ showVisualizations: true });
+    openProjectChatAction('p1').run();
+    expect(projectChatOnScreen('p1')).toBe(true);
+    expect(store.showVisualizations).toBe(false);
   });
 
   it('is offered by a notice for as long as the project has a chat', () => {
