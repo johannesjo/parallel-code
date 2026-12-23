@@ -41,9 +41,12 @@ export function openLightbox(content: Element, label: string, returnFocusTo?: HT
     popDialog(LIGHTBOX_ID);
     returnFocusTo?.focus();
   }
-  // Only the title bar lies outside it; what a click opens there would be behind it.
+  // Outside it are the title bar and the app's notices. What a click opens there would be
+  // behind it; putting a notice away opens nothing.
   function onOutsideClick(e: MouseEvent) {
-    if (e.target instanceof Node && !overlay.contains(e.target)) dismiss();
+    if (!(e.target instanceof Element) || overlay.contains(e.target)) return;
+    if (e.target.closest('.app-notice') && !e.target.closest('.app-notice-body button')) return;
+    dismiss();
   }
   // Capture phase, so the dialog underneath does not take the same Escape.
   function onKey(e: KeyboardEvent) {

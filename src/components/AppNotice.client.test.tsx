@@ -1,5 +1,6 @@
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { openImageLightbox } from '../lib/lightbox';
 import { store } from '../store/core';
 import {
   NOTIFICATION_DEFAULT_MS,
@@ -60,6 +61,21 @@ it('reads failures out at once and the rest when it suits, in regions that stay 
 it('lies in the body, where no dialog’s backdrop covers it', () => {
   showNotification('Copied');
   expect(document.body.firstElementChild?.contains(notice())).toBe(false);
+});
+
+it('leaves an enlarged image open, unless its button opens something behind it', () => {
+  const image = () => document.getElementById('lightbox');
+  openImageLightbox('data:,', 'Chart');
+  showNotification('Copied');
+  button('Dismiss')?.click();
+  expect(notice()).toBeNull();
+  expect(image()).not.toBeNull();
+
+  const run = vi.fn();
+  showNotification('Commit failed', { tone: 'error', action: { label: 'Open Finish', run } });
+  button('Open Finish')?.click();
+  expect(run).toHaveBeenCalledOnce();
+  expect(image()).toBeNull();
 });
 
 describe('its clock', () => {
