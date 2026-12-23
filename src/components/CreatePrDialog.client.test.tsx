@@ -47,9 +47,10 @@ vi.mock('./ConfirmDialog', () => ({
     confirmDisabled?: boolean;
     footerNote?: JSX.Element;
     footerNoteBlocks?: boolean;
+    closeOnBackdrop?: boolean;
     onConfirm: () => void;
   }) => (
-    <div>
+    <div data-stays={String(props.closeOnBackdrop === false)}>
       {props.message}
       <span data-testid="footer-note" data-blocks={String(!!props.footerNoteBlocks)}>
         {props.footerNote}
@@ -264,6 +265,26 @@ describe('CreatePrDialog', () => {
     setOpen(true);
     await flush();
     expect(bodyField()?.value).toBe('');
+  });
+
+  it('is not closed by a click beside it while that would lose text', async () => {
+    vi.mocked(readPrTemplate).mockResolvedValueOnce('## Why\n');
+    await mount();
+    const stays = () => document.querySelector('[data-stays]')?.getAttribute('data-stays');
+    expect(stays()).toBe('false');
+    type(bodyField(), '## Why\nThe base moved.');
+    expect(stays()).toBe('true');
+    type(bodyField(), '## Why\n');
+    expect(stays()).toBe('false');
+    type(titleInput(), 'Keep the base');
+    expect(stays()).toBe('true');
+
+    // Logged out, the text is kept, and the login must not stay hidden behind the dialog.
+    dispose?.();
+    detection = { url: null, unavailable: 'auth' };
+    await mount();
+    type(bodyField(), 'Why and what');
+    expect(stays()).toBe('false');
   });
 
   it('offers to log in when the login turns out to have expired', async () => {

@@ -6,6 +6,7 @@ import { invoke } from '../lib/ipc';
 import { setStore, store } from '../store/core';
 import type { Project } from '../store/types';
 import { EditProjectDialog } from './EditProjectDialog';
+import { clickBesideDialog, typeInto } from './dialog-test-helpers';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 vi.mock('../lib/dialog', async (importOriginal) => ({
@@ -69,7 +70,7 @@ it('saves project fields even when the peer-access update fails', async () => {
   expect(onClose).not.toHaveBeenCalled();
 });
 
-function renderDialog(extra: Partial<Project> = {}, focusChecks = false) {
+function renderDialog(extra: Partial<Project> = {}, focusChecks = false, onClose = vi.fn()) {
   const project: Project = {
     id: 'p',
     name: 'P',
@@ -80,7 +81,7 @@ function renderDialog(extra: Partial<Project> = {}, focusChecks = false) {
   const host = document.createElement('div');
   document.body.append(host);
   dispose = render(
-    () => <EditProjectDialog project={project} focusChecks={focusChecks} onClose={vi.fn()} />,
+    () => <EditProjectDialog project={project} focusChecks={focusChecks} onClose={onClose} />,
     host,
   );
 }
@@ -112,6 +113,17 @@ it.each([
   renderDialog(extra);
   expect(tabLabels()).toEqual(tabs);
   expect(headings()).toEqual(sections);
+});
+
+it('is not closed by a click beside it while a change is unsaved', () => {
+  const onClose = vi.fn();
+  renderDialog({ agentEnv: { MODE: 'test' } }, false, onClose);
+  typeInto('input.input-field', 'Renamed');
+  clickBesideDialog();
+  expect(onClose).not.toHaveBeenCalled();
+  typeInto('input.input-field', 'P');
+  clickBesideDialog();
+  expect(onClose).toHaveBeenCalledOnce();
 });
 
 it('opens on General, or on Verification when asked to focus the checks', () => {

@@ -178,6 +178,7 @@ export function CreatePrDialog(props: CreatePrDialogProps) {
       confirmLoading={busy()}
       confirmDisabled={busy() || !!s.unavailable() || (!existing() && !s.title().trim())}
       cancelLabel={busy() ? 'Close' : props.backLabel}
+      closeOnBackdrop={!s.holdsText()}
       onConfirm={confirm}
       onCancel={() => props.onClose()}
     />

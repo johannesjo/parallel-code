@@ -35,6 +35,8 @@ interface ConfirmDialogProps {
   /** When set, takes precedence over the auto-generated title id. */
   labelledBy?: string;
   describedBy?: string;
+  /** False while a stray click beside the dialog would throw work away, as in Dialog. */
+  closeOnBackdrop?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -73,6 +75,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     <Dialog
       open={props.open}
       onClose={props.onCancel}
+      closeOnBackdrop={props.closeOnBackdrop}
       width={props.width}
       zIndex={props.zIndex}
       labelledBy={props.labelledBy ?? generatedTitleId}

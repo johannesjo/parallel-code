@@ -75,6 +75,8 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
           { id: 'tasks', label: 'Tasks' },
           { id: 'verification', label: 'Verification' },
         ];
+  const content = () => JSON.stringify([form.content(), spProjectId(), spPickBlock()]);
+  let openedWith = '';
   let nameRef!: HTMLInputElement;
   let verifyRef: HTMLInputElement | undefined;
 
@@ -93,6 +95,7 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
         setConfirmRemove(false);
         setSpProjectId(p.superProductivityProjectId ?? '');
         setSpPickBlock(p.superProductivityPickBlock !== false);
+        openedWith = content();
         setSpProjects(null);
         // Bumped on every opening, so a list still loading from an earlier one is dropped.
         const load = ++spProjectsLoad;
@@ -170,6 +173,7 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
     <Dialog
       open={props.project !== null}
       onClose={props.onClose}
+      closeOnBackdrop={content() === openedWith}
       width="520px"
       labelledBy={titleId}
       // Fixed height: switching tabs must not resize the dialog under the pointer.

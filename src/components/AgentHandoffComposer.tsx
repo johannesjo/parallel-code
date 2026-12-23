@@ -60,6 +60,7 @@ export function AgentHandoffComposer(props: {
       ),
     ),
   );
+  const suggestedText = untrack(text);
   const [sessions, setSessions] = createSignal<SessionCaller[]>([]);
   const [recipient, setRecipient] = createSignal('');
   const [starting, setStarting] = createSignal<{
@@ -481,6 +482,7 @@ export function AgentHandoffComposer(props: {
           padding: '24px',
         }}
         labelledBy={titleId}
+        closeOnBackdrop={text() === suggestedText}
         onClose={() => {
           if (!sending()) props.onClose();
         }}

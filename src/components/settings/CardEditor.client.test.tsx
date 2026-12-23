@@ -11,6 +11,7 @@ vi.mock('../../store/check-suite-state', () => ({
 }));
 
 import { setStore, store } from '../../store/core';
+import { clickBesideDialog, typeInto } from '../dialog-test-helpers';
 import { CardsSettings } from './CardsSettings';
 
 const RISKS: CardDefinition = {
@@ -133,11 +134,18 @@ describe('Add card', () => {
   it('keeps the editor open on a stray click on the backdrop', () => {
     button('Add card').click();
     tile('Decisions').click();
-    const overlays = document.body.querySelectorAll('.dialog-overlay');
-    const overlay = overlays[overlays.length - 1];
-    for (const event of ['mousedown', 'mouseup', 'click'])
-      overlay.dispatchEvent(new MouseEvent(event, { bubbles: true }));
+    clickBesideDialog();
     expect((field('Name') as HTMLInputElement).value).toBe('Decisions');
+  });
+
+  it('keeps a typed description open on a stray click, and closes without one', () => {
+    button('Add card').click();
+    typeInto('[role="dialog"] textarea', 'show the commit count');
+    clickBesideDialog();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    typeInto('[role="dialog"] textarea', '');
+    clickBesideDialog();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it('drafts a card from a description, then adds it', async () => {

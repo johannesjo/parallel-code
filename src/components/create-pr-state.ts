@@ -185,7 +185,12 @@ export function createPrState(props: CreatePrStateProps) {
     props.onCreated({ url, existed: true, draft: false });
   }
 
+  /** Whether closing would lose text. What is being created, or waits for a login, is kept. */
+  const holdsText = () =>
+    !stage() && !ghUnavailable() && (titleEdited() || body() !== (template ?? ''));
+
   return {
+    holdsText,
     title,
     editTitle,
     body,

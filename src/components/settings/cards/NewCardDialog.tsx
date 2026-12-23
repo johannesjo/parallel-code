@@ -64,6 +64,7 @@ export function NewCardDialog(props: {
     <Dialog
       open
       onClose={props.onClose}
+      closeOnBackdrop={!description().trim()}
       width="640px"
       labelledBy="new-card-title"
       // Opens from Settings (1100), so it sits above it, as the theme editor does.
