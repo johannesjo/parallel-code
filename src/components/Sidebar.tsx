@@ -124,6 +124,7 @@ function getAttentionColor(attention: TaskAttentionState): string | null {
 interface OffscreenAttentionInfo {
   attention: TaskAttentionState;
   color: string;
+  arrow: string;
   label: string | null;
 }
 
@@ -146,11 +147,11 @@ function getOffscreenAttentionInfo(taskId: string): OffscreenAttentionInfo | nul
   }
   const color = getAttentionColor(attention) ?? theme.accent;
   const side = visibility === 'offscreen-left' ? 'left' : 'right';
-  const prefix = visibility === 'offscreen-left' ? '←' : '→';
+  const arrow = visibility === 'offscreen-left' ? '←' : '→';
   let label: string | null = null;
-  if (attention === 'needs_input') label = `${prefix} input (${side})`;
-  if (attention === 'error') label = `${prefix} error (${side})`;
-  return { attention, color, label };
+  if (attention === 'needs_input') label = `Needs input, off-screen to the ${side}`;
+  if (attention === 'error') label = `Error, off-screen to the ${side}`;
+  return { attention, color, arrow, label };
 }
 
 function createOffscreenAttentionState(taskId: () => string) {
@@ -159,6 +160,7 @@ function createOffscreenAttentionState(taskId: () => string) {
     hasAttention: () => info() !== null,
     attention: () => info()?.attention,
     color: () => info()?.color ?? theme.accent,
+    arrow: () => info()?.arrow,
     label: () => info()?.label ?? null,
   };
 }
@@ -1407,6 +1409,10 @@ function TaskRow(props: TaskRowProps) {
               <Show when={offscreenAttention.label()}>
                 {(label) => (
                   <span
+                    // The words stay out of the row, which a narrow sidebar needs for the name.
+                    role="img"
+                    aria-label={label()}
+                    title={label()}
                     style={{
                       'font-size': sf(11),
                       color: offscreenAttention.color(),
@@ -1416,7 +1422,7 @@ function TaskRow(props: TaskRowProps) {
                       'flex-shrink': '0',
                     }}
                   >
-                    {label()}
+                    {offscreenAttention.arrow()}
                   </span>
                 )}
               </Show>
