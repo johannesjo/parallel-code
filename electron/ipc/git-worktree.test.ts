@@ -657,6 +657,25 @@ describe('createWorktree copy mode', () => {
     expect(fs.existsSync(path.join(root, 'config', 'local.json'))).toBe(true);
   });
 
+  // As npm, pnpm and agents link folders on Windows.
+  it('removes junctions with the worktree, but not what they lead to', async () => {
+    const root = ignoredRepository();
+    const library = path.join(root, 'library');
+    fs.mkdirSync(library);
+    fs.writeFileSync(path.join(library, 'index.js'), 'library\n');
+    const { path: worktreePath } = await createWorktree(root, 'task/junctions', []);
+    const own = path.join(worktreePath, 'a-package');
+    fs.mkdirSync(own);
+    fs.symlinkSync(library, path.join(worktreePath, 'library'), 'junction');
+    // The folder of this one goes first.
+    fs.symlinkSync(own, path.join(worktreePath, 'z-link'), 'junction');
+
+    await removeWorktree(root, 'task/junctions', true, worktreePath);
+
+    expect(fs.existsSync(worktreePath)).toBe(false);
+    expect(fs.readFileSync(path.join(library, 'index.js'), 'utf8')).toBe('library\n');
+  });
+
   it('copies what a top-level symlinked entry points at, so the copy never dangles', async () => {
     const root = ignoredRepository();
     const shared = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-shared-'));

@@ -202,9 +202,9 @@ export function safeRealpath(p: string): string {
 
 /**
  * Remove a worktree directory, trying progressively harder:
- * `git worktree remove` → direct removal (retried, because Docker Desktop's
- * VirtioFS bind-mount may still be releasing after the container exits) →
- * ownership reclaim for files a root container left behind.
+ * `git worktree remove` (not on Windows) → direct removal (retried, because
+ * Docker Desktop's VirtioFS bind-mount may still be releasing after the
+ * container exits) → ownership reclaim for files a root container left behind.
  *
  * Throws with an actionable message when the leftovers need `sudo` to clear.
  */
@@ -228,11 +228,16 @@ async function forceRemoveWorktreeDir(repoRoot: string, worktreePath: string): P
 }
 
 async function removeWorktreeDir(repoRoot: string, worktreePath: string): Promise<void> {
-  try {
-    await exec('git', ['worktree', 'remove', '--force', worktreePath], { cwd: repoRoot });
-    return;
-  } catch {
-    // Fall through to direct removal.
+  // Git for Windows before 2.54 empties the folder that a junction points to, as npm, pnpm and
+  // agents make them. Later versions leave the junction, with the worktree around it, and
+  // report success.
+  if (process.platform !== 'win32') {
+    try {
+      await exec('git', ['worktree', 'remove', '--force', worktreePath], { cwd: repoRoot });
+      return;
+    } catch {
+      // Fall through to direct removal.
+    }
   }
 
   const rmError = await removeDirWithRetries(worktreePath);
@@ -264,7 +269,8 @@ async function removeDirWithRetries(dirPath: string): Promise<unknown> {
   for (const delay of delays) {
     if (delay > 0) await new Promise((r) => setTimeout(r, delay));
     try {
-      fs.rmSync(dirPath, { recursive: true, force: true });
+      // Not rmSync: Electron's follows junctions.
+      await fs.promises.rm(dirPath, { recursive: true, force: true });
       return undefined;
     } catch (e) {
       lastErr = e;
