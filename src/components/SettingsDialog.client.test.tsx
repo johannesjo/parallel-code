@@ -415,7 +415,10 @@ describe('search', () => {
     expect(search('dark mode')[0]).toBe('Mode, Appearance · Theme');
     expect(search('font size')).toEqual(['Terminal font, Terminal and chat']);
     expect(search('islands light')).toEqual(['Theme, Appearance']);
-    expect(search('custom theme')).toEqual(['Theme, Appearance']);
+    const create = 'Create new, Appearance · Theme';
+    for (const words of ['create theme', 'new theme', 'import theme'])
+      expect(search(words), words).toEqual([create]);
+    expect(search('custom theme')).toEqual([create, 'Theme, Appearance']);
     expect(search('new card')).toEqual(['Add card, Cards · Your cards']);
     const orchestrate =
       'Allow agents to orchestrate tasks, Orchestration · Tasks started by agents';
@@ -446,6 +449,19 @@ describe('search', () => {
     setStore('dockerAvailable', true);
     search('');
     expect(search('docker image')).toEqual(['Default image, Agents · Docker isolation']);
+    setStore('dockerAvailable', false);
+  });
+
+  it('takes in a setting that shows up later, and stays on the one it was on', async () => {
+    const position = (label: string) =>
+      results().findIndex((row) => row.firstElementChild?.textContent === label);
+    const last = search('agents').at(-1)?.split(', ')[0] ?? '';
+    press('ArrowUp');
+    expect(position('Default image')).toBe(-1);
+    setStore('dockerAvailable', true);
+    await vi.waitFor(() => expect(position('Default image')).toBeGreaterThan(-1));
+    expect(position('Default image')).toBeLessThan(position(last));
+    expect(results()[position(last)].getAttribute('aria-selected')).toBe('true');
     setStore('dockerAvailable', false);
   });
 
@@ -485,6 +501,28 @@ describe('search', () => {
     expect(selectedTab()).toBe('Appearance');
     expect(document.activeElement?.getAttribute('aria-pressed')).toBe('true');
     expect(document.activeElement?.closest('[data-setting="Theme"]')).not.toBeNull();
+  });
+
+  it('shows the choice that takes the focus when the setting is taller than the page', () => {
+    let height = 0;
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.dataset.setting ? height : 60;
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500);
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const goToTheme = (settingHeight: number) => {
+      height = settingHeight;
+      search('islands light');
+      press('Enter');
+      expect(document.activeElement?.getAttribute('aria-pressed')).toBe('true');
+      expect(scroll).toHaveBeenLastCalledWith({ block: 'center' });
+      return scroll.mock.contexts.at(-1);
+    };
+    expect(goToTheme(900)).toBe(document.activeElement);
+    expect(goToTheme(200)).toBe(document.activeElement?.closest('[data-setting]'));
+    vi.restoreAllMocks();
   });
 
   it('puts the keyboard on a setting that is disabled right now', () => {
@@ -646,21 +684,26 @@ describe('with every setting that depends on another one shown', () => {
     ];
     const hidden = (field: Element) => !field.closest('[data-setting]');
     expect(inPanels('input, select, textarea').filter(hidden).map(nameOf)).toEqual([]);
-    const sectionOf = (element: Element) => element.closest('[data-settings-section]');
     expect(
       inPanels('button')
-        .filter((button) => hidden(button) && !sectionOf(button)?.querySelector('[data-setting]'))
+        .filter(hidden)
         .map((button) => button.textContent),
     ).toEqual([]);
 
     const settings = inPanels<HTMLElement>('[data-setting]');
     expect(settings.length).toBeGreaterThan(50);
     for (const setting of settings) {
-      const shown = (sectionOf(setting) ?? setting).textContent;
+      const shown = (setting.closest('[data-settings-section]') ?? setting).textContent;
       expect(shown).toContain(setting.dataset.setting);
     }
     expect(search('minimax key')).toEqual(['MiniMax API key, Q&A and tours · Code Q&A and tours']);
     expect(search('category tags')).toEqual(['Category tags, Integrations · Super Productivity']);
+  });
+
+  it('finds a setting that is still loading as soon as it is there', async () => {
+    expect(search('category tags')).toEqual([]);
+    await vi.waitFor(() => expect(results()).toHaveLength(1));
+    expect(results()[0].textContent).toContain('Category tags');
   });
 
   it('names each group of choices and says which one is on', () => {

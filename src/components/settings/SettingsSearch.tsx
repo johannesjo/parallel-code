@@ -4,7 +4,7 @@ import type { SettingsTab } from '../../store/types';
 import { flash } from '../cards/flash';
 import type { DialogTab } from '../DialogTabs';
 import { SearchIcon } from '../icons';
-import { findSettings, type FoundSetting } from './settings-search';
+import { findSettings, settingsPage, type FoundSetting } from './settings-search';
 import './settings-search.css';
 
 /** Fields that letters go to; on a checkbox or slider they do nothing, so there they can search. */
@@ -12,8 +12,6 @@ const TAKES_LETTERS = 'input:not([type="checkbox"], [type="range"]), select, tex
 
 /** Goes to a setting on the tab now shown, ready to be changed, and points it out. */
 function revealSetting(element: HTMLElement): void {
-  const view = element.closest('[role="tabpanel"]')?.clientHeight ?? 0;
-  element.scrollIntoView({ block: element.offsetHeight > view ? 'start' : 'center' });
   // The chosen one of a group of buttons, else the first field. With every field
   // disabled the setting itself takes the focus, so the keyboard still ends up there.
   let target =
@@ -23,6 +21,10 @@ function revealSetting(element: HTMLElement): void {
     element.tabIndex = -1;
     target = element;
   }
+  // A setting taller than the page, such as the themes: what has the focus has to be in view.
+  const view = element.closest('[role="tabpanel"]')?.clientHeight ?? 0;
+  const shown = element.offsetHeight > view ? target : element;
+  shown.scrollIntoView({ block: shown.offsetHeight > view ? 'start' : 'center' });
   target.focus({ preventScroll: true });
   flash(element);
 }
@@ -35,15 +37,37 @@ export function createSettingsSearch(options: {
 }) {
   const listId = createUniqueId();
   const [query, setQuery] = createSignal('');
-  const [found, setFound] = createSignal<FoundSetting[]>([]);
+  // The same settings again leave the list alone: a row must not go from under the pointer.
+  const [found, setFound] = createSignal<FoundSetting[]>([], {
+    equals: (a, b) => a.length === b.length && a.every((s, i) => s.element === b[i].element),
+  });
   const [selected, setSelected] = createSignal(0);
   const [field, setField] = createSignal<HTMLInputElement>();
   const clear = () => setQuery('');
 
   // An effect, because the tabs mounted for the search are only then on the page.
   createEffect(() => {
-    setFound(findSettings(options.tabs, query()));
+    const typed = query();
+    setFound(findSettings(options.tabs, typed));
     setSelected(0);
+    if (!typed.trim()) return;
+    // Some settings show only once their page has loaded something, so it is read again then.
+    const observer = new MutationObserver(() => {
+      const chosen = found()[selected()]?.element;
+      const next = findSettings(options.tabs, typed);
+      batch(() => {
+        setFound(next);
+        setSelected(
+          Math.max(
+            0,
+            next.findIndex((setting) => setting.element === chosen),
+          ),
+        );
+      });
+    });
+    for (const page of options.tabs.map(settingsPage))
+      if (page) observer.observe(page, { childList: true, characterData: true, subtree: true });
+    onCleanup(() => observer.disconnect());
   });
 
   // Typing searches wherever the focus is, other than in a text field. Escape ends the

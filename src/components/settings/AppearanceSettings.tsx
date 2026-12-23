@@ -66,10 +66,12 @@ export function AppearanceSettings() {
       <SettingsSection
         title="Theme"
         action={
-          <SettingsButton onClick={() => openEditDialog(null)}>
-            <PlusIcon size={12} />
-            Create new
-          </SettingsButton>
+          <div data-setting="Create new" data-setting-keywords="custom own import">
+            <SettingsButton onClick={() => openEditDialog(null)}>
+              <PlusIcon size={12} />
+              Create new
+            </SettingsButton>
+          </div>
         }
       >
         <SettingsGroup>
@@ -85,7 +87,7 @@ export function AppearanceSettings() {
         <div
           class="settings-choices"
           data-setting="Theme"
-          data-setting-keywords="dark light color colour scheme custom own new import"
+          data-setting-keywords="dark light color colour scheme custom"
         >
           <For each={slots()}>
             {(slot) => (

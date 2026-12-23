@@ -24,6 +24,10 @@ function textOf(node: Node): string {
     .join(' ');
 }
 
+/** The page of a tab, if it is mounted. */
+export const settingsPage = (tab: DialogTab<SettingsTab>) =>
+  document.getElementById(dialogTabPanelId('settings', tab.id));
+
 /**
  * The settings in which every typed word starts a word, those with a matching label first.
  *
@@ -44,8 +48,8 @@ export function findSettings(tabs: DialogTab<SettingsTab>[], query: string): Fou
   const byLabel: FoundSetting[] = [];
   const byText: FoundSetting[] = [];
   for (const tab of tabs) {
-    const panel = document.getElementById(dialogTabPanelId('settings', tab.id));
-    for (const element of panel?.querySelectorAll<HTMLElement>('[data-setting]') ?? []) {
+    const settings = settingsPage(tab)?.querySelectorAll<HTMLElement>('[data-setting]');
+    for (const element of settings ?? []) {
       const { setting: label = '', settingKeywords = '' } = element.dataset;
       const around = element.closest<HTMLElement>('[data-settings-section]');
       const section = around?.dataset.settingsSection ?? '';
