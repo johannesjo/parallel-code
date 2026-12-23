@@ -80,6 +80,8 @@ describe('scanChange', () => {
     git(root, 'rm', '-q', 'src/other.test.ts');
     git(root, 'mv', 'src/util.test.ts', 'src/util2.test.ts');
     commit(root, 'change');
+    // One of its own, which no commit here takes.
+    git(root, 'init', '-q', 'apps/new');
 
     const scan = await scanChange(root, 'main');
 

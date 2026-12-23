@@ -772,6 +772,19 @@ export function parseStatusV2(out: string): {
   return { currentBranch, headSha, hasUncommittedChanges };
 }
 
+/**
+ * Whether a commit in the worktree would have something to take. A repository inside it is no
+ * change: no commit takes that, so the worktree would never be clean.
+ */
+export async function hasUncommittedChanges(worktreePath: string): Promise<boolean> {
+  // Each untracked file, as a new folder may hold nothing but a repository.
+  const status = ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all'];
+  const { stdout } = await exec('git', status, { cwd: worktreePath, maxBuffer: Infinity });
+  const isNestedRepo = (entry: string) =>
+    entry.startsWith('?? ') && isNestedRepoRoot(worktreePath, entry.slice(3).replace(/\/$/, ''));
+  return stdout.split('\0').some((entry) => entry && !isNestedRepo(entry));
+}
+
 /** Commits that no branch but this one has, here or on a remote. None if it does not exist. */
 async function countOwnCommits(worktreePath: string, branch: string): Promise<number> {
   const cwd = { cwd: worktreePath };
