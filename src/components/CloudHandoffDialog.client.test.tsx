@@ -128,6 +128,36 @@ it('starts nothing when cancelled while the push runs', async () => {
   expect(startCloudSession).not.toHaveBeenCalled();
 });
 
+it('closes on a click beside it only while nothing was typed and no push runs', async () => {
+  vi.mocked(pushTask).mockReturnValue(new Promise<void>(() => undefined));
+  const clickBeside = () => {
+    const overlay = document.querySelector('.dialog-overlay');
+    for (const type of ['mousedown', 'mouseup', 'click'])
+      overlay?.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+  };
+  const { onDone } = openDialog();
+  await flush();
+  clickBeside();
+  expect(onDone).toHaveBeenCalledTimes(1);
+
+  setOpen(true);
+  await flush();
+  const field = document.querySelector('textarea');
+  if (!field) throw new Error('no prompt field');
+  field.value = 'My own words';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  clickBeside();
+  expect(onDone).toHaveBeenCalledTimes(1);
+
+  button('Cancel')?.click();
+  setOpen(true);
+  await flush();
+  button('Start cloud session')?.click();
+  await flush();
+  clickBeside();
+  expect(onDone).toHaveBeenCalledTimes(2);
+});
+
 it('does not let a push from a cancelled attempt start the reopened one', async () => {
   let finishPush: () => void = () => undefined;
   vi.mocked(pushTask).mockReturnValue(new Promise<void>((resolve) => (finishPush = resolve)));

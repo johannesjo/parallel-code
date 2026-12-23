@@ -1,4 +1,5 @@
 import { Show, createSignal } from 'solid-js';
+import { useDialogHold } from '../../lib/dialog-stack';
 import { CloseIcon, LayersIcon, MentionIcon } from '../icons';
 import { TourIconButton } from './TourIconButton';
 
@@ -20,6 +21,7 @@ export function TourAskBar(props: {
   onContinueInChat?: () => void;
 }) {
   const [question, setQuestion] = createSignal('');
+  useDialogHold(() => question().trim() !== '');
 
   function submit(): void {
     const text = question().trim();

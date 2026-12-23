@@ -24,6 +24,7 @@ export function createResumeWithFlags(
 } {
   const [draft, setDraft] = createSignal<string | null>(null);
   const agent = () => store.agents[agentId()];
+  const currentFlags = () => (agent()?.def.extra_args ?? []).join(' ');
 
   const submit = () => {
     const text = draft();
@@ -37,6 +38,7 @@ export function createResumeWithFlags(
         open
         title={`Resume ${agent()?.def.name ?? 'agent'} with flags`}
         autoFocusCancel={false}
+        closeOnBackdrop={draft() === currentFlags()}
         confirmLabel="Resume"
         onConfirm={submit}
         onCancel={() => setDraft(null)}
@@ -77,5 +79,5 @@ export function createResumeWithFlags(
     </Show>
   );
 
-  return { open: () => setDraft((agent()?.def.extra_args ?? []).join(' ')), Dialog };
+  return { open: () => setDraft(currentFlags()), Dialog };
 }

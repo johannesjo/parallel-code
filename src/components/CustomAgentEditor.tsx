@@ -1,4 +1,4 @@
-import { For, Show, createSignal } from 'solid-js';
+import { For, Show, createSignal, untrack } from 'solid-js';
 import {
   store,
   addCustomAgent,
@@ -10,6 +10,7 @@ import { theme } from '../lib/theme';
 import type { AgentDef } from '../ipc/types';
 import { PlusIcon } from './icons';
 import { customAgentId, splitAgentArgs } from '../lib/custom-agents';
+import { useDialogHold } from '../lib/dialog-stack';
 
 const compactButtonStyle = {
   padding: '6px 14px',
@@ -35,6 +36,10 @@ function AgentForm(props: {
   const [skipArgs, setSkipArgs] = createSignal(
     props.initial?.skip_permissions_args?.join(' ') ?? '',
   );
+
+  const content = () => JSON.stringify([name(), command(), args(), resumeArgs(), skipArgs()]);
+  const openedWith = untrack(content);
+  useDialogHold(() => content() !== openedWith);
 
   const canSubmit = () => name().trim().length > 0 && command().trim().length > 0;
 
