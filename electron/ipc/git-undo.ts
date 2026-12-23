@@ -2,12 +2,12 @@
 // halfway: a merge or rebase it did not finish, files it had written by then,
 // and the uncommitted changes it had set aside in the meantime.
 
-import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { warn as logWarn } from '../log.js';
 import { exec, gitErrorText, MAX_BUFFER, NO_HOOKS, runGit, writingSince } from './git-exec.js';
 import { BRIEFLY } from './git-merge-tree.js';
+import { plainFs as fs } from './plain-fs.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
 /** Paths per git call, well inside Windows' command-line limit. */
@@ -155,9 +155,10 @@ async function withOwnIndex<T>(
 
 /**
  * Those of `files` that the checkout has in a version which is in none of
- * `trees`: someone's work. A missing file is nobody's, as git takes a file away
- * before it writes the new version. Works with an index of its own, as git may
- * not have recorded what it wrote.
+ * `trees`: someone's work. So is what is in the way of one: the files in a folder
+ * of its name, or a file in place of a folder that it was in. A missing file is
+ * nobody's, as git takes a file away before it writes the new version. Works with
+ * an index of its own, as git may not have recorded what it wrote.
  */
 export async function filesUnlike(
   cwd: string,
@@ -165,8 +166,9 @@ export async function filesUnlike(
   files: readonly string[],
 ): Promise<string[]> {
   if (files.length === 0) return [];
+  const inTheWay = files.flatMap((file) => inPlaceOfFolder(cwd, file) ?? []);
   return withOwnIndex(async (env) => {
-    let unlike = [...files];
+    let unlike = [...new Set([...files, ...inTheWay])];
     for (const tree of trees) {
       if (!tree || unlike.length === 0) continue;
       await quietGit(cwd, ['read-tree', tree], env);
@@ -344,20 +346,21 @@ const isGarbled = (file: string) => file.includes('\uFFFD');
 
 /** Whether there is a folder with files in it, which git deletes to write a file of that name. */
 function isUsedFolder(folder: string): boolean {
+  if (!isFolder(folder)) return false;
   try {
-    if (!fs.lstatSync(folder).isDirectory()) return false;
     return fs
       .readdirSync(folder, { recursive: true, withFileTypes: true })
       .some((entry) => !entry.isDirectory());
   } catch {
-    // There is nothing.
-    return false;
+    // Nobody can tell what is in one that may not be read.
+    return true;
   }
 }
 
 /**
- * Puts those of `files` back to HEAD that have changed, in the checkout or its index. Where someone
- * has put a folder in place of one, that stays.
+ * Puts those of `files` back to HEAD that have changed, in the checkout or its index. What someone
+ * has put in the way of one, such as the files in a folder of that name, stays unless it is one of
+ * them, too.
  */
 export async function restoreFiles(cwd: string, files: readonly string[]): Promise<void> {
   if (files.length === 0) return;
@@ -372,16 +375,17 @@ export async function restoreFiles(cwd: string, files: readonly string[]): Promi
   // Git forgets that it is to skip a file when it writes that, and an older one when it resets it.
   const skipped = new Set(existing.length > 0 ? await filesFlagged(cwd, 'sS') : []);
   // Of what a sparse checkout leaves out, git has only changed the index.
-  const gone = existing.filter((file) => isFolder(path.join(cwd, file)) === undefined);
+  const gone = existing.filter((file) => isFolder(path.join(cwd, file)) !== false);
   await gitOn(cwd, ['reset', '-q'], [...submodules, ...added, ...gone]);
   if (gone.length > 0) for (const file of await filesFlagged(cwd, 'sS')) skipped.add(file);
   const leftOut = new Set(gone.filter((file) => skipped.has(file)));
-  await gitOn(cwd, ['clean', '-fq'], added);
-  // That leaves what is ignored, which in a folder is not git's.
-  const ignored = added.filter((file) => isFolder(path.join(cwd, file)) === false);
-  await gitOn(cwd, ['clean', '-fqx'], ignored);
-  // What git has made of a file is empty by now, if that is a folder.
-  const free = existing.filter((file) => !leftOut.has(file) && !isUsedFolder(path.join(cwd, file)));
+  // By the name of a folder, git would delete all that is in it, which is not git's.
+  const at = (file: string) => path.join(cwd, file);
+  const written = added.filter((file) => isFolder(at(file)) === false);
+  await gitOn(cwd, ['clean', '-fqx'], written);
+  const emptied = added.filter((file) => isFolder(at(file)) && !isUsedFolder(at(file)));
+  await gitOn(cwd, ['clean', '-fqx'], emptied);
+  const free = existing.filter((file) => !leftOut.has(file) && !inPlaceOf(cwd, file));
   await gitOn(cwd, ['checkout', '-q', 'HEAD'], free);
   await flagFiles(
     cwd,
@@ -477,14 +481,19 @@ export async function lostByStash(cwd: string): Promise<string[]> {
 }
 
 /**
- * New files of which the index has only the name, after `git add --intent-to-add`. As long as there
- * is one, git stashes nothing.
+ * What keeps git from stashing anything: new files that the index has only the `names` of, after
+ * `git add --intent-to-add`. And what it cannot put back, or deletes if it is ignored: what is
+ * `inPlace` of a new file that is staged, a folder of that name or a file where it had a folder.
  */
-export async function intentToAdd(cwd: string): Promise<string[]> {
+export async function notStashable(cwd: string): Promise<{ names: string[]; inPlace: string[] }> {
   const changed = await changedFiles(cwd, { args: ['--untracked-files=no'] });
-  return changed
+  const names = changed
     .filter(({ state, unmerged }) => state[1] === 'A' && !unmerged)
     .map(({ file }) => file);
+  const inPlace = changed
+    .filter(({ state }) => state === 'AD')
+    .flatMap(({ file }) => inPlaceOf(cwd, file) ?? []);
+  return { names, inPlace: [...new Set(inPlace)] };
 }
 
 /** The files in the index that `git ls-files -v` marks with one of these letters. */
@@ -522,10 +531,15 @@ export async function flagFiles(
   }
 }
 
-/** Whether something else is where a file that is gone was, or where a folder it was in was. */
-const isReplaced = (cwd: string, file: string) =>
-  isUsedFolder(path.join(cwd, file)) ||
-  parentsOf(file).some((name) => isFolder(path.join(cwd, name)) === false);
+/** What is a file now, or a link, where there was a folder that `file` was in. */
+function inPlaceOfFolder(cwd: string, file: string): string | undefined {
+  if (isFolder(path.join(cwd, file)) !== undefined) return undefined;
+  return parentsOf(file).find((name) => isFolder(path.join(cwd, name)) === false);
+}
+
+/** That, or the name of a file that is gone if there is a folder with files in it now. */
+const inPlaceOf = (cwd: string, file: string) =>
+  isUsedFolder(path.join(cwd, file)) ? file : inPlaceOfFolder(cwd, file);
 
 /**
  * Files with edits that git was told not to look for: with `git update-index --assume-unchanged`,
@@ -549,14 +563,14 @@ export async function hiddenEdits(cwd: string, letters = 'h'): Promise<string[]>
     return changed
       .filter(({ file }) => hidden.has(file))
       .filter(({ state: [, onDisk], file }) =>
-        onDisk === 'D' ? isReplaced(cwd, file) : onDisk !== '.',
+        onDisk === 'D' ? inPlaceOf(cwd, file) !== undefined : onDisk !== '.',
       )
       .map(({ file }) => file);
   });
 }
 
 /** The folders a file is in, from the outside in. */
-function parentsOf(file: string): string[] {
+export function parentsOf(file: string): string[] {
   const parts = file.split('/').slice(0, -1);
   return parts.map((_, depth) => parts.slice(0, depth + 1).join('/'));
 }

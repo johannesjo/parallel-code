@@ -1,11 +1,10 @@
-import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { pathToFileURL } from 'url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { archive, electronPath, printedInElectron } from './electron-test-helpers.js';
 import { removeFolder, removeFolderSync } from './remove-folder.js';
 
 const tempDirs: string[] = [];
@@ -19,28 +18,6 @@ function makeTree(): string {
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
-
-/** A small archive as Electron makes them for apps, which its own `fs` takes for a folder. */
-function archive(): Buffer {
-  const files = Buffer.from('{"files":{"a.js":{"size":4,"offset":"0"}}}'.padEnd(44));
-  const sizes = Buffer.alloc(16);
-  [4, files.length + 8, files.length + 4, files.length].forEach((n, i) =>
-    sizes.writeUInt32LE(n, 4 * i),
-  );
-  return Buffer.concat([sizes, files, Buffer.from('1+1;')]);
-}
-
-/** Electron's executable, unless it was never started here: that is what downloads it. */
-function electronPath(): string | undefined {
-  const folder = path.resolve(import.meta.dirname, '../../node_modules/electron');
-  try {
-    const name = fs.readFileSync(path.join(folder, 'path.txt'), 'utf8');
-    const file = path.join(folder, 'dist', name);
-    return fs.existsSync(file) ? file : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 describe.each(['removeFolder', 'removeFolderSync'] as const)('%s', (name) => {
   /** A folder with an app in it, read-only files and links that lead out of it. */
@@ -95,14 +72,11 @@ describe.each(['removeFolder', 'removeFolderSync'] as const)('%s', (name) => {
   const electron = electronPath();
   it.skipIf(!electron)('does so in Electron, whose own fs differs', () => {
     const { root, outside, dir } = makeCheckout();
-    const source = pathToFileURL(path.join(import.meta.dirname, 'remove-folder.ts')).href;
-    const script = `import(${JSON.stringify(source)})
-      .then((module) => module.${name}(${JSON.stringify(dir)}))
-      .then((err) => console.log(process.versions.electron ? 'in Electron:' : 'elsewhere:', String(err)))`;
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '' };
-    const said = execFileSync(electron ?? '', ['-e', script], { encoding: 'utf8', env });
+    const code = `import { ${name} } from './remove-folder.js';
+      Promise.resolve(${name}(${JSON.stringify(dir)})).then((err) =>
+        console.log(process.versions.electron ? 'in Electron:' : 'elsewhere:', String(err)));`;
 
-    expect(said).toContain('in Electron: undefined');
+    expect(printedInElectron(electron ?? '', code, makeTree())).toContain('in Electron: undefined');
     expect(fs.readdirSync(root)).toEqual([]);
     expect(fs.readdirSync(outside)).toEqual(['file']);
   });

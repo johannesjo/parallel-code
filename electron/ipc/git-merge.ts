@@ -29,10 +29,10 @@ import {
   fullRef,
   gitDirFiles,
   gitNames,
-  intentToAdd,
   leftAutostash,
   lostByStash,
   namedAutostash,
+  notStashable,
   PLAIN_CONFLICTS,
   unstashLeft,
 } from './git-undo.js';
@@ -149,22 +149,36 @@ async function uncommittedOverlap(
   return { files, overlap: files.filter((file) => changed.has(file)), porcelain };
 }
 
-/** Refuses to set changes aside where git cannot, or would delete some of them instead. */
-async function requireStashable(cwd: string): Promise<void> {
-  const named = await intentToAdd(cwd);
-  if (named.length > 0)
-    throw new Error(
-      `Stage or unstage ${fileList(named)} in ${cwd} first: the index has no more than ` +
-        `${named.length === 1 ? 'its name' : 'their names'} (git add --intent-to-add), and Git ` +
-        'cannot set your changes aside like that.',
+/**
+ * What to do first where git cannot set the changes in a checkout aside and put them back as they
+ * are, or would delete some of them.
+ */
+async function whyNotStashable(cwd: string): Promise<string | undefined> {
+  const { names, inPlace } = await notStashable(cwd);
+  if (names.length > 0)
+    return (
+      `Stage or unstage ${fileList(names)} in ${cwd} first: the index has no more than ` +
+      `${names.length === 1 ? 'its name' : 'their names'} (git add --intent-to-add), and Git ` +
+      'cannot set your changes aside like that.'
+    );
+  if (inPlace.length > 0)
+    return (
+      `Stage or move ${fileList(inPlace)} in ${cwd} first: something else is staged in ` +
+      `${inPlace.length === 1 ? 'its' : 'their'} place, and Git cannot set your changes aside ` +
+      'and put them back like that.'
     );
   const lost = await lostByStash(cwd);
-  if (lost.length === 0) return;
+  if (lost.length === 0) return undefined;
   const [their, them] = lost.length === 1 ? ['its', 'it'] : ['their', 'them'];
-  throw new Error(
+  return (
     `Commit or move ${fileList(lost)} in ${cwd} first: the last commit has something else in ` +
-      `${their} place, and Git would delete ${them} when it sets your changes aside.`,
+    `${their} place, and Git would delete ${them} when it sets your changes aside.`
   );
+}
+
+async function requireStashable(cwd: string): Promise<void> {
+  const reason = await whyNotStashable(cwd);
+  if (reason) throw new Error(reason);
 }
 
 /**
@@ -798,16 +812,15 @@ async function landCommits(landing: Landing): Promise<Landed> {
   // and so does a task with merge commits: a rebase drops them, and with
   // them any fix or conflict resolution made inside one. So does a Docker
   // task with uncommitted changes, which its rebase could not stash, and any
-  // task with what git never stashes: conflicts that are not resolved yet, new
-  // files that only have a name in the index, and those that it would delete.
+  // other whose changes git cannot stash as they are, such as conflicts that
+  // are not resolved yet.
   let rebased =
     fs.existsSync(taskWorktree) &&
     !(await hasMergeCommits(taskWorktree, base)) &&
     !(await hasUnresolvedConflicts(taskWorktree)) &&
     !(sandboxedWorktreeOf(taskWorktree)
       ? await hasTrackedChanges(taskWorktree)
-      : (await intentToAdd(taskWorktree)).length > 0 ||
-        (await lostByStash(taskWorktree)).length > 0);
+      : (await whyNotStashable(taskWorktree)) !== undefined);
   if (rebased) {
     const failed = await bringInBase(merge, taskWorktree, 'rebase', step, notes);
     // Replaying commit by commit can conflict where the branches agree

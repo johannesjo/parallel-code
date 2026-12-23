@@ -3,7 +3,6 @@
 // goes. What someone else wrote meanwhile, such as an agent, an editor or a
 // hook, stays where it is, or goes to a stash where it builds on what git wrote.
 
-import fs from 'fs';
 import path from 'path';
 import { warn as logWarn } from '../log.js';
 import { fileList } from '../shared/file-list.js';
@@ -38,6 +37,7 @@ import {
   isRebasing,
   isStaged,
   keepCommit,
+  parentsOf,
   pseudoRef,
   REBASE_DIR,
   restoreFiles,
@@ -47,6 +47,7 @@ import {
 } from './git-undo.js';
 import { hideAgain } from './hidden-edits.js';
 import { type GitProgress, noteMerge, type UnfinishedMerge } from './merge-journal.js';
+import { plainFs as fs } from './plain-fs.js';
 import { isAncestor, replayOnto } from './sandboxed-git-ops.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
@@ -335,8 +336,11 @@ async function takeOut(
   if (!isWritten)
     for (const file of await filesBegun(cwd, [tree, other], edited, ended.cutOff))
       theirs.delete(file);
-  // Edits may also be to what is in a folder that has taken the place of a file.
-  const written = [...changed.map(({ file }) => file), ...edited];
+  // Edits may also be to what is in a folder that has taken the place of a file, or be a file in
+  // place of a folder, which then comes back with all that was in it.
+  const places = new Set(edited);
+  const replaced = all.filter(({ file }) => parentsOf(file).some((name) => places.has(name)));
+  const written = [...[...changed, ...replaced].map(({ file }) => file), ...edited];
   const files = written.filter((file) => !theirs.has(file));
   await restoreFiles(cwd, files);
   // Of these, git may not have come to setting aside that they were gone.
@@ -368,11 +372,15 @@ async function takeBack(
   const gits = all.filter(isGits).map(({ file }) => file);
   const mayWrite = [...(await filesIn(cwd, [other, head])), ...replayed, ...gits];
   const written = new Set(mayWrite.filter((file) => !untracked?.includes(file)));
+  const folders = new Set([...written].flatMap(parentsOf));
+  // Git also deletes, or does not abort over, what is new and in the way of one of these.
+  const isInTheWay = (file: string) =>
+    [file, ...parentsOf(file)].some((name) => written.has(name)) || folders.has(file);
   const versions = ['HEAD', head, other, picked, autostash];
   const editedAmong = (changed: readonly ChangedFile[]) =>
     editedFiles(
       cwd,
-      changed.filter((c) => !c.submodule && (c.state !== '??' || written.has(c.file))),
+      changed.filter((c) => !c.submodule && (c.state !== '??' || isInTheWay(c.file))),
       { tree, versions },
     );
   const edited = await editedAmong(all.filter((c) => !isGits(c)));
@@ -407,8 +415,15 @@ async function takeBack(
   // All that is left is someone's. A filter may have taken its time by now, so it is looked for
   // last thing. With `core.ignoreStat`, git also hides what it has written itself.
   const hidden = await filesUnlike(cwd, [...versions, tree], await hiddenEdits(cwd));
-  const others = await save([...(await editedAmong(await changedFiles(cwd))), ...hidden]);
+  const left = await changedFiles(cwd);
+  const late = await editedAmong(left);
+  const others = await save([...late, ...hidden]);
   try {
+    const tracked = new Set(left.filter(({ state }) => state !== '??').map(({ file }) => file));
+    await restoreFiles(
+      cwd,
+      late.filter((file) => !tracked.has(file)),
+    );
     add(await abortRebase(cwd));
   } finally {
     if (others) add(await unstash(cwd, others));

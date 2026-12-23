@@ -195,16 +195,17 @@ export async function returnFromBase(
     .filter(({ file, state }) => state !== '??' || gits.has(file) || inTheWay(file))
     .filter(({ submodule }) => !submodule)
     .map(({ file }) => file);
-  // Git has also deleted some, and a conflict leaves others as they are on the base.
   const others = files.filter((file) => !gits.has(file));
-  const edited = autostash ? await filesUnlike(cwd, [other], others) : others;
+  const unlike = await filesUnlike(cwd, [other], others);
+  // Git has also deleted some, and a conflict leaves others as they are on the base.
+  const edited = autostash ? unlike : [...new Set([...others, ...unlike])];
   if (edited.length > 0) {
     const { sha, note } = await saveEdits(merge, progress, edited);
     const own = new Set(autostash ? await filesOfStash(cwd, autostash) : []);
     if (edited.some((file) => own.has(file))) notes.push(note);
     else noteMerge(merge, { progress: { ...progress, autostash: sha } });
   }
-  await restoreFiles(cwd, files);
+  await restoreFiles(cwd, [...files, ...edited]);
   await switchTo(cwd, beganOn(progress), { hooks: false });
   return true;
 }

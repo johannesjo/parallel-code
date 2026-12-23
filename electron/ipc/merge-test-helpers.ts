@@ -28,6 +28,9 @@ export const read = (file: string): string | undefined => {
   }
 };
 
+/** A message with folders as git lists them, which on Windows is with other slashes. */
+export const withGitPaths = (message: string) => message.replace(/\\/g, '/');
+
 export interface TestRepo {
   root: string;
   worktree: string;

@@ -1,11 +1,8 @@
 // Deletes folders that agents, package managers and builds write into. In Electron, `fs.rmSync`
 // follows junctions on Windows, and `fs.promises.rm` fails where there is an `.asar` file.
 
-import fs from 'fs';
 import path from 'path';
-
-/** Node's own `fs`. Electron's takes an `.asar` file for a folder, and then cannot delete it. */
-const plainFs = (process.getBuiltinModule('original-fs') as typeof fs | undefined) ?? fs;
+import { plainFs } from './plain-fs.js';
 
 /**
  * Deletes a folder, and just the links in it, not what they lead to. Tries again for a while: what
