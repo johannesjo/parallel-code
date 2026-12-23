@@ -28,10 +28,12 @@ export async function removeFolder(dir: string): Promise<unknown> {
 }
 
 /** `removeFolder` for when there is no waiting. Throws where it cannot delete something. */
-export function removeFolderSync(dir: string): void {
+export function removeFolderSync(dir: string | Buffer): void {
   const stat = plainFs.lstatSync(dir, { throwIfNoEntry: false });
   if (!stat) return;
   if (!stat.isDirectory()) return plainFs.unlinkSync(dir);
-  for (const name of plainFs.readdirSync(dir)) removeFolderSync(path.join(dir, name));
+  // As bytes: Linux takes names that are not UTF-8, and no string leads to them.
+  for (const name of plainFs.readdirSync(dir, 'buffer'))
+    removeFolderSync(Buffer.concat([Buffer.from(dir), Buffer.from(path.sep), name]));
   plainFs.rmdirSync(dir);
 }

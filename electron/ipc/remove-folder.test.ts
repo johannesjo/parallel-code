@@ -52,6 +52,12 @@ describe.each(['removeFolder', 'removeFolderSync'] as const)('%s', (name) => {
     fs.mkdirSync(resources, { recursive: true });
     fs.writeFileSync(path.join(resources, 'default_app.asar'), archive());
     fs.writeFileSync(path.join(dir, 'read-only'), 'x', { mode: 0o444 });
+    // Names that are not UTF-8, as in an old archive. Only Linux takes them as they are.
+    if (process.platform === 'linux') {
+      const folder = Buffer.concat([Buffer.from(dir), Buffer.from('/caf\xe9', 'latin1')]);
+      fs.mkdirSync(folder);
+      fs.writeFileSync(Buffer.concat([folder, Buffer.from('/men\xfc.txt', 'latin1')]), 'x');
+    }
     fs.symlinkSync(outside, path.join(dir, 'node_modules', 'linked'), 'junction');
     fs.symlinkSync(path.join(root, 'nothing'), path.join(dir, 'dangling'), 'junction');
     return { root, outside, dir };
