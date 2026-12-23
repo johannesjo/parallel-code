@@ -537,9 +537,8 @@ export function mergeTask(
     const targetWorktree =
       mergeWorktreePath ?? (await getBranchWorktreePath(projectRoot, mainBranch))?.path;
     const root = targetWorktree ?? projectRoot;
-    await hold(root);
 
-    const { merge, notes } = await beginMerge(root, branchName, mainBranch);
+    const { merge, notes } = await beginMerge(root, branchName, mainBranch, hold);
     const landing: Landing = { merge, projectRoot, taskWorktree, env, step: { signal }, notes };
     const mergedHead = await inOperation(merge.id, async () => {
       let landed: Landed;
@@ -812,7 +811,7 @@ function syncWithBase(
   ifMerged: 'refuse' | 'merge' = 'refuse',
 ): Promise<string | undefined> {
   const cancellable = { folder: worktreePath, message: UPDATE_CANCELLED };
-  return gitOperation(worktreePath, cancellable, async (signal) => {
+  return gitOperation(worktreePath, cancellable, async (signal, hold) => {
     const mainBranch = baseBranch ?? (await detectMainBranch(worktreePath));
     let operation = requested;
     if (operation === 'rebase' && (await hasMergeCommits(worktreePath, mainBranch))) {
@@ -822,7 +821,7 @@ function syncWithBase(
         );
       operation = 'merge';
     }
-    const { update, notes } = await beginUpdate(worktreePath, mainBranch);
+    const { update, notes } = await beginUpdate(worktreePath, mainBranch, hold);
     const failed = await inOperation(update.id, () =>
       bringInBase(update, worktreePath, operation, { signal }, notes),
     ).finally(() => settleMerge(update));

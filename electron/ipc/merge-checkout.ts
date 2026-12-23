@@ -42,6 +42,7 @@ import {
   unfinishedMergesIn,
 } from './merge-journal.js';
 import { settleProgress } from './merge-undo.js';
+import type { HoldCheckout } from './repo-lock.js';
 
 // --- Branch ---
 
@@ -124,10 +125,10 @@ export async function switchTo(
  * What an earlier merge could not put back, such as a board it could not
  * write, goes back before the next one. Resolves to what became of it.
  */
-async function finishEarlier(folder: string): Promise<string[]> {
+async function finishEarlier(folder: string, hold: HoldCheckout): Promise<string[]> {
   const outcomes: string[] = [];
   for (const merge of unfinishedMergesIn(folder)) {
-    const outcome = await inOperation(merge.id, () => recoverMerge(merge));
+    const outcome = await inOperation(merge.id, () => recoverMerge(merge, hold));
     if (outcome) outcomes.push(outcome);
   }
   if (unfinishedMergesIn(folder).length > 0)
@@ -146,8 +147,10 @@ export async function beginMerge(
   root: string,
   branch: string,
   base: string,
+  hold: HoldCheckout,
 ): Promise<{ merge: UnfinishedMerge; notes: string[] }> {
-  const notes = await finishEarlier(root);
+  await hold(root);
+  const notes = await finishEarlier(root, hold);
   const repo = await detectRepoLockKey(root);
   const merge = newMerge({ kind: 'merge', root, repo, branch, base });
   takeBoard(merge);
@@ -158,8 +161,9 @@ export async function beginMerge(
 export async function beginUpdate(
   worktree: string,
   base: string,
+  hold: HoldCheckout,
 ): Promise<{ update: UnfinishedMerge; notes: string[] }> {
-  const notes = await finishEarlier(worktree);
+  const notes = await finishEarlier(worktree, hold);
   const branch = describeTarget((await checkoutArgsForHead(worktree)) ?? ['HEAD']);
   const repo = await detectRepoLockKey(worktree);
   return { update: newMerge({ kind: 'update', root: worktree, repo, branch, base }), notes };
@@ -322,7 +326,7 @@ function hasEdits(cwd: string): Promise<boolean> {
  * is missing: a project may be on a drive that is not connected, so its record
  * waits for the next start. The caller holds the repository's lock.
  */
-async function recoverMerge(merge: UnfinishedMerge): Promise<string | null> {
+async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise<string | null> {
   const { kind, root, repo, branch, base, returnTo, stash, board, progress } = merge;
   if (!fs.existsSync(root)) {
     // Its project is there, so the worktree has been removed.
@@ -338,6 +342,7 @@ async function recoverMerge(merge: UnfinishedMerge): Promise<string | null> {
     );
   }
   if (merge.ended) return (await putBack(merge)).join(' ') || null;
+  if (progress) await hold(progress.cwd);
   const notes: string[] = [];
   let landed = false;
   try {
@@ -379,8 +384,8 @@ async function recoverMerge(merge: UnfinishedMerge): Promise<string | null> {
 export async function recoverMerges(merges: UnfinishedMerge[]): Promise<string[]> {
   const outcomes = await Promise.all(
     merges.map((merge) =>
-      gitOperation(merge.root, null, async () =>
-        isUnfinished(merge) ? inOperation(merge.id, () => recoverMerge(merge)) : null,
+      gitOperation(merge.root, null, async (_signal, hold) =>
+        isUnfinished(merge) ? inOperation(merge.id, () => recoverMerge(merge, hold)) : null,
       ).catch((err: unknown) => {
         if (err instanceof GitStoppedError) return null;
         throw err;

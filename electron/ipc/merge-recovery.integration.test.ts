@@ -9,6 +9,8 @@ import path from 'path';
 import { operationSetting } from './git-exec.js';
 import { recoverMerges } from './merge-checkout.js';
 import { newMerge, noteMerge } from './merge-journal.js';
+import { noteProgress } from './merge-undo.js';
+import { withCheckoutLock } from './repo-lock.js';
 import {
   BRANCH,
   createRepo,
@@ -647,3 +649,32 @@ it('stops a git that has outlived the app', async () => {
   expect(await recoverMerges([merge])).toEqual([`“${BRANCH}” was not merged into main.`]);
   await ended;
 });
+
+// The filter is a shell script.
+it.skipIf(process.platform === 'win32')(
+  'keeps edits out of the worktree in which it undoes a rebase',
+  async () => {
+    const repo = createRepo(base, 'conflict');
+    const merge = newMerge({
+      kind: 'merge',
+      root: repo.root,
+      repo: path.join(repo.root, '.git'),
+      branch: BRANCH,
+      base: 'main',
+    });
+    await noteProgress(merge, 'rebase', repo.worktree, 'main', { prepares: true });
+    expect(() => git(repo.worktree, 'rebase', '--autostash', 'main')).toThrow();
+    hangingFilter(repo, 'README.md', repo.worktree);
+
+    const recovering = recoverMerges([merge]);
+    const pid = await hookRuns(repo);
+    const edit = vi.fn();
+    const editing = withCheckoutLock(repo.worktree, edit);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(edit).not.toHaveBeenCalled();
+    process.kill(pid);
+    expect(await recovering).toEqual([`“${BRANCH}” was not merged into main.`]);
+    await editing;
+    expect(edit).toHaveBeenCalledOnce();
+  },
+);
