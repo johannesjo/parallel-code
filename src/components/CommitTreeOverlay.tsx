@@ -88,6 +88,7 @@ export function CommitTreeOverlay(props: CommitTreeOverlayProps) {
     <>
       <button
         ref={(el) => (btn = el)}
+        class="commit-tree-button"
         title="Commit tree"
         aria-haspopup="true"
         aria-expanded={open()}
