@@ -9,7 +9,7 @@ import os from 'os';
 import path from 'path';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { errMessage, warn as logWarn } from '../log.js';
-import { exec, gitErrorText, MAX_BUFFER, NO_HOOKS } from './git-exec.js';
+import { exec, gitErrorText, MAX_BUFFER, NO_HOOKS, runGit } from './git-exec.js';
 import { duplicatesCards, mergeAppBoardEdits } from './kanban-board-merge.js';
 import { holdBoard, KANBAN_FILE, readBoardBytes, releaseBoard } from './kanban.js';
 import { noteMerge, type UnfinishedMerge } from './merge-journal.js';
@@ -51,7 +51,7 @@ async function committedBoard(root: string): Promise<string> {
     opts,
   );
   if (!entry.trim()) return '';
-  const { stdout } = await exec('git', ['cat-file', '--filters', `HEAD:${KANBAN_FILE}`], opts);
+  const { stdout } = await runGit(['cat-file', '--filters', `HEAD:${KANBAN_FILE}`], opts);
   return stdout;
 }
 
@@ -80,7 +80,11 @@ export function takeBoard(merge: UnfinishedMerge): void {
  * untracked), so the merge, its checkout and any recovery run on a clean tree
  * and can never touch them.
  */
-export async function setBoardAside(merge: UnfinishedMerge, porcelain: string): Promise<void> {
+export async function setBoardAside(
+  merge: UnfinishedMerge,
+  porcelain: string,
+  signal?: AbortSignal,
+): Promise<void> {
   const { root } = merge;
   const target = path.join(root, KANBAN_FILE);
   const line = porcelain.split('\n').find(isUnstagedKanbanLine);
@@ -96,7 +100,7 @@ export async function setBoardAside(merge: UnfinishedMerge, porcelain: string): 
   takeBoard(merge);
   if (line.startsWith('??')) await fs.promises.unlink(target);
   // Without hooks: git reports a failed post-checkout hook as a failed checkout.
-  else await exec('git', [...NO_HOOKS, 'checkout', '--', KANBAN_FILE], { cwd: root });
+  else await runGit([...NO_HOOKS, 'checkout', '--', KANBAN_FILE], { cwd: root, signal });
 }
 
 interface BoardSides {

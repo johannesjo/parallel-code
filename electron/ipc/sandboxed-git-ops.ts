@@ -27,14 +27,14 @@ const PATHS_PER_CALL = 100;
 export async function stageAll(
   worktreePath: string,
   pathspecs: readonly string[] = [],
+  { signal }: GitStep = {},
 ): Promise<void> {
   const tail = pathspecs.length ? ['--', ...pathspecs] : [];
   if (!sandboxedWorktreeOf(worktreePath)) {
-    await exec('git', ['add', '-A', ...tail], { cwd: worktreePath });
+    await runGit(['add', '-A', ...tail], { cwd: worktreePath, signal });
     return;
   }
-  const { stdout } = await exec(
-    'git',
+  const { stdout } = await runGit(
     [
       'status',
       '--porcelain=v1',
@@ -44,7 +44,7 @@ export async function stageAll(
       '--ignore-submodules=dirty',
       ...tail,
     ],
-    { cwd: worktreePath, maxBuffer: MAX_OUTPUT },
+    { cwd: worktreePath, maxBuffer: MAX_OUTPUT, signal },
   );
   // `XY path` entries; an untracked repository is listed as `path/`.
   const paths = stdout
@@ -52,10 +52,9 @@ export async function stageAll(
     .filter((entry) => entry.length > 3 && !entry.endsWith('/'))
     .map((entry) => entry.slice(3));
   for (let i = 0; i < paths.length; i += PATHS_PER_CALL) {
-    await exec(
-      'git',
+    await runGit(
       ['update-index', '--add', '--remove', '--', ...paths.slice(i, i + PATHS_PER_CALL)],
-      { cwd: worktreePath },
+      { cwd: worktreePath, signal },
     );
   }
 }
@@ -161,7 +160,7 @@ export async function mergeWithoutStash(
     if (merged.kind === 'conflicts') throw new MergeConflictsError(merged.files);
     if (merged.kind === 'unknown') throw new Error(`git merge-tree failed: ${merged.reason}`);
     if (mode === 'squash') {
-      await updateCheckout(cwd, head, merged.tree);
+      await updateCheckout(cwd, head, merged.tree, step);
       return;
     }
     const [branch, sign] = await Promise.all([currentBranch(cwd), signsCommits(cwd)]);
@@ -169,7 +168,7 @@ export async function mergeWithoutStash(
     const options = { sign, env, ...step };
     target = await commitTree(cwd, merged.tree, [head, theirsId], message, options);
   }
-  await moveHead(cwd, head, target, `merge ${theirs}`);
+  await moveHead(cwd, head, target, `merge ${theirs}`, step);
 }
 
 /**
@@ -177,13 +176,18 @@ export async function mergeWithoutStash(
  * moves them: uncommitted changes to files the move leaves alone stay, and git
  * changes nothing when it would touch one.
  */
-async function updateCheckout(cwd: string, from: string, to: string): Promise<void> {
+async function updateCheckout(
+  cwd: string,
+  from: string,
+  to: string,
+  { signal }: GitStep = {},
+): Promise<void> {
   // As git does first: a file whose timestamp changed but not its content
   // would read as changed, and stop the move.
-  await exec('git', ['update-index', '-q', '--ignore-submodules', '--refresh'], { cwd }).catch(
+  await runGit(['update-index', '-q', '--ignore-submodules', '--refresh'], { cwd, signal }).catch(
     () => undefined,
   );
-  await exec('git', ['read-tree', '-m', '-u', from, to], { cwd });
+  await runGit(['read-tree', '-m', '-u', from, to], { cwd, signal });
 }
 
 /**
@@ -191,15 +195,21 @@ async function updateCheckout(cwd: string, from: string, to: string): Promise<vo
  * `updateCheckout`), and records `head` in ORIG_HEAD for undoing the move, as
  * `git merge` and `git rebase` do.
  */
-async function moveHead(cwd: string, head: string, target: string, reflog: string): Promise<void> {
-  await updateCheckout(cwd, head, target);
+async function moveHead(
+  cwd: string,
+  head: string,
+  target: string,
+  reflog: string,
+  step: GitStep,
+): Promise<void> {
+  await updateCheckout(cwd, head, target, step);
   try {
     await exec('git', ['update-ref', '-m', reflog, 'HEAD', target, head], { cwd });
   } catch (err) {
     // HEAD moved meanwhile, or its branch is locked: put the files back where
     // HEAD is now.
     const now = (await resolveCommit(cwd, 'HEAD')) ?? head;
-    await exec('git', ['read-tree', '-m', '-u', target, now], { cwd }).catch((undo: unknown) =>
+    await updateCheckout(cwd, target, now).catch((undo: unknown) =>
       logWarn('git', 'Could not put the files back after HEAD did not move', {
         error: errMessage(undo),
       }),
@@ -395,5 +405,5 @@ export async function rebaseWithoutTodo(
     tip = await commitTree(cwd, tree, [tip], message, { sign, env, ...step });
     tipTree = tree;
   }
-  await moveHead(cwd, head, tip, `rebase onto ${onto}`);
+  await moveHead(cwd, head, tip, `rebase onto ${onto}`, step);
 }

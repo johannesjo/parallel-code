@@ -18,6 +18,7 @@ vi.mock('../mcp/atomic.js', async (original) => {
 });
 
 import { mergeTask } from './git.js';
+import { gitOperationsRunning } from './git-operations.js';
 import { readKanbanBoard, writeKanbanBoard } from './kanban.js';
 import { recoverMerges, reopenMerges } from './merge-checkout.js';
 import {
@@ -152,19 +153,24 @@ describe('when the disk is full', () => {
       `An earlier merge in ${repo.root} could not put everything back yet.`,
     );
     full.for = undefined;
-    const { warning } = await merge(repo);
-    expect(warning).toContain(`Your branch and uncommitted changes in ${repo.root} are back`);
+    expect(await merge(repo)).not.toHaveProperty('warning');
     expect(git(repo.root, 'show', 'main:more.txt')).toBe('more');
     expect(onDisk(repo)).toBe(ONE_MORE);
     expect(fs.existsSync(journal)).toBe(false);
   });
 
-  it('puts the board back at the next start', async () => {
+  it('puts the board back at the next start that can', async () => {
     const repo = await unwritten();
+    const [outcome] = await recoverMerges(reopenMerges(journal));
+    // The merge itself had landed, and says so no more.
+    expect(outcome).toMatch(/^KANBAN\.md in .+ could not be written: no space left on device\./);
     full.for = undefined;
     const interrupted = reopenMerges(journal);
     expect(readKanbanBoard(repo.root)).toBe(ONE_MORE);
-    expect(await recoverMerges(interrupted)).toHaveLength(1);
+    const recovering = recoverMerges(interrupted);
+    // Quitting the app waits for it.
+    expect(gitOperationsRunning()).toBe(true);
+    expect(await recovering).toEqual([]);
     expect(onDisk(repo)).toBe(ONE_MORE);
     expect(readKanbanBoard(repo.root)).toBe(ONE_MORE);
     expect(fs.existsSync(journal)).toBe(false);

@@ -157,7 +157,7 @@ function reportOrphanedWorktrees(savedState: string | null): void {
   }
 }
 
-/** Puts back what a merge had set aside when the app stopped in the middle of it. Runs before
+/** Puts back what a merge had set aside when the app stopped before it could. Runs before
  *  the window exists: the board is read from the journal until then, and every IPC handler
  *  waits behind this for the login shell's environment. Resolves to what became of each. */
 function putBackInterruptedMerges(): Promise<string[]> {
@@ -177,7 +177,7 @@ async function reportStart(
   await dialog.showMessageBox(win, {
     type: 'info',
     title: 'Parallel Code',
-    message: 'Parallel Code stopped in the middle of a merge',
+    message: 'An earlier merge was left unfinished',
     detail: outcomes.join('\n\n'),
     buttons: ['OK'],
   });

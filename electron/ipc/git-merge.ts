@@ -7,35 +7,34 @@ import { unquoteGitPath } from '../shared/git-quoted-path.js';
 import fs from 'fs';
 import path from 'path';
 import type { Notify } from './notify.js';
-import { debug as logDebug, errMessage } from '../log.js';
+import { debug as logDebug, errMessage, warn as logWarn } from '../log.js';
 import { keepsCommitTimes, taskCommitTimeEnv } from './commit-times.js';
 import {
   exec,
   gitErrorText,
   type GitStep,
   GitStoppedError,
+  inOperation,
   MAX_BUFFER,
   runGit,
   spawnGit,
 } from './git-exec.js';
 import { mergeTrees } from './git-merge-tree.js';
 import { gitOperation } from './git-operations.js';
-import { endOperation, gitDirFiles, gitNames, stagedTree, takeBack } from './git-undo.js';
+import { gitDirFiles, gitNames } from './git-undo.js';
 import { fileList } from '../shared/file-list.js';
 import { boardIsFile, isUnstagedKanbanLine } from './merge-board.js';
 import {
   beginMerge,
   beginUpdate,
   checkoutArgsForHead,
-  hasLanded,
-  noteAutostash,
-  noteProgress,
+  moveCheckout,
   putBack,
   setAside,
-  switchTo,
-  writtenFiles,
+  switchToBase,
 } from './merge-checkout.js';
 import { settleMerge, type UnfinishedMerge } from './merge-journal.js';
+import { noteProgress, settleProgress } from './merge-undo.js';
 import {
   isAncestor,
   MergeConflictsError,
@@ -51,7 +50,7 @@ import {
   getCurrentBranchName,
   invalidateDiffBaseCache,
 } from './git-diff-base.js';
-import { getBranchWorktreePath, withRepoLock } from './git-worktree.js';
+import { getBranchWorktreePath } from './git-worktree.js';
 import { unmergedWork } from './unmerged-work.js';
 import { utf8Text } from './utf8-text.js';
 import {
@@ -171,20 +170,6 @@ async function requireNoOperation(cwd: string): Promise<void> {
 /** Whether `git status --porcelain` lists unresolved conflicts, which git refuses to stash. */
 function hasUnresolvedConflicts(porcelain: string): boolean {
   return /^(?:DD|AU|UD|UA|DU|AA|UU) /m.test(porcelain);
-}
-
-/**
- * Takes a squash that was not committed back out of `root`; `squashed` is the tree it staged.
- * `reset --hard` would also wipe what an agent or an editor wrote to other files meanwhile, and
- * a commit hook can run for minutes before it refuses.
- */
-async function undoSquash(root: string, squashed: string): Promise<void> {
-  const takeOut = (tree: string) =>
-    exec('git', ['read-tree', '--reset', '-u', tree, 'HEAD'], { cwd: root });
-  // git refuses when the hook staged other versions of these files; the index then has them.
-  await takeOut(squashed).catch(async () => takeOut(await stagedTree(root)));
-  // Drops the message prepared for the squash, or the next commit there would open with it.
-  await exec('git', ['reset', '--soft', 'HEAD'], { cwd: root });
 }
 
 /** A git read in a checkout: its trimmed output, or undefined when it fails. */
@@ -554,32 +539,34 @@ export function mergeTask(
     const root = targetWorktree ?? projectRoot;
 
     const { merge, notes } = await beginMerge(root, branchName, mainBranch);
-    const step: GitStep = { signal, operation: merge.id };
-    const landing: Landing = { merge, projectRoot, taskWorktree, env, step, notes };
-    let landed: Landed;
-    try {
-      const { files, porcelain } = await requireMergeable(
-        root,
-        mainBranch,
-        branchName,
-        allowDirtyTarget,
-      );
-      if (signal.aborted) throw new GitStoppedError('cancelled');
-      const returnTo = targetWorktree ? undefined : await checkoutArgsForHead(root);
-      await setAside(merge, { porcelain, changes: files.length > 0, returnTo });
-      if (!targetWorktree) await switchTo(root, [mainBranch], { ...step, keep: files });
-      landed = await (squash ? landSquashed(landing, message) : landCommits(landing));
-    } catch (e) {
-      const stopped = signal.aborted || e instanceof GitStoppedError;
-      notes.push(...(await putBack(merge, stopped ? { hooks: false } : step)));
-      // The reason alone would leave the user unaware of what is not back in place.
-      if (signal.aborted) throw new Error([MERGE_CANCELLED, ...notes].join(' '));
-      throw notes.length > 0 ? new Error([errMessage(e), ...notes].join(' ')) : e;
-    }
-    invalidateDiffBaseCache();
-    const { mergedHead, stopped } = landed;
-    if (stopped?.reason === 'timed out') notes.push(LATE_HOOK_STOPPED);
-    notes.push(...(await putBack(merge, stopped ? { hooks: false } : step)));
+    const landing: Landing = { merge, projectRoot, taskWorktree, env, step: { signal }, notes };
+    const mergedHead = await inOperation(merge.id, async () => {
+      let landed: Landed;
+      try {
+        const { files, porcelain } = await requireMergeable(
+          root,
+          mainBranch,
+          branchName,
+          allowDirtyTarget,
+        );
+        if (signal.aborted) throw new GitStoppedError('cancelled');
+        const returnTo = targetWorktree ? undefined : await checkoutArgsForHead(root);
+        await setAside(merge, { porcelain, changes: files.length > 0, returnTo, signal });
+        if (!targetWorktree) await switchToBase(merge, signal);
+        landed = await (squash ? landSquashed(landing, message) : landCommits(landing));
+      } catch (e) {
+        const stopped = signal.aborted || e instanceof GitStoppedError;
+        notes.push(...(await putBack(merge, stopped ? { hooks: false } : { signal })));
+        // The reason alone would leave the user unaware of what is not back in place.
+        if (signal.aborted) throw new Error([MERGE_CANCELLED, ...notes].join(' '));
+        throw notes.length > 0 ? new Error([errMessage(e), ...notes].join(' ')) : e;
+      }
+      invalidateDiffBaseCache();
+      const { stopped } = landed;
+      if (stopped?.reason === 'timed out') notes.push(LATE_HOOK_STOPPED);
+      notes.push(...(await putBack(merge, stopped ? { hooks: false } : { signal })));
+      return landed.mergedHead;
+    });
 
     let kept = cleanup
       ? await unmergedWork({ projectRoot, branchName, worktreePath: taskWorktree, mergedHead })
@@ -621,14 +608,37 @@ interface Landed {
 
 const LATE_HOOK_STOPPED = 'A hook that runs afterwards did not finish in time and was stopped.';
 
+/**
+ * What a git command that failed has come to: it is undone, unless it was done
+ * and only its last hook was stopped. `conflicts` are what stopped it. Never
+ * rejects: the failure is what the user has to hear.
+ */
+async function settle(
+  merge: UnfinishedMerge,
+  notes: string[],
+  error: unknown,
+): Promise<{ landed: boolean; conflicts: string[] }> {
+  const { kind, cwd } = merge.progress ?? { kind: 'merge', cwd: merge.root };
+  const conflicts = error instanceof MergeConflictsError ? error.files : await conflictedFiles(cwd);
+  try {
+    return { landed: await settleProgress(merge, notes), conflicts };
+  } catch (err) {
+    logWarn('git', `could not undo a ${kind}`, { cwd, err: gitErrorText(err) });
+    notes.push(
+      `The ${kind} is still unfinished in ${cwd}: undoing it failed (${gitErrorText(err)}).`,
+    );
+    return { landed: false, conflicts };
+  }
+}
+
 /** Notes the merge as begun. Resolves to the task's commit it takes in. */
-async function beginLanding({ merge, projectRoot }: Landing): Promise<string> {
+async function beginLanding({ merge, projectRoot }: Landing, subject?: string): Promise<string> {
   // Read just before the merge, so that whatever the branch gains later counts as left out.
   const { stdout } = await exec('git', ['rev-parse', '--verify', `refs/heads/${merge.branch}`], {
     cwd: projectRoot,
   });
   const taskHead = stdout.trim();
-  await noteProgress(merge, 'merge', merge.root, taskHead);
+  await noteProgress(merge, 'merge', merge.root, taskHead, { subject });
   return taskHead;
 }
 
@@ -647,19 +657,13 @@ async function mergeInto(
   await runGit(args, { cwd: root, ...options });
 }
 
-/** Takes a merge that failed back out of the checkout, and words the failure. */
-async function undoneMerge(
-  { merge, notes }: Landing,
+/** Words the failure of a merge that is undone. */
+async function mergeError(
+  { root, base, branch }: UnfinishedMerge,
   operation: 'Merge' | 'Squash merge',
+  conflicts: string[],
   e: unknown,
 ): Promise<Error> {
-  const { root, branch, base } = merge;
-  const conflicts = e instanceof MergeConflictsError ? e.files : await conflictedFiles(root);
-  // mergeWithoutStash changes nothing when it fails, but a squash can fail after it.
-  if (operation === 'Squash merge' || !sandboxedWorktreeOf(root)) {
-    const left = await takeBack(root, 'merge', e, () => writtenFiles(merge));
-    if (left) notes.push(left);
-  }
   const sources = await conflictSourcesNote(root, { mainBranch: base, branch }, conflicts);
   return mergeFailure(operation, conflicts, e, sources);
 }
@@ -668,33 +672,33 @@ async function undoneMerge(
 async function landSquashed(landing: Landing, message: string | null): Promise<Landed> {
   const { merge, env, step, notes } = landing;
   const { root, branch, base } = merge;
+  const msg = message ?? 'Squash merge';
   let mergedHead: string;
-  let squashed: string;
   try {
     const start = await taskStartAhead(root, base, branch);
     if (start) {
       await noteProgress(merge, 'merge', root, start, { prepares: true });
       await mergeInto(root, start, 'ff-only', step);
     }
-    mergedHead = await beginLanding(landing);
+    mergedHead = await beginLanding(landing, msg.trim().split('\n')[0].trimEnd());
     await mergeInto(root, branch, 'squash', step);
-    squashed = await stagedTree(root);
   } catch (e) {
-    throw await undoneMerge(landing, 'Squash merge', e);
+    const { conflicts } = await settle(merge, notes, e);
+    throw await mergeError(merge, 'Squash merge', conflicts, e);
   }
   try {
-    const msg = message ?? 'Squash merge';
     await runGit(['commit', `--message=${msg}`], { cwd: root, env, ...step });
   } catch (e) {
-    if (e instanceof GitStoppedError && (await hasLanded(merge))) return { mergedHead, stopped: e };
-    await undoSquash(root, squashed).catch((undoErr: unknown) =>
-      notes.push(
-        `The squashed changes are still staged in ${root}: taking them out failed (${gitErrorText(undoErr)}).`,
-      ),
-    );
-    throw mergeFailure('Commit', [], e);
+    const { landed } = await settle(merge, notes, e);
+    if (!landed) throw mergeFailure('Commit', [], e);
+    return { mergedHead, stopped: stoppedLate(e) };
   }
   return { mergedHead };
+}
+
+/** Why the last hook of a merge that is in did not finish. */
+function stoppedLate(e: unknown): GitStoppedError | undefined {
+  return e instanceof GitStoppedError ? e : undefined;
 }
 
 /** Lands the task's own commits. */
@@ -725,11 +729,9 @@ async function landCommits(landing: Landing): Promise<Landed> {
     if (rebased) await mergeInto(root, branch, 'ff-only', step);
     else await mergeInto(root, branch, 'merge', { env, ...step });
   } catch (e) {
-    if (!(e instanceof GitStoppedError && (await hasLanded(merge))))
-      throw await undoneMerge(landing, 'Merge', e);
-    const left = await endOperation(root, 'merge', `refs/heads/${base}`);
-    if (left) notes.push(left);
-    return { mergedHead, stopped: e };
+    const { landed, conflicts } = await settle(merge, notes, e);
+    if (!landed) throw await mergeError(merge, 'Merge', conflicts, e);
+    return { mergedHead, stopped: stoppedLate(e) };
   }
   return { mergedHead };
 }
@@ -819,12 +821,10 @@ function syncWithBase(
         );
       operation = 'merge';
     }
-    const update = await beginUpdate(worktreePath, mainBranch);
-    const notes: string[] = [];
-    const step = { signal, operation: update.id };
-    const failed = await bringInBase(update, worktreePath, operation, step, notes).finally(() =>
-      settleMerge(update),
-    );
+    const { update, notes } = await beginUpdate(worktreePath, mainBranch);
+    const failed = await inOperation(update.id, () =>
+      bringInBase(update, worktreePath, operation, { signal }, notes),
+    ).finally(() => settleMerge(update));
     if (!failed) return notes.join(' ') || undefined;
     if (signal.aborted) throw new Error([UPDATE_CANCELLED, ...notes].join(' '));
     const label = operation === 'merge' ? 'Merge' : 'Rebase';
@@ -888,6 +888,7 @@ async function bringInBase(
   notes: string[],
 ): Promise<{ conflicts: string[]; error: unknown } | null> {
   const mainBranch = merge.base;
+  const sandboxed = sandboxedWorktreeOf(worktreePath) !== null;
   // Otherwise the autostash would come back with conflict markers in them.
   const { overlap, porcelain } = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch);
   if (overlap.length)
@@ -895,69 +896,68 @@ async function bringInBase(
       `Commit or stash your changes to ${fileList(overlap)} first: ${mainBranch} changed them too.`,
     );
   await requireNoOperation(worktreePath);
-  const progress = await noteProgress(merge, operation, worktreePath, mainBranch, {
+  if (sandboxed && operation === 'rebase') requireCleanForRebase(porcelain, mainBranch);
+  await noteProgress(merge, operation, worktreePath, mainBranch, {
     prepares: merge.kind === 'merge',
   });
-  if (sandboxedWorktreeOf(worktreePath)) {
-    return bringInBaseWithoutStash(worktreePath, mainBranch, operation, porcelain, step);
-  }
-  const merging = operation === 'merge';
-  const env = merging ? await taskCommitTimeEnv(worktreePath, 'HEAD', mainBranch) : undefined;
-  // With this option git re-creates the commits even when the branch is up to
-  // date, which would give commits that are already pushed new ids.
-  const keepTimes =
-    !merging && (await keepsCommitTimes()) && !(await isAncestor(worktreePath, mainBranch, 'HEAD'));
-  // --merge also where rebase.backend says otherwise: that ignores the option, and
-  // git could not undo a rebase that was stopped while it applies the commits.
-  const args = merging
-    ? ['merge', '--no-edit', '--autostash', mainBranch]
-    : [
-        ...['rebase', '--merge', '--autostash'],
-        ...(keepTimes ? ['--committer-date-is-author-date'] : []),
-        mainBranch,
-      ];
+  const bringIn = sandboxed ? bringInWithoutStash : bringInWithStash;
   try {
-    await runGit(args, { cwd: worktreePath, env, ...step });
-  } catch (e) {
-    const landed = e instanceof GitStoppedError && (await hasLanded(merge));
-    const conflicts = landed ? [] : await conflictedFiles(worktreePath);
-    // Either way what git had stashed comes back.
-    await noteAutostash(merge, progress);
-    const left = landed
-      ? await endOperation(worktreePath, operation, progress.ref)
-      : await takeBack(worktreePath, operation, e, () => writtenFiles(merge));
-    if (landed && e.reason === 'timed out') notes.push(LATE_HOOK_STOPPED);
-    if (left) notes.push(left);
-    if (!landed) return { conflicts, error: e };
+    await bringIn(worktreePath, mainBranch, operation, step);
+  } catch (error) {
+    const { landed, conflicts } = await settle(merge, notes, error);
+    if (!landed) return { conflicts, error };
+    if (stoppedLate(error)?.reason === 'timed out') notes.push(LATE_HOOK_STOPPED);
   }
   invalidateDiffBaseCache();
   return null;
 }
 
-/**
- * `bringInBase` in a worktree a Docker agent could write, where git
- * must neither stash nor run `git rebase` (see sandboxed-git-ops.ts). Either
- * way the result is made from the commits and changes nothing on failure. A
- * merge leaves uncommitted changes in place, which the overlap check lets it;
- * a rebase needs a clean checkout, so it asks for one.
- */
-async function bringInBaseWithoutStash(
+/** Has git stash uncommitted changes around the operation. */
+async function bringInWithStash(
   worktreePath: string,
   mainBranch: string,
   operation: 'rebase' | 'merge',
-  porcelain: string,
   step: GitStep,
-): Promise<{ conflicts: string[]; error: unknown } | null> {
+): Promise<void> {
   if (operation === 'merge') {
-    try {
-      const env = await taskCommitTimeEnv(worktreePath, 'HEAD', mainBranch);
-      await mergeWithoutStash(worktreePath, mainBranch, 'merge', { env, ...step });
-    } catch (e) {
-      return { conflicts: e instanceof MergeConflictsError ? e.files : [], error: e };
-    }
-    invalidateDiffBaseCache();
-    return null;
+    const env = await taskCommitTimeEnv(worktreePath, 'HEAD', mainBranch);
+    const args = ['merge', '--no-edit', '--autostash', mainBranch];
+    await runGit(args, { cwd: worktreePath, env, ...step });
+    return;
   }
+  // With this option git re-creates the commits even when the branch is up to
+  // date, which would give commits that are already pushed new ids.
+  const keepTimes =
+    (await keepsCommitTimes()) && !(await isAncestor(worktreePath, mainBranch, 'HEAD'));
+  // --merge also where rebase.backend says otherwise: that ignores the option, and
+  // git could not undo a rebase that was stopped while it applies the commits.
+  const args = [
+    ...['rebase', '--merge', '--autostash'],
+    ...(keepTimes ? ['--committer-date-is-author-date'] : []),
+    mainBranch,
+  ];
+  await runGit(args, { cwd: worktreePath, ...step });
+}
+
+/**
+ * For a worktree a Docker agent could write, where git must neither stash nor
+ * run `git rebase` (see sandboxed-git-ops.ts). Either way the result is made
+ * from the commits. A merge leaves uncommitted changes in place, which the
+ * overlap check lets it; a rebase needs a clean checkout.
+ */
+async function bringInWithoutStash(
+  worktreePath: string,
+  mainBranch: string,
+  operation: 'rebase' | 'merge',
+  step: GitStep,
+): Promise<void> {
+  if (operation === 'rebase') return rebaseWithoutTodo(worktreePath, mainBranch, step);
+  const env = await taskCommitTimeEnv(worktreePath, 'HEAD', mainBranch);
+  await mergeWithoutStash(worktreePath, mainBranch, 'merge', { env, ...step });
+}
+
+/** Refuses to rebase a Docker task with uncommitted changes, given its `git status` lines. */
+function requireCleanForRebase(porcelain: string, mainBranch: string): void {
   const tracked = statusPaths(
     porcelain.split('\n').filter((line) => line.trim() && !line.startsWith('??')),
   );
@@ -967,13 +967,6 @@ async function bringInBaseWithoutStash(
         `${mainBranch} in instead: Parallel Code doesn't stash a Docker task's changes, as ` +
         'stashing could run code its agent planted.',
     );
-  try {
-    await rebaseWithoutTodo(worktreePath, mainBranch, step);
-  } catch (e) {
-    return { conflicts: e instanceof MergeConflictsError ? e.files : [], error: e };
-  }
-  invalidateDiffBaseCache();
-  return null;
 }
 
 /**
@@ -988,7 +981,7 @@ export async function resetBaseToUpstream(
   mainBranch: string,
   expectedHead: string,
 ): Promise<string> {
-  return withRepoLock(projectRoot, async () => {
+  return gitOperation(projectRoot, null, async (signal) => {
     const upstream = await upstreamOf(projectRoot, mainBranch);
     if (!upstream) throw new Error(`${mainBranch} does not track a remote branch.`);
     const { stdout } = await exec('git', ['rev-parse', `refs/heads/${mainBranch}`], {
@@ -1000,9 +993,13 @@ export async function resetBaseToUpstream(
     const checkout = await getBranchWorktreePath(projectRoot, mainBranch);
     try {
       // `branch -f` itself refuses a branch another worktree is rebasing.
-      await (checkout
-        ? exec('git', ['reset', '--keep', upstream], { cwd: checkout.path })
-        : exec('git', ['branch', '-f', mainBranch, upstream], { cwd: projectRoot }));
+      if (checkout)
+        await moveCheckout(['reset', '--keep', upstream], {
+          cwd: checkout.path,
+          to: upstream,
+          signal,
+        });
+      else await exec('git', ['branch', '-f', mainBranch, upstream], { cwd: projectRoot });
     } catch (e) {
       throw new Error(`Could not reset ${mainBranch} to ${upstream}: ${gitErrorText(e)}`);
     }

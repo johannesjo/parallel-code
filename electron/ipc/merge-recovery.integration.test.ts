@@ -6,6 +6,9 @@ import { execFileSync, spawn } from 'child_process';
 import { buildSync } from 'esbuild';
 import fs from 'fs';
 import path from 'path';
+import { operationSetting } from './git-exec.js';
+import { recoverMerges } from './merge-checkout.js';
+import { newMerge, noteMerge } from './merge-journal.js';
 import {
   BRANCH,
   createRepo,
@@ -15,6 +18,7 @@ import {
   hangingHook,
   hookRuns,
   isAlive,
+  read,
   releaseHook,
   removeHook,
   type Shape,
@@ -88,7 +92,7 @@ const CRASH = `
       process.kill(process.pid, 'SIGKILL');
   };
   const CHANGES =
-    / (checkout|clean|commit|merge|read-tree|rebase|reset|symbolic-ref HEAD|stash (apply|drop|push))( |$)/;
+    / (checkout|clean|commit|merge|read-tree -m|rebase|reset|symbolic-ref HEAD|update-ref|stash (apply|drop|push))( |$)/;
   const start = ChildProcess.prototype.spawn;
   ChildProcess.prototype.spawn = function (options) {
     const command = options.args.join(' ');
@@ -128,9 +132,14 @@ afterAll(() => {
 });
 
 /** Runs the app until it is done, or `crashAt` or the caller kills it. */
-function run(repo: TestRepo, action: Action, crashAt: number | string | null = null) {
+function run(
+  repo: TestRepo,
+  action: Action,
+  crashAt: number | string | null = null,
+  env: NodeJS.ProcessEnv = {},
+) {
   const child = spawn(process.execPath, [...app, action, repo.root, repo.worktree, repo.state], {
-    env: { ...process.env, CRASH_AT: JSON.stringify(crashAt) },
+    env: { ...process.env, ...env, CRASH_AT: JSON.stringify(crashAt) },
   });
   let out = '';
   let err = '';
@@ -256,6 +265,28 @@ describeOnPosix('killed at any step', () => {
   });
 });
 
+/** Gives main a submodule, which is newer on dev and has edits of its own there. */
+function addSubmodule({ root }: TestRepo): void {
+  const lib = path.join(root, 'lib');
+  git(root, 'stash', 'push', '-q');
+  git(root, 'checkout', '-q', 'main');
+  git(root, 'init', '-q', lib);
+  git(lib, 'config', 'user.email', 'test@test.local');
+  git(lib, 'config', 'user.name', 'Test');
+  write(lib, 'lib.txt', 'one\n');
+  git(lib, 'add', '.');
+  git(lib, 'commit', '-qm', 'one');
+  git(root, 'add', 'lib');
+  git(root, 'commit', '-qm', 'add lib');
+  git(root, 'checkout', '-q', 'dev');
+  git(root, 'merge', '-q', '--no-edit', 'main');
+  write(lib, 'lib.txt', 'two\n');
+  git(lib, 'commit', '-qam', 'two');
+  git(root, 'commit', '-qam', 'newer lib');
+  git(root, 'stash', 'pop', '-q', '--index');
+  write(lib, 'lib.txt', 'edited by hand\n');
+}
+
 /** Kills the app while git waits for a hook. */
 async function crashInHook(repo: TestRepo, action: Action): Promise<number> {
   const { child, ended } = run(repo, action);
@@ -288,6 +319,56 @@ describeOnPosix.concurrent('killed while git waits for a hook', () => {
     expect(await restart(repo)).toEqual([report(repo, action, done)]);
     expect(isAlive(pid)).toBe(false);
     expect(expectPutBack(repo, action, before)).toBe(done);
+  });
+
+  it.each([
+    ['setting edits aside', 1, false],
+    ['putting them back', 2, true],
+  ])('stops it as well while it writes files: %s', async (_when, nth, done) => {
+    const repo = createRepo(base, 'merge commit');
+    const before = snapshot(repo);
+    hangingFilter(repo, 'notes.txt', repo.root, nth);
+    const pid = await crashInHook(repo, 'merge');
+    expect(await restart(repo)).toEqual([report(repo, 'merge', done)]);
+    expect(isAlive(pid)).toBe(false);
+    expect(expectPutBack(repo, 'merge', before)).toBe(done);
+  });
+
+  it('puts a worktree on no branch back', async () => {
+    const repo = createRepo(base, 'rebase');
+    git(repo.worktree, 'checkout', '-q', '--detach');
+    const before = snapshot(repo);
+    hangingHook(repo, 'post-checkout', { in: repo.worktree });
+    await crashInHook(repo, 'rebase');
+    expect(await restart(repo)).toEqual([
+      `“commit ${before.rest.worktree.head.slice(0, 7)}” was not updated from main.`,
+    ]);
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it.each(['post-checkout', 'pre-merge-commit'])('leaves submodules alone (%s)', async (hook) => {
+    const repo = createRepo(base, 'merge commit');
+    addSubmodule(repo);
+    const before = snapshot(repo);
+    expect(before.rest.root.status).toContain(' M lib');
+    hangingHook(repo, hook, { in: repo.root });
+    await crashInHook(repo, 'merge');
+    expect(await restart(repo)).toEqual([report(repo, 'merge', false)]);
+    expect(expectPutBack(repo, 'merge', before)).toBe(false);
+    expect(read(path.join(repo.root, 'lib', 'lib.txt'))).toBe('edited by hand\n');
+  });
+
+  it('knows of a squash whose files a hook had formatted', async () => {
+    const repo = createRepo(base, 'rebase');
+    const before = snapshot(repo);
+    const lines = ['#!/bin/sh', 'echo formatted > feature.txt', 'git add feature.txt'];
+    const hook = path.join(repo.root, '.git', 'hooks', 'pre-commit');
+    fs.writeFileSync(hook, lines.join('\n'), { mode: 0o755 });
+    hangingHook(repo, 'post-commit', { in: repo.root });
+    await crashInHook(repo, 'squash');
+    expect(await restart(repo)).toEqual([report(repo, 'squash', true)]);
+    expect(git(repo.root, 'show', 'main:feature.txt')).toBe('formatted');
+    expect(expectPutBack(repo, 'squash', before)).toBe(true);
   });
 
   it('knows of a merge git finished without the app', async () => {
@@ -438,8 +519,29 @@ describeOnPosix.concurrent('someone went on working before the next start', () =
   it('puts the edits back where they had switched back themselves', async () => {
     const { repo, before } = await crashed();
     git(repo.root, 'checkout', '-q', 'dev');
+    // On purpose, though it is what git would have left there halfway.
+    write(repo.root, 'plan.txt', 'plan\n');
+    fs.rmSync(path.join(repo.root, 'dev.txt'));
     expect(await restart(repo)).toEqual([report(repo, 'merge', false)]);
+    expect(git(repo.root, 'status', '--porcelain')).toContain(' D dev.txt');
+    expect(read(path.join(repo.root, 'plan.txt'))).toBe('plan\n');
+    git(repo.root, 'checkout', '-q', 'HEAD', '--', 'dev.txt', 'plan.txt');
     expect(expectPutBack(repo, 'merge', before)).toBe(false);
+  });
+
+  it.each<[Action, Shape, string]>([
+    ['merge', 'merge commit', 'pre-merge-commit'],
+    ['squash', 'rebase', 'pre-commit'],
+  ])('does not take their commit for the %s', async (action, shape, hook) => {
+    const repo = createRepo(base, shape);
+    hangingHook(repo, hook, { in: repo.root });
+    await crashWithGit(repo, action);
+    removeHook(repo, hook);
+    git(repo.root, 'reset', '-q', '--hard');
+    write(repo.root, 'base.txt', 'theirs\n');
+    git(repo.root, 'commit', '-qam', 'theirs');
+    expect(await restart(repo)).toEqual([report(repo, action, false)]);
+    expect(git(repo.root, 'log', '-1', '--format=%s', 'main')).toBe('theirs');
   });
 
   it('keeps both boards when its file was edited as well', async () => {
@@ -457,13 +559,13 @@ describeOnPosix.concurrent('someone went on working before the next start', () =
   it.each<[Action, string, string]>([
     [
       'rebase',
-      'rebase --abort',
+      'reset -q',
       `The rebase of “${BRANCH}” onto main is unfinished in <worktree>; \`git rebase --abort\` there undoes it.`,
     ],
     [
       'merge-base',
-      'reset --merge',
-      `What had changed in <worktree> by then is saved in the stash “Parallel Code: unfinished merge of ${BRANCH} (<time>)”.`,
+      'reset -q',
+      `Edits made meanwhile to README.md in <worktree> are saved in the stash “Parallel Code: unfinished merge of ${BRANCH} (<time>)”.`,
     ],
   ])('keeps the conflict of a %s they are resolving', async (action, undo, told) => {
     const repo = createRepo(base, 'conflict');
@@ -489,13 +591,59 @@ describeOnPosix.concurrent('someone went on working before the next start', () =
     expect(git(repo.worktree, 'status', '--porcelain')).toBe(' M plan.txt\n?? draft.txt');
   });
 
-  it('waits for a project whose folder is missing', async () => {
+  it('waits for a Git that works', async () => {
     const { repo, before } = await crashed();
+    expect((await run(repo, 'recover', null, { PATH: base }).ended).result).toEqual([
+      `What the merge of “${BRANCH}” left in ${repo.root} is not put back yet, ` +
+        'as Git does not work there: spawn git ENOENT',
+    ]);
+    expect(await restart(repo)).toEqual([report(repo, 'merge', false)]);
+    expect(expectPutBack(repo, 'merge', before)).toBe(false);
+  });
+
+  it.each<[Action, 'root' | 'worktree']>([
+    ['merge', 'root'],
+    ['rebase', 'worktree'],
+  ])('waits for a project whose folder is missing (%s)', async (action, where) => {
+    const repo = createRepo(base, 'rebase');
+    const before = snapshot(repo);
+    hangingHook(repo, 'post-checkout', { in: repo[where] });
+    await crashWithGit(repo, action);
+    removeHook(repo, 'post-checkout');
     fs.renameSync(repo.root, `${repo.root}-away`);
     expect((await run(repo, 'recover').ended).result).toEqual([]);
     expect(fs.existsSync(journal(repo))).toBe(true);
     fs.renameSync(`${repo.root}-away`, repo.root);
-    expect(await restart(repo)).toEqual([report(repo, 'merge', false)]);
-    expect(expectPutBack(repo, 'merge', before)).toBe(false);
+    expect(await restart(repo)).toEqual([report(repo, action, false)]);
+    expect(expectPutBack(repo, action, before)).toBe(false);
   });
+
+  it('forgets an update whose worktree they have removed', async () => {
+    const repo = createRepo(base, 'rebase');
+    hangingHook(repo, 'post-checkout', { in: repo.worktree });
+    await crashWithGit(repo, 'rebase');
+    git(repo.root, 'worktree', 'remove', '--force', repo.worktree);
+    expect(await restart(repo)).toEqual([]);
+  });
+});
+
+it('stops a git that has outlived the app', async () => {
+  const repo = createRepo(base);
+  const merge = newMerge({
+    kind: 'merge',
+    root: repo.root,
+    repo: path.join(repo.root, '.git'),
+    branch: BRANCH,
+    base: 'main',
+  });
+  noteMerge(merge, {});
+  // Waits for its input.
+  const child = spawn('git', ['-c', operationSetting(merge.id), 'cat-file', '--batch'], {
+    cwd: repo.root,
+    stdio: ['pipe', 'ignore', 'ignore'],
+    detached: process.platform !== 'win32',
+  });
+  const ended = new Promise((resolve) => child.on('close', resolve));
+  expect(await recoverMerges([merge])).toEqual([`“${BRANCH}” was not merged into main.`]);
+  await ended;
 });

@@ -6,14 +6,15 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { warn as logWarn } from '../log.js';
-import { exec, gitErrorText, GitStoppedError, MAX_BUFFER, NO_HOOKS, runGit } from './git-exec.js';
+import { exec, gitErrorText, MAX_BUFFER, NO_HOOKS, runGit } from './git-exec.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
 /** Paths per git call, well inside Windows' command-line limit. */
 const PATHS_PER_CALL = 100;
 
 /** Without the repository's hooks: one of them may be why there is something to undo. */
-const quietGit = (cwd: string, args: readonly string[]) => runGit([...NO_HOOKS, ...args], { cwd });
+const quietGit = (cwd: string, args: readonly string[], env?: NodeJS.ProcessEnv) =>
+  runGit([...NO_HOOKS, ...args], { cwd, env });
 
 /** The NUL-separated names a git command prints. */
 export async function gitNames(cwd: string, args: string[]): Promise<string[]> {
@@ -30,6 +31,26 @@ export interface ChangedFile {
   /** Git's two letters: how the index differs from HEAD, and the file from the index. */
   state: string;
   file: string;
+  /** In conflict, which may leave the file itself as it was. */
+  unmerged: boolean;
+  /** A merge or a switch changes its commit in the index, and leaves its files alone. */
+  submodule: boolean;
+}
+
+/** Whether the index has a version of its own. */
+export const isStaged = (state: string) => !'.?!'.includes(state[0]);
+
+/** An entry of `git status --porcelain=v2 -z`, which has a `.` for no change. */
+function parseChange(entry: string): ChangedFile {
+  const [kind, state, submodule] = entry.split(' ', 3);
+  if (kind === '?' || kind === '!')
+    return { state: kind + kind, file: entry.slice(2), unmerged: false, submodule: false };
+  const unmerged = kind === 'u';
+  const file = entry
+    .split(' ')
+    .slice(unmerged ? 10 : 8)
+    .join(' ');
+  return { state, file, unmerged, submodule: submodule.startsWith('S') };
 }
 
 /** The files that are not as committed, untracked ones included, but not what is inside submodules. */
@@ -37,18 +58,15 @@ export async function changedFiles(
   cwd: string,
   { args = [], env }: { args?: readonly string[]; env?: NodeJS.ProcessEnv } = {},
 ): Promise<ChangedFile[]> {
-  const { stdout } = await exec(
-    'git',
+  const { stdout } = await quietGit(
+    cwd,
     [
-      ...['--no-optional-locks', '--literal-pathspecs', 'status', '--porcelain', '-z'],
+      ...['--no-optional-locks', '--literal-pathspecs', 'status', '--porcelain=v2', '-z'],
       ...['--no-renames', '--ignore-submodules=dirty', '-uall', ...args],
     ],
-    { cwd, env, maxBuffer: MAX_BUFFER },
+    env,
   );
-  return stdout
-    .split('\0')
-    .filter(Boolean)
-    .map((entry) => ({ state: entry.slice(0, 2), file: entry.slice(3) }));
+  return stdout.split('\0').filter(Boolean).map(parseChange);
 }
 
 /** The branch a checkout is on, as a full ref; `HEAD` when it is on none, as during a rebase. */
@@ -74,12 +92,6 @@ export async function gitDirFile(cwd: string, name: string): Promise<string | un
   return file && (await fs.promises.readFile(file, 'utf8')).trim();
 }
 
-/** The tree a commit of everything staged in `cwd` would have. */
-export async function stagedTree(cwd: string): Promise<string> {
-  const { stdout } = await exec('git', ['write-tree'], { cwd });
-  return stdout.trim();
-}
-
 /** Calls `run` with `files` in groups that fit a command line. */
 async function inGroups(
   files: readonly string[],
@@ -87,6 +99,16 @@ async function inGroups(
 ): Promise<void> {
   for (let i = 0; i < files.length; i += PATHS_PER_CALL)
     await run(files.slice(i, i + PATHS_PER_CALL));
+}
+
+/** Calls `work` with the environment for an index of its own, so that git's stays as it is. */
+async function withOwnIndex<T>(work: (env: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'merge-index-'));
+  try {
+    return await work({ ...process.env, GIT_INDEX_FILE: path.join(dir, 'index') });
+  } finally {
+    await fs.promises.rm(dir, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -100,56 +122,64 @@ export async function filesUnlike(
   trees: readonly (string | undefined)[],
   files: readonly string[],
 ): Promise<string[]> {
-  let unlike = [...files];
-  if (unlike.length === 0) return [];
-  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'merge-index-'));
-  const env = { ...process.env, GIT_INDEX_FILE: path.join(dir, 'index') };
-  try {
+  if (files.length === 0) return [];
+  return withOwnIndex(async (env) => {
+    let unlike = [...files];
     for (const tree of trees) {
-      if (!tree) continue;
-      await exec('git', ['read-tree', tree], { cwd, env });
+      if (!tree || unlike.length === 0) continue;
+      await quietGit(cwd, ['read-tree', tree], env);
       const left: string[] = [];
       await inGroups(unlike, async (paths) => {
         // Not in that index, a file the tree does not have is untracked, or ignored.
         const args = ['--ignored', '--', ...paths];
         for (const { state, file } of await changedFiles(cwd, { args, env }))
-          if (state[1] !== ' ' && state[1] !== 'D') left.push(file);
+          if (state[1] !== '.' && state[1] !== 'D') left.push(file);
       });
       unlike = left;
     }
     return unlike;
-  } finally {
-    await fs.promises.rm(dir, { recursive: true, force: true });
-  }
+  });
 }
 
-/** Whether HEAD does not have the file. In a conflict, the first letter is what that side did. */
-const isNew = ({ state }: ChangedFile) => /^(\?\?| A|A[ MD]|UA|DU|DD)/.test(state);
+/** Whether a name is not UTF-8. Git does not find a file by what is left of such a name here. */
+const isGarbled = (file: string) => file.includes('\uFFFD');
 
 /** Puts those of `files` back to HEAD that have changed, in the checkout or its index. */
 export async function restoreFiles(cwd: string, files: readonly string[]): Promise<void> {
+  if (files.length === 0) return;
   const wanted = new Set(files);
-  const changed = (await changedFiles(cwd)).filter(({ file }) => wanted.has(file));
-  const run = (entries: ChangedFile[], args: readonly string[]) =>
-    inGroups(
-      entries.map(({ file }) => file),
-      async (paths) => {
-        await quietGit(cwd, ['--literal-pathspecs', ...args, '--', ...paths]);
-      },
+  const all = await changedFiles(cwd);
+  const changed = all.filter(({ file }) => wanted.has(file));
+  const submodules = new Set(changed.filter((c) => c.submodule).map(({ file }) => file));
+  await inGroups([...new Set(changed.map(({ file }) => file))], async (paths) => {
+    const git = (args: readonly string[], of: readonly string[]) =>
+      of.length > 0 && quietGit(cwd, ['--literal-pathspecs', ...args, '--', ...of]);
+    const committed = new Set(
+      await gitNames(cwd, ['ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', ...paths]),
     );
-  const added = changed.filter(isNew);
-  await run(added, ['reset', '-q']);
-  await run(added, ['clean', '-fq']);
-  await run(
-    changed.filter((entry) => !isNew(entry)),
-    ['checkout', '-q', 'HEAD'],
-  );
+    const isFile = (file: string) => !submodules.has(file);
+    await git(
+      ['reset', '-q'],
+      paths.filter((file) => !isFile(file) || !committed.has(file)),
+    );
+    await git(
+      ['clean', '-fq'],
+      paths.filter((file) => isFile(file) && !committed.has(file)),
+    );
+    await git(
+      ['checkout', '-q', 'HEAD'],
+      paths.filter((file) => isFile(file) && committed.has(file)),
+    );
+  });
+  // This needs no names, but would also drop what someone else has staged.
+  const others = all.filter(({ file }) => !wanted.has(file));
+  if (changed.some(({ file }) => isGarbled(file)) && others.every(({ state }) => !isStaged(state)))
+    await quietGit(cwd, ['reset', '-q', '--merge', 'HEAD']);
 }
 
 /**
- * `restoreFiles` for a checkout where someone may have worked since git was
- * killed there: only files in one of the versions git may have written, which
- * are those in `trees`.
+ * `restoreFiles` for a checkout where someone may have worked since: only files
+ * in one of the versions git may have written, which are those in `trees`.
  */
 export async function restoreLeftBehind(
   cwd: string,
@@ -165,19 +195,65 @@ export async function restoreLeftBehind(
 
 // --- Stashes ---
 
-interface Stash {
-  sha: string;
-  ref: string;
-  subject: string;
+/** A stash by its commit, or until that is known by the message it was made with. */
+interface StashName {
+  /** Finds the changes even when someone has taken the stash off the list. */
+  sha?: string;
+  message?: string;
 }
 
-/** The stash list, which every worktree of a repository shares. */
-async function stashes(cwd: string): Promise<Stash[]> {
+/** The entry for a stash in the list, which every worktree of a repository shares. */
+async function listedStash(
+  cwd: string,
+  { sha, message }: StashName,
+): Promise<{ sha: string; ref: string; subject: string } | undefined> {
   const { stdout } = await exec('git', ['stash', 'list', '--format=%H%x00%gd%x00%gs'], { cwd });
-  return stdout.split('\n').flatMap((line) => {
-    const [sha, ref, subject] = line.split('\0');
-    return sha && ref && subject ? [{ sha, ref, subject }] : [];
+  for (const line of stdout.split('\n')) {
+    const [listed = '', ref = '', subject = ''] = line.split('\0');
+    if (sha ? listed === sha : message && subject.endsWith(message))
+      return { sha: listed, ref, subject };
+  }
+  return undefined;
+}
+
+/** The commit of the stash made with that message, while it is on the list. */
+export async function stashNamed(cwd: string, message: string): Promise<string | undefined> {
+  return (await listedStash(cwd, { message }))?.sha;
+}
+
+/** As `git stash store`, which may not run in a worktree a Docker agent can write. */
+async function listStash(cwd: string, sha: string, message: string): Promise<void> {
+  await quietGit(cwd, ['update-ref', '--create-reflog', '-m', message, 'refs/stash', sha]);
+}
+
+/**
+ * Saves `files` as they are now in a stash, without touching them, and resolves
+ * to its commit. Not with `git stash push`: that also takes what is git's, and
+ * refuses in a conflict.
+ */
+export async function stashFiles(
+  cwd: string,
+  files: readonly string[],
+  message: string,
+): Promise<string> {
+  const sha = await withOwnIndex(async (env) => {
+    const git = async (args: readonly string[]) => (await quietGit(cwd, args, env)).stdout.trim();
+    // Git makes a stash without knowing who the user is as well.
+    const commit = (parents: string[], tree: string) =>
+      git([
+        ...['-c', 'user.name=Parallel Code', '-c', 'user.email=stash@parallel-code.invalid'],
+        ...['commit-tree', '-m', message, ...parents.flatMap((parent) => ['-p', parent]), tree],
+      ]);
+    await git(['read-tree', 'HEAD']);
+    // A stash has a commit of what was staged, here nothing, as its second parent.
+    const staged = await commit(['HEAD'], 'HEAD^{tree}');
+    await inGroups(files, async (paths) => {
+      await git(['update-index', '--add', '--remove', '--replace', '--', ...paths]);
+    });
+    return commit(['HEAD', staged], await git(['write-tree']));
   });
+  await listStash(cwd, sha, message);
+  return sha;
 }
 
 /** Applies a stash; `staged` stages again what was. */
@@ -187,11 +263,30 @@ async function applyStash(cwd: string, sha: string, staged: boolean): Promise<vo
   // Some or all of it may be there already, if the app or git was killed at this once. Git writes
   // over no file that has changes.
   await restoreLeftBehind(cwd, [sha, index, base], files);
+  // Git would unstage them first, and then fail.
+  if (staged && (await changedFiles(cwd)).some(({ state }) => isStaged(state)))
+    throw new Error('other changes are staged there');
   await quietGit(cwd, ['stash', 'apply', ...(staged ? ['--index'] : []), sha]);
 }
 
-export function changesInStash(cwd: string, name: string): string {
-  return `Your uncommitted changes in ${cwd} could not be put back; they are saved in the stash “${name}”.`;
+/**
+ * Sees to it that the uncommitted changes stay on the stash list, and says so.
+ * Resolves to nothing when there were none to stash.
+ */
+export async function leaveStashed(
+  cwd: string,
+  { sha, message }: StashName,
+): Promise<string | undefined> {
+  let name = message;
+  try {
+    const listed = await listedStash(cwd, { sha, message });
+    if (!listed && !sha) return undefined;
+    if (!listed && sha) await listStash(cwd, sha, message ?? sha);
+    name ??= listed?.subject;
+  } catch (err) {
+    logWarn('git', 'could not check the stash list', { cwd, err: gitErrorText(err) });
+  }
+  return `Your uncommitted changes in ${cwd} could not be put back; they are saved in the stash “${name ?? sha}”.`;
 }
 
 /**
@@ -201,28 +296,33 @@ export function changesInStash(cwd: string, name: string): string {
  */
 export async function unstash(
   cwd: string,
-  /** Its commit, or the message it was made with. */
-  stash: { sha: string } | { message: string },
-  /** Stages again what was. */
-  { staged = false } = {},
+  stash: StashName,
+  {
+    staged = false,
+    onApplied,
+  }: {
+    /** Stages again what was. */
+    staged?: boolean;
+    /** Called once the changes are back, and before the stash goes. */
+    onApplied?: () => void;
+  } = {},
 ): Promise<string | undefined> {
-  const find = async () =>
-    (await stashes(cwd)).find(({ sha, subject }) =>
-      'sha' in stash ? sha === stash.sha : subject.endsWith(stash.message),
-    );
-  let found: Stash | undefined;
+  const { sha, message } = stash;
   try {
-    found = await find();
-    if (!found) return undefined;
-    await applyStash(cwd, found.sha, staged);
+    const listed = await listedStash(cwd, stash);
+    // Known by its commit alone it is git's, which drops it when it has put the changes back.
+    const commit = listed?.sha ?? (message ? sha : undefined);
+    if (!commit) return undefined;
+    await applyStash(cwd, commit, staged);
   } catch (err) {
     logWarn('git', 'could not put stashed changes back', { cwd, err: gitErrorText(err) });
-    return changesInStash(cwd, 'sha' in stash ? (found?.subject ?? stash.sha) : stash.message);
+    return leaveStashed(cwd, stash);
   }
   try {
+    onApplied?.();
     // Another stash may have been pushed meanwhile, which moves this one down the list.
-    const { ref } = (await find()) ?? found;
-    await quietGit(cwd, ['stash', 'drop', '-q', ref]);
+    const listed = await listedStash(cwd, stash);
+    if (listed) await quietGit(cwd, ['stash', 'drop', '-q', listed.ref]);
   } catch (err) {
     logWarn('git', 'could not drop a stash that was put back', { cwd, err: gitErrorText(err) });
   }
@@ -234,6 +334,14 @@ export async function unstash(
 /** Where git keeps a rebase that is not done; `bringInBase` sees to it that it is this one. */
 export const REBASE_DIR = 'rebase-merge';
 
+/** What a ref at the top of the git dir names, such as `AUTO_MERGE`; undefined when there is none. */
+export async function pseudoRef(cwd: string, name: string): Promise<string | undefined> {
+  const { stdout } = await exec('git', ['rev-parse', '--verify', '--quiet', name], { cwd }).catch(
+    () => ({ stdout: '' }),
+  );
+  return stdout.trim() || undefined;
+}
+
 /** The commit that holds the changes git has set aside for an operation (`--autostash`). */
 export async function autostashOf(
   cwd: string,
@@ -241,7 +349,9 @@ export async function autostashOf(
 ): Promise<string | undefined> {
   // Git sets nothing aside there, and `git stash` may not run.
   if (sandboxedWorktreeOf(cwd)) return undefined;
-  return gitDirFile(cwd, kind === 'merge' ? 'MERGE_AUTOSTASH' : `${REBASE_DIR}/autostash`);
+  return kind === 'merge'
+    ? pseudoRef(cwd, 'MERGE_AUTOSTASH')
+    : gitDirFile(cwd, `${REBASE_DIR}/autostash`);
 }
 
 /**
@@ -255,42 +365,24 @@ export async function isRebasing(cwd: string): Promise<boolean> {
 }
 
 /**
- * Takes a merge (squashed or not) or rebase that is not in yet (see
- * `hasLanded`) back out of a checkout, and puts back what git had set aside for
- * it. `--abort` would do both, but fails until git has written down what it is
- * doing: it has not when a pre-rebase hook refuses or a pre-merge-commit hook
- * is stopped, and never does for a squash. With `stashAs`, what the checkout
- * holds of a merge goes to a stash of that name. Resolves to what to tell the
- * user, if anything.
+ * Has git return to the branch from a rebase that `isRebasing`, which drops
+ * every change to a tracked file, and puts back what it had set aside.
+ * Resolves to what to tell the user, if anything.
  */
-export async function undoOperation(
-  cwd: string,
-  kind: 'merge' | 'rebase',
-  stashAs?: string,
-): Promise<string | undefined> {
-  const git = (args: string[]) => quietGit(cwd, args);
-  const autostash = await autostashOf(cwd, kind);
-  if (kind === 'rebase') {
-    if (await isRebasing(cwd)) await git(['rebase', '--abort']);
-    else if ((await gitDirFiles(cwd, [REBASE_DIR])).length > 0) await git(['rebase', '--quit']);
-  } else if (stashAs) {
-    await git(['add', '-u']); // A stash takes no file that is in conflict.
-    await git(['stash', 'push', '-m', stashAs]);
-  } else {
-    await git(['reset', '--merge', 'HEAD']).catch(async () => {
-      // A file of the merge has changed since, as when a hook was formatting it.
-      await git(['read-tree', '--reset', '-u', await stagedTree(cwd), 'HEAD']);
-      await git(['reset', '--merge', 'HEAD']);
-    });
-  }
-  // Git has made it a stash by now, unless `rebase --abort` could put it back itself.
+export async function abortRebase(cwd: string): Promise<string | undefined> {
+  const autostash = await autostashOf(cwd, 'rebase');
+  await quietGit(cwd, ['rebase', '--abort']);
+  // Git has made it a stash by now, unless it could put it back itself.
   return autostash ? unstash(cwd, { sha: autostash }) : undefined;
 }
 
 /**
- * Has git forget a merge or rebase without touching a file, and puts back what
- * it had set aside: for one that is in, though git was stopped at the end of
- * it, and for one among whose files someone has worked. `ref` is its branch.
+ * Has git forget a merge (squashed or not) or rebase without touching a file:
+ * it is in, though git was stopped at the end of it, or its files are taken out
+ * again. `--abort` fails until git has written down what it is doing, which it
+ * has not when a pre-rebase hook refuses or a pre-merge-commit hook is stopped,
+ * and never does for a squash. Then puts back what git had set aside. `ref` is
+ * the branch. Resolves to what to tell the user, if anything.
  */
 export async function endOperation(
   cwd: string,
@@ -301,31 +393,15 @@ export async function endOperation(
   const autostash = await autostashOf(cwd, kind);
   if (kind === 'merge') {
     await quietGit(cwd, ['merge', '--quit']);
-  } else if ((await gitDirFiles(cwd, [REBASE_DIR])).length > 0) {
+    // Left behind, the message prepared for a squash would open the next commit there.
+    if ((await gitDirFiles(cwd, ['SQUASH_MSG'])).length > 0)
+      await quietGit(cwd, ['reset', '--soft', 'HEAD']);
+  } else {
     // Git moves the branch first, and then returns to it.
-    if ((await headRef(cwd)) === 'HEAD') await quietGit(cwd, ['symbolic-ref', 'HEAD', ref]);
-    await quietGit(cwd, ['rebase', '--quit']);
+    if (ref !== 'HEAD' && (await isRebasing(cwd)))
+      await quietGit(cwd, ['symbolic-ref', 'HEAD', ref]);
+    if ((await gitDirFiles(cwd, [REBASE_DIR])).length > 0)
+      await quietGit(cwd, ['rebase', '--quit']);
   }
   return autostash ? unstash(cwd, { sha: autostash }) : undefined;
-}
-
-/**
- * `undoOperation` for one that failed with `err`; `written` are the files git
- * may have written for it. Never rejects: the failure is what the user has to
- * hear.
- */
-export async function takeBack(
-  cwd: string,
-  kind: 'merge' | 'rebase',
-  err: unknown,
-  written: () => Promise<string[]>,
-): Promise<string | undefined> {
-  try {
-    // First, as a rebase is not aborted over a file that git wrote but does not know yet.
-    if (err instanceof GitStoppedError) await restoreFiles(cwd, await written());
-    return await undoOperation(cwd, kind);
-  } catch (undoErr) {
-    logWarn('git', `could not undo a ${kind}`, { cwd, err: gitErrorText(undoErr) });
-    return `The ${kind} is still unfinished in ${cwd}: undoing it failed (${gitErrorText(undoErr)}).`;
-  }
 }

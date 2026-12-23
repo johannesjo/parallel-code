@@ -6,6 +6,7 @@
 // sandboxed-worktrees.ts). gh, which runs git there itself, gets the same git
 // dirs and settings through its environment.
 
+import { AsyncLocalStorage } from 'async_hooks';
 import {
   execFile,
   execFileSync as _execFileSync,
@@ -221,12 +222,10 @@ export async function dropLeftLocks(
   }
 }
 
-/** What lets the user stop a git command, and the app find it again after a crash. */
+/** What lets the user stop a git command. */
 export interface GitStep {
   /** Stops the command, with any hook it runs. */
   signal?: AbortSignal;
-  /** Shows in the command line of the process; see `stopLeftBehind` in merge-checkout.ts. */
-  operation?: string;
 }
 
 interface RunGitOptions extends GitStep {
@@ -238,8 +237,18 @@ interface RunGitOptions extends GitStep {
   input?: string | Buffer;
 }
 
+const operationId = new AsyncLocalStorage<string>();
+
 /** Names the operation a git process belongs to; git itself does not know the setting. */
-export const OPERATION_SETTING = 'parallel-code.operation';
+export const operationSetting = (id: string) => `parallel-code.operation=${id}`;
+
+/**
+ * Has every `runGit` that `work` leads to show `id` in its command line, by
+ * which the app finds it again after a crash; see `stopLeftBehind`.
+ */
+export function inOperation<T>(id: string, work: () => T): T {
+  return operationId.run(id, work);
+}
 
 /**
  * Runs git for a step that can wait for something outside it: a hook, a signing
@@ -253,21 +262,19 @@ export function runGit(
   args: string[],
   options: RunGitOptions,
 ): Promise<{ stdout: string; stderr: string }> {
-  const { cwd, env, signal, operation, input } = options;
+  const { cwd, env, signal, input } = options;
   const { timeoutMs = GIT_TIMEOUT_MS, maxBuffer = MAX_BUFFER } = options;
+  const operation = operationId.getStore();
   if (signal?.aborted) return Promise.reject(new GitStoppedError('cancelled'));
   const startedAt = Date.now();
   return new Promise((resolve, reject) => {
-    const child = spawnGit(
-      [...(operation ? ['-c', `${OPERATION_SETTING}=${operation}`] : []), ...args],
-      {
-        cwd,
-        env,
-        stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-        detached: process.platform !== 'win32',
-        windowsHide: true,
-      },
-    );
+    const child = spawnGit([...(operation ? ['-c', operationSetting(operation)] : []), ...args], {
+      cwd,
+      env,
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+    });
     let stdout = '';
     let stderr = '';
     let exited = false;

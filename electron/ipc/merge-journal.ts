@@ -16,6 +16,8 @@ export interface GitProgress {
   other: string;
   /** Only prepares the merge, which has not landed when this has. */
   prepares: boolean;
+  /** The first line of the message of the commit that a squash makes. */
+  subject?: string;
   /** The commit with the uncommitted changes git had set aside for it, while it is undone. */
   autostash?: string;
 }
@@ -29,6 +31,8 @@ export interface UnfinishedMerge {
   kind: 'merge' | 'update';
   /** The checkout it works in. */
   root: string;
+  /** Its repository's git dir, which is there when only a worktree has been removed. */
+  repo: string;
   /** The task's branch. */
   branch: string;
   /** The branch the task merges into, or is updated from. */
@@ -36,11 +40,20 @@ export interface UnfinishedMerge {
   startedAt: string;
   /** What `git checkout` takes to return to what was checked out. */
   returnTo?: string[];
+  /**
+   * Git is switching the checkout between `base` and that, so it may hold files of both. This is
+   * when it last did (see `lastSwitch`), which tells whether it still is in the middle of it.
+   */
+  switching?: number;
   /** Message of the stash that holds the checkout's uncommitted changes. */
   stash?: string;
+  /** Its commit, as long as it is not put back: a stash anyone may take off the list. */
+  stashId?: string;
   /** The board's bytes in base64, and the text its edits were made to. */
   board?: { bytes: string; base: string };
   progress?: GitProgress;
+  /** It is over, but its board could not be written. */
+  ended?: boolean;
 }
 
 const JOURNAL_VERSION = 1;
@@ -62,22 +75,38 @@ function hasStrings(value: Record<string, unknown>, keys: string[]): boolean {
   return keys.every((key) => typeof value[key] === 'string');
 }
 
+/** Whether each of `keys` is a `type` where `value` has it. */
+function mayHave(
+  value: Record<string, unknown>,
+  type: 'string' | 'number' | 'boolean',
+  keys: string[],
+) {
+  return keys.every((key) => value[key] === undefined || typeof value[key] === type);
+}
+
+function isProgress(value: unknown): value is GitProgress {
+  return (
+    isRecord(value) &&
+    (value.kind === 'merge' || value.kind === 'rebase') &&
+    hasStrings(value, ['cwd', 'ref', 'head', 'other']) &&
+    typeof value.prepares === 'boolean' &&
+    mayHave(value, 'string', ['subject', 'autostash'])
+  );
+}
+
 function isUnfinishedMerge(value: unknown): value is UnfinishedMerge {
   if (!isRecord(value)) return false;
-  const { kind, returnTo, stash, board, progress } = value;
+  const { kind, returnTo, board, progress } = value;
   return (
-    hasStrings(value, ['id', 'root', 'branch', 'base', 'startedAt']) &&
+    hasStrings(value, ['id', 'root', 'repo', 'branch', 'base', 'startedAt']) &&
     (kind === 'merge' || kind === 'update') &&
     (returnTo === undefined ||
       (Array.isArray(returnTo) && returnTo.every((arg) => typeof arg === 'string'))) &&
-    (stash === undefined || typeof stash === 'string') &&
+    mayHave(value, 'string', ['stash', 'stashId']) &&
+    mayHave(value, 'number', ['switching']) &&
+    mayHave(value, 'boolean', ['ended']) &&
     (board === undefined || (isRecord(board) && hasStrings(board, ['bytes', 'base']))) &&
-    (progress === undefined ||
-      (isRecord(progress) &&
-        hasStrings(progress, ['cwd', 'ref', 'head', 'other']) &&
-        typeof progress.prepares === 'boolean' &&
-        (progress.autostash === undefined || typeof progress.autostash === 'string') &&
-        (progress.kind === 'merge' || progress.kind === 'rebase')))
+    (progress === undefined || isProgress(progress))
   );
 }
 
@@ -121,26 +150,29 @@ function writeJournal(): void {
 
 /** A merge that has not touched anything yet, and so is not in the journal either. */
 export function newMerge(
-  fields: Pick<UnfinishedMerge, 'kind' | 'root' | 'branch' | 'base'>,
+  fields: Pick<UnfinishedMerge, 'kind' | 'root' | 'repo' | 'branch' | 'base'>,
 ): UnfinishedMerge {
   return { id: randomUUID(), ...fields, startedAt: new Date().toISOString() };
 }
+
+/** What a merge moves out of place, and where it is at. */
+type Notes = Pick<
+  UnfinishedMerge,
+  'returnTo' | 'switching' | 'stash' | 'stashId' | 'board' | 'progress'
+>;
 
 /**
  * Writes down what a merge is about to do. Throws when that fails, and the
  * changes are then not noted: what a crash would lose must not begin.
  */
-export function noteMerge(
-  merge: UnfinishedMerge,
-  changes: Pick<UnfinishedMerge, 'returnTo' | 'stash' | 'board' | 'progress'>,
-): void {
-  const { returnTo, stash, board, progress } = merge;
+export function noteMerge(merge: UnfinishedMerge, changes: Notes): void {
+  const { returnTo, switching, stash, stashId, board, progress } = merge;
   Object.assign(merge, changes);
   unfinished.set(merge.id, merge);
   try {
     writeJournal();
   } catch (err) {
-    Object.assign(merge, { returnTo, stash, board, progress });
+    Object.assign(merge, { returnTo, switching, stash, stashId, board, progress });
     throw new Error(`Parallel Code could not save what a crash would lose: ${errMessage(err)}`);
   }
 }
@@ -152,9 +184,12 @@ export function noteMerge(
 export function settleMerge(merge: UnfinishedMerge, boardLeft = false): void {
   if (!unfinished.has(merge.id)) return;
   delete merge.returnTo;
+  delete merge.switching;
   delete merge.stash;
+  delete merge.stashId;
   delete merge.progress;
-  if (!boardLeft) unfinished.delete(merge.id);
+  if (boardLeft) merge.ended = true;
+  else unfinished.delete(merge.id);
   try {
     writeJournal();
   } catch (err) {

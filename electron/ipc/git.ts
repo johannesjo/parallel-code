@@ -4,6 +4,7 @@ import { debug as logDebug, warn as logWarn } from '../log.js';
 import { exec, GitStoppedError, MAX_BUFFER, plainPatchArgs, runGit } from './git-exec.js';
 import { resolveCommit } from './git-merge-tree.js';
 import { gitOperation } from './git-operations.js';
+import { switchTo } from './merge-checkout.js';
 import { stageAll } from './sandboxed-git-ops.js';
 import { UNSEEN_FILES_ERROR } from '../shared/commit-errors.js';
 import { originBranchState } from './git-origin-branch.js';
@@ -267,7 +268,7 @@ export async function getCurrentBranch(projectRoot: string): Promise<string> {
 
 export async function checkoutBranch(projectRoot: string, branchName: string): Promise<void> {
   await gitOperation(projectRoot, null, (signal) =>
-    runGit(['checkout', branchName], { cwd: projectRoot, signal }),
+    switchTo(projectRoot, [branchName], { signal }),
   );
 }
 
@@ -991,7 +992,8 @@ async function commitAllUnlocked(
       (p) => !shown.has(p) && !isNestedRepoRoot(worktreePath, p),
     );
     if (unseen.length > 0) throw refuse(unseen);
-    await stageAll(worktreePath, ['.', ...nested.map((p) => `:(exclude,literal)${p}`)]);
+    const others = nested.map((p) => `:(exclude,literal)${p}`);
+    await stageAll(worktreePath, ['.', ...others], { signal });
     const before = new Set(stagedBefore);
     const late = (await stagedAdditions(worktreePath)).filter(
       (p) => !before.has(p) && !shown.has(p),
@@ -1016,7 +1018,7 @@ async function commitAllUnlocked(
       throw refuse(late);
     }
   } else {
-    await stageAll(worktreePath);
+    await stageAll(worktreePath, [], { signal });
   }
   const head = await resolveCommit(worktreePath, 'HEAD');
   try {

@@ -23,7 +23,8 @@ afterEach(() => {
 
 const root = path.resolve('/projects/app');
 const worktree = path.join(root, '.worktrees', 'task', 'a');
-const start = () => newMerge({ kind: 'merge', root, branch: 'task/a', base: 'main' });
+const repo = path.join(root, '.git');
+const start = () => newMerge({ kind: 'merge', root, repo, branch: 'task/a', base: 'main' });
 const progress = {
   kind: 'rebase' as const,
   cwd: worktree,
@@ -31,6 +32,7 @@ const progress = {
   head: 'a'.repeat(40),
   other: 'b'.repeat(40),
   prepares: true,
+  subject: 'Squashed',
 };
 const board = { bytes: Buffer.from('# Board\n').toString('base64'), base: '' };
 
@@ -42,13 +44,14 @@ describe('merge journal', () => {
     settleMerge(merge);
     expect(fs.existsSync(file)).toBe(false);
 
-    noteMerge(merge, { stash: 'set aside', returnTo: ['dev'] });
+    const stash = { stash: 'set aside', stashId: 'c'.repeat(40) };
+    noteMerge(merge, { ...stash, returnTo: ['dev'], switching: 1 });
     noteMerge(merge, { board });
     noteMerge(merge, { progress });
     expect(isUnfinished(merge)).toBe(true);
     // As the next start finds it.
     expect(openMergeJournal(file)).toEqual([
-      { ...merge, stash: 'set aside', returnTo: ['dev'], board, progress },
+      { ...merge, ...stash, returnTo: ['dev'], switching: 1, board, progress },
     ]);
 
     settleMerge(merge);
@@ -60,11 +63,21 @@ describe('merge journal', () => {
   it('keeps a board that is still to be put back, and nothing else of its merge', () => {
     openMergeJournal(file);
     const merge = start();
-    noteMerge(merge, { stash: 'set aside', returnTo: ['dev'], board, progress });
     const { id, startedAt } = merge;
+    noteMerge(merge, { stash: 'set aside', returnTo: ['dev'], switching: 1, board, progress });
     settleMerge(merge, true);
     expect(openMergeJournal(file)).toEqual([
-      { id, startedAt, kind: 'merge', root, branch: 'task/a', base: 'main', board },
+      {
+        id,
+        startedAt,
+        kind: 'merge',
+        root,
+        repo,
+        branch: 'task/a',
+        base: 'main',
+        board,
+        ended: true,
+      },
     ]);
   });
 

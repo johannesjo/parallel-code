@@ -6,6 +6,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { cancelGitOperations } from './git-operations.js';
 
 export const BRANCH = 'task/a';
 export const BOARD = '# Board\n\n## Todo\n\n- [ ] Card A\n';
@@ -18,7 +19,7 @@ export function git(cwd: string, ...args: string[]): string {
 export const write = (dir: string, file: string, text: string) =>
   fs.writeFileSync(path.join(dir, file), text);
 
-const read = (file: string): string | undefined => {
+export const read = (file: string): string | undefined => {
   try {
     return fs.readFileSync(file, 'utf8');
   } catch {
@@ -147,6 +148,7 @@ const UNFINISHED = [
 ];
 
 interface Checkout {
+  /** The branch, or the commit when it is on none. */
   head: string;
   status: string;
   staged: string;
@@ -159,8 +161,9 @@ function checkout(dir: string): Checkout {
   const gitDir = git(dir, 'rev-parse', '--absolute-git-dir');
   const status = git(dir, 'status', '--porcelain', '-uall');
   const edited = status.split('\n').map((line) => line.slice(3));
+  const branch = git(dir, 'rev-parse', '--symbolic-full-name', 'HEAD');
   return {
-    head: git(dir, 'rev-parse', '--symbolic-full-name', 'HEAD'),
+    head: branch === 'HEAD' ? git(dir, 'rev-parse', 'HEAD') : branch,
     status,
     staged: git(dir, 'diff', '--cached'),
     files: Object.fromEntries(edited.map((file) => [file, read(path.join(dir, file))])),
@@ -214,9 +217,16 @@ export function hangingHook(repo: TestRepo, name: string, options: HookOptions =
 
 /**
  * Has git hang the `nth` time it writes `file` to the checkout `where`: with the
- * files before it done, that one away, and its lock held.
+ * files before it done, that one away, and its lock held. `clean` is for when it
+ * reads the file to add it.
  */
-export function hangingFilter(repo: TestRepo, file: string, where: string, nth = 1): void {
+export function hangingFilter(
+  repo: TestRepo,
+  file: string,
+  where: string,
+  nth = 1,
+  kind: 'smudge' | 'clean' = 'smudge',
+): void {
   const { root, state } = repo;
   const script = path.join(state, 'filter');
   const lines = [
@@ -232,7 +242,7 @@ export function hangingFilter(repo: TestRepo, file: string, where: string, nth =
     '',
   ];
   fs.writeFileSync(script, lines.join('\n'), { mode: 0o755 });
-  git(root, 'config', 'filter.hanging.smudge', script);
+  git(root, 'config', `filter.hanging.${kind}`, script);
   fs.appendFileSync(path.join(root, '.git', 'info', 'attributes'), `${file} filter=hanging\n`);
 }
 
@@ -263,6 +273,24 @@ export function isAlive(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Cancels what runs for the task once it hangs in a hook or filter, and after
+ * `meanwhile`. Resolves to how it ended.
+ */
+export async function cancelWhileHanging<T>(
+  repo: TestRepo,
+  running: Promise<T>,
+  meanwhile?: () => void,
+): Promise<T | Error> {
+  const outcome = running.catch((err: unknown) => err as Error);
+  const pid = await hookRuns(repo);
+  meanwhile?.();
+  if (!cancelGitOperations(repo.worktree)) throw new Error('there was nothing to cancel');
+  const ended = await outcome;
+  if (isAlive(pid)) throw new Error('what hung is still there');
+  return ended;
 }
 
 /** A folder for the repositories of one test file. */
