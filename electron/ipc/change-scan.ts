@@ -4,7 +4,7 @@
  * executed.
  */
 import type { ChangeScan } from '../shared/checks.js';
-import { getDiffBaseSha, hasUncommittedChanges } from './git.js';
+import { getDiffBaseSha, hasOwnChanges } from './git.js';
 import { analyzeDiff, type DiffFileInput } from './change-scan-rules.js';
 import { exec } from './git-exec.js';
 
@@ -47,7 +47,7 @@ export async function scanChange(worktreePath: string, baseBranch?: string): Pro
   const [baseSha, dirty] = await Promise.all([
     getDiffBaseSha(worktreePath, baseBranch),
     // A status failure (index.lock while the agent commits) counts as dirty, as in verify.ts.
-    hasUncommittedChanges(worktreePath).catch(() => true),
+    hasOwnChanges(worktreePath).catch(() => true),
   ]);
   const nameStatus = await git(worktreePath, [
     ...SAFE_DIFF,

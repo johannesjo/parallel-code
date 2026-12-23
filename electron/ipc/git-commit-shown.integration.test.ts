@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { commitAll } from './git.js';
 import { UNSEEN_FILES_ERROR } from '../shared/commit-errors.js';
+import { injectSubTaskPreamble } from '../mcp/preamble.js';
 
 // A cloud handoff commits the worktree and pushes it: a file the user was not
 // shown must not be published with it.
@@ -218,6 +219,29 @@ describe('commitAll with the files a person saw', () => {
     await commitAll(root, 'handoff', ['seen.ts', 'libs/keep.ts', shown]);
     expect(committed(root)).toEqual(['app.ts', 'libs/keep.ts', 'seen.ts']);
     expect(git(root, 'status', '--porcelain').trim()).toBe(`?? ${folder}/`);
+  });
+
+  it('does not mind a new file that was staged and deleted again', async () => {
+    const root = repo();
+    writeFileSync(join(root, 'tmp.ts'), 'tmp\n');
+    git(root, 'add', '-A');
+    rmSync(join(root, 'tmp.ts'));
+    await commitAll(root, 'done', ['app.ts', 'seen.ts']);
+    expect(committed(root)).toEqual(['app.ts', 'seen.ts']);
+  });
+
+  it('leaves out the rules the app gives a sub-task', async () => {
+    const root = repo();
+    const inject = (agentCommand: string) =>
+      injectSubTaskPreamble({ worktreePath: root, agentCommand, queue: new Map() });
+    writeFileSync(join(root, 'AGENTS.md'), 'project\n');
+    await inject('codex');
+    await inject('gemini');
+    git(root, 'add', '-A');
+    await commitAll(root, 'done', ['seen.ts', 'AGENTS.md'], true);
+    expect(committed(root)).toEqual(['AGENTS.md', 'app.ts', 'seen.ts']);
+    expect(git(root, 'show', 'HEAD:AGENTS.md')).toBe('project\n');
+    expect(git(root, 'status', '--porcelain')).toBe('');
   });
 
   it('leaves a repository out that is staged already, but not a submodule', async () => {

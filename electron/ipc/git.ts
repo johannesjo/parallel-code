@@ -3,8 +3,8 @@ import path from 'path';
 import { debug as logDebug, errMessage, warn as logWarn } from '../log.js';
 import { exec, failedOutput, MAX_BUFFER, plainPatchArgs } from './git-exec.js';
 import { stageAll } from './sandboxed-git-ops.js';
+import { filesWithOnlyPreamble, stripPreambleFromBranch } from '../mcp/preamble.js';
 import { UNSEEN_FILES_ERROR } from '../shared/commit-errors.js';
-import { unquoteGitPath } from '../shared/git-quoted-path.js';
 import { originBranchState } from './git-origin-branch.js';
 import {
   detectDiffBase,
@@ -773,16 +773,23 @@ export function parseStatusV2(out: string): {
 }
 
 /**
- * Whether a commit in the worktree would have something to take. A repository inside it is no
- * change: no commit takes that, so the worktree would never be clean.
+ * Whether the worktree has uncommitted changes of the task's. A repository inside it is none: no
+ * commit here takes that, so the worktree would never be clean. Nor are the rules the app gives a
+ * sub-task in a file. `options` are for `git status`.
  */
-export async function hasUncommittedChanges(worktreePath: string): Promise<boolean> {
+export async function hasOwnChanges(worktreePath: string, ...options: string[]): Promise<boolean> {
   // Each untracked file, as a new folder may hold nothing but a repository.
   const status = ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all'];
-  const { stdout } = await exec('git', status, { cwd: worktreePath, maxBuffer: Infinity });
+  const { stdout } = await exec('git', [...status, ...options], {
+    cwd: worktreePath,
+    maxBuffer: Infinity,
+  });
   const isNestedRepo = (entry: string) =>
     entry.startsWith('?? ') && isNestedRepoRoot(worktreePath, entry.slice(3).replace(/\/$/, ''));
-  return stdout.split('\0').some((entry) => entry && !isNestedRepo(entry));
+  const changes = stdout.split('\0').filter((entry) => entry && !isNestedRepo(entry));
+  if (changes.length === 0) return false;
+  const rules = await filesWithOnlyPreamble(worktreePath);
+  return changes.some((entry) => !rules.has(entry.slice(3)));
 }
 
 /** Commits that no branch but this one has, here or on a remote. None if it does not exist. */
@@ -827,8 +834,8 @@ export async function getWorktreeStatus(
         '--porcelain=v2',
         '--branch',
         '--no-ahead-behind',
-        // Each untracked file, as a new folder may hold nothing but a repository.
-        ...(forTaskClose ? ['--untracked-files=all', '--ignore-submodules=none'] : []),
+        // Whatever the settings hide.
+        ...(forTaskClose ? ['--untracked-files=normal', '--ignore-submodules=none'] : []),
       ],
       { cwd: worktreePath, maxBuffer: forTaskClose ? Infinity : MAX_BUFFER },
     ));
@@ -836,19 +843,12 @@ export async function getWorktreeStatus(
     // Worktree removed between existsSync and exec (race condition)
     return UNREADABLE_WORKTREE_STATUS;
   }
-  // A repository inside the worktree is not a change of the task's: no commit here takes it.
-  // Before a close, `findNestedWork` tells what such a one holds.
-  const isNestedRepo = (line: string) =>
-    line.startsWith('? ') &&
-    isNestedRepoRoot(worktreePath, unquoteGitPath(line.slice(2)).replace(/\/$/, ''));
-  const { currentBranch, headSha, hasUncommittedChanges } = parseStatusV2(
-    forTaskClose
-      ? statusOut
-          .split('\n')
-          .filter((line) => !isNestedRepo(line))
-          .join('\n')
-      : statusOut,
-  );
+  const { currentBranch, headSha, ...status } = parseStatusV2(statusOut);
+  // Before a close, `findNestedWork` tells what a repository inside the worktree holds.
+  const hasUncommittedChanges =
+    status.hasUncommittedChanges &&
+    (!forTaskClose ||
+      (await hasOwnChanges(worktreePath, '--ignore-submodules=none').catch(() => true)));
   // Started now so it overlaps the reads below instead of adding to the poll.
   const origin =
     currentBranch && headSha
@@ -1007,13 +1007,15 @@ export async function listImportableWorktrees(projectRoot: string): Promise<Impo
  * person saw before a push publishes the commit, it adds no new file beyond
  * them, untracked or staged: it refuses before staging if one is there,
  * failing closed when git cannot list them, and unstages and refuses one that
- * appears while it stages. Resolves to the paths the commit changes, a moved
- * file by both its names.
+ * appears while it stages. In the worktree of a sub-task, the rules the app
+ * wrote there go first. Resolves to the paths the commit changes, a moved file
+ * by both its names.
  */
 export async function commitAll(
   worktreePath: string,
   message: string,
   shownPaths?: readonly string[],
+  ofSubTask = false,
 ): Promise<string[]> {
   // Git refuses to commit these, but staging would mark them resolved, conflict markers and all.
   const { marked, untouched } = await openConflicts(worktreePath);
@@ -1026,6 +1028,7 @@ export async function commitAll(
       `Resolve the merge conflicts in ${names([...marked, ...untouched])} first${keep}`,
     );
   }
+  if (ofSubTask) await stripPreambleFromBranch({ worktreePath });
   if (shownPaths) {
     const shown = new Set(shownPaths);
     const refuse = (paths: string[]) =>
@@ -1037,8 +1040,11 @@ export async function commitAll(
     ).map((p) => p.replace(/\/$/, ''));
     const nested = untracked.filter((p) => isNestedRepoRoot(worktreePath, p));
     const stagedBefore = await stagedAdditions(worktreePath);
+    // Deleted since it was staged, a file was not in what is shown, and staging takes it out.
+    const isThere = (p: string) =>
+      fs.lstatSync(path.join(worktreePath, p), { throwIfNoEntry: false }) !== undefined;
     // A file staged already is checked too: an agent can `git add` one after the read.
-    const unseen = [...untracked, ...stagedBefore].filter(
+    const unseen = [...untracked, ...stagedBefore.filter(isThere)].filter(
       (p) => !shown.has(p) && !isNestedRepoRoot(worktreePath, p),
     );
     if (unseen.length > 0) throw refuse(unseen);

@@ -4,6 +4,7 @@ import {
   appendFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -25,6 +26,7 @@ import {
   readDiffSource,
 } from './git.js';
 import { detectDiffBase, detectMainBranch, invalidateDiffBaseCache } from './git-diff-base.js';
+import { injectSubTaskPreamble } from '../mcp/preamble.js';
 
 // Pass-through spy: tests count spawned git commands without changing them.
 const gitSpawns = vi.hoisted(() => [] as string[][]);
@@ -259,6 +261,25 @@ describe('subtask diffs after rebasing onto upstream', () => {
       (await getChangedFilesFromBranch(root, 'child', 'parent')).map((file) => file.path),
     ).toEqual(['child.txt']);
     expect((await getWorktreeStatus(child, 'parent')).has_committed_changes).toBe(true);
+  });
+
+  it('does not take the rules the app gives a sub-task for uncommitted work', async () => {
+    const { child } = fixture();
+    const rules = join(child, 'AGENTS.md');
+    const uncommitted = async () =>
+      (await getWorktreeStatus(child, 'parent', true)).has_uncommitted_changes;
+    const inject = () =>
+      injectSubTaskPreamble({ worktreePath: child, agentCommand: 'codex', queue: new Map() });
+    // In a file of its own.
+    await inject();
+    expect(await uncommitted()).toBe(false);
+    // At the end of the project's.
+    commitFile(child, 'AGENTS.md', 'project\n');
+    await inject();
+    git(child, 'add', '-A');
+    expect(await uncommitted()).toBe(false);
+    writeFileSync(rules, `changed ${readFileSync(rules, 'utf8')}`);
+    expect(await uncommitted()).toBe(true);
   });
 
   it('shares a cold diff-base lookup across concurrent Finish reads', async () => {

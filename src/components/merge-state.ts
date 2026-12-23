@@ -379,6 +379,7 @@ export function createMergeState(props: MergeStateProps) {
         message,
         // Refuses new files that appeared since, instead of committing them unseen.
         shownPaths: files.map((file) => file.path),
+        ofSubTask: !!props.task.coordinatedBy,
       });
       // A moved file is in the commit by both its names.
       const movedFrom = new Set(files.map((file) => file.previous_path));

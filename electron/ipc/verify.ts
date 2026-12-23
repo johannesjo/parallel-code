@@ -5,7 +5,7 @@ import { existsSync } from 'fs';
 import { resolveUserShell } from '../user-shell.js';
 import { buildScriptInvocation } from './worktree-scripts.js';
 import { utf8Text } from './utf8-text.js';
-import { hasUncommittedChanges } from './git.js';
+import { hasOwnChanges } from './git.js';
 import { exec } from './git-exec.js';
 import { stripAnsi } from '../shared/prompt-detect.js';
 import { HELD_RUN_MESSAGE, pendingVerificationRun } from '../shared/verification-run.js';
@@ -113,7 +113,7 @@ async function snapshotGitState(worktreePath: string): Promise<GitSnapshot> {
       ({ stdout }) => stdout.trim() || null,
       () => null,
     ),
-    hasUncommittedChanges(worktreePath).catch(() => null),
+    hasOwnChanges(worktreePath).catch(() => null),
   ]);
   return { headSha, dirty: dirty ?? headSha !== null };
 }

@@ -253,6 +253,16 @@ export async function detectPreambleFiles(worktreePath: string): Promise<Set<str
   return result;
 }
 
+/** The files with a preamble block that differ from HEAD by nothing else. */
+export async function filesWithOnlyPreamble(worktreePath: string): Promise<Set<string>> {
+  const result = new Set<string>();
+  for (const filename of await detectPreambleFiles(worktreePath)) {
+    const ownDiff = await buildNormalizedPreambleFileDiff(filename, worktreePath, 'HEAD');
+    if (!ownDiff.trim()) result.add(filename);
+  }
+  return result;
+}
+
 /** Split diff on unified-diff section boundaries and drop sections whose
  *  file path is in `excludeFiles`. */
 export function filterDiffSections(diff: string, excludeFiles: Set<string>): string {
