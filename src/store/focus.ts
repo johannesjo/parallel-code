@@ -222,16 +222,24 @@ function findInGrid(grid: string[][], cell: string): GridPos | null {
 }
 
 export function focusSidebar(): void {
+  // The active task has no row while it is filtered out or its group is closed.
+  const rows = computeSidebarTaskOrder();
+  const row = rows.find((id) => id === store.activeTaskId) ?? rows[0] ?? null;
   setStore('sidebarFocused', true);
   setStore('placeholderFocused', false);
   setStore('newTaskPanelFocused', false);
-  setStore('sidebarFocusedTaskId', store.activeTaskId);
+  setStore('sidebarFocusedTaskId', row);
   setStore('sidebarFocusedProjectId', null);
   triggerFocus('sidebar');
 }
 
 export function unfocusSidebar(): void {
   setStore('sidebarFocused', false);
+  clearSidebarRow();
+}
+
+/** Takes the ring off the sidebar's rows while another of its controls has the keyboard. */
+export function clearSidebarRow(): void {
   setStore('sidebarFocusedProjectId', null);
   setStore('sidebarFocusedTaskId', null);
 }
@@ -354,6 +362,12 @@ export function navigateRow(direction: 'up' | 'down'): void {
     // Task mode: navigate within tasks (highlight only, don't activate)
     if (allTasks.length === 0 && !projectsNavigable) return;
     const currentIdx = sidebarFocusedTaskId ? allTasks.indexOf(sidebarFocusedTaskId) : -1;
+    // No row has the ring, say because another control here took the keyboard:
+    // the first press brings it back, the next one moves it.
+    if (currentIdx === -1 && allTasks.length > 0) {
+      focusSidebar();
+      return;
+    }
     if (direction === 'up') {
       if (currentIdx <= 0 && projectsNavigable) {
         // At first task (or no task): enter project mode at last project

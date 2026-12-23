@@ -69,6 +69,12 @@ it("opens a code project's page on its threads on click", () => {
   expect(row('web')?.getAttribute('aria-haspopup')).toBeNull();
 });
 
+it.each(['Enter', ' '])("opens a code project's page on %j", (key) => {
+  row('web')?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  expect(store.libraryProjectId).toBe('web');
+  expect(libraryView()).toBe('threads');
+});
+
 it('offers the menu instead when the project folder is missing', () => {
   row('gone')?.click();
   expect(store.libraryProjectId).toBeNull();

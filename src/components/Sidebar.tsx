@@ -1,7 +1,16 @@
 import { taskProjectFilter } from '../store/task-project-filter';
 import { TaskProjectFilter } from './TaskProjectFilter';
 import { createProjectFilterTransition } from '../lib/projectFilterTransition';
-import { createSignal, createEffect, createMemo, onMount, onCleanup, For, Show } from 'solid-js';
+import {
+  createSignal,
+  createEffect,
+  createMemo,
+  onMount,
+  onCleanup,
+  untrack,
+  For,
+  Show,
+} from 'solid-js';
 import type { JSX } from 'solid-js';
 import { BotIcon, ChevronDownAltIcon, ClockIcon, FolderIcon, PlusLargeIcon } from './icons';
 import { createTaskContextMenu } from './task-context-menu';
@@ -19,6 +28,8 @@ import {
   unregisterFocusFn,
   focusSidebar,
   unfocusSidebar,
+  clearSidebarRow,
+  navigateRow,
   setTaskFocusedPanel,
   getTaskFocusedPanel,
   getPanelUserSize,
@@ -34,6 +45,7 @@ import type { Project } from '../store/types';
 import type { TaskAttentionState } from '../store/store';
 import {
   computeSidebarDraggableTaskOrder,
+  computeSidebarTaskOrder,
   computeGroupedTasks,
   getCoordinatorChildren,
 } from '../store/sidebar-order';
@@ -65,6 +77,7 @@ import { getCiGlyphState } from '../store/pr-checks-state';
 import { taskLeadWatchId } from '../store/task-prs';
 
 const DRAG_THRESHOLD = 5;
+const TYPING_PAUSE_MS = 1000;
 const SIDEBAR_DEFAULT_WIDTH = 240;
 const SIDEBAR_MIN_WIDTH = 160;
 const SIDEBAR_MAX_WIDTH = 480;
@@ -76,6 +89,23 @@ const TASKS_LIST_MIN_HEIGHT = '180px';
 const PROJECTS_LIST_DEFAULT_MAX_HEIGHT = '40vh';
 const PROJECTS_LIST_DENSE_MAX_HEIGHT = 'min(24vh, 180px)';
 const DENSE_SIDEBAR_LIST_THRESHOLD = 4;
+
+const taskRowId = (taskId: string) => `sidebar-task-${taskId}`;
+const projectRowId = (projectId: string) => `sidebar-project-${projectId}`;
+
+/** What a key opens here takes the keyboard. While it is still held down, its repeats
+ *  must not go on to answer what an agent asks there. */
+function ignoreHeldKey(): void {
+  const held = new AbortController();
+  const onKey = (e: KeyboardEvent) => {
+    if (!e.repeat) return held.abort();
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const opts = { capture: true, signal: held.signal };
+  window.addEventListener('keydown', onKey, opts);
+  window.addEventListener('keyup', onKey, opts);
+}
 
 function getAttentionColor(attention: TaskAttentionState): string | null {
   if (attention === 'needs_input') return theme.warning;
@@ -292,8 +322,6 @@ export function TaskRowShell(props: {
   taskId: string;
   class: string;
   taskIndex?: number;
-  sidebarTaskId?: string;
-  role?: JSX.HTMLAttributes<HTMLDivElement>['role'];
   tabIndex?: number;
   title?: string;
   onClick: () => void;
@@ -320,8 +348,9 @@ export function TaskRowShell(props: {
 
   return (
     <div
+      id={taskRowId(props.taskId)}
       class={className()}
-      role={props.role}
+      role="button"
       tabIndex={props.tabIndex}
       aria-current={store.activeTaskId === props.taskId ? 'true' : undefined}
       data-attention={getTaskAttentionState(props.taskId)}
@@ -330,7 +359,6 @@ export function TaskRowShell(props: {
         store.sidebarFocused && store.sidebarFocusedTaskId === props.taskId ? 'true' : undefined
       }
       data-task-index={props.taskIndex}
-      data-sidebar-task-id={props.sidebarTaskId}
       title={props.title}
       onClick={() => props.onClick()}
       onKeyDown={(event) => props.onKeyDown?.(event)}
@@ -453,7 +481,12 @@ export function Sidebar() {
     }
 
     registerFocusFn('sidebar', () => taskListRef?.focus());
-    onCleanup(() => unregisterFocusFn('sidebar'));
+    document.addEventListener('focusin', followKeyboard);
+    onCleanup(() => {
+      unregisterFocusFn('sidebar');
+      document.removeEventListener('focusin', followKeyboard);
+      unfocusSidebar();
+    });
   });
 
   createEffect(() => {
@@ -461,6 +494,43 @@ export function Sidebar() {
       taskListRef?.focus();
     }
   });
+
+  /** Element id of the row with the ring. The DOM focus itself stays on the list. */
+  const focusedRowId = () => {
+    if (!store.sidebarFocused) return undefined;
+    if (store.sidebarFocusedProjectId) return projectRowId(store.sidebarFocusedProjectId);
+    return store.sidebarFocusedTaskId ? taskRowId(store.sidebarFocusedTaskId) : undefined;
+  };
+
+  let lastTypedAt = -Infinity;
+
+  /** A click leaves the keyboard on the list, so text meant for the task can end up here.
+   *  A space in it must not open the task: the rest would answer what the agent asks. */
+  function isTypedText(e: KeyboardEvent): boolean {
+    if (e.key.length !== 1) return false;
+    const typed = e.key !== ' ' || e.timeStamp - lastTypedAt < TYPING_PAUSE_MS;
+    if (typed) lastTypedAt = e.timeStamp;
+    return typed;
+  }
+
+  /** Keeps the ring where the keyboard is, however it got there: the pane shortcuts
+   *  mark a row in the store, while Tab and clicks only move the DOM focus. */
+  function followKeyboard(e: FocusEvent): void {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    // focus() also runs inside effects, which must not depend on what is read here.
+    untrack(() => {
+      if (target === taskListRef) {
+        // A press on the list's empty space gives it focus too, but marks no row.
+        if (!focusedRowId() && target.matches(':focus-visible')) focusSidebar();
+        return;
+      }
+      // A menu or dialog hands the keyboard back when it closes.
+      if (!store.sidebarFocused || target.closest('[role="menu"], [role="dialog"]')) return;
+      if (sidebarRef.contains(target)) clearSidebarRow();
+      else unfocusSidebar();
+    });
+  }
 
   // Scroll the active task into view when it changes
   createEffect(() => {
@@ -476,16 +546,12 @@ export function Sidebar() {
 
   createEffect(() => {
     const focusedId = store.sidebarFocusedTaskId;
-    if (!focusedId || !taskListRef) return;
-    const idx = taskIndexById().get(focusedId);
-    const el =
-      idx !== undefined
-        ? taskListRef.querySelector<HTMLElement>(`[data-task-index="${CSS.escape(String(idx))}"]`)
-        : taskListRef.querySelector<HTMLElement>(
-            `[data-sidebar-task-id="${CSS.escape(focusedId)}"]`,
-          );
-    if (!el) return;
-    el.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    // Read so that a row which moves is followed.
+    taskIndexById();
+    if (!focusedId) return;
+    document
+      .getElementById(taskRowId(focusedId))
+      ?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
   });
 
   createEffect(() => {
@@ -716,6 +782,7 @@ export function Sidebar() {
                     <div
                       role="button"
                       tabIndex={0}
+                      id={projectRowId(project.id)}
                       class="project-row"
                       data-project-id={project.id}
                       aria-haspopup={isProjectMissing(project.id) ? 'menu' : undefined}
@@ -725,9 +792,9 @@ export function Sidebar() {
                         openProjectMenu(project, e);
                       }}
                       onKeyDown={(e) => {
-                        if (e.key !== 'Enter') return;
-                        // The task list's Enter handler would open it again for the focused id.
-                        e.stopPropagation();
+                        if (e.key !== 'Enter' && e.key !== ' ') return;
+                        e.preventDefault();
+                        ignoreHeldKey();
                         openProjectRow(project);
                       }}
                       title={
@@ -851,11 +918,27 @@ export function Sidebar() {
         {/* Tasks grouped by project */}
         <div
           ref={taskListRef}
-          tabIndex={0}
+          role="group"
+          aria-label="Tasks"
+          aria-activedescendant={focusedRowId()}
+          // Without a row there is nothing to put the ring on.
+          tabIndex={computeSidebarTaskOrder().length > 0 ? 0 : -1}
+          onFocusOut={(e) => {
+            // A press beside every control; a window losing focus keeps its active element.
+            if (!e.relatedTarget && document.activeElement !== taskListRef) clearSidebarRow();
+          }}
           onKeyDown={(e) => {
-            if (!store.sidebarFocused) return;
-            if (e.key === 'Enter') {
+            // Buttons in the list keep their keys, the pane shortcuts add a modifier.
+            if (e.target !== e.currentTarget) return;
+            if (e.altKey || e.ctrlKey || e.metaKey) return;
+            if (isTypedText(e) || e.shiftKey) return;
+            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
               e.preventDefault();
+              if (store.sidebarFocused) navigateRow(e.key === 'ArrowUp' ? 'up' : 'down');
+              else focusSidebar();
+            } else if (store.sidebarFocused && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              ignoreHeldKey();
               const focusedProjectId = store.sidebarFocusedProjectId;
               if (focusedProjectId) {
                 const project = store.projects.find((p) => p.id === focusedProjectId);
@@ -1159,9 +1242,7 @@ function CollapsedTaskEntry(props: { taskId: string; indented?: boolean; coordin
           <TaskRowShell
             taskId={props.taskId}
             class={`task-item${isCoordinator() ? ' task-item-coordinator' : ''} task-item-appearing`}
-            role="button"
             tabIndex={0}
-            sidebarTaskId={props.taskId}
             onClick={() => {
               if (props.coordinatorId) {
                 uncollapseTask(props.coordinatorId);
@@ -1173,6 +1254,7 @@ function CollapsedTaskEntry(props: { taskId: string; indented?: boolean; coordin
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
+                ignoreHeldKey();
                 if (props.coordinatorId) {
                   uncollapseTask(props.coordinatorId);
                   setActiveTask(props.taskId);

@@ -1001,6 +1001,25 @@ describe('collapseTask and reopen', () => {
     expect(mockAgents['agent-1']).toMatchObject({ resumed: true, attachExisting: false });
   });
 
+  it('moves sidebar focus to the current task when the focused one closes', () => {
+    const state = expectDefined(core.harness, 'mock store harness').state() as unknown as Record<
+      string,
+      unknown
+    >;
+    mockTasks['task-1'] = { id: 'task-1', agentIds: [], shellAgentIds: [] };
+    mockTasks['task-2'] = { id: 'task-2', agentIds: [], shellAgentIds: [] };
+    mockTaskOrder.push('task-1', 'task-2');
+    Object.assign(state, {
+      activeTaskId: 'task-2',
+      sidebarFocusedTaskId: 'task-2',
+      taskGitStatus: {},
+    });
+
+    forgetTask('task-2', []);
+
+    expect(state.sidebarFocusedTaskId).toBe('task-1');
+  });
+
   it('moves sidebar focus to the coordinator when it archives the focused child', async () => {
     const harness = expectDefined(core.harness, 'mock store harness');
     mockTasks['coordinator-1'] = { id: 'coordinator-1', agentIds: [], shellAgentIds: [] };

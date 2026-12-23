@@ -86,6 +86,7 @@ import {
   navigateTask,
   isPanelFocused,
   isSideColumnPanel,
+  focusSidebar,
   registerAction,
   registerFocusFn,
   scrollTaskElementIntoView,
@@ -415,6 +416,28 @@ describe('focus navigation neighbor map', () => {
     navigateRow('down');
 
     expect(mockStore.sidebarFocusedProjectId).toBe('p3');
+  });
+
+  it('marks a row that shows when the current task has none in the sidebar', () => {
+    mockStore.taskOrder = ['task-2', 'task-3'];
+    mockStore.activeTaskId = 'task-3';
+    focusSidebar();
+    expect(mockStore.sidebarFocusedTaskId).toBe('task-3');
+
+    mockStore.activeTaskId = 'filtered-out';
+    focusSidebar();
+    expect(mockStore.sidebarFocusedTaskId).toBe('task-2');
+  });
+
+  it('brings the mark in the sidebar back before moving it', () => {
+    mockStore.taskOrder = ['task-1', 'task-2', 'task-3'];
+    mockStore.activeTaskId = 'task-2';
+    mockStore.sidebarFocused = true;
+
+    navigateRow('down');
+    expect(mockStore.sidebarFocusedTaskId).toBe('task-2');
+    navigateRow('down');
+    expect(mockStore.sidebarFocusedTaskId).toBe('task-3');
   });
 
   it('enters the leftmost task when moving right from the sidebar, ignoring the highlighted task', () => {

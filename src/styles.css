@@ -3309,6 +3309,11 @@ textarea::placeholder {
   color: var(--fg-subtle);
 }
 
+/* A minimized row is dimmed as a whole, which must not dim its ring. */
+.task-item[tabindex]:is(:focus-visible, [data-kbd-focused='true']) {
+  opacity: 1 !important;
+}
+
 /* Title line of a task row: glyph, name, badges. A wrapped two-line name must
    not drag the glyph to the middle of the block, so everything beside the name
    is pinned to the first line. */
@@ -3460,9 +3465,12 @@ textarea::placeholder {
   color: var(--fg);
 }
 
-.projects-toggle:focus-visible {
+/* Inside the control: the lists these sit in would cut off a ring around it. */
+.projects-toggle:focus-visible,
+.project-row:focus-visible,
+.task-item[role='button']:focus-visible {
   outline: 2px solid var(--border-focus);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 
 .project-row {

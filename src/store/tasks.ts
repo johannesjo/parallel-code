@@ -211,6 +211,8 @@ function removeTaskDraftEntries(
     s.boardPeek = false;
     s.vizSidePanel = false;
   }
+  // Keyboard focus must not stay on a row that is gone.
+  if (s.sidebarFocusedTaskId === taskId) s.sidebarFocusedTaskId = s.activeTaskId;
 
   for (const agentId of agentIds) {
     delete s.agents[agentId];
