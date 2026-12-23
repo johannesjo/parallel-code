@@ -15,7 +15,7 @@ import { isHiddenAgentTaskId } from '../documents/task-id';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { setStore, store } from './core';
-import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
+import { showNotification } from './notification';
 import { syncProjectWorktreeSettings } from './projects';
 
 // Bumped whenever the main process reports a change, so open views reload.
@@ -186,7 +186,7 @@ export async function rememberFromPrompt(taskId: string, sent: string): Promise<
       },
     });
   } catch (err) {
-    showNotification(`Not remembered: ${errMessage(err)}`, { durationMs: NOTIFICATION_ERROR_MS });
+    showNotification(`Not remembered: ${errMessage(err)}`, { tone: 'error' });
   }
 }
 
@@ -197,7 +197,7 @@ async function forgetRemembered(projectId: string, entryId: string): Promise<boo
     showNotification('Removed from project memory');
     return true;
   } catch (err) {
-    showNotification(`Could not undo: ${errMessage(err)}`, { durationMs: NOTIFICATION_ERROR_MS });
+    showNotification(`Could not undo: ${errMessage(err)}`, { tone: 'error' });
     return false;
   }
 }

@@ -6,7 +6,7 @@ import { store, removeProject, removeProjectWithTasks } from '../store/store';
 import { getProjectTaskCount } from './project-remove-confirmation';
 import { disposeHiddenAgentTasks } from '../documents/agent-task';
 import { errMessage, error as logError, warn as logWarn } from '../lib/log';
-import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { showNotification } from '../store/notification';
 
 /**
  * Hidden agents are disposed only after the project is gone: while it exists, a
@@ -135,9 +135,7 @@ export function RemoveProjectConfirm(props: RemoveProjectConfirmProps) {
           const deleting = deleteData() && hasData();
           removeProjectAndHiddenAgents(id, taskCount() > 0, deleting).catch((err: unknown) => {
             logError('project', 'Removing project failed', err, { projectId: id });
-            showNotification(`Could not remove project: ${errMessage(err)}`, {
-              durationMs: NOTIFICATION_ERROR_MS,
-            });
+            showNotification(`Could not remove project: ${errMessage(err)}`, { tone: 'error' });
           });
         }
         setDeleteData(false);

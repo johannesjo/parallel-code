@@ -233,7 +233,7 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
   function openDefaultEditor(path: string): void {
     setContextMenu(null);
     void openFileInEditor(props.task.worktreePath, path).catch((error) =>
-      showNotification(`Could not open ${path}: ${errMessage(error)}`),
+      showNotification(`Could not open ${path}: ${errMessage(error)}`, { tone: 'error' }),
     );
   }
 

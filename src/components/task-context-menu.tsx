@@ -25,7 +25,7 @@ import { CloudHandoffDialog } from './CloudHandoffDialog';
 import { claudeAiActions } from './claude-ai-actions';
 import { confirm } from '../lib/dialog';
 import { errMessage } from '../lib/log';
-import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { showNotification } from '../store/notification';
 import { openProjectChatAction } from '../store/project-chat';
 import {
   handOverBlocker,
@@ -111,17 +111,13 @@ async function handOver(task: Task): Promise<void> {
       action: openProjectChatAction(task.projectId),
     });
   } catch (error) {
-    showNotification(`Could not hand the task over: ${errMessage(error)}`, {
-      durationMs: NOTIFICATION_ERROR_MS,
-    });
+    showNotification(`Could not hand the task over: ${errMessage(error)}`, { tone: 'error' });
   }
 }
 
 function takeBack(task: Task): void {
   takeTaskBack(task.id).catch((error: unknown) =>
-    showNotification(`Could not take the task back: ${errMessage(error)}`, {
-      durationMs: NOTIFICATION_ERROR_MS,
-    }),
+    showNotification(`Could not take the task back: ${errMessage(error)}`, { tone: 'error' }),
   );
 }
 

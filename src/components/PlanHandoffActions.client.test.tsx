@@ -114,9 +114,7 @@ describe('PlanHandoffActions', () => {
     await flush();
     // Only the refusal, no success notice: a refused handoff has nothing to go back from.
     expect(handoff.notify).toHaveBeenCalledOnce();
-    expect(handoff.notify).toHaveBeenCalledWith('The agent changed. Try again.', {
-      durationMs: 10_000,
-    });
+    expect(handoff.notify).toHaveBeenCalledWith('The agent changed. Try again.', { tone: 'error' });
     expect(onHandedOff).not.toHaveBeenCalled();
   });
 

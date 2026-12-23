@@ -3029,7 +3029,7 @@ describe('Super Productivity completion wiring', () => {
     );
     expect(showNotification).toHaveBeenCalledWith(
       'Merged “Add forecast” into main · +10 −2. Changes kept.',
-      { durationMs: 10_000 },
+      { tone: 'error' },
     );
   });
 

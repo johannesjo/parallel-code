@@ -235,7 +235,7 @@ function DocumentPane(props: {
     try {
       await opening;
     } catch (err) {
-      showNotification(`Could not open ${path}: ${errMessage(err)}`);
+      showNotification(`Could not open ${path}: ${errMessage(err)}`, { tone: 'error' });
       return;
     }
     if (!anchor) return;
@@ -720,7 +720,9 @@ function DocumentPane(props: {
     const typed = normalizeLineEndings(api.markdown());
     // A comment anchors to the saved text, so what was typed is saved first.
     if (!(await flushMarkdownEditor())) {
-      showNotification('Could not save your edits. Save and select the passage again.');
+      showNotification('Could not save your edits. Save and select the passage again.', {
+        tone: 'error',
+      });
       return;
     }
     const ready = await waitUntil(
@@ -735,7 +737,9 @@ function DocumentPane(props: {
     const range =
       ready && unchanged ? blockRangeForLines(blocks.blocks(), startLine, endLine) : null;
     if (!range) {
-      showNotification('The document changed meanwhile. Select the passage again.');
+      showNotification('The document changed meanwhile. Select the passage again.', {
+        tone: 'error',
+      });
       return;
     }
     const all = blocks.blocks();

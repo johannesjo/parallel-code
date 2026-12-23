@@ -134,7 +134,7 @@ import { validateCustomTheme, parseThemeCss, themeToCss } from '../lib/custom-th
 import type { CustomTheme } from '../lib/custom-theme';
 import { syncTerminalCounter } from './terminals';
 import { restoreVisualizations } from './visualizations';
-import { showNotification, NOTIFICATION_ERROR_MS } from './notification';
+import { showNotification } from './notification';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { canvasTabKey } from '../lib/canvas-tabs';
 import { restoreReviewModel } from '../lib/task-review';
@@ -809,9 +809,7 @@ function notifySaveFailure(err: unknown): void {
   const now = Date.now();
   if (now - lastSaveFailureNotifiedAt < SAVE_FAILURE_NOTIFY_INTERVAL_MS) return;
   lastSaveFailureNotifiedAt = now;
-  showNotification(`Couldn't save app state: ${errMessage(err)}`, {
-    durationMs: NOTIFICATION_ERROR_MS,
-  });
+  showNotification(`Couldn't save app state: ${errMessage(err)}`, { tone: 'error' });
 }
 
 /** 20_000 px is ~10× the largest plausible monitor axis and big enough to let
@@ -1150,7 +1148,7 @@ export async function loadState(): Promise<void> {
     });
   } catch (error) {
     showNotification(`Could not restore MCP settings. Restart the app to retry: ${String(error)}`, {
-      durationMs: NOTIFICATION_ERROR_MS,
+      tone: 'error',
     });
     throw error;
   }
@@ -1904,11 +1902,14 @@ export async function loadState(): Promise<void> {
   if (detachedRestores.length > 0) {
     showNotification(
       `Restored ${detachedRestores.join(', ')} as independent tasks because their parent is missing. Work is preserved; child launches are paused.`,
+      { tone: 'error' },
     );
   }
   for (const [taskId, error] of authorityErrors) {
     if (store.tasks[taskId])
-      showNotification(`Delegation unavailable for ${store.tasks[taskId].name}: ${error}`);
+      showNotification(`Delegation unavailable for ${store.tasks[taskId].name}: ${error}`, {
+        tone: 'error',
+      });
   }
 
   // Restored agents are considered running; reflect that immediately in task status dots.
@@ -1951,7 +1952,7 @@ export async function loadState(): Promise<void> {
     logWarn('persistence', 'Kept unreadable mind maps aside', { tasks: unreadableMindMaps });
     showNotification(
       `The saved mind map of ${unreadableMindMaps.join(', ')} could not be read; it is kept on disk but cannot be shown.`,
-      { durationMs: NOTIFICATION_ERROR_MS },
+      { tone: 'error' },
     );
   }
   stateLoaded = true;

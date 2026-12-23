@@ -553,9 +553,7 @@ function notifyMissedRuns(missed: MissedRun[], now: Date): void {
       label: 'Run now',
       run: () => {
         runScheduleNow(projectId, schedule.id).catch((err: unknown) =>
-          showNotification(`“${schedule.name}” did not run: ${errMessage(err)}`, {
-            durationMs: NOTIFICATION_ERROR_MS,
-          }),
+          showNotification(`“${schedule.name}” did not run: ${errMessage(err)}`, { tone: 'error' }),
         );
       },
       // Not once it was caught up or dismissed on the project's page.

@@ -1064,7 +1064,7 @@ export function PromptInput(props: PromptInputProps) {
           return;
         showNotification(
           'The pasted prompt may still be in the terminal, unsent. Check the text and press Enter there to submit it, or clear the line before retrying here.',
-          { durationMs: NOTIFICATION_ERROR_MS },
+          { tone: 'error' },
         );
         return;
       }
@@ -1073,7 +1073,7 @@ export function PromptInput(props: PromptInputProps) {
         /^Error invoking remote method '[^']+': (?:Error: )?/,
         '',
       );
-      showNotification(`Couldn't send prompt: ${reason}`, { durationMs: NOTIFICATION_ERROR_MS });
+      showNotification(`Couldn't send prompt: ${reason}`, { tone: 'error' });
     } finally {
       setSending(false);
     }

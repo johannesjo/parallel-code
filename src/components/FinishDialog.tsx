@@ -199,7 +199,9 @@ export function FinishDialog(props: FinishDialogProps) {
     if (!ids.length) return;
     setRemember([]);
     void acceptProposals(projectId, ids).catch((error: unknown) =>
-      showNotification(`Could not add to the project memory: ${errMessage(error)}`),
+      showNotification(`Could not add to the project memory: ${errMessage(error)}`, {
+        tone: 'error',
+      }),
     );
   };
 

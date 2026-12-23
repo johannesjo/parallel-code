@@ -107,7 +107,9 @@ export function createCanvasTaskControls(context: Accessor<Omit<CanvasTaskSource
             try {
               linkCanvasTask(ref, task.id);
             } catch (error) {
-              showNotification(error instanceof Error ? error.message : String(error));
+              showNotification(error instanceof Error ? error.message : String(error), {
+                tone: 'error',
+              });
             }
           },
         })),

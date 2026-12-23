@@ -298,7 +298,9 @@ export function SubTaskStrip(props: SubTaskStripProps) {
                             e.stopPropagation();
                             void Promise.all(
                               task.agentIds.map((agentId) => invoke(IPC.KillAgent, { agentId })),
-                            ).catch((error: unknown) => showNotification(String(error)));
+                            ).catch((error: unknown) =>
+                              showNotification(String(error), { tone: 'error' }),
+                            );
                           }}
                         >
                           <StopIcon size={12} />

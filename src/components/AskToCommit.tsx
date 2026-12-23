@@ -34,7 +34,7 @@ export function AskToCommit(props: { task: Task; onDone: () => void }) {
     try {
       await sendPrompt(taskId, agentId, COMMIT_PROMPT, { appPrompt: true, stopOnQuestion: true });
     } catch (err) {
-      showNotification(`Could not ask ${name} to commit: ${errMessage(err)}`);
+      showNotification(`Could not ask ${name} to commit: ${errMessage(err)}`, { tone: 'error' });
     } finally {
       setSending(false);
     }

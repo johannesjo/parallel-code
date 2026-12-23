@@ -53,7 +53,7 @@ async function importPage(file: File): Promise<void> {
     const readable = file.slice(0, VISUALIZATION_LIMITS.htmlLength * 3 + 1);
     saveVisualization(name, await readable.text());
   } catch (error) {
-    showNotification(`Could not add “${file.name}”: ${errMessage(error)}`);
+    showNotification(`Could not add “${file.name}”: ${errMessage(error)}`, { tone: 'error' });
   }
 }
 

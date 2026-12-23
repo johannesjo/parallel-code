@@ -19,7 +19,7 @@ import {
 } from '../store/task-proposals';
 import { newTaskAgentDef } from '../store/project-chat-models';
 import { openThread } from '../store/agent-threads';
-import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { showNotification } from '../store/notification';
 import { store } from '../store/core';
 import { errMessage } from '../lib/log';
 import { modelProvider } from '../lib/agent-args';
@@ -65,9 +65,7 @@ async function start(title: string, starting: Promise<string>) {
       },
     });
   } catch (error) {
-    showNotification(`Could not start “${title}”: ${errMessage(error)}`, {
-      durationMs: NOTIFICATION_ERROR_MS,
-    });
+    showNotification(`Could not start “${title}”: ${errMessage(error)}`, { tone: 'error' });
   }
 }
 
@@ -207,7 +205,7 @@ async function startAll(creatorTaskId: string) {
       failed.length === 1
         ? `Could not start “${failed[0].title}”: ${failed[0].error}`
         : `Could not start ${failed.length} tasks, such as “${failed[0].title}”: ${failed[0].error}`,
-      { durationMs: NOTIFICATION_ERROR_MS },
+      { tone: 'error' },
     );
 }
 

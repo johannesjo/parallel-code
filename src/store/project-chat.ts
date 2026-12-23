@@ -16,7 +16,7 @@ import { delegationRequest } from './delegation';
 import { triggerFocus } from './focused-panel';
 import { openKanban, planViewProjectId } from './kanban';
 import { errMessage } from '../lib/log';
-import { NOTIFICATION_ERROR_MS, showNotification, type NotificationAction } from './notification';
+import { showNotification, type NotificationAction } from './notification';
 import { boardShown, boardSidePanelOpen, closeBoardSidePanel } from './project-pages';
 import { delegationPolicy, isPlannableProject } from './projects';
 
@@ -56,9 +56,7 @@ export async function setProjectChatConfirmTasks(projectId: string, on: boolean)
 /** `setProjectChatConfirmTasks` for a click: a refusal is shown, not thrown. */
 export function changeProjectChatConfirmTasks(projectId: string, on: boolean): void {
   setProjectChatConfirmTasks(projectId, on).catch((error: unknown) =>
-    showNotification(`Could not change confirming tasks: ${errMessage(error)}`, {
-      durationMs: NOTIFICATION_ERROR_MS,
-    }),
+    showNotification(`Could not change confirming tasks: ${errMessage(error)}`, { tone: 'error' }),
   );
 }
 

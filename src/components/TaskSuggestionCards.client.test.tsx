@@ -11,10 +11,7 @@ import { TaskProposalCards, TaskSuggestionCards } from './TaskSuggestionCards';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(() => Promise.resolve([])), fireAndForget: vi.fn() }));
 vi.mock('../store/persistence', () => ({ saveState: vi.fn(() => Promise.resolve()) }));
-vi.mock('../store/notification', () => ({
-  showNotification: vi.fn(),
-  NOTIFICATION_ERROR_MS: 10_000,
-}));
+vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
 vi.mock('../store/navigation', () => ({ toggleNewTaskPanel: vi.fn() }));
 vi.mock('../store/agent-threads', () => ({ openThread: vi.fn() }));
 vi.mock('../store/task-suggestions', async (importOriginal) => ({

@@ -50,7 +50,7 @@ import {
   on,
 } from 'solid-js';
 import { invoke } from './lib/ipc';
-import { NOTIFICATION_ERROR_MS, showNotification } from './store/notification';
+import { showNotification } from './store/notification';
 import { IPC } from '../electron/ipc/channels';
 import { appWindow } from './lib/window';
 import { startWindowVisibilityTracking } from './lib/windowVisibility';
@@ -498,9 +498,7 @@ function App() {
           'error' in status &&
           typeof status.error === 'string'
         ) {
-          showNotification(`Task CPU limit turned off. ${status.error}`, {
-            durationMs: NOTIFICATION_ERROR_MS,
-          });
+          showNotification(`Task CPU limit turned off. ${status.error}`, { tone: 'error' });
         }
       }),
     );

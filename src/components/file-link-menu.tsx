@@ -60,7 +60,7 @@ export function worktreeRelativePath(worktreePath: string, filePath: string): st
 
 export function notifyOnFailure(filePath: string, opening: Promise<unknown>): void {
   opening.catch((err: unknown) =>
-    showNotification(`Could not open ${filePath}: ${errMessage(err)}`),
+    showNotification(`Could not open ${filePath}: ${errMessage(err)}`, { tone: 'error' }),
   );
 }
 
@@ -94,14 +94,18 @@ export function copyPath(filePath: string): void {
   navigator.clipboard
     .writeText(filePath)
     .then(() => showNotification('Path copied to clipboard'))
-    .catch((err: unknown) => showNotification(`Could not copy the path: ${errMessage(err)}`));
+    .catch((err: unknown) =>
+      showNotification(`Could not copy the path: ${errMessage(err)}`, { tone: 'error' }),
+    );
 }
 
 function copyMarkdown(filePath: string): void {
   invoke<string>(IPC.ReadFileText, { filePath })
     .then((text) => navigator.clipboard.writeText(text))
     .then(() => showNotification('Markdown copied to clipboard'))
-    .catch((err: unknown) => showNotification(`Could not copy the Markdown: ${errMessage(err)}`));
+    .catch((err: unknown) =>
+      showNotification(`Could not copy the Markdown: ${errMessage(err)}`, { tone: 'error' }),
+    );
 }
 
 const shortcut = `${isMac ? 'Cmd' : 'Ctrl'}+click`;

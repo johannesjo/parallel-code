@@ -531,7 +531,7 @@ export function Sidebar() {
       }
     } catch (err) {
       console.error('Failed to scan importable worktrees:', err);
-      showNotification(`Couldn't scan existing worktrees: ${errMessage(err)}`);
+      showNotification(`Couldn't scan existing worktrees: ${errMessage(err)}`, { tone: 'error' });
     }
   }
 

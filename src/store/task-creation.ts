@@ -1,6 +1,6 @@
 import { errMessage } from '../lib/log';
 import { setStore, store } from './core';
-import { NOTIFICATION_ERROR_MS, showNotification, showProgressNotification } from './notification';
+import { showNotification, showProgressNotification } from './notification';
 import type { AppStore } from './types';
 
 /** Past this, the user has moved on: the task gets notices instead of focus. */
@@ -64,7 +64,7 @@ export async function createTaskInBackground(job: BackgroundTaskCreation): Promi
     );
     showNotification(
       `Could not create "${job.name}"${keep ? ' (open New task to retry)' : ''}: ${reason}`,
-      { durationMs: NOTIFICATION_ERROR_MS },
+      { tone: 'error' },
     );
     return;
   } finally {
@@ -79,7 +79,7 @@ export async function createTaskInBackground(job: BackgroundTaskCreation): Promi
     job.onCreated(taskId);
   } catch (err) {
     showNotification(`Created "${job.name}", but setup failed: ${errMessage(err)}`, {
-      durationMs: NOTIFICATION_ERROR_MS,
+      tone: 'error',
     });
   }
 }

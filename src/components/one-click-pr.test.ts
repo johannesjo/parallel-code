@@ -30,10 +30,7 @@ vi.mock('../store/github', () => ({
   })),
   linkPullRequestToTask: vi.fn(),
 }));
-vi.mock('../store/notification', () => ({
-  NOTIFICATION_ERROR_MS: 10_000,
-  showNotification: vi.fn(),
-}));
+vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
 vi.mock('../store/pr-draft', () => ({
   readPrTemplate: vi.fn(async () => undefined),
   startPrDraft: vi.fn(),

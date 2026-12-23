@@ -70,7 +70,7 @@ export function RetroButton(props: { task: Task; prompt?: string; onSent: () => 
       showNotification(`Retro sent to ${agentName()}.`);
       props.onSent();
     } catch (err) {
-      showNotification(`Could not send the retro: ${errMessage(err)}`);
+      showNotification(`Could not send the retro: ${errMessage(err)}`, { tone: 'error' });
     } finally {
       setSending(false);
     }

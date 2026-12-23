@@ -40,7 +40,7 @@ export function FinishItems(props: { task: Task; onSent: () => void }) {
       showNotification(`Loose ends sent to ${agentName()}. Finish again once it is done.`);
       props.onSent();
     } catch (err) {
-      showNotification(`Could not send the loose ends: ${errMessage(err)}`);
+      showNotification(`Could not send the loose ends: ${errMessage(err)}`, { tone: 'error' });
     } finally {
       setSending(false);
     }

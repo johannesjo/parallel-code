@@ -86,7 +86,9 @@ function AskAgentCard(props: { task: Task; card: CardDefinition }) {
       setState('sent');
     } catch (err) {
       setState('idle');
-      showNotification(`Could not ask for the ${props.card.name}: ${errMessage(err)}`);
+      showNotification(`Could not ask for the ${props.card.name}: ${errMessage(err)}`, {
+        tone: 'error',
+      });
     }
   };
   return (

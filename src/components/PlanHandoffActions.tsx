@@ -30,7 +30,7 @@ export function PlanHandoffActions(props: { taskId: string; onHandedOff: () => v
     try {
       const refused = await implementPlanInFreshSession(taskId);
       if (refused) {
-        showNotification(refused, { durationMs: NOTIFICATION_ERROR_MS });
+        showNotification(refused, { tone: 'error' });
         return;
       }
       props.onHandedOff();
@@ -45,9 +45,7 @@ export function PlanHandoffActions(props: { taskId: string; onHandedOff: () => v
         },
       });
     } catch (err) {
-      showNotification(`Could not hand over the plan: ${errMessage(err)}`, {
-        durationMs: NOTIFICATION_ERROR_MS,
-      });
+      showNotification(`Could not hand over the plan: ${errMessage(err)}`, { tone: 'error' });
     } finally {
       setBusy(false);
     }

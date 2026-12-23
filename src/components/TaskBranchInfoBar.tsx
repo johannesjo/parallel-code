@@ -94,7 +94,7 @@ function FixCiButton(props: { taskId: string; prUrl: string; prNumber: number; r
           : 'No failed checks found.',
       );
     } catch (err) {
-      showNotification(`Could not collect failed checks: ${errMessage(err)}`);
+      showNotification(`Could not collect failed checks: ${errMessage(err)}`, { tone: 'error' });
     } finally {
       setBusy(false);
     }
@@ -213,16 +213,20 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
       const action = store.editorCommand
         ? openInEditor(store.editorCommand, projectPath)
         : revealItemInDir(projectPath);
-      action.catch((err) => showNotification(`Could not open project folder: ${errMessage(err)}`));
+      action.catch((err) =>
+        showNotification(`Could not open project folder: ${errMessage(err)}`, { tone: 'error' }),
+      );
       return;
     }
     if (store.editorCommand && !modKey) {
       openInEditor(store.editorCommand, props.task.worktreePath).catch((err) =>
-        showNotification(`Editor failed: ${err instanceof Error ? err.message : 'unknown error'}`),
+        showNotification(`Editor failed: ${err instanceof Error ? err.message : 'unknown error'}`, {
+          tone: 'error',
+        }),
       );
     } else {
       revealItemInDir(props.task.worktreePath).catch((err) =>
-        showNotification(`Could not open folder: ${errMessage(err)}`),
+        showNotification(`Could not open folder: ${errMessage(err)}`, { tone: 'error' }),
       );
     }
   };

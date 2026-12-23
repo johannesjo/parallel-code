@@ -242,7 +242,7 @@ function TaskPanelBody(props: TaskPanelProps) {
   // are the only cues that one finished.
   const understanding = createUnderstandingTour({
     onReady: (subject) => showNotification(`Tour ready: ${subject}`),
-    onError: (message) => showNotification(`Tour failed: ${message}`),
+    onError: (message) => showNotification(`Tour failed: ${message}`, { tone: 'error' }),
   });
   const [understandingOpen, setUnderstandingOpen] = createSignal(false);
   // A plan or document is toured on its own page; the cards above keep the
@@ -357,7 +357,7 @@ function TaskPanelBody(props: TaskPanelProps) {
       });
       setUnderstandingOpen(true);
     } catch (error: unknown) {
-      showNotification(`Tour rejected: ${errMessage(error)}`);
+      showNotification(`Tour rejected: ${errMessage(error)}`, { tone: 'error' });
     }
   };
   /**
@@ -464,7 +464,7 @@ function TaskPanelBody(props: TaskPanelProps) {
   const openDocumentTour = (path: string) => {
     if (isTourFilePath(path)) {
       openSavedTour(path).catch((error: unknown) =>
-        showNotification(`Could not open ${path}: ${errMessage(error)}`),
+        showNotification(`Could not open ${path}: ${errMessage(error)}`, { tone: 'error' }),
       );
       return;
     }
@@ -484,7 +484,9 @@ function TaskPanelBody(props: TaskPanelProps) {
         if (untrack(() => props.task.id) !== taskId) return;
         docTour.request({ kind, subject: path, content: snapshot.content });
       })
-      .catch((error: unknown) => showNotification(`Could not read ${path}: ${errMessage(error)}`));
+      .catch((error: unknown) =>
+        showNotification(`Could not read ${path}: ${errMessage(error)}`, { tone: 'error' }),
+      );
   };
   const [editingProjectId, setEditingProjectId] = createSignal<string | null>(null);
   const [editingChecks, setEditingChecks] = createSignal(false);
@@ -1532,7 +1534,9 @@ function TaskPanelBody(props: TaskPanelProps) {
               if (!keepOpen) setFinishAction(null);
             }
             // A failed push keeps the dialog open so its error stays readable.
-            if (wasHidden) showNotification(success ? 'Push completed' : 'Push failed');
+            if (!wasHidden) return;
+            if (success) showNotification('Push completed');
+            else showNotification('Push failed', { tone: 'error' });
           }}
           onDiffFileClick={(file) => {
             // Finish reviews the cumulative change, regardless of the last browsed commit.

@@ -161,7 +161,7 @@ function ScreensAction(
 
 const openImage = (image: ScreenImage) => {
   invoke(IPC.OpenPath, { filePath: image.path }).catch((error: unknown) =>
-    showNotification(`Could not open the screenshot: ${errMessage(error)}`),
+    showNotification(`Could not open the screenshot: ${errMessage(error)}`, { tone: 'error' }),
   );
 };
 

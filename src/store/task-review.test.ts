@@ -213,7 +213,9 @@ describe('startTaskReview', () => {
     await startTaskReview('t1');
     expect(task().reviewStatus).toEqual({ state: 'failed', message: 'claude not found' });
     expect(task().cards?.confidence).toEqual(old);
-    expect(mockNotify).toHaveBeenCalledWith(expect.stringContaining('failed: claude not found'));
+    expect(mockNotify).toHaveBeenCalledWith(expect.stringContaining('failed: claude not found'), {
+      tone: 'error',
+    });
   });
 
   it('fails on an answer that is not a rating', async () => {

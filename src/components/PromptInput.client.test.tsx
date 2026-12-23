@@ -19,7 +19,6 @@ import {
   showNotification,
   concealTaskPromptInput,
 } from '../store/store';
-import { NOTIFICATION_ERROR_MS } from '../store/notification';
 import { rememberFromPrompt } from '../store/memory';
 
 const { storeMock, setTaskPromptDraft, taskUsesAgentChat } = vi.hoisted(() => ({
@@ -406,7 +405,7 @@ describe('PromptInput failed send', () => {
     await waitFor(() => vi.mocked(showNotification).mock.calls.length > 0);
 
     expect(showNotification).toHaveBeenCalledWith("Couldn't send prompt: Agent not found", {
-      durationMs: NOTIFICATION_ERROR_MS,
+      tone: 'error',
     });
     expect(textarea.value).toBe('send me');
     expect(setTaskPromptDraft).not.toHaveBeenCalledWith('task-1', '');

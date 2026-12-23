@@ -331,7 +331,7 @@ export async function retryQuickEditSync(): Promise<void> {
 
 /** Both sides changed while nothing synced; the copy's version is in a file the user has to be told about. */
 function notifyConflict(target: QuickEditTarget): void {
-  if (target.warning) showNotification(target.warning);
+  if (target.warning) showNotification(target.warning, { tone: 'error' });
 }
 
 interface QuickEditOpen {
@@ -410,7 +410,9 @@ export function quickEditClaimed(projectRoot: string): boolean {
  */
 export function editAsDocument(filePath: string, taskId?: string): void {
   openQuickEdit(filePath, { transient: true, taskId }).catch((err: unknown) =>
-    showNotification(`Could not open ${filePath} as a document: ${errMessage(err)}`),
+    showNotification(`Could not open ${filePath} as a document: ${errMessage(err)}`, {
+      tone: 'error',
+    }),
   );
 }
 
@@ -676,7 +678,7 @@ function commitEditsOnLeave(): void {
       if (!(await flushed)) {
         // Listed under Documents, so the file holding the kept draft can be found again.
         if (getProject(projectId)?.quickEditTransient) keepQuickEdit(projectId);
-        showNotification('Could not save your edits; your draft is kept.');
+        showNotification('Could not save your edits; your draft is kept.', { tone: 'error' });
         return;
       }
       // A no-op when nothing is dirty, so there is no check that could go
@@ -686,7 +688,7 @@ function commitEditsOnLeave(): void {
       // Only once the edits are saved: cleanup may delete the copy they were saved in.
       await documentLeftHandler?.(projectId);
     } catch (err) {
-      showNotification(errMessage(err));
+      showNotification(errMessage(err), { tone: 'error' });
     }
   })();
 }
@@ -701,7 +703,9 @@ let documentLeftHandler: ((projectId: string) => Promise<void>) | null = null;
  */
 export function afterLeaving(task: () => Promise<void>): void {
   const previous = leaving;
-  leaving = previous.then(task).catch((err: unknown) => showNotification(errMessage(err)));
+  leaving = previous
+    .then(task)
+    .catch((err: unknown) => showNotification(errMessage(err), { tone: 'error' }));
 }
 
 /**
@@ -920,7 +924,7 @@ export function saveDocumentNoteDraft(anchor: DocumentAnchor): Promise<boolean> 
     } catch (err) {
       if (isCurrent()) setDocStore('composerDraft', 'noteSaveStatus', 'error');
       else keepFailedNote(project, documentPath, { draft: { id, text, mode: 'note' }, selection });
-      showNotification(errMessage(err));
+      showNotification(errMessage(err), { tone: 'error' });
       return false;
     } finally {
       pendingNoteSaves.delete(id);
@@ -1359,7 +1363,7 @@ export function applyDocumentRunEvent(event: DocumentRunEvent): void {
           store.activeTaskId === documentAgentTaskId(project.id) &&
           project.documentPanelCollapsed === false &&
           workspaceUi.railTab === 'history';
-        if (!proposals) showNotification(noProposalNotice(event.run));
+        if (!proposals) notifyNoProposals(event.run);
         else if (!readingRuns && displayedReviewRunId() !== event.run.id)
           showNotification(`${proposals} proposal${proposals === 1 ? '' : 's'} ready to compare`);
       }
@@ -1369,12 +1373,14 @@ export function applyDocumentRunEvent(event: DocumentRunEvent): void {
 }
 
 /** A run without proposals: the agents' reason when every one failed; it stays listed until dismissed. */
-function noProposalNotice(run: DocumentRunRecord): string {
+function notifyNoProposals(run: DocumentRunRecord): void {
   const failed = run.candidates.filter((c) => c.status === 'failed' || c.status === 'interrupted');
-  if (!failed.length || failed.length < run.candidates.length)
-    return 'Run finished without changes';
+  if (!failed.length || failed.length < run.candidates.length) {
+    showNotification('Run finished without changes');
+    return;
+  }
   const reason = failed.find((c) => c.error)?.error;
-  return reason ? `Run failed: ${reason}` : 'Run failed';
+  showNotification(reason ? `Run failed: ${reason}` : 'Run failed', { tone: 'error' });
 }
 
 /** `partial` carries the composed document when the reader declined some changes. */
@@ -1397,7 +1403,7 @@ export async function acceptDocumentCandidate(
     );
     setDocStore({ compareRunId: null, compareCandidateId: null, reviewRunId: null });
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
   }
   await Promise.all([loadDocumentRuns(), refreshDocumentSnapshot()]);
 }
@@ -1478,13 +1484,15 @@ export async function rejectDocumentRun(runId: string): Promise<void> {
       setDocStore({ compareRunId: null, compareCandidateId: null });
     if (docStore.reviewRunId === runId) setDocStore('reviewRunId', null);
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
   }
   void refreshDocumentSnapshot();
 }
 
 export async function cancelDocumentRun(runId: string): Promise<void> {
-  await invoke(IPC.CancelDocumentRun, { runId }).catch((err) => showNotification(errMessage(err)));
+  await invoke(IPC.CancelDocumentRun, { runId }).catch((err) =>
+    showNotification(errMessage(err), { tone: 'error' }),
+  );
 }
 
 export async function setDocumentCandidateNote(
@@ -1502,7 +1510,7 @@ export async function setDocumentCandidateNote(
     });
     upsertRun(run);
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
   }
 }
 
@@ -1515,7 +1523,7 @@ export async function revertDocumentCommit(sha: string): Promise<boolean> {
     void refreshDocumentSnapshot();
     return true;
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
     return false;
   }
 }
@@ -1530,7 +1538,7 @@ export async function discardDocumentEdits(): Promise<boolean> {
     void refreshDocumentSnapshot();
     return true;
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
     return false;
   }
 }
@@ -1551,7 +1559,7 @@ export async function commitDocumentEdits(): Promise<boolean> {
     void refreshDocumentSnapshot();
     return true;
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
     return false;
   }
 }
@@ -1615,7 +1623,7 @@ export async function addDocumentAnnotation(
     if (kind === 'question' && askWith) await askDocumentAnnotation(saved.id, askWith);
     return saved;
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
     return null;
   }
 }
@@ -1648,7 +1656,7 @@ export async function askDocumentAnnotation(annotationId: string, agent: AgentDe
     const now = docStore.annotations.find((a) => a.id === annotationId);
     if (now?.answerStatus === 'pending' && stillOpen(project.id))
       putAnnotation({ ...now, ...before });
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
   }
 }
 
@@ -1680,7 +1688,7 @@ export async function updateDocumentAnnotationText(id: string, text: string): Pr
     await persistAnnotation({ ...current, text });
     return true;
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
     return false;
   }
 }
@@ -1699,7 +1707,7 @@ export async function deleteDocumentAnnotation(id: string): Promise<void> {
   try {
     await invoke(IPC.DeleteDocumentAnnotation, { projectRoot: project.path, id });
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
     putAnnotation(current);
     setDocStore('recentlyDeleted', (list) => list.filter((a) => a.id !== id));
   }
@@ -1732,7 +1740,7 @@ export async function removeSentAnnotations(
       if (deleted && isOpen())
         setDocStore('annotations', (list) => list.filter((a) => !unchanged(a)));
     } catch (err) {
-      showNotification(errMessage(err));
+      showNotification(errMessage(err), { tone: 'error' });
     } finally {
       edit.set(undefined);
     }
@@ -1746,7 +1754,7 @@ export async function undoDeleteDocumentAnnotation(): Promise<void> {
   try {
     await persistAnnotation(last);
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
   }
 }
 
@@ -1821,7 +1829,7 @@ export function initDocumentListeners(): () => void {
       setDocStore('quickEditError', warning.synced ? null : warning.message);
       if (!warning.synced) return;
     }
-    if (warning.message) showNotification(warning.message);
+    if (warning.message) showNotification(warning.message, { tone: 'error' });
   });
   return () => {
     offRun();

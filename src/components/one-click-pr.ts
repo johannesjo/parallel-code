@@ -12,7 +12,7 @@ import { parseGitHubUrl } from '../lib/github-url';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { store } from '../store/core';
 import { createPullRequestForTask, linkPullRequestToTask } from '../store/github';
-import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { showNotification } from '../store/notification';
 import { agentPrDraft, readPrTemplate, startPrDraft, takeAgentPrDraft } from '../store/pr-draft';
 import { getProjectPath, pushTask } from '../store/store';
 import type { Task } from '../store/types';
@@ -51,9 +51,7 @@ export async function createPrInOneClick(taskId: string): Promise<void> {
   try {
     await run(task);
   } catch (err) {
-    showNotification(`Could not create the pull request: ${errMessage(err)}`, {
-      durationMs: NOTIFICATION_ERROR_MS,
-    });
+    showNotification(`Could not create the pull request: ${errMessage(err)}`, { tone: 'error' });
   } finally {
     setStep(taskId, null);
   }

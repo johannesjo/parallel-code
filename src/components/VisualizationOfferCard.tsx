@@ -2,7 +2,7 @@ import './TaskSuggestionCards.css';
 import { Show } from 'solid-js';
 import { errMessage } from '../lib/log';
 import { store } from '../store/core';
-import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { showNotification } from '../store/notification';
 import type { Task } from '../store/types';
 import {
   answerVisualizationOffer,
@@ -32,9 +32,7 @@ export function VisualizationOfferCard(props: { task: Task }) {
         action: { label: 'Open', run: () => toggleVisualizations(true) },
       });
     } catch (error) {
-      showNotification(`Could not add “${name}”: ${errMessage(error)}`, {
-        durationMs: NOTIFICATION_ERROR_MS,
-      });
+      showNotification(`Could not add “${name}”: ${errMessage(error)}`, { tone: 'error' });
     }
   }
 
