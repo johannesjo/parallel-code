@@ -202,7 +202,7 @@ it("does not take the app's own sub-task instructions for work", async () => {
     queue: new Map(),
   });
   expect(git(worktree, 'status', '--porcelain')).toContain('AGENTS.md');
-  const status = await getWorktreeStatus(worktree, 'main', true);
+  const status = await getWorktreeStatus(worktree, 'main', BRANCH);
   expect(status).toMatchObject({ has_uncommitted_changes: false, current_branch: BRANCH });
   expect(await finish()).toEqual({});
   expect(fs.existsSync(worktree)).toBe(false);
@@ -237,5 +237,5 @@ it.each([
   ],
 ])('says so before a close when the worktree %s', async (_, damage) => {
   damage();
-  expect(await getWorktreeStatus(worktree, 'main', true)).toMatchObject({ unreadable: true });
+  expect(await getWorktreeStatus(worktree, 'main', BRANCH)).toMatchObject({ unreadable: true });
 });

@@ -631,7 +631,7 @@ export async function runChangedNothing(task: Task): Promise<boolean> {
   const status = await invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
     worktreePath: task.worktreePath,
     baseBranch: task.baseBranch,
-    forTaskClose: true,
+    closingBranch: task.branchName,
   });
   // Only a status that was read counts: an unreadable worktree or an unresolved base
   // reports its flags false or missing, which must not read as "nothing changed".

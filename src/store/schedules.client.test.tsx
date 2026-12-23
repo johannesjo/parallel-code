@@ -368,7 +368,7 @@ describe('closeQuietRuns', () => {
     expect(mocks.invoke).toHaveBeenCalledWith(IPC.GetWorktreeStatus, {
       worktreePath: '/repo/.worktrees/quiet',
       baseBranch: 'main',
-      forTaskClose: true,
+      closingBranch: 'task/quiet',
     });
     expect(mocks.arm).toHaveBeenCalledWith('quiet', 'nothing', {
       lastOutput: ['Checked 4 issues.', 'Nothing new.'],

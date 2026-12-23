@@ -18,7 +18,7 @@ export async function closeIfMergedClean(
   const status = await invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
     worktreePath: task.worktreePath,
     baseBranch: task.baseBranch,
-    forTaskClose: true,
+    closingBranch: task.branchName,
   }).catch((err: unknown) => {
     console.error('Worktree status before closing failed:', err);
     return undefined;

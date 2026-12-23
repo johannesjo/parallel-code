@@ -119,7 +119,7 @@ it.each<[string, () => Promise<string>]>([
   expect(await uncommittedWork(worktree)).toEqual([]);
   write(worktree, 'app.js', 'let a = 2;\n');
   git(worktree, 'commit', '-qm', 'Task work', 'app.js');
-  expect(await getWorktreeStatus(worktree, 'main', true)).toMatchObject({
+  expect(await getWorktreeStatus(worktree, 'main', 'task/x')).toMatchObject({
     has_uncommitted_changes: false,
   });
 

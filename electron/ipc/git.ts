@@ -773,7 +773,8 @@ export function parseStatusV2(out: string): {
 export async function getWorktreeStatus(
   worktreePath: string,
   baseBranch?: string,
-  forTaskClose = false,
+  /** The task's branch when this is to tell what closing it would lose: that deletes both. */
+  closingBranch?: string,
 ): Promise<WorktreeStatus> {
   if (!fs.existsSync(worktreePath)) {
     return UNREADABLE_WORKTREE_STATUS;
@@ -791,10 +792,9 @@ export async function getWorktreeStatus(
       ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--no-ahead-behind'],
       { cwd: worktreePath, maxBuffer: MAX_BUFFER },
     );
-    // Closing deletes the worktree, so it asks for all the work in there.
     [{ stdout: statusOut }, work] = await Promise.all([
       status,
-      forTaskClose ? worktreeWork(worktreePath) : undefined,
+      closingBranch ? worktreeWork(worktreePath) : undefined,
     ]);
   } catch {
     // Such as a worktree removed between existsSync and exec, or one whose `.git` file is gone.
@@ -837,7 +837,7 @@ export async function getWorktreeStatus(
   // Finish and Close need actual branch history. The diff base above can omit
   // patch-equivalent commits and merges. Use the HEAD from the status snapshot.
   let hasCommitsAhead: boolean | undefined;
-  if (forTaskClose && resolvedBaseBranch && headSha) {
+  if (closingBranch && resolvedBaseBranch && headSha) {
     try {
       const cwd = { cwd: worktreePath };
       // Finish targets a branch. Git's shorthand lookup can prefer a same-named tag.
@@ -851,7 +851,10 @@ export async function getWorktreeStatus(
         ref.startsWith('refs/heads/') || ref.startsWith('refs/remotes/')
           ? ref
           : `refs/heads/${resolvedBaseBranch}`;
-      const { stdout } = await exec('git', ['rev-list', '-1', `${baseRef}..${headSha}`, '--'], cwd);
+      // The worktree can be on another branch, or on none, while this one has the task's commits.
+      const branch = await resolveCommit(worktreePath, `refs/heads/${closingBranch}`);
+      const heads = branch ? [headSha, branch] : [headSha];
+      const { stdout } = await exec('git', ['rev-list', '-1', ...heads, `^${baseRef}`, '--'], cwd);
       hasCommitsAhead = stdout.trim().length > 0;
     } catch {
       // An unresolved base cannot establish that closing is safe.

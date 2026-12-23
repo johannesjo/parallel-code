@@ -1313,7 +1313,9 @@ If you allow it, this agent session can start more tasks in that project until t
   });
   ipcMain.handle(IPC.GetWorktreeStatus, (_e, args) => {
     const worktreePath = worktreePathArg(args);
-    return getWorktreeStatus(worktreePath, optionalBaseBranch(args), args.forTaskClose === true);
+    const closingBranch =
+      args.closingBranch && validateBranchName(args.closingBranch, 'closingBranch');
+    return getWorktreeStatus(worktreePath, optionalBaseBranch(args), closingBranch);
   });
   ipcMain.handle(IPC.CommitAll, (_e, args) => {
     const worktreePath = worktreePathArg(args);

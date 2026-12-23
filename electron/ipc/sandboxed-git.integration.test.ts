@@ -202,7 +202,7 @@ describe.skipIf(process.platform === 'win32')('git in a worktree a container can
     markSandboxedWorktree(worktree);
 
     const status = await getWorktreeStatus(worktree, 'main');
-    const closing = await getWorktreeStatus(worktree, 'main', true);
+    const closing = await getWorktreeStatus(worktree, 'main', 'task/x');
     const files = await getChangedFiles(worktree, 'main');
     const diff = await getUncommittedFileDiffs(worktree);
     await commitAll(worktree, 'work');

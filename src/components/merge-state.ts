@@ -84,6 +84,7 @@ export function createMergeState(props: MergeStateProps) {
     props.open
       ? {
           path: props.task.worktreePath,
+          branch: props.task.branchName,
           baseBranch: targetBranch(),
           projectRoot: getProjectPath(props.task.projectId),
         }
@@ -104,9 +105,9 @@ export function createMergeState(props: MergeStateProps) {
   const [worktreeStatus, { refetch: refetchWorktreeStatus, mutate: mutateWorktreeStatus }] =
     createResource(resourceSource, (src) =>
       invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
-        forTaskClose: true,
         worktreePath: src.path,
         baseBranch: src.baseBranch,
+        closingBranch: src.branch,
       }),
     );
   const [mergeStatus, { refetch: refetchMergeStatus, mutate: mutateMergeStatus }] = createResource(

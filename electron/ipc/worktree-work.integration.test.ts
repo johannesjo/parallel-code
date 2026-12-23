@@ -97,7 +97,7 @@ describe('a clone the project ignores', () => {
     expect(await worktreeWork(worktree)).toEqual({ files: [], repos: [] });
     act(service);
     expect(await worktreeWork(worktree)).toEqual({ files: [], repos: ['service'] });
-    expect(await getWorktreeStatus(worktree, 'main', true)).toMatchObject({
+    expect(await getWorktreeStatus(worktree, 'main', BRANCH)).toMatchObject({
       has_uncommitted_changes: false,
       nested_work: ['service'],
     });
@@ -109,7 +109,7 @@ describe('a clone the project ignores', () => {
     commit(service, 'new.js');
     git(service, 'push', '-q', 'origin', 'fix');
     expect(await repos()).toEqual([]);
-    expect(await getWorktreeStatus(worktree, 'main', true)).not.toHaveProperty('nested_work');
+    expect(await getWorktreeStatus(worktree, 'main', BRANCH)).not.toHaveProperty('nested_work');
   });
 
   it.each([

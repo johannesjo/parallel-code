@@ -1434,7 +1434,7 @@ describe('FinishDialog with no work on the branch', () => {
     await flush();
     expect(invoke).toHaveBeenCalledWith(
       IPC.GetWorktreeStatus,
-      expect.objectContaining({ forTaskClose: true }),
+      expect.objectContaining({ closingBranch: 'task/parent' }),
     );
     expect(document.body.textContent).toContain(
       'This branch has no commits ahead of its base and no uncommitted changes.',

@@ -1171,7 +1171,7 @@ it('checks unmerged commits against the task’s own base branch', async () => {
   expect(vi.mocked(invoke)).toHaveBeenCalledWith(IPC.GetWorktreeStatus, {
     worktreePath: '/tmp/task',
     baseBranch: 'feature/parent',
-    forTaskClose: true,
+    closingBranch: 'task/test',
   });
   expect(reply).toMatchObject({ ok: true, data: { closed: true } });
 });
@@ -1194,7 +1194,7 @@ it('checks the task branch the way the desktop Close task dialog does', async ()
 
   expect(vi.mocked(invoke)).toHaveBeenCalledWith(
     IPC.GetWorktreeStatus,
-    expect.objectContaining({ baseBranch: 'develop', forTaskClose: true }),
+    expect.objectContaining({ baseBranch: 'develop', closingBranch: 'task/test' }),
   );
   expect(reply).toMatchObject({
     ok: true,

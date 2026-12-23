@@ -268,7 +268,7 @@ describe('subtask diffs after rebasing onto upstream', () => {
     const [log, commits, status] = await Promise.all([
       getBranchLog(child, 'parent'),
       getBranchCommitMessages(child, 'parent'),
-      getWorktreeStatus(child, 'parent', true),
+      getWorktreeStatus(child, 'parent', 'child'),
     ]);
     expect(log).toContain('child.txt');
     expect(commits.map((commit) => commit.hash)).toEqual([head]);

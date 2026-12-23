@@ -383,7 +383,7 @@ async function closeTaskWarnings(task: Task): Promise<string[]> {
     const status = await invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
       worktreePath: task.worktreePath,
       baseBranch: task.baseBranch,
-      forTaskClose: true,
+      closingBranch: task.branchName,
     });
     warnings.push(...closeWarnings(status));
   }

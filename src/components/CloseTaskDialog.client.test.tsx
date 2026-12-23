@@ -111,7 +111,7 @@ it('warns about a merge commit even when the change list is empty', async () => 
   expect(invoke).toHaveBeenCalledWith(IPC.GetWorktreeStatus, {
     worktreePath: task.worktreePath,
     baseBranch: 'feature',
-    forTaskClose: true,
+    closingBranch: 'shown',
   });
 });
 

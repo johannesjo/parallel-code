@@ -43,7 +43,7 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
         ? {
             worktreePath: props.task.worktreePath,
             baseBranch: props.task.baseBranch,
-            forTaskClose: true,
+            closingBranch: props.task.branchName,
           }
         : null,
     (args) => invoke<WorktreeStatus>(IPC.GetWorktreeStatus, args),
