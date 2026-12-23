@@ -1071,6 +1071,7 @@ function spawnCandidate(
       stdio: ['ignore', 'pipe', 'pipe'],
       // Own process group, so cancelling reaches the CLI's children too.
       detached: true,
+      cpuGroup: run.id,
     }),
     { kind: 'document-run', runId: run.id, documentPath: run.documentPath },
   );

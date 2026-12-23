@@ -720,7 +720,9 @@ function attachPtyOutputHandlers(
     }
   });
 
-  const releaseCpuRoot = containerName ? undefined : taskCpuLimit.track(session.proc.pid);
+  const releaseCpuRoot = containerName
+    ? undefined
+    : taskCpuLimit.track(session.proc.pid, args.taskId);
   session.proc.onExit(({ exitCode, signal }) => {
     releaseCpuRoot?.();
     session.queries.dispose();

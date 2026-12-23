@@ -302,6 +302,7 @@ function spawnWorktreeScript(
             detached: platform !== 'win32',
             windowsHide: true,
             windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+            cpuGroup: request.taskId,
           },
           spawnImpl,
         ),

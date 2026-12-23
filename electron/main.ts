@@ -224,6 +224,9 @@ function createWindow() {
 
   mainWindow.webContents.on('did-finish-load', () => {
     taskCpuLimit.notifyCurrentFailure();
+    // Only now, because Electron moves this process to a control group of its own
+    // while it starts, and tasks can't always be moved out of the first one.
+    if (process.platform === 'linux') void taskCpuLimit.share();
     // Inject CSS to make data-tauri-drag-region work in Electron.
     mainWindow?.webContents.insertCSS(`
       [data-tauri-drag-region] { -webkit-app-region: drag; }

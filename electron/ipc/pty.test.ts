@@ -385,7 +385,7 @@ describe('spawnAgent task CPU limit', () => {
     await spawnAgent(createMockNotify(), buildSpawnArgs({ dockerMode: false }));
     expect(getLastSpawnCall()).toMatchObject(launch);
     const proc = mockPtySpawn.mock.results[0].value as ReturnType<typeof mockPtySpawn>;
-    expect(track).toHaveBeenCalledExactlyOnceWith(proc.pid);
+    expect(track).toHaveBeenCalledExactlyOnceWith(proc.pid, 'task-1');
     proc.emitExit({ exitCode: 0, signal: undefined });
     expect(release).toHaveBeenCalledOnce();
   });

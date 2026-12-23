@@ -16,6 +16,7 @@ import {
 import { fileURLToPath } from 'url';
 import { promisify } from 'util';
 import { debug as logDebug } from '../log.js';
+import { trackTaskChild } from '../task-cpu/controller.js';
 import { sandboxedGitRun, sandboxedToolEnv } from './sandboxed-worktrees.js';
 
 const _exec = promisify(execFile);
@@ -58,6 +59,20 @@ function prepare<O>(cmd: string, args: string[], options: O): [string[], O | obj
   return [run.args, run.env ? withEnv(options, run.env) : options];
 }
 
+/** Git commands that run the project's hooks, which can be as heavy as its whole test suite. */
+const RUNS_HOOKS = new Set(['commit', 'merge', 'push', 'rebase']);
+
+/**
+ * Hooks share the CPU like a task's work; as part of the app they would go ahead
+ * of every task. Without shares (macOS), tracking would only slow the app's git down.
+ */
+function shareCpu(cmd: string, args: string[], child: ChildProcess | undefined): void {
+  if (!child || cmd !== 'git' || process.platform !== 'linux') return;
+  // A document's commit sets options before the command: `-c user.name=… commit`.
+  const command = args.find((arg, i) => !arg.startsWith('-') && args[i - 1] !== '-c');
+  if (command && RUNS_HOOKS.has(command)) trackTaskChild(child);
+}
+
 /** Run a command (git or any other `execFile` invocation); see `prepare`. */
 export const exec: typeof _exec = ((cmd: string, args: string[], options?: unknown) => {
   let prepared: [string[], unknown];
@@ -67,7 +82,12 @@ export const exec: typeof _exec = ((cmd: string, args: string[], options?: unkno
     // A rejection, not a throw: callers attach .catch() to the returned promise.
     return Promise.reject(err);
   }
-  return (_exec as unknown as (...a: unknown[]) => unknown)(cmd, ...prepared);
+  const running = (_exec as unknown as (...a: unknown[]) => { child?: ChildProcess })(
+    cmd,
+    ...prepared,
+  );
+  shareCpu(cmd, args, running.child);
+  return running;
 }) as typeof _exec;
 
 export const execFileSync: typeof _execFileSync = ((
@@ -84,7 +104,9 @@ export const execFileSync: typeof _execFileSync = ((
 /** Spawn git with streamed output, such as a push reporting its progress. */
 export function spawnGit(args: string[], options: SpawnOptions): ChildProcess {
   const [finalArgs, finalOptions] = prepare('git', args, options);
-  return spawn('git', finalArgs, finalOptions);
+  const child = spawn('git', finalArgs, finalOptions);
+  shareCpu('git', args, child);
+  return child;
 }
 
 export const MAX_BUFFER = 10 * 1024 * 1024; // 10MB

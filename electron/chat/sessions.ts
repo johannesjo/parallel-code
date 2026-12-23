@@ -102,6 +102,7 @@ export async function startAgentChat(
         chat = claude;
         start = () =>
           observeSdkLaunch(
+            opts.taskId,
             () => claude.start(),
             // The entry is registered before start() runs; a later chat may replace it.
             // The CLI is the first spawn; a later helper must not take its place.
@@ -116,6 +117,7 @@ export async function startAgentChat(
           env: opts.env,
           stdio: 'pipe',
           detached: true,
+          cpuGroup: opts.taskId,
         });
         pid = proc.pid;
         const codex = new CodexChat(proc, publish);

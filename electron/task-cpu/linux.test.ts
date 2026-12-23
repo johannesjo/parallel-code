@@ -2,7 +2,9 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import { cpus } from 'node:os';
+import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
+import type { IPty } from 'node-pty';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseProcStat } from '../ipc/process-stats.js';
 import { TaskCpuController } from './controller.js';
@@ -13,21 +15,38 @@ vi.mock('node:child_process', async (importOriginal) => {
   return { ...original, spawn: vi.fn(original.spawn) };
 });
 
+const membership = (pid: number | undefined) =>
+  readFileSync(`/proc/${pid}/cgroup`, 'utf8').match(/^0::(.*)$/m)?.[1] ?? '';
+const readGroup = (group: string, file: string) =>
+  readFileSync(`/sys/fs/cgroup${group}/${file}`, 'utf8').trim();
+// The limit belongs to the parent of the tasks' own cgroups.
+const quota = (group: string) => readGroup(dirname(group), 'cpu.max');
+
 describe.skipIf(process.platform !== 'linux')('Linux task CPU quota', () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  it('leaves commands untouched by default and reports missing user-systemd support on enable', async () => {
-    vi.stubEnv('XDG_RUNTIME_DIR', '/dev/null');
-    vi.stubEnv('DBUS_SESSION_BUS_ADDRESS', 'unix:path=/dev/null');
-    const backend = createLinuxTaskCpuBackend(vi.fn());
+  it.each([
+    [
+      'no user session',
+      { XDG_RUNTIME_DIR: '/dev/null', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/dev/null' },
+    ],
+    ['no systemd', { PATH: '/nonexistent' }],
+  ])('reports missing support and leaves tasks alone with %s', async (_case, env) => {
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    const onError = vi.fn();
+    const backend = createLinuxTaskCpuBackend(onError);
+    const task = spawn('/bin/sleep', ['30']);
     try {
-      await backend.setPercent(null);
-      const spec = { command: '/bin/echo', args: ['a b', '$HOME'] };
-      expect(backend.wrapCommand?.(spec.command, spec.args)).toEqual(spec);
+      if (!task.pid) throw new Error('Failed to launch the test task.');
+      const original = membership(task.pid);
+      await expect(backend.setPercent(null)).rejects.toThrow(/requires.*cgroup v2/);
       await expect(backend.setPercent(7)).rejects.toThrow(/requires.*cgroup v2/);
-      expect(backend.wrapCommand?.(spec.command, spec.args)).toEqual(spec);
+      backend.setRoots(new Map([[task.pid, 'task']]));
+      expect(membership(task.pid)).toBe(original);
+      expect(onError).not.toHaveBeenCalled();
     } finally {
       backend.dispose();
+      task.kill();
     }
   });
 
@@ -41,6 +60,8 @@ describe.skipIf(process.platform !== 'linux')('Linux task CPU quota', () => {
       vi.mocked(spawn).mockImplementationOnce((_cmd, args) => {
         const unit = Array.isArray(args) && args.find((arg: string) => arg.startsWith('--unit='));
         if (!unit) throw new Error('Expected the systemd scope unit.');
+        // systemd-run 259 fills in ${…} itself and would break the script.
+        expect(args.join(' ')).not.toContain('${');
         const holder = spawn('/bin/sh', [
           '-c',
           'echo "/sys/fs/cgroup/$1/tasks"; read -r ignored',
@@ -52,7 +73,6 @@ describe.skipIf(process.platform !== 'linux')('Linux task CPU quota', () => {
       });
       try {
         await expect(backend.setPercent(7)).rejects.toThrow(/cannot enter the task CPU cgroup/);
-        expect(backend.wrapCommand?.('/bin/true', [])).toEqual({ command: '/bin/true', args: [] });
         expect(closed).toBeDefined();
         await closed;
       } finally {
@@ -62,12 +82,11 @@ describe.skipIf(process.platform !== 'linux')('Linux task CPU quota', () => {
   );
 
   it.skipIf(process.env.RUN_TASK_CPU_LINUX_TEST !== '1')(
-    'adopts reparented workers in a live task session on initial enable and re-enable',
+    'adopts reparented workers in a live task session when it opens and for later tasks',
     async () => {
       const backend = createLinuxTaskCpuBackend(vi.fn());
       const sibling = spawn('/bin/sleep', ['30']);
       const sharedSessionRoot = spawn('/bin/sleep', ['30']);
-      const membership = (pid: number) => readFileSync(`/proc/${pid}/cgroup`, 'utf8');
       const original = membership(process.pid);
       let parkedGroup: string | undefined;
       try {
@@ -92,7 +111,12 @@ describe.skipIf(process.platform !== 'linux')('Linux task CPU quota', () => {
             expect(workerStat?.sessionId).toBe(shell.pid);
             expect(workerStat?.ppid).not.toBe(shell.pid);
             expect(membership(worker)).toBe(original);
-            backend.setRoots([shell.pid, sharedSessionRoot.pid]);
+            backend.setRoots(
+              new Map([
+                [shell.pid, 'task'],
+                [sharedSessionRoot.pid, 'task'],
+              ]),
+            );
             await backend.setPercent(percent);
             const limited = membership(shell.pid);
             expect(limited).not.toBe(original);
@@ -105,7 +129,7 @@ describe.skipIf(process.platform !== 'linux')('Linux task CPU quota', () => {
             await backend.setPercent(null);
             expect(membership(worker)).toBe(limited);
           } finally {
-            backend.setRoots([]);
+            backend.setRoots(new Map());
             if (shell.pid && shell.exitCode === null) process.kill(-shell.pid, 'SIGTERM');
           }
         }
@@ -114,9 +138,8 @@ describe.skipIf(process.platform !== 'linux')('Linux task CPU quota', () => {
         sharedSessionRoot.kill();
         sibling.kill();
       }
-      const path = parkedGroup?.match(/^0::(.*)$/m)?.[1];
-      expect(path).toBeTruthy();
-      await vi.waitFor(() => expect(existsSync(`/sys/fs/cgroup${path}`)).toBe(false), {
+      expect(parkedGroup).toBeTruthy();
+      await vi.waitFor(() => expect(existsSync(`/sys/fs/cgroup${parkedGroup}`)).toBe(false), {
         timeout: 3000,
       });
     },
@@ -130,30 +153,30 @@ describe.skipIf(process.platform !== 'linux')('Linux task CPU quota', () => {
         createLinuxTaskCpuBackend(onError),
       );
       controller.onFailure = vi.fn();
-      const membership = (pid: number) => readFileSync(`/proc/${pid}/cgroup`, 'utf8');
       const original = membership(process.pid);
+      const later = spawn('/bin/sleep', ['30']);
       let shellPid: number | undefined;
       try {
         expect(await controller.set({ enabled: true, percent: 10 })).toEqual({
           enabled: true,
           percent: 10,
         });
-        const [launch] = vi.mocked(spawn).mock.results.slice(-1);
-        if (
-          launch?.type !== 'return' ||
-          launch.value.spawnfile !== 'systemd-run' ||
-          !launch.value.pid
-        )
-          throw new Error('Missing test scope keeper');
+        const [launch] = vi
+          .mocked(spawn)
+          .mock.results.filter(
+            (result) => result.type === 'return' && result.value.spawnfile === 'systemd-run',
+          )
+          .slice(-1);
+        if (launch?.type !== 'return') throw new Error('Missing test scope keeper');
         const keeper = launch.value;
-        const keeperGroup = membership(launch.value.pid);
-        const spec = controller.command('/bin/sh', [
-          '-c',
-          'sleep 30 </dev/null >/dev/null 2>&1 & echo "$!"',
-        ]);
-        const shell = spawn(spec.command, spec.args, { detached: true });
+        const shell = spawn(
+          '/bin/sh',
+          ['-c', 'read -r go; sleep 30 </dev/null >/dev/null 2>&1 & echo "$!"'],
+          { detached: true },
+        );
         shellPid = shell.pid;
         const release = controller.track(shellPid);
+        shell.stdin.end('go\n');
         const [exit, [line]] = await Promise.all([
           once(shell, 'exit'),
           once(createInterface({ input: shell.stdout }), 'line'),
@@ -161,102 +184,168 @@ describe.skipIf(process.platform !== 'linux')('Linux task CPU quota', () => {
         release();
         expect(exit[0]).toBe(0);
         const worker = Number(line);
-        expect(membership(worker)).toBe(keeperGroup);
-        const path = keeperGroup.match(/^0::(.*)$/m)?.[1];
-        expect(path).toMatch(/\/parallel-code-tasks-.*\.scope\/tasks$/);
+        const group = membership(worker);
+        expect(group).toMatch(/\/parallel-code-tasks-.*\.scope\/tasks\/task-no-task$/);
         expect(keeper.kill('SIGKILL')).toBe(true);
         await vi.waitFor(() => expect(controller.onFailure).toHaveBeenCalledOnce());
-        expect(readFileSync(`/sys/fs/cgroup${path}/cpu.max`, 'utf8').trim()).toBe('max 100000');
+        expect(quota(group)).toBe('max 100000');
         expect(await controller.set({ enabled: true, percent: 3 })).toEqual({
           enabled: true,
           percent: 3,
         });
-        const probe = controller.command('/bin/cat', ['/proc/self/cgroup']);
-        const limited = execFileSync(probe.command, probe.args, { encoding: 'utf8' });
-        expect(membership(worker)).toBe(keeperGroup);
-        expect(limited).toBe(keeperGroup);
-        expect(readFileSync(`/sys/fs/cgroup${path}/cpu.max`, 'utf8').trim()).toBe(
-          `${cpus().length * 3000} 100000`,
-        );
+        controller.track(later.pid);
+        expect(membership(later.pid)).toBe(group);
+        expect(membership(worker)).toBe(group);
+        expect(quota(group)).toBe(`${cpus().length * 3000} 100000`);
         expect(membership(process.pid)).toBe(original);
       } finally {
         controller.dispose();
+        later.kill();
         if (shellPid) process.kill(-shellPid, 'SIGTERM');
       }
     },
   );
 
   it.skipIf(process.env.RUN_TASK_CPU_LINUX_TEST !== '1')(
-    'adopts a running tree, shares the quota across launches, and uncaps survivors',
+    'adopts a running tree, shares the quota across tasks, and uncaps survivors',
     async () => {
       const onError = vi.fn();
       const backend = createLinuxTaskCpuBackend(onError);
-      const workers: ChildProcess[] = [];
       const tree = spawn('/bin/sh', ['-c', 'sleep 30 & echo "$!"; wait'], { detached: true });
+      const busy = spawn('/bin/sh', ['-c', 'while :; do :; done']);
       const unrelated = spawn('/bin/sleep', ['30']);
-      const membership = (pid: number | undefined) => readFileSync(`/proc/${pid}/cgroup`, 'utf8');
+      let terminal: IPty | undefined;
       const original = membership(process.pid);
       try {
         const [grandchildPid] = await once(createInterface({ input: tree.stdout }), 'line');
-        if (!tree.pid || !unrelated.pid || !backend.wrapCommand)
-          throw new Error('Failed to launch test processes');
-        backend.setRoots([tree.pid]);
+        if (!tree.pid || !busy.pid) throw new Error('Failed to launch test processes');
+        const pty = await import('node-pty');
+        terminal = pty.spawn('/bin/sleep', ['30'], {});
+        backend.setRoots(
+          new Map([
+            [tree.pid, 'one'],
+            [terminal.pid, 'one'],
+          ]),
+        );
         await backend.setPercent(1);
         const limited = membership(tree.pid);
-        expect(limited).not.toEqual(original);
-        expect(membership(Number(grandchildPid))).toEqual(limited);
-        expect(membership(unrelated.pid)).toEqual(original);
-        expect(membership(process.pid)).toEqual(original);
-        const group = '/sys/fs/cgroup' + limited.match(/^0::(.*)$/m)?.[1];
-        const quota = () => readFileSync(`${group}/cpu.max`, 'utf8').trim();
-        expect(quota()).toBe(`${cpus().length * 1000} 100000`);
+        expect(limited).toMatch(/\/tasks\/task-one$/);
+        expect(membership(terminal.pid)).toBe(limited);
+        expect(membership(Number(grandchildPid))).toBe(limited);
+        expect(membership(unrelated.pid)).toBe(original);
+        expect(membership(process.pid)).toBe(original);
+        expect(quota(limited)).toBe(`${cpus().length * 1000} 100000`);
 
-        const literal = 'spaces "quotes" $HOME; *';
-        const echo = backend.wrapCommand('/bin/printf', ['%s', literal]);
-        expect(execFileSync(echo.command, echo.args, { encoding: 'utf8' })).toBe(literal);
-        const pty = await import('node-pty');
-        const shell = backend.wrapCommand('/bin/sh', [
-          '-c',
-          'echo "$$"; tty; cat /proc/self/cgroup',
-        ]);
-        const terminal = pty.spawn(shell.command, shell.args, {});
-        let screen = '';
-        terminal.onData((data) => {
-          screen += data;
-        });
-        await new Promise<void>((resolve) => terminal.onExit(() => resolve()));
-        expect(screen).toContain(String(terminal.pid));
-        expect(screen).toContain('/dev/pts/');
-        expect(screen).toContain(limited.trim());
-
-        const busy = backend.wrapCommand('/bin/sh', ['-c', 'while :; do :; done']);
-        for (let i = 0; i < Math.ceil(cpus().length / 100) + 1; i++) {
-          workers.push(spawn(busy.command, busy.args));
-        }
-        await vi.waitFor(
-          () => {
-            for (const worker of workers) expect(membership(worker.pid)).toBe(limited);
-            expect(readFileSync(`${group}/cpu.stat`, 'utf8')).toMatch(/nr_throttled [1-9]/);
-          },
-          { timeout: 5000 },
+        backend.setRoots(
+          new Map([
+            [tree.pid, 'one'],
+            [busy.pid, 'two'],
+          ]),
         );
+        expect(membership(busy.pid)).toBe(limited.replace(/one$/, 'two'));
+        // One busy process can only exceed 1% of the computer with fewer than 100 cores.
+        if (cpus().length < 100)
+          await vi.waitFor(
+            () => expect(readGroup(dirname(limited), 'cpu.stat')).toMatch(/nr_throttled [1-9]/),
+            { timeout: 5000 },
+          );
 
         await Promise.all([backend.setPercent(3), backend.setPercent(5)]);
-        expect(quota()).toBe(`${cpus().length * 5000} 100000`);
+        expect(quota(limited)).toBe(`${cpus().length * 5000} 100000`);
         await backend.setPercent(null);
-        expect(quota()).toBe('max 100000');
-        expect(membership(tree.pid)).toEqual(limited);
-        expect(backend.wrapCommand('/bin/true', [])).toEqual({ command: '/bin/true', args: [] });
+        expect(quota(limited)).toBe('max 100000');
+        expect(membership(tree.pid)).toBe(limited);
         await backend.setPercent(2);
         backend.dispose();
-        expect(quota()).toBe('max 100000');
-        expect(membership(Number(grandchildPid))).toEqual(limited);
+        expect(quota(limited)).toBe('max 100000');
+        expect(membership(Number(grandchildPid))).toBe(limited);
         expect(onError).not.toHaveBeenCalled();
       } finally {
         backend.dispose();
-        for (const worker of workers) worker.kill();
+        busy.kill();
         unrelated.kill();
+        terminal?.kill();
         if (tree.pid && tree.exitCode === null) process.kill(-tree.pid, 'SIGTERM');
+      }
+    },
+  );
+
+  it.skipIf(process.env.RUN_TASK_CPU_LINUX_TEST !== '1')(
+    'gives a small task as much CPU as a heavy one without a limit',
+    async () => {
+      const backend = createLinuxTaskCpuBackend(vi.fn());
+      // On one core the five loops would get 20% each if every process counted the same.
+      const loops = (count: number) =>
+        spawn(
+          'taskset',
+          ['-c', '0', '/bin/sh', '-c', `${'(while :; do :; done) & '.repeat(count)} wait`],
+          { detached: true },
+        );
+      const heavy = loops(4);
+      const light = loops(1);
+      try {
+        if (!heavy.pid || !light.pid) throw new Error('Failed to launch test tasks');
+        backend.setRoots(
+          new Map([
+            [heavy.pid, 'heavy'],
+            [light.pid, 'light'],
+          ]),
+        );
+        await backend.setPercent(null);
+        const groups = [heavy, light].map(({ pid }) => membership(pid));
+        const used = () =>
+          groups.map((group) =>
+            Number(readGroup(group, 'cpu.stat').match(/^usage_usec (\d+)/)?.[1]),
+          );
+        const before = used();
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const [heavyUse, lightUse] = used().map((value, i) => value - before[i]);
+        const share = lightUse / (heavyUse + lightUse);
+        expect(share).toBeGreaterThan(0.4);
+        expect(share).toBeLessThan(0.6);
+      } finally {
+        backend.dispose();
+        for (const { pid } of [heavy, light]) if (pid) process.kill(-pid, 'SIGKILL');
+      }
+    },
+  );
+
+  // Keep last: it leaves the test process in another cgroup.
+  it.skipIf(process.env.RUN_TASK_CPU_LINUX_TEST !== '1')(
+    'still groups tasks after Electron moved the app to its own scope',
+    async () => {
+      const onError = vi.fn();
+      const backend = createLinuxTaskCpuBackend(onError);
+      const early = spawn('/bin/sleep', ['30']);
+      let late: ChildProcess | undefined;
+      try {
+        if (!early.pid) throw new Error('Failed to launch the early task');
+        await backend.setPercent(null);
+        const original = membership(process.pid);
+        // The call Chromium makes while it starts.
+        const unit = `app-parallel-code-test-${process.pid}.scope`;
+        const manager = 'org.freedesktop.systemd1';
+        execFileSync('busctl', [
+          ...['--user', 'call', manager, '/org/freedesktop/systemd1', `${manager}.Manager`],
+          ...['StartTransientUnit', 'ssa(sv)a(sa(sv))', unit, 'replace'],
+          ...['1', 'PIDs', 'au', '1', String(process.pid), '0'],
+        ]);
+        await vi.waitFor(() => expect(membership(process.pid)).not.toBe(original));
+        late = spawn('/bin/sleep', ['30']);
+        if (!late.pid) throw new Error('Failed to launch the late task');
+        backend.setRoots(
+          new Map([
+            [early.pid, 'early'],
+            [late.pid, 'late'],
+          ]),
+        );
+        expect(membership(early.pid)).toMatch(/\/tasks\/task-early$/);
+        expect(membership(late.pid)).toMatch(/\/tasks\/task-late$/);
+        expect(onError).not.toHaveBeenCalled();
+      } finally {
+        backend.dispose();
+        early.kill();
+        late?.kill();
       }
     },
   );

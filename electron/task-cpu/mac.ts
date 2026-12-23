@@ -32,8 +32,8 @@ export function createMacTaskCpuBackend(onError: (message: string) => void): Tas
     child?.stdin.end();
   }
   return {
-    setRoots(pids) {
-      roots = pids;
+    setRoots(next) {
+      roots = [...next.keys()];
       configure();
     },
     wrapCommand(command, args) {

@@ -42,8 +42,8 @@ it('waits for the task budget, tracks the SDK CLI, and leaves a concurrent app c
     // Windows has no task CPU limit, and there the SDK starts helper processes
     // around the CLI, so only the "unrelated child left alone" half holds.
     if (process.platform === 'win32') expect(track).toHaveBeenCalled();
-    else expect(track).toHaveBeenCalledExactlyOnceWith(expect.any(Number));
-    expect(track).not.toHaveBeenCalledWith(other.pid);
+    else expect(track).toHaveBeenCalledExactlyOnceWith(expect.any(Number), 'task');
+    expect(track.mock.calls.map(([pid]) => pid)).not.toContain(other.pid);
     // The resource panel counts the CLI and everything it runs toward the task.
     expect(getChatProcessRoots()).toEqual([
       { agentId: 'cpu-test', taskId: 'task', isShell: false, pid: track.mock.calls[0][0] },

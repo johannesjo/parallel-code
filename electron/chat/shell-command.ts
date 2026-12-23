@@ -49,6 +49,7 @@ export function runShellCommand(opts: {
       env: opts.env,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
+      cpuGroup: opts.owner?.kind === 'task' ? opts.owner.taskId : undefined,
     }),
     opts.owner,
   );

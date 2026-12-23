@@ -216,6 +216,7 @@ function spawnCommand(request: VerifyRequest, deps: SpawnDeps): Child {
       stdio: ['ignore', 'pipe', 'pipe'],
       // Own process group so `npm test` and every child it forks die together.
       detached: process.platform !== 'win32',
+      cpuGroup: request.taskId,
     },
     deps.spawnImpl,
   );

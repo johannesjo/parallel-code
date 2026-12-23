@@ -79,6 +79,7 @@ function spawnServer(opts: ServeOptions): () => string | undefined {
         env: { ...opts.env, PORT: String(opts.port) },
         detached: true,
         stdio: ['ignore', log, log],
+        cpuGroup: opts.taskId,
       }),
       { kind: 'task', taskId: opts.taskId },
     );

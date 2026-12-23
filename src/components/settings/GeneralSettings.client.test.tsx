@@ -72,7 +72,7 @@ it('shares a limit across native tasks and keeps the selected percentage when tu
   expect(toggle.disabled).toBe(true);
   await vi.waitFor(() => expect(toggle.disabled).toBe(false));
   expect(host.textContent).toContain('All tasks together get at most this share');
-  expect(host.textContent).toContain('left running before you turned this on');
+  expect(host.textContent).toContain('one heavy task can slow down the others');
   expect(toggle.checked).toBe(false);
   expect(target.value).toBe('50');
   expect(apply.disabled).toBe(true);
@@ -190,6 +190,18 @@ it('validates whole percentages and restores the previous values if IPC rejects'
   expect(toggle.checked).toBe(false);
   expect(target.value).toBe('50');
   expect(form.querySelector('[role="alert"]')?.textContent).toContain('Backend unavailable');
+});
+
+it('says when tasks do not share the CPU on Linux', async () => {
+  mockInvoke.mockImplementation(async (channel) =>
+    channel === IPC.GetTaskCpuLimit
+      ? { enabled: false, percent: 50, sharingError: 'No systemd user session.' }
+      : 'connected',
+  );
+  const host = mount();
+  await vi.waitFor(() => expect(host.textContent).toContain('No systemd user session.'));
+  expect(host.textContent).toContain('Tasks do not share the CPU equally right now');
+  expect(host.textContent).not.toContain('You rarely need this');
 });
 
 it('explains the approximate macOS target and what happens if access is denied', () => {

@@ -43,6 +43,13 @@ function TaskCpuLimitSettings() {
     enabled() !== applied()?.enabled || Number(percent()) !== applied()?.percent;
   const canApply = () => !disabled() && (changed() || (!enabled() && Boolean(applied()?.error)));
 
+  const sharingText = () => {
+    const reason = applied()?.sharingError;
+    return reason
+      ? ` Tasks do not share the CPU equally right now, so one heavy task can slow down everything else. The next task you start tries again. ${reason}`
+      : ' You rarely need this: on Linux with systemd, tasks outside Docker already share the CPU equally and give way to the app and your other programs. With the limit on, one heavy task can slow down the others.';
+  };
+
   function showStatus(status: TaskCpuLimitStatus) {
     setApplied(status);
     setEnabled(status.enabled);
@@ -109,7 +116,7 @@ function TaskCpuLimitSettings() {
           'All tasks together get at most this share of the computer’s CPU. Docker tasks are not limited.' +
           (osPlatform === 'darwin'
             ? ' On a Mac the limit is approximate, and it turns itself off when macOS does not let the app slow down one of the programs. A background program the app did not notice in time may use more.'
-            : ' A background program that an agent left running before you turned this on may still use more.')
+            : sharingText())
         }
       />
       <SettingsRow

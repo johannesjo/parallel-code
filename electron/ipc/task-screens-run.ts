@@ -83,7 +83,13 @@ function spawnClaude(opts: {
   ];
   // Its own process group, so a stop reaches what it runs in the foreground.
   return trackOwnedProcess(
-    spawnTask('claude', args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: 'pipe' }),
+    spawnTask('claude', args, {
+      cwd: opts.cwd,
+      env: opts.env,
+      detached: true,
+      stdio: 'pipe',
+      cpuGroup: opts.taskId,
+    }),
     { kind: 'task', taskId: opts.taskId },
   );
 }

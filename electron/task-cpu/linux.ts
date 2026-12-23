@@ -1,29 +1,38 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
+import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { parseProcStat } from '../ipc/process-stats.js';
 import type { TaskCpuBackend } from './types.js';
 
+// The weight systemd gives its own background.slice. The app and the user's other
+// programs have 100, so tasks still get every idle core but never crowd them out.
+const TASKS_WEIGHT = 30;
+
 // The controller replaces a failed backend. Keep the exact task cgroup available
 // to its successor, even when only orphaned workers keep that cgroup populated.
 let retiredScope: { group: string; closed: Promise<void> } | undefined;
 
-// systemd owns the scope. Its delegated child is ours to update through cpu.max.
-// A blocking read keeps the cgroup alive between tasks and releases its quota on app exit.
+// systemd owns the scope. Its delegated child "tasks" is ours: cpu.max limits all
+// tasks together, and each task's own cgroup inside gets an equal share of it.
+// A cgroup with children may not hold processes, so the keeper sits next to it.
+// Its blocking read keeps the scope alive between tasks and releases the limit on app exit.
+// No braces around variables: recent versions of systemd-run expand those themselves.
 const startScope = `
 scope=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
 case "$scope" in */"$1") ;; *) exit 1 ;; esac
 tasks="$scope/tasks"
-if [ -n "$2" ] && [ -d "$2" ] && { printf '0\\n' > "$2/cgroup.procs"; }; then
-  tasks=$2
+if [ -n "$2" ] && [ -d "$2/tasks" ] && { printf '0\\n' > "$2/keeper/cgroup.procs"; }; then
+  tasks="$2/tasks"
 else
-  [ ! -d "$2" ] || exit 1
-  mkdir "$tasks"
-  printf '0\\n' > "$tasks/cgroup.procs"
+  [ -z "$2" ] || [ ! -d "$2/tasks" ] || exit 1
+  mkdir "$scope/keeper" "$tasks"
+  printf '0\\n' > "$scope/keeper/cgroup.procs"
   printf '+cpu\\n' > "$scope/cgroup.subtree_control"
+  printf '+cpu\\n' > "$tasks/cgroup.subtree_control"
 fi
 printf '%s\\n' "$tasks"
 IFS= read -r ignored || :
@@ -31,20 +40,6 @@ printf 'max 100000\\n' > "$tasks/cpu.max"
 `;
 
 const run = promisify(execFile);
-
-function scopedCommand(group: string, command: string, args: string[]) {
-  return {
-    command: '/bin/sh',
-    args: [
-      '-c',
-      'printf "0\\n" > "$1" || exit 1; shift; exec "$@"',
-      'parallel-code',
-      `${group}/cgroup.procs`,
-      command,
-      ...args,
-    ],
-  };
-}
 
 function openScope(previous: string | undefined, onClose: (reason: string) => void) {
   const unit = `parallel-code-tasks-${randomUUID()}.scope`;
@@ -54,13 +49,14 @@ function openScope(previous: string | undefined, onClose: (reason: string) => vo
     '--quiet',
     `--unit=${unit}`,
     '--property=Delegate=cpu',
+    `--property=CPUWeight=${TASKS_WEIGHT}`,
     '/bin/sh',
     '-eu',
     '-c',
     startScope,
     'parallel-code',
     unit,
-    previous ?? '',
+    previous ? dirname(previous) : '',
   ]);
   let detail = '';
   child.stderr.on('data', (data: Buffer) => {
@@ -88,6 +84,19 @@ function openScope(previous: string | undefined, onClose: (reason: string) => vo
   const close = () => child.stdin.end();
   const closed = new Promise<void>((resolve) => child.once('close', () => resolve()));
   return { ready: ready.finally(() => clearTimeout(timeout)), close, closed };
+}
+
+// The user manager can own the scope even if our login session cannot move its
+// children there. Try it once instead of failing with every task.
+async function probe(tasks: string) {
+  const args = ['-c', 'printf "0\\n" > "$1"', 'parallel-code'];
+  try {
+    await run('/bin/sh', [...args, `${dirname(tasks)}/keeper/cgroup.procs`], { timeout: 5000 });
+  } catch {
+    throw new Error(
+      'Tasks launched by Parallel Code cannot enter the task CPU cgroup. Start Parallel Code from your systemd user session with CPU delegation enabled.',
+    );
+  }
 }
 
 function vanished(error: unknown): boolean {
@@ -137,104 +146,118 @@ function move(pid: number, start: number, group: string) {
   }
 }
 
-// Move parents first. A fork after its parent's move inherits the quota.
-// Enumerating the source cgroup after each wave finds earlier forks, including
+/** A process the app started for a task. `cgroup` is the name of the task's own cgroup. */
+interface TaskRoot {
+  start: number | undefined;
+  cgroup: string;
+}
+
+type ProcStat = NonNullable<ReturnType<typeof parseProcStat>>;
+
+// The task cgroup a process belongs in because its parent is there, or because
+// it was started in the private session of a registered root and then orphaned.
+// The session proves that only while the original leader is still alive.
+function taskGroupOf(
+  { ppid, sessionId }: ProcStat,
+  enrolled: ReadonlyMap<number, string>,
+  roots: ReadonlyMap<number, TaskRoot>,
+) {
+  const parentGroup = enrolled.get(ppid);
+  if (parentGroup && groupOf(ppid) === parentGroup) return parentGroup;
+  if (sessionId === undefined) return;
+  const birth = roots.get(sessionId)?.start;
+  const leader = birth === undefined ? undefined : identity(sessionId);
+  const leaderGroup = enrolled.get(sessionId);
+  if (leader?.sessionId !== sessionId || leader.startTicks !== birth) return;
+  if (leaderGroup && groupOf(sessionId) === leaderGroup) return leaderGroup;
+}
+
+// Move parents first. A fork after its parent's move stays in the same task.
+// Enumerating the app's cgroups after each wave finds earlier forks, including
 // children created by non-leader threads. Leave separately managed cgroups alone.
-function adopt(roots: ReadonlyMap<number, number | undefined>, group: string, appGroup: string) {
-  for (const [pid, start] of roots) {
-    if (start === undefined) continue;
-    if (groupOf(pid) === appGroup) move(pid, start, group);
+function adopt(
+  roots: ReadonlyMap<number, TaskRoot>,
+  tasks: string,
+  appGroups: ReadonlySet<string | undefined>,
+) {
+  // shortcut: a finished task leaves an empty cgroup (a few KB per core) until the
+  // app quits; remove it with the task's last process if that ever adds up.
+  for (const [pid, { start, cgroup }] of roots) {
+    if (start === undefined || !appGroups.has(groupOf(pid))) continue;
+    const group = `${tasks}/${cgroup}`;
+    mkdirSync(group, { recursive: true });
+    move(pid, start, group);
   }
+  const groups = new Set(Array.from(roots.values(), ({ cgroup }) => `${tasks}/${cgroup}`));
   let moved;
   do {
     moved = false;
-    const enrolled = new Set(members(group));
-    for (const pid of members(appGroup)) {
+    const enrolled = new Map<number, string>();
+    for (const group of groups) for (const pid of members(group)) enrolled.set(pid, group);
+    for (const pid of [...appGroups].flatMap((group) => (group ? members(group) : []))) {
       const row = identity(pid);
       if (row?.startTicks === undefined) continue;
-      if (!enrolled.has(row.ppid) || groupOf(row.ppid) !== group) {
-        // A background worker may already be reparented. Its private session
-        // identifies it only while our original registered leader is still alive.
-        const sid = row.sessionId;
-        if (sid === undefined || !enrolled.has(sid)) continue;
-        const birth = roots.get(sid);
-        const leader = birth === undefined ? undefined : identity(sid);
-        if (
-          !leader ||
-          leader.sessionId !== sid ||
-          leader.startTicks !== birth ||
-          groupOf(sid) !== group
-        )
-          continue;
-      }
-      if (groupOf(pid) === appGroup && move(pid, row.startTicks, group)) moved = true;
+      const group = taskGroupOf(row, enrolled, roots);
+      if (group && appGroups.has(groupOf(pid)) && move(pid, row.startTicks, group)) moved = true;
     }
   } while (moved);
 }
 
 export function createLinuxTaskCpuBackend(onError: (message: string) => void): TaskCpuBackend {
-  let appGroup: string | undefined;
-  let roots = new Map<number, number | undefined>();
+  // A new process starts in the app's cgroup. Electron moves the app to another
+  // one while it starts, so keep all that were seen, not only the first.
+  const appGroups = new Set([groupOf('self')]);
+  let roots = new Map<number, TaskRoot>();
   let scope: ReturnType<typeof openScope> | undefined;
-  let group: string | undefined;
-  let enabled = false;
+  let tasks: string | undefined;
   let disposed = false;
   let pending = Promise.resolve();
 
-  async function apply(percent: number | null) {
+  function enroll(added: ReadonlyMap<number, TaskRoot>) {
+    if (!tasks || !added.size) return;
+    appGroups.add(groupOf('self'));
+    adopt(added, tasks, appGroups);
+  }
+
+  async function open() {
+    const previous = retiredScope;
+    // The old keeper clears cpu.max on EOF. Wait before restoring its budget.
+    if (previous) await previous.closed;
     if (disposed) return;
-    if (percent !== null && !group) {
-      appGroup = groupOf('self');
-      if (!appGroup) throw new Error('Task CPU limiting requires the Linux cgroup v2 hierarchy.');
-      const previous = retiredScope;
-      // The old keeper clears cpu.max on EOF. Wait before restoring its budget.
-      if (previous) await previous.closed;
+    const opening = openScope(previous?.group, (reason) => {
+      if (scope !== opening) return;
+      scope = undefined;
+      if (!tasks) return;
+      retiredScope = { group: tasks, closed: opening.closed };
+      onError(reason);
+    });
+    // A replacement may enter the surviving group and then fail its probe.
+    // In that case the next retry must wait for this keeper's cleanup too.
+    if (previous) previous.closed = opening.closed;
+    scope = opening;
+    try {
+      const path = await opening.ready;
+      await probe(path);
       if (disposed) return;
-      const opening = openScope(previous?.group, (reason) => {
-        if (scope !== opening) return;
-        if (group) retiredScope = { group, closed: opening.closed };
-        scope = undefined;
-        if (enabled) onError(reason);
-        else group = undefined;
-      });
-      // A replacement may enter the surviving group and then fail its probe.
-      // In that case the next retry must wait for this keeper's cleanup too.
-      if (previous) previous.closed = opening.closed;
-      scope = opening;
-      try {
-        const path = await opening.ready;
-        if (disposed) return;
-        // The user manager can own this scope even if our login session cannot
-        // move its children there. Exercise the actual launch path before enabling.
-        const probe = scopedCommand(path, '/bin/sh', ['-c', 'exit 0']);
-        try {
-          await run(probe.command, probe.args, { timeout: 5000 });
-        } catch {
-          throw new Error(
-            'Tasks launched by Parallel Code cannot enter the task CPU cgroup. Start Parallel Code from your systemd user session with CPU delegation enabled.',
-          );
-        }
-        if (disposed) return;
-        if (scope !== opening) throw new Error('The task CPU scope closed during activation.');
-        group = path;
-        retiredScope = undefined;
-      } catch (error) {
-        opening.close();
-        throw error;
-      }
+      if (scope !== opening) throw new Error('The task CPU scope closed during activation.');
+      tasks = path;
+      retiredScope = undefined;
+    } catch (error) {
+      opening.close();
+      throw error;
     }
-    if (!group) return;
-    if (percent !== null && !enabled && appGroup) {
-      adopt(roots, group, appGroup);
-    }
+    enroll(roots);
+  }
+
+  async function apply(percent: number | null) {
+    if (!disposed && !tasks) await open();
+    if (disposed || !tasks) return;
     try {
       const quota = percent === null ? 'max' : percent * Math.max(1, cpus().length) * 1000;
-      writeFileSync(`${group}/cpu.max`, `${quota} 100000`);
+      writeFileSync(`${tasks}/cpu.max`, `${quota} 100000`);
     } catch (error) {
       if (percent !== null || !vanished(error)) throw error;
     }
-    enabled = percent !== null;
-    if (!scope) group = undefined;
   }
 
   return {
@@ -243,37 +266,35 @@ export function createLinuxTaskCpuBackend(onError: (message: string) => void): T
       pending = applied.catch(() => {});
       return applied;
     },
-    setRoots(pids) {
-      const next = new Map<number, number | undefined>();
-      const added = new Map<number, number | undefined>();
+    setRoots(next) {
+      const known = new Map<number, TaskRoot>();
+      const added = new Map<number, TaskRoot>();
       try {
-        for (const pid of pids) {
-          if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid) continue;
-          const start = roots.has(pid) ? roots.get(pid) : rootStart(pid);
-          next.set(pid, start);
-          if (!roots.has(pid) && enabled && group && start !== undefined && groupOf(pid) !== group)
-            added.set(pid, start);
+        for (const [pid, cpuGroup] of next) {
+          let root = roots.get(pid);
+          if (!root) {
+            root = { start: rootStart(pid), cgroup: `task-${cpuGroup.replace(/[^\w-]/g, '_')}` };
+            added.set(pid, root);
+          }
+          known.set(pid, root);
         }
-        if (group && appGroup && added.size) adopt(added, group, appGroup);
+        enroll(added);
       } catch (error) {
-        if (enabled) onError(String(error));
+        onError(String(error));
       }
-      roots = next;
-    },
-    wrapCommand(command, args) {
-      return enabled && group ? scopedCommand(group, command, args) : { command, args };
+      roots = known;
     },
     dispose() {
       disposed = true;
-      if (enabled && group) {
+      if (tasks) {
         try {
-          writeFileSync(`${group}/cpu.max`, 'max 100000');
+          writeFileSync(`${tasks}/cpu.max`, 'max 100000');
         } catch (error) {
           if (!vanished(error)) onError(String(error));
         }
       }
-      enabled = false;
-      if (scope && group) retiredScope = { group, closed: scope.closed };
+      if (scope && tasks) retiredScope = { group: tasks, closed: scope.closed };
+      tasks = undefined;
       scope?.close();
       scope = undefined;
     },
