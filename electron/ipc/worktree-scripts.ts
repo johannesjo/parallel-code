@@ -1,5 +1,5 @@
 import { spawn } from 'child_process';
-import { spawnTask } from '../task-cpu/controller.js';
+import { spawnTask } from '../task-resources/controller.js';
 import { trackOwnedProcess } from './process-owners.js';
 import fs from 'fs';
 import path from 'path';
@@ -302,7 +302,7 @@ function spawnWorktreeScript(
             detached: platform !== 'win32',
             windowsHide: true,
             windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-            cpuGroup: request.taskId,
+            taskGroup: request.taskId,
           },
           spawnImpl,
         ),

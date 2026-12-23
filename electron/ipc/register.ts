@@ -34,7 +34,6 @@ import { projectAgentEnv, setProjectAgentEnv } from './project-env.js';
 import { withAddDirMemory } from './add-dir-launch.js';
 import { setProjectWorktreeSettings } from './project-worktree.js';
 import { getResourceSnapshot } from './resources.js';
-import { taskCpuLimit } from '../task-cpu/controller.js';
 import { editorLineArgs, spawnDetached, validateEditorCommand } from './open-file.js';
 import { defaultAppTarget, editorTarget, opensAsProgram } from './open-file-guard.js';
 import { appendGitInfoExcludeBlock, isTrackedByGit } from './git-exclude.js';
@@ -3036,8 +3035,6 @@ If you allow it, this agent session can start more tasks in that project until t
   ipcMain.handle(IPC.GetCodexUsage, () => fetchCodexUsage());
   ipcMain.handle(IPC.GetResourceUsage, () => getResourceSnapshot());
   ipcMain.handle(IPC.CheckKeepCommitTimes, () => commitTimesUnsupported());
-  ipcMain.handle(IPC.GetTaskCpuLimit, () => taskCpuLimit.get());
-  ipcMain.handle(IPC.SetTaskCpuLimit, (_event, input: unknown) => taskCpuLimit.set(input));
 
   // --- Forward window events to renderer ---
   win.on('focus', () => {

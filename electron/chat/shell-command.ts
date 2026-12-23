@@ -1,4 +1,4 @@
-import { spawnTask } from '../task-cpu/controller.js';
+import { spawnTask } from '../task-resources/controller.js';
 import { trackOwnedProcess, type ProcessOwner } from '../ipc/process-owners.js';
 
 /** Output kept per stream. The CLI cuts its own `!` output near this size, which
@@ -49,7 +49,7 @@ export function runShellCommand(opts: {
       env: opts.env,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
-      cpuGroup: opts.owner?.kind === 'task' ? opts.owner.taskId : undefined,
+      taskGroup: opts.owner?.kind === 'task' ? opts.owner.taskId : undefined,
     }),
     opts.owner,
   );

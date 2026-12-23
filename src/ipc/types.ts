@@ -44,7 +44,6 @@ export type {
   ResourceGroup,
   ResourceProcess,
   ResourceSnapshot,
-  TaskCpuLimitStatus,
   TaskExtraPr,
   CreditUsage,
   UsageProvider,

@@ -1,5 +1,5 @@
 import { spawn } from 'child_process';
-import { spawnTask } from '../task-cpu/controller.js';
+import { spawnTask } from '../task-resources/controller.js';
 import { trackOwnedProcess } from './process-owners.js';
 import { existsSync } from 'fs';
 import { resolveUserShell } from '../user-shell.js';
@@ -216,7 +216,7 @@ function spawnCommand(request: VerifyRequest, deps: SpawnDeps): Child {
       stdio: ['ignore', 'pipe', 'pipe'],
       // Own process group so `npm test` and every child it forks die together.
       detached: process.platform !== 'win32',
-      cpuGroup: request.taskId,
+      taskGroup: request.taskId,
     },
     deps.spawnImpl,
   );

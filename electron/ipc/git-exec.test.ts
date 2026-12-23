@@ -1,8 +1,8 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { taskCpuLimit } from '../task-cpu/controller.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { taskResources } from '../task-resources/controller.js';
 import { exec, execFileSync, spawnGit } from './git-exec.js';
 
 const ELECTRON_DIR = path.join(__dirname, '..');
@@ -56,18 +56,10 @@ describe('git-exec', () => {
   });
 });
 
-describe('the CPU share of hooks', () => {
+describe('the task group of hooks', () => {
   const dirs: string[] = [];
-  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
-
-  function runOn(value: NodeJS.Platform): void {
-    Object.defineProperty(process, 'platform', { value, configurable: true });
-  }
-
-  beforeEach(() => runOn('linux'));
 
   afterEach(() => {
-    if (platform) Object.defineProperty(process, 'platform', platform);
     vi.restoreAllMocks();
     for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -79,35 +71,38 @@ describe('the CPU share of hooks', () => {
     return cwd;
   }
 
+  const identity = ['user.name=Test', 'user.email=test@example.com'].flatMap((c) => ['-c', c]);
+  const commit = [...identity, 'commit', '--allow-empty', '-m', 'base'];
+
   it('tracks the git commands that can run them like the work of a task', async () => {
     const cwd = repository();
-    const track = vi.spyOn(taskCpuLimit, 'track');
-    const identity = ['user.name=Test', 'user.email=test@example.com'].flatMap((c) => ['-c', c]);
-    const committing = exec('git', [...identity, 'commit', '--allow-empty', '-m', 'base'], { cwd });
+    const track = vi.spyOn(taskResources, 'track');
+    const committing = exec('git', commit, { cwd });
     await committing;
     const merging = exec('git', ['merge', 'HEAD'], { cwd });
     await merging;
+    const checkout = exec('git', ['checkout', '-b', 'other'], { cwd });
+    await checkout;
+    const adding = exec('git', ['worktree', 'add', '-b', 'task', 'tree'], { cwd });
+    await adding;
     const pushing = spawnGit(['push', 'nowhere'], { cwd, stdio: 'ignore' });
     await new Promise((resolve) => pushing.once('close', resolve));
     expect(track.mock.calls.map(([pid]) => pid)).toEqual([
       committing.child.pid,
       merging.child.pid,
+      checkout.child.pid,
+      adding.child.pid,
       pushing.pid,
     ]);
   });
 
-  it("does not slow down the app's own commits on a Mac, where tasks only share a limit", async () => {
-    const cwd = repository();
-    runOn('darwin');
-    const track = vi.spyOn(taskCpuLimit, 'track');
-    await expect(exec('git', ['merge', 'nothing'], { cwd })).rejects.toThrow('nothing');
-    expect(track).not.toHaveBeenCalled();
-  });
-
   it('leaves the reads behind the app window alone', async () => {
     const cwd = repository();
-    const track = vi.spyOn(taskCpuLimit, 'track');
+    execFileSync('git', commit, { cwd });
+    const track = vi.spyOn(taskResources, 'track');
     await exec('git', ['status'], { cwd });
+    await exec('git', ['merge-base', 'HEAD', 'HEAD'], { cwd });
+    await exec('git', ['worktree', 'list'], { cwd });
     expect(track).not.toHaveBeenCalled();
   });
 });

@@ -6,19 +6,13 @@ import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it, vi } from 'vitest';
 import { getChatProcessRoots, startAgentChat, stopAgentChat } from '../chat/sessions.js';
-import { taskCpuLimit } from './controller.js';
+import { taskResources } from './controller.js';
 
-it('waits for the task budget, tracks the SDK CLI, and leaves a concurrent app child alone', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'task-cpu-sdk-'));
+it('tracks the SDK CLI and leaves a concurrent app child alone', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'task-group-sdk-'));
   vi.stubEnv('CLAUDE_CONFIG_DIR', directory);
   const release = vi.fn();
-  const track = vi.spyOn(taskCpuLimit, 'track').mockReturnValue(release);
-  let admit = () => {};
-  const gate = vi.spyOn(taskCpuLimit, 'waitForLaunch').mockReturnValue(
-    new Promise((resolve) => {
-      admit = resolve;
-    }),
-  );
+  const track = vi.spyOn(taskResources, 'track').mockReturnValue(release);
   try {
     const sdk = startAgentChat(
       {
@@ -35,11 +29,8 @@ it('waits for the task budget, tracks the SDK CLI, and leaves a concurrent app c
     );
     const other = spawn(process.execPath, ['-e', '']);
     await once(other, 'close');
-    await vi.waitFor(() => expect(gate).toHaveBeenCalledOnce());
-    expect(track).not.toHaveBeenCalled();
-    admit();
     await sdk;
-    // Windows has no task CPU limit, and there the SDK starts helper processes
+    // Windows has no task groups, and there the SDK starts helper processes
     // around the CLI, so only the "unrelated child left alone" half holds.
     if (process.platform === 'win32') expect(track).toHaveBeenCalled();
     else expect(track).toHaveBeenCalledExactlyOnceWith(expect.any(Number), 'task');
@@ -51,10 +42,8 @@ it('waits for the task budget, tracks the SDK CLI, and leaves a concurrent app c
     stopAgentChat('cpu-test', true);
     await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(track.mock.calls.length));
   } finally {
-    admit();
     stopAgentChat('cpu-test', true);
     track.mockRestore();
-    gate.mockRestore();
     vi.unstubAllEnvs();
     // Windows keeps the exited CLI's working folder locked briefly (EBUSY).
     await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

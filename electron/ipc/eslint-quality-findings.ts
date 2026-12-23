@@ -2,7 +2,7 @@ import { execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { promisify } from 'util';
-import { taskCpuLimit, trackTaskChild } from '../task-cpu/controller.js';
+import { trackTaskChild } from '../task-resources/controller.js';
 import type { EslintQualityFinding, EslintQualityResult } from './shared-types.js';
 
 type EslintExec = (
@@ -12,8 +12,7 @@ type EslintExec = (
 ) => Promise<{ stdout: string; stderr: string }>;
 
 const exec: EslintExec = async (file, args, options) => {
-  const command = taskCpuLimit.command(file, args);
-  const running = promisify(execFile)(command.command, command.args, options);
+  const running = promisify(execFile)(file, args, options);
   trackTaskChild(running.child);
   const result = await running;
   return {

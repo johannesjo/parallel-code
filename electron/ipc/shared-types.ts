@@ -602,14 +602,6 @@ export interface ResourceSnapshot {
   sampledAt: number;
 }
 
-export interface TaskCpuLimitStatus {
-  enabled: boolean;
-  percent: number;
-  error?: string;
-  /** Why tasks do not share the CPU equally right now (Linux). */
-  sharingError?: string;
-}
-
 export type UpdatePhase =
   | 'unsupported'
   | 'idle'
