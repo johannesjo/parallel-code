@@ -52,6 +52,10 @@ describe.each(['removeFolder', 'removeFolderSync'] as const)('%s', (name) => {
     fs.mkdirSync(resources, { recursive: true });
     fs.writeFileSync(path.join(resources, 'default_app.asar'), archive());
     fs.writeFileSync(path.join(dir, 'read-only'), 'x', { mode: 0o444 });
+    // Longer than the 260 characters that Windows takes by default, as in packages in packages.
+    const deep = path.join(dir, ...Array.from({ length: 4 }, () => 'x'.repeat(90)));
+    fs.mkdirSync(deep, { recursive: true });
+    fs.writeFileSync(path.join(deep, 'file'), 'x');
     // Names that are not UTF-8, as in an old archive. Only Linux takes them as they are.
     if (process.platform === 'linux') {
       const folder = Buffer.concat([Buffer.from(dir), Buffer.from('/caf\xe9', 'latin1')]);
