@@ -281,7 +281,11 @@ export interface NestedWork {
   path: string;
   /** How many of its commits no remote has, how many stashes it holds, and its uncommitted files;
    *  null when git could not tell, or may not run there. */
-  work: { commits: number; stashes: number; files: ChangedFile[] } | null;
+  work: {
+    commits: number;
+    stashes: number;
+    files: Pick<ChangedFile, 'path' | 'status'>[];
+  } | null;
 }
 
 export interface FileDiffResult {

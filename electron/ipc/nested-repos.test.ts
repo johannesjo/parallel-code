@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -206,6 +206,91 @@ describe('nested repositories', () => {
       // On a branch of this clone, its tag no longer says that it came from elsewhere.
       ['full', 2, ''],
       ['web', 2, 'draft.ts'],
+    ]);
+  });
+
+  it('counts the same whatever the settings fetch', async () => {
+    const { parent } = workspace();
+    const web = join(parent, 'web');
+    const all = '+refs/tags/*:refs/tags/*';
+    // For every repository, as well as the one that has no remote.
+    const settings = join(parent, '..', 'gitconfig');
+    git(parent, 'config', '--file', settings, 'remote.origin.fetch', all);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', settings);
+    try {
+      // Its commit is on a tag alone.
+      git(web, 'tag', 'v1');
+      git(web, 'switch', '-q', '--orphan', 'fresh');
+      git(web, 'branch', '-q', '-D', 'main');
+      expect(await nestedWork(parent)).toEqual([['web', 1, 'draft.ts']]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const clone = join(parent, 'clone');
+    git(parent, 'clone', '-q', pathToFileURL(join(parent, '..', 'api-checkout')).href, clone);
+    identify(clone);
+    git(clone, 'config', '--add', 'remote.origin.fetch', all);
+    commitFile(clone, 'a.ts', 'a\n');
+    expect((await nestedWork(parent))[0]).toEqual(['clone', 1, '']);
+  });
+
+  it('knows a commit that was fetched by itself, as build tools do', async () => {
+    const { parent } = workspace();
+    const origin = join(parent, '..', 'api-checkout');
+    const dependency = join(parent, 'dependency');
+    initRepo(dependency);
+    git(dependency, 'remote', 'add', 'origin', pathToFileURL(origin).href);
+    const commit = git(origin, 'rev-parse', 'HEAD~1');
+    git(dependency, 'fetch', '-q', '--depth', '1', 'origin', commit);
+    git(dependency, 'checkout', '-q', commit);
+    expect(await nestedWork(parent)).toEqual([['web', 1, 'draft.ts']]);
+    commitFile(dependency, 'fix.ts', 'fix\n');
+    expect((await nestedWork(parent))[0]).toEqual(['dependency', 1, '']);
+  });
+
+  it('names a repository that git cannot read', async () => {
+    const { parent } = workspace();
+    // Before its first commit, with names that the usual empty tree does not have.
+    const staged = join(parent, 'sha256');
+    mkdirSync(staged);
+    git(staged, 'init', '-q', '--object-format=sha256');
+    writeFileSync(join(staged, 'index.ts'), 'index\n');
+    git(staged, 'add', '-A');
+    writeFileSync(join(parent, 'web', '.git', 'index'), 'no index');
+    // Where git finds no repository, it asks the one around it.
+    initRepo(join(parent, 'broken'));
+    writeFileSync(join(parent, 'broken', '.git', 'HEAD'), '');
+    expect(await nestedWork(parent)).toEqual([
+      ['broken', null],
+      ['sha256', 0, 'index.ts'],
+      ['web', null],
+    ]);
+  });
+
+  it('looks inside the repositories it finds, and for a git dir that goes too', async () => {
+    const { parent } = workspace();
+    const web = join(parent, 'web');
+    // Ignored by `web`, which so does not list it.
+    commitFile(web, '.gitignore', 'vendor/\n');
+    const lib = join(web, 'vendor', 'lib');
+    initRepo(lib);
+    commitFile(lib, 'lib.ts', 'lib\n');
+    // Not ignored, which `web` lists as one untracked folder.
+    initRepo(join(web, 'plugin'));
+    commitFile(join(web, 'plugin'), 'plugin.ts', 'plugin\n');
+    // The branches of a checkout beside its git dir, both in the worktree.
+    git(parent, 'init', '-q', '--separate-git-dir', join(parent, 'app.git'), 'app');
+    const app = join(parent, 'app');
+    identify(app);
+    commitFile(app, 'a.ts', 'a\n');
+    // Its branches are those of `web`, which are counted there.
+    git(web, 'worktree', 'add', '-q', '-b', 'fix', join(parent, 'web-fix'));
+    expect(await nestedWork(parent)).toEqual([
+      ['app', 1, ''],
+      ['web', 2, 'draft.ts'],
+      ['web/plugin', 1, ''],
+      ['web/vendor/lib', 1, ''],
     ]);
   });
 
