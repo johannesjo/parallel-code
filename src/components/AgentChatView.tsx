@@ -33,6 +33,7 @@ import {
   clearInitialPrompt,
 } from '../store/tasks';
 import { registerAction, unregisterAction } from '../store/focus';
+import { createFocusWhenReady } from '../lib/focus-when-ready';
 import { registerFocusFn, unregisterFocusFn, setTaskFocusedPanel } from '../store/focused-panel';
 import type { Task } from '../store/types';
 import { isLandedTaskState } from '../store/landing';
@@ -120,6 +121,10 @@ export function AgentChatView(props: {
   let root: HTMLDivElement | undefined;
   let disposed = false;
   const [connecting, setConnecting] = createSignal<'starting' | 'sending-initial'>();
+  const composerDisabled = () =>
+    connecting() === 'starting' ||
+    (connecting() === 'sending-initial' && state()?.status !== 'working') ||
+    isLandedTaskState(props.task.landingState);
   const channel = new Channel<ChatStateMessage>();
   channel.onmessage = (message) => {
     if (disposed || !store.agents[props.agentId]) return;
@@ -546,6 +551,14 @@ export function AgentChatView(props: {
       actions = next;
     },
   };
+  // The composer mounts with the chat's first state and is disabled while connecting; a
+  // chat that was just opened is asked for focus before that.
+  const focusComposer = createFocusWhenReady(
+    () => !!state() && !composerDisabled(),
+    () => {
+      if (!actions?.focusRequest()) actions?.focus();
+    },
+  );
   onMount(() => {
     props.onReady?.(() => focusUnlessBusy());
     const focusKey = `${props.task.id}:prompt`;
@@ -553,7 +566,7 @@ export function AgentChatView(props: {
     // Chat mode hides the prompt row, so reaching it lands on this pane, where a pending
     // request answers first unless the composer holds unsent text.
     const focus = () => {
-      if (!actions?.focusRequest()) actions?.focus();
+      if (!actions?.focusRequest()) focusComposer();
     };
     const send = () => actions?.send();
     registerFocusFn(focusKey, focus);
@@ -702,11 +715,7 @@ export function AgentChatView(props: {
               draft={props.task.promptDraft ?? ''}
               savedQueue={savedQueue()}
               onComposerBusy={savedQueue() ? reportComposerBusy : undefined}
-              disabled={
-                connecting() === 'starting' ||
-                (connecting() === 'sending-initial' && current().status !== 'working') ||
-                isLandedTaskState(props.task.landingState)
-              }
+              disabled={composerDisabled()}
               // Only a focused panel with something to answer may take the keyboard;
               // every tiled task keeps its chat mounted.
               active={current().requests.length > 0 && props.active}

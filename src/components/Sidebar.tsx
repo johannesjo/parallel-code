@@ -19,6 +19,7 @@ import {
   FolderIcon,
   KebabIcon,
   PlusLargeIcon,
+  StarIcon,
 } from './icons';
 import { createTaskContextMenu } from './task-context-menu';
 import { topDialog } from '../lib/dialog-stack';
@@ -63,7 +64,7 @@ import { ConnectPhoneModal } from './ConnectPhoneModal';
 import { RemoveProjectConfirm } from './RemoveProjectConfirm';
 import { menuPointFor, ProjectMenu } from './project-menu';
 import { EditProjectDialog } from './EditProjectDialog';
-import { codeProjects } from '../store/projects';
+import { codeProjects, sidebarProjects } from '../store/projects';
 import { openLibrary } from '../store/library-page';
 import { ImportWorktreesDialog } from './ImportWorktreesDialog';
 import { SidebarDocuments } from './SidebarDocuments';
@@ -774,7 +775,7 @@ export function Sidebar() {
                   'overflow-y': 'auto',
                 }}
               >
-                <For each={codeProjects()}>
+                <For each={sidebarProjects()}>
                   {(project) => (
                     <div
                       class="project-row-item"
@@ -837,6 +838,20 @@ export function Sidebar() {
                             }}
                           >
                             Folder not found
+                          </span>
+                        </Show>
+                        {/* Last, so it gives way to the menu button lying over the row's end. */}
+                        <Show when={project.favorite}>
+                          <span
+                            role="img"
+                            aria-label="Favorite"
+                            style={{
+                              display: 'inline-flex',
+                              color: theme.fgSubtle,
+                              'flex-shrink': '0',
+                            }}
+                          >
+                            <StarIcon size={12} />
                           </span>
                         </Show>
                       </div>

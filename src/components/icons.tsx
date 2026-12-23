@@ -579,6 +579,14 @@ export function DownloadIcon(props: IconProps): JSX.Element {
   );
 }
 
+export function StarIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <path d="M8 .75 10.2 5.4l5.05.7-3.68 3.52.9 5.03L8 12.24l-4.47 2.41.9-5.03L.75 6.1l5.05-.7L8 .75Z" />
+    </SvgIcon>
+  );
+}
+
 export function SparkleIcon(props: IconProps): JSX.Element {
   return (
     <SvgIcon {...props}>

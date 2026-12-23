@@ -68,7 +68,7 @@ import { RecentMessages, showRecentMessages } from './components/RecentMessages'
 import { syncAttentionBadge } from './lib/attention-badge';
 import { SnoozeUntilTaskDialog } from './components/SnoozeUntilTaskDialog';
 import { TaskSwitcher } from './components/TaskSwitcher';
-import { PaletteDialogs, paletteEntries } from './components/palette-entries';
+import { favoriteChatEntries, PaletteDialogs, paletteEntries } from './components/palette-entries';
 import { canCreateTaskPr, canFinishTask } from './components/task-context-menu';
 import { TooltipLayer } from './components/TooltipLayer';
 import { SettingsDialog } from './components/SettingsDialog';
@@ -1258,6 +1258,7 @@ function App() {
           // A fresh event: no handler sees auto-repeat from a palette pick.
           onAction={(action) => actionHandlers[action]?.(new KeyboardEvent('keydown'))}
           moreActions={() => paletteEntries(paletteTask())}
+          favoriteChats={favoriteChatEntries}
         />
         <SettingsDialog
           open={store.showSettingsDialog}

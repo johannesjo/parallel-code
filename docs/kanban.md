@@ -107,6 +107,11 @@ starts its CLI but sends nothing.
   project page, which already shows it, they only focus it, and on the
   running-tasks Board they open it in the Board's panel (see below). The
   shortcut closes the chat when Plan or the Board's panel already shows it.
+- **Add to favorites** in a project's menu lists the project first under
+  Projects in the sidebar, with a star, and its chat first in the command
+  palette (`Cmd+K` on macOS, `Ctrl+Shift+J` on Linux), so opening the palette
+  and pressing Enter goes to the first favorite's chat. Typing a project's name
+  there finds every other project's chat too.
 - **Plan a goal…** in the chat's own **⋯** menu, or **Create and plan with
   Project chat** on a project without a plan, puts a planning prompt in its
   prompt box. An unsent draft there is never replaced, and an open new-task
