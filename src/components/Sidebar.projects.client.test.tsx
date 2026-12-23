@@ -165,3 +165,34 @@ it("stops a document's held spinner when the board forgets its holds", () => {
   forgetWorkingHolds();
   expect(docRow('notes.md')?.querySelector('.status-glyph-spinner')).toBeNull();
 });
+
+it('lists favorite projects first, with a star', () => {
+  const rows = () => [...host.querySelectorAll('.project-row')].map((el) => el.id);
+  expect(rows()).toEqual(['sidebar-project-web', 'sidebar-project-gone']);
+  setStore('projects', 1, 'favorite', true);
+  expect(rows()).toEqual(['sidebar-project-gone', 'sidebar-project-web']);
+  expect(row('gone')?.querySelector('[aria-label="Favorite"]')).not.toBeNull();
+  expect(row('web')?.querySelector('[aria-label="Favorite"]')).toBeNull();
+});
+
+it('keeps the keyboard on the project whose row moves as it becomes a favorite', () => {
+  setStore('missingProjectIds', reconcile({}));
+  // Browsers take the focus from an element that is moved; happy-dom leaves it.
+  const insertBefore = Node.prototype.insertBefore;
+  const moves = vi.spyOn(Node.prototype, 'insertBefore').mockImplementation(function <
+    T extends Node,
+  >(this: Node, node: T, before: Node | null): T {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && node.contains(focused)) focused.blur();
+    return insertBefore.call(this, node, before) as T;
+  });
+  row('gone')?.focus();
+  row('gone')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  const add = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (item) => item.textContent === 'Add to favorites',
+  );
+  add?.click();
+  expect(host.querySelector('.project-row')?.id).toBe('sidebar-project-gone');
+  expect(document.activeElement).toBe(row('gone'));
+  moves.mockRestore();
+});

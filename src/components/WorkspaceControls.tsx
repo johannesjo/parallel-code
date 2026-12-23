@@ -1,3 +1,4 @@
+import { switchToFocus } from '../documents/store';
 import { For, type JSX } from 'solid-js';
 import { isHiddenAgentTaskId } from '../documents/task-id';
 import {
@@ -97,7 +98,9 @@ function WorkspaceViewToggle() {
             title={item.title}
             label={item.title}
             pressed={workspaceView() === item.view}
-            onClick={() => switchWorkspaceView(item.view)}
+            onClick={() =>
+              item.view === 'focus' ? switchToFocus() : switchWorkspaceView(item.view)
+            }
           >
             {item.icon()}
           </ToggleButton>

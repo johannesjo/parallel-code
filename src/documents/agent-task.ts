@@ -99,7 +99,7 @@ export function rearmDocumentAgents(task: Task): void {
  *  take focus and the send-prompt shortcut reaches them. */
 export function activateDocumentAgentTask(project: Project): void {
   const task = ensureDocumentAgentTask(project);
-  setActiveTask(task?.id ?? documentAgentTaskId(project.id));
+  setActiveTask(task?.id ?? documentAgentTaskId(project.id), { behindBoard: true });
 }
 
 function isOpenPanel(id: string | null): id is string {
@@ -112,7 +112,7 @@ function isOpenPanel(id: string | null): id is string {
 export function releaseDocumentAgentTask(previousId: string | null): void {
   if (!isDocumentAgentTaskId(store.activeTaskId)) return;
   const next = isOpenPanel(previousId) ? previousId : store.taskOrder.find(isOpenPanel);
-  if (next) setActiveTask(next);
+  if (next) setActiveTask(next, { behindBoard: true });
   else setStore({ activeTaskId: null, activeAgentId: null });
 }
 

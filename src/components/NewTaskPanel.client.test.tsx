@@ -6,6 +6,7 @@ import { invoke } from '../lib/ipc';
 import { setStore, store } from '../store/core';
 import { retryTeleportInRepo, toggleNewTaskPanel } from '../store/navigation';
 import { clearNotification } from '../store/notification';
+import { refreshSpConnection } from '../store/superProductivity';
 import { openBeside } from './board/TaskStatus';
 import { NewTaskPanel } from './NewTaskPanel';
 import { effortInArgs, modelInArgs } from '../lib/agent-args';
@@ -1394,6 +1395,32 @@ it('offers no model for an agent that does not take one', async () => {
     expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
   );
   expect(host.querySelector('button[aria-label^="Task model"]')).toBeNull();
+  // The field keeps its place, so switching agents moves nothing below it.
+  expect(host.textContent).toContain('Agent uses its own model setting');
+  // Nothing to focus there: as a stop it would trap keyboard navigation between fields.
+  expect(host.querySelector('[data-nav-field="model"]')).toBeNull();
+});
+
+it('asks for the model right after the agent, before the Super Productivity block', async () => {
+  const originalInvoke = vi.mocked(invoke).getMockImplementation();
+  let connection = 'connected';
+  vi.mocked(invoke).mockImplementation((channel, args) =>
+    channel === IPC.SuperProductivityGetState
+      ? Promise.resolve(connection)
+      : Promise.resolve(originalInvoke?.(channel, args)),
+  );
+  setStore('superProductivityGrouping', 'block');
+  await refreshSpConnection();
+  try {
+    const fields = [...host.querySelectorAll('[data-nav-field]')].map((field) =>
+      field.getAttribute('data-nav-field'),
+    );
+    expect(fields.slice(0, 5)).toEqual(['prompt', 'project', 'agent', 'model', 'sp-block']);
+  } finally {
+    setStore('superProductivityGrouping', 'off');
+    connection = 'not_configured';
+    await refreshSpConnection();
+  }
 });
 
 it('hides agents whose CLI is missing unless one is already selected', async () => {

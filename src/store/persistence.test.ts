@@ -2599,6 +2599,25 @@ describe('projects section collapsed persistence', () => {
   });
 });
 
+describe('favorite project persistence', () => {
+  it('restores a favorite and rejects malformed values', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      basePayload({
+        projects: [
+          { id: 'p1', name: 'Repo', path: '/repo', color: '#abc', favorite: true },
+          { id: 'p2', name: 'Other', path: '/other', color: '#def', favorite: 'yes' },
+        ],
+      }),
+    );
+
+    await loadState();
+
+    const byId = (id: string) => store.projects.find((p) => p.id === id);
+    expect(byId('p1')?.favorite).toBe(true);
+    expect(byId('p2')?.favorite).toBeUndefined();
+  });
+});
+
 describe('project task group collapsed persistence', () => {
   it('restores boolean state and rejects malformed values', async () => {
     mockInvoke.mockResolvedValueOnce(

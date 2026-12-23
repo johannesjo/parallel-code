@@ -138,14 +138,13 @@ function SuggestionCard(props: {
         </button>
         <Show when={modelChoice()}>
           {(choice) => (
+            // Before Show prompt, whose auto margin pins it right: a longer label moves nothing.
             <NewTaskModelPicker
               agent={choice().agent}
               provider={choice().provider}
               model={props.model.model}
               effort={props.model.effort}
               disabled={busy()}
-              // Before Show prompt, whose auto margin pins it right: a longer label moves nothing.
-              style={{ 'margin-left': '0', padding: '3px 10px' }}
               onChange={(model, effort) => props.onModel({ model, effort })}
             />
           )}

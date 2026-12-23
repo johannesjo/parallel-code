@@ -5,7 +5,7 @@ import { openGitHubIssues } from '../store/github';
 import { openKanban } from '../store/kanban';
 import { openLibrary } from '../store/library-page';
 import { openProjectChat } from '../store/project-chat';
-import { isDocumentProject } from '../store/projects';
+import { isDocumentProject, setProjectFavorite } from '../store/projects';
 import { isProjectMissing, startProjectTask, store } from '../store/store';
 import type { Project } from '../store/types';
 import { ContextMenu, menuSections, type MoreMenuItem } from './chat/MoreMenu';
@@ -22,6 +22,7 @@ import {
   PlanIcon,
   PlusIcon,
   SparkleIcon,
+  StarIcon,
   TrashIcon,
 } from './icons';
 
@@ -93,6 +94,22 @@ function viewItems(project: Project): MoreMenuItem[] {
   ];
 }
 
+function favoriteItem(project: Project): MoreMenuItem {
+  return {
+    label: project.favorite ? 'Remove from favorites' : 'Add to favorites',
+    keywords: 'star pin favourite',
+    icon: <StarIcon size={14} />,
+    title: 'Favorites come first in Projects, and their chats in the command palette',
+    run: () => {
+      const focused = document.activeElement;
+      setProjectFavorite(project.id, !project.favorite);
+      // The sidebar moves the project's row, and a moved element loses the focus
+      // the closing menu has just given back to it.
+      if (focused instanceof HTMLElement) focused.focus();
+    },
+  };
+}
+
 function openItem(project: Project): MoreMenuItem {
   return isDocumentProject(project)
     ? {
@@ -123,6 +140,10 @@ export function projectMenuItems(
       : [startItems(project), viewItems(project)]),
     [
       ...(folderMissing ? [] : [openItem(project)]),
+      // A favorite can be taken out even while its folder is missing.
+      ...(isDocumentProject(project) || (folderMissing && !project.favorite)
+        ? []
+        : [favoriteItem(project)]),
       {
         label: 'Settings…',
         keywords: 'edit',

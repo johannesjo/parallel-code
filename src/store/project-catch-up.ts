@@ -4,7 +4,7 @@ import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/pro
 import { cardTaskState } from '../components/board/task-state';
 import type { VerificationRun } from '../ipc/types';
 import { diffFingerprint } from '../lib/diff-excerpt';
-import { plainMarkdownLine } from '../lib/plain-markdown';
+import { plainMarkdownText } from '../lib/plain-markdown';
 import { replyExcerpt, replyQuestion } from '../lib/project-chat-outbox';
 import { isFailedRunStatus, isQueuedRun, isVerificationStale } from '../lib/verification-run';
 import { leadChatState } from './agent-chat';
@@ -100,12 +100,15 @@ function evidence(task: Task, head: string | undefined) {
   for (const check of task.evidence?.skipped ?? []) {
     if (!runs.has(check.checkId)) lines.push(`${check.name} skipped`);
   }
+  // A check that never ran says nothing about this task. One edited since its run does.
   for (const check of getTaskChecks(task.id)) {
+    const ran = runs.get(check.id)?.run;
     if (
-      runs.get(check.id)?.run.command !== check.command &&
+      ran &&
+      ran.command !== check.command &&
       !task.evidence?.skipped.some((s) => s.checkId === check.id)
     )
-      lines.push(`${check.name} not run`);
+      lines.push(`${check.name} changed since its last run`);
   }
   const ci: Record<string, string> = {};
   let merged = false;
@@ -185,6 +188,7 @@ function threadUpdate(task: Task, ownChat: boolean) {
   const gaveUp = gaveUpOnFeedback(task);
   let group: Group = 'Idle';
   let detail = '';
+  let question = '';
   // What moves the PR on, once nothing else says where the task belongs.
   let landing = '';
   let event: string | undefined;
@@ -196,8 +200,8 @@ function threadUpdate(task: Task, ownChat: boolean) {
       request?.text ||
       hook?.detail ||
       'Needs input';
-    if (request?.kind === 'approval' || hook?.prompt === 'permission')
-      detail = 'Approval requested · ' + detail;
+    const isApproval = request?.kind === 'approval' || hook?.prompt === 'permission';
+    if (isApproval) detail = 'Approval requested · ' + detail;
     // A resumed native session can replay the same approval with a fresh id and time.
     const asking = request
       ? [request.details, request.questions, task.promptHistory?.at(-1)?.sentAt]
@@ -205,6 +209,8 @@ function threadUpdate(task: Task, ownChat: boolean) {
         ? flag.since
         : ask?.since;
     event = fingerprint([group, asking, detail]);
+    // A command is not Markdown: on one line, a later line's `>` or `#` is not read as markup.
+    if (isApproval) detail = replyExcerpt(detail, 140);
   } else if (state === 'error' || task.reviewStatus?.state === 'failed') {
     group = 'Failed';
     detail =
@@ -217,11 +223,12 @@ function threadUpdate(task: Task, ownChat: boolean) {
     if (!ownChat) event = 'working';
   } else {
     const reply = !ownChat && turnAgentReplies(task)[0];
-    const question = reply && replyQuestion(reply, 140);
-    if (reply) event = fingerprint([reply, task.promptHistory?.at(-1)?.sentAt]);
+    if (reply) {
+      event = fingerprint([reply, task.promptHistory?.at(-1)?.sentAt]);
+      question = replyQuestion(reply, 140, plainMarkdownText);
+    }
     if (question) {
       group = 'Decisions';
-      detail = question;
     } else if (checks?.failed) {
       // The reply may predate the failure. Lead with the actual check instead.
       group = 'Failed';
@@ -265,7 +272,7 @@ function threadUpdate(task: Task, ownChat: boolean) {
     task,
     marker,
     group,
-    detail: plainMarkdownLine(replyExcerpt(detail, 140)),
+    detail: question || replyExcerpt(plainMarkdownText(detail), 140),
     landing,
     checks: checks?.text,
     done: checks?.done,

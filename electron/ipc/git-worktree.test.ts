@@ -81,7 +81,34 @@ function initBareRootWorkspaceRepository(): string {
   return root;
 }
 
+/**
+ * A developer's own ignore rules would hide the very files these tests look
+ * for, and their hooks or signing would break commits. Git reads the default
+ * ignore file from XDG_CONFIG_HOME even when GIT_CONFIG_GLOBAL is set.
+ */
+function useCleanGlobalGitConfig(): void {
+  const configHome = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-git-config-'));
+  tempDirs.push(configHome);
+  const configFile = path.join(configHome, 'gitconfig');
+  fs.writeFileSync(
+    configFile,
+    [
+      '[user]',
+      'name = Parallel Code Tests',
+      'email = tests@parallel-code.local',
+      '[init]',
+      'defaultBranch = main',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  vi.stubEnv('GIT_CONFIG_GLOBAL', configFile);
+  vi.stubEnv('XDG_CONFIG_HOME', configHome);
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+}
+
 beforeEach(() => {
+  useCleanGlobalGitConfig();
   for (const name of localGitEnvVars) {
     inheritedGitEnv.set(name, process.env[name]);
     Reflect.deleteProperty(process.env, name);
@@ -89,6 +116,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const [name, value] of inheritedGitEnv) {
     if (value === undefined) Reflect.deleteProperty(process.env, name);
     else process.env[name] = value;

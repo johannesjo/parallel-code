@@ -83,7 +83,12 @@ import {
 import { syncAttentionBadge } from './lib/attention-badge';
 import { SnoozeUntilTaskDialog, closeSnoozeUntilTask } from './components/SnoozeUntilTaskDialog';
 import { TaskSwitcher } from './components/TaskSwitcher';
-import { PaletteDialogs, closePaletteDialogs, paletteEntries } from './components/palette-entries';
+import {
+  PaletteDialogs,
+  closePaletteDialogs,
+  favoriteChatEntries,
+  paletteEntries,
+} from './components/palette-entries';
 import { canCreateTaskPr, canFinishTask } from './components/task-context-menu';
 import { TooltipLayer } from './components/TooltipLayer';
 import { SettingsDialog } from './components/SettingsDialog';
@@ -127,11 +132,9 @@ import {
   validateProjectPaths,
   setPlanContent,
   setDockerAvailable,
-  switchWorkspaceView,
+  switchOutOfFocus,
   toggleBoardView,
   workspaceView,
-  workspaceViewTransitionTypes,
-  toggleFocusMode,
   initMCPListeners,
   markTaskMcpPending,
   applyTaskMcpLaunchResult,
@@ -175,7 +178,7 @@ import { applyAppearanceMode, markCustomThemesReady, loadCustomThemes } from './
 import { isMac } from './lib/platform';
 import { createCtrlWheelZoomHandler } from './lib/wheelZoom';
 import { redrawAllTerminals } from './lib/terminalFitManager';
-import { withViewTransition, withoutViewTransition } from './lib/viewTransition';
+import { withoutViewTransition } from './lib/viewTransition';
 import { isOnDocumentFrame } from './lib/document-frame';
 import { isDocumentAgentTaskId } from './documents/agent-task';
 import { isHiddenAgentTaskId } from './documents/task-id';
@@ -188,6 +191,7 @@ import {
   setDocumentComposerDraft,
   setDocumentSelection,
   switchOutOfDocumentFocus,
+  switchToFocus,
 } from './documents/store';
 import { startTransientQuickEdits } from './documents/transient-quick-edit';
 import {
@@ -905,14 +909,14 @@ function App() {
       },
       createTerminal: (e) => {
         if (e.repeat) return;
-        // On the board the new terminal opens in its side panel, not the tiled view.
-        if (boardShown()) openBesideBoard(createTerminal);
+        // On the board, also under a page, the new terminal opens in its side panel.
+        if (store.boardView) openBesideBoard(createTerminal);
         else createTerminal();
       },
       newTask: () => withViewTransitionOffBoard(() => toggleNewTaskPanel(true)),
       addIdea: () => toggleIdeaDialog(),
       toggleSidebar: () => toggleSidebar(),
-      toggleFocusMode: () => switchWorkspaceView(workspaceView() === 'focus' ? 'tiles' : 'focus'),
+      toggleFocusMode: () => (workspaceView() === 'focus' ? switchOutOfFocus() : switchToFocus()),
       toggleBoardView: () => toggleBoardView(),
       toggleGitHubIssues: () => toggleGitHubIssues(),
       toggleProjectChat: () => toggleProjectChat(),
@@ -990,7 +994,7 @@ function App() {
         // The new-task draft and project pages cover the focused task; leave it for
         // when they close rather than flipping it unseen.
         if (store.focusMode && !store.showNewTaskPanel && !projectPageOpen()) {
-          withViewTransition(() => toggleFocusMode(false), workspaceViewTransitionTypes('tiles'));
+          switchOutOfFocus();
         }
       },
       zoomIn: () => adjustGlobalScale(1),
@@ -1366,6 +1370,7 @@ function App() {
             // A fresh event: no handler sees auto-repeat from a palette pick.
             onAction={(action) => actionHandlers[action]?.(new KeyboardEvent('keydown'))}
             moreActions={() => paletteEntries(paletteTask())}
+            favoriteChats={favoriteChatEntries}
           />
         </CrashBoundary>
         <CrashBoundary
