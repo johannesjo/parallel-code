@@ -781,23 +781,47 @@ it.each([
   expect(snapshot(repo)).toEqual(before);
 });
 
-it('says what git has left where it ended a rebase after the app had stopped', async () => {
+it.each([
+  ['', 'the changes were in the way of something', false],
+  ['`git reset --merge` and then ', 'the changes conflict with the base', true],
+])(
+  'says that %s`git checkout` returns to the branch when an older git has left it, and %s',
+  async (first, _why, conflict) => {
+    const { root, worktree } = createRepo(base, 'rebase');
+    if (conflict) write(worktree, 'feature.txt', 'work and more\n');
+    const fields = { root: worktree, repo: path.join(root, '.git'), branch: BRANCH, base: 'main' };
+    const merge = newMerge({ kind: 'update', ...fields });
+    await noteProgress(merge, 'rebase', worktree, 'main');
+    // As Git before 2.36 does when a post-checkout hook fails.
+    vi.stubEnv('GIT_REFLOG_ACTION', 'rebase');
+    const stash = git(worktree, 'stash', 'create', 'autostash');
+    git(worktree, 'reset', '-q', '--hard');
+    git(worktree, 'checkout', '-q', '--detach', 'main');
+    if (conflict) expect(() => git(worktree, 'stash', 'apply', stash)).toThrow();
+    git(worktree, 'stash', 'store', '-m', 'autostash', stash);
+    vi.unstubAllEnvs();
+
+    expect(await recoverMerges([merge])).toEqual([
+      `“${BRANCH}” was not updated from main. ` +
+        `Git left ${worktree} on the last commit of main, on no branch. ` +
+        `There, ${first}\`git checkout ${BRANCH}\` returns to where it was. ` +
+        `Your uncommitted changes in ${worktree} could not be put back; ` +
+        'they are saved in the stash “autostash”.',
+    ]);
+  },
+);
+
+it('does not take an older stash of git for what the operation had set aside', async () => {
   const { root, worktree } = createRepo(base, 'rebase');
+  vi.stubEnv('GIT_COMMITTER_DATE', '2026-01-02T03:04:05Z');
+  const stash = git(worktree, 'stash', 'create', 'autostash');
+  vi.unstubAllEnvs();
+  git(worktree, 'stash', 'store', '-m', 'autostash', stash);
   const fields = { root: worktree, repo: path.join(root, '.git'), branch: BRANCH, base: 'main' };
   const merge = newMerge({ kind: 'update', ...fields });
   await noteProgress(merge, 'rebase', worktree, 'main');
-  // As Git before 2.36 does when a post-checkout hook fails, and the changes conflict with main.
-  git(worktree, 'stash', 'store', '-m', 'autostash', git(worktree, 'stash', 'create', 'autostash'));
-  git(worktree, 'reset', '-q', '--hard');
-  git(worktree, 'checkout', '-q', '--detach', 'main');
 
-  expect(await recoverMerges([merge])).toEqual([
-    `“${BRANCH}” was not updated from main. ` +
-      `Git left ${worktree} on the last commit of main, on no branch. ` +
-      `There, \`git checkout ${BRANCH}\` returns to where it was. ` +
-      `Your uncommitted changes in ${worktree} could not be put back; ` +
-      'they are saved in the stash “autostash”.',
-  ]);
+  expect(await recoverMerges([merge])).toEqual([`“${BRANCH}” was not updated from main.`]);
 });
 
 // The filter is a shell script.

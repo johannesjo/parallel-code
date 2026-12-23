@@ -32,6 +32,7 @@ import {
   intentToAdd,
   leftAutostash,
   lostByStash,
+  namedAutostash,
   PLAIN_CONFLICTS,
   unstashLeft,
 } from './git-undo.js';
@@ -1048,9 +1049,17 @@ async function bringBaseIn(
   } catch (error) {
     const rebase = operation === 'rebase' && !sandboxed ? merge.progress : undefined;
     const sayNotUndone = (err: unknown) => void notes.push(notUndone(worktreePath, err));
-    if (rebase && (await returnFromBase(merge, rebase, await leftStashed()).catch(sayNotUndone)))
-      // Before what someone has done meanwhile comes back, which may be in their way.
-      await putBackLeft();
+    if (rebase) {
+      const { stdout } = error as { stdout?: unknown };
+      const findAutostash = async () =>
+        (await leftStashed()) ?? namedAutostash(worktreePath, rebase.head, String(stdout ?? ''));
+      if (await returnFromBase(merge, rebase, findAutostash, notes).catch(sayNotUndone)) {
+        // Before what someone has done meanwhile comes back, which may be in their way.
+        await putBackLeft();
+        await settleProgress(merge, notes);
+        return { conflicts: [], error: new Error(withoutAdvice(gitErrorText(error))) };
+      }
+    }
     const { landed, conflicts } = await settle(merge, notes, error);
     if (!landed) {
       if (rebase) {
@@ -1068,6 +1077,12 @@ async function bringBaseIn(
   invalidateDiffBaseCache();
   return null;
 }
+
+/** What git says of where the checkout and the uncommitted changes are, which is not so any more. */
+const ADVICE =
+  /^(?:HEAD is now at |Appl(?:ied|ying) autostash|Your changes are safe in|You can run "git stash).*\n?/gm;
+
+const withoutAdvice = (text: string) => text.replace(ADVICE, '').trim();
 
 /** Has git stash uncommitted changes around the operation. */
 async function bringInWithStash(

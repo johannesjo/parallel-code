@@ -27,13 +27,16 @@ import {
   changedFiles,
   type CutOff,
   cutOff,
+  filesApplied,
   filesIn,
   filesOfStash,
+  filesUnlike,
   gitDirFiles,
   headRef,
   hiddenEdits,
   leaveStashed,
   leftAutostash,
+  listAutostash,
   REBASE_DIR,
   restoreFiles,
   restoreLeftBehind,
@@ -155,37 +158,51 @@ async function isLeftOnBase({ kind, cwd, ref, head, other }: GitProgress): Promi
   if (kind !== 'rebase') return false;
   if ((await gitDirFiles(cwd, [REBASE_DIR, 'MERGE_HEAD'])).length > 0) return false;
   if ((await headRef(cwd)) !== 'HEAD' || (await resolveCommit(cwd, 'HEAD')) !== other) return false;
+  // Someone may also have checked it out, while a hook ran that then kept git from beginning.
+  const lastMove = ['log', '--no-show-signature', '-g', '-1', '--format=%gs', 'HEAD', '--'];
+  const { stdout } = await exec('git', lastMove, { cwd });
+  if (stdout.trim() && !stdout.startsWith('rebase')) return false;
   // On no branch before either, this may be where it was to go.
   return ref !== 'HEAD' || !(await isAncestor(cwd, head, other));
 }
 
 /**
  * Returns from the base to the branch if git has left the checkout there. Resolves to whether it
- * has. Changes in the checkout are noted as set aside, for `settleProgress` to put back. They hold
- * those that git had set aside itself, unless it has `left` them in a stash.
+ * has. The changes that git had set aside, which `findAutostash` looks for, are then on the stash
+ * list, even if git had put them back on the base: some may have been no change there. What someone
+ * has done meanwhile is noted as set aside, for `settleProgress` to put back, or stays in a stash
+ * that `notes` names where that is to the same files.
  */
 export async function returnFromBase(
   merge: UnfinishedMerge,
   progress: GitProgress,
-  left: string | undefined,
+  findAutostash: () => Promise<string | undefined>,
+  notes: string[],
 ): Promise<boolean> {
   if (!(await isLeftOnBase(progress))) return false;
   const { cwd, head, other, untracked } = progress;
+  const autostash = await findAutostash();
   // With `core.ignoreStat`, git also hides what it has put back.
   const hidden = await hiddenEdits(cwd);
   if (hidden.length > 0) throw new Error(`it is on the base, with edits to ${fileList(hidden)}`);
+  if (autostash) await listAutostash(cwd, autostash);
   const differ = new Set(await filesIn(cwd, [other, head]));
-  const changed = (await changedFiles(cwd)).filter(
-    ({ file, state, submodule }) =>
-      !submodule && (state !== '??' || (differ.has(file) && !untracked?.includes(file))),
-  );
-  const inConflict = changed.some(({ unmerged }) => unmerged);
-  const gits = new Set(left && inConflict ? await filesOfStash(cwd, left) : []);
-  const files = changed.map(({ file }) => file);
-  const edited = files.filter((file) => !gits.has(file));
+  const changed = await changedFiles(cwd);
+  // As late as possible: someone may be at work on them.
+  const gits = autostash ? await filesApplied(cwd, autostash) : new Set();
+  const inTheWay = (file: string) => differ.has(file) && !untracked?.includes(file);
+  const files = changed
+    .filter(({ file, state }) => state !== '??' || gits.has(file) || inTheWay(file))
+    .filter(({ submodule }) => !submodule)
+    .map(({ file }) => file);
+  // Git has also deleted some, and a conflict leaves others as they are on the base.
+  const others = files.filter((file) => !gits.has(file));
+  const edited = autostash ? await filesUnlike(cwd, [other], others) : others;
   if (edited.length > 0) {
-    const { sha } = await saveEdits(merge, progress, edited);
-    noteMerge(merge, { progress: { ...progress, autostash: sha } });
+    const { sha, note } = await saveEdits(merge, progress, edited);
+    const own = new Set(autostash ? await filesOfStash(cwd, autostash) : []);
+    if (edited.some((file) => own.has(file))) notes.push(note);
+    else noteMerge(merge, { progress: { ...progress, autostash: sha } });
   }
   await restoreFiles(cwd, files);
   await switchTo(cwd, beganOn(progress), { hooks: false });
@@ -196,16 +213,24 @@ export async function returnFromBase(
  * Adds to `notes` what git has left where it ended by itself after the app had stopped. Someone
  * may be at work on that by now, so it stays.
  */
-async function noteLeftByGit(progress: GitProgress, base: string, notes: string[]): Promise<void> {
+async function noteLeftByGit(
+  { base, startedAt }: UnfinishedMerge,
+  progress: GitProgress,
+  notes: string[],
+): Promise<void> {
   const { cwd, head, ref } = progress;
   if (sandboxedWorktreeOf(cwd)) return;
   try {
-    if (await isLeftOnBase(progress))
+    if (await isLeftOnBase(progress)) {
+      // Git switches from no conflict. What it has in one is in a stash.
+      const inConflict = (await changedFiles(cwd)).some(({ unmerged }) => unmerged);
+      const before = inConflict ? '`git reset --merge` and then ' : '';
       notes.push(
-        `Git left ${cwd} on the last commit of ${base}, on no branch. ` +
-          `There, \`git checkout ${beganOn(progress).join(' ')}\` returns to where it was.`,
+        `Git left ${cwd} on the last commit of ${base}, on no branch. There, ${before}` +
+          `\`git checkout ${beganOn(progress).join(' ')}\` returns to where it was.`,
       );
-    const left = await leftAutostash(cwd, head, ref);
+    }
+    const left = await leftAutostash(cwd, head, ref, Date.parse(startedAt));
     const note = left && (await leaveStashed(cwd, { sha: left }));
     if (note && !notes.includes(note)) notes.push(note);
   } catch (err) {
@@ -476,7 +501,7 @@ async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise
   });
   // Elsewhere, git has nothing to set aside.
   if (progress && (kind === 'update' || progress.prepares))
-    await noteLeftByGit(progress, base, notes);
+    await noteLeftByGit(merge, progress, notes);
   const landed = settled && !progress?.prepares;
   let stay = false;
   if (returnTo && !(await isAt(root, returnTo))) {

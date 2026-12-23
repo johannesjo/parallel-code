@@ -326,21 +326,30 @@ describe('rebaseTask', () => {
   /**
    * Git before 2.36 takes the failure of a post-checkout hook for its own, when it is on the base
    * already. The hook does here what that git does then, and ends a newer one, which then seems
-   * to have failed by itself. Before that, someone does `meanwhile` in the checkout.
+   * to have failed by itself. In the checkout, someone does `before` and `after` it has put the
+   * changes back.
    */
-  function endOnBase(root: string, meanwhile = ':'): void {
+  function endOnBase(root: string, { before = ':', after = ':' } = {}): void {
     const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
     const bin = join(root, '.git/bin');
     mkdirSync(bin);
     writeFileSync(join(bin, 'git'), `#!/bin/sh\n'${real}' "$@" || exit 1\n`, { mode: 0o755 });
     vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
     const hook = `#!/bin/sh
-${meanwhile}
+${before}
 echo 'refused by the hook' >&2
 dir=$(git rev-parse --git-path rebase-merge)
 stash=$(cat "$dir/autostash")
-git stash apply -q "$stash" >&2 || git stash store -m autostash "$stash"
+if git stash apply -q "$stash" >/dev/null 2>&1; then
+  echo 'Applied autostash.' >&2
+else
+  git stash store -m autostash "$stash"
+  echo 'Applying autostash resulted in conflicts.' >&2
+  echo 'Your changes are safe in the stash.' >&2
+  echo 'You can run "git stash pop" or "git stash drop" at any time.' >&2
+fi
 rm -r "$dir"
+${after}
 kill -9 $PPID
 `;
     writeFileSync(join(root, '.git/hooks/post-checkout'), hook, { mode: 0o755 });
@@ -351,9 +360,12 @@ kill -9 $PPID
     ['has left in a stash, as they conflict with the base', true],
   ])('returns to the branch when git ends on the base, with changes it %s', async (_, conflict) => {
     const { root, child } = fixture({ file: 'result.txt', content: 'task work\n' });
+    commit(child, 'debug.txt', 'debug\n');
     endOnBase(root);
     hideSettings(child);
     if (conflict) appendFileSync(join(child, 'result.txt'), 'and more\n');
+    // The base has no such file either, so there this is no change.
+    rmSync(join(child, 'debug.txt'));
     writeFileSync(join(child, 'draft.txt'), 'staged\n');
     git(child, 'add', 'draft.txt');
     writeFileSync(join(child, 'scratch.txt'), 'untracked\n');
@@ -365,8 +377,11 @@ kill -9 $PPID
     ];
     const before = state();
 
-    await expect(rebaseTask(child, 'main')).rejects.toThrow('refused by the hook');
+    const failure = String(await rebaseTask(child, 'main').catch((err: unknown) => err));
 
+    expect(failure).toContain('Rebase failed: refused by the hook');
+    // Git says where the checkout and the changes are, which is not so any more.
+    expect(failure).not.toMatch(/HEAD is now|autostash|stash pop/);
     expect(state()).toEqual(before);
     expectHidden({ root, child });
   });
@@ -375,11 +390,12 @@ kill -9 $PPID
     { edited: 'settings.txt', changed: 'result.txt', comesBack: true },
     { edited: 'base.txt', changed: 'result.txt', comesBack: false },
     { edited: 'settings.txt', changed: 'settings.txt', comesBack: false },
+    { edited: 'result.txt', changed: 'result.txt', when: 'after', comesBack: false },
   ])(
     'keeps what an agent does on the base to $edited, and earlier changes to $changed',
-    async ({ edited, changed, comesBack }) => {
+    async ({ edited, changed, when = 'before', comesBack }) => {
       const { root, child } = fixture({ file: 'result.txt', content: 'task work\n' });
-      endOnBase(root, `echo agent >> ${edited}`);
+      endOnBase(root, { [when]: `echo agent >> ${edited}` });
       appendFileSync(join(child, changed), 'and more\n');
 
       const failure = String(await rebaseTask(child, 'main').catch((err: unknown) => err));
@@ -387,6 +403,7 @@ kill -9 $PPID
       expect(failure).toContain('refused by the hook');
       expect(git(child, 'symbolic-ref', '--short', 'HEAD')).toBe('child');
       expect(readFileSync(join(child, changed), 'utf8')).toContain('and more\n');
+      expect(git(child, 'status', '--porcelain')).not.toContain('Stashed changes');
       const saved = /are saved in the stash “(Parallel Code: unfinished rebase of [^”]+)”/;
       const stash = saved.exec(failure)?.[1] ?? '';
       expect(git(root, 'stash', 'list', '--format=%gs')).toBe(stash);
@@ -395,6 +412,40 @@ kill -9 $PPID
         ? readFileSync(join(child, edited), 'utf8')
         : git(root, 'show', `stash@{0}:${edited}`);
       expect(kept).toContain('agent');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'puts such an edit under the new name of a file that the task has renamed',
+    async () => {
+      const { root, child } = fixture({ file: 'result.txt', content: 'task work\n' });
+      git(child, 'mv', 'settings.txt', 'options.txt');
+      git(child, 'commit', '-m', 'options');
+      endOnBase(root, { before: 'echo agent >> settings.txt' });
+
+      await expect(rebaseTask(child, 'main')).rejects.toThrow('refused by the hook');
+
+      expect(git(child, 'status', '--porcelain')).toBe('M options.txt');
+      expect(readFileSync(join(child, 'options.txt'), 'utf8')).toBe('defaults\nagent\n');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'stays on the base when someone has switched to it while a hook ran',
+    async () => {
+      const { root, child } = fixture({ file: 'result.txt', content: 'task work\n' });
+      const hook = `#!/bin/sh
+unset GIT_REFLOG_ACTION
+git checkout -q --detach main
+echo 'refused by the hook' >&2
+exit 1
+`;
+      writeFileSync(join(root, '.git/hooks/pre-rebase'), hook, { mode: 0o755 });
+
+      await expect(rebaseTask(child, 'main')).rejects.toThrow('refused by the hook');
+
+      expect(git(child, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('HEAD');
+      expect(git(child, 'rev-parse', 'HEAD')).toBe(git(root, 'rev-parse', 'main'));
     },
   );
 

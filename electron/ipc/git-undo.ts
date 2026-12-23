@@ -183,8 +183,11 @@ export async function filesUnlike(
   });
 }
 
-/** Whether both are files, with the same bytes. */
+/** Whether both are files with the same bytes, or links to the same. */
 async function areSame(file: string, other: string): Promise<boolean> {
+  const links = [file, other].map((name) => fs.promises.readlink(name).catch(() => undefined));
+  const [link, otherLink] = await Promise.all(links);
+  if (link !== undefined || otherLink !== undefined) return link === otherLink;
   try {
     const [one, two] = await Promise.all([file, other].map((name) => fs.promises.readFile(name)));
     return one.equals(two);
@@ -217,6 +220,33 @@ export async function filesWrittenFrom(
     for (const file of files)
       if (await areSame(path.join(cwd, file), path.join(copies, file))) written.push(file);
     return written;
+  });
+}
+
+/** What git before 2.35 adds to the name of a file from a stash if another one is in its place. */
+const BESIDE = '~Stashed changes';
+
+/**
+ * The files of a checkout that are byte for byte as git writes them, with any conflict markers,
+ * when it applies a stash to the commit there.
+ */
+export function filesApplied(cwd: string, sha: string): Promise<Set<string>> {
+  return withOwnIndex(async (env, dir) => {
+    const copies = path.join(dir, 'files');
+    await fs.promises.mkdir(copies);
+    await quietGit(cwd, ['read-tree', 'HEAD'], env);
+    // Git takes files that are missing for unchanged. In a conflict, it writes them and fails.
+    const at = { ...env, GIT_WORK_TREE: copies };
+    await quietGit(cwd, ['stash', 'apply', '-q', sha], at).catch(() => undefined);
+    const entries = await fs.promises.readdir(copies, { recursive: true, withFileTypes: true });
+    const applied = new Set<string>();
+    for (const entry of entries.filter((e) => !e.isDirectory())) {
+      const copy = path.join(entry.parentPath, entry.name);
+      const file = path.relative(copies, copy).split(path.sep).join('/');
+      for (const name of [file, `${file}${BESIDE}`])
+        if (await areSame(path.join(cwd, name), copy)) applied.add(name);
+    }
+    return applied;
   });
 }
 
@@ -554,21 +584,43 @@ export async function stashNamed(cwd: string, message: string): Promise<string |
  * The commit of the changes git has set aside for an operation (`--autostash`)
  * and then had to leave on the list. It names them all alike, and those of
  * another worktree are there too, so `head` and `ref` are what the operation
- * began on.
+ * began on, and `since` is when.
  */
 export async function leftAutostash(
   cwd: string,
   head: string,
   ref: string,
+  since = 0,
 ): Promise<string | undefined> {
   const branch = ref === 'HEAD' ? '(no branch)' : ref.replace(/^refs\/heads\//, '');
   // Git before 2.36 names only what comes after the last slash.
   const said = [branch, path.posix.basename(branch)].map((name) => `On ${name}: autostash`);
-  const args = ['stash', 'list', '--format=%H%x00%P%x00%gs%x00%s'];
+  const args = ['stash', 'list', '--format=%H%x00%P%x00%gs%x00%s%x00%ct'];
   const { stdout } = await exec('git', args, { cwd });
   for (const line of stdout.split('\n')) {
-    const [sha, parents = '', subject, message] = line.split('\0');
-    if (subject === 'autostash' && parents.startsWith(head) && said.includes(message)) return sha;
+    const [sha, parents = '', subject, message, seconds] = line.split('\0');
+    const isRecent = Number(seconds) >= Math.floor(since / 1000);
+    if (subject === 'autostash' && parents.startsWith(head) && said.includes(message) && isRecent)
+      return sha;
+  }
+  return undefined;
+}
+
+/**
+ * The commit of the changes git has set aside for a rebase that began on `head`, as it names it in
+ * what it has printed, in whatever language.
+ */
+export async function namedAutostash(
+  cwd: string,
+  head: string,
+  printed: string,
+): Promise<string | undefined> {
+  for (const [name] of printed.matchAll(/\b[0-9a-f]{4,64}\b/g)) {
+    const args = ['rev-list', '--parents', '-n', '1', name, '--'];
+    const { stdout } = await exec('git', args, { cwd }).catch(() => ({ stdout: '' }));
+    const [sha, parent, staged] = stdout.trim().split(' ');
+    // A stash also has a commit of what was staged.
+    if (parent === head && staged) return sha;
   }
   return undefined;
 }
@@ -582,6 +634,11 @@ export async function filesOfStash(cwd: string, sha: string): Promise<string[]> 
 /** As `git stash store`, which may not run in a worktree a Docker agent can write. */
 async function listStash(cwd: string, sha: string, message: string): Promise<void> {
   await quietGit(cwd, ['update-ref', '--create-reflog', '-m', message, 'refs/stash', sha]);
+}
+
+/** Has what git set aside for an operation on the list, as if git had left it there. */
+export async function listAutostash(cwd: string, sha: string): Promise<void> {
+  if (!(await listedStash(cwd, { sha }))) await listStash(cwd, sha, 'autostash');
 }
 
 /**
@@ -615,15 +672,26 @@ export async function stashFiles(
 }
 
 /**
- * Ends conflicts for what was there before. That is not always what is committed: git also applies
- * a stash to a file with staged changes, which are kept but no longer staged then.
+ * Ends conflicts with the stash `sha` for what was there before. That is not always what is
+ * committed: git also applies a stash to a file with staged changes, which are kept but no longer
+ * staged then.
  */
-async function keepOurs(cwd: string, conflicts: readonly ChangedFile[]): Promise<void> {
+async function keepOurs(
+  cwd: string,
+  sha: string,
+  conflicts: readonly ChangedFile[],
+): Promise<void> {
   const ours = conflicts.filter((c) => c.hasOurs && !c.submodule).map(({ file }) => file);
   await gitOn(cwd, ['checkout', '-q', '--ours'], ours);
   await gitOn(cwd, ['reset', '-q'], ours);
   const others = conflicts.map(({ file }) => file).filter((file) => !ours.includes(file));
-  await restoreFiles(cwd, others);
+  if (others.length === 0) return;
+  // With its own version beside it, a file is not git's.
+  const gits = await filesApplied(cwd, sha);
+  const kept = others.filter((file) => gits.has(`${file}${BESIDE}`));
+  await gitOn(cwd, ['reset', '-q'], kept);
+  const written = others.filter((file) => !kept.includes(file));
+  await restoreFiles(cwd, [...written, ...kept.map((file) => `${file}${BESIDE}`)]);
 }
 
 /**
@@ -637,7 +705,12 @@ async function writeLeftOut(cwd: string, sha: string, files: readonly string[]):
   // the file is not in the index any more.
   const args = ['--cached', '--no-renames', '--ignore-submodules=all', '--diff-filter=DMT', sha];
   const others = new Set(await gitNames(cwd, ['diff', '--name-only', '-z', ...args, '--']));
-  const leftOut = missing.filter((file) => others.has(file));
+  // One that the commit there does not have any more, git has changed under its new name.
+  const before = await filesOfTree(cwd, `${sha}^1`, missing);
+  const now = await filesOfTree(cwd, 'HEAD', missing);
+  const leftOut = missing.filter(
+    (file) => others.has(file) && (now.has(file) || !before.has(file)),
+  );
   await gitOn(cwd, ['checkout', '-q', '--ignore-skip-worktree-bits', sha], leftOut);
   // This staged them as well.
   await gitOn(cwd, ['reset', '-q', `${sha}^2`], leftOut);
@@ -669,7 +742,7 @@ async function applyStash(
     const own = files.filter((file) => !theirs.has(file));
     // Git does not begin where there are any.
     if (conflicts.length > 0 && !before.some((c) => c.unmerged)) {
-      await keepOurs(cwd, conflicts);
+      await keepOurs(cwd, sha, conflicts);
       await restoreFiles(cwd, own);
     } else {
       await restoreLeftBehind(cwd, versions, own, cutOff(err));
@@ -750,7 +823,7 @@ export async function unstashLeft(cwd: string, sha: string): Promise<string | un
     const files = await filesOfStash(cwd, sha);
     const conflicts = (await changedFiles(cwd)).filter((c) => c.unmerged);
     // Otherwise they are someone's, and git has not begun.
-    if (conflicts.some(({ file }) => files.includes(file))) await keepOurs(cwd, conflicts);
+    if (conflicts.some(({ file }) => files.includes(file))) await keepOurs(cwd, sha, conflicts);
   } catch (err) {
     logWarn('git', 'could not end the conflicts with a stash', { cwd, err: gitErrorText(err) });
   }
