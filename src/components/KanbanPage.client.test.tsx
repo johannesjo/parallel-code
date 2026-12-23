@@ -51,6 +51,7 @@ vi.mock('../store/navigation', async () => {
   const { setStore } = await import('../store/core');
   return {
     setActiveTask: vi.fn(),
+    putDraftAside: vi.fn(() => setStore('showNewTaskPanel', false)),
     toggleNewTaskPanel: vi.fn((show: boolean) => setStore('showNewTaskPanel', show)),
   };
 });

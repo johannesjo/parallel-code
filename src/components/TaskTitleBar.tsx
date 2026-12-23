@@ -7,6 +7,7 @@ import {
   updateTaskName,
   getTaskDotStatus,
   getTaskAttentionState,
+  switchOutOfFocus,
   toggleTaskFocusMode,
   workspaceViewTransitionTypes,
   isTaskCanvasVisible,
@@ -123,12 +124,13 @@ export function TaskTitleBar(props: TaskTitleBarProps) {
           <IconButton
             icon={<CollapseAltIcon />}
             onClick={() => {
+              if (focusShown()) return switchOutOfFocus();
               const taskId = props.task.id;
               // The column's click capture has already activated this task, before the
               // old layout is captured, so focus grows from this tile, not the last one.
               withViewTransition(
                 () => toggleTaskFocusMode(taskId),
-                workspaceViewTransitionTypes(store.focusMode ? 'tiles' : 'focus'),
+                workspaceViewTransitionTypes('focus'),
               );
             }}
             title={focusShown() ? 'Exit focus mode' : 'Focus on this task'}

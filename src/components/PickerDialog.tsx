@@ -15,7 +15,7 @@ import { Dialog } from './Dialog';
 import { StatusDot } from './StatusDot';
 
 export interface PickerGroup {
-  kind: 'task' | 'action';
+  kind: 'task' | 'action' | 'chat';
   label: string;
   /** Shows the label above the rows; it always names the group for screen readers. */
   heading?: boolean;
@@ -41,7 +41,7 @@ interface PickerDialogProps {
 }
 
 /**
- * A search field over a list of tasks or actions: type to narrow it, arrow keys
+ * A search field over a list of tasks, chats or actions: type to narrow it, arrow keys
  * to move, Enter or a click to choose.
  */
 export function PickerDialog(props: PickerDialogProps) {

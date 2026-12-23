@@ -127,6 +127,18 @@ it('moves a running task to the back, keeps its agent, and focuses another task'
   expect(isTaskBackgrounded('one')).toBe(true);
 });
 
+it('keeps the board open without showing the neighbor beside it', () => {
+  setStore({ boardView: true, boardPeek: false });
+  try {
+    sendTaskToBack('one');
+    expect(store.activeTaskId).toBe('two');
+    expect(store.boardView).toBe(true);
+    expect(store.boardPeek).toBe(false);
+  } finally {
+    setStore({ boardView: false, boardPeek: false });
+  }
+});
+
 it('hands selection to the neighbor, not the first task', () => {
   setActiveTask('three');
   sendTaskToBack('three');

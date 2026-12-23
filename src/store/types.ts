@@ -201,6 +201,8 @@ export interface Project {
   extraFolders?: string[];
   isGitRepo?: boolean; // undefined treated as true for backward compat
   tasksCollapsed?: boolean; // sidebar task group, defaults to expanded
+  /** Listed first in the sidebar's Projects and the command palette. Only `true` is stored. */
+  favorite?: boolean;
   /** Document workspaces (experimental): a project whose surface is one
    *  rendered document rather than task terminals. Undefined means 'code'. */
   kind?: ProjectKind;

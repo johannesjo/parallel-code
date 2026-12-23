@@ -19,6 +19,7 @@ import {
   FolderIcon,
   KebabIcon,
   PlusLargeIcon,
+  StarIcon,
 } from './icons';
 import { createTaskContextMenu } from './task-context-menu';
 import { topDialog } from '../lib/dialog-stack';
@@ -63,7 +64,7 @@ import { ConnectPhoneModal } from './ConnectPhoneModal';
 import { RemoveProjectConfirm } from './RemoveProjectConfirm';
 import { menuPointFor, ProjectMenu } from './project-menu';
 import { EditProjectDialog } from './EditProjectDialog';
-import { codeProjects } from '../store/projects';
+import { codeProjects, sidebarProjects } from '../store/projects';
 import { openLibrary } from '../store/library-page';
 import { ImportWorktreesDialog } from './ImportWorktreesDialog';
 import { SidebarDocuments } from './SidebarDocuments';
@@ -774,7 +775,7 @@ export function Sidebar() {
                   'overflow-y': 'auto',
                 }}
               >
-                <For each={codeProjects()}>
+                <For each={sidebarProjects()}>
                   {(project) => (
                     <div
                       class="project-row-item"
@@ -837,6 +838,20 @@ export function Sidebar() {
                             }}
                           >
                             Folder not found
+                          </span>
+                        </Show>
+                        {/* Last, so it gives way to the menu button lying over the row's end. */}
+                        <Show when={project.favorite}>
+                          <span
+                            role="img"
+                            aria-label="Favorite"
+                            style={{
+                              display: 'inline-flex',
+                              color: theme.fgSubtle,
+                              'flex-shrink': '0',
+                            }}
+                          >
+                            <StarIcon size={12} />
                           </span>
                         </Show>
                       </div>
@@ -973,6 +988,7 @@ export function Sidebar() {
               if (taskId) {
                 if (store.tasks[taskId]?.collapsed) {
                   uncollapseTask(taskId);
+                  setActiveTask(taskId);
                 } else {
                   setActiveTask(taskId);
                   unfocusSidebar();
@@ -1250,6 +1266,12 @@ function CoordinatorFolder(props: TaskEntryProps) {
 
 function CollapsedTaskEntry(props: { taskId: string; indented?: boolean; coordinatorId?: string }) {
   const task = () => store.tasks[props.taskId];
+  const restore = () => {
+    if (props.coordinatorId) uncollapseTask(props.coordinatorId);
+    // An archived child is minimized itself too.
+    uncollapseTask(props.taskId);
+    setActiveTask(props.taskId);
+  };
   // Only top-level coordinators render children — indented entries never recurse
   const isCoordinator = () =>
     !props.indented && Boolean(task()?.coordinatorMode || task()?.delegationParent);
@@ -1267,23 +1289,11 @@ function CollapsedTaskEntry(props: { taskId: string; indented?: boolean; coordin
             taskId={props.taskId}
             class={`task-item task-item-minimized${isCoordinator() ? ' task-item-coordinator' : ''} task-item-appearing`}
             tabIndex={0}
-            onClick={() => {
-              if (props.coordinatorId) {
-                uncollapseTask(props.coordinatorId);
-                setActiveTask(props.taskId);
-              } else {
-                uncollapseTask(props.taskId);
-              }
-            }}
+            onClick={restore}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                if (props.coordinatorId) {
-                  uncollapseTask(props.coordinatorId);
-                  setActiveTask(props.taskId);
-                } else {
-                  uncollapseTask(props.taskId);
-                }
+                restore();
               }
             }}
             title={`${t().name}${t().closeSuggestion ? ` — Archived: ${t().closeSuggestion?.reason}` : ''} — Click to restore`}

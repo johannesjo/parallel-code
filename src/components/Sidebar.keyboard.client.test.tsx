@@ -10,6 +10,7 @@ import {
   activateTaskFromPointer,
   focusSidebar,
   registerFocusFn,
+  setActiveTask,
   setProjectTasksCollapsed,
   toggleSidebar,
   unregisterFocusFn,
@@ -421,5 +422,92 @@ describe('the keyboard in a sidebar that hides', () => {
     toggleSidebar();
     await settled();
     expect(taken).toEqual([]);
+  });
+});
+
+describe('opening a task while the board is open', () => {
+  const row = (id: string) => {
+    const match = [...document.querySelectorAll<HTMLElement>('.task-item')].find(
+      (item) => item.querySelector('.task-item-name')?.textContent === id,
+    );
+    if (!match) throw new Error(`No row ${id}`);
+    return match;
+  };
+  const view = () => ({
+    board: store.boardView,
+    beside: store.boardPeek,
+    active: store.activeTaskId,
+  });
+
+  beforeEach(() => setStore({ boardView: true, boardPeek: false }));
+  afterEach(() =>
+    setStore({
+      boardView: false,
+      boardPeek: false,
+      showNewTaskPanel: false,
+      githubIssuesProjectId: null,
+    }),
+  );
+
+  it.each(['one', 'two', 'two-a'])('shows %s beside the board on a click', (id) => {
+    row(id).click();
+    expect(view()).toEqual({ board: true, beside: true, active: id });
+  });
+
+  it('does the same for Enter on the row with the ring', () => {
+    list().focus();
+    press('ArrowUp');
+    expect(ringed()).toBe('one');
+    press('Enter');
+    expect(view()).toEqual({ board: true, beside: true, active: 'one' });
+  });
+
+  it('shows a minimized task beside the board as it is restored', () => {
+    setStore('tasks', 'three', 'collapsed', true);
+    setStore({ taskOrder: ['one', 'two', 'two-a'], collapsedTaskOrder: ['three'] });
+    row('three').click();
+    expect(store.tasks.three.collapsed).toBe(false);
+    expect(view()).toEqual({ board: true, beside: true, active: 'three' });
+  });
+
+  it('restores an archived sub-task of a minimized coordinator, so there is something to show', () => {
+    setStore('tasks', 'two', 'collapsed', true);
+    setStore('tasks', 'two-a', 'collapsed', true);
+    setStore({ taskOrder: ['one', 'three'], collapsedTaskOrder: ['two', 'two-a'] });
+    [...host.querySelectorAll<HTMLElement>('button')]
+      .find((button) => button.textContent?.toLowerCase().includes('archived'))
+      ?.click();
+    row('two-a').click();
+    expect(store.tasks['two-a'].collapsed).toBe(false);
+    expect(store.tasks.two.collapsed).toBe(false);
+    expect(view()).toEqual({ board: true, beside: true, active: 'two-a' });
+  });
+
+  it('returns to the board from a project page that covers it', () => {
+    setStore('githubIssuesProjectId', 'web');
+    row('one').click();
+    expect(store.githubIssuesProjectId).toBeNull();
+    expect(view()).toEqual({ board: true, beside: true, active: 'one' });
+  });
+
+  it('puts an open new-task draft aside, which would hide the task', () => {
+    setStore('showNewTaskPanel', true);
+    row('one').click();
+    expect(store.showNewTaskPanel).toBe(false);
+    expect(view()).toEqual({ board: true, beside: true, active: 'one' });
+  });
+
+  it('keeps the draft for a task shown beside Visualizations, which covers it', () => {
+    setStore({ showNewTaskPanel: true, showVisualizations: true, vizSidePanel: true });
+    onTestFinished(() => setStore({ showVisualizations: false, vizSidePanel: false }));
+    setActiveTask('one');
+    expect(store.showNewTaskPanel).toBe(true);
+    expect(view()).toMatchObject({ board: true, active: 'one' });
+  });
+
+  it('leaves the tiles alone when the board is closed', () => {
+    setStore('boardView', false);
+    row('one').click();
+    expect(view()).toEqual({ board: false, beside: false, active: 'one' });
   });
 });

@@ -54,12 +54,22 @@ import { relocateAnchor } from './annotation-anchor';
 import { blockRangeText, nearestHeading, type DocumentBlock } from './markdown-blocks';
 import { renderDocument } from './render-document';
 import { folderProjectListing } from './document-list';
-import { closeProjectPages, documentFocused, openBoardSidePanel } from '../store/project-pages';
+import {
+  boardToReturnTo,
+  closeProjectPages,
+  documentFocused,
+  setBoardBeforeFocus,
+  type CoveredBoard,
+} from '../store/project-pages';
 import { workspaceUi } from './workspace-ui';
 import {
+  leaveFocusMode,
+  restorePlan,
   setWorkspaceView,
+  switchWorkspaceView,
   toggleFocusMode,
   toggleTaskFocusMode,
+  viewAfterFocus,
   workspaceView,
   workspaceViewTransitionTypes,
   type WorkspaceView,
@@ -419,13 +429,23 @@ export function editAsDocument(filePath: string, taskId?: string): void {
 type WorkspaceViewState = {
   focus: boolean;
   board: boolean;
+  /** A document already filled the window. */
+  document: boolean;
   /** The task the board showed in its side panel, shown there again on return. */
   besideBoard: string | null;
+  /** Where leaving focus mode goes once it shows a task instead of the document. */
+  coveredBoard: CoveredBoard | null;
 };
 
 function currentView(): WorkspaceViewState {
   const besideBoard = store.boardView && store.boardPeek ? store.activeTaskId : null;
-  return { focus: store.focusMode, board: store.boardView, besideBoard };
+  return {
+    focus: store.focusMode,
+    board: store.boardView,
+    document: documentFocused(),
+    besideBoard,
+    coveredBoard: boardToReturnTo(),
+  };
 }
 
 /** The view a document covered, restored when it closes, as a dialog would be. */
@@ -434,13 +454,18 @@ let viewBeforeDocument: WorkspaceViewState | null = null;
 /** Runs as the workspace shows `projectId`, before its content loads, so it never shows as a tile first. */
 function showFullPage(projectId: string, before: WorkspaceViewState | null): void {
   // Focus mode shows an open new-task draft instead; the document stays a tile
-  // rather than closing a draft the user is writing.
+  // rather than closing a draft the user is writing. (Going back to an open document
+  // from the board has already set the draft aside.)
   if (!before || store.showNewTaskPanel) return;
   const taskId = documentAgentTaskId(projectId);
   if (!before.focus || before.board) viewBeforeDocument = before;
+  // Focus mode showed a task: a record from an earlier visit no longer holds.
+  else if (!before.document) viewBeforeDocument = null;
   // toggleTaskFocusMode would leave focus mode when it is already on.
   if (store.focusMode && !store.boardView) setActiveTask(taskId);
   else toggleTaskFocusMode(taskId);
+  // Opening the document already closed the board, so entering focus mode could not see it.
+  setBoardBeforeFocus(before.coveredBoard);
 }
 
 /** Back to the view the document covered, if it is still what focus mode shows. */
@@ -451,6 +476,9 @@ function restoreViewBeforeDocument(documentShown: boolean): void {
   toggleFocusMode(previous.focus);
   if (!previous.board) return;
   setWorkspaceView('board');
+  if (previous.coveredBoard) restorePlan(previous.coveredBoard);
+  // Focus mode kept on beneath this board was not opened from it.
+  setBoardBeforeFocus(null);
   const besideBoard = previous.besideBoard;
   // The board's side panel shows a task, a standalone terminal, or this document while it stays open.
   // A closed document's agent task can outlive it, so only the open one counts.
@@ -458,8 +486,7 @@ function restoreViewBeforeDocument(documentShown: boolean): void {
     ? !!docStore.projectId && besideBoard === documentAgentTaskId(docStore.projectId)
     : !!besideBoard && !!(store.tasks[besideBoard] || store.terminals[besideBoard]);
   if (besideBoard && shown) {
-    openBoardSidePanel();
-    setActiveTask(besideBoard, { keepBoard: true });
+    setActiveTask(besideBoard);
   }
 }
 
@@ -494,7 +521,7 @@ function usedSinceOpen(): boolean {
 /** Where leaving document focus goes, for the view transition that animates it. */
 export function viewAfterDocumentFocus(): WorkspaceView {
   // An unused document closes, and focus mode then stays on if it covered nothing else.
-  if (!viewBeforeDocument) return usedSinceOpen() ? 'tiles' : 'focus';
+  if (!viewBeforeDocument) return usedSinceOpen() ? viewAfterFocus() : 'focus';
   return viewBeforeDocument.board ? 'board' : 'tiles';
 }
 
@@ -509,7 +536,7 @@ export function leaveDocumentFocus(): void {
   // Closing saves like leaving does, so a misjudged edit is closed, never lost.
   if (!usedSinceOpen()) return closeDocumentWorkspace();
   if (viewBeforeDocument) restoreViewBeforeDocument(true);
-  else toggleFocusMode(false);
+  else leaveFocusMode();
 }
 
 /**
@@ -533,6 +560,19 @@ export function toggleDocumentFocus(taskId: string): void {
   const before = currentView();
   if (!before.focus || before.board) viewBeforeDocument = before;
   toggleTaskFocusMode(taskId);
+}
+
+/**
+ * Shows focus mode, as the workspace toggle and its shortcut do. A document
+ * records the view it covers, as its own focus button does, so Escape finds it.
+ */
+export function switchToFocus(): void {
+  const id = store.activeTaskId;
+  if (!id || !isDocumentAgentTaskId(id) || workspaceView() === 'focus')
+    return switchWorkspaceView('focus');
+  const enter = () => toggleDocumentFocus(id);
+  if (store.boardView) withoutViewTransition(enter);
+  else withViewTransition(enter, workspaceViewTransitionTypes('focus'));
 }
 
 interface WorkspaceOpen {

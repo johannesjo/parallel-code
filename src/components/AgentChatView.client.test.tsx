@@ -1029,6 +1029,23 @@ describe('Codex chat view', () => {
     );
   });
 
+  it('focuses the composer once connected when asked for focus while still connecting', async () => {
+    let connected: (value?: unknown) => void = () => {};
+    mocks.invoke.mockReturnValue(new Promise((resolve) => (connected = resolve)));
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const promptFocus = mocks.registerFocusFn.mock.calls.find(([key]) => key === 'task-1:prompt');
+    promptFocus?.[1]();
+    mocks.channel?.onmessage?.(state());
+    const chat = await tick();
+    const focus = vi.fn();
+    chat.onActions({ focus, focusRequest: () => false, send: async () => {} });
+    await Promise.resolve();
+    expect(chat.disabled).toBe(true);
+    expect(focus).not.toHaveBeenCalled();
+    connected();
+    await vi.waitFor(() => expect(focus).toHaveBeenCalledTimes(1));
+  });
+
   it('lets only a focused panel with a pending request claim the keyboard', async () => {
     dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
     await tick();

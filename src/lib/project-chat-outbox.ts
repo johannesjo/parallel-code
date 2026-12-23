@@ -166,11 +166,13 @@ const QUESTION_END = /\?[\s*_`'"’”)\]]*$/;
 /**
  * The last paragraph of an agent's reply when the reply ends in a question, as
  * quotable text of at most `max` characters, cut at its start so the question
- * stays; empty when the reply ends otherwise.
+ * stays; empty when the reply ends otherwise. `toPlain` turns the paragraph into
+ * plain text while it still has its line breaks, which a Markdown table needs.
  */
 export function replyQuestion(
   text: string,
   max: number = PROJECT_CHAT_OUTBOX_LIMITS.summary,
+  toPlain: (markdown: string) => string = (markdown) => markdown,
 ): string {
   if (!QUESTION_END.test(text)) return '';
   const paragraph =
@@ -178,7 +180,7 @@ export function replyQuestion(
       .trim()
       .split(/\n\s*\n/)
       .at(-1) ?? '';
-  const clean = quotableText(paragraph, Number.MAX_SAFE_INTEGER);
+  const clean = quotableText(toPlain(paragraph), Number.MAX_SAFE_INTEGER);
   if (clean.length <= max) return clean;
   const tail = clean.slice(-(max - 1));
   const space = tail.indexOf(' ');
