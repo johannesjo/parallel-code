@@ -626,8 +626,8 @@ function firstTurnEnded(task: Task): boolean {
 }
 
 /**
- * No commits ahead of the base, a clean tree, no Finish request, no suggestions, and no
- * repository inside the worktree with work of its own.
+ * Still on its branch, without commits ahead of the base, a clean tree, no Finish request, no
+ * suggestions, and no repository inside the worktree with work of its own.
  */
 export async function runChangedNothing(task: Task): Promise<boolean> {
   if (task.finishRequest || pendingTaskSuggestions(task).length > 0) return false;
@@ -640,6 +640,7 @@ export async function runChangedNothing(task: Task): Promise<boolean> {
   // reports its flags false or missing, which must not read as "nothing changed".
   return (
     !!status.head_sha &&
+    status.current_branch === task.branchName &&
     status.has_commits_ahead === false &&
     status.has_uncommitted_changes === false &&
     (await readNestedWork(task.worktreePath)).length === 0

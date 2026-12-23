@@ -1,12 +1,13 @@
 // Integration test against real git for "Keep original commit times when
 // merging" where the coordinator lands a sub-task: the commits it adds first,
 // for uncommitted work and to take its instructions out again, get the newest
-// author date among the sub-task's own commits.
+// author date among the sub-task's own commits. Also for what no merge takes along,
+// and so must not be deleted with the sub-task's worktree.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setKeepCommitTimes } from '../ipc/commit-times.js';
 import { loadSandboxedWorktrees, markSandboxedWorktree } from '../ipc/sandboxed-worktrees.js';
 import { CoordinatorLanding, type LandingHost } from './coordinator/landing.js';
@@ -45,7 +46,7 @@ function commit(cwd: string, file: string, written: string): void {
 }
 
 /** A coordinator on `main` with one sub-task, in a worktree of its own and without commits. */
-function fixture(): { root: string; child: string; landing: CoordinatorLanding } {
+function fixture() {
   const root = tempDir();
   git(root, 'init', '-b', 'main');
   git(root, 'config', 'user.email', 'test@example.test');
@@ -86,17 +87,18 @@ function fixture(): { root: string; child: string; landing: CoordinatorLanding }
     mcpJsonPath: '',
     createdMcpJson: false,
   };
+  const cleanup = vi.fn(async () => undefined);
   const host: LandingHost = {
     tasks: new Map([[task.id, task]]),
     coordinators: new Map([[coordinator.taskId, coordinator]]),
     // Used only when the user merges the sub-task in the app.
     notifications: {} as CoordinatorNotifications,
     assertOrchestrationEnabled: () => undefined,
-    cleanupLandedTaskResources: async () => undefined,
-    cleanupTask: async () => undefined,
+    cleanupLandedTaskResources: cleanup,
+    cleanupTask: cleanup,
     notifyRenderer: () => undefined,
   };
-  return { root, child, landing: new CoordinatorLanding(host) };
+  return { root, child, cleanup, landing: new CoordinatorLanding(host) };
 }
 
 /** `subject|author date|committer date` of each commit in `range`, oldest first. */
@@ -173,4 +175,36 @@ it('dates uncommitted work by the time of the merge when the sub-task has no com
   expect(git(root, 'log', '-1', '--format=%s', 'main')).toBe('Land it');
   expect(Date.parse(written)).toBeGreaterThanOrEqual(started);
   expect(applied).toBe(written);
+});
+
+it('deletes no worktree while a repository inside it has commits of its own', async () => {
+  const { root, child, cleanup, landing } = fixture();
+  commit(child, 'work.txt', FIRST);
+  // In a folder the project ignores, so the worktree counts as clean.
+  appendFileSync(join(root, '.git/info/exclude'), '/tmp/\n');
+  const lib = join(child, 'tmp/lib');
+  git(root, 'init', '-q', '-b', 'main', lib);
+  git(lib, 'config', 'user.email', 'test@example.test');
+  git(lib, 'config', 'user.name', 'Test');
+  commit(lib, 'lib.txt', FIRST);
+  const land = () =>
+    landing.landSelfUnchecked(
+      'child-1',
+      { verification: { checks: [{ name: 'tests', command: 'npm test', result: 'passed' }] } },
+      EPOCH,
+    );
+
+  await expect(land()).rejects.toThrow('tmp/lib');
+  expect(git(root, 'log', '-1', '--format=%s', 'main')).toBe('base.txt');
+  await expect(landing.mergeTaskUnchecked('child-1', { cleanup: true }, EPOCH)).rejects.toThrow(
+    /^Merged into main, but .* tmp\/lib/,
+  );
+  expect(git(root, 'show', 'main:work.txt')).toBe('work.txt');
+  expect(cleanup).not.toHaveBeenCalled();
+
+  // Files alone do not hold it back: a build can patch a dependency it cloned.
+  rmSync(join(lib, '.git'), { recursive: true });
+  git(root, 'init', '-q', '-b', 'main', lib);
+  await landing.mergeTaskUnchecked('child-1', { cleanup: true }, EPOCH);
+  expect(cleanup).toHaveBeenCalledOnce();
 });

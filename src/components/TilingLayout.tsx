@@ -24,7 +24,6 @@ import {
   deletePanelUserSize,
   scrollTaskElementIntoView,
   toggleNewTaskPanel,
-  armSpCompletion,
 } from '../store/store';
 import { DocumentWorkspaceColumn } from '../documents/DocumentWorkspaceColumn';
 import { documentAgentTaskId } from '../documents/task-id';
@@ -34,9 +33,11 @@ import { projectThreadId, threadBeside } from '../store/project-thread-view';
 import { vizSidePanelOpen } from '../store/visualizations';
 import { isTaskBackgrounded } from '../store/background-tasks';
 import { codeProjects } from '../store/projects';
-import { closeTask } from '../store/tasks';
+import { readCloseLosses } from '../store/task-close-losses';
 import { autoTaskColumnWidth } from '../store/task-column';
 import { computeTileOrder } from '../store/sidebar-order';
+import type { Task } from '../store/types';
+import { closeTaskNow } from './CloseTaskDialog';
 import { TaskPanel } from './TaskPanel';
 import { TerminalPanel } from './TerminalPanel';
 import { NewTaskPanel } from './NewTaskPanel';
@@ -64,6 +65,20 @@ interface TileChild {
   maxSize?: number;
   fixed?: boolean;
   content: () => JSX.Element;
+}
+
+let askingToClose = false;
+
+/** Asks in the system's dialog, as the app's own may be what crashed. */
+async function closeCrashedTask(task: Task): Promise<void> {
+  if (askingToClose) return;
+  askingToClose = true;
+  const losses = await readCloseLosses(task).finally(() => (askingToClose = false));
+  const question =
+    task.gitIsolation !== 'worktree' || task.externalWorktree
+      ? 'Close this task? Running agents and shells will be stopped.'
+      : 'Close this task? The worktree and branch will be deleted.';
+  if (window.confirm([question, ...losses].join('\n\n'))) closeTaskNow(task.id, 'closed');
 }
 
 /** The empty workspace's one action: neutral, as routine actions are. */
@@ -398,18 +413,8 @@ export function TilingLayout() {
                       closeLabel={store.tasks[panelId] ? 'Close task' : 'Close terminal'}
                       onClose={() => {
                         const task = store.tasks[panelId];
-                        if (task) {
-                          const msg =
-                            task.gitIsolation !== 'worktree' || task.externalWorktree
-                              ? 'Close this task? Running agents and shells will be stopped.'
-                              : 'Close this task? The worktree and branch will be deleted.';
-                          if (window.confirm(msg)) {
-                            armSpCompletion(panelId, { kind: 'closed' });
-                            closeTask(panelId);
-                          }
-                        } else if (store.terminals[panelId]) {
-                          closeTerminal(panelId);
-                        }
+                        if (task) void closeCrashedTask(task);
+                        else if (store.terminals[panelId]) closeTerminal(panelId);
                       }}
                     />
                   )}

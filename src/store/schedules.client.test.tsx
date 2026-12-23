@@ -123,12 +123,14 @@ beforeEach(() => {
   mocks.agentsLoaded.mockReturnValue(true);
   mocks.attention.mockReturnValue('idle');
   mocks.createTask.mockResolvedValue('new-task');
-  mocks.invoke.mockResolvedValue({
+  // Each run's worktree is named after its branch.
+  mocks.invoke.mockImplementation(async (_, { worktreePath }) => ({
     has_commits_ahead: false,
     has_committed_changes: false,
     has_uncommitted_changes: false,
     head_sha: 'abc1234',
-  });
+    current_branch: `task/${worktreePath.split('/').pop()}`,
+  }));
   mocks.nestedWork.mockResolvedValue([]);
 });
 
@@ -392,6 +394,12 @@ describe('closeQuietRuns', () => {
       {},
       { has_commits_ahead: false, has_uncommitted_changes: false, head_sha: null },
     ],
+    // Its branch, which goes with the task, may have commits of its own.
+    [
+      'another branch checked out',
+      {},
+      { has_commits_ahead: false, has_uncommitted_changes: false, current_branch: null },
+    ],
     ['an unsent prompt', { promptDraft: 'Look at the failing test' }, undefined],
     ['typing in its terminal', { terminalInputPending: true }, undefined],
     [
@@ -429,7 +437,12 @@ describe('closeQuietRuns', () => {
   ] as const)('keeps a run with %s', async (label, fields, status) => {
     const id = `kept-${label.replace(/\W+/g, '-')}`;
     if (status)
-      mocks.invoke.mockResolvedValue({ has_committed_changes: false, head_sha: 'abc', ...status });
+      mocks.invoke.mockResolvedValue({
+        has_committed_changes: false,
+        head_sha: 'abc',
+        current_branch: `task/${id}`,
+        ...status,
+      });
     setup([schedule()], { [id]: runTask(id, fields as Partial<Task>) });
     await closeQuietRuns();
     await closeQuietRuns();

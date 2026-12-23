@@ -17,7 +17,7 @@ import {
   sendTaskToBack,
   startBackgroundTaskWatcher,
 } from '../store/background-tasks';
-import { collapseTask, createTask } from '../store/tasks';
+import { closeTask, collapseTask, createTask } from '../store/tasks';
 import {
   deletePanelUserSize,
   getPanelUserSize,
@@ -30,11 +30,19 @@ vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 vi.mock('../store/tasks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/tasks')>()),
   createTask: vi.fn(),
+  closeTask: vi.fn(),
 }));
 vi.mock('../documents/DocumentWorkspacePanel', () => ({
   DocumentWorkspacePanel: () => <div>Document workspace</div>,
 }));
-vi.mock('./TaskPanel', () => ({ TaskPanel: () => <div>Existing task</div> }));
+/** The text of a task's panel; the panel of the task `crashing` has none to give. */
+function panelText(taskId: string): string {
+  if (taskId === 'crashing') throw new Error('Something broke');
+  return 'Existing task';
+}
+vi.mock('./TaskPanel', () => ({
+  TaskPanel: (props: { task: { id: string } }) => <div>{panelText(props.task.id)}</div>,
+}));
 vi.mock('./TerminalPanel', () => ({
   TerminalPanel: () => <button>Existing terminal</button>,
 }));
@@ -106,6 +114,49 @@ async function openDraft() {
   assert(prompt);
   return prompt;
 }
+
+it('names what goes with a task whose panel crashed before closing it', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const confirm = vi.fn((_: string) => false);
+  vi.stubGlobal('confirm', confirm);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  vi.mocked(invoke).mockImplementation(async (channel) => {
+    if (channel === IPC.GetUncommittedChangedFiles) return [{ path: 'a.ts', status: 'M' }];
+    if (channel === IPC.GetWorktreeStatus)
+      return { current_branch: 'x', base_branch: 'main', has_uncommitted_changes: true };
+    return [];
+  });
+  setStore('tasks', 'crashing', {
+    id: 'crashing',
+    name: 'crashing',
+    projectId: 'project',
+    branchName: 'crashing',
+    worktreePath: '/repo/crashing',
+    gitIsolation: 'worktree',
+    agentIds: [],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+  });
+  setStore('taskOrder', ['crashing']);
+  const close = [...container.querySelectorAll('button')].find((b) =>
+    b.textContent?.includes('Close task'),
+  );
+  close?.click();
+  close?.click();
+  await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+  expect(confirm.mock.calls[0][0]).toContain('The worktree and branch will be deleted.');
+  expect(confirm.mock.calls[0][0]).toContain(
+    '1 uncommitted changed file (a.ts) will be permanently lost.',
+  );
+  expect(closeTask).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  close?.click();
+  await vi.waitFor(() => expect(closeTask).toHaveBeenCalledWith('crashing'));
+});
 
 it('keeps the active tile visible when a background task returns ahead of it', async () => {
   for (const id of ['returning', 'current', 'other']) {
