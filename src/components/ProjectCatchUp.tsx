@@ -1,8 +1,20 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js';
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  onCleanup,
+  untrack,
+  type Accessor,
+} from 'solid-js';
 import { openThread } from '../store/agent-threads';
 import { store } from '../store/core';
-import { threadGroups, createProjectCatchUp } from '../store/project-catch-up';
+import { threadGroups, createProjectCatchUp, type ThreadUpdate } from '../store/project-catch-up';
+import { projectThreadId } from '../store/project-thread-view';
 import { taskPrUrl } from '../store/task-prs';
+import { setThreadNews, threadNews } from '../store/thread-news';
 import type { Task } from '../store/types';
 import { checkMergeImpact, mergeImpactCandidates } from './merge-impact';
 
@@ -18,13 +30,56 @@ function TaskLink(props: { task: Task }) {
   );
 }
 
-export function ProjectCatchUp(props: { projectId: string; focused: boolean }) {
-  const { reviewThreads, updates } = createProjectCatchUp(
-    untrack(() => props.projectId),
-    () => props.focused,
+/** Marks the changed threads' rows on the project page, until the user has opened them. */
+function createThreadNews(
+  projectId: string,
+  { rows, updates }: Pick<ReturnType<typeof createProjectCatchUp>, 'rows' | 'updates'>,
+  focused: Accessor<boolean>,
+) {
+  const [opened, setOpened] = createSignal<ReadonlySet<string>>(new Set());
+  // From visits before this one, about threads the user has not opened since.
+  const [earlier, setEarlier] = createSignal(untrack(() => [...threadNews(projectId).values()]));
+  /** Whether the thread is still where the mark says it got to. */
+  const holds = (mark: ThreadUpdate) =>
+    rows().some((read) => {
+      const { group, marker } = read();
+      return (
+        marker.id === mark.marker.id && group === mark.group && marker.event === mark.marker.event
+      );
+    });
+  // The newest last, which is the one that counts for its thread.
+  const news = createMemo(() =>
+    [...earlier().filter(holds), ...updates()].filter(
+      (row) => !row.ownChat && !opened().has(row.task.id),
+    ),
   );
+  createEffect(
+    on([focused, projectThreadId], ([here, thread], before) => {
+      if (!here) return void (before?.[0] && setEarlier(untrack(news)));
+      // A new visit brings its own news, except about the thread it returns to.
+      const seen = before?.[0] ? untrack(opened) : [];
+      setOpened(new Set(thread ? [...seen, thread] : seen));
+    }),
+  );
+  createEffect(() => setThreadNews(projectId, news()));
+}
+
+/**
+ * What changed while the user was away: a recap above the conversation or, beside Threads,
+ * which lists the same tasks already, only a mark on their rows.
+ */
+export function ProjectCatchUp(props: {
+  projectId: string;
+  focused: boolean;
+  besideThreads: boolean;
+}) {
+  const projectId = untrack(() => props.projectId);
+  const focused = () => props.focused;
+  const catchUp = createProjectCatchUp(projectId, focused);
+  const { reviewThreads, updates } = catchUp;
+  createThreadNews(projectId, catchUp, focused);
   return (
-    <Show when={updates().length}>
+    <Show when={!props.besideThreads && updates().length}>
       <details class="project-catch-up" open>
         <summary>While you were away · {updates().length}</summary>
         <For each={threadGroups}>
@@ -64,7 +119,7 @@ interface Suggestion {
 
 // Find one starting point. Bound the number of Git simulations on a large return.
 // Only compare followed worktrees: every task we name must still be a live link.
-function ReviewOrder(props: { reviews: Task[]; threads: Task[] }) {
+export function ReviewOrder(props: { reviews: Task[]; threads: Task[] }) {
   const [hint, setHint] = createSignal<Suggestion>();
   const [partial, setPartial] = createSignal(false);
   const input = createMemo(

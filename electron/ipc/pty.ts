@@ -52,7 +52,7 @@ import { debug as logDebug, warn as logWarn } from '../log.js';
 import { utf8Text } from './utf8-text.js';
 import { type DockerGitMounts, dockerGitMounts } from './docker-git-mounts.js';
 import { markSandboxedCheckout, markSandboxedWorktree } from './sandboxed-worktrees.js';
-import { taskCpuLimit } from '../task-cpu/controller.js';
+import { taskResources } from '../task-resources/controller.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -537,10 +537,9 @@ function buildPtySpawnSpec(
   const containerName = args.dockerMode ? dockerContainerName(args.agentId) : null;
 
   if (!args.dockerMode) {
-    const native = taskCpuLimit.command(command, args.args);
     return {
-      spawnCommand: native.command,
-      spawnArgs: native.args,
+      spawnCommand: command,
+      spawnArgs: args.args,
       cwd,
       env: spawnEnv,
       containerName,
@@ -722,9 +721,11 @@ function attachPtyOutputHandlers(
     }
   });
 
-  const releaseCpuRoot = containerName ? undefined : taskCpuLimit.track(session.proc.pid);
+  const releaseRoot = containerName
+    ? undefined
+    : taskResources.track(session.proc.pid, args.taskId);
   session.proc.onExit(({ exitCode, signal }) => {
-    releaseCpuRoot?.();
+    releaseRoot?.();
     session.queries.dispose();
     retireAgentLaunch(args.agentId, session.launchId);
     finishSessionRecording(session.launchId);

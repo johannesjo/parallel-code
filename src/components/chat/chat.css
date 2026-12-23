@@ -531,6 +531,18 @@
   border-radius: var(--radius-md);
   margin-bottom: 8px;
 }
+/* A chat agent's requests outside its chat, beside a visualization or on a thread's row. */
+.chat-requests-apart {
+  --chat-border: var(--border);
+  --chat-accent: var(--accent);
+  --chat-surface: color-mix(in srgb, var(--fg) 5%, var(--bg-elevated));
+  --chat-surface-strong: color-mix(in srgb, var(--fg) 10%, var(--bg-elevated));
+  margin: 0;
+}
+.chat-requests-apart button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .chat-request {
   padding: 12px;
   border-left: 2px solid var(--chat-accent);

@@ -1,6 +1,5 @@
-import { createSignal, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
+import { Match, onMount, Show, Switch } from 'solid-js';
 import { IPC } from '../../../electron/ipc/channels';
-import type { TaskCpuLimitStatus } from '../../ipc/types';
 import { buildIssueUrl, describeRuntime, type IssueKind } from '../../lib/issue-report';
 import { invoke } from '../../lib/ipc';
 import {
@@ -10,8 +9,6 @@ import {
   loadKeepAwake,
   setKeepAwake,
 } from '../../lib/keep-awake';
-import { errMessage } from '../../lib/log';
-import { osPlatform } from '../../lib/platform';
 import { setFeatureHintsEnabled } from '../../store/onboarding';
 import {
   checkForUpdates,
@@ -29,120 +26,7 @@ import {
   SettingsGroup,
   SettingsRow,
   SettingsSection,
-  settingsFieldStyle,
 } from './settings-ui';
-
-function TaskCpuLimitSettings() {
-  const [applied, setApplied] = createSignal<TaskCpuLimitStatus>();
-  const [enabled, setEnabled] = createSignal(false);
-  const [percent, setPercent] = createSignal('');
-  const [saving, setSaving] = createSignal(false);
-  const [error, setError] = createSignal('');
-  const disabled = () => !applied() || saving();
-  const changed = () =>
-    enabled() !== applied()?.enabled || Number(percent()) !== applied()?.percent;
-  const canApply = () => !disabled() && (changed() || (!enabled() && Boolean(applied()?.error)));
-
-  function showStatus(status: TaskCpuLimitStatus) {
-    setApplied(status);
-    setEnabled(status.enabled);
-    setPercent(String(status.percent));
-    setError(status.error ?? '');
-  }
-
-  onMount(() => {
-    const unsubscribe = window.electron.ipcRenderer.on(IPC.TaskCpuLimitFailed, (status) =>
-      showStatus(status as TaskCpuLimitStatus),
-    );
-    onCleanup(unsubscribe);
-
-    void invoke<TaskCpuLimitStatus>(IPC.GetTaskCpuLimit).then(
-      (status) => {
-        if (!untrack(applied)) showStatus(status);
-      },
-      (err: unknown) => {
-        if (!untrack(applied)) setError(`Could not read the CPU limit. ${errMessage(err)}`);
-      },
-    );
-  });
-
-  async function save(event: SubmitEvent) {
-    event.preventDefault();
-    const previous = applied();
-    if (!previous || !canApply()) return;
-    const target = Number(percent());
-    if (!Number.isInteger(target) || target < 1 || target > 100) return;
-
-    setSaving(true);
-    setError('');
-    try {
-      const status = await invoke<TaskCpuLimitStatus>(IPC.SetTaskCpuLimit, {
-        enabled: enabled(),
-        percent: target,
-      });
-      // A failure notification can arrive before an earlier save response.
-      if (applied() === previous) showStatus(status);
-    } catch (err) {
-      if (applied() === previous) {
-        showStatus(previous);
-        setError(`Could not save the CPU limit. ${errMessage(err)}`);
-      }
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <form
-      class="settings-rows"
-      aria-label="Task CPU limit"
-      onSubmit={(event) => void save(event)}
-      aria-busy={saving()}
-    >
-      <SettingsCheckboxRow
-        label="Limit task CPU usage"
-        keywords="processor"
-        checked={enabled()}
-        disabled={disabled()}
-        onChange={setEnabled}
-        description={
-          'All tasks together get at most this share of the computer’s CPU. Docker tasks are not limited.' +
-          (osPlatform === 'darwin'
-            ? ' On a Mac the limit is approximate, and it turns itself off when macOS does not let the app slow down one of the programs. A background program the app did not notice in time may use more.'
-            : ' A background program that an agent left running before you turned this on may still use more.')
-        }
-      />
-      <SettingsRow
-        label="CPU target (%)"
-        description="Changes to the limit take effect with Apply."
-        error={error()}
-      >
-        <div class="settings-controls">
-          <input
-            type="number"
-            aria-label="CPU target (%)"
-            min="1"
-            max="100"
-            step="1"
-            required
-            disabled={disabled()}
-            value={percent()}
-            onInput={(event) => setPercent(event.currentTarget.value)}
-            style={{ ...settingsFieldStyle, width: '80px', 'text-align': 'right' }}
-          />
-          <SettingsButton
-            type="submit"
-            disabled={!canApply()}
-            busy={saving()}
-            busyLabel="Applying…"
-          >
-            Apply
-          </SettingsButton>
-        </div>
-      </SettingsRow>
-    </form>
-  );
-}
 
 function UpdateRow() {
   // Phases that permit a manual check. An allow-list keeps a future phase
@@ -254,13 +138,6 @@ export function GeneralSettings() {
             onChange={(checked) => void setKeepAwake(checked)}
             description="Agents keep running and a paired phone can reach them. Closing a laptop lid may still put it to sleep."
           />
-          <Show
-            when={
-              window.electron?.ipcRenderer && (osPlatform === 'darwin' || osPlatform === 'linux')
-            }
-          >
-            <TaskCpuLimitSettings />
-          </Show>
         </SettingsGroup>
       </SettingsSection>
       <SettingsSection title="Updates">

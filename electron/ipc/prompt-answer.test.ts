@@ -16,6 +16,7 @@ const SEEN = {
     "Yes, and don't ask again for npm test commands",
     'No, and tell Claude what to do differently',
   ],
+  details: ['', '', ''],
 };
 
 describe('answerAgentPrompt', () => {
@@ -38,6 +39,10 @@ describe('answerAgentPrompt', () => {
     [
       "another command's dialog with the same choices replaced it",
       DIALOG.replace(' Do you want to proceed?', ' rm -rf dist\n Do you want to proceed?'),
+    ],
+    [
+      'only the text below a choice changed',
+      DIALOG.replace('npm test commands', 'npm test commands\n      in /home/me'),
     ],
   ])('types nothing when %s', (_case, screen) => {
     const write = vi.fn();

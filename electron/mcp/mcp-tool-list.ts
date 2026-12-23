@@ -444,7 +444,7 @@ export const TASK_SUGGESTION_TOOLS: ToolDef[] = [
     name: 'suggest_task',
     description:
       'Suggest a separate Parallel Code task for something you noticed that is outside the scope of your current work: dead code, stale docs, a missing test, a confirmed TODO, a bug or security issue spotted in passing. ' +
-      'Nothing starts: the user sees a "Suggested task" card on this task with your title and tldr, can read the full prompt, and starts it as a new task with its own worktree, edits it first, or dismisses it. The call only queues the card and returns; carry on with your current work. ' +
+      'Nothing starts: the user sees a "Suggested task" card on this task with your title and tldr, can read the full prompt, and starts it as a new task with its own worktree, now or once this task is done, edits it first, or dismisses it. The call only queues the card and returns; carry on with your current work. ' +
       'Do not use it for trivial fixes you can make inline, for anything the user asked you to do (use create_task when the user asks for separate tasks), for vague impressions or unverified hunches, or to split off parts of your own task. ' +
       'The new task starts from your prompt alone on the main branch, without your conversation or uncommitted changes, so the prompt must stand alone: what to change and why, the files involved by repository-relative path, and what done looks like. Never copy a secret into it; say where it is instead. ' +
       `title is a short imperative phrase starting with a verb (at most ${suggestionCaps.title} characters), for example "Fix stale README badge"; it also names the task. tldr is one or two plain sentences on what the task would do and why it is worth doing, without file paths or code (at most ${suggestionCaps.tldr} characters). ` +
@@ -466,7 +466,7 @@ export const TASK_SUGGESTION_TOOLS: ToolDef[] = [
     name: 'withdraw_task_suggestion',
     description:
       'Take back a task suggestion you queued with suggest_task that has gone stale: it was fixed in this task, turned out not to be a problem, or you queued a better-scoped replacement (queue the replacement first, then withdraw the old one). ' +
-      'Only a suggestion the user has not answered can be withdrawn. If they already started or dismissed it, the result says so and nothing changes; that answer is final, so do not retry, re-suggest it or do the work here unless the user asks.',
+      'Only a suggestion the user has not answered can be withdrawn. If they already started or dismissed it, or set it to start once this task is done, the result says so and nothing changes; that answer is final, so do not retry, re-suggest it or do the work here unless the user asks.',
     inputSchema: {
       type: 'object',
       properties: {

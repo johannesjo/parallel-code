@@ -43,6 +43,7 @@ import {
   updateTaskNotes,
 } from './tasks';
 import { readCloseLosses } from './task-close-losses';
+import { closeStartsNotice } from './task-suggestions';
 import { armSpCompletion } from './superProductivity';
 import { cloudHandoffForMobile, startCloudHandoffFromMobile } from './claude-cloud';
 import { getVerifyCommand } from './verification';
@@ -357,7 +358,8 @@ function handleGetNotes(req: GetNotesRequest): void {
 /** What the desktop Close task dialog warns about. */
 async function closeTaskWarnings(task: Task): Promise<string[]> {
   const coordinatorWarning = getCoordinatorCloseWarning(task.id);
-  return [...(coordinatorWarning ? [coordinatorWarning] : []), ...(await readCloseLosses(task))];
+  const losses = await readCloseLosses(task);
+  return [coordinatorWarning, ...losses, closeStartsNotice(task)].flatMap((w) => w ?? []);
 }
 
 async function handleCloseTask(req: CloseTaskRequest): Promise<void> {

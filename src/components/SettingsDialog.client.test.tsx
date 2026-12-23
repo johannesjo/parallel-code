@@ -621,9 +621,7 @@ describe('with every setting that depends on another one shown', () => {
       Object.keys(conditions).map((key) => [key, store[key as keyof typeof store]]),
     );
     setStore(conditions);
-    vi.stubGlobal('electron', { ipcRenderer: { on: () => () => undefined } });
     vi.mocked(invoke).mockImplementation(async (channel) => {
-      if (channel === IPC.GetTaskCpuLimit) return { enabled: false, percent: 50 };
       if (channel === IPC.SuperProductivityGetState) return 'connected';
       if (channel === IPC.SuperProductivityListTags)
         return { ok: true, value: [{ id: 'bugfix', title: 'Bugfix' }] };
@@ -638,7 +636,6 @@ describe('with every setting that depends on another one shown', () => {
 
   afterEach(async () => {
     setStore(before);
-    vi.unstubAllGlobals();
     vi.mocked(invoke).mockResolvedValue('not_configured');
     await refreshSpConnection();
   });
@@ -668,8 +665,7 @@ describe('with every setting that depends on another one shown', () => {
     expect(names.Appearance).toContain('Inactive column opacity');
     // The label alone; the help text describes the field instead of naming it.
     expect(names.General).toContain('Desktop notifications');
-    // The conditions above did their part: these four are easily lost.
-    expect(names.General).toContain('CPU target (%)');
+    // The conditions above did their part: these three are easily lost.
     expect(names.Integrations).toContain('Bugfix');
     expect(names.Agents).toContain('Default image');
     expect(names['Q&A and tours']).toContain('MiniMax API key');

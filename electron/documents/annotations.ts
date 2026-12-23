@@ -4,7 +4,7 @@
  * which makes them the safe way to interrogate a draft.
  */
 import type { ChildProcess } from 'child_process';
-import { spawnTask } from '../task-cpu/controller.js';
+import { spawnTask } from '../task-resources/controller.js';
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';

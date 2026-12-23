@@ -16,6 +16,7 @@ import {
 import { fileURLToPath } from 'url';
 import { promisify } from 'util';
 import { debug as logDebug } from '../log.js';
+import { trackTaskChild } from '../task-resources/controller.js';
 import { sandboxedGitRun, sandboxedToolEnv } from './sandboxed-worktrees.js';
 
 const _exec = promisify(execFile);
@@ -58,6 +59,17 @@ function prepare<O>(cmd: string, args: string[], options: O): [string[], O | obj
   return [run.args, run.env ? withEnv(options, run.env) : options];
 }
 
+/** Git commands that run the project's hooks, which can be as heavy as its whole test suite. */
+const RUNS_HOOKS = /^(checkout|commit|merge|push|rebase|worktree add)( |$)/;
+
+/** As part of the app, hooks would go ahead of every task and could use all the memory. */
+function trackHooks(cmd: string, args: string[], child: ChildProcess | undefined): void {
+  if (!child || cmd !== 'git') return;
+  // A document's commit sets options before the command: `-c user.name=… commit`.
+  const command = args.findIndex((arg, i) => !arg.startsWith('-') && args[i - 1] !== '-c');
+  if (RUNS_HOOKS.test(args.slice(command).join(' '))) trackTaskChild(child);
+}
+
 /** Run a command (git or any other `execFile` invocation); see `prepare`. */
 export const exec: typeof _exec = ((cmd: string, args: string[], options?: unknown) => {
   let prepared: [string[], unknown];
@@ -67,7 +79,12 @@ export const exec: typeof _exec = ((cmd: string, args: string[], options?: unkno
     // A rejection, not a throw: callers attach .catch() to the returned promise.
     return Promise.reject(err);
   }
-  return (_exec as unknown as (...a: unknown[]) => unknown)(cmd, ...prepared);
+  const running = (_exec as unknown as (...a: unknown[]) => { child?: ChildProcess })(
+    cmd,
+    ...prepared,
+  );
+  trackHooks(cmd, args, running.child);
+  return running;
 }) as typeof _exec;
 
 export const execFileSync: typeof _execFileSync = ((
@@ -84,7 +101,9 @@ export const execFileSync: typeof _execFileSync = ((
 /** Spawn git with streamed output, such as a push reporting its progress. */
 export function spawnGit(args: string[], options: SpawnOptions): ChildProcess {
   const [finalArgs, finalOptions] = prepare('git', args, options);
-  return spawn('git', finalArgs, finalOptions);
+  const child = spawn('git', finalArgs, finalOptions);
+  trackHooks('git', args, child);
+  return child;
 }
 
 export const MAX_BUFFER = 10 * 1024 * 1024; // 10MB

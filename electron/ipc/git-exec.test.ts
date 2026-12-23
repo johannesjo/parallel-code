@@ -1,6 +1,9 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { taskResources } from '../task-resources/controller.js';
+import { exec, execFileSync, spawnGit } from './git-exec.js';
 
 const ELECTRON_DIR = path.join(__dirname, '..');
 
@@ -50,5 +53,56 @@ describe('git-exec', () => {
     expect(callees).toEqual(['execFile']);
     expect(importsFromGitExec("import { exec } from './git-exec.js';", 'exec')).toBe(true);
     expect(importsFromGitExec("import { exec } from './other.js';", 'exec')).toBe(false);
+  });
+});
+
+describe('the task group of hooks', () => {
+  const dirs: string[] = [];
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  function repository(): string {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'git-exec-'));
+    dirs.push(cwd);
+    execFileSync('git', ['init', '-q'], { cwd });
+    return cwd;
+  }
+
+  const identity = ['user.name=Test', 'user.email=test@example.com'].flatMap((c) => ['-c', c]);
+  const commit = [...identity, 'commit', '--allow-empty', '-m', 'base'];
+
+  it('tracks the git commands that can run them like the work of a task', async () => {
+    const cwd = repository();
+    const track = vi.spyOn(taskResources, 'track');
+    const committing = exec('git', commit, { cwd });
+    await committing;
+    const merging = exec('git', ['merge', 'HEAD'], { cwd });
+    await merging;
+    const checkout = exec('git', ['checkout', '-b', 'other'], { cwd });
+    await checkout;
+    const adding = exec('git', ['worktree', 'add', '-b', 'task', 'tree'], { cwd });
+    await adding;
+    const pushing = spawnGit(['push', 'nowhere'], { cwd, stdio: 'ignore' });
+    await new Promise((resolve) => pushing.once('close', resolve));
+    expect(track.mock.calls.map(([pid]) => pid)).toEqual([
+      committing.child.pid,
+      merging.child.pid,
+      checkout.child.pid,
+      adding.child.pid,
+      pushing.pid,
+    ]);
+  });
+
+  it('leaves the reads behind the app window alone', async () => {
+    const cwd = repository();
+    execFileSync('git', commit, { cwd });
+    const track = vi.spyOn(taskResources, 'track');
+    await exec('git', ['status'], { cwd });
+    await exec('git', ['merge-base', 'HEAD', 'HEAD'], { cwd });
+    await exec('git', ['worktree', 'list'], { cwd });
+    expect(track).not.toHaveBeenCalled();
   });
 });

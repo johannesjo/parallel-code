@@ -17,6 +17,7 @@ import { setStore, store } from './core';
 import { delegationRequest } from './delegation';
 import { triggerFocus } from './focused-panel';
 import { openKanban, planViewProjectId } from './kanban';
+import { chatIsTab, chatTabShown, showChatTab } from './library-page';
 import { errMessage } from '../lib/log';
 import { showNotification, type NotificationAction } from './notification';
 import { boardShown, boardSidePanelOpen, closeBoardSidePanel } from './project-pages';
@@ -136,7 +137,7 @@ function projectChatOnProjectPage(projectId: string): boolean {
 export function projectChatOnScreen(projectId: string): boolean {
   return (
     projectChatShownOnPlan(projectId) ||
-    projectChatOnProjectPage(projectId) ||
+    (projectChatOnProjectPage(projectId) && (!chatIsTab() || chatTabShown())) ||
     boardChatShows(projectId)
   );
 }
@@ -147,7 +148,7 @@ const promptKey = (projectId: string) => `${kanbanAgentTaskId(projectId)}:prompt
  * Opens the project's Plan with Project chat showing and its prompt box
  * focused. A task shown beside the board gives the chat its place; an open
  * new-task draft keeps it, since closing the draft would discard what was typed.
- * On the project page, which already shows the chat, it only focuses it; on
+ * On the project page, which already has the chat, it only focuses it; on
  * the running-tasks Board it opens in the Board's chat panel, so the user stays there.
  */
 export function openProjectChat(projectId: string): boolean {
@@ -157,6 +158,7 @@ export function openProjectChat(projectId: string): boolean {
     return true;
   }
   if (projectChatOnProjectPage(projectId)) {
+    showChatTab();
     triggerFocus(promptKey(projectId));
     return true;
   }

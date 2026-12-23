@@ -57,6 +57,7 @@ function setWaiting(taskIds: string[]) {
 
 const MENU = parsePromptMenu(
   [
+    '─'.repeat(60),
     ' Do you want to proceed?',
     ' ❯ 1. Yes',
     '   2. No, and tell Claude what to do differently',

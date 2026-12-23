@@ -29,6 +29,8 @@ export function readElicitation(id: string | number, params: RecordValue): ChatR
     ...base,
     text: message || 'Allow this MCP request?',
     details: toolParams === undefined ? undefined : JSON.stringify(toolParams, null, 2),
+    // The message names the tool, never what it is called with.
+    partial: Object.keys(record(toolParams)).length > 0 || undefined,
   };
 }
 

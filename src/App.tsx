@@ -54,7 +54,6 @@ import {
   on,
 } from 'solid-js';
 import { invoke } from './lib/ipc';
-import { showNotification } from './store/notification';
 import { IPC } from '../electron/ipc/channels';
 import { appWindow } from './lib/window';
 import { startWindowVisibilityTracking } from './lib/windowVisibility';
@@ -201,11 +200,13 @@ import { startRemoteTaskHandlers } from './store/remoteTaskHandler';
 import { startScheduleRunner } from './store/schedules';
 import { startTaskQueueRunner } from './store/task-queue-runner';
 import { startMergedTaskCloser } from './components/close-merged-tasks';
+import { startWhenDoneRunner } from './components/start-when-done';
 import { startRemoteStatusSync } from './store/remoteStatusSync';
 import { startAgentHookStatusListener } from './store/agentHookStatus';
 import { startAgentBackgroundWorkListener } from './store/agent-background-work';
 import { applyPlanContent } from './store/canvas';
 import { startBackgroundChecks } from './store/background-checks';
+import { startTaskOutOfMemoryListener } from './store/task-out-of-memory';
 import { startPreviousTaskTracker } from './store/previous-task';
 import { startTaskVisitTracker } from './store/task-visits';
 import type { PlanContentMessage } from './store/canvas';
@@ -502,20 +503,9 @@ function App() {
     const stopAgentHookStatusListener = startAgentHookStatusListener();
     const stopAgentBackgroundWorkListener = startAgentBackgroundWorkListener();
     const stopBackgroundChecks = startBackgroundChecks();
+    const stopTaskOutOfMemoryListener = startTaskOutOfMemoryListener();
     const stopPreviousTaskTracker = startPreviousTaskTracker();
     const stopTaskVisitTracker = startTaskVisitTracker();
-    onCleanup(
-      window.electron.ipcRenderer.on(IPC.TaskCpuLimitFailed, (status: unknown) => {
-        if (
-          status &&
-          typeof status === 'object' &&
-          'error' in status &&
-          typeof status.error === 'string'
-        ) {
-          showNotification(`Task CPU limit turned off. ${status.error}`, { tone: 'error' });
-        }
-      }),
-    );
     // Listen for plan content pushed from backend plan watcher
     const offPlanContent = window.electron.ipcRenderer.on(IPC.PlanContent, (data: unknown) => {
       if (!data || typeof data !== 'object') return;
@@ -745,6 +735,7 @@ function App() {
     const stopRemoteTaskHandlers = startRemoteTaskHandlers();
     const stopTaskQueueRunner = startTaskQueueRunner();
     const stopMergedTaskCloser = startMergedTaskCloser();
+    const stopWhenDoneRunner = startWhenDoneRunner();
     const stopRemoteStatusSync = startRemoteStatusSync();
     const stopScheduleRunner = startScheduleRunner();
 
@@ -1030,11 +1021,13 @@ function App() {
       stopRemoteTaskHandlers();
       stopTaskQueueRunner();
       stopMergedTaskCloser();
+      stopWhenDoneRunner();
       stopRemoteStatusSync();
       stopScheduleRunner();
       stopAgentHookStatusListener();
       stopAgentBackgroundWorkListener();
       stopBackgroundChecks();
+      stopTaskOutOfMemoryListener();
       stopPreviousTaskTracker();
       stopTaskVisitTracker();
       stopDocumentListeners();

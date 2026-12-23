@@ -1,7 +1,8 @@
 /**
  * Separate tasks an agent suggests through `suggest_task`. They wait on the
- * suggesting task as preview cards; only the user starts one, edits it first or
- * dismisses it. Once the user acts, the agent can no longer withdraw it.
+ * suggesting task as preview cards; only the user starts one, now or once the
+ * suggesting task is done, edits it first or dismisses it. Once the user acts,
+ * the agent can no longer withdraw it.
  */
 import { createSignal } from 'solid-js';
 import { produce } from 'solid-js/store';
@@ -14,6 +15,7 @@ import {
 } from '../../electron/shared/task-suggestion';
 import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
 import { store, setStore } from './core';
+import { removeTaskIdea } from './ideas';
 import { toggleNewTaskPanel } from './navigation';
 import { createTask } from './tasks';
 import { modelProvider } from '../lib/agent-args';
@@ -144,7 +146,7 @@ function answer(
 
 const ANSWER_MESSAGES: Record<TaskSuggestion['status'], string> = {
   pending:
-    'Not withdrawn: the user is starting or editing it right now. Their answer is final; do not retry or do the work here.',
+    'Not withdrawn: the user is starting or editing it right now, or set it to start once this task is done. Their answer is final; do not retry or do the work here.',
   started:
     'Not withdrawn: the user already started it as a task. That answer is final; do not retry or do the work here.',
   dismissed:
@@ -163,6 +165,7 @@ export function changeTaskSuggestions(taskId: string, input: unknown): TaskSugge
     if (!current) throw new Error('No suggestion with that suggestionId on this task.');
     const withdrawn =
       !isTaskSuggestionInHand(request.suggestionId) &&
+      !current.startWhenDone &&
       answer(taskId, request.suggestionId, 'withdrawn');
     return {
       action: 'withdraw',
@@ -203,6 +206,27 @@ export function dismissTaskSuggestion(taskId: string, suggestionId: string): boo
   return answer(taskId, suggestionId, 'dismissed');
 }
 
+/** Sets whether a pending suggestion starts by itself once its task is done. */
+export function setStartWhenDone(taskId: string, suggestionId: string, on: boolean): void {
+  if (findSuggestion(taskId, suggestionId)?.status !== 'pending') return;
+  setStore('tasks', taskId, 'taskSuggestions', (s) => s.id === suggestionId, {
+    startWhenDone: on || undefined,
+  });
+}
+
+/** The suggestions that start by themselves once `task` is done. */
+export function suggestionsStartingWhenDone(task: Pick<Task, 'taskSuggestions'>): TaskSuggestion[] {
+  return pendingTaskSuggestions(task).filter((s) => s.startWhenDone);
+}
+
+/** What closing `task` starts, as a sentence for every prompt that asks to close it. */
+export function closeStartsNotice(task: Pick<Task, 'taskSuggestions'>): string | undefined {
+  const titles = suggestionsStartingWhenDone(task).map((s) => `“${s.title}”`);
+  return titles.length > 0
+    ? `Closing it starts ${titles.join(', ')}, set to start when this task is done.`
+    : undefined;
+}
+
 /** Records the task the user started from a suggestion, through either path; true if new. */
 export function markTaskSuggestionStarted(
   taskId: string,
@@ -216,12 +240,14 @@ export function markTaskSuggestionStarted(
  * Starts the suggestion as a top-level task in the suggesting task's project,
  * with its agent and sandbox, the model picked on its card and the New task
  * dialog's defaults. It stays in the background: the user is reading the
- * suggesting task.
+ * suggesting task. That one may already be on its way out, when the suggestion
+ * was set to start once it is done.
  */
 export async function startTaskSuggestion(taskId: string, suggestionId: string): Promise<string> {
   const task = ownTask(taskId);
   const suggestion = findSuggestion(taskId, suggestionId);
-  if (!task || task.closingStatus || suggestion?.status !== 'pending')
+  const closing = task?.closingStatus && task.closingStatus !== 'removing';
+  if (!task || closing || suggestion?.status !== 'pending')
     throw new Error('This suggestion is no longer available.');
   if (isTaskSuggestionInHand(suggestionId))
     throw new Error('This suggestion is already being started or edited.');
@@ -248,8 +274,13 @@ export async function startTaskSuggestion(taskId: string, suggestionId: string):
       dockerSource: task.dockerSource,
       dockerImage: task.dockerImage,
       activate: false,
+      // Saved together with the new task, so a restart never starts it twice.
+      onAdded: (added) => {
+        markTaskSuggestionStarted(taskId, suggestionId, added);
+        // The suggesting task closed meanwhile and left the suggestion as an idea.
+        removeTaskIdea(suggestionId);
+      },
     });
-    markTaskSuggestionStarted(taskId, suggestionId, startedTaskId);
     void linkTaskToIssueReference(startedTaskId, project.path, suggestion.prompt);
     return startedTaskId;
   } finally {
@@ -260,7 +291,8 @@ export async function startTaskSuggestion(taskId: string, suggestionId: string):
 /**
  * Opens the New task form prefilled with the suggestion and the model on its card,
  * so the user can change the prompt, agent or branch first. Never replaces an open
- * form or its draft.
+ * form or its draft. It no longer starts by itself: a cancelled form would let the
+ * unedited prompt go.
  */
 export function editTaskSuggestion(taskId: string, suggestionId: string): boolean {
   const task = ownTask(taskId);
@@ -272,6 +304,7 @@ export function editTaskSuggestion(taskId: string, suggestionId: string): boolea
     isTaskSuggestionInHand(suggestionId)
   )
     return false;
+  setStartWhenDone(taskId, suggestionId, false);
   const agentDef = newTaskAgentDef(task);
   const choice = suggestionModel(suggestion, agentDef);
   setStore('newTaskDropUrl', null);

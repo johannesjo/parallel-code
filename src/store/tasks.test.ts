@@ -229,6 +229,8 @@ import { armSpCompletion, fireSpCompletion, onTaskRenamed } from './superProduct
 import { armLibraryOutcome, fireLibrarySnapshot } from './library';
 import { memoryForFirstPrompt } from './memory';
 import { updateTaskBranch } from './task-branch';
+import { isTaskDone } from './task-done';
+import type { Task } from './types';
 import { getCoordinatorChildren } from './sidebar-order';
 import { recordMergedLines, recordTaskMerged } from './completion';
 import { isAgentIdle, markAgentSpawned, rescheduleTaskStatusPolling } from './taskStatus';
@@ -388,7 +390,8 @@ describe('task removal beside the board', () => {
     forgetTask('shown', []);
     expect(state().taskIdeas).toEqual([
       {
-        id: expect.any(String),
+        // The suggestion's own, so one that starts later can remove it.
+        id: 'suggestion_ab12cd34',
         text: 'Fix badge\n\nEdit README.md.',
         projectId: 'p1',
         createdAt: expect.any(Number),
@@ -3060,6 +3063,16 @@ describe('Super Productivity completion wiring', () => {
       expect(args).not.toHaveProperty('teardownScript');
       expect(args).not.toHaveProperty('agentIds');
     }
+  });
+
+  it('counts a merged task that stays open as done, but not one whose merge failed', async () => {
+    mockTasks['task-kept'] = { ...worktreeTask(), id: 'task-kept' };
+    const kept = () => mockTasks['task-kept'] as unknown as Task;
+    mockInvoke.mockRejectedValueOnce(new Error('conflict'));
+    await expect(mergeTask('task-kept', { cleanup: false })).rejects.toThrow('conflict');
+    expect(isTaskDone(kept())).toBe(false);
+    await mergeTask('task-kept', { cleanup: false });
+    expect(isTaskDone(kept())).toBe(true);
   });
 
   it('confirms a merge with its target branch and line counts', async () => {

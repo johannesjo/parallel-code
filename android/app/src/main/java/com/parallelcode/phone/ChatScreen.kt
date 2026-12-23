@@ -526,7 +526,7 @@ private fun RequestCard(
     var picked by remember(request.id) { mutableStateOf(mapOf<String, List<String>>()) }
     var busy by remember(request.id) { mutableStateOf(false) }
     var error by remember(request.id) { mutableStateOf<String?>(null) }
-    var showDetails by remember(request.id) { mutableStateOf(false) }
+    var showDetails by remember(request.id) { mutableStateOf(request.partial) }
     val isQuestion = request.kind == "question"
 
     val haptic = LocalHapticFeedback.current

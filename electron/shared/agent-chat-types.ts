@@ -76,8 +76,11 @@ export interface ChatRequest {
   text: string;
   /** Short noun phrase for the action, e.g. "Read file". Heads the card when present. */
   action?: string;
-  /** The raw tool name and arguments, shown only when the user opens the details. */
+  /** The raw tool name and arguments, folded away unless the text is only `partial`. */
   details?: string;
+  /** The text and diffs leave out part of the call, so the card opens on its details:
+   *  nobody should approve what they were not shown. */
+  partial?: boolean;
   /** The change an edit asks to make, shown on the card so approving never means
    *  opening the raw arguments first. */
   diffs?: ChatDiff[];

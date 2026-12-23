@@ -686,6 +686,19 @@ describe('approval card contents', () => {
     expect(details?.querySelector('pre')?.textContent).toContain('"command": "npm test"');
   });
 
+  it('opens on the raw arguments when its text leaves some out', async () => {
+    await show(
+      approval({
+        text: 'Bash: npm test … (+1 more line)',
+        details: 'Bash\ncommand:\n  npm test\n  npm publish',
+        partial: true,
+      }),
+    );
+    const details = container.querySelector('details');
+    expect(details?.open).toBe(true);
+    expect(details?.querySelector('pre')?.textContent).toContain('npm publish');
+  });
+
   it('shows the change an edit asks to make without unfolding anything', async () => {
     await show(edit());
     const diff = container.querySelector('.chat-diff');

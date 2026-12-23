@@ -1,74 +1,16 @@
-import '../components/chat/chat.css';
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
-import { IPC } from '../../electron/ipc/channels';
+import { Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
 import { openTask } from '../components/board/task-state';
-import {
-  focusRequestCard,
-  RequestCard,
-  type RespondToRequest,
-} from '../components/chat/RequestCard';
+import { ChatRequests } from '../components/chat/ChatRequests';
 import { CloseIcon } from '../components/icons';
 import { nextWaitingTaskId, PeekBody } from '../components/PromptPeek';
+import { holdPress } from '../lib/click-hold';
 import { topDialog } from '../lib/dialog-stack';
-import { invoke } from '../lib/ipc';
-import { agentChatProvider, isAgentChat } from '../store/agent-chat';
+import { isAgentChat } from '../store/agent-chat';
 import { store } from '../store/core';
 import { getTaskOpenQuestion } from '../store/taskStatus';
 import { openVizSidePanel } from '../store/visualizations';
 import { closeVizAnswer, openVizAnswer, vizAnswer } from './answer-state';
 import { placeBeside } from './place';
-
-/**
- * How long the panel ignores clicks after a page opened it. A page can open it
- * at any moment, so without this it could time the panel under a click aimed
- * at the page and have the user approve something unseen. Browsers hold their
- * own permission prompts back the same way.
- */
-const ANSWER_CLICK_DELAY_MS = 500;
-
-/**
- * There is no message field here, so text typed on a button goes to its question's own field, or
- * to an approval's "what to do instead". On Submit it goes nowhere: it would replace an answer.
- */
-function focusFieldHere(): void {
-  const button = document.activeElement;
-  const field =
-    button?.closest('.chat-request-question')?.querySelector('input') ??
-    button?.closest('.chat-request')?.querySelector<HTMLInputElement>('.chat-request-instead');
-  field?.focus();
-}
-
-/** A chat agent's pending requests, answered as in its chat. */
-function ChatRequests(props: { taskId: string; agentId: string; autoFocus: boolean }) {
-  let list: HTMLDivElement | undefined;
-  const respond: RespondToRequest = (request, reply) =>
-    invoke(IPC.AgentChat, {
-      action: 'respond',
-      agentId: props.agentId,
-      requestId: request.id,
-      ...reply,
-    });
-  return (
-    <div class="prompt-peek-body">
-      <p class="prompt-peek-head">{store.tasks[props.taskId]?.name}</p>
-      <div ref={list} class="chat-requests">
-        <For each={store.agents[props.agentId]?.chatState?.requests ?? []}>
-          {(request) => (
-            <RequestCard
-              agentName={agentChatProvider(props.agentId) === 'claude' ? 'Claude' : 'Codex'}
-              request={request}
-              respond={respond}
-              // Never by itself: a page could open the panel while the user types.
-              autoFocus={props.autoFocus}
-              onResolved={() => focusRequestCard(list?.querySelector('.chat-request'))}
-              onTyping={focusFieldHere}
-            />
-          )}
-        </For>
-      </div>
-    </div>
-  );
-}
 
 /**
  * The question a task's agent waits on, over the visualization, answered in the
@@ -156,13 +98,8 @@ export function VizAnswerPanel(props: {
     close(true);
   };
   document.addEventListener('keydown', onKeyDown, true);
-  // A press is held too: it would focus a control, and the next key typed would answer.
-  const holdClicks = (event: MouseEvent) => {
-    const opened = vizAnswer()?.openedAt ?? 0;
-    if (Date.now() - opened >= ANSWER_CLICK_DELAY_MS) return;
-    event.preventDefault();
-    event.stopPropagation();
-  };
+  // A page can open the panel at any moment, so it could time it under a click aimed at the page.
+  const holdClicks = (event: MouseEvent) => holdPress(event, vizAnswer()?.openedAt ?? 0);
   onCleanup(() => {
     document.removeEventListener('keydown', onKeyDown, true);
     closeVizAnswer();
@@ -208,11 +145,11 @@ export function VizAnswerPanel(props: {
               />
             }
           >
-            <ChatRequests
-              taskId={t.taskId}
-              agentId={t.agentId}
-              autoFocus={vizAnswer()?.focus ?? false}
-            />
+            <div class="prompt-peek-body">
+              <p class="prompt-peek-head">{store.tasks[t.taskId]?.name}</p>
+              {/* Never by itself: a page could open the panel while the user types. */}
+              <ChatRequests agentId={t.agentId} autoFocus={vizAnswer()?.focus ?? false} />
+            </div>
           </Show>
         </section>
       )}

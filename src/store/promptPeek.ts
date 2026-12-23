@@ -2,7 +2,6 @@ import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
 import {
   ESC,
-  samePromptMenu,
   seenPromptMenu,
   type AgentPromptPeek,
   type PromptMenu,
@@ -32,10 +31,11 @@ export function fetchPromptPeek(agentId: string): Promise<AgentPromptPeek | null
  * What the agent's screen asks, kept fresh while `agentId` names an agent:
  * undefined until the first read, null when the agent has no terminal mirror.
  * The hook that marks an agent waiting can fire before its dialog is drawn,
- * so one read is not enough.
+ * so one read is not enough. While nobody is `watching`, it keeps the last read.
  */
 export function createPromptPeek(
   agentId: () => string | undefined,
+  watching: () => boolean = () => true,
 ): () => AgentPromptPeek | null | undefined {
   // Each read is a new object; an unchanged dialog must not rebuild the buttons,
   // which would drop focus and clicks and re-arm a choice already answered.
@@ -48,9 +48,12 @@ export function createPromptPeek(
   // reset the read, or every unrelated update blanks the card until the next poll.
   const currentId = createMemo(agentId);
   createEffect(() => {
-    const id = currentId();
+    currentId();
     setPeek(undefined);
-    if (!id) return;
+  });
+  createEffect(() => {
+    const id = currentId();
+    if (!id || !watching()) return;
     let alive = true;
     const read = () =>
       fetchPromptPeek(id).then(
@@ -91,12 +94,12 @@ export async function pickPromptOption(
   return sent;
 }
 
-async function waitForDialogToLeave(agentId: string, menu: PromptMenu): Promise<boolean> {
+/** Whether the screen is free of dialogs in time: another one would take the reply's Enter as a pick. */
+async function waitForDialogToLeave(agentId: string): Promise<boolean> {
   const deadline = Date.now() + LEAVE_TIMEOUT_MS;
   while (Date.now() < deadline) {
     await sleep(LEAVE_POLL_MS);
-    const now = (await fetchPromptPeek(agentId))?.menu;
-    if (!now || !samePromptMenu(now, seenPromptMenu(menu))) return true;
+    if (!(await fetchPromptPeek(agentId))?.menu) return true;
   }
   return false;
 }
@@ -123,8 +126,8 @@ export async function replyToPrompt(opts: {
       throw new Error('The question changed. Look again before replying.');
     // Escape closes the dialog; until it has, typed digits would pick its options.
     if (typed.key === ESC) {
-      if (!(await waitForDialogToLeave(target.agentId, menu)))
-        throw new Error('The agent did not close its dialog. Open the task to reply.');
+      if (!(await waitForDialogToLeave(target.agentId)))
+        throw new Error('The agent still shows a dialog. Open the task to reply.');
     } else await sleep(TYPED_FIELD_DELAY_MS);
   }
   await sendPrompt(target.taskId, target.agentId, opts.text);

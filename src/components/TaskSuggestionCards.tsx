@@ -8,6 +8,7 @@ import {
   isTaskSuggestionStarting,
   pendingTaskSuggestions,
   pickSuggestionModel,
+  setStartWhenDone,
   startTaskSuggestion,
   suggestionModel,
 } from '../store/task-suggestions';
@@ -17,6 +18,7 @@ import {
   startTaskProposal,
   taskProposals,
 } from '../store/task-proposals';
+import { isTaskDone } from '../store/task-done';
 import { newTaskAgentDef } from '../store/project-chat-models';
 import { openThread } from '../store/agent-threads';
 import { showNotification } from '../store/notification';
@@ -54,7 +56,7 @@ function createExpanded() {
   };
 }
 
-/** Says how the start of a task the user clicked ended. */
+/** Says how the start of a task ended. */
 export async function announceStart(title: string, starting: Promise<string>): Promise<void> {
   try {
     const taskId = await starting;
@@ -87,6 +89,8 @@ function SuggestionCard(props: {
   suggestion: TaskSuggestion;
   label: string;
   startTitle: string;
+  /** Lets it start by itself once its task is done; absent where that never comes. */
+  whenDone?: { on: boolean; done: boolean; onToggle: () => void };
   open: boolean;
   /** The agent the task starts with; its model and reasoning level can be picked. */
   agent: AgentDef | undefined;
@@ -120,6 +124,24 @@ function SuggestionCard(props: {
         >
           {isTaskSuggestionStarting(props.suggestion.id) ? 'Starting…' : 'Start task'}
         </button>
+        <Show when={props.whenDone}>
+          {(whenDone) => (
+            <button
+              type="button"
+              aria-pressed={whenDone().on}
+              // Kept in place once it is too late, so the buttons after it do not move.
+              disabled={busy() || whenDone().done}
+              title={
+                whenDone().done
+                  ? 'This task is merged already: start the new one now'
+                  : 'Starts the new task by itself once this one is merged or closed'
+              }
+              onClick={() => whenDone().onToggle()}
+            >
+              Start when done
+            </button>
+          )}
+        </Show>
         <button
           type="button"
           disabled={busy()}
@@ -181,8 +203,24 @@ export function TaskSuggestionCards(props: { task: Task }) {
           {(suggestion) => (
             <SuggestionCard
               suggestion={suggestion}
-              label="Suggested task"
+              label={
+                suggestion.startWhenDone
+                  ? 'Suggested task · starts when this task is merged or closed'
+                  : 'Suggested task'
+              }
               startTitle={`Starts a new task with ${agentNameOf(props.task.id)} in the background`}
+              whenDone={
+                // A subtask is done once its parent takes its work, often long before that
+                // reaches the main branch, where the new task starts.
+                props.task.coordinatedBy
+                  ? undefined
+                  : {
+                      on: !!suggestion.startWhenDone,
+                      done: isTaskDone(props.task),
+                      onToggle: () =>
+                        setStartWhenDone(props.task.id, suggestion.id, !suggestion.startWhenDone),
+                    }
+              }
               open={expanded.isOpen(suggestion.id)}
               agent={agentDefOf(props.task.id)}
               model={suggestionModel(suggestion, agentDefOf(props.task.id))}

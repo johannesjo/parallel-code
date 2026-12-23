@@ -58,6 +58,22 @@ it('types nothing when the dialog stays open after Escape', async () => {
   vi.useRealTimers();
 });
 
+it('types nothing when another dialog follows the one Escape closed', async () => {
+  // Enter would pick its highlighted option, even if only a choice's detail is new.
+  vi.useFakeTimers();
+  const next = CLAUDE && {
+    ...CLAUDE,
+    options: CLAUDE.options.map((o) => ({ ...o, detail: '/home/me' })),
+  };
+  screen(next, Infinity);
+  const reply = replyToPrompt({ target, menu: CLAUDE, text: 'Use the cached build' });
+  const failed = expect(reply).rejects.toThrow('Open the task to reply');
+  await vi.advanceTimersByTimeAsync(2500);
+  await failed;
+  expect(sendPrompt).not.toHaveBeenCalled();
+  vi.useRealTimers();
+});
+
 it('picks "Type something" and types into its field, which keeps the options on screen', async () => {
   screen(QUESTION, Infinity);
   await replyToPrompt({ target, menu: QUESTION, text: 'Follow the OS' });

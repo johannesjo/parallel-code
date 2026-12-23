@@ -3,25 +3,29 @@ import type { ChildProcess } from 'node:child_process';
 import { channel } from 'node:diagnostics_channel';
 import { trackTaskChild } from './controller.js';
 
-const taskLaunch = new AsyncLocalStorage<(pid: number) => void>();
+const taskLaunch = new AsyncLocalStorage<{ taskGroup?: string; onSpawn: (pid: number) => void }>();
 
 // The SDK owns the CLI transport, including stderr draining, cancellation and
 // exit ordering. Observe Node's ChildProcess creation in that async context
 // without replacing the SDK's launcher or collecting unrelated app processes.
 channel('child_process').subscribe((event) => {
-  const onSpawn = taskLaunch.getStore();
-  if (!onSpawn) return;
+  const launch = taskLaunch.getStore();
+  if (!launch) return;
   const { process: child } = event as { process: ChildProcess };
   child.once('spawn', () => {
-    trackTaskChild(child);
-    if (child.pid) onSpawn(child.pid);
+    trackTaskChild(child, launch.taskGroup);
+    if (child.pid) launch.onSpawn(child.pid);
   });
 });
 
 /**
- * Runs `start` so the processes the SDK spawns from it are CPU-limited as task
- * work, and reports each one's pid to `onSpawn`.
+ * Runs `start` so the processes the SDK spawns from it share the resources of the
+ * task `taskGroup`, and reports each one's pid to `onSpawn`.
  */
-export function observeSdkLaunch<T>(start: () => T, onSpawn: (pid: number) => void): T {
-  return taskLaunch.run(onSpawn, start);
+export function observeSdkLaunch<T>(
+  taskGroup: string | undefined,
+  start: () => T,
+  onSpawn: (pid: number) => void,
+): T {
+  return taskLaunch.run({ taskGroup, onSpawn }, start);
 }

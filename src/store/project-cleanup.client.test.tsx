@@ -139,3 +139,32 @@ it('starts nothing from Project chat’s line meanwhile, which goes on if the pr
   expect(removeProject).not.toHaveBeenCalled();
   expect(next()).toBe('Next');
 });
+
+it('starts no suggestion that waits for a task the project removal closes', async () => {
+  setStore('tasks', 'a', 'taskSuggestions', [
+    {
+      id: 'suggestion_waiting0',
+      title: 'Next',
+      tldr: 'Next',
+      prompt: 'Next',
+      createdAt: 1,
+      status: 'pending',
+      startWhenDone: true,
+    },
+  ]);
+  const armed = () => store.tasks.a.taskSuggestions?.[0].startWhenDone === true;
+  let armedAtClose: boolean | undefined;
+  // The close fails, so the task stays, and so does what the user set.
+  vi.mocked(closeTask).mockImplementation(async () => {
+    armedAtClose = armed();
+  });
+  await removeProjectWithTasks('proj');
+  expect(armedAtClose).toBe(false);
+  expect(armed()).toBe(true);
+
+  vi.mocked(closeTask).mockImplementation(async (taskId) => {
+    setStore('tasks', taskId, 'closingStatus', 'removing');
+  });
+  await removeProjectWithTasks('proj');
+  expect(armed()).toBe(false);
+});

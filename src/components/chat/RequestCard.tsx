@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, on, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createSignal, on, onCleanup, untrack } from 'solid-js';
 import { getDeepActiveElement } from '../../lib/dom-focus';
 import { errMessage } from '../../lib/log';
 import type {
@@ -71,6 +71,18 @@ interface RequestProps {
   canOpenFile?: (path: string) => boolean;
 }
 
+/** What the user picked and typed into a request that is not answered yet. */
+export function createRequestDraft() {
+  // Options and typed text are kept apart, so a click never writes into the text field.
+  const [selected, setSelected] = createSignal<Record<string, string[]>>({});
+  const [typed, setTyped] = createSignal<Record<string, string>>({});
+  // What to do instead of the approval; Decline sends it with the refusal.
+  const [note, setNote] = createSignal('');
+  return { selected, setSelected, typed, setTyped, note, setNote };
+}
+
+export type RequestDraft = ReturnType<typeof createRequestDraft>;
+
 /** What the agent wants to do, with the change it would make; a question has only the heading. */
 function RequestSubject(props: RequestProps) {
   return (
@@ -96,7 +108,7 @@ function RequestSubject(props: RequestProps) {
           )}
         </For>
         <Show when={props.request.details}>
-          <details class="chat-request-details">
+          <details class="chat-request-details" open={props.request.partial}>
             <summary>Details</summary>
             <pre>{props.request.details}</pre>
           </details>
@@ -156,13 +168,14 @@ export function RequestCard(
     onResolved: () => void;
     /** Moves the keyboard to the field that takes text typed while a button has it. */
     onTyping: () => void;
+    /** Where the host keeps what is typed, if this card can go while its request stays. */
+    draft?: RequestDraft;
   },
 ) {
-  // Options and typed text are kept apart, so a click never writes into the text field.
-  const [selected, setSelected] = createSignal<Record<string, string[]>>({});
-  const [typed, setTyped] = createSignal<Record<string, string>>({});
-  // What to do instead of the approval; Decline sends it with the refusal.
-  const [note, setNote] = createSignal('');
+  // A card belongs to one request, so its draft never changes.
+  const { selected, setSelected, typed, setTyped, note, setNote } = untrack(
+    () => props.draft ?? createRequestDraft(),
+  );
   const [inNote, setInNote] = createSignal(false);
   const [pending, setPending] = createSignal(false);
   const [error, setError] = createSignal('');

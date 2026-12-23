@@ -35,6 +35,7 @@ import { vizSidePanelOpen } from '../store/visualizations';
 import { isTaskBackgrounded } from '../store/background-tasks';
 import { codeProjects } from '../store/projects';
 import { readCloseLosses } from '../store/task-close-losses';
+import { closeStartsNotice } from '../store/task-suggestions';
 import { autoTaskColumnWidth } from '../store/task-column';
 import { computeTileOrder } from '../store/sidebar-order';
 import type { Task } from '../store/types';
@@ -79,7 +80,9 @@ async function closeCrashedTask(task: Task): Promise<void> {
     task.gitIsolation !== 'worktree' || task.externalWorktree
       ? 'Close this task? Running agents and shells will be stopped.'
       : 'Close this task? The worktree and branch will be deleted.';
-  if (window.confirm([question, ...losses].join('\n\n'))) closeTaskNow(task.id, 'closed');
+  const starts = closeStartsNotice(task) ?? [];
+  if (window.confirm([question, ...losses].concat(starts).join('\n\n')))
+    closeTaskNow(task.id, 'closed');
 }
 
 /** The empty workspace's one action: neutral, as routine actions are. */

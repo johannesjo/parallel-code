@@ -1,6 +1,6 @@
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { parsePromptMenu } from '../../electron/shared/prompt-menu';
 import { invoke } from '../lib/ipc';
@@ -262,9 +262,14 @@ const docAnswers = (name: string) =>
 
 it("answers the document agent's question from its card", async () => {
   const menu = parsePromptMenu(
-    [' Edit file', '', ' Do you want to make this edit to spec.md?', ' ❯ 1. Yes', '   2. No'].join(
-      '\n',
-    ),
+    [
+      '─'.repeat(60),
+      ' Edit file',
+      '',
+      ' Do you want to make this edit to spec.md?',
+      ' ❯ 1. Yes',
+      '   2. No',
+    ].join('\n'),
   );
   vi.mocked(invoke).mockImplementation(async (channel) => {
     if (channel === IPC.PeekAgentPrompt) return structuredClone({ menu, tail: [] });
@@ -285,6 +290,34 @@ it("answers the document agent's question from its card", async () => {
   ).toMatchObject({ taskId: 'work-spec', agentId: 'agent-doc', n: 1 });
   clearAgentHookStatus('agent-doc');
   vi.mocked(invoke).mockImplementation(async () => ({}));
+});
+
+it("offers no choice while the document agent's dialog is clipped", async () => {
+  const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(112);
+  const room = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(96);
+  onTestFinished(() => {
+    height.mockRestore();
+    room.mockRestore();
+    clearAgentHookStatus('agent-doc');
+    vi.mocked(invoke).mockImplementation(async () => ({}));
+  });
+  const menu = parsePromptMenu(
+    ['─'.repeat(40), ' Bash command', ' ❯ 1. Yes', '   2. No'].join('\n'),
+  );
+  vi.mocked(invoke).mockClear();
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.PeekAgentPrompt ? structuredClone({ menu, tail: [] }) : {},
+  );
+  docAgentAsks();
+  await vi.waitFor(() =>
+    expect(docCard('Sync spec')?.querySelector('.task-board-activity.question')).toBeTruthy(),
+  );
+  expect(docAnswers('Sync spec')).toEqual([]);
+  const title = docCard('Sync spec')?.querySelector<HTMLButtonElement>('.task-board-title');
+  title?.focus();
+  title?.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
+  expect(vi.mocked(invoke).mock.calls.some(([c]) => c === IPC.AnswerAgentPrompt)).toBe(false);
+  expect(docCard('Sync spec')?.querySelector('.task-board-act')?.textContent).toBe('Answer');
 });
 
 it('offers Answer, opening the document, while no choices can be read', async () => {

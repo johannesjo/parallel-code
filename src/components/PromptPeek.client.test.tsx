@@ -40,6 +40,7 @@ vi.mock('../store/sidebar-attention', async (importOriginal) => ({
 
 const MENU = parsePromptMenu(
   [
+    '─'.repeat(60),
     ' Bash command',
     '   rm -rf dist && npm run build',
     ' Do you want to proceed?',
@@ -92,6 +93,7 @@ beforeEach(() => {
 afterEach(() => {
   dispose();
   document.body.innerHTML = '';
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
@@ -124,6 +126,21 @@ it('answers with a number key and closes', async () => {
     IPC.AnswerAgentPrompt,
     expect.objectContaining({ agentId: 'a-agent', n: 1 }),
   );
+});
+
+it('takes no choice while the start of the dialog is out of view', async () => {
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.PeekAgentPrompt ? { menu: { ...MENU, cut: true }, tail: [] } : true,
+  );
+  await openOn('a');
+  await vi.waitFor(() => expect(peek()?.contains(document.activeElement)).toBe(true));
+  expect(peek()?.querySelector('.prompt-peek-choices')).toBeNull();
+  expect(peek()?.textContent).toContain('Part of it is not shown. Open the task to answer.');
+  peek()
+    ?.querySelector('.prompt-peek-body')
+    ?.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.AnswerAgentPrompt, expect.anything());
 });
 
 it('moves to the next waiting task with Tab', async () => {
@@ -234,4 +251,117 @@ it('offers Send only once there is something to send', async () => {
   if (box) box.value = 'Use the cache';
   box?.dispatchEvent(new InputEvent('input', { bubbles: true }));
   expect(send?.disabled).toBe(false);
+});
+
+/** happy-dom lays nothing out: the text's box shows 200px of the `height` its text takes. */
+function layOutText(size: { height: number }): void {
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => size.height);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => 200);
+}
+
+const text = () => peek()?.querySelector<HTMLElement>('.prompt-peek-text');
+const firstChoice = () => peek()?.querySelector<HTMLButtonElement>('.prompt-peek-choices button');
+const answers = () =>
+  vi.mocked(invoke).mock.calls.filter(([channel]) => channel === IPC.AnswerAgentPrompt);
+
+function scrollTextTo(top: number): void {
+  const box = text();
+  if (!box) throw new Error('no text');
+  box.scrollTop = top;
+  box.dispatchEvent(new Event('scroll'));
+}
+
+it('takes no choice until the end of a long question was in view', async () => {
+  layOutText({ height: 500 });
+  await openOn('a');
+  await vi.waitFor(() => expect(document.activeElement).toBe(text()));
+  expect(peek()?.textContent).toContain('More below. Scroll to the end to answer.');
+  expect(firstChoice()?.disabled).toBe(true);
+  press('1');
+  scrollTextTo(250);
+  press('1');
+  expect(answers()).toEqual([]);
+
+  scrollTextTo(300);
+  expect(peek()?.textContent).not.toContain('More below');
+  expect(firstChoice()?.disabled).toBe(false);
+  // Back up to check something: what was read stays read.
+  scrollTextTo(0);
+  press('1');
+  await vi.waitFor(() => expect(answers()).toHaveLength(1));
+});
+
+it('offers the choices of a question that fits at once', async () => {
+  layOutText({ height: 200 });
+  await openOn('a');
+  await vi.waitFor(() => expect(document.activeElement).toBe(firstChoice()));
+  expect(peek()?.textContent).not.toContain('More below');
+});
+
+it('starts over at the top when another long question replaces the one read', async () => {
+  layOutText({ height: 500 });
+  await openOn('a');
+  scrollTextTo(300);
+  expect(firstChoice()?.disabled).toBe(false);
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.PeekAgentPrompt
+      ? { menu: { ...structuredClone(MENU), body: ['Bash command', './deploy.sh'] }, tail: [] }
+      : true,
+  );
+  await vi.waitFor(() => expect(text()?.textContent).toContain('deploy.sh'), 3000);
+  expect(text()?.scrollTop).toBe(0);
+  expect(firstChoice()?.disabled).toBe(true);
+});
+
+it('shows the wrapped rest of a choice, not only its first row', async () => {
+  const menu = parsePromptMenu(
+    [
+      '─'.repeat(60),
+      ' Bash command',
+      '   npm test',
+      ' ❯ 1. Yes',
+      "   2. Yes, and don't ask again for npm test commands in",
+      '      /home/me/projects/shop',
+      '   3. No, and tell Claude what to do differently (esc)',
+    ].join('\n'),
+  );
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.PeekAgentPrompt ? structuredClone({ menu, tail: [] }) : true,
+  );
+  await openOn('a');
+  expect(peek()?.querySelectorAll('.prompt-peek-choices button')[1]?.textContent).toBe(
+    "2Yes, and don't ask again for npm test commands in /home/me/projects/shop",
+  );
+});
+
+it("shows a choice's description set apart from its label", async () => {
+  const menu = parsePromptMenu(
+    [
+      '─'.repeat(60),
+      ' Which cache?',
+      ' ❯ 1. Redis',
+      '      Shared between servers',
+      '   2. Memory',
+    ].join('\n'),
+  );
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.PeekAgentPrompt ? structuredClone({ menu, tail: [] }) : true,
+  );
+  await openOn('a');
+  expect(firstChoice()?.textContent).toBe('1Redis Shared between servers');
+  expect(firstChoice()?.querySelector('.answer-detail')?.textContent?.trim()).toBe(
+    'Shared between servers',
+  );
+});
+
+it('keeps its scroll position while a screen without a dialog changes', async () => {
+  layOutText({ height: 500 });
+  let reads = 0;
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.PeekAgentPrompt ? { menu: null, tail: [`read ${++reads}`] } : undefined,
+  );
+  await openOn('a');
+  scrollTextTo(300);
+  await vi.waitFor(() => expect(text()?.textContent).toBe('read 2'), 3000);
+  expect(text()?.scrollTop).toBe(300);
 });

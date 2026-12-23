@@ -602,12 +602,6 @@ export interface ResourceSnapshot {
   sampledAt: number;
 }
 
-export interface TaskCpuLimitStatus {
-  enabled: boolean;
-  percent: number;
-  error?: string;
-}
-
 export type UpdatePhase =
   | 'unsupported'
   | 'idle'
