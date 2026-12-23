@@ -9,6 +9,10 @@ import {
 } from '../../electron/shared/task-name-model';
 import { DEFAULT_REVIEW_MODEL } from '../lib/task-review';
 import { DEFAULT_INDEPENDENT_TASKS_PER_CREATOR } from '../lib/coordinator-limits';
+import {
+  DEFAULT_KEEP_WARM_INTERVAL_MINUTES,
+  DEFAULT_KEEP_WARM_MAX_HOURS,
+} from './keep-warm-policy';
 import { SP_FOCUS_SETTLE_MS } from '../../electron/shared/super-productivity';
 import type { AppStore, UsageState } from './types';
 
@@ -156,6 +160,9 @@ export const [store, setStore] = createStore<AppStore>({
   documentFullWidth: false,
   activeDocumentProjectId: null,
   coordinatorNotificationDelayMs: 60_000,
+  keepWarmEnabled: false,
+  keepWarmIntervalMinutes: DEFAULT_KEEP_WARM_INTERVAL_MINUTES,
+  keepWarmMaxHours: DEFAULT_KEEP_WARM_MAX_HOURS,
   maxIndependentTasksPerCreator: DEFAULT_INDEPENDENT_TASKS_PER_CREATOR,
   coordinatorControlHintDismissed: false,
   preferUiMode: false,

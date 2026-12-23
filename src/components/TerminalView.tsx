@@ -44,6 +44,7 @@ import { getAgentHookStatus } from '../store/agentHookStatus';
 import { setAgentCanvasTools } from '../store/agents';
 import { markAgentBusy } from '../store/taskStatus';
 import { clearTerminalInputPendingFromQuestion } from '../store/tasks';
+import { forgetKeepWarmPing } from '../store/keep-warm-flight';
 import { isLandedTaskState } from '../store/landing';
 import { taskPortEnv } from '../store/task-ports';
 import { isSoloTaskColumn } from '../store/focused-panel';
@@ -1204,7 +1205,11 @@ export function TerminalView(props: TerminalViewProps) {
       const inDialog = !props.isShell && getAgentHookStatus(agentId)?.state === 'waiting';
       enqueueInput(data, inDialog);
       noteUserTerminalInput(data, inDialog);
-      if (!props.isShell) noteAgentTerminalInput(agentId, data, readScreen);
+      if (!props.isShell) {
+        noteAgentTerminalInput(agentId, data, readScreen);
+        // Terminal reports (focus, mouse, query replies) are not the user's activity.
+        if (hasTerminalUserActivity(data)) forgetKeepWarmPing(agentId);
+      }
       if (!inDialog && props.onPromptDetected) {
         for (const ch of data) {
           if (ch === '\r') {

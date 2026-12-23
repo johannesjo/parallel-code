@@ -180,6 +180,7 @@ import { startFinishRequestWatcher } from './components/finish-request-watcher';
 import { startSuperProductivitySync, startSpOpenListener } from './store/store';
 import { isTaskBackgrounded, startBackgroundTaskWatcher } from './store/background-tasks';
 import { startTurnWatcher } from './store/turn-watcher';
+import { startKeepWarm } from './store/keep-warm';
 import { showPlanTasks, startKanbanAutomation } from './store/kanban';
 import { startPrChecksSubscription } from './store/pr-checks';
 import { startPrBabysitWatcher } from './store/pr-babysit';
@@ -713,6 +714,7 @@ function App() {
     const stopSpOpenListener = startSpOpenListener();
     const stopBackgroundTaskWatcher = startBackgroundTaskWatcher();
     const stopTurnWatcher = startTurnWatcher();
+    const stopKeepWarm = startKeepWarm();
     const stopKanbanAutomation = startKanbanAutomation();
     const stopProjectChatOutbox = startProjectChatOutbox();
     const stopProjectChatReports = startProjectChatReports();
@@ -995,6 +997,7 @@ function App() {
       stopSpOpenListener();
       stopBackgroundTaskWatcher();
       stopTurnWatcher();
+      stopKeepWarm();
       stopKanbanAutomation();
       stopProjectChatOutbox();
       stopProjectChatReports();

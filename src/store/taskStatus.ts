@@ -20,6 +20,7 @@ import { warn as logWarn, info as logInfo, errMessage } from '../lib/log';
 import { adoptTaskBranch } from './task-branch';
 import { forgetCloudTerminal, noteCloudTerminalOutput } from './cloud-session-links';
 import { forgetPrintedPrLink, notePrintedPrLink } from './printed-pr-links';
+import { getTaskKeptWarmAt, isKeepWarmPingInFlight, isKeepWarmTurnAt } from './keep-warm-flight';
 import {
   clearAgentHookStatus,
   formatAgentHookTooltip,
@@ -1137,6 +1138,12 @@ export function markAgentOutput(agentId: string, data: Uint8Array, taskId?: stri
   resetIdleTimer(agentId);
 }
 
+/** When the agent's terminal last printed something other than housekeeping;
+ *  unknown until its terminal is mounted and prints. Reactive. */
+export function getAgentLastOutputAt(agentId: string): number | undefined {
+  return lastOutputAt[agentId];
+}
+
 /** Return the last ~4096 chars of raw PTY output for `agentId`. */
 export function getAgentOutputTail(agentId: string): string {
   return agentStates.get(agentId)?.outputTailBuffer ?? '';
@@ -1257,7 +1264,11 @@ function hasTaskAgentError(taskId: string): boolean {
     // Waiting to be resumed is not a failure, though it shares `exited` with one.
     if (isAgentSuspended(agent)) return false;
     if (agent && isAgentChat(task, id)) return !!agent.chatState?.error;
-    if (agent?.status === 'running') return getAgentHookStatus(id)?.event === 'StopFailure';
+    if (agent?.status === 'running') {
+      const hook = getAgentHookStatus(id);
+      // A failed keep-warm ping is the keep-warm's to handle, not the user's.
+      return hook?.event === 'StopFailure' && !isKeepWarmTurnAt(id, hook.since);
+    }
     if (agent?.status !== 'exited') return false;
     return agent.exitCode !== 0 || agent.signal !== null;
   });
@@ -1271,7 +1282,7 @@ export function isAgentBlockedOnInput(agentId: string): boolean {
 }
 
 /** Hooks run for Claude only when its command is `claude` (main's `isClaudeCommand`). */
-function isClaudeAgent(agentId: string): boolean {
+export function isClaudeAgent(agentId: string): boolean {
   return isClaudeCommand(store.agents?.[agentId]?.def?.command ?? '');
 }
 
@@ -1299,6 +1310,13 @@ function isAgentWorking(agentId: string): boolean {
     return isChatWorking(agent.chatState);
   const hook = getAgentHookStatus(agentId);
   return hook ? isHookWorking(agentId, hook) : !!activeAgents[agentId];
+}
+
+/** A keep-warm ping's turn is no work of the user's: task status, the Board,
+ *  notifications and briefs all read the task as still idle. Its agent alone
+ *  shows the turn, so nothing else is typed into it meanwhile. */
+function isAgentVisiblyWorking(agentId: string): boolean {
+  return isAgentWorking(agentId) && !isKeepWarmPingInFlight(agentId);
 }
 
 /** Between turns with nothing asked of the user, by the same hook-first
@@ -1343,7 +1361,7 @@ export function isTaskTerminalAsking(taskId: string): boolean {
 
 /** Working agents can coexist with a question or review in another pane. */
 export function isTaskWorking(taskId: string): boolean {
-  return hasRunningAgentActivity(taskId, isAgentWorking);
+  return hasRunningAgentActivity(taskId, isAgentVisiblyWorking);
 }
 
 export function getTaskAttentionState(taskId: string): TaskAttentionState {
@@ -1386,6 +1404,14 @@ export function isTaskTerminalBusy(taskId: string): boolean {
 
 /** Attention is an aggregate; name the pane supplying its activity evidence. */
 export function getTaskActivityTooltip(taskId: string): string {
+  const keptWarmAt = getTaskKeptWarmAt(taskId);
+  const evidence = taskActivityEvidence(taskId);
+  if (keptWarmAt === undefined) return evidence;
+  const at = new Date(keptWarmAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return `${evidence}\nPrompt cache kept warm ${at}`;
+}
+
+function taskActivityEvidence(taskId: string): string {
   const task = store.tasks[taskId];
   if (!task) return 'Activity evidence unavailable';
   const ids = task.agentIds;
@@ -1442,7 +1468,7 @@ export function getTaskDotStatus(taskId: string): TaskDotStatus {
 
   // Shell panes are deliberately excluded: `busy` reads as "the agent is doing
   // something", which a terminal running a dev server is not.
-  if (hasRunningAgentActivity(taskId, isAgentWorking)) return 'busy';
+  if (hasRunningAgentActivity(taskId, isAgentVisiblyWorking)) return 'busy';
 
   if (task.needsReview) return 'review';
 

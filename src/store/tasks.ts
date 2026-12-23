@@ -99,6 +99,7 @@ import {
 import { isLandedTaskState } from './landing';
 import { cleanPasteText } from '../lib/paste-text';
 import { forgetAgentPublication } from './reasoning-activity';
+import { forgetKeepWarmPing } from './keep-warm-flight';
 import { armSpCompletion, fireSpCompletion, onTaskRenamed } from './superProductivity';
 import { armLibraryOutcome, fireLibrarySnapshot } from './library';
 import { memoryForFirstPrompt } from './memory';
@@ -1039,11 +1040,15 @@ export async function sendPrompt(
     appPrompt?: boolean;
     /** Images attached in the chat composer; terminal agents take text only. */
     images?: ChatImage[];
+    /** A keep-warm ping (`keep-warm.ts`): no prompt history, no input time,
+     *  nothing that would make the task look used. Terminal agents only. */
+    keepWarm?: boolean;
   } = {},
 ): Promise<void> {
   options.signal?.throwIfAborted();
   const task = store.tasks[taskId];
   assertTaskCanReceiveInput(taskId, agentId);
+  if (!options.keepWarm) forgetKeepWarmPing(agentId);
   const promptedAgentIds = task?.promptedAgentIds ?? [];
   const hasPromptedAgent = promptedAgentIds.includes(agentId);
   const isQueuedInitialPrompt =
@@ -1098,11 +1103,11 @@ export async function sendPrompt(
   // MCP server instructions are not always surfaced by the CLI. Include the
   // canvas contract with the first explicit mention of a session, including resumes.
   // Check availability after waiting for startup to finish.
-  const withGuidance = !options.appPrompt && canvasGuidanceDue(agentId, text);
+  const withGuidance = !options.appPrompt && !options.keepWarm && canvasGuidanceDue(agentId, text);
   // The session the guidance is written to; a restart mid-send spawns one that never saw it.
   const guidedGeneration = store.agents[agentId]?.generation;
   if (withGuidance) effectiveText += `\n\n---\n${CANVAS_INSTRUCTIONS}`;
-  setTaskLastInputAt(taskId);
+  if (!options.keepWarm) setTaskLastInputAt(taskId);
   if (options.assertDocumentTarget) {
     const result = await invoke<boolean | { pasteError: string }>(IPC.WriteToAgent, {
       taskId,
@@ -1119,6 +1124,7 @@ export async function sendPrompt(
     await submitToAgent(taskId, agentId, effectiveText, options);
   }
   markAgentBusy(agentId);
+  if (options.keepWarm) return;
   // Whoever sends Project chat a message answers, or moves past, the decision it
   // flagged; only once delivered, so a failed send keeps the card.
   clearProjectChatDecision(taskId);
