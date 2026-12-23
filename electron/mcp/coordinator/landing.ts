@@ -88,15 +88,17 @@ async function nestedWorkNote(worktreePath: string): Promise<string> {
   const notes: string[] = [];
   if (holding.length > 0)
     notes.push(
-      `Its worktree has commits or stashes in ${named(holding)}. Save them elsewhere, and call ` +
-        'land_self again.',
+      `Its worktree has commits or stashes in ${named(holding)} that are not pushed. If they are ` +
+        'yours and you may push there, commit what is stashed, push the commits and call ' +
+        'land_self again. If only you made a repository and nobody needs it, delete it instead. ' +
+        'Otherwise leave it as it is and end your turn: the user decides about it.',
     );
   if (unchecked.length > 0)
     notes.push(
       `Its worktree has repositories that could not be checked for commits: ${named(unchecked)}. ` +
-        'Look into them: save what you committed there elsewhere, delete them if nobody else has ' +
-        'work in them, and call land_self again. If you are not sure about one, leave it as it ' +
-        'is and end your turn: the user decides about it.',
+        'Look into them: push what you committed there if you may, delete them if nobody else ' +
+        'has work in them, and call land_self again. If you are not sure about one, leave it as ' +
+        'it is and end your turn: the user decides about it.',
     );
   return notes.join(' ');
 }

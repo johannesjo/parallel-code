@@ -243,6 +243,32 @@ it('deletes no worktree while a repository inside it has commits of its own', as
   expect(cleanup).toHaveBeenCalledOnce();
 });
 
+it('tells a sub-task how to land with work in a repository inside its worktree', async () => {
+  const { root, child, cleanup, landing } = fixture();
+  commit(child, 'work.txt', FIRST);
+  const lib = nestedRepo(root, child);
+  writeFileSync(join(lib, 'lib.txt'), 'stashed\n');
+  git(lib, 'stash', 'push', '-q');
+  const land = () => landing.landSelfUnchecked('child-1', PASSED, EPOCH);
+
+  await expect(land()).rejects.toThrow(
+    /in tmp\/lib that are not pushed\. .* you may push there, commit what is stashed, .* leave it/,
+  );
+  expect(cleanup).not.toHaveBeenCalled();
+
+  git(lib, 'stash', 'pop', '-q');
+  git(lib, 'commit', '-qam', 'stashed');
+  const remote = join(root, '.git/remote.git');
+  git(root, 'init', '-q', '--bare', remote);
+  git(lib, 'push', '-q', remote, 'main');
+  // A push to a remote without a name leaves no trace.
+  await expect(land()).rejects.toThrow('tmp/lib');
+  git(lib, 'remote', 'add', 'origin', remote);
+  git(lib, 'push', '-q', 'origin', 'main');
+  await land();
+  expect(cleanup).toHaveBeenCalledOnce();
+});
+
 it.skipIf(noDocker)('has a Docker sub-task delete a repository nobody can check', async () => {
   const { root, child, cleanup, landing } = fixture();
   commit(child, 'work.txt', FIRST);
