@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { seenPromptMenu, type AgentPromptPeek } from '../shared/prompt-menu.js';
 import { IPC } from './channels.js';
 import { registerAttentionHandlers } from './register-attention.js';
 import { getAgentPromptSnapshot, writeToAgent } from './pty.js';
@@ -56,4 +57,46 @@ it('answers a choice whose detail fills most of the screen', () => {
   showFolder(long);
   expect(answer({ ...SEEN, details: [long, ''] })).toBe(true);
   expect(() => answer({ ...SEEN, details: ['x'.repeat(50_000), ''] })).toThrow('details must be');
+});
+
+/** Shows a dialog and returns what the renderer reads of it. */
+function show(body: string[], choices: string[]) {
+  const options = choices.map((text, i) => ` ${i === 0 ? '❯' : ' '} ${i + 1}. ${text}`);
+  vi.mocked(getAgentPromptSnapshot).mockReturnValue({
+    text: ['─'.repeat(40), ...body.map((row) => ` ${row}`), ...options].join('\n'),
+  } as ReturnType<typeof getAgentPromptSnapshot>);
+  const peek = handlers.get(IPC.PeekAgentPrompt)?.({}, { agentId: 'agent' }) as AgentPromptPeek;
+  if (!peek.menu) throw new Error('no dialog on screen');
+  return peek.menu;
+}
+
+const rows = (count: number, text = 'line') =>
+  Array.from({ length: count }, (_, i) => `${text} ${i + 1}`);
+
+it.each([14, 200])('answers a dialog whose body has %i lines', (count) => {
+  const menu = show(rows(count), ['Yes', 'No']);
+  expect(menu.body).toHaveLength(count);
+  expect(menu.cut).toBeUndefined();
+
+  expect(answer({ ...SEEN, ...seenPromptMenu(menu) })).toBe(true);
+  expect(writeToAgent).toHaveBeenCalledExactlyOnceWith('agent', '1');
+});
+
+it('answers a dialog with more than 12 choices', () => {
+  const menu = show(['Which model?'], rows(14, 'Model'));
+
+  expect(answer({ ...SEEN, ...seenPromptMenu(menu), n: 3 })).toBe(true);
+  expect(writeToAgent).toHaveBeenCalledExactlyOnceWith('agent', '3');
+});
+
+it.each([
+  ['a body with too many lines', { body: rows(501) }, 'body'],
+  ['too many labels', { labels: rows(501) }, 'labels'],
+  ['too many details', { details: rows(501) }, 'details'],
+  ['a body line that is too long', { body: ['x'.repeat(2001)] }, 'body'],
+  ['a label that is too long', { labels: ['x'.repeat(2001)] }, 'labels'],
+  ['a line that is no string', { body: [1] }, 'body'],
+])('rejects %s', (_case, seen, name) => {
+  expect(() => answer({ ...SEEN, ...seen })).toThrow(`${name} must be`);
+  expect(writeToAgent).not.toHaveBeenCalled();
 });

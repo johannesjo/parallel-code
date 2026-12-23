@@ -4,7 +4,12 @@ import { answerAgentPrompt, peekAgentPrompt } from './prompt-answer.js';
 import { getAgentInputBlocker, getAgentPromptSnapshot, writeToAgent } from './pty.js';
 import { assertInt, assertString } from './validate.js';
 
-const MAX_LINES = 12;
+/**
+ * Bounds on what the renderer says it saw of a dialog. Each body line and each label is one
+ * row of the agent's screen, so a list is at most as long as the terminal is high and a line
+ * as long as it is wide. Both leave room for a small font on a large monitor.
+ */
+const MAX_LINES = 500;
 const MAX_LINE_CHARS = 2000;
 /** A choice's detail is many rows joined, up to a screen of them. */
 const MAX_DETAIL_CHARS = 20_000;
@@ -23,7 +28,9 @@ function assertLines(
     value.length > MAX_LINES ||
     !value.every((line) => typeof line === 'string' && line.length <= maxChars)
   )
-    throw new Error(`${name} must be a short list of strings`);
+    throw new Error(
+      `${name} must be at most ${MAX_LINES} strings of at most ${maxChars} characters`,
+    );
 }
 
 /** Shows the Needs-you count on the dock (macOS), launcher (Linux) or taskbar (Windows). */
