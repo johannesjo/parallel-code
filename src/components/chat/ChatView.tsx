@@ -9,7 +9,7 @@ import type { ChatThread } from './ActivityGroup';
 import { ChatScroll } from './ChatScroll';
 import { Composer, type ChatHistoryEntry } from './Composer';
 import { ChatStatus } from './Progress';
-import { createComposer } from './composer-state';
+import { createComposer, type HostQueue } from './composer-state';
 import { composerMemoryFor } from './composer-memory';
 import { containSelection } from './contain-selection';
 import { enableCopyOnSelect } from './copy-on-select';
@@ -49,6 +49,8 @@ export interface ChatProps {
   /** The user sent a prompt or command, which may still wait in the queue before `onSend`. */
   onSubmit?: () => void;
   onSend: (text: string, images: ChatImage[]) => Promise<void>;
+  /** Set where messages wait with the host rather than in the composer. */
+  hostQueue?: HostQueue;
   /** Runs a `!` draft as a shell command; omitted where the agent cannot record one. */
   onShell?: (command: string) => Promise<void>;
   /** Answers `/btw` questions in a side panel; omitted where the agent cannot. */
@@ -141,6 +143,13 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
     on(
       () => composer.queue().length,
       (length, previous) => previous !== undefined && length > previous && toLatest?.(),
+    ),
+  );
+  // One for the host's queue may show in neither place until the agent has it.
+  createEffect(
+    on(
+      () => !!chat.hostQueue && composer.sending(),
+      (handing) => handing && toLatest?.(),
     ),
   );
   // Reloaded commands are never running, so only one the user starts scrolls the log.
@@ -275,6 +284,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
           draft={chat.draft}
           disabled={chat.disabled}
           active={chat.active}
+          hostQueue={chat.hostQueue}
           onDraft={chat.onDraft}
           onRespond={chat.onRespond}
           onEnableReplies={chat.onEnableReplies}

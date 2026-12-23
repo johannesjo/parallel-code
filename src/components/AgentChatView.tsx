@@ -6,6 +6,7 @@ import {
 } from '../../electron/shared/chat-patch';
 import { frontDeskFor } from '../store/project-chat-models';
 import { effortInArgs, modelInArgs } from '../lib/agent-args';
+import { projectChatInvitation } from '../lib/project-chat';
 import { isAskCodeEffort, isChatModelId } from '../../electron/shared/ask-code-models';
 import { isHiddenAgentTaskId, isKanbanAgentTaskId } from '../documents/task-id';
 import { editAsDocument } from '../documents/store';
@@ -64,20 +65,17 @@ import './AgentChatView.css';
 // Reopening a pane reattaches to its agent, including a first prompt still in flight.
 const initialPromptReceipts = new Map<string, Promise<void>>();
 
-// Project chat plans and delegates rather than editing code itself, so the
-// generic "describe a change" invitation would point people the wrong way.
 function projectChatWelcome(task: Task) {
   if (!isKanbanAgentTaskId(task.id)) return undefined;
   const count = agentThreads(task.id).length;
-  const title = task.name ? `What’s next for ${task.name}?` : 'What should this project do next?';
+  const invitation = projectChatInvitation(task.name);
   if (count)
     return {
-      title,
+      title: invitation.title,
       text: `I’m following ${count} open ${count === 1 ? 'task' : 'tasks'}. Ask for an update, add a follow-up or describe a new goal.`,
     };
   return {
-    title,
-    text: 'Ask a question, plan a goal on the board or describe several tasks in one message.',
+    ...invitation,
     action: {
       label: 'Set up this project',
       // Not "until you confirm it": where created tasks start at once, a reply is a go-ahead too.

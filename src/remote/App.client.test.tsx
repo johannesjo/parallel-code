@@ -6,9 +6,9 @@ import type { RemoteAgent } from '../../electron/remote/protocol';
 
 // The task screen's terminal is beside the point here: only how it was asked to open.
 vi.mock('./ChatDetail', () => ({
-  ChatDetail: (props: { agentId: string; onNeedsPairing: () => void }) => (
+  ChatDetail: (props: { agentId: string; projectChat?: string; onNeedsPairing: () => void }) => (
     <button class="stub-chat" onClick={() => props.onNeedsPairing()}>
-      {props.agentId}
+      {props.projectChat ? `Project chat of ${props.projectChat}` : props.agentId}
     </button>
   ),
 }));
@@ -246,4 +246,33 @@ describe('Finish from a board card', () => {
     [...host.querySelectorAll('button')].find((b) => b.textContent === 'Close')?.click();
     expect(host.querySelector('.stub-detail')?.textContent).toBe('close');
   });
+});
+
+it('opens Project chat as the conversation it is, and follows it to its terminal', async () => {
+  vi.useRealTimers();
+  localStorage.setItem('parallel-code-paired-token', 'remembered');
+  mount();
+  const chat: RemoteAgent = {
+    agentId: 'planner',
+    taskId: 'kanban-agent-p1',
+    taskName: 'Project chat',
+    status: 'running',
+    exitCode: null,
+    lastLine: 'The docs go first.',
+    attention: 'idle',
+    kind: 'chat',
+    projectChat: 'p1',
+  };
+  const list = (agent: RemoteAgent) =>
+    Socket.current.onmessage?.({ data: JSON.stringify({ type: 'agents', list: [agent] }) });
+  list(chat);
+  expect(host.querySelector('.agent-preview')?.textContent).toBe('The docs go first.');
+  host.querySelector<HTMLButtonElement>('.agent-card-title')?.click();
+  // The chat screen loads on first use.
+  await vi.waitFor(() =>
+    expect(host.querySelector('.stub-chat')?.textContent).toBe('Project chat of p1'),
+  );
+  list({ ...chat, kind: undefined });
+  expect(host.querySelector('.stub-chat')).toBeNull();
+  expect(host.querySelector('.stub-detail')).not.toBeNull();
 });

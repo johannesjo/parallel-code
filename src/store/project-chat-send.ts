@@ -6,7 +6,8 @@
 // out per turn, oldest first: sending marks the agent busy, so the next waits
 // for that turn to end.
 
-import { createSignal } from 'solid-js';
+import { batch, createSignal } from 'solid-js';
+import type { AgentChatState } from '../../electron/shared/agent-chat-types';
 import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import type { RemoteProjectChatSendResult } from '../../electron/remote/protocol';
 import { taskAgentOpensSessionPicker } from '../lib/agent-args';
@@ -22,7 +23,7 @@ import {
 } from '../lib/project-chat-outbox';
 import { projectSetupText } from '../lib/project-setup';
 import { projectChatSettingOn } from '../lib/project-chat';
-import { isAgentChat } from './agent-chat';
+import { isAgentChat, leadChatState } from './agent-chat';
 import { isAgentSuspended } from './agent-suspend';
 import { setStore, store } from './core';
 import { composerInputBlocker } from './delegation';
@@ -75,6 +76,16 @@ export function holdProjectChatOutbox(projectId: string): () => void {
   return () => held.delete(projectId);
 }
 
+// Per project: the chat error the user wrote past from a phone. An error holds what
+// the app sends on its own until the user sends a message by hand. From a phone that
+// message goes through the outbox too, so the error must not hold it there.
+const writtenPast = new Map<string, string>();
+
+/** Tells an error from the same words after a later turn. */
+function chatErrorId(state: AgentChatState): string | undefined {
+  return state.error && `${state.startedAt} ${state.error}`;
+}
+
 /** Why Project chat cannot take an automatic message now, or null when it can. */
 export function projectChatBlocker(projectId: string, now = Date.now()): string | null {
   if (!projectChatRendered(projectId)) return 'Project chat is not open';
@@ -91,7 +102,8 @@ export function projectChatBlocker(projectId: string, now = Date.now()): string 
     if (!state || state.status === 'starting') return 'Project chat is starting';
     if (state.status === 'closed') return 'Project chat is disconnected';
     if (state.requests.length) return 'Project chat is waiting for an answer';
-    if (state.error) return 'Project chat needs attention after an error';
+    if (state.error && writtenPast.get(projectId) !== chatErrorId(state))
+      return 'Project chat needs attention after an error';
   } else {
     // A terminal resume without a known session can open a picker.
     if (
@@ -115,6 +127,8 @@ export function projectChatBlocker(projectId: string, now = Date.now()): string 
 // Per project: the item a send is writing now, and when a failed send may retry.
 const delivering = new Map<string, string>();
 const retryAt = new Map<string, number>();
+// Per project: the item being written that went out as it arrived, so it never waited.
+const straightOut = new Map<string, string>();
 
 function projectIndex(projectId: string): number {
   return store.projects.findIndex((p) => p.id === projectId);
@@ -226,7 +240,10 @@ function flushProject(projectId: string): void {
         error: errMessage(err),
       });
     })
-    .finally(() => delivering.delete(projectId));
+    .finally(() => {
+      delivering.delete(projectId);
+      straightOut.delete(projectId);
+    });
 }
 
 /** Why nothing more can join a project's outbox: it holds as much as it keeps. */
@@ -255,8 +272,12 @@ export function sendToProjectChat(
   } as ProjectChatOutboxItem;
   const outbox = addToOutbox(projectChatOutbox(projectId), queued, delivering.get(projectId));
   if (!outbox) return 'full';
-  setOutbox(projectId, outbox);
-  flushProject(projectId);
+  // One update, so phones never see an item that goes straight out as waiting.
+  batch(() => {
+    setOutbox(projectId, outbox);
+    flushProject(projectId);
+    if (delivering.get(projectId) === queued.id) straightOut.set(projectId, queued.id);
+  });
   // Being written now only when it is all that is left: anything else in the
   // outbox is older (or the batch it joined) and goes first.
   const sending = delivering.get(projectId);
@@ -271,18 +292,51 @@ const PHONE_REASONS: Record<string, string> = {
   'Your draft in the task prompt is unsent':
     'A draft waits unsent in Project chat’s prompt box on your computer.',
   'Unsent input in the task terminal': 'Unsent input waits in Project chat’s terminal.',
+  'Waiting for you to stop typing': 'You typed in Project chat on your computer a moment ago.',
   'A prefilled prompt is unsent': 'A prefilled prompt waits unsent in Project chat’s prompt box.',
   'Waiting for the task prompt to send first': 'Another message waits to go to Project chat first.',
+  'Project chat needs attention after an error':
+    'Project chat stopped on an error. Send it a message to go on.',
 };
+
+/** Why the outbox waits, as a phone puts it; undefined when it is about to send. */
+function phoneWaitReason(projectId: string): string | undefined {
+  const blocker = projectChatBlocker(projectId);
+  if (blocker) return PHONE_REASONS[blocker] ?? `${blocker}.`;
+  return outboxWaitsForDecision(projectId) ? 'Project chat is waiting for an answer.' : undefined;
+}
+
+/** What waits in the outbox and why, for the phones that list Project chat. */
+export function projectChatWaitForPhones(projectId: string): {
+  waiting?: number;
+  waitReason?: string;
+} {
+  const writing = straightOut.get(projectId);
+  const waiting = projectChatOutbox(projectId).filter((item) => item.id !== writing).length;
+  if (!waiting) return {};
+  const waitReason = phoneWaitReason(projectId);
+  return { waiting, ...(waitReason && { waitReason }) };
+}
+
+const OLDER_FIRST = 'Older messages go to Project chat first.';
 
 /**
  * Hands the user's message from a paired phone to Project chat, by the same
  * rules as everything else the app sends it, and says why it waits if it does.
+ * With `onlyNow` it throws that reason instead of keeping the message.
  */
 export function sendToProjectChatFromPhone(
   projectId: string,
   text: string,
+  { onlyNow = false }: { onlyNow?: boolean } = {},
 ): RemoteProjectChatSendResult {
+  const task = store.tasks[kanbanAgentTaskId(projectId)];
+  const state = task && leadChatState(task);
+  const error = state && chatErrorId(state);
+  // Even when the message is refused below: what waits ahead of it must get through.
+  if (error) writtenPast.set(projectId, error);
+  if (onlyNow && (projectChatOutbox(projectId).length || projectChatBlocker(projectId)))
+    throw new Error(`Not sent. ${phoneWaitReason(projectId) ?? OLDER_FIRST}`);
   const outcome = sendToProjectChat(projectId, { kind: 'phone', text });
   if (!outcome) throw new Error('Project not found');
   if (outcome === 'full')
@@ -290,13 +344,7 @@ export function sendToProjectChatFromPhone(
       `${PROJECT_CHAT_OUTBOX_LIMITS.items} messages already wait for Project chat on your computer. Send this once some have gone.`,
     );
   if (outcome === 'sending') return { status: 'sending' };
-  const blocker = projectChatBlocker(projectId);
-  return {
-    status: 'waiting',
-    reason: blocker
-      ? (PHONE_REASONS[blocker] ?? `${blocker}.`)
-      : 'Older messages go to Project chat first.',
-  };
+  return { status: 'waiting', reason: phoneWaitReason(projectId) ?? OLDER_FIRST };
 }
 
 /** Sends what waits whenever Project chat can take it. Returns the stop function. */
@@ -312,6 +360,8 @@ export function startProjectChatOutbox(): () => void {
 export function resetProjectChatSendState(): void {
   delivering.clear();
   retryAt.clear();
+  straightOut.clear();
+  writtenPast.clear();
   held.clear();
   setRendered(new Map());
 }

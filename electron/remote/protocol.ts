@@ -49,10 +49,23 @@ export interface RemoteAgent {
   projectChat?: string;
   /** Messages waiting in Project chat's outbox until it can take them. */
   waiting?: number;
+  /** Why they wait, in words for someone away from the computer. */
+  waitReason?: string;
 }
 
 /** The longest message a phone sends to Project chat, as its message box allows. */
 export const MAX_PROJECT_CHAT_MESSAGE_CHARS = 4000;
+
+/** A paired phone's message for a project's Project chat, as the renderer gets it. */
+export interface RemoteProjectChatMessage {
+  projectId: string;
+  text: string;
+  /**
+   * Refuse it, saying why, where it would have to wait. For a phone that cannot
+   * show what waits: it keeps the text and its user decides.
+   */
+  onlyNow?: boolean;
+}
 
 /** What became of a message a paired phone sent to Project chat. */
 export interface RemoteProjectChatSendResult {
@@ -198,6 +211,7 @@ export type RemoteTaskContext = Pick<
   lane?: RemoteBoardLane;
   pr?: RemoteTaskPr;
   waiting?: number;
+  waitReason?: string;
 };
 
 /** Conversation actions a paired phone may take on a running chat. */

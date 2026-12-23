@@ -15,6 +15,15 @@ import type { MarkupShape } from '../../lib/image-markup';
 import { markupFor, notesText, renderMarkup } from '../../lib/marked-image';
 import { sideQuestion } from './SideQuestions';
 
+/** A queue the host keeps for the agent, as the desktop does for Project chat. */
+export interface HostQueue {
+  /** Takes a message at any time, also mid-turn or while the chat is stopped, and tells
+   *  whether the agent gets it now or it waits there. Used instead of `onSend`. */
+  add: (text: string, images: ChatImage[]) => Promise<'sending' | 'waiting'>;
+  /** What waits there and why; empty when nothing does. */
+  waiting: string;
+}
+
 export interface ComposerInput {
   state: AgentChatState;
   draft: string;
@@ -23,6 +32,8 @@ export interface ComposerInput {
   /** The user sent a prompt or command, which may still wait in the queue before `onSend`. */
   onSubmit?: () => void;
   onSend: (text: string, images: ChatImage[]) => Promise<void>;
+  /** Set where messages wait with the host rather than in this composer. */
+  hostQueue?: HostQueue;
   /** Runs a `!` command; without it, a message starting with `!` goes to the agent. */
   onShell?: (command: string) => Promise<void>;
   /** Asks a `/btw` question beside the conversation; without it, `/btw` goes to the agent. */
@@ -62,21 +73,53 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
     pending,
     setPending,
   } = memory;
+  // The host takes a message whatever the agent is doing, so there only a failed one
+  // waits for the user.
+  const pauseQueue = () => !props.hostQueue && setQueuePaused(true);
   // Reopening a conversation requires an explicit retry of anything still waiting.
-  if (queue().length) setQueuePaused(true);
+  if (queue().length) pauseQueue();
   const [readingImages, setReadingImages] = createSignal(false);
   const [stopping, setStopping] = createSignal(false);
   const [error, setError] = createSignal('');
   // A phone can acknowledge a send before publishing the next turn's frame.
   // Remember which ready turn we used so another message waits for a fresh one.
-  const willQueue = () =>
+  const turnTaken = () =>
     props.state.status === 'working' ||
     (props.state.status === 'ready' && (sending() || sentFromTurn() === props.state.startedAt));
+  // With a host's queue, this one only keeps the order while a message is on its way there.
+  const willQueue = () => (props.hostQueue ? sending() : turnTaken());
+  const canTransmit = () =>
+    !willQueue() &&
+    !stopping() &&
+    !props.disabled &&
+    (!!props.hostQueue || props.state.status === 'ready');
   let disposed = false;
   onCleanup(() => (disposed = true));
 
   const dequeue = (sent: QueuedMessage) =>
     setQueue((entries) => entries.filter((entry) => entry !== sent));
+
+  /** Hands a message to the host's queue. The log shows it as sending only while it is on
+   *  its way to the agent; an earlier message still on its way keeps that place. */
+  async function handOver(host: HostQueue, text: string, attached: ChatImage[]) {
+    const turn = props.state.startedAt;
+    const copy: PendingMessage = { text, images: attached, after: userCount() };
+    const show = () => setPending((shown) => shown ?? copy);
+    const drop = () => setPending((shown) => (shown === copy ? undefined : shown));
+    // At once where nothing in sight makes it wait.
+    if (props.state.status === 'ready' && !props.state.backgroundTasks && !host.waiting) show();
+    try {
+      if ((await host.add(text, attached)) === 'waiting') drop();
+      else
+        batch(() => {
+          setSentFromTurn(turn);
+          show();
+        });
+    } catch (err) {
+      drop();
+      throw err;
+    }
+  }
 
   /** Delivers one message. A queued one leaves the queue in the same update that
    *  frees the composer, so the queue never sees it as still waiting. */
@@ -85,9 +128,10 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
     attached: ChatImage[],
     from: { queued?: QueuedMessage; shown?: PendingMessage } = {},
   ) {
-    if (willQueue() || stopping() || props.disabled || props.state.status !== 'ready') return false;
+    if (!canTransmit()) return false;
+    const host = props.hostQueue;
     batch(() => {
-      setSentFromTurn(props.state.startedAt);
+      if (!host) setSentFromTurn(props.state.startedAt);
       setSending(true);
       setError('');
       if (from.shown) setPending(from.shown);
@@ -95,21 +139,31 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
     try {
       const command = props.onShell && shellCommand(text);
       if (command) await props.onShell?.(command);
+      else if (host) await handOver(host, text, attached);
       else await props.onSend(text, attached);
       batch(() => {
         if (from.queued) dequeue(from.queued);
         setSending(false);
       });
+      // With the view gone nothing below watches the queue; the host still takes the rest.
+      if (host && disposed) sendNext();
       return true;
     } catch (err) {
       batch(() => {
         if (!disposed) setError(String(err));
         setQueuePaused(true);
-        setSentFromTurn(null);
+        if (!host) setSentFromTurn(null);
         setSending(false);
       });
       return false;
     }
+  }
+
+  /** Sends the oldest queued message, unless something holds the queue. */
+  function sendNext() {
+    const next = queue()[0];
+    if (!next || queuePaused() || !canTransmit()) return;
+    void untrack(() => transmit(next.text, next.images, { queued: next }));
   }
 
   const composedText = (text: string, referenced = files(), attached = images()) =>
@@ -149,7 +203,7 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
     !props.disabled &&
     !readingImages() &&
     !stopping() &&
-    (props.state.status === 'working' || props.state.status === 'ready');
+    (!!props.hostQueue || props.state.status === 'working' || props.state.status === 'ready');
 
   async function send(text = props.draft) {
     if (!canSubmit()) return;
@@ -184,10 +238,14 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
     // seconds; the composer empties now and the message shows as sending meanwhile.
     clearSent(text, attached, referenced);
     // A command shows up in the log as soon as it starts; nothing to stand in for it.
-    const shown = shell ? undefined : { text: message, images: attached, after: userCount() };
+    // With a host's queue, `handOver` tells whether the message goes at all.
+    const shown =
+      shell || props.hostQueue
+        ? undefined
+        : { text: message, images: attached, after: userCount() };
     if (await transmit(message, attached, { shown })) return;
     batch(() => {
-      setPending(undefined);
+      if (shown) setPending(undefined);
       // Keep the rejected text and its attachments together, even if the user
       // has already started composing or queuing the next message.
       if (
@@ -212,7 +270,7 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
   // the turn is over in case the agent never echoes it.
   createEffect(() => {
     const sent = pending();
-    if (sent && !sending() && (userCount() > sent.after || !willQueue())) setPending(undefined);
+    if (sent && !sending() && (userCount() > sent.after || !turnTaken())) setPending(undefined);
   });
   // A memo: the view scrolls to the latest message whenever this changes, and the
   // item count it reads changes on every streamed frame.
@@ -221,31 +279,21 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
     return sent && userCount() <= sent.after ? sent : undefined;
   });
 
-  // Send the next queued follow-up once the agent is idle and nothing needs the user.
+  // The turn a message was sent from is over once the chat leaves it.
   createEffect(() => {
-    if (props.state.status !== 'ready') {
-      setSentFromTurn(null);
-      return;
-    }
-    const next = queue()[0];
-    if (
-      !next ||
-      willQueue() ||
-      props.state.requests.length ||
-      props.state.error ||
-      props.disabled ||
-      queuePaused() ||
-      stopping()
-    )
-      return;
-    void untrack(() => transmit(next.text, next.images, { queued: next }));
+    if (props.state.status !== 'ready') setSentFromTurn(null);
+  });
+
+  // Send the next queued follow-up once the agent is idle and nothing needs the user;
+  // a host's queue waits for that itself.
+  createEffect(() => {
+    if (props.hostQueue || !(props.state.requests.length || props.state.error)) sendNext();
   });
 
   // A reconnect replaces the agent process; queued work waits for an explicit retry.
   createEffect(() => {
     const status = props.state.status;
-    if ((status === 'closed' || status === 'starting') && untrack(queue).length)
-      setQueuePaused(true);
+    if ((status === 'closed' || status === 'starting') && untrack(queue).length) pauseQueue();
   });
 
   function retryQueue() {
@@ -265,7 +313,7 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
     if (interruptAndSend) props.onSubmit?.();
     batch(() => {
       setStopping(true);
-      setQueuePaused(true);
+      pauseQueue();
       setError('');
     });
     try {
@@ -363,6 +411,8 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
     readingImages,
     sending,
     canSubmit,
+    canTransmit,
+    turnTaken,
     willQueue,
     stopping,
     error,

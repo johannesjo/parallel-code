@@ -354,6 +354,10 @@ textarea.mobile-input {
 .mobile-group {
   margin-top: 18px;
 }
+/* The search field follows it; without one it ends the list. */
+.mobile-project-chats + .mobile-search-field {
+  margin-top: 18px;
+}
 .mobile-group h2 {
   display: flex;
   align-items: center;

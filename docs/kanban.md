@@ -333,8 +333,10 @@ then is left out.
 - Nothing is typed into Project chat while it works, asks something, shows a
   session picker, or while its prompt box holds a draft or a prefilled prompt.
   Its pane also has to be mounted, on Plan or kept running (below). Native
-  chats use the session's readiness signal. Attachments, queued replies and
-  unresolved chat errors hold delivery too. Terminals wait for output first.
+  chats use the session's readiness signal. Attachments and queued replies hold
+  delivery too, and so does a turn that ended in an error, such as a reached
+  usage limit, until you send a message, here or from your phone. Terminals wait
+  for output first.
   Routine reports waiting for automatic delivery start collapsed. Until ready,
   what the app sends waits in an outbox, listed above the prompt box with
   **Discard**, and goes out oldest first, one per turn. Task reports and a
@@ -496,11 +498,13 @@ appears while the note is written.
 ### Project chat on the phone
 
 A paired phone lists, above its tasks, each Project chat in use (messaged
-within the last day, with messages waiting, or asking you something) and can
-send it messages, which go to Project chat by the same rules as task reports and scheduled
-prompts: never over an unsent draft, after its current turn, and
+within the last day, with messages waiting, or asking you something) and shows
+its conversation, or its terminal where it runs in the terminal view. Messages
+from the phone go to Project chat by the same rules as task reports and
+scheduled prompts: never over an unsent draft, after its current turn, and
 kept in its outbox while it is not running, where the desktop lists them as
-"From your phone". See [phone.md](phone.md#project-chat).
+"From your phone". The phone says how many wait and why. See
+[phone.md](phone.md#project-chat).
 
 ### Schedules Project chat proposes
 

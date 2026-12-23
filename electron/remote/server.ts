@@ -50,6 +50,7 @@ import {
   type RemoteCloseResult,
   type RemoteCloudHandoff,
   type RemoteMergeReadiness,
+  type RemoteProjectChatMessage,
   type RemoteProjectChatSendResult,
   type RemoteTaskDiff,
   type RemoteTaskFile,
@@ -560,6 +561,8 @@ export function withProjectChats(
       taskId,
       status: session?.status ?? 'exited',
       exitCode: session?.exitCode ?? null,
+      // A native chat has no terminal to stream, so the phone opens the conversation.
+      ...(session?.kind && { kind: session.kind }),
       ...(session?.suspended && { suspended: true }),
       projectChat: projectId,
     });
@@ -1420,10 +1423,9 @@ export function startRemoteServer(opts: {
   /** The Project chat tasks the desktop describes, pinned above the tasks on phones. */
   getProjectChatTaskIds?: () => string[];
   /** Hand a paired phone's message to a project's Project chat (renderer-backed). */
-  sendToProjectChatFromMobile?: (req: {
-    projectId: string;
-    text: string;
-  }) => Promise<RemoteProjectChatSendResult>;
+  sendToProjectChatFromMobile?: (
+    req: RemoteProjectChatMessage,
+  ) => Promise<RemoteProjectChatSendResult>;
   /** The desktop's built-in chats; without it phones only see terminals. */
   chats?: RemoteChatSource;
   /** Ping interval for dropping silent sockets; tests shorten it. */
@@ -2720,6 +2722,25 @@ export function startRemoteServer(opts: {
   const SOCKET_BACKLOG_BYTES = 1024 * 1024;
   const MAX_AGENT_SUBSCRIPTIONS = 256;
 
+  /** The project whose Project chat runs as this chat, if any. */
+  function projectOfChat(agentId: string): string | undefined {
+    const chat = opts.chats?.list().find((candidate) => candidate.agentId === agentId);
+    return chat && projectOfProjectChat(chat.taskId);
+  }
+
+  /**
+   * A message sent to Project chat like one to any other chat, as the Android app
+   * does, follows the desktop's rules for it all the same. That app shows nothing
+   * of what waits, so a message that would have to wait is refused with the reason.
+   */
+  async function sendChatToProjectChat(projectId: string, value: unknown): Promise<void> {
+    const send = opts.sendToProjectChatFromMobile;
+    if (!send) throw new Error('Project chat unavailable');
+    const text = projectChatMessage(value);
+    if (typeof text !== 'string') throw new Error(text.error);
+    await send({ projectId, text, onlyNow: true });
+  }
+
   /**
    * Stream an agent's terminal to a phone, starting from its rendered snapshot.
    * Also runs again when the agent's PTY respawns under the same ID (switching
@@ -2984,7 +3005,15 @@ export function startRemoteServer(opts: {
             reply(false, 'Chat is not available from this computer.');
             break;
           }
-          runRemoteChatAction(opts.chats, msg).then(
+          // From a paired phone only: these count as the user's own words.
+          const projectId =
+            tokenType === 'paired' && msg.action === 'send'
+              ? projectOfChat(msg.agentId)
+              : undefined;
+          (projectId
+            ? sendChatToProjectChat(projectId, msg.params.text)
+            : runRemoteChatAction(opts.chats, msg)
+          ).then(
             () => reply(true),
             (error: unknown) =>
               reply(false, error instanceof Error ? error.message : String(error)),

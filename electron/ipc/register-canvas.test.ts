@@ -747,6 +747,31 @@ it('passes the tasks the desktop reports as suspended on to the phone server', a
   expect(suspended()).toEqual([]);
 });
 
+it('tells phones how many messages wait for Project chat and why', async () => {
+  vi.spyOn(fs, 'accessSync').mockImplementationOnce(() => {});
+  registerAllHandlers(testWindow());
+  const start = vi.spyOn(remote, 'startRemoteServer');
+  start.mockResolvedValueOnce(asHandle(mockServer({ platform: 'darwin' })));
+  await handlers.get(IPC.StartRemoteServer)?.(undefined, {});
+  const report = async (context: Record<string, unknown>) => {
+    await handlers.get(IPC.Remote_UpdateTaskStatus)?.(undefined, {
+      statuses: {},
+      contexts: { 'kanban-agent-p1': context },
+    });
+    const described = start.mock.calls[0][0].getTaskContext?.('kanban-agent-p1');
+    return { waiting: described?.waiting, waitReason: described?.waitReason };
+  };
+
+  expect(await report({ waiting: 2, waitReason: 'Project chat is working.' })).toEqual({
+    waiting: 2,
+    waitReason: 'Project chat is working.',
+  });
+  expect((await report({ waiting: 1, waitReason: 'x'.repeat(500) })).waitReason).toHaveLength(200);
+  expect(await report({ waiting: 1, waitReason: 7 })).toEqual({ waiting: 1 });
+  // Nothing waits, so there is nothing to explain.
+  expect(await report({ waiting: 0, waitReason: 'Project chat is working.' })).toEqual({});
+});
+
 const onDarwin = async (run: () => Promise<void>) => {
   const platform = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { value: 'darwin' });

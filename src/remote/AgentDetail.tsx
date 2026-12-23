@@ -10,7 +10,7 @@ import { TaskImagesView } from './TaskImagesView';
 import { CloudHandoffDialog } from './CloudHandoffDialog';
 import { TaskActionsDialog, type FinishStep } from './TaskActionsDialog';
 import { clearPairedToken } from './auth';
-import { readLocal, writeLocal } from './storage';
+import { projectChatDraftKey, readLocal, writeLocal } from './storage';
 import { messageForTerminal, terminalBufferText } from './terminalText';
 import { TaskHeader } from './TaskHeader';
 import { needsYou } from './attention';
@@ -60,11 +60,6 @@ const openRemoteHttpLink = createTerminalHttpLinkHandler({
   },
 });
 
-/** Where the composer keeps its draft: per agent, or per project for Project chat. */
-function replyDraftKey(agentId: string, projectChat: string | undefined): string {
-  return projectChat ? `reply:project-chat:${projectChat}` : `reply:${agentId}`;
-}
-
 export function AgentDetail(props: AgentDetailProps) {
   let termContainer: HTMLDivElement | undefined;
   let outputArea: HTMLDivElement | undefined;
@@ -75,8 +70,9 @@ export function AgentDetail(props: AgentDetailProps) {
   let disposed = false;
   let renderFrame = 0;
   // The parent keys this component by agent ID; Project chat's draft outlives its process.
-  // eslint-disable-next-line solid/reactivity
-  const draftKey = replyDraftKey(props.agentId, props.projectChat);
+  const draftKey = untrack(() =>
+    props.projectChat ? projectChatDraftKey(props.projectChat) : `reply:${props.agentId}`,
+  );
   // eslint-disable-next-line solid/reactivity
   const notesKey = `notes:${props.agentId}`;
   // eslint-disable-next-line solid/reactivity

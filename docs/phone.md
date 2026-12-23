@@ -14,7 +14,15 @@ When the computer sleeps, agents pause and the phone loses it. Turn on **Keep th
 
 ## Project chat
 
-Each project's **Project chat** is pinned above the tasks under its own heading, named by its project, with its last line of output and how many of your messages wait for it. Opening it shows its terminal and a message box; a paired phone can send it messages. A message goes to Project chat as the desktop sends anything else to it: never over an unsent draft in its prompt box, after the turn it is working on, and kept on your computer while Project chat is not running. What you ask for in it starts at once, as from the desktop ([which tasks wait](kanban.md#which-tasks-start-at-once-and-which-wait-for-you)). After you send, the phone says whether Project chat got the message or why it waits; **Keep Project chat running**, on by default on the desktop, lets it run whenever Parallel Code is open, from the first time you open Project chat in that project. The keys below the message box still reach its terminal, to answer what it asks. Project chat is listed while it is in use: a message went to it within the last day, a message waits for it, or it asks you something. When Project chat flags a decision it asked in its reply, it shows as **Needs input** with that question in place of its last line, until you send it a message or it starts a new turn. The Android app does not show Project chat apart from the tasks yet.
+Each project's **Project chat** is pinned above the tasks under its own heading, named by its project, with the last line it wrote and how many messages wait for it. Opening it shows the conversation, as on the desktop. A paired phone can send it messages, answer what it asks and stop it.
+
+Send ideas as they come, also while Project chat works. What you ask for in one starts at once, as from the desktop ([which tasks wait](kanban.md#which-tasks-start-at-once-and-which-wait-for-you)). A message goes to Project chat as the desktop sends anything else to it: never over an unsent draft in its prompt box, after the turn it is working on, and kept on your computer while Project chat is not running. While something waits, a line above the message box says how many messages wait and why. They go in order, one per turn; to get the next one through sooner, stop the turn. **Keep Project chat running**, on by default on the desktop, lets it run whenever Parallel Code is open, from the first time you open Project chat in that project.
+
+Where Project chat runs in the terminal view on the desktop, the phone shows its terminal instead, and the keys below the message box reach it, to answer what it asks. After you send there, the phone says whether Project chat got the message or why it waits.
+
+Project chat is listed while it is in use: a message went to it within the last day, a message waits for it, or it asks you something. When Project chat flags a decision it asked in its reply, it shows as **Needs input** with that question in place of its last line, until you send it a message or it starts a new turn.
+
+The Android app lists Project chat among the tasks and opens the same conversation. It does not show what waits, so it does not send a message that would have to wait: it says why and keeps your text.
 
 ## Android app
 
