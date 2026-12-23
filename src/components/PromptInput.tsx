@@ -1165,7 +1165,8 @@ export function PromptInput(props: PromptInputProps) {
             // Enter that confirms an IME conversion must not send the prompt.
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
               e.preventDefault();
-              handleSend();
+              // Held down since a choice in the command palette, it would send the draft.
+              if (!e.repeat) handleSend();
             }
           }}
           placeholder={promptPlaceholder()}

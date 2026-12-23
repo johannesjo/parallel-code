@@ -306,7 +306,10 @@ describe('PromptInput typing around a send', () => {
     expect(setTaskFocusedPanel).not.toHaveBeenCalled();
   });
 
-  it('does not send on the Enter that confirms an input method composition', async () => {
+  it.each([
+    ['that confirms an input method composition', { isComposing: true }],
+    ['still held down from a choice in the command palette', { repeat: true }],
+  ])('does not send on the Enter %s', async (_which, init) => {
     vi.mocked(sendPrompt).mockClear();
     storeMock.tasks = {
       'task-1': { id: 'task-1', agentIds: ['agent-1'], promptDraft: 'にほんご' },
@@ -314,7 +317,7 @@ describe('PromptInput typing around a send', () => {
     const textarea = mount('task-1');
 
     textarea.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }),
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init }),
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
 

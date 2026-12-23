@@ -361,7 +361,8 @@ export function Composer(props: ComposerProps) {
               if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
                 event.preventDefault();
                 event.stopPropagation();
-                void c.send();
+                // Held down since a choice in the command palette, it would send the draft.
+                if (!event.repeat) void c.send();
               }
             }}
             onPaste={(event) => {

@@ -1298,6 +1298,13 @@ it('does not submit while an IME composition is active', async () => {
   expect(send).not.toHaveBeenCalled();
 });
 
+it('does not submit for an Enter still held down from choosing something else', async () => {
+  await update();
+  await act(() => enter({ repeat: true }));
+  expect(send).not.toHaveBeenCalled();
+  expect(composer().value).toBe('Keep my draft');
+});
+
 it('allows file references to be removed and sends selected paths as visible context', async () => {
   await update({ onListFiles: async () => ['src/app.ts', 'README.md'] });
   await pickFile('src/app.ts');
