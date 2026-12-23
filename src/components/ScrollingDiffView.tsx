@@ -312,6 +312,14 @@ async function loadContextLines(args: {
   return gapLines;
 }
 
+/** Focuses a line until the focus moves on; lines are no tab stops of their own. */
+function focusLine(line: HTMLElement | null | undefined) {
+  if (!line) return;
+  line.tabIndex = -1;
+  line.addEventListener('blur', () => line.removeAttribute('tabindex'), { once: true });
+  line.focus({ preventScroll: true });
+}
+
 function ContextGapView(props: {
   allowContextExpansion?: boolean;
   contextNote?: string;
@@ -333,6 +341,7 @@ function ContextGapView(props: {
     untrack(() => getContextGapLineCount(props.range)),
   );
   let cachedGapLines: DiffLine[] | null = null;
+  let button: HTMLButtonElement | undefined;
 
   createEffect(() => {
     if (!expanded()) {
@@ -341,9 +350,12 @@ function ContextGapView(props: {
   });
 
   function showLines(gapLines: DiffLine[]) {
+    // The lines take the place of a focused button, so the focus moves on to the first one.
+    const section = document.activeElement === button ? button?.parentElement : null;
     setLines(gapLines);
     setHiddenCount(gapLines.length);
     setExpanded(true);
+    focusLine(section?.querySelector<HTMLElement>(`[data-new-line="${gapLines[0]?.newLine}"]`));
 
     const code = gapLines.map((l) => l.content).join('\n');
     highlightLines(code, props.lang)
@@ -407,36 +419,53 @@ function ContextGapView(props: {
     }
   });
 
+  const gapStyle = () => ({
+    padding: '2px 0',
+    'text-align': 'center' as const,
+    color: theme.fgSubtle,
+    'font-size': sf(12),
+    'font-family': "'JetBrains Mono', monospace",
+    background: theme.bgElevated,
+    'border-style': 'none',
+    'border-top': props.borderTop ? `1px solid ${theme.borderSubtle}` : 'none',
+    'border-bottom': props.borderBottom ? `1px solid ${theme.borderSubtle}` : 'none',
+    'user-select': 'none' as const,
+  });
+
   return (
     <Show when={hiddenCount() !== 0}>
       <Show
         when={expanded()}
         fallback={
-          <div
-            onClick={expand}
-            style={{
-              padding: '2px 0',
-              'text-align': 'center',
-              color: theme.fgSubtle,
-              'font-size': sf(12),
-              'font-family': "'JetBrains Mono', monospace",
-              background: theme.bgElevated,
-              'border-top': props.borderTop ? `1px solid ${theme.borderSubtle}` : undefined,
-              'border-bottom': props.borderBottom ? `1px solid ${theme.borderSubtle}` : undefined,
-              'user-select': 'none',
-              cursor: props.allowContextExpansion === false ? 'default' : 'pointer',
-            }}
+          <Show
+            when={props.allowContextExpansion !== false}
+            fallback={
+              <div style={gapStyle()}>
+                {hiddenCount() !== null ? `${hiddenCount()} lines` : 'Additional context'}{' '}
+                {props.contextNote ?? 'not captured'}
+              </div>
+            }
           >
-            {props.allowContextExpansion === false
-              ? hiddenCount() !== null
-                ? `${hiddenCount()} lines ${props.contextNote ?? 'not captured'}`
-                : `Additional context ${props.contextNote ?? 'not captured'}`
-              : loading()
+            <button
+              ref={button}
+              type="button"
+              class="diff-gap"
+              onClick={expand}
+              style={{
+                ...gapStyle(),
+                display: 'block',
+                width: '100%',
+                'line-height': 'inherit',
+                cursor: 'pointer',
+              }}
+            >
+              {loading()
                 ? 'Loading…'
                 : hiddenCount() !== null
-                  ? `${hiddenCount()} lines hidden`
-                  : '\u00B7\u00B7\u00B7'}
-          </div>
+                  ? `Show ${hiddenCount()} hidden lines`
+                  : 'Show hidden lines'}
+            </button>
+          </Show>
         }
       >
         <For each={lines()}>

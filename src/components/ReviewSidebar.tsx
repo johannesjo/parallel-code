@@ -1,8 +1,9 @@
-import { For, Show, createSignal } from 'solid-js';
+import { For, Show } from 'solid-js';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import type { QualityFinding } from '../lib/quality-findings';
 import type { ReviewAnnotation } from './review-types';
+import { ReviewCommentText } from './ReviewCommentText';
 import { QualityFindingSidebarItem } from './QualityFindingSidebarItem';
 import { SendIcon } from './icons';
 
@@ -31,23 +32,8 @@ function SidebarAnnotationItem(props: {
   onUpdate: (comment: string) => void;
   onScrollTo: () => void;
 }) {
-  const [editing, setEditing] = createSignal(false);
-  const [editText, setEditText] = createSignal('');
-
-  function startEdit(e: MouseEvent) {
-    e.stopPropagation();
-    setEditText(props.annotation.comment);
-    setEditing(true);
-  }
-
-  function saveEdit() {
-    if (!editing()) return;
-    const trimmed = editText().trim();
-    if (trimmed && trimmed !== props.annotation.comment) {
-      props.onUpdate(trimmed);
-    }
-    setEditing(false);
-  }
+  const location = () =>
+    `${props.annotation.filePath}:${props.annotation.startLine}-${props.annotation.endLine}`;
 
   return (
     <div
@@ -68,6 +54,7 @@ function SidebarAnnotationItem(props: {
           e.stopPropagation();
           props.onDismiss();
         }}
+        aria-label="Dismiss comment"
         style={{
           position: 'absolute',
           top: '4px',
@@ -85,20 +72,29 @@ function SidebarAnnotationItem(props: {
         &times;
       </button>
 
-      {/* File path + line range */}
-      <div
+      {/* File path + line range. A button so the keyboard can do what a click on the item does. */}
+      <button
+        type="button"
+        aria-label={`Go to ${location()}`}
         style={{
+          display: 'block',
+          width: '100%',
           'font-size': sf(11),
           color: theme.fgSubtle,
           'font-family': "'JetBrains Mono', monospace",
+          'line-height': 'inherit',
+          'text-align': 'left',
           overflow: 'hidden',
           'text-overflow': 'ellipsis',
           'white-space': 'nowrap',
-          'padding-right': '16px',
+          padding: '0 16px 0 0',
+          border: 'none',
+          background: 'none',
+          cursor: 'pointer',
         }}
       >
-        {props.annotation.filePath}:{props.annotation.startLine}-{props.annotation.endLine}
-      </div>
+        {location()}
+      </button>
 
       {/* Code snippet */}
       <div
@@ -114,58 +110,13 @@ function SidebarAnnotationItem(props: {
         {truncate(props.annotation.selectedText, 120)}
       </div>
 
-      {/* Comment text */}
-      <Show
-        when={!editing()}
-        fallback={
-          <input
-            ref={(el) => requestAnimationFrame(() => el.focus())}
-            type="text"
-            value={editText()}
-            onInput={(e) => setEditText(e.currentTarget.value)}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              if (e.isComposing) return;
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                saveEdit();
-              }
-              if (e.key === 'Escape') {
-                // Handled here: the viewer's dialog closes on an Escape nobody took.
-                e.preventDefault();
-                setEditing(false);
-              }
-            }}
-            onBlur={saveEdit}
-            style={{
-              width: '100%',
-              background: theme.bgInput,
-              border: `1px solid ${theme.borderSubtle}`,
-              'border-radius': 'var(--radius-xs)',
-              color: theme.fg,
-              'font-size': sf(12),
-              'font-family': 'var(--font-ui)',
-              padding: '4px 8px',
-              'margin-top': '4px',
-              outline: 'none',
-              'box-sizing': 'border-box',
-            }}
-          />
-        }
-      >
-        <div
-          onClick={startEdit}
-          style={{
-            'font-size': sf(12),
-            color: theme.fg,
-            'white-space': 'pre-wrap',
-            'margin-top': '4px',
-            cursor: 'text',
-          }}
-        >
-          {props.annotation.comment}
-        </div>
-      </Show>
+      <ReviewCommentText
+        id={props.annotation.id}
+        place="sidebar"
+        comment={props.annotation.comment}
+        fontSize={12}
+        onUpdate={props.onUpdate}
+      />
     </div>
   );
 }

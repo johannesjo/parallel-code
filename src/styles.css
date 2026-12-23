@@ -158,6 +158,13 @@ body.font-smoothing {
   outline-offset: 2px;
 }
 
+/* Rows as wide as the diff, which would cut off a ring around them. */
+.diff-gap:focus-visible,
+[data-line-type]:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+
 /* Dialog.tsx focuses the panel itself on open so keys stop reaching the
    terminal behind it; the panel is a container, not a control, so no ring. */
 .dialog-panel:focus {

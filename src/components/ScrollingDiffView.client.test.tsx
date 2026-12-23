@@ -189,6 +189,52 @@ describe('ScrollingDiffView large-diff collapsing', () => {
   });
 });
 
+describe('ScrollingDiffView hidden lines', () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const button = (host: HTMLElement, name: string) => {
+    const found = [...host.querySelectorAll('button')].find((one) => one.textContent === name);
+    if (!found) throw new Error(`No button "${name}"`);
+    return found;
+  };
+
+  /** Shows a file of 60 lines with a change to line 30. */
+  async function mountMiddleChange(): Promise<HTMLElement> {
+    const content = Array.from({ length: 60 }, (_, i) => `line ${i + 1}\n`).join('');
+    vi.mocked(invoke).mockResolvedValue({ oldContent: content, newContent: content });
+    const line: DiffLine = { type: 'add', content: 'line 30', oldLine: null, newLine: 30 };
+    const hunk = { oldStart: 30, oldCount: 0, newStart: 30, newCount: 1, lines: [line] };
+    const host = mount([{ path: 'a.ts', status: 'M', binary: false, hunks: [hunk] }], null);
+    await flush();
+    return host;
+  }
+
+  it('shows them from the keyboard, which goes on from the first one', async () => {
+    const host = await mountMiddleChange();
+    const gap = button(host, 'Show 29 hidden lines');
+    gap.focus();
+    gap.click();
+    await flush();
+    expect(gap.isConnected).toBe(false);
+    const first = host.querySelector('[data-new-line="1"]');
+    expect(document.activeElement).toBe(first);
+
+    button(host, 'Show 30 hidden lines').focus();
+    expect(first?.hasAttribute('tabindex')).toBe(false);
+  });
+
+  it('leaves the focus where it went while they were loading', async () => {
+    const host = await mountMiddleChange();
+    const gap = button(host, 'Show 29 hidden lines');
+    gap.focus();
+    gap.click();
+    const other = button(host, 'Show 30 hidden lines');
+    other.focus();
+    await flush();
+    expect(gap.isConnected).toBe(false);
+    expect(document.activeElement).toBe(other);
+  });
+});
+
 describe('ScrollingDiffView images', () => {
   const PNG = 'data:image/png;base64,AAAA';
   const image = (path: string, status: FileDiff['status']): FileDiff => ({

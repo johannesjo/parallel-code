@@ -624,13 +624,15 @@ it.each([
     );
     await vi.waitFor(() => expect(host.querySelectorAll('[data-line-type="add"]')).toHaveLength(1));
     const gap = await vi.waitFor(() => {
-      const found = [...host.querySelectorAll('div')].find(
-        (el) => el.children.length === 0 && / lines (hidden|not shown)$/.test(el.textContent ?? ''),
+      const found = [...host.querySelectorAll<HTMLElement>('div, button')].find(
+        (el) =>
+          el.children.length === 0 && /hidden lines$|lines not shown$/.test(el.textContent ?? ''),
       );
       if (!found) throw new Error('no gap row yet');
       return found;
     });
-    expect(gap.textContent).toBe(expands ? '8 lines hidden' : '8 lines not shown');
+    expect(gap.textContent).toBe(expands ? 'Show 8 hidden lines' : '8 lines not shown');
+    expect(gap.matches('button')).toBe(expands);
     gap.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
     // A past commit's line numbers do not match today's file, so nothing is read from it.

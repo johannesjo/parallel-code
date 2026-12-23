@@ -13,9 +13,9 @@ afterEach(() => {
 
 const panels = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')];
 const focusedLabel = () => document.activeElement?.getAttribute('aria-label') ?? null;
-function pressTab() {
+function pressTab(shiftKey = false) {
   document.activeElement?.dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }),
+    new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true }),
   );
 }
 
@@ -69,6 +69,37 @@ describe('Dialog focus trap with stacked dialogs', () => {
     pressTab();
     expect(focusedLabel()).toBe('lower two');
     expect(lower.contains(document.activeElement)).toBe(true);
+  });
+});
+
+describe('Dialog focus trap', () => {
+  it('goes on from a focused element that is no tab stop itself', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    disposers.push(
+      render(
+        () => (
+          <Dialog open={true} onClose={vi.fn()}>
+            <button aria-label="one" />
+            <button aria-label="two" />
+            <div aria-label="line" tabIndex={-1} />
+            <button aria-label="three" />
+          </Dialog>
+        ),
+        host,
+      ),
+    );
+    const line = document.querySelector<HTMLElement>('[aria-label="line"]');
+    line?.focus();
+    pressTab();
+    expect(focusedLabel()).toBe('three');
+    pressTab();
+    expect(focusedLabel()).toBe('one');
+    pressTab(true);
+    expect(focusedLabel()).toBe('three');
+    line?.focus();
+    pressTab(true);
+    expect(focusedLabel()).toBe('two');
   });
 });
 
