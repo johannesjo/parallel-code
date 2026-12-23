@@ -539,6 +539,7 @@ function mockServer(overrides: { platform?: string } = {}) {
     enableRememberedDevices: vi.fn(),
     forgetRememberedDevices: vi.fn(),
     connectedClients: () => 0,
+    shownAgentIds: () => [],
     listPairedDevices: () => [],
     rebind: vi.fn(async (host: string) => {
       server.bindHost = host;

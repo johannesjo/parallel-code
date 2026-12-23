@@ -151,8 +151,9 @@
   overflow-wrap: anywhere;
 }
 
-/* The finished tasks: a row each. The tray is short, so the buttons share the lines of
-   the name and status, and only a very narrow column gives them a line of their own. */
+/* The finished tasks, and those in line: a row each. The tray is short, so the buttons share
+   the lines of the name and status, and only a very narrow column gives them a line of their
+   own. */
 .finished-tasks {
   container-type: inline-size;
   margin: 4px 0 0;

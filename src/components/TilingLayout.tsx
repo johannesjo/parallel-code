@@ -10,6 +10,7 @@ import {
   on,
   onMount,
   onCleanup,
+  untrack,
   ErrorBoundary,
   type JSX,
 } from 'solid-js';
@@ -337,6 +338,19 @@ export function TilingLayout() {
   // Solid re-inserts a kept panel when every neighbour changes at once (the
   // first task arriving beside an open draft), and a moved node loses focus.
   let focusBeforePanelUpdate: HTMLElement | null = null;
+  // Tasks start and close by themselves, so columns off screen come and go while the user reads.
+  let placeBeforePanelUpdate: { column: HTMLElement; left: number } | null = null;
+
+  /** The column to hold in place: the active one if it is on screen, else the first that is. */
+  function placeToHold(leaving: string[]): typeof placeBeforePanelUpdate {
+    const seen = store.taskViewportVisibility;
+    // One that closes on screen leaves its place to the next.
+    if (leaving.some((id) => !seen[id]?.startsWith('offscreen'))) return null;
+    const columns = containerRef?.querySelectorAll<HTMLElement>('[data-task-id]') ?? [];
+    const shown = [...columns].filter((el) => seen[el.dataset.taskId ?? ''] === 'visible');
+    const column = shown.find((el) => el.dataset.taskId === store.activeTaskId) ?? shown[0];
+    return column ? { column, left: column.getBoundingClientRect().left } : null;
+  }
 
   const panelChildren = createMemo((): TileChild[] => {
     const focused = document.activeElement;
@@ -348,9 +362,11 @@ export function TilingLayout() {
     if (store.showNewTaskPanel) currentIds.add('__new-task');
 
     // Remove stale entries for deleted tasks
-    for (const key of panelCache.keys()) {
-      if (!currentIds.has(key)) panelCache.delete(key);
-    }
+    const leaving = [...panelCache.keys()].filter((key) => !currentIds.has(key));
+    const arrives = store.taskOrder.some((id) => !panelCache.has(id));
+    placeBeforePanelUpdate =
+      leaving.length > 0 || arrives ? untrack(() => placeToHold(leaving)) : null;
+    for (const key of leaving) panelCache.delete(key);
 
     // Grouped visual order first; tasks hidden by the project filter stay
     // mounted (and display:none) so their terminals survive, but trail the
@@ -508,13 +524,20 @@ export function TilingLayout() {
     ),
   );
 
-  // Runs after the list update: give focus back so typing is not interrupted.
+  // Runs after the list update: give focus back so typing is not interrupted, and scroll by
+  // as much as the column on screen moved.
   createEffect(() => {
     panelChildren();
     const el = focusBeforePanelUpdate;
     focusBeforePanelUpdate = null;
     if (el?.isConnected && document.activeElement === document.body)
       el.focus({ preventScroll: true });
+    const place = placeBeforePanelUpdate;
+    placeBeforePanelUpdate = null;
+    if (!containerRef || !place?.column.isConnected) return;
+    const moved = place.column.getBoundingClientRect().left - place.left;
+    // Setting the same position again would end a scroll that is still running.
+    if (moved !== 0) containerRef.scrollLeft += moved;
   });
 
   function handleDragStart(index: number, e: MouseEvent) {

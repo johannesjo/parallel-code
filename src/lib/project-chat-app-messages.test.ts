@@ -25,7 +25,13 @@ describe('appMessageLabel', () => {
   });
 
   it("knows a fresh session's brief", () => {
-    const brief = freshProjectChatBrief({ tasks: [], proposals: [], schedules: [], reports: [] });
+    const brief = freshProjectChatBrief({
+      tasks: [],
+      proposals: [],
+      queued: [],
+      schedules: [],
+      reports: [],
+    });
     expect(appMessageLabel(brief)).toBe('Fresh session brief');
   });
 
@@ -70,7 +76,7 @@ describe('isUsersMessage', () => {
         createdAt: '2026-12-09T00:00:00.000Z',
       }),
       projectSetupText([]),
-      freshProjectChatBrief({ tasks: [], proposals: [], schedules: [], reports: [] }),
+      freshProjectChatBrief({ tasks: [], proposals: [], queued: [], schedules: [], reports: [] }),
       HANDOVER_PROMPT,
     ])
       expect(isUsersMessage(text)).toBe(false);

@@ -338,6 +338,8 @@ interface RemoteServer {
   tailscaleUrl: string | null;
   wifiUrl: string | null;
   connectedClients: () => number;
+  /** The agents whose terminal or chat a connected phone has open. */
+  shownAgentIds: () => string[];
   bindHost: string;
   /** Mint a fresh pairing PIN (shown on the desktop) for a phone to enter. */
   generatePairingPin: () => { pin: string; expiresAt: number };
@@ -3305,6 +3307,11 @@ export function startRemoteServer(opts: {
       return tailscale ? `${tailscale}?token=${mobileToken}` : null;
     },
     connectedClients: () => authenticatedClients.size,
+    shownAgentIds: () =>
+      [...authenticatedClients].flatMap((ws) => [
+        ...(clientWants.get(ws) ?? []),
+        ...(clientChats.get(ws)?.agentIds() ?? []),
+      ]),
     generatePairingPin,
     enableRememberedDevices,
     forgetRememberedDevices: disconnectPhones,

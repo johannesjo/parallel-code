@@ -153,6 +153,22 @@ it('ignores chats it does not know and stops observing when the phone disconnect
   await vi.waitFor(() => expect(stopObserving).toHaveBeenCalledOnce());
 });
 
+it('says whose chat or terminal a phone has open, until it leaves them', async () => {
+  expect(srv.shownAgentIds()).toEqual([]);
+  const { ws } = await open(srv.mobileToken);
+  expect(srv.shownAgentIds()).toEqual([]);
+
+  ws.send(JSON.stringify({ type: 'chat-subscribe', agentId: 'a1' }));
+  await vi.waitFor(() => expect(srv.shownAgentIds()).toEqual(['a1']));
+  ws.send(JSON.stringify({ type: 'chat-unsubscribe', agentId: 'a1' }));
+  ws.send(JSON.stringify({ type: 'subscribe', agentId: 'a2' }));
+  await vi.waitFor(() => expect(srv.shownAgentIds()).toEqual(['a2']));
+
+  // A phone that is gone shows nothing.
+  ws.close();
+  await vi.waitFor(() => expect(srv.shownAgentIds()).toEqual([]));
+});
+
 it('stops observing a chat that leaves the list while the phone watches it', async () => {
   const { ws, messages } = await open(srv.mobileToken);
   ws.send(JSON.stringify({ type: 'chat-subscribe', agentId: 'a1' }));

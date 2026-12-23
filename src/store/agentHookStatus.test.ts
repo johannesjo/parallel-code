@@ -67,6 +67,7 @@ vi.mock('solid-js', () => {
 
 const {
   AGENT_HOOK_STALE_MS,
+  agentPromptedAt,
   applyAgentHookEvent,
   applyAgentActivityObservation,
   applyAgentActivitySnapshot,
@@ -487,6 +488,15 @@ describe('agentHookStatus', () => {
     applyAgentHookEvent(event({ event: 'UserPromptSubmit', at: Date.now() }));
     vi.advanceTimersByTime(10_000);
     expect(getAgentHookStatus('a1')).toMatchObject({ state: 'working', source: 'hook' });
+  });
+
+  it('remembers when an agent took its last prompt, past the end of its turn', () => {
+    const at = Date.now();
+    applyAgentHookEvent(event({ agentId: 'prompted', event: 'UserPromptSubmit', at }));
+    applyAgentHookEvent(event({ agentId: 'prompted', state: 'done', event: 'Stop', at: at + 50 }));
+    clearAgentHookStatus('prompted');
+    expect(agentPromptedAt('prompted')).toBe(at);
+    expect(agentPromptedAt('other')).toBe(0);
   });
 
   it('clears the decision Project chat flagged once its next turn starts, not before', async () => {

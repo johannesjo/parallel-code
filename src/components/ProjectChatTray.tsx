@@ -11,14 +11,18 @@ import { setPrefillPrompt } from '../store/tasks';
 import { isOwnMessage } from '../lib/project-chat-outbox';
 import { stagedTaskReports } from '../store/project-chat-reports';
 import { markProjectChatRendered, projectChatOutbox } from '../store/project-chat-send';
+import { finishedTasks } from '../store/finished-tasks';
 import { scheduleProposals } from '../store/schedule-proposals';
 import { taskProposals } from '../store/task-proposals';
-import { createFinishedRows, FinishedTasks } from './FinishedTasks';
+import { queuedTasks } from '../store/task-queue';
+import { FinishedTasks } from './FinishedTasks';
+import { createHeldRows } from './held-rows';
 import { createProjectMemory } from './MemoryPanel';
 import { ConfirmTasksHint, createConfirmHintTask } from './ProjectChatHints';
 import { ProjectChatUpdates } from './ProjectChatUpdates';
 import { MemoryProposalCards, MemoryReadError, memoryProposals } from './ProjectMemoryCards';
 import { ScheduleProposalCards } from './ProjectScheduleCards';
+import { QueuedTasks } from './QueuedTasks';
 import { TaskProposalCards } from './TaskSuggestionCards';
 
 /**
@@ -63,8 +67,9 @@ export function ProjectChatTray(props: {
     const items = projectChatOutbox(props.projectId);
     return chatListsOwn() ? items.filter((item) => !isOwnMessage(item)) : items;
   };
-  const finished = createFinishedRows(untrack(() => props.projectId));
+  const finished = createHeldRows(() => finishedTasks(props.projectId));
   const showsFinished = () => !props.besideThreads && finished.rows().length > 0;
+  const queue = createHeldRows(() => queuedTasks(chatTaskId()));
   const startedTask = createConfirmHintTask(untrack(() => props.projectId));
   const memory = createProjectMemory(() => store.projects.find((p) => p.id === props.projectId));
   return (
@@ -76,6 +81,7 @@ export function ProjectChatTray(props: {
         memory.view.error ||
         memoryProposals(memory).length > 0 ||
         scheduleProposals(props.projectId).length > 0 ||
+        queue.rows().length > 0 ||
         staged() ||
         outbox().length > 0 ||
         startedTask()
@@ -114,6 +120,9 @@ export function ProjectChatTray(props: {
         <TaskProposalCards creatorTaskId={chatTaskId()} />
         <MemoryProposalCards projectId={props.projectId} memory={memory} from="tasks" />
         <ScheduleProposalCards projectId={props.projectId} />
+        <Show when={queue.rows().length > 0}>
+          <QueuedTasks creatorTaskId={chatTaskId()} list={queue} />
+        </Show>
         <ProjectChatUpdates
           projectId={props.projectId}
           staged={staged()}

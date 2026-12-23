@@ -80,7 +80,7 @@ export function OrchestrationSettings() {
             min={MIN_INDEPENDENT_TASKS_PER_CREATOR}
             max={MAX_INDEPENDENT_TASKS_PER_CREATOR}
             onChange={setMaxIndependentTasksPerCreator}
-            description={`How many independent tasks one agent may keep open, so it can't start worktrees in a loop. Closing or merging one frees a slot. Default: ${DEFAULT_INDEPENDENT_TASKS_PER_CREATOR}.`}
+            description={`How many independent tasks one agent may keep open, so it can't start worktrees in a loop. Closing or merging one frees a slot. Further tasks from Project chat wait in line for one; any other agent is refused. Default: ${DEFAULT_INDEPENDENT_TASKS_PER_CREATOR}.`}
           />
           <SettingsNumber
             label="Child update delay (seconds)"

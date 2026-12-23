@@ -1,11 +1,11 @@
 import { defineConfig } from 'vite';
-import solid from 'vite-plugin-solid';
+import { solidPlugin } from '../../vite.solid.ts';
 import path from 'path';
 
 export default defineConfig({
   base: './',
   root: path.resolve(__dirname),
-  plugins: [solid()],
+  plugins: [solidPlugin()],
   build: {
     outDir: path.resolve(__dirname, '../../dist-remote'),
     emptyOutDir: true,

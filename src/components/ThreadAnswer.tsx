@@ -2,25 +2,17 @@
 // agent's whole question, its choices and a reply field that writes to that agent.
 
 import { Match, Show, Switch } from 'solid-js';
-import { createStore } from 'solid-js/store';
 import { isAgentChat } from '../store/agent-chat';
 import type { ThreadUpdate } from '../store/project-catch-up';
 import { createPromptPeek } from '../store/promptPeek';
 import { ChatRequests } from './chat/ChatRequests';
-import { createPromptAnswer, PromptChoices, ReplyBox, type Draft } from './prompt-answer';
+import { createPromptAnswer, PromptChoices, ReplyBox } from './prompt-answer';
+import { replyDraft } from './thread-reply-drafts';
 
 interface Target {
   taskId: string;
   agentId: string;
 }
-
-// Per agent and outside the rows, which a change of group or tab builds anew.
-const [drafts, setDrafts] = createStore<Record<string, string>>({});
-
-const replyDraft = (agentId: string): Draft => ({
-  text: () => drafts[agentId] ?? '',
-  setText: (text) => setDrafts(agentId, text),
-});
 
 /** The dialog on a terminal agent's screen, or its last rows when it shows none. */
 function ScreenAnswer(props: { target: Target; name: string; detail: string; watching: boolean }) {

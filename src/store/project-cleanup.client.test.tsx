@@ -7,6 +7,7 @@ import { fireLibrarySnapshot } from './library';
 import { removeProjectWithTasks } from './project-cleanup';
 import { closeTask } from './tasks';
 import { removeProject } from './projects';
+import { nextQueuedTask } from './task-queue';
 import type { Task } from './types';
 
 const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
@@ -15,6 +16,7 @@ vi.mock('./tasks', () => ({ closeTask: vi.fn() }));
 vi.mock('./projects', () => ({ removeProject: vi.fn() }));
 
 beforeEach(() => {
+  vi.mocked(removeProject).mockClear();
   mockInvoke.mockReset();
   mockInvoke.mockResolvedValue({ ok: true, value: null });
   setStore(
@@ -102,4 +104,38 @@ it('removes the project while closed tasks still play their exit animation', asy
   await removeProjectWithTasks('proj');
 
   expect(removeProject).toHaveBeenCalledWith('proj');
+});
+
+it('starts nothing from Project chat’s line meanwhile, which goes on if the project stays', async () => {
+  const chat = 'kanban-agent-proj';
+  setStore('projects', [{ id: 'proj', name: 'Proj', path: '/repo', color: '#fff' }]);
+  setStore('tasks', chat, {
+    id: chat,
+    projectId: 'proj',
+    agentIds: [],
+    taskSuggestions: [
+      {
+        id: 'suggestion_nextnext',
+        title: 'Next',
+        tldr: 'Next',
+        prompt: 'Next',
+        createdAt: 1,
+        status: 'pending',
+        requestId: 'r1',
+        queuedAt: 1,
+      },
+    ],
+  } as unknown as Task);
+  const next = () => nextQueuedTask(chat)?.title;
+  expect(next()).toBe('Next');
+
+  const whileClosing: (string | undefined)[] = [];
+  vi.mocked(closeTask).mockImplementation(async () => {
+    whileClosing.push(next());
+  });
+  await removeProjectWithTasks('proj');
+  expect(whileClosing).toEqual([undefined]);
+  // The task would not close, so the project stays, and its line with it.
+  expect(removeProject).not.toHaveBeenCalled();
+  expect(next()).toBe('Next');
 });
