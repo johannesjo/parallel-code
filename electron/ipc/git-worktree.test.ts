@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   createWorktree,
@@ -674,6 +674,37 @@ describe('createWorktree copy mode', () => {
 
     expect(fs.existsSync(worktreePath)).toBe(false);
     expect(fs.readFileSync(path.join(library, 'index.js'), 'utf8')).toBe('library\n');
+  });
+
+  it('says what is in use on Windows, rather than that a container left it behind', async () => {
+    const root = ignoredRepository();
+    const { path: worktreePath } = await createWorktree(root, 'task/in-use', []);
+    const onWindows = new Map<PropertyKey, unknown>([
+      ['platform', 'win32'],
+      ['getuid', undefined],
+      ['getgid', undefined],
+    ]);
+    vi.stubGlobal(
+      'process',
+      new Proxy(process, {
+        get: (target, key) => (onWindows.has(key) ? onWindows.get(key) : Reflect.get(target, key)),
+      }),
+    );
+    const inUse = "EBUSY: resource busy or locked, unlink 'C:\\task\\log.txt'";
+    const rm = vi.spyOn(fs.promises, 'rm').mockRejectedValue(new Error(inUse));
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      rm.mockRestore();
+    });
+
+    const removal = expect(removeWorktree(root, 'task/in-use', true, worktreePath)).rejects.toThrow(
+      inUse,
+    );
+    await vi.waitFor(() => expect(rm).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(10_000);
+    await removal;
   });
 
   it('copies what a top-level symlinked entry points at, so the copy never dangles', async () => {

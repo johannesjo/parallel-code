@@ -20,6 +20,7 @@ import {
   foreignOwnedRemovalError,
   reclaimOwnership,
 } from './worktree-cleanup.js';
+import { removeFolder } from './remove-folder.js';
 import {
   ensureNodeModulesEntryLinks,
   isManagedNodeModules,
@@ -202,9 +203,8 @@ export function safeRealpath(p: string): string {
 
 /**
  * Remove a worktree directory, trying progressively harder:
- * `git worktree remove` (not on Windows) → direct removal (retried, because
- * Docker Desktop's VirtioFS bind-mount may still be releasing after the
- * container exits) → ownership reclaim for files a root container left behind.
+ * `git worktree remove` (not on Windows) → direct removal (retried) →
+ * ownership reclaim for files a root container left behind.
  *
  * Throws with an actionable message when the leftovers need `sudo` to clear.
  */
@@ -240,17 +240,18 @@ async function removeWorktreeDir(repoRoot: string, worktreePath: string): Promis
     }
   }
 
-  const rmError = await removeDirWithRetries(worktreePath);
+  const rmError = await removeFolder(worktreePath);
   if (!rmError) return;
 
-  const uid = process.getuid?.() ?? -1;
-  const gid = process.getgid?.() ?? -1;
+  const [uid, gid] = [process.getuid?.(), process.getgid?.()];
+  // Windows has neither, nor files that belong to someone in a container.
+  if (uid === undefined || gid === undefined) throw rmError;
   const foreign = findForeignOwnedEntries(worktreePath, uid);
   if (foreign.length === 0) throw rmError;
 
   const reclaimFailure = await reclaimOwnership(worktreePath, uid, gid);
   if (!reclaimFailure) {
-    const retryError = await removeDirWithRetries(worktreePath);
+    const retryError = await removeFolder(worktreePath);
     if (!retryError) return;
   }
   // Either the reclaim could not run, or it ran without freeing the files
@@ -260,23 +261,6 @@ async function removeWorktreeDir(repoRoot: string, worktreePath: string): Promis
     foreign,
     reclaimFailure ?? 'ownership reclaim did not release the files',
   );
-}
-
-/** Delete a directory tree, retrying with backoff. Returns the last error, or undefined on success. */
-async function removeDirWithRetries(dirPath: string): Promise<unknown> {
-  const delays = [0, 500, 1500, 3000];
-  let lastErr: unknown;
-  for (const delay of delays) {
-    if (delay > 0) await new Promise((r) => setTimeout(r, delay));
-    try {
-      // Not rmSync: Electron's follows junctions.
-      await fs.promises.rm(dirPath, { recursive: true, force: true });
-      return undefined;
-    } catch (e) {
-      lastErr = e;
-    }
-  }
-  return lastErr;
 }
 
 /** Where `createWorktree` puts the worktree for a branch. */
