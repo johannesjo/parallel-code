@@ -15,6 +15,8 @@ import { showNotification } from './notification';
 import { isPlannableProject, pickAndAddProject } from './projects';
 import { matchProject, reorderTaskInTileOrder } from './tasks';
 import { closeProjectPages } from './project-pages';
+import { effectiveAgentId } from './agent-select';
+import { projectThreadId, shownProjectId } from './project-thread-view';
 import { restoreFailedDraft } from './task-creation';
 import { computeTileOrder, reorderBlock } from './sidebar-order';
 
@@ -79,8 +81,16 @@ export function setActiveTask(
       stack: new Error().stack,
     });
   }
-  if (!isDocument && !matchesTaskProjectFilter(id)) setStore('taskProjectFilter', null);
-  if (!opts.besidePage) closeProjectPages(opts);
+  // A task already open beside Project chat is activated again by every click
+  // in it; that must not close the page around it.
+  if (!opts.besidePage && projectThreadId() !== id) {
+    // Beside a page the filter stays: it names the page's project, not the task's.
+    if (!isDocument && !matchesTaskProjectFilter(id)) {
+      // As in setTaskProjectFilter: all projects have no plan, so the Board shows instead.
+      setStore({ taskProjectFilter: null, kanbanProjectId: null });
+    }
+    closeProjectPages(opts);
+  }
   setStore('newTaskPanelFocused', false);
   setStore('placeholderFocused', false);
   let activeAgentId: string | null = null;
@@ -96,6 +106,14 @@ export function setActiveTask(
   setStore('activeTaskId', id);
   setStore('activeAgentId', activeAgentId);
   markTaskOpened(id);
+}
+
+/** Makes a task the active one behind a page that stays open. Nobody sees it yet,
+ *  so unlike `setActiveTask` this does not count it as opened. */
+export function selectBehindPage(id: string | null): void {
+  const task = id ? store.tasks[id] : undefined;
+  setStore('activeTaskId', id);
+  setStore('activeAgentId', task ? effectiveAgentId(task) : null);
 }
 
 /** Activate a task from a click or tap into its column. Unlike `setActiveTask`,
@@ -247,14 +265,16 @@ export function setTaskProjectFilter(projectId: string | null): void {
       setStore('kanbanProjectId', isPlannableProject(projectId) ? projectId : null);
     }
     setStore('sidebarFocusedTaskId', null);
-    if (!store.activeTaskId || !openPanelOrder().includes(store.activeTaskId)) {
-      const nextId = openPanelOrder()[0];
-      // Narrowing the board's cards must not close the board.
-      if (nextId) setActiveTask(nextId, { keepBoard: true });
-      else {
-        setStore('activeTaskId', null);
-        setStore('activeAgentId', null);
-      }
-    }
+    const { activeTaskId } = store;
+    if (activeTaskId && openPanelOrder().includes(activeTaskId)) return;
+    // The task beside the chosen project's page may belong to another project.
+    if (activeTaskId && activeTaskId === projectThreadId() && projectId === shownProjectId())
+      return;
+    const nextId = openPanelOrder()[0];
+    // Choosing the project whose page is open must not close that page, and
+    // narrowing the board's cards must not close the board.
+    const onItsPage = projectId !== null && projectId === store.libraryProjectId;
+    if (!nextId || onItsPage) selectBehindPage(nextId ?? null);
+    else setActiveTask(nextId, { keepBoard: true });
   });
 }

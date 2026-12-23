@@ -175,6 +175,8 @@ export interface MergeReadiness {
     checks: ReadinessCheck[];
   };
   canMerge: boolean;
+  /** Uncommitted changes where the merge lands; absent without any, and from older desktops. */
+  targetChanges?: 'set-aside' | 'blocked';
   baseBranch: string;
   branchName: string;
   /** Whether closing also deletes the branch; absent from older desktops. */
@@ -193,7 +195,7 @@ export function fetchMergeReadiness(taskId: string): Promise<MergeReadiness> {
 /** Merge a task. Requires a paired token: this runs real git. */
 export function mergeTask(
   taskId: string,
-  opts: { squash: boolean; cleanup: boolean },
+  opts: { squash: boolean; cleanup: boolean; setAside: boolean },
 ): Promise<void> {
   const token = getPairedToken();
   if (!token) throw new ApiError('Not paired', 401);

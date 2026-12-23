@@ -1,4 +1,5 @@
 import type { PrBabysit } from '../lib/pr-babysit';
+import type { PrFollowUp } from '../lib/pr-feedback';
 import type { ProjectIconId } from '../lib/project-icon';
 import type { ProjectChatSettings } from '../lib/project-chat';
 import type { ProjectChatModels } from '../lib/project-chat-models';
@@ -29,7 +30,13 @@ import type {
   WorktreeStatus,
 } from '../ipc/types';
 import type { ChatPermissionMode, ChatSession } from '../../electron/shared/agent-chat-types';
-import type { AskCodeProvider } from '../../electron/shared/ask-code-models';
+import type { AskCodeProvider, ModelChoice } from '../../electron/shared/ask-code-models';
+import type {
+  SpBlockChoice,
+  SpGrouping,
+  SpPlacement,
+  SpTag,
+} from '../../electron/shared/super-productivity-blocks';
 import type { BriefModelId, TaskNameModelId } from '../../electron/shared/task-name-model';
 import type { CardDefinition, CardValues } from '../lib/cards';
 import type { VizPage } from '../viz/types';
@@ -39,6 +46,7 @@ import type { CloseSuggestion } from '../../electron/shared/close-suggestion';
 import type { TaskVisit } from '../lib/task-visit';
 import type { TaskFinishItems } from '../lib/finish-items';
 import type { TaskFinishRequest } from '../../electron/shared/finish-request';
+import type { FinishedTurn } from '../lib/finished-turn';
 import type { TaskSuggestion } from '../../electron/shared/task-suggestion';
 import type { ReviewDismissal } from '../lib/review-summary';
 import type { ReviewModelSettings } from '../lib/task-review';
@@ -234,12 +242,23 @@ export interface Project {
   memoryInPrompts?: boolean;
   /** Project chat (the Plan page's coordinator); unset when every choice is the default. */
   projectChat?: ProjectChatSettings;
+  /** When Babysit began to start by itself for Project chat's tasks (epoch ms);
+   *  PRs opened before are left alone. Unset while the project has that off. */
+  babysitSince?: number;
   /** Project chat's front desk and strategist models; unset uses the defaults. */
   projectChatModels?: ProjectChatModels;
   /** What waits until Project chat can take it, oldest first. */
   projectChatOutbox?: ProjectChatOutboxItem[];
   /** A task report batch waiting for the user above Project chat's prompt box. */
   projectChatReports?: StagedTaskReports;
+  /** Last visible Project chat visit. Only change markers, never replies or check output. */
+  projectChatVisit?: {
+    id: string;
+    result: string;
+    event?: string;
+    head?: string;
+    ci?: Record<string, string>;
+  }[];
   /** The task open to the right of Project chat on Plan and the project page. */
   projectChatThreadTaskId?: string;
   /** Recurring prompts that start a task. App state, for the same reason as `verifyCommand`. */
@@ -247,8 +266,11 @@ export interface Project {
   /** Super Productivity project that tasks of this project are tracked in. */
   superProductivityProjectId?: string;
   /** Super Productivity task this project's tasks are created under while
-   *  grouping is on (see superProductivityGroupTasks). */
+   *  grouping is on (see superProductivityGrouping): the project's group, or its
+   *  Unplanned task. */
   superProductivityGroupTaskId?: string;
+  /** False keeps this project's prompts and block titles from the model that picks blocks. */
+  superProductivityPickBlock?: false;
 }
 
 /** The Kanban card a new task was started from; see src/store/kanban.ts. */
@@ -265,6 +287,8 @@ export interface SpNewTaskSource {
   taskId: string;
   title: string;
   projectId: string | null;
+  /** The block it is a subtask of, if any. */
+  parentId?: string;
 }
 
 /** The Super Productivity task a Parallel Code task tracks time on. */
@@ -272,8 +296,10 @@ export interface SuperProductivityLink {
   taskId: string;
   /** Last title both apps agreed on — the base for the three-way title sync. */
   syncedTitle: string;
-  /** The project's group task the linked task was created under, if any. */
+  /** The task the linked task is a subtask of, if any: the project's group task or a block. */
   groupTaskId?: string;
+  /** True when groupTaskId is a block the user planned, not a task Parallel Code made. */
+  isPlannedBlock?: boolean;
   /** Set while the task is set aside (minimized or snoozed) once that was
    *  handled: true when Parallel Code took it off Super Productivity's Today
    *  (and puts it back on restore), false when it wasn't there. */
@@ -419,14 +445,19 @@ export interface Task {
    *  Persisted: it is the only way back to that session after a restart. */
   cloudSessionId?: string;
   superProductivity?: SuperProductivityLink;
+  /** Where its Super Productivity task goes when grouping by block; unset until decided. */
+  superProductivityPlacement?: SpPlacement;
   /** Absolute return time for a timed snooze, retained across app restarts. */
   snoozedUntil?: number;
   /** Backgrounded until the PR checks stop pending, retained across app restarts. */
   snoozedUntilCi?: boolean;
   /** Backgrounded until this other task is merged or closed, retained across app restarts. */
   snoozedUntilTaskId?: string;
-  /** Auto-sends the PR's CI failures and merge conflicts to the agent while set. */
+  /** Auto-sends the PR's CI failures, merge conflicts and trusted review feedback to the agent while set. */
   prBabysit?: PrBabysit;
+  /** Set from the first time Babysit is on. A babysat task without it is from
+   *  before Babysit read review feedback. */
+  prFollowUp?: PrFollowUp;
   /** PR URLs auto-babysit already turned Babysit on for (or tried to), so each gets one try. */
   autoBabysatPrs?: string[];
   collapsed?: boolean;
@@ -550,13 +581,15 @@ export interface Task {
   finishItems?: TaskFinishItems;
   /** The agent's `request_finish`: the commit it declared ready, shown as a Finish card. */
   finishRequest?: TaskFinishRequest;
+  /** What its last finished turn came to, while Project chat follows it; see `finished-tasks.ts`. */
+  finishedTurn?: FinishedTurn;
   /** Separate tasks the agent suggested through `suggest_task`, previewed before anything starts. */
   taskSuggestions?: TaskSuggestion[];
   /** Runtime-only: a review is running, or the last one failed. */
   reviewStatus?: { state: 'running'; startedAt: number } | { state: 'failed'; message: string };
   /** Review risks the user set aside, keyed by review item id, with their reason. */
   reviewDismissed?: Record<string, ReviewDismissal>;
-  /** The reviewer picked for this task; unset uses Settings › Review. */
+  /** The reviewer picked for this task; unset uses Settings › Tasks. */
   reviewModel?: ReviewModelSettings;
   landingState?: LandingState;
   landingReason?: string;
@@ -619,6 +652,8 @@ export interface PersistedTask {
   cloudSessionId?: unknown;
   /** Validated on load. */
   superProductivity?: unknown;
+  /** Validated on load. */
+  superProductivityPlacement?: unknown;
   savedInitialPrompt?: string;
   /** Absolute return time for a timed snooze, retained across app restarts. */
   snoozedUntil?: number;
@@ -626,8 +661,11 @@ export interface PersistedTask {
   snoozedUntilCi?: boolean;
   /** Backgrounded until this other task is merged or closed, retained across app restarts. */
   snoozedUntilTaskId?: string;
-  /** Auto-sends the PR's CI failures and merge conflicts to the agent while set. */
+  /** Auto-sends the PR's CI failures, merge conflicts and trusted review feedback to the agent while set. */
   prBabysit?: PrBabysit;
+  /** Set from the first time Babysit is on. A babysat task without it is from
+   *  before Babysit read review feedback. */
+  prFollowUp?: PrFollowUp;
   /** PR URLs auto-babysit already turned Babysit on for (or tried to), so each gets one try. */
   autoBabysatPrs?: string[];
   collapsed?: boolean;
@@ -703,6 +741,8 @@ export interface PersistedTask {
   finishItems?: unknown;
   /** Validated on load. */
   finishRequest?: unknown;
+  /** Validated on load. */
+  finishedTurn?: unknown;
   /** Validated on load. */
   taskSuggestions?: unknown;
   /** Validated on load. */
@@ -788,6 +828,7 @@ export interface PersistedState {
   sidebarNeedsInputFirst?: boolean;
   projectsCollapsed?: boolean;
   desktopNotificationsEnabled?: boolean;
+  keepCommitTimes?: boolean;
   inactiveColumnOpacity?: number;
   editorCommand?: string;
   dockerImage?: string;
@@ -801,7 +842,10 @@ export interface PersistedState {
   keybindingMigrationDismissed?: boolean;
   featureHintsEnabled?: boolean;
   seenFeatureHints?: FeatureHintId[];
-  superProductivityGroupTasks?: boolean;
+  superProductivityGrouping?: SpGrouping;
+  superProductivityPickBlock?: boolean;
+  superProductivityUnplannedTag?: SpTag;
+  superProductivityCategoryTags?: SpTag[];
   superProductivityMinFocusMs?: number;
   taskIdeas?: TaskIdea[];
   lastIdeaProjectId?: string | null;
@@ -881,9 +925,31 @@ export interface RemoteAccess {
   wifiUrl: string | null;
   tailscaleUrl: string | null;
   connectedClients: number;
+  pairedPhones: PairedPhone[];
 }
 
-export type SettingsTab = 'general' | 'appearance' | 'agents' | 'ai' | 'cards' | 'experimental';
+/** A phone paired with the PIN, as the main process lists it; carries no credential. */
+export interface PairedPhone {
+  id: string;
+  /** Null for phones paired before names were recorded. */
+  name: string | null;
+  pairedAt: number | null;
+  /** False when the phone chose not to stay authenticated across restarts. */
+  remembered: boolean;
+  connected: boolean;
+}
+
+export type SettingsTab =
+  | 'general'
+  | 'appearance'
+  | 'terminal'
+  | 'agents'
+  | 'orchestration'
+  | 'tasks'
+  | 'cards'
+  | 'questions'
+  | 'integrations'
+  | 'experimental';
 
 export interface AppStore {
   projects: Project[];
@@ -978,6 +1044,8 @@ export interface AppStore {
   taskProjectFilter: string | null;
   projectsCollapsed: boolean;
   desktopNotificationsEnabled: boolean;
+  /** Merging a task, or updating it from its base, keeps its commits' own times. */
+  keepCommitTimes: boolean;
   inactiveColumnOpacity: number;
   editorCommand: string;
   dockerImage: string;
@@ -1004,6 +1072,8 @@ export interface AppStore {
     githubPr?: import('../ipc/types').GitHubWorkItem;
     /** Set when the form was opened from a Super Productivity task. */
     superProductivity?: SpNewTaskSource;
+    /** The block to preselect: one the form was opened from, or a kept draft's choice. */
+    superProductivityBlock?: SpBlockChoice;
     /** Set when the form was opened from a Kanban card. */
     kanban?: KanbanNewTaskSource;
     /** Set when the form was opened from a board idea; the idea goes once the task exists. */
@@ -1012,6 +1082,8 @@ export interface AppStore {
     documentProjectId?: string;
     /** Set when the form was opened from an agent's task suggestion; it counts as started once the task exists. */
     taskSuggestion?: { taskId: string; suggestionId: string };
+    /** Model and reasoning level to start with, for the agent they were chosen for. */
+    taskModel?: ModelChoice & { agentId: string };
     /** Settings of a draft offered again after its creation failed. */
     agentId?: string;
     gitIsolation?: GitIsolationMode;
@@ -1049,9 +1121,15 @@ export interface AppStore {
   /** One-time feature tips; on for new installs, off for installs that predate them. */
   featureHintsEnabled: boolean;
   seenFeatureHints: FeatureHintId[];
-  /** Create Super Productivity tasks under one task per project, so its Today
-   *  shows one row per project. Off by default. */
-  superProductivityGroupTasks: boolean;
+  /** Create Super Productivity tasks under one task per project, or under the
+   *  blocks planned for today and one Unplanned task per project. Off by default. */
+  superProductivityGrouping: SpGrouping;
+  /** Ask the task-naming model which block a new task belongs to. Off by default. */
+  superProductivityPickBlock: boolean;
+  /** Marks Unplanned tasks over there; optional. */
+  superProductivityUnplannedTag: SpTag | undefined;
+  /** Kinds of work. With any picked, only tasks carrying one count as blocks. */
+  superProductivityCategoryTags: SpTag[];
   /** How long a task must have had focus, added up across visits, before it is
    *  added to Super Productivity (one of SP_MIN_FOCUS_CHOICES_MS). */
   superProductivityMinFocusMs: number;

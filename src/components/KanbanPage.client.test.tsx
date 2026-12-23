@@ -672,7 +672,7 @@ describe('KanbanPage', () => {
     await settle();
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
       (el) =>
-        el.querySelector('.chat-menu-label')?.textContent === 'Confirm tasks before they start',
+        el.querySelector('.chat-menu-label')?.textContent === 'Confirm tasks you didn’t ask for',
     );
     if (!item) throw new Error('No confirm tasks item');
     expect(item.getAttribute('aria-checked')).toBe(checked);

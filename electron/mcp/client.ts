@@ -12,6 +12,8 @@ import type { GitHubCustomList } from '../shared/github-list.js';
 import type { TaskSuggestionRequest, TaskSuggestionResult } from '../shared/task-suggestion.js';
 import type { VisualizationOffer, VisualizationOfferResult } from '../shared/visualization.js';
 import type { FinishRequestInput, FinishRequestResult } from '../shared/finish-request.js';
+import type { DecisionFlagInput } from '../shared/project-chat-decision.js';
+import type { ScheduleProposalInput, ScheduleProposalResult } from '../shared/schedule-proposal.js';
 import type { AgentMemoryEntry, MemoryProposalInput } from '../shared/memory.js';
 import type { ReasoningDocument } from '../shared/reasoning.js';
 import type { ReasoningUpdate } from '../shared/reasoning-state.js';
@@ -286,6 +288,28 @@ export class MCPClient {
     return this.taskOwnerRequest(
       'POST',
       `/api/finish-requests/${encodeURIComponent(taskId)}`,
+      input,
+    );
+  }
+
+  async proposeSchedule(
+    taskId: string,
+    input: ScheduleProposalInput,
+  ): Promise<ScheduleProposalResult> {
+    return this.taskOwnerRequest(
+      'POST',
+      `/api/schedule-proposals/${encodeURIComponent(taskId)}`,
+      input,
+    );
+  }
+
+  async flagDecision(
+    taskId: string,
+    input: DecisionFlagInput,
+  ): Promise<{ ok: true; message: string }> {
+    return this.taskOwnerRequest(
+      'POST',
+      `/api/decision-flags/${encodeURIComponent(taskId)}`,
       input,
     );
   }

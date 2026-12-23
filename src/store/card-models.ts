@@ -1,7 +1,7 @@
 /**
  * Running model cards: one structured request per card per task at a time,
  * skipped when nothing changed since the card's last values. Values land in
- * the task's cards; the run's state (updating, its error) is never saved.
+ * the task's cards; the run's state (queued, updating, its error) is never saved.
  */
 
 import { createStore, produce } from 'solid-js/store';
@@ -24,7 +24,10 @@ import { areTaskAgentsSettled } from './taskStatus';
 import type { Task } from './types';
 
 interface ModelCardRun {
+  /** From the start of the update until its result, the wait for the card's check included. */
   running?: boolean;
+  /** Set while `running` until the card's check gets its slot; never without a check. */
+  queued?: boolean;
   /** Why the last run left the previous values, shown on the card's top line. */
   error?: string;
 }
@@ -86,7 +89,19 @@ async function checkInput(
   const { checkId } = card.source;
   const check = getTaskChecks(task.id).find((entry) => entry.id === checkId);
   if (!check) throw new Error(`This project has no check "${checkId}".`);
-  const { run } = await invokeCheck(task, card, check, rawDiff ?? '', askedByUser);
+  const key = runKey(task.id, card.id);
+  // A signal after the check ended would mark a finished or newer run as updating.
+  let ended = false;
+  const onStart = () => {
+    if (!ended) setRun(key, { running: true });
+  };
+  setRun(key, { running: true, queued: true });
+  const { run } = await invokeCheck(task, card, check, {
+    diff: rawDiff ?? '',
+    askedByUser,
+    onStart,
+  }).finally(() => (ended = true));
+  setRun(key, { running: true });
   return { name: check.name, status: run.status, output: run.outputTail };
 }
 

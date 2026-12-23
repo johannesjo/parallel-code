@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { registerAllHandlers } from './register.js';
 import { IPC } from './channels.js';
+import type { CardCheckResult } from './shared-types.js';
 import { loadSandboxedWorktrees, markSandboxedWorktree } from './sandboxed-worktrees.js';
 
 const { handlers } = vi.hoisted(() => ({
@@ -29,6 +30,7 @@ vi.mock('electron', () => ({
   Notification: {},
 }));
 
+const send = vi.fn();
 const tempDirs: string[] = [];
 
 function tempDir(): string {
@@ -72,11 +74,12 @@ function runCardCheck(worktreePath: string, extra: Record<string, unknown> = {})
 }
 
 beforeEach(() => {
+  send.mockClear();
   loadSandboxedWorktrees(path.join(tempDir(), 'sandboxed-worktrees.json'), null);
   registerAllHandlers({
     on: vi.fn(),
     isDestroyed: () => false,
-    webContents: { send: vi.fn() },
+    webContents: { send },
   } as unknown as BrowserWindow);
 });
 
@@ -111,4 +114,44 @@ it.skipIf(process.platform === 'win32')(
 
 it('rejects an askedByUser that is not a boolean', () => {
   expect(() => runCardCheck(tempDir(), { askedByUser: 'yes' })).toThrow(/askedByUser/);
+});
+
+it.skipIf(process.platform === 'win32')(
+  'sends the start of a check only once a slot frees',
+  async () => {
+    const worktree = tempDir();
+    const check = (cardId: string, command: string) =>
+      runCardCheck(worktree, {
+        cardId,
+        command,
+        onStart: { __CHANNEL_ID__: `${cardId}-start` },
+      }) as Promise<CardCheckResult>;
+    const startOf = (cardId: string) =>
+      send.mock.calls.find(([channel]) => channel === `channel:${cardId}-start`)?.[1];
+    // Each holds its slot until its file exists.
+    const holdUntil = (file: string) => `until [ -e ${file} ]; do sleep 0.05; done`;
+    const release = (file: string) => fs.writeFileSync(path.join(worktree, file), '');
+
+    const running = [check('a', holdUntil('free-a')), check('b', holdUntil('free-b'))];
+    try {
+      await vi.waitFor(() => expect(startOf('a') && startOf('b')).toBeTruthy());
+      const third = check('third', 'exit 0');
+      // Long enough for the third check to reach the runner and wait there.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(startOf('third')).toBeUndefined();
+
+      release('free-a');
+      const { run } = await third;
+      expect(run.status).toBe('passed');
+      expect(startOf('third')).toBe(run.startedAt);
+    } finally {
+      release('free-a');
+      release('free-b');
+      await Promise.all(running);
+    }
+  },
+);
+
+it('rejects an onStart channel id that is not a string', () => {
+  expect(() => runCardCheck(tempDir(), { onStart: { __CHANNEL_ID__: 1 } })).toThrow(/onStart/);
 });

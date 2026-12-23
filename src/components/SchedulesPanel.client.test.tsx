@@ -6,6 +6,7 @@ import { openLibrary } from '../store/library-page';
 import type { ProjectSchedule } from '../lib/schedules';
 import type { AgentDef } from '../ipc/types';
 import { LibraryPage } from './LibraryPage';
+import { checkStatusLabel } from './SchedulesPanel';
 
 const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
 vi.mock('../lib/ipc', () => ({ invoke: mockInvoke, Channel: vi.fn() }));
@@ -314,4 +315,51 @@ it('sends a schedule to Project chat, without the agent choices that do not appl
     skipPermissions: false,
   });
   expect(host.textContent).toContain('To Project chat');
+});
+
+it('adds a change check to a Project chat schedule and shows its state on the card', async () => {
+  mount();
+  await settle();
+  button('New schedule')?.click();
+  type('Name', 'New bugs');
+  type('Prompt', 'Triage the new bug reports.');
+  const target = host.querySelector<HTMLSelectElement>('[aria-label="Each run"]');
+  if (!target) throw new Error('no target choice');
+  target.value = 'project-chat';
+  target.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  tick('Only when this changes');
+  await settle();
+  expect(host.querySelector<HTMLInputElement>('[aria-label="Wakes a day"]')?.value).toBe('6');
+  button('Save')?.click();
+  await settle();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    'Write the command the check runs.',
+  );
+  type('Check command', 'gh issue list --label bug --json number');
+  button('Save')?.click();
+  await settle();
+  expect(confirmation()).toContain('runs this command in the project folder');
+  expect(confirmation()).toContain('at most 6 times a day');
+  expect(confirmation()).toContain('gh issue list --label bug --json number');
+  button('Confirm and save')?.click();
+  await settle();
+  expect(store.projects[0]?.schedules?.[0]).toMatchObject({
+    check: { command: 'gh issue list --label bug --json number', dailyWakes: 6 },
+  });
+  expect(host.textContent).toContain('Not checked yet · 0 of 6 wakes today');
+});
+
+it('does not claim a wake for a change that was only found', () => {
+  const schedule = {
+    check: { command: 'gh issue list', dailyWakes: 6 },
+    checkState: {
+      checkedAt: '2026-12-07T09:01:00.000Z',
+      outcome: 'changed',
+      wakeDay: '2026-12-06',
+      wakes: 2,
+    },
+  } as unknown as ProjectSchedule;
+  const label = checkStatusLabel(schedule, new Date(2026, 11, 7, 10));
+  expect(label).toMatch(/^Last check .*: output changed · 0 of 6 wakes today$/);
 });

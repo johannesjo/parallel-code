@@ -2,6 +2,8 @@ import { taskProjectFilter } from '../store/task-project-filter';
 import { createCanvasTask, validateCanvasTaskSource } from '../store/canvas-tasks';
 import type { AppStore, KanbanNewTaskSource, SpNewTaskSource } from '../store/types';
 import { linkNewTaskToSp } from '../store/superProductivityOpen';
+import { SpBlockField } from './SpBlockField';
+import type { SpBlockChoice } from '../../electron/shared/super-productivity-blocks';
 import { linkNewTaskToKanbanCard } from '../store/kanban';
 import { adoptTaskForDocument, trackDocumentTaskStart } from '../documents/document-task';
 import { removeTaskIdea } from '../store/ideas';
@@ -50,6 +52,8 @@ import { IPC } from '../../electron/ipc/channels';
 import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
 import {
   store,
+  spConnection,
+  placeNewTaskInSp,
   createTask,
   toggleNewTaskPanel,
   loadAgents,
@@ -149,6 +153,12 @@ function teleportTaskName(target: TeleportTarget): string {
 export function NewTaskPanel(props: NewTaskPanelProps) {
   const [canvasPrefill, setCanvasPrefill] = createSignal<AppStore['newTaskPrefillPrompt']>(null);
   const [spSource, setSpSource] = createSignal<SpNewTaskSource | null>(null);
+  const [spBlock, setSpBlock] = createSignal<SpBlockChoice>('auto');
+  // A task opened from Super Productivity is already in its place there.
+  const choosesSpBlock = () =>
+    store.superProductivityGrouping === 'block' &&
+    spConnection() !== 'not_configured' &&
+    !spSource();
   const [kanbanSource, setKanbanSource] = createSignal<KanbanNewTaskSource | null>(null);
   const [ideaId, setIdeaId] = createSignal<string | null>(null);
   const [documentProjectId, setDocumentProjectId] = createSignal<string | null>(null);
@@ -477,6 +487,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
             // Pre-fill from a canvas branch or another draft source.
             const prefill = store.newTaskPrefillPrompt;
             setSpSource(prefill?.superProductivity ?? null);
+            setSpBlock(prefill?.superProductivityBlock ?? 'auto');
             setKanbanSource(prefill?.kanban ?? null);
             setIdeaId(prefill?.ideaId ?? null);
             setDocumentProjectId(prefill?.documentProjectId ?? null);
@@ -509,11 +520,15 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
               await loadAgents();
             }
             if (cancelled) return;
-            setSelectedAgent(
-              store.availableAgents.find((a) => a.id === prefill?.agentId) ??
-                (teleport ? store.availableAgents.find(isInstalledClaude) : undefined) ??
-                pickDefaultAgent(store.availableAgents, store.lastAgentId),
-            );
+            const model = prefill?.taskModel;
+            const agent =
+              store.availableAgents.find((a) => a.id === (prefill?.agentId ?? model?.agentId)) ??
+              (teleport ? store.availableAgents.find(isInstalledClaude) : undefined) ??
+              pickDefaultAgent(store.availableAgents, store.lastAgentId);
+            setSelectedAgent(agent);
+            // After the agent, since changing it clears the model.
+            if (model && model.agentId === agent?.id)
+              setTaskModel({ model: model.model, effort: model.effort });
           })().catch((err) => {
             if (!cancelled) setError(errMessage(err));
           });
@@ -1147,6 +1162,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
         createdByTaskId: proposalCreatorFor(suggestionSource(), projectId),
       };
       const source = spSource();
+      const block = spBlock();
       const card = kanbanSource();
       const idea = ideaId();
       const documentProject = documentProjectId();
@@ -1170,6 +1186,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
             setPrefillPrompt(taskId, p);
           }
           if (source) linkNewTaskToSp(taskId, source, projectId);
+          else placeNewTaskInSp(taskId, block);
           if (card) void linkNewTaskToKanbanCard(taskId, card, projectId);
           if (idea) removeTaskIdea(idea);
           if (documentProject) adoptTaskForDocument(documentProject, taskId);
@@ -1191,8 +1208,10 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
             droppedNameUrl: droppedNameUrl(),
             projectId,
             agentId: agent.id,
+            taskModel: { agentId: agent.id, ...taskModel() },
             gitIsolation: gitIsolation(),
             baseBranch: baseBranch() || undefined,
+            superProductivityBlock: spBlock(),
             dockerMode: dockerMode(),
             skipPermissions: skipPermissions(),
             browserAccess: browserAccess(),
@@ -1235,6 +1254,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
   // A creation under way already holds its own draft for a retry.
   function openDraft() {
     if (!props.open || loading() || !isDirty()) return null;
+    const agent = selectedAgent();
     return {
       prefill: {
         ...store.newTaskPrefillPrompt,
@@ -1242,9 +1262,11 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
         name: name(),
         droppedNameUrl: droppedNameUrl(),
         projectId: selectedProjectId(),
-        agentId: selectedAgent()?.id,
+        agentId: agent?.id,
+        taskModel: agent ? { agentId: agent.id, ...taskModel() } : undefined,
         gitIsolation: gitIsolation(),
         baseBranch: baseBranch() || undefined,
+        superProductivityBlock: spBlock(),
         dockerMode: dockerMode(),
         skipPermissions: skipPermissions(),
         browserAccess: browserAccess(),
@@ -1540,11 +1562,19 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                   id={projectSelectId}
                   value={selectedProjectId()}
                   placeholder="Select a project"
-                  onChange={setSelectedProjectId}
+                  onChange={(id) => {
+                    setSelectedProjectId(id);
+                    // Blocks belong to a project.
+                    setSpBlock('auto');
+                  }}
                 />
               </Show>
             </Show>
           </div>
+
+          <Show when={choosesSpBlock()}>
+            <SpBlockField projectId={selectedProjectId()} value={spBlock()} onChange={setSpBlock} />
+          </Show>
 
           <AgentSelector
             agents={store.availableAgents}

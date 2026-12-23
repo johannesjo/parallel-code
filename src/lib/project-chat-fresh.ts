@@ -7,7 +7,9 @@ import {
   PROJECT_CHAT_OUTBOX_LIMITS,
   taskReportsText,
   type TaskReport,
+  type TaskReportsOptions,
 } from './project-chat-outbox';
+import { describePreset, type ProjectSchedule } from './schedules';
 
 const STATES: Record<CreatedTaskDetail['state'], string> = {
   working: 'working',
@@ -25,6 +27,9 @@ export interface BriefProposal {
   /** Another project's name, for a task proposed to start there. */
   project?: string;
 }
+
+/** A schedule it proposed that waits for the user to turn on or dismiss. */
+type BriefSchedule = Pick<ProjectSchedule, 'name' | 'preset'>;
 
 /** How long a handover note may be in the brief; the hook report caps the reply at 2000. */
 export const HANDOVER_NOTE_LIMITS = { line: 300, total: 1500 } as const;
@@ -89,6 +94,10 @@ function proposalLine(proposal: BriefProposal): string {
   return `- “${title}”${card ? ` for the card “${card}”` : ''}${project ? ` in project “${project}”` : ''}.`;
 }
 
+function scheduleLine({ name, preset }: BriefSchedule): string {
+  return `- “${quotableText(name, PROJECT_CHAT_OUTBOX_LIMITS.name)}”, ${describePreset(preset)}.`;
+}
+
 /** How the brief starts, so the transcript can tell it from the user's own message. */
 export const FRESH_BRIEF_HEAD = 'The user started this Project chat session fresh';
 
@@ -100,7 +109,10 @@ export const FRESH_BRIEF_HEAD = 'The user started this Project chat session fres
 export function freshProjectChatBrief(input: {
   tasks: readonly BriefTask[];
   proposals: readonly BriefProposal[];
+  schedules: readonly BriefSchedule[];
   reports: readonly TaskReport[];
+  /** How the reports let Project chat act, from the project's settings. */
+  reportsOptions?: TaskReportsOptions;
   /** The previous session's note, already cleaned; absent when it wrote none. */
   handoverNote?: string;
 }): string {
@@ -124,7 +136,13 @@ export function freshProjectChatBrief(input: {
       'Tasks you proposed that still wait for the user to start or dismiss. Do not propose them again; list_created_tasks shows them until the user answers.',
       ...input.proposals.map(proposalLine),
     );
-  if (input.reports.length) lines.push('', taskReportsText(input.reports));
+  if (input.schedules.length)
+    lines.push(
+      '',
+      'Schedules you proposed that still wait for the user to turn on or dismiss. Do not propose them again.',
+      ...input.schedules.map(scheduleLine),
+    );
+  if (input.reports.length) lines.push('', taskReportsText(input.reports, input.reportsOptions));
   if (input.handoverNote) lines.push(...handoverSection(input.handoverNote));
   lines.push(
     '',

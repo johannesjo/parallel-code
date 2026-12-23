@@ -927,6 +927,7 @@ describe('FinishDialog base sync', () => {
     await flush();
     button('Rebase with AI')?.click();
     expect(handlers.onClose).toHaveBeenCalled();
+    await flush();
     expect(sendPrompt).toHaveBeenCalledWith(
       'parent',
       'agent',
@@ -950,8 +951,40 @@ describe('FinishDialog base sync', () => {
     pickUpdateRoute('Rebase with AI');
     button('Update branch')?.click();
     expect(handlers.onClose).toHaveBeenCalled();
+    await flush();
     expect(sendPrompt).toHaveBeenCalledWith('parent', 'agent', 'rebase on main branch');
     expect(invoke).not.toHaveBeenCalledWith(IPC.RebaseTask, expect.anything());
+  });
+
+  const KEEP_TIMES =
+    'Rebase with `git rebase --merge --committer-date-is-author-date main`, which keeps the commit times.';
+  const conflicted = 'rebase on main branch and resolve the conflicts in src/a.ts';
+  it.each([
+    ['setting off', false, null, ['src/a.ts'], conflicted],
+    ['setting on', true, null, ['src/a.ts'], `${conflicted}. ${KEEP_TIMES}`],
+    ['setting on, no conflicts', true, null, [], `rebase on main branch. ${KEEP_TIMES}`],
+    ['setting on, git too old', true, 'Needs Git 2.29.2 or later', ['src/a.ts'], conflicted],
+  ])('asks the agent to keep commit times: %s', async (_name, keep, unsupported, files, prompt) => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckKeepCommitTimes) return unsupported;
+      if (channel === IPC.CheckMergeStatus)
+        return { conflicting_files: files, main_ahead_count: 1, base_branch: 'main' };
+      return { current_branch: 'task/parent', has_committed_changes: true };
+    });
+    vi.mocked(sendPrompt).mockResolvedValue(undefined);
+    store.agents = { agent: { status: 'running' } } as unknown as typeof store.agents;
+    setStore('keepCommitTimes', keep);
+    onTestFinished(() => {
+      store.agents = {};
+      setStore('keepCommitTimes', false);
+    });
+    mount({ task: task({ baseBranch: 'main', agentIds: ['agent'] }) });
+    await flush();
+    if (files.length === 0) pickUpdateRoute('Rebase with AI');
+    button(files.length ? 'Rebase with AI' : 'Update branch')?.click();
+    await flush();
+    expect(vi.mocked(sendPrompt).mock.calls).toEqual([['parent', 'agent', prompt]]);
   });
 
   it('rereads the branch facts after an update, which moves the branch off what origin has', async () => {
@@ -998,6 +1031,7 @@ describe('FinishDialog base sync', () => {
     // Replaying commit by commit can conflict where a single merge does not.
     expect(text).toContain('Merge main into the branch instead, or rebase with AI.');
     button('Rebase with AI')?.click();
+    await flush();
     expect(sendPrompt).toHaveBeenCalledWith(
       'parent',
       'agent',
@@ -1056,7 +1090,7 @@ describe('FinishDialog merge blocker', () => {
     mount();
     await flush();
     expect(document.querySelector('[data-testid="target-uncommitted"]')?.textContent).toBe(
-      '/repo has uncommitted changes in 2 files. Merging sets them aside and puts them back afterwards.',
+      '/repo has uncommitted changes in 2 files: notes.txt, b.txt. This merge does not touch them: merging sets them aside and puts them back afterwards.',
     );
     expect(confirmButton()?.disabled).toBe(false);
     confirmButton()?.click();
@@ -1087,6 +1121,26 @@ describe('FinishDialog merge blocker', () => {
       'Commit or stash the changes in main that this merge touches.',
     );
     expect(footerNoteBlocks()).toBe('true');
+  });
+
+  it.each([
+    ['docker', 'Commit or discard the changes in main first.'],
+    ['operation', 'Finish or abort the Git operation in progress in main first.'],
+  ])('blocks the merge on changes it never sets aside (%s)', async (blocked, note) => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return {
+          conflicting_files: [],
+          main_ahead_count: 0,
+          target_uncommitted: { path: '/repo', files: ['b.txt'], overlap: [], blocked },
+        };
+      return { current_branch: 'task/parent', has_committed_changes: true };
+    });
+    mount();
+    await flush();
+    expect(confirmButton()?.disabled).toBe(true);
+    expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(note);
   });
 
   it('asks for a commit when the changes are not committed yet', async () => {
@@ -1464,6 +1518,7 @@ function prDetails(overrides: Partial<PullRequestDetails> = {}): PullRequestDeta
     headRefOid: 'local',
     mergeMethods: ['squash', 'merge'],
     authoredByViewer: true,
+    createdAt: null,
     ...overrides,
   };
 }

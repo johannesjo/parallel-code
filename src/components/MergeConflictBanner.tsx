@@ -3,6 +3,7 @@ import { sendPrompt, store } from '../store/store';
 import { bannerStyle, theme } from '../lib/theme';
 import type { Task } from '../store/types';
 import { overlapText } from '../lib/readiness-line';
+import { keepTimesSentence } from '../lib/rebase-prompt';
 import type { MergeState } from './merge-state';
 import { GitBranchIcon, GitMergeIcon, SparkleIcon } from './icons';
 import { BaseSyncLine } from './BaseSyncLine';
@@ -51,18 +52,24 @@ export function MergeConflictBanner(props: { task: Task; state: MergeState; onDo
     props.state.syncConflict() === 'rebase' &&
     !props.state.hasConflicts() &&
     !props.state.mergeStatus()?.conflicts_unknown;
-  const askAgent = () => {
+  const askAgent = async () => {
+    // Read before closing the dialog, which ends this banner while git is asked.
+    const { id: taskId, worktreePath } = props.task;
     const agentId = props.state.selectedAgentId();
-    props.onDone();
+    const branch = base();
     const conflicts = props.state.mergeStatus()?.conflicting_files ?? [];
     const prompt = conflicts.length
-      ? `rebase on ${base()} branch and resolve the conflicts in ${conflicts.join(', ')}`
+      ? `rebase on ${branch} branch and resolve the conflicts in ${conflicts.join(', ')}`
       : props.state.syncConflict()
-        ? `rebase on ${base()} branch and resolve the conflicts`
-        : `rebase on ${base()} branch`;
-    sendPrompt(props.task.id, agentId, prompt).catch((err) => {
+        ? `rebase on ${branch} branch and resolve the conflicts`
+        : `rebase on ${branch} branch`;
+    props.onDone();
+    try {
+      const keepTimes = await keepTimesSentence(worktreePath, branch);
+      await sendPrompt(taskId, agentId, keepTimes ? `${prompt}. ${keepTimes}` : prompt);
+    } catch (err) {
       console.error('Failed to send rebase prompt:', err);
-    });
+    }
   };
 
   return (
@@ -77,7 +84,7 @@ export function MergeConflictBanner(props: { task: Task; state: MergeState; onDo
                 state={props.state}
                 aheadCount={status().main_ahead_count}
                 agentRunning={agentRunning()}
-                onAskAgent={askAgent}
+                onAskAgent={() => void askAgent()}
               />
             }
           >
@@ -180,7 +187,7 @@ export function MergeConflictBanner(props: { task: Task; state: MergeState; onDo
                   <button
                     class="btn-with-icon"
                     type="button"
-                    onClick={askAgent}
+                    onClick={() => void askAgent()}
                     title="Close the dialog and ask the agent to rebase"
                     style={buttonStyle(agentSuggested())}
                   >

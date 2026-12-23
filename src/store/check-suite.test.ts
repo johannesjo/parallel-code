@@ -218,6 +218,45 @@ describe('runCheckSuite', () => {
     expect(mockSaveState).toHaveBeenCalled();
   });
 
+  it('keeps a check queued until the runner starts it, then counts from that start', async () => {
+    let start: InstanceType<typeof FakeChannel> | undefined;
+    let release: ((run: VerificationRun) => void) | undefined;
+    mockInvoke.mockImplementation(
+      async (channel: string, args: { onStart: InstanceType<typeof FakeChannel> }) => {
+        if (channel === IPC.GetChangeScan) return scan();
+        if (channel !== IPC.RunTaskVerification) return undefined;
+        start = args.onStart;
+        return new Promise<VerificationRun>((resolve) => (release = resolve));
+      },
+    );
+    const check = () => store.tasks.t1.evidence?.checks[0];
+    const building = runCheckSuite('t1', { only: ['unit'] });
+    await flush();
+    expect(check()).toMatchObject({ checkId: 'unit', status: 'running', queued: true });
+
+    const startedAt = '2099-01-01T00:00:00.000Z';
+    start?.onmessage?.(startedAt);
+    expect(check()).toMatchObject({ checkId: 'unit', name: 'Unit', status: 'running', startedAt });
+    expect(check()?.queued).toBeUndefined();
+
+    release?.(finished('npm test'));
+    await building;
+    expect(check()).toMatchObject({ checkId: 'unit', status: 'passed' });
+    expect(start?.dispose).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['cancelled', async () => finished('npm test', { status: 'cancelled', exitCode: null })],
+    ['error', () => Promise.reject(new Error('no shell'))],
+  ])('leaves no queued mark on a check that ends as %s before it starts', async (status, end) => {
+    mockInvoke.mockImplementation(async (channel: string) =>
+      channel === IPC.GetChangeScan ? scan() : end(),
+    );
+    await runCheckSuite('t1', { only: ['unit'] });
+    expect(store.tasks.t1.evidence?.checks[0]).toMatchObject({ checkId: 'unit', status });
+    expect(store.tasks.t1.evidence?.checks[0].queued).toBeUndefined();
+  });
+
   it('runs only the checks a review picked, on-demand ones included', async () => {
     answer(scan());
     await runCheckSuite('t1', { only: ['e2e', 'unit'] });

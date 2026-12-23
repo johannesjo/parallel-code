@@ -5,6 +5,10 @@ import { IPC } from './channels.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { exec } from './git-exec.js';
 
+const PLANS_DIRECTORY = './.claude/plans';
+/** What `ensurePlansDirectory` leaves in a settings.local.json that held nothing else. */
+export const PLANS_ONLY_SETTINGS = `${JSON.stringify({ plansDirectory: PLANS_DIRECTORY }, null, 2)}\n`;
+
 interface PlanWatcher {
   fsWatchers: fs.FSWatcher[];
   timeout: ReturnType<typeof setTimeout> | null;
@@ -68,12 +72,12 @@ export function ensurePlansDirectory(worktreePath: string): void {
     settings = parsed as Record<string, unknown>;
   }
 
-  if (settings.plansDirectory === './.claude/plans') {
+  if (settings.plansDirectory === PLANS_DIRECTORY) {
     fs.mkdirSync(plansDir, { recursive: true });
     return;
   }
 
-  settings.plansDirectory = './.claude/plans';
+  settings.plansDirectory = PLANS_DIRECTORY;
   fs.mkdirSync(claudeDir, { recursive: true });
   atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
   fs.mkdirSync(plansDir, { recursive: true });

@@ -1,5 +1,7 @@
+import { createSignal, type JSX } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { CardsAbovePrompt } from './CardsAbovePrompt';
 import { TaskAITerminal } from './TaskAITerminal';
 import { store, setStore } from '../store/core';
 import { clearAgentActivity, markAgentSpawned, markAgentOutput } from '../store/taskStatus';
@@ -894,6 +896,61 @@ it('hands a pending question the keyboard however focus reaches the chat', async
   } finally {
     outside.remove();
   }
+});
+
+/** The section with a card of its host, as a task panel and Project chat put them together. */
+function mountWithCard(card: () => JSX.Element) {
+  setStore('tasks', 'task', 'mainAgentView', 'chat');
+  setStore('agents', 'agent', 'chatState', { status: 'ready', items: [], requests: [] });
+  dispose = render(() => {
+    const [chatPlace, setChatPlace] = createSignal<HTMLElement>();
+    return (
+      <>
+        <TaskAITerminal
+          task={store.tasks.task}
+          selectedAgentId={store.tasks.task.selectedAgentId ?? 'agent'}
+          isActive
+          promptHandle={undefined}
+          onCardsPlace={setChatPlace}
+        />
+        <CardsAbovePrompt chatPlace={chatPlace()}>{card()}</CardsAbovePrompt>
+      </>
+    );
+  }, host);
+}
+
+it('keeps the same card in the chat for as long as the chat is on show', () => {
+  setStore('agents', 'second', { ...store.agents.agent, id: 'second' });
+  setStore('tasks', 'task', { agentIds: ['agent', 'second'], aiTerminalLayout: 'tabs' });
+  const mounts = vi.fn();
+  mountWithCard(() => {
+    mounts();
+    return <p class="host-card" />;
+  });
+  const inChat = () => host.querySelector('.host-card')?.closest('.codex-chat') !== null;
+  expect(inChat()).toBe(true);
+  setStore('agents', 'agent', 'chatState', 'threadId', 'another-thread');
+  expect(inChat()).toBe(true);
+  // Behind the other agent's tab, the chat would hide the card with it.
+  setStore('tasks', 'task', 'selectedAgentId', 'second');
+  expect(inChat()).toBe(false);
+  setStore('tasks', 'task', 'selectedAgentId', 'agent');
+  expect(inChat()).toBe(true);
+  // Side by side, both agents are on show, whichever one is selected.
+  setStore('tasks', 'task', { selectedAgentId: 'second', aiTerminalLayout: 'split' });
+  expect(inChat()).toBe(true);
+  setStore('tasks', 'task', 'mainAgentView', 'terminal');
+  expect(inChat()).toBe(false);
+  expect(host.querySelectorAll('.host-card')).toHaveLength(1);
+  expect(mounts).toHaveBeenCalledTimes(1);
+});
+
+it("focuses the chat's prompt box from one of the host's cards, as from outside the chat", async () => {
+  setStore({ activeTaskId: 'task', sidebarFocused: false, placeholderFocused: false });
+  mountWithCard(() => <button class="host-card" />);
+  host.querySelector<HTMLElement>('.host-card')?.focus();
+  setTaskFocusedPanel('task', 'ai-terminal:agent');
+  await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('textarea')));
 });
 
 /** An agent restored with "Resume agents on launch" off: no process, waiting for the user. */

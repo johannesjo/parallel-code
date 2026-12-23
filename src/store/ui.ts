@@ -274,6 +274,10 @@ export function setDesktopNotificationsEnabled(enabled: boolean): void {
   setStore('desktopNotificationsEnabled', enabled);
 }
 
+export function setKeepCommitTimes(enabled: boolean): void {
+  setStore('keepCommitTimes', enabled);
+}
+
 export function setVerboseLogging(enabled: boolean): void {
   setStore('verboseLogging', enabled);
 }
@@ -402,9 +406,10 @@ export function toggleTaskFocusMode(taskId: string | null = store.activeTaskId):
   const isDocument =
     store.activeDocumentProjectId && taskId === documentAgentTaskId(store.activeDocumentProjectId);
   if (!taskId || (!store.tasks[taskId] && !isDocument)) return;
-  // From the board's side panel the button expands the task into focus mode.
-  const enteringFocusMode = !store.focusMode || store.boardView;
+  // From the board's side panel, or beside Project chat, the button expands the task into focus mode.
+  const enteringFocusMode = !store.focusMode || store.boardView || projectPageOpen();
   if (store.activeTaskId !== taskId) setActiveTask(taskId);
+  closeProjectPages();
   closeBoard();
   toggleFocusMode(enteringFocusMode);
   // An open draft is what focus mode shows; it keeps its own focus.

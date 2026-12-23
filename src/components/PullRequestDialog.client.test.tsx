@@ -47,6 +47,7 @@ const openPr: PullRequestDetails = {
   headRefOid: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
   mergeMethods: ['rebase', 'squash'],
   authoredByViewer: true,
+  createdAt: null,
 };
 
 let dispose: (() => void) | undefined;

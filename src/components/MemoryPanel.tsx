@@ -4,6 +4,7 @@
 import {
   For,
   Show,
+  createEffect,
   createMemo,
   createResource,
   createSignal,
@@ -19,6 +20,7 @@ import {
   type MemoryStaleness,
   type MemoryView,
 } from '../../electron/shared/memory';
+import { isKanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
 import { store } from '../store/core';
@@ -49,10 +51,19 @@ export function reuseUnchangedEntries(
   });
 }
 
-/** A project's memory, reloaded whenever the main process reports a change. */
-export function createProjectMemory(project: () => Project): ProjectMemory {
+/** A project's memory, reloaded whenever the main process reports a change; none once it is gone. */
+export function createProjectMemory(project: () => Project | undefined): ProjectMemory {
   const [view, { refetch }] = createResource(
-    () => ({ projectId: project().id, projectPath: project().path, revision: memoryRevision() }),
+    () => {
+      const current = project();
+      return (
+        current && {
+          projectId: current.id,
+          projectPath: current.path,
+          revision: memoryRevision(),
+        }
+      );
+    },
     async ({ projectId, projectPath }, info: { value: MemoryView | undefined }) => {
       const next = await invoke<MemoryView>(IPC.MemoryRead, { projectId, projectPath });
       return { ...next, entries: reuseUnchangedEntries(info.value?.entries, next.entries) };
@@ -66,14 +77,22 @@ export function createProjectMemory(project: () => Project): ProjectMemory {
 }
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
-const kindLabel: Record<string, string> = {
+export const kindLabel: Record<string, string> = {
   decision: 'Decision',
-  constraint: 'Constraint',
+  constraint: 'Standing instruction',
+  goal: 'Current goal',
+  'open-decision': 'Open decision',
   fact: 'Fact',
 };
 
-function sourceLabel(entry: MemoryEntry): string {
-  return entry.source.kind === 'agent' ? `From ${entry.source.taskName}` : 'Added by you';
+export function fromProjectChat(entry: MemoryEntry): boolean {
+  return entry.source.kind === 'agent' && isKanbanAgentTaskId(entry.source.taskId);
+}
+
+export function sourceLabel(entry: MemoryEntry): string {
+  if (entry.source.kind === 'user') return 'Added by you';
+  // Project chat's hidden task is named after the project, which says nothing here.
+  return fromProjectChat(entry) ? 'From Project chat' : `From ${entry.source.taskName}`;
 }
 
 export function MemoryPanel(props: { project: Project; memory: ProjectMemory }) {
@@ -141,9 +160,8 @@ export function MemoryPanel(props: { project: Project; memory: ProjectMemory }) 
         <Show when={activeBytes() > MEMORY_LIMITS.promptBytes}>
           <p class="library-meta memory-budget">
             {kb(activeBytes())} of {MEMORY_LIMITS.activeBytes / 1024} KB active. Past{' '}
-            {MEMORY_LIMITS.promptBytes / 1024} KB, new tasks get the newest constraints in full and
-            one line for each other entry, which their agent reads in full when it needs it. An
-            agent without the app's tools gets the newest entries that fit.
+            {MEMORY_LIMITS.promptBytes / 1024} KB, new tasks get the newest constraints first, then
+            goals and open decisions as space allows. Agents with memory tools also get an index.
           </p>
         </Show>
         <Show when={byStatus('proposed').length}>
@@ -227,6 +245,7 @@ function KindSelect(props: { value: string; onChange: (kind: string) => void }) 
 function AddEntry(props: { projectId: string; replacing: MemoryEntry | null; onDone: () => void }) {
   const [text, setText] = createSignal('');
   const [kind, setKind] = createSignal<string>('decision');
+  createEffect(() => setKind(props.replacing?.kind ?? 'decision'));
   const [error, setError] = createSignal('');
   const [busy, setBusy] = createSignal(false);
 
@@ -268,7 +287,7 @@ function AddEntry(props: { projectId: string; replacing: MemoryEntry | null; onD
       </Show>
       <textarea
         aria-label={props.replacing ? 'Replacement entry' : 'New memory entry'}
-        placeholder="A decision, constraint or fact every new task should know"
+        placeholder="A goal, instruction, decision or fact new tasks should know"
         maxLength={MEMORY_LIMITS.text}
         rows={2}
         value={text()}
@@ -312,7 +331,7 @@ async function guidanceFiles(projectPath: string): Promise<string[]> {
   return names.filter((_, i) => found[i]);
 }
 
-function replacedLabel(old: MemoryEntry | undefined): string {
+export function replacedLabel(old: MemoryEntry | undefined): string {
   if (!old) return 'an entry no longer in memory';
   return old.status === 'active' ? old.summary : `${old.summary} (no longer active)`;
 }

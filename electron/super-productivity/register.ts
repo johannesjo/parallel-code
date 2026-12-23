@@ -109,7 +109,37 @@ export function registerSuperProductivityHandlers(): void {
   );
 
   ipcMain.handle(IPC.SuperProductivityPlanForToday, (_e, args: IpcArgs) =>
-    client.planForToday(spId(args?.taskId, 'taskId'), args?.onlyIfUnplanned === true),
+    client.planForToday(spId(args?.taskId, 'taskId'), {
+      onlyIfUnplanned: args?.onlyIfUnplanned === true,
+      unlessLater: args?.unlessLater === true,
+    }),
+  );
+
+  ipcMain.handle(IPC.SuperProductivityListTags, () => client.listTags());
+
+  ipcMain.handle(IPC.SuperProductivityCreateTag, (_e, args: IpcArgs) =>
+    client.createTag(boundedText(args?.title, 'title', SP_MAX_TITLE_LENGTH)),
+  );
+
+  ipcMain.handle(IPC.SuperProductivityListToday, (_e, args: IpcArgs) =>
+    client.listToday(spId(args?.projectId, 'projectId')),
+  );
+
+  ipcMain.handle(IPC.SuperProductivityOpenUnplanned, (_e, args: IpcArgs) =>
+    client.openUnplanned({
+      title: boundedText(args?.title, 'title', SP_MAX_TITLE_LENGTH),
+      projectId: optionalSpId(args?.projectId, 'projectId'),
+      tagId: optionalSpId(args?.tagId, 'tagId'),
+      knownId: optionalSpId(args?.knownId, 'knownId'),
+    }),
+  );
+
+  ipcMain.handle(IPC.SuperProductivityFinishIfEmpty, (_e, args: IpcArgs) =>
+    client.finishIfEmpty(spId(args?.taskId, 'taskId')),
+  );
+
+  ipcMain.handle(IPC.SuperProductivityAddTag, (_e, args: IpcArgs) =>
+    client.addTag(spId(args?.taskId, 'taskId'), spId(args?.tagId, 'tagId')),
   );
 
   ipcMain.handle(IPC.SuperProductivityConsumePendingOpen, () => consumePendingSpOpen());

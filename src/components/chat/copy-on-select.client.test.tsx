@@ -83,6 +83,15 @@ describe('copy on select', () => {
     expect(writeText).not.toHaveBeenCalled();
   });
 
+  it('leaves the clipboard alone while selecting in a card of the host', () => {
+    const cards = document.createElement('div');
+    cards.className = 'chat-cards';
+    root.append(cards);
+    select('Proposed prompt', cards);
+    drag(cards);
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
   it('leaves a selection made elsewhere in the app alone', () => {
     const outside = document.createElement('p');
     document.body.append(outside);

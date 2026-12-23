@@ -489,6 +489,23 @@ describe('agentHookStatus', () => {
     expect(getAgentHookStatus('a1')).toMatchObject({ state: 'working', source: 'hook' });
   });
 
+  it('clears the decision Project chat flagged once its next turn starts, not before', async () => {
+    const { flagProjectChatDecision, projectChatDecision } =
+      await import('./project-chat-decision');
+    const chat = 'kanban-agent-p1';
+    mockTasks = { [chat]: { agentIds: ['a1'] } };
+    mockAgents = { a1: { status: 'running' } };
+    flagProjectChatDecision(chat, { question: 'API first?' });
+    // The turn that flagged it reports late; it started before the flag.
+    applyAgentHookEvent(event({ taskId: chat, event: 'UserPromptSubmit', at: Date.now() - 1 }));
+    applyAgentHookEvent(event({ taskId: chat, state: 'done', event: 'Stop' }));
+    expect(projectChatDecision(chat)).toBeDefined();
+
+    vi.advanceTimersByTime(1_000);
+    applyAgentHookEvent(event({ taskId: chat, event: 'UserPromptSubmit', at: Date.now() }));
+    expect(projectChatDecision(chat)).toBeUndefined();
+  });
+
   it('restores the previous state when no hook confirms the sent prompt', () => {
     applyAgentHookEvent(event({ state: 'done', event: 'Stop', lastAssistantMessage: 'Shipped' }));
     noteAgentPromptSent('a1');

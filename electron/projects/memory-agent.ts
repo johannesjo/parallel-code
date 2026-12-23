@@ -4,7 +4,7 @@
 
 import { validatePath } from '../ipc/validate.js';
 import { validateBranchName } from '../mcp/validation.js';
-import type { AgentMemoryEntry, MemoryProposalInput } from '../shared/memory.js';
+import type { AgentMemoryEntry, MemoryEntry, MemoryProposalInput } from '../shared/memory.js';
 import { proposeMemory } from './memory.js';
 import { servedMemory, type MemoryProjectContext } from './memory-service.js';
 import { validateProjectId } from './storage.js';
@@ -29,6 +29,18 @@ export function parseTaskMemoryContext(raw: unknown): TaskMemoryContext {
   };
 }
 
+/** `note` says what the agent has to mind about the entry. */
+function agentEntry(entry: MemoryEntry, note?: string): AgentMemoryEntry {
+  return {
+    id: entry.id,
+    kind: entry.kind,
+    summary: entry.summary,
+    text: entry.text,
+    ...(entry.citations && { citations: entry.citations }),
+    ...(note && { note }),
+  };
+}
+
 export function createAgentMemoryOps(options: {
   root: () => string;
   /** The project of a task, as the renderer knows it; throws for an unknown task. */
@@ -40,18 +52,27 @@ export function createAgentMemoryOps(options: {
   return {
     readMemory: async (taskId: string): Promise<{ entries: AgentMemoryEntry[] }> => {
       const { entries, view } = await servedMemory(options.root(), await context(taskId));
-      return {
-        entries: entries.map((entry) => ({
-          id: entry.id,
-          kind: entry.kind,
-          summary: entry.summary,
-          text: entry.text,
-          ...(entry.citations && { citations: entry.citations }),
-          ...(view.staleness[entry.id]?.state === 'changed' && {
-            note: 'Cited code changed since the user accepted this; check it still holds.',
-          }),
-        })),
-      };
+      const accepted = entries.map((entry) =>
+        agentEntry(
+          entry,
+          view.staleness[entry.id]?.state === 'changed'
+            ? 'Cited code changed since the user accepted this; check it still holds.'
+            : undefined,
+        ),
+      );
+      // So it does not propose them again. Other tasks' proposals stay out: nobody vouched for them.
+      const waiting = view.entries
+        .filter(
+          ({ status, source }) =>
+            status === 'proposed' && source.kind === 'agent' && source.taskId === taskId,
+        )
+        .map((entry) =>
+          agentEntry(
+            entry,
+            'Your proposal, which still waits for the user: do not follow it yet or propose it again.',
+          ),
+        );
+      return { entries: [...accepted, ...waiting] };
     },
     proposeMemory: async (taskId: string, input: MemoryProposalInput) => {
       const task = await context(taskId);

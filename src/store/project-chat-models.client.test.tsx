@@ -1,6 +1,7 @@
 import { reconcile } from 'solid-js/store';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AgentDef } from '../ipc/types';
+import { buildTaskAgentArgs, modelInArgs } from '../lib/agent-args';
 import { setStore } from './core';
 import {
   frontDeskFor,
@@ -51,6 +52,20 @@ describe('launchAgentDef', () => {
   it("uses the project's own front desk choice", () => {
     setProjectChatModels('p1', { frontDesk: { claude: { model: 'haiku', effort: 'medium' } } });
     expect(launchAgentDef(chat, claude).args).toEqual(['--model', 'haiku', '--effort', 'medium']);
+  });
+
+  it('lets a model typed into "Resume with flags…" on the chat win over that choice', () => {
+    setProjectChatModels('p1', { frontDesk: { codex: { model: 'gpt-front', effort: 'low' } } });
+    const codexChat = launchAgentDef(chat, { ...codex, extra_args: ['-m', 'gpt-typed'] });
+    // Codex refuses to start with two model flags, so the front desk's has to go.
+    expect(buildTaskAgentArgs(codexChat, chat, false)).toEqual([
+      '-c',
+      'model_reasoning_effort="low"',
+      '-m',
+      'gpt-typed',
+    ]);
+    const claudeChat = launchAgentDef(chat, { ...claude, extra_args: ['--model', 'haiku'] });
+    expect(modelInArgs(buildTaskAgentArgs(claudeChat, chat, false))).toBe('haiku');
   });
 
   it('leaves other tasks and agents without model flags alone', () => {

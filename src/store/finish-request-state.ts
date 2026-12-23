@@ -7,6 +7,7 @@
 import { createSignal } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
 import { VERIFY_CHECK_ID } from '../../electron/shared/checks';
+import type { MergeTargetChanges } from '../../electron/ipc/shared-types';
 import type { TaskFinishRequest } from '../../electron/shared/finish-request';
 import { reusableVerifyRun } from '../lib/check-plan';
 import { parseGitHubUrl } from '../lib/github-url';
@@ -39,7 +40,7 @@ export interface FirstGreen {
   checks: number;
 }
 
-export type FinishVerify = 'none' | 'passed' | 'running' | 'failed' | 'not-run';
+export type FinishVerify = 'none' | 'passed' | 'queued' | 'running' | 'failed' | 'not-run';
 
 export interface FinishFacts {
   request: TaskFinishRequest;
@@ -73,6 +74,8 @@ export interface FinishView {
   needsClick?: boolean;
   /** Ready for a click, but an approved merge waits for a later report to confirm it. */
   confirming?: boolean;
+  /** Waiting for verify to get its turn: nothing is at work yet. */
+  queued?: boolean;
   /** What the Finish dialog offers here, said under the card's status. */
   next?: string;
   /** Merging would stop on conflicts with the base until the branch takes it in. */
@@ -138,6 +141,7 @@ function describePr(facts: FinishFacts, pr: NonNullable<FinishFacts['pr']>): Fin
 const LOCAL: Record<FinishVerify, FinishView> = {
   none: { kind: 'ready', text: 'Merges locally; this project has no verify command' },
   passed: { kind: 'ready', text: 'Verify passed on this commit' },
+  queued: { kind: 'waiting', text: 'Verify queued', queued: true },
   running: { kind: 'waiting', text: 'Verify running' },
   failed: {
     kind: 'blocked',
@@ -187,6 +191,8 @@ export interface FinishRuntime {
   failed?: boolean;
   /** The last merge stopped on conflicts with the base, so merging again would too. */
   conflicts?: boolean;
+  /** The last merge stopped on uncommitted changes in the checkout it would land in. */
+  target?: MergeTargetChanges;
   // Kept while CI runs again on the same commit: a later green report with as
   // many checks is still the second look, e.g. after a slow check registered.
   firstGreen?: FirstGreen;
@@ -219,6 +225,11 @@ export function noteFirstGreen(taskId: string): void {
   });
 }
 
+/** The clock the watcher ticks, for ages on the card. */
+export function finishClock(): number {
+  return now();
+}
+
 /** Advances the clock the no-CI grace and the green confirmation are measured on; the watcher calls it. */
 export function tickFinishClock(): void {
   setNow(Date.now());
@@ -232,7 +243,8 @@ export function finishRequest(taskId: string): TaskFinishRequest | undefined {
 function verifyState(task: Task, headSha: string): FinishVerify {
   const check = getTaskChecks(task.id).find((c) => c.id === VERIFY_CHECK_ID);
   if (!check) return 'none';
-  if (task.verificationRun?.status === 'running') return 'running';
+  if (task.verificationRun?.status === 'running')
+    return task.verificationRun.queued ? 'queued' : 'running';
   const run = reusableVerifyRun(task.verificationRun, check, headSha);
   if (!run) return 'not-run';
   return run.status === 'passed' ? 'passed' : 'failed';

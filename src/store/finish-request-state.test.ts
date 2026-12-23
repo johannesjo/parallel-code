@@ -51,6 +51,11 @@ describe('describeFinish without a pull request', () => {
 
   it('waits while verify runs, and needs the dialog when it failed or did not run', () => {
     expect(describeFinish(facts({ verify: 'running' })).kind).toBe('waiting');
+    expect(describeFinish(facts({ verify: 'queued' }))).toEqual({
+      kind: 'waiting',
+      text: 'Verify queued',
+      queued: true,
+    });
     expect(describeFinish(facts({ verify: 'failed' })).kind).toBe('blocked');
     expect(describeFinish(facts({ verify: 'not-run' })).kind).toBe('blocked');
   });

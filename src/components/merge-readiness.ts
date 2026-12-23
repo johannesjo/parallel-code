@@ -128,6 +128,7 @@ function mergeSafetyCheck(input: MergeReadinessInput): MergeReadinessCheck {
 
 const RUN_KIND_STATUS: Record<VerificationSummaryKind, MergeReadinessCheckStatus> = {
   none: 'warning',
+  queued: 'checking',
   running: 'checking',
   passed: 'pass',
   stale: 'warning',
@@ -154,7 +155,10 @@ function verificationRunCheck(
   return {
     label: 'Verify command',
     status: RUN_KIND_STATUS[summary.kind],
-    detail: summary.kind === 'running' ? summary.detail : `${summary.label}. ${summary.detail}`,
+    detail:
+      summary.kind === 'running' || summary.kind === 'queued'
+        ? summary.detail
+        : `${summary.label}. ${summary.detail}`,
   };
 }
 

@@ -195,12 +195,91 @@ describe('Codex chat view', () => {
     dispose();
     mocks.chatProps = undefined;
 
-    const projectChat = { ...task(), id: 'kanban-agent-proj' };
+    const projectChat = { ...task(), id: 'kanban-agent-proj', name: 'Acme' };
     dispose = render(
       () => <AgentChatView task={projectChat} agentId="agent-1" active />,
       container,
     );
-    expect((await tick()).empty?.title).toBe('What should this project do next?');
+    const invitation = (await tick()).empty;
+    expect(invitation?.title).toBe('What’s next for Acme?');
+    expect(invitation?.action).toMatchObject({ label: 'Set up this project', disabled: false });
+  });
+
+  it('gives Project chat’s messages to its project to keep, and leaves a task’s in its chat', async () => {
+    setStore('projects', [{ id: 'proj', name: 'Acme', path: '/repo', color: '#fff' }]);
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    expect((await tick()).savedQueue).toBeUndefined();
+    dispose();
+    mocks.chatProps = undefined;
+
+    const projectChat = { ...task(), id: 'kanban-agent-proj', projectId: 'proj' };
+    dispose = render(
+      () => <AgentChatView task={projectChat} agentId="agent-1" active />,
+      container,
+    );
+    const chat = await tick();
+    chat.savedQueue?.add('Dark mode', []);
+    expect(store.projects[0]?.projectChatOutbox).toMatchObject([
+      { kind: 'typed', text: 'Dark mode' },
+    ]);
+    expect(chat.savedQueue?.messages.map((message) => message.text)).toEqual(['Dark mode']);
+    setStore('projects', []);
+  });
+
+  it('pauses what waits for Project chat in another conversation, and commands on each connect', async () => {
+    const id = 'kanban-agent-proj';
+    const createdAt = '2026-12-22T10:00:00.000Z';
+    setStore('projects', [
+      {
+        id: 'proj',
+        name: 'Acme',
+        path: '/repo',
+        color: '#fff',
+        // As the app loads it after a restart. From a phone, `!` runs nothing.
+        projectChatOutbox: [
+          { id: 'c1', kind: 'typed', text: '!npm test', createdAt },
+          { id: 'c2', kind: 'phone', text: '!important', createdAt },
+        ],
+      },
+    ]);
+    setStore('tasks', id, {
+      ...task(),
+      id,
+      projectId: 'proj',
+      chatSessions: [{ provider: 'codex', threadId: 'older', title: 'Older', updatedAt: 1 }],
+    });
+    dispose = render(
+      () => <AgentChatView task={store.tasks[id]} agentId="agent-1" active />,
+      container,
+    );
+    const connected = () => vi.waitFor(() => expect(mocks.chatProps?.disabled).toBe(false));
+    await connected();
+    const queue = (await tick()).savedQueue;
+    const paused = () =>
+      queue?.messages.filter((message) => message.held).map((message) => message.text);
+    mocks.channel?.onmessage?.(state({ status: 'working' }));
+    expect(paused()).toEqual(['!npm test']);
+
+    queue?.add('Dark mode', []);
+    queue?.add('!git push', []);
+    mocks.channel?.onmessage?.(state({ status: 'closed' }));
+    [...container.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Reconnect')
+      ?.click();
+    expect(paused()).toEqual(['!npm test', '!git push']);
+    await connected();
+
+    const all = ['!npm test', '!important', 'Dark mode', '!git push'];
+    mocks.chatProps?.onNewChat?.();
+    expect(paused()).toEqual(all);
+    await connected();
+
+    queue?.sendOn();
+    expect(paused()).toEqual([]);
+    mocks.chatProps?.history?.[0].open();
+    expect(paused()).toEqual(all);
+    await connected();
+    setStore('projects', []);
   });
 
   it('routes a Codex shell command to the desktop shell action', async () => {
@@ -369,6 +448,29 @@ describe('Codex chat view', () => {
     expect(mocks.openFileInEditor).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(imageCanvas('plan.svg')).not.toBeNull());
     expect(images.lastSrc()).toBe('data:image/png;base64,AQID');
+  });
+
+  it('reads linked images from the worktree, and never from a network path', async () => {
+    mocks.invoke.mockImplementation(async (channel) =>
+      channel === IPC.ReadImageFile
+        ? 'data:image/png;base64,AQID'
+        : channel === IPC.ImageFileExists || undefined,
+    );
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const { linkedImages } = await tick();
+    expect(await linkedImages?.locate('docs/shot.png')).toBe('/worktree/docs/shot.png');
+    expect(await linkedImages?.locate('./docs/shot.png')).toBe('/worktree/docs/shot.png');
+    expect(await linkedImages?.read('/worktree/docs/shot.png')).toBe('data:image/png;base64,AQID');
+    expect(mocks.invoke).toHaveBeenCalledWith(IPC.ImageFileExists, {
+      filePath: '/worktree/docs/shot.png',
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith(IPC.ReadImageFile, {
+      filePath: '/worktree/docs/shot.png',
+    });
+
+    mocks.invoke.mockClear();
+    expect(await linkedImages?.locate('\\\\host\\share\\shot.png')).toBeUndefined();
+    expect(mocks.invoke).not.toHaveBeenCalledWith(IPC.ImageFileExists, expect.anything());
   });
 
   it('returns a cited image to this chat’s existing draft', async () => {
@@ -1111,6 +1213,157 @@ describe('Codex chat view', () => {
     expect(focusComposer).toHaveBeenCalledTimes(1);
   });
 
+  it('takes the keyboard back on a click that left it on the page', async () => {
+    dispose = render(
+      () => <AgentChatView task={task()} agentId="agent-1" active onReady={() => {}} />,
+      container,
+    );
+    const chat = await tick();
+    const focusComposer = vi.fn();
+    const focusRequest = vi.fn(() => false);
+    chat.onActions({ focus: focusComposer, focusRequest, send: async () => {} });
+    mocks.channel?.onmessage?.(state({ items: [{ id: 'a', kind: 'assistant', text: 'Copy me' }] }));
+    const text = container.querySelector<HTMLElement>('.mock-chat p');
+    const button = container.querySelector<HTMLButtonElement>('.mock-chat button');
+    if (!text || !button) throw new Error('Missing transcript');
+
+    const click = async (target: HTMLElement) => {
+      target.click();
+      await new Promise((resolve) => setTimeout(resolve));
+    };
+
+    // The browser blurs on mousedown, which happy-dom leaves out: nothing holds focus here.
+    await click(text);
+    expect(focusComposer).toHaveBeenCalledTimes(1);
+
+    // A pending request comes first.
+    focusRequest.mockReturnValueOnce(true);
+    await click(text);
+    expect(focusComposer).toHaveBeenCalledTimes(1);
+
+    // The click that ends a drag must not drop the selected text, which a request's text
+    // field would do too.
+    focusRequest.mockClear();
+    window.getSelection()?.selectAllChildren(text);
+    await click(text);
+    expect(focusRequest).not.toHaveBeenCalled();
+    expect(focusComposer).toHaveBeenCalledTimes(1);
+
+    // Clicking on selected text clears it, but only once the click is over.
+    const clicked = click(text);
+    window.getSelection()?.removeAllRanges();
+    await clicked;
+    expect(focusComposer).toHaveBeenCalledTimes(2);
+    focusComposer.mockClear();
+
+    // A clicked control keeps the focus the browser gave it, and so does what a click opened.
+    button.focus();
+    await click(button);
+    const opened = document.createElement('input');
+    document.body.append(opened);
+    opened.focus();
+    await click(text);
+    opened.remove();
+    expect(focusComposer).not.toHaveBeenCalled();
+
+    // The host's cards sit inside the chat, but a click in one is no click in the chat.
+    text.insertAdjacentHTML('afterend', '<div class="chat-cards"><p>Suggested task</p></div>');
+    const card = container.querySelector<HTMLElement>('.chat-cards p');
+    if (!card) throw new Error('Missing card');
+    await click(card);
+    expect(focusComposer).not.toHaveBeenCalled();
+  });
+
+  it('gives a click on text back to the answer or side question being written', async () => {
+    dispose = render(
+      () => <AgentChatView task={task()} agentId="agent-1" active onReady={() => {}} />,
+      container,
+    );
+    const chat = await tick();
+    const focusComposer = vi.fn();
+    const focusRequest = vi.fn(() => true);
+    chat.onActions({ focus: focusComposer, focusRequest, send: async () => {} });
+    mocks.channel?.onmessage?.(state({ items: [{ id: 'a', kind: 'assistant', text: 'Copy me' }] }));
+    const text = container.querySelector<HTMLElement>('.mock-chat p');
+    if (!text) throw new Error('Missing transcript');
+    text.insertAdjacentHTML(
+      'afterend',
+      `<section class="chat-request"><b>Approval</b><button>Allow once</button><input></section>
+       <section class="chat-request"><button>Allow once</button><input id="second"></section>
+       <aside class="chat-aside"><p>Side answer</p><textarea></textarea></aside>`,
+    );
+    const find = (selector: string) => {
+      const element = container.querySelector<HTMLElement>(selector);
+      if (!element) throw new Error(`Missing ${selector}`);
+      return element;
+    };
+    const write = (selector: string, value: string) => {
+      const field = find(selector) as HTMLInputElement | HTMLTextAreaElement;
+      field.value = value;
+      field.focus();
+    };
+    // The pane may focus a request on pointerdown; the browser's mousedown then moves focus
+    // off plain text, which happy-dom leaves out.
+    const press = async (target: HTMLElement) => {
+      target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      if (document.activeElement === document.body) find('.chat-request button').focus();
+      (document.activeElement as HTMLElement | null)?.blur();
+      target.click();
+      await new Promise((resolve) => setTimeout(resolve));
+    };
+
+    // Enter on the first request's default would approve it.
+    write('#second', 'Use pnpm');
+    await press(text);
+    expect(document.activeElement).toBe(find('#second'));
+
+    // Enter in the composer would send the follow-up to the agent, and Esc stop its turn.
+    write('.chat-aside textarea', 'And why');
+    await press(text);
+    expect(document.activeElement).toBe(find('.chat-aside textarea'));
+
+    // A selection still stays, and the field is remembered for the click after it.
+    window.getSelection()?.selectAllChildren(text);
+    await press(text);
+    expect(document.activeElement).toBe(document.body);
+    window.getSelection()?.removeAllRanges();
+    await press(text);
+    expect(document.activeElement).toBe(find('.chat-aside textarea'));
+    expect(focusRequest).not.toHaveBeenCalled();
+
+    // A click on a request is about that request, not the side question or another request.
+    await press(find('.chat-request b'));
+    expect(focusRequest).toHaveBeenCalledTimes(1);
+    expect(focusRequest).toHaveBeenLastCalledWith(find('.chat-request b').parentElement);
+    find('#second').focus();
+    await press(find('.chat-request b'));
+    expect(focusRequest).toHaveBeenCalledTimes(2);
+    expect(focusRequest).toHaveBeenLastCalledWith(find('.chat-request b').parentElement);
+
+    // With nothing typed there is nothing to protect.
+    write('.chat-aside textarea', '');
+    await press(text);
+    expect(focusRequest).toHaveBeenCalledTimes(3);
+
+    // Once the user has moved on to another control, a click goes to the request again.
+    write('.chat-aside textarea', 'And why');
+    find('.mock-chat > button').focus();
+    await press(text);
+    expect(focusRequest).toHaveBeenCalledTimes(4);
+
+    // The field may be gone by the time the click is over.
+    write('#second', 'Use pnpm');
+    const pressed = press(text);
+    find('#second').remove();
+    await pressed;
+    expect(focusRequest).toHaveBeenCalledTimes(5);
+
+    // The side panel's own text leads to its own field, wherever focus was.
+    await press(find('.chat-aside p'));
+    expect(document.activeElement).toBe(find('.chat-aside textarea'));
+    expect(focusComposer).not.toHaveBeenCalled();
+  });
+
   it('enters the pane on a pending request, even over a selection', async () => {
     let focusPane: (() => void) | undefined;
     dispose = render(
@@ -1181,6 +1434,97 @@ describe('Codex chat view', () => {
     expect(mocks.invoke).not.toHaveBeenCalledWith(IPC.AgentChat, {
       action: 'stop',
       agentId: 'agent-1',
+    });
+  });
+
+  describe('errors', () => {
+    const alertText = () => container.querySelector('[role="alert"]')?.textContent ?? '';
+    const failStart = () =>
+      mocks.invoke.mockImplementation(async (_channel, args) => {
+        if ((args as { action?: string }).action === 'start') throw new Error('Not signed in');
+      });
+    async function failToOpenFile() {
+      mocks.openFileInEditor.mockRejectedValueOnce(new Error('File not found'));
+      mocks.chatProps?.onOpenFile?.('src/gone.ts');
+      await vi.waitFor(() => expect(alertText()).toContain('File not found'));
+    }
+    async function renderReadyChat() {
+      dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+      await vi.waitFor(() => expect(mocks.chatProps?.disabled).toBe(false));
+    }
+
+    it('shows a failed file open in a ready chat without Reconnect', async () => {
+      await renderReadyChat();
+      await failToOpenFile();
+      expect(alertText()).toBe('Error: File not found');
+    });
+
+    it.each([
+      ['prompt', () => mocks.chatProps?.onSubmit?.()],
+      ['opened file', () => mocks.chatProps?.onOpenFile?.('src/app.ts')],
+      ['opened document', () => mocks.chatProps?.onOpenFile?.('README.md')],
+    ])('clears a failed file open with the next %s', async (_name, act) => {
+      await renderReadyChat();
+      await failToOpenFile();
+      act();
+      await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).toBeNull());
+    });
+
+    it('shows a failed reveal without Reconnect until the chat disconnects', async () => {
+      await renderReadyChat();
+      mocks.revealItemInDir.mockRejectedValueOnce(new Error('No such folder'));
+      mocks.chatProps?.onOpenFile?.('/elsewhere/gone.csv');
+      await vi.waitFor(() => expect(alertText()).toBe('Error: No such folder'));
+      mocks.channel?.onmessage?.(state({ status: 'closed' }));
+      expect(alertText()).toContain('Error: No such folderDisconnected.Reconnect');
+    });
+
+    it('keeps the newer error when an earlier file opens late', async () => {
+      await renderReadyChat();
+      let finishFirst = () => {};
+      mocks.openFileInEditor.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (finishFirst = resolve)),
+      );
+      const first = mocks.chatProps?.onOpenFile?.('src/app.ts') as unknown as Promise<void>;
+      await failToOpenFile();
+      finishFirst();
+      await first;
+      expect(alertText()).toBe('Error: File not found');
+    });
+
+    it('shows a rejected permission mode without Reconnect', async () => {
+      setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
+      await renderReadyChat();
+      mocks.invoke.mockRejectedValueOnce(new Error('Mode refused'));
+      await expect(mocks.chatProps?.onPermissionMode?.('auto')).rejects.toThrow('Mode refused');
+      expect(alertText()).toBe('Error: Mode refused');
+    });
+
+    it('offers Reconnect and the sign-in hint after a failed connection', async () => {
+      failStart();
+      await renderReadyChat();
+      expect(alertText()).toBe(
+        'Error: Not signed inReconnectIf sign-in is needed, use Codex’s login flow in Terminal, then reconnect.',
+      );
+    });
+
+    it('keeps the failed connection and its Reconnect beside a failed file open', async () => {
+      failStart();
+      await renderReadyChat();
+      await failToOpenFile();
+      expect(alertText()).toContain('Not signed inReconnect');
+      mocks.chatProps?.onOpenFile?.('src/app.ts');
+      await vi.waitFor(() => expect(alertText()).not.toContain('File not found'));
+      expect(alertText()).toContain('Not signed inReconnect');
+    });
+
+    it('drops a failed first prompt’s error once a prompt sent by hand arrives', async () => {
+      setStore('tasks', 'task-1', { initialPrompt: 'Original request', promptDraft: '' });
+      mocks.sendPrompt.mockRejectedValueOnce(new Error('Send failed'));
+      await renderReadyChat();
+      expect(alertText()).toContain('Send failedReconnect');
+      await mocks.chatProps?.onSend('Original request', []);
+      expect(container.querySelector('[role="alert"]')).toBeNull();
     });
   });
 

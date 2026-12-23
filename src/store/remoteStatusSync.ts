@@ -8,6 +8,8 @@
 // main-side cache, and electron/remote/server.ts buildAgentList for how the
 // cached attention is attached to each RemoteAgent.
 
+import { projectChatDecision } from './project-chat-decision';
+import { projectChatWaitForPhones } from './project-chat-send';
 import { createEffect, createRoot, onCleanup, untrack } from 'solid-js';
 import { store } from './store';
 import {
@@ -17,7 +19,7 @@ import {
   taskPrBoardStatus,
   stripAnsi,
 } from './taskStatus';
-import { taskUsesAgentChat } from './agent-chat';
+import { leadChatState, taskUsesAgentChat } from './agent-chat';
 import { isAgentSuspended } from './agent-suspend';
 import { getPrChecks } from './pr-checks-state';
 import { hasOpenTaskPr } from './pr-babysit';
@@ -76,6 +78,13 @@ function projectChatUsedRecently(chat: Task, now = Date.now()): boolean {
 export function remoteChatPreview(state: AgentChatState | undefined): string {
   const reply = state?.items.findLast((item) => item.kind === 'assistant' && item.text.trim());
   return (reply?.text.trim().split('\n').at(-1) ?? '').trim().slice(0, 300);
+}
+
+/** The preview on a task's card: the last line of its chat, or of its agent's terminal. */
+function agentPreview(task: Task, agentId: string | undefined): string {
+  // Untracked like the terminal tail: a streaming reply changes every frame.
+  if (taskUsesAgentChat(task)) return untrack(() => remoteChatPreview(leadChatState(task)));
+  return agentId ? remoteOutputPreview(getAgentOutputTail(agentId)) : '';
 }
 
 /** A merged PR no longer gates anything, and 'none' means GitHub reported no checks.
@@ -139,6 +148,7 @@ export function startRemoteStatusSync(): () => void {
           | 'lane'
           | 'pr'
           | 'waiting'
+          | 'waitReason'
         >
       > = {};
       for (const taskId of [...store.taskOrder, ...store.collapsedTaskOrder]) {
@@ -164,16 +174,7 @@ export function startRemoteStatusSync(): () => void {
           projectIcon: project?.icon ?? '',
           pr: remotePr(task),
           agentName: agent?.def.name ?? task.savedAgentDef?.name ?? '',
-          // Untracked like the terminal tail: a streaming reply changes every frame.
-          lastLine: taskUsesAgentChat(task)
-            ? untrack(() =>
-                remoteChatPreview(
-                  task.agentIds[0] ? store.agents[task.agentIds[0]]?.chatState : undefined,
-                ),
-              )
-            : agentId
-              ? remoteOutputPreview(getAgentOutputTail(agentId))
-              : '',
+          lastLine: agentPreview(task, agentId),
         };
       }
 
@@ -188,9 +189,9 @@ export function startRemoteStatusSync(): () => void {
         if (!chat) continue;
         const agentId = chat.agentIds[0];
         const agent = agentId ? store.agents[agentId] : undefined;
-        const waiting = project.projectChatOutbox?.length ?? 0;
+        const wait = projectChatWaitForPhones(project.id);
         const status = getTaskOpenQuestion(chatId) ? 'needs_input' : getTaskAttentionState(chatId);
-        if (waiting === 0 && status !== 'needs_input' && !projectChatUsedRecently(chat)) continue;
+        if (!wait.waiting && status !== 'needs_input' && !projectChatUsedRecently(chat)) continue;
         statuses[chatId] = status;
         contexts[chatId] = {
           taskName: 'Project chat',
@@ -199,8 +200,9 @@ export function startRemoteStatusSync(): () => void {
           projectIcon: project.icon ?? '',
           agentName: agent?.def.name ?? '',
           suspended: isAgentSuspended(agent),
-          lastLine: agentId ? remoteOutputPreview(getAgentOutputTail(agentId)) : '',
-          ...(waiting > 0 && { waiting }),
+          // The decision Project chat flagged says what it waits on better than its last words.
+          lastLine: projectChatDecision(chatId)?.question ?? agentPreview(chat, agentId),
+          ...wait,
         };
       }
 

@@ -6,7 +6,7 @@ import { clearAgentActivity, markAgentOutput } from '../store/taskStatus';
 import { closeTerminal, createTerminal } from '../store/terminals';
 import type { Task } from '../store/types';
 import { setBoardQuery } from './BoardSearch';
-import { openBesideBoard } from './board/TaskStatus';
+import { openBesideBoard } from '../store/board-side-panel';
 import { TaskBoard } from './TaskBoard';
 import { WORKING_HOLD_MS } from './task-board-hold';
 

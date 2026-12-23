@@ -4,8 +4,9 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  /* Inside the terminal cell now, so a small tile keeps at least half for the terminal. */
-  max-height: min(30vh, 50%);
+  /* Inside the terminal cell now, so a small tile keeps at least half for the terminal.
+     A chat holds the cards in a box of their own, so it sets what half the cell is. */
+  max-height: min(30vh, var(--card-section-cap, 50%));
   overflow: auto;
   padding: 6px 12px;
   border-top: 1px solid var(--border);
@@ -105,10 +106,10 @@
   font-weight: 600;
 }
 
-/* Fits "Merge when ready" with room for wider system fonts, so the Finish card's
-   buttons stay put when the label turns into Merge, Merging… or Open Finish. */
+/* Fits "Set aside and merge", so the Finish card's buttons stay put when the
+   label turns into Merge when ready, Merging… or Open Finish. */
 .task-suggestion-actions .finish-request-primary {
-  min-width: 11.5em;
+  min-width: 12em;
 }
 
 /* In a wide column the finish card's buttons sit beside its status, and a note or
@@ -158,6 +159,18 @@
     align-self: start;
     margin-top: 0;
   }
+}
+
+.finish-request-spinner {
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+
+/* How long it runs is detail beside what runs. */
+.finish-request-age {
+  color: var(--fg-subtle);
+  font-size: 11px;
+  font-weight: 400;
 }
 
 /* Conflicts block the merge: the one urgent line on the card. */

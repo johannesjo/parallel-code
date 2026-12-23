@@ -217,6 +217,14 @@ it('does not deliver to removed tasks, exited agents, or an unrelated pane', asy
   expect(invoke).not.toHaveBeenCalled();
 });
 
+it('leaves a message to a chat to the main process', async () => {
+  // Marked, so not even a recipient this store knows makes it a terminal's message.
+  inbox([{ ...message('to-chat', 'first'), toChat: true }, message('to-terminal', 'second')]);
+  await vi.advanceTimersByTimeAsync(2_000);
+  const offered = vi.mocked(invoke).mock.calls.map(([, args]) => args?.deliveryId);
+  expect(new Set(offered)).toEqual(new Set(['to-terminal']));
+});
+
 it('serializes queued messages per recipient and continues after readiness becomes available', async () => {
   inbox([message(), message('two')]);
   let resolve: ((value: unknown) => void) | undefined;

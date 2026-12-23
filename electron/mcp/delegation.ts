@@ -36,9 +36,11 @@ import { validateBranchName } from './validation.js';
 import { isSessionId } from '../shared/session-record.js';
 import type { CreatedTaskDetail } from '../shared/created-tasks.js';
 import {
+  line,
   parseTaskProposalInput,
   parseTaskProposalResult,
   parseWaitingTaskProposals,
+  TASK_SUGGESTION_LIMITS,
 } from '../shared/task-suggestion.js';
 import {
   clampIndependentTasksPerCreator,
@@ -95,14 +97,14 @@ const MAX_TOTAL_MESSAGES = 2000;
 const MAX_TOTAL_REQUESTS = 20000;
 const ID = /^[a-zA-Z0-9_-]{1,128}$/;
 const CROSS_PROJECT_REFUSALS: Record<Exclude<CrossProjectReadAccess, 'allowed'>, string> = {
-  off: 'Reading tasks in other projects is off. Only the user can turn on "Allow agents to read tasks in other projects" in Settings > Agents.',
+  off: 'Reading tasks in other projects is off. Only the user can turn on "Allow agents to read tasks in other projects" in Settings > Orchestration.',
   pending:
     'The user has not yet allowed this session to read project "{project}"; Parallel Code is asking now. Continue with other work and retry later; do not wait or retry in a loop.',
   denied:
     'The user denied this session access to project "{project}". Do not retry; ask the user if you need it.',
 };
 const CROSS_PROJECT_CREATES_OFF =
-  'Starting tasks in other projects is off. Only the user can turn on "Allow agents to start tasks in other projects" in Settings > Agents; tell the user what the task would be instead.';
+  'Starting tasks in other projects is off. Only the user can turn on "Allow agents to start tasks in other projects" in Settings > Orchestration; tell the user what the task would be instead.';
 // Shown on a queued message, so a delivery that cannot happen yet says why.
 const WAITING_FOR_PROMPT: Record<AgentPromptReadinessReason, string | undefined> = {
   ready: undefined,
@@ -146,15 +148,22 @@ interface CreatedIndependentTask {
   relation: 'independent';
 }
 
-/** Project chat's create_task held for the user, who confirms tasks before they start. */
+/** Project chat's create_task held as a card for the user to start. */
 type ProposedTask = TaskProposalResult & { relation: 'independent'; message: string };
 
-const PROPOSAL_MESSAGES: Record<TaskProposalResult['status'], string> = {
-  awaiting_approval:
-    'Not started: the user confirms tasks before they start, and this one waits for them as a proposal. Do not create it again or do the work yourself; list_created_tasks shows it until they answer, and as a task once started.',
-  started: 'The user started it as a task; list_created_tasks shows it.',
-  dismissed: 'The user dismissed this proposal. Do not create it again unless they ask.',
-};
+/** `clickOnly` says why the user's word in chat does not start a waiting proposal, if so. */
+function proposedTask(result: TaskProposalResult, clickOnly?: string): ProposedTask {
+  const messages: Record<TaskProposalResult['status'], string> = {
+    awaiting_approval: `Not started: it waits as a proposal card, with the model and effort in this result or else the agent’s own. ${
+      clickOnly
+        ? `Only the user starts it, on that card, because ${clickOnly}.`
+        : 'The user starts it there, or tells you to: then call create_task again with its exact name and a new requestId, and leave prompt out.'
+    } Until then do not do its work yourself, and create it again only to change its model or effort, with propose: true. list_created_tasks shows it until they answer, and as a task once started.`,
+    started: 'It was started as a task; list_created_tasks shows it.',
+    dismissed: 'The user dismissed this proposal. Do not create it again unless they ask.',
+  };
+  return { ...result, relation: 'independent', message: messages[result.status] };
+}
 
 /** A failed or timed-out teardown script still removes the worktree; the warning says so. */
 interface CloseParentResult {
@@ -227,10 +236,19 @@ function text(value: unknown, name: string, max = 200): string {
     throw new DelegationError(`${name} must be nonempty and at most ${max} characters`);
   return value;
 }
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
 function id(value: unknown, name = 'ID'): string {
   const result = text(value, name, 128);
   if (!ID.test(result)) throw new DelegationError(`Invalid ${name}`);
   return result;
+}
+/** What create_task names for a model or effort: 'default' is the agent's own, empty to the app. */
+function modelWish(value: unknown, name: string): string | undefined {
+  if (value === undefined) return undefined;
+  const wish = text(value, name, 100);
+  return wish === 'default' ? '' : wish;
 }
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -287,7 +305,7 @@ export class DelegationService {
    */
   private readonly openIndependent = new Map<string, string | undefined>();
   // Independent tasks are neither supervised nor counted against the child limit, so a
-  // looping agent could otherwise start worktrees without end. Set in Settings > Agents.
+  // looping agent could otherwise start worktrees without end. Set in Settings > Orchestration.
   private maxIndependentPerCreator = DEFAULT_INDEPENDENT_TASKS_PER_CREATOR;
   /** launchId → its request key and recheck, live while the renderer builds the worktree. */
   private readonly independentLaunches = new Map<string, { key: string; recheck: () => void }>();
@@ -339,7 +357,7 @@ export class DelegationService {
       projectDockerImage: (
         projectRoot: string,
       ) => Promise<{ image: string; built: boolean } | null>;
-      /** Asks the renderer for lane, state and PR of tasks the coordinator follows. */
+      /** Asks the renderer for lane, state and PR of the tasks the coordinator lists. */
       createdTaskDetails?: (request: {
         coordinatorTaskId: string;
         taskIds: string[];
@@ -376,7 +394,7 @@ export class DelegationService {
   private assertOrchestrationEnabled(epoch = this.orchestrationEpoch): void {
     if (!this.orchestrationEnabled || epoch !== this.orchestrationEpoch)
       throw new DelegationError(
-        'Agent orchestration is disabled or this operation was canceled in Settings > Agents.',
+        'Agent orchestration is disabled or this operation was canceled in Settings > Orchestration.',
         403,
       );
   }
@@ -444,7 +462,7 @@ export class DelegationService {
     text(input.worktreePath, 'worktreePath', 16_384);
     if (input.createdByTaskId !== undefined) id(input.createdByTaskId, 'createdByTaskId');
     if (input.handedToTaskId !== undefined) id(input.handedToTaskId, 'handedToTaskId');
-    if (!Array.isArray(input.agentArgs) || input.agentArgs.some((arg) => typeof arg !== 'string'))
+    if (!isStringArray(input.agentArgs) || !isStringArray(input.agentSkipArgs ?? []))
       throw new DelegationError('Invalid agent arguments');
     if (typeof input.agentCommand !== 'string') throw new DelegationError('Invalid agent command');
     const [projectRoot, worktreePath] = await Promise.all([
@@ -522,8 +540,8 @@ export class DelegationService {
   capabilities(taskId: string): SessionCapabilities | undefined {
     const task = this.tasks.get(taskId);
     if (!task || task.closed || task.closing) return undefined;
-    // The Kanban agent is the project coordinator: it follows up on the tasks it created
-    // through peer tools, and canContact keeps it to those.
+    // The Kanban agent is the project coordinator: it follows up on its tasks through peer
+    // tools, and projectAccess keeps its messages to those.
     if (isCheckoutCreator(task))
       return this.orchestrationEnabled
         ? {
@@ -608,7 +626,7 @@ export class DelegationService {
       this.requireCaller(caller);
       if (caller.taskId !== taskId || !caller.capabilities.canCreate)
         throw new DelegationError(
-          'This session lacks task-creation tools. Enable orchestration in Settings > Agents, then restart and resume the session.',
+          'This session lacks task-creation tools. Enable orchestration in Settings > Orchestration, then restart and resume the session.',
           403,
         );
     }
@@ -679,6 +697,9 @@ export class DelegationService {
       const command = assignment.agentCommand ?? task.agentCommand;
       // createTask strips bypass flags itself unless permissions propagate.
       const args = assignment.agentArgs ?? task.agentArgs;
+      const skipArgs =
+        assignment.agentSkipArgs ??
+        (command === task.agentCommand ? task.agentSkipArgs : undefined);
       if (!canConfigureCanvasMcp(command, args))
         throw new DelegationError('Select a supported agent without custom MCP configuration');
       task.branchName = snapshot.branchName;
@@ -695,6 +716,7 @@ export class DelegationService {
           : {}),
         agentCommand: command,
         agentArgs: args,
+        agentSkipArgs: skipArgs,
         integrationPolicy: task.autoMergeChildren === true ? 'automatic' : 'review',
         agentEnvFile: assignment.agentEnvFile ?? task.agentEnvFile,
         skipPermissions:
@@ -707,6 +729,7 @@ export class DelegationService {
       if (childAuthority) {
         childAuthority.agentCommand = command;
         childAuthority.agentArgs = args;
+        childAuthority.agentSkipArgs = skipArgs;
       }
       this.options.persist();
       attempt.status = 'created';
@@ -727,7 +750,8 @@ export class DelegationService {
 
   /**
    * A top-level task the creator neither supervises nor integrates; the user reviews it.
-   * Project chat's waits as a proposal instead while the user confirms tasks first.
+   * Project chat's may wait as a proposal instead: here for what holds whoever asked for
+   * it, and in the renderer when it was not the user.
    */
   private createIndependent(
     creatorTaskId: string,
@@ -753,14 +777,29 @@ export class DelegationService {
       throw new DelegationError('Only Project chat starts tasks from cards on KANBAN.md');
     if (card !== undefined && /[\r\n]/.test(card))
       throw new DelegationError('card must be one line: the title of a card on KANBAN.md');
+    const isProjectChat = isKanbanAgentTaskId(creatorTaskId);
+    const model = modelWish(params.model, 'model');
+    const effort = modelWish(params.effort, 'effort');
+    if ((model ?? effort) !== undefined && !isProjectChat)
+      throw new DelegationError('Only Project chat chooses a model or effort for its tasks');
+    if (params.propose !== undefined && typeof params.propose !== 'boolean')
+      throw new DelegationError('propose must be true or false');
+    if (params.propose && !isProjectChat)
+      throw new DelegationError('Only Project chat proposes tasks through create_task');
     let name = text(params.name, 'name');
-    let prompt = text(params.prompt, 'prompt', MAX_PROMPT_BYTES);
-    if (Buffer.byteLength(prompt) > MAX_PROMPT_BYTES) throw new DelegationError('Prompt too large');
-    if (isKanbanAgentTaskId(creatorTaskId)) {
+    // Project chat starts a proposal still waiting by its name alone; an empty prompt means none.
+    let prompt =
+      isProjectChat && (params.prompt === undefined || params.prompt === '')
+        ? undefined
+        : text(params.prompt, 'prompt', MAX_PROMPT_BYTES);
+    if (prompt !== undefined && Buffer.byteLength(prompt) > MAX_PROMPT_BYTES)
+      throw new DelegationError('Prompt too large');
+    if (isProjectChat) {
       // Project chat's request may wait as a proposal card, so it meets the card's rules
-      // either way: whether the user confirms tasks never decides whether it fails.
+      // either way: whether it waits never decides whether it fails.
       try {
-        ({ title: name, prompt } = parseTaskProposalInput({ name, prompt, card }));
+        if (prompt === undefined) name = line(name, 'name', TASK_SUGGESTION_LIMITS.title);
+        else ({ title: name, prompt } = parseTaskProposalInput({ name, prompt, card }));
       } catch (error) {
         throw new DelegationError(error instanceof Error ? error.message : String(error));
       }
@@ -768,9 +807,11 @@ export class DelegationService {
     const request = {
       creatorTaskId,
       name,
-      prompt,
+      ...(prompt !== undefined && { prompt }),
       ...(card !== undefined && { card }),
       ...(target && { projectId: target.projectId }),
+      ...(model !== undefined && { model }),
+      ...(effort !== undefined && { effort }),
     };
     const key = `${creatorTaskId}:${requestId}`;
     const payload = JSON.stringify(request);
@@ -783,15 +824,26 @@ export class DelegationService {
     // The same task again from a retry under a new request ID; see crossProjectLaunches.
     const launched = target && this.crossProjectLaunches.get(payload);
     if (launched) return launched.promise;
-    // A request proposed once stays a proposal, even after the user turns confirming off.
     // Confirming is on until the renderer's policy says off, so a missing policy fails safe.
-    const confirmEach =
-      isKanbanAgentTaskId(creatorTaskId) &&
+    const confirms =
+      isProjectChat &&
       this.policies.get(this.requireTask(creatorTaskId).projectId)?.confirmTasks !== false;
-    // A proposal card names the project it starts in, so it confirms another project's
-    // task too; the session-wide dialog below is for agents that start tasks directly.
-    const proposes = this.proposalRequests.has(key) || confirmEach;
-    if (target) {
+    const open = this.openCreatedBy(creatorTaskId);
+    const full = open >= this.maxIndependentPerCreator;
+    // Why it takes the user's own click, even for a task they asked for in chat. The card
+    // names the other project, so starting it there confirms that too; the session-wide
+    // dialog below is for agents that start tasks directly, and shows the prompt.
+    const clickOnly = target
+      ? 'it is in another project'
+      : confirms && full
+        ? `${open} tasks you created are still open, the most you may keep open`
+        : undefined;
+    // A request proposed once stays a proposal, even after the user turns confirming off.
+    const proposes =
+      this.proposalRequests.has(key) ||
+      params.propose === true ||
+      (clickOnly !== undefined && (confirms || prompt === undefined));
+    if (target && prompt !== undefined) {
       // The dialog shows the whole prompt, so one it is about to show must fit it; a
       // session the user already answered opens none.
       const problem = crossProjectPromptProblem(
@@ -800,11 +852,11 @@ export class DelegationService {
       );
       if (problem) throw new DelegationError(problem);
     }
-    if (proposes) return this.propose(key, payload, { action: 'propose', ...request, requestId });
-    const open = this.openCreatedBy(creatorTaskId);
-    if (open >= this.maxIndependentPerCreator)
+    if (proposes)
+      return this.propose(key, payload, { action: 'propose', ...request, requestId }, clickOnly);
+    if (full)
       throw new DelegationError(
-        `Independent task limit reached: ${open} independent tasks created by this task are still open, and each task may keep ${this.maxIndependentPerCreator} open. Close or merge one of them in the sidebar, or raise the limit in Settings > Agents`,
+        `Independent task limit reached: ${open} independent tasks created by this task are still open, and each task may keep ${this.maxIndependentPerCreator} open. Close or merge one of them in the sidebar, or raise the limit in Settings > Orchestration`,
       );
     // Building the worktree can take a while; a pause or disable meanwhile must still
     // stop the agent from starting, as the child path's launch guard does.
@@ -819,18 +871,20 @@ export class DelegationService {
       },
     });
     this.openIndependent.set(key, undefined);
-    // shortcut: after a restart and confirming turned off, a retry of a request proposed
-    // for another project asks the dialog before the renderer answers with its card; ask
-    // the renderer first if that rare double confirmation ever matters.
+    // shortcut: with confirming turned off, a request whose task already waits on a card for
+    // another project asks the dialog before the renderer answers with that card; ask the
+    // renderer first if that rare double confirmation ever matters.
+    // Always with a prompt to show: a request without one waits on its card, above.
     const allowed = target
-      ? this.allowCrossProjectCreate(caller, target, { name, prompt })
+      ? this.allowCrossProjectCreate(caller, target, { name, prompt: prompt ?? '' })
       : Promise.resolve();
     const promise = allowed
       .then(() => this.options.createIndependent({ ...request, requestId, launchId }))
       .then((created): CreatedIndependentTask | ProposedTask => {
         if (!('taskId' in created)) {
-          // Proposed before a restart made this process forget it: the user's answer
-          // stands, and a retry asks where the card stands, as for any proposal.
+          // It waits on a card: a new one, for a task the user did not ask for, or one from
+          // before a restart or another request, whose answer stands. A retry asks where
+          // the card stands, as for any proposal.
           this.openIndependent.delete(key);
           this.independentRequests.delete(key);
           this.proposalRequests.set(key, payload);
@@ -840,7 +894,7 @@ export class DelegationService {
           } catch (error) {
             throw new DelegationError(error instanceof Error ? error.message : String(error));
           }
-          return { ...result, relation: 'independent', message: PROPOSAL_MESSAGES[result.status] };
+          return proposedTask(result, clickOnly);
         }
         const { taskId } = created;
         // A task closed before its launch resolved never comes back to free the slot.
@@ -956,6 +1010,7 @@ export class DelegationService {
     key: string,
     payload: string,
     request: Extract<TaskProposalRequest, { action: 'propose' }>,
+    clickOnly?: string,
   ): Promise<ProposedTask> {
     const previous = this.proposalRequests.get(key);
     if (previous !== undefined && previous !== payload)
@@ -970,7 +1025,7 @@ export class DelegationService {
       if (previous === undefined) this.proposalRequests.delete(key);
       throw new DelegationError(error instanceof Error ? error.message : String(error));
     }
-    return { ...result, relation: 'independent', message: PROPOSAL_MESSAGES[result.status] };
+    return proposedTask(result, clickOnly);
   }
 
   /**
@@ -994,24 +1049,22 @@ export class DelegationService {
   }
 
   /**
-   * The coordinator's view of what it started, from app state; it keeps none of its own.
-   * Its proposals still waiting for the user come last.
+   * The coordinator's view of the tasks it follows, from app state; it keeps none of its own.
+   * With peer access the project's other open tasks come next, so it can spot overlap with
+   * work it does not follow. Its proposals still waiting for the user come last.
    */
   private async listCreatedTasks(caller: SessionCaller): Promise<unknown[]> {
     const coordinator = this.requireTask(caller.taskId);
-    const followed = [...this.tasks.values()].filter(
-      (task) =>
-        !task.closed &&
-        !task.closing &&
-        !task.parentTaskId &&
-        task.projectId === coordinator.projectId &&
-        coordinatorFollows(coordinator.taskId, task),
-    );
+    const withAccess = (access: 'read' | 'write') =>
+      [...this.tasks.values()].filter(
+        (task) => this.projectAccess(coordinator.taskId, task.taskId) === access,
+      );
+    const listed = [...withAccess('write'), ...withAccess('read')];
     const [details, proposals] = await Promise.all([
-      followed.length && this.options.createdTaskDetails
+      listed.length && this.options.createdTaskDetails
         ? this.options.createdTaskDetails({
             coordinatorTaskId: coordinator.taskId,
-            taskIds: followed.map((task) => task.taskId),
+            taskIds: listed.map((task) => task.taskId),
           })
         : [],
       // Only Project chat proposes. Its tasks still answer when its cards cannot be read.
@@ -1030,13 +1083,17 @@ export class DelegationService {
     ]);
     this.requireCaller(caller);
     const sessions = this.options.sessions();
-    const tasks = followed.map((task) => {
+    // Peer access, a hand-over or the task itself can end while the app answers.
+    const open = listed.filter((task) => this.projectAccess(coordinator.taskId, task.taskId));
+    const tasks = open.map((task) => {
       const detail = details.find((d) => d.taskId === task.taskId);
       return {
         taskId: task.taskId,
         name: detail?.name ?? task.name,
         // How it came to be followed: started by Project chat, or handed to it by the user.
-        createdBy: task.createdByTaskId === coordinator.taskId ? 'project-chat' : 'user',
+        ...(coordinatorFollows(coordinator.taskId, task)
+          ? { createdBy: task.createdByTaskId === coordinator.taskId ? 'project-chat' : 'user' }
+          : { readOnly: true }),
         branchName: task.branchName,
         lane: detail?.lane ?? 'unknown',
         state: detail?.state ?? 'idle',
@@ -1072,7 +1129,7 @@ export class DelegationService {
       !coordinatorFollows(coordinator.taskId, task)
     )
       throw new DelegationError(
-        'merge_impact checks only an open task you follow; list_created_tasks shows them',
+        'merge_impact checks only an open task you follow: one that list_created_tasks shows without readOnly',
         403,
       );
     if (task.gitIsolation !== 'worktree')
@@ -1299,7 +1356,11 @@ export class DelegationService {
     }
   }
 
-  private canContact(senderId: string, targetId: string): boolean {
+  /**
+   * What a task may do with another one of its project: 'write' messages and reads it,
+   * 'read' only reads it.
+   */
+  private projectAccess(senderId: string, targetId: string): 'read' | 'write' | undefined {
     const sender = this.tasks.get(senderId),
       target = this.tasks.get(targetId);
     if (
@@ -1314,13 +1375,23 @@ export class DelegationService {
       // No peer reaches a page agent; it works in the checkout the user shares.
       isPageAgent(target)
     )
-      return false;
-    // A page agent reaches only the tasks it follows as project coordinator. The user asked
-    // it to run that work, so the project's peer access setting is not needed.
-    if (isPageAgent(sender)) return coordinatorFollows(senderId, target) && !target.parentTaskId;
-    if (sender.parentTaskId) return sender.parentTaskId === targetId;
-    if (target.parentTaskId === senderId) return true;
-    return !target.parentTaskId && this.policies.get(sender.projectId)?.allowPeerAccess === true;
+      return undefined;
+    const peerAccess = this.policies.get(sender.projectId)?.allowPeerAccess === true;
+    if (isPageAgent(sender)) {
+      if (target.parentTaskId) return undefined;
+      // A page agent messages only the tasks it follows as project coordinator. The user asked
+      // it to run that work, so the project's peer access setting is not needed.
+      if (coordinatorFollows(senderId, target)) return 'write';
+      // The setting shows the coordinator the rest; to message a task it needs the hand-over.
+      return peerAccess && isKanbanAgentTaskId(senderId) ? 'read' : undefined;
+    }
+    if (sender.parentTaskId) return sender.parentTaskId === targetId ? 'write' : undefined;
+    if (target.parentTaskId === senderId) return 'write';
+    return !target.parentTaskId && peerAccess ? 'write' : undefined;
+  }
+
+  private canContact(senderId: string, targetId: string): boolean {
+    return this.projectAccess(senderId, targetId) === 'write';
   }
 
   /** Another top-level task: its diff is readable once peer access or cross-project reads allow. */
@@ -1403,15 +1474,14 @@ export class DelegationService {
     const target = this.options
       .sessions()
       .find((s) => s.agentId === agentId && s.sessionInstanceId === instance);
+    const within = target && this.projectAccess(caller.taskId, target.taskId);
     const across =
-      target && !this.canContact(caller.taskId, target.taskId)
-        ? this.crossProjectTarget(caller.taskId, target.taskId)
-        : undefined;
+      target && !within ? this.crossProjectTarget(caller.taskId, target.taskId) : undefined;
     if (
       !target ||
       target.agentId === caller.agentId ||
       !isPeerTarget(target) ||
-      (!across && !this.canContact(caller.taskId, target.taskId))
+      (!within && !across)
     )
       throw new DelegationError(
         'Recipient unavailable or outside your scope. For your own child tasks, use send_prompt with their taskId.',
@@ -1420,6 +1490,11 @@ export class DelegationService {
     if (across && access === 'write')
       throw new DelegationError(
         'Sessions in other projects are read-only: send_agent_prompt reaches only sessions in your own project.',
+        403,
+      );
+    if (within === 'read' && access === 'write')
+      throw new DelegationError(
+        'You may only read this task. To message it, ask the user to hand it to you: right-click the task, then Hand to Project chat.',
         403,
       );
     if (across) this.assertCrossProjectRead(caller, across);
@@ -1445,7 +1520,7 @@ export class DelegationService {
           (s) =>
             s.agentId !== caller.agentId &&
             isPeerTarget(s) &&
-            (this.canContact(caller.taskId, s.taskId) || this.listableAcross(caller, s.taskId)),
+            (this.projectAccess(caller.taskId, s.taskId) || this.listableAcross(caller, s.taskId)),
         )
         .map((s) => ({ ...this.peer(s), readOnly: !this.canContact(caller.taskId, s.taskId) }));
     if (name === 'wait_for_agent_prompt') {
@@ -1497,7 +1572,8 @@ export class DelegationService {
         observedAt: new Date().toISOString(),
       };
     }
-    return this.queueMessage(caller, target, params);
+    // Let the conversation link back to the thread even after its agent restarts.
+    return { ...this.queueMessage(caller, target, params), taskId: target.taskId };
   }
 
   /** What a peer reads of a session: its terminal scrollback, or its chat transcript. */
@@ -1564,6 +1640,7 @@ export class DelegationService {
       ...(origin ? { origin } : {}),
       sender: this.peer(caller),
       recipient: this.peer(target),
+      ...(chatForSession(target.agentId) ? { toChat: true } : {}),
       prompt,
       createdAt: new Date().toISOString(),
       state: 'waiting',
@@ -1574,7 +1651,7 @@ export class DelegationService {
     this.messageRequests.set(caller.sessionInstanceId, requests);
     this.messageRequestCount++;
     this.messageChanged(message);
-    if (chatForSession(target.agentId)) this.scheduleChatDelivery();
+    if (message.toChat) this.scheduleChatDelivery();
     return this.receipt(message);
   }
 
@@ -1586,6 +1663,8 @@ export class DelegationService {
   private scheduleChatDelivery(): void {
     if (this.chatDeliveryTimer) return;
     const tick = () => {
+      // Nothing else reports that a chat ended; its messages would keep their last reason.
+      this.expireMessages();
       const waiting = [...this.messages.values()].filter(
         (m) => m.state === 'waiting' && chatForSession(m.recipient.agentId),
       );
@@ -1694,7 +1773,11 @@ export class DelegationService {
         entry.recipient.agentId === agentId &&
         this.heldReason(entry) === undefined,
     );
-    if (first !== message) return;
+    if (first !== message) {
+      // All messages to a chat are tried, so one behind the first drops a hold that ended.
+      if (message.toChat) this.setWaitingReason(message, undefined);
+      return;
+    }
     const coordinator = this.options.currentCoordinator();
     if (coordinator?.hasPendingPrompt(taskId)) {
       this.readyMessages.delete(message.deliveryId);

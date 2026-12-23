@@ -25,7 +25,7 @@ export function projectThreadId(): string | null {
   const task = id ? store.tasks[id] : undefined;
   // An archived task would restart its agent when shown, so it is left out.
   // Snoozing forgets the thread (background-tasks.ts): showing it would wake it.
-  return task && !task.collapsed && task.projectId === projectId ? task.id : null;
+  return task && !task.collapsed ? task.id : null;
 }
 
 /** The thread is shown in the side panel; the visualizations panel covers it. */

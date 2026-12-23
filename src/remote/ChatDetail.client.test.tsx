@@ -1,40 +1,65 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import type { AgentChatState } from '../../electron/shared/agent-chat-types';
+import type { RemoteAgent } from '../../electron/remote/protocol';
 import { ChatDetail } from './ChatDetail';
-import { fetchTaskImage } from './api';
+import { ApiError, fetchTaskImage, sendProjectChatMessage } from './api';
+import { projectChatDraftKey, readLocal, writeLocal } from './storage';
 import { sendChatAction, watchChat } from './ws';
 
-const control = vi.hoisted(() => ({ canControl: true }));
-vi.mock('./ws', () => ({
-  agents: () => [
-    {
-      agentId: 'a1',
-      taskId: 't1',
-      taskName: 'Chat task',
-      status: 'running',
-      attention: 'active',
-      agentName: 'Claude Code',
-      kind: 'chat',
-    },
-    {
-      agentId: 'a2',
-      taskId: 't2',
-      taskName: 'Other chat',
-      status: 'running',
-      attention: 'active',
-      agentName: 'Claude Code',
-      kind: 'chat',
-    },
-  ],
-  status: () => 'connected',
-  canControl: () => control.canControl,
-  watchChat: vi.fn(() => vi.fn()),
-  sendChatAction: vi.fn(async () => {}),
+const control = vi.hoisted(() => ({
+  canControl: true,
+  /** What the desktop reports as waiting for Project chat. */
+  wait: (_wait: Pick<RemoteAgent, 'waiting' | 'waitReason'>) => {},
 }));
+vi.mock('./ws', async () => {
+  const { createSignal } = await import('solid-js');
+  const [wait, setWait] = createSignal<Pick<RemoteAgent, 'waiting' | 'waitReason'>>({});
+  control.wait = setWait;
+  return {
+    agents: () => [
+      {
+        agentId: 'a1',
+        taskId: 't1',
+        taskName: 'Chat task',
+        status: 'running',
+        attention: 'active',
+        agentName: 'Claude Code',
+        kind: 'chat',
+      },
+      {
+        agentId: 'a2',
+        taskId: 't2',
+        taskName: 'Other chat',
+        status: 'running',
+        attention: 'active',
+        agentName: 'Claude Code',
+        kind: 'chat',
+      },
+      {
+        agentId: 'planner',
+        taskId: 'kanban-agent-p1',
+        taskName: 'Project chat',
+        projectName: 'Acme',
+        status: 'running',
+        attention: 'active',
+        agentName: 'Claude Code',
+        kind: 'chat',
+        projectChat: 'p1',
+        ...wait(),
+      },
+    ],
+    status: () => 'connected',
+    canControl: () => control.canControl,
+    watchChat: vi.fn(() => vi.fn()),
+    sendChatAction: vi.fn(async () => {}),
+  };
+});
 
-vi.mock('./api', () => ({
+vi.mock('./api', async (original) => ({
+  ApiError: (await original<typeof import('./api')>()).ApiError,
   fetchTaskImage: vi.fn(async () => 'data:image/png;base64,AQID'),
+  sendProjectChatMessage: vi.fn(async () => ({ status: 'sending' })),
 }));
 
 let container: HTMLDivElement;
@@ -50,16 +75,24 @@ const frame: AgentChatState = {
   requests: [],
 };
 
-async function mount(agentId = 'a1', initial = frame) {
+const needsPairing = vi.fn();
+async function mount(agentId = 'a1', initial = frame, projectChat?: string) {
   dispose = render(
     () => (
-      <ChatDetail agentId={agentId} taskName="Chat" onBack={() => {}} onNeedsPairing={() => {}} />
+      <ChatDetail
+        agentId={agentId}
+        taskName="Chat"
+        projectChat={projectChat}
+        onBack={() => {}}
+        onNeedsPairing={needsPairing}
+      />
     ),
     container,
   );
   const push = vi.mocked(watchChat).mock.calls.at(-1)?.[1];
   if (!push) throw new Error('The chat was not watched');
-  push(initial);
+  // Frames arrive as fresh JSON; the screen keeps the first one and updates it in place.
+  push(structuredClone(initial));
   await settle();
   return push;
 }
@@ -85,6 +118,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   control.canControl = true;
+  control.wait({ waiting: undefined, waitReason: undefined });
   container = document.createElement('div');
   document.body.append(container);
 });
@@ -216,4 +250,102 @@ it("shows the agent's error and says when the chat has stopped", async () => {
   );
   expect(container.textContent).toContain('This chat has stopped');
   expect(container.textContent).toContain('Fixed it.');
+});
+
+describe('Project chat', () => {
+  const working: AgentChatState = { ...frame, status: 'working', startedAt: 1 };
+  const open = (initial = frame) => mount('planner', initial, 'p1');
+  const say = async (text: string) => {
+    typeDraft(text);
+    submitDraft();
+    await settle();
+  };
+  const line = () => container.querySelector('.chat-queue')?.textContent ?? '';
+
+  it('sends a message by the desktop’s rules, mid-turn too, and says what waits and why', async () => {
+    await open(working);
+    expect(composer().placeholder).toBe('Message Project chat…');
+    vi.mocked(sendProjectChatMessage).mockImplementationOnce(async () => {
+      control.wait({ waiting: 1, waitReason: 'Project chat is working.' });
+      return { status: 'waiting', reason: 'Project chat is working.' };
+    });
+    await say('Add a dark theme');
+    expect(sendProjectChatMessage).toHaveBeenCalledExactlyOnceWith('p1', 'Add a dark theme');
+    expect(sendChatAction).not.toHaveBeenCalled();
+    expect(composer().value).toBe('');
+    expect(line()).toBe('1 message waits. Project chat is working.');
+
+    // The reason follows the desktop, and goes with the last message.
+    control.wait({ waiting: 2, waitReason: 'Project chat is waiting for an answer.' });
+    expect(line()).toBe('2 messages wait. Project chat is waiting for an answer.');
+    control.wait({ waiting: 1, waitReason: undefined });
+    expect(line()).toBe('1 message waits for Project chat.');
+    control.wait({ waiting: undefined });
+    expect(line()).toBe('');
+  });
+
+  it('shows a message on its way in the conversation', async () => {
+    await open();
+    await say('Add a dark theme');
+    expect(container.querySelector('.chat-user-sending')?.textContent).toContain(
+      'Add a dark theme',
+    );
+    expect(line()).toBe('');
+  });
+
+  it('keeps answers and Stop between the phone and the agent', async () => {
+    await open(working);
+    container.querySelector<HTMLButtonElement>('[aria-label="Stop response"]')?.click();
+    await settle();
+    expect(sendChatAction).toHaveBeenCalledExactlyOnceWith('planner', 'interrupt', undefined);
+  });
+
+  it('says that messages wait while the chat is stopped, and takes them', async () => {
+    await open({ ...frame, status: 'closed' });
+    expect(container.textContent).toContain(
+      'This chat has stopped. Messages wait until it runs again on your computer.',
+    );
+    vi.mocked(sendProjectChatMessage).mockResolvedValueOnce({ status: 'waiting' });
+    await say('For later');
+    expect(sendProjectChatMessage).toHaveBeenCalledOnce();
+    expect(composer().value).toBe('');
+  });
+
+  it('shares its unsent message with the screen of a Project chat that does not run', async () => {
+    writeLocal(projectChatDraftKey('p1'), 'Half an idea');
+    await open();
+    expect(composer().value).toBe('Half an idea');
+    typeDraft('Half an idea, and more');
+    expect(readLocal(projectChatDraftKey('p1'))).toBe('Half an idea, and more');
+  });
+
+  it('gives a message back that is longer than Project chat takes from a phone', async () => {
+    await open();
+    await say('x'.repeat(4001));
+    expect(sendProjectChatMessage).not.toHaveBeenCalled();
+    expect(composer().value).toHaveLength(4001);
+    expect(container.querySelector('.chat-error')?.textContent).toContain('4000 characters');
+  });
+
+  it('asks to pair again when the desktop no longer knows the phone, keeping the message', async () => {
+    localStorage.setItem('parallel-code-paired-token', 'revoked');
+    vi.mocked(sendProjectChatMessage).mockRejectedValueOnce(new ApiError('Not paired', 401));
+    await open();
+    await say('Add a dark theme');
+    expect(needsPairing).toHaveBeenCalledOnce();
+    expect(localStorage.getItem('parallel-code-paired-token')).toBeNull();
+    expect(composer().value).toBe('Add a dark theme');
+
+    // Any other failure is just shown.
+    vi.mocked(sendProjectChatMessage).mockRejectedValueOnce(new ApiError('Server error', 500));
+    submitDraft();
+    await settle();
+    expect(needsPairing).toHaveBeenCalledOnce();
+    expect(container.querySelector('.chat-error')?.textContent).toContain('Server error');
+  });
+
+  it('invites to plan rather than to describe a change', async () => {
+    await open({ ...frame, items: [] });
+    expect(container.querySelector('.chat-empty')?.textContent).toContain('What’s next for Acme?');
+  });
 });

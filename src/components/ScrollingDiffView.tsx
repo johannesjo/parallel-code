@@ -151,7 +151,8 @@ function DiffLineView(props: {
   filePath: string;
   highlighted?: boolean;
 }) {
-  const bg = () => (props.highlighted ? CURRENT_MATCH_BG : LINE_BG[props.line.type]);
+  const bg = () =>
+    props.highlighted ? `var(--control-on-bg, ${CURRENT_MATCH_BG})` : LINE_BG[props.line.type];
 
   return (
     <div
@@ -496,6 +497,7 @@ function FileSection(props: {
   return (
     <div
       ref={props.ref}
+      class="diff-file"
       style={{
         margin: '16px 10px',
         border: `1px solid ${theme.border}`,
@@ -509,6 +511,7 @@ function FileSection(props: {
     >
       {/* Sticky file header */}
       <div
+        class="diff-file-header"
         onClick={() => props.onCollapsedChange(!props.collapsed)}
         style={{
           position: 'sticky',
@@ -661,6 +664,7 @@ function FileSection(props: {
 
         <Show when={!props.file.binary}>
           <div
+            class="diff-file-body"
             style={{
               'padding-bottom': '8px',
               background: 'color-mix(in srgb, var(--fg) 6%, transparent)',

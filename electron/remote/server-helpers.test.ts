@@ -326,6 +326,25 @@ describe('withProjectChats', () => {
     expect(agents[2]).toBe(task);
   });
 
+  it('marks a Project chat that runs as a native chat, which has no terminal to show', () => {
+    const chat = (status: 'running' | 'exited') => ({
+      ...entry('kanban-agent-p1', 'chat-1'),
+      status,
+      kind: 'chat' as const,
+    });
+    const listed = (agents: Parameters<typeof withProjectChats>[0]) =>
+      withProjectChats(agents, ['kanban-agent-p1'], describeTask)[0];
+    expect(listed([chat('running')])).toMatchObject({
+      agentId: 'chat-1',
+      kind: 'chat',
+      projectChat: 'p1',
+    });
+    // Ended on its own: the conversation can still be read.
+    expect(listed([chat('exited')])).toMatchObject({ kind: 'chat', status: 'exited' });
+    expect(listed([])).not.toHaveProperty('kind');
+    expect(listed([entry('kanban-agent-p1')])).not.toHaveProperty('kind');
+  });
+
   it('drops the other page agents, which are not tasks, and ids that are not Project chat', () => {
     const agents = withProjectChats(
       [entry('task-1'), entry('gh-agent-p1'), entry('doc-agent-p3'), entry('kanban-agent-p4')],

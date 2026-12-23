@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { listSiblingImageNames, readImageDataUrl } from './image-file.js';
+import { imageFileExists, listSiblingImageNames, readImageDataUrl } from './image-file.js';
 
 let dir: string;
 beforeEach(() => {
@@ -52,6 +52,20 @@ it('never touches a network path, which Windows would connect to', async () => {
   }
 });
 
+it('finds an image file, but not a missing one, a folder or another kind of file', async () => {
+  fs.writeFileSync(path.join(dir, 'shot.png'), '');
+  fs.writeFileSync(path.join(dir, 'notes.txt'), '');
+  fs.mkdirSync(path.join(dir, 'assets.png'));
+  await expect(imageFileExists(path.join(dir, 'shot.png'))).resolves.toBe(true);
+  for (const name of ['gone.png', 'no-folder/gone.png', 'shot.png/inside.png', 'assets.png'])
+    await expect(imageFileExists(path.join(dir, name)), name).resolves.toBe(false);
+  await expect(imageFileExists(path.join(dir, 'notes.txt'))).resolves.toBe(false);
+});
+
+it('refuses to look for an image on a network path', async () => {
+  await expect(imageFileExists('//example.invalid/share/a.png')).rejects.toThrow('network paths');
+});
+
 it('refuses an extension that names an Object.prototype member', async () => {
   const file = path.join(dir, 'notes.constructor');
   fs.writeFileSync(file, 'secret');
@@ -81,6 +95,7 @@ describe.skipIf(process.platform === 'win32')('links', () => {
     const link = path.join(dir, 'pic.png');
     fs.symlinkSync('//example.invalid/share/pic.png', link);
     await expect(readImageDataUrl(link)).rejects.toThrow('network paths');
+    await expect(imageFileExists(link)).rejects.toThrow('network paths');
   });
 
   it('refuses an image in a folder that links to a network path', async () => {

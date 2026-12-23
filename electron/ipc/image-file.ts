@@ -56,6 +56,20 @@ export async function readImageDataUrl(filePath: string): Promise<string> {
   return `data:${mimeType};base64,${bytes.toString('base64')}`;
 }
 
+/** Whether an image file is there, for thumbnails the chat shows unasked. Throws where
+ *  looking would reach a network host; see `followLocalLinks`. */
+export async function imageFileExists(filePath: string): Promise<boolean> {
+  if (!imageMimeType(filePath)) return false;
+  if (NETWORK_PATH.test(filePath)) throw new Error(NETWORK_REFUSAL);
+  try {
+    return (await fs.promises.stat(await followLocalLinks(filePath))).isFile();
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw err;
+  }
+}
+
 /**
  * The path with every link in it followed, one name at a time. An agent can
  * point a link, or a folder above the image, at a network path, and letting

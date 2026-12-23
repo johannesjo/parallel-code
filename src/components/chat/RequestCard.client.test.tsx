@@ -134,6 +134,17 @@ describe('approval card keyboard handling', () => {
     }
   });
 
+  it('leaves focus in a card the host shows inside the chat', async () => {
+    const cards = document.createElement('div');
+    cards.className = 'chat-cards';
+    const start = document.createElement('button');
+    cards.append(start);
+    host.prepend(cards);
+    start.focus();
+    await show(approval());
+    expect(document.activeElement).toBe(start);
+  });
+
   it('does not focus an approval behind a modal even if its input has not focused yet', async () => {
     const modal = document.createElement('div');
     modal.setAttribute('aria-modal', 'true');
@@ -218,6 +229,24 @@ describe('approval card keyboard handling', () => {
     const later = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
     document.activeElement?.dispatchEvent(later);
     expect(later.defaultPrevented).toBe(false);
+  });
+
+  it('returns to a half-written answer, where Enter cannot approve', async () => {
+    await show(approval(), false);
+    const instead = container.querySelector<HTMLInputElement>('.chat-request-instead');
+    if (!instead) throw new Error('Missing note field');
+    instead.value = 'Use pnpm';
+    composer.focus();
+    expect(focusRequestCard(container.querySelector('.chat-request'))).toBe(true);
+    expect(document.activeElement).toBe(instead);
+  });
+
+  it('returns to the option already picked, so Enter sends that one', async () => {
+    await show(twoQuestions(), false);
+    button('Wide')?.click();
+    composer.focus();
+    expect(focusRequestCard(container.querySelector('.chat-request'))).toBe(true);
+    expect(focused()).toBe('Wide');
   });
 
   it('lets Space press a choice the user tabbed to', async () => {

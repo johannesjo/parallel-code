@@ -1,30 +1,30 @@
 import './TaskSuggestionCards.css';
 import { createSignal, Show } from 'solid-js';
-import { store } from '../store/core';
-import {
-  finishRequest,
-  finishRuntime,
-  finishView,
-  type FinishView,
-} from '../store/finish-request-state';
+import { finishClock } from '../store/finish-request-state';
 import { dismissFinishRequest, setFinishAutoMerge } from '../store/finish-requests';
 import { setPendingAction } from '../store/focus';
 import { isLandedTaskState } from '../store/landing';
 import { showNotification } from '../store/notification';
 import { taskPrUrl, taskPrs } from '../store/task-prs';
-import { isTaskWorking } from '../store/taskStatus';
 import { sendPrompt } from '../store/tasks';
 import type { Task } from '../store/types';
 import { buildMergeConflictPrompt } from '../lib/github-prompts';
 import { errMessage } from '../lib/log';
+import { ago } from '../lib/readiness-line';
+import { keepTimesSentence } from '../lib/rebase-prompt';
 import { parseGitHubUrl } from '../lib/github-url';
 import { LinkBadge } from './board/TaskStatus';
-import { mergeFinishRequest } from './finish-request-merge';
+import { createFinishAction, finishAgentName, type FinishAction } from './finish-request-action';
 import { AlertIcon } from './icons';
 import { oneClickPrStep } from './one-click-pr';
+import { openProjectFolder } from './open-folder';
 
 /** Asks the agent to clear the conflicts that stop the merge, then to ask again. */
-function conflictPrompt(task: Task, note: string | undefined, prUrl: string | undefined): string {
+async function conflictPrompt(
+  task: Task,
+  note: string | undefined,
+  prUrl: string | undefined,
+): Promise<string> {
   const again = 'Then call request_finish again.';
   const number = Number(prUrl && parseGitHubUrl(prUrl)?.number);
   // A pushed branch takes the base in by a merge commit; a rebase would need a force push.
@@ -34,21 +34,36 @@ function conflictPrompt(task: Task, note: string | undefined, prUrl: string | un
   // The card's status line has no full stop; a merge's note does.
   const sentence = /[.!?]$/.test(why) ? why : `${why}.`;
   const base = task.baseBranch ?? 'the base branch';
-  return `${sentence} Rebase this branch on ${base}, resolve the conflicts, run the checks, and commit. ${again}`;
+  const rebase = `Rebase this branch on ${base}, resolve the conflicts, run the checks, and commit.`;
+  const keepTimes = await keepTimesSentence(task.worktreePath, task.baseBranch);
+  return [sentence, rebase, keepTimes, again].filter(Boolean).join(' ');
 }
 
-/** The card's heading: where the request stands, so a blocked one never reads as ready. */
-const HEADINGS: Record<FinishView['kind'], string> = {
-  ready: 'Ready to merge',
-  waiting: 'Waiting to merge',
-  blocked: 'Needs your decision',
-  failed: 'Checks failed',
-  stale: 'Out of date',
-  merging: 'Merging',
-  merged: 'Merged',
-};
-
 const issues = (numbers: readonly number[]) => numbers.map((n) => `#${n}`).join(', ');
+
+/** Why the last merge stopped, or that GitHub only queued it; a failed one is tinted. */
+export function FinishNote(props: { action: FinishAction }) {
+  return (
+    <Show when={props.action.runtime().note}>
+      {(note) => (
+        <p
+          class="task-suggestion-tldr"
+          classList={{
+            'finish-request-failure': props.action.alarming(),
+            'finish-request-conflict':
+              props.action.runtime().conflicts === true && !props.action.reworking(),
+          }}
+          role={props.action.alarming() ? 'alert' : 'status'}
+        >
+          <Show when={props.action.alarming()}>
+            <AlertIcon size={13} />
+          </Show>
+          {note()}
+        </p>
+      )}
+    </Show>
+  );
+}
 
 /**
  * The agent's `request_finish` for this task: Merge once its checks pass,
@@ -56,13 +71,12 @@ const issues = (numbers: readonly number[]) => numbers.map((n) => `#${n}`).join(
  * a decision. Dismiss merges nothing.
  */
 export function FinishRequestCard(props: { task: Task }) {
-  const request = () => finishRequest(props.task.id);
-  const view = () => finishView(props.task.id);
-  const runtime = () => finishRuntime(props.task.id);
-  const agentName = () => {
-    const agentId = props.task.agentIds[0];
-    return (agentId && store.agents[agentId]?.def.name) || 'Its agent';
-  };
+  const action = createFinishAction(
+    () => props.task,
+    () => setPendingAction({ type: 'finish', taskId: props.task.id }),
+  );
+  const { request, view, runtime, conflicted, reworking, needsDialog, working, target } = action;
+  const agentName = () => finishAgentName(props.task);
   const route = () =>
     view()?.prNumber
       ? `through PR #${view()?.prNumber}`
@@ -73,49 +87,13 @@ export function FinishRequestCard(props: { task: Task }) {
     const url = number && taskPrUrl(props.task);
     return url ? { number, url } : undefined;
   };
-  // Found before merging, or by a merge that stopped on them: merging again would stop
-  // on the same conflicts until the branch takes the base in.
-  const conflicted = () => runtime().conflicts === true || view()?.conflicts === true;
-  // Prompted after it asked (e.g. Ask to fix) and at work again: the request
-  // describes code it is changing. Its own turn, still running when it asked,
-  // predates the request and does not count.
-  const reworking = () => {
-    const inputAt = Date.parse(props.task.lastInputAt ?? '');
-    const requestedAt = request()?.requestedAt ?? Infinity;
-    return inputAt > requestedAt && isTaskWorking(props.task.id);
-  };
-  // Blocked, stale, failed and conflicted requests need the dialog; the button keeps its place.
-  // So does one whose agent works again: no one-click merge, yet a stuck agent can't block it.
-  const needsDialog = () =>
-    reworking() || conflicted() || ['blocked', 'stale', 'failed'].includes(view()?.kind ?? '');
-  // While checks run, the click approves merging once they pass, as GitHub's auto-merge does.
-  const waiting = () => view()?.kind === 'waiting';
-  // A running merge stays unclickable even when its agent works again.
-  const enabled = () =>
-    view()?.kind !== 'merging' &&
-    (needsDialog() || view()?.kind === 'ready' || (waiting() && !request()?.userApproved));
-  const label = () => {
-    if (view()?.kind === 'merging') return 'Merging…';
-    if (needsDialog()) return 'Open Finish';
-    return waiting() ? 'Merge when ready' : 'Merge';
-  };
-  // Close in length to each other, so the status line keeps its height as they swap.
-  const approvalNote = () => {
-    if (view()?.needsClick) return ' · no CI to wait for, so Merge needs your click';
-    if (view()?.confirming) return ' · confirming before merging, as you asked';
-    return ' · merges by itself once ready, as you asked';
-  };
-  // A stopped or queued merge leaves a note (which says which); the request's own state would read as ready.
-  const heading = () => {
-    if (reworking()) return 'Working again';
-    return runtime().note ? 'Not merged yet' : HEADINGS[view()?.kind ?? 'ready'];
-  };
+  // A local merge waits only on verify, so only then does the status name what started.
+  const verifyAge = () =>
+    working() && action.waiting() && !view()?.prNumber
+      ? ago(props.task.verificationRun?.startedAt, finishClock())
+      : '';
   // Says what the Open Finish button leads to; a conflict's note and button already do.
   const next = () => (needsDialog() && !conflicted() && !reworking() ? (view()?.next ?? '') : '');
-  // A merge stopped on conflicts failed too; a queued one did not.
-  const mergeFailed = () => runtime().failed === true || runtime().conflicts === true;
-  // Once its agent works on it again, a stopped merge is history, not an alarm.
-  const alarming = () => mergeFailed() && !reworking();
   const [asking, setAsking] = createSignal(false);
   // The agent rebases and asks again; its new commit turns this request stale.
   const askAgent = async () => {
@@ -123,9 +101,9 @@ export function FinishRequestCard(props: { task: Task }) {
     if (!agentId) return;
     // The conflict's own words: a note from a merge that failed for another reason misleads.
     const why = runtime().conflicts ? runtime().note : view()?.text;
-    const prompt = conflictPrompt(props.task, why, mergePr()?.url);
     setAsking(true);
     try {
+      const prompt = await conflictPrompt(props.task, why, mergePr()?.url);
       await sendPrompt(props.task.id, agentId, prompt);
       showNotification(`Asked ${agentName()} to resolve the conflicts.`);
     } catch (err) {
@@ -145,11 +123,6 @@ export function FinishRequestCard(props: { task: Task }) {
     if (request()?.userApproved) setFinishAutoMerge(props.task.id, false);
     setPendingAction({ type: 'create-pr', taskId: props.task.id });
   };
-  const primary = () => {
-    if (needsDialog()) setPendingAction({ type: 'finish', taskId: props.task.id });
-    else if (waiting()) setFinishAutoMerge(props.task.id, true);
-    else void mergeFinishRequest(props.task.id);
-  };
 
   return (
     <Show when={request()}>
@@ -157,11 +130,11 @@ export function FinishRequestCard(props: { task: Task }) {
         <section class="task-suggestions finish-requests" aria-label="Finish request">
           <article
             class="task-suggestion finish-request"
-            aria-label={`${heading()}: ${props.task.branchName}`}
+            aria-label={`${action.heading()}: ${props.task.branchName}`}
           >
             {/* Only the status sits beside the buttons; what follows has the card's full width. */}
             <div class="finish-request-head">
-              <div class="task-suggestion-label">{heading()}</div>
+              <div class="task-suggestion-label">{action.heading()}</div>
               <Show when={mergePr()}>
                 {(pr) => <LinkBadge url={pr().url} kind="pr" text={`PR #${pr().number}`} />}
               </Show>
@@ -170,33 +143,22 @@ export function FinishRequestCard(props: { task: Task }) {
                 classList={{
                   'finish-request-conflict': view()?.conflicts === true && !reworking(),
                 }}
-                role="status"
               >
-                <Show when={reworking()} fallback={view()?.text}>
-                  {agentName()} is working on this task again; it asks to finish again when done
+                <span role="status">
+                  <Show when={working()}>
+                    <span class="inline-spinner finish-request-spinner" aria-hidden="true" />
+                  </Show>
+                  {action.status()}
+                </span>
+                {/* Outside the live region, or it is re-announced every minute. */}
+                <Show when={verifyAge()}>
+                  {(age) => <span class="finish-request-age"> · started {age()}</span>}
                 </Show>
-                <Show when={req().userApproved}>{approvalNote()}</Show>
               </div>
             </div>
             <div class="finish-request-details">
               {/* Right under the status: a failed merge is what the user needs to read next. */}
-              <Show when={runtime().note}>
-                {(note) => (
-                  <p
-                    class="task-suggestion-tldr"
-                    classList={{
-                      'finish-request-failure': alarming(),
-                      'finish-request-conflict': runtime().conflicts === true && !reworking(),
-                    }}
-                    role={alarming() ? 'alert' : 'status'}
-                  >
-                    <Show when={alarming()}>
-                      <AlertIcon size={13} />
-                    </Show>
-                    {note()}
-                  </p>
-                )}
-              </Show>
+              <FinishNote action={action} />
               <p class="task-suggestion-tldr">
                 {next()} {agentName()} asked to merge {route()} at commit{' '}
                 {req().headSha.slice(0, 7)}.
@@ -216,10 +178,10 @@ export function FinishRequestCard(props: { task: Task }) {
               <button
                 type="button"
                 class="task-suggestion-start finish-request-primary"
-                disabled={!enabled()}
-                onClick={primary}
+                disabled={!action.enabled()}
+                onClick={() => void action.run()}
               >
-                {label()}
+                {action.label()}
               </button>
               {/* Gone once the agent's new commit turns the request stale. */}
               <Show
@@ -233,6 +195,17 @@ export function FinishRequestCard(props: { task: Task }) {
                 >
                   Ask {agentName()} to fix
                 </button>
+              </Show>
+              <Show when={target()}>
+                {(changes) => (
+                  <button
+                    type="button"
+                    title={`Open ${changes().path}, which has the uncommitted changes`}
+                    onClick={() => openProjectFolder(changes().path)}
+                  >
+                    Open folder
+                  </button>
+                )}
               </Show>
               <Show when={canCreatePr()}>
                 <button

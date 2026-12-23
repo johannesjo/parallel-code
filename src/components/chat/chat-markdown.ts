@@ -2,6 +2,7 @@ import {
   Marked,
   type MarkedExtension,
   type RendererObject,
+  type Token,
   type TokenizerExtension,
   type Tokens,
 } from 'marked';
@@ -13,6 +14,7 @@ import {
   untrack,
   useContext,
 } from 'solid-js';
+import { isImagePath } from '../../../electron/shared/image-file';
 import { renderMarkdownWithHighlighting } from '../../lib/marked-shiki';
 import { tableScrollRenderer } from '../../lib/marked-table';
 import { sanitizeUntrustedMarkdown } from '../../lib/sanitize';
@@ -160,6 +162,17 @@ function barePaths(files?: ChatFiles): PathExtension {
   };
 }
 
+/** Images inside a link's label. A link cannot hold another, so these show as text. */
+const labelImages = new WeakSet<Token>();
+
+// Marked at render time: the highlighting renderer skips marked's `walkTokens` hook.
+function markLabelImages(tokens: Token[]): void {
+  for (const token of tokens) {
+    if (token.type === 'image') labelImages.add(token);
+    else if ('tokens' in token && token.tokens) markLabelImages(token.tokens);
+  }
+}
+
 const BREAK = /^<br\s*\/?>$/i;
 
 const chatRenderer: RendererObject = {
@@ -175,6 +188,8 @@ const chatRenderer: RendererObject = {
   },
   link(token: Tokens.Link) {
     const filePath = fileUrlPath(token.href);
+    if (filePath !== undefined || isLocalPath(token.href) || SAFE_LINK.test(token.href))
+      markLabelImages(token.tokens);
     if (filePath !== undefined)
       return fileLinkHtml(filePath, this.parser.parseInline(token.tokens));
     // Web, mail and in-page links keep marked's own rendering. Any other scheme
@@ -187,12 +202,16 @@ const chatRenderer: RendererObject = {
   },
   image(token: Tokens.Image) {
     // An image loads as soon as it renders, so a remote one would send whatever its
-    // URL carries without a click. A web image shows as a link to it instead, any
-    // other scheme as its alt text; only inline data, which fetches nothing, stays.
+    // URL carries without a click. A web or local image shows as a link to it instead,
+    // any other scheme as its alt text; only inline data, which fetches nothing, stays.
     if (/^data:/i.test(token.href)) return false;
     const alt = this.parser.parseInline(token.tokens, this.parser.textRenderer);
     // Marked escapes markup while preserving entities already present in the alt text.
     const label = this.text({ type: 'text', raw: alt, text: alt });
+    if (labelImages.has(token)) return label || escapeHtml(token.href);
+    const file = fileUrlPath(token.href) ?? (isLocalPath(token.href) ? token.href : undefined);
+    if (file !== undefined && isImagePath(file))
+      return fileLinkHtml(file, label || escapeHtml(file));
     const href = /^https?:/i.test(token.href) ? webHref(token.href) : null;
     if (href === null) return label;
     const title = token.title ? ` title="${escapeAttr(token.title)}"` : '';

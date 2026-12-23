@@ -40,35 +40,37 @@ function nextGeneration(taskId: string): () => boolean {
 
 async function executeCheck(
   task: Task,
-  check: ProjectCheck,
-  expectedHeadSha?: string,
+  pending: SuiteCheckRun,
+  options: { expectedHeadSha?: string; onStart: (startedAt: string) => void },
 ): Promise<SuiteCheckRun> {
-  const label = { checkId: check.id, name: check.name, kind: check.kind };
-  const pending = pendingVerificationRun(check.command);
+  const { checkId, name, kind } = pending;
   // The runner streams to a channel; nothing shows suite output live, only its tail.
-  const channel = new Channel<string>();
+  const output = new Channel<string>();
+  const start = new Channel<string>();
+  start.onmessage = options.onStart;
   try {
     const run = await invoke<VerificationRun>(IPC.RunTaskVerification, {
       taskId: task.id,
       worktreePath: task.worktreePath,
-      command: check.command,
+      command: pending.command,
       branchName: task.branchName,
       checkSuite: true,
-      checkId: check.id,
-      expectedHeadSha,
-      onOutput: channel,
+      checkId,
+      expectedHeadSha: options.expectedHeadSha,
+      onOutput: output,
+      onStart: start,
     });
-    return { ...run, ...label };
+    return { ...run, checkId, name, kind };
   } catch (err) {
     return {
       ...pending,
-      ...label,
       status: 'error',
       finishedAt: new Date().toISOString(),
       message: errMessage(err),
     };
   } finally {
-    channel.dispose();
+    output.dispose();
+    start.dispose();
   }
 }
 
@@ -78,13 +80,18 @@ async function runCheck(
   check: ProjectCheck,
   expectedHeadSha?: string,
 ): Promise<SuiteCheckRun> {
-  putCheck(task.id, packageId, {
+  const pending: SuiteCheckRun = {
     ...pendingVerificationRun(check.command),
     checkId: check.id,
     name: check.name,
     kind: check.kind,
+  };
+  // Queued until the runner reports a slot; the age counts from that start.
+  putCheck(task.id, packageId, { ...pending, queued: true });
+  const run = await executeCheck(task, pending, {
+    expectedHeadSha,
+    onStart: (startedAt) => putCheck(task.id, packageId, { ...pending, startedAt }),
   });
-  const run = await executeCheck(task, check, expectedHeadSha);
   putCheck(task.id, packageId, run);
   if (store.tasks[task.id]?.evidence?.id === packageId) {
     if (check.id === VERIFY_CHECK_ID) adoptVerificationRun(task.id, plainRun(run));

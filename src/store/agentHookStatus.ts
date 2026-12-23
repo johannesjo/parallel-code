@@ -17,6 +17,7 @@ import { formatRelativeAge } from '../lib/relativeAge';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn } from '../lib/log';
 import { store } from './core';
+import { clearProjectChatDecision } from './project-chat-decision';
 import { applyTaskPlanEvent } from './task-plan';
 
 /**
@@ -154,6 +155,8 @@ function setHookStatus(
   // A reported interrupt ends the turn like an inferred one, so its stragglers are dropped too.
   if (event.event === 'Interrupt')
     suppressToolEventsUntil.set(event.agentId, event.at + INTERRUPT_SUPPRESS_MS);
+  // A new turn means Project chat got an answer, typed straight into its terminal included.
+  if (event.event === 'UserPromptSubmit') clearProjectChatDecision(event.taskId, event.at);
   setStatus(event.agentId, {
     ...status,
     launchId: event.launchId ?? prev?.launchId,

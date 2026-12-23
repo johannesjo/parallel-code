@@ -87,9 +87,22 @@ function reply() {
     result();
   }, 150);
 }
+/** Exits as a crash does, with private output on stderr. */
+function crash() {
+  process.stderr.write('tool argument: PRIVATE-MARKER\n', () => {
+    const signal = process.env.CLAUDE_FIXTURE_CRASH_SIGNAL;
+    if (signal) process.kill(process.pid, signal);
+    else process.exit(1);
+  });
+}
 createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line);
   if (process.env.CLAUDE_FIXTURE_LOG) appendFileSync(process.env.CLAUDE_FIXTURE_LOG, line + '\n');
+  // Names a control request, or `user` for a prompt.
+  if (process.env.CLAUDE_FIXTURE_CRASH_ON === (message.request?.subtype ?? message.type)) {
+    crash();
+    return;
+  }
   if (message.type === 'control_request') {
     const request = message.request;
     let response = {};

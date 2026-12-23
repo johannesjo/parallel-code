@@ -1,6 +1,7 @@
 import { createEffect } from 'solid-js';
 import { store, saveState } from './store';
 import { hiddenAgentTaskIds } from '../documents/task-id';
+import { isOwnMessage, ownImages } from '../lib/project-chat-outbox';
 import type { PersistedTask } from './types';
 
 /**
@@ -42,7 +43,13 @@ function persistedTaskIds(): string[] {
  *  requires every saved task field. */
 export function structuralSnapshot(): string {
   return JSON.stringify({
-    projects: store.projects,
+    // A waiting message's images never change under its id, so their number stands in for them.
+    projects: store.projects.map((project) => ({
+      ...project,
+      projectChatOutbox: project.projectChatOutbox?.map((item) =>
+        isOwnMessage(item) ? { ...item, images: ownImages(item).length } : item,
+      ),
+    })),
     lastProjectId: store.lastProjectId,
     lastTeleportProjectId: store.lastTeleportProjectId,
     lastAgentId: store.lastAgentId,
@@ -88,6 +95,7 @@ export function structuralSnapshot(): string {
     sidebarNeedsInputFirst: store.sidebarNeedsInputFirst,
     projectsCollapsed: store.projectsCollapsed,
     desktopNotificationsEnabled: store.desktopNotificationsEnabled,
+    keepCommitTimes: store.keepCommitTimes,
     inactiveColumnOpacity: store.inactiveColumnOpacity,
     editorCommand: store.editorCommand,
     customAgents: store.customAgents,
@@ -107,7 +115,10 @@ export function structuralSnapshot(): string {
     coordinatorControlHintDismissed: store.coordinatorControlHintDismissed,
     featureHintsEnabled: store.featureHintsEnabled,
     seenFeatureHints: store.seenFeatureHints,
-    superProductivityGroupTasks: store.superProductivityGroupTasks,
+    superProductivityGrouping: store.superProductivityGrouping,
+    superProductivityPickBlock: store.superProductivityPickBlock,
+    superProductivityUnplannedTag: store.superProductivityUnplannedTag,
+    superProductivityCategoryTags: store.superProductivityCategoryTags,
     superProductivityMinFocusMs: store.superProductivityMinFocusMs,
     taskIdeas: store.taskIdeas,
     // A page's text never changes under its id (saveVisualization), so the id stands in for it.
@@ -156,6 +167,7 @@ export function structuralSnapshot(): string {
           snoozedUntilCi: t.snoozedUntilCi,
           snoozedUntilTaskId: t.snoozedUntilTaskId,
           prBabysit: t.prBabysit,
+          prFollowUp: t.prFollowUp,
           autoBabysatPrs: t.autoBabysatPrs,
           agentSessionIds: t.agentSessionIds,
           savedAgentSessionIds: t.savedAgentSessionIds,
@@ -185,6 +197,7 @@ export function structuralSnapshot(): string {
           agentPlan: t.agentPlan,
           finishItems: t.finishItems,
           finishRequest: t.finishRequest,
+          finishedTurn: t.finishedTurn,
           taskSuggestions: t.taskSuggestions,
           reviewDismissed: t.reviewDismissed,
           reviewModel: t.reviewModel,
@@ -194,6 +207,7 @@ export function structuralSnapshot(): string {
           landedMetadata: t.landedMetadata,
           controlledBy: t.controlledBy,
           superProductivity: t.superProductivity,
+          superProductivityPlacement: t.superProductivityPlacement,
           // Switching between chat and terminal, or between agents and shells,
           // writes only these.
           mainAgentView: t.mainAgentView,

@@ -19,6 +19,10 @@ export interface SpTaskDetail extends SpTaskSummary {
   notes: string;
   /** Link to the issue the task was imported from (GitHub, Jira, …), if any. */
   issueUrl?: string;
+  /** What tells a block apart; left out when empty or false. */
+  tagIds?: string[];
+  hasSubTasks?: boolean;
+  hasIssue?: boolean;
 }
 
 export interface SpProject {
@@ -48,6 +52,8 @@ export type SpFailureReason =
   | Exclude<SpConnectionState, 'connected'>
   | 'not_found'
   | 'invalid_request'
+  /** The installed Super Productivity is too old for this request. */
+  | 'unsupported'
   | 'error';
 
 /** Longest title sent to Super Productivity; longer task names are shortened. */
@@ -221,14 +227,17 @@ export function shouldLeaveSpToday(
  * not for a time of day. A project's group task goes first whatever its day,
  * because Super Productivity lists a tracked subtask in Today as a row of its
  * own unless its parent is there. A task put back after being set aside goes
- * only when nobody planned it otherwise meanwhile (`onlyIfUnplanned`).
+ * only when nobody planned it otherwise meanwhile (`onlyIfUnplanned`), and a
+ * block the user planned stays on a later day they moved it to (`unlessLater`).
  */
 export function shouldPlanSpForToday(
   task: { isDone?: unknown; dueDay?: unknown; dueWithTime?: unknown },
   todayStr: string,
   onlyIfUnplanned = false,
+  unlessLater = false,
 ): boolean {
   if (task.isDone === true || typeof task.dueWithTime === 'number') return false;
+  if (unlessLater && typeof task.dueDay === 'string' && task.dueDay > todayStr) return false;
   if (onlyIfUnplanned) return typeof task.dueDay !== 'string' || task.dueDay === '';
   return task.dueDay !== todayStr;
 }

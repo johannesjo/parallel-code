@@ -4,7 +4,8 @@ import { batch, createEffect, createRoot, createSignal, onCleanup, untrack } fro
 import { store, setStore } from './core';
 import { AGENT_HOOK_STALE_MS, getAgentHookStatus, type AgentHookStatus } from './agentHookStatus';
 import { scrollTaskIntoView } from './focused-panel';
-import { setActiveTask } from './navigation';
+import { selectBehindPage, setActiveTask } from './navigation';
+import { projectThreadId } from './project-thread-view';
 import { collapseTask, uncollapseTask } from './tasks';
 import { closeVizSidePanel } from './visualizations';
 import { getPrChecks } from './pr-checks-state';
@@ -225,6 +226,9 @@ function moveTaskToBack(
   const remaining = store.taskOrder.filter((id) => !block.includes(id));
   const snapshot: BackgroundTask = { ...activitySnapshot(taskId), ...mode };
   const neighbor = foregroundNeighbor(taskId, block);
+  // Snoozed from beside Project chat, only its panel closes, not the page.
+  const thread = projectThreadId();
+  const besidePage = thread !== null && block.includes(thread);
   batch(() => {
     for (const id of block) {
       setStore('tasks', id, 'snoozedUntil', undefined);
@@ -250,11 +254,8 @@ function moveTaskToBack(
     if (store.activeTaskId && block.includes(store.activeTaskId)) {
       // As on close: the neighbour is not what the user put beside the page.
       closeVizSidePanel();
-      if (neighbor) setActiveTask(neighbor);
-      else {
-        setStore('activeTaskId', null);
-        setStore('activeAgentId', null);
-      }
+      if (neighbor && !besidePage) setActiveTask(neighbor);
+      else selectBehindPage(neighbor ?? null);
     }
   });
 }

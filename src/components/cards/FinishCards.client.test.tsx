@@ -6,7 +6,12 @@ const { mockRequest, mockInvoke } = vi.hoisted(() => ({
   mockInvoke: vi.fn(() => Promise.resolve(undefined)),
 }));
 vi.mock('../../lib/model-request', () => ({ startModelRequest: mockRequest }));
-vi.mock('../../lib/ipc', () => ({ invoke: mockInvoke }));
+vi.mock('../../lib/ipc', () => ({
+  Channel: class {
+    dispose = vi.fn();
+  },
+  invoke: mockInvoke,
+}));
 vi.mock('../../store/check-suite-state', () => ({
   getTaskChecks: () => [{ id: 'verify', name: 'Check', kind: 'static', command: 'npm test' }],
 }));

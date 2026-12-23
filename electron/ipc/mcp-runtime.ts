@@ -35,6 +35,8 @@ export interface McpRuntimeOptions {
   defaultPort: number;
   serverOptions: () => RemoteServerOptions;
   rememberedDevicesPath: () => string;
+  /** Phone access turned on or off (the remote server running at the user's request). */
+  onPhoneAccessChange: (enabled: boolean) => void;
   /** Runs once, when the coordinator first loads; its IPC handlers are registered here. */
   onCoordinatorLoaded: () => void;
   /** The renderer owns top-level task creation, so independent tasks are created there. */
@@ -111,7 +113,10 @@ export function createMcpRuntime(opts: McpRuntimeOptions): McpRuntime {
       wideBindAgents.size > 0 ||
       (process.platform !== 'linux' && delegation.requiresWideTransport()),
     rememberedDevicesPath: opts.rememberedDevicesPath,
-    onPhoneAccessChange: setRemoteHistory,
+    onPhoneAccessChange: (enabled) => {
+      setRemoteHistory(enabled);
+      opts.onPhoneAccessChange(enabled);
+    },
   });
 
   const delegation: DelegationService = new DelegationService({
@@ -162,7 +167,11 @@ export function createMcpRuntime(opts: McpRuntimeOptions): McpRuntime {
       projectRoot: task.projectRoot,
       worktreePath: task.worktreePath,
       branchName: task.branchName,
-      spawnDefaults: { command: task.agentCommand, args: task.agentArgs },
+      spawnDefaults: {
+        command: task.agentCommand,
+        args: task.agentArgs,
+        skipArgs: task.agentSkipArgs ?? [],
+      },
       agentEnvFile: task.agentEnvFile,
       automaticNotifications: task.autoSendChildUpdates ?? task.coordinatorMode ?? false,
       paused: task.delegationPaused,

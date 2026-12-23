@@ -227,6 +227,7 @@ import { getCoordinatorChildren } from './sidebar-order';
 import { recordMergedLines, recordTaskMerged } from './completion';
 import { isAgentIdle, markAgentSpawned, rescheduleTaskStatusPolling } from './taskStatus';
 import { saveState } from './persistence';
+import { flagProjectChatDecision, projectChatDecision } from './project-chat-decision';
 import { MAX_PROMPT_HISTORY } from '../lib/prompt-history';
 import { getProject, getProjectBranchPrefix, getProjectPath, isProjectMissing } from './projects';
 import * as worktreeSetup from './worktree-setup';
@@ -710,6 +711,65 @@ describe('MCP_TaskCreated IPC handler', () => {
     taskCreatedHandler({ ...baseEvent, agentCommand: 'opencode' });
     const agent = mockAgents['agent-sub-1'] as { def: { skip_permissions_args: string[] } };
     expect(agent.def.skip_permissions_args).toEqual([]);
+  });
+
+  describe('with a custom agent', () => {
+    const aider = {
+      id: 'custom-aider',
+      name: 'Aider',
+      description: '',
+      command: 'aider',
+      args: ['--yes-always', '--model', 'x'],
+      resume_args: ['--restore-chat-history', '--yes-always'],
+      skip_permissions_args: ['--yes-always'],
+    };
+    const event = {
+      ...baseEvent,
+      agentCommand: 'aider',
+      agentArgs: ['--model', 'x'],
+      agentSkipArgs: ['--yes-always'],
+    };
+    const createdDef = () => (mockAgents['agent-sub-1'] as { def: typeof aider }).def;
+    const setAvailableAgents = (agents: unknown[]) => {
+      expectDefined(core.harness, 'mock store harness').store.availableAgents = agents;
+    };
+    afterEach(() => setAvailableAgents([]));
+
+    it('strips its skip flag from the resume args when permissions do not propagate', () => {
+      setAvailableAgents([aider]);
+      taskCreatedHandler({ ...event, skipPermissions: false });
+      expect(createdDef().args).toEqual(['--model', 'x']);
+      expect(createdDef().resume_args).toEqual(['--restore-chat-history']);
+    });
+
+    it("strips a built-in agent's bypass flag from the resume args too", () => {
+      setAvailableAgents([
+        {
+          ...aider,
+          command: 'claude',
+          resume_args: ['--continue', '--dangerously-skip-permissions'],
+        },
+      ]);
+      taskCreatedHandler({ ...baseEvent, agentCommand: 'claude', skipPermissions: false });
+      expect(createdDef().resume_args).toEqual(['--continue']);
+    });
+
+    it('keeps the resume args when permissions propagate', () => {
+      setAvailableAgents([aider]);
+      taskCreatedHandler({ ...event, skipPermissions: true });
+      expect(createdDef().resume_args).toEqual(aider.resume_args);
+    });
+
+    it('keeps its skip args on a definition synthesised for an unknown agent', () => {
+      taskCreatedHandler({ ...event, skipPermissions: true });
+      expect(createdDef().skip_permissions_args).toEqual(['--yes-always']);
+    });
+
+    it('tells apart two agents with the same command by their skip args', () => {
+      setAvailableAgents([{ ...aider, id: 'custom-other', skip_permissions_args: [] }, aider]);
+      taskCreatedHandler({ ...event, skipPermissions: false });
+      expect(createdDef().id).toBe('custom-aider');
+    });
   });
 });
 
@@ -1309,6 +1369,28 @@ describe('MCP startup status transitions', () => {
 
     expect(mockTasks['coord-1'].mcpStartupStatus).toBe('ready');
     expect(mockTasks['coord-1'].mcpLaunchArgs).toEqual(['--mcp-config', '/tmp/coord.json']);
+  });
+
+  it("sends the coordinator agent's own skip args to the main process", async () => {
+    mockTasks['coord-1'] = {
+      agentIds: ['agent-coord'],
+      shellAgentIds: [],
+      coordinatorMode: true,
+      projectId: 'proj-1',
+      gitIsolation: 'worktree',
+      worktreePath: '/repo/.worktrees/coord',
+    };
+    mockAgents['agent-coord'] = {
+      def: { command: 'aider', args: [], skip_permissions_args: ['--yes-always'] },
+    };
+    mockInvoke.mockResolvedValueOnce({ mcpLaunchArgs: [] });
+
+    await retryTaskMcpStartup('coord-1');
+
+    expect(mockInvoke).toHaveBeenCalledWith(
+      IPC.StartMCPServer,
+      expect.objectContaining({ agentSkipArgs: ['--yes-always'] }),
+    );
   });
 
   it('allows Claude Docker coordinator MCP startup with no launch args', async () => {
@@ -2060,6 +2142,30 @@ describe('sendPrompt', () => {
     await manual;
     expect(writePayloads()).toEqual(['\x1b[I', 'Manual prompt', '\r']);
     vi.useRealTimers();
+  });
+
+  it('clears the decision Project chat flagged when it is sent a message', async () => {
+    const chat = 'kanban-agent-p1';
+    mockTasks = { [chat]: { agentIds: ['agent-1'], shellAgentIds: [], lastPrompt: '' } };
+    mockAgents['agent-1'] = { id: 'agent-1', taskId: chat, status: 'running' };
+    flagProjectChatDecision(chat, { question: 'API first?' });
+    await sendPrompt(chat, 'agent-1', 'API first');
+    expect(projectChatDecision(chat)).toBeUndefined();
+  });
+
+  it('keeps the decision Project chat flagged when the message fails to reach it', async () => {
+    const chat = 'kanban-agent-p1';
+    mockTasks = { [chat]: { agentIds: ['agent-1'], shellAgentIds: [], lastPrompt: '' } };
+    mockAgents['agent-1'] = { id: 'agent-1', taskId: chat, status: 'running' };
+    flagProjectChatDecision(chat, { question: 'API first?' });
+    await expect(
+      sendPrompt(chat, 'agent-1', 'API first', {
+        assertDocumentTarget: () => {
+          throw new Error('target moved');
+        },
+      }),
+    ).rejects.toThrow('target moved');
+    expect(projectChatDecision(chat)?.question).toBe('API first?');
   });
 
   it('wraps prompt text in bracketed paste when the agent enabled it', async () => {
@@ -2943,9 +3049,11 @@ describe('Super Productivity completion wiring', () => {
       headSha: 'abc1234def5678',
       requestedAt: 1,
     };
-    mockTasks['task-1'] = { ...worktreeTask(), finishRequest };
+    mockTasks['task-1'] = { ...worktreeTask(), finishRequest, finishedTurn: { at: 5 } };
     await mergeTask('task-1', { cleanup: false });
     expect(mockTasks['task-1'].finishRequest).toBeUndefined();
+    // Nor does Project chat go on listing it as finished.
+    expect(mockTasks['task-1'].finishedTurn).toMatchObject({ hidden: true });
   });
 
   it('closeTask fires on removal but never arms by itself (project removal relies on this)', async () => {

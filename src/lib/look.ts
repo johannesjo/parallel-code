@@ -1,8 +1,10 @@
 export type LookPreset =
   | 'parallel-code'
+  | 'clean'
   | 'noir'
   | 'obsidian'
   | 'obsidian-light'
+  | 'clean-light'
   | 'classic'
   | 'graphite'
   | 'midnight'
@@ -14,6 +16,8 @@ export type LookPreset =
   | 'catppuccin-mocha'
   | 'islands-dark'
   | 'islands-light'
+  | 'hearth-dark'
+  | 'hearth-light'
   | 'workbench';
 
 export type AppearanceMode = 'light' | 'dark' | 'system';
@@ -30,6 +34,12 @@ export const LOOK_PRESETS: LookPresetOption[] = [
     id: 'parallel-code',
     label: 'Parallel Code',
     description: 'Website-inspired blue-black surfaces, soft cyan accents, and pale text',
+    tone: 'dark',
+  },
+  {
+    id: 'clean',
+    label: 'Clean',
+    description: 'One quiet surface without boxes or lines, color only where it means something',
     tone: 'dark',
   },
   {
@@ -51,6 +61,12 @@ export const LOOK_PRESETS: LookPresetOption[] = [
     tone: 'light',
   },
   {
+    id: 'clean-light',
+    label: 'Clean Light',
+    description: 'Clean on plain white with ink text',
+    tone: 'light',
+  },
+  {
     id: 'islands-dark',
     label: 'Islands Dark',
     description: 'JetBrains-inspired dark panels on a tinted frame',
@@ -60,6 +76,18 @@ export const LOOK_PRESETS: LookPresetOption[] = [
     id: 'islands-light',
     label: 'Islands Light',
     description: 'JetBrains-inspired light panels on a soft tinted frame',
+    tone: 'light',
+  },
+  {
+    id: 'hearth-dark',
+    label: 'Hearth Dark',
+    description: 'Warm umber surfaces, copper accent, and a soft rounded composer',
+    tone: 'dark',
+  },
+  {
+    id: 'hearth-light',
+    label: 'Hearth Light',
+    description: 'Hearth on oat-toned paper with a deep copper accent',
     tone: 'light',
   },
   {

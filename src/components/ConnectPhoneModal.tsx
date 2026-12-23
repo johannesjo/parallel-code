@@ -8,6 +8,7 @@ import {
   createMemo,
   untrack,
   createUniqueId,
+  onMount,
 } from 'solid-js';
 import { Dialog } from './Dialog';
 import { DialogCloseButton } from './DialogCloseButton';
@@ -18,6 +19,7 @@ import {
   refreshRemoteStatus,
   setAutoStartRemoteAccess,
   generatePairingPin,
+  revokePairedPhone,
 } from '../store/remote';
 import { theme } from '../lib/theme';
 import { invoke } from '../lib/ipc';
@@ -25,10 +27,19 @@ import { IPC } from '../../electron/ipc/channels';
 import type { RemoteAccess } from '../store/types';
 import { CloseIcon, SyncIcon } from './icons';
 import { TailscaleHint } from './TailscaleHint';
+import { PairedPhonesList } from './PairedPhonesList';
+import {
+  KEEP_AWAKE_LABEL,
+  keepAwakeEnabled,
+  keepAwakeLoaded,
+  loadKeepAwake,
+  setKeepAwake,
+} from '../lib/keep-awake';
 
 type NetworkMode = 'wifi' | 'tailscale';
 
-const ANDROID_APP_GUIDE = 'https://github.com/johannesjo/parallel-code#android-app';
+const ANDROID_APP_GUIDE =
+  'https://github.com/johannesjo/parallel-code/blob/main/docs/phone.md#android-app';
 type RemoteAccessUrls = Pick<RemoteAccess, 'enabled' | 'url' | 'wifiUrl' | 'tailscaleUrl'>;
 
 interface ConnectPhoneModalProps {
@@ -69,6 +80,7 @@ export function ConnectPhoneModal(props: ConnectPhoneModalProps) {
   const [pairingPin, setPairingPin] = createSignal<string | null>(null);
   const [pairingError, setPairingError] = createSignal<string | null>(null);
   const [showRisks, setShowRisks] = createSignal(false);
+  onMount(() => void loadKeepAwake());
   let disconnectRequested = false;
   let stopPolling: (() => void) | undefined;
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -264,8 +276,8 @@ export function ConnectPhoneModal(props: ConnectPhoneModalProps) {
     border: 'none',
     'font-size': '13px',
     cursor: 'pointer',
-    background: active ? theme.accent : 'transparent',
-    color: active ? theme.accentText : theme.fgMuted,
+    background: active ? `var(--control-on-bg, ${theme.accent})` : 'transparent',
+    color: active ? `var(--control-on-fg, ${theme.accentText})` : theme.fgMuted,
     'font-weight': active ? '600' : '400',
   });
 
@@ -544,6 +556,27 @@ export function ConnectPhoneModal(props: ConnectPhoneModalProps) {
           Start automatically on launch
         </label>
 
+        {/* Keep awake — a sleeping computer pauses agents and drops the phone */}
+        <label
+          style={{
+            display: 'flex',
+            'align-items': 'center',
+            gap: '8px',
+            cursor: 'pointer',
+            'font-size': '13px',
+            color: theme.fgMuted,
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={keepAwakeEnabled()}
+            disabled={!keepAwakeLoaded()}
+            onChange={(e) => void setKeepAwake(e.currentTarget.checked)}
+            style={{ 'accent-color': theme.accent, cursor: 'pointer' }}
+          />
+          {KEEP_AWAKE_LABEL}
+        </label>
+
         {/* Pair a device to create tasks */}
         <div
           style={{
@@ -620,6 +653,8 @@ export function ConnectPhoneModal(props: ConnectPhoneModalProps) {
           </Show>
         </div>
 
+        <PairedPhonesList phones={store.remoteAccess.pairedPhones} onRevoke={revokePairedPhone} />
+
         {/* Risks — collapsible, honest disclosure of what connecting exposes */}
         <div style={{ width: '100%' }}>
           <button
@@ -674,9 +709,13 @@ export function ConnectPhoneModal(props: ConnectPhoneModalProps) {
               </li>
               <li>
                 A paired phone can type into agents and create new tasks, which run code on this
-                computer, until you disconnect.
+                computer, until you revoke it or disconnect.
               </li>
-              <li>Disconnecting stops the server and revokes every connected and paired device.</li>
+              <li>
+                Revoke ends one paired phone's access and replaces the QR code, so phones that only
+                watch must scan it again. Disconnecting stops the server and revokes every connected
+                and paired device.
+              </li>
             </ul>
           </Show>
         </div>

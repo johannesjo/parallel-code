@@ -1,3 +1,5 @@
+import type { ModelChoice } from '../../electron/shared/ask-code-models';
+import { stripPermissionBypassArgs } from '../../electron/shared/skip-permissions';
 import type { AgentDef } from '../ipc/types';
 import type { GitIsolationMode } from '../store/types';
 import { getTaskDiffBaseBranch } from './load-task-diff';
@@ -56,10 +58,40 @@ export function withBrowserAccess(def: AgentDef, enabled: boolean): AgentDef {
   return { ...def, extra_args: [...extra, '--chrome'] };
 }
 
-/** A model and reasoning level picked for a launch; empty strings keep the agent's own. */
-export interface ModelChoice {
-  model: string;
-  effort: string;
+/** The def without a model or reasoning level typed into its pane's "Resume with flags…". */
+export function withoutExtraModelArgs(def: AgentDef): AgentDef {
+  const extra = def.extra_args;
+  if (!extra) return def;
+  return {
+    ...def,
+    extra_args: extra.filter((_, index) => !isModelArg(extra, index) && !isEffortArg(extra, index)),
+  };
+}
+
+/** Drops the bypass flags of built-in agents and the skip args the def names itself. */
+function stripBypass(def: AgentDef, args: string[]): string[] {
+  return stripPermissionBypassArgs(def.command, args, def.skip_permissions_args);
+}
+
+/** The def without permission bypass flags typed into its pane's "Resume with flags…". */
+export function withoutExtraBypassArgs(def: AgentDef): AgentDef {
+  if (!def.extra_args) return def;
+  // Read after the agent's own args, as on the command line: in `npx gemini-cli -y`
+  // the typed `-y` is only recognised as the wrapped agent's once its name came before.
+  const extra = stripBypass(def, [...def.args, ...def.extra_args]).slice(
+    stripBypass(def, def.args).length,
+  );
+  return { ...def, extra_args: extra };
+}
+
+/** The def without any permission bypass flag, neither the agent's own nor its pane's. */
+export function withoutBypassArgs(def: AgentDef): AgentDef {
+  return {
+    ...withoutExtraBypassArgs(def),
+    args: stripBypass(def, def.args),
+    // A def restored from an older profile can lack them.
+    resume_args: stripBypass(def, def.resume_args ?? []),
+  };
 }
 
 /** The agent's own model and reasoning level: no flag is added. */

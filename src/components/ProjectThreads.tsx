@@ -9,6 +9,8 @@ import { agentThreads, openThread } from '../store/agent-threads';
 import { latestAgentMessage } from '../store/agent-message';
 import { setLibraryView } from '../store/library-page';
 import { taskPlanView } from '../store/task-plan';
+import { hasOpenFeedback } from '../store/pr-follow-up';
+import { createThreadUpdates, threadGroups, type ThreadUpdate } from '../store/project-catch-up';
 import { projectThreadId, threadReplacesPage } from '../store/project-thread-view';
 import type { Project, Task } from '../store/types';
 import { formatRelativeAge } from '../lib/relativeAge';
@@ -25,20 +27,6 @@ import {
 import { TaskGlyph } from './board/TaskStatus';
 import { taskPrUrl } from './pr-actions';
 
-export type ThreadGroup = 'waiting' | 'working' | 'idle';
-
-/** Waiting on the user leads: it is the only group that asks for anything. */
-const GROUPS: { group: ThreadGroup; title: string }[] = [
-  { group: 'waiting', title: 'Waiting on you' },
-  { group: 'working', title: 'Working' },
-  { group: 'idle', title: 'Idle' },
-];
-
-export function threadGroup(state: CardTaskState): ThreadGroup {
-  if (state === 'needs_input' || state === 'error' || state === 'review') return 'waiting';
-  return state === 'active' ? 'working' : 'idle';
-}
-
 /**
  * One line on the thread: the plan step in progress while it works, else what
  * its agent is doing or last said. A waiting thread names what it waits for.
@@ -53,8 +41,10 @@ export function threadLine(task: Task, state: CardTaskState): string {
     step ||
     (reply.isReply ? plainMarkdownLine(firstLine(reply.text)) : '') ||
     activityLine(task).text;
-  if (threadGroup(state) !== 'waiting') return said;
-  const label = stateLabel(task, state);
+  if (state === 'active' || state === 'idle') return said;
+  // GitHub may take the merge already, but the user hears so only once these are resolved.
+  const isReviewOpen = state === 'ready' && hasOpenFeedback(task);
+  const label = isReviewOpen ? 'Review comments open' : stateLabel(task, state);
   return said ? `${label} · ${said}` : label;
 }
 
@@ -67,10 +57,8 @@ function prNumber(task: Task): string | undefined {
 export function ProjectThreads(props: { project: Project }) {
   onCleanup(useBoardClock());
   const tasks = createMemo(() => agentThreads(kanbanAgentTaskId(props.project.id)));
-  // Lists of the store's own task objects, so a state change elsewhere keeps
-  // every row (and the keyboard focus on one) rather than rebuilding them.
-  const inGroup = (group: ThreadGroup) =>
-    tasks().filter((task) => threadGroup(cardTaskState(task)) === group);
+  // Keep the row and its focus while a different thread changes groups.
+  const rows = createThreadUpdates(() => tasks());
   restoreFocusOnReturn();
   return (
     <div
@@ -87,19 +75,21 @@ export function ProjectThreads(props: { project: Project }) {
           </p>
         }
       >
-        <For each={GROUPS}>
+        <For each={threadGroups}>
           {(group) => {
-            const members = createMemo(() => inGroup(group.group), [], {
+            const members = createMemo(() => rows().filter((row) => row().group === group), [], {
               equals: (a, b) => a.length === b.length && a.every((task, i) => task === b[i]),
             });
             return (
               <Show when={members().length}>
-                <section class="threads-group" aria-label={group.title}>
+                <section class="threads-group" aria-label={group}>
                   <h3>
-                    {group.title} <small>· {members().length}</small>
+                    {group} <small>· {members().length}</small>
                   </h3>
                   <ul>
-                    <For each={members()}>{(task) => <ThreadRow task={task} />}</For>
+                    <For each={members()}>
+                      {(row) => <ThreadRow task={row().task} update={row()} />}
+                    </For>
                   </ul>
                 </section>
               </Show>
@@ -134,8 +124,15 @@ function restoreFocusOnReturn(): void {
   );
 }
 
-function ThreadRow(props: { task: Task }) {
-  const line = createMemo(() => threadLine(props.task, cardTaskState(props.task)));
+function ThreadRow(props: { task: Task; update: ThreadUpdate }) {
+  const line = createMemo(() => {
+    const { group, detail, landing, checks } = props.update;
+    if (group === 'Decisions') return detail;
+    if (group === 'Failed') return detail || checks || 'Failed';
+    if (landing) return landing;
+    if (group === 'Idle' && props.update.done) return 'PR merged';
+    return threadLine(props.task, cardTaskState(props.task));
+  });
   const since = createMemo(() => {
     const at = activityLine(props.task).since;
     if (at) return at;

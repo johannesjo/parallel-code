@@ -1,30 +1,40 @@
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as sdk from '@anthropic-ai/claude-agent-sdk';
 import { ClaudeChat } from './claude.js';
+import { resetClaudeUsage } from '../ipc/claude-usage.js';
+import * as logger from '../log.js';
 
 let directory: string | undefined;
 let chat: ClaudeChat | undefined;
 afterEach(async () => {
   chat?.stop();
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   if (directory) await rm(directory, { recursive: true, force: true });
 });
-it('uses the real SDK for streaming, approval, model controls, interruption and disk resume', async () => {
+
+/** Runs the fixture in place of Claude Code, in a directory of its own. */
+async function fixtureOptions(env: Record<string, string> = {}) {
   directory = await realpath(await mkdtemp(join(tmpdir(), 'claude-chat-sdk-')));
   vi.stubEnv('CLAUDE_CONFIG_DIR', directory);
   vi.stubEnv('CLAUDE_CODE_PROJECT_DIR_NAME', '');
-  const log = join(directory, 'wire.log');
-  const opts = {
+  return {
     provider: 'claude' as const,
     agentId: 'a',
     command: fileURLToPath(new URL('./fixtures/claude-process.mjs', import.meta.url)),
     cwd: directory,
-    env: { ...process.env, CLAUDE_FIXTURE_LOG: log } as Record<string, string>,
+    env: { ...process.env, ...env } as Record<string, string>,
   };
+}
+
+it('uses the real SDK for streaming, approval, model controls, interruption and disk resume', async () => {
+  const opts = await fixtureOptions();
+  const log = join(opts.cwd, 'wire.log');
+  opts.env.CLAUDE_FIXTURE_LOG = log;
   const diagnostics: string[] = [];
   const fixtureSdk = {
     ...sdk,
@@ -106,3 +116,87 @@ it('uses the real SDK for streaming, approval, model controls, interruption and 
   expect(summaries.length).toBeGreaterThan(1);
   expect(summaries.every((message) => message.request?.detail === 'summary')).toBe(true);
 }, 20_000);
+
+// The chat relies on how the SDK words its message and which part of a long output it keeps.
+it('shows the end of a long output once when the CLI fails to launch with the real SDK', async () => {
+  directory = await realpath(await mkdtemp(join(tmpdir(), 'claude-chat-sdk-')));
+  vi.stubEnv('CLAUDE_CONFIG_DIR', directory);
+  const command = join(directory, 'claude.mjs');
+  await writeFile(
+    command,
+    "process.stderr.write('x'.repeat(5000) + ' No config found', () => process.exit(1));",
+  );
+  const env = { ...process.env } as Record<string, string>;
+  const opts = { provider: 'claude' as const, agentId: 'a', command, cwd: directory, env };
+  chat = new ClaudeChat(sdk, opts, () => {});
+  const error = String(await chat.start().catch((reason: unknown) => reason));
+  expect(error.match(/No config found/g)).toHaveLength(1);
+}, 20_000);
+
+/** What the fixture writes to stderr as it crashes. */
+const CRASH_OUTPUT = 'tool argument: PRIVATE-MARKER';
+
+/** What the user sees after a crash: the rejected action, then the chat's own error. */
+async function shownAfterCrash(
+  env: Record<string, string>,
+  act: (chat: ClaudeChat) => Promise<unknown>,
+) {
+  const crashed = new ClaudeChat(sdk, await fixtureOptions(env), () => {});
+  chat = crashed;
+  await crashed.start();
+  const rejected = await act(crashed).then(() => 'accepted', String);
+  await vi.waitFor(() => expect(crashed.state.status).toBe('closed'), { timeout: 10_000 });
+  return [rejected, crashed.state.error];
+}
+
+it.each<[string, (chat: ClaudeChat) => Promise<unknown>]>([
+  ['user', (chat) => chat.send('Hello')],
+  ['apply_flag_settings', (chat) => chat.selectModel('claude-fixture', 'high')],
+  ['set_permission_mode', (chat) => chat.setPermissionMode('plan')],
+  ['side_question', (chat) => chat.sideQuestion('Why?', [])],
+  ['interrupt', (chat) => chat.send('/slow').then(() => chat.interrupt())],
+])(
+  'shows the exit code but not the output of a CLI that crashes on %s',
+  async (crashOn, act) => {
+    for (const shown of await shownAfterCrash({ CLAUDE_FIXTURE_CRASH_ON: crashOn }, act)) {
+      expect(shown).toContain('exited with code 1');
+      expect(shown).not.toContain(CRASH_OUTPUT);
+    }
+  },
+  20_000,
+);
+
+it('shows the signal but not the output of a CLI that was killed', async () => {
+  const env = { CLAUDE_FIXTURE_CRASH_ON: 'user', CLAUDE_FIXTURE_CRASH_SIGNAL: 'SIGKILL' };
+  for (const shown of await shownAfterCrash(env, (chat) => chat.send('Hello'))) {
+    expect(shown).toContain('terminated by signal SIGKILL');
+    expect(shown).not.toContain(CRASH_OUTPUT);
+  }
+}, 20_000);
+
+it('keeps the output of a crashed CLI out of the log', async () => {
+  resetClaudeUsage();
+  const debug = vi.spyOn(logger, 'debug');
+  const env = { CLAUDE_FIXTURE_CRASH_ON: 'get_usage' };
+  await shownAfterCrash(env, () => Promise.resolve());
+  expect(debug).toHaveBeenCalledWith('claude-chat', 'usage report unavailable', {
+    error: expect.stringContaining('exited with code 1'),
+  });
+  expect(JSON.stringify(debug.mock.calls)).not.toContain(CRASH_OUTPUT);
+}, 20_000);
+
+// The first and the last request of a launch.
+it.each(['initialize', 'get_settings'])(
+  'shows the output when the launch fails on %s, where it explains the failure',
+  async (crashOn) => {
+    const failed = new ClaudeChat(
+      sdk,
+      await fixtureOptions({ CLAUDE_FIXTURE_CRASH_ON: crashOn }),
+      () => {},
+    );
+    chat = failed;
+    await expect(failed.start()).rejects.toThrow(CRASH_OUTPUT);
+    await vi.waitFor(() => expect(failed.state.error).toContain(CRASH_OUTPUT));
+  },
+  20_000,
+);

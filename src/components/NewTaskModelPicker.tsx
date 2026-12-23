@@ -33,11 +33,16 @@ export function NewTaskModelPicker(props: {
   const efforts = (model: string) => effortChoices(props.provider, model);
   const defaultLabel = (configured: string) => (configured ? `Default (${configured})` : 'Default');
   // Names only what is set: the chosen value, else what the agent's own args set.
-  const modelText = () =>
-    models().find((choice) => choice.value === props.model)?.label ||
-    props.model ||
-    modelInArgs(props.agent.args) ||
-    'Default model';
+  const modelText = () => {
+    // One asked for in Project chat is named here before any menu opens and loads the names.
+    if (props.provider === 'codex' && props.model) loadCodexModels();
+    return (
+      models().find((choice) => choice.value === props.model)?.label ||
+      props.model ||
+      modelInArgs(props.agent.args) ||
+      'Default model'
+    );
+  };
   const effortText = () => {
     const effort = props.effort || effortInArgs(props.agent.args);
     return effort ? ` · ${reasoningEffortLabel(effort)}` : '';

@@ -1,5 +1,6 @@
-import { Show, onCleanup } from 'solid-js';
+import { Show, createSignal, onCleanup } from 'solid-js';
 import type { JSX } from 'solid-js';
+import { CardsAbovePrompt } from './CardsAbovePrompt';
 import { TaskAITerminal } from './TaskAITerminal';
 import { PromptInput } from './PromptInput';
 import { setStore, store } from '../store/core';
@@ -70,6 +71,7 @@ function AgentTask(props: {
   onSelectAgent: (agentId: string) => void;
   beforePrompt?: JSX.Element;
 }) {
+  const [cardsPlace, setCardsPlace] = createSignal<HTMLElement>();
   const resumed = () => store.agents[props.task.agentIds[0]]?.resumed === true;
   return (
     <>
@@ -82,10 +84,11 @@ function AgentTask(props: {
           onSelectAgent={props.onSelectAgent}
           onFileLink={props.onFileLink}
           promptHandle={undefined}
+          onCardsPlace={setCardsPlace}
         />
       </div>
       <div class="docws-agent-prompt" onClick={() => setTaskFocusedPanel(props.task.id, 'prompt')}>
-        {props.beforePrompt}
+        <CardsAbovePrompt chatPlace={cardsPlace()}>{props.beforePrompt}</CardsAbovePrompt>
         {/* In chat view Project chat's own composer takes prompts, as in a task panel.
             Other agents keep this box: a document workspace queues instructions for a
             busy agent, and only this box sends them once the agent is free. */}

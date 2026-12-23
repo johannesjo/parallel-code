@@ -57,7 +57,7 @@ export function assertOrchestrationEnabled(
 ): void {
   if (!c.orchestrationEnabled || epoch !== c.orchestrationEpoch) {
     throw new Error(
-      'Agent orchestration is disabled or this operation was canceled. Enable it in Settings > Agents to start new operations.',
+      'Agent orchestration is disabled or this operation was canceled. Enable it in Settings > Orchestration to start new operations.',
     );
   }
 }

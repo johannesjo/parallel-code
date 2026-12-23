@@ -588,6 +588,19 @@ describe('buildMergeReadiness verify command runs', () => {
     ).toEqual(expect.objectContaining({ status: 'checking', detail: 'Running `npm test`…' }));
   });
 
+  it('reports checking while a run is queued', () => {
+    expect(
+      verificationOf({
+        verificationRun: run({ status: 'running', queued: true, finishedAt: null }),
+      }),
+    ).toEqual(
+      expect.objectContaining({
+        status: 'checking',
+        detail: '`npm test` waits for other checks to finish.',
+      }),
+    );
+  });
+
   it('warns with the last output line when the run failed', () => {
     expect(
       verificationOf({

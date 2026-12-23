@@ -376,8 +376,8 @@
   gap: 8px;
 }
 .memory-card > header small {
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.04em);
   font-size: 11px;
 }
 /* Actions repeat on every card, so they sit smaller than the page's own tools. */
@@ -575,6 +575,10 @@
 }
 .overview-note.library-error {
   color: var(--error);
+}
+.overview-note.brief-entry {
+  color: var(--fg);
+  overflow-wrap: anywhere;
 }
 
 /* Threads: the tasks Project chat follows, one calm list grouped by what they

@@ -74,12 +74,12 @@ it('downloads the voice with visible progress, then offers to remove it', async 
 
   button(host, 'Download').click();
   report(40_000_000);
-  await vi.waitFor(() => expect(host.textContent).toContain('Downloading the voice… 40 of 160 MB'));
+  await vi.waitFor(() => expect(host.textContent).toContain('Downloading… 40 of 160 MB'));
   expect(button(host, 'Cancel')).toBeTruthy();
 
   onDisk = status('ready', TOTAL);
   finish();
-  await vi.waitFor(() => expect(host.textContent).toContain('Voice on this computer (160 MB)'));
+  await vi.waitFor(() => expect(host.textContent).toContain('On this computer (160 MB)'));
   expect(button(host, 'Remove')).toBeTruthy();
 });
 

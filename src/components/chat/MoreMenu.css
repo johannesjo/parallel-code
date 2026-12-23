@@ -9,7 +9,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 6px 20px #0006;
+  box-shadow: var(--shadow-float, 0 6px 20px #0006);
   overflow-y: auto;
 }
 .chat-menu > * {

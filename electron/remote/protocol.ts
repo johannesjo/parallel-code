@@ -49,10 +49,23 @@ export interface RemoteAgent {
   projectChat?: string;
   /** Messages waiting in Project chat's outbox until it can take them. */
   waiting?: number;
+  /** Why they wait, in words for someone away from the computer. */
+  waitReason?: string;
 }
 
 /** The longest message a phone sends to Project chat, as its message box allows. */
 export const MAX_PROJECT_CHAT_MESSAGE_CHARS = 4000;
+
+/** A paired phone's message for a project's Project chat, as the renderer gets it. */
+export interface RemoteProjectChatMessage {
+  projectId: string;
+  text: string;
+  /**
+   * Refuse it, saying why, where it would have to wait. For a phone that cannot
+   * show what waits: it keeps the text and its user decides.
+   */
+  onlyNow?: boolean;
+}
 
 /** What became of a message a paired phone sent to Project chat. */
 export interface RemoteProjectChatSendResult {
@@ -68,7 +81,7 @@ export interface RemoteTaskPr {
   /** The board's status line, such as "CI failed" or "CI passed · Review needed". */
   label?: string;
   kind?: RemotePrStatusKind;
-  /** Babysitting is on: the desktop sends failing checks to the agent until CI passes. */
+  /** Babysitting is on: the desktop sends the agent what the PR needs until it is merged. */
   babysit?: boolean;
 }
 
@@ -158,6 +171,11 @@ export interface RemoteMergeReadiness {
     checks: RemoteReadinessCheck[];
   };
   canMerge: boolean;
+  /**
+   * Uncommitted changes in the checkout the merge lands in, named in `checks`:
+   * the merge can set them aside, or waits until the user clears them.
+   */
+  targetChanges?: 'set-aside' | 'blocked';
   baseBranch: string;
   branchName: string;
 }
@@ -193,6 +211,7 @@ export type RemoteTaskContext = Pick<
   lane?: RemoteBoardLane;
   pr?: RemoteTaskPr;
   waiting?: number;
+  waitReason?: string;
 };
 
 /** Conversation actions a paired phone may take on a running chat. */

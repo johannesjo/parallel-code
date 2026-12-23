@@ -324,8 +324,9 @@
   color: var(--fg);
 }
 .chat-transcript a:focus-visible,
-.chat-ui button:focus-visible,
-.chat-ui summary:focus-visible,
+.chat-ui button:where(:not(.chat-cards *)):focus-visible,
+.chat-ui .chat-linked-image:focus-visible,
+.chat-ui summary:where(:not(.chat-cards *)):focus-visible,
 .chat-ui input:focus-visible,
 .chat-ui select:focus-visible {
   outline: 2px solid var(--border-focus);
@@ -642,7 +643,7 @@
 .chat-request:focus-within .chat-request-hint {
   visibility: visible;
 }
-.chat-ui button:disabled {
+.chat-ui button:where(:not(.chat-cards *)):disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -657,7 +658,7 @@
   width: 100%;
   max-width: 768px;
   margin: 0 auto;
-  padding: 8px 12px 12px;
+  padding: 2px 12px 12px;
 }
 .chat-composer {
   display: flex;
@@ -812,7 +813,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 6px 20px #0006;
+  box-shadow: var(--shadow-float, 0 6px 20px #0006);
 }
 .chat-composer-settings option {
   padding: 5px 8px;
@@ -888,7 +889,7 @@
   font-size: 11px;
   font-weight: 600;
 }
-.chat-ui button {
+.chat-ui button:where(:not(.chat-cards *)) {
   font: inherit;
 }
 .chat-toolbar,
@@ -926,7 +927,7 @@
   justify-content: center;
   gap: 6px;
 }
-.chat-ui button:enabled:hover {
+.chat-ui button:where(:not(.chat-cards *)):enabled:hover {
   background-color: var(--chat-surface-strong);
   color: var(--fg);
 }
@@ -954,7 +955,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--chat-border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px #0003;
+  box-shadow: var(--shadow-float, 0 8px 24px #0003);
 }
 .chat-search-results {
   max-height: 35cqh;
@@ -1140,6 +1141,15 @@
 .chat-plan li[data-status='in_progress'] {
   color: var(--chat-accent);
 }
+/* Lines up with the prompt box below. */
+.chat-status {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 768px;
+  margin: 0 auto;
+  padding: 10px 16px 4px;
+}
 .chat-progress {
   display: flex;
   align-items: center;
@@ -1147,13 +1157,12 @@
   /* Reserve the row between turns so the transcript and composer stay put. */
   min-height: 22px;
   box-sizing: border-box;
-  margin: 2px 4px 6px;
   color: var(--fg-muted);
   font-size: 12px;
 }
 .chat-progress:has(.inline-spinner) {
   width: fit-content;
-  max-width: calc(100% - 8px);
+  max-width: 100%;
   padding: 0 8px;
   border: 1px solid var(--chat-border);
   border-radius: 999px;
@@ -1351,6 +1360,38 @@
 .chat-image {
   margin: 6px;
 }
+/* Image files an answer links to. The size is fixed before an image loads, so the
+   log does not jump. */
+.chat-linked-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.chat-linked-image {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  /* Two fit side by side in a task column of the default width. */
+  width: 176px;
+  max-width: 100%;
+  height: 124px;
+  overflow: hidden;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--radius-md);
+  color: var(--fg-muted);
+  font-size: 12px;
+  text-decoration: none;
+  cursor: zoom-in;
+}
+.chat-linked-image:hover {
+  border-color: var(--fg-muted);
+}
+.chat-linked-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 122px;
+}
 .chat-mention-status {
   margin: 0 0 8px;
   padding: 4px 6px;
@@ -1438,6 +1479,9 @@
   .chat-composer-dock {
     padding-inline: 6px;
   }
+  .chat-status {
+    padding-inline: 10px;
+  }
   .chat-toolbar {
     padding-inline: 8px;
   }
@@ -1457,6 +1501,41 @@
 }
 .chat-empty p {
   margin-top: 8px;
+}
+.chat-empty-action {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-top: 20px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.chat-empty-action button {
+  padding: 6px 12px;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font-weight: 600;
+  cursor: pointer;
+}
+/* The conversation and, under it, the status row and the host's cards: they take their room from the
+   conversation alone, so the prompt box below stays where it is. */
+.chat-log {
+  flex: 1;
+  min-height: 0;
+  /* A request that needs the whole chat leaves no room for the status row either. */
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+/* The cards look as they do outside the chat: its rules for every button leave them out. */
+.chat-cards {
+  /* However many cards wait, part of the conversation stays in sight. */
+  max-height: calc((100% - 36px) * 0.75); /* 36px: the status row */
+  overflow-y: auto;
+  /* Half of the pane, as beside a terminal; a percentage here is a share of the cards. */
+  --card-section-cap: 50cqh;
 }
 .chat-scroll-container {
   position: relative;
@@ -1484,7 +1563,7 @@
   color: var(--fg);
   border: 1px solid var(--chat-border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 2px 8px #0003;
+  box-shadow: var(--shadow-float, 0 2px 8px #0003);
   cursor: pointer;
   font-size: 12px;
 }

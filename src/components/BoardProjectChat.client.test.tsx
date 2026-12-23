@@ -12,7 +12,13 @@ import {
   toggleBoardChat,
 } from '../store/board-chat';
 import { setStore } from '../store/core';
-import type { Task } from '../store/types';
+import {
+  clearProjectChatDecision,
+  flagProjectChatDecision,
+  resetProjectChatDecisions,
+} from '../store/project-chat-decision';
+import { reconcile } from 'solid-js/store';
+import type { Agent, Task } from '../store/types';
 import { boardHasFocus } from './task-board-keys';
 import { BoardChatPanel, ProjectChatAskCards, ProposedLane } from './BoardProjectChat';
 
@@ -97,6 +103,8 @@ afterEach(() => {
   host.remove();
   attention.force({});
   resetBoardChatState();
+  resetProjectChatDecisions();
+  setStore('agents', reconcile({}));
 });
 
 describe('which project the Board chats with', () => {
@@ -206,6 +214,29 @@ describe('ProjectChatAskCards', () => {
     button('Answer').click();
     expect(host.querySelector('.chat-stub')?.getAttribute('data-project')).toBe('api');
     // The panel shows that chat, so its card leaves Needs you.
+    expect(host.querySelector('[data-board-card]')).toBeNull();
+  });
+
+  it('shows the card while Project chat flags a decision, with its question, until it clears', () => {
+    setStore('tasks', { 'kanban-agent-api': { ...chatTask('api'), agentIds: ['chat-api'] } });
+    setStore('agents', { 'chat-api': { id: 'chat-api', status: 'running' } as Agent });
+    dispose = render(
+      () => (
+        <ul>
+          <ProjectChatAskCards query="" />
+        </ul>
+      ),
+      host,
+    );
+    expect(host.querySelector('[data-board-card]')).toBeNull();
+    flagProjectChatDecision('kanban-agent-api', { question: 'Ship the API first?' });
+    const card = host.querySelector('[data-board-card="project-chat:api"]');
+    expect(card?.textContent).toContain('Asks you something');
+    expect(card?.querySelector('.task-board-title')?.getAttribute('title')).toBe(
+      'Open this Project chat\nAPI\nShip the API first?',
+    );
+    expect(button('Answer')).toBeDefined();
+    clearProjectChatDecision('kanban-agent-api');
     expect(host.querySelector('[data-board-card]')).toBeNull();
   });
 

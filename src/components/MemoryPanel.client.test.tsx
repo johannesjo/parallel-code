@@ -135,6 +135,7 @@ it('marks changed and withheld entries, and confirms a changed one is still true
 });
 
 it('replaces an entry with a new one that supersedes it', async () => {
+  view.entries = [{ ...changed, kind: 'goal' }];
   mountPage();
   await settle();
   button(card('Use the v2 API'), 'Replace')?.click();
@@ -155,7 +156,7 @@ it('replaces an entry with a new one that supersedes it', async () => {
     projectPath: '/repo',
     change: {
       action: 'add',
-      entry: { text: 'Use the v3 API from now on.', kind: 'decision', supersedes: [changed.id] },
+      entry: { text: 'Use the v3 API from now on.', kind: 'goal', supersedes: [changed.id] },
     },
   });
 });

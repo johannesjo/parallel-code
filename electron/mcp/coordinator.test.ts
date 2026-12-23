@@ -8,6 +8,7 @@ import {
   NOT_READY_AGENT_FRAME_FIXTURES,
   READY_AGENT_FRAME_FIXTURES,
 } from './agent-frame-fixtures.js';
+import type { CreateTaskOptions } from './coordinator/task-creation.js';
 import { handleMCPToolCall } from './server.js';
 import { setProjectWorktreeSettings } from '../ipc/project-worktree.js';
 import type { MCPClient } from './client.js';
@@ -1784,6 +1785,28 @@ describe('Coordinator land_self', () => {
       expect(syncedStatuses.slice(0, 2)).toEqual(['running', 'passed']);
     });
 
+    it('shows the run as queued until the runner starts it', async () => {
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      const startedAt = '2026-09-03T10:00:30.000Z';
+      mockVerifyStart.mockImplementationOnce(
+        async (request: { onStart?: (startedAt: string) => void }) => {
+          request.onStart?.(startedAt);
+          return passedRun;
+        },
+      );
+
+      await coordinator.landSelf('task-1', { verification, summary: 'done' });
+
+      const synced = mockNotifyRenderer.mock.calls
+        .filter(([channel]) => channel === 'mcp_task_state_sync')
+        .map(([, payload]) => (payload as { verificationRun?: object }).verificationRun)
+        .filter(Boolean);
+      expect(synced[0]).toMatchObject({ status: 'running', queued: true });
+      expect(synced[1]).toMatchObject({ status: 'running', startedAt });
+      expect(synced[1]).not.toHaveProperty('queued');
+      expect(synced[2]).toMatchObject({ status: 'passed' });
+    });
+
     /** Answers `merge-base --is-ancestor` with the given results in turn: false = base moved. */
     function mockBaseContained(...results: boolean[]) {
       const base = mockExecFile.getMockImplementation();
@@ -2251,7 +2274,11 @@ describe('Coordinator sub-agent spawn settings', () => {
   });
 
   it('inherits coordinator command via setCoordinatorSpawnDefaults', async () => {
-    coordinator.setCoordinatorSpawnDefaults('coord-1', '/usr/local/bin/claude', []);
+    coordinator.setCoordinatorSpawnDefaults('coord-1', {
+      command: '/usr/local/bin/claude',
+      args: [],
+      skipArgs: [],
+    });
     await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
     expect(mockSpawnAgent).toHaveBeenCalledWith(
       expect.anything(),
@@ -2271,7 +2298,11 @@ describe('Coordinator sub-agent spawn settings', () => {
   });
 
   it('inherits coordinator base args (e.g. --model)', async () => {
-    coordinator.setCoordinatorSpawnDefaults('coord-1', 'claude', ['--model', 'claude-opus-4-7']);
+    coordinator.setCoordinatorSpawnDefaults('coord-1', {
+      command: 'claude',
+      args: ['--model', 'claude-opus-4-7'],
+      skipArgs: [],
+    });
     await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
     const spawnArgs = mockSpawnAgent.mock.calls[0][1].args as string[];
     expect(spawnArgs).toContain('--model');
@@ -2302,7 +2333,11 @@ describe('Coordinator sub-agent spawn settings', () => {
 
   it('inherited args do not include --dangerously-skip-permissions (handled separately)', async () => {
     // skip_permissions_args should not be passed as agentArgs — only agentDef.args (base args)
-    coordinator.setCoordinatorSpawnDefaults('coord-1', 'claude', ['--model', 'claude-opus-4-7']);
+    coordinator.setCoordinatorSpawnDefaults('coord-1', {
+      command: 'claude',
+      args: ['--model', 'claude-opus-4-7'],
+      skipArgs: [],
+    });
     await coordinator.createTask({
       name: 'test',
       prompt: 'do',
@@ -3495,7 +3530,11 @@ describe('Coordinator MCP_TaskCreated spawn settings', () => {
   });
 
   it('includes agentCommand in MCP_TaskCreated payload', async () => {
-    coordinator.setCoordinatorSpawnDefaults('coord-1', '/usr/local/bin/claude', []);
+    coordinator.setCoordinatorSpawnDefaults('coord-1', {
+      command: '/usr/local/bin/claude',
+      args: [],
+      skipArgs: [],
+    });
     await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
     expect(mockNotifyRenderer).toHaveBeenCalledWith(
       'mcp_task_created',
@@ -3504,13 +3543,17 @@ describe('Coordinator MCP_TaskCreated spawn settings', () => {
   });
 
   it('strips bypass flags from inherited args when the coordinator does not propagate', async () => {
-    coordinator.setCoordinatorSpawnDefaults('coord-1', 'claude', [
-      '--model',
-      'x',
-      '--dangerously-skip-permissions',
-      '--permission-mode',
-      'bypassPermissions',
-    ]);
+    coordinator.setCoordinatorSpawnDefaults('coord-1', {
+      command: 'claude',
+      args: [
+        '--model',
+        'x',
+        '--dangerously-skip-permissions',
+        '--permission-mode',
+        'bypassPermissions',
+      ],
+      skipArgs: [],
+    });
     await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
     const spawnArgs = mockSpawnAgent.mock.calls[0][1].args as string[];
     expect(spawnArgs).toContain('--model');
@@ -3519,9 +3562,11 @@ describe('Coordinator MCP_TaskCreated spawn settings', () => {
   });
 
   it('does not repeat a bypass flag the inherited args already carry', async () => {
-    coordinator.setCoordinatorSpawnDefaults('coord-1', 'codex', [
-      '--dangerously-bypass-approvals-and-sandbox',
-    ]);
+    coordinator.setCoordinatorSpawnDefaults('coord-1', {
+      command: 'codex',
+      args: ['--dangerously-bypass-approvals-and-sandbox'],
+      skipArgs: [],
+    });
     await coordinator.createTask({
       name: 'test',
       prompt: 'do',
@@ -3534,8 +3579,67 @@ describe('Coordinator MCP_TaskCreated spawn settings', () => {
     ).toHaveLength(1);
   });
 
+  describe("with a custom agent's own skip args", () => {
+    const createSubTask = async (opts: Partial<CreateTaskOptions> = {}) => {
+      await coordinator.createTask({ name: 'test', coordinatorTaskId: 'coord-1', ...opts });
+      return {
+        spawnArgs: mockSpawnAgent.mock.calls[0][1].args as string[],
+        event: mockNotifyRenderer.mock.calls.find((c) => c[0] === 'mcp_task_created')?.[1] as {
+          agentArgs: string[];
+          agentSkipArgs: string[];
+        },
+      };
+    };
+    const useAider = (args: string[]) =>
+      coordinator.setCoordinatorSpawnDefaults('coord-1', {
+        command: 'aider',
+        args,
+        skipArgs: ['--yes-always'],
+      });
+
+    it('strips them from the inherited args without propagation', async () => {
+      useAider(['--yes-always', '--model', 'x']);
+      const { spawnArgs, event } = await createSubTask();
+      expect(spawnArgs).toEqual(['--model', 'x']);
+      expect(event.agentArgs).toEqual(['--model', 'x']);
+      expect(event.agentSkipArgs).toEqual(['--yes-always']);
+    });
+
+    it.each([
+      { args: ['--model', 'x'], expected: ['--model', 'x', '--yes-always'] },
+      { args: ['--yes-always', '--model', 'x'], expected: ['--yes-always', '--model', 'x'] },
+    ])('passes them exactly once with propagation: $args', async ({ args, expected }) => {
+      useAider(args);
+      expect((await createSubTask({ skipPermissions: true })).spawnArgs).toEqual(expected);
+    });
+
+    it('prefers the skip args of the assignment over the defaults', async () => {
+      useAider([]);
+      const { spawnArgs } = await createSubTask({
+        agentCommand: 'kimi',
+        agentArgs: ['--auto', '--verbose'],
+        agentSkipArgs: ['--auto'],
+      });
+      expect(spawnArgs).toEqual(['--verbose']);
+    });
+
+    it('does not give another command the skip args of the default agent', async () => {
+      useAider([]);
+      const { spawnArgs } = await createSubTask({
+        agentCommand: 'claude',
+        agentArgs: [],
+        skipPermissions: true,
+      });
+      expect(spawnArgs).toEqual(['--dangerously-skip-permissions']);
+    });
+  });
+
   it('includes agentArgs in MCP_TaskCreated payload (without --dangerously-skip-permissions)', async () => {
-    coordinator.setCoordinatorSpawnDefaults('coord-1', 'claude', ['--model', 'claude-opus-4-7']);
+    coordinator.setCoordinatorSpawnDefaults('coord-1', {
+      command: 'claude',
+      args: ['--model', 'claude-opus-4-7'],
+      skipArgs: [],
+    });
     await coordinator.createTask({
       name: 'test',
       prompt: 'do',
@@ -3557,7 +3661,11 @@ describe('Coordinator MCP_TaskCreated spawn settings', () => {
       'subtask-token',
       '/tmp/mcp-server.cjs',
     );
-    coordinator.setCoordinatorSpawnDefaults('coord-1', 'codex', []);
+    coordinator.setCoordinatorSpawnDefaults('coord-1', {
+      command: 'codex',
+      args: [],
+      skipArgs: [],
+    });
 
     await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
 
@@ -5900,7 +6008,11 @@ describe('Coordinator Docker mode — per-container sub-tasks', () => {
     });
     coordinator.setDockerContainerName('coord-docker', 'parallel-code-abcdef123456');
     coordinator.setDockerImage('coord-docker', 'parallel-code-agent:latest');
-    coordinator.setCoordinatorSpawnDefaults('coord-docker', 'claude', []);
+    coordinator.setCoordinatorSpawnDefaults('coord-docker', {
+      command: 'claude',
+      args: [],
+      skipArgs: [],
+    });
   });
 
   it('createTask in Docker mode spawns via docker run (dockerMode: true), not docker exec', async () => {
@@ -5947,7 +6059,11 @@ describe('Coordinator Docker mode — per-container sub-tasks', () => {
       worktreePath: '/tmp/project/.worktrees/feat/coord',
     });
     coordinator.setDockerContainerName('coord-feat', 'parallel-code-feat123456');
-    coordinator.setCoordinatorSpawnDefaults('coord-feat', 'claude', []);
+    coordinator.setCoordinatorSpawnDefaults('coord-feat', {
+      command: 'claude',
+      args: [],
+      skipArgs: [],
+    });
     coordinator.setMCPServerInfo(
       'coord-feat',
       'http://127.0.0.1:1',
@@ -5969,7 +6085,11 @@ describe('Coordinator Docker mode — per-container sub-tasks', () => {
 
   it('createTask in non-Docker mode does not set dockerMode on spawnAgent', async () => {
     coordinator.registerCoordinator('coord-host', 'proj-1');
-    coordinator.setCoordinatorSpawnDefaults('coord-host', 'claude', []);
+    coordinator.setCoordinatorSpawnDefaults('coord-host', {
+      command: 'claude',
+      args: [],
+      skipArgs: [],
+    });
     // No setDockerContainerName call — host mode
 
     mockCreateBackendTask.mockResolvedValueOnce({

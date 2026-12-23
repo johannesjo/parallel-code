@@ -1,6 +1,7 @@
 import { isDocumentAgentTaskId } from '../documents/task-id';
 import { batch } from 'solid-js';
 import { store, setStore } from './core';
+import { projectThreadId } from './project-thread-view';
 import { isTaskPromptInputShown } from './prompt-input-visibility';
 import { openPanelOrder, setActiveTask } from './navigation';
 import { showNotification } from './notification';
@@ -251,7 +252,11 @@ export function unfocusPlaceholder(): void {
 /** Arrow-key travel order. It skips snoozed tiles: activating one ends its
  *  snooze, so passing through would undo the snooze. Sidebar clicks and Ctrl+N still reach them. */
 function travelOrder(): string[] {
-  return openPanelOrder().filter((id) => !isTaskBackgrounded(id));
+  const order = openPanelOrder().filter((id) => !isTaskBackgrounded(id));
+  // A task of a project the filter leaves out can show beside Project chat;
+  // without it the arrow keys could not leave it.
+  const thread = projectThreadId();
+  return thread && !order.includes(thread) ? [thread, ...order] : order;
 }
 
 function focusTaskPanel(taskId: string, panel: string): void {

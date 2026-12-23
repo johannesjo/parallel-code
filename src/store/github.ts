@@ -119,12 +119,16 @@ export async function stageFailedChecksPrompt(
   return true;
 }
 
+export function getPrReviewFeedback(prUrl: string): Promise<PrReviewFeedback> {
+  return invoke<PrReviewFeedback>(IPC.GetPrReviewFeedback, { prUrl });
+}
+
 /** Stages an "address review" prompt. Returns false when there is no open feedback. */
 export async function stageReviewFeedbackPrompt(
   taskId: string,
   pr: { number: number; url: string },
 ): Promise<boolean> {
-  const feedback = await invoke<PrReviewFeedback>(IPC.GetPrReviewFeedback, { prUrl: pr.url });
+  const feedback = await getPrReviewFeedback(pr.url);
   if (!hasReviewFeedback(feedback)) return false;
   stagePrompt(taskId, buildReviewFeedbackPrompt(pr, feedback));
   return true;

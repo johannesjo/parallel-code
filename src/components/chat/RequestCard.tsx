@@ -41,15 +41,21 @@ const PREVIOUS_KEYS = new Set(['ArrowUp', 'ArrowLeft']);
  */
 const placedFocus = new WeakSet<Element>();
 
+export const writtenAnswer = (card: Element): HTMLInputElement | undefined =>
+  [...card.querySelectorAll('input')].find(holdsUnsentText);
+
 /**
  * Gives the keyboard to a request card's default choice so Enter alone answers it.
  * Questions have nothing safe to preselect, so they start on their first control.
+ * An answer already given goes first: typing on and pressing Enter must not approve
+ * or switch to another option.
  * Returns whether the card now holds focus.
  */
 export function focusRequestCard(card: Element | null | undefined): boolean {
   if (!card) return false;
   (
-    card.querySelector<HTMLElement>('.chat-request-default') ??
+    writtenAnswer(card) ??
+    card.querySelector<HTMLElement>('.chat-request-default, [aria-pressed="true"]') ??
     card.querySelector<HTMLElement>('button, input')
   )?.focus();
   const holds = card.contains(getDeepActiveElement());
@@ -116,9 +122,11 @@ export function RequestCard(props: {
       (autoFocus) => {
         if (!autoFocus || modalOpen()) return;
         const active = getDeepActiveElement();
-        // Focus elsewhere in the app (a dialog, another panel) belongs to that place.
-        if (active && active !== document.body && !card?.closest('.chat-ui')?.contains(active))
-          return;
+        const inChat =
+          card?.closest('.chat-ui')?.contains(active) && !active?.closest('.chat-cards');
+        // Focus elsewhere in the app (a dialog, another panel, a card the host shows in the
+        // chat) belongs to that place.
+        if (active && active !== document.body && !inChat) return;
         // Never pull the caret out of a half-written message — Enter there means "send
         // my message" — and never re-grab focus this card already holds.
         if (card?.contains(active) || holdsUnsentText(active)) return;

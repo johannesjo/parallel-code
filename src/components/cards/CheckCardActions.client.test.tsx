@@ -2,8 +2,14 @@ import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardCheckResult, VerificationRun } from '../../ipc/types';
 
-const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
-vi.mock('../../lib/ipc', () => ({ invoke: mockInvoke }));
+const { FakeChannel, mockInvoke } = vi.hoisted(() => ({
+  FakeChannel: class {
+    onmessage: ((message: string) => void) | null = null;
+    dispose = vi.fn();
+  },
+  mockInvoke: vi.fn(),
+}));
+vi.mock('../../lib/ipc', () => ({ Channel: FakeChannel, invoke: mockInvoke }));
 vi.mock('../../lib/load-task-diff', () => ({
   loadTaskDiff: () => Promise.resolve({ rawDiff: '', cwd: '/wt' }),
   getTaskDiffBaseBranch: (_mode: string, base?: string) => base,
@@ -89,5 +95,31 @@ describe('a check card', () => {
     expect(meta()).toContain('code changed during the run');
     expect(document.body.textContent).toContain('Passed');
     expect(button()?.textContent).toBe('Run again');
+  });
+
+  it('says queued until the check gets a slot, then running, and stays disabled', async () => {
+    dispose = render(
+      () => <CardView card={CARD} task={store.tasks.t1} now={Date.now()} />,
+      document.body,
+    );
+    let finishRun: (value: unknown) => void = () => {};
+    mockInvoke.mockReturnValueOnce(new Promise((resolve) => (finishRun = resolve)));
+    button()?.click();
+    await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(1));
+    expect(button()?.textContent).toBe('Queued…');
+    expect(button()?.disabled).toBe(true);
+    // The head agrees, without a spinner: nothing is working yet.
+    expect(meta()).toBe('queued');
+    expect(document.querySelector('.card-spinner')).toBeNull();
+
+    mockInvoke.mock.calls[0][1].onStart.onmessage('2026-01-01T10:00:00.000Z');
+    expect(button()?.textContent).toBe('Running…');
+    expect(button()?.disabled).toBe(true);
+    expect(meta()).toContain('running');
+    expect(document.querySelector('.card-spinner')).not.toBeNull();
+
+    finishRun(finished({}));
+    await vi.waitFor(() => expect(button()?.disabled).toBe(false));
+    expect(meta()).not.toMatch(/queued|running/);
   });
 });

@@ -1,12 +1,14 @@
 // Task reports: what happened to the tasks Project chat follows, so it can
 // follow up without polling them. The renderer watches what the Board shows
 // for each followed task and records a report when the task finishes a turn,
-// starts waiting on the user, reports its work done, fails, exits, or opens a
-// Finish request. Reports gather for 30 seconds per project, the newest per
-// task, then become one batch: staged above Project chat's prompt box for the
+// starts waiting on the user, reports its work done, fails, exits, opens a
+// Finish request, or can be merged. Reports gather for 30 seconds per project, the
+// newest per task, then become one batch: staged above Project chat's prompt box for the
 // user, or sent through the outbox with "Send task reports automatically".
-// Automatic sending holds routine reports, such as a finished turn, until a
-// report that needs a decision goes out or they have waited 10 minutes.
+// Automatic sending holds routine reports, such as a finished turn without a
+// question, until a report that needs a decision goes out or they have waited
+// 10 minutes. The user need not wait for them: what a finished turn came to is
+// also kept with its task, for the list of finished tasks (`finished-tasks.ts`).
 
 import { createEffect, createRoot, on } from 'solid-js';
 import { quotableText } from '../../electron/shared/memory';
@@ -14,11 +16,14 @@ import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/pro
 import type { CardTaskState } from '../components/board/task-state';
 import { taskPrUrl } from '../components/pr-actions';
 import { BOTTOM_LINE_CARD_ID, TLDR_CARD_ID } from '../lib/card-gallery';
+import { FINISHED_RESULT_CHARS } from '../lib/finished-turn';
+import { plainMarkdownText } from '../lib/plain-markdown';
 import { boardLaneOf, boardLaneTitle, boardTaskState } from '../components/task-board-lanes';
 import {
   mergeReports,
   PROJECT_CHAT_OUTBOX_LIMITS,
   replyExcerpt,
+  replyQuestion,
   taskReportsText,
   type StagedTaskReports,
   type TaskReport,
@@ -29,9 +34,15 @@ import { isAgentSuspended } from './agent-suspend';
 import { setStore, store } from './core';
 import { triggerFocus } from './focused-panel';
 import { showNotification } from './notification';
+import { pullRequestsLane } from './pr-checks-state';
 import { projectChatSettingOn } from '../lib/project-chat';
 import { projectChatSettings } from './project-chat';
-import { PROJECT_CHAT_OUTBOX_FULL, sendToProjectChat } from './project-chat-send';
+import {
+  PROJECT_CHAT_OUTBOX_FULL,
+  sendToProjectChat,
+  taskReportsOptions,
+} from './project-chat-send';
+import { taskPrsChecks, toldPrsReady } from './task-prs';
 import { setPrefillPrompt } from './tasks';
 import type { Task } from './types';
 
@@ -44,7 +55,12 @@ export interface ReportedState {
   finishRequestAt?: number;
   /** Every agent exited, not suspended. */
   exited: boolean;
+  /** The commits Babysit last found ready to merge. */
+  readyHeads?: string;
 }
+
+/** States of a task whose turn ended without failing or asking at a prompt. */
+const RESTING: ReadonlySet<CardTaskState> = new Set(['idle', 'ready', 'review']);
 
 /** The report a change in a followed task calls for; null when none does. */
 export function reportEvent(before: ReportedState, now: ReportedState): TaskReportEvent | null {
@@ -72,6 +88,7 @@ function reportedState(task: Task): ReportedState {
         const agent = store.agents[id];
         return agent?.status === 'exited' && !isAgentSuspended(agent);
       }),
+    readyHeads: task.prFollowUp?.readyHeads,
   };
 }
 
@@ -109,6 +126,12 @@ function reportSummary(task: Task, event: TaskReportEvent): string {
   return text ? quotableText(text, PROJECT_CHAT_OUTBOX_LIMITS.summary) : '';
 }
 
+// Read from the whole reply: the excerpt quotes its opening, and a question comes last.
+function turnQuestion(task: Task): string {
+  const message = latestAgentMessage(task, { thisTurn: true });
+  return message.isReply ? replyQuestion(message.text) : '';
+}
+
 /** A task's report, with what the Board shows about it now. */
 export function taskReport(
   task: Task,
@@ -118,6 +141,7 @@ export function taskReport(
   const limits = PROJECT_CHAT_OUTBOX_LIMITS;
   const prUrl = taskPrUrl(task);
   const summary = reportSummary(task, event);
+  const question = event === 'turn-done' ? turnQuestion(task) : '';
   const looseEnds = task.finishItems?.items.length ?? 0;
   return {
     key: `task:${task.id}`,
@@ -128,8 +152,39 @@ export function taskReport(
     at,
     ...(prUrl?.startsWith('https://') && prUrl.length <= limits.prUrl && { prUrl }),
     ...(summary && { summary }),
+    ...(question && { question }),
     ...(looseEnds > 0 && { looseEnds }),
   };
+}
+
+/** What a finished turn came to, for the user: the line its agent published, else its reply. */
+function turnResult(task: Task): string {
+  const published = reportSummary(task, 'review');
+  if (published) return plainMarkdownText(published);
+  const reply = latestAgentMessage(task, { thisTurn: true });
+  if (!reply.isReply) return '';
+  // On one line, a heading such as "Summary" would run into what it heads.
+  const body = reply.text.replace(/^#{1,6} .*$/gm, '');
+  return replyExcerpt(plainMarkdownText(body), FINISHED_RESULT_CHARS);
+}
+
+/**
+ * Keeps what a turn came to with its task. An agent that resumes looks busy for a moment
+ * too, which is no turn and must not bring back a task the user hid: so only one prompted
+ * since the app started counts, and without a newer prompt only if it says something new,
+ * as when the agent went on by itself.
+ */
+function keepFinishedTurn(task: Task): void {
+  if (!task.lastInputAt) return;
+  const last = task.finishedTurn;
+  const result = turnResult(task);
+  const prompted = !last || Date.parse(task.lastInputAt) > last.at;
+  if (!prompted && (!result || result === last.result)) return;
+  const asks = turnQuestion(task) !== '';
+  // Set from the task: at its own path the turn would be merged into the one before.
+  setStore('tasks', task.id, {
+    finishedTurn: { at: Date.now(), ...(result && { result }), ...(asks && { asks }) },
+  });
 }
 
 // Reports gathering per project, and the timer that ends each gathering.
@@ -155,15 +210,29 @@ export function reportToProjectChat(projectId: string, report: TaskReport): void
 // Superseded once the task works again: the turn, question or review is over.
 const OVER_WHEN_WORKING: ReadonlySet<TaskReportEvent> = new Set(['turn-done', 'waiting', 'review']);
 
+/** Whether a report that the task can be merged no longer holds: it was merged, a newer
+ *  commit has yet to pass, or the PR needs the user again. Right after a restart no
+ *  checks have loaded, so nobody knows and the report stays. */
+function noLongerReady(task: Task): boolean {
+  const checks = taskPrsChecks(task);
+  if (checks.includes(undefined)) return false;
+  return !toldPrsReady(task) || pullRequestsLane(checks, false) === 'needs';
+}
+
 /** Reports as the Board shows their tasks now, without those a working task made moot. */
 function refreshReports(reports: TaskReport[]): TaskReport[] {
   return reports.flatMap((report) => {
     const task = report.taskId ? store.tasks[report.taskId] : undefined;
+    // A task closed meanwhile was merged or given up.
+    if (report.event === 'pr-ready' && (!task || noLongerReady(task))) return [];
     // Closed meanwhile, or not about a task: as it was heard.
     if (!task) return [report];
     if (OVER_WHEN_WORKING.has(report.event) && boardTaskState(task) === 'active') return [];
+    // Its question stays when the reply read now has none: a restart drops the reply, and
+    // the user may have selected another pane. The task's next turn makes a newer report.
+    const heard = report.question && { question: report.question };
     // Refreshed, keeping its key: a hand-over is reported apart from the task's own changes.
-    return [{ ...taskReport(task, report.event, report.at), key: report.key }];
+    return [{ ...heard, ...taskReport(task, report.event, report.at), key: report.key }];
   });
 }
 
@@ -188,6 +257,11 @@ function setStaged(projectId: string, staged: StagedTaskReports | undefined): vo
 export const autoSends = (projectId: string) =>
   projectChatSettingOn(projectChatSettings(projectId), 'autoSendReports');
 
+/** Whether none of these needs a decision; a finished turn's question does, whoever answers it. */
+export function routineReports(reports: TaskReport[]): boolean {
+  return reports.every((report) => ROUTINE_EVENTS.has(report.event) && !report.question);
+}
+
 function deliverReports(projectId: string, reports: TaskReport[]): void {
   if (!store.projects.some((p) => p.id === projectId)) return;
   const staged = stagedTaskReports(projectId);
@@ -198,7 +272,7 @@ function deliverReports(projectId: string, reports: TaskReport[]): void {
   // the outbox full, the batch stays staged in the tray, where the user sees it.
   if (
     autoSend &&
-    merged.some((report) => !ROUTINE_EVENTS.has(report.event)) &&
+    !routineReports(merged) &&
     sendToProjectChat(projectId, { kind: 'reports', reports: merged }) !== 'full'
   ) {
     if (staged) setStaged(projectId, undefined);
@@ -217,6 +291,7 @@ export const ROUTINE_REPORT_HOLD_MS = 10 * 60_000;
 // sending holds them until a decision goes out or they have waited long enough.
 const ROUTINE_EVENTS: ReadonlySet<TaskReportEvent> = new Set([
   'turn-done',
+  'pr-ready',
   'started',
   'dismissed',
   'taken-back',
@@ -273,7 +348,7 @@ export function editStagedReports(projectId: string): boolean {
   const task = store.tasks[kanbanAgentTaskId(projectId)];
   if (!staged || !task) return false;
   const draft = (task.prefillPrompt ?? task.promptDraft ?? '').trim();
-  const text = taskReportsText(staged.reports);
+  const text = taskReportsText(staged.reports, taskReportsOptions(projectId));
   setPrefillPrompt(task.id, draft ? `${draft}\n\n${text}` : text);
   setStaged(projectId, undefined);
   queueMicrotask(() => triggerFocus(`${task.id}:prompt`));
@@ -282,6 +357,11 @@ export function editStagedReports(projectId: string): boolean {
 
 export function dismissStagedReports(projectId: string): void {
   setStaged(projectId, undefined);
+}
+
+// Apart from the task's other reports, since it holds whatever the agent does next.
+function reportReady(task: Task): void {
+  reportToProjectChat(task.projectId, { ...taskReport(task, 'pr-ready'), key: `pr:${task.id}` });
 }
 
 /** Watches the tasks Project chat follows and reports their changes. Returns the stop function. */
@@ -308,6 +388,9 @@ export function startProjectChatReports(): () => void {
             if (!before) continue;
             const event = reportEvent(before, now);
             if (event) reportToProjectChat(task.projectId, taskReport(task, event));
+            // Whatever is reported: a turn also ends on a Finish request or a review.
+            if (before.state === 'active' && RESTING.has(now.state)) keepFinishedTurn(task);
+            if (now.readyHeads && now.readyHeads !== before.readyHeads) reportReady(task);
           }
           for (const id of seen.keys()) if (!present.has(id)) seen.delete(id);
         },

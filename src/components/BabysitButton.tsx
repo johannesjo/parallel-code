@@ -11,7 +11,8 @@ import {
 } from '../store/pr-babysit';
 import { EyeIcon } from './icons';
 
-/** Toggles automatic hand-off of the PR's CI failures and conflicts to the task's agent.
+/** Toggles automatic hand-off of the PR's CI failures, conflicts and trusted review
+ *  comments to the task's agent.
  *  `class` sets the look, so board cards can show it as one of their chips. */
 export function BabysitButton(props: { taskId: string; class?: string }) {
   const [busy, setBusy] = createSignal(false);
@@ -19,8 +20,8 @@ export function BabysitButton(props: { taskId: string; class?: string }) {
   const title = () => {
     const attempts = getPrBabysit(props.taskId)?.attempts ?? 0;
     return on()
-      ? `Babysitting: CI failures and conflicts go to the agent automatically (${attempts}/${MAX_BABYSIT_ATTEMPTS} fix attempts used). ${prBabysitStatus(props.taskId) ?? ''}. Click to stop.`
-      : 'Send CI failures and conflicts to the agent automatically until the checks pass';
+      ? `Babysitting: CI failures, conflicts and review comments from people who can push to the repository go to the agent automatically (${attempts}/${MAX_BABYSIT_ATTEMPTS} fix attempts used). ${prBabysitStatus(props.taskId) ?? ''}. Click to stop.`
+      : 'Send CI failures, conflicts and review comments from people who can push to the repository to the agent automatically until the pull request is merged';
   };
   const toggle = async () => {
     if (on()) {
@@ -35,7 +36,7 @@ export function BabysitButton(props: { taskId: string; class?: string }) {
         showNotification(
           blocker && blocker !== 'The agent is busy'
             ? `Babysitting, but failures wait until this clears: ${blocker}.`
-            : 'Babysitting: CI failures and conflicts will go to the agent automatically.',
+            : 'Babysitting: CI failures, conflicts and trusted review comments will go to the agent automatically.',
         );
       }
     } catch (err) {

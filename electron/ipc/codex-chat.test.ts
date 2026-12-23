@@ -97,6 +97,27 @@ function harness() {
 afterEach(() => vi.useRealTimers());
 
 describe('Codex chat app-server protocol', () => {
+  it('keeps task receipts for links without exposing other tool results', async () => {
+    const h = harness();
+    await h.start();
+    for (const tool of ['create_task', 'send_agent_prompt', 'get_agent_output']) {
+      const item = {
+        id: tool,
+        type: 'mcpToolCall',
+        server: 'parallel-code',
+        tool,
+        status: 'completed',
+        result: { content: [{ type: 'text', text: '{"taskId":"abc"}' }] },
+      };
+      h.receive({ method: 'item/completed', params: { item } });
+    }
+    expect(h.chat.state.items.map((item) => item.text)).toEqual([
+      'parallel-code / create_task: completed\n\n{"taskId":"abc"}',
+      'parallel-code / send_agent_prompt: completed\n\n{"taskId":"abc"}',
+      'parallel-code / get_agent_output: completed',
+    ]);
+  });
+
   const prUrl = 'https://github.com/acme/app/pull/42';
 
   it('restores a printed PR and waits for a complete reply before reporting a new one', async () => {
@@ -294,6 +315,35 @@ describe('Codex chat app-server protocol', () => {
     expect(h.chat.state.commands).toBeUndefined();
     expect(h.chat.state.status).toBe('working');
     h.chat.stop();
+  });
+
+  it('is ready only with its skills: a message that waited for it may start with one', async () => {
+    const h = harness();
+    const shown = () => h.publish.mock.calls.map(([state]) => state as AgentChatState);
+    h.publish.mockImplementation(() => h.publish.mock.lastCall?.splice(0, 1, { ...h.chat.state }));
+    await h.start(
+      'saved',
+      [{ items: [{ type: 'agentMessage', id: 'a', text: 'Earlier' }] }],
+      [{ name: 'review', path: '/skills/review/SKILL.md' }],
+    );
+    // The conversation shows meanwhile.
+    expect(shown()[0]).toMatchObject({ status: 'starting', items: [{ text: 'Earlier' }] });
+    const ready = shown().filter((state) => state.status === 'ready');
+    expect(ready[0]).toMatchObject({ commands: [{ name: 'review' }], models });
+    h.chat.stop();
+  });
+
+  it('stays closed when Codex exits before its models and skills are there', async () => {
+    const h = harness();
+    const started = h.chat.start('/worktree');
+    h.reply({});
+    await Promise.resolve();
+    h.reply({ thread: { id: 'thread-1', turns: [] } });
+    await Promise.resolve();
+    expect(h.messages[h.messages.length - 1]).toMatchObject({ method: 'model/list' });
+    h.proc.emit('exit');
+    await started;
+    expect(h.chat.state.status).toBe('closed');
   });
 
   it('tracks the latest context window separately from session totals and clears unknown limits', async () => {

@@ -56,3 +56,33 @@ it('links nothing for other tools that mention a task', () => {
   const call = createTaskCall('mcp__parallel-code__get_task_status', '"id": "created"');
   expect(chatThreadsIn(CHAT, [call])).toEqual([]);
 });
+
+it('links a proposal once started and routes follow-ups to the recipient, ignoring prompt text', () => {
+  const proposal = createTaskCall('parallel-code / create_task', 'completed\n\n{"proposalId":"p"}');
+  expect(chatThreadsIn(CHAT, [proposal])).toEqual([]);
+  setStore(
+    'tasks',
+    CHAT,
+    task(CHAT, {
+      taskSuggestions: [
+        {
+          id: 'p',
+          title: 'A',
+          tldr: 'A',
+          prompt: 'A',
+          createdAt: 0,
+          status: 'started',
+          startedTaskId: 'created',
+        },
+      ],
+    }),
+  );
+  const followup = createTaskCall(
+    'mcp__parallel-code__send_agent_prompt',
+    'Mention sub\n\n{"taskId":"handed"}',
+  );
+  expect(chatThreadsIn(CHAT, [proposal, followup]).map((t) => t.taskId)).toEqual([
+    'created',
+    'handed',
+  ]);
+});

@@ -2,7 +2,7 @@ import { render } from 'solid-js/web';
 import { reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setStore, store } from '../store/core';
-import { setActiveTask } from '../store/navigation';
+import { openThread } from '../store/agent-threads';
 import { showNotification } from '../store/notification';
 import { holdTaskSuggestion, startTaskSuggestion } from '../store/task-suggestions';
 import type { Agent, Project, Task } from '../store/types';
@@ -15,7 +15,8 @@ vi.mock('../store/notification', () => ({
   showNotification: vi.fn(),
   NOTIFICATION_ERROR_MS: 10_000,
 }));
-vi.mock('../store/navigation', () => ({ setActiveTask: vi.fn(), toggleNewTaskPanel: vi.fn() }));
+vi.mock('../store/navigation', () => ({ toggleNewTaskPanel: vi.fn() }));
+vi.mock('../store/agent-threads', () => ({ openThread: vi.fn() }));
 vi.mock('../store/task-suggestions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/task-suggestions')>()),
   startTaskSuggestion: vi.fn(),
@@ -92,12 +93,12 @@ it('starts a suggestion and offers to open the new task in a notice', async () =
     return 'task-2';
   });
   button('Start task').click();
-  expect(startTaskSuggestion).toHaveBeenCalledWith('task-1', pending.id, { model: '', effort: '' });
+  expect(startTaskSuggestion).toHaveBeenCalledWith('task-1', pending.id);
   await vi.waitFor(() => expect(showNotification).toHaveBeenCalled());
   const [message, opts] = vi.mocked(showNotification).mock.calls[0];
   expect(message).toBe('Started “Fix stale README badge”');
   opts?.action?.run();
-  expect(setActiveTask).toHaveBeenCalledWith('task-2');
+  expect(openThread).toHaveBeenCalledWith('task-2');
   // The card leaves without a lingering receipt that would later shift the terminal.
   expect(document.querySelector('section')).toBeNull();
 });
@@ -128,7 +129,10 @@ it('starts a suggestion with the model and reasoning level picked on its card', 
     'opus · High',
   );
   button('Start task').click();
-  expect(startTaskSuggestion).toHaveBeenCalledWith('task-1', pending.id, {
+  expect(startTaskSuggestion).toHaveBeenCalledWith('task-1', pending.id);
+  // Kept with the suggestion, where Start and a restart find it.
+  expect(store.tasks['task-1'].taskSuggestions?.[0].modelChoice).toEqual({
+    provider: 'claude',
     model: 'opus',
     effort: 'high',
   });
@@ -147,11 +151,9 @@ it('drops a pick when the suggesting task switches to another CLI', () => {
     args: [],
     resume_args: [],
   });
-  button('Start task').click();
-  expect(startTaskSuggestion).toHaveBeenCalledWith('task-1', pending.id, {
-    model: '',
-    effort: '',
-  });
+  expect(document.querySelector('button[aria-label^="Task model"]')?.textContent).toBe(
+    'Default model',
+  );
 });
 
 it('locks the card while the user is starting it', () => {

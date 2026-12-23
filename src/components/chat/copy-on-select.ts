@@ -30,7 +30,8 @@ export function enableCopyOnSelect(root: HTMLElement): () => void {
     const target = event.target;
     // Selecting inside the composer usually precedes replacing or cutting that
     // draft, so leave whatever the user is about to paste on the clipboard.
-    if (target instanceof Element && target.closest(EDITABLE)) return;
+    // The host's cards behave as they do outside the chat.
+    if (target instanceof Element && target.closest(`${EDITABLE}, .chat-cards`)) return;
     window.addEventListener('mouseup', onMouseUp);
     // Dragging selected text or a link ends without a mouseup, so a later one is not ours.
     window.addEventListener('dragstart', disarm);

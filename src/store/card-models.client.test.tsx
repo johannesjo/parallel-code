@@ -18,7 +18,12 @@ vi.mock('./agentHookStatus', async (importOriginal) => {
         : { lastAssistantMessage: mockHook.reply, updatedAt: 1 },
   };
 });
-vi.mock('../lib/ipc', () => ({ invoke: mockInvoke }));
+vi.mock('../lib/ipc', () => ({
+  Channel: class {
+    dispose = vi.fn();
+  },
+  invoke: mockInvoke,
+}));
 vi.mock('../lib/load-task-diff', () => ({
   loadTaskDiff: () => Promise.resolve({ rawDiff: mockDiff.raw, cwd: '/wt' }),
   getTaskDiffBaseBranch: (_mode: string, base?: string) => base,
@@ -50,6 +55,17 @@ const CARD: CardDefinition = {
   slots: [{ id: 'found', type: 'items', label: 'Found', addUp: true }],
   enabled: true,
 };
+
+/** A promise settled by hand. */
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  let reject: (error: Error) => void = () => {};
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 function answer(text: string) {
   mockRequest.mockImplementationOnce(() => ({ result: Promise.resolve(text), cancel: vi.fn() }));
@@ -224,6 +240,103 @@ describe('runModelCard', () => {
     const { prompt } = mockRequest.mock.calls[0][0] as { prompt: string };
     expect(prompt).toContain('## Check "Lint": failed');
     expect(prompt).toContain('src/a.ts: no-unused-vars');
+  });
+
+  describe('while its check waits for a slot', () => {
+    const PASSED = { run: { status: 'passed', exitCode: 0, outputTail: '' } };
+    const run = () => getModelCardRun('t1', 'risks');
+    /** The runner's start signal for the nth check, as the main process sends it. */
+    const reportStart = (call: number) =>
+      mockInvoke.mock.calls[call][1].onStart.onmessage('2026-12-22T10:00:00Z');
+    /** Holds the next check open until it is settled by hand. */
+    function holdCheck() {
+      const check = deferred<unknown>();
+      mockInvoke.mockReturnValueOnce(check.promise);
+      return check;
+    }
+
+    beforeEach(() => {
+      setStore('cardDefinitions', 0, 'source', { ...CARD.source, checkId: 'lint' } as never);
+    });
+
+    it('is queued until the check starts, then updating until the values land', async () => {
+      const check = holdCheck();
+      const reply = deferred<string>();
+      mockRequest.mockReturnValueOnce({ result: reply.promise, cancel: vi.fn() });
+      const going = runModelCard('t1', 'risks');
+      await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledOnce());
+      expect(run()).toEqual({ running: true, queued: true });
+      reportStart(0);
+      expect(run()).toEqual({ running: true });
+      check.resolve(PASSED);
+      await vi.waitFor(() => expect(mockRequest).toHaveBeenCalledOnce());
+      expect(run()).toEqual({ running: true });
+      reply.resolve('{"found":["one"]}');
+      await going;
+      expect(run()).toEqual({});
+    });
+
+    it('is no longer queued once the result is in, even without a start signal', async () => {
+      mockInvoke.mockResolvedValueOnce(PASSED);
+      const reply = deferred<string>();
+      mockRequest.mockReturnValueOnce({ result: reply.promise, cancel: vi.fn() });
+      const going = runModelCard('t1', 'risks');
+      await vi.waitFor(() => expect(mockRequest).toHaveBeenCalledOnce());
+      expect(run()).toEqual({ running: true });
+      reply.resolve('{"found":["one"]}');
+      await going;
+    });
+
+    it('shows only the error of a check that fails before it starts', async () => {
+      const check = holdCheck();
+      const going = runModelCard('t1', 'risks');
+      await vi.waitFor(() => expect(run().queued).toBe(true));
+      check.reject(new Error('No such folder'));
+      await going;
+      expect(run()).toEqual({ error: 'No such folder' });
+      // A late signal must not bring a finished run back.
+      reportStart(0);
+      expect(run()).toEqual({ error: 'No such folder' });
+    });
+
+    it('is cleared when the check is cancelled while it waits, as a closed task does', async () => {
+      const check = holdCheck();
+      const going = runModelCard('t1', 'risks');
+      await vi.waitFor(() => expect(run().queued).toBe(true));
+      setStore('tasks', 't1', 'closingStatus', 'closing');
+      check.resolve({ run: { status: 'cancelled', outputTail: '' } });
+      await going;
+      expect(run()).toEqual({});
+      expect(mockRequest).not.toHaveBeenCalled();
+    });
+
+    it('ignores the start signal of a run that a newer one replaced', async () => {
+      const first = holdCheck();
+      const second = holdCheck();
+      const going = runModelCard('t1', 'risks');
+      await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledOnce());
+      void runModelCard('t1', 'risks', { force: true });
+      first.reject(new Error('Runner gone'));
+      await going;
+      await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(2));
+      reportStart(0);
+      expect(run()).toEqual({ running: true, queued: true });
+      reportStart(1);
+      expect(run()).toEqual({ running: true });
+      answer('{"found":["one"]}');
+      second.resolve(PASSED);
+      await vi.waitFor(() => expect(run()).toEqual({}));
+    });
+  });
+
+  it('never says queued for a card without a check', async () => {
+    const reply = deferred<string>();
+    mockRequest.mockReturnValueOnce({ result: reply.promise, cancel: vi.fn() });
+    const going = runModelCard('t1', 'risks');
+    await vi.waitFor(() => expect(mockRequest).toHaveBeenCalledOnce());
+    expect(getModelCardRun('t1', 'risks')).toEqual({ running: true });
+    reply.resolve('{"found":["one"]}');
+    await going;
   });
 
   it('reruns a card with a check after a code change, though it sends no diff', async () => {

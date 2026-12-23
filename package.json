@@ -1,6 +1,6 @@
 {
   "name": "parallel-code",
-  "version": "6.0.1",
+  "version": "7.1.0",
   "description": "",
   "author": {
     "name": "Johannes Millan",
@@ -79,7 +79,7 @@
     "marked": "^18.4.1",
     "mermaid": "^12.2.0",
     "node-pty": "^1.1.0",
-    "parse5": "^7.3.0",
+    "parse5": "^8.1.1",
     "qrcode": "^1.5.4",
     "sherpa-onnx-node": "2.0.3",
     "shiki": "~4.5.0",
@@ -121,7 +121,12 @@
     "wait-on": "^9.0.4"
   },
   "overrides": {
-    "dompurify": "$dompurify"
+    "babel-plugin-jsx-dom-expressions": {
+      "parse5": "$parse5"
+    },
+    "dompurify": "$dompurify",
+    "semver@7": "^7.8.6",
+    "minimatch@9 - 11": "^11.0.19"
   },
   "lint-staged": {
     "*.{ts,tsx,js,cjs,mjs}": [

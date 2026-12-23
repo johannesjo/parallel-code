@@ -2,6 +2,13 @@
 // conversation can link to so the user can jump from the mention to the task.
 
 import { coordinatorFollows } from '../../electron/shared/project-page-agents';
+import {
+  boardChatOpen,
+  boardChatProjectId,
+  pickBoardChatProject,
+  runningBoardShown,
+} from './board-chat';
+import { openBesideBoard } from './board-side-panel';
 import { store } from './core';
 import { activateTaskFromPointer } from './navigation';
 import { openProjectThread } from './project-thread';
@@ -25,9 +32,16 @@ export function agentThreads(ownerTaskId: string): Task[] {
   });
 }
 
-/** Opens a thread's task to the right of Project chat when that is on screen;
- *  otherwise where it lives, leaving whichever page showed the mention. */
+/** Opens a thread's task without leaving the view: to the right of the project
+ *  page's or Plan's Project chat, or in the Board's side panel. Where neither
+ *  can show it, it opens where it lives, leaving the page that showed the mention. */
 export function openThread(taskId: string): void {
   if (store.tasks[taskId]?.collapsed) return;
-  if (!openProjectThread(taskId)) activateTaskFromPointer(taskId);
+  if (openProjectThread(taskId)) return;
+  const chat = boardChatOpen() ? boardChatProjectId() : null;
+  const open = () => activateTaskFromPointer(taskId);
+  if (runningBoardShown()) openBesideBoard(open);
+  else open();
+  // Showing a task of another project clears the filter, which picks the chat.
+  if (chat) pickBoardChatProject(chat);
 }

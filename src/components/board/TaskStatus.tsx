@@ -1,14 +1,9 @@
-import { Match, Show, Switch, batch, createMemo } from 'solid-js';
+import { Match, Show, Switch, createMemo } from 'solid-js';
 import { IPC } from '../../../electron/ipc/channels';
 import { invoke } from '../../lib/ipc';
 import { parseGitHubIssueUrl } from '../../lib/kanban';
-import { withoutViewTransition } from '../../lib/viewTransition';
 import { getPrChecks, type PrBoardStatusKind } from '../../store/pr-checks-state';
-import { store } from '../../store/core';
-import { toggleNewTaskPanel } from '../../store/navigation';
-import { openBoardSidePanel, toggleBoardSidePanelSide } from '../../store/project-pages';
-import { setOpenDraftAside } from '../../store/task-creation';
-import { closeProjectThread } from '../../store/project-thread';
+import { openBesideBoard } from '../../store/board-side-panel';
 import { getTaskAttentionState, getTaskDotStatus, taskPrBoardStatus } from '../../store/taskStatus';
 import type { Task } from '../../store/types';
 import { hasOpenTaskPr, isPrBabysitStuck } from '../../store/pr-babysit';
@@ -26,30 +21,6 @@ export const ASK_ACTION: Partial<Record<CardTaskState, string>> = {
 
 function prNumber(url: string): string {
   return url.match(/\/pull\/(\d+)/)?.[1] ?? '';
-}
-
-/**
- * Shows an item in the board's side panel, moving the panel across first when
- * asked; `open` makes it the active item, or creates it. The board stays, so it
- * never jumps to the tiled view.
- */
-export function openBesideBoard(open: () => void, otherSide = false): void {
-  // At once, as switching panes should: a view transition here restyles the
-  // whole page before it starts, a long frame.
-  withoutViewTransition(() =>
-    batch(() => {
-      // The draft holds the side panel, so it steps aside and returns on the next New task.
-      if (store.showNewTaskPanel) {
-        setOpenDraftAside();
-        toggleNewTaskPanel(false);
-      }
-      if (otherSide) toggleBoardSidePanelSide();
-      // A card opened beside Plan takes the place of the task Project chat opened.
-      closeProjectThread();
-      openBoardSidePanel();
-      open();
-    }),
-  );
 }
 
 /** Opens the task in the board's side panel, moving the panel across first when asked. */

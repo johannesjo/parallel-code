@@ -15,12 +15,14 @@ import type {
   SpTaskSummary,
   SpTrackingState,
 } from '../shared/super-productivity.js';
+import type { SpBlockTask, SpTag } from '../shared/super-productivity-blocks.js';
 import {
   appendSpNote,
   isValidSpId,
   shouldLeaveSpToday,
   shouldPlanSpForToday,
   spTodayStr,
+  toLocalDayStr,
   SP_MAX_BATCH_IDS,
 } from '../shared/super-productivity.js';
 
@@ -70,6 +72,20 @@ function toOtherDevice(status: unknown): string | null {
   return typeof label === 'string' && label.trim() ? label.trim() : 'another device';
 }
 
+function toIds(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter(isValidSpId) : [];
+}
+
+function hasIssue(task: Record<string, unknown>): boolean {
+  return typeof task.issueId === 'string' && task.issueId !== '';
+}
+
+function toBlockTask(value: unknown): SpBlockTask | null {
+  const summary = toTaskSummary(value);
+  if (!summary || !isRecord(value)) return null;
+  return { ...summary, tagIds: toIds(value.tagIds), hasIssue: hasIssue(value) };
+}
+
 function toTaskDetail(value: unknown): SpTaskDetail | null {
   const summary = toTaskSummary(value);
   if (!summary || !isRecord(value)) return null;
@@ -77,10 +93,14 @@ function toTaskDetail(value: unknown): SpTaskDetail | null {
     typeof value.issueUrl === 'string' && /^https?:\/\//i.test(value.issueUrl)
       ? value.issueUrl
       : undefined;
+  const tagIds = toIds(value.tagIds);
   return {
     ...summary,
     notes: typeof value.notes === 'string' ? value.notes : '',
     ...(issueUrl ? { issueUrl } : {}),
+    ...(tagIds.length > 0 ? { tagIds } : {}),
+    ...(toIds(value.subTaskIds).length > 0 ? { hasSubTasks: true } : {}),
+    ...(hasIssue(value) ? { hasIssue: true } : {}),
   };
 }
 
@@ -110,7 +130,10 @@ function reasonForStatus(status: number, code: string | undefined): SpFailureRea
   // Only a missing *entity* (TASK_NOT_FOUND, PARENT_NOT_FOUND, …) counts as
   // gone; an unknown route (NOT_FOUND) or a non-JSON 404 is some other app or
   // version, and must not make callers drop their links.
-  if (status === 404) return code?.endsWith('_NOT_FOUND') ? 'not_found' : 'error';
+  if (status === 404) {
+    if (code === 'NOT_FOUND') return 'unsupported';
+    return code?.endsWith('_NOT_FOUND') ? 'not_found' : 'error';
+  }
   if (status === 400) return 'invalid_request';
   if (status === 503) return code === 'APP_NOT_READY' ? 'not_ready' : 'disabled';
   return 'error';
@@ -196,6 +219,25 @@ export function createSpClient(deps: SpClientDeps) {
     return task ? { ok: true, value: task } : failure('error', 'Unexpected task shape');
   }
 
+  async function listTasks(query: Record<string, string>): Promise<SpResult<unknown[]>> {
+    const res = await request('GET', `/tasks?${new URLSearchParams(query).toString()}`);
+    if (!res.ok) return res;
+    return Array.isArray(res.value)
+      ? { ok: true, value: res.value }
+      : failure('error', 'Unexpected task list');
+  }
+
+  /** Add a tag the task doesn't have yet, keeping the ones it has. */
+  async function addTag(taskId: string, tagId: string): Promise<SpResult<null>> {
+    const path = `/tasks/${encodeURIComponent(taskId)}`;
+    const current = await request('GET', path);
+    if (!current.ok) return current;
+    const tagIds = toIds(isRecord(current.value) ? current.value.tagIds : undefined);
+    if (tagIds.includes(tagId)) return { ok: true, value: null };
+    const res = await request('PATCH', path, { tagIds: [...tagIds, tagId] });
+    return res.ok ? { ok: true, value: null } : res;
+  }
+
   return {
     async getConnectionState(): Promise<SpConnectionState> {
       const res = await request('GET', '/status');
@@ -219,6 +261,131 @@ export function createSpClient(deps: SpClientDeps) {
       const projects = res.value.map(toProject).filter((p): p is SpProject => p !== null);
       return { ok: true, value: projects };
     },
+
+    async listTags(): Promise<SpResult<SpTag[]>> {
+      const res = await request('GET', '/tags');
+      if (!res.ok) return res;
+      if (!Array.isArray(res.value)) return failure('error', 'Unexpected tag list');
+      const tags = res.value.flatMap((tag): SpTag[] =>
+        // `TODAY` is Super Productivity's own list, not a tag to pick.
+        isRecord(tag) && isValidSpId(tag.id) && typeof tag.title === 'string' && tag.id !== 'TODAY'
+          ? [{ id: tag.id, title: tag.title }]
+          : [],
+      );
+      return { ok: true, value: tags };
+    },
+
+    async createTag(title: string): Promise<SpResult<SpTag>> {
+      const res = await request('POST', '/tags', { title });
+      if (!res.ok) return res;
+      const tag = isRecord(res.value) ? res.value : {};
+      return isValidSpId(tag.id) && typeof tag.title === 'string'
+        ? { ok: true, value: { id: tag.id, title: tag.title } }
+        : failure('error', 'Unexpected tag shape');
+    },
+
+    /** The project's open top-level tasks on Super Productivity's Today. */
+    async listToday(projectId: string): Promise<SpResult<SpBlockTask[]>> {
+      const res = await listTasks({ tagId: 'TODAY', projectId });
+      if (!res.ok) return res;
+      const tasks = res.value.map(toBlockTask);
+      return {
+        ok: true,
+        value: tasks.filter((t): t is SpBlockTask => t !== null && t.parentId === null),
+      };
+    },
+
+    /**
+     * The project's Unplanned task, ready to take a subtask: the open one,
+     * else the one finished today (reopened), else a new one. Found by its
+     * tag, so a second computer shares it, or without a tag by the id
+     * Parallel Code remembered.
+     */
+    async openUnplanned(input: {
+      title: string;
+      projectId?: string;
+      tagId?: string;
+      knownId?: string;
+    }): Promise<SpResult<string>> {
+      const { title, projectId, tagId, knownId } = input;
+      const candidates: Record<string, unknown>[] = [];
+      if (tagId) {
+        const tagged = await listTasks({
+          tagId,
+          includeDone: 'true',
+          ...(projectId ? { projectId } : {}),
+        });
+        if (!tagged.ok) return tagged;
+        // Without a project, another project's task could match; only the known one counts.
+        candidates.push(
+          ...tagged.value
+            .filter(isRecord)
+            .filter((t) => projectId !== undefined || t.id === knownId),
+        );
+      }
+      if (knownId && !candidates.some((t) => t.id === knownId)) {
+        const known = await request('GET', `/tasks/${encodeURIComponent(knownId)}`);
+        if (known.ok && isRecord(known.value)) candidates.push(known.value);
+        else if (!known.ok && known.reason !== 'not_found') return known;
+      }
+      const usable = candidates.filter(
+        (t) => isValidSpId(t.id) && !t.parentId && (!projectId || t.projectId === projectId),
+      );
+      const open = usable.find((t) => t.isDone !== true);
+      let chosen = open;
+      if (!open && usable.length > 0) {
+        const status = await request('GET', '/status');
+        const today = spTodayStr(status.ok ? status.value : null, now());
+        chosen = usable.find(
+          (t) => typeof t.doneOn === 'number' && toLocalDayStr(new Date(t.doneOn)) === today,
+        );
+      }
+      if (chosen) {
+        const tagIds = toIds(chosen.tagIds);
+        const changes = {
+          ...(chosen.isDone === true ? { isDone: false } : {}),
+          ...(tagId && !tagIds.includes(tagId) ? { tagIds: [...tagIds, tagId] } : {}),
+        };
+        if (Object.keys(changes).length > 0) {
+          const res = await request(
+            'PATCH',
+            `/tasks/${encodeURIComponent(String(chosen.id))}`,
+            changes,
+          );
+          if (!res.ok) return res;
+        }
+        return { ok: true, value: String(chosen.id) };
+      }
+      const created = await request('POST', '/tasks', {
+        title,
+        isIgnoreShortSyntax: true,
+        ...(projectId ? { projectId } : {}),
+        // Always sent: a new task otherwise gets the tag that is open over there.
+        tagIds: tagId ? [tagId] : [],
+      });
+      if (!created.ok) return created;
+      const task = toTaskSummary(created.value);
+      return task ? { ok: true, value: task.id } : failure('error', 'Unexpected task shape');
+    },
+
+    /** Mark a task done once it has subtasks and all of them are done. Resolves to whether it was. */
+    async finishIfEmpty(taskId: string): Promise<SpResult<boolean>> {
+      const path = `/tasks/${encodeURIComponent(taskId)}`;
+      const current = await request('GET', path);
+      if (!current.ok) return current;
+      if (!isRecord(current.value)) return failure('error', 'Unexpected task shape');
+      const { isDone, projectId, subTaskIds } = current.value;
+      if (isDone === true || toIds(subTaskIds).length === 0) return { ok: true, value: false };
+      const open = await listTasks(isValidSpId(projectId) ? { projectId } : {});
+      if (!open.ok) return open;
+      if (open.value.some((t) => isRecord(t) && t.parentId === taskId)) {
+        return { ok: true, value: false };
+      }
+      const res = await request('PATCH', path, { isDone: true });
+      return res.ok ? { ok: true, value: true } : res;
+    },
+
+    addTag,
 
     async getTracking(): Promise<SpResult<SpTrackingState>> {
       const [current, focus, status] = await Promise.all([
@@ -320,9 +487,14 @@ export function createSpClient(deps: SpClientDeps) {
     },
 
     /** Plan the task for today when shouldPlanSpForToday says so. Resolves to whether it was planned now. */
-    async planForToday(taskId: string, onlyIfUnplanned = false): Promise<SpResult<boolean>> {
+    async planForToday(
+      taskId: string,
+      opts: { onlyIfUnplanned?: boolean; unlessLater?: boolean } = {},
+    ): Promise<SpResult<boolean>> {
       return changeDueDay(taskId, (task, today) =>
-        shouldPlanSpForToday(task, today, onlyIfUnplanned) ? today : undefined,
+        shouldPlanSpForToday(task, today, opts.onlyIfUnplanned, opts.unlessLater)
+          ? today
+          : undefined,
       );
     },
 

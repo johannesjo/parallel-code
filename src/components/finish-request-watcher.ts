@@ -14,6 +14,8 @@ import { checkFinishConflicts, finishConflictsChecked } from '../store/finish-co
 import { clearFinishRequest } from '../store/finish-requests';
 import { refreshPrChecks } from '../store/github';
 import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { reviewHold } from '../store/pr-landing';
+import { toldPrsReady } from '../store/task-prs';
 import { mergeFinishRequest } from './finish-request-merge';
 
 const TICK_MS = 15_000;
@@ -47,13 +49,20 @@ function notify(taskId: string, message: Message, focused: boolean): void {
   }
 }
 
+function notifyReady(taskId: string, focused: boolean): void {
+  const body = `${taskName(taskId)} can be merged now`;
+  notify(taskId, { title: 'Ready to merge', body }, focused);
+}
+
 /**
  * Follows every task's finish request: drops it once its PR merged elsewhere,
  * checks a local one for conflicts with its base and says when it has them,
  * tells the user when Merge unlocks, and merges by itself only when the user
  * approved (in the chat or with "Merge when ready") and the view allows it,
- * a PR once a later report confirms its green checks, then says how it ended.
- * Requests known at startup do not notify.
+ * a PR once a later report confirms its green checks and no review holds it
+ * (see `reviewHold`), then says how it ended.
+ * Requests known at startup do not notify. Also tells the user when Babysit
+ * finds a task's PRs ready; while it is on, a request for them leaves that to it.
  */
 export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () => void {
   const previous = new Map<string, FinishView['kind']>();
@@ -113,6 +122,29 @@ export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () 
     started = true;
   });
 
+  // The commits Babysit last found ready, by task. Those it found before the app
+  // started were announced then.
+  const readyHeads = new Map<string, string | undefined>();
+  createEffect(() => {
+    for (const taskId of [...store.taskOrder, ...store.collapsedTaskOrder]) {
+      const heads = store.tasks[taskId]?.prFollowUp?.readyHeads;
+      const isNew = readyHeads.has(taskId) && heads !== readyHeads.get(taskId);
+      readyHeads.set(taskId, heads);
+      if (heads && isNew) untrack(() => reactToReadyPrs(taskId));
+      // Taken back for new feedback: news again once settled, also after the Finish card.
+      if (!heads && isNew) notifiedFor.delete(taskId);
+    }
+  });
+
+  /** Silent when the task merges by itself, or the Finish card said it already. */
+  function reactToReadyPrs(taskId: string): void {
+    const kind = finishView(taskId)?.kind;
+    const request = finishRequest(taskId);
+    const isSaid = request?.userApproved || notifiedFor.get(taskId) === request?.requestedAt;
+    if (kind === 'merging' || (kind === 'ready' && isSaid)) return;
+    notifyReady(taskId, windowFocused());
+  }
+
   /** Checks a local request once when it arrives, then every CONFLICT_CHECK_MS. */
   function checkConflicts(taskId: string, view: FinishView, now: number): void {
     // GitHub decides for a PR; stale, merging and merged requests have nothing left to check.
@@ -141,24 +173,31 @@ export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () 
     if (view.conflicts) return notifyConflicts(taskId, view);
     if (view.kind !== 'ready') return;
     const request = finishRequest(taskId);
-    if (request?.userApproved && !view.needsClick) {
+    const task = store.tasks[taskId];
+    if (!request || !task) return;
+    // Asked again at the next tick.
+    const waitForReviews = () => void previous.set(taskId, 'waiting');
+    if (request.userApproved && !view.needsClick) {
       // The tick asks GitHub again once this green report is old enough to confirm.
       if (view.confirming) return noteFirstGreen(taskId);
+      if (reviewHold(task)) return waitForReviews();
       return void mergeUnattended(taskId);
     }
     // An arrival ready at once or an unlock notifies; a failed merge does not.
-    if (before === 'ready' || before === 'merging' || !request) return;
+    if (before === 'ready' || before === 'merging') return;
     if (notifiedFor.get(taskId) === request.requestedAt) return;
+    // While Babysit is on, only it says so: it reads the reviews.
+    if (toldPrsReady(task)) return;
+    if (reviewHold(task)) return waitForReviews();
     notifiedFor.set(taskId, request.requestedAt);
-    const body = `${taskName(taskId)} can be merged now`;
-    notify(taskId, { title: 'Ready to merge', body }, windowFocused());
+    notifyReady(taskId, windowFocused());
   }
 
   /** The user may have walked away after approving: say how the merge ended. */
   async function mergeUnattended(taskId: string): Promise<void> {
     // Read first: a local merge's cleanup removes the task.
     const name = taskName(taskId);
-    await mergeFinishRequest(taskId, true);
+    await mergeFinishRequest(taskId, { unattended: true });
     const note = finishRequest(taskId) && finishRuntime(taskId).note;
     const focused = windowFocused();
     // Shown as long as errors are: it explains why nothing merged.

@@ -162,6 +162,22 @@ const CLAUDE_TRUST_DIALOG = [
   ' Enter to confirm · Esc to cancel',
 ].join('\r\n');
 
+// Raw output of Claude Code 2.1.356 in a new worktree. It moves the cursor between
+// words, so the text reads "Trustthisrepository?" once ANSI codes are stripped.
+const CLAUDE_REPOSITORY_TRUST_DIALOG = [
+  '\x1b[2G\x1b[38;2;255;193;7m\x1b[1mTrust\x1b[8Gthis\x1b[13Grepository?\x1b[22m\x1b[39m\r',
+  '\r',
+  '\x1b[2G\x1b[1m/repo\x1b[22m\r',
+  '\r',
+  '\x1b[2GFiles\x1b[8Ghere\x1b[13Gcan\x1b[17Grun\x1b[21Gcode\x1b[26Gwithout\x1b[34Gasking.\r',
+  '\r',
+  '\x1b[2G\x1b[38;2;177;185;249m❯\x1b[4GNo,\x1b[8Gexit\x1b[39m\r',
+  '\x1b[4GYes,\x1b[9GI\x1b[11Gtrust\x1b[17Gthis\x1b[22Grepository\r',
+  '\r',
+  '\x1b[2Genter\x1b[8Gto\x1b[11Gconfirm\x1b[19G·\x1b[21Gesc\x1b[25Gto\x1b[28Gcancel\r',
+  '\x1b[1C\x1b[4A',
+].join('\n');
+
 function enterWasSent(): boolean {
   return vi
     .mocked(invoke)
@@ -297,6 +313,12 @@ describe('looksLikeQuestion', () => {
       'enter continue · esc skip',
     ].join('\n');
     expect(looksLikeQuestion(tail)).toBe(true);
+  });
+
+  it('does not take prose about a trusted repository for a question', () => {
+    expect(looksLikeQuestion('● The key is only read from a trusted GitHub repository.')).toBe(
+      false,
+    );
   });
 
   it("does not join Codex's update notice and its footer into one question", () => {
@@ -1035,6 +1057,20 @@ describe('isAutoTrustSettling', () => {
       vi.advanceTimersByTime(60);
 
       expect(enterWasSent()).toBe(true);
+    });
+
+    it('leaves "Trust this repository?" to the user, whichever option is focused', () => {
+      const yesFocused = CLAUDE_REPOSITORY_TRUST_DIALOG.replace('❯', ' ').replace(
+        '\x1b[4GYes,',
+        '\x1b[2G❯\x1b[4GYes,',
+      );
+      for (const dialog of [CLAUDE_REPOSITORY_TRUST_DIALOG, yesFocused]) {
+        markAgentOutput('agent-1', encode(screenClear + dialog), 'task-1');
+        vi.advanceTimersByTime(2_100);
+        expect(enterWasSent()).toBe(false);
+        expect(isAgentAskingQuestion('agent-1')).toBe(true);
+        expect(isAgentTrustQuestionAutoHandled('agent-1', dialog)).toBe(false);
+      }
     });
 
     it('waits for the option rows of a partially rendered dialog', () => {

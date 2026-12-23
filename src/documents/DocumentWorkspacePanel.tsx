@@ -17,7 +17,6 @@ import { store } from '../store/core';
 import { getProject, updateProject } from '../store/projects';
 import {
   activeDocumentPath,
-  closeDocumentWorkspace,
   dismissUndo,
   documentStore,
   goBackDocument,
@@ -39,11 +38,7 @@ import {
   setRailTab,
   workspaceUi,
 } from './workspace-ui';
-import {
-  activateDocumentAgentTask,
-  ensureDocumentAgentTask,
-  releaseDocumentAgentTask,
-} from './agent-task';
+import { activateDocumentAgentTask, ensureDocumentAgentTask } from './agent-task';
 import { documentAgentTaskId } from './task-id';
 import { setActiveTask } from '../store/navigation';
 import {
@@ -1217,11 +1212,6 @@ export function DocumentWorkspacePanel() {
     });
   }
 
-  // Close when the project disappears (removed while open).
-  createEffect(() => {
-    if (store.activeDocumentProjectId && !project()) closeDocumentWorkspace();
-  });
-
   // Panel state is per workspace: a new project starts from the defaults.
   createEffect(
     on(
@@ -1231,10 +1221,9 @@ export function DocumentWorkspacePanel() {
   );
 
   // Opening a workspace selects its agent task; selecting another panel leaves
-  // it mounted. On close, restore the previous task if the document still has
-  // focus. The agent task is created once the installed
-  // agents are known, which may be after the workspace opened.
-  const previousActiveTask = store.activeTaskId;
+  // it mounted. DocumentWorkspaceColumn restores the previous task on close.
+  // The agent task is created once the installed agents are known, which may be
+  // after the workspace opened.
   createEffect(
     on(
       () => [project()?.id, store.availableAgents] as const,
@@ -1246,11 +1235,6 @@ export function DocumentWorkspacePanel() {
       },
     ),
   );
-
-  onCleanup(() => {
-    if (documentStore.projectId) closeDocumentWorkspace();
-    releaseDocumentAgentTask(previousActiveTask);
-  });
 
   // Stable children keep the agent attached across stacked/wide layout changes
   // and while reading history. Each direction remembers its own split sizes.

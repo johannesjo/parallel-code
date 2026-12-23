@@ -29,6 +29,8 @@ export interface CardCheckRequest {
   previous?: string;
   /** The task's branch diff, handed over as `PC_DIFF_FILE`; empty when it could not be read. */
   diff: string;
+  /** Called once when the check gets its slot; see `VerifyRequest.onStart`. */
+  onStart?: (startedAt: string) => void;
 }
 
 /** Runs of a task's check cards share this prefix, so deleting the task stops them all. */
@@ -100,6 +102,7 @@ export async function runCardCheck(
       command: request.command,
       env,
       lowPriority: true,
+      onStart: request.onStart,
     });
     if (request.mode !== 'json' || run.status !== 'passed') return { run };
     return { run, ...(await readOutput(env.PC_OUT_FILE)) };

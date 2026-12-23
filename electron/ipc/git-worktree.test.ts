@@ -13,6 +13,7 @@ import {
   refreshWorktreeNodeModules,
   removeWorktree,
 } from './git.js';
+import { ensurePlansDirectory } from './plans.js';
 
 const tempDirs: string[] = [];
 const localGitEnvVars = execFileSync('git', ['rev-parse', '--local-env-vars'], {
@@ -905,6 +906,23 @@ describe('claude settings placeholder excludes', () => {
     const exclude = fs.readFileSync(excludePath(root), 'utf8');
     expect(exclude).not.toContain('/.claude/settings.json');
     expect(exclude).toContain('/.claude/settings.local.json');
+  });
+
+  it('keeps hiding settings.local.json once the app set its plans folder there', async () => {
+    const root = initRepository();
+    const { path: worktreePath } = await createWorktree(root, 'task-claude-plans', []);
+    ensurePlansDirectory(worktreePath);
+    const local = path.join(worktreePath, '.claude', 'settings.local.json');
+    expect(fs.readFileSync(local, 'utf8')).toContain('plansDirectory');
+
+    // The next agent start checks the files again.
+    await ensureClaudeSandboxFiles(worktreePath, root);
+    expect(git(worktreePath, ['status', '--porcelain'])).toBe('');
+
+    // The user's own settings beside it are a change like any other.
+    fs.writeFileSync(local, '{"plansDirectory":"./.claude/plans","permissions":{}}\n');
+    await ensureClaudeSandboxFiles(worktreePath, root);
+    expect(git(worktreePath, ['status', '--porcelain'])).toContain('.claude');
   });
 
   it('keeps a real settings.json seeded from the source visible in the worktree', async () => {

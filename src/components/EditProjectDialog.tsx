@@ -1,7 +1,14 @@
 import { createSignal, createEffect, createUniqueId, For, on, Show, type JSX } from 'solid-js';
 import { Dialog } from './Dialog';
 import { DialogFooter } from './DialogFooter';
-import { updateProject, spConnection, listSpProjects, setProjectSpMapping } from '../store/store';
+import {
+  updateProject,
+  spConnection,
+  listSpProjects,
+  setProjectSpMapping,
+  setProjectSpPickBlock,
+  store,
+} from '../store/store';
 import type { SpProject } from '../../electron/shared/super-productivity';
 import { theme } from '../lib/theme';
 import type { Project } from '../store/types';
@@ -47,12 +54,17 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
   const [showImportDialog, setShowImportDialog] = createSignal(false);
   const [confirmRemove, setConfirmRemove] = createSignal(false);
   const [spProjectId, setSpProjectId] = createSignal('');
+  const [spPickBlock, setSpPickBlock] = createSignal(true);
   // null until loaded: the mapping is only saved from a list the user saw.
   const [spProjects, setSpProjects] = createSignal<SpProject[] | null>(null);
   // Drops a list that arrives after the dialog moved on to another project.
   let spProjectsLoad = 0;
   /** Branch and worktree settings only mean something where tasks run. */
   const isDocument = () => isDocumentProject(props.project ?? undefined);
+  const showsSpPickBlock = () =>
+    store.superProductivityGrouping === 'block' &&
+    store.superProductivityPickBlock &&
+    !isDocument();
   const showsTaskSettings = () => props.project?.isGitRepo !== false && !isDocument();
   // A document project runs no tasks, so it gets General alone and no tab strip.
   const tabs = (): DialogTab<ProjectTab>[] =>
@@ -80,6 +92,7 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
         setSaveError('');
         setConfirmRemove(false);
         setSpProjectId(p.superProductivityProjectId ?? '');
+        setSpPickBlock(p.superProductivityPickBlock !== false);
         setSpProjects(null);
         // Bumped on every opening, so a list still loading from an earlier one is dropped.
         const load = ++spProjectsLoad;
@@ -116,6 +129,7 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
     // not drop unrelated edits. The dialog stays open to report and retry it.
     updateProject(projectId, form.updates());
     if (spProjects() !== null) setProjectSpMapping(projectId, spProjectId() || undefined);
+    if (showsSpPickBlock()) setProjectSpPickBlock(projectId, spPickBlock());
     try {
       if (syncPolicy) await updateProjectCoordination(projectId, peerConsent);
       props.onClose();
@@ -244,6 +258,14 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
                   </ProjectField>
                 )}
               </Show>
+              <Show when={showsSpPickBlock()}>
+                <ProjectCheckbox
+                  label="Let a model pick the Super Productivity block"
+                  checked={spPickBlock()}
+                  onChange={setSpPickBlock}
+                  description="Off, this project's prompts and block titles are not sent to it for that, and new tasks go to Unplanned unless you pick a block."
+                />
+              </Show>
             </TabPanel>
 
             <Show when={!isDocument()}>
@@ -266,9 +288,12 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
                         <>
                           Eligible top-level agents in this project can discover each other, read
                           output and diffs, and send each other messages. A message is delivered
-                          once the recipient is ready and you are not typing there. Running sessions
-                          get the tools after a supported restart and resume; sessions with custom
-                          MCP configuration need separate setup.
+                          once the recipient is ready and, if it runs in a terminal, you are not
+                          typing there. Project chat can see the status of every open top-level task
+                          and read the output of running agents, but messages only tasks it started
+                          or you handed to it. Running sessions get the tools after a supported
+                          restart and resume; sessions with custom MCP configuration need separate
+                          setup.
                         </>
                       }
                     />

@@ -21,6 +21,7 @@ import type {
   ApiLandSelfResult,
   ArchiveResult,
   LandSelfInput,
+  SpawnDefaults,
   WaitForSignalDoneResult,
 } from './types.js';
 import { IPC } from '../ipc/channels.js';
@@ -115,9 +116,10 @@ export class Coordinator implements CoordinatorInternals {
   projectRoot: string | null = null;
   projectId: string | null = null;
   defaultCoordinatorTaskId: string | null = null;
-  private coordinatorSpawnDefaults: { command: string; args: string[] } = {
+  private coordinatorSpawnDefaults: SpawnDefaults = {
     command: 'claude',
     args: [],
+    skipArgs: [],
   };
   private coordinatorAgentEnvFile: string | undefined;
   coordinators = new Map<string, CoordinatorState>();
@@ -261,13 +263,13 @@ export class Coordinator implements CoordinatorInternals {
     );
   }
 
-  setCoordinatorSpawnDefaults(coordinatorTaskId: string, command: string, args: string[]): void {
+  setCoordinatorSpawnDefaults(coordinatorTaskId: string, defaults: SpawnDefaults): void {
     const state = this.coordinators.get(coordinatorTaskId);
     if (state) {
-      state.spawnDefaults = { command, args };
+      state.spawnDefaults = { ...defaults };
     }
     // Also update global fallback.
-    this.coordinatorSpawnDefaults = { command, args };
+    this.coordinatorSpawnDefaults = { ...defaults };
   }
 
   /** Sub-tasks run the same agent CLI as the coordinator, so they need the same
@@ -475,7 +477,7 @@ export class Coordinator implements CoordinatorInternals {
     projectId: string,
     opts?: {
       projectRoot?: string;
-      spawnDefaults?: { command: string; args: string[] };
+      spawnDefaults?: SpawnDefaults;
       agentEnvFile?: string;
       automaticNotifications?: boolean;
       paused?: boolean;

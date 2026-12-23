@@ -91,6 +91,16 @@ describe('readinessLine', () => {
     });
   });
 
+  it('shows a queued check without an age, still with Cancel', () => {
+    expect(line({ run: run({ status: 'running', queued: true, finishedAt: null }) })).toEqual({
+      tone: 'neutral',
+      text: 'Verify queued',
+      command: 'npm test',
+      detail: 'waits for other checks to finish',
+      action: 'cancel',
+    });
+  });
+
   it('says when the next background run happens', () => {
     expect(line()).toMatchObject({
       text: 'Not tested on this commit',

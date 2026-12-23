@@ -3,6 +3,43 @@ import { setStore } from './core';
 import { persistedSnapshot } from './autosave';
 import type { Task } from './types';
 
+it('notes a message waiting for Project chat, but not its images, which never change', () => {
+  const data = 'TUFSSw==';
+  const project = { id: 'p1', name: 'Acme', path: '/acme', color: '#fff' };
+  const waiting = (count: number, held?: true) =>
+    setStore('projects', [
+      {
+        ...project,
+        projectChatOutbox: [
+          {
+            id: 'm1',
+            kind: 'typed',
+            text: 'Fix this',
+            images: Array.from({ length: count }, () => ({
+              name: 'shot.png',
+              mediaType: 'image/png' as const,
+              data,
+            })),
+            ...(held && { held }),
+            createdAt: '2026-12-22T10:00:00.000Z',
+          },
+        ],
+      },
+    ]);
+  try {
+    waiting(1);
+    const one = persistedSnapshot();
+    expect(one).toContain('Fix this');
+    expect(one).not.toContain(data);
+    waiting(2);
+    expect(persistedSnapshot()).not.toBe(one);
+    waiting(1, true);
+    expect(persistedSnapshot()).not.toBe(one);
+  } finally {
+    setStore('projects', []);
+  }
+});
+
 describe('autosave snapshot includes new-task-default fields', () => {
   it('preferUiMode changes the snapshot', () => {
     setStore('preferUiMode', false);
@@ -293,6 +330,10 @@ describe('autosave snapshot covers how a task is shown', () => {
     ['showing its agents as tabs', (id) => setStore('tasks', id, 'aiTerminalLayout', 'tabs')],
     ['suspending its worktree', (id) => setStore('tasks', id, 'worktreeSuspended', true)],
     ['finding its pull request', (id) => setStore('tasks', id, 'prUrl', 'https://x/pull/1')],
+    [
+      'sending review feedback to its agent',
+      (id) => setStore('tasks', id, 'prFollowUp', { sentFeedback: ['PRRC_1'], rounds: 1 }),
+    ],
     ['switching its canvas tab', (id) => setStore('tasks', id, 'canvasActiveTab', 'graph')],
     [
       'handing it to Project chat',

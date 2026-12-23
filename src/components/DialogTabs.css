@@ -1,0 +1,48 @@
+/* An underlined strip above the panel, or a list beside it. The label keeps its
+   weight when selected: a bolder one would widen the tab and nudge its neighbours. */
+.dialog-tabs {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+}
+.dialog-tab {
+  border: none;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 14px;
+  cursor: pointer;
+  transition:
+    color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out);
+}
+.dialog-tab[aria-selected='true'] {
+  color: var(--fg);
+}
+
+.dialog-tabs[aria-orientation='horizontal'] {
+  border-bottom: 1px solid var(--border);
+}
+.dialog-tabs[aria-orientation='horizontal'] > .dialog-tab {
+  margin-bottom: -1px;
+  padding: 6px 14px;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+}
+.dialog-tabs[aria-orientation='horizontal'] > .dialog-tab[aria-selected='true'] {
+  border-bottom-color: var(--accent);
+}
+
+.dialog-tabs[aria-orientation='vertical'] {
+  flex-direction: column;
+}
+.dialog-tabs[aria-orientation='vertical'] > .dialog-tab {
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+}
+.dialog-tabs[aria-orientation='vertical'] > .dialog-tab:hover {
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+}
+.dialog-tabs[aria-orientation='vertical'] > .dialog-tab[aria-selected='true'] {
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+}

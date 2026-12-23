@@ -3,7 +3,7 @@ import { LibraryPage } from './components/LibraryPage';
 import { KanbanPage } from './components/KanbanPage';
 import { ProjectChatHost } from './components/ProjectChatHost';
 import { TaskBoard } from './components/TaskBoard';
-import { openBesideBoard } from './components/board/TaskStatus';
+import { openBesideBoard } from './store/board-side-panel';
 import { navigateBoard, navigateBoardTask } from './components/task-board-keys';
 import { cycleBack, cycleForward } from './components/task-cycle';
 import { TaskCycleList } from './components/TaskCycleList';
@@ -213,7 +213,7 @@ function DropOverlay() {
       style={{
         position: 'fixed',
         inset: '0',
-        background: 'rgba(0, 0, 0, 0.65)',
+        background: 'var(--scrim, rgba(0, 0, 0, 0.65))',
         display: 'flex',
         'flex-direction': 'column',
         'align-items': 'center',
@@ -602,6 +602,7 @@ function App() {
           verifyCommand: getProject(task.projectId)?.verifyCommand,
           agentCommand: agentDef?.command ?? 'claude',
           agentArgs: agentDef?.args ?? [],
+          agentSkipArgs: agentDef?.skip_permissions_args,
           agentEnvFile: agentDef ? store.agentEnvFiles[agentDef.id] : undefined,
           dockerContainerName,
           dockerImage: task.dockerMode ? task.dockerImage : undefined,
@@ -1066,7 +1067,7 @@ function App() {
               class="btn-with-icon"
               onClick={() => (stale ? restartApp() : reset())}
               style={{
-                background: theme.bgElevated,
+                background: theme.controlBg,
                 border: `1px solid ${theme.border}`,
                 color: theme.fg,
                 padding: '8px 24px',
@@ -1159,7 +1160,7 @@ function App() {
           <WelcomeScreen />
         </Show>
         {/* Renders Project chat into its pane on Plan or the project page, or off screen while kept running. */}
-        <ProjectChatHost />
+        <ProjectChatHost focused={windowFocused()} />
         {/* Hidden rather than unmounted, so startup sees the workspace it always has. */}
         <main
           style={{ flex: '1', display: bare() ? 'none' : 'flex', overflow: 'hidden' }}

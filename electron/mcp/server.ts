@@ -25,6 +25,8 @@ import { parseLibraryReadInput, parseLibrarySearchInput } from '../shared/librar
 import { parseTaskSuggestionRequest } from '../shared/task-suggestion.js';
 import { parseVisualizationOffer } from '../shared/visualization.js';
 import { parseFinishRequest } from '../shared/finish-request.js';
+import { parseDecisionFlag } from '../shared/project-chat-decision.js';
+import { parseScheduleProposal } from '../shared/schedule-proposal.js';
 import { isGitHubAgentTaskId, parseGitHubList } from '../shared/github-list.js';
 import {
   LEGACY_WAIT_DEFAULT_MS,
@@ -150,6 +152,8 @@ export async function handleMCPToolCall(
     'withdraw_task_suggestion',
     'visualization_save',
     'request_finish',
+    'flag_decision',
+    'schedule_propose',
     'memory_read',
     'memory_propose',
     'library_search',
@@ -297,6 +301,16 @@ export async function handleMCPToolCall(
       case 'request_finish': {
         if (!taskId) throw new Error('A task-scoped MCP session is required.');
         const result = await client.requestFinish(taskId, parseFinishRequest(params));
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
+      case 'flag_decision': {
+        if (!taskId) throw new Error('A task-scoped MCP session is required.');
+        const result = await client.flagDecision(taskId, parseDecisionFlag(params));
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
+      case 'schedule_propose': {
+        if (!taskId) throw new Error('A task-scoped MCP session is required.');
+        const result = await client.proposeSchedule(taskId, parseScheduleProposal(params));
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
       }
       case 'memory_read': {

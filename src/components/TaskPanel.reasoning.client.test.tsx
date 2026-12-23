@@ -36,6 +36,9 @@ import {
   setAgentTourFocus,
   setTaskSideCollapsed,
 } from '../store/store';
+import { openThread } from '../store/agent-threads';
+import { setStore as setCoreStore } from '../store/core';
+import { answerVisualizationOffer, offerVisualization } from '../store/visualization-offers';
 import { GIST_LABEL } from '../lib/understanding-tour';
 import type { Task } from '../store/types';
 import type { FinishDialog } from './FinishDialog';
@@ -57,6 +60,7 @@ const fileInventory = vi.hoisted(() => ({
 const parentNavigation = vi.hoisted(() => ({ setCollapsed: (_value: boolean) => {} }));
 const pending = vi.hoisted(() => ({ set: (_action: unknown) => {} }));
 const terminalDialog = vi.hoisted(() => ({ open: () => {} }));
+const chat = vi.hoisted(() => ({ offerPlace: (_place: HTMLElement | undefined) => {} }));
 const projectStub = vi.hoisted(() => ({ value: undefined as unknown }));
 const viewport = vi.hoisted(() => ({ set: (_taskId: string, _visibility: string) => {} }));
 const focusedPanel = vi.hoisted(() => ({ set: (_panel: string | undefined) => {} }));
@@ -150,6 +154,14 @@ vi.mock('../store/store', async () => {
     showCanvasContext: vi.fn(),
   };
 });
+// Where a thread opens has its own tests; here only which task it was asked for.
+vi.mock('../store/agent-threads', async (importOriginal) => {
+  const { setActiveTask } = await import('../store/store');
+  return {
+    ...(await importOriginal<typeof import('../store/agent-threads')>()),
+    openThread: vi.fn((id: string) => setActiveTask(id)),
+  };
+});
 vi.mock('../lib/theme', () => ({ theme: {} }));
 vi.mock('../lib/ipc', () => ({
   invoke: vi.fn(() => Promise.resolve(undefined)),
@@ -169,9 +181,12 @@ vi.mock('./TaskAITerminal', async () => {
     TaskAITerminal: (props: {
       onReview?: (path?: string, line?: number) => void;
       onOpenInSidePanel?: (path: string) => void;
+      onCardsPlace?: (place: HTMLElement | undefined) => void;
     }) => {
       const [confirming, setConfirming] = createSignal(false);
       terminalDialog.open = () => setConfirming(true);
+      // eslint-disable-next-line solid/reactivity -- the test calls it, as the chat would
+      chat.offerPlace = (place) => props.onCardsPlace?.(place);
       return (
         <div class="test-terminal">
           <Dialog
@@ -607,6 +622,54 @@ function agentTask(): Task {
     lastPrompt: '',
   };
 }
+
+it("shows the agent's cards in the place its chat offers, else under its terminal", () => {
+  const task: Task = {
+    ...agentTask(),
+    taskSuggestions: [
+      {
+        id: 'suggestion_ab12cd34',
+        title: 'Fix stale README badge',
+        tldr: 'The badge points at a removed workflow.',
+        prompt: 'Update README.md to use the ci.yml badge.',
+        createdAt: 1,
+        status: 'pending',
+      },
+    ],
+    finishRequest: {
+      closes: [],
+      followUps: [],
+      userApproved: false,
+      headSha: 'abc1234def5678',
+      requestedAt: 1,
+    },
+  };
+  // The offer and the finish request are read from the store by the task's id.
+  setCoreStore('tasks', { task });
+  offerVisualization('task', { name: 'Rain radar', html: '<p>rain</p>' });
+  onTestFinished(() => {
+    answerVisualizationOffer('task', false);
+    setCoreStore('tasks', { task: undefined });
+  });
+  const container = document.createElement('div');
+  document.body.append(container);
+  dispose = render(() => <TaskPanel task={task} isActive />, container);
+  const names = (root: HTMLElement) =>
+    Array.from(
+      root.querySelectorAll('.test-terminal, .task-suggestions'),
+      (element) => element.getAttribute('aria-label') ?? 'Terminal',
+    );
+  const cards = ['Suggested tasks', 'Offered visualization', 'Finish request'];
+  expect(names(container)).toEqual(['Terminal', ...cards]);
+
+  const place = document.createElement('div');
+  chat.offerPlace(place);
+  expect(names(place)).toEqual(cards);
+  expect(names(container)).toEqual(['Terminal']);
+
+  chat.offerPlace(undefined);
+  expect(names(container)).toEqual(['Terminal', ...cards]);
+});
 
 it('caps the cards pane lower when shell terminals share the column, so they keep room', () => {
   const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
@@ -1796,7 +1859,10 @@ it.each([false, true])('labels parent navigation explicitly when collapsed=%s', 
   );
   expectDefined(link).click();
   expect(store.activeTaskId).toBe('parent');
-  if (collapsed) expect(uncollapseTask).toHaveBeenCalledWith('parent');
+  // As a thread, so the project page, Plan or Board around the task stays.
+  expect(openThread).toHaveBeenLastCalledWith('parent');
+  // Activating it already here would leave that page.
+  if (collapsed) expect(uncollapseTask).toHaveBeenCalledWith('parent', { activate: false });
   else expect(uncollapseTask).not.toHaveBeenCalled();
 });
 
