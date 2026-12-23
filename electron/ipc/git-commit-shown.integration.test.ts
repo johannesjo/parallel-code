@@ -95,6 +95,60 @@ describe('commitAll with the files a person saw', () => {
     expect(git(root, 'rev-list', '--parents', '-1', 'HEAD').trim().split(' ')).toHaveLength(3);
   });
 
+  // Git writes no markers into these. Staged as they are, they would settle the merge without a
+  // word: the base's newer image lost, the file it deleted back.
+  it('refuses to settle conflicts git could not mark, until someone picks a version', async () => {
+    const root = repo();
+    const write = (files: Record<string, string>) => {
+      for (const [file, text] of Object.entries(files)) writeFileSync(join(root, file), text);
+    };
+    const commit = (message: string) => {
+      git(root, 'add', '-A');
+      git(root, 'commit', '-m', message);
+    };
+    write({ '.gitattributes': 'app.lock -merge\n', 'app.lock': 'base\n' });
+    write({ 'logo.png': 'A\0base\n', 'kept.ts': 'base\n', 'dropped.ts': 'base\n' });
+    commit('files');
+    git(root, 'switch', '-c', 'task');
+    write({ 'app.lock': 'task\n', 'logo.png': 'A\0task\n', 'kept.ts': 'task\n' });
+    rmSync(join(root, 'dropped.ts'));
+    commit('task');
+    git(root, 'switch', 'main');
+    write({ 'app.lock': 'main\n', 'logo.png': 'A\0main\n', 'dropped.ts': 'main\n' });
+    rmSync(join(root, 'kept.ts'));
+    commit('main');
+    git(root, 'switch', 'task');
+    expect(() => git(root, 'merge', 'main')).toThrow();
+
+    const refusal = (files: string) =>
+      `Resolve the merge conflicts in ${files} first. ` +
+      `To keep ${files} unchanged, stage with "git add"`;
+    await expect(commitAll(root, 'done')).rejects.toThrow(
+      refusal('app.lock, dropped.ts, kept.ts, logo.png'),
+    );
+    expect(git(root, 'log', '--format=%s', '-1').trim()).toBe('task');
+    expect(git(root, 'ls-files', '-u')).not.toBe('');
+
+    // Taking the other side, writing a file anew or deleting it settles it, staged or not.
+    git(root, 'checkout', '--theirs', 'logo.png');
+    write({ 'app.lock': 'both\n' });
+    rmSync(join(root, 'dropped.ts'));
+    await expect(commitAll(root, 'done')).rejects.toThrow(refusal('kept.ts'));
+    // So does staging what git left.
+    git(root, 'add', 'kept.ts');
+    await commitAll(root, 'done');
+    expect(git(root, 'show', 'HEAD:logo.png')).toBe('A\0main\n');
+    expect(git(root, 'ls-tree', '--name-only', 'HEAD').trim().split('\n')).toEqual([
+      '.gitattributes',
+      'app.lock',
+      'app.ts',
+      'kept.ts',
+      'logo.png',
+      'seen.ts',
+    ]);
+    expect(git(root, 'rev-list', '--parents', '-1', 'HEAD').trim().split(' ')).toHaveLength(3);
+  });
+
   it('reads a repository shown as a folder as the folder staged', async () => {
     const root = repo();
     nestedRepo(join(root, 'libs', 'deep'));

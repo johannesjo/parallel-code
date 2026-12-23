@@ -957,9 +957,16 @@ export async function commitAll(
   shownPaths?: readonly string[],
 ): Promise<void> {
   // Git refuses to commit these, but staging would mark them resolved, conflict markers and all.
-  const conflicted = await filesWithConflictMarkers(worktreePath);
-  if (conflicted.length > 0)
-    throw new Error(`Resolve the merge conflicts in ${conflicted.slice(0, 5).join(', ')} first`);
+  const { marked, untouched } = await openConflicts(worktreePath);
+  if (marked.length + untouched.length > 0) {
+    const names = (files: string[]) => files.slice(0, 5).join(', ');
+    const keep = untouched.length
+      ? `. To keep ${names(untouched)} unchanged, stage with "git add"`
+      : '';
+    throw new Error(
+      `Resolve the merge conflicts in ${names([...marked, ...untouched])} first${keep}`,
+    );
+  }
   if (shownPaths) {
     // An untracked repository is listed as `dir/` but staged as `dir`.
     const shown = new Set(shownPaths.map((p) => p.replace(/\/$/, '')));
@@ -1021,19 +1028,44 @@ async function gitPaths(worktreePath: string, args: string[]): Promise<string[]>
   return stdout.split('\0').filter(Boolean);
 }
 
-/** Unmerged files someone still has to edit. Git lists a file as unmerged until it is staged,
- *  so one without markers is resolved, or has nothing in it to tell. */
-async function filesWithConflictMarkers(worktreePath: string): Promise<string[]> {
-  const unmerged = await gitPaths(worktreePath, ['diff', '--name-only', '--diff-filter=U', '-z']);
-  const marked = await Promise.all(
-    unmerged.map(async (file) => {
-      const text = await fs.promises
-        .readFile(path.join(worktreePath, file), 'utf8')
-        .catch(() => '');
-      return /^(?:<{7}|>{7}) /m.test(text);
-    }),
-  );
-  return unmerged.filter((_, i) => marked[i]);
+/**
+ * Unmerged files that nobody settled yet. Git lists a file as unmerged until it is staged, so
+ * this goes by what git left in it: conflict markers, or, where it writes none (a binary file,
+ * one that a side deleted, one marked `-merge`), one side's version, still untouched.
+ */
+async function openConflicts(
+  worktreePath: string,
+): Promise<{ marked: string[]; untouched: string[] }> {
+  // `<mode> <blob> <stage>\t<path>`, with a stage for the base (1), ours (2) and theirs (3).
+  const stages = (await gitPaths(worktreePath, ['ls-files', '-u', '-z'])).map((entry) => {
+    const tab = entry.indexOf('\t');
+    const [, blob, stage] = entry.slice(0, tab).split(' ');
+    return { file: entry.slice(tab + 1), blob, stage };
+  });
+  // Git leaves ours, or theirs when ours is gone, so the last one written here counts.
+  const left = new Map<string, string>();
+  for (const wanted of ['1', '3', '2'])
+    for (const { file, blob, stage } of stages) if (stage === wanted) left.set(file, blob);
+
+  const marked: string[] = [];
+  const untouched: string[] = [];
+  for (const [file, blob] of left) {
+    const at = path.join(worktreePath, file);
+    const stat = await fs.promises.lstat(at).catch(() => null);
+    // Deleted, which settles it too.
+    if (!stat) continue;
+    const text = stat.isFile() ? await fs.promises.readFile(at, 'utf8').catch(() => '') : '';
+    if (/^(?:<{7}|>{7}) /m.test(text)) marked.push(file);
+    // A link or a submodule has no text to compare, so only staging settles it.
+    else if (!stat.isFile() || (await blobOf(worktreePath, file)) === blob) untouched.push(file);
+  }
+  return { marked, untouched };
+}
+
+/** The blob git would stage for a file, with its line endings and filters applied. */
+async function blobOf(worktreePath: string, file: string): Promise<string> {
+  const { stdout } = await exec('git', ['hash-object', '--', file], { cwd: worktreePath });
+  return stdout.trim();
 }
 
 /** Files the index adds to HEAD; without rename detection, which would hide one. */
