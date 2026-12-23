@@ -79,8 +79,10 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
   const [cleanup, setCleanup] = createSignal(false);
   // Merged, but the desktop kept the task for work that closing it would delete.
   const [merged, setMerged] = createSignal(false);
-  // What the desktop says closing would lose; non-empty only after it refused.
+  // What kept the task open after the merge or, once the desktop refused to close it, the work
+  // that would be lost.
   const [closeWarnings, setCloseWarnings] = createSignal<string[]>([]);
+  const [closeRefused, setCloseRefused] = createSignal(false);
   const [closeForce, setCloseForce] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal('');
@@ -186,6 +188,7 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
         // The desktop refused because closing would lose work. Stay on this step
         // and offer the explicit force option rather than closing silently. The
         // flag stays off: the user has to opt in, not merely retry.
+        setCloseRefused(true);
         setCloseWarnings(warnings);
         return false;
       }
@@ -327,7 +330,7 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
           </Show>
           <Show when={closeWarnings().length > 0}>
             <div class="mobile-error" role="alert">
-              <p>Closing would lose work:</p>
+              <p>{closeRefused() ? 'Closing would lose work:' : 'Why it is still open:'}</p>
               <ul>
                 <For each={closeWarnings()}>{(warning) => <li>{warning}</li>}</For>
               </ul>
@@ -338,7 +341,7 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
                 checked={closeForce()}
                 onChange={(e) => setCloseForce(e.currentTarget.checked)}
               />
-              Close anyway and discard the work listed above
+              Close anyway and discard any work listed above
             </label>
           </Show>
           <div class="mobile-dialog-actions">
