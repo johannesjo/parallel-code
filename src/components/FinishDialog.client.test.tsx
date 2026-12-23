@@ -1431,6 +1431,7 @@ describe('FinishDialog with uncommitted work', () => {
     await flush();
     expect(showNotification).toHaveBeenCalledWith(
       'Commit failed for “Parent”. Open Finish to try again.',
+      { tone: 'error' },
     );
   });
 

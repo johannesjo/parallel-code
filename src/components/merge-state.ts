@@ -369,7 +369,9 @@ export function createMergeState(props: MergeStateProps) {
     }
     // Closed meanwhile, the dialog cannot say it.
     if (failure && !props.open)
-      showNotification(`Commit failed for “${props.task.name}”. Open Finish to try again.`);
+      showNotification(`Commit failed for “${props.task.name}”. Open Finish to try again.`, {
+        tone: 'error',
+      });
     // After a failure too: the agent may have committed first, or added the files refused here.
     await refetchAll();
     batch(() => {
