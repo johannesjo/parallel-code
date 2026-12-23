@@ -196,7 +196,7 @@ export class SandboxedGitError extends Error {
   }
 }
 
-function sameOrInside(child: string, parent: string): boolean {
+export function sameOrInside(child: string, parent: string): boolean {
   const rel = path.relative(parent, child);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }

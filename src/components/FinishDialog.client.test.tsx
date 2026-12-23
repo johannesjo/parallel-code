@@ -392,14 +392,18 @@ describe('FinishDialog merge', () => {
     },
   );
 
-  it('keeps a task with uncommitted changes, and says so where its removal is offered', async () => {
+  it.each([
+    [{ has_uncommitted_changes: true }, 'its uncommitted changes'],
+    [{ nested_work: ['service'] }, 'what may be nowhere else in service'],
+  ])('keeps a task with %j, and says so where its removal is offered', async (work, kept) => {
     mockInvoke((channel) => {
       if (channel === IPC.GetBranchLog) return '';
       if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 0 };
       return {
         current_branch: 'task/parent',
         has_committed_changes: true,
-        has_uncommitted_changes: true,
+        has_uncommitted_changes: false,
+        ...work,
       };
     });
     mount();
@@ -408,7 +412,7 @@ describe('FinishDialog merge', () => {
     expect(cleanup?.disabled).toBe(true);
     expect(cleanup?.checked).toBe(false);
     expect(document.body.textContent).toContain(
-      'The task stays open after the merge, to keep its uncommitted changes.',
+      `The task stays open after the merge, to keep ${kept}.`,
     );
     confirmButton()?.click();
     await flush();
@@ -1893,15 +1897,18 @@ describe('FinishDialog with an open PR', () => {
     expect(handlers.onCloseTask).toHaveBeenCalledOnce();
   });
 
-  it('asks before closing a merged task with uncommitted changes', async () => {
+  it.each([
+    { has_uncommitted_changes: true },
+    { has_uncommitted_changes: false, nested_work: ['service'] },
+  ])('asks before closing a merged task with %j', async (work) => {
     mockInvoke((channel) => {
       if (channel === IPC.GetBranchLog) return '';
       if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 0 };
       return {
         current_branch: 'task/parent',
         has_committed_changes: true,
-        has_uncommitted_changes: true,
         head_sha: 'local',
+        ...work,
       };
     });
     vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails());

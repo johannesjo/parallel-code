@@ -15,8 +15,9 @@ import { createWorktree, ensureClaudeSandboxFiles } from './git-worktree.js';
 import { getWorktreeStatus, mergeTask } from './git.js';
 import { ensurePlansDirectory } from './plans.js';
 import { deleteTask } from './tasks.js';
-import { uncommittedWork } from './unmerged-work.js';
+import { worktreeWork } from './worktree-work.js';
 
+const uncommittedWork = async (worktree: string) => (await worktreeWork(worktree)).files;
 const LOCAL = '.claude/settings.local.json';
 const PERMISSIONS = '{\n  "permissions": {\n    "allow": ["Bash(ls:*)"]\n  }\n}\n';
 let root: string;

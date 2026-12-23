@@ -321,12 +321,14 @@ export function MergeOptions(props: Pick<MergeSectionProps, 'task' | 'state'>) {
         when={
           !props.task.externalWorktree &&
           !props.state.requiresSeparateClose() &&
-          !props.state.canCleanUp()
+          props.state.leftOut()
         }
       >
-        <p style={{ 'font-size': '12px', color: theme.fgMuted, margin: '6px 0 0' }}>
-          The task stays open after the merge, to keep its uncommitted changes.
-        </p>
+        {(left) => (
+          <p style={{ 'font-size': '12px', color: theme.fgMuted, margin: '6px 0 0' }}>
+            The task stays open after the merge, to keep {left()}.
+          </p>
+        )}
       </Show>
       <Show when={props.state.squash()}>
         <input

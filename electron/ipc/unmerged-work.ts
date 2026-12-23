@@ -2,16 +2,10 @@
 // them after one never takes work with it.
 
 import fs from 'fs';
-import path from 'path';
 import { fileList } from '../shared/file-list.js';
-import { unquoteGitPath } from '../shared/git-quoted-path.js';
-import { ownDirtyPaths } from '../mcp/coordinator/child-git.js';
-import { claudeFolderWork, inClaudeFolder } from './claude-folder.js';
 import { exec, gitErrorText } from './git-exec.js';
 import { isAncestor } from './sandboxed-git-ops.js';
-
-/** `git status` options that show every change, also what the repository's settings hide. */
-const EVERY_CHANGE = ['--untracked-files=normal', '--ignore-submodules=none'];
+import { worktreeWork } from './worktree-work.js';
 
 interface MergedTask {
   projectRoot: string;
@@ -19,24 +13,6 @@ interface MergedTask {
   worktreePath: string;
   /** The task's commit the merge took in; it holds whatever the branch had before it. */
   mergedHead: string;
-}
-
-/**
- * The worktree's uncommitted files, apart from what the app itself writes there.
- * Throws when Git cannot read the worktree: that is not the same as finding
- * nothing.
- */
-export async function uncommittedWork(worktreePath: string): Promise<string[]> {
-  // Without its `.git` file Git would answer for the repository around the folder.
-  if (!fs.existsSync(path.join(worktreePath, '.git')))
-    throw new Error(`${worktreePath} is no longer a Git worktree`);
-  const files = (await ownDirtyPaths(worktreePath, EVERY_CHANGE)).map(unquoteGitPath);
-  if (!files.some(inClaudeFolder)) return files;
-  // Git lists a new folder as one entry, but not everything in this one is work.
-  return [
-    ...files.filter((file) => !inClaudeFolder(file)),
-    ...(await claudeFolderWork(worktreePath)),
-  ];
 }
 
 /** `ref`'s commit, or undefined where it does not exist. */
@@ -88,13 +64,20 @@ export function unmergedCommits(task: MergedTask): Promise<string | undefined> {
  */
 export function unmergedWork(task: MergedTask): Promise<string | undefined> {
   return orUnreadable(async () => {
-    // Files before commits: work committed in between then still shows up as one of the two.
-    const files = fs.existsSync(task.worktreePath) ? await uncommittedWork(task.worktreePath) : [];
-    if (files.length)
-      return (
-        `The task stays open: its worktree has uncommitted changes that are not in the merge ` +
-        `(${fileList(files)}). Commit them and finish it again, or close it to discard them.`
-      );
+    if (fs.existsSync(task.worktreePath)) {
+      // Before the commits: work committed in between then still shows up as one of the two.
+      const { files, repos } = await worktreeWork(task.worktreePath);
+      if (files.length)
+        return (
+          `The task stays open: its worktree has uncommitted changes that are not in the merge ` +
+          `(${fileList(files)}). Commit them and finish it again, or close it to discard them.`
+        );
+      if (repos.length)
+        return (
+          `The task stays open: repositories inside its worktree may hold work that is nowhere ` +
+          `else (${fileList(repos)}). Push what you need from them, then close the task.`
+        );
+    }
     return commitsLeft(task);
   });
 }

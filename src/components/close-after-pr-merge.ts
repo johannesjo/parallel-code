@@ -29,6 +29,7 @@ export async function closeIfMergedClean(
     status?.current_branch !== task.branchName ||
     status.head_sha !== mergedHead ||
     status.has_uncommitted_changes !== false ||
+    status.nested_work ||
     // It started sub-tasks meanwhile, which a close detaches.
     current?.delegationParent ||
     current?.coordinatorMode

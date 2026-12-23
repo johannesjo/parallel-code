@@ -81,6 +81,9 @@ export interface WorktreeStatus {
   has_commits_ahead?: boolean;
   has_committed_changes: boolean;
   has_uncommitted_changes: boolean;
+  /** Folders of repositories inside the worktree, such as submodules and clones, that may
+   *  hold work which is nowhere else. Absent when there are none or when unchecked. */
+  nested_work?: string[];
   current_branch: string | null;
   /** Resolved base branch (explicit or detected main); null when the worktree
    *  is unreadable. */

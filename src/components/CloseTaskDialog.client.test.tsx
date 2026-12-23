@@ -115,6 +115,23 @@ it('warns about a merge commit even when the change list is empty', async () => 
   });
 });
 
+it('warns about everything the worktree would take with it', async () => {
+  vi.mocked(invoke).mockResolvedValueOnce({
+    base_branch: 'main',
+    has_uncommitted_changes: true,
+    nested_work: ['service'],
+    has_commits_ahead: true,
+  });
+  openDialog({ ...task, gitIsolation: 'worktree' });
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Warning: '));
+  const text = document.body.textContent;
+  expect(text).toContain('Warning: There are uncommitted changes that will be permanently lost.');
+  expect(text).toContain(
+    'Warning: Repositories inside this worktree may hold work that is nowhere else: service.',
+  );
+  expect(text).toContain('Warning: This branch has commits outside the history of main.');
+});
+
 it.each([
   ['answers that it could not read it', () => Promise.resolve({ unreadable: true })],
   ['fails', () => Promise.reject(new Error('git broke'))],

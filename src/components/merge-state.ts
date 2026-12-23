@@ -1,5 +1,6 @@
 import { createEffect, createResource, createSignal, on, onCleanup, untrack } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
+import { fileList } from '../../electron/shared/file-list';
 import { MERGE_CANCELLED, UPDATE_CANCELLED } from '../../electron/shared/git-cancelled';
 import { isAdoptableBranch } from '../lib/branch-divergence';
 import type { CoverageComparison } from '../lib/coverage-comparison';
@@ -160,9 +161,13 @@ export function createMergeState(props: MergeStateProps) {
 
   const commitCount = () => (branchLog() ?? '').split('\n').filter((line) => line.trim()).length;
   const hasConflicts = () => (mergeStatus()?.conflicting_files.length ?? 0) > 0;
-  /** Removing the task with the merge would delete the uncommitted changes the merge leaves out. */
-  const canCleanUp = () =>
-    !requiresSeparateClose() && worktreeStatus()?.has_uncommitted_changes !== true;
+  /** What removing the task with the merge would lose, as the merge leaves it out. */
+  const leftOut = (): string | undefined => {
+    const status = worktreeStatus();
+    if (status?.has_uncommitted_changes) return 'its uncommitted changes';
+    return status?.nested_work && `what may be nowhere else in ${fileList(status.nested_work)}`;
+  };
+  const canCleanUp = () => !requiresSeparateClose() && !leftOut();
   /** The branch's commits are on the base already, e.g. cherry-picked there.
    *  The check ran on the worktree's HEAD, which says nothing about the task's
    *  own branch while another one is checked out. */
@@ -419,6 +424,7 @@ export function createMergeState(props: MergeStateProps) {
     canMerge,
     mergeBlocker,
     requiresSeparateClose,
+    leftOut,
     canCleanUp,
     mergeError,
     merging,

@@ -16,7 +16,7 @@ import {
   oneWayDiffRange,
   pinHead,
 } from './git-diff-base.js';
-import { uncommittedWork } from './unmerged-work.js';
+import { worktreeWork, type WorktreeWork } from './worktree-work.js';
 import {
   parseWorktreeList,
   safeRealpath,
@@ -779,7 +779,7 @@ export async function getWorktreeStatus(
     return UNREADABLE_WORKTREE_STATUS;
   }
   let statusOut: string;
-  let uncommitted: string[] | undefined;
+  let work: WorktreeWork | undefined;
   try {
     // Polled every few seconds while agents run git in the same worktree:
     // skip status's opportunistic index refresh so it never takes index.lock
@@ -792,16 +792,16 @@ export async function getWorktreeStatus(
       { cwd: worktreePath, maxBuffer: MAX_BUFFER },
     );
     // Closing deletes the worktree, so it asks for all the work in there.
-    const work = forTaskClose ? uncommittedWork(worktreePath) : undefined;
-    [{ stdout: statusOut }, uncommitted] = await Promise.all([status, work]);
+    [{ stdout: statusOut }, work] = await Promise.all([
+      status,
+      forTaskClose ? worktreeWork(worktreePath) : undefined,
+    ]);
   } catch {
     // Such as a worktree removed between existsSync and exec, or one whose `.git` file is gone.
     return UNREADABLE_WORKTREE_STATUS;
   }
   const { currentBranch, headSha, ...changes } = parseStatusV2(statusOut);
-  const hasUncommittedChanges = uncommitted
-    ? uncommitted.length > 0
-    : changes.hasUncommittedChanges;
+  const hasUncommittedChanges = work ? work.files.length > 0 : changes.hasUncommittedChanges;
   // Started now so it overlaps the reads below instead of adding to the poll.
   const origin =
     currentBranch && headSha
@@ -865,6 +865,7 @@ export async function getWorktreeStatus(
     ...(remote?.divergence && { remote_divergence: remote.divergence }),
     has_committed_changes: hasCommittedChanges,
     has_uncommitted_changes: hasUncommittedChanges,
+    ...(work?.repos.length && { nested_work: work.repos }),
     current_branch: currentBranch,
     base_branch: resolvedBaseBranch,
     head_sha: headSha,

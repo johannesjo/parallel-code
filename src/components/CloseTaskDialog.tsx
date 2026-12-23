@@ -1,4 +1,5 @@
-import { Show, createResource } from 'solid-js';
+import { For, Show, createResource } from 'solid-js';
+import { closeWarnings } from '../lib/close-warnings';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { armSpCompletion, closeTask, getProject, getCoordinatorCloseWarning } from '../store/store';
@@ -47,10 +48,12 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
         : null,
     (args) => invoke<WorktreeStatus>(IPC.GetWorktreeStatus, args),
   );
-  // Reading an errored resource throws; such a check counts as unreadable instead.
-  const status = () => (worktreeStatus.error ? undefined : worktreeStatus());
-  const unreadable = () => Boolean(worktreeStatus.error) || status()?.unreadable === true;
-  const hasCommitsToLose = () => status()?.has_commits_ahead ?? status()?.has_committed_changes;
+  const warnings = () => {
+    // Reading an errored resource throws; such a check says nothing.
+    if (worktreeStatus.error) return closeWarnings(undefined);
+    const status = worktreeStatus();
+    return status ? closeWarnings(status) : [];
+  };
   const confirmWaitingForStatus = () =>
     shouldDisableCloseTaskConfirm(props.task, worktreeStatus.loading);
   const deletesWorktree = () =>
@@ -98,12 +101,7 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
             </p>
           </Show>
           <Show when={props.task.gitIsolation === 'worktree'}>
-            <Show
-              when={
-                !props.task.externalWorktree &&
-                (status()?.has_uncommitted_changes || hasCommitsToLose() || unreadable())
-              }
-            >
+            <Show when={!props.task.externalWorktree && warnings().length > 0}>
               <div
                 style={{
                   'margin-bottom': '12px',
@@ -112,41 +110,19 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
                   gap: '8px',
                 }}
               >
-                <Show when={unreadable()}>
-                  <div
-                    style={{
-                      ...bannerStyle(theme.warning),
-                      'font-size': '13px',
-                      'font-weight': '600',
-                    }}
-                  >
-                    Warning: Git could not check this worktree for uncommitted changes or unmerged
-                    commits.
-                  </div>
-                </Show>
-                <Show when={status()?.has_uncommitted_changes}>
-                  <div
-                    style={{
-                      ...bannerStyle(theme.warning),
-                      'font-size': '13px',
-                      'font-weight': '600',
-                    }}
-                  >
-                    Warning: There are uncommitted changes that will be permanently lost.
-                  </div>
-                </Show>
-                <Show when={hasCommitsToLose()}>
-                  <div
-                    style={{
-                      ...bannerStyle(theme.warning),
-                      'font-size': '13px',
-                      'font-weight': '600',
-                    }}
-                  >
-                    Warning: This branch has commits outside the history of{' '}
-                    {status()?.base_branch ?? 'its base branch'}.
-                  </div>
-                </Show>
+                <For each={warnings()}>
+                  {(warning) => (
+                    <div
+                      style={{
+                        ...bannerStyle(theme.warning),
+                        'font-size': '13px',
+                        'font-weight': '600',
+                      }}
+                    >
+                      Warning: {warning}
+                    </div>
+                  )}
+                </For>
               </div>
             </Show>
             {(() => {

@@ -10,6 +10,7 @@ import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { stripAnsi } from '../../electron/shared/prompt-detect';
 import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
 import type { VerificationRun, WorktreeStatus } from '../ipc/types';
+import { closeWarnings } from '../lib/close-warnings';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { promptHistoryOf } from '../lib/prompt-history';
@@ -635,9 +636,7 @@ export async function runChangedNothing(task: Task): Promise<boolean> {
   // Only a status that was read counts: an unreadable worktree or an unresolved base
   // reports its flags false or missing, which must not read as "nothing changed".
   return (
-    !!status.head_sha &&
-    status.has_commits_ahead === false &&
-    status.has_uncommitted_changes === false
+    !!status.head_sha && status.has_commits_ahead === false && closeWarnings(status).length === 0
   );
 }
 

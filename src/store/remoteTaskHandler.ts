@@ -53,6 +53,7 @@ import { loadFailedChecksPrompt } from './github';
 import { advanceKanbanCard } from './kanban';
 import { buildMergeReadiness, type MergeReadinessCheck } from '../components/merge-readiness';
 import { taskPrUrl } from '../components/pr-actions';
+import { closeWarnings } from '../lib/close-warnings';
 import { parseGitHubUrl } from '../lib/github-url';
 import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
@@ -384,16 +385,7 @@ async function closeTaskWarnings(task: Task): Promise<string[]> {
       baseBranch: task.baseBranch,
       forTaskClose: true,
     });
-    if (status.unreadable)
-      warnings.push(
-        'Git could not check this worktree for uncommitted changes or unmerged commits.',
-      );
-    if (status.has_uncommitted_changes)
-      warnings.push('There are uncommitted changes that will be permanently lost.');
-    if (status.has_commits_ahead ?? status.has_committed_changes)
-      warnings.push(
-        `This branch has commits outside the history of ${status.base_branch ?? 'its base branch'}.`,
-      );
+    warnings.push(...closeWarnings(status));
   }
   return warnings;
 }

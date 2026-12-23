@@ -379,6 +379,11 @@ describe('closeQuietRuns', () => {
   it.each([
     ['commits ahead', {}, { has_commits_ahead: true, has_uncommitted_changes: false }],
     ['a dirty tree', {}, { has_commits_ahead: false, has_uncommitted_changes: true }],
+    [
+      'work in a repository inside its worktree',
+      {},
+      { has_commits_ahead: false, has_uncommitted_changes: false, nested_work: ['service'] },
+    ],
     // An unresolved base leaves commits ahead unknown: never read as "nothing".
     ['an unknown base', {}, { has_uncommitted_changes: false }],
     [
