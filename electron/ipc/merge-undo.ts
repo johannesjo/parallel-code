@@ -23,6 +23,7 @@ import {
   changedFiles,
   endOperation,
   filesIn,
+  filesOfCommits,
   filesUnlike,
   filesWrittenFrom,
   gitDirFile,
@@ -51,8 +52,7 @@ import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
  * as when a task has taken its settings out of git again.
  */
 async function untrackedAmong(cwd: string, range: string): Promise<string[]> {
-  const log = ['log', '--no-show-signature', '--format=', '--name-only', '--no-renames', '-z'];
-  const files = new Set(await gitNames(cwd, [...log, range, '--']));
+  const files = new Set(await filesOfCommits(cwd, [range]));
   if (files.size === 0) return [];
   for (const file of await gitNames(cwd, ['ls-files', '-z'])) files.delete(file);
   return [...files].filter((file) => isFolder(path.join(cwd, file)) === false);

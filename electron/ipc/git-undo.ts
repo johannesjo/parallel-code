@@ -36,6 +36,12 @@ export function filesIn(cwd: string, range: readonly string[]): Promise<string[]
   return gitNames(cwd, ['diff', '--name-only', '-z', '--no-renames', ...range, '--']);
 }
 
+/** The names of the files that commits come to, even where a later one takes that back. */
+export function filesOfCommits(cwd: string, range: readonly string[]): Promise<string[]> {
+  const log = ['log', '--no-show-signature', '--format=', '--name-only', '--no-renames', '-z'];
+  return gitNames(cwd, [...log, ...range, '--']);
+}
+
 export interface ChangedFile {
   /** Git's two letters: how the index differs from HEAD, and the file from the index. */
   state: string;
@@ -382,11 +388,12 @@ const isReplaced = (cwd: string, file: string) =>
 
 /**
  * Files with edits that git was told not to look for: with `git update-index --assume-unchanged`,
- * or with `core.ignoreStat`, which has it flag every file that it writes. That one is gone does not
- * count, unless something else is there now. See hidden-edits.ts for what becomes of them.
+ * or with `core.ignoreStat`, which has it flag every file that it writes. With other `letters` (see
+ * `filesFlagged`), it may also have been told to skip them. That one is gone does not count, unless
+ * something else is there now. See hidden-edits.ts for what becomes of them.
  */
-export async function hiddenEdits(cwd: string): Promise<string[]> {
-  const hidden = new Set((await filesFlagged(cwd, 'h')).filter((file) => !isGarbled(file)));
+export async function hiddenEdits(cwd: string, letters = 'h'): Promise<string[]> {
+  const hidden = new Set((await filesFlagged(cwd, letters)).filter((file) => !isGarbled(file)));
   if (hidden.size === 0) return [];
   const [index] = await gitDirFiles(cwd, ['index']);
   // Git looks into a file that is as new as the index, so the copy of that must not be any newer.
@@ -396,6 +403,7 @@ export async function hiddenEdits(cwd: string): Promise<string[]> {
     await fs.promises.copyFile(index, copy);
     await fs.promises.utimes(copy, time, time);
     await flagFiles(cwd, '--no-assume-unchanged', [...hidden], env);
+    await flagFiles(cwd, '--no-skip-worktree', [...hidden], env);
     const changed = await changedFiles(cwd, { args: ['--untracked-files=no'], env });
     return changed
       .filter(({ file }) => hidden.has(file))

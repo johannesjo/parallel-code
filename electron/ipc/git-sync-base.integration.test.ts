@@ -355,11 +355,72 @@ describe('rebaseTask', () => {
     writeFileSync(join(child, 'base.txt'), 'my own, too\n');
 
     await expect(update(child, 'main')).rejects.toThrow(
-      `This ${operation} has to write base.txt in ${child}, but you have edits there.`,
+      `This ${operation} may have to write base.txt in ${child}, but you have edits there.`,
     );
 
     expect(readFileSync(join(child, 'settings.txt'), 'utf8')).toBe('my own\n');
     expect(readFileSync(join(child, 'base.txt'), 'utf8')).toBe('my own, too\n');
+  });
+
+  // Git leaves our version of a file in such a conflict, and since 2.34 it writes that by force.
+  it.each<[string, (root: string, child: string) => void, typeof rebaseTask]>([
+    [
+      'merge that conflicts in it',
+      (root, child) => {
+        git(root, 'rm', '-q', 'settings.txt');
+        git(root, 'commit', '-m', 'no settings');
+        commit(child, 'settings.txt', 'of the task\n');
+      },
+      mergeBaseIntoTask,
+    ],
+    [
+      'rebase that conflicts in it on the way',
+      (root, child) => {
+        for (const [dir, text] of [
+          [root, 'of the base'],
+          [child, 'of the task'],
+          [child, 'of the base'],
+        ]) {
+          // Git does not merge what is binary.
+          writeFileSync(join(dir, 'settings.txt'), `\0${text}\n`);
+          git(dir, 'commit', '-am', text);
+        }
+      },
+      rebaseTask,
+    ],
+    [
+      'rebase that changes it and changes it back',
+      (_root, child) => {
+        commit(child, 'settings.txt', 'for now\n');
+        commit(child, 'settings.txt', 'defaults\n');
+      },
+      rebaseTask,
+    ],
+  ])('keeps such edits to a file from a %s', async (operation, prepare, update) => {
+    const { root, child } = fixture({ file: 'result.txt', content: 'task work\n' });
+    prepare(root, child);
+    hideSettings(child);
+    const before = git(child, 'rev-parse', 'HEAD');
+
+    await expect(update(child, 'main')).rejects.toThrow(
+      `This ${operation.split(' ')[0]} may have to write settings.txt in ${child}, but you have edits there.`,
+    );
+
+    expect(git(child, 'rev-parse', 'HEAD')).toBe(before);
+    expectHidden({ root, child });
+  });
+
+  it('does not mind such edits to a file that only commits the base has as well come to', async () => {
+    const { root, child } = fixture({ file: 'result.txt', content: 'task work\n' });
+    commit(child, 'settings.txt', 'for all\n');
+    git(root, 'cherry-pick', 'child');
+    commit(root, 'base.txt', 'main moved on again\n');
+    hideSettings(child);
+
+    await rebaseTask(child, 'main');
+
+    expect(() => git(child, 'merge-base', '--is-ancestor', 'main', 'HEAD')).not.toThrow();
+    expectHidden({ root, child });
   });
 
   it('does not mind such edits where it has nothing to rebase', async () => {

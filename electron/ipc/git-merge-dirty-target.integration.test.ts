@@ -220,6 +220,9 @@ describe('with edits that git was told not to look for', () => {
   const BY_NAME =
     'Commit it by name, or move your edits first: Git was told to take that file as unchanged ' +
     '(git update-index --assume-unchanged), so `git status` and `git commit -a` leave them out.';
+  const NOT_SKIPPED =
+    'Commit or move them first, after `git update-index --no-skip-worktree <file>`: Git was told ' +
+    'to skip that file, so `git status` and `git commit` leave them out.';
 
   /** Checks that they are as they were, and that git still does not look for them. */
   function expectHidden(root: string): void {
@@ -352,7 +355,7 @@ describe('with edits that git was told not to look for', () => {
     fs.appendFileSync(path.join(root, file), 'my own line\n');
 
     await expect(merge(root, worktree, squash)).rejects.toThrow(
-      `This merge has to write ${file} in ${root}, but you have edits there. ${BY_NAME}`,
+      `This merge may have to write ${file} in ${root}, but you have edits there. ${BY_NAME}`,
     );
     expect(read(root, file)).toBe('hello\nmy own line\n');
     expect(run(root, ['log', '-1', '--format=%s', 'main']).trim()).toBe('base moved on');
@@ -371,9 +374,66 @@ describe('with edits that git was told not to look for', () => {
     fs.mkdirSync(path.join(root, 'README.md'));
     fs.writeFileSync(path.join(root, 'README.md', 'mine.txt'), 'mine\n');
     await expect(merge(root, worktree, false)).rejects.toThrow(
-      `This merge has to write README.md in ${root}, but you have edits there.`,
+      `This merge may have to write README.md in ${root}, but you have edits there.`,
     );
     expect(read(root, path.join('README.md', 'mine.txt'))).toBe('mine\n');
+  });
+
+  // Git leaves our version of the file then. Since 2.34 it writes that by force.
+  it.each([
+    ['is deleted there', false, '--assume-unchanged'],
+    ['is deleted there', true, '--assume-unchanged'],
+    ['is binary', false, '--assume-unchanged'],
+    ['is binary', true, '--skip-worktree'],
+  ])(
+    'refuses one that conflicts in a file that %s (squash: %s, %s)',
+    async (what, squash, flag) => {
+      const { root, worktree } = repo();
+      const binary = what === 'is binary' ? '\0' : '';
+      if (binary) {
+        fs.writeFileSync(path.join(worktree, 'notes.txt'), `${binary}of the task\n`);
+        run(worktree, ['commit', '-am', 'other notes']);
+      } else {
+        run(worktree, ['rm', '-q', 'notes.txt']);
+        run(worktree, ['commit', '-m', 'no notes']);
+      }
+      fs.writeFileSync(path.join(root, 'notes.txt'), `${binary}of the base\n`);
+      run(root, ['commit', '-am', 'base moved on']);
+      run(root, ['update-index', flag, 'notes.txt']);
+      fs.writeFileSync(path.join(root, 'notes.txt'), `${binary}my own\n`);
+      const before = run(root, ['ls-files', '-v']);
+
+      await expect(merge(root, worktree, squash)).rejects.toThrow(
+        `This merge may have to write notes.txt in ${root}, but you have edits there. ` +
+          (flag === '--skip-worktree' ? NOT_SKIPPED : BY_NAME),
+      );
+      expect(read(root, 'notes.txt')).toBe(`${binary}my own\n`);
+      expect(run(root, ['ls-files', '-v'])).toBe(before);
+
+      // As it says.
+      if (flag === '--skip-worktree')
+        run(root, ['update-index', '--no-skip-worktree', 'notes.txt']);
+      run(root, ['commit', '-m', 'my own notes', 'notes.txt']);
+      await expect(merge(root, worktree, squash)).rejects.toThrow('stopped on conflicts');
+      expect(read(root, 'notes.txt')).toBe(`${binary}my own\n`);
+    },
+  );
+
+  it('leaves alone what git was told to skip', async () => {
+    const { root, worktree } = repo();
+    run(root, ['update-index', '--skip-worktree', 'notes.txt']);
+    fs.writeFileSync(path.join(root, 'notes.txt'), 'my own settings\n');
+    fs.writeFileSync(path.join(root, 'staged.txt'), 'staged\n');
+    run(root, ['add', 'staged.txt']);
+
+    await merge(root, worktree, false);
+
+    expect(read(root, 'feature.txt')).toBe('work\n');
+    expect(read(root, 'notes.txt')).toBe('my own settings\n');
+    // The user's own flag stays.
+    expect(run(root, ['ls-files', '-v', 'notes.txt'])).toBe('S notes.txt\n');
+    expect(run(root, ['status', '--porcelain'])).toBe('A  staged.txt\n');
+    expect(run(root, ['stash', 'list'])).toBe('');
   });
 
   it('refuses when git has to write such a file on the way to the base', async () => {
@@ -385,7 +445,7 @@ describe('with edits that git was told not to look for', () => {
     fs.writeFileSync(path.join(root, 'notes.txt'), 'my own on dev\n');
 
     await expect(merge(root, worktree, false)).rejects.toThrow(
-      `This merge has to write notes.txt in ${root}, but you have edits there. ${BY_NAME}`,
+      `This merge may have to write notes.txt in ${root}, but you have edits there. ${BY_NAME}`,
     );
     expect(run(root, ['branch', '--show-current'])).toBe('dev\n');
     expect(read(root, 'notes.txt')).toBe('my own on dev\n');
@@ -393,19 +453,25 @@ describe('with edits that git was told not to look for', () => {
   });
 
   // Git could not set such a file aside.
-  it('refuses to stash edits on top of what is staged', async () => {
+  it.each([
+    ['--assume-unchanged', 'h', BY_NAME],
+    ['--skip-worktree', 'S', NOT_SKIPPED],
+  ])('refuses to stash edits on top of what is staged (%s)', async (flag, letter, advice) => {
     const { root, worktree } = repo();
     fs.writeFileSync(path.join(root, 'notes.txt'), 'staged\n');
     run(root, ['add', 'notes.txt']);
-    run(root, ['update-index', '--assume-unchanged', 'notes.txt']);
+    run(root, ['update-index', flag, 'notes.txt']);
     fs.writeFileSync(path.join(root, 'notes.txt'), 'my own settings\n');
 
     await expect(merge(root, worktree, false)).rejects.toThrow(
-      `Git cannot set aside staged changes to notes.txt in ${root} with later edits on top. ${BY_NAME}`,
+      `Git cannot set aside staged changes to notes.txt in ${root} with later edits on top. ${advice}`,
     );
     expect(run(root, ['status', '--porcelain'])).toBe('M  notes.txt\n');
-    expectHidden(root);
+    expect(read(root, 'notes.txt')).toBe('my own settings\n');
+    expect(run(root, ['ls-files', '-v', 'notes.txt'])).toBe(`${letter} notes.txt\n`);
+    expect(run(root, ['stash', 'list'])).toBe('');
 
+    if (letter === 'S') run(root, ['update-index', '--no-skip-worktree', 'notes.txt']);
     run(root, ['commit', '-m', 'my settings', 'notes.txt']);
     await merge(root, worktree, false);
     expect(run(root, ['show', 'main:notes.txt'])).toBe('my own settings\n');

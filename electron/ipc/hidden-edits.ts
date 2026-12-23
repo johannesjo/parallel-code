@@ -1,14 +1,15 @@
 // Merging around edits that git was told not to look for; see `hiddenEdits`. Git erases them all
 // when it sets other changes aside with `git stash push`, when it aborts a rebase and, unless it is
 // an old one, when it cannot finish a merge, for whatever reason. A file with a second flag,
-// `--skip-worktree`, it leaves alone, so they get that one for as long as a merge takes.
+// `--skip-worktree`, it leaves alone, so they get that one for as long as a merge takes. Only a
+// file in conflict it then writes by force, so a merge does not begin where one of them would be.
 
 import fs from 'fs';
 import { warn as logWarn } from '../log.js';
 import { fileList } from '../shared/file-list.js';
 import { exec, gitErrorText, type GitStep } from './git-exec.js';
 import { BRIEFLY, mergeTrees } from './git-merge-tree.js';
-import { filesFlagged, filesIn, flagFiles, hiddenEdits } from './git-undo.js';
+import { filesFlagged, filesIn, filesOfCommits, flagFiles, hiddenEdits } from './git-undo.js';
 import { noteMerge, type SkippedFiles, tryToNote, type UnfinishedMerge } from './merge-journal.js';
 import { isAncestor } from './sandboxed-git-ops.js';
 
@@ -30,28 +31,54 @@ interface BringIn extends GitStep {
   to: string;
 }
 
-/** The files that git writes for that, as far as it can tell. */
-async function filesWritten(
-  cwd: string,
-  { operation, from, to, signal }: BringIn,
-): Promise<Set<string>> {
-  // A rebase starts from the base's files, unless the branch has all of its commits.
-  if (operation === 'rebase')
-    return new Set((await isAncestor(cwd, to, from)) ? [] : await filesIn(cwd, [from, to]));
-  const merged = await mergeTrees(cwd, from, to, { ...BRIEFLY, signal });
-  const range = merged.kind === 'unknown' ? [`${from}...${to}`] : [from, merged.tree];
-  // The checkout may have to switch to `from` first.
-  return new Set([...(await filesIn(cwd, ['HEAD', from])), ...(await filesIn(cwd, range))]);
+/** The files that a rebase writes, some only on the way. */
+async function filesRebased(cwd: string, from: string, onto: string): Promise<string[]> {
+  if (await isAncestor(cwd, onto, from)) return [];
+  // It starts from the base's files, and leaves out the commits that the base has as well.
+  const replayed = ['--cherry-pick', '--right-only', '--no-merges', `${onto}...${from}`];
+  return [...(await filesIn(cwd, [from, onto])), ...(await filesOfCommits(cwd, replayed))];
 }
 
-/** Refuses because of such edits to `files`, which nothing else shows. */
-function refusal(why: string, files: readonly string[]): Error {
-  const [it, that] = files.length === 1 ? ['it', 'that file'] : ['them', 'those files'];
-  return new Error(
-    `${why} Commit ${it} by name, or move your edits first: Git was told to take ${that} as ` +
+/** The files that a merge writes, those in conflict included. */
+async function filesMerged(cwd: string, { from, to, signal }: BringIn): Promise<string[]> {
+  const merged = await mergeTrees(cwd, from, to, { ...BRIEFLY, signal });
+  if (merged.kind === 'clean') return filesIn(cwd, [from, merged.tree]);
+  // Not all of them differ: of some, git writes our version again.
+  if (merged.kind === 'conflicts')
+    return [...(await filesIn(cwd, [from, merged.tree])), ...merged.files];
+  // Where `from` has another name for a file, a change to it goes to that.
+  const names = await filesIn(cwd, ['--diff-filter=A', `${to}...${from}`]);
+  return [...(await filesIn(cwd, [`${from}...${to}`])), ...names];
+}
+
+/** The files that git may write for that. */
+async function filesWritten(cwd: string, bringIn: BringIn): Promise<Set<string>> {
+  const { operation, from, to } = bringIn;
+  if (operation === 'rebase') return new Set(await filesRebased(cwd, from, to));
+  // The checkout may have to switch to `from` first.
+  return new Set([...(await filesIn(cwd, ['HEAD', from])), ...(await filesMerged(cwd, bringIn))]);
+}
+
+/**
+ * Refuses because of such edits to `files`, which nothing else shows. `skipped` are those that git
+ * was told to skip, which it does not even commit by name.
+ */
+function refusal(
+  why: (files: string) => string,
+  files: readonly string[],
+  skipped: ReadonlySet<string>,
+): Error {
+  // One kind after the other, as they need different advice.
+  const isSkipped = skipped.has(files[0]);
+  const named = files.filter((file) => skipped.has(file) === isSkipped);
+  const [it, that] = named.length === 1 ? ['it', 'that file'] : ['them', 'those files'];
+  const advice = isSkipped
+    ? 'Commit or move them first, after `git update-index --no-skip-worktree <file>`: Git was ' +
+      `told to skip ${that}, so \`git status\` and \`git commit\` leave them out.`
+    : `Commit ${it} by name, or move your edits first: Git was told to take ${that} as ` +
       'unchanged (git update-index --assume-unchanged), so `git status` and `git commit -a` ' +
-      'leave them out.',
-  );
+      'leave them out.';
+  return new Error(`${why(fileList(named))} ${advice}`);
 }
 
 /**
@@ -64,27 +91,37 @@ export async function findHiddenEdits(
   others: readonly string[],
 ): Promise<string[]> {
   const { operation } = bringIn;
-  const hidden = await hiddenEdits(cwd);
+  const sparse = await isSparse(cwd);
+  // The files that a sparse checkout leaves out are flagged like those to skip.
+  const hidden = await hiddenEdits(cwd, sparse ? 'h' : 'hsS');
   if (hidden.length === 0) return [];
+  const skipped = new Set(await filesFlagged(cwd, 'sS'));
   const staged = hidden.filter((file) => others.includes(file));
   if (staged.length > 0)
     throw refusal(
-      `Git cannot set aside staged changes to ${fileList(staged)} in ${cwd} with later edits on top.`,
+      (files) =>
+        `Git cannot set aside staged changes to ${files} in ${cwd} with later edits on top.`,
       staged,
+      skipped,
     );
   const written = await filesWritten(cwd, bringIn);
   const changed = hidden.filter((file) => written.has(file));
   if (changed.length > 0)
     throw refusal(
-      `This ${operation} has to write ${fileList(changed)} in ${cwd}, but you have edits there.`,
+      (files) =>
+        `This ${operation} may have to write ${files} in ${cwd}, but you have edits there.`,
       changed,
+      skipped,
     );
-  if (!(await isSparse(cwd))) return hidden;
+  // That flag is the user's own, and stays.
+  if (!sparse) return hidden.filter((file) => !skipped.has(file));
   // Undoing a rebase saves them in a stash.
   if (operation === 'rebase') return [];
   throw refusal(
-    `Git can erase your edits to ${fileList(hidden)} when a merge stops in ${cwd}, a sparse checkout.`,
+    (files) =>
+      `Git can erase your edits to ${files} when a merge stops in ${cwd}, a sparse checkout.`,
     hidden,
+    skipped,
   );
 }
 
