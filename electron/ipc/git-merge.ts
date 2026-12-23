@@ -12,7 +12,7 @@ import { duplicatesCards, mergeAppBoardEdits } from './kanban-board-merge.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { debug as logDebug } from '../log.js';
 import { keepsCommitTimes, taskCommitTimeEnv } from './commit-times.js';
-import { exec, MAX_BUFFER, spawnGit } from './git-exec.js';
+import { exec, failedOutput, MAX_BUFFER, spawnGit } from './git-exec.js';
 import { mergeTrees } from './git-merge-tree.js';
 import { fileList } from '../shared/file-list.js';
 import {
@@ -811,13 +811,18 @@ export async function mergeTask(
         }
         const msg = message ?? 'Squash merge';
         try {
-          await exec('git', ['commit', `--message=${msg}`], { cwd: mergeRoot, env: commitEnv });
+          await exec('git', ['commit', `--message=${msg}`], {
+            cwd: mergeRoot,
+            env: commitEnv,
+            // A hook can print a lot without failing.
+            maxBuffer: MAX_BUFFER,
+          });
         } catch (e) {
           await exec('git', ['reset', '--hard', 'HEAD'], { cwd: mergeRoot }).catch((recoverErr) =>
             console.warn('git reset --hard failed during commit recovery:', recoverErr),
           );
           await restoreBranch();
-          throw new Error(`Commit failed: ${gitErrorText(e)}`);
+          throw new Error(`Commit failed: ${failedOutput(e) || gitErrorText(e)}`);
         }
       } else {
         // A base that moved on since the task branched would get a merge commit;

@@ -95,6 +95,60 @@ describe('commitAll with the files a person saw', () => {
     expect(git(root, 'rev-list', '--parents', '-1', 'HEAD').trim().split(' ')).toHaveLength(3);
   });
 
+  it.each([
+    ['of another length', 'conflict-marker-size=32', 'utf8'],
+    ['in UTF-16', 'working-tree-encoding=UTF-16LE', 'utf16le'],
+  ] as const)('refuses conflict markers %s', async (_, attribute, encoding) => {
+    const root = repo();
+    const write = (text: string) =>
+      writeFileSync(join(root, 'notes.txt'), Buffer.from(text, encoding));
+    const commit = (message: string) => {
+      git(root, 'add', '-A');
+      git(root, 'commit', '-m', message);
+    };
+    writeFileSync(join(root, '.gitattributes'), `notes.txt ${attribute}\n`);
+    write('base\n');
+    commit('files');
+    git(root, 'switch', '-c', 'task');
+    write('task\n');
+    commit('task');
+    git(root, 'switch', 'main');
+    write('main\n');
+    commit('main');
+    git(root, 'switch', 'task');
+    expect(() => git(root, 'merge', 'main')).toThrow();
+    await expect(commitAll(root, 'done')).rejects.toThrow(
+      'Resolve the merge conflicts in notes.txt first',
+    );
+  });
+
+  it.each(['true', 'input', 'false'])(
+    'does not take its own line endings for a settled conflict (core.autocrlf %s)',
+    async (autocrlf) => {
+      const root = repo();
+      git(root, 'config', 'core.autocrlf', 'false');
+      const write = (text: string) => writeFileSync(join(root, 'win.txt'), text);
+      const commit = (message: string) => {
+        git(root, 'add', '-A');
+        git(root, 'commit', '-m', message);
+      };
+      write('base\r\n');
+      commit('files');
+      git(root, 'switch', '-c', 'task');
+      write('task\r\n');
+      commit('task');
+      git(root, 'switch', 'main');
+      rmSync(join(root, 'win.txt'));
+      commit('main');
+      git(root, 'switch', 'task');
+      git(root, 'config', 'core.autocrlf', autocrlf);
+      expect(() => git(root, 'merge', 'main')).toThrow();
+      await expect(commitAll(root, 'done')).rejects.toThrow(
+        'Resolve the merge conflicts in win.txt first',
+      );
+    },
+  );
+
   // Git writes no markers into these. Staged as they are, they would settle the merge without a
   // word: the base's newer image lost, the file it deleted back.
   it('refuses to settle conflicts git could not mark, until someone picks a version', async () => {
@@ -149,21 +203,64 @@ describe('commitAll with the files a person saw', () => {
     expect(git(root, 'rev-list', '--parents', '-1', 'HEAD').trim().split(' ')).toHaveLength(3);
   });
 
-  it('reads a repository shown as a folder as the folder staged', async () => {
+  // Git would store a bare link to a commit only that folder has. With the files counted as
+  // committed, a merge that deletes the worktree would delete the only copy without a word.
+  it.each([
+    // The task's changes list a top-level repository's own files, never the folder.
+    ['sibling', 'sibling/x'],
+    ['libs/deep', 'libs/deep/'],
+    ['libs/unseen', 'seen.ts'],
+  ])('leaves the repository %s out, neither refused nor committed', async (folder, shown) => {
     const root = repo();
-    nestedRepo(join(root, 'libs', 'deep'));
-    await commitAll(root, 'handoff', ['seen.ts', 'libs/deep/']);
-    expect(committed(root)).toEqual(['app.ts', 'libs/deep', 'seen.ts']);
+    mkdirSync(join(root, 'libs'));
+    writeFileSync(join(root, 'libs', 'keep.ts'), 'keep\n');
+    nestedRepo(join(root, folder));
+    await commitAll(root, 'handoff', ['seen.ts', 'libs/keep.ts', shown]);
+    expect(committed(root)).toEqual(['app.ts', 'libs/keep.ts', 'seen.ts']);
+    expect(git(root, 'status', '--porcelain').trim()).toBe(`?? ${folder}/`);
   });
 
-  // The task's changes list a top-level repository's own files, never the
-  // folder, so the folder cannot be among the files shown.
-  it('leaves a top-level repository out, neither refused nor committed', async () => {
+  it.skipIf(process.platform === 'win32')(
+    'commits a link below the top level like any file, also one to a repository',
+    async () => {
+      const root = repo();
+      const other = mkdtempSync(join(tmpdir(), 'commit-shown-other-'));
+      directories.push(other);
+      nestedRepo(other);
+      mkdirSync(join(root, 'libs'));
+      symlinkSync(other, join(root, 'libs', 'other'));
+      await commitAll(root, 'handoff', ['seen.ts', 'libs/other']);
+      expect(committed(root)).toEqual(['app.ts', 'libs/other', 'seen.ts']);
+    },
+  );
+
+  it('answers with the paths the commit changes, both names of a moved file', async () => {
     const root = repo();
-    nestedRepo(join(root, 'sibling'));
-    await commitAll(root, 'handoff', ['seen.ts', 'sibling/x']);
+    git(root, 'mv', 'app.ts', 'moved.ts');
+    expect((await commitAll(root, 'move', ['seen.ts', 'moved.ts'])).sort()).toEqual([
+      'app.ts',
+      'moved.ts',
+      'seen.ts',
+    ]);
+  });
+
+  it('says why git found nothing to commit, which it does not count as an error text', async () => {
+    const root = repo();
+    await commitAll(root, 'all', ['seen.ts']);
+    nestedRepo(join(root, 'libs'));
+    await expect(commitAll(root, 'none', ['libs/x'])).rejects.toThrow(
+      /nothing added to commit but untracked files present/,
+    );
+  });
+
+  it.skipIf(process.platform === 'win32')('takes a commit hook that prints a lot', async () => {
+    const root = repo();
+    const hook = join(root, '.git', 'hooks', 'pre-commit');
+    mkdirSync(join(root, '.git', 'hooks'), { recursive: true });
+    writeFileSync(hook, '#!/bin/sh\nhead -c 1500000 /dev/zero | tr "\\0" "x"\n');
+    chmodSync(hook, 0o755);
+    await commitAll(root, 'handoff', ['seen.ts']);
     expect(committed(root)).toEqual(['app.ts', 'seen.ts']);
-    expect(git(root, 'status', '--porcelain', '--', 'sibling').trim()).toBe('?? sibling/');
   });
 
   it.skipIf(process.platform === 'win32')(

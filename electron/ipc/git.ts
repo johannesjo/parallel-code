@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
-import { debug as logDebug, warn as logWarn } from '../log.js';
-import { exec, MAX_BUFFER, plainPatchArgs } from './git-exec.js';
+import { debug as logDebug, errMessage, warn as logWarn } from '../log.js';
+import { exec, failedOutput, MAX_BUFFER, plainPatchArgs } from './git-exec.js';
 import { stageAll } from './sandboxed-git-ops.js';
 import { UNSEEN_FILES_ERROR } from '../shared/commit-errors.js';
 import { originBranchState } from './git-origin-branch.js';
@@ -949,13 +949,14 @@ export async function listImportableWorktrees(projectRoot: string): Promise<Impo
  * person saw before a push publishes the commit, it adds no new file beyond
  * them, untracked or staged: it refuses before staging if one is there,
  * failing closed when git cannot list them, and unstages and refuses one that
- * appears while it stages.
+ * appears while it stages. Resolves to the paths the commit changes, a moved
+ * file by both its names.
  */
 export async function commitAll(
   worktreePath: string,
   message: string,
   shownPaths?: readonly string[],
-): Promise<void> {
+): Promise<string[]> {
   // Git refuses to commit these, but staging would mark them resolved, conflict markers and all.
   const { marked, untouched } = await openConflicts(worktreePath);
   if (marked.length + untouched.length > 0) {
@@ -968,10 +969,10 @@ export async function commitAll(
     );
   }
   if (shownPaths) {
-    // An untracked repository is listed as `dir/` but staged as `dir`.
-    const shown = new Set(shownPaths.map((p) => p.replace(/\/$/, '')));
+    const shown = new Set(shownPaths);
     const refuse = (paths: string[]) =>
       new Error(`${UNSEEN_FILES_ERROR}: ${paths.slice(0, 5).join(', ')}`);
+    // An untracked repository is listed as `dir/`.
     const untracked = (
       await gitPaths(worktreePath, ['ls-files', '-z', '--others', '--exclude-standard'])
     ).map((p) => p.replace(/\/$/, ''));
@@ -1009,18 +1010,30 @@ export async function commitAll(
   } else {
     await stageAll(worktreePath);
   }
-  // Attached, a message such as `--sub` is not taken for an option by the rules
-  // for folders a Docker agent writes.
-  await exec('git', ['commit', `--message=${message}`], { cwd: worktreePath });
+  const staged = await stagedPaths(worktreePath);
+  try {
+    // Attached, a message such as `--sub` is not taken for an option by the rules
+    // for folders a Docker agent writes.
+    await exec('git', ['commit', `--message=${message}`], {
+      cwd: worktreePath,
+      // A hook can print a lot without failing.
+      maxBuffer: MAX_BUFFER,
+    });
+  } catch (err) {
+    throw new Error(failedOutput(err) || errMessage(err));
+  }
+  return staged;
 }
 
 /**
- * A repository in a top-level folder of the worktree, or linked there. The
- * task's changes list its files as its own, never the folder, and it has no
- * place in the task's commit.
+ * A repository of its own in the worktree, or one linked into its top level. It
+ * has no place in the task's commit, which would hold a bare link to a commit
+ * only that folder has. A link further down is a file like any other.
  */
 function isNestedRepoRoot(worktreePath: string, gitPath: string): boolean {
-  return !gitPath.includes('/') && fs.existsSync(path.join(worktreePath, gitPath, '.git'));
+  const at = path.join(worktreePath, gitPath);
+  if (!fs.existsSync(path.join(at, '.git'))) return false;
+  return !gitPath.includes('/') || !fs.lstatSync(at).isSymbolicLink();
 }
 
 async function gitPaths(worktreePath: string, args: string[]): Promise<string[]> {
@@ -1055,31 +1068,39 @@ async function openConflicts(
     // Deleted, which settles it too.
     if (!stat) continue;
     const text = stat.isFile() ? await fs.promises.readFile(at, 'utf8').catch(() => '') : '';
-    if (/^(?:<{7}|>{7}) /m.test(text)) marked.push(file);
+    // Attributes can ask for longer markers, or for a file in UTF-16, which has a NUL per letter.
+    if (/^(?:<{7,}|>{7,}) /m.test(text.split('\0').join(''))) marked.push(file);
     // A link or a submodule has no text to compare, so only staging settles it.
-    else if (!stat.isFile() || (await blobOf(worktreePath, file)) === blob) untouched.push(file);
+    else if (!stat.isFile() || (await isBlob(worktreePath, file, blob))) untouched.push(file);
   }
   return { marked, untouched };
 }
 
-/** The blob git would stage for a file, with its line endings and filters applied. */
-async function blobOf(worktreePath: string, file: string): Promise<string> {
-  const { stdout } = await exec('git', ['hash-object', '--', file], { cwd: worktreePath });
-  return stdout.trim();
+/** Whether a file still holds what git took from `blob`. */
+async function isBlob(worktreePath: string, file: string, blob: string): Promise<boolean> {
+  // As git would stage it, or as it is: a file stored with CRLF is left with it, but staged
+  // with LF where git converts line endings.
+  for (const filters of [[], ['--no-filters']]) {
+    const args = ['hash-object', ...filters, '--', file];
+    if ((await exec('git', args, { cwd: worktreePath })).stdout.trim() === blob) return true;
+  }
+  return false;
 }
 
-/** Files the index adds to HEAD; without rename detection, which would hide one. */
-function stagedAdditions(worktreePath: string): Promise<string[]> {
+/** Files the index changes in HEAD; without rename detection, which would hide one. */
+function stagedPaths(worktreePath: string, filter: readonly string[] = []): Promise<string[]> {
   return gitPaths(worktreePath, [
     'diff',
     '--cached',
     '--no-renames',
     '--name-only',
-    '--diff-filter=A',
+    ...filter,
     '-z',
     'HEAD',
   ]);
 }
+
+const stagedAdditions = (worktreePath: string) => stagedPaths(worktreePath, ['--diff-filter=A']);
 
 /** Discard all uncommitted changes in a worktree (keeps committed work). */
 export async function discardUncommitted(worktreePath: string): Promise<void> {
