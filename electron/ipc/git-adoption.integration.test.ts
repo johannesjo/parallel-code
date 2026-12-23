@@ -137,7 +137,9 @@ describe('branch adoption against real git', () => {
     fs.writeFileSync(path.join(worktreePath, 'module', 'new.txt'), 'unfinished work');
     expect(await getWorktreeStatus(worktreePath, 'main', TASK_BRANCH)).toMatchObject({
       has_commits_ahead: false,
-      has_uncommitted_changes: true,
+      // Not a change that could be committed out here.
+      has_uncommitted_changes: false,
+      nested_work: ['module'],
     });
   });
 

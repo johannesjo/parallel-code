@@ -7,6 +7,12 @@ import { exec, gitErrorText } from './git-exec.js';
 import { isAncestor } from './sandboxed-git-ops.js';
 import { worktreeWork } from './worktree-work.js';
 
+const IN_REPOSITORIES =
+  'The task stays open: repositories inside its worktree may hold work that is nowhere else';
+
+/** Whether a merged task has to stay for what else is in its worktree, given `unmergedWork`'s reason. */
+export const staysForRepositories = (kept: string): boolean => kept.startsWith(IN_REPOSITORIES);
+
 interface MergedTask {
   projectRoot: string;
   branchName: string;
@@ -73,10 +79,7 @@ export function unmergedWork(task: MergedTask): Promise<string | undefined> {
           `(${fileList(files)}). Commit them and finish it again, or close it to discard them.`
         );
       if (repos.length)
-        return (
-          `The task stays open: repositories inside its worktree may hold work that is nowhere ` +
-          `else (${fileList(repos)}). Push what you need from them, then close the task.`
-        );
+        return `${IN_REPOSITORIES} (${fileList(repos)}). Push what you need from them, then close the task.`;
     }
     return commitsLeft(task);
   });

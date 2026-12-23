@@ -94,6 +94,13 @@ describe('a clone the project ignores', () => {
         git(service, 'stash', '-q');
       },
     ],
+    [
+      'a commit with a tag of its own',
+      (service) => {
+        commit(service, 'new.js');
+        git(service, 'tag', 'v2');
+      },
+    ],
   ])('may hold work: %s that is not on its origin', async (_, act) => {
     const service = clone(path.join(worktree, 'service'));
     expect(await worktreeWork(worktree)).toEqual({ files: [], repos: [] });
@@ -141,6 +148,16 @@ describe('a clone the project ignores', () => {
     expect(await repos()).toEqual(['service']);
   });
 
+  it('may hold work one folder further down', async () => {
+    git(root, 'config', 'status.showUntrackedFiles', 'no');
+    write(worktree, '.gitignore', 'repos/\nservice/\n');
+    git(worktree, 'commit', '-qam', 'Ignore more');
+    const inside = ['packages/web/service/web', 'repos/api'];
+    for (const folder of inside) commit(clone(path.join(worktree, folder)), 'new.js');
+    clone(path.join(worktree, 'repos', 'pushed'));
+    expect(await worktreeWork(worktree)).toEqual({ files: [], repos: inside });
+  });
+
   it('is left alone where the worktree only links to it', async () => {
     const sibling = clone(path.join(base, 'sibling'));
     commit(sibling, 'new.js');
@@ -165,9 +182,35 @@ it('judges a clone the project does not ignore by what is in it', async () => {
   expect(await worktreeWork(worktree)).toEqual({ files: [], repos: ['tool'] });
 });
 
-it('looks into the worktrees Claude Code makes for its sub agents', async () => {
+it('may hold work in a clone that was committed like a file', async () => {
   startTask();
-  const agent = path.join(worktree, '.claude', 'worktrees', 'agent-1');
+  const tool = clone(path.join(worktree, 'packages', 'tool'));
+  git(worktree, 'add', '-A');
+  git(worktree, 'commit', '-qm', 'Add the tool');
+  expect(await worktreeWork(worktree)).toEqual({ files: [], repos: [] });
+  commit(tool, 'new.js');
+  git(worktree, 'commit', '-qam', 'Update the tool');
+  expect(await worktreeWork(worktree)).toEqual({ files: [], repos: ['packages/tool'] });
+});
+
+it('does not go where the settings of a submodule lead', async () => {
+  startTask();
+  // Back to the worktree, without end, and out of it.
+  const paths = ['.', '../../../../lib'];
+  const settings = paths.map((where) => `[submodule "${where}"]\n\tpath = ${where}\n\turl = ./\n`);
+  write(worktree, '.gitmodules', settings.join(''));
+  git(worktree, 'add', '-A');
+  git(worktree, 'commit', '-qm', 'Submodules');
+  expect(fs.existsSync(path.join(worktree, paths[1], '.git'))).toBe(true);
+  expect(await worktreeWork(worktree)).toEqual({ files: [], repos: [] });
+});
+
+it.each([
+  ['Claude Code makes for its sub agents', '.claude/worktrees/agent-1'],
+  ['someone makes further down', '.worktrees/feature/side'],
+])('looks into the worktrees %s', async (_, folder) => {
+  startTask();
+  const agent = path.join(worktree, folder);
   git(worktree, 'worktree', 'add', '-q', '-b', 'agent-1', agent);
   // The branch stays in the repository when the folder goes.
   commit(agent, 'new.js');
@@ -175,10 +218,10 @@ it('looks into the worktrees Claude Code makes for its sub agents', async () => 
   git(agent, 'checkout', '-q', '--detach');
   expect(await repos()).toEqual([]);
   commit(agent, 'on no branch.js');
-  expect(await repos()).toEqual(['.claude/worktrees/agent-1']);
+  expect(await repos()).toEqual([folder]);
   git(agent, 'checkout', '-q', 'agent-1');
   write(agent, 'new.js', 'changed\n');
-  expect(await repos()).toEqual(['.claude/worktrees/agent-1']);
+  expect(await repos()).toEqual([folder]);
 });
 
 describe('a submodule', () => {
@@ -237,6 +280,17 @@ describe('a submodule', () => {
     git(lib, 'push', '-q', 'origin', 'fix');
     expect(await deleteTask(closing)).toEqual({});
     expect(fs.existsSync(worktree)).toBe(false);
+  });
+
+  it('is not to be committed for a change inside it', async () => {
+    checkOut();
+    write(lib, 'build.o', 'built\n');
+    expect(git(worktree, 'status', '--porcelain')).toBe('M vendor/lib');
+    expect(await worktreeWork(worktree)).toEqual({ files: [], repos: ['vendor/lib'] });
+    fs.rmSync(path.join(lib, 'build.o'));
+    // What the project uses of it can be.
+    git(lib, 'checkout', '-q', 'v1');
+    expect(await worktreeWork(worktree)).toEqual({ files: ['vendor/lib'], repos: [] });
   });
 
   it('may hold work in a submodule of its own', async () => {

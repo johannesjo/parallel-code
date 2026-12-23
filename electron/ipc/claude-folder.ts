@@ -74,8 +74,8 @@ async function onlyAppChanged(worktreePath: string): Promise<boolean> {
   return !!current && onlyPlansDirectorySet(stdout, current.toString('utf8'));
 }
 
-/** The checkout a worktree's `.claude` was copied from, if it is not that one itself. */
-function mainCheckoutOf(worktreePath: string): string | undefined {
+/** The checkout the app copies files into a worktree from, unless it is that one itself. */
+export function mainCheckoutOf(worktreePath: string): string | undefined {
   const commonDir = commonGitDirOf(worktreePath);
   if (path.basename(commonDir) !== '.git') return undefined;
   const root = path.dirname(commonDir);

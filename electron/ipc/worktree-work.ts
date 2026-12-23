@@ -5,8 +5,9 @@ import fs from 'fs';
 import path from 'path';
 import { unquoteGitPath } from '../shared/git-quoted-path.js';
 import { ownDirtyPaths } from '../mcp/coordinator/child-git.js';
-import { claudeFolderWork, inClaudeFolder } from './claude-folder.js';
+import { claudeFolderWork, inClaudeFolder, mainCheckoutOf } from './claude-folder.js';
 import { exec } from './git-exec.js';
+import { parseWorktreeList } from './git-worktree.js';
 import { commonGitDirOf, realOrResolved, sameOrInside } from './sandboxed-worktrees.js';
 
 export interface WorktreeWork {
@@ -20,11 +21,13 @@ export interface WorktreeWork {
 const EVERY_CHANGE = ['--untracked-files=normal', '--ignore-submodules=none'];
 /** Repositories asked at the same time, each with a few Git commands. */
 const BATCH = 8;
+/** For lists of what is in a repository, which can be a big one. */
+const LIST_BUFFER = 256 * 1024 * 1024;
 
 const isRepository = (folder: string): boolean => fs.existsSync(path.join(folder, '.git'));
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await exec('git', args, { cwd });
+  const { stdout } = await exec('git', args, { cwd, maxBuffer: LIST_BUFFER });
   return stdout.trim();
 }
 
@@ -38,38 +41,47 @@ async function uncommittedFiles(worktreePath: string): Promise<string[]> {
   ];
 }
 
-/** The repositories right inside `parent`. A linked one is none: only the link goes. */
-async function repositoriesIn(parent: string): Promise<string[]> {
-  const entries = await fs.promises.readdir(parent, { withFileTypes: true }).catch(() => []);
-  return entries
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => path.join(parent, entry.name))
-    .filter(isRepository);
+/** The repositories that `repo` has committed: submodules, and clones added like a file. */
+async function committedRepositories(repo: string): Promise<string[]> {
+  // Not those `.gitmodules` names: whoever wrote that can name any folder.
+  const index = await git(repo, ['ls-files', '--stage', '-z']);
+  return index
+    .split('\0')
+    .filter((entry) => entry.startsWith('160000 '))
+    .map((entry) => path.join(repo, entry.slice(entry.indexOf('\t') + 1)));
 }
 
-/** The submodules checked out in `repo`. */
-async function submodulesOf(repo: string): Promise<string[]> {
-  // An agent's sandbox can leave a device under this name, which holds nothing.
-  const stat = await fs.promises.lstat(path.join(repo, '.gitmodules')).catch(() => undefined);
-  if (!stat?.isFile()) return [];
-  const query = ['--file', '.gitmodules', '-z', '--get-regexp', '^submodule\\..*\\.path$'];
-  const paths = await git(repo, ['config', ...query]).catch((err: unknown) => {
-    // Exit 1 is git's "no such setting"; anything else is a real failure.
-    if ((err as { code?: unknown }).code === 1) return '';
-    throw err;
-  });
-  return paths
+/** The clones in what `repo` ignores, where Git does not look: such folders, or right inside one. */
+async function ignoredRepositories(repo: string): Promise<string[]> {
+  const options = ['--untracked-files=normal', '--ignored=matching', '--ignore-submodules=all'];
+  const status = ['--no-optional-locks', 'status', '--porcelain', '-z', ...options];
+  const ignored = (await git(repo, status))
     .split('\0')
-    .filter(Boolean)
-    .map((setting) => path.join(repo, setting.slice(setting.indexOf('\n') + 1)))
-    .filter(isRepository);
+    .filter((entry) => entry.startsWith('!! ') && entry.endsWith('/'))
+    .map((entry) => path.join(repo, entry.slice('!! '.length)))
+    .filter((folder) => path.basename(folder) !== 'node_modules');
+  const lookInto = async (folder: string) => {
+    if (isRepository(folder)) return [folder];
+    const entries = await fs.promises.readdir(folder, { withFileTypes: true }).catch(() => []);
+    return entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(folder, entry.name))
+      .filter(isRepository);
+  };
+  return (await Promise.all(ignored.map(lookInto))).flat();
+}
+
+/** All worktrees of `repo`, such as those Claude Code makes for its sub agents. */
+async function worktreesOf(repo: string): Promise<string[]> {
+  const list = await git(repo, ['worktree', 'list', '--porcelain']);
+  return parseWorktreeList(list).map((entry) => entry.path);
 }
 
 /** Whether the main checkout has the same repository in the same place, with all these commits. */
 async function inMainCheckout(folder: string, worktreePath: string): Promise<boolean> {
-  const commonDir = commonGitDirOf(worktreePath);
-  const copy = path.join(path.dirname(commonDir), path.relative(worktreePath, folder));
-  if (path.basename(commonDir) !== '.git' || !isRepository(copy)) return false;
+  const checkout = mainCheckoutOf(worktreePath);
+  const copy = checkout && path.join(checkout, path.relative(worktreePath, folder));
+  if (!copy || !isRepository(copy)) return false;
   const tips = ['--no-walk', '--ignore-missing', 'HEAD', '--branches', 'refs/stash'];
   const commits = (await git(folder, ['rev-list', ...tips])).split('\n');
   // Fails where the copy does not even know one of them.
@@ -84,45 +96,52 @@ async function mayHoldWork(folder: string, worktreePath: string): Promise<boolea
     // Git keeps the submodules of a worktree in that worktree's part of the main Git folder.
     const commonDir = commonGitDirOf(folder);
     const worktreeGitDirs = path.join(commonGitDirOf(worktreePath), 'worktrees');
-    const goes =
-      sameOrInside(commonDir, realOrResolved(worktreePath)) ||
-      sameOrInside(commonDir, worktreeGitDirs);
-    // The worktree of a repository that stays only loses commits which are on no branch.
-    const own = goes ? ['--branches', 'refs/stash', '--not'] : ['--not', '--branches'];
-    const elsewhere = ['--remotes', '--tags', 'FETCH_HEAD'];
-    const query = ['rev-list', '-n1', '--ignore-missing', 'HEAD', ...own, ...elsewhere];
-    return !!(await git(folder, query)) && !(await inMainCheckout(folder, worktreePath));
+    const goes = [worktreePath, worktreeGitDirs].some((dir) => sameOrInside(commonDir, dir));
+    /** One of these commits that was not fetched from anywhere, if there is any. */
+    const only = (...revisions: string[]) =>
+      git(folder, ['rev-list', '-n1', '--ignore-missing', ...revisions, '--remotes', 'FETCH_HEAD']);
+    const lost =
+      // A clone made to use a tag has its commit on no branch.
+      (await only('HEAD', '--not', '--branches', '--tags')) ||
+      // Beside a branch a tag proves nothing: it may be new, too. A repository that stays keeps both.
+      (goes && (await only('--branches', 'refs/stash', '--not')));
+    return !!lost && !(await inMainCheckout(folder, worktreePath));
   } catch {
     // Unknown is not empty. Git is not even asked where a Docker agent could have made this one.
     return true;
   }
 }
 
-/** `worktreeWork` for one repository of those in `worktreePath`, or for the worktree itself. */
+/**
+ * `worktreeWork` for one repository of those in `worktreePath`, or for the worktree itself. Both
+ * are named as the file system does.
+ */
 async function workIn(repo: string, worktreePath: string): Promise<WorktreeWork> {
   // Without its `.git` Git would answer for the repository around the folder.
   if (!isRepository(repo)) throw new Error(`${repo} is no longer a Git worktree`);
   const [changed, ...found] = await Promise.all([
     uncommittedFiles(repo),
-    submodulesOf(repo),
-    repositoriesIn(repo),
-    // Where Claude Code puts the worktrees of its own sub agents.
-    repositoriesIn(path.join(repo, '.claude', 'worktrees')),
+    committedRepositories(repo),
+    ignoredRepositories(repo),
+    worktreesOf(repo),
   ]);
   // Git lists an untracked repository as one folder, whatever is in it.
   const isNested = (file: string) => file.endsWith('/') && isRepository(path.join(repo, file));
-  const untracked = changed.filter(isNested).map((file) => path.resolve(repo, file));
-  const nested = [...new Set([...untracked, ...found.flat()])];
-  const repos: string[] = [];
+  const untracked = changed.filter(isNested).map((file) => path.join(repo, file));
+  const folders = [...untracked, ...found.flat()].filter(isRepository).map(realOrResolved);
+  // A link can lead anywhere, also back to `repo`, and only the link goes.
+  const nested = [...new Set(folders)].filter(
+    (folder) => folder !== repo && sameOrInside(folder, repo),
+  );
+  const holding: string[] = [];
   for (let i = 0; i < nested.length; i += BATCH) {
     const batch = nested.slice(i, i + BATCH);
-    const holding = await Promise.all(batch.map((folder) => mayHoldWork(folder, worktreePath)));
-    repos.push(...batch.filter((_, index) => holding[index]));
+    const answers = await Promise.all(batch.map((folder) => mayHoldWork(folder, worktreePath)));
+    holding.push(...batch.filter((_, index) => answers[index]));
   }
-  return {
-    files: changed.filter((file) => !isNested(file)),
-    repos: repos.map((folder) => path.relative(repo, folder).split(path.sep).join('/')),
-  };
+  const repos = holding.map((folder) => path.relative(repo, folder).split(path.sep).join('/'));
+  // What changed inside a submodule cannot be committed out here.
+  return { files: changed.filter((file) => !isNested(file) && !repos.includes(file)), repos };
 }
 
 /**
@@ -130,5 +149,6 @@ async function workIn(repo: string, worktreePath: string): Promise<WorktreeWork>
  * is not the same as finding nothing. Commits of its own repository are for the caller to judge.
  */
 export function worktreeWork(worktreePath: string): Promise<WorktreeWork> {
-  return workIn(worktreePath, worktreePath);
+  const worktree = realOrResolved(worktreePath);
+  return workIn(worktree, worktree);
 }

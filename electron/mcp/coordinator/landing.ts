@@ -24,6 +24,7 @@ import {
 import { taskCommitTimeEnv } from '../../ipc/commit-times.js';
 import { exec, runGit } from '../../ipc/git-exec.js';
 import { stageAll } from '../../ipc/sandboxed-git-ops.js';
+import { staysForRepositories } from '../../ipc/unmerged-work.js';
 import type { CoordinatorNotifications } from './notifications.js';
 import type {
   ApiLandSelfResult,
@@ -385,10 +386,13 @@ export class CoordinatorLanding {
       .filter(Boolean)
       .join(' ');
     this.escalateLanding(task, 'landing_escalated', reason);
-    return new Error(
-      `${reason} Commit what belongs to the task and remove the rest (files that a check ` +
-        'creates belong in .gitignore), then call land_self again.',
-    );
+    // Git is not run in what a Docker agent could have made, so that may never be settled here.
+    const next = staysForRepositories(kept)
+      ? 'If you committed in them, push that and call land_self again. Otherwise end your turn ' +
+        'and leave them as they are: the merge is done, and the user decides about the rest.'
+      : 'Commit what belongs to the task and remove the rest (files that a check creates belong ' +
+        'in .gitignore), then call land_self again.';
+    return new Error(`${reason} ${next}`);
   }
 
   private async resolveLandedCommit(task: CoordinatedTask, targetBranch: string): Promise<string> {
