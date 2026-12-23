@@ -191,7 +191,8 @@ export async function mergeFinishRequest(
     note = 'GitHub accepted the merge but has not merged it yet.';
   } catch (error) {
     const message = errMessage(error);
-    cancelled = message.startsWith(MERGE_CANCELLED);
+    // Something else may have failed before the merge got to hear of it.
+    cancelled = finishRuntime(taskId).cancelling === true || message.startsWith(MERGE_CANCELLED);
     failed = message !== MERGE_CANCELLED;
     conflicts = CONFLICT_ERRORS.test(message);
     target = error instanceof TargetChangesError ? error.target : undefined;

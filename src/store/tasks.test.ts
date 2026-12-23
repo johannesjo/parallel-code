@@ -221,7 +221,7 @@ import {
   stopRunInTask,
   closeShell,
 } from './tasks';
-import { taskGitWork } from './task-git';
+import { cancelTaskGit, taskGitWork } from './task-git';
 import {
   consumePendingRunScript,
   forgetRunShells,
@@ -3324,6 +3324,17 @@ describe('Super Productivity completion wiring', () => {
     mockInvoke.mockRejectedValue(new Error(reason));
     await expect(mergeTask('task-1')).rejects.toThrow(reason);
     expect(mockTasks['task-1'].finishRequest).toEqual({ ...finishRequest, userApproved: approved });
+  });
+
+  it('takes it back also when something else has stopped the merge by then', async () => {
+    mockTasks['task-1'] = { ...worktreeTask(), id: 'task-1', finishRequest: { ...finishRequest } };
+    mockInvoke.mockImplementation(async (channel: string) => {
+      if (channel === IPC.CancelMerge) return true;
+      void cancelTaskGit('task-1');
+      throw new Error('conflict');
+    });
+    await expect(mergeTask('task-1')).rejects.toThrow('conflict');
+    expect(mockTasks['task-1'].finishRequest).toEqual({ ...finishRequest, userApproved: false });
   });
 
   it('closeTask fires on removal but never arms by itself (project removal relies on this)', async () => {

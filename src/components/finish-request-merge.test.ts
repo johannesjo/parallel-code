@@ -207,6 +207,22 @@ describe('mergeFinishRequest locally', () => {
     expect(finishRequest('t1')?.userApproved).toBe(false);
   });
 
+  it('merges nothing by itself once cancelled, also when something else fails first', async () => {
+    let found = (_result: string) => {};
+    mocks.searchTaskPrs.mockReturnValue(new Promise((resolve) => (found = resolve)));
+    // The user had approved it for once its checks pass, and then clicked "Merge anyway".
+    setStore('tasks', 't1', 'finishRequest', request(true));
+    const merging = mergeFinishRequest('t1');
+    cancelFinishMerge('t1');
+    found('failed');
+    await merging;
+    expect(finishRuntime('t1')).toEqual({
+      note: 'GitHub could not be asked whether this branch has a pull request.',
+      failed: true,
+    });
+    expect(finishRequest('t1')?.userApproved).toBe(false);
+  });
+
   it('stops git, and says so when more than the merge has to be told', async () => {
     let fail = (_error: Error) => {};
     mocks.mergeTask.mockImplementation(() =>

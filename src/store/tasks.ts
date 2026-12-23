@@ -109,7 +109,7 @@ import {
   onTaskRenamed,
 } from './superProductivity';
 import { armLibraryOutcome, disarmLibraryOutcome, fireLibrarySnapshot } from './library';
-import { runTaskGit } from './task-git';
+import { runTaskGit, taskGitCancelling } from './task-git';
 import { memoryForFirstPrompt } from './memory';
 
 export function createAgentRecord(args: {
@@ -924,13 +924,15 @@ export async function mergeTask(
       cleanup,
       shown,
       allowDirtyTarget: options?.allowDirtyTarget ?? false,
+    }).catch((err: unknown) => {
+      // Approved with "Merge when ready", it would merge all the same once its checks pass.
+      // Something else may have stopped it before the user's Cancel did.
+      const cancelled = taskGitCancelling(taskId) || errMessage(err).startsWith(MERGE_CANCELLED);
+      if (cancelled && store.tasks[taskId]?.finishRequest)
+        setStore('tasks', taskId, 'finishRequest', 'userApproved', false);
+      throw err;
     }),
-  ).catch((err: unknown) => {
-    // Approved with "Merge when ready", it would merge all the same once its checks pass.
-    if (errMessage(err).startsWith(MERGE_CANCELLED) && store.tasks[taskId]?.finishRequest)
-      setStore('tasks', taskId, 'finishRequest', 'userApproved', false);
-    throw err;
-  });
+  );
   // Merged by any route, e.g. the Finish dialog: the agent's request to finish is done,
   // and a saved one would keep offering Merge on a task that stays open.
   hideFinishedTurn(taskId);
