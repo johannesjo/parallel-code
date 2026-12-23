@@ -1,6 +1,7 @@
-import { existsSync, readdirSync, rmSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { join } from 'path';
+import { afterAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 const { gitCalls, statusOut, tempRoot, mockStart, mockBaseSha, mockShoot, mockServe, mockPorts } =
   vi.hoisted(() => ({
@@ -52,7 +53,12 @@ vi.mock('./task-screens-shoot.js', () => ({
   VIEWPORT: { width: 1280, height: 800 },
 }));
 
-import { approveTaskScreens, cancelTaskScreens, captureTaskScreens } from './task-screens.js';
+import {
+  approveTaskScreens,
+  cancelTaskScreens,
+  captureTaskScreens,
+  stopAllTaskScreens,
+} from './task-screens.js';
 import type { ServeCommands } from '../shared/task-screens.js';
 
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
@@ -124,9 +130,42 @@ describe('captureTaskScreens', () => {
     expect(existsSync(result.shots[0].after.path)).toBe(true);
     expect(capture.end).toHaveBeenCalled();
     // The base checkout is removed and its registration pruned.
-    expect(gitCalls.some((a) => a[0] === 'worktree' && a[1] === 'remove')).toBe(true);
+    expect(existsSync(served[1].cwd)).toBe(false);
     expect(gitCalls.some((a) => a[0] === 'worktree' && a[1] === 'prune')).toBe(true);
   });
+
+  it.each(['at the end', 'when the app quits'])(
+    'removes only the link to the task’s packages %s',
+    async (when) => {
+      const packages = join(tmpdir(), 'node_modules');
+      mkdirSync(packages);
+      writeFileSync(join(packages, 'index.js'), '');
+      onTestFinished(() => rmSync(packages, { recursive: true }));
+      const capture = answerWith({ shots: [login] });
+      let base = '';
+      mockStart.mockImplementation(({ addDirs }: { addDirs: string[] }) => {
+        base = addDirs[0];
+        mkdirSync(join(base, 'src'), { recursive: true });
+        // As it is linked on Windows.
+        symlinkSync(packages, join(base, 'node_modules'), 'junction');
+        return capture;
+      });
+
+      if (when === 'at the end') await captureTaskScreens(args);
+      else {
+        const onAsk = () => {
+          stopAllTaskScreens();
+          expect(existsSync(base)).toBe(false);
+          cancelTaskScreens('t1');
+        };
+        await expect(captureTaskScreens({ ...args, onAsk })).rejects.toThrow('cancelled');
+      }
+
+      expect(base).not.toBe('');
+      expect(existsSync(base)).toBe(false);
+      expect(existsSync(join(packages, 'index.js'))).toBe(true);
+    },
+  );
 
   it('asks before running the commands, and serves only once allowed', async () => {
     answerWith({ shots: [login] });

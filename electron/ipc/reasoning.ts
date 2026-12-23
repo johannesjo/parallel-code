@@ -9,6 +9,7 @@ import {
 } from '../shared/reasoning.js';
 import { validatePath } from './validate.js';
 import { appendGitInfoExcludeBlock } from './git-exclude.js';
+import { removeFolderSync } from './remove-folder.js';
 import { parseReasoningFeed, parseReasoningUpdate } from '../shared/reasoning-feed.js';
 import { MAX_COORDINATOR_CONCURRENT_TASKS } from '../shared/coordinator-limits.js';
 import {
@@ -135,13 +136,13 @@ async function readFeedFile(file: string): Promise<ReasoningFeedRead> {
 export function removeReasoningFeeds(worktreePath: string, taskId: string): void {
   let directory: string;
   try {
-    // Every parent is checked too; rm unlinks nested links without following them.
+    // Every parent is checked too; what is linked inside is not followed.
     directory = reasoningDirectory(worktreePath, path.dirname(reasoningFeedPath(taskId, 'agent')));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw error;
   }
-  fs.rmSync(directory, { recursive: true, force: true });
+  removeFolderSync(directory);
   forgetParsedFeeds(directory);
 }
 
