@@ -23,10 +23,11 @@
   color: var(--fg);
 }
 
-/* Keep the reading actions on one line as the tile changes size. */
+/* Keep the reading actions on one line as the tile changes size. Its menus open
+   over what lies on the document: the waiting line, markers and the composer. */
 .docws-header {
   position: relative;
-  z-index: 3;
+  z-index: 9;
   container: docws-header / inline-size;
   display: flex;
   align-items: center;
