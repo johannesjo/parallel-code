@@ -2,8 +2,11 @@ import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
+import { closeShownDialogs } from '../lib/dialog-stack';
 import { setStore, store } from '../store/core';
+import { toggleHelpDialog, toggleSettingsDialog } from '../store/focus';
 import { refreshSpConnection } from '../store/superProductivity';
+import { HelpDialog } from './HelpDialog';
 import { SettingsDialog } from './SettingsDialog';
 import * as codexModelsModule from '../lib/codex-models';
 
@@ -544,4 +547,51 @@ describe('with every setting that depends on another one shown', () => {
     });
     setStore('appearanceMode', 'dark');
   });
+});
+
+it('closes with its shortcut in front, but not unseen under another dialog', () => {
+  dispose?.();
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => (
+      <>
+        <HelpDialog open={store.showHelpDialog} onClose={vi.fn()} />
+        <SettingsDialog open={store.showSettingsDialog} onClose={vi.fn()} />
+      </>
+    ),
+    host,
+  );
+  toggleSettingsDialog();
+  expect(store.showSettingsDialog).toBe(true);
+  toggleHelpDialog();
+  toggleSettingsDialog();
+  expect(store.showSettingsDialog).toBe(true);
+  toggleHelpDialog();
+  expect(store.showHelpDialog).toBe(false);
+  toggleSettingsDialog();
+  expect(store.showSettingsDialog).toBe(false);
+});
+
+it('stays for an access token that is not used yet', async () => {
+  dispose?.();
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.SuperProductivityGetState ? 'not_configured' : undefined,
+  );
+  const onClose = vi.fn();
+  mount(onClose);
+  await refreshSpConnection();
+  const token = document.querySelector<HTMLInputElement>(
+    'input[aria-label="Super Productivity access token"]',
+  );
+  const enter = (value: string) => {
+    if (token) token.value = value;
+    token?.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  };
+  enter('secret');
+  closeShownDialogs();
+  expect(onClose).not.toHaveBeenCalled();
+  enter('');
+  closeShownDialogs();
+  expect(onClose).toHaveBeenCalledOnce();
 });

@@ -5,6 +5,7 @@ import {
   createUniqueId,
   on,
   onCleanup,
+  untrack,
   useContext,
   type JSX,
 } from 'solid-js';
@@ -28,6 +29,8 @@ import { theme } from '../lib/theme';
 interface DialogProps {
   open: boolean;
   onClose: () => void;
+  /** Names the dialog, for whoever asks `isTopmost` whether it is in front. */
+  id?: string;
   width?: string;
   zIndex?: number;
   /**
@@ -55,7 +58,7 @@ interface DialogProps {
 
 export function Dialog(props: DialogProps) {
   let panelRef: HTMLDivElement | undefined;
-  const dialogId = createUniqueId();
+  const dialogId = untrack(() => props.id) ?? createUniqueId();
   const hidden = useContext(DialogsHiddenContext);
   // Kept apart from `props.open`, which can run anew with what the dialog shows: that is no
   // opening, which would put it in front again.

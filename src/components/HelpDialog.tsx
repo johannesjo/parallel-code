@@ -208,6 +208,7 @@ export function HelpDialog(props: HelpDialogProps) {
 
   return (
     <Dialog
+      id="help"
       open={props.open}
       onClose={props.onClose}
       width="540px"

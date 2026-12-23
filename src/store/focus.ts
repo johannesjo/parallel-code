@@ -10,6 +10,7 @@ import { codeProjects } from './projects';
 import { isTaskBackgrounded } from './background-tasks';
 import { uncollapseTask } from './tasks';
 import { isTaskCanvasVisible } from '../lib/canvas-tabs';
+import { isTopmost } from '../lib/dialog-stack';
 import {
   boardCoversWorkspace,
   boardShown,
@@ -716,12 +717,14 @@ export function clearPendingAction(): void {
   setStore('pendingAction', null);
 }
 
-export function toggleHelpDialog(show?: boolean): void {
-  setStore('showHelpDialog', show ?? !store.showHelpDialog);
+/** Closes it only in front: under another dialog, what is typed in it would go unseen. */
+export function toggleHelpDialog(show: boolean = !isTopmost('help')): void {
+  setStore('showHelpDialog', show);
 }
 
-export function toggleSettingsDialog(show?: boolean): void {
-  setStore('showSettingsDialog', show ?? !store.showSettingsDialog);
+/** Closes it only in front, as with the shortcuts. */
+export function toggleSettingsDialog(show: boolean = !isTopmost('settings')): void {
+  setStore('showSettingsDialog', show);
 }
 
 /** Opens Settings on one tab, such as Cards from a task's cards popover. */

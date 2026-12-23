@@ -9,6 +9,7 @@ import {
 } from '../store/store';
 import { settingsFieldStyle } from './settings/settings-ui';
 import { SpGroupingSettings } from './SpGroupingSettings';
+import { useDialogHold } from '../lib/dialog-stack';
 import { theme } from '../lib/theme';
 import { errMessage } from '../lib/log';
 import {
@@ -54,6 +55,7 @@ export function SuperProductivitySettings() {
   const [token, setToken] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal('');
+  useDialogHold(() => token().trim() !== '');
 
   onMount(() => void refreshSpConnection());
 

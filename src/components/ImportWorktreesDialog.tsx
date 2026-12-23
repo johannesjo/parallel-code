@@ -211,6 +211,7 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
     <Dialog
       open={props.open}
       onClose={handleClose}
+      closeOnBackdrop={!importing()}
       width="560px"
       panelStyle={{ gap: '18px' }}
       labelledBy={titleId}

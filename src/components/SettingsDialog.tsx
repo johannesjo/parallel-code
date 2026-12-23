@@ -108,6 +108,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
 
   return (
     <Dialog
+      id="settings"
       open={props.open}
       onClose={props.onClose}
       width="640px"
