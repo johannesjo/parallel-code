@@ -9,13 +9,14 @@ import { resizeWindow } from '../store/test-helpers';
 import { TaskBoardControls } from './TaskBoardControls';
 
 let flakyCalls = 0;
+let loggedOut = true;
 // Only /github-repo and /unasked-repo resolve to a github.com repository.
 const resolveRepository = vi.hoisted(() =>
   vi.fn(async (_channel: string, args: { projectRoot: string }) => {
     if (args.projectRoot === '/github-repo') return 'acme/api';
     // Kept for one test, as answers are cached for the whole file.
     if (args.projectRoot === '/unasked-repo') return 'acme/docs';
-    if (args.projectRoot === '/logged-out') throw new Error(GH_LOGGED_OUT_MESSAGE);
+    if (args.projectRoot === '/logged-out' && loggedOut) throw new Error(GH_LOGGED_OUT_MESSAGE);
     // Fails once, as when offline, then answers.
     if (args.projectRoot === '/flaky' && flakyCalls++ > 0) return 'acme/web';
     throw new Error('not a github.com repository');
@@ -214,7 +215,8 @@ describe('TaskBoardControls', () => {
     now.mockRestore();
   });
 
-  it('opens the page while gh is logged out, as it offers the login', async () => {
+  it('opens the page while gh is logged out, as it offers the login, and asks again later', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
     setStore('projects', 1, { id: 'p2', name: 'web', color: '#def', path: '/logged-out' });
     const host = mount();
     setTaskProjectFilter('p2');
@@ -223,6 +225,17 @@ describe('TaskBoardControls', () => {
     expect(githubButton(host).title).toBe('GitHub issues in web');
     toggleGitHubIssues();
     expect(store.githubIssuesProjectId).toBe('p2');
+
+    // Logged in, gh can tell that the project is not on GitHub.
+    loggedOut = false;
+    setStore('githubIssuesProjectId', null);
+    setTaskProjectFilter('p1');
+    now.mockReturnValue(1_000 + 60_000);
+    setTaskProjectFilter('p2');
+    expect(githubButton(host).disabled).toBe(false);
+    await settle();
+    expect(githubButton(host).disabled).toBe(true);
+    now.mockRestore();
   });
 
   it('shows the project filter only while the sidebar, which has its own, is hidden', () => {
