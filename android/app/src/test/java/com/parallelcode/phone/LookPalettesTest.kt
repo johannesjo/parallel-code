@@ -375,10 +375,12 @@ private fun paletteArgb(color: Color): Int =
             "noir" to "noir",
             "obsidian" to "obsidian",
             "islands-dark" to "islands-dark",
+            "hearth-dark" to "hearth-dark",
             // Every light preset shares one set, as getTerminalTheme does.
             "obsidian-light" to "light",
             "clean-light" to "light",
             "islands-light" to "light",
+            "hearth-light" to "light",
             // Dark presets with no set of their own fall back.
             "graphite" to "noir",
             "midnight" to "noir",

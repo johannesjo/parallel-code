@@ -7508,14 +7508,15 @@ html[data-look^='clean']
 /* On such a fill, the buttons of a suggestion go a step further. */
 html[data-look^='clean']
   .task-suggestion-actions
-  button:not(.task-suggestion-dismiss, .task-suggestion-disclosure) {
+  button:not(.btn-secondary, .task-suggestion-dismiss, .task-suggestion-disclosure) {
   background: var(--bg-selected);
 }
 
 /* Selected text is tinted like a link and keeps its own colour. Set on the page
    alone: the rest inherits it, and a rule for every element slows each focus and
-   hover down. */
-html[data-look^='clean']::selection {
+   hover down. Documents set their own, so they need the second selector. */
+html[data-look^='clean']::selection,
+html[data-look^='clean'] .docws-content ::selection {
   background: color-mix(in srgb, var(--link) 26%, transparent);
 }
 
@@ -7556,7 +7557,9 @@ html[data-look^='clean']
   :is(.btn-primary, .docws-btn-primary):hover:not(:disabled, [aria-disabled='true']),
 html[data-look^='clean']
   .task-suggestion-actions
-  button:not(.task-suggestion-dismiss, .task-suggestion-disclosure):hover:not(:disabled) {
+  button:not(.btn-secondary, .task-suggestion-dismiss, .task-suggestion-disclosure):hover:not(
+    :disabled
+  ) {
   background: color-mix(in srgb, var(--fg) 8%, var(--bg-selected)) !important;
 }
 
@@ -8571,7 +8574,7 @@ html[data-look^='clean'] :is(.settings-theme-card, .settings-font-card):hover {
 }
 
 html[data-look^='clean'] :is(.settings-theme-card, .settings-font-card):hover {
-  background: var(--bg-input);
+  background: var(--bg-hover);
 }
 
 html[data-look^='clean'] :is(.settings-theme-card, .settings-font-card).active {
@@ -8648,7 +8651,7 @@ html[data-look^='clean'] .review-comments-toggle[aria-expanded='true'] {
 
 /* The new task form is a page of its own, not a box on one. */
 html[data-look^='clean'] .new-task-appearing {
-  --island-bg: var(--bg);
+  --island-bg: var(--task-panel-bg);
 }
 
 html[data-look^='clean'] .new-task-panel-form [data-nav-field='footer'] .btn-secondary:not(:hover) {
