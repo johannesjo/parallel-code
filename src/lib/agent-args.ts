@@ -213,8 +213,8 @@ function launchDef(agentDef: AgentDef, task: AgentLaunchTask): AgentDef {
  * recent session in this directory"); Codex and Claude switch to their pickers
  * only where "latest" is ambiguous: a separate chat or a hidden agent.
  *
- * Codex calls `-c` deprecated, but its terminal UI has no other way in for these
- * settings: docs/codex-config-flag.md.
+ * Codex calls `-c` deprecated, but nothing else suits its terminal UI yet:
+ * docs/codex-config-flag.md.
  */
 export function buildTaskAgentArgs(
   configuredDef: AgentDef,

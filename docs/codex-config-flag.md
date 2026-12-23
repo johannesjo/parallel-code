@@ -57,6 +57,18 @@ entries, and the MCP server. It works with `codex`, `codex resume`, `codex exec`
 - **`codex app-server` refuses it,** so the hook trust check could not use it.
 - **It doesn't avoid the notice** "Running without the shared background server" either.
 
+### An app server for each terminal
+
+`--remote <address>` connects the terminal UI to a running `codex app-server`. The app could start
+one, create the conversation there with its settings as it does for a chat, and let the terminal join
+with `codex resume <id> --remote <address>`. Tried with 0.167.0 and 0.180.0, it doesn't fit either:
+
+- **`/new` drops the settings.** They belong to the one conversation. In the next one the reasoning
+  level and the app's MCP server are gone; with `-c` they stay.
+- **The terminal can't join before the first message.** A task without a first prompt could not
+  start.
+- **The server has the same gap.** For all its conversations it takes settings by `-c` only.
+
 ### Other ways
 
 These were ruled out from the docs, the help and the source, without trying them:
