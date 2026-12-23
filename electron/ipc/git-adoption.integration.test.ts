@@ -177,7 +177,10 @@ describe('branch adoption against real git', () => {
   it('getWorktreeStatus reports no branch and no base when git cannot read the worktree', async () => {
     const { worktreePath } = makeRepo('unreadable');
     fs.writeFileSync(path.join(worktreePath, 'work.txt'), 'uncommitted\n');
-    fs.writeFileSync(path.join(worktreePath, '.git'), 'gitdir: /nowhere\n');
+    const link = path.join(worktreePath, '.git');
+    // Removed first: git hides this file on Windows, where Node cannot overwrite a hidden one.
+    fs.rmSync(link);
+    fs.writeFileSync(link, 'gitdir: /nowhere\n');
 
     // The Close task dialog tells by these that it could not check for lost work.
     expect(await getWorktreeStatus(worktreePath, 'main', true)).toMatchObject({
