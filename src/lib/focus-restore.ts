@@ -1,4 +1,4 @@
-import { createEffect, onCleanup } from 'solid-js';
+import { createRenderEffect, onCleanup } from 'solid-js';
 import { getDeepActiveElement } from './dom-focus';
 
 /**
@@ -23,7 +23,9 @@ export function createFocusRestore(open: () => boolean): void {
     });
   }
 
-  createEffect(() => {
+  // Before the effects of the same change, one of which may take the focus: they
+  // run in no fixed order, and saved after it there would be nothing to restore.
+  createRenderEffect(() => {
     if (open()) {
       saved = getDeepActiveElement() as HTMLElement | null;
     } else {
