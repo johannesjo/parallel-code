@@ -13,12 +13,13 @@ export function ProjectColorPicker(props: { color: string; onChange: (color: str
         style={{ display: 'flex', gap: '8px', 'flex-wrap': 'wrap' }}
       >
         <For each={PROJECT_COLORS}>
-          {(color) => {
+          {({ name, color }) => {
             const isSelected = () => props.color === color;
             return (
               <button
                 type="button"
-                aria-label={color}
+                title={name}
+                aria-label={name}
                 aria-pressed={isSelected()}
                 onClick={() => props.onChange(color)}
                 style={{

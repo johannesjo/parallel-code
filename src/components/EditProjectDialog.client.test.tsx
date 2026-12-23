@@ -161,6 +161,20 @@ it('switches tabs with the arrow keys and moves focus along', () => {
   expect(selectedTab()).toBe('General');
 });
 
+it('offers the colours by name and marks the chosen one', () => {
+  renderDialog({ color: 'hsl(210, 70%, 75%)' });
+  const colours = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Color"] button'),
+  ];
+  const chosen = () =>
+    colours
+      .filter((button) => button.getAttribute('aria-pressed') === 'true')
+      .map((button) => button.getAttribute('aria-label'));
+  expect(chosen()).toEqual(['Light blue']);
+  colours[0].click();
+  expect(chosen()).toEqual(['Red']);
+});
+
 it('saves the chosen icon and clears it with "No icon"', async () => {
   setStore('projects', [{ id: 'project', name: 'App', path: '/repo', color: 'hsl(0, 70%, 75%)' }]);
   vi.mocked(invoke).mockResolvedValue(undefined);
