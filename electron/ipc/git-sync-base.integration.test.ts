@@ -234,6 +234,117 @@ describe('rebaseTask', () => {
     expectHidden(repo);
   });
 
+  // An agent may have committed its settings by mistake. Git does not write over them as it
+  // replays that commit.
+  it.each([
+    ['as it was then', '', false],
+    ['edited since', 'and more\n', false],
+    ['as it was then, and ignored', '', true],
+    ['edited since, and ignored', 'and more\n', true],
+  ])('leaves a file alone that the task took out of git again (%s)', async (_, more, ignored) => {
+    const { root, child } = fixture({ file: 'result.txt', content: 'task work\n' });
+    commit(child, 'local.env', 'secret\n');
+    git(child, 'rm', '-q', '--cached', 'local.env');
+    if (ignored) {
+      writeFileSync(join(child, '.gitignore'), 'local.env\n');
+      git(child, 'add', '.gitignore');
+    }
+    git(child, 'commit', '-qm', 'take it out again');
+    appendFileSync(join(child, 'local.env'), more);
+    const before = git(child, 'rev-parse', 'HEAD');
+
+    await expect(rebaseTask(child, 'main')).rejects.toThrow('local.env');
+
+    expect(git(child, 'rev-parse', 'HEAD')).toBe(before);
+    expect(git(child, 'status', '--porcelain')).toBe(ignored ? '' : '?? local.env');
+    expect(readFileSync(join(child, 'local.env'), 'utf8')).toBe(`secret\n${more}`);
+    expect(git(root, 'stash', 'list')).toBe('');
+  });
+
+  /**
+   * Expects an update to fail among the files that git writes, and to leave the task as it was, with
+   * changes to its files that look like what git writes: one is gone, as in the base, one is back at
+   * the base's version, and one is out of git and ignored, where the base still has it.
+   */
+  async function expectUndone(
+    { root, child }: { root: string; child: string },
+    update: typeof rebaseTask | typeof mergeBaseIntoTask,
+    message: string,
+  ): Promise<void> {
+    commit(root, 'a-plan.txt', 'the plan\n');
+    commit(root, 'base.txt', 'main moved on again\n');
+    commit(child, 'gone.txt', 'task work\n');
+    commit(child, 'list.txt', 'one\ntwo\n');
+    git(child, 'rm', '-q', '--cached', 'local.env');
+    commit(child, '.gitignore', 'local.env\n');
+    hideSettings(child);
+    rmSync(join(child, 'gone.txt'));
+    writeFileSync(join(child, 'list.txt'), 'one\n');
+    appendFileSync(join(child, 'result.txt'), 'and more\n');
+    writeFileSync(join(child, 'draft.txt'), 'staged\n');
+    git(child, 'add', 'draft.txt');
+    writeFileSync(join(child, 'scratch.txt'), 'untracked\n');
+    const before = [git(child, 'rev-parse', 'HEAD'), git(child, 'status', '--porcelain')];
+
+    await expect(update(child, 'main')).rejects.toThrow(message);
+
+    expect([git(child, 'rev-parse', 'HEAD'), git(child, 'status', '--porcelain')]).toEqual(before);
+    expect(readFileSync(join(child, 'list.txt'), 'utf8')).toBe('one\n');
+    expect(readFileSync(join(child, 'result.txt'), 'utf8')).toBe('task work\nand more\n');
+    expect(readFileSync(join(child, 'local.env'), 'utf8')).toBe('secret\n');
+    expect(git(root, 'stash', 'list')).toBe('');
+    expectHidden({ root, child });
+  }
+
+  /** A task that is up to date with the base, where a file and a folder come from. */
+  async function upToDate(update: typeof rebaseTask | typeof mergeBaseIntoTask) {
+    const repo = fixture({ file: 'result.txt', content: 'task work\n' });
+    mkdirSync(join(repo.root, 'data'));
+    writeFileSync(join(repo.root, 'data/one.txt'), 'one\n');
+    writeFileSync(join(repo.root, 'local.env'), 'secret\n');
+    commit(repo.root, 'list.txt', 'one\n');
+    await update(repo.child, 'main');
+    return repo;
+  }
+
+  // Such as Git LFS without a network.
+  it.each([
+    ['rebase', rebaseTask],
+    ['merge', mergeBaseIntoTask],
+  ])('takes out what a %s had written when a filter fails', async (_, update) => {
+    const repo = await upToDate(update);
+    const { root } = repo;
+    git(root, 'config', 'filter.broken.clean', 'cat');
+    git(root, 'config', 'filter.broken.smudge', 'false');
+    git(root, 'config', 'filter.broken.required', 'true');
+    appendFileSync(join(root, '.git/info/attributes'), 'data.bin filter=broken\n');
+    commit(root, 'data.bin', 'data\n');
+    await expectUndone(repo, update, 'smudge filter broken failed');
+  });
+
+  it.for([['rebase', rebaseTask] as const, ['merge', mergeBaseIntoTask] as const])(
+    'takes out what a %s had written when it may not write a file',
+    async ([, update], ctx) => {
+      const repo = await upToDate(update);
+      const { root, child } = repo;
+      commit(root, 'data/two.txt', 'two\n');
+      chmodSync(join(child, 'data'), 0o555);
+      try {
+        let writable = true;
+        try {
+          writeFileSync(join(child, 'data/probe.txt'), '');
+          rmSync(join(child, 'data/probe.txt'));
+        } catch {
+          writable = false;
+        }
+        ctx.skip(writable, 'this user may write anywhere');
+        await expectUndone(repo, update, 'data/two.txt');
+      } finally {
+        chmodSync(join(child, 'data'), 0o755);
+      }
+    },
+  );
+
   it.each([
     ['rebase', rebaseTask],
     ['merge', mergeBaseIntoTask],

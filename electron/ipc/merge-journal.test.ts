@@ -33,6 +33,7 @@ const progress = {
   other: 'b'.repeat(40),
   prepares: true,
   subject: 'Squashed',
+  untracked: ['.env'],
 };
 const skipped = [{ cwd: root, files: ['settings.json'] }];
 const board = { bytes: Buffer.from('# Board\n').toString('base64'), base: '' };
@@ -100,6 +101,7 @@ describe('merge journal', () => {
     ['something else', '{"version":1,"merges":[{"id":"x"}]}'],
     ['files that are no list', journalOf({ skipped: { cwd: root, files: 'settings.json' } })],
     ['files that are no names', journalOf({ skipped: [{ cwd: root, files: [1] }] })],
+    ['a file that is no name', journalOf({ progress: { ...progress, untracked: [null] } })],
   ])('keeps a file it cannot read, as it may hold the only copy of a board (%s)', (_, text) => {
     fs.mkdirSync(path.dirname(file));
     fs.writeFileSync(file, text);

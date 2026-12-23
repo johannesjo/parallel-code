@@ -27,9 +27,11 @@ import {
   filesWrittenFrom,
   gitDirFile,
   gitDirFiles,
+  gitNames,
   hasOwnCommits,
   headRef,
   hiddenEdits,
+  isFolder,
   isRebasing,
   isStaged,
   keepCommit,
@@ -45,6 +47,18 @@ import { isAncestor, replayOnto } from './sandboxed-git-ops.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
 /**
+ * The files that some commits have or had, and that are in a checkout without being tracked there,
+ * as when a task has taken its settings out of git again.
+ */
+async function untrackedAmong(cwd: string, range: string): Promise<string[]> {
+  const log = ['log', '--no-show-signature', '--format=', '--name-only', '--no-renames', '-z'];
+  const files = new Set(await gitNames(cwd, [...log, range, '--']));
+  if (files.size === 0) return [];
+  for (const file of await gitNames(cwd, ['ls-files', '-z'])) files.delete(file);
+  return [...files].filter((file) => isFolder(path.join(cwd, file)) === false);
+}
+
+/**
  * Notes that git is about to merge `other` into what `cwd` has checked out, or
  * to rebase that onto it.
  */
@@ -58,7 +72,10 @@ export async function noteProgress(
   const args = ['rev-parse', 'HEAD', `${other}^{commit}`, '--symbolic-full-name', 'HEAD'];
   const { stdout } = await exec('git', args, { cwd });
   const [head = '', otherId = '', ref = ''] = stdout.split('\n');
-  noteMerge(merge, { progress: { kind, cwd, ref, head, other: otherId, prepares, subject } });
+  const replays = kind === 'rebase' && !sandboxedWorktreeOf(cwd);
+  const untracked = replays ? await untrackedAmong(cwd, `${otherId}..${head}`) : undefined;
+  const progress = { kind, cwd, ref, head, other: otherId, prepares, subject, untracked };
+  noteMerge(merge, { progress });
 }
 
 /**
@@ -263,11 +280,13 @@ async function takeOut(
   add: (note: string | undefined) => void,
   { conflicted }: Ended,
 ): Promise<void> {
-  const { kind, cwd, ref, head, other, autostash } = progress;
+  const { kind, cwd, ref, head, other, autostash, untracked } = progress;
   const all = await changedFiles(cwd);
   const tree = await treeWritten(cwd, all, () => mergeAgain(merge, progress));
   const differ = new Set(await filesIn(cwd, tree ? [head, tree] : [`${head}...${other}`]));
-  const changed = all.filter((c) => c.unmerged || differ.has(c.file));
+  const changed = all.filter(
+    (c) => c.unmerged || (differ.has(c.file) && !(c.state === '??' && untracked?.includes(c.file))),
+  );
   const edited = await editedFiles(
     cwd,
     changed.filter((c) => !c.submodule && !(conflicted && !tree && isJustWritten(cwd, c))),
@@ -298,14 +317,15 @@ async function takeBack(
   add: (note: string | undefined) => void,
   { crashed, conflicted }: Ended,
 ): Promise<void> {
-  const { cwd, ref, head, other, autostash } = progress;
+  const { cwd, ref, head, other, autostash, untracked } = progress;
   const all = await changedFiles(cwd);
   const picked = await commitToReplay(cwd);
   const tree = picked && (await treeWritten(cwd, all, () => replayAgain(cwd, picked)));
   const range = tree ? ['HEAD', tree] : picked && [`${picked}^`, picked];
   // The first commit of all has none before it.
   const replayed = range ? await filesIn(cwd, range).catch(() => []) : [];
-  const written = new Set([...(await filesIn(cwd, [other, head])), ...replayed]);
+  const mayWrite = [...(await filesIn(cwd, [other, head])), ...replayed];
+  const written = new Set(mayWrite.filter((file) => !untracked?.includes(file)));
   const versions = ['HEAD', head, other, picked, autostash];
   const editedAmong = (changed: readonly ChangedFile[]) =>
     editedFiles(
@@ -351,9 +371,35 @@ async function takeBack(
   }
 }
 
+/**
+ * Takes out what git had written of the base when it ended a rebase itself, as it does where it
+ * cannot write one of the files, for example because a program has it open. `theirs` are the files
+ * with changes in them that git did not make.
+ */
+export async function takeOutBase(
+  { cwd, ref, head, other, untracked = [] }: GitProgress,
+  theirs: readonly string[],
+): Promise<void> {
+  if ((await gitDirFiles(cwd, [REBASE_DIR, 'MERGE_HEAD'])).length > 0) return;
+  if ((await headRef(cwd)) !== ref || (await resolveCommit(cwd, 'HEAD')) !== head) return;
+  const wanted = new Set(await filesIn(cwd, [head, other]));
+  for (const file of [...theirs, ...untracked]) wanted.delete(file);
+  const changed = (await changedFiles(cwd)).filter((c) => !c.submodule && wanted.has(c.file));
+  const files = changed.map(({ file }) => file);
+  const edited = await filesUnlike(cwd, [head, other], files);
+  await restoreFiles(
+    cwd,
+    files.filter((file) => !edited.includes(file)),
+  );
+}
+
 /** Words that a checkout is not as it was. */
 export const notUndone = (cwd: string, err: unknown) =>
   `What Git left unfinished in ${cwd} could not be undone: ${gitErrorText(err)}.`;
+
+/** Whether nothing says so. */
+export const isUndone = (notes: readonly string[]) =>
+  !notes.some((note) => / could not be undone: /.test(note));
 
 /**
  * Settles what was noted last: git was stopped, or refused to finish. Resolves

@@ -48,7 +48,7 @@ import {
   switchToBase,
 } from './merge-checkout.js';
 import { type GitProgress, settleMerge, type UnfinishedMerge } from './merge-journal.js';
-import { noteProgress, settleProgress } from './merge-undo.js';
+import { isUndone, noteProgress, notUndone, settleProgress, takeOutBase } from './merge-undo.js';
 import {
   isAncestor,
   MergeConflictsError,
@@ -918,8 +918,9 @@ function syncWithBase(
       { mainBranch, branch: 'HEAD' },
       failed.conflicts,
     );
+    const undone = isUndone(notes) ? ' and was undone' : '';
     const reason = failed.conflicts.length
-      ? `${label} stopped on conflicts in ${fileList(failed.conflicts)} and was undone; the branch is unchanged.${sources}`
+      ? `${label} stopped on conflicts in ${fileList(failed.conflicts)}${undone}; the branch is unchanged.${sources}`
       : `${label} failed: ${gitErrorText(failed.error)}`;
     throw new Error([reason, ...notes].join(' '));
   });
@@ -1016,9 +1017,13 @@ async function bringBaseIn(
   const before = await autostash();
   // Git does not say so when it could not put back what it had set aside, for example because an
   // agent has changed one of the files again.
-  const putBackLeft = async () => {
+  const leftStashed = async () => {
     const left = await autostash();
-    const note = left && left !== before && (await unstashLeft(worktreePath, left));
+    return left === before ? undefined : left;
+  };
+  const putBackLeft = async () => {
+    const left = await leftStashed();
+    const note = left && (await unstashLeft(worktreePath, left));
     if (note && !notes.includes(note)) notes.push(note);
   };
   const bringIn = sandboxed ? bringInWithoutStash : bringInWithStash;
@@ -1027,6 +1032,14 @@ async function bringBaseIn(
   } catch (error) {
     const { landed, conflicts } = await settle(merge, notes, error);
     if (!landed) {
+      if (merge.progress && operation === 'rebase' && !sandboxed) {
+        // Changes to tracked files are in that stash, or in place again.
+        const lines = porcelain.split('\n').filter(Boolean);
+        const inPlace = (await leftStashed()) ? lines.filter((l) => l.startsWith('??')) : lines;
+        await takeOutBase(merge.progress, statusPaths(inPlace)).catch((err: unknown) =>
+          notes.push(notUndone(worktreePath, err)),
+        );
+      }
       await putBackLeft();
       return { conflicts, error };
     }

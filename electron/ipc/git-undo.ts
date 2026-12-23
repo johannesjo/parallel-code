@@ -249,6 +249,9 @@ export async function restoreFiles(cwd: string, files: readonly string[]): Promi
   const added = names.filter((file) => !submodules.has(file) && !committed.has(file));
   await gitOn(cwd, ['reset', '-q'], [...submodules, ...added]);
   await gitOn(cwd, ['clean', '-fq'], added);
+  // That leaves what is ignored, which in a folder is not git's.
+  const ignored = added.filter((file) => isFolder(path.join(cwd, file)) === false);
+  await gitOn(cwd, ['clean', '-fqx'], ignored);
   // What git has made of a file is empty by now, if that is a folder.
   const free = existing.filter((file) => !isUsedFolder(path.join(cwd, file)));
   await gitOn(cwd, ['checkout', '-q', 'HEAD'], free);
@@ -277,7 +280,7 @@ export async function restoreLeftBehind(
 // --- Stashes ---
 
 /** Whether there is a folder of that name. Undefined when there is nothing, as far as can be seen. */
-function isFolder(file: string): boolean | undefined {
+export function isFolder(file: string): boolean | undefined {
   try {
     return fs.lstatSync(file, { throwIfNoEntry: false })?.isDirectory();
   } catch {

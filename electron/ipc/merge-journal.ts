@@ -21,6 +21,8 @@ export interface GitProgress {
   subject?: string;
   /** The commit with the uncommitted changes git had set aside for it, while it is undone. */
   autostash?: string;
+  /** Files that a rebase may come to, but that git did not track before. It has not written those. */
+  untracked?: string[];
 }
 
 /** Files in a checkout that git is to leave alone for as long as a merge takes; see hidden-edits.ts. */
@@ -101,7 +103,8 @@ function isProgress(value: unknown): value is GitProgress {
     (value.kind === 'merge' || value.kind === 'rebase') &&
     hasStrings(value, ['cwd', 'ref', 'head', 'other']) &&
     typeof value.prepares === 'boolean' &&
-    mayHave(value, 'string', ['subject', 'autostash'])
+    mayHave(value, 'string', ['subject', 'autostash']) &&
+    (value.untracked === undefined || isStringList(value.untracked))
   );
 }
 

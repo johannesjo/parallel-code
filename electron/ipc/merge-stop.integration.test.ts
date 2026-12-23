@@ -263,6 +263,30 @@ describeOnPosix('undoing that fails', () => {
     });
     expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
   });
+
+  it('does not say that a rebase was undone', async () => {
+    const repo = createRepo(base, 'conflict');
+    failing.on = '--abort';
+    await expect(rebaseTask(repo.worktree, 'main')).rejects.toThrow(
+      /^Rebase stopped on conflicts in README\.md; the branch is unchanged\. .* could not be undone: No space left on device\.$/,
+    );
+  });
+});
+
+describeOnPosix('a rebase that fails before it has done anything', () => {
+  afterEach(() => {
+    failing.on = undefined;
+  });
+
+  it('leaves files alone that are like the base’s, as git writes them first', async () => {
+    const repo = createRepo(base, 'rebase');
+    write(repo.worktree, 'README.md', 'hello\n');
+    fs.rmSync(path.join(repo.worktree, 'feature.txt'));
+    const before = snapshot(repo);
+    failing.on = 'rebase';
+    await expect(rebaseTask(repo.worktree, 'main')).rejects.toThrow('No space left on device');
+    expect(snapshot(repo)).toEqual(before);
+  });
 });
 
 const script = (dir: string, name: string, lines: string[]) => {
@@ -347,6 +371,28 @@ describeOnPosix('a conflict', () => {
     expect(message).toContain('stopped on conflicts in art.txt');
     expect(message).not.toContain('meanwhile');
     expect(snapshot(repo)).toEqual(before);
+  });
+
+  // Built files, for example, that someone has added all the same.
+  it.each(actions)('leaves nothing of a file that is ignored: %s', async (_, start) => {
+    const repo = createRepo(base, 'conflict');
+    const { root, worktree, state } = repo;
+    const onBase = path.join(state, 'base');
+    git(root, 'worktree', 'add', '-q', onBase, 'main');
+    for (const [dir, file] of [
+      [onBase, 'built-by-base.js'],
+      [worktree, 'built-by-task.js'],
+    ]) {
+      write(dir, file, 'built\n');
+      git(dir, 'add', file);
+      git(dir, 'commit', '-qm', 'built');
+    }
+    git(root, 'worktree', 'remove', onBase);
+    fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), 'built-*.js\n');
+    const files = () => [root, worktree].map((dir) => fs.readdirSync(dir).sort());
+    const before = [snapshot(repo), files()];
+    await expect(start(repo)).rejects.toThrow('stopped on conflicts in README.md');
+    expect([snapshot(repo), files()]).toEqual(before);
   });
 
   it.each([
