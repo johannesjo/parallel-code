@@ -317,6 +317,35 @@ describe('Codex chat app-server protocol', () => {
     h.chat.stop();
   });
 
+  it('is ready only with its skills: a message that waited for it may start with one', async () => {
+    const h = harness();
+    const shown = () => h.publish.mock.calls.map(([state]) => state as AgentChatState);
+    h.publish.mockImplementation(() => h.publish.mock.lastCall?.splice(0, 1, { ...h.chat.state }));
+    await h.start(
+      'saved',
+      [{ items: [{ type: 'agentMessage', id: 'a', text: 'Earlier' }] }],
+      [{ name: 'review', path: '/skills/review/SKILL.md' }],
+    );
+    // The conversation shows meanwhile.
+    expect(shown()[0]).toMatchObject({ status: 'starting', items: [{ text: 'Earlier' }] });
+    const ready = shown().filter((state) => state.status === 'ready');
+    expect(ready[0]).toMatchObject({ commands: [{ name: 'review' }], models });
+    h.chat.stop();
+  });
+
+  it('stays closed when Codex exits before its models and skills are there', async () => {
+    const h = harness();
+    const started = h.chat.start('/worktree');
+    h.reply({});
+    await Promise.resolve();
+    h.reply({ thread: { id: 'thread-1', turns: [] } });
+    await Promise.resolve();
+    expect(h.messages[h.messages.length - 1]).toMatchObject({ method: 'model/list' });
+    h.proc.emit('exit');
+    await started;
+    expect(h.chat.state.status).toBe('closed');
+  });
+
   it('tracks the latest context window separately from session totals and clears unknown limits', async () => {
     const h = harness();
     await h.start();

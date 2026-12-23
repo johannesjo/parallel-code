@@ -6,14 +6,18 @@ import {
   projectChatRendered,
   projectChatBlocker,
   resetProjectChatSendState,
+  sendToProjectChat,
   sendToProjectChatFromPhone,
   startProjectChatOutbox,
 } from '../store/project-chat-send';
 import { IPC } from '../../electron/ipc/channels';
 import { shouldShowDesktopNotificationForTask } from '../store/desktopNotifications';
+import { switchMainAgentView } from '../store/agent-view';
 import { invoke } from '../lib/ipc';
 import { SUSPENDED_SIGNAL } from '../store/agent-suspend';
 import { holdTaskSuggestion } from '../store/task-suggestions';
+import { clearAgentActivity, markAgentOutput } from '../store/taskStatus';
+import type { ProjectChatOutboxItem } from '../lib/project-chat-outbox';
 import type { Agent, Task } from '../store/types';
 import { ProjectChatTray } from './ProjectChatTray';
 import { AgentChatView } from './AgentChatView';
@@ -80,6 +84,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetProjectChatDecisions();
+  clearAgentActivity('agent-chat');
   vi.useRealTimers();
   vi.clearAllMocks();
   dispose?.();
@@ -168,7 +173,7 @@ function nativeChat(id: string) {
   return store.tasks[taskId];
 }
 
-it('waits for attachments, queued follow-ups and in-flight messages in the native composer', async () => {
+it('waits for attachments in the native composer', async () => {
   const task = nativeChat('codex');
   dispose = render(
     () => (
@@ -193,13 +198,6 @@ it('waits for attachments, queued follow-ups and in-flight messages in the nativ
   expect(button('Docs').disabled).toBe(true);
   expect(projectChatBlocker('proj')).toMatch(/draft/);
   composer.setFiles([]);
-  composer.setQueuePaused(true);
-  composer.setQueue([{ text: 'First', images: [] }]);
-  expect(projectChatBlocker('proj')).toMatch(/draft/);
-  composer.setQueue([]);
-  composer.setSending(true);
-  expect(projectChatBlocker('proj')).toMatch(/draft/);
-  composer.setSending(false);
   await vi.advanceTimersByTimeAsync(6000);
   expect(projectChatBlocker('proj')).toBeNull();
 });
@@ -214,7 +212,7 @@ it('rechecks the draft after fetching memory for the first automatic prompt', as
         release = () => resolve([]);
       }),
   );
-  sendToProjectChatFromPhone('proj', 'Next?');
+  sendToProjectChat('proj', { kind: 'setup' });
   expect(invoke).toHaveBeenCalledWith(IPC.MemoryServed, expect.anything());
   setStore('tasks', task.id, 'promptDraft', 'Still typing');
   release();
@@ -241,7 +239,16 @@ it.each(['claude-code', 'codex'])(
         .map(([, args]) => args);
     try {
       button('Send').click();
-      expect(sendToProjectChatFromPhone('proj', 'Next?').status).toBe('waiting');
+      // The user's own message goes first, past the draft and what waits.
+      expect(sendToProjectChatFromPhone('proj', 'Next?').status).toBe('sending');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent()).toEqual([expect.objectContaining({ action: 'send', text: 'Next?' })]);
+      state({
+        status: 'working',
+        startedAt: 1,
+        items: [{ id: 'u1', kind: 'user', text: 'Next?' }],
+      });
+      state({ status: 'ready' });
       await vi.advanceTimersByTimeAsync(1000);
       setStore('tasks', taskId, 'promptDraft', undefined);
       state({ status: 'starting' });
@@ -253,22 +260,18 @@ it.each(['claude-code', 'codex'])(
       await vi.advanceTimersByTimeAsync(1000);
       state({ requests: [], backgroundTasks: 1 });
       await vi.advanceTimersByTimeAsync(1000);
-      expect(sent()).toEqual([]);
       state({ backgroundTasks: undefined, error: 'API limit' });
       await vi.advanceTimersByTimeAsync(1000);
-      expect(sent()).toEqual([]);
+      expect(sent()).toHaveLength(1);
       state({ error: undefined });
       await vi.advanceTimersByTimeAsync(1000);
-      expect(sent()).toEqual([
-        expect.objectContaining({ action: 'send', text: expect.stringContaining('Triage') }),
-      ]);
-      state({ status: 'working' });
+      expect(sent()[1]).toMatchObject({ action: 'send', text: expect.stringContaining('Triage') });
+      state({ status: 'working', startedAt: 2 });
       await vi.advanceTimersByTimeAsync(2000);
-      expect(sent()).toHaveLength(1);
+      expect(sent()).toHaveLength(2);
       state({ status: 'ready' });
       await vi.advanceTimersByTimeAsync(2000);
-      expect(sent()[1]).toMatchObject({ text: expect.stringContaining('Fix login') });
-      expect(sent()[2]).toMatchObject({ text: 'Next?' });
+      expect(sent()[2]).toMatchObject({ text: expect.stringContaining('Fix login') });
       expect(store.projects[0]?.projectChatOutbox).toBeUndefined();
       state({ status: 'closed' });
       expect(
@@ -279,6 +282,127 @@ it.each(['claude-code', 'codex'])(
     }
   },
 );
+
+const own = (text: string, held?: true): ProjectChatOutboxItem => ({
+  id: text,
+  kind: 'typed',
+  text,
+  ...(held && { held }),
+  createdAt: AT,
+});
+const rows = () =>
+  Array.from(host.querySelectorAll('.project-chat-tray-item > span'), (row) =>
+    row.textContent?.trim(),
+  );
+
+it('keeps what the user types while Project chat works, listed at its message box alone', async () => {
+  const task = nativeChat('claude-code');
+  const working = (status: 'working' | 'ready') =>
+    setStore('agents', 'agent-chat', 'chatState', { status, startedAt: 1 });
+  setStore('projects', 0, { projectChatReports: undefined, memoryInPrompts: false });
+  setStore('tasks', task.id, 'promptDraft', 'Dark mode');
+  working('working');
+  dispose = render(
+    () => (
+      <>
+        <AgentChatView task={store.tasks[task.id]} agentId="agent-chat" active />
+        <ProjectChatTray projectId="proj" />
+      </>
+    ),
+    host,
+  );
+  const stop = startProjectChatOutbox();
+  await vi.advanceTimersByTimeAsync(0);
+  button('Queue message').click();
+  expect(store.tasks[task.id].promptDraft).toBeFalsy();
+  expect(store.projects[0]?.projectChatOutbox?.map((item) => item.kind)).toEqual([
+    'schedule',
+    'typed',
+  ]);
+  expect(host.querySelector('.chat-queue')?.textContent).toContain('Dark mode');
+  expect(rows()).toEqual(['Scheduled: Triage']);
+
+  // Nothing shows a suspended chat's message box.
+  setStore('agents', 'agent-chat', { status: 'exited', signal: SUSPENDED_SIGNAL });
+  const typed = store.projects[0]?.projectChatOutbox ?? [];
+  setStore('projects', 0, 'projectChatOutbox', [...typed, own('!npm test', true)]);
+  expect(rows()).toEqual(['Scheduled: Triage', 'Dark mode', '!npm test']);
+  expect(hasButton('Send !npm test')).toBe(false);
+  setStore('projects', 0, 'projectChatOutbox', typed);
+  setStore('agents', 'agent-chat', { status: 'running', signal: null });
+
+  working('ready');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(invoke).toHaveBeenCalledWith(
+    IPC.AgentChat,
+    expect.objectContaining({ action: 'send', text: 'Dark mode' }),
+  );
+  expect(host.querySelector('.chat-queue')).toBeNull();
+  stop();
+});
+
+it('keeps messages paused after an error in the chat when the user moves to the terminal', async () => {
+  const task = nativeChat('claude-code');
+  setStore('agents', 'agent-chat', 'chatState', { error: 'You’ve hit your usage limit' });
+  setStore('projects', 0, {
+    projectChatReports: undefined,
+    projectChatOutbox: [own('Dark mode'), own('!npm test')],
+  });
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  await switchMainAgentView(task.id, 'agent-chat', 'terminal');
+  expect(store.tasks[task.id].mainAgentView).toBe('terminal');
+  expect(rows()).toEqual(['Dark mode', '!npm test (needs the Chat view)']);
+  expect(hasButton('Send Dark mode')).toBe(true);
+});
+
+it('says why a message did not get through to a terminal, which has no message box to say so', async () => {
+  const task = nativeChat('claude-code');
+  setStore('tasks', task.id, 'mainAgentView', undefined);
+  setStore('agents', 'agent-chat', 'resumed', false);
+  setStore('projects', 0, { projectChatReports: undefined, projectChatOutbox: undefined });
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  markAgentOutput('agent-chat', new TextEncoder().encode('Welcome\r\n❯ '));
+  await vi.advanceTimersByTimeAsync(10_000);
+  vi.mocked(invoke).mockRejectedValue(new Error('The terminal is gone'));
+  expect(projectChatBlocker('proj')).toBeNull();
+  sendToProjectChatFromPhone('proj', 'Dark mode');
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(rows()).toEqual(['From your phone: Dark mode']);
+  expect(host.querySelector('.project-chat-tray-head > span')?.textContent).toBe(
+    'Not sent, trying again: The terminal is gone',
+  );
+});
+
+it('lists the user’s messages above a terminal, to send on or discard once they stopped it', () => {
+  chatAgent('running');
+  setStore('projects', 0, {
+    projectChatReports: undefined,
+    projectChatOutbox: [own('First', true), own('Second', true), own('!npm test', true)],
+  });
+  sendToProjectChatFromPhone('proj', 'Third');
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  const heading = () => host.querySelector('.project-chat-tray-head > span')?.textContent;
+  expect(heading()).toBe('Waiting until you send or remove your paused messages');
+  expect(rows()).toEqual([
+    'First',
+    'Second',
+    '!npm test (needs the Chat view)',
+    'From your phone: Third',
+  ]);
+  expect(hasButton('Send !npm test')).toBe(false);
+  expect(hasButton('Send From your phone: Third')).toBe(false);
+  button('Send First').click();
+  expect(hasButton('Send First')).toBe(false);
+  expect(heading()).toBe('Waiting until you send or remove your paused messages');
+  button('Discard Second').click();
+  // What a terminal cannot take holds up nothing there.
+  expect(heading()).toBe('Waiting until Project chat is idle and its prompt box is empty');
+  expect(store.projects[0]?.projectChatOutbox).toMatchObject([
+    { id: 'First', held: undefined },
+    { id: '!npm test', held: true },
+    { kind: 'phone' },
+  ]);
+});
 
 it('inserts a suggested answer as a draft without sending or replacing other input', () => {
   chatAgent('running');
