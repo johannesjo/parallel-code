@@ -10,10 +10,12 @@ const REST = 400;
 let dispose: () => void;
 /** Tells the layer whether an element is on screen, as the browser would. */
 let reportPresence: (present: boolean) => void;
+let watched: Element | undefined;
 
 beforeEach(() => {
   vi.useFakeTimers();
   reportPresence = () => undefined;
+  watched = undefined;
   vi.stubGlobal(
     'IntersectionObserver',
     class {
@@ -24,7 +26,9 @@ beforeEach(() => {
             this as unknown as IntersectionObserver,
           );
       }
-      observe() {}
+      observe(element: Element) {
+        watched = element;
+      }
       disconnect() {}
     },
   );
@@ -294,6 +298,25 @@ describe('for the pointer', () => {
     point(find('#plain'));
     hover(find('#a'));
     expect(shown()).toBe('Alpha');
+  });
+
+  it('goes with the card that its title button covers, not with the button', () => {
+    mount(() => (
+      <div id="card">
+        <button id="open" title="Open the task" />
+      </div>
+    ));
+    const button = find('#open');
+    Object.defineProperty(button, 'offsetParent', { value: find('#card') });
+    const { getComputedStyle } = window;
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) =>
+      element === button && pseudo === '::after'
+        ? ({ position: 'absolute', inset: '0px' } as CSSStyleDeclaration)
+        : getComputedStyle(element, pseudo),
+    );
+    hover(button);
+    expect(shown()).toBe('Open the task');
+    expect(watched).toBe(find('#card'));
   });
 
   it('stays while a modifier key is held down, to read a shortcut by', () => {

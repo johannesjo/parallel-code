@@ -188,7 +188,7 @@ export function TooltipLayer() {
     const presence = new IntersectionObserver((entries) => {
       if (!entries.at(-1)?.isIntersecting) dismiss();
     });
-    presence.observe(element);
+    presence.observe(hitElement(element));
     const title = new MutationObserver(() => {
       const next = titleOf(element);
       if (next) setText(next);
@@ -278,11 +278,13 @@ function drawIn(box: HTMLElement) {
 }
 
 /** What answers for `element`: a card's title button covers the card with a stretched ::after. */
-function hitBox(element: HTMLElement): Box {
+function hitElement(element: HTMLElement): Element {
   const after = getComputedStyle(element, '::after');
   const stretched = after.position === 'absolute' && after.inset === '0px';
-  return ((stretched && element.offsetParent) || element).getBoundingClientRect();
+  return (stretched && element.offsetParent) || element;
 }
+
+const hitBox = (element: HTMLElement): Box => hitElement(element).getBoundingClientRect();
 
 /** Whether the element already shows all that its title says: its text, with none of it cut off. */
 function repeats(element: HTMLElement, title: string): boolean {
