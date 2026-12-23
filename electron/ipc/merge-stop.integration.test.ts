@@ -34,12 +34,14 @@ import {
   hangingHook,
   hookRuns,
   isAlive,
+  noteAsWritten,
   releaseHook,
   removeHook,
   type Shape,
   snapshot,
   tempFolder,
   type TestRepo,
+  write,
 } from './merge-test-helpers.js';
 
 // Most of these wait for git to start a hook, on machines that may be busy.
@@ -260,39 +262,103 @@ describeOnPosix('undoing that fails', () => {
   });
 });
 
-// Not concurrent, as one of them changes PATH.
-describeOnPosix('someone commits to the base during a squash', () => {
-  const PATH = process.env.PATH;
+const script = (dir: string, name: string, lines: string[]) => {
+  fs.writeFileSync(path.join(dir, name), ['#!/bin/sh', ...lines, ''].join('\n'), { mode: 0o755 });
+  return path.join(dir, name);
+};
+
+const PATH = process.env.PATH;
+
+/** Git before 2.34, which neither merges in memory nor notes what it writes in a conflict. */
+function useOldGit({ state }: TestRepo): void {
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  script(state, 'git', [
+    'case " $* " in',
+    '  *" --write-tree "*) echo "usage: git merge-tree" >&2; exit 129;;',
+    `  *" merge "*|*" rebase "*) "${real}" "$@"; code=$?`,
+    `    rm -f "$("${real}" rev-parse --git-path AUTO_MERGE)"; exit $code;;`,
+    'esac',
+    `exec "${real}" "$@"`,
+  ]);
+  process.env.PATH = `${state}:${PATH}`;
+}
+
+// Neither is concurrent, as both change PATH.
+describeOnPosix('a conflict', () => {
   afterEach(() => {
     process.env.PATH = PATH;
   });
 
-  const script = (dir: string, name: string, lines: string[]) => {
-    fs.writeFileSync(path.join(dir, name), ['#!/bin/sh', ...lines, ''].join('\n'), { mode: 0o755 });
-    return path.join(dir, name);
-  };
+  const actions: [string, (repo: TestRepo) => Promise<unknown>][] = [
+    ['merging', (repo) => merge(repo)],
+    ['squashing', (repo) => merge(repo, true)],
+    ['merging the base in', (repo) => mergeBaseIntoTask(repo.worktree, 'main')],
+    ['rebasing', (repo) => rebaseTask(repo.worktree, 'main')],
+  ];
+
+  it.each(actions)('leaves nothing with a Git that is too old to tell: %s', async (_, start) => {
+    const repo = createRepo(base, 'conflict');
+    const before = snapshot(repo);
+    useOldGit(repo);
+    const { message } = (await start(repo).catch((err: unknown) => err)) as Error;
+    process.env.PATH = PATH;
+    expect(message).toContain('stopped on conflicts in README.md');
+    expect(message).not.toContain('meanwhile');
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it.each([
+    ['the Git that is installed', () => undefined],
+    ['one that is too old to tell', useOldGit],
+  ])('keeps edits to a file that it leaves alone: %s', async (_, use) => {
+    const repo = createRepo(base, 'delete conflict');
+    const before = snapshot(repo);
+    hangingHook(repo, 'post-checkout', { in: repo.root });
+    use(repo);
+    const running = merge(repo, true).catch((err: unknown) => err as Error);
+    await hookRuns(repo);
+    // The task has deleted it, so there is nothing for Git to write.
+    write(repo.root, 'two.txt', 'edited meanwhile\n');
+    releaseHook(repo);
+    const { message } = (await running) as Error;
+    process.env.PATH = PATH;
+    expect(message).toContain('stopped on conflicts in one.txt, two.txt');
+    expect(message).toContain(`Edits made meanwhile to two.txt in ${repo.root} are saved in`);
+    expect(git(repo.root, 'show', 'stash@{0}:two.txt')).toBe('edited meanwhile');
+    git(repo.root, 'stash', 'drop', '-q');
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it('is undone by what this merge wrote, not by what an earlier one did', async () => {
+    const repo = createRepo(base, 'merge commit');
+    noteAsWritten(repo, git(repo.root, 'rev-parse', 'dev^{tree}'));
+    const before = snapshot(repo);
+    hangingFilter(repo, 'feature.txt', repo.root);
+    useOldGit(repo);
+    const ended = await cancelWhileHanging(repo, merge(repo));
+    process.env.PATH = PATH;
+    expect(ended).toEqual(new Error(MERGE_CANCELLED));
+    expect(snapshot(repo)).toEqual(before);
+  });
+});
+
+describeOnPosix('someone commits to the base during a squash', () => {
+  afterEach(() => {
+    process.env.PATH = PATH;
+  });
+
   const COMMIT = [
     'echo mine > mine.txt',
     'git add mine.txt',
     'git -c core.hooksPath=/dev/null commit -qm Mine -- mine.txt',
   ];
 
-  /** Git before 2.38, which cannot merge in memory. */
-  function oldGit({ state }: TestRepo): void {
-    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-    script(state, 'git', [
-      'case " $* " in *" --write-tree "*) echo "usage: git merge-tree" >&2; exit 129;; esac',
-      `exec "${real}" "$@"`,
-    ]);
-    process.env.PATH = `${state}:${PATH}`;
-  }
-
   /** `git log` then says who signed a commit before it comes to the commit. */
   function shownSignatures({ root, state }: TestRepo): void {
     const gpg = script(state, 'gpg', [
       'case " $* " in *" --verify "*) echo "gpg: Good signature from Test" >&2; exit 0;; esac',
       'cat > /dev/null',
-      'echo "[GNUPG:] SIG_CREATED D" >&2',
+      'printf "\\n[GNUPG:] SIG_CREATED D\\n" >&2',
       "printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nZmFrZQ==\\n-----END PGP SIGNATURE-----\\n'",
     ]);
     git(root, 'config', 'gpg.format', 'openpgp');
@@ -304,7 +370,7 @@ describeOnPosix('someone commits to the base during a squash', () => {
 
   it.each<[string, (repo: TestRepo) => void]>([
     ['as Git is here', () => {}],
-    ['a Git that is too old to tell', oldGit],
+    ['a Git that is too old to tell', useOldGit],
     ['a log that shows signatures', shownSignatures],
   ])('does not take their commit for the merge: %s', async (_which, setUp) => {
     const repo = createRepo(base, 'rebase');

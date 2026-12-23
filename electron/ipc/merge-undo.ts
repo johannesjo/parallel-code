@@ -4,6 +4,7 @@
 // hook, stays where it is, or goes to a stash where it builds on what git wrote.
 
 import fs from 'fs';
+import path from 'path';
 import { warn as logWarn } from '../log.js';
 import { fileList } from '../shared/file-list.js';
 import { exec, gitErrorText, MAX_BUFFER } from './git-exec.js';
@@ -11,6 +12,7 @@ import { hasChangesOf, mergeCommits, resolveCommit } from './git-merge-tree.js';
 import {
   abortRebase,
   autostashOf,
+  type ChangedFile,
   changedFiles,
   endOperation,
   filesIn,
@@ -140,15 +142,57 @@ async function treeToWrite(
   return merged.kind === 'unknown' ? undefined : merged.tree;
 }
 
-/** The files git makes of the checkout for the commit that a rebase is replaying, as a tree. */
-async function treeToReplay(cwd: string): Promise<string | undefined> {
+/** The commit that a rebase is replaying. */
+async function commitToReplay(cwd: string): Promise<string | undefined> {
   const last = (await gitDirFile(cwd, `${REBASE_DIR}/done`))?.split('\n').pop() ?? '';
-  const picked = /^(?:pick|fixup|squash) (?:-[cC] )?([0-9a-f]{40,})\b/.exec(last)?.[1];
+  return /^(?:pick|fixup|squash) (?:-[cC] )?([0-9a-f]{40,})\b/.exec(last)?.[1];
+}
+
+/** The files git makes of the checkout for that commit, as a tree. */
+async function treeToReplay(cwd: string, picked: string): Promise<string | undefined> {
   const head = await resolveCommit(cwd, 'HEAD');
-  if (!picked || !head) return undefined;
+  if (!head) return undefined;
   const merged = await mergeCommits(cwd, head, picked, { base: `${picked}^`, ...LIMIT });
   return merged.kind === 'unknown' ? undefined : merged.tree;
 }
+
+/**
+ * The files that git has written, conflicts included, as a tree: since 2.34 it notes that. The
+ * note may be older, and its tree gone, so it counts if what is staged is all in it.
+ */
+async function treeNoted(cwd: string, all: readonly ChangedFile[]): Promise<string | undefined> {
+  const tree = await pseudoRef(cwd, 'AUTO_MERGE');
+  const staged = all.filter(({ state }) => isStaged(state));
+  if (!tree || staged.length === 0) return undefined;
+  const unlike = await filesIn(cwd, ['--cached', tree]).catch(() => undefined);
+  const isIn = ({ unmerged, file }: ChangedFile) => unmerged || !unlike?.includes(file);
+  return unlike && staged.every(isIn) ? tree : undefined;
+}
+
+/** How git ended, unless someone stopped it. */
+interface Ended {
+  /** With the app, so that people may have worked on what it left. */
+  crashed?: boolean;
+  /** By itself, in a conflict, so that nobody had the time to. */
+  conflicted?: boolean;
+}
+
+function hasConflictMarkers(file: string): boolean {
+  try {
+    return /^<{7,} /m.test(fs.readFileSync(file, 'utf8'));
+  } catch {
+    // It is gone, or a folder.
+    return false;
+  }
+}
+
+/**
+ * Whether git has written a file, if it does not note what it writes but has just ended in a
+ * conflict. It begins only with nothing staged, and stages what it merges. A conflict can leave a
+ * file alone, for example where the other side has deleted it, with any edits to it.
+ */
+const isJustWritten = (cwd: string, { file, unmerged, state }: ChangedFile) =>
+  unmerged ? hasConflictMarkers(path.join(cwd, file)) : state[1] === '.';
 
 /** Saves someone's edits to `files` in a stash. */
 async function saveEdits(
@@ -167,17 +211,22 @@ async function takeOut(
   merge: UnfinishedMerge,
   progress: GitProgress,
   add: (note: string | undefined) => void,
+  { conflicted }: Ended,
 ): Promise<void> {
   const { kind, cwd, ref, head, other, autostash } = progress;
-  // Git notes this itself once it has written everything.
-  const recorded = await pseudoRef(cwd, 'AUTO_MERGE');
-  const tree = (await treeToWrite(merge, progress)) ?? recorded;
+  const all = await changedFiles(cwd);
+  const noted = await treeNoted(cwd, all);
+  // Without a conflict, the note may be of edits that git put back when it refused.
+  const isCertain = noted && all.some(({ unmerged }) => unmerged);
+  const tree = isCertain ? noted : ((await treeToWrite(merge, progress)) ?? noted);
   const differ = new Set(await filesIn(cwd, tree ? [head, tree] : [`${head}...${other}`]));
-  const changed = (await changedFiles(cwd)).filter((c) => c.unmerged || differ.has(c.file));
+  const changed = all.filter((c) => c.unmerged || differ.has(c.file));
   const edited = await filesUnlike(
     cwd,
-    [head, other, tree, recorded, autostash],
-    changed.flatMap(({ file, submodule }) => (submodule ? [] : [file])),
+    [head, other, tree, autostash],
+    changed
+      .filter((c) => !c.submodule && !(conflicted && !tree && isJustWritten(cwd, c)))
+      .map(({ file }) => file),
   );
   // The index comes last. Until then git may not have come to a file, so the edits stay in it.
   const isWritten = changed.some(({ state }) => isStaged(state));
@@ -200,22 +249,23 @@ async function takeBack(
   merge: UnfinishedMerge,
   progress: GitProgress,
   add: (note: string | undefined) => void,
-  crashed: boolean,
+  { crashed, conflicted }: Ended,
 ): Promise<void> {
   const { cwd, head, other, autostash } = progress;
-  const tree = await treeToReplay(cwd);
-  const trees = ['HEAD', head, other, tree, await pseudoRef(cwd, 'AUTO_MERGE'), autostash];
-  const written = new Set([
-    ...(await filesIn(cwd, [other, head])),
-    ...(tree ? await filesIn(cwd, ['HEAD', tree]) : []),
-  ]);
-  const changed = (await changedFiles(cwd)).filter(
+  const all = await changedFiles(cwd);
+  const picked = await commitToReplay(cwd);
+  const tree = (await treeNoted(cwd, all)) ?? (picked && (await treeToReplay(cwd, picked)));
+  const range = tree ? ['HEAD', tree] : picked && [`${picked}^`, picked];
+  // The first commit of all has none before it.
+  const replayed = range ? await filesIn(cwd, range).catch(() => []) : [];
+  const written = new Set([...(await filesIn(cwd, [other, head])), ...replayed]);
+  const changed = all.filter(
     ({ state, file, submodule }) => !submodule && (state !== '??' || written.has(file)),
   );
   const edited = await filesUnlike(
     cwd,
-    trees,
-    changed.map(({ file }) => file),
+    ['HEAD', head, other, tree, autostash],
+    changed.filter((c) => !(conflicted && !tree && isJustWritten(cwd, c))).map(({ file }) => file),
   );
   const committed = await hasOwnCommits(cwd);
   if (crashed && (edited.length > 0 || committed))
@@ -255,7 +305,7 @@ export const notUndone = (cwd: string, err: unknown) =>
 export async function settleProgress(
   merge: UnfinishedMerge,
   notes: string[],
-  { crashed = false }: { crashed?: boolean } = {},
+  ended: Ended = {},
 ): Promise<boolean> {
   const { progress } = merge;
   if (!progress || !fs.existsSync(progress.cwd)) return false;
@@ -271,8 +321,8 @@ export async function settleProgress(
     if (!(await isLeftOf(progress))) return landed;
     const noted = await noteAutostash(merge, progress);
     if (landed) add(await endOperation(cwd, kind, ref));
-    else if (await isRebasing(cwd)) await takeBack(merge, noted, add, crashed);
-    else await takeOut(merge, noted, add);
+    else if (await isRebasing(cwd)) await takeBack(merge, noted, add, ended);
+    else await takeOut(merge, noted, add, ended);
   } catch (err) {
     logWarn('git', `could not undo a ${kind}`, { cwd, err: gitErrorText(err) });
     add(notUndone(cwd, err));

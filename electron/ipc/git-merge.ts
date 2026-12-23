@@ -619,8 +619,11 @@ async function settle(
   error: unknown,
 ): Promise<{ landed: boolean; conflicts: string[] }> {
   const cwd = merge.progress?.cwd ?? merge.root;
-  const conflicts = error instanceof MergeConflictsError ? error.files : await conflictedFiles(cwd);
-  return { landed: await settleProgress(merge, notes), conflicts };
+  if (error instanceof MergeConflictsError)
+    return { landed: await settleProgress(merge, notes), conflicts: error.files };
+  const conflicts = await conflictedFiles(cwd);
+  const conflicted = conflicts.length > 0 && !(error instanceof GitStoppedError);
+  return { landed: await settleProgress(merge, notes, { conflicted }), conflicts };
 }
 
 /** Notes the merge as begun. Resolves to the task's commit it takes in. */

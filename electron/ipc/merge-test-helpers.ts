@@ -71,6 +71,8 @@ export function createRepo(base: string, shape: Shape = 'fast-forward'): TestRep
   write(root, 'plan.txt', 'plan\n');
   const pair = shape === 'renames' || shape === 'delete conflict';
   if (pair) for (const file of ['one.txt', 'two.txt']) write(root, file, lines());
+  // Git can merge this one, next to the one that conflicts.
+  if (shape === 'conflict') write(root, 'both.txt', lines());
   git(root, 'add', '.');
   git(root, 'commit', '-qm', 'initial');
   if (shape === 'behind') {
@@ -92,13 +94,17 @@ export function createRepo(base: string, shape: Shape = 'fast-forward'): TestRep
     else git(dir, 'rm', '-q', moved);
   };
   changePair(worktree, ['one.txt', 'two.txt']);
+  if (shape === 'conflict') write(worktree, 'both.txt', lines(5));
   git(worktree, 'add', '.');
   git(worktree, 'commit', '-qm', 'work');
   if (shape === 'behind') {
     git(root, 'reset', '-q', '--hard', 'HEAD~1');
   } else if (shape !== 'fast-forward') {
     write(root, 'base.txt', 'moved on\n');
-    if (shape === 'conflict') write(root, 'README.md', 'hello from the base\n');
+    if (shape === 'conflict') {
+      write(root, 'README.md', 'hello from the base\n');
+      write(root, 'both.txt', lines(25));
+    }
     changePair(root, ['two.txt', 'one.txt']);
     git(root, 'add', '.');
     git(root, 'commit', '-qm', 'base moved on');
@@ -134,6 +140,16 @@ export function withoutChanges({ root, worktree }: TestRepo): void {
   git(root, 'checkout', '-q', 'HEAD', 'notes.txt');
   fs.rmSync(path.join(root, 'scratch.txt'));
   git(worktree, 'checkout', '-q', 'plan.txt');
+}
+
+/**
+ * Leaves `tree` as what git noted to have written last, with the base checked out: to switch to it
+ * would remove that.
+ */
+export function noteAsWritten(repo: TestRepo, tree: string): void {
+  withoutChanges(repo);
+  git(repo.root, 'checkout', '-q', 'main');
+  write(repo.root, path.join('.git', 'AUTO_MERGE'), `${tree}\n`);
 }
 
 /** What git leaves in a git dir while it is in the middle of something. */

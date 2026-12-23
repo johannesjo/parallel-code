@@ -14,6 +14,7 @@ import {
   hangingFilter,
   hangingHook,
   hookRuns,
+  noteAsWritten,
   read,
   releaseHook,
   removeHook,
@@ -128,6 +129,45 @@ describe.skipIf(process.platform === 'win32').concurrent('someone edits files me
     expect(read(path.join(repo.root, edited))).toBe(EDIT);
     if (edited === 'dev.txt') git(repo.root, 'checkout', '-q', 'HEAD', '--', edited);
     else fs.rmSync(path.join(repo.root, edited));
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it('undoes a merge although git has cleaned up what it last noted', async () => {
+    const repo = createRepo(base, 'merge commit');
+    noteAsWritten(repo, '12'.repeat(20));
+    const before = snapshot(repo);
+    hangingFilter(repo, 'feature.txt', repo.root);
+    const edit = () => write(repo.root, 'side.txt', EDIT);
+    expect(await cancelWhileHanging(repo, merge(repo), edit)).toEqual(new Error(MERGE_CANCELLED));
+    expect(read(path.join(repo.root, 'side.txt'))).toBe(EDIT);
+    fs.rmSync(path.join(repo.root, 'side.txt'));
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  // It puts them back then, and notes them as if it had merged them.
+  it.each<[string, (repo: TestRepo) => Promise<unknown>, 'root' | 'worktree', boolean]>([
+    ['squash', squash, 'root', false],
+    ['squash, with the edits staged', squash, 'root', true],
+    ['rebase', rebaseOnBase, 'worktree', false],
+  ])('keeps edits over which git refuses to %s', async (_what, start, where, staged) => {
+    const repo = createRepo(base, 'conflict');
+    const before = snapshot(repo);
+    const dir = repo[where];
+    hangingHook(repo, 'post-checkout', { in: dir });
+    const running = start(repo).catch((err: unknown) => err as Error);
+    await hookRuns(repo);
+    write(dir, 'both.txt', EDIT);
+    if (staged) git(dir, 'add', 'both.txt');
+    releaseHook(repo);
+    const { message } = (await running) as Error;
+    expect(message).toMatch(/would be overwritten by (merge|rebase)/);
+    if (savedIn(message, 'both.txt', dir)) {
+      expect(`${git(dir, 'show', 'stash@{0}:both.txt')}\n`).toBe(EDIT);
+      git(dir, 'stash', 'drop', '-q');
+    } else {
+      expect(read(path.join(dir, 'both.txt'))).toBe(EDIT);
+      git(dir, 'checkout', '-q', 'HEAD', '--', 'both.txt');
+    }
     expect(snapshot(repo)).toEqual(before);
   });
 
