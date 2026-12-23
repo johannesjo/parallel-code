@@ -8,6 +8,7 @@ import {
   workspaceView,
   type WorkspaceView,
 } from '../store/store';
+import { useFocusRegistration } from '../lib/focus-registration';
 import { mod } from '../lib/platform';
 import { sidebarOpen } from '../store/project-pages';
 import { openVisualizationsStopped, toggleVisualizations } from '../store/visualizations';
@@ -117,6 +118,9 @@ function WorkspaceViewToggle() {
 }
 
 export function WorkspaceControls() {
+  let sidebarButton: HTMLButtonElement | undefined;
+  useFocusRegistration('sidebar-button', () => sidebarButton?.focus());
+
   return (
     <div
       class="workspace-controls"
@@ -125,6 +129,9 @@ export function WorkspaceControls() {
       onDblClick={(event) => event.stopPropagation()}
     >
       <IconButton
+        ref={(el) => {
+          sidebarButton = el;
+        }}
         icon={
           <ChevronLeftAltIcon style={{ transform: sidebarOpen() ? undefined : 'rotate(180deg)' }} />
         }

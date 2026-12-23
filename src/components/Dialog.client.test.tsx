@@ -8,6 +8,7 @@ import {
   closeShownDialogs,
   useDialogHold,
 } from '../lib/dialog-stack';
+import { onKeyboardLost } from '../lib/focus-restore';
 import { Dialog } from './Dialog';
 
 const disposers: (() => void)[] = [];
@@ -444,6 +445,37 @@ describe('Dialog initial focus', () => {
       ),
     );
   }
+
+  it('lets the app place the keyboard when the element that had it is gone', async () => {
+    const lost = vi.fn();
+    onKeyboardLost(lost);
+    const opener = document.body.appendChild(document.createElement('button'));
+    opener.focus();
+    const [open, setOpen] = createSignal(true);
+    const host = document.body.appendChild(document.createElement('div'));
+    disposers.push(
+      render(
+        () => (
+          <Dialog open={open()} onClose={vi.fn()}>
+            {null}
+          </Dialog>
+        ),
+        host,
+      ),
+    );
+    await nextFrame();
+    setOpen(false);
+    await nextFrame();
+    expect(document.activeElement).toBe(opener);
+    expect(lost).not.toHaveBeenCalled();
+
+    setOpen(true);
+    await nextFrame();
+    opener.remove();
+    setOpen(false);
+    await nextFrame();
+    expect(lost).toHaveBeenCalledOnce();
+  });
 
   it('moves focus off the element behind the dialog, so typing cannot reach it', async () => {
     mountWithTerminalFocused(() => <button aria-label="ok" />);

@@ -122,6 +122,7 @@ import {
   applyTaskMcpLaunchResult,
   markTaskMcpError,
   getProject,
+  placeLostKeyboard,
   triggerAction,
 } from './store/store';
 import { toggleGitHubIssues } from './store/github-issues-target';
@@ -133,6 +134,7 @@ import { isGitHubUrl } from './lib/github-url';
 import { isClaudeSessionUrl } from './lib/claude-session-url';
 import { withLinkScheme } from './lib/dropped-link';
 import { getDeepActiveElement } from './lib/dom-focus';
+import { onKeyboardLost } from './lib/focus-restore';
 import { HoldToQuit } from './components/HoldToQuit';
 import type { PersistedWindowState } from './store/types';
 import {
@@ -435,6 +437,7 @@ function App() {
   });
 
   followWindowWidth();
+  onKeyboardLost(placeLostKeyboard);
 
   // Sync theme to <html> so Portal content (dialogs, tooltips) inherits CSS variables.
   // data-look always holds the base preset so structural rules (islands, workbench, etc.)

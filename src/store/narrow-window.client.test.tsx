@@ -2,6 +2,7 @@
 import { createRoot } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setStore, store } from './core';
+import { popDialog, pushDialog } from '../lib/dialog-stack';
 import { followWindowWidth } from './narrow-window';
 import { sidebarOpen, sidebarShown } from './project-pages';
 import { resizeWindow } from './test-helpers';
@@ -63,6 +64,24 @@ describe('the sidebar in a narrow window', () => {
     resizeWindow({ width: WIDE });
     expect(sidebarShown()).toBe(true);
     resizeWindow({ width: NARROW });
+    expect(sidebarShown()).toBe(false);
+  });
+
+  // The sidebar holds dialogs of its own: a project's settings, a removal, an import.
+  it('waits for an open dialog to close before it hides', () => {
+    pushDialog('project-settings');
+    resizeWindow({ width: NARROW });
+    expect(sidebarShown()).toBe(true);
+    popDialog('project-settings');
+    expect(sidebarShown()).toBe(false);
+    expect(store.sidebarVisible).toBe(true);
+  });
+
+  it('does not come up behind a dialog opened in a narrow window', () => {
+    resizeWindow({ width: NARROW });
+    pushDialog('settings');
+    expect(sidebarShown()).toBe(false);
+    popDialog('settings');
     expect(sidebarShown()).toBe(false);
   });
 

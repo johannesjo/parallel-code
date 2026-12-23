@@ -25,7 +25,8 @@ const core = vi.hoisted(() => ({
 }));
 let mockOsIsDark: boolean;
 
-vi.mock('solid-js', () => ({
+vi.mock('solid-js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('solid-js')>()),
   batch: (fn: () => void) => fn(),
 }));
 

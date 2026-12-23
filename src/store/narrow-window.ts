@@ -1,6 +1,6 @@
 import { createEffect } from 'solid-js';
-import { windowIsNarrow } from '../lib/window-size';
 import { setStore } from './core';
+import { sidebarLacksRoom } from './project-pages';
 
 /**
  * Follows the window over the width the sidebar needs; App calls it once. A
@@ -10,6 +10,6 @@ import { setStore } from './core';
  */
 export function followWindowWidth(): void {
   createEffect(() => {
-    if (!windowIsNarrow()) setStore('sidebarInNarrowWindow', false);
+    if (!sidebarLacksRoom()) setStore('sidebarInNarrowWindow', false);
   });
 }

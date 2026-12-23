@@ -129,6 +129,7 @@ export {
   focusSidebar,
   unfocusSidebar,
   leaveSidebar,
+  placeLostKeyboard,
   clearSidebarRow,
   unfocusPlaceholder,
   focusBoardSidePanel,

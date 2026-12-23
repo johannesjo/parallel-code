@@ -1,5 +1,6 @@
-import { batch } from 'solid-js';
+import { batch, createMemo, createRoot } from 'solid-js';
 import { isDocumentAgentTaskId } from '../documents/task-id';
+import { topDialog } from '../lib/dialog-stack';
 import { withViewTransition, withoutViewTransition } from '../lib/viewTransition';
 import { windowIsNarrow } from '../lib/window-size';
 import { store, setStore } from './core';
@@ -74,9 +75,21 @@ export function documentFocused(): boolean {
   );
 }
 
+/**
+ * Whether the window is too narrow for the sidebar. One that gets narrow under a dialog counts
+ * once the dialog is closed: the sidebar may hold it, and would take what is typed in it along.
+ */
+export const sidebarLacksRoom = createRoot(() => {
+  const lacksRoom = createMemo<boolean>(
+    (lacked) => windowIsNarrow() && (lacked || topDialog() === null),
+    false,
+  );
+  return lacksRoom;
+});
+
 /** Whether the sidebar is switched on: a narrow window hides it until the user opens it there. */
 export function sidebarOpen(): boolean {
-  return windowIsNarrow() ? store.sidebarInNarrowWindow : store.sidebarVisible;
+  return sidebarLacksRoom() ? store.sidebarInNarrowWindow : store.sidebarVisible;
 }
 
 /** Whether the sidebar is on screen: a focused document hides it without changing the setting. */

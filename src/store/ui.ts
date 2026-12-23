@@ -3,11 +3,16 @@ import { batch } from 'solid-js';
 import { produce, reconcile } from 'solid-js/store';
 import { store, setStore } from './core';
 import { setActiveTask } from './navigation';
-import { setTaskFocusedPanel } from './focused-panel';
-import { closeBoard, closeProjectPages, projectPageOpen } from './project-pages';
+import { setTaskFocusedPanel, triggerFocus } from './focused-panel';
+import {
+  closeBoard,
+  closeProjectPages,
+  projectPageOpen,
+  sidebarLacksRoom,
+  sidebarOpen,
+} from './project-pages';
 import type { LookPreset, AppearanceMode } from '../lib/look';
 import { osIsDark } from '../lib/os-appearance';
-import { windowIsNarrow } from '../lib/window-size';
 import type { CustomTheme } from '../lib/custom-theme';
 import { themeToCss } from '../lib/custom-theme';
 import type { ReviewModelSettings } from '../lib/task-review';
@@ -90,8 +95,12 @@ export function setTaskViewportVisibility(entries: Record<string, TaskViewportVi
 
 /** A narrow window has a choice of its own, so it never changes the one for a wide window. */
 export function toggleSidebar(): void {
-  if (windowIsNarrow()) setStore('sidebarInNarrowWindow', !store.sidebarInNarrowWindow);
+  const hadKeyboard = store.sidebarFocused || !!document.activeElement?.closest('.sidebar-shell');
+  if (sidebarLacksRoom()) setStore('sidebarInNarrowWindow', !store.sidebarInNarrowWindow);
   else setStore('sidebarVisible', !store.sidebarVisible);
+  // On its button in the title bar, the shortcut that hid it works again. A text field or a
+  // terminal would keep those keys.
+  if (hadKeyboard && !sidebarOpen()) triggerFocus('sidebar-button');
 }
 
 export function setTerminalFont(terminalFont: string): void {

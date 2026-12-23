@@ -1,6 +1,13 @@
 import { createRenderEffect, onCleanup } from 'solid-js';
 import { getDeepActiveElement } from './dom-focus';
 
+let placeKeyboard: (() => void) | undefined;
+
+/** Sets what takes the keyboard when the element that had it is gone; App does so once. */
+export function onKeyboardLost(place: () => void): void {
+  placeKeyboard = place;
+}
+
 /**
  * Saves the currently focused element when `open` becomes true,
  * and restores focus to it when `open` becomes false or the
@@ -20,6 +27,7 @@ export function createFocusRestore(open: () => boolean): void {
       const current = getDeepActiveElement();
       if (current && current !== document.body) return;
       if (el.isConnected) el.focus();
+      else placeKeyboard?.();
     });
   }
 

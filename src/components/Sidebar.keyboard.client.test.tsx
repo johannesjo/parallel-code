@@ -16,6 +16,7 @@ import {
 import { resizeWindow } from '../store/test-helpers';
 import type { Task } from '../store/types';
 import { Sidebar } from './Sidebar';
+import { WorkspaceControls } from './WorkspaceControls';
 
 vi.mock('../lib/ipc', () => ({
   invoke: vi.fn(() => Promise.resolve(undefined)),
@@ -320,16 +321,32 @@ describe('the keyboard in a sidebar that hides', () => {
     setStore({ sidebarVisible: true, boardView: false });
   });
 
-  it.each([
-    ['by itself in a narrow window', narrow],
-    ['by the user', toggleSidebar],
-  ])('goes on to the current task: %s', async (_how, hide) => {
+  it('goes on to the current task when a narrow window hides it', async () => {
     list().focus();
-    hide();
+    narrow();
     await settled();
     expect(document.querySelector('.sidebar-panel')).toBeNull();
     expect(store.sidebarFocused).toBe(false);
     expect(taken).toEqual(['two:notes']);
+  });
+
+  // From a task's text field or terminal, the shortcut that hid the sidebar would not show it.
+  it.each([
+    ['the list', list],
+    ['another control', groupToggle],
+  ])('goes to the button that shows it again when the user hides it from %s', async (_from, at) => {
+    const titleBar = document.body.appendChild(document.createElement('div'));
+    const disposeControls = render(() => <WorkspaceControls />, titleBar);
+    try {
+      at().focus();
+      toggleSidebar();
+      await settled();
+      expect(document.querySelector('.sidebar-panel')).toBeNull();
+      expect(document.activeElement?.getAttribute('aria-label')).toContain('Show sidebar');
+      expect(taken).toEqual([]);
+    } finally {
+      disposeControls();
+    }
   });
 
   it('goes on to the board that covers the tasks', async () => {
