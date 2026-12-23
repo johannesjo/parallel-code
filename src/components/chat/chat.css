@@ -281,13 +281,14 @@
 /* Code sits a step below the panel while bubbles sit a step above, so the two
    never read as the same surface. Lightness is shifted rather than mixed with
    black so light looks get a soft grey, not a dark slab; the floor keeps it
-   visible on a pure black panel (midnight). Gated because an unsupported value
-   containing var() computes to no background at all on older phone browsers
-   instead of falling back to the shared code-block rule. */
-@supports (color: oklch(from red l c h)) {
+   visible on a pure black panel (midnight). Not oklch: Chrome takes the hue of a
+   colour this dark for missing, which turns the block red. Gated because an
+   unsupported value containing var() computes to no background at all on older
+   phone browsers instead of falling back to the shared code-block rule. */
+@supports (color: oklab(from red l a b)) {
   .chat-ui .chat-markdown.plan-markdown pre {
-    background: oklch(
-      from var(--chat-bg, var(--task-panel-bg, var(--bg-elevated))) max(l - 0.04, 0.12) c h
+    background: oklab(
+      from var(--chat-bg, var(--task-panel-bg, var(--bg-elevated))) max(l - 0.04, 0.12) a b
     );
   }
 }
