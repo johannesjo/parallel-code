@@ -189,7 +189,7 @@ export async function returnFromBase(
   const differ = new Set(await filesIn(cwd, [other, head]));
   const changed = await changedFiles(cwd);
   // As late as possible: someone may be at work on them.
-  const gits = autostash ? await filesApplied(cwd, autostash) : new Set();
+  const gits = autostash ? (await filesApplied(cwd, autostash)).same : new Set();
   const inTheWay = (file: string) => differ.has(file) && !untracked?.includes(file);
   const files = changed
     .filter(({ file, state }) => state !== '??' || gits.has(file) || inTheWay(file))

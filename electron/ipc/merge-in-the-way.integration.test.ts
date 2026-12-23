@@ -1,6 +1,7 @@
 // Integration test against real git: something else takes the place of a file or a folder that git
 // has to write, before a merge or while it runs. Whatever becomes of the merge, that must not go.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { archive, electronPath, printedInElectron } from './electron-test-helpers.js';
@@ -63,20 +64,21 @@ const squash = ({ root, worktree }: Repo) =>
 const mergeBase = ({ worktree }: Repo) => mergeBaseIntoTask(worktree, 'main');
 const rebase = ({ worktree }: Repo) => rebaseTask(worktree, 'main');
 
-/** Has git refuse to go on, after `lines` of shell in the checkout it is at. */
-function refuse({ root }: Repo, hook: string, lines: readonly string[] = []): void {
-  const file = path.join(root, '.git', 'hooks', hook);
-  fs.writeFileSync(file, ['#!/bin/sh', ...lines, 'exit 1', ''].join('\n'), { mode: 0o755 });
+/** Has git run `lines` of shell in the checkout it is at. */
+function hook({ root }: Repo, name: string, lines: readonly string[]): void {
+  const file = path.join(root, '.git', 'hooks', name);
+  fs.writeFileSync(file, ['#!/bin/sh', ...lines, ''].join('\n'), { mode: 0o755 });
 }
 
-/** The contents of a file in a checkout, or else in the stash that a message names. */
-function kept(dir: string, file: string, message: string): string | undefined {
-  const there = read(path.join(dir, file));
-  if (there !== undefined) return there;
-  const [, name] = /are saved in the stash “([^”]+)”/.exec(message) ?? [];
+/** What a file holds, or a link leads to, in the stashes that a message names. */
+function stashed(dir: string, file: string, message: string): string[] {
+  const names = [...message.matchAll(/are saved in the stash “([^”]+)”/g)].map(([, name]) => name);
   const stashes = git(dir, 'stash', 'list', '--format=%H %gs').split('\n');
-  const stash = stashes.find((line) => name && line.endsWith(name))?.split(' ')[0];
-  return stash && `${git(dir, 'show', `${stash}:${file}`)}\n`;
+  const named = stashes.filter((line) => names.some((name) => line.endsWith(name)));
+  return named.map((line) => {
+    const args = ['show', `${line.split(' ')[0]}:${file}`];
+    return spawnSync('git', args, { cwd: dir, encoding: 'utf8' }).stdout;
+  });
 }
 
 describe.concurrent('while git waits for a hook', () => {
@@ -98,22 +100,63 @@ describe.concurrent('while git waits for a hook', () => {
     ['merging the base in', 'pre-merge-commit', others, changes, 'worktree', mergeBase],
     ['rebasing, on the base', 'post-checkout', others, changes, 'worktree', rebase],
     ['rebasing, at a commit', 'prepare-commit-msg', changes, others, 'worktree', rebase],
-  ])('%s', async (_when, hook, work, news, where, start) => {
+  ])('%s', async (_when, name, work, news, where, start) => {
     const repo = createRepo(files, work, news);
     const dir = repo[where];
     put(dir, { 'notes.txt': 'my notes\n' });
     const state = () => [
       git(dir, 'rev-parse', '--symbolic-full-name', 'HEAD'),
       git(dir, 'rev-parse', 'HEAD'),
-      // Git leaves a copy of a file beside a folder that it could not put there.
-      git(dir, 'status', '--porcelain', '-uall', '--', '.', ':!*~Updated upstream'),
+      git(dir, 'status', '--porcelain', '-uall'),
     ];
     const before = state();
-    refuse(repo, hook, REPLACE);
+    hook(repo, name, [...REPLACE, 'exit 1']);
     const { message } = (await start(repo).catch((err: unknown) => err)) as Error;
-    for (const file of WORK) expect(kept(dir, file, message), message).toBe(`my ${file}\n`);
+    for (const file of WORK) {
+      const kept = [read(path.join(dir, file)), ...stashed(dir, file, message)];
+      expect(kept, message).toContain(`my ${file}\n`);
+    }
     expect(state()).toEqual(before);
     expect(read(path.join(dir, 'notes.txt'))).toBe('my notes\n');
+  });
+});
+
+// Git writes over a link as it puts changes back, even over one that leads to the same files.
+const describeOnPosix = describe.skipIf(process.platform === 'win32');
+
+describeOnPosix.concurrent('a link that takes the place of a folder while git waits', () => {
+  const files = { 'docs/a.txt': 'a\n', 'docs/b.txt': 'b\n' };
+  const work = { 'work.txt': 'work\n' };
+  const others = { 'other.txt': 'other\n' };
+  const LINK = ['mv docs moved', 'ln -s moved docs'];
+
+  it.each<[string, string, Files, keyof Repo, (repo: Repo) => Promise<unknown>]>([
+    ['squashing', 'commit-msg', { 'docs/a.txt': 'changed\n' }, 'root', squash],
+    ['squashing something else', 'commit-msg', work, 'root', squash],
+    ['merging the base in', 'pre-merge-commit', work, 'worktree', mergeBase],
+    ['rebasing', 'prepare-commit-msg', work, 'worktree', rebase],
+  ])('stays, or is in a stash, when git then fails: %s', async (_what, name, own, where, start) => {
+    const repo = createRepo(files, own, others);
+    const dir = repo[where];
+    put(dir, { 'docs/b.txt': 'my b\n' });
+    hook(repo, name, [...LINK, 'exit 1']);
+    const { message } = (await start(repo).catch((err: unknown) => err)) as Error;
+    const isThere = fs.lstatSync(path.join(dir, 'docs')).isSymbolicLink();
+    if (!isThere) expect(stashed(dir, 'docs', message), message).toContain('moved');
+    // They were set aside when it was moved.
+    const edits = [read(path.join(dir, 'docs/b.txt')), ...stashed(dir, 'docs/b.txt', message)];
+    expect(edits, message).toContain('my b\n');
+  });
+
+  it('stays when the merge lands, with the changes that were set aside in a stash', async () => {
+    const repo = createRepo(files, work, others);
+    const { root } = repo;
+    put(root, { 'docs/b.txt': 'my b\n' });
+    hook(repo, 'post-merge', LINK);
+    const { warning = '' } = (await squash(repo)) as { warning?: string };
+    expect(warning).toContain(`Your uncommitted changes in ${root} could not be put back`);
+    expect(fs.readlinkSync(path.join(root, 'docs'))).toBe('moved');
+    expect(stashed(root, 'docs/b.txt', warning)).toEqual(['my b\n']);
   });
 });
 
@@ -172,7 +215,7 @@ describe('in Electron, whose own fs takes an archive for a folder', () => {
     const work = { 'app.asar': archive('2+2;'), 'new.asar': archive('3+3;') };
     const repo = createRepo({ 'app.asar': archive() }, work, { 'other.txt': 'other\n' });
     const { root, worktree } = repo;
-    refuse(repo, 'commit-msg');
+    hook(repo, 'commit-msg', ['exit 1']);
     const [project, folder] = [root, worktree].map((dir) => JSON.stringify(dir));
     const code = `import { mergeTask } from './git.js';
       mergeTask(${project}, '${BRANCH}', true, 'Squash', false, 'main', ${folder}, undefined, true)

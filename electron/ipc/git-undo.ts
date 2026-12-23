@@ -27,8 +27,12 @@ const quietGit = (cwd: string, args: readonly string[], env?: NodeJS.ProcessEnv)
   runGit([...NO_HOOKS, ...PLAIN_CONFLICTS, ...args], { cwd, env, maxBuffer });
 
 /** The NUL-separated names a git command prints. */
-export async function gitNames(cwd: string, args: string[]): Promise<string[]> {
-  const { stdout } = await exec('git', args, { cwd, maxBuffer });
+export async function gitNames(
+  cwd: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv,
+): Promise<string[]> {
+  const { stdout } = await exec('git', args, { cwd, env, maxBuffer });
   return stdout.split('\0').filter(Boolean);
 }
 
@@ -227,12 +231,20 @@ export async function filesWrittenFrom(
 
 /** What git before 2.35 adds to the name of a file from a stash if another one is in its place. */
 const BESIDE = '~Stashed changes';
+/** What it adds to that of ours where the stash has a folder instead. */
+const OURS_BESIDE = '~Updated upstream';
 
-/**
- * The files of a checkout that are byte for byte as git writes them, with any conflict markers,
- * when it applies a stash to the commit there.
- */
-export function filesApplied(cwd: string, sha: string): Promise<Set<string>> {
+/** What git does with the files of a checkout when it applies a stash to the commit there. */
+interface Applied {
+  /** All that it writes. It leaves the others alone, even where they conflict with the stash. */
+  written: ReadonlySet<string>;
+  /** Those that are byte for byte as it writes them, with any conflict markers. */
+  same: ReadonlySet<string>;
+  /** Those that it calls a conflict, which may have another name than in the stash. */
+  conflicts: ReadonlySet<string>;
+}
+
+export function filesApplied(cwd: string, sha: string): Promise<Applied> {
   return withOwnIndex(async (env, dir) => {
     const copies = path.join(dir, 'files');
     await fs.promises.mkdir(copies);
@@ -241,14 +253,18 @@ export function filesApplied(cwd: string, sha: string): Promise<Set<string>> {
     const at = { ...env, GIT_WORK_TREE: copies };
     await quietGit(cwd, ['stash', 'apply', '-q', sha], at).catch(() => undefined);
     const entries = await fs.promises.readdir(copies, { recursive: true, withFileTypes: true });
-    const applied = new Set<string>();
+    const written = new Set<string>();
+    const same = new Set<string>();
     for (const entry of entries.filter((e) => !e.isDirectory())) {
       const copy = path.join(entry.parentPath, entry.name);
       const file = path.relative(copies, copy).split(path.sep).join('/');
+      written.add(file);
       for (const name of [file, `${file}${BESIDE}`])
-        if (await areSame(path.join(cwd, name), copy)) applied.add(name);
+        if (await areSame(path.join(cwd, name), copy)) same.add(name);
     }
-    return applied;
+    const unmerged = await gitNames(cwd, ['ls-files', '--unmerged', '-z'], env);
+    const conflicts = new Set(unmerged.map((entry) => entry.slice(entry.indexOf('\t') + 1)));
+    return { written, same, conflicts };
   });
 }
 
@@ -533,7 +549,6 @@ export async function flagFiles(
 
 /** What is a file now, or a link, where there was a folder that `file` was in. */
 function inPlaceOfFolder(cwd: string, file: string): string | undefined {
-  if (isFolder(path.join(cwd, file)) !== undefined) return undefined;
   return parentsOf(file).find((name) => isFolder(path.join(cwd, name)) === false);
 }
 
@@ -693,26 +708,36 @@ export async function stashFiles(
 }
 
 /**
- * Ends conflicts with the stash `sha` for what was there before. That is not always what is
- * committed: git also applies a stash to a file with staged changes, which are kept but no longer
- * staged then.
+ * Ends conflicts with a stash that git has `applied` for what was there before, and takes out what
+ * else it has written, which are files in `own`. What was there is not always what is committed:
+ * git also applies a stash to a file with staged changes, which are kept but no longer staged then.
  */
 async function keepOurs(
   cwd: string,
-  sha: string,
+  { written, same }: Applied,
   conflicts: readonly ChangedFile[],
+  own: readonly string[],
 ): Promise<void> {
   const ours = conflicts.filter((c) => c.hasOurs && !c.submodule).map(({ file }) => file);
-  await gitOn(cwd, ['checkout', '-q', '--ours'], ours);
-  await gitOn(cwd, ['reset', '-q'], ours);
-  const others = conflicts.map(({ file }) => file).filter((file) => !ours.includes(file));
-  if (others.length === 0) return;
-  // With its own version beside it, a file is not git's.
-  const gits = await filesApplied(cwd, sha);
-  const kept = others.filter((file) => gits.has(`${file}${BESIDE}`));
-  await gitOn(cwd, ['reset', '-q'], kept);
-  const written = others.filter((file) => !kept.includes(file));
-  await restoreFiles(cwd, [...written, ...kept.map((file) => `${file}${BESIDE}`)]);
+  // The others may have edits, which git has not written over either.
+  const mixed = ours.filter((file) => written.has(file));
+  await gitOn(cwd, ['checkout', '-q', '--ours'], mixed);
+  // Edited since, or with git's version beside it, a file is not git's.
+  const isEdited = (file: string) => !same.has(file) && isFolder(path.join(cwd, file)) === false;
+  const names = [...conflicts.map(({ file }) => file), ...own];
+  const kept = new Set([
+    ...ours,
+    ...names.filter((file) => isEdited(file) || same.has(`${file}${BESIDE}`)),
+  ]);
+  await gitOn(cwd, ['reset', '-q'], [...kept]);
+  const copies = [...same].filter((file) => file.endsWith(OURS_BESIDE));
+  await restoreFiles(cwd, [
+    ...names.filter((file) => !kept.has(file)),
+    ...[...same].filter((file) => file.endsWith(BESIDE)),
+    ...copies,
+    // By its own name, git has put a folder there, and may have taken it out of the index.
+    ...copies.map((file) => file.slice(0, -OURS_BESIDE.length)),
+  ]);
 }
 
 /**
@@ -755,6 +780,11 @@ async function applyStash(
   // Git would unstage them first, and then fail.
   if (staged && before.some(({ state }) => isStaged(state)))
     throw new Error('other changes are staged there');
+  // Git would write over a link without a word, unless it knows a file by that name.
+  const known = new Set(files);
+  const inPlace = files.map((file) => inPlaceOfFolder(cwd, file));
+  const link = inPlace.find((name) => name !== undefined && !known.has(name));
+  if (link) throw new Error(`${link} is not a folder there any more`);
   try {
     await quietGit(cwd, ['stash', 'apply', ...(staged ? ['--index'] : []), sha]);
   } catch (err) {
@@ -762,12 +792,9 @@ async function applyStash(
     const theirs = new Set(before.map(({ file }) => file));
     const own = files.filter((file) => !theirs.has(file));
     // Git does not begin where there are any.
-    if (conflicts.length > 0 && !before.some((c) => c.unmerged)) {
-      await keepOurs(cwd, sha, conflicts);
-      await restoreFiles(cwd, own);
-    } else {
-      await restoreLeftBehind(cwd, versions, own, cutOff(err));
-    }
+    if (conflicts.length > 0 && !before.some((c) => c.unmerged))
+      await keepOurs(cwd, await filesApplied(cwd, sha), conflicts, own);
+    else await restoreLeftBehind(cwd, versions, own, cutOff(err));
     throw err;
   }
   await writeLeftOut(cwd, sha, files);
@@ -843,8 +870,11 @@ export async function unstashLeft(cwd: string, sha: string): Promise<string | un
   try {
     const files = await filesOfStash(cwd, sha);
     const conflicts = (await changedFiles(cwd)).filter((c) => c.unmerged);
+    const applied = conflicts.length > 0 ? await filesApplied(cwd, sha) : undefined;
+    const isGits = (file: string) => files.includes(file) || applied?.conflicts.has(file);
     // Otherwise they are someone's, and git has not begun.
-    if (conflicts.some(({ file }) => files.includes(file))) await keepOurs(cwd, sha, conflicts);
+    if (applied && conflicts.some(({ file }) => isGits(file)))
+      await keepOurs(cwd, applied, conflicts, files);
   } catch (err) {
     logWarn('git', 'could not end the conflicts with a stash', { cwd, err: gitErrorText(err) });
   }
