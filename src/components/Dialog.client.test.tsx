@@ -198,6 +198,10 @@ describe('Dialog that fills the window', () => {
   it('leaves the title bar in reach, past the dialog it was opened from too', () => {
     const { setOpen } = mountViewer();
     expect(starts()).toEqual([belowTitleBar, belowTitleBar]);
+    // Nor does its panel's shadow reach the bar.
+    expect(document.querySelectorAll<HTMLElement>('.dialog-overlay')[1].style.overflow).toBe(
+      'clip',
+    );
 
     // Alone again, a dialog's backdrop covers the whole window.
     setOpen(false);

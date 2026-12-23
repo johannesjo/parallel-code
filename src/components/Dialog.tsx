@@ -184,6 +184,8 @@ export function Dialog(props: DialogProps) {
             inset: '0',
             top:
               props.fullWindow || isUnderFullWindow(dialogId) ? 'var(--full-window-top, 0px)' : '0',
+            // The panel's shadow would fall on the title bar above it.
+            overflow: props.fullWindow ? 'clip' : undefined,
             display: hidden() ? 'none' : 'flex',
             'align-items': 'center',
             'justify-content': 'center',
