@@ -26,6 +26,18 @@ import { placeBeside } from './place';
  */
 const ANSWER_CLICK_DELAY_MS = 500;
 
+/**
+ * There is no message field here, so text typed on a button goes to its question's own field, or
+ * to an approval's "what to do instead". On Submit it goes nowhere: it would replace an answer.
+ */
+function focusFieldHere(): void {
+  const button = document.activeElement;
+  const field =
+    button?.closest('.chat-request-question')?.querySelector('input') ??
+    button?.closest('.chat-request')?.querySelector<HTMLInputElement>('.chat-request-instead');
+  field?.focus();
+}
+
 /** A chat agent's pending requests, answered as in its chat. */
 function ChatRequests(props: { taskId: string; agentId: string; autoFocus: boolean }) {
   let list: HTMLDivElement | undefined;
@@ -49,10 +61,7 @@ function ChatRequests(props: { taskId: string; agentId: string; autoFocus: boole
               // Never by itself: a page could open the panel while the user types.
               autoFocus={props.autoFocus}
               onResolved={() => focusRequestCard(list?.querySelector('.chat-request'))}
-              // No message field here; the request's own takes the text.
-              onTyping={() =>
-                document.activeElement?.closest('.chat-request')?.querySelector('input')?.focus()
-              }
+              onTyping={focusFieldHere}
             />
           )}
         </For>
