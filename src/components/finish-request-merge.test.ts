@@ -221,6 +221,8 @@ describe('mergeFinishRequest locally', () => {
         ? { headSha, dirty: false, files: [{ path: 'a.ts' }], flags: [] }
         : channel === IPC.CancelMerge || undefined,
     );
+    // The user had approved it for once its checks pass, and then clicked "Merge anyway".
+    setStore('tasks', 't1', 'finishRequest', request(true));
     const merging = mergeFinishRequest('t1');
     await vi.waitFor(() => expect(mocks.mergeTask).toHaveBeenCalled());
     cancelFinishMerge('t1');
@@ -231,6 +233,7 @@ describe('mergeFinishRequest locally', () => {
     fail(new Error(left));
     await merging;
     expect(finishRuntime('t1')).toEqual({ note: left, failed: true });
+    expect(finishRequest('t1')?.userApproved).toBe(false);
   });
 
   it('merges nothing after a new commit, and says why on the card', async () => {

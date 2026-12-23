@@ -3298,19 +3298,32 @@ describe('Super Productivity completion wiring', () => {
     expect(fireLibrarySnapshot).not.toHaveBeenCalled();
   });
 
+  const finishRequest = {
+    closes: [],
+    followUps: [],
+    userApproved: true,
+    headSha: 'abc1234def5678',
+    requestedAt: 1,
+  };
+
   it('drops the agent’s finish request once a merge that keeps the task lands', async () => {
-    const finishRequest = {
-      closes: [],
-      followUps: [],
-      userApproved: true,
-      headSha: 'abc1234def5678',
-      requestedAt: 1,
-    };
     mockTasks['task-1'] = { ...worktreeTask(), finishRequest, finishedTurn: { at: 5 } };
     await mergeTask('task-1', { cleanup: false });
     expect(mockTasks['task-1'].finishRequest).toBeUndefined();
     // Nor does Project chat go on listing it as finished.
     expect(mockTasks['task-1'].finishedTurn).toMatchObject({ hidden: true });
+  });
+
+  // Otherwise it would merge by itself after all, once its checks pass.
+  it.each([
+    ['conflict', true],
+    ['Merge cancelled; nothing was merged.', false],
+    ['Merge cancelled; nothing was merged. Your changes are in a stash.', false],
+  ])('takes back an approval to merge once the user cancels: %s', async (reason, approved) => {
+    mockTasks['task-1'] = { ...worktreeTask(), finishRequest: { ...finishRequest } };
+    mockInvoke.mockRejectedValue(new Error(reason));
+    await expect(mergeTask('task-1')).rejects.toThrow(reason);
+    expect(mockTasks['task-1'].finishRequest).toEqual({ ...finishRequest, userApproved: approved });
   });
 
   it('closeTask fires on removal but never arms by itself (project removal relies on this)', async () => {

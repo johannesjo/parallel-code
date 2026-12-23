@@ -22,6 +22,7 @@ import {
 } from '../../electron/shared/skip-permissions';
 import { withoutBypassArgs } from '../lib/agent-handoff';
 import { CANVAS_INSTRUCTIONS } from '../../electron/shared/canvas-view';
+import { MERGE_CANCELLED } from '../../electron/shared/git-cancelled';
 import { taskSuggestionIdeaText } from '../../electron/shared/task-suggestion';
 import { AGENT_INPUT_WAITING_MESSAGE } from '../../electron/shared/terminal-input';
 import type { ChatImage } from '../../electron/shared/agent-chat-types';
@@ -924,7 +925,12 @@ export async function mergeTask(
       shown,
       allowDirtyTarget: options?.allowDirtyTarget ?? false,
     }),
-  );
+  ).catch((err: unknown) => {
+    // Approved with "Merge when ready", it would merge all the same once its checks pass.
+    if (errMessage(err).startsWith(MERGE_CANCELLED) && store.tasks[taskId]?.finishRequest)
+      setStore('tasks', taskId, 'finishRequest', 'userApproved', false);
+    throw err;
+  });
   // Merged by any route, e.g. the Finish dialog: the agent's request to finish is done,
   // and a saved one would keep offering Merge on a task that stays open.
   hideFinishedTurn(taskId);

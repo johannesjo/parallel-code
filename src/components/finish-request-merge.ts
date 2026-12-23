@@ -162,8 +162,9 @@ export function cancelFinishMerge(taskId: string): void {
 /**
  * The card's Merge, and the watcher's once the user approved in the chat or
  * on the card (`unattended`). A failure or a queued merge stays on the card as a note and
- * takes back the approval, so nothing retries unseen. `setAside` is the click on
- * a card that named the uncommitted changes the merge would set aside.
+ * takes back the approval, so nothing retries unseen. So does the user's Cancel, also of a
+ * merge that they began with a click. `setAside` is the click on a card that named the
+ * uncommitted changes the merge would set aside.
  */
 export async function mergeFinishRequest(
   taskId: string,
@@ -177,6 +178,7 @@ export async function mergeFinishRequest(
   setFinishRuntime(taskId, { merging: true, ...(shown && { target: shown }) });
   let note: string;
   let failed = false;
+  let cancelled = false;
   let conflicts = false;
   let target: MergeTargetChanges | undefined;
   try {
@@ -189,6 +191,7 @@ export async function mergeFinishRequest(
     note = 'GitHub accepted the merge but has not merged it yet.';
   } catch (error) {
     const message = errMessage(error);
+    cancelled = message.startsWith(MERGE_CANCELLED);
     failed = message !== MERGE_CANCELLED;
     conflicts = CONFLICT_ERRORS.test(message);
     target = error instanceof TargetChangesError ? error.target : undefined;
@@ -196,7 +199,7 @@ export async function mergeFinishRequest(
   }
   // Approval first: ending `merging` re-runs the watcher at once, and with the
   // approval still standing it would start the merge again.
-  if (unattended) setFinishAutoMerge(taskId, false);
+  if (unattended || cancelled) setFinishAutoMerge(taskId, false);
   setFinishRuntime(
     taskId,
     failed
