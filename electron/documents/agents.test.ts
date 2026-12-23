@@ -57,6 +57,19 @@ describe('buildHeadlessLaunch', () => {
     expect(launch.args.slice(-2)).toEqual(['thread-1', 'P']);
   });
 
+  it("keeps the user's MCP servers out of a question to Codex, but not out of a proposal", () => {
+    const run = { agentId: 'codex', command: 'codex', prompt: 'P', newSessionId: 's' };
+    const noMcpServers = ['-c', 'mcp_servers={"files"={command="true",enabled=false}}'];
+    const { args } = buildHeadlessLaunch({
+      ...run,
+      readOnly: true,
+      codexNoMcpServers: noMcpServers,
+    });
+    expect(args).toEqual(expect.arrayContaining(['read-only', ...noMcpServers]));
+    expect(args.slice(-1)).toEqual(['P']);
+    expect(buildHeadlessLaunch(run).args.join(' ')).not.toContain('mcp_servers');
+  });
+
   it('starts with the CLI defaults when no model or effort is chosen', () => {
     for (const agentId of ['claude-code', 'codex']) {
       const launch = buildHeadlessLaunch({ agentId, command: 'x', prompt: 'P', newSessionId: 's' });

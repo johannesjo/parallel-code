@@ -1,8 +1,7 @@
-import { execFile, spawn, type ChildProcessByStdio } from 'child_process';
-import type { Readable, Writable } from 'stream';
+import { execFile } from 'child_process';
 import os from 'os';
-import readline from 'readline';
 import { promisify } from 'util';
+import { asRecord, requestFromCodex } from '../ipc/codex-app-server.js';
 import { errMessage, warn as logWarn } from '../log.js';
 import {
   buildCodexHookOverrides,
@@ -26,10 +25,6 @@ interface HookListing {
   complained: boolean;
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
-}
-
 /** The hooks Codex read from its command-line flags, out of a `hooks/list` result. */
 function parseListing(result: unknown): HookListing {
   const data = asRecord(result).data;
@@ -51,63 +46,14 @@ interface Probe {
   timeoutMs: number;
 }
 
-type AppServer = ChildProcessByStdio<Writable, Readable, null>;
-
-/** The app server's handshake and then the one request, resolving with its result. */
-function requestHookList(child: AppServer, cwd: string): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const send = (message: object): void => {
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
-    };
-    child.on('error', reject);
-    child.on('exit', () => reject(new Error('Codex exited before answering')));
-    // A Codex that exits early closes the pipe, and an unheard write error would throw.
-    child.stdin.on('error', reject);
-    readline.createInterface({ input: child.stdout }).on('line', (line) => {
-      const message = parseJsonLine(line);
-      if (message.id === 1) {
-        send({ method: 'initialized' });
-        send({ id: 2, method: 'hooks/list', params: { cwds: [cwd] } });
-      }
-      if (message.id !== 2) return;
-      if (message.error)
-        reject(new Error(`Codex cannot list hooks: ${JSON.stringify(message.error)}`));
-      else resolve(message.result);
-    });
-    const clientInfo = { name: 'parallel-code', version: '1' };
-    send({ id: 1, method: 'initialize', params: { clientInfo } });
-  });
-}
-
 /**
- * Asks Codex itself which hooks a set of overrides registers. Its app server
- * answers over stdio without a model or a network, and it is the only source of
- * the hash a trust entry must carry.
+ * Asks Codex itself which hooks a set of overrides registers. Its app server is the
+ * only source of the hash a trust entry must carry.
  */
 async function listCodexHooks(probe: Probe, overrides: readonly string[]): Promise<HookListing> {
   const cwd = os.tmpdir();
-  const args = [...codexConfigArgs(overrides), 'app-server'];
-  const stdio: ['pipe', 'pipe', 'ignore'] = ['pipe', 'pipe', 'ignore'];
-  const child = spawn(probe.command, args, { cwd, env: probe.env, stdio });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('Codex did not answer in time')), probe.timeoutMs);
-  });
-  try {
-    return parseListing(await Promise.race([requestHookList(child, cwd), timeout]));
-  } finally {
-    clearTimeout(timer);
-    child.kill();
-  }
-}
-
-function parseJsonLine(line: string): Record<string, unknown> {
-  try {
-    return asRecord(JSON.parse(line));
-  } catch {
-    // Not a protocol message, e.g. a log line; the reply is still to come.
-    return {};
-  }
+  const launch = { ...probe, args: codexConfigArgs(overrides), cwd };
+  return parseListing(await requestFromCodex(launch, 'hooks/list', { cwds: [cwd] }));
 }
 
 /** The hook flags plus their trust entries, once Codex confirms it trusts them. */

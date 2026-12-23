@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -310,6 +310,78 @@ describe('annotations file and asking', () => {
     });
     await expect(ask).rejects.toThrow(/no-such\.env/);
     expect(readAnnotations(root).find((a) => a.id === 'a-2')?.answerStatus).toBe('failed');
+  });
+});
+
+describe('asking Codex, which reads MCP servers from its own files', () => {
+  let root: string;
+  let binDir: string;
+  let codex: string;
+  const win = { isDestroyed: () => false, webContents: { send: () => {} } };
+  /** How the stand-in answers when the app asks for its configuration. */
+  const configuration = (answer: object) =>
+    fs.writeFileSync(path.join(binDir, 'configuration'), JSON.stringify(answer));
+  const ask = () =>
+    askAnnotation(win as unknown as BrowserWindow, {
+      projectRoot: root,
+      documentPath: 'docs/spec.md',
+      annotationId: 'a-1',
+      agentId: 'codex',
+      agentName: 'Fake Codex',
+      command: codex,
+    });
+
+  beforeAll(async () => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-ann-codex-'));
+    binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-ann-codex-bin-'));
+    codex = path.join(binDir, 'codex');
+    fs.writeFileSync(path.join(binDir, 'package.json'), '{"type":"commonjs"}');
+    // Answers a question with the arguments it was started with.
+    fs.writeFileSync(
+      codex,
+      `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args.at(-1) === 'app-server') {
+  const answer = require('fs').readFileSync(require('path').join(__dirname, 'configuration'), 'utf8');
+  require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+    const { id, method } = JSON.parse(line);
+    if (method === 'initialize') console.log(JSON.stringify({ id, result: {} }));
+    if (method === 'config/read') console.log(JSON.stringify({ id, ...JSON.parse(answer) }));
+  });
+} else if (!args.includes('--help')) {
+  const text = args.slice(0, -1).join(' ');
+  console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } }));
+}
+`,
+      { mode: 0o755 },
+    );
+    await saveAnnotation(root, note('a-1', { kind: 'question', text: 'Why?' }));
+  });
+
+  afterAll(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(binDir, { recursive: true, force: true });
+  });
+
+  it('does not ask while Codex cannot say which servers it would start', async () => {
+    configuration({ error: { code: -32603, message: 'invalid configuration' } });
+    await expect(ask()).rejects.toThrow(/MCP servers.*invalid configuration/);
+    expect(readAnnotations(root)[0].answerStatus).toBeUndefined();
+  });
+
+  it('asks read-only, with those servers switched off', async () => {
+    configuration({ result: { config: { mcp_servers: { files: { command: 'files-server' } } } } });
+    expect((await ask()).answerStatus).toBe('pending');
+    const answered = await vi.waitFor(
+      () => {
+        const [annotation] = readAnnotations(root);
+        expect(annotation.answerStatus).not.toBe('pending');
+        return annotation;
+      },
+      { timeout: 10_000 },
+    );
+    expect(answered.answer?.text).toContain('--sandbox read-only');
+    expect(answered.answer?.text).toContain('mcp_servers={"files"={command="true",enabled=false}}');
   });
 });
 

@@ -29,6 +29,18 @@ vi.mock('./codex-cli-flags.js', async (original) => ({
   ...(await original<typeof import('./codex-cli-flags.js')>()),
   codexExecHasFlags: codexHasFlags,
 }));
+/** What Codex answers when the app asks for its configuration, the user's MCP servers in it. */
+const codexConfig = vi.hoisted(() =>
+  vi.fn(
+    async (_launch: object, _method: string, _params: object): Promise<unknown> => ({
+      config: { mcp_servers: { files: { command: 'files-server' } } },
+    }),
+  ),
+);
+vi.mock('./codex-app-server.js', async (original) => ({
+  ...(await original<typeof import('./codex-app-server.js')>()),
+  requestFromCodex: codexConfig,
+}));
 vi.mock('./ask-code-minimax.js', () => ({
   askAboutCodeMinimax: vi.fn(),
   cancelAskAboutCodeMinimax: vi.fn(),
@@ -78,7 +90,7 @@ const PURPOSES = [
 
 const STRUCTURED = PURPOSES.filter((entry) => entry.purpose !== undefined);
 
-/** Codex is asked for its flags before it starts; this lets the answer through. */
+/** Codex is asked for its flags and MCP servers before it starts; this lets the answers through. */
 const codexAnswered = () => new Promise((resolve) => setImmediate(resolve));
 
 function mockProc() {
@@ -539,7 +551,7 @@ describe('Codex code Q&A', () => {
     return { ...run, args: vi.mocked(spawn).mock.calls[0][1] as string[] };
   }
 
-  it('runs a read-only codex exec without web search and sends the system prompt with the prompt on stdin', async () => {
+  it('runs a read-only codex exec without web search or MCP servers and sends the system prompt with the prompt on stdin', async () => {
     const { proc, args } = await start('gpt-5.6-luna', 'high');
 
     expect(vi.mocked(spawn).mock.calls[0][0]).toBe('codex');
@@ -550,6 +562,12 @@ describe('Codex code Q&A', () => {
       'read-only',
       '--skip-git-repo-check',
       // The answer comes from the supplied context.
+      '--disable',
+      'plugins',
+      '--disable',
+      'apps',
+      '-c',
+      'mcp_servers={"files"={command="true",enabled=false}}',
       '--web-search',
       'disabled',
       '-m',
@@ -559,6 +577,7 @@ describe('Codex code Q&A', () => {
       '-',
     ]);
     expect(codexHasFlags).toHaveBeenCalledWith('codex', '/tmp');
+    expect(codexConfig.mock.lastCall?.[0]).toMatchObject({ command: 'codex', cwd: '/tmp' });
     // The prompt never reaches argv, so a tour-sized diff cannot overflow it.
     expect(args).not.toContain('Explain this code');
     const written = vi.mocked(proc.stdin.end).mock.calls[0][0] as string;
@@ -571,7 +590,11 @@ describe('Codex code Q&A', () => {
     const { args } = await start('gpt-5.6-luna', 'high');
     expect(args.slice(args.indexOf('--skip-git-repo-check') + 1)).toEqual([
       '-c',
-      'mcp_servers={}',
+      'features.plugins=false',
+      '-c',
+      'features.apps=false',
+      '-c',
+      'mcp_servers={"files"={command="true",enabled=false}}',
       // Older versions know the first key for web search, newer ones the second.
       '-c',
       'tools.web_search=false',
@@ -623,6 +646,17 @@ describe('Codex code Q&A', () => {
         { type: 'done', exitCode: 1 },
       ]);
     });
+  });
+
+  it('never starts a Codex that does not say which MCP servers it would run', async () => {
+    codexConfig.mockRejectedValueOnce(new Error('Codex did not answer in time'));
+    const { sent } = ask('gpt-5.5');
+    await codexAnswered();
+    expect(spawn).not.toHaveBeenCalled();
+    expect(sent()).toEqual([
+      { type: 'error', text: expect.stringMatching(/MCP servers.*Codex did not answer in time/) },
+      { type: 'done', exitCode: 1 },
+    ]);
   });
 
   it('reports a CLI that cannot be started and frees its slot', async () => {
@@ -739,9 +773,9 @@ describe('consult runs', () => {
     expect(args).toContain('--ephemeral');
     expect(args).toContain('read-only');
     expect(args[args.indexOf('--web-search') + 1]).toBe('disabled');
+    expect(args).toContain('mcp_servers={"files"={command="true",enabled=false}}');
     expect(args).not.toContain('-m');
     expect(args).not.toContain('--effort');
-    expect(args).not.toContain('-c');
     expect(args).not.toContain('Is this plan sound?');
     expect(written.endsWith('\n\nIs this plan sound?')).toBe(true);
     expect(written).toContain('Another coding agent working in this repository is consulting you.');

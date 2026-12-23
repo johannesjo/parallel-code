@@ -29,6 +29,8 @@ export interface HeadlessLaunchOptions {
   effort?: string;
   /** Whether this Codex has a flag for the level (`codexExecHasFlags`). */
   codexHasFlags?: boolean;
+  /** For a question to Codex: the arguments that keep MCP servers out (`codexForQuestion`). */
+  codexNoMcpServers?: string[];
   /** Set by `dockerFolderLaunch` for a project whose checkout a Docker agent writes. */
   dockerFolder?: { claudeLoginArgs: string[] };
 }
@@ -111,6 +113,7 @@ export function buildHeadlessLaunch(opts: HeadlessLaunchOptions): HeadlessLaunch
         '--sandbox',
         opts.readOnly ? 'read-only' : 'workspace-write',
         '--skip-git-repo-check',
+        ...(opts.codexNoMcpServers ?? []),
       ];
       if (opts.model) args.push('--model', opts.model);
       if (opts.effort) args.push(...codexExecEffort(opts.effort, opts.codexHasFlags === true));

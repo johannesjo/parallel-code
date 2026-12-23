@@ -13,7 +13,9 @@ import { IPC } from '../ipc/channels.js';
 import { errMessage } from '../log.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { buildPtySpawnEnv, validateCommand } from '../ipc/pty.js';
+import { codexForQuestion } from '../ipc/codex-mcp-servers.js';
 import { loadEnvFile } from '../ipc/env-file.js';
+import { sandboxedWorktreeOf } from '../ipc/sandboxed-worktrees.js';
 import { truncateBytes } from './prompt.js';
 import { buildHeadlessLaunch, createHeadlessParser, dockerFolderLaunch } from './agents.js';
 import { documentAgentSupport } from './shared.js';
@@ -438,6 +440,13 @@ export async function askAnnotation(
   if (!command.trim() || /[\s;&|<>$`'"\\]/.test(command)) throw new Error('command is invalid');
   const envFile = args.envFile === undefined ? undefined : text(args.envFile, 'envFile', 1_000);
   validateCommand(command);
+  const agentEnv = () => buildPtySpawnEnv({}, envFile?.trim() ? loadEnvFile(envFile) : {});
+  // Asked before the question is marked as pending: one deleted in the meantime is not found
+  // below, and never runs. Not where a Docker agent writes, as Codex is refused there.
+  const codex =
+    agentId === 'codex' && !sandboxedWorktreeOf(projectRoot)
+      ? await codexForQuestion(command, { cwd: projectRoot, env: agentEnv() })
+      : undefined;
 
   cancelAsk(annotationId);
   // Claimed before "pending" is written, so no read in between takes it for an interrupted ask.
@@ -458,16 +467,14 @@ export async function askAnnotation(
   let proc: ChildProcess;
   try {
     const earlier = annotationThread(readAnnotations(projectRoot), annotation);
-    const { dockerFolder, env } = dockerFolderLaunch(
-      projectRoot,
-      buildPtySpawnEnv({}, envFile?.trim() ? loadEnvFile(envFile) : {}),
-    );
+    const { dockerFolder, env } = dockerFolderLaunch(projectRoot, agentEnv());
     const launch = buildHeadlessLaunch({
       agentId,
       command,
       prompt: buildAnnotationPrompt(annotation, earlier),
       newSessionId: randomUUID(),
       readOnly: true,
+      codexNoMcpServers: codex?.noMcpServers,
       dockerFolder,
     });
     proc = spawnTask(launch.command, launch.args, {

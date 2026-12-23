@@ -17,13 +17,13 @@ Last checked on 23 December 2026, with Codex 0.180.0 and the pre-release 0.181.0
 
 ## What the app does
 
-| Launch                                                          | Settings                                               | Passed by, if Codex has it                                                       |
-| --------------------------------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| Questions, tours, drafts, consults (`electron/ipc/ask-code.ts`) | reasoning level, web search off                        | `--effort` and `--web-search` (0.180.0 on)                                       |
-| Document runs (`electron/documents/agents.ts`)                  | reasoning level                                        | `--effort` (0.180.0 on)                                                          |
-| Chat (`electron/chat/sessions.ts`)                              | the app's MCP server                                   | `config` in the `thread/start` or `thread/resume` request (used from 0.175.0 on) |
-| Terminals (`codex`, `codex resume`)                             | reasoning level, reviewer, hooks, the app's MCP server | nothing suitable, see below                                                      |
-| Hook trust check (`electron/agent-hooks/codex-trust.ts`)        | hooks                                                  | nothing suitable: it checks the flags a terminal will get                        |
+| Launch                                                          | Settings                                               | Passed by, if Codex has it                                                                         |
+| --------------------------------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| Questions, tours, drafts, consults (`electron/ipc/ask-code.ts`) | reasoning level, web search off, MCP servers off       | `--effort`, `--web-search` and `--disable` (0.180.0 on), but the user's servers by `-c`, see below |
+| Document runs (`electron/documents/agents.ts`)                  | reasoning level; for a question, MCP servers off       | `--effort` and `--disable` (0.180.0 on), but the user's servers by `-c`, see below                 |
+| Chat (`electron/chat/sessions.ts`)                              | the app's MCP server                                   | `config` in the `thread/start` or `thread/resume` request (used from 0.175.0 on)                   |
+| Terminals (`codex`, `codex resume`)                             | reasoning level, reviewer, hooks, the app's MCP server | nothing suitable, see below                                                                        |
+| Hook trust check (`electron/agent-hooks/codex-trust.ts`)        | hooks                                                  | nothing suitable: it checks the flags a terminal will get                                          |
 
 In every other case the app uses `-c`.
 
@@ -36,6 +36,34 @@ In every other case the app uses `-c`.
   they reload their config (0.128.0, read in its source).
 - **The token** of the app's MCP server stays in the app's own file, readable by the user only. Both
   ways name that file, not the token.
+
+## Keeping MCP servers out of questions
+
+When Codex only answers a question, it runs in a read-only sandbox. The tools of MCP servers run
+outside it, so the app starts these runs without any (`electron/ipc/codex-mcp-servers.ts`):
+
+- **Configured servers** are switched off by name, with
+  `-c 'mcp_servers={"name"={command="true",enabled=false}}'`. Codex itself gives the names: the app
+  sends `config/read` to a short-lived `codex app-server`. That takes about 100 ms and does not start
+  or contact a server. The answer has the user's servers and those in a trusted project's
+  `.codex/config.toml`.
+- **The servers of plugins and of ChatGPT's apps** go with their features, `plugins` and `apps`.
+- **If Codex does not give the names,** it is not asked. Usually `codex exec` would fail for the same
+  reason, such as a mistake in `config.toml`.
+
+Checked with a server of each kind and Codex 0.58.0, 0.66.0, 0.89.0, 0.100.0, 0.125.0, 0.167.0,
+0.180.0 and the pre-release: none started. One gap is left: 0.78.0 to 0.88.0 (January 2026) do not name a project's servers, so
+these still start there. Consults do not run on those versions at all, as they lack `--ephemeral`.
+
+What does not work:
+
+- **`-c mcp_servers={}`** was enough up to 0.66. Since 0.73 at the latest, Codex merges the empty
+  table into the user's own.
+- **`enabled=false` alone,** without a command or URL in the entry, fails with "invalid transport" for
+  a project's server (0.89.0 and 0.100.0) and for any server with 0.66.
+- **`codex mcp list --json`** has the names, too, but it contacts every server that has a URL. With
+  one that did not answer, it took 5 to 15 seconds.
+- **`--ignore-user-config`** also drops the user's model and provider.
 
 ## Why terminals stay on `-c`
 
