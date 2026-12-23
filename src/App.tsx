@@ -1067,7 +1067,7 @@ function App() {
               class="btn-with-icon"
               onClick={() => (stale ? restartApp() : reset())}
               style={{
-                background: theme.bgElevated,
+                background: theme.controlBg,
                 border: `1px solid ${theme.border}`,
                 color: theme.fg,
                 padding: '8px 24px',

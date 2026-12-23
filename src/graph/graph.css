@@ -625,7 +625,7 @@
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 50%;
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg);
   cursor: pointer;
   font: 16px var(--font-ui);

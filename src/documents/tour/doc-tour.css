@@ -671,7 +671,7 @@
   width: 20px;
   padding: 0;
   border: 1px solid var(--border);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg-subtle);
   font: 500 11px/1 var(--font-ui);
   cursor: pointer;

@@ -11,6 +11,8 @@ export const theme = {
   bg: 'var(--bg)',
   bgElevated: 'var(--bg-elevated)',
   bgInput: 'var(--bg-input)',
+  /** Fill of a framed button or field. A look that draws no frames sets its own. */
+  controlBg: 'var(--control-bg)',
   bgHover: 'var(--bg-hover)',
   bgSelected: 'var(--bg-selected)',
   bgSelectedSubtle: 'var(--bg-selected-subtle)',

@@ -972,7 +972,7 @@ html[data-look^='islands-'] .task-board {
   padding: 9px 20px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg);
   font: inherit;
   font-size: 14px;

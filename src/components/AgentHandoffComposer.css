@@ -184,7 +184,7 @@
   position: absolute;
   right: 8px;
   z-index: 13;
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }

@@ -73,7 +73,7 @@ export function SessionPicker(props: {
             setOpen(!open());
           }}
           style={{
-            background: theme.bgElevated,
+            background: theme.controlBg,
             border: `1px solid ${theme.border}`,
             color: theme.fg,
             padding: '2px 8px',

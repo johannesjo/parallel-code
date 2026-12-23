@@ -369,9 +369,14 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
   const countMatches = () => countSearchMatches(visibleFiles(), searchQuery());
 
   return (
-    <div ref={containerRef} style={{ display: 'flex', 'flex-direction': 'column', height: '100%' }}>
+    <div
+      ref={containerRef}
+      class="diff-viewer"
+      style={{ display: 'flex', 'flex-direction': 'column', height: '100%' }}
+    >
       {/* Header */}
       <div
+        class="diff-viewer-header"
         style={{
           display: 'flex',
           'align-items': 'center',

@@ -39,6 +39,7 @@ export function ReviewCommentsButton() {
     <Show when={hasReviewSidebarState(state())}>
       <button
         class="btn-with-icon review-comments-toggle"
+        aria-expanded={review.sidebarOpen()}
         onClick={() => review.setSidebarOpen(!review.sidebarOpen())}
         style={{
           background: review.sidebarOpen() ? theme.warning : 'transparent',

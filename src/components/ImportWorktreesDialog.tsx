@@ -325,6 +325,7 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
                   const selected = () => selectedPaths().has(candidate.path);
                   return (
                     <div
+                      class="import-candidate"
                       style={{
                         display: 'flex',
                         'flex-direction': 'column',

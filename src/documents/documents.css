@@ -208,7 +208,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 6px 12px;
@@ -445,7 +445,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
-  box-shadow: 0 6px 24px rgb(0 0 0 / 0.3);
+  box-shadow: var(--shadow-float, 0 6px 24px rgb(0 0 0 / 0.3));
 }
 
 .docws-files-filter {
@@ -1514,7 +1514,7 @@
   height: 20px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg);
   font-size: 11px;
   font-family: var(--font-mono);

@@ -11,7 +11,7 @@ const buttonStyle = {
   padding: '4px 10px',
   'border-radius': 'var(--radius-sm)',
   border: `1px solid ${theme.border}`,
-  background: theme.bgElevated,
+  background: theme.controlBg,
   color: theme.fg,
   'font-size': '12px',
   cursor: 'pointer',
