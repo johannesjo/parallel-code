@@ -685,17 +685,38 @@ describe('MCP_TaskCreated IPC handler', () => {
 
   it.each([
     [{ githubUrl: 'https://github.com/o/r/pull/5' }, true],
-    [{ fromPullRequest: true }, true],
+    [{ foreignCode: true }, true],
+    [{ externalWorktree: true }, true],
     [{ githubUrl: 'https://github.com/o/r/issues/5' }, undefined],
     // Its own pull request holds its own code.
     [{ prUrl: 'https://github.com/o/r/pull/5' }, undefined],
-  ])('records whether the parent %o holds a pull request on its sub-task', (parent, expected) => {
-    mockTasks['coordinator-1'] = { agentIds: [], shellAgentIds: [], ...parent };
+  ])(
+    'records whether the parent %o holds code from outside on its sub-task',
+    (parent, expected) => {
+      mockTasks['coordinator-1'] = { agentIds: [], shellAgentIds: [], ...parent };
+      try {
+        taskCreatedHandler(baseEvent);
+        expect(mockTasks['sub-task-1'].foreignCode).toBe(expected);
+      } finally {
+        delete mockTasks['coordinator-1'];
+      }
+    },
+  );
+
+  it("records that a sub-task starts from a pull request's branch", () => {
+    mockTasks['pr-task'] = {
+      agentIds: [],
+      shellAgentIds: [],
+      projectId: baseEvent.projectId,
+      gitIsolation: 'worktree',
+      branchName: 'fix-typo',
+      githubUrl: 'https://github.com/o/r/pull/5',
+    };
     try {
-      taskCreatedHandler(baseEvent);
-      expect(mockTasks['sub-task-1'].fromPullRequest).toBe(expected);
+      taskCreatedHandler({ ...baseEvent, baseBranch: 'fix-typo' });
+      expect(mockTasks['sub-task-1'].foreignCode).toBe(true);
     } finally {
-      delete mockTasks['coordinator-1'];
+      delete mockTasks['pr-task'];
     }
   });
 
@@ -1870,16 +1891,44 @@ describe('createTask initial agent state', () => {
     });
   });
 
-  async function createWith(command: string) {
+  async function createWith(command: string, baseBranch = 'main') {
     await createTask({
       name: 'My Task',
       agentDef: agentDef(command),
       projectId: 'proj-1',
       gitIsolation: 'worktree',
-      baseBranch: 'main',
+      baseBranch,
     });
     return mockTasks['task-1'];
   }
+
+  it.each([
+    ['fix-typo', true],
+    ['origin/fix-typo', true],
+    // The branch of a task that opened its own pull request, one of another project, and the
+    // one that a task without a worktree reviews a pull request on.
+    ['own-work', undefined],
+    ['elsewhere', undefined],
+    ['main', undefined],
+  ])('records whether a task from %s starts with code from outside', async (branch, expected) => {
+    const pr = 'https://github.com/o/r/pull/5';
+    const task = {
+      agentIds: [],
+      shellAgentIds: [],
+      projectId: 'proj-1',
+      gitIsolation: 'worktree',
+    };
+    mockTasks['pr-task'] = { ...task, branchName: 'fix-typo', githubUrl: pr };
+    mockTasks['own-task'] = { ...task, branchName: 'own-work', prUrl: pr };
+    mockTasks['other'] = { ...task, projectId: 'p2', branchName: 'elsewhere', githubUrl: pr };
+    mockTasks['reviewer'] = {
+      ...task,
+      gitIsolation: 'direct',
+      branchName: 'main',
+      githubUrl: pr,
+    };
+    expect((await createWith('claude', branch)).foreignCode).toBe(expected);
+  });
 
   it('keeps the chosen extra folders, except in Docker or for an agent without the flag', async () => {
     const base = {
@@ -2055,7 +2104,7 @@ describe('createImportedTask', () => {
 
   it('leaves the worktree alone on close unless cleanup was chosen', async () => {
     const kept = await createImportedTask({ projectId: 'proj-1', worktree, agentDef: claude });
-    expect(mockTasks[kept].externalWorktree).toBe(true);
+    expect(mockTasks[kept]).toMatchObject({ externalWorktree: true, foreignCode: true });
     mockTasks = {};
     mockTaskOrder = [];
     const owned = await createImportedTask({
@@ -2064,7 +2113,8 @@ describe('createImportedTask', () => {
       agentDef: claude,
       cleanupOnClose: true,
     });
-    expect(mockTasks[owned].externalWorktree).toBe(false);
+    // Cleaning up after it does not say who wrote its code.
+    expect(mockTasks[owned]).toMatchObject({ externalWorktree: false, foreignCode: true });
   });
 
   it('takes focus unless told not to', async () => {

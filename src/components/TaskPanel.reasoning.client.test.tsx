@@ -682,7 +682,8 @@ it.each<[string, Partial<Task>, string]>([
   ['one that opened a pull request itself', { prUrl: 'https://github.com/o/r/pull/5' }, 'auto'],
   ['one on an issue', { githubUrl: 'https://github.com/o/r/issues/5' }, 'auto'],
   ['one started from a pull request', { githubUrl: 'https://github.com/o/r/pull/5' }, 'Run ESLint'],
-  ['a sub-task of one that was', { fromPullRequest: true }, 'Run ESLint'],
+  ['one made from such a task', { foreignCode: true }, 'Run ESLint'],
+  ['an imported worktree', { externalWorktree: true }, 'Run ESLint'],
   ['a Docker task', { dockerMode: true, githubUrl: 'https://github.com/o/r/pull/5' }, ''],
 ])('loads the lint findings of %s by its rule', (_name, fields, findings) => {
   const container = document.createElement('div');

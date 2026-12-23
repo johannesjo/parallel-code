@@ -3656,16 +3656,16 @@ it("gives a sub-task saved without them its Docker coordinator's container setti
   });
 });
 
-it("keeps that a sub-task holds a pull request's code, also once detached or collapsed", async () => {
+it('keeps that a sub-task holds code from outside, also once detached or collapsed', async () => {
   const parent = { ...persistedTask(agentDef()), githubUrl: 'https://github.com/o/r/pull/5' };
   // Saved before sub-tasks recorded it.
   const child = { ...persistedTask(agentDef()), id: 'pr-child', coordinatedBy: parent.id };
-  const detached = { ...persistedTask(agentDef()), id: 'pr-detached', fromPullRequest: true };
+  const detached = { ...persistedTask(agentDef()), id: 'pr-detached', foreignCode: true };
   const collapsed = {
     ...persistedTask(agentDef()),
     id: 'pr-collapsed',
     collapsed: true,
-    fromPullRequest: true,
+    foreignCode: true,
   };
   mockInvoke.mockResolvedValueOnce(
     JSON.stringify({
@@ -3685,10 +3685,10 @@ it("keeps that a sub-task holds a pull request's code, also once detached or col
   const save = mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState);
   const saved = JSON.parse(save?.[1].json).tasks;
   for (const { id } of [child, detached, collapsed]) {
-    expect(store.tasks[id].fromPullRequest).toBe(true);
-    expect(saved[id].fromPullRequest).toBe(true);
+    expect(store.tasks[id].foreignCode).toBe(true);
+    expect(saved[id].foreignCode).toBe(true);
   }
-  expect(store.tasks[parent.id].fromPullRequest).toBeUndefined();
+  expect(store.tasks[parent.id].foreignCode).toBeUndefined();
 });
 
 it('keeps extra folders on projects and on open and collapsed tasks', async () => {

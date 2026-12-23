@@ -34,7 +34,7 @@ import type { TeleportTarget } from '../lib/claude-session-url';
 import { AI_TERMINAL_PANEL, setTaskFocusedPanel, shellPanelId } from './focused-panel';
 import { hasShellToolbar } from './shell-toolbar';
 import { dockerSubTaskFields } from './docker-task';
-import { holdsPullRequestCode } from './task-prs';
+import { holdsForeignCode, isForeignBranch } from './task-prs';
 import { getProject, getProjectPath, getProjectBranchPrefix, isProjectMissing } from './projects';
 import {
   isProgramShell,
@@ -533,6 +533,7 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
     // A PR checkout's source is the PR. Recording it here too keeps the PR
     // link when a branch rename clears prUrl (see updateTaskBranch).
     githubUrl: prUrl ?? githubUrl,
+    ...(isForeignBranch(projectId, effectiveBaseBranch) && { foreignCode: true }),
     prUrl,
     autoMergeChildren: opts.autoMergeChildren,
     autoSendChildUpdates: opts.autoSendChildUpdates,
@@ -626,6 +627,7 @@ async function addImportedTask(opts: CreateImportedTaskOptions): Promise<string>
       agentId,
     }),
     externalWorktree: !opts.cleanupOnClose,
+    foreignCode: true,
     ...(resumeSessionId && { agentSessionIds: { [agentId]: resumeSessionId } }),
   };
 
@@ -1784,7 +1786,8 @@ export function initMCPListeners(): () => void {
         // restore-created MCP tasks start pending until hydration marks them ready.
         mcpStartupStatus: 'ready' as const,
         ...dockerSubTaskFields(parent),
-        ...(parent && holdsPullRequestCode(parent) && { fromPullRequest: true }),
+        ...(((parent && holdsForeignCode(parent)) ||
+          isForeignBranch(evt.projectId, evt.baseBranch)) && { foreignCode: true }),
       };
 
       const agent = createAgentRecord({

@@ -128,7 +128,7 @@ import type {
 import type { AgentDef } from '../ipc/types';
 import { inferDockerSource } from '../lib/docker';
 import { dockerSubTaskFields } from './docker-task';
-import { holdsPullRequestCode } from './task-prs';
+import { holdsForeignCode } from './task-prs';
 import { DEFAULT_TERMINAL_FONT } from '../lib/fonts';
 import { defaultPresetForTone, isLookPreset } from '../lib/look';
 import { validateCustomTheme, parseThemeCss, themeToCss } from '../lib/custom-theme';
@@ -532,7 +532,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     dockerImage: task.dockerImage,
     dockerSubTask: task.dockerSubTask,
     githubUrl: task.githubUrl,
-    fromPullRequest: task.fromPullRequest,
+    foreignCode: task.foreignCode,
     prUrl: task.prUrl,
     cloudSessionId: task.cloudSessionId,
     superProductivity: task.superProductivity,
@@ -1181,7 +1181,7 @@ export async function loadState(): Promise<void> {
     if (coordinator) {
       // Saved before sub-tasks carried their coordinator's container settings.
       if (task.dockerMode !== true) Object.assign(task, dockerSubTaskFields(coordinator));
-      if (holdsPullRequestCode(coordinator)) task.fromPullRequest = true;
+      if (holdsForeignCode(coordinator)) task.foreignCode = true;
       continue;
     }
     detachedRestores.push(task.name);
@@ -1609,7 +1609,7 @@ export async function loadState(): Promise<void> {
           dockerImage: typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined,
           dockerSubTask: pt.dockerMode === true && pt.dockerSubTask === true ? true : undefined,
           githubUrl: pt.githubUrl,
-          fromPullRequest: pt.fromPullRequest === true ? true : undefined,
+          foreignCode: pt.foreignCode === true ? true : undefined,
           prUrl: pt.prUrl,
           cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),
@@ -1787,7 +1787,7 @@ export async function loadState(): Promise<void> {
           dockerImage: typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined,
           dockerSubTask: pt.dockerMode === true && pt.dockerSubTask === true ? true : undefined,
           githubUrl: pt.githubUrl,
-          fromPullRequest: pt.fromPullRequest === true ? true : undefined,
+          foreignCode: pt.foreignCode === true ? true : undefined,
           prUrl: pt.prUrl,
           cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),
