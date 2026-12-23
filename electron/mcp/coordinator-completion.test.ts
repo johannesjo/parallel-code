@@ -7,6 +7,8 @@ import {
   mockExecFile,
   mockNotifyRenderer,
   mockOnPtyEvent,
+  mockWriteToAgent,
+  deliverReadyPrompt,
   getAgentId,
   getExitHandler,
   getSpawnHandler,
@@ -172,6 +174,29 @@ describe('completion capture', () => {
         remaining: 1,
         stalled: [{ taskId: 'task-1', delivery: { state: 'queued', blockedBy: 'user_activity' } }],
       });
+    });
+
+    it('waits for a follow-up whose Enter only went in at the second try', async () => {
+      coordinator.markPromptDelivered('task-1');
+      await takeResult();
+      let failed = false;
+      mockWriteToAgent.mockImplementation((agentId: string, data: string) => {
+        if (data === '\r' && !failed) {
+          failed = true;
+          throw new Error('pty enter failed');
+        }
+        return { id: agentId, data };
+      });
+      const sent = expect(coordinator.sendPrompt('task-1', 'Also fix the tests')).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await sent;
+      deliverReadyPrompt();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(mockWriteToAgent.mock.calls.filter(([, data]) => data === '\r')).toHaveLength(2);
+
+      const waiter = coordinator.waitForSignalDone('parent', 60_000);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await waiter).toMatchObject({ timedOut: true, remaining: 1 });
     });
 
     it('does not wait for a queued follow-up once the agent exited', async () => {

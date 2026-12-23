@@ -706,7 +706,7 @@ export class CoordinatorPrompts {
     }
     this.deferredSubmissions.delete(task);
     this.recordPromptEnter(task, deferredPrompt);
-    if (deferredPrompt !== undefined) this.notifyPromptEntered(task);
+    this.notifyPromptEntered(task);
     this.state.promptReadySeenAt.delete(task.id);
     this.scheduleQueuedPromptFlush(task);
   }
@@ -832,10 +832,10 @@ export class CoordinatorPrompts {
     this.markPromptSubmitted(task);
     task.status = 'running';
     this.state.tailBuffers.set(task.agentId, '');
-    if (prompt === undefined) return;
     // The child is back at work, so its earlier result no longer settles the parent's waits.
     task.signalDoneAt = undefined;
     task.signalDoneConsumed = false;
+    if (prompt === undefined) return;
     task.lastPromptEchoText = stripAnsi(prompt)
       // eslint-disable-next-line no-control-regex -- compare printable prompt echo text only.
       .replace(/[\x00-\x1f\x7f]/g, ' ')
