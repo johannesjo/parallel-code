@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkMergeStatus, mergeBaseIntoTask, rebaseTask } from './git.js';
+import { checkMergeStatus, mergeBaseIntoTask, mergeTask, rebaseTask } from './git.js';
 
 const directories: string[] = [];
 function git(cwd: string, ...args: string[]): string {
@@ -136,6 +136,40 @@ describe('rebaseTask', () => {
 
     expect(git(child, 'rev-parse', 'HEAD')).toBe(before);
     expect(git(child, 'status', '--porcelain')).toBe('');
+  });
+});
+
+describe('a task whose worktree has unresolved conflicts', () => {
+  /** As `git stash pop` leaves them, with no operation in progress. */
+  function conflicted() {
+    const { root, child } = fixture({ file: 'plan.txt', content: 'plan\n' });
+    writeFileSync(join(child, 'plan.txt'), 'set aside\n');
+    git(child, 'stash');
+    commit(child, 'plan.txt', 'committed\n');
+    expect(() => git(child, 'stash', 'pop')).toThrow();
+    const state = () => ({
+      index: git(child, 'ls-files', '--unmerged'),
+      file: readFileSync(join(child, 'plan.txt'), 'utf8'),
+    });
+    return { root, child, state, before: state() };
+  }
+
+  it.each([
+    ['merge the base in', mergeBaseIntoTask],
+    ['rebase', rebaseTask],
+  ])('is not updated, and keeps them: %s', async (_how, update) => {
+    const { child, state, before } = conflicted();
+    await expect(update(child, 'main')).rejects.toThrow(
+      `${child} has unresolved conflicts. Resolve them first.`,
+    );
+    expect(state()).toEqual(before);
+  });
+
+  it('is merged, and keeps them', async () => {
+    const { root, child, state, before } = conflicted();
+    await mergeTask(root, 'child', false, null, false, 'main', child);
+    expect(git(root, 'show', 'main:plan.txt')).toBe('committed');
+    expect(state()).toEqual(before);
   });
 });
 

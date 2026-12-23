@@ -172,6 +172,11 @@ function hasUnresolvedConflicts(porcelain: string): boolean {
   return /^(?:DD|AU|UD|UA|DU|AA|UU) /m.test(porcelain);
 }
 
+function requireNoConflicts(cwd: string, porcelain: string): void {
+  if (hasUnresolvedConflicts(porcelain))
+    throw new Error(`${cwd} has unresolved conflicts. Resolve them first.`);
+}
+
 /** A git read in a checkout: its trimmed output, or undefined when it fails. */
 function gitReader(cwd: string) {
   return (args: string[]) =>
@@ -483,8 +488,7 @@ async function requireMergeable(
 ): Promise<{ files: string[]; porcelain: string }> {
   const local = await uncommittedOverlap(root, mainBranch, branchName);
   await requireNoOperation(root);
-  if (hasUnresolvedConflicts(local.porcelain))
-    throw new Error(`${root} has unresolved conflicts. Resolve them first.`);
+  requireNoConflicts(root, local.porcelain);
   if (local.files.length && !allowDirtyTarget)
     throw new Error(
       `${root} has uncommitted changes: ${fileList(local.files)}. ` +
@@ -723,10 +727,12 @@ async function landCommits(landing: Landing): Promise<Landed> {
   // Without a worktree there is nowhere to rebase, so it merges as before,
   // and so does a task with merge commits: a rebase drops them, and with
   // them any fix or conflict resolution made inside one. So does a Docker
-  // task with uncommitted changes, which its rebase could not stash.
+  // task with uncommitted changes, which its rebase could not stash, and any
+  // task with conflicts that are not resolved yet: those git never stashes.
   let rebased =
     fs.existsSync(taskWorktree) &&
     !(await hasMergeCommits(taskWorktree, base)) &&
+    (await conflictedFiles(taskWorktree)).length === 0 &&
     !(sandboxedWorktreeOf(taskWorktree) && (await hasTrackedChanges(taskWorktree)));
   if (rebased) {
     const failed = await bringInBase(merge, taskWorktree, 'rebase', step, notes);
@@ -902,13 +908,15 @@ async function bringInBase(
 ): Promise<{ conflicts: string[]; error: unknown } | null> {
   const mainBranch = merge.base;
   const sandboxed = sandboxedWorktreeOf(worktreePath) !== null;
-  // Otherwise the autostash would come back with conflict markers in them.
+  await requireNoOperation(worktreePath);
   const { overlap, porcelain } = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch);
+  // Git would refuse, and undoing that would drop them.
+  requireNoConflicts(worktreePath, porcelain);
+  // Otherwise the autostash would come back with conflict markers in them.
   if (overlap.length)
     throw new Error(
       `Commit or stash your changes to ${fileList(overlap)} first: ${mainBranch} changed them too.`,
     );
-  await requireNoOperation(worktreePath);
   if (sandboxed && operation === 'rebase') requireCleanForRebase(porcelain, mainBranch);
   await noteProgress(merge, operation, worktreePath, mainBranch, {
     prepares: merge.kind === 'merge',
