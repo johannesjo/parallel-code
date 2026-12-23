@@ -273,6 +273,53 @@ export async function restoreLeftBehind(
 
 // --- Stashes ---
 
+/**
+ * What git would delete as it sets changes aside: where HEAD has a file, a folder with something in
+ * it that is not in the index, or where HEAD has a folder, a file like that. Git leaves it out of
+ * the stash, ignored or not, and writes again what is committed. Of a repository, it stashes no
+ * more than the name of a commit.
+ */
+export async function lostByStash(cwd: string): Promise<string[]> {
+  // Git does not write submodules.
+  const args = ['--no-renames', '--ignore-submodules=all', '--diff-filter=DT', 'HEAD', '--'];
+  const changes = await gitNames(cwd, ['diff', '--name-status', '-z', ...args]);
+  const folders = new Map<string, boolean | undefined>();
+  /** Whether there is a folder of that name. Undefined when there is nothing. */
+  const isFolder = (name: string) => {
+    if (!folders.has(name)) {
+      const found = fs.lstatSync(path.join(cwd, name), { throwIfNoEntry: false });
+      folders.set(name, found?.isDirectory());
+    }
+    return folders.get(name);
+  };
+  const lost = new Set<string>();
+  const inPlace = new Set<string>();
+  for (let i = 1; i < changes.length; i += 2) {
+    const [state, file] = [changes[i - 1], changes[i]];
+    const parent = parentsOf(file).find((name) => !isFolder(name));
+    if (parent !== undefined) {
+      if (isFolder(parent) === false) inPlace.add(parent);
+    } else if (state === 'T') {
+      if (isUsedFolder(path.join(cwd, file))) lost.add(file);
+    } else if (isFolder(file)) {
+      inPlace.add(file);
+    }
+  }
+  await inGroups([...inPlace], async (names) => {
+    const args = ['--literal-pathspecs', 'ls-files', '--others', '-z', '--', ...names];
+    const untracked = await gitNames(cwd, args);
+    for (const name of names)
+      if (untracked.some((file) => file === name || file.startsWith(`${name}/`))) lost.add(name);
+  });
+  return [...lost];
+}
+
+/** The folders a file is in, from the outside in. */
+function parentsOf(file: string): string[] {
+  const parts = file.split('/').slice(0, -1);
+  return parts.map((_, depth) => parts.slice(0, depth + 1).join('/'));
+}
+
 /** A stash by its commit, or until that is known by the message it was made with. */
 interface StashName {
   /** Finds the changes even when someone has taken the stash off the list. */

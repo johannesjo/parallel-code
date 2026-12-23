@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   writeFileSync,
   appendFileSync,
@@ -139,6 +140,61 @@ describe('rebaseTask', () => {
 
     expect(git(child, 'rev-parse', 'HEAD')).toBe(before);
     expect(readFileSync(join(child, 'base.txt'), 'utf8')).toBe('local edit\n');
+  });
+
+  /** Turns the file `result.txt` into a folder of that name, and `lib` the other way round. */
+  function swapFileAndFolder(child: string): void {
+    mkdirSync(join(child, 'lib'));
+    commit(child, 'lib/one.txt', 'one\n');
+    rmSync(join(child, 'result.txt'));
+    mkdirSync(join(child, 'result.txt'));
+    writeFileSync(join(child, 'result.txt/part.txt'), 'part\n');
+    rmSync(join(child, 'lib'), { recursive: true });
+    writeFileSync(join(child, 'lib'), 'all in one\n');
+  }
+  function expectSwapped(child: string): void {
+    expect(readFileSync(join(child, 'result.txt/part.txt'), 'utf8')).toBe('part\n');
+    expect(readFileSync(join(child, 'lib'), 'utf8')).toBe('all in one\n');
+  }
+
+  it.each([
+    ['rebase', rebaseTask],
+    ['merge', mergeBaseIntoTask],
+  ])('refuses a %s where git would delete files instead of stashing them', async (_, update) => {
+    const { child } = fixture({ file: 'result.txt', content: 'task work\n' });
+    swapFileAndFolder(child);
+    const before = git(child, 'rev-parse', 'HEAD');
+
+    await expect(update(child, 'main')).rejects.toThrow(
+      `Commit or move lib, result.txt in ${child} first: the last commit has something else in ` +
+        'their place, and Git would delete them when it sets your changes aside.',
+    );
+
+    expect(git(child, 'rev-parse', 'HEAD')).toBe(before);
+    expectSwapped(child);
+  });
+
+  it('leaves such files alone when it merges the task', async () => {
+    const { root, child } = fixture({ file: 'result.txt', content: 'task work\n' });
+    swapFileAndFolder(child);
+    const before = git(child, 'rev-parse', 'HEAD');
+
+    await mergeTask(root, 'child', false, null, false, 'main', child);
+
+    expect(git(root, 'rev-parse', 'main^2')).toBe(before);
+    expect(git(child, 'rev-parse', 'HEAD')).toBe(before);
+    expectSwapped(child);
+  });
+
+  it('keeps such files once they are staged', async () => {
+    const { child } = fixture({ file: 'result.txt', content: 'task work\n' });
+    swapFileAndFolder(child);
+    git(child, 'add', '-A');
+
+    await rebaseTask(child, 'main');
+
+    expect(() => git(child, 'merge-base', '--is-ancestor', 'main', 'HEAD')).not.toThrow();
+    expectSwapped(child);
   });
 
   it('says the base is gone rather than blaming merge commits', async () => {

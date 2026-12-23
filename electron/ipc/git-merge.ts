@@ -28,6 +28,7 @@ import {
   gitDirFiles,
   gitNames,
   leftAutostash,
+  lostByStash,
   PLAIN_CONFLICTS,
   unstashLeft,
 } from './git-undo.js';
@@ -144,6 +145,17 @@ async function uncommittedOverlap(
     await gitNames(cwd, ['diff', '--name-only', '-z', '--no-renames', range, '--']),
   );
   return { files, overlap: files.filter((file) => changed.has(file)), porcelain };
+}
+
+/** Refuses to set changes aside where git would delete some of them instead. */
+async function requireStashable(cwd: string): Promise<void> {
+  const lost = await lostByStash(cwd);
+  if (lost.length === 0) return;
+  const [their, them] = lost.length === 1 ? ['its', 'it'] : ['their', 'them'];
+  throw new Error(
+    `Commit or move ${fileList(lost)} in ${cwd} first: the last commit has something else in ` +
+      `${their} place, and Git would delete ${them} when it sets your changes aside.`,
+  );
 }
 
 /**
@@ -514,6 +526,7 @@ async function requireMergeable(
       `Commit or discard the changes in ${root} first: Parallel Code doesn't stash ` +
         "a Docker task's changes, as stashing could run code its agent planted.",
     );
+  if (local.files.length) await requireStashable(root);
   return local;
 }
 
@@ -758,12 +771,15 @@ async function landCommits(landing: Landing): Promise<Landed> {
   // and so does a task with merge commits: a rebase drops them, and with
   // them any fix or conflict resolution made inside one. So does a Docker
   // task with uncommitted changes, which its rebase could not stash, and any
-  // task with conflicts that are not resolved yet: those git never stashes.
+  // task with what git never stashes: conflicts that are not resolved yet, and
+  // new files that it would delete.
   let rebased =
     fs.existsSync(taskWorktree) &&
     !(await hasMergeCommits(taskWorktree, base)) &&
     !(await hasUnresolvedConflicts(taskWorktree)) &&
-    !(sandboxedWorktreeOf(taskWorktree) && (await hasTrackedChanges(taskWorktree)));
+    !(sandboxedWorktreeOf(taskWorktree)
+      ? await hasTrackedChanges(taskWorktree)
+      : (await lostByStash(taskWorktree)).length > 0);
   if (rebased) {
     const failed = await bringInBase(merge, taskWorktree, 'rebase', step, notes);
     // Replaying commit by commit can conflict where the branches agree
@@ -967,7 +983,8 @@ async function bringBaseIn(
     throw new Error(
       `Commit or stash your changes to ${fileList(overlap)} first: ${mainBranch} changed them too.`,
     );
-  if (sandboxed && operation === 'rebase') requireCleanForRebase(porcelain, mainBranch);
+  if (!sandboxed) await requireStashable(worktreePath);
+  else if (operation === 'rebase') requireCleanForRebase(porcelain, mainBranch);
   await noteProgress(merge, operation, worktreePath, mainBranch, {
     prepares: merge.kind === 'merge',
   });

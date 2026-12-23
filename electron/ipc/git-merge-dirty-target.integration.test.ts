@@ -1,6 +1,6 @@
 // Integration test against real git: Finish merges into a base checkout with
 // uncommitted changes by setting them aside and putting them back afterwards.
-import { it, expect, beforeAll, afterAll, onTestFinished } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, onTestFinished } from 'vitest';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -45,6 +45,14 @@ function repo(): { root: string; worktree: string } {
   run(worktree, ['add', '.']);
   run(worktree, ['commit', '-m', 'work']);
   return { root, worktree };
+}
+
+/** Makes a folder a repository of its own, with a commit. */
+function initIn(folder: string): void {
+  run(folder, ['init', '-q']);
+  const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@test.local'];
+  const commit = ['commit', '-q', '--no-gpg-sign', '--allow-empty', '-m', 'inner'];
+  run(folder, [...identity, ...commit]);
 }
 
 const read = (root: string, file: string) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -128,6 +136,63 @@ it('refuses when the uncommitted changes touch files the merge changes', async (
   expect(run(root, ['rev-parse', 'HEAD'])).toBe(head);
   expect(read(root, 'README.md')).toBe('local edit\n');
   expect(run(root, ['stash', 'list'])).toBe('');
+});
+
+describe('with something in place of a committed file', () => {
+  /** Has git list no deleted file. */
+  function stageRename(root: string): void {
+    fs.writeFileSync(path.join(root, 'old-notes.txt'), 'notes\n');
+    run(root, ['add', 'old-notes.txt']);
+    run(root, ['rm', '-q', '--cached', 'notes.txt']);
+    expect(run(root, ['status', '--porcelain'])).toBe('R  notes.txt -> old-notes.txt\n');
+  }
+
+  /** A checkout where the folder `notes.txt` has replaced the file, with `today.log` in it. */
+  function withFolder(): { root: string; worktree: string; today: string } {
+    const { root, worktree } = repo();
+    fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), '*.log\n');
+    fs.rmSync(path.join(root, 'notes.txt'));
+    fs.mkdirSync(path.join(root, 'notes.txt'));
+    const today = path.join('notes.txt', 'today.log');
+    fs.writeFileSync(path.join(root, today), 'today\n');
+    return { root, worktree, today };
+  }
+  const merge = (root: string, worktree: string, squash: boolean) =>
+    mergeTask(root, 'task/a', squash, 'Squash', false, 'main', worktree, undefined, true);
+
+  it.each<[string, boolean, (root: string) => void]>([
+    ['an ignored file in a folder', false, () => {}],
+    ['an ignored file in a folder', true, () => {}],
+    ['an ignored file in a folder where the file was renamed', false, stageRename],
+    ['a repository', false, (root) => initIn(path.join(root, 'notes.txt'))],
+    ['a repository', true, (root) => initIn(path.join(root, 'notes.txt'))],
+  ])('refuses to delete %s (squash: %s)', async (_, squash, prepare) => {
+    const { root, worktree, today } = withFolder();
+    prepare(root);
+    await expect(merge(root, worktree, squash)).rejects.toThrow(
+      `Commit or move notes.txt in ${root} first: the last commit has something else in its ` +
+        'place, and Git would delete it when it sets your changes aside.',
+    );
+    expect(read(root, today)).toBe('today\n');
+    expect(run(root, ['stash', 'list'])).toBe('');
+    expect(run(root, ['log', '-1', '--format=%s', 'main']).trim()).toBe('initial');
+  });
+
+  it('puts it back when git can stash it, as it is staged', async () => {
+    const { root, worktree, today } = withFolder();
+    run(root, ['add', '-A', '-f', 'notes.txt']);
+    await merge(root, worktree, false);
+    expect(read(root, today)).toBe('today\n');
+    expect(run(root, ['stash', 'list'])).toBe('');
+    expect(run(root, ['merge-base', '--is-ancestor', 'task/a', 'main'])).toBe('');
+  });
+
+  it('does not mind an empty folder', async () => {
+    const { root, worktree, today } = withFolder();
+    fs.rmSync(path.join(root, today));
+    await merge(root, worktree, false);
+    expect(run(root, ['merge-base', '--is-ancestor', 'task/a', 'main'])).toBe('');
+  });
 });
 
 it('reports the base checkout changes and those the merge touches', async () => {
