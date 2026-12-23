@@ -117,7 +117,7 @@ import { ResizablePanel, type PanelChild } from '../components/ResizablePanel';
 import { createRenderedBlocks } from './use-blocks';
 import { UndoIcon } from '../components/icons';
 import { isTerminalPaneOnScreen } from '../lib/terminalPaneVisibility';
-import { topDialog } from '../lib/dialog-stack';
+import { DialogsHiddenContext, topDialog } from '../lib/dialog-stack';
 import { isMarkdownPath } from '../lib/canvas-tabs';
 import { showNotification } from '../store/notification';
 import { prefersMotion } from '../lib/reducedMotion';
@@ -1152,6 +1152,7 @@ export function DocumentWorkspacePanel() {
     return p ? documentAgentTaskId(p.id) : null;
   };
   const isActive = () => !!taskId() && store.activeTaskId === taskId();
+  const isInBackground = () => !isActive();
   const needsUser = createHeldFlag(() => {
     const id = taskId();
     return id !== null && taskNeedsUser(id);
@@ -1378,9 +1379,12 @@ export function DocumentWorkspacePanel() {
           children={panes}
         />
       </div>
-      <EditProjectDialog project={editing()} onClose={() => setEditing(null)} />
-      <CandidateOutputDialog />
-      <CompareDialog />
+      {/* As a task's dialogs do, they wait, unseen, while another task is active. */}
+      <DialogsHiddenContext.Provider value={isInBackground}>
+        <EditProjectDialog project={editing()} onClose={() => setEditing(null)} />
+        <CandidateOutputDialog />
+        <CompareDialog />
+      </DialogsHiddenContext.Provider>
     </div>
   );
 }

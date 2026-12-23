@@ -30,6 +30,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   closeHtmlPage();
+  setStore({ tasks: {}, activeTaskId: null });
   dispose?.();
   document.body.innerHTML = '';
   vi.clearAllMocks();
@@ -138,4 +139,26 @@ it('says why a page could not be shown', async () => {
     ),
   );
   expect(frame()).toBeNull();
+});
+
+it('waits, unseen, while another task is active, and closes with its own', async () => {
+  setStore({ tasks: { a: { id: 'a' }, b: { id: 'b' } }, activeTaskId: 'a' } as never);
+  viewHtmlPage('/work/app/recap.html', 'a');
+  const overlay = (await shownFrame()).closest<HTMLElement>('.dialog-overlay');
+  setStore('activeTaskId', 'b');
+  expect(viewedHtmlPage()).toBe('/work/app/recap.html');
+  expect(overlay?.hidden).toBe(true);
+  setStore('activeTaskId', 'a');
+  expect(overlay?.hidden).toBe(false);
+
+  setStore('activeTaskId', 'b');
+  setStore('tasks', { a: undefined } as never);
+  expect(viewedHtmlPage()).toBeNull();
+});
+
+it('shows a page opened from a card, whichever task is active', async () => {
+  setStore({ tasks: { a: { id: 'a' }, b: { id: 'b' } }, activeTaskId: 'b' } as never);
+  viewHtmlPage('/work/app/recap.html', 'a');
+  const overlay = (await shownFrame()).closest<HTMLElement>('.dialog-overlay');
+  expect(overlay?.hidden).toBe(false);
 });

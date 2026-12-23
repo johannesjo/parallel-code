@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, onMount, useContext } from 'solid-js';
-import { DialogsHiddenContext, isUnderAnotherDialog } from '../lib/dialog-stack';
+import { DialogsHiddenContext, isUnderAnotherDialog, useDialogHold } from '../lib/dialog-stack';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import type { DiffInteractionMode } from './review-types';
@@ -18,6 +18,7 @@ export function InlineInput(props: InlineInputProps) {
   // Hidden with its background task's dialog: Escape belongs to the task shown,
   // and the draft waits for the user's return.
   const hidden = useContext(DialogsHiddenContext);
+  useDialogHold(() => text().trim() !== '');
 
   onMount(() => {
     requestAnimationFrame(() => inputRef?.focus());

@@ -1,6 +1,7 @@
 import { Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import type { DocumentCandidateRecord, DocumentRunRecord } from './types';
 import { refineDocumentCandidate } from './store';
+import { useDialogHold } from '../lib/dialog-stack';
 import { errMessage } from '../lib/log';
 import { registerCompareForm } from './workspace-ui';
 import { SparkleIcon } from '../components/icons';
@@ -41,6 +42,9 @@ export function CandidateRefinement(props: {
     toggle?.focus();
   }
 
+  // Asked to close, the compare dialog closes an open form first and stays, so an empty
+  // form holds it too.
+  useDialogHold(open);
   // Registered while open, so Escape reaches the form from anywhere in the dialog.
   createEffect(() => {
     if (!open()) return;

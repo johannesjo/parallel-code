@@ -1,5 +1,6 @@
 import { For, Show, createMemo, createSignal, onCleanup } from 'solid-js';
 import { documentAgentSupport } from '../../electron/documents/shared';
+import { useDialogHold } from '../lib/dialog-stack';
 import { errMessage } from '../lib/log';
 import { store } from '../store/core';
 import { getProject } from '../store/projects';
@@ -81,6 +82,7 @@ export function MergeWithAgent(props: {
   // Mounted only while open, so the form is registered for its whole life.
   // eslint-disable-next-line solid/reactivity -- the registry calls back later, outside any reactive context; it wants the current onClose
   onCleanup(registerCompareForm(() => props.onClose()));
+  useDialogHold(() => true);
 
   // Bound natively so the key stops here: the compare dialog listens on the
   // document and would take the same Escape as its own and close over the form.

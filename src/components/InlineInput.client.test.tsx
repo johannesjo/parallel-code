@@ -4,6 +4,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { DialogsHiddenContext } from '../lib/dialog-stack';
 import { Dialog } from './Dialog';
 import { InlineInput } from './InlineInput';
+import { clickBesideDialog, typeInto } from './dialog-test-helpers';
 
 vi.mock('../lib/theme', () => ({ theme: {} }));
 
@@ -74,4 +75,29 @@ it('keeps the draft when Escape closes a dialog opened over it, or ends an IME c
   expect(onDismiss).not.toHaveBeenCalled();
   escape();
   expect(onDismiss).toHaveBeenCalledOnce();
+});
+
+it('keeps its dialog open for the text in it, except when the user closes it', () => {
+  const onClose = vi.fn();
+  const container = document.createElement('div');
+  document.body.append(container);
+  const dispose = render(
+    () => (
+      <Dialog open onClose={onClose} ariaLabel="Diff">
+        <InlineInput onSubmit={() => {}} onDismiss={() => {}} />
+      </Dialog>
+    ),
+    container,
+  );
+  onTestFinished(() => {
+    dispose();
+    container.remove();
+  });
+
+  typeInto('input', 'Why not reuse the');
+  clickBesideDialog();
+  expect(onClose).not.toHaveBeenCalled();
+  typeInto('input', ' ');
+  clickBesideDialog();
+  expect(onClose).toHaveBeenCalledOnce();
 });

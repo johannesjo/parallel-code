@@ -388,11 +388,13 @@ export function createMergeState(props: MergeStateProps) {
   // Squash may be ticked before the commits load, or before a commit made here adds one;
   // prefill once they are in, unless typed in.
   let prefilled = '';
+  const squashEdited = () => {
+    const shown = formatSquashMessage({ title: squashTitle(), body: squashBody() });
+    return shown !== '' && shown !== prefilled;
+  };
   createEffect(() => {
     const commits = branchCommits();
-    if (!squash() || !commits) return;
-    const shown = untrack(() => formatSquashMessage({ title: squashTitle(), body: squashBody() }));
-    if (shown && shown !== prefilled) return;
+    if (!squash() || !commits || untrack(squashEdited)) return;
     const message = buildSquashMessage(
       commits,
       untrack(() => props.task.name),
@@ -463,6 +465,7 @@ export function createMergeState(props: MergeStateProps) {
     setSquashTitle,
     squashBody,
     setSquashBody,
+    squashEdited,
     setCleanupAfterMerge,
     removesWorktree,
     worktreeBusy,

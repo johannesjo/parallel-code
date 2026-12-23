@@ -1,8 +1,13 @@
 import type { JSX } from 'solid-js';
-import { batch, createSignal } from 'solid-js';
+import { Show, batch, createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DialogsHiddenContext, ShownViewContext, closeShownDialogs } from '../lib/dialog-stack';
+import {
+  DialogsHiddenContext,
+  ShownViewContext,
+  closeShownDialogs,
+  useDialogHold,
+} from '../lib/dialog-stack';
 import { Dialog } from './Dialog';
 
 const disposers: (() => void)[] = [];
@@ -208,11 +213,12 @@ describe('Dialog that fills the window', () => {
     expect(starts()).toEqual(['0px']);
   });
 
-  it('closes when the user goes to another view, and nothing else does', () => {
+  it('closes when the user goes to another view, with the dialog it was opened from', () => {
     const { setView, onClose, onCloseBelow } = mountViewer();
     setView('board');
     expect(onClose).toHaveBeenCalledOnce();
-    expect(onCloseBelow).not.toHaveBeenCalled();
+    // Left open, Finish would lie over the board instead.
+    expect(onCloseBelow).toHaveBeenCalledOnce();
   });
 
   it('stays, unseen, while its task is in the background', () => {
@@ -231,24 +237,94 @@ describe('Dialog that fills the window', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('stays when closing it would throw work away', () => {
-    const { setView, onClose } = mountViewer({ holdsWork: true });
+  it('stays when closing it would throw work away, and what it was opened from with it', () => {
+    const { setView, onClose, onCloseBelow } = mountViewer({ holdsWork: true });
     setView('board');
     expect(onClose).not.toHaveBeenCalled();
+    expect(onCloseBelow).not.toHaveBeenCalled();
   });
 
-  it('closes for what the board opens from the title bar, not for the window buttons there', () => {
-    const { onClose } = mountViewer();
-    const titleBar = document.createElement('div');
-    titleBar.innerHTML =
-      '<div class="task-board-controls"><button>Add idea</button></div><button>Minimize</button>';
-    document.body.append(titleBar);
-    const [addIdea, minimize] = titleBar.querySelectorAll('button');
-
-    minimize.click();
+  it('stays for text typed into a field that says so, until the text is gone', () => {
+    const [view, setView] = createSignal('tiles');
+    const [text, setText] = createSignal('');
+    const [fieldShown, setFieldShown] = createSignal(true);
+    const onClose = vi.fn();
+    const Field = () => {
+      useDialogHold(() => text() !== '');
+      return <input aria-label="comment" />;
+    };
+    const host = document.createElement('div');
+    document.body.append(host);
+    disposers.push(
+      render(
+        () => (
+          <ShownViewContext.Provider value={view}>
+            <Dialog open={true} fullWindow onClose={onClose}>
+              <Show when={fieldShown()}>
+                <Field />
+              </Show>
+            </Dialog>
+          </ShownViewContext.Provider>
+        ),
+        host,
+      ),
+    );
+    setText('Half a thought');
+    setView('board');
     expect(onClose).not.toHaveBeenCalled();
-    addIdea.click();
-    expect(onClose).toHaveBeenCalledOnce();
+    setText('');
+    setView('tiles');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // Sent, the comment's field is gone and holds nothing any more.
+    setText('Half a thought');
+    setFieldShown(false);
+    setView('board');
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the keyboard when it stays, although the view behind it takes it', async () => {
+    const { setView } = mountViewer({ holdsWork: true });
+    const [, viewer] = panels();
+    const card = document.createElement('button');
+    document.body.append(card);
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    await frame();
+    expect(document.activeElement).toBe(viewer);
+
+    setView('board');
+    card.focus();
+    await frame();
+    expect(document.activeElement).toBe(viewer);
+    // Later as well: the board takes it once its cards have settled.
+    card.focus();
+    expect(document.activeElement).toBe(viewer);
+    // From then on the user moves it, as into a menu the viewer opens.
+    viewer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    card.focus();
+    expect(document.activeElement).toBe(card);
+  });
+
+  it('closes for what the title bar leads to, even back to its own view, but not for the window buttons', () => {
+    const titleBar = document.createElement('div');
+    titleBar.innerHTML = `
+      <div class="task-board-controls"><button>Add idea</button></div>
+      <div class="workspace-controls">
+        <button>Settings</button>
+        <button aria-pressed="true">Tiles</button>
+        <button aria-pressed="false">Board</button>
+      </div>
+      <button class="focus-mode-task-indicator" aria-current="true">This task</button>
+      <button class="focus-mode-task-indicator">Another task</button>
+      <button>Minimize</button>`;
+    document.body.append(titleBar);
+    const closing = [...titleBar.querySelectorAll('button')].filter((button) => {
+      const { onClose, setOpen } = mountViewer();
+      button.click();
+      setOpen(false);
+      return onClose.mock.calls.length > 0;
+    });
+    // The others change the view, which closes it, or open something over it.
+    expect(closing.map((button) => button.textContent)).toEqual(['Add idea', 'Tiles', 'This task']);
   });
 
   it('lies over everything until a dialog such as Settings opens over it', () => {
@@ -288,31 +364,34 @@ describe('Dialog that fills the window', () => {
 
 describe('Dialog in front of something the user has to see', () => {
   it('closes, unless that would throw work away', () => {
-    const onClose = vi.fn();
-    const onCloseWithWork = vi.fn();
+    const closed: string[] = [];
     const host = document.createElement('div');
     document.body.append(host);
+    const dialog = (name: string, options: { open?: boolean; holdsWork?: boolean } = {}) => (
+      <Dialog
+        open={options.open ?? true}
+        closeOnBackdrop={!options.holdsWork}
+        onClose={() => closed.push(name)}
+      >
+        {name}
+      </Dialog>
+    );
     disposers.push(
       render(
         () => (
           <>
-            <Dialog open={true} onClose={onClose}>
-              Pull request
-            </Dialog>
-            <Dialog open={true} closeOnBackdrop={false} onClose={onCloseWithWork}>
-              Drawing
-            </Dialog>
-            <Dialog open={false} onClose={onCloseWithWork}>
-              Closed
-            </Dialog>
+            {dialog('Finish')}
+            {dialog('Drawing', { holdsWork: true })}
+            {dialog('Pull request')}
+            {dialog('Closed', { open: false })}
           </>
         ),
         host,
       ),
     );
     closeShownDialogs();
-    expect(onClose).toHaveBeenCalledOnce();
-    expect(onCloseWithWork).not.toHaveBeenCalled();
+    // Not Finish either: the drawing was opened from it and would go with it.
+    expect(closed).toEqual(['Pull request']);
   });
 });
 

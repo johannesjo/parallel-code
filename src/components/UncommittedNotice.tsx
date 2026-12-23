@@ -1,6 +1,7 @@
 import { Show, createSignal, onMount, untrack } from 'solid-js';
 import type { ChangedFile } from '../ipc/types';
 import { summarizeUncommitted, uncommittedLabel } from '../lib/claude-cloud';
+import { useDialogHold } from '../lib/dialog-stack';
 import { bannerStyle, theme } from '../lib/theme';
 import type { Task } from '../store/types';
 import { AskToCommit } from './AskToCommit';
@@ -103,7 +104,9 @@ export function UncommittedNotice(props: {
 
 /** The commit message, in place of the buttons it came from and as tall. */
 function CommitForm(props: { state: MergeState; initialMessage: string; onCancel: () => void }) {
-  const [message, setMessage] = createSignal(untrack(() => props.initialMessage));
+  const initial = untrack(() => props.initialMessage);
+  const [message, setMessage] = createSignal(initial);
+  useDialogHold(() => message() !== initial);
   let field: HTMLInputElement | undefined;
   onMount(() => {
     field?.focus();

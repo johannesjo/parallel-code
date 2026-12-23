@@ -97,6 +97,7 @@ describe('dialog-stack', () => {
       const giveWay = () => {
         closed.push(id);
         ids.forEach(popDialog);
+        return true;
       };
       return giveWay;
     };
@@ -110,12 +111,15 @@ describe('dialog-stack', () => {
     expect(topDialog()).toBe(null);
   });
 
-  it('leaves a dialog open that cannot close by itself', () => {
-    const giveWay = vi.fn();
-    pushDialog('saving', () => false, false, giveWay);
+  it('stops at a dialog that stays for its work, and passes one that cannot close by itself', () => {
+    const below = vi.fn(() => true);
+    const drawing = vi.fn(() => false);
+    pushDialog('finish', () => false, false, below);
+    pushDialog('drawing', () => false, false, drawing);
     pushDialog('plain');
     closeShownDialogs();
-    expect(giveWay).toHaveBeenCalledOnce();
+    expect(drawing).toHaveBeenCalledOnce();
+    expect(below).not.toHaveBeenCalled();
     expect(topDialog()).toBe('plain');
   });
 

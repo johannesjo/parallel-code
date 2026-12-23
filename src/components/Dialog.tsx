@@ -12,10 +12,13 @@ import { Portal } from 'solid-js/web';
 import { createFocusRestore } from '../lib/focus-restore';
 import { createFocusTrap } from '../lib/focus-trap';
 import {
+  DialogHoldsContext,
   DialogsHiddenContext,
   ShownViewContext,
+  closeShownDialogs,
   isTopmost,
   isUnderFullWindow,
+  useViewWanted,
   popDialog,
   pushDialog,
 } from '../lib/dialog-stack';
@@ -41,7 +44,10 @@ interface DialogProps {
   ariaLabel?: string;
   /** Element id (or space-separated list) describing this dialog (aria-describedby). */
   describedBy?: string;
-  /** False for dialogs holding work a stray click must not throw away; Escape and Cancel still close. */
+  /**
+   * False for dialogs holding work a stray click must not throw away; Escape and Cancel still
+   * close. A field inside can say so itself, with `useDialogHold`.
+   */
   closeOnBackdrop?: boolean;
   children: JSX.Element;
 }
@@ -70,9 +76,13 @@ export function Dialog(props: DialogProps) {
     () => panelRef,
   );
 
+  const holds = new Set<() => boolean>();
+  const holdsWork = () => props.closeOnBackdrop === false || [...holds].some((held) => held());
   // Closes for something else to be seen, as on a click beside it, unless it holds work.
   const giveWay = () => {
-    if (props.closeOnBackdrop !== false) props.onClose();
+    if (holdsWork()) return false;
+    props.onClose();
+    return true;
   };
 
   // Register / unregister with the global dialog stack so only the
@@ -83,19 +93,9 @@ export function Dialog(props: DialogProps) {
     onCleanup(() => popDialog(dialogId));
   });
 
-  // A view the user goes to from the title bar would stay hidden behind this one,
-  // yet its fields take the keyboard, and so would what the board's controls there
-  // open.
-  const view = useContext(ShownViewContext);
-  createEffect(() => {
-    if (!props.fullWindow || !shown()) return;
-    createEffect(on(view, giveWay, { defer: true }));
-    const onClick = (e: MouseEvent) => {
-      if (e.target instanceof Element && e.target.closest('.task-board-controls')) giveWay();
-    };
-    document.addEventListener('click', onClick, true);
-    onCleanup(() => document.removeEventListener('click', onClick, true));
-  });
+  // A view the user goes to from the title bar would stay hidden behind this one, and
+  // behind the dialog it was opened from.
+  useViewWanted(() => !!props.fullWindow && shown(), closeShownDialogs);
 
   // A viewer may lie over everything, popovers included, but not over Settings
   // opened from the title bar while it shows.
@@ -106,19 +106,48 @@ export function Dialog(props: DialogProps) {
 
   // Hiding drops focus, so the field last focused gets it back on return.
   let lastFocused: HTMLElement | undefined;
+  const takeKeyboard = () => {
+    if (!panelRef || panelRef.contains(document.activeElement)) return;
+    const target =
+      lastFocused?.isConnected && panelRef.contains(lastFocused) ? lastFocused : panelRef;
+    target.focus();
+  };
 
   // Opened from a shortcut, focus would stay in the terminal behind the
   // overlay and keystrokes would reach the agent. A frame later, so a child
   // that focuses its own field on mount keeps it.
   createEffect(() => {
     if (!shown()) return;
-    const frame = requestAnimationFrame(() => {
-      if (!panelRef || panelRef.contains(document.activeElement)) return;
-      const target =
-        lastFocused?.isConnected && panelRef.contains(lastFocused) ? lastFocused : panelRef;
-      target.focus();
-    });
+    const frame = requestAnimationFrame(takeKeyboard);
     onCleanup(() => cancelAnimationFrame(frame));
+  });
+
+  // A view that changes behind an open dialog takes the keyboard, in its own time. What is
+  // typed belongs to the dialog, so it takes the keyboard back until the user moves it.
+  const view = useContext(ShownViewContext);
+  createEffect(() => {
+    if (!shown()) return;
+    createEffect(
+      on(
+        view,
+        () => {
+          const takeBack = () => {
+            if (isTopmost(dialogId)) takeKeyboard();
+          };
+          const frame = requestAnimationFrame(takeBack);
+          const done = new AbortController();
+          const until = { capture: true, signal: done.signal };
+          document.addEventListener('focusin', takeBack, until);
+          document.addEventListener('pointerdown', () => done.abort(), until);
+          document.addEventListener('keydown', () => done.abort(), until);
+          onCleanup(() => {
+            cancelAnimationFrame(frame);
+            done.abort();
+          });
+        },
+        { defer: true },
+      ),
+    );
   });
 
   // Escape closes only the topmost dialog.
@@ -207,8 +236,7 @@ export function Dialog(props: DialogProps) {
             if (e.target !== e.currentTarget) pressedBackdrop = false;
           }}
           onClick={(e) => {
-            const closes =
-              e.target === e.currentTarget && pressedBackdrop && props.closeOnBackdrop !== false;
+            const closes = e.target === e.currentTarget && pressedBackdrop && !holdsWork();
             pressedBackdrop = false;
             if (closes) props.onClose();
           }}
@@ -244,7 +272,9 @@ export function Dialog(props: DialogProps) {
               if (e.target instanceof HTMLElement) lastFocused = e.target;
             }}
           >
-            {props.children}
+            <DialogHoldsContext.Provider value={holds}>
+              {props.children}
+            </DialogHoldsContext.Provider>
           </div>
         </div>
       </Show>

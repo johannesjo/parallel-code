@@ -4,7 +4,7 @@
 // A hidden dialog (its task is in the background) keeps its place, so it
 // regains its rank on return, but nothing counts it while hidden.
 
-import { createContext, createSignal } from 'solid-js';
+import { createContext, createEffect, createSignal, on, onCleanup, useContext } from 'solid-js';
 
 /**
  * True while the dialogs below belong to a task in the background. A task can
@@ -21,22 +21,39 @@ export const DialogsHiddenContext = createContext<() => boolean>(() => false);
  */
 export const ShownViewContext = createContext<() => string>(() => '');
 
+/** What holds the dialog around it open, one entry for each field that may have text in it. */
+export const DialogHoldsContext = createContext<Set<() => boolean>>();
+
+/**
+ * For a field whose text goes with its dialog: while `holds()`, the dialog closes only when the
+ * user closes it, not for a click beside it or for another view.
+ */
+export function useDialogHold(holds: () => boolean): void {
+  const entries = useContext(DialogHoldsContext);
+  if (!entries) return;
+  entries.add(holds);
+  onCleanup(() => entries.delete(holds));
+}
+
 interface StackEntry {
   id: string;
   hidden: () => boolean;
   fullWindow: boolean;
-  giveWay?: () => void;
+  giveWay?: () => boolean;
 }
 
 const [stack, setStack] = createSignal<readonly StackEntry[]>([]);
 const never = () => false;
 
-/** `giveWay` closes the dialog for something the user has to see behind it. */
+/**
+ * `giveWay` closes the dialog for something the user has to see behind it, and returns false
+ * when it stays for work it holds.
+ */
 export function pushDialog(
   id: string,
   hidden: () => boolean = never,
   fullWindow: boolean = false,
-  giveWay?: () => void,
+  giveWay?: () => boolean,
 ): void {
   setStack((s) => (s.some((e) => e.id === id) ? s : [...s, { id, hidden, fullWindow, giveWay }]));
 }
@@ -71,12 +88,38 @@ export function isUnderFullWindow(id: string): boolean {
   return at >= 0 && s.slice(at + 1).some((e) => e.fullWindow && !e.hidden());
 }
 
-/** Closes the dialogs on screen, topmost first; those of tasks in the background stay. */
+/**
+ * Closes the dialogs on screen, topmost first; those of tasks in the background stay. One that
+ * holds work stays too, with the ones under it: closing what it was opened from would close it.
+ */
 export function closeShownDialogs(): void {
   for (const dialog of [...stack()].reverse()) {
     // One that closed may have taken others with it.
-    if (stack().includes(dialog) && !dialog.hidden()) dialog.giveWay?.();
+    if (!stack().includes(dialog) || dialog.hidden()) continue;
+    if (dialog.giveWay?.() === false) return;
   }
+}
+
+/** Title-bar buttons that lead to the view already on screen: the pressed one, the current
+ *  task, and the board's own controls, whose menus and drafts open in it. */
+const CURRENT_VIEW_BUTTONS =
+  '.workspace-controls [aria-pressed="true"], .focus-mode-task-indicator[aria-current], .task-board-controls';
+
+/**
+ * For something that fills the window below the title bar: calls `leave` when the user goes to
+ * a view from there, or back to the one it covers.
+ */
+export function useViewWanted(filling: () => boolean, leave: () => void): void {
+  const view = useContext(ShownViewContext);
+  createEffect(() => {
+    if (!filling()) return;
+    createEffect(on(view, leave, { defer: true }));
+    const onClick = (e: MouseEvent) => {
+      if (e.target instanceof Element && e.target.closest(CURRENT_VIEW_BUTTONS)) leave();
+    };
+    document.addEventListener('click', onClick, true);
+    onCleanup(() => document.removeEventListener('click', onClick, true));
+  });
 }
 
 /** For tests: empty the stack. Not exported to consumers under normal use. */

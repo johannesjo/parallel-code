@@ -29,6 +29,7 @@ import {
 } from '../store/github';
 import { IPC } from '../../electron/ipc/channels';
 import type { ChangeTourController } from '../lib/create-change-tour';
+import { DialogHoldsContext } from '../lib/dialog-stack';
 import type { PullRequestDetails } from '../ipc/types';
 import type { Task } from '../store/types';
 
@@ -316,22 +317,28 @@ function mount(
   };
   dispose = render(
     () => (
-      <FinishDialog
-        open
-        task={options.task ?? task()}
-        initialCleanup={options.initialCleanup ?? true}
-        initialCreatePr={options.initialCreatePr ?? false}
-        tour={options.tour ?? tour()}
-        onTourClick={() => {}}
-        onPushStart={() => {}}
-        onDiffFileClick={() => {}}
-        {...handlers}
-      />
+      <DialogHoldsContext.Provider value={holds}>
+        <FinishDialog
+          open
+          task={options.task ?? task()}
+          initialCleanup={options.initialCleanup ?? true}
+          initialCreatePr={options.initialCreatePr ?? false}
+          tour={options.tour ?? tour()}
+          onTourClick={() => {}}
+          onPushStart={() => {}}
+          onDiffFileClick={() => {}}
+          {...handlers}
+        />
+      </DialogHoldsContext.Provider>
     ),
     document.body,
   );
   return handlers;
 }
+
+/** What holds the dialog open; its own dialog is mocked here. */
+const holds = new Set<() => boolean>();
+const holdsText = () => [...holds].some((held) => held());
 
 describe('FinishDialog merge', () => {
   it.each([{ delegationParent: true }, { coordinatorMode: true }, {}])(
@@ -522,6 +529,8 @@ describe('FinishDialog merge', () => {
     expect(body?.value).toBe(
       '* feat: add thing\n\n* fix: tweak thing\n\nBecause reasons.\n\nCo-authored-by: Bot <bot@x>',
     );
+    // Prefilled text comes back by itself; typed text would be lost with the dialog.
+    expect(holdsText()).toBe(false);
 
     if (title) {
       title.value = ' ';
@@ -537,6 +546,7 @@ describe('FinishDialog merge', () => {
       title.value = 'feat: thing';
       title.dispatchEvent(new Event('input', { bubbles: true }));
     }
+    expect(holdsText()).toBe(true);
     confirmButton()?.click();
     expect(mergeTask).toHaveBeenCalledWith(
       'parent',
@@ -1272,7 +1282,9 @@ describe('FinishDialog with uncommitted work', () => {
     const handlers = mount();
     await flush();
     expect((await writeMessage())?.value).toBe('Parent');
+    expect(holdsText()).toBe(false);
     await writeMessage('feat: add the thing');
+    expect(holdsText()).toBe(true);
     await submit();
     expect(invoke).toHaveBeenCalledWith(IPC.CommitAll, {
       worktreePath: '/repo/.worktrees/parent',
@@ -1287,6 +1299,7 @@ describe('FinishDialog with uncommitted work', () => {
     expect(text()).toContain('Committed 2 files.');
     expect(text()).not.toContain('uncommitted');
     expect(messageField()).toBeNull();
+    expect(holdsText()).toBe(false);
     // The field went with the notice; the keyboard stays in the dialog.
     expect(document.activeElement?.getAttribute('role')).toBe('dialog');
     expect(confirmButton()?.disabled).toBe(false);

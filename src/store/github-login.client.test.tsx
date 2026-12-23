@@ -132,6 +132,7 @@ it('closes the dialogs in front of the terminal, topmost first', () => {
     pushDialog(id, hidden, false, () => {
       closed.push(id);
       popDialog(id);
+      return true;
     });
   // Hidden with its task until the login shows that task.
   open('Finish of a', () => store.activeTaskId !== 'a');

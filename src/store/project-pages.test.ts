@@ -67,8 +67,8 @@ describe('shownView', () => {
     };
     go(() => setStore('activeTaskId', 'task-2'));
     go(() => setStore('focusMode', true));
-    go(() => setStore('boardView', true));
     go(() => setStore('showNewTaskPanel', true));
+    go(() => setStore('boardView', true));
     go(() => setStore('kanbanProjectId', 'project-1'));
     go(() => setStore('showVisualizations', true));
     go(() => setStore('githubIssuesProjectId', 'project-1'));

@@ -49,8 +49,8 @@ export function shownView(): string {
   return JSON.stringify([
     store.activeTaskId,
     store.focusMode,
-    // On the board a new-task draft takes the place of the task beside it.
-    store.boardView && [store.kanbanProjectId, store.showNewTaskPanel],
+    store.showNewTaskPanel,
+    store.boardView && store.kanbanProjectId,
     store.githubIssuesProjectId,
     store.libraryProjectId,
     store.showVisualizations,

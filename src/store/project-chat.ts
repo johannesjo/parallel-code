@@ -5,6 +5,7 @@
 
 import { batch } from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
+import { closeShownDialogs } from '../lib/dialog-stack';
 import {
   withProjectChatSetting,
   type ProjectChatSetting,
@@ -150,7 +151,11 @@ export function openProjectChat(projectId: string): boolean {
 /** The button of a notice about something in the project's chat. */
 export const openProjectChatAction = (projectId: string): NotificationAction => ({
   label: 'Open Project chat',
-  run: () => openProjectChat(projectId),
+  run: () => {
+    openProjectChat(projectId);
+    // The notice lies over them, the chat would open behind.
+    closeShownDialogs();
+  },
   available: () => isPlannableProject(projectId),
 });
 

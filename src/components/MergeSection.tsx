@@ -5,6 +5,7 @@ import {
   getTaskChecks,
   updateTaskBranch,
 } from '../store/store';
+import { useDialogHold } from '../lib/dialog-stack';
 import { bannerStyle, sectionLabelStyle, theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import { describeTargetChanges } from '../lib/merge-target';
@@ -265,6 +266,7 @@ export function CleanupOption(props: {
 
 /** How to merge: cleanup, squash and its message, and the merge error. */
 export function MergeOptions(props: Pick<MergeSectionProps, 'task' | 'state'>) {
+  useDialogHold(() => props.state.squash() && props.state.squashEdited());
   return (
     <>
       <div style={{ display: 'flex', 'flex-wrap': 'wrap', gap: '6px 20px' }}>
