@@ -11,6 +11,18 @@ interface ServerResult {
   unavailableReason?: string;
 }
 
+interface RemoteStatusResult {
+  enabled: boolean;
+  connectedClients: number;
+  pairedPhones: PairedPhone[];
+  /** Absent while no phone can connect. */
+  shownAgentIds?: string[];
+  url?: string;
+  wifiUrl?: string;
+  tailscaleUrl?: string;
+  port?: number;
+}
+
 // Generation counter — incremented on stop so in-flight poll responses
 // that arrive after stop are discarded instead of overwriting the store.
 let stopGeneration = 0;
@@ -79,17 +91,15 @@ export function generatePairingPin(): Promise<{ pin: string; expiresAt: number }
   return invoke<{ pin: string; expiresAt: number }>(IPC.GeneratePairingPin);
 }
 
+/** The agents whose terminal or chat a phone has open now. */
+export async function agentsShownOnPhones(): Promise<string[]> {
+  const { shownAgentIds } = await invoke<RemoteStatusResult>(IPC.GetRemoteStatus);
+  return shownAgentIds ?? [];
+}
+
 export async function refreshRemoteStatus(): Promise<void> {
   const gen = stopGeneration;
-  const result = await invoke<{
-    enabled: boolean;
-    connectedClients: number;
-    pairedPhones: PairedPhone[];
-    url?: string;
-    wifiUrl?: string;
-    tailscaleUrl?: string;
-    port?: number;
-  }>(IPC.GetRemoteStatus);
+  const result = await invoke<RemoteStatusResult>(IPC.GetRemoteStatus);
 
   // Discard stale response if stopRemoteAccess was called while in-flight
   if (gen !== stopGeneration) return;

@@ -7,6 +7,7 @@ import { FinishDialog } from './FinishDialog';
 import { invoke } from '../lib/ipc';
 import { setStore } from '../store/core';
 import { showNotification } from '../store/notification';
+import { keepTaskAfterMerge } from '../store/tasks';
 import {
   closesTaskOnMerge,
   getPrChecks,
@@ -175,7 +176,7 @@ vi.mock('./ReviewSection', () => ({
 vi.mock('./MergeReadinessPanel', () => ({
   MergeReadinessPanel: (props: { children?: JSX.Element }) => <div>{props.children}</div>,
 }));
-vi.mock('../store/tasks', () => ({ sendPrompt: vi.fn() }));
+vi.mock('../store/tasks', () => ({ sendPrompt: vi.fn(), keepTaskAfterMerge: vi.fn() }));
 vi.mock('./CloseTaskDialog', () => ({ closeTaskNow: vi.fn() }));
 vi.mock('../store/github-login', () => ({ logInToGitHub: vi.fn() }));
 vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
@@ -2115,6 +2116,7 @@ describe('FinishDialog with an open PR', () => {
     expect(handlers.onClose).toHaveBeenCalled();
     expect(closeTaskNow).toHaveBeenCalledWith('parent', 'merged');
     expect(handlers.onCloseTask).not.toHaveBeenCalled();
+    expect(keepTaskAfterMerge).not.toHaveBeenCalled();
   });
 
   it('closes after the merge even where branches are kept on close', async () => {
@@ -2240,6 +2242,8 @@ describe('FinishDialog with an open PR', () => {
       headSha: 'local',
     });
     expect(mergeTask).not.toHaveBeenCalled();
+    // Nor does it close by itself later.
+    expect(keepTaskAfterMerge).toHaveBeenCalledWith('parent');
     expect(handlers.onClose).not.toHaveBeenCalled();
     expect(confirmButton()?.textContent).toBe('Close task');
     confirmButton()?.click();

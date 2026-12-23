@@ -101,8 +101,8 @@ export interface IndependentTaskRequest {
 
 /**
  * The renderer's answer to an independent task request: the task it started or, where
- * Project chat's request waits for the user as a proposal instead, where that proposal
- * stands, which the main process parses.
+ * Project chat's request waits as a proposal for the user or in line for a free place,
+ * where it stands, which the main process parses.
  */
 export type IndependentTaskResult = { taskId: string } | { proposal: unknown };
 
@@ -125,22 +125,38 @@ export type TaskProposalRequest =
       model?: string;
       effort?: string;
     }
-  /** The proposals still waiting, for list_created_tasks. */
+  /** The tasks that have not started, for list_created_tasks. */
   | { action: 'list'; creatorTaskId: string };
 
-/** Where a proposal stands. The user's answer, started or dismissed, is final. */
+/**
+ * What a task that has not started waits for: the user, who starts its card, or a free
+ * place, as `queued`, while as many tasks as Project chat may keep open already are.
+ */
+export type WaitingTaskStatus = 'awaiting_approval' | 'queued';
+
+/** Where a proposal stands. Once started or dismissed, that is final. */
 export type TaskProposalResult =
-  /** With the model and effort its card shows; absent for the agent's own. */
-  | { status: 'awaiting_approval'; proposalId: string; model?: string; effort?: string }
+  | {
+      status: WaitingTaskStatus;
+      proposalId: string;
+      /** The model and effort it starts with; absent for the agent's own. */
+      model?: string;
+      effort?: string;
+      /** What it was to do before this request: another task's work, perhaps, under its name. */
+      replacedPrompt?: string;
+    }
   | { status: 'started'; proposalId: string; taskId?: string }
   | { status: 'dismissed'; proposalId: string };
 
-/** A proposal still waiting for the user, as list_created_tasks shows it. */
+/** A task Project chat asked for that has not started, as list_created_tasks shows it. */
 export interface WaitingTaskProposal {
   proposalId: string;
   name: string;
-  /** The other project's name, for a task proposed to start there. */
+  state: WaitingTaskStatus;
+  /** The other project's name, for a task that starts there. */
   project?: string;
+  /** Why it could not start when its turn came; it stays in line until the user acts. */
+  startError?: string;
 }
 
 /** An agent's request to bring an existing worktree of its project back as a top-level

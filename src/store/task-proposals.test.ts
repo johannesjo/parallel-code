@@ -33,10 +33,11 @@ vi.mock('./project-chat', () => ({
 }));
 
 import { store, setStore } from './core';
+import type { CreateTaskOptions } from './tasks';
 import type { Agent, Project, Task } from './types';
 import {
-  answerFromProposals,
   answerTaskProposalRequest,
+  createForProjectChat,
   createTaskForAgent,
   dismissTaskProposal,
   markSuggestionStarted,
@@ -51,7 +52,9 @@ import {
   isTaskSuggestionInHand,
   pickSuggestionModel,
 } from './task-suggestions';
+import { nextQueuedTask, queuedTasks, setQueueFailure } from './task-queue';
 import {
+  parseWaitingTaskProposals,
   restoreTaskSuggestions,
   TASK_SUGGESTION_LIMITS,
 } from '../../electron/shared/task-suggestion';
@@ -60,6 +63,23 @@ import { projectSetupText } from '../lib/project-setup';
 import { taskReportsText } from '../lib/project-chat-outbox';
 
 const CHAT = 'kanban-agent-p1';
+/** What Project chat reads when a task it follows finished a turn: not the user's message. */
+const REPORT = taskReportsText([
+  { key: 'task:a', taskId: 'a', name: 'A', lane: 'In progress', event: 'turn-done', at: 'x' },
+]);
+
+/** `createTask` where all goes well: it adds the task and says so. */
+const creates =
+  (id: string) =>
+  async ({ onAdded }: Partial<CreateTaskOptions>) => {
+    onAdded?.(id);
+    return id;
+  };
+
+/** Takes a task out of the store, as closing it does. */
+function closed(taskId: string): void {
+  setStore('tasks', taskId, undefined as unknown as Task);
+}
 
 async function propose(
   requestId: string,
@@ -81,17 +101,20 @@ beforeEach(() => {
   vi.clearAllMocks();
   chat.onScreen = true;
   chat.confirmTasks = undefined;
-  mockCreateTask.mockResolvedValue('t2');
+  mockCreateTask.mockImplementation(creates('t2'));
   mockHasCard.mockResolvedValue(true);
   mockLinkCard.mockResolvedValue(undefined);
   setStore('showNewTaskPanel', false);
   setStore('newTaskPrefillPrompt', null);
+  setStore('maxIndependentTasksPerCreator', 12);
   setStore('projects', [{ id: 'p1', path: '/repo' } as Project]);
   setStore('agents', {
     'agent-chat': {
       def: { id: 'claude', name: 'Claude Code', command: 'claude', args: [], resume_args: [] },
     } as unknown as Agent,
   });
+  // Tasks a test before this one created: the store would merge the new list into them.
+  for (const id of Object.keys(store.tasks)) closed(id);
   setStore('tasks', {
     [CHAT]: {
       id: CHAT,
@@ -122,7 +145,9 @@ describe('proposing', () => {
     expect(taskProposals(CHAT)).toHaveLength(1);
     await expect(
       answerTaskProposalRequest({ action: 'list', creatorTaskId: CHAT }),
-    ).resolves.toEqual([{ proposalId: first.proposalId, name: 'Fix auth' }]);
+    ).resolves.toEqual([
+      { proposalId: first.proposalId, name: 'Fix auth', state: 'awaiting_approval' },
+    ]);
     // The same name with another prompt is another task.
     const other = await propose('r3', 'Fix auth', 'Fix the logout flow.');
     expect(taskProposals(CHAT).map((p) => p.id)).toEqual([first.proposalId, other.proposalId]);
@@ -235,8 +260,13 @@ describe('proposing a task in another project', () => {
     await expect(
       answerTaskProposalRequest({ action: 'list', creatorTaskId: CHAT }),
     ).resolves.toEqual([
-      { proposalId: own.proposalId, name: 'Fix auth' },
-      { proposalId: other.proposalId, name: 'Fix auth', project: 'Other App' },
+      { proposalId: own.proposalId, name: 'Fix auth', state: 'awaiting_approval' },
+      {
+        proposalId: other.proposalId,
+        name: 'Fix auth',
+        state: 'awaiting_approval',
+        project: 'Other App',
+      },
     ]);
   });
 
@@ -297,21 +327,25 @@ describe('proposing a task in another project', () => {
 
 describe('creating a task', () => {
   const USERS = 'Fix the login flow, please.';
-  const REPORT = taskReportsText([
-    { key: 'task:a', taskId: 'a', name: 'A', lane: 'In progress', event: 'turn-done', at: 'x' },
-  ]);
   const guard = vi.fn(async () => undefined);
 
   /** Project chat's create_task, right after `message` reached it. */
   function create(message: string, requestId: string, extra: Record<string, unknown> = {}) {
     setStore('tasks', CHAT, 'lastPrompt', message);
     const task = { name: 'Fix auth', prompt: 'Fix the login flow.', ...extra };
-    return answerFromProposals({ creatorTaskId: CHAT, requestId, ...task }, guard);
+    return createForProjectChat({ creatorTaskId: CHAT, requestId, ...task }, guard);
   }
 
   it('waits for the user unless their own message was the last one', async () => {
-    // Undefined: no card is involved, and the handler creates the task.
-    await expect(create(USERS, 'r1')).resolves.toBeUndefined();
+    await expect(create(USERS, 'r1')).resolves.toEqual({ taskId: 't2' });
+    expect(mockCreateTask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        name: 'Fix auth',
+        initialPrompt: 'Fix the login flow.',
+        createdByTaskId: CHAT,
+        launchGuard: guard,
+      }),
+    );
     expect(taskProposals(CHAT)).toEqual([]);
 
     await expect(create(REPORT, 'r2')).resolves.toEqual({
@@ -320,12 +354,12 @@ describe('creating a task', () => {
     // Without a message to go by, it is not known to be the user's wish.
     await expect(create('', 'r3', { name: 'Docs' })).resolves.toHaveProperty('proposal');
     expect(taskProposals(CHAT).map((p) => p.title)).toEqual(['Fix auth', 'Docs']);
-    expect(mockCreateTask).not.toHaveBeenCalled();
+    expect(mockCreateTask).toHaveBeenCalledOnce();
   });
 
   it('starts everything at once where confirming is off, except during a setup', async () => {
     chat.confirmTasks = false;
-    await expect(create(REPORT, 'r1')).resolves.toBeUndefined();
+    await expect(create(REPORT, 'r1')).resolves.toEqual({ taskId: 't2' });
     await expect(create(projectSetupText([]), 'r2')).resolves.toHaveProperty('proposal');
     // A card already waiting is not started beside: the user has yet to answer it.
     await expect(create(REPORT, 'r3', { model: 'haiku' })).resolves.toEqual({
@@ -401,10 +435,13 @@ describe('creating a task', () => {
   it('starts neither of two cards that share a name, unless its prompt says which', async () => {
     const first = await propose('r1');
     const second = await propose('r2', 'Fix auth', 'Fix the logout flow.');
-    await expect(create(USERS, 'r3', { prompt: undefined })).resolves.toBeUndefined();
-    await expect(create(REPORT, 'r4', { prompt: undefined })).rejects.toThrow(
-      'No single proposal named “Fix auth” waits',
-    );
+    for (const [message, requestId] of [
+      [USERS, 'r3'],
+      [REPORT, 'r4'],
+    ])
+      await expect(create(message, requestId, { prompt: undefined })).rejects.toThrow(
+        'No single proposal named “Fix auth” waits',
+      );
     await expect(create(USERS, 'r5', { prompt: 'Fix the logout flow.' })).resolves.toEqual({
       taskId: 't2',
     });
@@ -425,8 +462,307 @@ describe('creating a task', () => {
       prompt: 'Fix the login flow.',
       projectId: 'p2',
     });
-    await expect(create(USERS, 'r2')).resolves.toBeUndefined();
+    await expect(create(USERS, 'r2')).resolves.toEqual({ taskId: 't2' });
+    expect(mockCreateTask).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p1' }));
     expect(taskProposals(CHAT)).toHaveLength(1);
+  });
+});
+
+describe('lining up', () => {
+  const USERS = 'Do all of these, please.';
+  const guard = vi.fn(async () => undefined);
+  const titles = (tasks: { title: string }[]) => tasks.map((t) => t.title);
+
+  /** Project chat's create_task for the user, as one of the ideas in their message. */
+  function create(name: string, extra: Record<string, unknown> = {}) {
+    const request = { requestId: `r-${name}`, name, prompt: `Do ${name}.`, ...extra };
+    return createForProjectChat({ creatorTaskId: CHAT, ...request }, guard);
+  }
+
+  /** Fills the places with tasks Project chat started before. */
+  function fill(count: number) {
+    for (let i = 0; i < count; i++)
+      setStore('tasks', `open-${i}`, {
+        id: `open-${i}`,
+        projectId: 'p1',
+        createdByTaskId: CHAT,
+        agentIds: [],
+      } as unknown as Task);
+  }
+
+  beforeEach(() => {
+    setStore('maxIndependentTasksPerCreator', 2);
+    setStore('tasks', CHAT, 'lastPrompt', USERS);
+    let made = 0;
+    mockCreateTask.mockImplementation((options: CreateTaskOptions) => {
+      const id = `new-${made++}`;
+      const { createdByTaskId } = options;
+      setStore('tasks', id, { id, projectId: 'p1', createdByTaskId, agentIds: [] } as never);
+      return creates(id)(options);
+    });
+  });
+
+  it('starts what fits, also when asked for all at once, and lines up the rest', async () => {
+    const answers = await Promise.all(['a', 'b', 'c', 'd'].map((name) => create(name)));
+    const waits = { proposal: { status: 'queued', proposalId: expect.any(String) } };
+    expect(answers).toEqual([{ taskId: 'new-0' }, { taskId: 'new-1' }, waits, waits]);
+    expect(titles(queuedTasks(CHAT))).toEqual(['c', 'd']);
+    // Nothing for the user to answer, so nothing asks them to.
+    expect(taskProposals(CHAT)).toEqual([]);
+    chat.onScreen = false;
+    await create('e');
+    expect(mockNotify).not.toHaveBeenCalled();
+  });
+
+  it('keeps the order they were asked for in, also where one takes longer to check', async () => {
+    fill(2);
+    const { proposalId } = await propose('r1', 'card');
+    const lookups: (() => void)[] = [];
+    mockHasCard.mockImplementation(
+      () => new Promise((resolve) => lookups.push(() => resolve(true))),
+    );
+    const asked = [
+      create('a', { card: 'A card' }),
+      create('b'),
+      create('card', { requestId: 'r2', prompt: undefined, card: 'Its card' }),
+      create('c'),
+    ];
+    await Promise.all([asked[1], asked[3]]);
+    expect(titles(queuedTasks(CHAT))).toEqual(['b', 'c']);
+    for (const found of lookups.reverse()) found();
+    await Promise.all(asked);
+    expect(titles(queuedTasks(CHAT))).toEqual(['a', 'b', 'card', 'c']);
+    expect(queuedTasks(CHAT)[2].id).toBe(proposalId);
+  });
+
+  it('puts a new task behind those in line, also once a place is free', async () => {
+    fill(2);
+    await create('a');
+    closed('open-0');
+    await expect(create('b')).resolves.toMatchObject({ proposal: { status: 'queued' } });
+    expect(nextQueuedTask(CHAT)?.title).toBe('a');
+    // One the user is starting, or that could not start, holds up nobody.
+    setQueueFailure(queuedTasks(CHAT)[0].id, 'No space left');
+    const release = holdTaskSuggestion(queuedTasks(CHAT)[1].id);
+    await expect(create('c')).resolves.toEqual({ taskId: 'new-0' });
+    release();
+  });
+
+  it('counts the tasks the user starts, too, while they are being built', async () => {
+    const { proposalId } = await propose('r1');
+    let built: (() => void) | undefined;
+    mockCreateTask.mockImplementationOnce(
+      () => new Promise((resolve) => (built = () => resolve('mine'))),
+    );
+    const mine = startTaskProposal(CHAT, proposalId);
+    await vi.waitFor(() => expect(built).toBeDefined());
+    await expect(create('a')).resolves.toEqual({ taskId: 'new-0' });
+    await expect(create('b')).resolves.toMatchObject({ proposal: { status: 'queued' } });
+    built?.();
+    await mine;
+    // The mock never put it in the store: its place is free again.
+    expect(nextQueuedTask(CHAT)?.title).toBe('b');
+  });
+
+  it('lines up the card the user says to start, with what they changed', async () => {
+    fill(2);
+    const { proposalId } = await propose('r1', 'Fix auth', 'Fix the login flow.', 'Auth');
+    const asked = create('fix  AUTH', { prompt: 'Fix logout too.', model: 'haiku' });
+    await expect(asked).resolves.toEqual({
+      proposal: { status: 'queued', proposalId, model: 'haiku' },
+    });
+    expect(taskProposals(CHAT)).toEqual([]);
+    expect(queuedTasks(CHAT)).toEqual([
+      expect.objectContaining({
+        id: proposalId,
+        title: 'Fix auth',
+        tldr: 'Fix logout too.',
+        prompt: 'Fix logout too.',
+        card: 'Auth',
+        modelChoice: { provider: 'claude', model: 'haiku', effort: '' },
+      }),
+    ]);
+    // Both requests again, as from retries, find it.
+    for (const requestId of ['r1', 'r-fix  AUTH'])
+      await expect(propose(requestId, 'Fix auth', 'Fix logout too.', 'Auth')).resolves.toEqual({
+        status: 'queued',
+        proposalId,
+        model: 'haiku',
+      });
+    expect(mockCreateTask).not.toHaveBeenCalled();
+    expect(mockReport).not.toHaveBeenCalled();
+  });
+
+  it('keeps a task’s turn when it is asked for again, however it is asked', async () => {
+    fill(2);
+    await create('a');
+    await create('b');
+    const [a] = queuedTasks(CHAT);
+    setQueueFailure(a.id, 'No space left');
+    // The user's word goes no further than the line; a click there does.
+    closed('open-0');
+    await expect(
+      create('a', { requestId: 'again', prompt: undefined, effort: 'high' }),
+    ).resolves.toEqual({ proposal: { status: 'queued', proposalId: a.id, effort: 'high' } });
+    expect(titles(queuedTasks(CHAT))).toEqual(['a', 'b']);
+    // Asked for again, it is tried again.
+    expect(nextQueuedTask(CHAT)?.id).toBe(a.id);
+
+    setQueueFailure(a.id, 'No such model');
+    await expect(
+      answerTaskProposalRequest({
+        action: 'propose',
+        creatorTaskId: CHAT,
+        requestId: 'smaller',
+        name: 'a',
+        model: 'haiku',
+      }),
+    ).resolves.toEqual({ status: 'queued', proposalId: a.id, model: 'haiku', effort: 'high' });
+    expect(titles(queuedTasks(CHAT))).toEqual(['a', 'b']);
+    expect(nextQueuedTask(CHAT)?.id).toBe(a.id);
+  });
+
+  it('starts one that could not start as soon as it is asked for again, if a place is free', async () => {
+    fill(2);
+    await create('a');
+    const [a] = queuedTasks(CHAT);
+    setQueueFailure(a.id, 'No space left');
+    closed('open-0');
+    mockCreateTask.mockRejectedValueOnce(new Error('still no space left'));
+    const again = (requestId: string) => create('a', { requestId, prompt: undefined });
+    await expect(again('r2')).rejects.toThrow('still no space left');
+    expect(titles(queuedTasks(CHAT))).toEqual(['a']);
+    await expect(again('r3')).resolves.toEqual({ taskId: 'new-0' });
+    expect(queuedTasks(CHAT)).toEqual([]);
+  });
+
+  it('takes a name for the task that waited before the message, not for one it just asked for', async () => {
+    fill(2);
+    const sent = (sentAt: number) =>
+      setStore('tasks', CHAT, 'promptHistory', [{ text: USERS, sentAt }]);
+    const prompts = () => queuedTasks(CHAT).map((task) => task.prompt);
+    sent(Date.now() - 1000);
+    await create('Fix tests', { requestId: 'r1', prompt: 'The login tests.' });
+    await create('Fix tests', { requestId: 'r2', prompt: 'The billing tests.' });
+    expect(prompts()).toEqual(['The login tests.', 'The billing tests.']);
+    dismissTaskProposal(CHAT, queuedTasks(CHAT)[1].id);
+    sent(Date.now() + 1000);
+    const again = (requestId: string, prompt?: string) =>
+      create('Fix tests', { requestId, prompt });
+    // It has no other way to change a waiting task, but may have meant another one.
+    await expect(again('r3', 'The login tests, and lint.')).resolves.toMatchObject({
+      proposal: { status: 'queued', replacedPrompt: 'The login tests.' },
+    });
+    expect(prompts()).toEqual(['The login tests, and lint.']);
+    for (const same of [undefined, 'The login tests, and lint.'])
+      expect(await again(`r-${same}`, same)).not.toHaveProperty('proposal.replacedPrompt');
+  });
+
+  it('records a start before anything saves the new task, so a crash starts none twice', async () => {
+    fill(2);
+    await create('a');
+    await create('b');
+    const { proposalId } = await propose('r1', 'card');
+    const [a, b] = queuedTasks(CHAT);
+    // The app saves right after it added a task, and again only some time later.
+    const saved: unknown[] = [];
+    mockCreateTask.mockImplementation(async ({ name, onAdded }) => {
+      onAdded?.(`new-${name}`);
+      saved.push(store.tasks[CHAT].taskSuggestions?.find((s) => s.title === name)?.startedTaskId);
+      return `new-${name}`;
+    });
+    await startTaskProposal(CHAT, a.id);
+    await startTaskProposal(CHAT, proposalId);
+    setQueueFailure(b.id, 'No space left');
+    closed('open-0');
+    await expect(create('b', { requestId: 'again', prompt: undefined })).resolves.toEqual({
+      taskId: 'new-b',
+    });
+    expect(saved).toEqual(['new-a', 'new-card', 'new-b']);
+    // Project chat hears once of the card the user started.
+    expect(mockReport).toHaveBeenCalledExactlyOnceWith(
+      'p1',
+      expect.objectContaining({ event: 'started', name: 'card', taskId: 'new-card' }),
+    );
+  });
+
+  it('lines up what may start unasked, but never what waits for the user', async () => {
+    fill(2);
+    setStore('tasks', CHAT, 'lastPrompt', REPORT);
+    await expect(create('a')).resolves.toMatchObject({ proposal: { status: 'awaiting_approval' } });
+    chat.confirmTasks = false;
+    await expect(create('b')).resolves.toMatchObject({ proposal: { status: 'queued' } });
+    setStore('tasks', CHAT, 'lastPrompt', projectSetupText([]));
+    await expect(create('c')).resolves.toMatchObject({ proposal: { status: 'awaiting_approval' } });
+    expect(titles(taskProposals(CHAT))).toEqual(['a', 'c']);
+    expect(titles(queuedTasks(CHAT))).toEqual(['b']);
+  });
+
+  it('refuses at once what could not start later, and a line without end', async () => {
+    fill(2);
+    mockHasCard.mockResolvedValueOnce(false);
+    await expect(create('a', { card: 'Gone' })).rejects.toThrow('No card titled “Gone”');
+    await expect(create('a', { model: 'gpt-5' })).rejects.toThrow('no model');
+    await expect(create('a', { projectId: 'gone' })).rejects.toThrow('Project not found');
+    expect(queuedTasks(CHAT)).toEqual([]);
+    for (let i = 0; i < TASK_SUGGESTION_LIMITS.queued; i++) await create(`task ${i}`);
+    await expect(create('one more')).rejects.toThrow('50 tasks already wait in line');
+    // The cards have room of their own.
+    const { proposalId } = await propose('r1');
+    await expect(create('Fix auth', { prompt: undefined })).rejects.toThrow('already wait in line');
+    expect(taskProposals(CHAT).map((p) => p.id)).toEqual([proposalId]);
+  });
+
+  it('starts a task in line past the limit when the user clicks, and drops one they dismiss', async () => {
+    fill(2);
+    await create('a');
+    await create('b', { card: 'B card' });
+    const [a, b] = queuedTasks(CHAT);
+    await expect(startTaskProposal(CHAT, b.id)).resolves.toBe('new-0');
+    expect(mockCreateTask).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'b', initialPrompt: 'Do b.', createdByTaskId: CHAT }),
+    );
+    // Project chat was told that it starts, so only a dismissal is news.
+    expect(mockReport).not.toHaveBeenCalled();
+    dismissTaskProposal(CHAT, a.id);
+    expect(queuedTasks(CHAT)).toEqual([]);
+    expect(mockReport).toHaveBeenCalledExactlyOnceWith(
+      'p1',
+      expect.objectContaining({ event: 'dismissed', name: 'a' }),
+    );
+  });
+
+  it('lists the line after the proposals, with why a task in it could not start', async () => {
+    fill(2);
+    await create('a');
+    await create('b');
+    const card = await propose('r1');
+    const [a, b] = queuedTasks(CHAT);
+    setQueueFailure(b.id, `No space\nleft ${'x'.repeat(400)}`);
+    const list = await answerTaskProposalRequest({ action: 'list', creatorTaskId: CHAT });
+    expect(list).toEqual([
+      { proposalId: card.proposalId, name: 'Fix auth', state: 'awaiting_approval' },
+      { proposalId: a.id, name: 'a', state: 'queued' },
+      { proposalId: b.id, name: 'b', state: 'queued', startError: expect.any(String) },
+    ]);
+    // As the main process passes it on.
+    expect(parseWaitingTaskProposals(list)).toEqual(list);
+  });
+
+  it('keeps the line and its order through saving, whatever the clock does', async () => {
+    fill(2);
+    vi.useFakeTimers({ now: 5_000 });
+    try {
+      await create('a');
+      vi.setSystemTime(1_000);
+      await create('b');
+      await create('c');
+    } finally {
+      vi.useRealTimers();
+    }
+    const saved = JSON.parse(JSON.stringify(store.tasks[CHAT].taskSuggestions)) as unknown[];
+    setStore('tasks', CHAT, 'taskSuggestions', restoreTaskSuggestions(saved.reverse()));
+    expect(titles(queuedTasks(CHAT))).toEqual(['a', 'b', 'c']);
   });
 });
 
@@ -487,17 +823,18 @@ describe('answering', () => {
     const a = (await propose('r1', 'First')).proposalId;
     const b = (await propose('r2', 'Second')).proposalId;
     const c = (await propose('r3', 'Third')).proposalId;
-    let finish: ((id: string) => void) | undefined;
-    mockCreateTask.mockImplementationOnce(
-      () => new Promise<string>((resolve) => (finish = resolve)),
-    );
+    let finish: (() => void) | undefined;
+    mockCreateTask.mockImplementationOnce(async (options) => {
+      await new Promise<void>((resolve) => (finish = resolve));
+      return creates('t1')(options);
+    });
     mockCreateTask.mockRejectedValueOnce(new Error('Worktree failed'));
-    mockCreateTask.mockResolvedValueOnce('t3');
+    mockCreateTask.mockImplementationOnce(creates('t3'));
     const all = startAllTaskProposals(CHAT);
     await vi.waitFor(() => expect(finish).toBeDefined());
     expect([a, b, c].every(isTaskSuggestionInHand)).toBe(true);
     expect(mockCreateTask).toHaveBeenCalledTimes(1);
-    finish?.('t1');
+    finish?.();
     await expect(all).resolves.toEqual({
       started: ['t1', 't3'],
       failed: [{ title: 'Second', error: 'Worktree failed' }],
@@ -664,7 +1001,7 @@ describe('asking for a model', () => {
     const { proposalId } = await ask('r1', { model: 'haiku' });
     const release = holdTaskSuggestion(proposalId);
     await expect(ask('r2', { model: 'opus' })).rejects.toThrow(
-      'The user is starting or editing this proposal right now, so its model can no longer change.',
+      'This task is being started or edited right now, so its model can no longer change.',
     );
     // Asked for again without a model there is nothing to change, so it finds the card.
     await expect(ask('r3', {})).resolves.toMatchObject({ proposalId, model: 'haiku' });

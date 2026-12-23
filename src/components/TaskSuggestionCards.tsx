@@ -54,7 +54,8 @@ function createExpanded() {
   };
 }
 
-async function start(title: string, starting: Promise<string>) {
+/** Says how the start of a task the user clicked ended. */
+export async function announceStart(title: string, starting: Promise<string>): Promise<void> {
   try {
     const taskId = await starting;
     // A notice, not a line here: removing a line later would resize the terminal.
@@ -189,7 +190,10 @@ export function TaskSuggestionCards(props: { task: Task }) {
               onModel={(choice) => pickSuggestionModel(props.task.id, suggestion.id, choice)}
               onToggle={() => expanded.toggle(suggestion.id)}
               onStart={() =>
-                void start(suggestion.title, startTaskSuggestion(props.task.id, suggestion.id))
+                void announceStart(
+                  suggestion.title,
+                  startTaskSuggestion(props.task.id, suggestion.id),
+                )
               }
               onEdit={() => edit(props.task.id, suggestion.id)}
               onDismiss={() => dismissTaskSuggestion(props.task.id, suggestion.id)}
@@ -263,7 +267,10 @@ export function TaskProposalCards(props: { creatorTaskId: string }) {
             onModel={(choice) => pickSuggestionModel(props.creatorTaskId, proposal.id, choice)}
             onToggle={() => expanded.toggle(proposal.id)}
             onStart={() =>
-              void start(proposal.title, startTaskProposal(props.creatorTaskId, proposal.id))
+              void announceStart(
+                proposal.title,
+                startTaskProposal(props.creatorTaskId, proposal.id),
+              )
             }
             onEdit={() => edit(props.creatorTaskId, proposal.id)}
             onDismiss={() => dismissTaskProposal(props.creatorTaskId, proposal.id)}

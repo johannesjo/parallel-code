@@ -428,6 +428,8 @@ export interface Task {
    *  task; persisted so a restart doesn't hide that the branch changed. */
   branchAdoptedFrom?: string;
   externalWorktree?: boolean;
+  /** The user merged it with "Close task after merge" off, so it never closes by itself. */
+  keptAfterMerge?: boolean;
   skipPermissions?: boolean;
   /** The project's extra folders this task's agents may also edit, copied
    *  when the task was created. Never set for a Docker task. */
@@ -639,6 +641,7 @@ export interface PersistedTask {
   gitIsolation: GitIsolationMode;
   baseBranch?: string;
   externalWorktree?: boolean;
+  keptAfterMerge?: boolean;
   skipPermissions?: boolean;
   /** Validated on load. */
   extraFolders?: string[];

@@ -380,6 +380,9 @@ export interface CreateTaskOptions {
   /** Runs once the worktree exists, before the task registers or its agent starts.
    *  A rejection removes the new worktree and fails the creation. */
   launchGuard?: (taskId: string) => Promise<void>;
+  /** Runs in the tick the task is added, before it is saved: for what else must be saved
+   *  along with it, never one without the other. */
+  onAdded?: (taskId: string) => void;
 }
 
 /** Removes a worktree whose task was refused before it registered, then rethrows. */
@@ -543,6 +546,7 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
   await registerTaskAuthority(task, agentDef);
   const activate = typeof opts.activate === 'function' ? opts.activate() : opts.activate;
   initTaskInStore(task, agent, { agentDef, activate: activate ?? true });
+  opts.onAdded?.(taskId);
   // Same tick as the task appearing, so its setup terminal is there from the
   // first frame and nothing waits on the script.
   if (gitIsolation === 'worktree') startWorktreeSetup(taskId, getProject(projectId));
@@ -1056,6 +1060,11 @@ async function submitToAgent(
 export function hideFinishedTurn(taskId: string): void {
   if (store.tasks[taskId]?.finishedTurn)
     setStore('tasks', taskId, 'finishedTurn', { hidden: true });
+}
+
+/** The user merges the task and wants it to stay: it does not close by itself later. */
+export function keepTaskAfterMerge(taskId: string): void {
+  if (store.tasks[taskId]) setStore('tasks', taskId, 'keptAfterMerge', true);
 }
 
 export async function sendPrompt(

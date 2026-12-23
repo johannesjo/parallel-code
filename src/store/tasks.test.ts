@@ -188,6 +188,7 @@ import {
   collapseTask,
   uncollapseTask,
   closeTask,
+  keepTaskAfterMerge,
   mergeTask,
   pushTask,
   sendPrompt,
@@ -1784,6 +1785,17 @@ describe('createTask worktree setup', () => {
     mockInvoke.mockResolvedValue(undefined);
     const id = await create('direct');
     expect(mockTasks[id].shellAgentIds).toEqual([]);
+  });
+
+  it('lets its caller record the task before both are saved', async () => {
+    vi.mocked(getProject).mockReturnValue({ id: 'proj-1', path: '/repo' } as never);
+    const onAdded = vi.fn((taskId: string) => {
+      expect(mockTasks[taskId]).toBeDefined();
+      expect(saveState).not.toHaveBeenCalled();
+    });
+    await create('worktree', { onAdded });
+    expect(onAdded).toHaveBeenCalledExactlyOnceWith('task-s');
+    expect(saveState).toHaveBeenCalled();
   });
 
   it('sends copied entries separately from symlinks', async () => {
@@ -3625,6 +3637,16 @@ describe('mergeTask / pushTask preconditions', () => {
     mockInvoke.mockRejectedValueOnce(new Error('rejected'));
     await expect(pushTask('task-1', channel)).rejects.toThrow('rejected');
     expect(mockRefreshBranchFacts).not.toHaveBeenCalled();
+  });
+});
+
+describe('keepTaskAfterMerge', () => {
+  it('marks the task, and only one that is still there', () => {
+    const task = { agentIds: [], shellAgentIds: [] };
+    mockTasks = { 'task-1': task };
+    keepTaskAfterMerge('task-1');
+    keepTaskAfterMerge('task-2');
+    expect(mockTasks).toEqual({ 'task-1': { ...task, keptAfterMerge: true } });
   });
 });
 

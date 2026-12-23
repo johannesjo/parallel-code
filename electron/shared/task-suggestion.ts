@@ -4,7 +4,9 @@
  * short summary and the full prompt, and the user starts, edits or dismisses it.
  * Shared by the MCP server, the remote route and the renderer, which each check
  * requests again. Project chat's proposals, its create_task calls held for the
- * user to start, are suggestions too, marked by their request id.
+ * user to start, are suggestions too, marked by their request id. So are the
+ * tasks it was to start while as many as it may keep open already were: those
+ * wait in line and do start on their own.
  */
 
 import { isChatModelId, restoreModelChoice, type CliModelChoice } from './ask-code-models.js';
@@ -18,6 +20,8 @@ export const TASK_SUGGESTION_LIMITS = {
   reason: 300,
   /** Unanswered suggestions per task; more would bury the terminal. */
   pending: 8,
+  /** Tasks in line per Project chat: room for a long list of ideas, not for an agent in a loop. */
+  queued: 50,
   /** Answered suggestions kept so a late withdraw call learns what the user did. */
   answered: 20,
   /** A full-length prompt as JSON, with room for escaping. */
@@ -65,6 +69,8 @@ export interface TaskSuggestion extends TaskSuggestionInput {
   startedTaskId?: string;
   /** A proposal's create_task request id, so a repeated request finds this card. */
   requestId?: string;
+  /** When it joined the line for a free place, where it starts by itself; else it waits for the user. */
+  queuedAt?: number;
   /** The KANBAN.md card a proposal's task starts from, by title. */
   card?: string;
   /** Another project a proposal's task starts in; absent for its creator's own project. */
@@ -179,15 +185,16 @@ export function parseTaskProposalResult(value: unknown): TaskProposalResult {
     value && typeof value === 'object' && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : {};
-  const { status, proposalId, taskId, model, effort } = raw;
+  const { status, proposalId, taskId, model, effort, replacedPrompt } = raw;
   if (!isTaskSuggestionId(proposalId)) throw new Error('The app returned no proposal.');
   if (status === 'dismissed') return { status, proposalId };
-  if (status === 'awaiting_approval')
+  if (status === 'awaiting_approval' || status === 'queued')
     return {
       status,
       proposalId,
       ...(isChatModelId(model) && { model }),
       ...(isChatModelId(effort) && { effort }),
+      ...(typeof replacedPrompt === 'string' && { replacedPrompt }),
     };
   if (status === 'started')
     return {
@@ -198,19 +205,31 @@ export function parseTaskProposalResult(value: unknown): TaskProposalResult {
   throw new Error('The app returned no proposal.');
 }
 
-/** The renderer's list of waiting proposals; malformed entries are dropped. */
+/** The renderer's list of tasks that have not started; malformed entries are dropped. */
 export function parseWaitingTaskProposals(value: unknown): WaitingTaskProposal[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((raw: unknown) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
-    const { proposalId, name, project } = raw as Record<string, unknown>;
+    const { proposalId, name, state, project, startError } = raw as Record<string, unknown>;
     const named =
       typeof project === 'string' && project.length > 0 && project.length <= CARD_TITLE_MAX;
+    const failed =
+      typeof startError === 'string' &&
+      startError.length > 0 &&
+      startError.length <= TASK_SUGGESTION_LIMITS.reason;
     return isTaskSuggestionId(proposalId) &&
       typeof name === 'string' &&
       name.length > 0 &&
       name.length <= TASK_SUGGESTION_LIMITS.title
-      ? [{ proposalId, name, ...(named && { project }) }]
+      ? [
+          {
+            proposalId,
+            name,
+            state: state === 'queued' ? ('queued' as const) : ('awaiting_approval' as const),
+            ...(named && { project }),
+            ...(failed && { startError }),
+          },
+        ]
       : [];
   });
 }
@@ -246,7 +265,8 @@ export function restoreTaskSuggestions(value: unknown): TaskSuggestion[] | undef
   for (const raw of value) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
     const record = raw as Record<string, unknown>;
-    const { id, createdAt, status, answeredAt, startedTaskId, requestId, projectId } = record;
+    const { id, createdAt, status, answeredAt, startedTaskId, requestId, projectId, queuedAt } =
+      record;
     const card = restoredCard(record.card);
     const modelChoice = restoredModel(record.modelChoice);
     if (!isTaskSuggestionId(id) || typeof createdAt !== 'number' || !Number.isFinite(createdAt))
@@ -271,6 +291,11 @@ export function restoreTaskSuggestions(value: unknown): TaskSuggestion[] | undef
         ...(typeof answeredAt === 'number' && Number.isFinite(answeredAt) && { answeredAt }),
         ...(typeof startedTaskId === 'string' && startedTaskId && { startedTaskId }),
         ...(isTaskProposalRequestId(requestId) && { requestId }),
+        // Only Project chat's tasks line up; the rest never start by themselves.
+        ...(status === 'pending' &&
+          isTaskProposalRequestId(requestId) &&
+          typeof queuedAt === 'number' &&
+          Number.isFinite(queuedAt) && { queuedAt }),
         ...(card && { card }),
         ...(typeof projectId === 'string' && { projectId }),
         ...(modelChoice && { modelChoice }),

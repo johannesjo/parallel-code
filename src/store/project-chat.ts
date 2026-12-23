@@ -64,7 +64,7 @@ export function changeProjectChatConfirmTasks(projectId: string, on: boolean): v
 
 /**
  * Whether the task came from one of Project chat's proposal cards, which the
- * user started, rather than from Project chat itself.
+ * user started, or from its line, rather than from Project chat just now.
  */
 export function startedFromProjectChatCard(projectId: string, taskId: string): boolean {
   const cards = store.tasks[kanbanAgentTaskId(projectId)]?.taskSuggestions ?? [];

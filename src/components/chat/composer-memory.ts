@@ -49,9 +49,11 @@ const composerMemories = new WeakMap<
   Map<string, ReturnType<typeof createComposerMemory>>
 >();
 
+const ownerOf = (scope: object): object => (scope as { [$RAW]?: object })[$RAW] ?? scope;
+
 export function composerMemoryFor(scope: object, agentName: string, threadId: string) {
   const key = `${agentName}:${threadId}`;
-  const owner = (scope as { [$RAW]?: object })[$RAW] ?? scope;
+  const owner = ownerOf(scope);
   let memories = composerMemories.get(owner);
   if (!memories) {
     memories = new Map();
@@ -63,6 +65,14 @@ export function composerMemoryFor(scope: object, agentName: string, threadId: st
     memories.set(key, memory);
   }
   return memory;
+}
+
+/** Whether any chat of `scope` holds what has not reached its agent: closing it would lose that. */
+export function holdsUnsentMessages(scope: object): boolean {
+  return [...(composerMemories.get(ownerOf(scope))?.values() ?? [])].some(
+    ({ queue, images, files, sending }) =>
+      queue().length > 0 || images().length > 0 || files().length > 0 || sending(),
+  );
 }
 
 /** An attachment carries comments by identity, so keep the validated objects. */

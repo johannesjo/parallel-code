@@ -3,7 +3,7 @@
 // without importing navigation.
 
 import { store } from './core';
-import { boardShown } from './project-pages';
+import { boardCoversWorkspace, boardShown, projectPageOpen } from './project-pages';
 import { vizSidePanelOpen } from './visualizations';
 
 /**
@@ -39,4 +39,12 @@ export function threadBeside(): boolean {
  */
 export function threadReplacesPage(): boolean {
   return threadBeside() && store.libraryProjectId !== null;
+}
+
+/**
+ * Whether a page or the all-tasks board covers the task workspace and no task shows
+ * beside it. The active task is off screen then: leaving a task that way keeps it active.
+ */
+export function workspaceCovered(): boolean {
+  return !threadBeside() && !vizSidePanelOpen() && (projectPageOpen() || boardCoversWorkspace());
 }
