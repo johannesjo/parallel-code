@@ -34,11 +34,21 @@ import type {
   SubtaskVerification,
 } from '../types.js';
 
-/** Lines a merge changed, sent with MCP_TaskClosed when a task leaves by merging. */
-export interface MergedLines {
+/** What merging a child's branch came to. */
+export interface ChildMerge {
+  mainBranch: string;
   linesAdded: number;
   linesRemoved: number;
+  /** The child's commit that was merged. */
+  mergedHead: string;
+  /** What the user should know of the merge, such as a hook that was stopped. */
+  warning?: string;
+  /** Why the child has to stay: it holds work that is not in the merge. */
+  kept?: string;
 }
+
+/** A merged child was not cleaned up, as it holds work that is not in the merge. */
+export class UnmergedWorkError extends Error {}
 
 /** What landing reads from, and asks of, the coordinator that owns it. */
 export interface LandingHost {
@@ -47,10 +57,11 @@ export interface LandingHost {
   readonly notifications: CoordinatorNotifications;
   /** Throws once orchestration is disabled or the operation's epoch was canceled. */
   assertOrchestrationEnabled(epoch?: number): void;
-  /** Tear down a self-landed child: notify, stop its agent, delete its worktree. */
-  cleanupLandedTaskResources(task: CoordinatedTask, merged: MergedLines): Promise<void>;
+  /** Tear down a self-landed child: notify, stop its agent, delete its worktree. Both
+   *  this and `cleanupTask` fail with an UnmergedWorkError rather than delete more work. */
+  cleanupLandedTaskResources(task: CoordinatedTask, merge: ChildMerge): Promise<void>;
   /** Close a child after merge_task's cleanup option. */
-  cleanupTask(taskId: string, merged?: MergedLines): Promise<void>;
+  cleanupTask(taskId: string, merge: ChildMerge): Promise<void>;
   notifyRenderer(channel: string, data: unknown): void;
 }
 
@@ -329,9 +340,9 @@ export class CoordinatorLanding {
 
   private async runGitMerge(
     task: CoordinatedTask,
-    opts?: { squash?: boolean; message?: string },
+    opts?: { squash?: boolean; message?: string; cleanup?: boolean },
     assertAllowed?: () => void,
-  ): Promise<{ mainBranch: string; linesAdded: number; linesRemoved: number }> {
+  ): Promise<ChildMerge> {
     const runMerge = () => {
       assertAllowed?.();
       return gitMergeTask(
@@ -339,7 +350,7 @@ export class CoordinatorLanding {
         task.branchName,
         opts?.squash ?? false,
         opts?.message ?? null,
-        false,
+        opts?.cleanup ?? false,
         task.baseBranch,
         task.worktreePath,
         this.integrationWorktree(task),
@@ -362,7 +373,22 @@ export class CoordinatorLanding {
       mainBranch: result.main_branch,
       linesAdded: result.lines_added,
       linesRemoved: result.lines_removed,
+      mergedHead: result.merged_head,
+      warning: result.warning,
+      kept: result.kept,
     };
+  }
+
+  /** The merge has landed, but the child holds more: it stays open, so that the rest can land too. */
+  private escalateUnmergedWork(task: CoordinatedTask, merge: ChildMerge, kept: string): Error {
+    const reason = [`Merged into ${merge.mainBranch}.`, merge.warning, kept]
+      .filter(Boolean)
+      .join(' ');
+    this.escalateLanding(task, 'landing_escalated', reason);
+    return new Error(
+      `${reason} Commit what belongs to the task and remove the rest (files that a check ` +
+        'creates belong in .gitignore), then call land_self again.',
+    );
   }
 
   private async resolveLandedCommit(task: CoordinatedTask, targetBranch: string): Promise<string> {
@@ -424,9 +450,9 @@ export class CoordinatorLanding {
     }
     await this.verifyBeforeLanding(task, () => this.host.assertOrchestrationEnabled(epoch));
 
-    let mergeResult: { mainBranch: string; linesAdded: number; linesRemoved: number };
+    let mergeResult: ChildMerge;
     try {
-      mergeResult = await this.runGitMerge(task, { squash: false }, () =>
+      mergeResult = await this.runGitMerge(task, { cleanup: true }, () =>
         this.host.assertOrchestrationEnabled(epoch),
       );
     } catch (err) {
@@ -438,6 +464,8 @@ export class CoordinatorLanding {
       this.escalateLanding(task, state, reason);
       throw err;
     }
+    // Before anything is stopped: the child's agent can still commit the rest.
+    if (mergeResult.kept) throw this.escalateUnmergedWork(task, mergeResult, mergeResult.kept);
 
     let landedCommit: string;
     try {
@@ -478,12 +506,11 @@ export class CoordinatorLanding {
     task.landingReason = undefined;
 
     try {
-      await this.host.cleanupLandedTaskResources(task, {
-        linesAdded: mergeResult.linesAdded,
-        linesRemoved: mergeResult.linesRemoved,
-      });
+      await this.host.cleanupLandedTaskResources(task, mergeResult);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
+      if (err instanceof UnmergedWorkError)
+        throw this.escalateUnmergedWork(task, mergeResult, reason);
       task.landingState = 'landed_cleanup_failed';
       task.landingReason = reason;
       this.syncLandingState(task);
@@ -566,14 +593,15 @@ export class CoordinatorLanding {
 
     if (opts?.cleanup) {
       try {
-        await this.host.cleanupTask(taskId, {
-          linesAdded: result.linesAdded,
-          linesRemoved: result.linesRemoved,
-        });
+        if (result.kept) throw new UnmergedWorkError(result.kept);
+        await this.host.cleanupTask(taskId, result);
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
+        // close_task would delete the work that is not in the merge.
         throw new Error(
-          `Merged into ${result.mainBranch}, but cleanup failed: ${reason}. Call close_task to retry the cleanup.`,
+          err instanceof UnmergedWorkError
+            ? `Merged into ${result.mainBranch}. ${reason}`
+            : `Merged into ${result.mainBranch}, but cleanup failed: ${reason}. Call close_task to retry the cleanup.`,
         );
       }
     }

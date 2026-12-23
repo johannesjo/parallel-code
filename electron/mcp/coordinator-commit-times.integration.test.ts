@@ -1,12 +1,19 @@
-// Integration test against real git for "Keep original commit times when
-// merging" where the coordinator lands a sub-task: the commits it adds first,
+// Integration tests against real git for landing a sub-task. Mostly "Keep
+// original commit times when merging": the commits the coordinator adds first,
 // for uncommitted work and to take its instructions out again, get the newest
 // author date among the sub-task's own commits.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setKeepCommitTimes } from '../ipc/commit-times.js';
 import { loadSandboxedWorktrees, markSandboxedWorktree } from '../ipc/sandboxed-worktrees.js';
 import { CoordinatorLanding, type LandingHost } from './coordinator/landing.js';
@@ -45,7 +52,7 @@ function commit(cwd: string, file: string, written: string): void {
 }
 
 /** A coordinator on `main` with one sub-task, in a worktree of its own and without commits. */
-function fixture(): { root: string; child: string; landing: CoordinatorLanding } {
+function fixture(verifyCommand = 'git --version') {
   const root = tempDir();
   git(root, 'init', '-b', 'main');
   git(root, 'config', 'user.email', 'test@example.test');
@@ -82,21 +89,22 @@ function fixture(): { root: string; child: string; landing: CoordinatorLanding }
     restageTimer: null,
     propagateSkipPermissions: false,
     // Has the sub-task rebased and checked before it is merged.
-    verifyCommand: 'git --version',
+    verifyCommand,
     mcpJsonPath: '',
     createdMcpJson: false,
   };
+  const cleanUp = vi.fn(async () => undefined);
   const host: LandingHost = {
     tasks: new Map([[task.id, task]]),
     coordinators: new Map([[coordinator.taskId, coordinator]]),
     // Used only when the user merges the sub-task in the app.
     notifications: {} as CoordinatorNotifications,
     assertOrchestrationEnabled: () => undefined,
-    cleanupLandedTaskResources: async () => undefined,
+    cleanupLandedTaskResources: cleanUp,
     cleanupTask: async () => undefined,
     notifyRenderer: () => undefined,
   };
-  return { root, child, landing: new CoordinatorLanding(host) };
+  return { root, child, cleanUp, landing: new CoordinatorLanding(host) };
 }
 
 /** `subject|author date|committer date` of each commit in `range`, oldest first. */
@@ -173,4 +181,35 @@ it('dates uncommitted work by the time of the merge when the sub-task has no com
   expect(git(root, 'log', '-1', '--format=%s', 'main')).toBe('Land it');
   expect(Date.parse(written)).toBeGreaterThanOrEqual(started);
   expect(applied).toBe(written);
+});
+
+it.each(['commits', 'ignores'])('lands again once the agent %s a late file', async (what) => {
+  // A check that leaves a file behind, the same one each time.
+  const { root, child, cleanUp, landing } = fixture('git archive --output=late.tar start');
+  git(root, 'tag', 'start');
+  commit(child, 'first.txt', FIRST);
+  const land = () =>
+    landing.landSelfUnchecked(
+      'child-1',
+      { verification: { checks: [{ name: 'tests', command: 'npm test', result: 'passed' }] } },
+      EPOCH,
+    );
+
+  await expect(land()).rejects.toThrow(/^Merged into main\. .*\(late\.tar\)/);
+
+  expect(git(root, 'show', 'main:first.txt')).toBe('first.txt');
+  expect(existsSync(join(child, 'late.tar'))).toBe(true);
+  expect(cleanUp).not.toHaveBeenCalled();
+
+  if (what === 'ignores') writeFileSync(join(child, '.gitignore'), 'late.tar\n');
+  git(child, 'add', '.');
+  git(child, 'commit', '-q', '-m', what);
+  await land();
+
+  const landed = git(root, 'ls-tree', '--name-only', 'main').split('\n');
+  expect(landed).toContain(what === 'commits' ? 'late.tar' : '.gitignore');
+  expect(cleanUp).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'child-1' }),
+    expect.objectContaining({ mergedHead: git(child, 'rev-parse', 'HEAD') }),
+  );
 });

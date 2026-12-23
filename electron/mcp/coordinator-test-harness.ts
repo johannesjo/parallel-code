@@ -1,6 +1,7 @@
 import type { Notify } from '../ipc/notify.js';
 import { afterEach, vi } from 'vitest';
 import type { AgentHookEventPayload } from '../agent-hooks/status.js';
+import type { DeleteTaskResult } from '../ipc/shared-types.js';
 
 export type BackendTaskFixture = {
   id: string;
@@ -60,7 +61,7 @@ const mocks = vi.hoisted(() => {
   const mockRebaseTask = vi.fn();
   const mockCreateBackendTask = vi.fn();
   const mockMemoryForFirstPrompt = vi.fn(async (): Promise<string> => '');
-  const mockDeleteBackendTask = vi.fn();
+  const mockDeleteBackendTask = vi.fn(async (_opts: unknown): Promise<DeleteTaskResult> => ({}));
   const mockFsLstat = vi.fn();
   const mockVerifyStart = vi.fn();
   const mockVerifyCancel = vi.fn();
@@ -418,7 +419,6 @@ export function resetCoordinatorMocks(): void {
   mockCreateBackendTask.mockReset();
   mockCreateBackendTask.mockResolvedValue(defaultBackendTask());
   mockDeleteBackendTask.mockReset();
-  mockDeleteBackendTask.mockResolvedValue(undefined);
   mockMemoryForFirstPrompt.mockReset();
 }
 

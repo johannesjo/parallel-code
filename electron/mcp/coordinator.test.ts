@@ -2212,6 +2212,82 @@ describe('Coordinator land_self', () => {
     expect(coordinator.getTask('task-1')?.landedMetadata?.landedCommit).toBe('unresolved');
   });
 
+  it('keeps a child that holds more than its merge, so that its agent can land the rest', async () => {
+    const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
+    const merged = { main_branch: 'main', lines_added: 3, lines_removed: 1 };
+    vi.mocked(mergeTask)
+      .mockResolvedValueOnce({ ...merged, merged_head: 'first', kept: 'late.txt is not in it.' })
+      .mockResolvedValueOnce({ ...merged, merged_head: 'second' });
+
+    await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
+      'Merged into main. late.txt is not in it. Commit what belongs to the task',
+    );
+
+    expect(mockKillAgent).not.toHaveBeenCalled();
+    expect(vi.mocked(mockDeleteTask)).not.toHaveBeenCalled();
+    expect(coordinator.getTask('task-1')).toMatchObject({
+      landingState: 'landing_escalated',
+      landingReason: 'Merged into main. late.txt is not in it.',
+    });
+
+    await coordinator.landSelf('task-1', { verification });
+
+    expect(vi.mocked(mockDeleteTask)).toHaveBeenCalledWith(
+      expect.objectContaining({ mergedHead: 'second' }),
+    );
+    expect(coordinator.getTask('task-1')).toBeUndefined();
+  });
+
+  it('tells the parent that a child stopped when it gained work before that', async () => {
+    const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
+    const agentId = coordinator.getTask('task-1')?.agentId ?? '';
+    vi.mocked(mockDeleteTask).mockImplementationOnce(async () => {
+      getExitHandler()(agentId, { exitCode: 143 });
+      return { kept: 'Its branch has more commits.' };
+    });
+
+    await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
+      'Merged into main. Its branch has more commits.',
+    );
+
+    expect(coordinator.getTask('task-1')?.landingState).toBe('landing_escalated');
+    expect(mockNotifyRenderer).not.toHaveBeenCalledWith('mcp_task_closed', expect.anything());
+    const staged = mockNotifyRenderer.mock.calls
+      .filter(([channel]) => channel === 'mcp_coordinator_notification_staged')
+      .map(([, data]) => data.text);
+    expect(staged[staged.length - 1]).toContain('"test" terminated (exit 143)');
+    expect(staged[staged.length - 1]).not.toContain('landed');
+  });
+
+  it("passes the merge's own warning on with the landing", async () => {
+    vi.mocked(mergeTask).mockResolvedValueOnce({
+      main_branch: 'main',
+      lines_added: 3,
+      lines_removed: 1,
+      merged_head: 'sha',
+      warning: 'A hook was stopped.',
+    });
+
+    await coordinator.landSelf('task-1', { verification });
+
+    expect(mockNotifyRenderer).toHaveBeenCalledWith('mcp_task_closed', {
+      taskId: 'task-1',
+      merged: { linesAdded: 3, linesRemoved: 1 },
+      teardownWarning: 'Merged into main. A hook was stopped.',
+    });
+  });
+
+  it('keeps the record of a child whose worktree could not be removed', async () => {
+    const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
+    vi.mocked(mockDeleteTask).mockResolvedValueOnce({ removalWarning: 'The folder is in use.' });
+
+    await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
+      'cleanup failed: The folder is in use.',
+    );
+
+    expect(coordinator.getTask('task-1')?.landingState).toBe('landed_cleanup_failed');
+  });
+
   it('records cleanup failure without hiding the landed merge', async () => {
     const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
     vi.mocked(mockDeleteTask).mockRejectedValueOnce(new Error('delete failed'));
@@ -3189,6 +3265,26 @@ describe('Coordinator mergeTask active ownership guard', () => {
       taskId: 'task-1',
       merged: { linesAdded: 1, linesRemoved: 0 },
     });
+  });
+
+  it('keeps a task that holds more than the merge instead of cleaning it up', async () => {
+    const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
+    vi.mocked(mergeTask).mockResolvedValueOnce({
+      main_branch: 'main',
+      lines_added: 1,
+      lines_removed: 0,
+      merged_head: 'sha',
+      kept: 'late.txt is not in it.',
+    });
+    await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
+    await coordinator.signalDone('task-1');
+
+    await expect(coordinator.mergeTask('task-1', { cleanup: true })).rejects.toThrow(
+      'Merged into main. late.txt is not in it.',
+    );
+
+    expect(vi.mocked(mockDeleteTask)).not.toHaveBeenCalled();
+    expect(coordinator.getTask('task-1')).toBeDefined();
   });
 
   it('reports a merge whose cleanup failed as merged, not closed', async () => {

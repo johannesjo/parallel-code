@@ -3,7 +3,7 @@
 
 import { restoreCoordinatorMcpJson, unlinkMcpConfigFile } from './mcp-config.js';
 import type { CoordinatorInternals } from './internals.js';
-import { type MergedLines } from './landing.js';
+import { type ChildMerge, UnmergedWorkError } from './landing.js';
 import { deleteTask } from '../../ipc/tasks.js';
 import { projectTeardownOptions } from '../../ipc/project-worktree.js';
 import { killAgent } from '../../ipc/pty.js';
@@ -21,6 +21,7 @@ import {
   unsubscribeAgentOutput,
   clearAgentBuffers,
   clearAgentOutputState,
+  startAgentOutputMonitor,
 } from './agent-events.js';
 
 /** Detach first; the caller persists these IDs before removing the parent's worktree. */
@@ -71,8 +72,16 @@ function clearTaskControlState(c: CoordinatorInternals, taskId: string): void {
 }
 
 /** Kills the task's agents, runs the project's teardown script, then deletes
- *  the worktree and branch. Resolves to the teardown's failure notice, if any. */
-async function killAgentsAndDeleteWorktree(task: CoordinatedTask): Promise<string | undefined> {
+ *  the worktree and branch. After a `merge` it fails with an UnmergedWorkError
+ *  when they hold work that is not in it. Resolves to what to tell the renderer
+ *  with MCP_TaskClosed. */
+async function killAgentsAndDeleteWorktree(
+  task: CoordinatedTask,
+  merge?: ChildMerge,
+): Promise<{
+  merged?: { linesAdded: number; linesRemoved: number };
+  teardownWarning?: string;
+}> {
   // Kill the agent. For Docker sub-tasks, killAgent also calls docker stop on the
   // sub-task's own container (via stopDockerContainer in pty.ts), which cleanly
   // terminates the entire container rather than just the PTY client process.
@@ -84,21 +93,41 @@ async function killAgentsAndDeleteWorktree(task: CoordinatedTask): Promise<strin
       /* already dead */
     }
   }
-  const result = await deleteTask({
+  const { kept, removalWarning, teardownWarning } = await deleteTask({
     agentIds,
     branchName: task.branchName,
     deleteBranch: true,
     projectRoot: task.projectRoot,
     worktreePath: task.worktreePath,
+    ...(merge && { mergedHead: merge.mergedHead }),
     ...projectTeardownOptions(task.projectId),
   });
-  return result?.teardownWarning;
+  if (kept) throw new UnmergedWorkError(kept);
+  // The coordinator keeps a task whose removal failed, so that it can be retried.
+  if (removalWarning) throw new Error(removalWarning);
+  const warnings = [
+    merge?.warning && `Merged into ${merge.mainBranch}. ${merge.warning}`,
+    teardownWarning,
+  ].filter(Boolean);
+  return {
+    ...(merge && { merged: { linesAdded: merge.linesAdded, linesRemoved: merge.linesRemoved } }),
+    ...(warnings.length > 0 && { teardownWarning: warnings.join(' ') }),
+  };
+}
+
+/** A landed child whose cleanup found more work goes on without its agent, which was stopped
+ *  to look: tell its parent so instead of "landed", and follow an agent the user restarts. */
+function keepStoppedChild(c: CoordinatorInternals, task: CoordinatedTask): void {
+  c.notifications.suppressPendingNotificationForTask(task, true);
+  c.signalWaits.deliverExitToSignalWaiter(task);
+  c.notifications.maybeQueueReviewNotification(task, 'exited', task.exitCode);
+  startAgentOutputMonitor(c, task);
 }
 
 export async function cleanupLandedTaskResources(
   c: CoordinatorInternals,
   task: CoordinatedTask,
-  merged: MergedLines,
+  merge: ChildMerge,
 ): Promise<void> {
   c.closingTaskIds.add(task.id);
   try {
@@ -107,7 +136,10 @@ export async function cleanupLandedTaskResources(
 
     clearAgentOutputState(c, task);
 
-    const teardownWarning = await killAgentsAndDeleteWorktree(task);
+    const closed = await killAgentsAndDeleteWorktree(task, merge).catch((err: unknown) => {
+      if (err instanceof UnmergedWorkError) keepStoppedChild(c, task);
+      throw err;
+    });
 
     resolveIdleWaiters(c, task.id, 'exited');
     clearTaskMcpConfig(task);
@@ -115,11 +147,7 @@ export async function cleanupLandedTaskResources(
     task.exitCode = 0;
     c.tasks.delete(task.id);
     clearTaskControlState(c, task.id);
-    notifyRenderer(c, IPC.MCP_TaskClosed, {
-      taskId: task.id,
-      merged,
-      ...(teardownWarning && { teardownWarning }),
-    });
+    notifyRenderer(c, IPC.MCP_TaskClosed, { taskId: task.id, ...closed });
   } finally {
     c.closingTaskIds.delete(task.id);
   }
@@ -157,17 +185,17 @@ export function removeCoordinatedTask(c: CoordinatorInternals, taskId: string): 
   c.signalWaits.resolveSignalWaitersIfNoneRemain(task.coordinatorTaskId);
 }
 
-/** `merged` says the task leaves because it was merged (for the renderer's
+/** `merge` says the task leaves because it was merged (for the renderer's
  *  Super Productivity note); a plain close or failed start passes nothing. */
 export function cleanupTask(
   c: CoordinatorInternals,
   taskId: string,
-  merged?: MergedLines,
+  merge?: ChildMerge,
 ): Promise<void> {
   // Concurrent closes share one run so deleteTask is not issued twice.
   const inFlight = c.cleanupsInFlight.get(taskId);
   if (inFlight) return inFlight;
-  const run = cleanupTaskOnce(c, taskId, merged).finally(() => {
+  const run = cleanupTaskOnce(c, taskId, merge).finally(() => {
     c.cleanupsInFlight.delete(taskId);
   });
   c.cleanupsInFlight.set(taskId, run);
@@ -177,7 +205,7 @@ export function cleanupTask(
 async function cleanupTaskOnce(
   c: CoordinatorInternals,
   taskId: string,
-  merged?: MergedLines,
+  merge?: ChildMerge,
 ): Promise<void> {
   const task = c.tasks.get(taskId);
   if (!task) return;
@@ -193,9 +221,9 @@ async function cleanupTaskOnce(
 
   // Remove worktree. If this fails, keep all coordinator state so the caller
   // can retry. Do NOT emit MCP_TaskClosed — the task still exists on disk.
-  let teardownWarning: string | undefined;
+  let closed: Awaited<ReturnType<typeof killAgentsAndDeleteWorktree>>;
   try {
-    teardownWarning = await killAgentsAndDeleteWorktree(task);
+    closed = await killAgentsAndDeleteWorktree(task, merge);
   } catch (err) {
     console.warn('Failed to delete coordinated task worktree:', err);
     c.prompts.clearPromptDeliveryState(taskId);
@@ -226,11 +254,7 @@ async function cleanupTaskOnce(
   c.closingTaskIds.delete(taskId);
 
   // Notify renderer
-  notifyRenderer(c, IPC.MCP_TaskClosed, {
-    taskId,
-    ...(merged && { merged }),
-    ...(teardownWarning && { teardownWarning }),
-  });
+  notifyRenderer(c, IPC.MCP_TaskClosed, { taskId, ...closed });
 }
 
 export function deregisterCoordinator(c: CoordinatorInternals, coordinatorTaskId: string): void {

@@ -138,8 +138,8 @@ export class Coordinator implements CoordinatorInternals {
     coordinators: this.coordinators,
     notifications: this.notifications,
     assertOrchestrationEnabled: (epoch) => assertOrchestrationEnabled(this, epoch),
-    cleanupLandedTaskResources: (task, merged) => cleanupLandedTaskResources(this, task, merged),
-    cleanupTask: (taskId, merged) => cleanupTask(this, taskId, merged),
+    cleanupLandedTaskResources: (task, merge) => cleanupLandedTaskResources(this, task, merge),
+    cleanupTask: (taskId, merge) => cleanupTask(this, taskId, merge),
     notifyRenderer: (channel, data) => notifyRenderer(this, channel, data),
   });
   private archiver = new ChildArchiver({
