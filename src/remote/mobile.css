@@ -657,6 +657,7 @@ textarea.mobile-input {
 }
 .mobile-tabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   padding: 4px 12px;
@@ -666,7 +667,8 @@ textarea.mobile-input {
 .mobile-view-tabs {
   display: flex;
   flex: 1;
-  min-width: 0;
+  /* As wide as its labels: where the text-size buttons don't fit beside them, they wrap. */
+  min-width: min-content;
   gap: 4px;
 }
 .mobile-view-tabs button {
