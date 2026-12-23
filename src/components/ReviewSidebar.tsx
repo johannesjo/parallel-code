@@ -134,6 +134,9 @@ export function ReviewSidebar(props: ReviewSidebarProps) {
   return (
     <div
       style={{
+        // As tall as the viewer, so a long list scrolls and leaves the button below it in reach.
+        flex: '1',
+        'min-height': '0',
         width: '300px',
         'min-width': '300px',
         'border-left': `1px solid ${theme.border}`,
