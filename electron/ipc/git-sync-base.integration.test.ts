@@ -92,6 +92,27 @@ describe('mergeBaseIntoTask', () => {
   });
 });
 
+describe('a branch update while git is in the middle of something', () => {
+  // Both end in an "--abort", which would take the agent's own operation with it.
+  it.each([
+    ['merge', 'MERGE_HEAD'],
+    ['rebase', 'rebase-merge'],
+  ])('leaves a %s that waits for its conflicts alone', async (operation, state) => {
+    const { child } = fixture({ file: 'base.txt', content: 'child\n' });
+    expect(() => git(child, operation, 'main')).toThrow();
+    // Settled, but not finished: no file here is one the base changed any more.
+    git(child, 'checkout', '--ours', 'base.txt');
+    git(child, 'add', 'base.txt');
+    const before = git(child, 'status');
+    for (const update of [mergeBaseIntoTask, rebaseTask])
+      await expect(update(child, 'main')).rejects.toThrow(
+        'Finish or abort the Git operation in progress in the worktree first.',
+      );
+    expect(git(child, 'status')).toBe(before);
+    expect(existsSync(join(git(child, 'rev-parse', '--git-dir'), state))).toBe(true);
+  });
+});
+
 describe('rebaseTask', () => {
   it('keeps uncommitted changes the base does not touch', async () => {
     const { child } = fixture({ file: 'result.txt', content: 'task work\n' });

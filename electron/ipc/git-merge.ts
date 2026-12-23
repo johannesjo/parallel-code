@@ -1057,6 +1057,9 @@ async function syncWithBaseUnlocked(
   mainBranch: string,
   operation: 'rebase' | 'merge',
 ): Promise<{ conflicts: string[]; error: unknown } | null> {
+  // Its own would fail on it, and the abort after that would end the one the agent has open.
+  if (await operationInProgress(worktreePath))
+    throw new Error('Finish or abort the Git operation in progress in the worktree first.');
   // Otherwise the autostash would come back with conflict markers in them.
   const { overlap, porcelain } = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch);
   if (overlap.length)
