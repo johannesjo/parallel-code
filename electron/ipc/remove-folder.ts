@@ -29,11 +29,9 @@ export async function removeFolder(dir: string): Promise<unknown> {
 
 /** `removeFolder` for when there is no waiting. Throws where it cannot delete something. */
 export function removeFolderSync(dir: string): void {
-  if (!plainFs.existsSync(dir)) return;
-  for (const entry of plainFs.readdirSync(dir, { withFileTypes: true })) {
-    const at = path.join(dir, entry.name);
-    if (entry.isDirectory()) removeFolderSync(at);
-    else plainFs.unlinkSync(at);
-  }
+  const stat = plainFs.lstatSync(dir, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (!stat.isDirectory()) return plainFs.unlinkSync(dir);
+  for (const name of plainFs.readdirSync(dir)) removeFolderSync(path.join(dir, name));
   plainFs.rmdirSync(dir);
 }

@@ -69,6 +69,19 @@ describe.each(['removeFolder', 'removeFolderSync'] as const)('%s', (name) => {
     expect(fs.readdirSync(outside)).toEqual(['file']);
   });
 
+  it('removes no more than the link where it is given one', async () => {
+    const [root, outside] = [makeTree(), makeTree()];
+    fs.writeFileSync(path.join(outside, 'file'), 'x');
+    fs.symlinkSync(outside, path.join(root, 'linked'), 'junction');
+
+    expect(
+      await { removeFolder, removeFolderSync }[name](path.join(root, 'linked')),
+    ).toBeUndefined();
+
+    expect(fs.readdirSync(root)).toEqual([]);
+    expect(fs.readdirSync(outside)).toEqual(['file']);
+  });
+
   const electron = electronPath();
   it.skipIf(!electron)('does so in Electron, whose own fs differs', () => {
     const { root, outside, dir } = makeCheckout();
