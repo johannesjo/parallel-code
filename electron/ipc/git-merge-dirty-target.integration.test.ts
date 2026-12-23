@@ -1,11 +1,16 @@
 // Integration test against real git: Finish merges into a base checkout with
 // uncommitted changes by setting them aside and putting them back afterwards.
-import { it, expect, beforeAll, afterAll } from 'vitest';
+import { it, expect, beforeAll, afterAll, onTestFinished } from 'vitest';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { checkMergeStatus, mergeTask } from './git.js';
+import {
+  forgetSandboxedWorktree,
+  loadSandboxedWorktrees,
+  markSandboxedCheckout,
+} from './sandboxed-worktrees.js';
 
 let base: string;
 
@@ -63,7 +68,7 @@ it('still refuses a dirty base checkout unless allowed', async () => {
   const { root, worktree } = repo();
   dirty(root);
   await expect(mergeTask(root, 'task/a', false, null, false, 'main', worktree)).rejects.toThrow(
-    /uncommitted changes/,
+    `${root} has uncommitted changes: notes.txt, scratch.txt. Commit or stash them before merging.`,
   );
   expectDirtyKept(root);
 });
@@ -135,6 +140,99 @@ it('reports the base checkout changes and those the merge touches', async () => 
     files: ['README.md', 'notes.txt', 'scratch.txt'],
     overlap: ['README.md'],
   });
+});
+
+it('says when a Docker agent can write the base checkout, whose changes stay unstashed', async () => {
+  const { root, worktree } = repo();
+  dirty(root);
+  loadSandboxedWorktrees(path.join(base, 'sandboxed-worktrees.json'), null);
+  markSandboxedCheckout(root);
+  onTestFinished(() => forgetSandboxedWorktree(root));
+  const status = await checkMergeStatus(worktree, 'main', root);
+  expect(status.target_uncommitted).toEqual({
+    path: root,
+    files: ['notes.txt', 'scratch.txt'],
+    overlap: [],
+    blocked: 'docker',
+  });
+});
+
+/** Leaves `operation` in the base checkout stopped on a conflict in notes.txt. */
+function stopOnConflict(root: string, operation: string): void {
+  run(root, ['checkout', '-b', 'other']);
+  fs.writeFileSync(path.join(root, 'notes.txt'), 'theirs\n');
+  run(root, ['commit', '-am', 'theirs']);
+  run(root, ['checkout', 'main']);
+  fs.writeFileSync(path.join(root, 'notes.txt'), 'ours\n');
+  run(root, ['commit', '-am', 'ours']);
+  expect(() => run(root, [operation, 'other'])).toThrow();
+}
+
+const mergeSettingAside = (root: string, worktree: string) =>
+  mergeTask(root, 'task/a', false, null, false, 'main', worktree, undefined, true);
+
+it.each([
+  ['merge', 'MERGE_HEAD'],
+  ['cherry-pick', 'CHERRY_PICK_HEAD'],
+  ['revert', 'REVERT_HEAD'],
+  ['rebase', 'rebase-merge'],
+])('leaves a %s the user has not finished alone', async (operation, state) => {
+  const { root, worktree } = repo();
+  stopOnConflict(root, operation);
+  fs.writeFileSync(path.join(root, 'notes.txt'), 'resolved\n');
+  run(root, ['add', 'notes.txt']);
+
+  const status = await checkMergeStatus(worktree, 'main', root);
+  expect(status.target_uncommitted).toEqual({
+    path: root,
+    files: ['notes.txt'],
+    overlap: [],
+    blocked: 'operation',
+  });
+  await expect(mergeSettingAside(root, worktree)).rejects.toThrow(
+    `in progress in ${root}. Finish or abort it first.`,
+  );
+  expect(fs.existsSync(path.join(root, '.git', state))).toBe(true);
+  expect(read(root, 'notes.txt')).toBe('resolved\n');
+});
+
+it('leaves an unfinished merge alone even when resolving it changed no file', async () => {
+  const { root, worktree } = repo();
+  stopOnConflict(root, 'merge');
+  run(root, ['checkout', '--ours', 'notes.txt']);
+  run(root, ['add', 'notes.txt']);
+  expect(run(root, ['status', '--porcelain'])).toBe('');
+  const status = await checkMergeStatus(worktree, 'main', root);
+  expect(status.target_uncommitted).toEqual({
+    path: root,
+    files: [],
+    overlap: [],
+    blocked: 'operation',
+  });
+  await expect(mergeSettingAside(root, worktree)).rejects.toThrow('Finish or abort it first.');
+  expect(fs.existsSync(path.join(root, '.git', 'MERGE_HEAD'))).toBe(true);
+});
+
+it('leaves conflicts from a stash alone: git cannot stash them again', async () => {
+  const { root, worktree } = repo();
+  fs.writeFileSync(path.join(root, 'notes.txt'), 'stashed\n');
+  run(root, ['stash', 'push']);
+  fs.writeFileSync(path.join(root, 'notes.txt'), 'committed\n');
+  run(root, ['commit', '-am', 'notes']);
+  expect(() => run(root, ['stash', 'pop'])).toThrow();
+  const conflicted = read(root, 'notes.txt');
+
+  const status = await checkMergeStatus(worktree, 'main', root);
+  expect(status.target_uncommitted).toEqual({
+    path: root,
+    files: ['notes.txt'],
+    overlap: [],
+    blocked: 'conflicts',
+  });
+  await expect(mergeSettingAside(root, worktree)).rejects.toThrow(
+    `${root} has unresolved conflicts. Resolve them first.`,
+  );
+  expect(read(root, 'notes.txt')).toBe(conflicted);
 });
 
 it('reports nothing for a clean base checkout', async () => {

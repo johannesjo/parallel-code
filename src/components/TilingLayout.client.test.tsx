@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { batch } from 'solid-js';
 import { render } from 'solid-js/web';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { store, setStore } from '../store/core';
@@ -17,30 +18,48 @@ import {
   sendTaskToBack,
   startBackgroundTaskWatcher,
 } from '../store/background-tasks';
-import { collapseTask, createTask } from '../store/tasks';
+import { closeTask, collapseTask, createTask } from '../store/tasks';
 import {
   deletePanelUserSize,
   getPanelUserSize,
   getTaskViewportVisibility,
   setPanelUserSize,
 } from '../store/ui';
+import type { Task } from '../store/types';
 import { TilingLayout } from './TilingLayout';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 vi.mock('../store/tasks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/tasks')>()),
   createTask: vi.fn(),
+  closeTask: vi.fn(),
 }));
 vi.mock('../documents/DocumentWorkspacePanel', () => ({
   DocumentWorkspacePanel: () => <div>Document workspace</div>,
 }));
-vi.mock('./TaskPanel', () => ({ TaskPanel: () => <div>Existing task</div> }));
+/** The text of a task's panel; the panel of the task `crashing` has none to give. */
+function panelText(taskId: string): string {
+  if (taskId === 'crashing') throw new Error('Something broke');
+  return 'Existing task';
+}
+vi.mock('./TaskPanel', () => ({
+  TaskPanel: (props: { task: { id: string } }) => <div>{panelText(props.task.id)}</div>,
+}));
 vi.mock('./TerminalPanel', () => ({
   TerminalPanel: () => <button>Existing terminal</button>,
 }));
 
 let dispose: (() => void) | undefined;
 let container: HTMLDivElement;
+
+/** The layout closes a document whose project is not in the store. */
+function showDocumentProject(id: string): void {
+  setStore('projects', (projects) => [
+    ...projects.filter((p) => p.id !== id),
+    { id, name: id, path: `/${id}`, color: '#abc', kind: 'document' as const },
+  ]);
+  setStore('activeDocumentProjectId', id);
+}
 
 beforeEach(() => {
   vi.mocked(invoke).mockImplementation(async (channel) => {
@@ -97,6 +116,49 @@ async function openDraft() {
   assert(prompt);
   return prompt;
 }
+
+it('names what goes with a task whose panel crashed before closing it', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const confirm = vi.fn((_: string) => false);
+  vi.stubGlobal('confirm', confirm);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  vi.mocked(invoke).mockImplementation(async (channel) => {
+    if (channel === IPC.GetUncommittedChangedFiles) return [{ path: 'a.ts', status: 'M' }];
+    if (channel === IPC.GetWorktreeStatus)
+      return { current_branch: 'x', base_branch: 'main', has_uncommitted_changes: true };
+    return [];
+  });
+  setStore('tasks', 'crashing', {
+    id: 'crashing',
+    name: 'crashing',
+    projectId: 'project',
+    branchName: 'crashing',
+    worktreePath: '/repo/crashing',
+    gitIsolation: 'worktree',
+    agentIds: [],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+  });
+  setStore('taskOrder', ['crashing']);
+  const close = [...container.querySelectorAll('button')].find((b) =>
+    b.textContent?.includes('Close task'),
+  );
+  close?.click();
+  close?.click();
+  await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+  expect(confirm.mock.calls[0][0]).toContain('The worktree and branch will be deleted.');
+  expect(confirm.mock.calls[0][0]).toContain(
+    '1 uncommitted changed file (a.ts) will be permanently lost.',
+  );
+  expect(closeTask).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  close?.click();
+  await vi.waitFor(() => expect(closeTask).toHaveBeenCalledWith('crashing'));
+});
 
 it('keeps the active tile visible when a background task returns ahead of it', async () => {
   for (const id of ['returning', 'current', 'other']) {
@@ -184,6 +246,97 @@ it('recomputes which tiles are on screen when the project order changes', async 
   } finally {
     rect.mockRestore();
   }
+});
+
+describe('tiles that come and go', () => {
+  let strip: HTMLElement;
+  let stripWidth: number;
+  let rect: { mockRestore: () => void };
+  const painted = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  const place = (id: string) =>
+    container.querySelector(`[data-task-id="${id}"]`)?.getBoundingClientRect().left;
+  const addTask = (id: string) =>
+    setStore('tasks', id, {
+      id,
+      name: id,
+      projectId: 'project',
+      branchName: id,
+      worktreePath: `/repo/${id}`,
+      gitIsolation: 'worktree',
+      agentIds: [],
+      shellAgentIds: [],
+      notes: '',
+      lastPrompt: '',
+    });
+  /** A task that starts by itself: it joins the strip without becoming the active one. */
+  const start = (id: string, order: string[]) =>
+    batch(() => {
+      addTask(id);
+      setStore('taskOrder', order);
+    });
+  /** The end of closing a task. */
+  const close = (id: string) =>
+    batch(() => {
+      setStore('tasks', id, undefined as unknown as Task);
+      setStore('taskOrder', (order) => order.filter((other) => other !== id));
+    });
+
+  // 100px tiles: 'a' and 'b' are off to the left, 'c' is on screen, 'd' off to the right.
+  beforeEach(async () => {
+    stripWidth = 100;
+    for (const id of ['a', 'b', 'c', 'd']) addTask(id);
+    setStore('taskOrder', ['a', 'b', 'c', 'd']);
+    const found = container.querySelector<HTMLElement>('[data-tiling-strip]');
+    assert(found);
+    strip = found;
+    rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const index = [...container.querySelectorAll('[data-task-id]')].indexOf(this);
+      return index < 0
+        ? DOMRect.fromRect({ x: 0, y: 0, width: stripWidth, height: 100 })
+        : DOMRect.fromRect({ x: index * 100 - strip.scrollLeft, y: 0, width: 100, height: 100 });
+    });
+    strip.scrollLeft = 200;
+    strip.dispatchEvent(new Event('scroll'));
+    await painted();
+    expect(getTaskViewportVisibility('b')).toBe('offscreen-left');
+    expect(getTaskViewportVisibility('c')).toBe('visible');
+    expect(getTaskViewportVisibility('d')).toBe('offscreen-right');
+  });
+
+  afterEach(() => rect.mockRestore());
+
+  it('leave the one on screen in place when they close off screen', () => {
+    close('a');
+    expect(place('c')).toBe(0);
+    close('d');
+    expect(place('c')).toBe(0);
+  });
+
+  it('leave the one on screen in place when they start before or after it', () => {
+    start('new', ['a', 'b', 'new', 'c', 'd']);
+    expect(place('c')).toBe(0);
+    start('newer', ['a', 'b', 'new', 'c', 'newer', 'd']);
+    expect(place('c')).toBe(0);
+  });
+
+  it('leave the active one in place when several are on screen', async () => {
+    setStore('activeTaskId', 'd');
+    await painted();
+    stripWidth = 200;
+    strip.scrollLeft = 200;
+    strip.dispatchEvent(new Event('scroll'));
+    await painted();
+    expect(getTaskViewportVisibility('d')).toBe('visible');
+    start('new', ['a', 'b', 'c', 'new', 'd']);
+    expect(place('d')).toBe(100);
+  });
+
+  it('give their place on screen to the next when they close', () => {
+    close('c');
+    expect(place('d')).toBe(0);
+  });
 });
 
 it('hides a snoozed tile from the strip but keeps it mounted until it returns', async () => {
@@ -457,7 +610,7 @@ describe('inline task creation', () => {
     other.dispatchEvent(arrow);
     expect(arrow.defaultPrevented).toBe(false);
     expect(document.activeElement).toBe(other);
-    setStore('activeDocumentProjectId', 'documents');
+    showDocumentProject('documents');
     toggleNewTaskPanel(true);
     expect(store.activeDocumentProjectId).toBe('documents');
     expect(container.querySelectorAll('textarea')).toHaveLength(1);
@@ -634,6 +787,32 @@ describe('inline task creation', () => {
 
     expect(wrapperOf('[data-new-task-panel]')).toBe('visible');
     expect(wrapperOf('[data-task-id="task"]')).toBe('hidden');
+  });
+
+  it('says how to open a task when focus mode has none to show', () => {
+    setStore('tasks', 'task', {
+      id: 'task',
+      name: 'Task',
+      projectId: 'project',
+      branchName: 'task/test',
+      worktreePath: '/repo/task',
+      agentIds: [],
+      shellAgentIds: [],
+      notes: '',
+      lastPrompt: '',
+    });
+    setStore({ taskOrder: ['task'], activeTaskId: null, focusMode: true });
+    expect(container.textContent).toContain('No task is open');
+
+    setActiveTask('task');
+    expect(container.textContent).not.toContain('No task is open');
+  });
+
+  it('fills focus mode with the draft while there is no task', async () => {
+    setStore({ taskOrder: [], activeTaskId: null, focusMode: true });
+    await openDraft();
+    const draft = container.querySelector('[data-new-task-panel]')?.parentElement;
+    expect(draft?.style.width).toBe('100%');
   });
 
   it('returns to the active task instantly when the draft is cancelled', async () => {
@@ -830,7 +1009,7 @@ describe('inline document workspace', () => {
       lastPrompt: '',
     });
     setStore('taskOrder', ['task']);
-    setStore('activeDocumentProjectId', 'docs');
+    showDocumentProject('docs');
     setActiveTask('doc-agent-docs');
     const code = container.querySelector<HTMLElement>('[data-task-id="task"]');
     const doc = container.querySelector<HTMLElement>('[data-task-id="doc-agent-docs"]');
@@ -850,7 +1029,7 @@ describe('inline document workspace', () => {
     expect(container.querySelector('[data-task-id="doc-agent-docs"]')).toBe(doc);
     setStore('focusMode', false);
     expect(doc.parentElement?.style.visibility).not.toBe('hidden');
-    setStore('activeDocumentProjectId', 'other-docs');
+    showDocumentProject('other-docs');
     expect(container.querySelector('[data-task-id="doc-agent-other-docs"]')).toBe(doc);
     setStore('activeDocumentProjectId', null);
     expect(container.querySelector('[data-task-id="doc-agent-other-docs"]')).toBeNull();
@@ -858,7 +1037,7 @@ describe('inline document workspace', () => {
   });
 
   it('shows a document without coding tasks, including in focus mode without an agent', () => {
-    setStore('activeDocumentProjectId', 'docs');
+    showDocumentProject('docs');
     setActiveTask('doc-agent-docs');
     setStore('focusMode', true);
     expect(store.activeTaskId).toBe('doc-agent-docs');
@@ -1008,4 +1187,45 @@ it('filters projects without unmounting panels and keeps navigation in the selec
   expect(openPanelOrder()).toEqual([]);
   setTaskProjectFilter('one');
   expect(store.activeTaskId).toBe('one');
+});
+
+it('shows the task beside Project chat even when the project filter leaves it out', () => {
+  setStore('projects', [
+    { id: 'one', name: 'One', path: '/one', color: '#abc', projectChatThreadTaskId: 'foreign' },
+    { id: 'two', name: 'Two', path: '/two', color: '#def' },
+  ]);
+  for (const [id, projectId] of [
+    ['foreign', 'two'],
+    ['unrelated', 'two'],
+  ]) {
+    setStore('tasks', id, {
+      id,
+      name: id,
+      projectId,
+      branchName: id,
+      worktreePath: `/${id}`,
+      gitIsolation: 'worktree',
+      agentIds: [],
+      shellAgentIds: [],
+      notes: '',
+      lastPrompt: '',
+    });
+  }
+  setStore({
+    taskOrder: ['foreign', 'unrelated'],
+    libraryProjectId: 'one',
+    taskProjectFilter: 'one',
+  });
+  onTestFinished(() => setStore({ libraryProjectId: null, taskProjectFilter: null }));
+  const tile = (id: string) =>
+    container.querySelector(`[data-task-id="${id}"]`)?.parentElement?.style;
+  expect(tile('foreign')?.display).not.toBe('none');
+  expect(tile('foreign')?.visibility).toBe('visible');
+  expect(tile('unrelated')?.display).toBe('none');
+
+  // The Visualizations side panel shows the active task, which is that one.
+  setStore({ activeTaskId: 'foreign', showVisualizations: true, vizSidePanel: true });
+  onTestFinished(() => setStore({ showVisualizations: false, vizSidePanel: false }));
+  expect(tile('foreign')?.display).not.toBe('none');
+  expect(tile('foreign')?.visibility).toBe('visible');
 });

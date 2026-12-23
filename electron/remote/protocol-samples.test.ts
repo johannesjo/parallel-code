@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { format } from 'prettier';
 import { describe, expect, it } from 'vitest';
-import type { ChatRequest } from '../shared/agent-chat-types.js';
+import type { ChatModel, ChatRequest } from '../shared/agent-chat-types.js';
 import type { RemoteAgent, RemoteTaskPr, ServerMessage } from './protocol.js';
 
 const SAMPLES_PATH = join(
@@ -45,6 +45,17 @@ const agent: Required<RemoteAgent> = {
   pr,
   projectChat: 'project-1',
   waiting: 2,
+  waitReason: 'Project chat is working.',
+};
+
+const model: Required<ChatModel> = {
+  model: 'claude-opus-5-5',
+  displayName: 'Opus 5.5',
+  defaultReasoningEffort: 'medium',
+  supportedReasoningEfforts: [
+    { reasoningEffort: 'medium', description: 'Balanced' },
+    { reasoningEffort: 'high', description: 'Thinks longer' },
+  ],
 };
 
 const approval: Required<ChatRequest> = {
@@ -95,6 +106,8 @@ const samples: { [K in ServerMessage['type']]: Extract<ServerMessage, { type: K 
     state: {
       status: 'working',
       model: 'claude-opus-5-5',
+      reasoningEffort: 'high',
+      models: [model],
       items: [
         { id: 'i1', kind: 'user', text: 'Run the tests' },
         {

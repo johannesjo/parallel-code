@@ -35,6 +35,7 @@ vi.mock('./taskStatus', async (importOriginal) => ({
 vi.mock('./github', () => ({
   // Babysit sends only the CI logs of PRs the user opened.
   getPullRequestDetails: vi.fn(() => Promise.resolve({ authoredByViewer: true })),
+  getPrReviewFeedback: vi.fn(() => Promise.resolve({ reviews: [], threads: [], truncated: false })),
   loadFailedChecksPrompt: vi.fn(() => Promise.resolve('fix CI')),
 }));
 
@@ -147,7 +148,10 @@ it('warns about an unsent paste and avoids repeating it when Enter is blocked', 
   stop = startPrBabysitWatcher();
   await tick();
   expect(store.tasks['task-1']?.prBabysit).toBeUndefined();
-  expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('in the terminal, unsent'));
+  expect(showNotification).toHaveBeenCalledWith(
+    expect.stringContaining('in the terminal, unsent'),
+    { tone: 'error' },
+  );
   expect(sendPrompt).toHaveBeenCalledOnce();
 });
 
@@ -157,6 +161,7 @@ it('tells the user when the agent does not start on the sent failures', async ()
   await vi.advanceTimersByTimeAsync(10_000);
   expect(showNotification).toHaveBeenLastCalledWith(
     expect.stringContaining('the agent did not start'),
+    { tone: 'error' },
   );
 });
 
@@ -168,7 +173,7 @@ it('stays quiet when the agent starts on the sent failures', async () => {
   setPrChecks('task-1', failing('a'));
   stop = startPrBabysitWatcher();
   await vi.advanceTimersByTimeAsync(10_000);
-  expect(showNotification).not.toHaveBeenCalledWith(
+  expect(vi.mocked(showNotification).mock.calls.flat()).not.toContainEqual(
     expect.stringContaining('the agent did not start'),
   );
 });
@@ -186,7 +191,9 @@ it('skips the delayed Enter reminder when the fix turn has asked for permission'
     at: Date.now(),
   });
   await tick();
-  expect(showNotification).not.toHaveBeenCalledWith(expect.stringContaining('may need Enter'));
+  expect(vi.mocked(showNotification).mock.calls.flat()).not.toContainEqual(
+    expect.stringContaining('may need Enter'),
+  );
 });
 
 it('holds failing CI until the agent finishes answering a hook-reported permission request', async () => {
@@ -241,6 +248,7 @@ it('tells the user when a failing commit has nothing to send', async () => {
   });
   expect(showNotification).toHaveBeenCalledWith(
     expect.stringContaining('could not load a failing check'),
+    { tone: 'error' },
   );
 });
 
@@ -291,7 +299,9 @@ it('hands the failure back when the agent stops without pushing a fix', async ()
     stalled: true,
   });
   expect(prBabysitStatus('task-1')).toBe('Stuck: checks still fail and no fix was pushed');
-  expect(showNotification).toHaveBeenLastCalledWith(expect.stringContaining('no fix was pushed'));
+  expect(showNotification).toHaveBeenLastCalledWith(expect.stringContaining('no fix was pushed'), {
+    tone: 'error',
+  });
 
   // A push from anywhere, such as the user's own terminal, resumes babysitting.
   setPrChecks('task-1', { ...failing('b'), overall: 'pending' });
@@ -344,7 +354,9 @@ it('stops and tells the user after the last attempt fails', async () => {
   await tick();
   expect(sendPrompt).not.toHaveBeenCalled();
   expect(store.tasks['task-1']?.prBabysit).toBeUndefined();
-  expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('3 fix attempts'));
+  expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('3 fix attempts'), {
+    tone: 'error',
+  });
 });
 
 it('stops when collecting the failures fails instead of retrying', async () => {
@@ -353,7 +365,7 @@ it('stops when collecting the failures fails instead of retrying', async () => {
   stop = startPrBabysitWatcher();
   await tick();
   expect(store.tasks['task-1']?.prBabysit).toBeUndefined();
-  expect(showNotification).toHaveBeenCalledWith('Babysit stopped: gh offline');
+  expect(showNotification).toHaveBeenCalledWith('Babysit stopped: gh offline', { tone: 'error' });
 });
 
 it('only turns on for pull requests the user opened', async () => {
@@ -534,6 +546,7 @@ it('stops instead of sending the CI logs of a PR the user did not open', async (
   expect(store.tasks['task-1']?.prBabysit).toBeUndefined();
   expect(showNotification).toHaveBeenCalledWith(
     'Babysit stopped: Babysit is only available for pull requests you opened.',
+    { tone: 'error' },
   );
   removePrChecks(extraPrWatchId('task-1', otherUrl));
 });

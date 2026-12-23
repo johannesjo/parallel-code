@@ -9,7 +9,7 @@
 .investigation button,
 .investigation select {
   color: var(--fg);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 4px 9px;
@@ -21,7 +21,7 @@
 }
 .investigation button[aria-pressed='true'] {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--control-on-fg, var(--link));
 }
 .investigation button:disabled {
   opacity: 0.45;
@@ -603,7 +603,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--fg);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   font: inherit;
   font-size: 13px;
   line-height: 1.5;
@@ -694,7 +694,7 @@
   padding: 4px 6px;
   font: inherit;
   color: var(--fg);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }

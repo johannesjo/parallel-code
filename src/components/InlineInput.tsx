@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, onMount, useContext } from 'solid-js';
-import { DialogsHiddenContext, isUnderAnotherDialog } from '../lib/dialog-stack';
+import { DialogsHiddenContext, isUnderAnotherDialog, useDialogHold } from '../lib/dialog-stack';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import type { DiffInteractionMode } from './review-types';
@@ -18,6 +18,7 @@ export function InlineInput(props: InlineInputProps) {
   // Hidden with its background task's dialog: Escape belongs to the task shown,
   // and the draft waits for the user's return.
   const hidden = useContext(DialogsHiddenContext);
+  useDialogHold(() => text().trim() !== '');
 
   onMount(() => {
     requestAnimationFrame(() => inputRef?.focus());
@@ -56,6 +57,7 @@ export function InlineInput(props: InlineInputProps) {
   return (
     <div
       ref={rootRef}
+      class="diff-note"
       onMouseUp={(e) => e.stopPropagation()}
       style={{
         margin: '4px 40px 4px 80px',
@@ -84,8 +86,10 @@ export function InlineInput(props: InlineInputProps) {
           classList={{ 'text-btn': mode() !== 'review' }}
           onClick={() => setMode('review')}
           style={{
-            background: mode() === 'review' ? theme.warning : 'transparent',
-            color: mode() === 'review' ? theme.accentText : theme.fgMuted,
+            background:
+              mode() === 'review' ? `var(--control-on-bg, ${theme.warning})` : 'transparent',
+            color:
+              mode() === 'review' ? `var(--control-on-fg, ${theme.accentText})` : theme.fgMuted,
             border: 'none',
             'font-size': sf(11),
             padding: '2px 8px',
@@ -98,8 +102,8 @@ export function InlineInput(props: InlineInputProps) {
           classList={{ 'text-btn': mode() !== 'ask' }}
           onClick={() => setMode('ask')}
           style={{
-            background: mode() === 'ask' ? theme.accent : 'transparent',
-            color: mode() === 'ask' ? theme.accentText : theme.fgMuted,
+            background: mode() === 'ask' ? `var(--control-on-bg, ${theme.accent})` : 'transparent',
+            color: mode() === 'ask' ? `var(--control-on-fg, ${theme.accentText})` : theme.fgMuted,
             border: 'none',
             'font-size': sf(11),
             padding: '2px 8px',

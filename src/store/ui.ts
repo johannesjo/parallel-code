@@ -7,9 +7,22 @@ import {
   isShellPanel,
   setTaskFocusedPanel,
   taskSectionCollapseKey,
+  triggerFocus,
   type TaskPanelSection,
 } from './focused-panel';
-import { closeBoard, closeProjectPages, projectPageOpen } from './project-pages';
+import {
+  closeBoard,
+  boardBeforeFocus,
+  boardToReturnTo,
+  closeProjectPages,
+  openBoardSidePanel,
+  projectPageOpen,
+  setBoardBeforeFocus,
+  sidebarLacksRoom,
+  sidebarOpen,
+  type CoveredBoard,
+} from './project-pages';
+import { taskProjectFilter } from './task-project-filter';
 import type { LookPreset, AppearanceMode } from '../lib/look';
 import { osIsDark } from '../lib/os-appearance';
 import type { CustomTheme } from '../lib/custom-theme';
@@ -140,8 +153,14 @@ export function setTaskViewportVisibility(entries: Record<string, TaskViewportVi
 
 // --- Sidebar ---
 
+/** A narrow window has a choice of its own, so it never changes the one for a wide window. */
 export function toggleSidebar(): void {
-  setStore('sidebarVisible', !store.sidebarVisible);
+  const hadKeyboard = store.sidebarFocused || !!document.activeElement?.closest('.sidebar-shell');
+  if (sidebarLacksRoom()) setStore('sidebarInNarrowWindow', !store.sidebarInNarrowWindow);
+  else setStore('sidebarVisible', !store.sidebarVisible);
+  // On its button in the title bar, the shortcut that hid it works again. A text field or a
+  // terminal would keep those keys.
+  if (hadKeyboard && !sidebarOpen()) triggerFocus('sidebar-button');
 }
 
 export function setTerminalFont(terminalFont: string): void {
@@ -152,10 +171,14 @@ export function setTerminalScreenReaderMode(enabled: boolean): void {
   setStore('terminalScreenReaderMode', enabled);
 }
 
-export function applyAppearanceMode(): void {
-  const isDark = osIsDark();
+/** Whether the light or the dark theme shows; System follows the OS. */
+function shownTone(): 'light' | 'dark' {
   const mode = store.appearanceMode;
-  const slot = mode === 'system' ? (isDark ? 'dark' : 'light') : mode;
+  return mode === 'system' ? (osIsDark() ? 'dark' : 'light') : mode;
+}
+
+export function applyAppearanceMode(): void {
+  const slot = shownTone();
 
   // Sanitize both slots so the inactive grid in System mode also shows a selected card.
   // Skip before customThemesReady: theme files aren't in the store yet, and nulling
@@ -192,6 +215,20 @@ export function setDarkTheme(preset: LookPreset, customId: string | null): void 
     setStore('darkThemeCustomId', customId);
   });
   applyAppearanceMode();
+}
+
+/**
+ * Shows a theme at once, where choosing one in Settings only fills its tone's slot: switches
+ * between light and dark when the other shows. System stays on while it shows this tone anyway.
+ */
+export function showTheme(
+  tone: 'light' | 'dark',
+  preset: LookPreset,
+  customId: string | null,
+): void {
+  if (tone === 'light') setLightTheme(preset, customId);
+  else setDarkTheme(preset, customId);
+  if (shownTone() !== tone) setAppearanceMode(tone);
 }
 
 export async function saveCustomTheme(theme: CustomTheme): Promise<void> {
@@ -327,6 +364,10 @@ export function setDesktopNotificationsEnabled(enabled: boolean): void {
   setStore('desktopNotificationsEnabled', enabled);
 }
 
+export function setKeepCommitTimes(enabled: boolean): void {
+  setStore('keepCommitTimes', enabled);
+}
+
 export function setVerboseLogging(enabled: boolean): void {
   setStore('verboseLogging', enabled);
 }
@@ -448,20 +489,72 @@ export function openThinkingSpace(mode: 'list' | 'new' | null): void {
 }
 
 export function toggleFocusMode(on?: boolean): void {
-  setStore('focusMode', on ?? !store.focusMode);
+  const next = on ?? !store.focusMode;
+  setStore('focusMode', next || !store.tilesEnabled);
+  if (!next) setBoardBeforeFocus(null);
+}
+
+/** Turns the tiles view on or off. Without it, focus is what the board and pages cover. */
+export function setTilesEnabled(enabled: boolean): void {
+  batch(() => {
+    setStore('tilesEnabled', enabled);
+    setStore('tilesChosen', true);
+    if (!enabled) setStore('focusMode', true);
+  });
+}
+
+/** Whether focus mode was opened over another view, for Escape to return to. */
+export function focusCoversView(): boolean {
+  return store.tilesEnabled || boardBeforeFocus() !== null;
+}
+
+/** Where leaving focus mode goes: the board it was opened from, else tiles, or the board without them. */
+export function viewAfterFocus(): WorkspaceView {
+  return boardBeforeFocus() || !store.tilesEnabled ? 'board' : 'tiles';
+}
+
+/** Shows the plan the board showed. It needs its project selected; the filter may have moved on meanwhile. */
+export function restorePlan(board: CoveredBoard): void {
+  if (board.planProjectId && board.planProjectId === taskProjectFilter())
+    setStore('kanbanProjectId', board.planProjectId);
+}
+
+/** Leaves focus mode for the view it was opened from. */
+export function leaveFocusMode(): void {
+  const board = boardBeforeFocus();
+  const next = viewAfterFocus();
+  batch(() => {
+    closeProjectPages();
+    toggleFocusMode(false);
+    if (next === 'board') setStore('boardView', true);
+    if (!board) return;
+    restorePlan(board);
+    if (board.sidePanel && store.activeTaskId) openBoardSidePanel();
+  });
+}
+
+/** Leaves focus mode, at once to the board and as a view transition to tiles, as `switchWorkspaceView` does. */
+export function switchOutOfFocus(): void {
+  const next = viewAfterFocus();
+  if (next === 'board') withoutViewTransition(leaveFocusMode);
+  else withViewTransition(leaveFocusMode, workspaceViewTransitionTypes(next));
 }
 
 export function toggleTaskFocusMode(taskId: string | null = store.activeTaskId): void {
   const isDocument =
     store.activeDocumentProjectId && taskId === documentAgentTaskId(store.activeDocumentProjectId);
   if (!taskId || (!store.tasks[taskId] && !isDocument)) return;
-  // From the board's side panel the button expands the task into focus mode.
-  const enteringFocusMode = !store.focusMode || store.boardView;
+  // From the board's side panel, or beside Project chat, the button expands the task into focus mode.
+  const enteringFocusMode = !store.focusMode || store.boardView || projectPageOpen();
+  const board = boardToReturnTo();
   if (store.activeTaskId !== taskId) setActiveTask(taskId);
+  if (!enteringFocusMode) return leaveFocusMode();
+  closeProjectPages();
   closeBoard();
-  toggleFocusMode(enteringFocusMode);
+  toggleFocusMode(true);
+  setBoardBeforeFocus(board);
   // An open draft is what focus mode shows; it keeps its own focus.
-  if (!enteringFocusMode || store.showNewTaskPanel) return;
+  if (store.showNewTaskPanel) return;
   const panel = store.focusedPanel[taskId] ?? 'ai-terminal';
   requestAnimationFrame(() => setTaskFocusedPanel(taskId, panel));
 }
@@ -487,6 +580,7 @@ export function workspaceViewTransitionTypes(next: WorkspaceView): string[] {
 
 /** Shows one of the three workspace views, closing any page that covers them. */
 export function setWorkspaceView(view: WorkspaceView): void {
+  const board = boardToReturnTo();
   batch(() => {
     closeProjectPages();
     if (view === 'board') {
@@ -494,8 +588,10 @@ export function setWorkspaceView(view: WorkspaceView): void {
       return;
     }
     closeBoard();
+    if (view === 'tiles') return toggleFocusMode(false);
     // Focus mode needs a task to show; without one this stays on tiles.
-    if ((view === 'focus') !== store.focusMode) toggleTaskFocusMode();
+    if (!store.focusMode) toggleTaskFocusMode();
+    if (store.focusMode) setBoardBeforeFocus(board);
   });
 }
 

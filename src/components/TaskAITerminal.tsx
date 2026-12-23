@@ -34,6 +34,7 @@ import { isAgentSuspended } from '../store/agent-suspend';
 import { warn as logWarn } from '../lib/log';
 import { AgentHandoffComposer } from './AgentHandoffComposer';
 import { isSupportedDelegationAgent } from '../store/delegation';
+import { DRAFT_OPEN_MESSAGE, openNewTaskDraft } from '../store/navigation';
 import { InfoBar } from './InfoBar';
 import { PromptHistory } from './PromptHistory';
 import { TerminalView } from './TerminalView';
@@ -95,6 +96,9 @@ interface TaskAITerminalProps {
   onReview?: (path?: string, line?: number) => void;
   /** Opens the tour the agent published through `tour_publish`. */
   onOpenTour?: () => void;
+  /** Reports where the lead agent's chat takes cards above its prompt box; undefined while
+   *  that chat is not on show. */
+  onCardsPlace?: (place: HTMLElement | undefined) => void;
 }
 
 export function TaskAITerminal(props: TaskAITerminalProps) {
@@ -115,6 +119,10 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
       );
     });
   const canHandoff = (id: string) => store.mcpOrchestrationEnabled && handoffAgents().includes(id);
+  function startTaskFromSelection(selection: string) {
+    const opened = openNewTaskDraft({ prompt: selection, projectId: props.task.projectId });
+    if (!opened) showNotification(DRAFT_OPEN_MESSAGE);
+  }
   createEffect(() => {
     const key = `${props.task.id}:second-opinion`;
     const open = () => {
@@ -222,6 +230,11 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
     props.task.agentIds.includes(props.selectedAgentId)
       ? props.selectedAgentId
       : (props.task.agentIds[0] ?? '');
+
+  const [chatCardsPlace, setChatCardsPlace] = createSignal<HTMLElement>();
+  // Behind another agent's tab, the chat would hide the cards with it.
+  const chatOnShow = () => !tabsMode() || visibleAgentId() === firstAgentId();
+  createEffect(() => props.onCardsPlace?.(chatOnShow() ? chatCardsPlace() : undefined));
 
   // In tabs mode only the selected pane is shown; the others stay mounted but
   // hidden (visibility:hidden) so their pty sessions and scrollback survive the
@@ -583,6 +596,8 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                 }
                 onReview={props.onReview}
                 onOpenTour={props.onOpenTour}
+                onCardsPlace={setChatCardsPlace}
+                onNewTaskFromSelection={startTaskFromSelection}
                 onSendSelection={
                   canHandoff(agentId) && !handoff()
                     ? (selection, recipientAgentId) =>
@@ -747,11 +762,13 @@ function exitBadgeLabel(agent: Agent): string {
 
 function AgentTerminalPane(props: {
   onSendSelection?: (text: string, recipientAgentId?: string) => void;
+  onNewTaskFromSelection?: (text: string) => void;
   onSecondOpinion?: () => void;
   handoffRecipients: { id: string; label: string }[];
   task: Task;
   onReview?: (path?: string, line?: number) => void;
   onOpenTour?: () => void;
+  onCardsPlace: (place: HTMLElement | undefined) => void;
   agentId: string;
   canClose: boolean;
   /** When true the pane is one of several stacked tabs (only `visible` shown). */
@@ -902,7 +919,7 @@ function AgentTerminalPane(props: {
                       restartAgent(a().id, true);
                     }}
                     style={{
-                      background: theme.bgElevated,
+                      background: theme.controlBg,
                       border: `1px solid ${theme.border}`,
                       color: theme.fg,
                       padding: '2px 8px',
@@ -927,6 +944,7 @@ function AgentTerminalPane(props: {
               <AgentChatView
                 onReview={props.onReview}
                 onOpenTour={props.onOpenTour}
+                onCardsPlace={props.onCardsPlace}
                 onOpenInSidePanel={props.onOpenInSidePanel}
                 changes={props.changes}
                 task={props.task}
@@ -952,6 +970,7 @@ function AgentTerminalPane(props: {
                   <TerminalView
                     taskId={props.task.id}
                     onSendSelection={props.onSendSelection}
+                    onNewTaskFromSelection={props.onNewTaskFromSelection}
                     onSecondOpinion={props.onSecondOpinion}
                     handoffRecipients={props.handoffRecipients}
                     agentId={a().id}
@@ -1016,6 +1035,7 @@ function AgentTerminalPane(props: {
                       )
                         showNotification(
                           'Resume failed. Your existing conversation was not replaced; review the terminal error before retrying.',
+                          { tone: 'error' },
                         );
                       // Only a named session can be refused: the CLI's picker (no id)
                       // lists just the sessions of the repo it runs in.
@@ -1080,7 +1100,7 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
           restartAgent(props.agentId, false);
         }}
         style={{
-          background: theme.bgElevated,
+          background: theme.controlBg,
           border: `1px solid ${theme.border}`,
           color: theme.fg,
           padding: '2px 8px',
@@ -1104,7 +1124,7 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
           setShowAgentMenu(!showAgentMenu());
         }}
         style={{
-          background: theme.bgElevated,
+          background: theme.controlBg,
           border: `1px solid ${theme.border}`,
           color: theme.fg,
           padding: '2px 4px',
@@ -1182,5 +1202,4 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
 const COMPACT_MENU = {
   'border-radius': 'var(--radius-sm)',
   padding: '4px 0',
-  'box-shadow': '0 4px 12px rgba(0,0,0,0.3)',
 } as const;

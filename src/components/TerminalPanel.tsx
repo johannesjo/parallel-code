@@ -1,4 +1,4 @@
-import { createEffect, onMount, onCleanup } from 'solid-js';
+import { createEffect, onMount, onCleanup, untrack } from 'solid-js';
 import {
   store,
   closeTerminal,
@@ -16,6 +16,7 @@ import { EditableText, type EditableTextHandle } from './EditableText';
 import { IconButton } from './IconButton';
 import { TerminalView } from './TerminalView';
 import { CloseIcon } from './icons';
+import { consumePendingShellCommand } from '../lib/bookmarks';
 import { theme } from '../lib/theme';
 import { handleDragReorder } from '../lib/dragReorder';
 import { computeTileOrder } from '../store/sidebar-order';
@@ -30,6 +31,7 @@ interface TerminalPanelProps {
 export function TerminalPanel(props: TerminalPanelProps) {
   let panelRef!: HTMLDivElement;
   let titleEditHandle: EditableTextHandle | undefined;
+  const initialCommand = consumePendingShellCommand(untrack(() => props.terminal.agentId));
 
   // Focus registration
   onMount(() => {
@@ -147,6 +149,7 @@ export function TerminalPanel(props: TerminalPanelProps) {
           command=""
           args={['-l']}
           cwd=""
+          initialCommand={initialCommand}
           // Feeds the board's Running label. The terminal id makes it a shell, and
           // background terminals use the slower analysis cadence.
           onData={(data) => markAgentOutput(props.terminal.agentId, data, props.terminal.id)}

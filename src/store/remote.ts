@@ -1,6 +1,7 @@
 import { setStore } from './core';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
+import type { PairedPhone } from './types';
 
 interface ServerResult {
   url: string;
@@ -8,6 +9,18 @@ interface ServerResult {
   tailscaleUrl: string | null;
   port: number;
   unavailableReason?: string;
+}
+
+interface RemoteStatusResult {
+  enabled: boolean;
+  connectedClients: number;
+  pairedPhones: PairedPhone[];
+  /** Absent while no phone can connect. */
+  shownAgentIds?: string[];
+  url?: string;
+  wifiUrl?: string;
+  tailscaleUrl?: string;
+  port?: number;
 }
 
 // Generation counter — incremented on stop so in-flight poll responses
@@ -64,6 +77,7 @@ export async function stopRemoteAccess(): Promise<{ stopped: boolean; reason?: s
       wifiUrl: null,
       tailscaleUrl: null,
       connectedClients: 0,
+      pairedPhones: [],
     });
   }
   return result;
@@ -77,16 +91,15 @@ export function generatePairingPin(): Promise<{ pin: string; expiresAt: number }
   return invoke<{ pin: string; expiresAt: number }>(IPC.GeneratePairingPin);
 }
 
+/** The agents whose terminal or chat a phone has open now. */
+export async function agentsShownOnPhones(): Promise<string[]> {
+  const { shownAgentIds } = await invoke<RemoteStatusResult>(IPC.GetRemoteStatus);
+  return shownAgentIds ?? [];
+}
+
 export async function refreshRemoteStatus(): Promise<void> {
   const gen = stopGeneration;
-  const result = await invoke<{
-    enabled: boolean;
-    connectedClients: number;
-    url?: string;
-    wifiUrl?: string;
-    tailscaleUrl?: string;
-    port?: number;
-  }>(IPC.GetRemoteStatus);
+  const result = await invoke<RemoteStatusResult>(IPC.GetRemoteStatus);
 
   // Discard stale response if stopRemoteAccess was called while in-flight
   if (gen !== stopGeneration) return;
@@ -95,6 +108,7 @@ export async function refreshRemoteStatus(): Promise<void> {
     setStore('remoteAccess', {
       enabled: true,
       connectedClients: result.connectedClients,
+      pairedPhones: result.pairedPhones,
       url: result.url ?? null,
       wifiUrl: result.wifiUrl ?? null,
       tailscaleUrl: result.tailscaleUrl ?? null,
@@ -103,5 +117,12 @@ export async function refreshRemoteStatus(): Promise<void> {
   } else {
     setStore('remoteAccess', 'enabled', false);
     setStore('remoteAccess', 'connectedClients', 0);
+    setStore('remoteAccess', 'pairedPhones', []);
   }
+}
+
+/** Revoke one paired phone; the others stay paired. */
+export async function revokePairedPhone(id: string): Promise<void> {
+  await invoke<boolean>(IPC.RevokePairedPhone, { id });
+  await refreshRemoteStatus();
 }

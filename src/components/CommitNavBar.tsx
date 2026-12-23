@@ -28,6 +28,8 @@ interface CommitNavBarProps {
   onNavigate: (selection: CommitSelection) => void;
   compact?: boolean;
   showMessage?: boolean;
+  /** Leaves out Previous and Next, for when there is nothing to step through. */
+  hideSteps?: boolean;
   /** Files with uncommitted changes; null or omitted when the current view cannot tell. */
   uncommittedCount?: number | null;
 }
@@ -92,7 +94,7 @@ export function CommitNavBar(props: CommitNavBarProps) {
   };
 
   const compact = () => props.compact ?? false;
-  const btnSize = () => (compact() ? '18px' : '22px');
+  const btnSize = () => (compact() ? '18px' : '24px');
   const iconSize = () => (compact() ? 12 : 14);
   const pillPadding = () => (compact() ? '1px 4px' : '2px 8px');
   const pillFontSize = () => sf(compact() ? 10 : 12);
@@ -116,6 +118,7 @@ export function CommitNavBar(props: CommitNavBarProps) {
 
   return (
     <div
+      classList={{ 'commit-nav-compact': compact() }}
       style={{
         display: 'flex',
         'align-items': 'center',
@@ -123,61 +126,63 @@ export function CommitNavBar(props: CommitNavBarProps) {
         'flex-shrink': '0',
       }}
     >
-      {/* Chevron Left */}
-      <button
-        class="btn-secondary"
-        onClick={(e) => {
-          e.stopPropagation();
-          goLeft();
-        }}
-        disabled={!canGoLeft()}
-        title="Previous"
-        style={{
-          background: 'transparent',
-          border: `1px solid ${theme.border}`,
-          color: theme.fgMuted,
-          cursor: canGoLeft() ? 'pointer' : 'not-allowed',
-          opacity: canGoLeft() ? '1' : '0.5',
-          'border-radius': 'var(--radius-xs)',
-          padding: '0',
-          width: btnSize(),
-          height: btnSize(),
-          display: 'inline-flex',
-          'align-items': 'center',
-          'justify-content': 'center',
-          'flex-shrink': '0',
-        }}
-      >
-        <ChevronLeftAltIcon size={iconSize()} />
-      </button>
+      <Show when={!props.hideSteps}>
+        {/* Chevron Left */}
+        <button
+          class="btn-secondary commit-nav-previous"
+          onClick={(e) => {
+            e.stopPropagation();
+            goLeft();
+          }}
+          disabled={!canGoLeft()}
+          title="Previous"
+          style={{
+            background: 'transparent',
+            border: `1px solid ${theme.border}`,
+            color: theme.fgMuted,
+            cursor: canGoLeft() ? 'pointer' : 'not-allowed',
+            opacity: canGoLeft() ? '1' : '0.5',
+            'border-radius': 'var(--radius-xs)',
+            padding: '0',
+            width: btnSize(),
+            height: btnSize(),
+            display: 'inline-flex',
+            'align-items': 'center',
+            'justify-content': 'center',
+            'flex-shrink': '0',
+          }}
+        >
+          <ChevronLeftAltIcon size={iconSize()} />
+        </button>
 
-      {/* Chevron Right */}
-      <button
-        class="btn-secondary"
-        onClick={(e) => {
-          e.stopPropagation();
-          goRight();
-        }}
-        disabled={!canGoRight()}
-        title="Next"
-        style={{
-          background: 'transparent',
-          border: `1px solid ${theme.border}`,
-          color: theme.fgMuted,
-          cursor: canGoRight() ? 'pointer' : 'not-allowed',
-          opacity: canGoRight() ? '1' : '0.5',
-          'border-radius': 'var(--radius-xs)',
-          padding: '0',
-          width: btnSize(),
-          height: btnSize(),
-          display: 'inline-flex',
-          'align-items': 'center',
-          'justify-content': 'center',
-          'flex-shrink': '0',
-        }}
-      >
-        <ChevronRightAltIcon size={iconSize()} />
-      </button>
+        {/* Chevron Right */}
+        <button
+          class="btn-secondary commit-nav-next"
+          onClick={(e) => {
+            e.stopPropagation();
+            goRight();
+          }}
+          disabled={!canGoRight()}
+          title="Next"
+          style={{
+            background: 'transparent',
+            border: `1px solid ${theme.border}`,
+            color: theme.fgMuted,
+            cursor: canGoRight() ? 'pointer' : 'not-allowed',
+            opacity: canGoRight() ? '1' : '0.5',
+            'border-radius': 'var(--radius-xs)',
+            padding: '0',
+            width: btnSize(),
+            height: btnSize(),
+            display: 'inline-flex',
+            'align-items': 'center',
+            'justify-content': 'center',
+            'flex-shrink': '0',
+          }}
+        >
+          <ChevronRightAltIcon size={iconSize()} />
+        </button>
+      </Show>
 
       {/* Uncommitted-only button */}
       <button
@@ -187,6 +192,7 @@ export function CommitNavBar(props: CommitNavBarProps) {
           props.onNavigate(UNCOMMITTED_SELECTION);
         }}
         title={uncommittedTitle()}
+        aria-pressed={isUncommittedOnly()}
         style={{ ...pillStyle(isUncommittedOnly()), gap: '3px' }}
       >
         U
@@ -206,6 +212,7 @@ export function CommitNavBar(props: CommitNavBarProps) {
           props.onNavigate(null);
         }}
         title="All changes (including uncommitted)"
+        aria-pressed={isAllChanges()}
         style={pillStyle(isAllChanges())}
       >
         All
@@ -240,7 +247,7 @@ export function CommitNavBar(props: CommitNavBarProps) {
             }}
             title={`${commit().hash.slice(0, 7)} ${commit().message}`}
           >
-            <span style={{ color: theme.accent, 'font-weight': '600' }}>
+            <span style={{ color: theme.accentLabel, 'font-weight': '600' }}>
               {commit().hash.slice(0, 7)}
             </span>{' '}
             {commit().message}

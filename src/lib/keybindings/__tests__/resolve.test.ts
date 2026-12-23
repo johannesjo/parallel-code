@@ -57,6 +57,19 @@ describe('resolveBindings', () => {
 });
 
 describe('resolveOneBinding', () => {
+  it('leaves an action without a default key unbound until the user gives it one', () => {
+    const binding = defaultBinding('app.recent-messages');
+    expect(resolveOneBinding(binding, { preset: 'default', userOverrides: {} })).toBeNull();
+
+    const override = { key: 'E', modifiers: { cmdOrCtrl: true, shift: true } };
+    expect(
+      resolveOneBinding(binding, {
+        preset: 'default',
+        userOverrides: { 'app.recent-messages': override },
+      }),
+    ).toMatchObject(override);
+  });
+
   it('applies user overrides for one binding', () => {
     const binding = defaultBinding('app.toggle-sidebar');
 

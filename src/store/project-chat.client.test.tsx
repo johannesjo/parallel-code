@@ -6,6 +6,7 @@ import { showNotification } from './notification';
 import { boardChatOpen, boardChatProjectId, resetBoardChatState } from './board-chat';
 import {
   openProjectChat,
+  openProjectChatAction,
   projectChatOnScreen,
   projectChatOpenOnPlan,
   setProjectChatClosed,
@@ -27,6 +28,7 @@ vi.mock('./core', async () => {
     boardPeek: false,
     taskProjectFilter: null as string | null,
     activeTaskId: null as string | null,
+    showVisualizations: false,
   });
   return { store, setStore };
 });
@@ -36,12 +38,12 @@ vi.mock('./navigation', async () => {
 });
 vi.mock('./projects', async () => {
   const { store } = await import('./core');
+  const codeProjects = () =>
+    (store.projects as { id: string; documents?: boolean }[]).filter((p) => !p.documents);
   return {
-    codeProjects: () => (store.projects as { documents?: boolean }[]).filter((p) => !p.documents),
-    isPlannableProject: (id: string | null) =>
-      (store.projects as { id: string; documents?: boolean }[]).some(
-        (p) => p.id === id && !p.documents,
-      ),
+    codeProjects,
+    isPlannableProject: (id: string | null) => codeProjects().some((p) => p.id === id),
+    onlyPlannableProjectId: () => (codeProjects().length === 1 ? codeProjects()[0].id : null),
   };
 });
 vi.mock('./notification', () => ({ showNotification: vi.fn() }));
@@ -153,6 +155,20 @@ describe('openProjectChat', () => {
     expect(openProjectChat('docs')).toBe(false);
     expect(store.kanbanProjectId).toBeNull();
   });
+
+  it('opens from a notice in place of the Visualizations view', () => {
+    setStore({ showVisualizations: true });
+    openProjectChatAction('p1').run();
+    expect(projectChatOnScreen('p1')).toBe(true);
+    expect(store.showVisualizations).toBe(false);
+  });
+
+  it('is offered by a notice for as long as the project has a chat', () => {
+    const action = openProjectChatAction('p1');
+    expect(action.available?.()).toBe(true);
+    setStore({ projects: [] });
+    expect(action.available?.()).toBe(false);
+  });
 });
 
 describe('toggleProjectChat', () => {
@@ -192,6 +208,13 @@ describe('toggleProjectChat', () => {
     expect(store.projects.some((p) => 'projectChat' in (p as object))).toBe(false);
   });
 
+  it('opens the project whose GitHub issues are on screen, over the plan below', () => {
+    setStore({ githubIssuesProjectId: 'p1', kanbanProjectId: 'p2', boardView: true } as never);
+    toggleProjectChat();
+    expect(store.kanbanProjectId).toBe('p1');
+    expect(projectChatOnScreen('p1')).toBe(true);
+  });
+
   it("opens and closes the running-tasks Board's panel, for the filtered project", () => {
     setStore({ boardView: true, taskProjectFilter: 'p2' } as never);
     toggleProjectChat();
@@ -207,5 +230,12 @@ describe('toggleProjectChat', () => {
     toggleProjectChat();
     expect(store.kanbanProjectId).toBeNull();
     expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('Select a project'));
+  });
+
+  it('opens the only project without asking for one', () => {
+    setStore('projects', [project('docs', { documents: true }), project('p2')] as never);
+    toggleProjectChat();
+    expect(store.kanbanProjectId).toBe('p2');
+    expect(showNotification).not.toHaveBeenCalled();
   });
 });

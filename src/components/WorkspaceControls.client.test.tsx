@@ -1,10 +1,48 @@
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setStore, store } from '../store/core';
+import { resizeWindow } from '../store/test-helpers';
 import { takeVisualizationsStopped } from '../store/visualizations';
 import { WorkspaceControls } from './WorkspaceControls';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => ({})) }));
+
+it('offers to show the sidebar a narrow window hides', () => {
+  const host = document.body.appendChild(document.createElement('div'));
+  const dispose = render(() => <WorkspaceControls />, host);
+  const button = () => host.querySelector<HTMLButtonElement>('button[aria-label*="sidebar"]');
+  const label = () => button()?.getAttribute('aria-label');
+  try {
+    expect(label()).toContain('Collapse sidebar');
+    resizeWindow({ width: 1000 });
+    expect(label()).toContain('Show sidebar');
+    button()?.click();
+    expect(label()).toContain('Collapse sidebar');
+  } finally {
+    dispose();
+    host.remove();
+    setStore('sidebarInNarrowWindow', false);
+    resizeWindow({ width: 1400 });
+  }
+});
+
+it('offers tiles only while they are turned on', () => {
+  const host = document.body.appendChild(document.createElement('div'));
+  const dispose = render(() => <WorkspaceControls />, host);
+  const views = () =>
+    [...host.querySelectorAll('[aria-label="Workspace view"] button')].map(
+      (button) => button.getAttribute('aria-label')?.split(':')[0],
+    );
+  try {
+    expect(views()).toEqual(['Focus', 'Tiles', 'Board']);
+    setStore('tilesEnabled', false);
+    expect(views()).toEqual(['Focus', 'Board']);
+  } finally {
+    dispose();
+    host.remove();
+    setStore('tilesEnabled', true);
+  }
+});
 
 describe('WorkspaceControls visualizations button', () => {
   let host: HTMLDivElement;

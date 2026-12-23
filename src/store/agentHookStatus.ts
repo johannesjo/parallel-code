@@ -17,6 +17,7 @@ import { formatRelativeAge } from '../lib/relativeAge';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn } from '../lib/log';
 import { store } from './core';
+import { clearProjectChatDecision } from './project-chat-decision';
 import { applyTaskPlanEvent } from './task-plan';
 
 /**
@@ -79,6 +80,8 @@ const staleTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const interruptTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const promptTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const suppressToolEventsUntil = new Map<string, number>();
+// Outlives the status, which every prompt sent and every exit clears.
+const promptedAt = new Map<string, number>();
 // Retain retirement sequences so an in-flight snapshot cannot revive an exit.
 const observationSequences = new Map<string, number>();
 let snapshotSequence = -1;
@@ -154,6 +157,11 @@ function setHookStatus(
   // A reported interrupt ends the turn like an inferred one, so its stragglers are dropped too.
   if (event.event === 'Interrupt')
     suppressToolEventsUntil.set(event.agentId, event.at + INTERRUPT_SUPPRESS_MS);
+  if (event.event === 'UserPromptSubmit') {
+    promptedAt.set(event.agentId, event.at);
+    // A new turn means Project chat got an answer, typed straight into its terminal included.
+    clearProjectChatDecision(event.taskId, event.at);
+  }
   setStatus(event.agentId, {
     ...status,
     launchId: event.launchId ?? prev?.launchId,
@@ -302,6 +310,11 @@ function scheduleInterrupt(agentId: string, baseline: number): void {
       });
     }, INTERRUPT_SETTLE_MS),
   );
+}
+
+/** When the agent last reported a prompt, one sent from a phone included; 0 if it never did. */
+export function agentPromptedAt(agentId: string): number {
+  return promptedAt.get(agentId) ?? 0;
 }
 
 export function getAgentHookStatus(agentId: string): AgentHookStatus | null {

@@ -22,10 +22,11 @@ export function MarkupDialog(props: {
       onClose={() => props.onClose()}
       ariaLabel={`Comment on ${props.image.name}`}
       width="min(1200px, 94vw)"
+      fullWindow
       closeOnBackdrop={false}
       panelStyle={{
-        height: '92dvh',
-        'max-height': '92dvh',
+        height: '92%',
+        'max-height': '92%',
         'box-sizing': 'border-box',
         padding: '0',
         overflow: 'hidden',

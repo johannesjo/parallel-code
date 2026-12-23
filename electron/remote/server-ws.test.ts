@@ -557,6 +557,19 @@ describe('paired token over WebSocket', () => {
     await closed;
   });
 
+  it('disconnects only the revoked phone and reports which phones are connected', async () => {
+    const revoked = await connectAndAuth(await pair());
+    const kept = await connectAndAuth(await pair());
+    await pair();
+    expect(srv.listPairedDevices().map((d) => d.connected)).toEqual([true, true, false]);
+    const closed = waitForClose(revoked);
+    srv.revokePairedDevice(srv.listPairedDevices()[0].id);
+    await closed;
+    expect(kept.readyState).toBe(WebSocket.OPEN);
+    expect(srv.listPairedDevices().map((d) => d.connected)).toEqual([true, false]);
+    kept.close();
+  });
+
   it('a paired token from a stopped server is refused (4001)', async () => {
     const paired = await pair();
     await stop();
@@ -837,8 +850,29 @@ describe('acknowledged phone messages', () => {
         submit: true,
       }),
     );
-    expect(await result).toMatchObject({ type: 'input-result', requestId: 'reply-2', ok: false });
+    expect(await result).toEqual({
+      type: 'input-result',
+      requestId: 'reply-2',
+      ok: false,
+      error: 'This agent is no longer available. Your draft has been kept.',
+    });
     expect(pty.writeToAgent).toHaveBeenCalledTimes(1);
+    ws.close();
+  });
+
+  it('claims no kept draft for a key press', async () => {
+    vi.mocked(pty.writeToAgent).mockImplementationOnce(() => {
+      throw new Error('Agent not found');
+    });
+    const ws = await connectAndAuth(await pair());
+    const result = nextMessage(ws);
+    ws.send(
+      JSON.stringify({ type: 'input', agentId: 'gone', data: '\u001b[A', requestId: 'key-1' }),
+    );
+    expect(await result).toMatchObject({
+      ok: false,
+      error: 'This agent is no longer available.',
+    });
     ws.close();
   });
 

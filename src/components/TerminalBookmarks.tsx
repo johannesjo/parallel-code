@@ -136,7 +136,7 @@ export function TerminalBookmarkGutter(props: TerminalBookmarkGutterProps): JSX.
             border: `1px solid ${theme.border}`,
             color: theme.fgMuted,
             cursor: 'pointer',
-            'box-shadow': '0 1px 4px rgba(0, 0, 0, 0.4)',
+            'box-shadow': 'var(--shadow-float, 0 1px 4px rgba(0, 0, 0, 0.4))',
             'pointer-events': 'auto',
           }}
         >
@@ -175,7 +175,7 @@ function OverflowBadge(props: {
         'border-radius': 'var(--radius-sm)',
         background: theme.bgElevated,
         border: `1px solid ${theme.border}`,
-        color: theme.accent,
+        color: theme.accentLabel,
         'font-family': 'var(--font-ui)',
         'font-size': '11px',
         'font-weight': '600',

@@ -1,5 +1,6 @@
 import { createSignal, For } from 'solid-js';
 import type { TerminalBookmark } from '../store/types';
+import { useDialogHold } from '../lib/dialog-stack';
 import { theme } from '../lib/theme';
 import { CloseIcon, PlusIcon } from './icons';
 import { ProjectField, projectButtonStyle, projectMonoInputStyle } from './ProjectDialogParts';
@@ -12,6 +13,7 @@ interface ProjectBookmarksFieldProps {
 /** Saved terminal commands: a removable list and an input to add one. */
 export function ProjectBookmarksField(props: ProjectBookmarksFieldProps) {
   const [draft, setDraft] = createSignal('');
+  useDialogHold(() => draft().trim() !== '');
 
   function add() {
     const command = draft().trim();

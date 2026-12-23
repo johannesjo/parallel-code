@@ -14,6 +14,37 @@ const confirmButton = () =>
   [...document.querySelectorAll('button')].find((button) => button.textContent === 'Merge');
 
 describe('ConfirmDialog', () => {
+  it('gives the keyboard back to where it was', async () => {
+    const box = document.createElement('textarea');
+    const host = document.createElement('div');
+    document.body.append(box, host);
+    const [open, setOpen] = createSignal(false);
+    disposers.push(
+      render(
+        () => (
+          <ConfirmDialog
+            open={open()}
+            title="Close task"
+            message="The worktree will be deleted."
+            onConfirm={vi.fn()}
+            onCancel={() => setOpen(false)}
+          />
+        ),
+        host,
+      ),
+    );
+    box.focus();
+
+    // Often enough for Solid to run the effects of `open` in every order it gets to.
+    for (let time = 1; time <= 12; time++) {
+      setOpen(true);
+      await vi.waitFor(() => expect(document.activeElement?.textContent).toBe('Cancel'));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+      await vi.waitFor(() => expect(document.activeElement, `time ${time}`).toBe(box));
+    }
+  });
+
   it('shows the confirm icon until loading replaces it with the spinner', () => {
     const host = document.createElement('div');
     document.body.append(host);

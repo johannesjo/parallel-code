@@ -13,15 +13,31 @@ interface MenuEntry {
   disabled?: boolean;
   /** Items sharing a group are listed under it as a heading. */
   group?: string;
+  /** Draws a divider above this item; see `menuSections`. */
+  separator?: boolean;
   /** Makes the entry one of a set of choices; the chosen one shows a check. */
   checked?: boolean;
   /** With `checked`: an on/off choice of its own, a checkbox, not one of a set. */
   toggle?: boolean;
+  /** Words the command palette finds it by, beside its label. */
+  keywords?: string;
+  /** The shortcut action that does the same; the command palette lists only that one. */
+  action?: string;
 }
 
 export type MenuAction = MenuEntry & { run: () => void; children?: never };
 type Submenu = MenuEntry & { children: MenuAction[]; run?: never };
 export type MoreMenuItem = MenuAction | Submenu;
+
+/** One menu of several sections with a divider between them; empty ones leave none behind. */
+export function menuSections(...sections: MoreMenuItem[][]): MoreMenuItem[] {
+  return sections
+    .filter((section) => section.length > 0)
+    .flatMap(([first, ...rest], index) => [
+      index === 0 ? first : { ...first, separator: true },
+      ...rest,
+    ]);
+}
 
 function MenuButtons(props: {
   items: MoreMenuItem[];
@@ -37,6 +53,9 @@ function MenuButtons(props: {
             <div class="chat-menu-group" role="presentation">
               {item.group}
             </div>
+          </Show>
+          <Show when={item.separator}>
+            <hr />
           </Show>
           <button
             type="button"
@@ -86,16 +105,9 @@ function MenuButtons(props: {
 }
 
 const MENU_WIDTH = 220;
-/** Roughly the height of one entry, a group heading and the menu's padding, from MoreMenu.css. */
+/** Roughly the height of one entry and of the menu's padding, from MoreMenu.css. */
 const ITEM_HEIGHT = 27;
-const GROUP_HEIGHT = 22;
 const MENU_PADDING = 10;
-
-/** Estimated before the panel renders, so it opens where all of it fits on screen. */
-function menuHeight(items: readonly MoreMenuItem[]): number {
-  const headings = items.filter((item, i) => item.group && item.group !== items[i - 1]?.group);
-  return items.length * ITEM_HEIGHT + headings.length * GROUP_HEIGHT + MENU_PADDING;
-}
 
 function MenuList(props: {
   items: MoreMenuItem[];
@@ -122,7 +134,7 @@ function MenuList(props: {
       const current = branch();
       if (!current) return;
       const anchor = current.button.getBoundingClientRect();
-      const height = menuHeight(current.item.children);
+      const height = current.item.children.length * ITEM_HEIGHT + MENU_PADDING;
       const left =
         anchor.right + MENU_WIDTH + 12 <= window.innerWidth
           ? anchor.right

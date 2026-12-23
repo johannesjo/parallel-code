@@ -1,29 +1,45 @@
 import { For, Show, createSignal } from 'solid-js';
-import { CustomThemeDialog } from '../CustomThemeDialog';
-import { getTerminalFontFamily, LIGATURE_FONTS } from '../../lib/fonts';
+import { themeToCss } from '../../lib/custom-theme';
 import type { AppearanceMode } from '../../lib/look';
 import { theme, readCssVarsForPreset, sectionLabelStyle } from '../../lib/theme';
-import { themeToCss } from '../../lib/custom-theme';
 import {
   store,
-  setTerminalFont,
-  setTerminalScreenReaderMode,
-  setShowPlans,
-  setShowPromptInput,
-  setShowSidebarTips,
-  setShowSidebarProgress,
-  setShowUsageAsUsed,
-  setSidebarNeedsInputFirst,
-  setFontSmoothing,
-  setInactiveColumnOpacity,
   setAppearanceMode,
   setCanvasOwnershipBadges,
+  setFontSmoothing,
+  setInactiveColumnOpacity,
+  setShowPlans,
+  setShowSidebarProgress,
+  setShowSidebarTips,
+  setShowUsageAsUsed,
+  setSidebarNeedsInputFirst,
+  setTilesEnabled,
 } from '../../store/store';
+import { CustomThemeDialog } from '../CustomThemeDialog';
 import { PlusIcon } from '../icons';
-import { SettingsCard, SettingsCheckboxRow, SettingsSection } from './settings-ui';
+import {
+  SettingsButton,
+  SettingsCheckboxRow,
+  SettingsChoice,
+  SettingsField,
+  SettingsGroup,
+  SettingsSection,
+  type SettingsOption,
+} from './settings-ui';
 import { ThemeGrid, type ThemeSlot } from './ThemeCards';
 
-export function AppearanceSettings(props: { fonts: string[] }) {
+const MODES: SettingsOption<AppearanceMode>[] = [
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+  { value: 'system', label: 'System' },
+];
+
+const USAGE_METERS: SettingsOption<'left' | 'used'>[] = [
+  { value: 'left', label: 'What is left' },
+  { value: 'used', label: 'What is used' },
+];
+
+export function AppearanceSettings() {
   const [customThemeDialogOpen, setCustomThemeDialogOpen] = createSignal(false);
   const [editingThemeId, setEditingThemeId] = createSignal<string | null>(null);
   const [cloneCss, setCloneCss] = createSignal<string | undefined>(undefined);
@@ -42,225 +58,138 @@ export function AppearanceSettings(props: { fonts: string[] }) {
     setCustomThemeDialogOpen(true);
   }
 
+  /** The tones to pick a theme for: both when the system switches between them. */
+  const slots = (): ThemeSlot[] =>
+    store.appearanceMode === 'system' ? ['dark', 'light'] : [store.appearanceMode];
+
   return (
     <>
-      <SettingsSection title="Mode">
-        <div
-          style={{
-            display: 'flex',
-            gap: '4px',
-            background: theme.bgInput,
-            border: `1px solid ${theme.border}`,
-            'border-radius': 'var(--radius-md)',
-            padding: '4px',
-          }}
-        >
-          <For each={['light', 'dark', 'system'] as AppearanceMode[]}>
-            {(mode) => (
-              <button
-                type="button"
-                style={{
-                  flex: '1',
-                  padding: '6px',
-                  'border-radius': 'var(--radius-sm)',
-                  border: 'none',
-                  background: store.appearanceMode === mode ? theme.bgElevated : 'transparent',
-                  color: store.appearanceMode === mode ? theme.fg : theme.fgMuted,
-                  cursor: 'pointer',
-                  'font-size': '13px',
-                  'font-weight': store.appearanceMode === mode ? '600' : '400',
-                  transition:
-                    'background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)',
-                }}
-                onClick={() => setAppearanceMode(mode)}
-              >
-                {mode === 'light' ? 'Light' : mode === 'dark' ? 'Dark' : 'System'}
-              </button>
-            )}
-          </For>
-        </div>
-      </SettingsSection>
-
-      {/* Theme section header with Create new button */}
-      <div
-        style={{
-          display: 'flex',
-          'align-items': 'center',
-          'justify-content': 'space-between',
-        }}
+      <SettingsSection
+        title="Theme"
+        action={
+          <div data-setting="Create new" data-setting-keywords="custom own import">
+            <SettingsButton onClick={() => openEditDialog(null)}>
+              <PlusIcon size={12} />
+              Create new
+            </SettingsButton>
+          </div>
+        }
       >
-        <div style={{ ...sectionLabelStyle, 'font-weight': '600' }}>Themes</div>
-        <button
-          type="button"
-          class="btn-with-icon"
-          onClick={() => openEditDialog(null)}
-          style={{
-            background: 'transparent',
-            border: `1px solid ${theme.border}`,
-            color: theme.fg,
-            cursor: 'pointer',
-            'font-size': '12px',
-            padding: '4px 12px',
-            'border-radius': 'var(--radius-sm)',
-          }}
-        >
-          <PlusIcon size={12} />
-          Create new
-        </button>
-      </div>
-
-      {/* Single mode (Light or Dark): built-ins + matching custom themes in one grid */}
-      <Show when={store.appearanceMode !== 'system'}>
-        <ThemeGrid
-          slot={store.appearanceMode as ThemeSlot}
-          onClonePreset={openCloneDialog}
-          onEditCustom={openEditDialog}
-        />
-      </Show>
-
-      {/* System mode: dual grids, each with built-ins + tone-matching custom themes */}
-      <Show when={store.appearanceMode === 'system'}>
-        <For each={['dark', 'light'] as const}>
-          {(slot) => (
-            <SettingsSection title={slot === 'dark' ? 'Dark theme' : 'Light theme'}>
-              <ThemeGrid
-                slot={slot}
-                onClonePreset={openCloneDialog}
-                onEditCustom={openEditDialog}
-              />
-            </SettingsSection>
-          )}
-        </For>
-      </Show>
-      <SettingsSection title="Display">
-        <SettingsCheckboxRow
-          label="Show plans"
-          checked={store.showPlans}
-          onChange={setShowPlans}
-          description="Show a Review plan button in Notes when a plan file is available"
-        />
-        <SettingsCheckboxRow
-          label="Pin actions that need attention to the top of the sidebar"
-          checked={store.sidebarNeedsInputFirst}
-          onChange={setSidebarNeedsInputFirst}
-          description="Questions, reviews, and coordination failures appear directly under New task"
-        />
-        <SettingsCheckboxRow
-          label="Show progress section in sidebar"
-          checked={store.showSidebarProgress}
-          onChange={setShowSidebarProgress}
-          description="Show today’s local task and tracked PR merge count when nonzero"
-        />
-        <SettingsCheckboxRow
-          label="Show tips section in sidebar"
-          checked={store.showSidebarTips}
-          onChange={setShowSidebarTips}
-          description="Keyboard shortcut hints at the bottom of the sidebar"
-        />
-        <SettingsCheckboxRow
-          label="Show usage as used"
-          checked={store.showUsageAsUsed}
-          onChange={setShowUsageAsUsed}
-          description="Fill usage meters as a window is consumed instead of showing what remains"
-        />
-        <SettingsCheckboxRow
-          label="Show ownership badges on canvases"
-          checked={store.canvasOwnershipBadges}
-          onChange={setCanvasOwnershipBadges}
-          description="Mark nodes you edited on mind maps and reasoning graphs; agents leave those alone until you release them"
-        />
-        <SettingsCheckboxRow
-          label="Font smoothing"
-          checked={store.fontSmoothing}
-          onChange={setFontSmoothing}
-          description="Enable antialiasing and geometric text rendering"
-          align="flex-start"
-        />
-        <SettingsCard gap="8px">
-          <div
-            style={{
-              display: 'flex',
-              'align-items': 'center',
-              'justify-content': 'space-between',
-            }}
-          >
-            <span style={{ 'font-size': '14px', color: theme.fg }}>Inactive column opacity</span>
-            <span
-              style={{
-                'font-size': '13px',
-                color: theme.fgMuted,
-                'font-family': "'JetBrains Mono', monospace",
-                'min-width': '36px',
-                'text-align': 'right',
-              }}
-            >
-              {Math.round(store.inactiveColumnOpacity * 100)}%
-            </span>
-          </div>
-          <input
-            type="range"
-            min="10"
-            max="100"
-            step="5"
-            value={store.inactiveColumnOpacity * 100}
-            onInput={(e) => setInactiveColumnOpacity(Number(e.currentTarget.value) / 100)}
-            style={{
-              width: '100%',
-              'accent-color': theme.accent,
-              cursor: 'pointer',
-            }}
+        <SettingsGroup>
+          <SettingsChoice
+            label="Mode"
+            keywords="night"
+            value={store.appearanceMode}
+            options={MODES}
+            onChange={setAppearanceMode}
+            description="System follows your computer and uses a theme for each."
           />
-          <div
-            style={{
-              display: 'flex',
-              'justify-content': 'space-between',
-              'font-size': '11px',
-              color: theme.fgSubtle,
-            }}
-          >
-            <span>More dimmed</span>
-            <span>No dimming</span>
-          </div>
-        </SettingsCard>
-      </SettingsSection>
-      <SettingsSection title="Terminal">
-        <SettingsCheckboxRow
-          label="Show prompt input box below terminal"
-          checked={store.showPromptInput}
-          onChange={setShowPromptInput}
-          description="When hidden, the terminal occupies the full panel and auto-focuses on activation"
-        />
-        <div class="settings-font-grid">
-          <For each={props.fonts}>
-            {(font) => (
-              <button
-                type="button"
-                class={`settings-font-card${store.terminalFont === font ? ' active' : ''}`}
-                onClick={() => setTerminalFont(font)}
-              >
-                <span class="settings-font-name">{font}</span>
-                <span
-                  class="settings-font-preview"
-                  style={{ 'font-family': getTerminalFontFamily(font) }}
-                >
-                  AaBb 0Oo1Il →
-                </span>
-              </button>
+        </SettingsGroup>
+        <div
+          class="settings-choices"
+          data-setting="Theme"
+          data-setting-keywords="dark light color colour scheme custom"
+        >
+          <For each={slots()}>
+            {(slot) => (
+              <>
+                <Show when={store.appearanceMode === 'system'}>
+                  <div style={{ ...sectionLabelStyle, 'margin-top': '8px' }}>
+                    {slot === 'dark' ? 'Dark theme' : 'Light theme'}
+                  </div>
+                </Show>
+                <ThemeGrid
+                  slot={slot}
+                  onClonePreset={openCloneDialog}
+                  onEditCustom={openEditDialog}
+                />
+              </>
             )}
           </For>
         </div>
-        <Show when={LIGATURE_FONTS.has(store.terminalFont)}>
-          <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-            This font includes ligatures which may impact rendering performance.
-          </span>
-        </Show>
-        <SettingsCheckboxRow
-          label="Terminal screen reader mode"
-          checked={store.terminalScreenReaderMode}
-          onChange={setTerminalScreenReaderMode}
-          description="Expose terminal output to assistive technologies. May reduce rendering performance."
-          align="flex-start"
-        />
+      </SettingsSection>
+      <SettingsSection title="Sidebar">
+        <SettingsGroup>
+          <SettingsCheckboxRow
+            label="Pin actions that need attention to the top"
+            keywords="needs you"
+            checked={store.sidebarNeedsInputFirst}
+            onChange={setSidebarNeedsInputFirst}
+            description="Questions, results to review and failed sub-tasks or merges appear directly under New task."
+          />
+          <SettingsCheckboxRow
+            label="Show progress"
+            checked={store.showSidebarProgress}
+            onChange={setShowSidebarProgress}
+            description="How many tasks and tracked pull requests were merged today, once there are any."
+          />
+          <SettingsCheckboxRow
+            label="Show tips"
+            checked={store.showSidebarTips}
+            onChange={setShowSidebarTips}
+            description="Keyboard shortcut hints at the bottom of the sidebar."
+          />
+        </SettingsGroup>
+      </SettingsSection>
+      <SettingsSection title="Workspace">
+        <SettingsGroup>
+          <SettingsCheckboxRow
+            label="Tiles view"
+            keywords="side by side columns layout focus board"
+            checked={store.tilesEnabled}
+            onChange={setTilesEnabled}
+            description="Shows open tasks side by side. When off, only Focus and Board remain, and leaving Focus opens the Board."
+          />
+          <SettingsField
+            label="Inactive column opacity"
+            keywords="transparency"
+            description="Fades the tasks you are not working in, except those that need you. At 100% nothing is dimmed."
+          >
+            {(id, descriptionId) => (
+              <div class="settings-controls">
+                <input
+                  id={id}
+                  aria-describedby={descriptionId}
+                  type="range"
+                  min="10"
+                  max="100"
+                  step="5"
+                  value={store.inactiveColumnOpacity * 100}
+                  onInput={(e) => setInactiveColumnOpacity(Number(e.currentTarget.value) / 100)}
+                  style={{ width: '160px', 'accent-color': theme.accent, cursor: 'pointer' }}
+                />
+                <span class="settings-value">{Math.round(store.inactiveColumnOpacity * 100)}%</span>
+              </div>
+            )}
+          </SettingsField>
+          <SettingsCheckboxRow
+            label="Show plans"
+            checked={store.showPlans}
+            onChange={setShowPlans}
+            description="Adds a Review plan button to a task's Notes when it has a plan file."
+          />
+          <SettingsCheckboxRow
+            label="Show ownership badges on canvases"
+            checked={store.canvasOwnershipBadges}
+            onChange={setCanvasOwnershipBadges}
+            description="Marks nodes you edited on mind maps and reasoning graphs. Agents leave those alone until you release them."
+          />
+          <SettingsCheckboxRow
+            label="Font smoothing"
+            keywords="antialiasing"
+            checked={store.fontSmoothing}
+            onChange={setFontSmoothing}
+            description="Draws text with smoother, slightly thinner letters."
+          />
+          <SettingsChoice
+            label="Usage meters show"
+            keywords="quota"
+            value={store.showUsageAsUsed ? 'used' : 'left'}
+            options={USAGE_METERS}
+            onChange={(shown) => setShowUsageAsUsed(shown === 'used')}
+            description="For your agents' plan limits, in the bar at the bottom of the window."
+          />
+        </SettingsGroup>
       </SettingsSection>
       <CustomThemeDialog
         open={customThemeDialogOpen()}

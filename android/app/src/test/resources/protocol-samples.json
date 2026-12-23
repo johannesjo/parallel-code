@@ -39,7 +39,8 @@
           "babysit": true
         },
         "projectChat": "project-1",
-        "waiting": 2
+        "waiting": 2,
+        "waitReason": "Project chat is working."
       }
     ]
   },
@@ -62,6 +63,18 @@
     "state": {
       "status": "working",
       "model": "claude-opus-5-5",
+      "reasoningEffort": "high",
+      "models": [
+        {
+          "model": "claude-opus-5-5",
+          "displayName": "Opus 5.5",
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": [
+            { "reasoningEffort": "medium", "description": "Balanced" },
+            { "reasoningEffort": "high", "description": "Thinks longer" }
+          ]
+        }
+      ],
       "items": [
         { "id": "i1", "kind": "user", "text": "Run the tests" },
         {

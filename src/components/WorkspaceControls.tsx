@@ -1,3 +1,4 @@
+import { switchToFocus } from '../documents/store';
 import { For, type JSX } from 'solid-js';
 import { isHiddenAgentTaskId } from '../documents/task-id';
 import {
@@ -9,6 +10,8 @@ import {
   type WorkspaceView,
 } from '../store/store';
 import { mod } from '../lib/platform';
+import { useFocusRegistration } from '../lib/focus-registration';
+import { sidebarOpen } from '../store/project-pages';
 import { openVisualizationsStopped, toggleVisualizations } from '../store/visualizations';
 import { ChevronLeftAltIcon, GearIcon, OrbitIcon } from './icons';
 import { FeatureHint } from './FeatureHint';
@@ -81,12 +84,13 @@ function visibleTaskCount(): number {
   return store.taskOrder.filter((id) => !isHiddenAgentTaskId(id)).length;
 }
 
-/** Focus, tiles or board: three views of the same tasks, one pressed at a time. */
+/** Focus, tiles (unless turned off) or board: views of the same tasks, one pressed at a time. */
 function WorkspaceViewToggle() {
+  const views = () => VIEWS.filter((item) => item.view !== 'tiles' || store.tilesEnabled);
   let boardButton: HTMLButtonElement | undefined;
   return (
     <ToggleGroup label="Workspace view">
-      <For each={VIEWS}>
+      <For each={views()}>
         {(item) => (
           <ToggleButton
             ref={(el) => {
@@ -95,7 +99,9 @@ function WorkspaceViewToggle() {
             title={item.title}
             label={item.title}
             pressed={workspaceView() === item.view}
-            onClick={() => switchWorkspaceView(item.view)}
+            onClick={() =>
+              item.view === 'focus' ? switchToFocus() : switchWorkspaceView(item.view)
+            }
           >
             {item.icon()}
           </ToggleButton>
@@ -116,6 +122,9 @@ function WorkspaceViewToggle() {
 }
 
 export function WorkspaceControls() {
+  let sidebarButton: HTMLButtonElement | undefined;
+  useFocusRegistration('sidebar-button', () => sidebarButton?.focus());
+
   return (
     <div
       class="workspace-controls"
@@ -124,13 +133,14 @@ export function WorkspaceControls() {
       onDblClick={(event) => event.stopPropagation()}
     >
       <IconButton
+        ref={(el) => {
+          sidebarButton = el;
+        }}
         icon={
-          <ChevronLeftAltIcon
-            style={{ transform: store.sidebarVisible ? undefined : 'rotate(180deg)' }}
-          />
+          <ChevronLeftAltIcon style={{ transform: sidebarOpen() ? undefined : 'rotate(180deg)' }} />
         }
         onClick={() => toggleSidebar()}
-        title={`${store.sidebarVisible ? 'Collapse' : 'Show'} sidebar (${mod}+B)`}
+        title={`${sidebarOpen() ? 'Collapse' : 'Show'} sidebar (${mod}+B)`}
       />
       <IconButton
         icon={<GearIcon />}

@@ -14,7 +14,7 @@ export const badgeStyle = (color: string): JSX.CSSProperties => ({
   ...badgeBase,
   background: `color-mix(in srgb, ${color} 15%, transparent)`,
   color: color,
-  border: `1px solid color-mix(in srgb, ${color} 25%, transparent)`,
+  border: `1px solid var(--tint-border, color-mix(in srgb, ${color} 25%, transparent))`,
 });
 
 /** Plain badge for routine info; colour is reserved for urgency. */

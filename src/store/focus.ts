@@ -1,15 +1,24 @@
 import { isDocumentAgentTaskId } from '../documents/task-id';
 import { batch } from 'solid-js';
 import { store, setStore } from './core';
+import { projectThreadId } from './project-thread-view';
 import { isTaskPromptInputShown } from './prompt-input-visibility';
 import { openPanelOrder, setActiveTask } from './navigation';
 import { showNotification } from './notification';
 import { computeSidebarTaskOrder } from './sidebar-order';
-import { codeProjects } from './projects';
+import { sidebarProjects } from './projects';
 import { isTaskBackgrounded } from './background-tasks';
 import { uncollapseTask } from './tasks';
 import { isTaskCanvasVisible } from '../lib/canvas-tabs';
-import { boardShown, boardSidePanelOpen, sidebarShown, towardBoard } from './project-pages';
+import { isTopmost } from '../lib/dialog-stack';
+import {
+  boardCoversWorkspace,
+  boardShown,
+  boardSidePanelOpen,
+  projectPageOpen,
+  sidebarShown,
+  towardBoard,
+} from './project-pages';
 import type { PendingAction, SettingsTab } from './types';
 import { getTaskShellLayout } from './shell-layout';
 import { hasShellToolbar } from './shell-toolbar';
@@ -251,18 +260,44 @@ function findInGrid(grid: string[][], cell: string): GridPos | null {
 }
 
 export function focusSidebar(): void {
+  // The active task has no row while it is filtered out or its group is closed.
+  const rows = computeSidebarTaskOrder();
+  const row = rows.find((id) => id === store.activeTaskId) ?? rows[0] ?? null;
   setStore('sidebarFocused', true);
   setStore('placeholderFocused', false);
   setStore('newTaskPanelFocused', false);
-  setStore('sidebarFocusedTaskId', store.activeTaskId);
+  setStore('sidebarFocusedTaskId', row);
   setStore('sidebarFocusedProjectId', null);
   triggerFocus('sidebar');
 }
 
 export function unfocusSidebar(): void {
   setStore('sidebarFocused', false);
+  clearSidebarRow();
+}
+
+/** Takes the ring off the sidebar's rows while another of its controls has the keyboard. */
+export function clearSidebarRow(): void {
   setStore('sidebarFocusedProjectId', null);
   setStore('sidebarFocusedTaskId', null);
+}
+
+/**
+ * For a sidebar that goes away: gives up its claim on the keyboard, which would pull the
+ * keyboard back in as soon as it shows again. A keyboard that is in it goes on.
+ */
+export function leaveSidebar(sidebar: Element): void {
+  const hasKeyboard = store.sidebarFocused || sidebar.contains(document.activeElement);
+  unfocusSidebar();
+  // Its elements let go of the keyboard as they go.
+  if (hasKeyboard) queueMicrotask(placeLostKeyboard);
+}
+
+/** Gives a keyboard that nothing has any more to the board, the open draft or the active task. */
+export function placeLostKeyboard(): void {
+  if (document.activeElement !== document.body || projectPageOpen()) return;
+  if (boardCoversWorkspace()) triggerFocus('task-board');
+  else focusDraftOrTask();
 }
 
 export function focusPlaceholder(button?: 'add-task' | 'add-terminal'): void {
@@ -281,7 +316,11 @@ export function unfocusPlaceholder(): void {
 /** Arrow-key travel order. It skips snoozed tiles: activating one ends its
  *  snooze, so passing through would undo the snooze. Sidebar clicks and Ctrl+N still reach them. */
 function travelOrder(): string[] {
-  return openPanelOrder().filter((id) => !isTaskBackgrounded(id));
+  const order = openPanelOrder().filter((id) => !isTaskBackgrounded(id));
+  // A task of a project the filter leaves out can show beside Project chat;
+  // without it the arrow keys could not leave it.
+  const thread = projectThreadId();
+  return thread && !order.includes(thread) ? [thread, ...order] : order;
 }
 
 function focusTaskPanel(taskId: string, panel: string): void {
@@ -307,8 +346,8 @@ function focusBoard(): void {
   triggerFocus('task-board');
 }
 
-/** Moves the keyboard from the board into its side panel: the draft, or the task shown there. */
-export function focusBoardSidePanel(): void {
+/** The board's side panel, and the tiles, show both; what is typed belongs to the draft. */
+export function focusDraftOrTask(): void {
   if (store.showNewTaskPanel) {
     focusNewTaskPanel();
     return;
@@ -349,7 +388,7 @@ export function navigateRow(direction: 'up' | 'down'): void {
 
   if (store.sidebarFocused) {
     // Only the rows the sidebar shows: hidden quick edits are not reachable.
-    const projects = codeProjects();
+    const projects = sidebarProjects();
     const { sidebarFocusedProjectId, sidebarFocusedTaskId } = store;
     const allTasks = computeSidebarTaskOrder();
     // When the Projects section is collapsed, hidden items aren't a navigable
@@ -379,6 +418,12 @@ export function navigateRow(direction: 'up' | 'down'): void {
     // Task mode: navigate within tasks (highlight only, don't activate)
     if (allTasks.length === 0 && !projectsNavigable) return;
     const currentIdx = sidebarFocusedTaskId ? allTasks.indexOf(sidebarFocusedTaskId) : -1;
+    // No row has the ring, say because another control here took the keyboard:
+    // the first press brings it back, the next one moves it.
+    if (currentIdx === -1 && allTasks.length > 0) {
+      focusSidebar();
+      return;
+    }
     if (direction === 'up') {
       if (currentIdx <= 0 && projectsNavigable) {
         // At first task (or no task): enter project mode at last project
@@ -512,7 +557,7 @@ export function navigateColumn(direction: 'left' | 'right'): void {
   if (store.sidebarFocused) {
     if (direction === 'right' && boardShown()) {
       // A side panel on the board's left is the sidebar's neighbour.
-      if (boardSidePanelOpen() && store.boardSidePanelLeft) focusBoardSidePanel();
+      if (boardSidePanelOpen() && store.boardSidePanelLeft) focusDraftOrTask();
       else focusBoard();
       return;
     }
@@ -704,12 +749,14 @@ export function clearPendingAction(): void {
   setStore('pendingAction', null);
 }
 
-export function toggleHelpDialog(show?: boolean): void {
-  setStore('showHelpDialog', show ?? !store.showHelpDialog);
+/** Closes it only in front: under another dialog, what is typed in it would go unseen. */
+export function toggleHelpDialog(show: boolean = !isTopmost('help')): void {
+  setStore('showHelpDialog', show);
 }
 
-export function toggleSettingsDialog(show?: boolean): void {
-  setStore('showSettingsDialog', show ?? !store.showSettingsDialog);
+/** Closes it only in front, as with the shortcuts. */
+export function toggleSettingsDialog(show: boolean = !isTopmost('settings')): void {
+  setStore('showSettingsDialog', show);
 }
 
 /** Opens Settings on one tab, such as Cards from a task's cards popover. */

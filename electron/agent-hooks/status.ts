@@ -57,6 +57,9 @@ export interface AgentHookEventPayload extends AgentHookStatusUpdate {
 
 const DETAIL_MAX_CHARS = 200;
 const LAST_MESSAGE_MAX_CHARS = 2000;
+/** Of a clipped final message, the opening kept; the rest of the room goes to its ending. */
+const LAST_MESSAGE_HEAD_CHARS = 1200;
+const ELIDED = ' … ';
 
 /** Notification types that mean Claude is blocked on the human. */
 const WAITING_NOTIFICATION_TYPES = new Set([
@@ -83,6 +86,18 @@ function clip(text: string | undefined, max: number): string | undefined {
   const single = text.replace(/\s+/g, ' ').trim();
   if (single.length === 0) return undefined;
   return single.length > max ? `${single.slice(0, max - 1)}…` : single;
+}
+
+/**
+ * Like `clip`, but keeps the message's ending as well as its opening: a reply often
+ * ends with the question it asks the user, and readers check for that question.
+ */
+function clipEnds(text: string | undefined): string | undefined {
+  // Collapse whitespace first: the limit applies to the text as stored.
+  const single = clip(text, Number.MAX_SAFE_INTEGER);
+  if (!single || single.length <= LAST_MESSAGE_MAX_CHARS) return single;
+  const tail = LAST_MESSAGE_MAX_CHARS - LAST_MESSAGE_HEAD_CHARS - ELIDED.length;
+  return `${single.slice(0, LAST_MESSAGE_HEAD_CHARS).trimEnd()}${ELIDED}${single.slice(-tail).trimStart()}`;
 }
 
 /** Vendors spell the ask-the-user tool differently; compare without punctuation. */
@@ -299,7 +314,7 @@ function mapClaudeEvent(
         state: 'done',
         event,
         ...(event === 'StopFailure' || detail ? { detail } : {}),
-        lastAssistantMessage: clip(asString(body.last_assistant_message), LAST_MESSAGE_MAX_CHARS),
+        lastAssistantMessage: clipEnds(asString(body.last_assistant_message)),
       };
     }
     default:

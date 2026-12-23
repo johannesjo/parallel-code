@@ -39,7 +39,8 @@ import type { Task } from './types';
 export { getPrChecks, type PrChecksState } from './pr-checks-state';
 
 /** A PR search on demand: `done` once the task's PR link is current, `failed` when GitHub could not be asked. */
-export type TaskPrSearch = 'done' | 'failed';
+/** `logged-out` is a failure too: gh has no account to ask GitHub with. */
+export type TaskPrSearch = 'done' | 'failed' | 'logged-out';
 let searchTaskPrsNow: ((taskId: string) => Promise<TaskPrSearch>) | undefined;
 
 /**
@@ -111,7 +112,10 @@ function nextExtraPrs(taskId: string, primaryUrl: string | null, result: BranchP
 }
 
 /** Without a reported head the store keeps the last one it saw, since writes shallow-merge. */
-function mergedChecks(checkedAt: string, headSha?: unknown, headRefName?: unknown): PrChecksState {
+function mergedChecks(
+  checkedAt: string,
+  { headSha, headRefName, mergedAt }: Partial<PrChecksUpdatePayload> = {},
+): PrChecksState {
   return {
     overall: 'none',
     merged: true,
@@ -122,6 +126,7 @@ function mergedChecks(checkedAt: string, headSha?: unknown, headRefName?: unknow
     checkedAt,
     ...(typeof headSha === 'string' && headSha && { headSha }),
     ...(typeof headRefName === 'string' && headRefName && { headRefName }),
+    ...(typeof mergedAt === 'string' && mergedAt && { mergedAt }),
   };
 }
 
@@ -267,7 +272,7 @@ export function startPrChecksSubscription(): () => void {
           markPrDetectionUnavailable();
           branchProbeByTaskId.clear();
           // Without gh no PR flow exists; logged out, an open PR may still exist.
-          return result.unavailable === 'missing' ? 'done' : 'failed';
+          return result.unavailable === 'missing' ? 'done' : 'logged-out';
         }
         const task = store.tasks[taskId];
         if (
@@ -354,8 +359,7 @@ export function startPrChecksSubscription(): () => void {
         watchId,
         mergedChecks(
           typeof msg.checkedAt === 'string' ? msg.checkedAt : new Date().toISOString(),
-          msg.headSha,
-          msg.headRefName,
+          msg,
         ),
       );
       return;

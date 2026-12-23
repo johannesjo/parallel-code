@@ -92,14 +92,16 @@ export function HelpDialog(props: HelpDialogProps) {
     const handler = (e: KeyboardEvent) => {
       // Ignore key repeat so holding a key doesn't spam rebinds
       if (e.repeat) return;
+      // The question about keys already in use is answered with these; others are a new try.
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+      if (conflictInfo() && plain && ['Tab', 'Enter', ' '].includes(e.key)) return;
 
       e.preventDefault();
       e.stopPropagation();
 
       // Escape cancels recording
       if (e.key === 'Escape') {
-        setRecordingId(null);
-        setConflictInfo(null);
+        finish(rid);
         return;
       }
 
@@ -133,14 +135,22 @@ export function HelpDialog(props: HelpDialogProps) {
         });
       } else {
         setUserOverride(rid, proposed);
-        setRecordingId(null);
-        setConflictInfo(null);
+        finish(rid);
       }
     };
 
     window.addEventListener('keydown', handler, true);
     onCleanup(() => window.removeEventListener('keydown', handler, true));
   });
+
+  const keyId = (bindingId: string) => `${titleId}-${bindingId}`;
+
+  /** Changes redraw the row, and answers go with their question, so the keyboard returns to the key. */
+  function finish(bindingId: string) {
+    setRecordingId(null);
+    setConflictInfo(null);
+    document.getElementById(keyId(bindingId))?.focus();
+  }
 
   function handleOverride() {
     const info = conflictInfo();
@@ -151,8 +161,7 @@ export function HelpDialog(props: HelpDialogProps) {
       key: info.proposedKey,
       modifiers: info.proposedModifiers,
     });
-    setRecordingId(null);
-    setConflictInfo(null);
+    finish(info.editingId);
   }
 
   function handleSwap() {
@@ -171,13 +180,7 @@ export function HelpDialog(props: HelpDialogProps) {
       key: editingBinding.key,
       modifiers: editingBinding.modifiers,
     });
-    setRecordingId(null);
-    setConflictInfo(null);
-  }
-
-  function handleConflictCancel() {
-    setRecordingId(null);
-    setConflictInfo(null);
+    finish(info.editingId);
   }
 
   async function handleResetAll() {
@@ -194,6 +197,7 @@ export function HelpDialog(props: HelpDialogProps) {
   const sections = () => groupByCategory(allBindings());
 
   function secondaryText(binding: KeyBinding): string | null {
+    if (binding.note) return binding.note;
     if (binding.escapeSequence) {
       return '\u2192 ' + escapeSequenceName(binding.escapeSequence);
     }
@@ -204,6 +208,7 @@ export function HelpDialog(props: HelpDialogProps) {
 
   return (
     <Dialog
+      id="help"
       open={props.open}
       onClose={props.onClose}
       width="540px"
@@ -236,6 +241,7 @@ export function HelpDialog(props: HelpDialogProps) {
         }}
       >
         <select
+          aria-label="Shortcut preset"
           value={store.keybindingPreset}
           onChange={(e) => selectPreset(e.currentTarget.value)}
           style={{
@@ -285,8 +291,8 @@ export function HelpDialog(props: HelpDialogProps) {
               style={{
                 'font-size': '12px',
                 color: theme.fgMuted,
-                'text-transform': 'uppercase',
-                'letter-spacing': '0.05em',
+                'text-transform': 'var(--label-case, uppercase)',
+                'letter-spacing': 'var(--label-tracking, 0.05em)',
                 'font-weight': '600',
               }}
             >
@@ -338,7 +344,10 @@ export function HelpDialog(props: HelpDialogProps) {
                         <Show when={overridden()}>
                           <button
                             class="icon-btn"
-                            onClick={() => clearUserOverride(binding.id)}
+                            onClick={() => {
+                              clearUserOverride(binding.id);
+                              finish(binding.id);
+                            }}
                             title="Reset to default"
                             style={{
                               background: 'transparent',
@@ -354,6 +363,7 @@ export function HelpDialog(props: HelpDialogProps) {
                           </button>
                         </Show>
                         <kbd
+                          id={keyId(binding.id)}
                           class="keybinding-key"
                           role="button"
                           tabIndex={0}
@@ -423,7 +433,7 @@ export function HelpDialog(props: HelpDialogProps) {
                         <div
                           style={{
                             background: `color-mix(in srgb, ${theme.warning} 8%, transparent)`,
-                            border: `1px solid color-mix(in srgb, ${theme.warning} 20%, transparent)`,
+                            border: `1px solid var(--tint-border, color-mix(in srgb, ${theme.warning} 20%, transparent))`,
                             'border-radius': 'var(--radius-sm)',
                             padding: '6px 10px',
                             'margin-top': '4px',
@@ -435,7 +445,7 @@ export function HelpDialog(props: HelpDialogProps) {
                             gap: '6px',
                           }}
                         >
-                          <span>
+                          <span role="alert">
                             Already used by &ldquo;{info().conflicting.description}&rdquo; (
                             {info().conflicting.layer})
                           </span>
@@ -472,7 +482,7 @@ export function HelpDialog(props: HelpDialogProps) {
                             </button>
                             <button
                               class="btn-secondary"
-                              onClick={handleConflictCancel}
+                              onClick={() => finish(binding.id)}
                               style={{
                                 background: 'transparent',
                                 border: `1px solid ${theme.border}`,

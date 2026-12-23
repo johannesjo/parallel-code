@@ -1,6 +1,15 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { _resetForTests, isTopmost, popDialog, pushDialog, topDialog } from './dialog-stack';
+import {
+  _resetForTests,
+  closeShownDialogs,
+  dialogsOver,
+  isTopmost,
+  isUnderFullWindow,
+  popDialog,
+  pushDialog,
+  topDialog,
+} from './dialog-stack';
 
 afterEach(() => {
   _resetForTests();
@@ -62,10 +71,65 @@ describe('dialog-stack', () => {
     expect(topDialog()).toBe(null);
   });
 
+  it('counts the dialogs on screen that were opened over one', () => {
+    pushDialog('finish');
+    pushDialog('of another task', () => true);
+    pushDialog('settings');
+    pushDialog('confirm');
+    expect(['finish', 'settings', 'confirm', 'absent'].map(dialogsOver)).toEqual([2, 1, 0, 0]);
+  });
+
   it('isTopmost on an unknown id returns false', () => {
     expect(isTopmost('absent')).toBe(false);
     pushDialog('a');
     expect(isTopmost('absent')).toBe(false);
+  });
+
+  it('knows which dialogs lie under one that fills the window, while it shows', () => {
+    let backgrounded = false;
+    pushDialog('finish');
+    pushDialog('viewer', () => backgrounded, true);
+    pushDialog('confirm');
+    expect(isUnderFullWindow('finish')).toBe(true);
+    expect(isUnderFullWindow('viewer')).toBe(false);
+    expect(isUnderFullWindow('confirm')).toBe(false);
+    backgrounded = true;
+    expect(isUnderFullWindow('finish')).toBe(false);
+    backgrounded = false;
+    popDialog('viewer');
+    expect(isUnderFullWindow('finish')).toBe(false);
+  });
+
+  it('closes the shown dialogs from the top, and each one only once', () => {
+    const closed: string[] = [];
+    const closes = (id: string, ...ids: string[]) => {
+      const giveWay = () => {
+        closed.push(id);
+        ids.forEach(popDialog);
+        return true;
+      };
+      return giveWay;
+    };
+    pushDialog('settings', () => false, false, closes('settings', 'settings'));
+    // Finish takes the form opened from it along when it closes.
+    pushDialog('form', () => false, false, closes('form', 'form'));
+    pushDialog('finish', () => false, false, closes('finish', 'finish', 'form'));
+    pushDialog('another task', () => true, false, closes('another task', 'another task'));
+    expect(closeShownDialogs()).toBe(true);
+    expect(closed).toEqual(['finish', 'settings']);
+    expect(topDialog()).toBe(null);
+  });
+
+  it('stops at a dialog that stays for its work, and passes one that cannot close by itself', () => {
+    const below = vi.fn(() => true);
+    const drawing = vi.fn(() => false);
+    pushDialog('finish', () => false, false, below);
+    pushDialog('drawing', () => false, false, drawing);
+    pushDialog('plain');
+    expect(closeShownDialogs()).toBe(false);
+    expect(drawing).toHaveBeenCalledOnce();
+    expect(below).not.toHaveBeenCalled();
+    expect(topDialog()).toBe('plain');
   });
 
   it('topDialog is null when empty', () => {

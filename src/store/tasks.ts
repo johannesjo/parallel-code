@@ -16,7 +16,11 @@ import { invoke, Channel } from '../lib/ipc';
 import { asStoreVerificationRun } from '../lib/verification-run';
 import { sanitizeExtraFolders, supportsExtraFolders } from '../lib/extra-folders';
 import { IPC } from '../../electron/ipc/channels';
-import { getSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
+import {
+  getSkipPermissionsArgs,
+  resolveSkipPermissionsArgs,
+} from '../../electron/shared/skip-permissions';
+import { withoutBypassArgs } from '../lib/agent-handoff';
 import { CANVAS_INSTRUCTIONS } from '../../electron/shared/canvas-view';
 import { taskSuggestionIdeaText } from '../../electron/shared/task-suggestion';
 import { AGENT_INPUT_WAITING_MESSAGE } from '../../electron/shared/terminal-input';
@@ -74,6 +78,7 @@ import { errMessage, warn as logWarn } from '../lib/log';
 import { cleanTaskName } from '../lib/clean-task-name';
 import { prefersMotion } from '../lib/reducedMotion';
 import { releaseBoardSidePanel } from './project-pages';
+import { clearProjectChatDecision } from './project-chat-decision';
 import type {
   AgentDef,
   CreatePrTaskResult,
@@ -102,6 +107,7 @@ import { cleanPasteText } from '../lib/paste-text';
 import { forgetAgentPublication } from './reasoning-activity';
 import { armSpCompletion, fireSpCompletion, onTaskRenamed } from './superProductivity';
 import { armLibraryOutcome, fireLibrarySnapshot } from './library';
+import { readMergeLeftovers } from './task-close-losses';
 import { memoryForFirstPrompt } from './memory';
 
 export function createAgentRecord(args: {
@@ -212,6 +218,8 @@ function removeTaskDraftEntries(
     s.boardPeek = false;
     s.vizSidePanel = false;
   }
+  // Keyboard focus must not stay on a row that is gone.
+  if (s.sidebarFocusedTaskId === taskId) s.sidebarFocusedTaskId = s.activeTaskId;
 
   for (const agentId of agentIds) {
     delete s.agents[agentId];
@@ -325,12 +333,7 @@ async function writeToAgentWhenReady(
       return;
     } catch (err) {
       if (stopOnQuestion) {
-        const message = errMessage(err);
-        if (
-          message === AGENT_INPUT_WAITING_MESSAGE ||
-          message ===
-            `Error invoking remote method '${IPC.WriteToAgent}': Error: ${AGENT_INPUT_WAITING_MESSAGE}`
-        )
+        if (errMessage(err) === AGENT_INPUT_WAITING_MESSAGE)
           throw new AgentInputWaitingError(AGENT_INPUT_WAITING_MESSAGE, { cause: err });
       }
       lastErr = err;
@@ -383,6 +386,9 @@ export interface CreateTaskOptions {
   /** Runs once the worktree exists, before the task registers or its agent starts.
    *  A rejection removes the new worktree and fails the creation. */
   launchGuard?: (taskId: string) => Promise<void>;
+  /** Runs in the tick the task is added, before it is saved: for what else must be saved
+   *  along with it, never one without the other. */
+  onAdded?: (taskId: string) => void;
 }
 
 /** Removes a worktree whose task was refused before it registered, then rethrows. */
@@ -546,6 +552,7 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
   await registerTaskAuthority(task, agentDef);
   const activate = typeof opts.activate === 'function' ? opts.activate() : opts.activate;
   initTaskInStore(task, agent, { agentDef, activate: activate ?? true });
+  opts.onAdded?.(taskId);
   // Same tick as the task appearing, so its setup terminal is there from the
   // first frame and nothing waits on the script.
   if (gitIsolation === 'worktree') startWorktreeSetup(taskId, getProject(projectId));
@@ -738,7 +745,7 @@ export async function closeTask(taskId: string): Promise<void> {
     // Backend cleanup failed — show error, allow retry
     console.error('Failed to close task:', err);
     setStore('tasks', taskId, 'closingStatus', 'error');
-    setStore('tasks', taskId, 'closingError', String(err));
+    setStore('tasks', taskId, 'closingError', errMessage(err));
   }
 }
 
@@ -813,35 +820,55 @@ export function forgetTask(taskId: string, agentIds: readonly string[]): void {
   );
 }
 
+/** The task, if it can merge now. Failures throw so the merge dialog can say why nothing
+ *  happened; a silent return reads as "Merge did nothing" to the user. */
+function mergeableTask(taskId: string): Task {
+  const task = store.tasks[taskId];
+  if (!task) throw new Error('Task no longer exists');
+  if (task.closingStatus === 'removing') throw new Error('Task is being closed');
+  if (task.gitIsolation !== 'worktree') throw new Error('Only worktree tasks can be merged');
+  return task;
+}
+
+/**
+ * Merges a task's branch and, with `cleanup`, closes the task. Work the cleanup would delete that
+ * nobody was shown keeps the task open instead: resolves to that work, a sentence each.
+ */
 export async function mergeTask(
   taskId: string,
   options?: {
     squash?: boolean;
     message?: string;
     cleanup?: boolean;
+    /** What the user was shown of the work the cleanup deletes, as `readMergeLeftovers` says it. */
+    shownLeftovers?: readonly string[];
     /** Set the base checkout's uncommitted changes aside instead of refusing. */
     allowDirtyTarget?: boolean;
     /** Merge here instead of the task's base, e.g. a sub-task into main rather than its parent. */
     baseBranch?: string;
+    /** A sentence for the notice that it merged. */
+    note?: string;
   },
-): Promise<void> {
-  // Precondition failures throw so the merge dialog can say why nothing
-  // happened; a silent return here reads as "Merge did nothing" to the user.
-  const task = store.tasks[taskId];
-  if (!task) throw new Error('Task no longer exists');
-  if (task.closingStatus === 'removing') throw new Error('Task is being closed');
-  if (task.gitIsolation !== 'worktree') throw new Error('Only worktree tasks can be merged');
-
+): Promise<string[]> {
+  const task = mergeableTask(taskId);
   const projectRoot = getProjectPath(task.projectId);
   if (!projectRoot)
     throw new Error('Project folder not found — use Relink in the project settings');
 
+  // Imported worktrees are user-owned; never let cleanup delete them or their branch,
+  // even if the caller (or a dialog toggle) requests it.
+  const wantsCleanup = !task.externalWorktree && options?.cleanup === true;
+  // Read now, as a running agent may have written more since the user looked.
+  const kept = wantsCleanup
+    ? (await readMergeLeftovers(task)).filter((left) => !options?.shownLeftovers?.includes(left))
+    : [];
+  const cleanup = wantsCleanup && kept.length === 0;
+  // It may have closed meanwhile.
+  mergeableTask(taskId);
+
   const agentIds = [...task.agentIds];
   const shellAgentIds = [...task.shellAgentIds];
   const branchName = task.branchName;
-  // Imported worktrees are user-owned; never let cleanup delete them or their branch,
-  // even if the caller (or a dialog toggle) requests it.
-  const cleanup = task.externalWorktree ? false : (options?.cleanup ?? false);
 
   // Merge branch into main. Cleanup is optional.
   // NOTE: agents are killed AFTER merge succeeds — killing them before would
@@ -874,11 +901,25 @@ export async function mergeTask(
   });
   // Merged by any route, e.g. the Finish dialog: the agent's request to finish is done,
   // and a saved one would keep offering Merge on a task that stays open.
+  hideFinishedTurn(taskId);
   if (store.tasks[taskId]?.finishRequest) setStore('tasks', taskId, 'finishRequest', undefined);
-  const merged = `Merged “${task.name}” into ${mergeResult.main_branch} · +${mergeResult.lines_added} −${mergeResult.lines_removed}`;
-  if (mergeResult.warning)
-    showNotification(`${merged}. ${mergeResult.warning}`, { durationMs: NOTIFICATION_ERROR_MS });
-  else showNotification(merged, { tone: 'success' });
+  const { main_branch, lines_added, lines_removed, warning } = mergeResult;
+  const details = [
+    ...(options?.note ? [options.note] : []),
+    ...(kept.length ? ['The task stays open.', ...kept] : []),
+    ...(warning ? [warning] : []),
+  ];
+  // One notice for all of it, as the next one takes its place.
+  showNotification(
+    [
+      `Merged “${task.name}” into ${main_branch} · +${lines_added} −${lines_removed}`,
+      ...(details.length ? [details.join(' ')] : []),
+    ].join('. '),
+    {
+      tone: warning ? 'error' : 'success',
+      ...(details.length > 0 && { durationMs: NOTIFICATION_ERROR_MS }),
+    },
+  );
 
   if (cleanup) {
     recordMergedLines(mergeResult.lines_added, mergeResult.lines_removed);
@@ -912,6 +953,7 @@ export async function mergeTask(
     );
     removeTaskFromStore(taskId, [...agentIds, ...shellAgentIds]);
   }
+  return kept;
 }
 
 export async function pushTask(taskId: string, onOutput: Channel<string>): Promise<void> {
@@ -1020,6 +1062,17 @@ async function submitToAgent(
   }
 }
 
+/** Takes the task off Project chat's list of finished tasks until it finishes another turn. */
+export function hideFinishedTurn(taskId: string): void {
+  if (store.tasks[taskId]?.finishedTurn)
+    setStore('tasks', taskId, 'finishedTurn', { hidden: true });
+}
+
+/** The user merges the task and wants it to stay: it does not close by itself later. */
+export function keepTaskAfterMerge(taskId: string): void {
+  if (store.tasks[taskId]) setStore('tasks', taskId, 'keptAfterMerge', true);
+}
+
 export async function sendPrompt(
   taskId: string,
   agentId: string,
@@ -1027,6 +1080,8 @@ export async function sendPrompt(
   options: TerminalWriteOptions & {
     /** Recheck a document prompt's target, then let the PTY submit it without interleaving input. */
     assertDocumentTarget?: () => void;
+    /** Recheck automatic input after an asynchronous first-prompt memory read. */
+    canSend?: () => boolean;
     /** App-composed prompts carry their own canvas contract, so none is appended. */
     appPrompt?: boolean;
     /** Images attached in the chat composer; terminal agents take text only. */
@@ -1063,6 +1118,7 @@ export async function sendPrompt(
     if (memory) effectiveText += `\n\n---\n${memory}`;
   }
 
+  if (options.canSend && !options.canSend()) throw new AgentInputBusyError('Delivery deferred.');
   options.assertDocumentTarget?.();
   if (isAgentChat(task, agentId)) {
     const withChatGuidance = !options.appPrompt && canvasGuidanceDue(agentId, text);
@@ -1074,6 +1130,7 @@ export async function sendPrompt(
       text: effectiveText,
       ...(options.images?.length ? { images: options.images } : {}),
     });
+    clearProjectChatDecision(taskId);
     if (withChatGuidance) markCanvasGuided(agentId, chatGeneration);
     setTaskLastInputAt(taskId);
     setLastPrompt(taskId, text, agentId);
@@ -1109,6 +1166,9 @@ export async function sendPrompt(
     await submitToAgent(taskId, agentId, effectiveText, options);
   }
   markAgentBusy(agentId);
+  // Whoever sends Project chat a message answers, or moves past, the decision it
+  // flagged; only once delivered, so a failed send keeps the card.
+  clearProjectChatDecision(taskId);
   if (!options.assertDocumentTarget) {
     // App sends bypass xterm's onData handler. A document send starts with an empty
     // terminal and replays new keystrokes after Enter, so its draft flag must stand.
@@ -1635,8 +1695,29 @@ interface MCPTaskCreatedEvent {
   preambleFileExistedBefore?: boolean;
   agentCommand?: string;
   agentArgs?: string[];
+  agentSkipArgs?: string[];
   mcpLaunchArgs?: string[];
   skipPermissions?: boolean;
+}
+
+/** The definition a sub-task's pane keeps for its later launches and resumes. */
+function createdTaskAgentDef(evt: MCPTaskCreatedEvent): AgentDef {
+  const cmd = evt.agentCommand ?? 'claude';
+  // Resolved, not empty: a def without skip args strands a sub-task carrying
+  // skipPermissions: true on a bare launch.
+  const skipArgs = evt.agentSkipArgs ?? getSkipPermissionsArgs(cmd);
+  const sameCommand = store.availableAgents.filter((a) => a.command === cmd);
+  // Custom agents can share a command (`npx`) and differ in their skip args.
+  const matchedDef =
+    sameCommand.find((a) => resolveSkipPermissionsArgs(a).join(' ') === skipArgs.join(' ')) ??
+    sameCommand[0];
+  const def: AgentDef = {
+    ...(matchedDef ?? { id: cmd, name: cmd, command: cmd, resume_args: [], description: '' }),
+    args: evt.agentArgs ?? matchedDef?.args ?? [],
+    skip_permissions_args: skipArgs,
+  };
+  // The main process strips only the launch args; it never sees the resume args.
+  return evt.skipPermissions ? def : withoutBypassArgs(def);
 }
 
 let activeMCPListenersCleanup: (() => void) | undefined;
@@ -1692,25 +1773,10 @@ export function initMCPListeners(): () => void {
         ...dockerSubTaskFields(store.tasks[evt.coordinatorTaskId]),
       };
 
-      const cmd = evt.agentCommand ?? 'claude';
-      const matchedDef = store.availableAgents?.find((a) => a.command === cmd);
-      const agentDef = matchedDef ?? {
-        id: cmd,
-        name: cmd,
-        command: cmd,
-        args: evt.agentArgs ?? [],
-        resume_args: [],
-        // Resolved, not empty: this def is synthesised when availableAgents has
-        // no entry for the coordinator's command, and an empty list here strands
-        // a sub-task carrying skipPermissions: true on a bare launch.
-        skip_permissions_args: getSkipPermissionsArgs(cmd),
-        description: '',
-      };
-
       const agent = createAgentRecord({
         id: evt.agentId,
         taskId: evt.taskId,
-        def: matchedDef ? { ...matchedDef, args: evt.agentArgs ?? matchedDef.args } : agentDef,
+        def: createdTaskAgentDef(evt),
         attachExisting: true,
       });
 
@@ -2073,6 +2139,7 @@ export function retryTaskMcpStartup(taskId: string): Promise<void> {
       verifyCommand: getProject(task.projectId)?.verifyCommand,
       agentCommand: agentDef?.command ?? 'claude',
       agentArgs: agentDef?.args ?? [],
+      agentSkipArgs: agentDef?.skip_permissions_args,
       // Sub-tasks are spawned by the coordinator in the main process, which has
       // no access to the settings store — hand it the env file up front.
       agentEnvFile: agentDef ? store.agentEnvFiles[agentDef.id] : undefined,
@@ -2082,7 +2149,7 @@ export function retryTaskMcpStartup(taskId: string): Promise<void> {
       .then((result) => {
         applyTaskMcpLaunchResult(taskId, result);
       })
-      .catch((err: unknown) => markTaskMcpError(taskId, String(err)));
+      .catch((err: unknown) => markTaskMcpError(taskId, errMessage(err)));
   }
 
   if (task.coordinatedBy) {
@@ -2128,12 +2195,12 @@ export function retryTaskMcpStartup(taskId: string): Promise<void> {
       .then((result) => {
         applyTaskMcpLaunchResult(taskId, result);
       })
-      .catch((err: unknown) => markTaskMcpError(taskId, String(err)));
+      .catch((err: unknown) => markTaskMcpError(taskId, errMessage(err)));
   }
   const agent = task.agentIds[0] ? store.agents[task.agentIds[0]]?.def : undefined;
   return registerTaskAuthority(task, agent)
     .then(() => markTaskMcpReady(taskId))
-    .catch((error: unknown) => markTaskMcpError(taskId, String(error)));
+    .catch((error: unknown) => markTaskMcpError(taskId, errMessage(error)));
 }
 
 export function setTaskControl(taskId: string, who: 'coordinator' | 'human'): void {

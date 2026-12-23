@@ -1,4 +1,5 @@
 import { createSignal, onCleanup, onMount, Show } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import { createHoldToQuit, HOLD_TO_QUIT_MS } from '../lib/hold-to-quit';
 import { appWindow } from '../lib/window';
 
@@ -30,18 +31,21 @@ export function HoldToQuit() {
 
   return (
     <Show when={holding()}>
-      <div
-        class="hold-to-quit"
-        role="status"
-        style={{ '--hold-to-quit-ms': `${HOLD_TO_QUIT_MS}ms` }}
-      >
-        <span>
-          Hold <kbd>⌘Q</kbd> to Quit
-        </span>
-        <span class="hold-to-quit-track" aria-hidden="true">
-          <span class="hold-to-quit-fill" />
-        </span>
-      </div>
+      {/* In the body, like the notices it goes over. */}
+      <Portal>
+        <div
+          class="hold-to-quit"
+          role="status"
+          style={{ '--hold-to-quit-ms': `${HOLD_TO_QUIT_MS}ms` }}
+        >
+          <span>
+            Hold <kbd>⌘Q</kbd> to Quit
+          </span>
+          <span class="hold-to-quit-track" aria-hidden="true">
+            <span class="hold-to-quit-fill" />
+          </span>
+        </div>
+      </Portal>
     </Show>
   );
 }

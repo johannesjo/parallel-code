@@ -66,7 +66,7 @@ function mount() {
   dispose = render(
     () => (
       <>
-        <ProjectChatHost />
+        <ProjectChatHost focused />
         <Show when={planOpen()}>
           <div class="plan" onKeyDown={onPlanKeyDown}>
             <ProjectChatSlot projectId="proj" />

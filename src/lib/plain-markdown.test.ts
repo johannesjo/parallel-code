@@ -47,4 +47,22 @@ describe('plainMarkdownText', () => {
   it('skips blank lines', () => {
     expect(plainMarkdownText('# Title\n\nBody')).toBe('Title Body');
   });
+
+  it('reads underscore bold that wraps onto the next line', () => {
+    expect(plainMarkdownText('Fixed the __date\nparsing__ bug.')).toBe(
+      'Fixed the date parsing bug.',
+    );
+  });
+
+  it('keeps single asterisks that sit on different lines or in different cells', () => {
+    expect(plainMarkdownText('- src/*.ts\n- lib/*.ts\n| a*b | c*d |')).toBe(
+      'src/*.ts lib/*.ts a*b · c*d',
+    );
+  });
+
+  it('reads markup that wraps onto the next line', () => {
+    expect(plainMarkdownText('Fixed the **date\nparsing** in [the\nPR](https://x.test/1).')).toBe(
+      'Fixed the date parsing in the PR.',
+    );
+  });
 });

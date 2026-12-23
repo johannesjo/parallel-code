@@ -6,7 +6,7 @@ import type { RemoteTaskImage } from './protocol.js';
 
 const OUTSIDE = 'Only images inside the task folder can be viewed from a phone';
 
-function isInside(folder: string, filePath: string): boolean {
+export function isInside(folder: string, filePath: string): boolean {
   const rel = path.relative(folder, filePath);
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }

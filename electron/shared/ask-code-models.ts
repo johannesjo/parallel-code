@@ -84,6 +84,32 @@ export function isAskCodeEffort(provider: AskCodeProvider, value: unknown): valu
   return typeof value === 'string' && askCodeEfforts(provider).includes(value);
 }
 
+/** The CLIs that take a model and reasoning level for a task's launch. */
+export type ModelProvider = 'claude' | 'codex';
+
+/** A model and reasoning level picked for a launch; empty strings keep the agent's own. */
+export interface ModelChoice {
+  model: string;
+  effort: string;
+}
+
+/** A choice with the CLI it was made for, since its values mean nothing to another. */
+export interface CliModelChoice extends ModelChoice {
+  provider: ModelProvider;
+}
+
+/** A saved choice, or undefined: both reach a CLI's argv, so only values it accepts survive a restart. */
+export function restoreModelChoice(
+  provider: ModelProvider,
+  value: unknown,
+): ModelChoice | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { model, effort } = value as Record<string, unknown>;
+  const modelOk = model === '' || isAskCodeModel(provider, model);
+  const effortOk = effort === '' || isAskCodeEffort(provider, effort);
+  return modelOk && effortOk ? { model: model as string, effort: effort as string } : undefined;
+}
+
 /** Guards a chat model id before it becomes a CLI argument; full ids come from agents' own args. */
 export function isChatModelId(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9][\w.[\]-]{0,99}$/.test(value);

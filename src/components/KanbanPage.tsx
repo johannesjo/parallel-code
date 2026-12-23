@@ -506,6 +506,7 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
               applied
                 ? 'Not saved: the card or column was changed or removed elsewhere'
                 : 'Not saved: KANBAN.md no longer exists',
+              { tone: 'error' },
             );
             return false;
           }
@@ -514,7 +515,7 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
         },
         (err: unknown) => {
           settleSaveState('error');
-          showNotification(`Could not save KANBAN.md: ${errMessage(err)}`);
+          showNotification(`Could not save KANBAN.md: ${errMessage(err)}`, { tone: 'error' });
           return false;
         },
       );
@@ -561,7 +562,7 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
     if (!offer) return;
     section?.focus({ preventScroll: true });
     if (!change(offer.restore)) {
-      showNotification("Can't undo: the board changed since");
+      showNotification("Can't undo: the board changed since", { tone: 'error' });
       return;
     }
     announce('Undone');
@@ -1051,7 +1052,7 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
   function createBoard(): Promise<void> {
     return writeKanbanFile(root, DEFAULT_KANBAN_MARKDOWN, null).then(
       reloadQuietly,
-      (err: unknown) => showNotification(errMessage(err)),
+      (err: unknown) => showNotification(errMessage(err), { tone: 'error' }),
     );
   }
 
@@ -1161,7 +1162,7 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
           <small
             class="kanban-chat-waiting"
             style={{ visibility: chatWaiting() ? 'visible' : 'hidden' }}
-            title="Task reports, scheduled prompts or phone messages waiting above Project chat's prompt box"
+            title="Task reports, scheduled prompts or your own messages waiting above Project chat's prompt box"
           >
             {chatWaiting()} waiting
           </small>
@@ -1212,7 +1213,7 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
                   void openFileInEditor(root, 'KANBAN.md', {
                     line: 1,
                     editorCommand: store.editorCommand,
-                  }).catch((err: unknown) => showNotification(errMessage(err))),
+                  }).catch((err: unknown) => showNotification(errMessage(err), { tone: 'error' })),
               },
               { label: 'Reload', title: 'Reload KANBAN.md', run: () => void reload() },
               {

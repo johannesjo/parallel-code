@@ -2,13 +2,14 @@
    the phone UI, which defines only some of the desktop tokens. */
 .lightbox {
   position: fixed;
-  inset: 0;
+  /* The desktop's own title bar stays in reach. */
+  inset: var(--full-window-top, 0px) 0 0;
   z-index: var(--z-top, 3000);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 40px;
-  background: rgba(0, 0, 0, 0.82);
+  background: var(--scrim, rgba(0, 0, 0, 0.82));
   cursor: zoom-out;
 }
 
@@ -44,7 +45,7 @@
   padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill, 999px);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg);
   cursor: pointer;
 }

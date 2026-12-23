@@ -527,6 +527,7 @@ function CandidateColumn(props: {
       if (typeof result !== 'string') {
         showNotification(
           'The changes you picked cannot be combined cleanly. Accept the candidate whole, or refine it.',
+          { tone: 'error' },
         );
         return;
       }

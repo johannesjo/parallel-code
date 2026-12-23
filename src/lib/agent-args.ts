@@ -1,6 +1,10 @@
 import type { AgentDef } from '../ipc/types';
 import type { Task } from '../store/types';
-import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
+import {
+  missingSkipArgs,
+  resolveSkipPermissionsArgs,
+  stripPermissionBypassArgs,
+} from '../../electron/shared/skip-permissions';
 import { newSessionArgs, resumeSessionArgs } from '../../electron/shared/session-resume';
 import { isHiddenAgentTaskId } from '../documents/task-id';
 import { stripAnsi } from '../../electron/shared/prompt-detect';
@@ -108,6 +112,7 @@ type AgentLaunchTask = Pick<Task, 'skipPermissions' | 'mcpConfigPath' | 'mcpLaun
     Pick<
       Task,
       | 'id'
+      | 'coordinatedBy'
       | 'extraFolders'
       | 'agentIds'
       | 'codexChatThreadId'
@@ -183,6 +188,22 @@ function positionalAgentArgs(
   return args;
 }
 
+/** The def a task launches with: a sub-task's configured args lose the permission
+ *  bypass flags its coordinator did not propagate. Checked at launch because editing
+ *  a custom agent writes its args back to the defs of existing sub-tasks. Flags the
+ *  user typed into the pane (`extra_args`) stay. */
+function launchDef(agentDef: AgentDef, task: AgentLaunchTask): AgentDef {
+  if (!task.coordinatedBy || task.skipPermissions) return agentDef;
+  const strip = (args: string[]) =>
+    stripPermissionBypassArgs(agentDef.command, args, agentDef.skip_permissions_args);
+  return {
+    ...agentDef,
+    args: strip(agentDef.args),
+    // A def restored from an older profile can lack them.
+    resume_args: strip(agentDef.resume_args ?? []),
+  };
+}
+
 /**
  * Full argument list for a task's agent launch.
  *
@@ -192,12 +213,13 @@ function positionalAgentArgs(
  * only where "latest" is ambiguous: a separate chat or a hidden agent.
  */
 export function buildTaskAgentArgs(
-  agentDef: AgentDef,
+  configuredDef: AgentDef,
   task: AgentLaunchTask,
   resumed: boolean,
   agentId?: string,
   sessionId?: string,
 ): string[] {
+  const agentDef = launchDef(configuredDef, task);
   let args =
     teleportArgs(agentDef, task, { resumed, agentId, sessionId }) ??
     explicitSessionArgs(agentDef, resumed, sessionId) ??
@@ -219,15 +241,22 @@ export function buildTaskAgentArgs(
         : []),
     ];
   }
+  const paneFlags = agentDef.extra_args ?? [];
+  // A model typed for the pane wins. Claude takes the last one; Codex refuses to start with two.
+  if (isCodexCommand(agentDef.command) && modelInArgs(paneFlags)) {
+    args = args.filter((_, index) => !isModelArg(args, index));
+  }
+  const ownArgs = [...args, ...paneFlags];
   return [
-    ...args,
-    ...(agentDef.extra_args ?? []),
+    ...ownArgs,
     ...extraFolderArgs(agentDef.command, task.extraFolders),
     // Resolved, not read straight off the def: a def restored from an older
     // profile or synthesised from a bare command carries no skip args, and
     // reading the field directly downgrades an explicit opt-in to a launch
     // that prompts on every tool call.
-    ...(task.skipPermissions ? resolveSkipPermissionsArgs(agentDef) : []),
+    ...(task.skipPermissions
+      ? missingSkipArgs(agentDef.command, ownArgs, resolveSkipPermissionsArgs(agentDef))
+      : []),
     ...(task.mcpLaunchArgs ?? legacyMcpConfigArgs(agentDef.command, task.mcpConfigPath)),
   ];
 }

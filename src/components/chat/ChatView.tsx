@@ -8,12 +8,16 @@ import type {
 import type { ChatThread } from './ActivityGroup';
 import { ChatScroll } from './ChatScroll';
 import { Composer, type ChatHistoryEntry } from './Composer';
-import { createComposer } from './composer-state';
+import { ChatStatus } from './Progress';
+import { createComposer, type HostQueue, type SavedQueue } from './composer-state';
 import { composerMemoryFor } from './composer-memory';
+import { containSelection } from './contain-selection';
 import { enableCopyOnSelect } from './copy-on-select';
 import { ChatFilesContext, linkedFile } from './chat-markdown';
 import type { ChatFiles } from '../../lib/chat-file-lookup';
-import { focusRequestCard, type RespondToRequest } from './RequestCard';
+import { errMessage } from '../../lib/log';
+import { focusRequestCard, writtenAnswer, type RespondToRequest } from './RequestCard';
+import type { LinkedImageSource } from './LinkedImages';
 import { Transcript, type ChatEmptyState } from './Transcript';
 import { TranscriptSearch } from './TranscriptSearch';
 import { SideQuestionPanel, createSideQuestions, type AskSideQuestion } from './SideQuestions';
@@ -22,9 +26,10 @@ import './chat.css';
 
 export interface ChatActions {
   focus: () => void;
-  /** Gives the keyboard to the first pending request; false when there is none, or when
-   *  the composer holds an unsent message, since Enter there means "send my message". */
-  focusRequest: () => boolean;
+  /** Gives the keyboard to the clicked request, or else to the one with a half-written
+   *  answer or the first; false when there is none, or when the composer holds
+   *  an unsent message, since Enter there means "send my message". */
+  focusRequest: (clicked?: Element | null) => boolean;
   send: () => Promise<void>;
 }
 
@@ -40,13 +45,23 @@ export interface ChatProps {
   onSelectModel: (model: string, reasoningEffort?: string) => Promise<void>;
   onReloadModels: () => Promise<void>;
   onDraft: (text: string) => void;
+  /** Input the host cannot see in the draft text, including queued messages. */
+  onComposerBusy?: (busy: boolean) => void;
+  /** The user sent a prompt or command, which may still wait in the queue before `onSend`. */
+  onSubmit?: () => void;
   onSend: (text: string, images: ChatImage[]) => Promise<void>;
+  /** Set where messages wait with the host rather than in the composer. */
+  hostQueue?: HostQueue;
+  /** Set where the app saves what waits and sends it by itself. */
+  savedQueue?: SavedQueue;
   /** Runs a `!` draft as a shell command; omitted where the agent cannot record one. */
   onShell?: (command: string) => Promise<void>;
   /** Answers `/btw` questions in a side panel; omitted where the agent cannot. */
   onSideQuestion?: AskSideQuestion;
   onStop: () => Promise<void>;
   onRespond: RespondToRequest;
+  /** Set where the reader may only watch: requests then offer this instead of answers. */
+  onEnableReplies?: () => void;
   onActions: (actions: ChatActions) => void;
   onReview?: (path?: string) => void;
   onOpenFile?: (path: string) => void;
@@ -54,6 +69,9 @@ export interface ChatProps {
   canOpenFile?: (path: string) => boolean;
   /** Finds files named relative to the worktree, so they link; omitted on the phone. */
   files?: ChatFiles;
+  /** Shows the image files answers link to as thumbnails; omitted on the phone, where
+   *  each would download in full. */
+  linkedImages?: LinkedImageSource;
   onOpenTour?: () => void;
   /** Links the tasks the agent started where it started them; omitted on the phone. */
   threadsIn?: (items: readonly ChatItem[]) => ChatThread[];
@@ -76,6 +94,9 @@ export interface ChatProps {
   history?: ChatHistoryEntry[];
   /** Replaces the default invitation shown before the first message. */
   empty?: ChatEmptyState;
+  /** Offers the host a place for its own cards, between the conversation and the prompt box;
+   *  undefined once it is gone. Omitted on the phone. */
+  onCardsPlace?: (place: HTMLElement | undefined) => void;
 }
 
 function Conversation(props: { chat: ChatProps; threadId: string }) {
@@ -83,9 +104,15 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
   // eslint-disable-next-line solid/reactivity -- see above
   const chat = props.chat;
   const side = createSideQuestions(() => chat.onSideQuestion);
+  let toLatest: (() => void) | undefined;
   const composerInput = mergeProps(chat, {
     get onAside() {
       return chat.onSideQuestion ? (question: string) => void side.ask(question) : undefined;
+    },
+    onSubmit: () => {
+      chat.onSubmit?.();
+      // Here, as what waits with the app also goes while the user reads further up.
+      if (chat.savedQueue) toLatest?.();
     },
   });
   const composer = createComposer(
@@ -93,19 +120,44 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
     // eslint-disable-next-line solid/reactivity -- see above
     composerMemoryFor(chat.memoryScope, chat.agentName, props.threadId),
   );
+  onMount(() => {
+    const report = chat.onComposerBusy;
+    if (!report) return;
+    const busy = createMemo(
+      () =>
+        !!(
+          composer.images().length ||
+          composer.files().length ||
+          composer.readingImages() ||
+          composer.stopping() ||
+          // What the app queues is not unsent input: it knows of that itself.
+          (!chat.savedQueue && (composer.queue().length || composer.sending()))
+        ),
+    );
+    createEffect(on(busy, report));
+    onCleanup(() => {
+      if (busy()) report(false);
+    });
+  });
   let root: HTMLDivElement | undefined;
   let textarea: HTMLTextAreaElement | undefined;
-  let toLatest: (() => void) | undefined;
   let hold: (() => void) | undefined;
   let openSearch: (() => void) | undefined;
   const focus = () => textarea?.focus();
   // Whoever sends a message wants to see it land and the answer arrive.
-  createEffect(on(composer.pendingMessage, (sent) => sent && toLatest?.()));
+  createEffect(on(composer.pendingMessage, (sent) => sent && !chat.savedQueue && toLatest?.()));
   // A message queued mid-turn is a send too; the queue only grows by the user's hand.
   createEffect(
     on(
       () => composer.queue().length,
       (length, previous) => previous !== undefined && length > previous && toLatest?.(),
+    ),
+  );
+  // One for the host's queue may show in neither place until the agent has it.
+  createEffect(
+    on(
+      () => !!chat.hostQueue && composer.sending(),
+      (handing) => handing && toLatest?.(),
     ),
   );
   // Reloaded commands are never running, so only one the user starts scrolls the log.
@@ -118,16 +170,20 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
       (running) => running && toLatest?.(),
     ),
   );
+  const pendingRequest = () => {
+    const cards = [...(root?.querySelectorAll('.chat-request') ?? [])];
+    return cards.find(writtenAnswer) ?? cards[0];
+  };
   onMount(() =>
     chat.onActions({
       focus,
       // Attachments can be the whole message and a shell draft can hide its `!`.
-      focusRequest: () =>
+      focusRequest: (clicked) =>
         !textarea?.value.trim() &&
         !composer.images().length &&
         !composer.files().length &&
         !composer.shellMode() &&
-        focusRequestCard(root?.querySelector('.chat-request')),
+        focusRequestCard(clicked ?? pendingRequest()),
       send: () => composer.send(),
     }),
   );
@@ -144,6 +200,10 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
     element.scrollIntoView({ block: 'center' });
     element.tabIndex = -1;
     element.focus({ preventScroll: true });
+    // Left focusable, the message would take the keyboard on every later click on its text.
+    element.addEventListener('pointerdown', () => element.removeAttribute('tabindex'), {
+      once: true,
+    });
   }
   function findShortcut(event: KeyboardEvent) {
     const mod = event.metaKey || event.ctrlKey;
@@ -171,8 +231,21 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
       chat.onOpenFile(file);
     } catch (error) {
       event.preventDefault();
-      composer.setError(String(error));
+      composer.setError(errMessage(error));
     }
+  }
+  function offerCardsPlace(place: HTMLElement) {
+    const offer = chat.onCardsPlace;
+    if (!offer) return;
+    offer(place);
+    // A request may need the whole chat, which leaves the cards no height until it is
+    // answered: meanwhile Tab must not reach buttons nobody can see.
+    const room = new ResizeObserver(() => (place.inert = place.clientHeight === 0));
+    room.observe(place);
+    onCleanup(() => {
+      room.disconnect();
+      offer(undefined);
+    });
   }
   return (
     // Answers in the side panel link to files too.
@@ -189,24 +262,29 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
             </Show>
           </div>
         </Show>
-        <ChatScroll
-          onControls={(controls) => {
-            toLatest = controls.toLatest;
-            hold = controls.hold;
-          }}
-        >
-          <Transcript
-            state={chat.state}
-            pending={composer.pendingMessage()}
-            onReview={chat.onReview}
-            onOpenFile={chat.onOpenFile}
-            canOpenFile={chat.canOpenFile}
-            onOpenTour={chat.onOpenTour}
-            threadsIn={chat.threadsIn}
-            quiet={chat.quiet}
-            empty={chat.empty}
-          />
-        </ChatScroll>
+        <div class="chat-log">
+          <ChatScroll
+            onControls={(controls) => {
+              toLatest = controls.toLatest;
+              hold = controls.hold;
+            }}
+          >
+            <Transcript
+              state={chat.state}
+              pending={composer.pendingMessage()}
+              onReview={chat.onReview}
+              onOpenFile={chat.onOpenFile}
+              canOpenFile={chat.canOpenFile}
+              linkedImages={chat.linkedImages}
+              onOpenTour={chat.onOpenTour}
+              threadsIn={chat.threadsIn}
+              quiet={chat.quiet}
+              empty={chat.empty}
+            />
+          </ChatScroll>
+          <ChatStatus state={chat.state} />
+          <div ref={offerCardsPlace} class="chat-cards" />
+        </div>
         <Composer
           composer={composer}
           agentName={chat.agentName}
@@ -214,8 +292,13 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
           draft={chat.draft}
           disabled={chat.disabled}
           active={chat.active}
+          hostQueue={chat.hostQueue}
+          savedQueue={chat.savedQueue}
           onDraft={chat.onDraft}
           onRespond={chat.onRespond}
+          onEnableReplies={chat.onEnableReplies}
+          onOpenFile={chat.onOpenFile}
+          canOpenFile={chat.canOpenFile}
           onSelectModel={chat.onSelectModel}
           onReloadModels={chat.onReloadModels}
           onListFiles={chat.onListFiles}
@@ -249,7 +332,9 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
 export function ChatView(props: ChatProps) {
   let root: HTMLDivElement | undefined;
   onMount(() => {
-    if (root) onCleanup(enableCopyOnSelect(root));
+    if (!root) return;
+    onCleanup(containSelection(root));
+    onCleanup(enableCopyOnSelect(root));
   });
   // Keyed on the thread alone, so frames within one conversation never remount it.
   const thread = createMemo(() => ({ id: props.state.threadId ?? '' }), undefined, {

@@ -1,10 +1,11 @@
+import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
-import type { ExtraFolderChanges } from '../ipc/types';
+import type { ChangedFile, CommitInfo, ExtraFolderChanges } from '../ipc/types';
 import { invoke } from '../lib/ipc';
 import type { Task } from '../store/types';
-import { UNCOMMITTED_SELECTION } from './CommitNavBar';
+import { UNCOMMITTED_SELECTION, type CommitSelection } from './CommitNavBar';
 import { createChangeTour } from '../lib/create-change-tour';
 import { collapseStoreMock } from './test-helpers/collapse-store-mock';
 import { TaskChangedFilesSection } from './TaskChangedFilesSection';
@@ -35,18 +36,25 @@ vi.mock('../store/store', async () => {
   };
 });
 vi.mock('../store/taskStatus', () => ({ isTaskWorking: () => false }));
-// The task's own list has its own tests; here it only needs to be in the page
-// and to report an (empty) file set the way the real component's createEffect
-// does on mount, so tests can assert the reporting path stays live even while
-// the section is collapsed.
+// The task's own list has its own tests. Here it reports an (empty) file set
+// on mount, the way the real component's createEffect does, so tests can
+// assert the reporting path stays live even while the section is collapsed;
+// a click stands for the list reading one changed file.
+const CHANGED: ChangedFile = {
+  path: 'src/forecast.ts',
+  status: 'M',
+  lines_added: 5,
+  lines_removed: 0,
+  committed: false,
+};
 vi.mock('./ChangedFilesList', () => ({
-  ChangedFilesList: (props: { onFilesChange?: (files: unknown[]) => void }) => {
+  ChangedFilesList: (props: { onFilesChange?: (files: ChangedFile[]) => void }) => {
     // Deliberately outside a tracked scope: the real component reports from a
     // createEffect, and the point here is that the callback is live while the
     // section is collapsed.
     // eslint-disable-next-line solid/reactivity
     props.onFilesChange?.([]);
-    return <div data-testid="task-file-list" />;
+    return <button data-testid="task-file-list" onClick={() => props.onFilesChange?.([CHANGED])} />;
   },
 }));
 vi.mock('./CommitTreeOverlay', () => ({ CommitTreeOverlay: () => null }));
@@ -217,8 +225,9 @@ describe('TaskChangedFilesSection collapse', () => {
     expect((hidden as HTMLElement).style.display).toBe('none');
     // Hidden content is still in the DOM (textContent includes it).
     expect(container.textContent).toContain('Uncommitted changes only');
-    // The heading row keeps its summary and its toggle.
-    expect(container.textContent).toContain('No changes yet');
+    // The heading row keeps its summary and its toggle. A view is selected,
+    // so the summary counts its files instead of saying there are none.
+    expect(container.textContent).toContain('0 files');
     expect(toggle.isConnected).toBe(true);
     expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('');
     expect(collapseStoreMock.panelUserSize['task:task-1:collapsed:changed-files']).toBe(1);
@@ -250,5 +259,69 @@ describe('TaskChangedFilesSection collapse', () => {
     renderFiles(null, false, onFilesChange);
 
     expect(onFilesChange).toHaveBeenCalled();
+  });
+});
+
+describe('TaskChangedFilesSection heading', () => {
+  const COMMIT = { hash: 'a1b2c3d', message: 'Add the forecast view' } as CommitInfo;
+
+  function renderHeading() {
+    const [commits, setCommits] = createSignal<CommitInfo[]>([]);
+    const [selected, setSelected] = createSignal<CommitSelection>(null);
+    const container = document.createElement('div');
+    document.body.append(container);
+    disposers.push(
+      render(
+        () => (
+          <TaskChangedFilesSection
+            task={makeTask()}
+            isActive
+            isShown
+            commitList={commits()}
+            selectedCommit={selected()}
+            onCommitNavigate={setSelected}
+            onDiffFileClick={() => {}}
+          />
+        ),
+        container,
+      ),
+    );
+    return {
+      setCommits,
+      setSelected,
+      readFile: () =>
+        container.querySelector<HTMLElement>('[data-testid="task-file-list"]')?.click(),
+      label: () => container.querySelector('.changed-files-summary > span')?.textContent,
+      steps: () => container.querySelectorAll('.commit-nav-previous, .commit-nav-next').length,
+      pills: () =>
+        [...container.querySelectorAll('.commit-nav-compact button')]
+          .map((button) => button.textContent)
+          .filter(Boolean),
+    };
+  }
+
+  it('leaves the step buttons out while there is nothing to step through', () => {
+    const heading = renderHeading();
+    expect(heading.label()).toBe('No\u00a0changes yet');
+    expect(heading.steps()).toBe(0);
+    expect(heading.pills()).toEqual(['U', 'All']);
+
+    heading.readFile();
+    expect(heading.label()).toBe('1 file');
+    expect(heading.steps()).toBe(2);
+  });
+
+  it('brings the step buttons with the first commit, before its files are read', () => {
+    const heading = renderHeading();
+    heading.setCommits([COMMIT]);
+    expect(heading.label()).toBe('0 files');
+    expect(heading.steps()).toBe(2);
+  });
+
+  it('keeps the way back in an empty view of the uncommitted changes', () => {
+    const heading = renderHeading();
+    heading.setSelected(UNCOMMITTED_SELECTION);
+    expect(heading.label()).toBe('0 files');
+    expect(heading.steps()).toBe(2);
   });
 });

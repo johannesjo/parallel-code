@@ -1,0 +1,71 @@
+import { expect, it } from 'vitest';
+import { canSetAside, describeTargetChanges } from './merge-target';
+
+const files = ['1.ts', '2.ts', '3.ts', '4.ts', '5.ts', '6.ts', '7.ts'];
+
+it('names a few files and counts the rest', () => {
+  expect(describeTargetChanges({ path: '/repo', files, overlap: [] })).toBe(
+    '/repo has uncommitted changes in 7 files: 1.ts, 2.ts, 3.ts, 4.ts, 5.ts and 2 more. This merge does not touch them: merging sets them aside and puts them back afterwards.',
+  );
+});
+
+it('names every file the merge touches: each needs a commit or a stash', () => {
+  expect(describeTargetChanges({ path: '/repo', files, overlap: files })).toBe(
+    'Uncommitted changes in /repo touch files this merge changes: 1.ts, 2.ts, 3.ts, 4.ts, 5.ts, 6.ts, 7.ts. Commit or stash them first.',
+  );
+});
+
+it('never offers to set aside changes a Docker agent could have written', () => {
+  const target = { path: '/repo', files: ['1.ts'], overlap: [], blocked: 'docker' as const };
+  expect(canSetAside(target)).toBe(false);
+  expect(describeTargetChanges(target)).toBe(
+    '/repo has uncommitted changes in 1 file: 1.ts. Commit or discard them first: a Docker agent can write there, so Parallel Code does not set them aside.',
+  );
+});
+
+it('asks to finish a merge under way there first, even when files overlap', () => {
+  const target = {
+    path: '/repo',
+    files: ['1.ts', '2.ts'],
+    overlap: ['1.ts'],
+    blocked: 'operation' as const,
+  };
+  expect(canSetAside({ ...target, overlap: [] })).toBe(false);
+  expect(describeTargetChanges(target)).toBe(
+    'A merge, rebase, cherry-pick or revert is in progress in /repo, with uncommitted changes in 2 files: 1.ts, 2.ts. Finish or abort it first.',
+  );
+});
+
+it('names an unfinished merge that has no uncommitted changes', () => {
+  expect(
+    describeTargetChanges({ path: '/repo', files: [], overlap: [], blocked: 'operation' }),
+  ).toBe(
+    'A merge, rebase, cherry-pick or revert is in progress in /repo. Finish or abort it first.',
+  );
+});
+
+it('names the Docker reason even when files overlap', () => {
+  expect(
+    describeTargetChanges({
+      path: '/repo',
+      files: ['1.ts', '2.ts'],
+      overlap: ['1.ts'],
+      blocked: 'docker',
+    }),
+  ).toBe(
+    'Uncommitted changes in /repo touch files this merge changes: 1.ts. Commit or discard them first: a Docker agent can write there, so Parallel Code does not set them aside.',
+  );
+});
+
+it('asks to resolve conflicts, which git cannot set aside', () => {
+  const target = {
+    path: '/repo',
+    files: ['1.ts', '2.ts'],
+    overlap: [],
+    blocked: 'conflicts' as const,
+  };
+  expect(canSetAside(target)).toBe(false);
+  expect(describeTargetChanges(target)).toBe(
+    '/repo has unresolved conflicts, with uncommitted changes in 2 files: 1.ts, 2.ts. Resolve them first.',
+  );
+});

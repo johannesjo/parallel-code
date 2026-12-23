@@ -296,6 +296,38 @@ export function IdeaIcon(props: IconProps): JSX.Element {
   );
 }
 
+/** A thought bubble: thinking tours, which write an idea out card by card. */
+export function ThinkingIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <path
+        d="M5.25 9.75a2.75 2.75 0 0 1-.7-5.4 3.6 3.6 0 0 1 6.8-.35 2.95 2.95 0 0 1-.6 5.75Z"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linejoin="round"
+      />
+      <circle cx="5" cy="12.4" r="1.1" />
+      <circle cx="2.75" cy="14.5" r="0.75" />
+    </SvgIcon>
+  );
+}
+
+/** Rewind: a retro, which looks back at the session. */
+export function RetroIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <path
+        d="M7.5 3.75 2.25 8l5.25 4.25V3.75ZM13.75 3.75 8.5 8l5.25 4.25V3.75Z"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linejoin="round"
+      />
+    </SvgIcon>
+  );
+}
+
 export function BookmarkIcon(props: IconProps): JSX.Element {
   return (
     <SvgIcon {...props}>
@@ -543,6 +575,14 @@ export function DownloadIcon(props: IconProps): JSX.Element {
     <SvgIcon {...props}>
       <path d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14Z" />
       <path d="M7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z" />
+    </SvgIcon>
+  );
+}
+
+export function StarIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <path d="M8 .75 10.2 5.4l5.05.7-3.68 3.52.9 5.03L8 12.24l-4.47 2.41.9-5.03L.75 6.1l5.05-.7L8 .75Z" />
     </SvgIcon>
   );
 }

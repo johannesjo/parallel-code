@@ -15,6 +15,7 @@
   --bg-input: #0c1218;
   --bg-hover: #1b252f;
   --bg-selected: #18343e;
+  --control-bg: var(--bg-elevated);
   --border: #29343d;
   --border-subtle: #1e272f;
   --border-focus: #67d9ed;
@@ -34,6 +35,7 @@
   --island-bg: #10161c;
   --task-panel-bg: #10161c;
   --shadow-pop: 0 16px 48px rgba(0, 0, 0, 0.45);
+  --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.35);
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -55,6 +57,21 @@ input::placeholder,
 textarea::placeholder {
   color: var(--fg-subtle);
   opacity: 1;
+}
+/* What src/styles.css gives an agent's answer on the desktop. index.html takes the
+   padding off every element, which would cut a list's numbers off at the screen's edge. */
+.plan-markdown {
+  overflow-wrap: break-word;
+}
+.plan-markdown :is(ul, ol) {
+  padding-left: 1.5em;
+}
+.plan-markdown .md-table-scroll {
+  overflow-x: auto;
+}
+.plan-markdown hr {
+  border: none;
+  border-top: 1px solid var(--border);
 }
 button,
 input,
@@ -241,6 +258,15 @@ select:focus-visible {
   background: color-mix(in srgb, var(--error) 14%, var(--bg));
   color: var(--error);
 }
+/* A stack trace can be longer than the screen, so the error scrolls. As a block, not
+   the banner's centred flex row, its first lines stay within reach. */
+.mobile-chat-error {
+  display: block;
+  max-height: min(35%, 200px);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  overflow-wrap: anywhere;
+}
 .mobile-error {
   color: var(--error);
   background: color-mix(in srgb, var(--error) 12%, var(--bg));
@@ -249,6 +275,11 @@ select:focus-visible {
   padding: 12px;
   font-size: 14px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.mobile-error ul {
+  margin-top: 4px;
+  padding-left: 18px;
 }
 .mobile-success {
   color: var(--success);
@@ -337,6 +368,10 @@ textarea.mobile-input {
 }
 /* The desktop board's lanes folded to one column (src/components/task-board.css). */
 .mobile-group {
+  margin-top: 18px;
+}
+/* The search field follows it; without one it ends the list. */
+.mobile-project-chats + .mobile-search-field {
   margin-top: 18px;
 }
 .mobile-group h2 {
@@ -638,6 +673,7 @@ textarea.mobile-input {
 }
 .mobile-tabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   padding: 4px 12px;
@@ -647,7 +683,8 @@ textarea.mobile-input {
 .mobile-view-tabs {
   display: flex;
   flex: 1;
-  min-width: 0;
+  /* As wide as its labels: where the text-size buttons don't fit beside them, they wrap. */
+  min-width: min-content;
   gap: 4px;
 }
 .mobile-view-tabs button {
@@ -1045,7 +1082,10 @@ textarea.mobile-input {
 .mobile-dialog-actions button {
   flex: 1;
 }
-/* Finish has three actions: each takes its label's width so all stay on one line. */
+/* Each takes its label's width, so three stay on one line; what doesn't fit wraps. */
+.mobile-finish-actions {
+  flex-wrap: wrap;
+}
 .mobile-finish-actions button {
   flex: 1 1 auto;
   padding-inline: 8px;

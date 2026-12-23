@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createSignal, on, onCleanup } from 'solid-js';
 import { getDeepActiveElement } from '../../lib/dom-focus';
+import { errMessage } from '../../lib/log';
 import type {
   ChatDecision,
   ChatQuestion,
@@ -41,15 +42,21 @@ const PREVIOUS_KEYS = new Set(['ArrowUp', 'ArrowLeft']);
  */
 const placedFocus = new WeakSet<Element>();
 
+export const writtenAnswer = (card: Element): HTMLInputElement | undefined =>
+  [...card.querySelectorAll('input')].find(holdsUnsentText);
+
 /**
  * Gives the keyboard to a request card's default choice so Enter alone answers it.
  * Questions have nothing safe to preselect, so they start on their first control.
+ * An answer already given goes first: typing on and pressing Enter must not approve
+ * or switch to another option.
  * Returns whether the card now holds focus.
  */
 export function focusRequestCard(card: Element | null | undefined): boolean {
   if (!card) return false;
   (
-    card.querySelector<HTMLElement>('.chat-request-default') ??
+    writtenAnswer(card) ??
+    card.querySelector<HTMLElement>('.chat-request-default, [aria-pressed="true"]') ??
     card.querySelector<HTMLElement>('button, input')
   )?.focus();
   const holds = card.contains(getDeepActiveElement());
@@ -57,18 +64,100 @@ export function focusRequestCard(card: Element | null | undefined): boolean {
   return holds;
 }
 
+interface RequestProps {
+  agentName: string;
+  request: ChatRequest;
+  onOpenFile?: (path: string) => void;
+  canOpenFile?: (path: string) => boolean;
+}
+
+/** What the agent wants to do, with the change it would make; a question has only the heading. */
+function RequestSubject(props: RequestProps) {
+  return (
+    <>
+      <strong>
+        {props.request.kind === 'question'
+          ? `${props.agentName} needs your input`
+          : // Naming the action still has to read as a gate, not as a status line.
+            `Approval needed${props.request.action ? `: ${props.request.action}` : ''}`}
+      </strong>
+      <Show when={props.request.kind === 'approval'}>
+        <p class="chat-request-text">
+          <LinkifiedText text={props.request.text} />
+        </p>
+        <For each={props.request.diffs}>
+          {(diff) => (
+            <DiffView
+              diff={diff}
+              applied={false}
+              onOpenFile={props.onOpenFile}
+              canOpenFile={props.canOpenFile}
+            />
+          )}
+        </For>
+        <Show when={props.request.details}>
+          <details class="chat-request-details">
+            <summary>Details</summary>
+            <pre>{props.request.details}</pre>
+          </details>
+        </Show>
+      </Show>
+    </>
+  );
+}
+
+/** A request shown to someone who may only watch: what the agent asks, with the way to
+ *  be allowed to reply in place of the answers. */
+export function ViewOnlyRequest(props: RequestProps & { onEnableReplies: () => void }) {
+  return (
+    <section
+      class="chat-request"
+      data-default={props.request.defaultToNo ? 'decline' : 'allow'}
+      aria-label={`${props.agentName} request`}
+    >
+      <RequestSubject {...props} />
+      <For each={props.request.questions}>
+        {(q) => (
+          <div class="chat-request-question">
+            <LinkifiedText text={q.question} />
+            <Show when={q.options.length}>
+              <ul class="chat-option-list">
+                <For each={q.options}>
+                  {(option) => (
+                    <li>
+                      {option.label}
+                      <Show when={option.description}>
+                        <span class="chat-option-description">{option.description}</span>
+                      </Show>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+          </div>
+        )}
+      </For>
+      <div class="chat-options">
+        <button onClick={() => props.onEnableReplies()}>Enable replies</button>
+      </div>
+    </section>
+  );
+}
+
 /**
  * One pending approval or question from the agent, answerable from the keyboard:
  * the card opens on its default choice so Enter alone resolves it.
  */
-export function RequestCard(props: {
-  agentName: string;
-  request: ChatRequest;
-  respond: RespondToRequest;
-  /** The user is looking at this chat and this is the request they should answer first. */
-  autoFocus: boolean;
-  onResolved: () => void;
-}) {
+export function RequestCard(
+  props: RequestProps & {
+    respond: RespondToRequest;
+    /** The user is looking at this chat and this is the request they should answer first. */
+    autoFocus: boolean;
+    onResolved: () => void;
+    /** Moves the keyboard to the field that takes text typed while a button has it. */
+    onTyping: () => void;
+  },
+) {
   // Options and typed text are kept apart, so a click never writes into the text field.
   const [selected, setSelected] = createSignal<Record<string, string[]>>({});
   const [typed, setTyped] = createSignal<Record<string, string>>({});
@@ -116,9 +205,11 @@ export function RequestCard(props: {
       (autoFocus) => {
         if (!autoFocus || modalOpen()) return;
         const active = getDeepActiveElement();
-        // Focus elsewhere in the app (a dialog, another panel) belongs to that place.
-        if (active && active !== document.body && !card?.closest('.chat-ui')?.contains(active))
-          return;
+        const inChat =
+          card?.closest('.chat-ui')?.contains(active) && !active?.closest('.chat-cards');
+        // Focus elsewhere in the app (a dialog, another panel, a card the host shows in the
+        // chat) belongs to that place.
+        if (active && active !== document.body && !inChat) return;
         // Never pull the caret out of a half-written message — Enter there means "send
         // my message" — and never re-grab focus this card already holds.
         if (card?.contains(active) || holdsUnsentText(active)) return;
@@ -149,7 +240,7 @@ export function RequestCard(props: {
       )
         props.onResolved();
     } catch (error) {
-      setError(String(error));
+      setError(errMessage(error));
     } finally {
       setPending(false);
     }
@@ -199,6 +290,18 @@ export function RequestCard(props: {
     event.preventDefault();
     return true;
   };
+  /** The card can take the keyboard while the user is about to write, or while the Enter that
+   *  opened its task is still held. The text goes on in a field, so the Enter that ends it
+   *  approves nothing, and a held Enter answers nothing. Returns whether it was either. */
+  const wasNotForCard = (event: KeyboardEvent): boolean => {
+    if (!(event.target instanceof HTMLButtonElement)) return false;
+    if (event.altKey || event.ctrlKey || event.metaKey) return false;
+    if (event.key === 'Enter' && event.repeat) event.preventDefault();
+    // The browser enters the character where the focus is once this handler is through.
+    else if (event.key.length === 1 && event.key !== ' ') props.onTyping();
+    else return false;
+    return true;
+  };
   /** Arrow keys walk the card's choices like a menu; text inputs keep them for the caret. */
   const moveFocus = (event: KeyboardEvent) => {
     const step = NEXT_KEYS.has(event.key) ? 1 : PREVIOUS_KEYS.has(event.key) ? -1 : 0;
@@ -229,34 +332,26 @@ export function RequestCard(props: {
       aria-label={`${props.agentName} request`}
       ref={card}
       onKeyDown={(event) => {
-        if (!ignoreStraySpace(event)) moveFocus(event);
+        if (!wasNotForCard(event) && !ignoreStraySpace(event)) moveFocus(event);
       }}
       // A button clicks on Space's keyup, so that is swallowed as well.
       onKeyUp={ignoreStraySpace}
-      onPointerDown={() => {
+      // Opening the file or unfolding the diff keeps the keyboard where it was, so Enter
+      // still answers. A Space is then meant for what was clicked, never for the choice.
+      onPointerDown={(event) => {
+        if (event.target.closest('.chat-diff button')) {
+          if (card) placedFocus.add(card);
+          return;
+        }
         userFocus();
         navigate();
       }}
+      onMouseDown={(event) => {
+        if (event.target.closest('.chat-diff button')) event.preventDefault();
+      }}
       onFocusIn={arrive}
     >
-      <strong>
-        {props.request.kind === 'question'
-          ? `${props.agentName} needs your input`
-          : // Naming the action still has to read as a gate, not as a status line.
-            `Approval needed${props.request.action ? `: ${props.request.action}` : ''}`}
-      </strong>
-      <Show when={props.request.kind === 'approval'}>
-        <p class="chat-request-text">
-          <LinkifiedText text={props.request.text} />
-        </p>
-        <For each={props.request.diffs}>{(diff) => <DiffView diff={diff} applied={false} />}</For>
-        <Show when={props.request.details}>
-          <details class="chat-request-details">
-            <summary>Details</summary>
-            <pre>{props.request.details}</pre>
-          </details>
-        </Show>
-      </Show>
+      <RequestSubject {...props} />
       <For each={props.request.questions}>
         {(q) => (
           // Not a <label>: a label forwards a click on its text to the first option.
@@ -342,6 +437,8 @@ export function RequestCard(props: {
           class="chat-request-instead"
           aria-label={`Decline and tell ${props.agentName} what to do instead`}
           placeholder={`Or tell ${props.agentName} what to do instead`}
+          // Names the on-screen keyboard's Enter key, where the hint below is not shown.
+          enterkeyhint="send"
           disabled={pending()}
           value={note()}
           onInput={(event) => setNote(event.currentTarget.value)}

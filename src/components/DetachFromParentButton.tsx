@@ -1,5 +1,6 @@
 import { createSignal } from 'solid-js';
 import { ConfirmDialog } from './ConfirmDialog';
+import { errMessage } from '../lib/log';
 import { detachFromParent } from '../store/delegation';
 
 /** Lets the user end a parent/child link so the two tasks stop messaging each other. */
@@ -15,7 +16,7 @@ export function DetachFromParentButton(props: { taskId: string; parentName: stri
       await detachFromParent(props.taskId);
       setConfirming(false);
     } catch (err) {
-      setError(String(err));
+      setError(errMessage(err));
     } finally {
       setDetaching(false);
     }

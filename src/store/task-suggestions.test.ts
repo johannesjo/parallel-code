@@ -24,9 +24,11 @@ import {
   holdTaskSuggestion,
   markTaskSuggestionStarted,
   pendingTaskSuggestions,
+  pickSuggestionModel,
   startTaskSuggestion,
 } from './task-suggestions';
 import { TASK_SUGGESTION_LIMITS } from '../../electron/shared/task-suggestion';
+import { buildTaskAgentArgs } from '../lib/agent-args';
 
 const input = {
   title: 'Fix stale README badge',
@@ -172,13 +174,132 @@ describe('startTaskSuggestion', () => {
       args: ['--model', 'sonnet'],
       resume_args: [],
     });
-    await startTaskSuggestion('t1', suggest(), { model: 'opus', effort: 'high' });
+    const id = suggest();
+    pickSuggestionModel('t1', id, { model: 'opus', effort: 'high' });
+    await startTaskSuggestion('t1', id);
     expect(mockCreateTask.mock.calls[0][0].agentDef.args).toEqual([
       '--model',
       'opus',
       '--effort',
       'high',
     ]);
+  });
+
+  it('starts without a pick made for the CLI the task ran before', async () => {
+    const id = suggest();
+    pickSuggestionModel('t1', id, { model: 'opus', effort: 'high' });
+    setStore('agents', 'agent-1', 'def', { name: 'Codex CLI', command: 'codex' });
+    await startTaskSuggestion('t1', id);
+    expect(mockCreateTask.mock.calls[0][0].agentDef.args).toEqual([]);
+  });
+
+  /** The full command line the started task would launch with. */
+  function launchArgs(): string[] {
+    const { agentDef, skipPermissions } = mockCreateTask.mock.calls[0][0];
+    return buildTaskAgentArgs(agentDef, { skipPermissions }, false);
+  }
+
+  // Typed into "Resume with flags…" for the suggesting pane alone.
+  it.each([
+    ['claude', '--dangerously-skip-permissions'],
+    ['codex', '--dangerously-bypass-approvals-and-sandbox'],
+  ])('starts %s without a bypass flag typed for the pane', async (command, bypass) => {
+    setStore('agents', 'agent-1', 'def', {
+      command,
+      extra_args: ['--chrome', bypass, '--debug'],
+    });
+    await startTaskSuggestion('t1', suggest());
+    expect(launchArgs()).toEqual(['--chrome', '--debug']);
+    // The pane itself keeps what the user typed.
+    expect(store.agents['agent-1'].def.extra_args).toEqual(['--chrome', bypass, '--debug']);
+  });
+
+  it('drops a short bypass flag typed for a pane whose command wraps the agent', async () => {
+    setStore('agents', 'agent-1', 'def', {
+      command: 'npx',
+      args: ['-y', '@google/gemini-cli'],
+      extra_args: ['-y', '--debug'],
+    });
+    await startTaskSuggestion('t1', suggest());
+    expect(launchArgs()).toEqual(['-y', '@google/gemini-cli', '--debug']);
+  });
+
+  // A custom agent names its own flag; no built-in list knows it.
+  it.each([
+    { own: ['--yes-always'], typed: ['--yes-always', '--chrome'], left: ['--chrome'] },
+    { own: ['--mode', 'auto'], typed: ['--mode', 'auto', '--chrome'], left: ['--chrome'] },
+    { own: ['--mode', 'auto'], typed: ['--mode', 'plan'], left: ['--mode', 'plan'] },
+  ])(
+    'starts a custom agent that skips with $own and has $typed typed for the pane with $left',
+    async ({ own, typed, left }) => {
+      setStore('agents', 'agent-1', 'def', {
+        command: 'aider',
+        args: [...own, '--dark-mode'],
+        resume_args: ['--restore', ...own],
+        skip_permissions_args: own,
+        extra_args: typed,
+      });
+      await startTaskSuggestion('t1', suggest());
+      // Only the pane's flags go: the agent's own args apply to every task started with it.
+      expect(mockCreateTask.mock.calls[0][0].agentDef).toMatchObject({
+        args: [...own, '--dark-mode'],
+        resume_args: ['--restore', ...own],
+        extra_args: left,
+      });
+    },
+  );
+
+  it('keeps bypass flags the user configured on the agent itself', async () => {
+    setStore('agents', 'agent-1', 'def', {
+      args: ['--dangerously-skip-permissions'],
+      resume_args: ['--continue', '--dangerously-skip-permissions'],
+    });
+    await startTaskSuggestion('t1', suggest());
+    expect(mockCreateTask.mock.calls[0][0].agentDef).toMatchObject({
+      args: ['--dangerously-skip-permissions'],
+      resume_args: ['--continue', '--dangerously-skip-permissions'],
+    });
+  });
+
+  it.each([
+    ['claude', '--dangerously-skip-permissions'],
+    ['codex', '--dangerously-bypass-approvals-and-sandbox'],
+  ])('still skips %s’s prompts when the New task default does', async (command, bypass) => {
+    setStore('defaultSkipPermissions', true);
+    setStore('agents', 'agent-1', 'def', { command, extra_args: [bypass, '--debug'] });
+    await startTaskSuggestion('t1', suggest());
+    expect(launchArgs()).toEqual(['--debug', bypass]);
+  });
+
+  // Those flags come last on the command line: Claude lets the last model win, Codex
+  // refuses to start with two.
+  describe('from a pane with a model typed into "Resume with flags…"', () => {
+    it('starts Claude with only the model and level picked on the card', async () => {
+      setStore('agents', 'agent-1', 'def', {
+        extra_args: ['--model', 'sonnet', '--effort=max', '--chrome'],
+      });
+      const id = suggest();
+      pickSuggestionModel('t1', id, { model: 'haiku', effort: 'low' });
+      await startTaskSuggestion('t1', id);
+      expect(launchArgs()).toEqual(['--model', 'haiku', '--effort', 'low', '--chrome']);
+    });
+
+    it('starts Codex with only the model picked on the card', async () => {
+      setStore('agents', 'agent-1', 'def', { command: 'codex', extra_args: ['-m', 'old'] });
+      const id = suggest();
+      pickSuggestionModel('t1', id, { model: 'gpt-x', effort: '' });
+      await startTaskSuggestion('t1', id);
+      expect(launchArgs()).toEqual(['--model', 'gpt-x']);
+    });
+
+    it('starts with the agent’s own model when the card is left on "Default model"', async () => {
+      setStore('agents', 'agent-1', 'def', {
+        args: ['--model', 'opus'],
+        extra_args: ['--model', 'sonnet', '--chrome'],
+      });
+      await startTaskSuggestion('t1', suggest());
+      expect(launchArgs()).toEqual(['--model', 'opus', '--chrome']);
+    });
   });
 
   it('keeps the card when creation fails', async () => {
@@ -256,5 +377,20 @@ describe('editTaskSuggestion', () => {
     expect(pendingTaskSuggestions(task())).toHaveLength(1);
     setStore('showNewTaskPanel', true);
     expect(editTaskSuggestion('t1', id)).toBe(false);
+  });
+
+  it('hands the form the model on the card, for the agent it was picked for', () => {
+    const id = suggest();
+    editTaskSuggestion('t1', id);
+    // Nothing picked: the form decides on its own, as it did before cards had models.
+    expect(store.newTaskPrefillPrompt?.taskModel).toBeUndefined();
+    pickSuggestionModel('t1', id, { model: 'haiku', effort: 'low' });
+    setStore('newTaskPrefillPrompt', null);
+    editTaskSuggestion('t1', id);
+    expect(store.newTaskPrefillPrompt?.taskModel).toEqual({
+      agentId: 'claude',
+      model: 'haiku',
+      effort: 'low',
+    });
   });
 });

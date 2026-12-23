@@ -7,6 +7,7 @@ import {
   updateTaskName,
   getTaskDotStatus,
   getTaskAttentionState,
+  switchOutOfFocus,
   toggleTaskFocusMode,
   workspaceViewTransitionTypes,
   isTaskCanvasVisible,
@@ -20,6 +21,7 @@ import { CloseIcon, CollapseAltIcon, PanelRightIcon } from './icons';
 import { withViewTransition } from '../lib/viewTransition';
 import { handleDragReorder } from '../lib/dragReorder';
 import { computeTileOrder } from '../store/sidebar-order';
+import { projectPageOpen } from '../store/project-pages';
 import { displayTaskNameFromPrompt, shouldUsePromptDerivedTaskName } from '../lib/clean-task-name';
 import type { Task } from '../store/types';
 
@@ -38,7 +40,7 @@ interface TaskTitleBarProps {
 
 export function TaskTitleBar(props: TaskTitleBarProps) {
   // The board covers focus mode; from its side panel the button enters it.
-  const focusShown = () => store.focusMode && !store.boardView;
+  const focusShown = () => store.focusMode && !store.boardView && !projectPageOpen();
   // The title first: a one-row header can cut it to about 25 characters.
   const titleTooltip = () => {
     const prompt = props.task.savedInitialPrompt?.trim();
@@ -122,12 +124,13 @@ export function TaskTitleBar(props: TaskTitleBarProps) {
           <IconButton
             icon={<CollapseAltIcon />}
             onClick={() => {
+              if (focusShown()) return switchOutOfFocus();
               const taskId = props.task.id;
               // The column's click capture has already activated this task, before the
               // old layout is captured, so focus grows from this tile, not the last one.
               withViewTransition(
                 () => toggleTaskFocusMode(taskId),
-                workspaceViewTransitionTypes(store.focusMode ? 'tiles' : 'focus'),
+                workspaceViewTransitionTypes('focus'),
               );
             }}
             title={focusShown() ? 'Exit focus mode' : 'Focus on this task'}

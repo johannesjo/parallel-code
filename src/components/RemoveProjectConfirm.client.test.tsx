@@ -3,7 +3,7 @@ import { Show, createSignal, type JSX } from 'solid-js';
 import { render } from 'solid-js/web';
 import { invoke } from '../lib/ipc';
 import { RemoveProjectConfirm, removeProjectAndHiddenAgents } from './RemoveProjectConfirm';
-import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { showNotification } from '../store/notification';
 import { removeProject, removeProjectWithTasks } from '../store/store';
 import { disposeHiddenAgentTasks } from '../documents/agent-task';
 
@@ -13,10 +13,7 @@ vi.mock('../store/store', () => ({
   removeProject: vi.fn(),
   removeProjectWithTasks: vi.fn(),
 }));
-vi.mock('../store/notification', () => ({
-  NOTIFICATION_ERROR_MS: 10_000,
-  showNotification: vi.fn(),
-}));
+vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
 vi.mock('./ConfirmDialog', () => ({
   ConfirmDialog: (props: { open: boolean; message: JSX.Element; onConfirm: () => void }) => (
     <div>
@@ -72,7 +69,7 @@ it('shows a failed removal to the user', async () => {
   host.querySelector('button')?.click();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('disk full'), {
-    durationMs: NOTIFICATION_ERROR_MS,
+    tone: 'error',
   });
   dispose();
   host.remove();

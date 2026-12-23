@@ -6,6 +6,11 @@ function startsTurn(item: ChatItem): boolean {
   return item.kind === 'user' || item.kind === 'shell';
 }
 
+/** When something was last written to the agent, on whichever device; 0 when nothing says. */
+export function lastWrittenAt(items: readonly ChatItem[]): number {
+  return Math.max(0, ...items.filter(startsTurn).map((item) => item.at ?? 0));
+}
+
 /**
  * Marks the answer that closes the turn ending before `end` with how long the agent
  * worked: from the user's last message to `endedAt`, or from `startedAt` when the

@@ -137,17 +137,14 @@ export function ChangeTourButton(props: {
               aria-busy={props.tour.loading()}
               aria-describedby={helpOpen() ? helpId : undefined}
               title={
-                props.tour.loading()
-                  ? undefined
-                  : props.tour.error() ||
-                    (ready()
-                      ? (props.tour.step() > 0
-                          ? `Resume guided tour at stop ${props.tour.step() + 1} of ${props.tour.stops().length}`
-                          : 'Start guided tour') +
-                        (props.outdated
-                          ? '. Made before the latest changes; regenerate to cover them.'
-                          : '')
-                      : undefined)
+                ready() && !props.tour.loading()
+                  ? (props.tour.step() > 0
+                      ? `Resume guided tour at stop ${props.tour.step() + 1} of ${props.tour.stops().length}`
+                      : 'Start guided tour') +
+                    (props.outdated
+                      ? '. Made before the latest changes; regenerate to cover them.'
+                      : '')
+                  : undefined
               }
               onClick={(event) => {
                 event.stopPropagation();
@@ -246,7 +243,7 @@ export function ChangeTourButton(props: {
                 color: theme.fg,
                 border: `1px solid ${theme.border}`,
                 'border-radius': 'var(--radius-sm)',
-                'box-shadow': '0 4px 16px rgba(0, 0, 0, 0.3)',
+                'box-shadow': 'var(--shadow-menu)',
                 'font-size': sf(13),
                 'line-height': '1.5',
               }}

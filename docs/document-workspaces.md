@@ -49,7 +49,7 @@ the document.
    printed in a task's agent or shell terminal. Clicking a Markdown or HTML path in a task's
    terminal, chat or card opens it the same way, in place of the read-only Markdown dialog (which
    remains for when document workspaces are off). A document opened like this fills the
-   workspace in focus mode; closing it returns to the tiles or board view it covered. Cmd/Ctrl+click does the same, also for a
+   workspace in focus mode; closing it returns to the view it covered. Cmd/Ctrl+click does the same, also for a
    file the task changed, whose diff stays under **Open in changes** in the link's menu;
    generated `.tour.md` files keep the read-only dialog. An HTML page (`.html` or `.htm`) that runs scripts, such as
    a chart or report an agent built, opens as a document too, where reading shows the real
@@ -60,7 +60,8 @@ the document.
    script drew has no passage there: the comment keeps its quote and shows **Not in the
    text** in the Comments panel. **View source** in **More** shows the file's text, read-only
    (edit it in the external editor), and pauses the scripts; **View page** returns, and the page
-   reloads when the file changes. **View page** in an HTML link's menu opens any page
+   reloads when the file changes. **Open in browser** in **More** opens the file in the default
+   browser (a quick edit's original, not its copy). **View page** in an HTML link's menu opens any page
    in the read-only page viewer, and **Open in browser** stays in the menu and the viewer's
    header. **Edit as document** in the viewer's header opens the page as a document. Escape closes the viewer. A quick edit opened from a task like this
    is not listed anywhere. Leaving it writes the last edit to the original and deletes
@@ -88,7 +89,7 @@ the document.
    app and leaves the folder and its `.git` untouched. Opening one of its files after that
    starts a quick edit with a new history, without the folder's comments. Nothing creates
    such projects any more.
-3. The workspace opens full page, like a large dialog, and closing it returns to the tiles or board it covered. Opened beside the board or while a new-task draft is open, or after leaving focus mode with the header's focus button once it was used, it is a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
+3. The workspace opens full page, like a large dialog, and closing it returns to the view it covered. Opened beside the board or while a new-task draft is open, or after leaving focus mode with the header's focus button once it was used, it is a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
    The header's **Comments**, **Agent** and **History** toggles open the side panel on that view; pressing the open one closes it, and so does Esc inside the panel (focus returns to its toggle). The choice is remembered per project, and the panel starts closed. Comments and History show a muted count (open comments; runs waiting for a decision). **Agent** shows the terminal of the document's task, the task the document was opened from or one picked for it; the document has no agent of its own. A manually resized width is remembered.
    The single-row toolbar holds the filename. The header's **Tour** button starts and ends a
    tour; when the document can't have one it is greyed out, and clicking it says why (too
@@ -104,7 +105,7 @@ the document.
    One document workspace can be open at a time; opening another document
    replaces the one in that panel. Full page, the sidebar steps aside and a dimmed
    frame surrounds the document. **More** → **Full page**, a click on the frame or Esc
-   returns to the tiles or board it covered, and the button brings the full page back. A
+   returns to the view it covered, and the button brings the full page back. A
    document only read there closes instead of staying as a panel; one with an edit, comment,
    proposal, agent prompt or unsent draft stays open; Esc first puts away an open note,
    tour, review, selection or draft. Selecting a version in **History** shows its changes in place of the document; select it again, or press Esc, to return.
@@ -280,7 +281,7 @@ the document.
     **Walk through diagram** in its balloon explains the diagram one part at a time,
     and narration that was playing reads the walk card after card. Tours work on Markdown
     and HTML pages of 1,500 characters or more, are written by the provider under
-    Settings → _Ask about code_, and are kept while the document view stays open:
+    Settings → _Q&A and tours_, and are kept while the document view stays open:
     starting an ended tour again costs no new run, opening History or closing the
     workspace drops it. A tour ends when the editor, the composer or a review takes the
     document, or when the document itself changes; the next tour is then written from
@@ -290,7 +291,7 @@ the document.
     in a read-only view for the tour. **Improve the document** there puts the notes into
     the task's prompt. A plan is toured whatever its length.
     **Model** in **Tour options** picks what tours run on; it is the same choice as the
-    tour model menus elsewhere and Settings → _Ask about code_. **Reasoning** below it sets
+    tour model menus elsewhere and Settings → _Q&A and tours_. **Reasoning** below it sets
     how hard that model thinks. It is remembered per provider, applies wherever the model
     does, and is greyed out for a model without levels, such as MiniMax.
     **Check against the code** in **Tour options** has the next tour read the project's
@@ -323,7 +324,7 @@ the document.
     and what you mark meanwhile is not saved, so the kept notes are not written over.
     Once the document reads differently, its saved notes are no longer offered. A
     task's tour saves no notes.
-    With **Voice tours** on (Settings › AI assist; on by default), the balloon also has **Play**
+    With **Voice tours** on (Settings › Q&A and tours; on by default), the balloon also has **Play**
     (or press P): the guide reads each stop aloud, pauses, and moves on to the next.
     Hold V or the mic button beside the Ask field to ask out loud; the question goes
     about the picked passage when there is one, as a typed question does, and its
@@ -486,7 +487,7 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   annotations, setup, IPC shapes and the registrar for every channel it owns;
   `src/documents/` holds the UI with its store, types and markdown helpers. The seams are
   `registerDocumentHandlers(win)` and `stopAllDocumentWork()` in main,
-  `<DocumentWorkspacePanel />` in `TilingLayout.tsx`, and the sidebar's Documents list
+  `<DocumentWorkspaceColumn />` in `TilingLayout.tsx`, and the sidebar's Documents list
   (`src/documents/document-list.ts`).
   The one runtime module the renderer imports across the process boundary is
   `electron/documents/shared.ts`.

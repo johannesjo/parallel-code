@@ -1,4 +1,4 @@
-import { Show, createSignal, createUniqueId, type JSX } from 'solid-js';
+import { Show, createEffect, createSignal, createUniqueId, onCleanup, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import {
   createAnchorEffect,
@@ -42,6 +42,15 @@ export function HoverHint(props: {
         hint?.offsetHeight || HINT_HEIGHT,
       ),
     );
+  });
+
+  // Any press dismisses the hint, so one that missed the pointer leaving is never
+  // stuck. Capturing, because dialogs stop presses from bubbling.
+  createEffect(() => {
+    if (!open()) return;
+    const close = () => held.set(false);
+    document.addEventListener('pointerdown', close, true);
+    onCleanup(() => document.removeEventListener('pointerdown', close, true));
   });
 
   return (

@@ -21,6 +21,14 @@ export function expectDefined<T>(value: T | null | undefined, label = 'value'): 
   return value;
 }
 
+/** Resizes the window of a client test. Media queries answer for the new size and report it. */
+export function resizeWindow(size: { width?: number; height?: number }): void {
+  const { happyDOM } = window as unknown as {
+    happyDOM: { setViewport(viewport: typeof size): void };
+  };
+  happyDOM.setViewport(size);
+}
+
 function isObject(value: unknown): value is Record<PropertyKey, unknown> {
   return (typeof value === 'object' && value !== null) || typeof value === 'function';
 }

@@ -58,7 +58,12 @@ import {
   openNewTaskDraft,
   setActiveTask,
 } from './navigation';
-import { isPanelFocused, scheduleTaskFocus } from './focused-panel';
+import {
+  isPanelFocused,
+  registerFocusFn,
+  scheduleTaskFocus,
+  unregisterFocusFn,
+} from './focused-panel';
 import { wasTaskOpened } from './opened-tasks';
 import { reorderTaskInTileOrder } from './tasks';
 
@@ -170,6 +175,16 @@ describe('jumpToTask', () => {
     mockStore.activeTaskId = 'task-1';
     jumpToTask(9);
     expect(mockStore.activeTaskId).toBe('task-1');
+  });
+
+  it("moves the sidebar's mark along and gives its list the keyboard", () => {
+    const focusList = vi.fn();
+    registerFocusFn('sidebar', focusList);
+    mockStore.sidebarFocused = true;
+    jumpToTask(1);
+    unregisterFocusFn('sidebar');
+    expect(mockStore.sidebarFocusedTaskId).toBe('task-2');
+    expect(focusList).toHaveBeenCalledOnce();
   });
 
   it('sets activeAgentId to first agent of the target task', () => {

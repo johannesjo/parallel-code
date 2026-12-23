@@ -14,7 +14,7 @@ import { theme } from '../lib/theme';
 import { alt, mod } from '../lib/platform';
 import { ContributeDialog } from './ContributeDialog';
 import { FeatureHint } from './FeatureHint';
-import { GitPullRequestIcon, IdeaIcon, KeyboardIcon, PhoneIcon } from './icons';
+import { GitPullRequestIcon, KeyboardIcon, PhoneIcon, ThinkingIcon } from './icons';
 
 const REPO_URL = 'https://github.com/johannesjo/parallel-code';
 /** Merges in a day that show the app is earning its keep, so asking for a star is fair. */
@@ -76,12 +76,10 @@ export function SidebarFooter(props: { onConnectPhone: () => void }) {
             }
             type="button"
             class="sidebar-footer-action"
-            aria-label={
-              phoneConnected() ? 'Phone connected: manage remote access' : 'Connect phone'
-            }
+            aria-label={phoneConnected() ? 'Connect phone: connected' : undefined}
           >
             <PhoneIcon size={14} />
-            <span>Phone access</span>
+            <span>Connect phone</span>
             <Show when={phoneConnected()}>
               <span class="sidebar-footer-connected-dot" aria-hidden="true" />
             </Show>
@@ -92,7 +90,7 @@ export function SidebarFooter(props: { onConnectPhone: () => void }) {
             type="button"
             class="sidebar-footer-action"
           >
-            <IdeaIcon size={14} />
+            <ThinkingIcon size={14} />
             Thinking
           </button>
           <button

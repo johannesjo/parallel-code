@@ -201,6 +201,10 @@ describe('TerminalView', () => {
     ]);
   });
 
+  it('asks xterm to lift text that is too faint on its background', () => {
+    expect(mountTerminal().options.minimumContrastRatio).toBe(4.5);
+  });
+
   it('releases step markers when scrollback truncates their lines', async () => {
     const onTranscriptMarksReady =
       vi.fn<NonNullable<ComponentProps<typeof TerminalView>['onTranscriptMarksReady']>>();
@@ -735,6 +739,29 @@ it('keeps Second opinion on right-click', () => {
   );
   item?.click();
   expect(onSecondOpinion).toHaveBeenCalledOnce();
+});
+
+it('offers a new task from selected terminal text on right-click', async () => {
+  const onNewTaskFromSelection = vi.fn();
+  const term = mountTerminal(undefined, undefined, { onNewTaskFromSelection });
+  await new Promise<void>((resolve) => term.write('Follow up on this finding', resolve));
+  term.select(0, 0, 25);
+  term.element?.dispatchEvent(
+    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 40 }),
+  );
+  const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) =>
+    b.textContent?.includes('New task from selection'),
+  );
+  item?.click();
+  expect(onNewTaskFromSelection).toHaveBeenCalledWith('Follow up on this finding');
+});
+
+it('does not open an empty menu for the new-task action without a selection', () => {
+  const term = mountTerminal(undefined, undefined, { onNewTaskFromSelection: vi.fn() });
+  term.element?.dispatchEvent(
+    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 40 }),
+  );
+  expect(document.querySelector('[role="menu"]')).toBeNull();
 });
 
 describe('OSC 52 clipboard writes', () => {

@@ -5,8 +5,13 @@
 import { batch } from 'solid-js';
 import { produce } from 'solid-js/store';
 import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
+import type { TaskSuggestion } from '../../electron/shared/task-suggestion';
 import { UNSENT_TERMINAL_INPUT } from '../lib/plan-handoff';
-import { cleanHandoverNote, freshProjectChatBrief } from '../lib/project-chat-fresh';
+import {
+  cleanHandoverNote,
+  freshProjectChatBrief,
+  type BriefProposal,
+} from '../lib/project-chat-fresh';
 import { mergeReports } from '../lib/project-chat-outbox';
 import { isAgentChat } from './agent-chat';
 import { restartAgent } from './agents';
@@ -14,8 +19,10 @@ import { setStore, store } from './core';
 import { createdTaskDetails } from './created-tasks';
 import { saveState } from './persistence';
 import { dismissStagedReports, stagedTaskReports } from './project-chat-reports';
-import { projectChatDelivering, takeOutboxReports } from './project-chat-send';
+import { projectChatDelivering, takeOutboxReports, taskReportsOptions } from './project-chat-send';
+import { scheduleProposals } from './schedule-proposals';
 import { taskProposals } from './task-proposals';
+import { queuedTasks } from './task-queue';
 
 /**
  * Why Project chat cannot start fresh now, or null. The brief goes out as the
@@ -35,6 +42,11 @@ export function freshProjectChatBlocker(projectId: string): string | null {
   if (projectChatDelivering(projectId))
     return 'A message is being sent to Project chat. Try again in a moment.';
   return null;
+}
+
+function briefProposal({ title, card, projectId }: TaskSuggestion): BriefProposal {
+  const project = store.projects.find((p) => p.id === projectId)?.name;
+  return { title, ...(card !== undefined && { card }), ...(project && { project }) };
 }
 
 /**
@@ -64,12 +76,12 @@ export function startFreshProjectChat(projectId: string, handoverNote?: string):
         ...detail,
         handedOver: store.tasks[detail.taskId]?.createdByTaskId !== taskId,
       })),
-      // So the new session does not propose them again in other words.
-      proposals: taskProposals(taskId).map(({ title, card, projectId }) => {
-        const project = store.projects.find((p) => p.id === projectId)?.name;
-        return { title, ...(card !== undefined && { card }), ...(project && { project }) };
-      }),
+      // So the new session does not ask for them again in other words.
+      proposals: taskProposals(taskId).map(briefProposal),
+      queued: queuedTasks(taskId).map(briefProposal),
+      schedules: scheduleProposals(projectId),
       reports,
+      reportsOptions: taskReportsOptions(projectId),
       handoverNote: handoverNote && cleanHandoverNote(handoverNote),
     });
     // One update: the prompt box's auto-send must first see the brief on the

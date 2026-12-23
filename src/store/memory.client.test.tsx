@@ -124,7 +124,7 @@ it('skips ticked proposals the user already decided on elsewhere, instead of fai
         : null,
     ),
   );
-  await expect(acceptProposals('proj', ['mem_a', 'mem_b', 'mem_c'])).resolves.toBeUndefined();
+  await expect(acceptProposals('proj', ['mem_a', 'mem_b', 'mem_c'])).resolves.toEqual(['mem_a']);
   const accepted = mockInvoke.mock.calls
     .filter(([channel]) => channel === IPC.MemoryChange)
     .map(([, args]) => (args as { change: { id: string } }).change.id);
@@ -152,11 +152,29 @@ describe('remember that…', () => {
       { action: 'add', entry: { text: 'never log tokens.', kind: 'constraint' }, ifNew: true },
     ]);
     expect(store.notification).toBe('Remembered as a constraint: Never log tokens.');
-    expect(notificationAction()?.label).toBe('Undo');
-    notificationAction()?.run();
+    const undo = notificationAction();
+    expect(undo?.label).toBe('Undo');
+    undo?.run();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(changes()[1]).toEqual({ action: 'remove', id: 'mem_00000000000000aa' });
     expect(store.notification).toBe('Removed from project memory');
+    // The list of recent messages must not offer it a second time.
+    expect(undo?.available?.()).toBe(false);
+  });
+
+  it('keeps offering Undo when removing the note failed', async () => {
+    mockInvoke.mockImplementation((channel: string, args: { change?: { action: string } }) => {
+      if (channel !== IPC.MemoryChange) return Promise.resolve(null);
+      return args.change?.action === 'add'
+        ? Promise.resolve({ id: 'mem_00000000000000aa', summary: 'Never log tokens.' })
+        : Promise.reject(new Error('The memory file is locked.'));
+    });
+    await rememberFromPrompt('task-1', 'remember that never log tokens.');
+    const undo = notificationAction();
+    undo?.run();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.notification).toBe('Could not undo: The memory file is locked.');
+    expect(undo?.available?.()).toBe(true);
   });
 
   it('says so when the note is already in memory, and reports a refused one', async () => {

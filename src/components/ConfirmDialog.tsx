@@ -24,17 +24,19 @@ interface ConfirmDialogProps {
   confirmFocusable?: boolean;
   autoFocusCancel?: boolean;
   width?: string;
-  /** Above the default layer, for a confirmation opened from another dialog such as Settings. */
-  zIndex?: number;
   /** Short text at the start of the footer, e.g. why the confirm button is disabled. */
-  footerNote?: string;
+  footerNote?: JSX.Element;
   /** The footer note names what to fix before confirming, so it stands out. */
   footerNoteBlocks?: boolean;
+  /** Button beside a blocking footer note that fixes what it names. */
+  footerNoteAction?: JSX.Element;
   /** Further buttons between Cancel and the confirm button, e.g. an alternative action. */
   extraActions?: JSX.Element;
   /** When set, takes precedence over the auto-generated title id. */
   labelledBy?: string;
   describedBy?: string;
+  /** False while a stray click beside the dialog would throw work away, as in Dialog. */
+  closeOnBackdrop?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -73,8 +75,8 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     <Dialog
       open={props.open}
       onClose={props.onCancel}
+      closeOnBackdrop={props.closeOnBackdrop}
       width={props.width}
-      zIndex={props.zIndex}
       labelledBy={props.labelledBy ?? generatedTitleId}
       describedBy={props.describedBy}
     >
@@ -118,6 +120,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       <DialogFooter
         note={props.footerNote}
         noteBlocks={props.footerNoteBlocks}
+        noteAction={props.footerNoteAction}
         style={{ 'padding-top': '4px' }}
       >
         <button

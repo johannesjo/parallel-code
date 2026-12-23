@@ -7,6 +7,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { getLocalDateKey } from '../lib/date';
 import { setStore, store } from '../store/core';
+import { IdeaIcon } from './icons';
 import { SidebarFooter } from './SidebarFooter';
 
 const disposers: (() => void)[] = [];
@@ -48,6 +49,25 @@ const starTip = () =>
 const button = (label: string) =>
   [...document.querySelectorAll('button')].find((b) => b.textContent === label);
 
+describe('SidebarFooter entries', () => {
+  afterEach(() => setStore('remoteAccess', { enabled: false, connectedClients: 0 }));
+
+  it.each([
+    ['no phone', false, null],
+    ['a connected phone', true, 'Connect phone: connected'],
+  ])('are announced by the words they show, with %s', (_state, connected, phoneLabel) => {
+    setStore('showSidebarTips', true);
+    setStore('remoteAccess', { enabled: connected, connectedClients: connected ? 1 : 0 });
+    mountWithMergesToday(0);
+
+    const entries = [...document.querySelectorAll('.sidebar-footer-action')];
+    expect(entries.map((entry) => entry.textContent)).toContain('Connect phone');
+    for (const entry of entries)
+      expect(entry.getAttribute('aria-label') ?? entry.textContent).toContain(entry.textContent);
+    expect(entries[0].getAttribute('aria-label')).toBe(phoneLabel);
+  });
+});
+
 describe('SidebarFooter star request', () => {
   it('waits for the third merge of the day', () => {
     mountWithMergesToday(2);
@@ -86,4 +106,14 @@ describe('SidebarFooter contribute entry', () => {
       'Contribute to Parallel Code',
     );
   });
+});
+
+it('marks Thinking with an icon of its own, not the light bulb of an idea', () => {
+  mountWithMergesToday(0);
+  const host = document.createElement('div');
+  disposers.push(render(() => <IdeaIcon />, host));
+  expect(host.innerHTML).toContain('<path');
+  expect(button('Thinking')?.querySelector('svg')?.innerHTML).not.toBe(
+    host.querySelector('svg')?.innerHTML,
+  );
 });

@@ -2,6 +2,7 @@ import { Notification, type BrowserWindow } from 'electron';
 import { stat } from 'fs/promises';
 import { IPC } from './channels.js';
 import { isGhNoGitHubRemoteError, parseMergeable, parsePrRef } from '../github/gh.js';
+import { dropReplacedRuns } from '../github/latest-checks.js';
 import type {
   PrCheckBucket,
   PrCheckRun,
@@ -22,7 +23,8 @@ export type {
 } from './shared-types.js';
 
 const TICK_MS = 30_000;
-const SETTLED_REFRESH_MS = 5 * 60_000;
+/** Checks can start again on a green PR without a push, e.g. after a label or a manual re-run. */
+const SETTLED_REFRESH_MS = 2 * 60_000;
 const POST_PUSH_REFRESH_GRACE_MS = 2 * 60_000;
 /** GitHub can report a new head before it has created that head's checks. */
 const NEW_HEAD_CHECKS_WAIT_MS = 2 * 60_000;
@@ -132,6 +134,7 @@ export function startPrChecksWatcher(args: {
   babysit: boolean;
   branch: PrBranch | null;
 }): void {
+  resumeAfterLogin();
   if (disabled) return;
   if (!isPrUrl(args.prUrl)) return;
 
@@ -212,6 +215,7 @@ export function refreshPrChecksWatcher(taskId: string, pushed: boolean): void {
 /** A PR merged or reviewed in the browser is usually settled, so it would wait
  *  for the settled refresh; coming back to the app is when its new state matters. */
 function refreshOnFocus(): void {
+  resumeAfterLogin();
   if (disabled || tasks.size === 0) return;
   ensureInterval();
   const now = Date.now();
@@ -328,7 +332,9 @@ async function runTick(babysatOnly = false): Promise<void> {
       if (
         entry.overall === 'pending' ||
         (entry.overall === 'failure' && !conflictOnly) ||
-        (entry.mergeStateCheckUntil !== null && now < entry.mergeStateCheckUntil)
+        (entry.mergeStateCheckUntil !== null && now < entry.mergeStateCheckUntil) ||
+        // The first checks of a new head can pass before GitHub has created the others.
+        (entry.headChangedAt !== null && now - entry.headChangedAt < NEW_HEAD_CHECKS_WAIT_MS)
       ) {
         due.push(entry.watchId);
       } else if (now - entry.lastRefreshedAt >= SETTLED_REFRESH_MS) {
@@ -749,7 +755,8 @@ export async function fetchPrHead(prUrl: string): Promise<{
   };
 }
 
-/** Single gh call: combines PR state, review metadata, head SHA, and check runs in one fork.
+/** Combines PR state, review metadata, head SHA, and check runs in one gh call; a second
+ *  one follows only when a check ran more than once and not every run passed.
  *  Uses `statusCheckRollup` which bundles check-run data with a normalised
  *  conclusion, so we map that to the same `bucket` taxonomy `gh pr checks`
  *  would have produced. The subcommand is `gh pr view`, not `gh pr status`
@@ -789,7 +796,10 @@ export async function fetchPrStatus(prUrl: string): Promise<{
     };
   }
   const r = parsed as Record<string, unknown>;
-  const rollup = Array.isArray(r['statusCheckRollup']) ? r['statusCheckRollup'] : [];
+  const state = asString(r['state']) ?? 'UNKNOWN';
+  const listed = Array.isArray(r['statusCheckRollup']) ? r['statusCheckRollup'] : [];
+  // A merged or closed PR's checks are not shown, so a failing lookup must not hold it back.
+  const rollup = state === 'OPEN' ? await dropReplacedRuns(prUrl, listed) : listed;
   const checks: PrCheckRun[] = [];
   for (const item of rollup) {
     if (!item || typeof item !== 'object') continue;
@@ -806,7 +816,7 @@ export async function fetchPrStatus(prUrl: string): Promise<{
     });
   }
   return {
-    state: asString(r['state']) ?? 'UNKNOWN',
+    state,
     mergedAt: asString(r['mergedAt']),
     headRefOid: asString(r['headRefOid']) ?? '',
     headRefName: asString(r['headRefName']),
@@ -877,6 +887,14 @@ export function isGhAuthError(err: unknown): boolean {
   );
 }
 
+/** Polls again after "not logged in", where a login may have happened since: `gh auth login`
+ *  leads through the browser, and a new PR was made with gh. Another refusal pauses it again. */
+function resumeAfterLogin(): void {
+  if (disabledReason !== 'auth') return;
+  disabled = false;
+  disabledReason = null;
+}
+
 function handleGhError(err: unknown): void {
   if (disabled) return;
   const code = (err as NodeJS.ErrnoException)?.code;
@@ -890,7 +908,7 @@ function handleGhError(err: unknown): void {
   if (isGhAuthError(err)) {
     disabled = true;
     disabledReason = 'auth';
-    console.warn('[pr-checks] gh not authenticated — PR CI status disabled for this session');
+    console.warn('[pr-checks] gh not authenticated — PR CI status paused');
     clearTickInterval();
     return;
   }

@@ -152,8 +152,6 @@ export function CardEditor(props: CardEditorProps) {
       width="min(1040px, calc(100vw - 48px))"
       labelledBy="card-editor-title"
       closeOnBackdrop={false}
-      // Opens from Settings (1100), so it sits above it, as the theme editor does.
-      zIndex={1200}
     >
       <h2 id="card-editor-title" class="card-editor-title">
         {props.isNew ? 'Add card' : `Edit ${props.card.name}`}

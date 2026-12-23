@@ -43,7 +43,7 @@ export function createMarkdownViewer(taskId?: () => string | undefined): Markdow
     }
     invoke<string>(IPC.ReadFileText, { filePath: path })
       .then((text) => showContent(path, text))
-      .catch((err) => showContent(path, `**Error loading file:** ${String(err)}`));
+      .catch((err) => showContent(path, `**Error loading file:** ${errMessage(err)}`));
   }
 
   return {
@@ -89,9 +89,10 @@ function MarkdownViewerDialog(props: {
     <Dialog
       open={props.open}
       onClose={props.onClose}
-      width="100vw"
+      width="100%"
+      fullWindow
       panelStyle={{
-        height: '100vh',
+        height: '100%',
         'max-height': 'none',
         'max-width': 'none',
         'border-radius': '0',

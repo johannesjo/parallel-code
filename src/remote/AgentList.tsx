@@ -8,7 +8,8 @@ import { TaskCard } from './TaskCard';
 import type { RemoteAgent, RemoteBoardLane } from '../../electron/remote/protocol';
 import type { FinishStep } from './TaskActionsDialog';
 
-const ANDROID_APP_GUIDE = 'https://github.com/johannesjo/parallel-code#android-app';
+const ANDROID_APP_GUIDE =
+  'https://github.com/johannesjo/parallel-code/blob/main/docs/phone.md#android-app';
 
 interface AgentListProps {
   onSelect: (taskId: string) => void;

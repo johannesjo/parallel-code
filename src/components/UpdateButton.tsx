@@ -4,7 +4,7 @@
 // download is in flight it shows percent and is non-interactive.
 //
 // The detailed status (current version, manual check, "up to date", errors)
-// still lives in Settings → Diagnostics → Updates; this button is only the
+// still lives in Settings → General → Updates; this button is only the
 // at-a-glance signal so an available update is discoverable without opening
 // Settings.
 

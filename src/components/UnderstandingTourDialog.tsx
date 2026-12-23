@@ -61,7 +61,7 @@ const MAP_PANEL_STYLE = {
 
 /** Reading one card is the whole task, so the rest of the app goes dark. */
 const OVERLAY_STYLE = {
-  background: 'rgba(0,0,0,0.78)',
+  background: 'var(--scrim, rgba(0,0,0,0.78))',
   'backdrop-filter': 'blur(6px) saturate(1.1)',
 } as const;
 
@@ -81,7 +81,7 @@ export function UnderstandingTourDialog(props: {
   open: boolean;
   onClose: () => void;
   worktreePath: string;
-  /** Raised above another open dialog, e.g. when started from the plan viewer. */
+  /** Raised above a menu left open. Over other dialogs it is in front as the one opened last. */
   zIndex?: number;
   /** Hands the card on screen to the task's agent chat; absent where there is none. */
   onReference?: (reference: string) => void;

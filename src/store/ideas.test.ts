@@ -3,6 +3,7 @@ import { setStore, store } from './core';
 import {
   addTaskIdea,
   boardIdeas,
+  defaultIdeaProject,
   ideasLaneShown,
   removeTaskIdea,
   setIdeasLaneShown,
@@ -16,6 +17,10 @@ beforeEach(() => {
       { id: 'p1', name: 'One', path: '/one', color: '#000' },
       { id: 'p2', name: 'Two', path: '/two', color: '#fff' },
     ],
+    tasks: {},
+    activeTaskId: null,
+    boardView: false,
+    githubIssuesProjectId: null,
     taskProjectFilter: null,
     showNewTaskPanel: false,
     newTaskPrefillPrompt: null,
@@ -54,6 +59,28 @@ describe('task ideas', () => {
     setStore('taskProjectFilter', 'p1');
     expect(boardIdeas('').map((idea) => idea.text)).toEqual(['Offline sync', 'Dark mode']);
     expect(boardIdeas(' SYNC ').map((idea) => idea.text)).toEqual(['Offline sync']);
+  });
+
+  it('goes to the project on screen, else to the one the last idea went to', () => {
+    setStore({
+      projects: ['p1', 'p2', 'p3', 'p4'].map((id) => ({ id, name: id, path: id, color: '#000' })),
+      tasks: { t1: { id: 't1', projectId: 'p1' } } as never,
+      activeTaskId: 't1',
+      lastIdeaProjectId: 'p2',
+    });
+    expect(defaultIdeaProject()).toBe('p1');
+    // The board covers the active task.
+    setStore('boardView', true);
+    expect(defaultIdeaProject()).toBe('p2');
+    setStore('taskProjectFilter', 'p3');
+    expect(defaultIdeaProject()).toBe('p3');
+    setStore('githubIssuesProjectId', 'p4');
+    expect(defaultIdeaProject()).toBe('p4');
+    setStore({ githubIssuesProjectId: null, taskProjectFilter: null, lastIdeaProjectId: 'gone' });
+    expect(defaultIdeaProject()).toBeNull();
+    // With one project there is nothing to pick between.
+    setStore('projects', (projects) => projects.slice(0, 1));
+    expect(defaultIdeaProject()).toBe('p1');
   });
 
   it('starts a task from an idea without replacing an open draft', () => {

@@ -28,8 +28,6 @@ const WANTS: Partial<Record<VizAction['action'], string>> = {
 interface VizFrameProps {
   /** Read once: mount a new frame to show another page. */
   page: VizPage;
-  /** The layer for the permission question, above whatever the frame is shown in. */
-  dialogLayer: number;
   onClose: () => void;
   /** The page flooded the app with messages and has to be taken down. */
   onFlood: () => void;
@@ -110,7 +108,6 @@ export function VizFrame(props: VizFrameProps) {
       />
       <ConfirmDialog
         open={question() !== null}
-        zIndex={props.dialogLayer}
         title={`Let “${page.name}” act on your agents?`}
         message={`This visualization wants to ${wants()}. If you allow it, it can give agents instructions of its own: start tasks in any project, message agents and stop them, without asking again until its file changes. Agents it starts get your usual permissions. Allow only a visualization you trust.`}
         confirmLabel="Allow"

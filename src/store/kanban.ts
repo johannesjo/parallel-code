@@ -46,9 +46,10 @@ export function openKanban(projectId: string | null): void {
       setStore('githubIssuesProjectId', null);
       setStore('libraryProjectId', null);
       setStore('boardView', true);
-      setTaskProjectFilter(projectId);
     }
+    // Before the filter, which keeps the task open beside the plan it now belongs to.
     setStore('kanbanProjectId', projectId);
+    if (projectId) setTaskProjectFilter(projectId);
   });
 }
 
@@ -167,6 +168,7 @@ export async function linkNewTaskToKanbanCard(
   if (task.gitIsolation !== 'worktree' || !task.branchName) {
     showNotification(
       `The task works without its own branch, so it was not linked to "${source.title}"`,
+      { tone: 'error' },
     );
     return;
   }
@@ -180,11 +182,16 @@ export async function linkNewTaskToKanbanCard(
       return ref ? linkCardToBranch(board, ref, task.branchName).board : null;
     });
     if (missing) {
-      showNotification(`Card "${source.title}" is no longer on the board; the task was not linked`);
+      showNotification(
+        `Card "${source.title}" is no longer on the board; the task was not linked`,
+        { tone: 'error' },
+      );
     }
   } catch (err) {
     logWarn('kanban', 'could not link task to card', { taskId, error: errMessage(err) });
-    showNotification(`Could not link the task to its Kanban card: ${errMessage(err)}`);
+    showNotification(`Could not link the task to its Kanban card: ${errMessage(err)}`, {
+      tone: 'error',
+    });
   }
 }
 
@@ -444,7 +451,7 @@ export async function addIssuesToBoard(
     return { added, created, column };
   } catch (err) {
     logWarn('kanban', 'could not add issues to board', { projectId, error: errMessage(err) });
-    showNotification(`Could not add to the Kanban board: ${errMessage(err)}`);
+    showNotification(`Could not add to the Kanban board: ${errMessage(err)}`, { tone: 'error' });
     return null;
   }
 }

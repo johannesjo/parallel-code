@@ -32,6 +32,19 @@ import {
   type SpTaskSummary,
   type SpTrackingState,
 } from '../../electron/shared/super-productivity';
+import {
+  missingSpBlockTags,
+  selectPlannedBlocks,
+  SP_BLOCK_WAIT_MS,
+  suggestSpBlockTags,
+  toSpUnplannedTitle,
+  type SpBlockChoice,
+  type SpBlockTask,
+  type SpGrouping,
+  type SpPlacement,
+  type SpTag,
+} from '../../electron/shared/super-productivity-blocks';
+import { pickSpPlacement } from './superProductivityBlocks';
 
 /** Shortest gap between title refreshes started by the window regaining focus. */
 export const TITLE_REFRESH_MIN_MS = 30_000;
@@ -144,9 +157,70 @@ export function setProjectSpMapping(projectId: string, spProjectId: string | und
   if (idx >= 0) setStore('projects', idx, 'superProductivityProjectId', spProjectId);
 }
 
-/** Turn grouping on or off; it applies to tasks linked from then on. */
-export function setSpGroupTasks(enabled: boolean): void {
-  setStore('superProductivityGroupTasks', enabled);
+/** Choose how tasks are grouped; it applies to tasks linked from then on. */
+export function setSpGrouping(grouping: SpGrouping): void {
+  setStore('superProductivityGrouping', grouping);
+}
+
+/** Let a model pick the block (off by default: it sends the prompt and block titles). */
+export function setSpPickBlock(enabled: boolean): void {
+  setStore('superProductivityPickBlock', enabled);
+}
+
+export function setProjectSpPickBlock(projectId: string, enabled: boolean): void {
+  const idx = store.projects.findIndex((p) => p.id === projectId);
+  if (idx >= 0)
+    setStore('projects', idx, 'superProductivityPickBlock', enabled ? undefined : false);
+}
+
+export async function listSpTags(): Promise<SpTag[] | null> {
+  const res = await callSp<SpTag[]>(IPC.SuperProductivityListTags);
+  return res.ok ? res.value : null;
+}
+
+export function setSpUnplannedTag(tag: SpTag | undefined): void {
+  setStore('superProductivityUnplannedTag', tag && { id: tag.id, title: tag.title });
+  // One tag can't be both: every Unplanned task would count as a planned block.
+  if (tag) setSpCategoryTag(tag, false);
+}
+
+export function setSpCategoryTag(tag: SpTag, enabled: boolean): void {
+  const others = store.superProductivityCategoryTags.filter((t) => t.id !== tag.id);
+  setStore(
+    'superProductivityCategoryTags',
+    enabled ? [...others, { id: tag.id, title: tag.title }] : others,
+  );
+}
+
+/**
+ * Create the suggested tags that are missing over there and pick all of them.
+ * Resolves to the tags that exist then, or to why it stopped.
+ */
+export async function createSuggestedSpTags(): Promise<SpResult<SpTag[]>> {
+  const listed = await callSp<SpTag[]>(IPC.SuperProductivityListTags);
+  if (!listed.ok) return listed;
+  const tags = [...listed.value];
+  for (const title of missingSpBlockTags(tags)) {
+    const created = await callSp<SpTag>(IPC.SuperProductivityCreateTag, { title });
+    if (!created.ok) return created;
+    tags.push(created.value);
+  }
+  const { unplannedTagId, categoryTagIds } = suggestSpBlockTags(tags);
+  if (!store.superProductivityUnplannedTag)
+    setSpUnplannedTag(tags.find((t) => t.id === unplannedTagId));
+  for (const tag of tags) {
+    if (categoryTagIds.includes(tag.id) && tag.id !== store.superProductivityUnplannedTag?.id)
+      setSpCategoryTag(tag, true);
+  }
+  return { ok: true, value: tags };
+}
+
+/** Pick tags with well-known names while none are picked, so the usual setup needs no clicks. */
+export function applySuggestedSpTags(tags: readonly SpTag[]): void {
+  if (store.superProductivityUnplannedTag || store.superProductivityCategoryTags.length > 0) return;
+  const { unplannedTagId, categoryTagIds } = suggestSpBlockTags(tags);
+  setSpUnplannedTag(tags.find((t) => t.id === unplannedTagId));
+  for (const tag of tags) if (categoryTagIds.includes(tag.id)) setSpCategoryTag(tag, true);
 }
 
 /** Set how much focus a task needs before it is added to Super Productivity. */
@@ -215,7 +289,236 @@ async function autoMapProjectsByName(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// Blocks
+
+function groupsByBlock(): boolean {
+  return store.superProductivityGrouping === 'block';
+}
+
+/** Today's planned blocks of the project; empty without a linked Super
+ *  Productivity project, null when Super Productivity can't be asked. */
+export async function listPlannedSpBlocks(projectId: string): Promise<SpBlockTask[] | null> {
+  const project = store.projects.find((p) => p.id === projectId);
+  // Blocks of other projects never show up here, nor reach the model.
+  if (!project?.superProductivityProjectId) return [];
+  const res = await callSp<SpBlockTask[]>(IPC.SuperProductivityListToday, {
+    projectId: project.superProductivityProjectId,
+  });
+  if (!res.ok) return null;
+  const excludedIds = new Set<string>();
+  for (const p of store.projects) {
+    if (p.superProductivityGroupTaskId) excludedIds.add(p.superProductivityGroupTaskId);
+  }
+  for (const task of Object.values(store.tasks)) {
+    if (task?.superProductivity) excludedIds.add(task.superProductivity.taskId);
+  }
+  return selectPlannedBlocks(res.value, {
+    categoryTagIds: store.superProductivityCategoryTags.map((t) => t.id),
+    unplannedTagId: store.superProductivityUnplannedTag?.id,
+    excludedIds,
+  });
+}
+
+/** Whether a model picks the block for tasks of this project. */
+export function picksSpBlock(projectId: string | null | undefined): boolean {
+  return (
+    groupsByBlock() &&
+    store.superProductivityPickBlock &&
+    isEnabled() &&
+    store.projects.find((p) => p.id === projectId)?.superProductivityPickBlock !== false
+  );
+}
+
+/** Tasks being sorted, resolving to the title the model gave (or ''). */
+const sorting = new Map<string, Promise<string>>();
+/** Tasks the model was asked about: a failed answer is not asked for again. */
+const asked = new Set<string>();
+
+/** The placement the user or the model chose; an agent-spawned subtask goes with its coordinator. */
+function placementOf(taskId: string): SpPlacement | undefined {
+  const task = store.tasks[taskId];
+  const parent = task?.coordinatedBy ? store.tasks[task.coordinatedBy] : undefined;
+  return task?.superProductivityPlacement ?? parent?.superProductivityPlacement;
+}
+
+/**
+ * Have the model sort a task into a block, once. Resolves to its title for the
+ * task, or '' when it wasn't asked or gave none. Safe to call for every task:
+ * it does nothing unless blocks and the model are on.
+ */
+export function sortTaskIntoSpBlock(taskId: string): Promise<string> {
+  const pending = sorting.get(taskId);
+  if (pending) return pending;
+  const task = store.tasks[taskId];
+  if (!task || task.coordinatedBy || task.superProductivity || asked.has(taskId)) {
+    return Promise.resolve('');
+  }
+  if (!picksSpBlock(task.projectId) || !task.worktreePath) return Promise.resolve('');
+  const sorted = sortTask(taskId).finally(() => sorting.delete(taskId));
+  sorting.set(taskId, sorted);
+  return sorted;
+}
+
+async function sortTask(taskId: string): Promise<string> {
+  const task = store.tasks[taskId];
+  if (!task) return '';
+  const { id, projectId, worktreePath } = task;
+  const prompt = (task.savedInitialPrompt ?? task.initialPrompt ?? '').trim() || task.name;
+  // Placed already means the user chose: only the category is left to pick, and
+  // only Unplanned tasks carry one.
+  const placed = task.superProductivityPlacement;
+  if (placed?.blockId || placed?.categoryTagId) return '';
+  const blocks = placed ? [] : await listPlannedSpBlocks(projectId);
+  const categories = [...store.superProductivityCategoryTags];
+  if (!blocks || (blocks.length === 0 && categories.length === 0)) return '';
+  asked.add(taskId);
+  const picked = await pickSpPlacement({ id, projectId, worktreePath }, prompt, blocks, categories);
+  if (!picked || !store.tasks[taskId]) return '';
+  const { title, blockId, categoryTagId } = picked;
+  // The task may have been linked meanwhile (the wait ran out): it stays where
+  // it is, and only its category can still follow.
+  const linked = store.tasks[taskId].superProductivity !== undefined;
+  setStore('tasks', taskId, 'superProductivityPlacement', {
+    ...(blockId && !linked ? { blockId } : {}),
+    ...(categoryTagId ? { categoryTagId } : {}),
+  });
+  if (linked) await tagSpCategory(taskId);
+  return title;
+}
+
+/** Record the New task form's choice for a task it just created. */
+export function placeNewTaskInSp(taskId: string, choice: SpBlockChoice): void {
+  if (!groupsByBlock() || !store.tasks[taskId]) return;
+  if (choice !== 'auto') {
+    setStore(
+      'tasks',
+      taskId,
+      'superProductivityPlacement',
+      choice === 'unplanned' ? {} : { blockId: choice },
+    );
+  }
+  void sortTaskIntoSpBlock(taskId);
+}
+
+/** Tag an Unplanned task with its kind of work. */
+async function tagSpCategory(taskId: string): Promise<void> {
+  const link = store.tasks[taskId]?.superProductivity;
+  const tagId = placementOf(taskId)?.categoryTagId;
+  if (!link?.groupTaskId || link.isPlannedBlock || !tagId) return;
+  const res = await callSp<null>(IPC.SuperProductivityAddTag, { taskId: link.taskId, tagId });
+  if (!res.ok) {
+    logWarn('super-productivity', 'Could not tag the task', { reason: res.reason });
+  }
+}
+
+/** Per project: adding to its Unplanned task and finishing it take turns, so a
+ *  task is never added to one that is being finished, and two tasks starting
+ *  together share one. */
+const unplannedQueue = new Map<string, Promise<unknown>>();
+
+function takeUnplannedTurn<T>(projectId: string, run: () => Promise<T>): Promise<T> {
+  const turn = (unplannedQueue.get(projectId) ?? Promise.resolve()).then(run, run);
+  unplannedQueue.set(projectId, turn);
+  return turn;
+}
+
+async function openSpUnplanned(
+  projectId: string,
+  spProjectId: string | undefined,
+): Promise<SpResult<string>> {
+  const project = store.projects.find((p) => p.id === projectId);
+  if (!project) return { ok: false, reason: 'error' };
+  const tag = store.superProductivityUnplannedTag;
+  const projectGroupTitle = toSpGroupTitle(project.name);
+  const res = await callSp<string>(IPC.SuperProductivityOpenUnplanned, {
+    title: toSpTitle(toSpUnplannedTitle(tag?.title, project.name)),
+    ...(projectGroupTitle ? { projectGroupTitle } : {}),
+    ...(spProjectId ? { projectId: spProjectId } : {}),
+    ...(tag ? { tagId: tag.id } : {}),
+    ...(project.superProductivityGroupTaskId
+      ? { knownId: project.superProductivityGroupTaskId }
+      : {}),
+  });
+  if (res.ok) {
+    const idx = store.projects.findIndex((p) => p.id === projectId);
+    if (idx >= 0) setStore('projects', idx, 'superProductivityGroupTaskId', res.value);
+  }
+  return res;
+}
+
+/** Finish the project's Unplanned task once nothing in it is open. A task
+ *  added later the same day reopens it (openUnplanned). */
+function finishSpUnplannedIfEmpty(projectId: string): void {
+  if (!groupsByBlock()) return;
+  void takeUnplannedTurn(projectId, async () => {
+    const groupTaskId = store.projects.find(
+      (p) => p.id === projectId,
+    )?.superProductivityGroupTaskId;
+    if (groupTaskId)
+      await callSp<boolean>(IPC.SuperProductivityFinishIfEmpty, { taskId: groupTaskId });
+  });
+}
+
+/**
+ * The user moved the linked task under another parent in Super Productivity:
+ * follow it there, or this app would keep planning the old one for today.
+ */
+function adoptSpParent(taskId: string, parentId: string | null): void {
+  const task = store.tasks[taskId];
+  const link = task?.superProductivity;
+  if (!link || (link.groupTaskId ?? null) === parentId) return;
+  setSpLink(taskId, link.taskId, link.syncedTitle, spParentGroup(task.projectId, parentId));
+}
+
+/** The link's view of a parent task: Parallel Code's own group, or the user's block. */
+export function spParentGroup(
+  projectId: string,
+  parentId: string | null | undefined,
+): SpLinkGroup | undefined {
+  if (!parentId) return undefined;
+  const own = store.projects.find((p) => p.id === projectId)?.superProductivityGroupTaskId;
+  return { taskId: parentId, isPlannedBlock: parentId !== own };
+}
+
+/**
+ * Whether what Super Productivity tracks belongs to this project's plan: one of
+ * its blocks, or a subtask of one (starting a block over there starts its first
+ * open subtask). The user started that block, not something else, so focusing a
+ * task here moves on from it without asking.
+ */
+async function isInSpPlan(projectId: string, tracked: SpTaskSummary): Promise<boolean> {
+  if (!groupsByBlock()) return false;
+  const blockId = tracked.parentId ?? tracked.id;
+  const own = store.projects.find((p) => p.id === projectId)?.superProductivityGroupTaskId;
+  if (blockId === own || linkedSpTaskIds().has(blockId)) return true;
+  const blocks = await listPlannedSpBlocks(projectId);
+  return !!blocks?.some((b) => b.id === blockId);
+}
+
+/** Whether a block was finished, archived or deleted over there. */
+async function isSpBlockOver(blockId: string): Promise<boolean> {
+  const res = await callSp<SpTaskDetail>(IPC.SuperProductivityGetTask, { taskId: blockId });
+  return res.ok ? res.value.isDone : res.reason === 'not_found';
+}
+
+/** Wait for a task to be sorted, but not longer than the tracking can. */
+async function waitForSpBlock(taskId: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, SP_BLOCK_WAIT_MS);
+  });
+  await Promise.race([sortTaskIntoSpBlock(taskId), deadline]);
+  clearTimeout(timer);
+}
+
+// ---------------------------------------------------------------------------
 // Links
+
+interface SpLinkGroup {
+  taskId: string;
+  /** The user's own block, which Parallel Code never takes off Today or finishes. */
+  isPlannedBlock: boolean;
+}
 
 /** Super Productivity tasks that are Parallel Code work: linked ones and
  *  their group tasks. */
@@ -234,17 +537,16 @@ export function setSpLink(
   taskId: string,
   spTaskId: string,
   syncedTitle: string,
-  groupTaskId?: string,
+  group?: SpLinkGroup,
 ): void {
   if (!store.tasks[taskId]) return;
-  setStore(
-    'tasks',
-    taskId,
-    'superProductivity',
-    groupTaskId
-      ? { taskId: spTaskId, syncedTitle, groupTaskId }
-      : { taskId: spTaskId, syncedTitle },
-  );
+  // Every key is written, because setStore merges into an existing link.
+  setStore('tasks', taskId, 'superProductivity', {
+    taskId: spTaskId,
+    syncedTitle,
+    groupTaskId: group?.taskId,
+    isPlannedBlock: group?.isPlannedBlock || undefined,
+  });
 }
 
 function clearSpLink(taskId: string): void {
@@ -267,15 +569,22 @@ function ensureSpLink(taskId: string): Promise<string | null> {
 async function createSpTaskFor(taskId: string): Promise<string | null> {
   const task = store.tasks[taskId];
   if (!task) return null;
-  const title = toSpTitle(task.name) || 'Parallel Code task';
-  const create = async (placement: Record<string, string>, groupTaskId?: string) => {
+  // Read when creating: the model may have named the task while its block was picked.
+  const nameAtStart = task.name;
+  const titleNow = () =>
+    toSpTitle(store.tasks[taskId]?.name ?? nameAtStart) || 'Parallel Code task';
+  const { projectId } = task;
+  // A task closed while this runs is still created and completed where it was placed.
+  const placedAtStart = placementOf(taskId);
+  const placementNow = () => placementOf(taskId) ?? placedAtStart;
+  const create = async (placement: Record<string, string>, group?: SpLinkGroup) => {
     const res = await callSp<SpTaskSummary>(IPC.SuperProductivityCreateTask, {
-      title,
+      title: titleNow(),
       ...placement,
     });
     // Linked if the task is still here; the id is returned either way, so a
     // completion armed while this was in flight can still mark it done.
-    if (res.ok) setSpLink(taskId, res.value.id, res.value.title, groupTaskId);
+    if (res.ok) setSpLink(taskId, res.value.id, res.value.title, group);
     return res;
   };
   // Fall back when the parent or project no longer exists over there (or the
@@ -288,24 +597,58 @@ async function createSpTaskFor(taskId: string): Promise<string | null> {
   const parentLink = task.coordinatedBy
     ? store.tasks[task.coordinatedBy]?.superProductivity
     : undefined;
-  if (parentLink) {
-    const groupTaskId = parentLink.groupTaskId;
-    const res = await create({ parentId: groupTaskId ?? parentLink.taskId }, groupTaskId);
+  // Unplanned is looked up below instead: it may have been finished since.
+  const isInUnplanned = parentLink?.groupTaskId && !parentLink.isPlannedBlock;
+  if (parentLink && !(groupsByBlock() && isInUnplanned)) {
+    const { groupTaskId, isPlannedBlock } = parentLink;
+    const res = await create(
+      { parentId: groupTaskId ?? parentLink.taskId },
+      groupTaskId ? { taskId: groupTaskId, isPlannedBlock: isPlannedBlock === true } : undefined,
+    );
     if (res.ok) return res.value.id;
     if (!canFallBack(res)) return null;
   }
 
   // Super Productivity accepts an unknown projectId and files the task nowhere
   // visible, so a mapping to a since-deleted or archived project is dropped.
-  let spProjectId = store.projects.find((p) => p.id === task.projectId)?.superProductivityProjectId;
+  let spProjectId = store.projects.find((p) => p.id === projectId)?.superProductivityProjectId;
   if (spProjectId) {
     const spProjects = await listSpProjects();
     if (spProjects && !spProjects.some((p) => p.id === spProjectId)) spProjectId = undefined;
   }
-  if (store.superProductivityGroupTasks) {
-    const groupTaskId = await ensureSpGroupTask(task.projectId, spProjectId);
+  if (groupsByBlock()) {
+    if (!placementNow()) {
+      // A late answer still adds the category (sortTask).
+      await waitForSpBlock(taskId);
+    }
+    const blockId = placementNow()?.blockId;
+    if (blockId) {
+      // Checked right before use: it may have been finished or moved to another day.
+      const blocks = await listPlannedSpBlocks(projectId);
+      if (!blocks) return null;
+      if (blocks.some((b) => b.id === blockId)) {
+        const res = await create({ parentId: blockId }, { taskId: blockId, isPlannedBlock: true });
+        if (res.ok) return res.value.id;
+        if (!canFallBack(res)) return null;
+      }
+    }
+    const inUnplanned = await takeUnplannedTurn(projectId, async () => {
+      const opened = await openSpUnplanned(projectId, spProjectId);
+      if (!opened.ok) return opened;
+      return create({ parentId: opened.value }, { taskId: opened.value, isPlannedBlock: false });
+    });
+    if (inUnplanned.ok) {
+      await tagSpCategory(taskId);
+      return inUnplanned.value.id;
+    }
+    if (!canFallBack(inUnplanned)) return null;
+  } else if (store.superProductivityGrouping === 'project') {
+    const groupTaskId = await ensureSpGroupTask(projectId, spProjectId);
     if (groupTaskId) {
-      const res = await create({ parentId: groupTaskId }, groupTaskId);
+      const res = await create(
+        { parentId: groupTaskId },
+        { taskId: groupTaskId, isPlannedBlock: false },
+      );
       if (res.ok) return res.value.id;
       if (!canFallBack(res)) return null;
     }
@@ -382,7 +725,9 @@ async function refreshLinkedTitles(): Promise<void> {
     if (!res.ok) return;
     for (const spTask of res.value) {
       const taskId = byTaskId.get(spTask.id);
-      if (taskId) applyTitleSync(taskId, spTask.title);
+      if (!taskId) continue;
+      adoptSpParent(taskId, spTask.parentId);
+      applyTitleSync(taskId, spTask.title);
     }
   }
 }
@@ -422,7 +767,21 @@ async function evaluateFocus(taskId: string): Promise<void> {
     const res = await callSp<SpTaskDetail>(IPC.SuperProductivityGetTask, { taskId: link.taskId });
     if (res.ok) {
       own = res.value;
+      adoptSpParent(taskId, res.value.parentId);
       applyTitleSync(taskId, res.value.title);
+    } else if (
+      res.reason === 'not_found' &&
+      groupsByBlock() &&
+      link.groupTaskId &&
+      (await isSpBlockOver(link.groupTaskId))
+    ) {
+      // Finishing a block archives what is still open in it at the end of the
+      // day. That ended the block, not this task: it goes on in a block of today.
+      if (store.tasks[taskId]?.superProductivity?.taskId === link.taskId) {
+        clearSpLink(taskId);
+        setStore('tasks', taskId, 'superProductivityPlacement', undefined);
+        asked.delete(taskId);
+      }
     } else if (res.reason === 'not_found') {
       // Archived ("finish day") or deleted over there. Keep the link and ask:
       // the banner's button links a fresh task (trackTaskInSp).
@@ -431,6 +790,12 @@ async function evaluateFocus(taskId: string): Promise<void> {
       if (isRetryableFailure(res.reason)) retryTaskId = taskId;
       return;
     }
+  }
+  const knownIds = linkedSpTaskIds();
+  const tracked = tracking.value.current;
+  if (tracked && !knownIds.has(tracked.id)) {
+    const projectId = store.tasks[taskId]?.projectId;
+    if (projectId && (await isInSpPlan(projectId, tracked))) knownIds.add(tracked.id);
   }
   // The user moved on, tracking was started explicitly, or the integration
   // was disconnected, meanwhile.
@@ -441,7 +806,7 @@ async function evaluateFocus(taskId: string): Promise<void> {
     ownSpTaskId: own?.id ?? null,
     ownSpTaskIsDone: own?.isDone ?? false,
     ownSpTaskMissing: ownMissing,
-    linkedSpTaskIds: linkedSpTaskIds(),
+    linkedSpTaskIds: knownIds,
   });
   if (decision.kind === 'banner') {
     setSpBanner({ taskId, reason: decision.reason, trackingTitle: decision.trackingTitle });
@@ -459,9 +824,13 @@ async function evaluateFocus(taskId: string): Promise<void> {
 /** Tracking a subtask lists it in Today on its own unless its parent is
  *  there, so a grouped task's group is planned for today first. */
 async function planSpGroupForToday(taskId: string): Promise<void> {
-  const groupTaskId = store.tasks[taskId]?.superProductivity?.groupTaskId;
-  if (groupTaskId)
-    await callSp<boolean>(IPC.SuperProductivityPlanForToday, { taskId: groupTaskId });
+  const link = store.tasks[taskId]?.superProductivity;
+  if (!link?.groupTaskId) return;
+  await callSp<boolean>(IPC.SuperProductivityPlanForToday, {
+    taskId: link.groupTaskId,
+    // A block the user moved to another day stays there.
+    ...(link.isPlannedBlock ? { unlessLater: true } : {}),
+  });
 }
 
 /**
@@ -542,13 +911,19 @@ function prUrlOf(task: { prUrl?: string; githubUrl?: string }): string | undefin
 /** Completions waiting for their task to leave the store (see armSpCompletion). */
 const armedCompletions = new Map<string, () => void>();
 
-function completeSpTask(spTaskId: string, note: string | undefined, name: string): void {
+function completeSpTask(
+  spTaskId: string,
+  note: string | undefined,
+  name: string,
+  projectId: string,
+): void {
   void callSp<null>(IPC.SuperProductivityCompleteTask, { taskId: spTaskId, note }).then((res) => {
+    if (res.ok) finishSpUnplannedIfEmpty(projectId);
     // Gone over there, or never set up here: nothing to report.
     if (res.ok || res.reason === 'not_found' || res.reason === 'not_configured') return;
     // The task is gone here, so nothing will retry: say so.
     logWarn('super-productivity', 'Could not complete linked task', { reason: res.reason });
-    showNotification(`Could not mark “${name}” done in Super Productivity`);
+    showNotification(`Could not mark “${name}” done in Super Productivity`, { tone: 'error' });
   });
 }
 
@@ -581,14 +956,14 @@ export function armSpCompletion(
     linesRemoved: input.linesRemoved,
     prUrl: prUrlOf(task),
   });
-  const name = task.name;
+  const { name, projectId } = task;
   armedCompletions.set(taskId, () => {
     if (link) {
-      completeSpTask(link.taskId, note, name);
+      completeSpTask(link.taskId, note, name, projectId);
       return;
     }
     void creating?.then((spTaskId) => {
-      if (spTaskId) completeSpTask(spTaskId, note, name);
+      if (spTaskId) completeSpTask(spTaskId, note, name, projectId);
     });
   });
 }
@@ -602,6 +977,7 @@ export function disarmSpCompletion(taskId: string): void {
 export function fireSpCompletion(taskId: string): void {
   const send = armedCompletions.get(taskId);
   armedCompletions.delete(taskId);
+  asked.delete(taskId);
   if (spBanner()?.taskId === taskId) setSpBanner(null);
   send?.();
 }
@@ -703,7 +1079,10 @@ function readTodayChanges(isSetAside: (taskId: string) => boolean): TodayChanges
     if (!link || isHiddenAgentTaskId(task.id)) continue;
     // A closing task still counts for its group: it is being finished.
     const aside = !task.closingStatus && isSetAside(task.id);
-    if (link.groupTaskId) {
+    if (link.isPlannedBlock) {
+      // The user planned the block for today; what is in use here doesn't change that.
+      continue;
+    } else if (link.groupTaskId) {
       // A grouped task has no day of its own; its group stands for it.
       (aside ? maybeIdle : inUse).add(link.groupTaskId);
     } else if (aside && link.offToday === undefined) {

@@ -45,6 +45,8 @@ export interface TaskAuthorityInput {
   coordinatorMessagesHeld?: boolean;
   agentCommand: string;
   agentArgs: string[];
+  /** `skip_permissions_args` of the agent definition; absent when it names none. */
+  agentSkipArgs?: string[];
   agentEnvFile?: string;
   dockerMode?: boolean;
   dockerImage?: string;
@@ -58,8 +60,10 @@ export interface ProjectDelegationPolicy {
   projectName: string;
   allowPeerAccess: boolean;
   /**
-   * Project chat's create_task leaves a proposal for the user to start instead
-   * of a task. On unless `false`, so a push that leaves it out fails safe.
+   * A task Project chat creates without the user asking for it waits as a proposal
+   * card, as one in another project or past its open-task cap always does. Whether the
+   * user asked is up to the renderer, which knows Project chat's last message. On
+   * unless `false`, so a push that leaves it out fails safe.
    */
   confirmTasks?: boolean;
   /**
@@ -80,11 +84,15 @@ export interface DelegationSnapshot {
 export interface IndependentTaskRequest {
   creatorTaskId: string;
   name: string;
-  prompt: string;
+  /** Absent when Project chat only names a proposal still waiting, to start it as it is. */
+  prompt?: string;
   /** Another project the user allowed the task in; absent for the creator's own project. */
   projectId?: string;
   /** A card title on the project's KANBAN.md to link the task to, as starting it there would. */
   card?: string;
+  /** Asked for by the user through Project chat, unchecked; empty for the agent's own. */
+  model?: string;
+  effort?: string;
   /** The agent's request ID: the renderer still knows a request Project chat proposed. */
   requestId: string;
   /** Pass to `assertIndependentLaunch` right before the agent starts. */
@@ -92,14 +100,14 @@ export interface IndependentTaskRequest {
 }
 
 /**
- * The renderer's answer to an independent task request: the task it started or, for a
- * request Project chat proposed before a restart made the main process forget it, where
- * that proposal stands, which the main process parses.
+ * The renderer's answer to an independent task request: the task it started or, where
+ * Project chat's request waits as a proposal for the user or in line for a free place,
+ * where it stands, which the main process parses.
  */
 export type IndependentTaskResult = { taskId: string } | { proposal: unknown };
 
 /**
- * Project chat's create_task while the user confirms tasks first: the renderer keeps it
+ * A create_task call of Project chat that only the user can start: the renderer keeps it
  * as a proposal card on Project chat's task, and a repeated request finds the same card.
  */
 export type TaskProposalRequest =
@@ -108,26 +116,47 @@ export type TaskProposalRequest =
       creatorTaskId: string;
       requestId: string;
       name: string;
-      prompt: string;
+      /** As on IndependentTaskRequest: absent, it can only be about a card still waiting. */
+      prompt?: string;
       card?: string;
       /** Another project the task starts in; absent for Project chat's own project. */
       projectId?: string;
+      /** As on IndependentTaskRequest. */
+      model?: string;
+      effort?: string;
     }
-  /** The proposals still waiting, for list_created_tasks. */
+  /** The tasks that have not started, for list_created_tasks. */
   | { action: 'list'; creatorTaskId: string };
 
-/** Where a proposal stands. The user's answer, started or dismissed, is final. */
+/**
+ * What a task that has not started waits for: the user, who starts its card, or a free
+ * place, as `queued`, while as many tasks as Project chat may keep open already are.
+ */
+export type WaitingTaskStatus = 'awaiting_approval' | 'queued';
+
+/** Where a proposal stands. Once started or dismissed, that is final. */
 export type TaskProposalResult =
-  | { status: 'awaiting_approval'; proposalId: string }
+  | {
+      status: WaitingTaskStatus;
+      proposalId: string;
+      /** The model and effort it starts with; absent for the agent's own. */
+      model?: string;
+      effort?: string;
+      /** What it was to do before this request: another task's work, perhaps, under its name. */
+      replacedPrompt?: string;
+    }
   | { status: 'started'; proposalId: string; taskId?: string }
   | { status: 'dismissed'; proposalId: string };
 
-/** A proposal still waiting for the user, as list_created_tasks shows it. */
+/** A task Project chat asked for that has not started, as list_created_tasks shows it. */
 export interface WaitingTaskProposal {
   proposalId: string;
   name: string;
-  /** The other project's name, for a task proposed to start there. */
+  state: WaitingTaskStatus;
+  /** The other project's name, for a task that starts there. */
   project?: string;
+  /** Why it could not start when its turn came; it stays in line until the user acts. */
+  startError?: string;
 }
 
 /** An agent's request to bring an existing worktree of its project back as a top-level
@@ -152,6 +181,7 @@ export interface DelegateAssignment {
   baseOnParent?: boolean;
   agentCommand?: string;
   agentArgs?: string[];
+  agentSkipArgs?: string[];
   agentEnvFile?: string;
   propagateSkipPermissions?: boolean;
 }
@@ -183,6 +213,11 @@ export interface PeerMessage {
   origin?: 'user';
   sender: PeerSession;
   recipient: PeerSession;
+  /**
+   * The recipient is a Chat view session. The renderer does not know it, so main alone
+   * delivers the message and says in `reason` why it waits.
+   */
+  toChat?: boolean;
   prompt: string;
   createdAt: string;
   state: 'waiting' | 'delivered' | 'handled' | 'closed';

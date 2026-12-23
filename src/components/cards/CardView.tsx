@@ -61,6 +61,8 @@ function MetaText(props: { card: CardDefinition; reading: CardReading; now: numb
 
 interface RunState {
   running?: boolean;
+  /** Running, but its check still waits for a slot; a card without a check never queues. */
+  queued?: boolean;
   error?: string;
   changed?: boolean;
 }
@@ -89,9 +91,12 @@ function RunMeta(props: { run: RunState; label: string; fallback: JSX.Element })
     <Show
       when={!run().running}
       fallback={
-        <span>
-          <span class="status-glyph-spinner card-spinner" aria-hidden="true" /> {props.label}
-        </span>
+        // No spinner while queued: nothing is working yet.
+        <Show when={!run().queued} fallback="queued">
+          <span>
+            <span class="status-glyph-spinner card-spinner" aria-hidden="true" /> {props.label}
+          </span>
+        </Show>
       }
     >
       {/* The message itself waits in the body (`RunError`): cut off here it could not be read. */}

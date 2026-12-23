@@ -1,6 +1,6 @@
-import { createSignal, Show } from 'solid-js';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
+import { ReviewCommentText } from './ReviewCommentText';
 import type { ReviewAnnotation } from './review-types';
 
 interface ReviewCommentCardProps {
@@ -21,29 +21,9 @@ export function ReviewCommentCard(props: ReviewCommentCardProps) {
       : `lines ${props.annotation.startLine}\u2013${props.annotation.endLine}`;
   };
 
-  const [editing, setEditing] = createSignal(false);
-  const [editText, setEditText] = createSignal('');
-
-  function startEdit() {
-    setEditText(props.annotation.comment);
-    setEditing(true);
-  }
-
-  function saveEdit() {
-    if (!editing()) return;
-    const trimmed = editText().trim();
-    if (trimmed && trimmed !== props.annotation.comment) {
-      props.onUpdate?.(trimmed);
-    }
-    setEditing(false);
-  }
-
-  function cancelEdit() {
-    setEditing(false);
-  }
-
   return (
     <div
+      class="diff-note"
       style={{
         margin: '4px 40px 4px 80px',
         'max-width': '560px',
@@ -88,57 +68,13 @@ export function ReviewCommentCard(props: ReviewCommentCardProps) {
         </button>
       </div>
 
-      {/* Comment text */}
-      <Show
-        when={!editing()}
-        fallback={
-          <input
-            ref={(el) => requestAnimationFrame(() => el.focus())}
-            type="text"
-            value={editText()}
-            onInput={(e) => setEditText(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.isComposing) return;
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                saveEdit();
-              }
-              if (e.key === 'Escape') {
-                // Handled here: the viewer's dialog closes on an Escape nobody took.
-                e.preventDefault();
-                cancelEdit();
-              }
-            }}
-            onBlur={saveEdit}
-            style={{
-              width: '100%',
-              background: theme.bgInput,
-              border: `1px solid ${theme.borderSubtle}`,
-              'border-radius': 'var(--radius-xs)',
-              color: theme.fg,
-              'font-size': sf(13),
-              'font-family': 'var(--font-ui)',
-              padding: '4px 8px',
-              'margin-top': '4px',
-              outline: 'none',
-              'box-sizing': 'border-box',
-            }}
-          />
-        }
-      >
-        <div
-          onClick={() => props.onUpdate && startEdit()}
-          style={{
-            color: theme.fg,
-            'white-space': 'pre-wrap',
-            'font-size': sf(13),
-            'margin-top': '4px',
-            cursor: props.onUpdate ? 'text' : 'default',
-          }}
-        >
-          {props.annotation.comment}
-        </div>
-      </Show>
+      <ReviewCommentText
+        id={props.annotation.id}
+        place="diff"
+        comment={props.annotation.comment}
+        fontSize={13}
+        onUpdate={props.onUpdate}
+      />
     </div>
   );
 }

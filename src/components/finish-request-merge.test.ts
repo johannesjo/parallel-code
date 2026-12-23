@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
-import type { PullRequestDetails } from '../ipc/types';
+import type { MergeTargetChanges, PullRequestDetails } from '../ipc/types';
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -44,6 +44,7 @@ const { mergeFinishRequest } = await import('./finish-request-merge');
 const SHA = 'abc1234def5678';
 const PR_URL = 'https://github.com/acme/app/pull/7';
 let headSha = SHA;
+let target: MergeTargetChanges | undefined;
 
 const pr = (over: Partial<PullRequestDetails> = {}): PullRequestDetails => ({
   number: 7,
@@ -58,6 +59,7 @@ const pr = (over: Partial<PullRequestDetails> = {}): PullRequestDetails => ({
   headRefOid: SHA,
   mergeMethods: ['squash'],
   authoredByViewer: true,
+  createdAt: null,
   ...over,
 });
 
@@ -72,6 +74,7 @@ const request = (userApproved = false) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   headSha = SHA;
+  target = undefined;
   setStore({
     projects: [{ id: 'p1', name: 'App', path: '/repo', color: 'red' }],
     tasks: {
@@ -91,7 +94,9 @@ beforeEach(() => {
   mocks.invoke.mockImplementation(async (channel: string) =>
     channel === IPC.GetChangeScan
       ? { headSha, dirty: false, files: [{ path: 'a.ts' }], flags: [] }
-      : undefined,
+      : channel === IPC.CheckMergeStatus
+        ? { main_ahead_count: 0, conflicting_files: [], target_uncommitted: target }
+        : undefined,
   );
   mocks.searchTaskPrs.mockResolvedValue('done');
   mocks.mergeTask.mockResolvedValue(undefined);
@@ -109,9 +114,56 @@ describe('mergeFinishRequest locally', () => {
     expect(finishRequest('t1')).toBeUndefined();
   });
 
+  it('stops on edits in the main checkout, naming them, until the user sets them aside', async () => {
+    target = { path: '/repo', files: ['notes.txt', 'b.txt'], overlap: [] };
+    await mergeFinishRequest('t1');
+    expect(mocks.invoke).toHaveBeenCalledWith(IPC.CheckMergeStatus, {
+      worktreePath: '/repo/.worktrees/task/t1',
+      baseBranch: 'main',
+      projectRoot: '/repo',
+    });
+    expect(mocks.mergeTask).not.toHaveBeenCalled();
+    expect(finishRuntime('t1')).toEqual({
+      note: '/repo has uncommitted changes in 2 files: notes.txt, b.txt. This merge does not touch them: merging sets them aside and puts them back afterwards.',
+      failed: true,
+      target,
+    });
+    await mergeFinishRequest('t1', { setAside: true });
+    expect(mocks.mergeTask).toHaveBeenCalledWith('t1', { cleanup: true, allowDirtyTarget: true });
+    expect(finishRequest('t1')).toBeUndefined();
+  });
+
+  it('checks the main checkout before the last look at the branch, not between it and the merge', async () => {
+    await mergeFinishRequest('t1');
+    const channels = mocks.invoke.mock.calls.map(([channel]) => channel);
+    expect(channels.indexOf(IPC.CheckMergeStatus)).toBeGreaterThanOrEqual(0);
+    expect(channels.indexOf(IPC.CheckMergeStatus)).toBeLessThan(
+      channels.indexOf(IPC.GetChangeScan),
+    );
+    expect(channels.filter((c) => c === IPC.CheckMergeStatus)).toHaveLength(1);
+  });
+
+  it('never sets aside edits the merge touches, though the user asked for others', async () => {
+    target = { path: '/repo', files: ['a.ts', 'b.txt'], overlap: ['a.ts'] };
+    await mergeFinishRequest('t1', { setAside: true });
+    expect(mocks.mergeTask).not.toHaveBeenCalled();
+    expect(finishRuntime('t1').note).toBe(
+      'Uncommitted changes in /repo touch files this merge changes: a.ts. Commit or stash them first.',
+    );
+  });
+
+  it('stops an automatic merge on edits in the main checkout and takes back the approval', async () => {
+    setStore('tasks', 't1', 'finishRequest', request(true));
+    target = { path: '/repo', files: ['notes.txt'], overlap: [] };
+    await mergeFinishRequest('t1', { unattended: true });
+    expect(mocks.mergeTask).not.toHaveBeenCalled();
+    expect(finishRuntime('t1').note).toMatch(/^Automatic merge stopped: \/repo has uncommitted/);
+    expect(finishRequest('t1')?.userApproved).toBe(false);
+  });
+
   it('keeps the task open when the project does not close tasks on merge', async () => {
     setStore('projects', 0, 'closeTaskOnMerge', false);
-    await mergeFinishRequest('t1', true);
+    await mergeFinishRequest('t1', { unattended: true });
     expect(mocks.mergeTask).toHaveBeenCalledWith('t1', {
       cleanup: false,
       allowDirtyTarget: false,
@@ -131,10 +183,12 @@ describe('mergeFinishRequest locally', () => {
     setStore('tasks', 't1', 'finishRequest', { ...request(), closes: [12, 13] });
     await mergeFinishRequest('t1');
     expect(finishRuntime('t1')).toEqual({});
-    expect(mocks.showNotification).toHaveBeenCalledWith(
-      'Merged Thing. Close by hand: #12, #13',
-      expect.anything(),
+    // With the merge's own notice, as a second one would take its place.
+    expect(mocks.mergeTask).toHaveBeenCalledWith(
+      't1',
+      expect.objectContaining({ note: 'Close by hand: #12, #13.' }),
     );
+    expect(mocks.showNotification).not.toHaveBeenCalled();
   });
 
   it('merges nothing after a new commit, and says why on the card', async () => {
@@ -175,6 +229,29 @@ describe('mergeFinishRequest through a pull request', () => {
     expect(store.pendingAction).toBeNull();
   });
 
+  it('takes the task off Project chat’s finished tasks once the PR merged, before closing it', async () => {
+    const turn = { at: 5, result: 'Retries back off now.' };
+    setStore('tasks', 't1', 'finishedTurn', turn);
+    mocks.getPullRequestDetails.mockResolvedValue(pr());
+    mocks.closeIfMergedClean.mockImplementation(async () => {
+      expect(store.tasks.t1?.finishedTurn).toEqual({ ...turn, hidden: true });
+      expect(finishRuntime('t1').merging).toBeUndefined();
+      return false;
+    });
+    await mergeFinishRequest('t1');
+    expect(mocks.closeIfMergedClean).toHaveBeenCalled();
+    // Stays open with leftovers, which the task's panel asks about.
+    expect(store.pendingAction).toEqual({ type: 'close', taskId: 't1' });
+  });
+
+  it('keeps a task GitHub only queued among the finished ones', async () => {
+    setStore('tasks', 't1', 'finishedTurn', { at: 5 });
+    mocks.getPullRequestDetails.mockResolvedValue(pr());
+    mocks.mergePullRequestForTask.mockResolvedValue(false);
+    await mergeFinishRequest('t1');
+    expect(store.tasks.t1?.finishedTurn).toEqual({ at: 5 });
+  });
+
   it('refuses a PR at another commit than the one requested', async () => {
     mocks.getPullRequestDetails.mockResolvedValue(pr({ headRefOid: 'fff9999eee8888' }));
     await mergeFinishRequest('t1');
@@ -185,7 +262,7 @@ describe('mergeFinishRequest through a pull request', () => {
   it('never merges locally by itself after the pull request was closed', async () => {
     setStore('tasks', 't1', 'finishRequest', request(true));
     mocks.getPullRequestDetails.mockResolvedValue(pr({ state: 'CLOSED' }));
-    await mergeFinishRequest('t1', true);
+    await mergeFinishRequest('t1', { unattended: true });
     expect(mocks.mergeTask).not.toHaveBeenCalled();
     expect(finishRuntime('t1').note).toBe(
       'Automatic merge stopped: PR #7 was closed; merging locally needs your click.',
@@ -196,7 +273,7 @@ describe('mergeFinishRequest through a pull request', () => {
     setStore('tasks', 't1', 'finishRequest', request(true));
     mocks.getPullRequestDetails.mockResolvedValue(pr());
     mocks.mergePullRequestForTask.mockResolvedValue(false);
-    await mergeFinishRequest('t1', true);
+    await mergeFinishRequest('t1', { unattended: true });
     expect(finishRuntime('t1')).toEqual({
       note: 'GitHub accepted the merge but has not merged it yet.',
     });
@@ -215,6 +292,16 @@ it('never merges locally past a pull request opened since the last probe', async
   expect(mocks.mergePullRequestForTask).not.toHaveBeenCalled();
 });
 
+it.each(['failed', 'logged-out'])(
+  'never merges locally while GitHub cannot say whether there is a pull request: %s',
+  async (search) => {
+    mocks.searchTaskPrs.mockResolvedValue(search);
+    await mergeFinishRequest('t1');
+    expect(mocks.mergeTask).not.toHaveBeenCalled();
+    expect(finishRuntime('t1').note).toContain('GitHub could not be asked');
+  },
+);
+
 it('never merges a pull request found only now, before the card waited for its checks', async () => {
   mocks.searchTaskPrs.mockImplementation(async () => {
     setStore('tasks', 't1', 'prUrl', PR_URL);
@@ -224,5 +311,5 @@ it('never merges a pull request found only now, before the card waited for its c
   await mergeFinishRequest('t1');
   expect(mocks.mergePullRequestForTask).not.toHaveBeenCalled();
   expect(mocks.mergeTask).not.toHaveBeenCalled();
-  expect(finishRuntime('t1').note).toBe('PR #7 was opened since; Merge waits for its checks.');
+  expect(finishRuntime('t1').note).toBe('PR #7 was opened since; Merge PR waits for its checks.');
 });

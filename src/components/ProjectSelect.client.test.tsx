@@ -32,6 +32,26 @@ describe('ProjectSelect', () => {
     );
   });
 
+  it('names itself, unless a visible label points at it', () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    disposers.push(
+      render(
+        () => (
+          <>
+            <ProjectSelect value={null} onChange={() => undefined} />
+            <ProjectSelect id="labelled" value={null} onChange={() => undefined} />
+          </>
+        ),
+        container,
+      ),
+    );
+
+    const [unlabelled, labelled] = container.querySelectorAll('select');
+    expect(unlabelled.getAttribute('aria-label')).toBe('Project');
+    expect(labelled.hasAttribute('aria-label')).toBe(false);
+  });
+
   it('lists projects alphabetically by name', () => {
     setStore('projects', [
       { id: 'zulu', name: 'Zulu', path: '/zulu', color: '' },

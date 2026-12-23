@@ -1,16 +1,15 @@
 import { openDocumentWorkspace } from '../documents/store';
-import { errMessage } from '../lib/log';
-import { openInEditor, revealItemInDir } from '../lib/shell';
 import { withoutViewTransition } from '../lib/viewTransition';
 import { withViewTransitionOffBoard } from '../store/project-pages';
 import { openGitHubIssues } from '../store/github';
 import { openKanban } from '../store/kanban';
 import { openLibrary } from '../store/library-page';
 import { openProjectChat } from '../store/project-chat';
-import { isDocumentProject } from '../store/projects';
-import { isProjectMissing, showNotification, startProjectTask, store } from '../store/store';
+import { isDocumentProject, setProjectFavorite } from '../store/projects';
+import { isProjectMissing, startProjectTask, store } from '../store/store';
 import type { Project } from '../store/types';
-import { ContextMenu, type MoreMenuItem } from './chat/MoreMenu';
+import { ContextMenu, menuSections, type MoreMenuItem } from './chat/MoreMenu';
+import { openProjectFolder } from './open-folder';
 import {
   BookmarkIcon,
   ClockIcon,
@@ -23,50 +22,46 @@ import {
   PlanIcon,
   PlusIcon,
   SparkleIcon,
+  StarIcon,
   TrashIcon,
 } from './icons';
+
 /** Dialogs the menu opens; whoever renders the menu owns them. */
 export interface ProjectMenuDialogs {
   editSettings: (project: Project) => void;
   remove: (projectId: string) => void;
 }
 
-function openFolder(path: string): void {
-  const action = store.editorCommand
-    ? openInEditor(store.editorCommand, path)
-    : revealItemInDir(path);
-  action.catch((err) => showNotification(`Could not open project folder: ${errMessage(err)}`));
-}
-
-/** Views that need the project's folder; a missing folder only offers settings and removal. */
-function viewItems(project: Project): MoreMenuItem[] {
-  if (isDocumentProject(project))
-    return [
-      {
-        label: 'Open workspace',
-        icon: <DocumentIcon size={14} />,
-        run: () => void openDocumentWorkspace(project.id),
-      },
-    ];
+/** What starts work in the project or shows it as a whole. */
+function startItems(project: Project): MoreMenuItem[] {
   return [
     {
       label: 'Project page',
+      keywords: 'threads context overview',
       icon: <InfoIcon size={14} />,
       run: () => openLibrary(project.id, 'threads'),
     },
     {
       label: 'New task',
+      keywords: 'create add start agent worktree',
       icon: <PlusIcon size={14} />,
       run: () => withViewTransitionOffBoard(() => startProjectTask(project.id)),
     },
+  ];
+}
+
+function viewItems(project: Project): MoreMenuItem[] {
+  return [
     {
       label: 'Plan',
+      keywords: 'board kanban cards',
       icon: <PlanIcon size={14} />,
       // Opens the board at once, as switchWorkspaceView does.
       run: () => withoutViewTransition(() => openKanban(project.id)),
     },
     {
       label: 'Project chat',
+      action: 'toggleProjectChat',
       icon: <SparkleIcon size={14} />,
       title: "The project's agent: plans on the board, starts tasks and follows up on them",
       // Opens Plan at once too, as switchWorkspaceView does the board.
@@ -74,51 +69,97 @@ function viewItems(project: Project): MoreMenuItem[] {
     },
     {
       label: 'GitHub issues',
+      action: 'toggleGitHubIssues',
       icon: <GitHubIcon size={14} />,
       run: () => openGitHubIssues(project.id),
     },
     {
       label: 'History',
+      keywords: 'finished merged tasks',
       icon: <HistoryIcon size={14} />,
       run: () => openLibrary(project.id),
     },
     {
       label: 'Memory',
+      keywords: 'notes',
       icon: <BookmarkIcon size={14} />,
       run: () => openLibrary(project.id, 'memory'),
     },
     {
       label: 'Schedules',
+      keywords: 'recurring cron',
       icon: <ClockIcon size={14} />,
       run: () => openLibrary(project.id, 'schedules'),
-    },
-    {
-      label: store.editorCommand ? 'Open in editor' : 'Show in file manager',
-      icon: <FolderIcon size={14} />,
-      run: () => openFolder(project.path),
     },
   ];
 }
 
-/** What a project's menu offers: right-click on its sidebar row, or a click when its folder is missing. */
+function favoriteItem(project: Project): MoreMenuItem {
+  return {
+    label: project.favorite ? 'Remove from favorites' : 'Add to favorites',
+    keywords: 'star pin favourite',
+    icon: <StarIcon size={14} />,
+    title: 'Favorites come first in Projects, and their chats in the command palette',
+    run: () => {
+      const focused = document.activeElement;
+      setProjectFavorite(project.id, !project.favorite);
+      // The sidebar moves the project's row, and a moved element loses the focus
+      // the closing menu has just given back to it.
+      if (focused instanceof HTMLElement) focused.focus();
+    },
+  };
+}
+
+function openItem(project: Project): MoreMenuItem {
+  return isDocumentProject(project)
+    ? {
+        label: 'Open workspace',
+        icon: <DocumentIcon size={14} />,
+        run: () => void openDocumentWorkspace(project.id),
+      }
+    : {
+        label: store.editorCommand ? 'Open in editor' : 'Show in file manager',
+        keywords: 'open folder',
+        icon: <FolderIcon size={14} />,
+        run: () => openProjectFolder(project.path),
+      };
+}
+
+/**
+ * What a project's menu offers: right-click on its sidebar row, or a click when its folder is
+ * missing, which leaves only settings and removal.
+ */
 export function projectMenuItems(
   project: Project,
   folderMissing: boolean,
   dialogs: ProjectMenuDialogs,
 ): MoreMenuItem[] {
-  return [
-    ...(folderMissing ? [] : viewItems(project)),
-    {
-      label: 'Settings…',
-      icon: <PencilIcon size={14} />,
-      run: () => dialogs.editSettings(project),
-    },
-    {
-      label: 'Remove project…',
-      icon: <TrashIcon size={14} />,
-      run: () => dialogs.remove(project.id),
-    },
-  ];
+  return menuSections(
+    ...(folderMissing || isDocumentProject(project)
+      ? []
+      : [startItems(project), viewItems(project)]),
+    [
+      ...(folderMissing ? [] : [openItem(project)]),
+      // A favorite can be taken out even while its folder is missing.
+      ...(isDocumentProject(project) || (folderMissing && !project.favorite)
+        ? []
+        : [favoriteItem(project)]),
+      {
+        label: 'Settings…',
+        keywords: 'edit',
+        icon: <PencilIcon size={14} />,
+        run: () => dialogs.editSettings(project),
+      },
+    ],
+    [
+      {
+        label: 'Remove project…',
+        keywords: 'delete',
+        icon: <TrashIcon size={14} />,
+        run: () => dialogs.remove(project.id),
+      },
+    ],
+  );
 }
 
 /** A project's menu opened at a point; shared by the sidebar rows and the task header chip. */

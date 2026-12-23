@@ -2,8 +2,8 @@ import { isHiddenAgentTaskId } from '../documents/task-id';
 import { store } from '../store/core';
 import { isTaskBackgrounded } from '../store/background-tasks';
 import { isPrBabysat } from '../store/pr-babysit';
-import { getPrChecks, getTaskExtraPrs, pullRequestsLane } from '../store/pr-checks-state';
-import { awaitsOpenPr, taskPrsChecks } from '../store/task-prs';
+import { pullRequestsLane } from '../store/pr-checks-state';
+import { awaitsOpenPr, hasOwnPrs, taskPrsChecks } from '../store/task-prs';
 import { isTaskReadyToMergeLocally } from '../store/local-merge';
 import { getProject } from '../store/projects';
 import { sortByProjectGroup } from '../store/sidebar-order';
@@ -11,7 +11,12 @@ import { matchesTaskProjectFilter } from '../store/task-project-filter';
 import { taskWrapUp } from '../store/task-wrap-up';
 import { getTaskOpenQuestion, worktreeDiffersFromPr } from '../store/taskStatus';
 import type { Task } from '../store/types';
-import { cardTaskState, finishCheckLabel, type CardTaskState } from './board/task-state';
+import {
+  cardTaskState,
+  finishCheck,
+  type CardTaskState,
+  type FinishCheck,
+} from './board/task-state';
 import { holdWorking } from './task-board-hold';
 
 export type BoardLaneId = 'needs' | 'working' | 'stopped' | 'pr' | 'ready' | 'done' | 'snoozed';
@@ -48,19 +53,19 @@ export function boardTaskState(task: Task): CardTaskState {
   return holdWorking(task.id, cardTaskState(task));
 }
 
-/** The Finish check the card names, while no agent works or asks; '' otherwise.
+/** The Finish check the card names, while no agent works or asks; undefined otherwise.
  *  A closing task's checks end with it, so they are no work in progress. */
-export function boardCheckLabel(task: Task): string {
-  if (task.closingStatus) return '';
+export function boardCheck(task: Task): FinishCheck | undefined {
+  if (task.closingStatus) return undefined;
   const state = boardTaskState(task);
-  if (state === 'active' || state === 'needs_input' || state === 'error') return '';
-  return finishCheckLabel(task);
+  if (state === 'active' || state === 'needs_input' || state === 'error') return undefined;
+  return finishCheck(task);
 }
 
 /** Whether a task, or a subtask under it, is at work: an agent or a Finish check runs. */
 function isFamilyWorking(task: Task, seen: Set<string>): boolean {
   if (task.closingStatus) return false;
-  if (boardTaskState(task) === 'active' || boardCheckLabel(task) !== '') return true;
+  if (boardTaskState(task) === 'active' || boardCheck(task)) return true;
   return workingSubtaskCount(task, seen) > 0;
 }
 
@@ -86,7 +91,7 @@ export function subtaskWaitLabel(task: Task): string {
   if (task.closingStatus) return '';
   const state = boardTaskState(task);
   if (state !== 'idle' && state !== 'ready') return '';
-  if (boardCheckLabel(task) !== '') return '';
+  if (boardCheck(task)) return '';
   const count = workingSubtaskCount(task);
   if (count === 0) return '';
   return `Waiting on ${count} subtask${count === 1 ? '' : 's'}`;
@@ -124,7 +129,7 @@ function liveLaneOf(task: Task): BoardLaneId {
   if (state === 'needs_input' || state === 'error') return 'needs';
   // A review or check started from Finish is still work in progress: the
   // task needs you again once it has a result.
-  const checking = boardCheckLabel(task) !== '';
+  const checking = boardCheck(task) !== undefined;
   // A subtask that signalled done with a PR open waits on that PR, so the PR
   // checks below decide.
   const babysat = isPrBabysat(task.id);
@@ -135,9 +140,7 @@ function liveLaneOf(task: Task): BoardLaneId {
   if (state === 'active' || checking || subtaskWaitLabel(task)) return 'working';
   // Additional PRs count too, e.g. one in a nested repository with none in the task's own.
   const checks = taskPrsChecks(task);
-  // A source link alone may point to the PR this task reviews on a separate branch.
-  const sourceIsTaskBranch = getPrChecks(task.id)?.headRefName === task.branchName;
-  if (checks.length && (task.prUrl || sourceIsTaskBranch || getTaskExtraPrs(task.id).length)) {
+  if (checks.length && hasOwnPrs(task)) {
     const wrap = taskWrapUp(task);
     if (wrap.done) return 'done';
     // Merged with something left over: nothing waits on GitHub any more, only on

@@ -4,8 +4,9 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  /* Inside the terminal cell now, so a small tile keeps at least half for the terminal. */
-  max-height: min(30vh, 50%);
+  /* Inside the terminal cell now, so a small tile keeps at least half for the terminal.
+     A chat holds the cards in a box of their own, so it sets what half the cell is. */
+  max-height: min(30vh, var(--card-section-cap, 50%));
   overflow: auto;
   padding: 6px 12px;
   border-top: 1px solid var(--border);
@@ -105,34 +106,73 @@
   font-weight: 600;
 }
 
-/* Fits "Merge when ready" with room for wider system fonts, so the Finish card's
-   buttons stay put when the label turns into Merge, Merging… or Open Finish. */
+/* Fits "Merge PR when ready", so the Finish card's buttons stay put when the
+   label turns into Merge PR, Merging… or Open Finish. */
 .task-suggestion-actions .finish-request-primary {
-  min-width: 11.5em;
+  min-width: 13em;
 }
 
-/* The finish card puts what is asked beside its buttons while the column has
-   room, so a routine request is two lines, not four. The buttons wrap below
-   the text in a narrow column, and stay at the top when a note is added. */
-.finish-request {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 6px 16px;
+/* In a wide column the finish card's buttons sit beside its status, and a note or
+   details below take the full width, so a failed merge is not squeezed beside them.
+   A narrower column stacks all three. */
+.finish-requests {
+  container-type: inline-size;
 }
-.finish-request-text {
-  flex: 1 1 260px;
-  min-width: 0;
+.finish-request {
+  display: grid;
+  gap: 2px 16px;
 }
 .finish-request-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 8px;
+  min-width: 0;
+}
+/* Outranks `.task-suggestion button`, so the PR badge keeps its size from the board.
+   Centred, since its baseline would be the icon's. */
+.finish-request .finish-request-head .task-board-link {
+  flex-shrink: 0;
+  align-self: center;
+  font-size: 11px;
+}
+.finish-request-details {
+  min-width: 0;
 }
 .finish-request > .task-suggestion-actions {
-  margin-top: 0;
+  margin-top: 4px;
 }
+/* Fits a conflicted request's four buttons in one row, with room left for its
+   status, which names the conflicting files. */
+@container (min-width: 840px) {
+  .finish-request {
+    grid-template-columns: minmax(220px, 1fr) auto;
+  }
+  .finish-request-head {
+    align-self: center;
+  }
+  .finish-request-details {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .finish-request > .task-suggestion-actions {
+    align-self: start;
+    margin-top: 0;
+  }
+}
+
+.finish-request-spinner {
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+
+/* How long it runs is detail beside what runs. */
+.finish-request-age {
+  color: var(--fg-subtle);
+  font-size: 11px;
+  font-weight: 400;
+}
+
 /* Conflicts block the merge: the one urgent line on the card. */
 .task-suggestion .finish-request-conflict {
   color: var(--error);
@@ -144,7 +184,7 @@
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  margin-top: 6px;
+  margin: 6px 0;
   padding: 6px 8px;
   border: 1px solid color-mix(in srgb, var(--error) 30%, transparent);
   border-radius: var(--radius-sm);

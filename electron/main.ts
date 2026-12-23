@@ -3,7 +3,7 @@ import { app, autoUpdater, BrowserWindow, Menu, ipcMain, screen, session, shell 
 import { buildMenuTemplate } from './menu-template.js';
 import { restoreWindow } from './window-restore.js';
 import { optInToHangStacks, watchWindowHealth } from './window-health.js';
-import { initialWindowBounds } from './window-bounds.js';
+import { initialWindowBounds, MIN_WINDOW_SIZE } from './window-bounds.js';
 import { windowChromeOptions } from './window-chrome.js';
 import path from 'path';
 import fs from 'fs';
@@ -25,7 +25,9 @@ import { removeAllCanvasConfigs } from './mcp/canvas-config.js';
 import { stopAllPlanWatchers } from './ipc/plans.js';
 import { stopAllDocumentWork } from './documents/register.js';
 import { stopVoice } from './voice/register.js';
+import { registerKeepAwakeHandlers, stopKeepAwake } from './keep-awake/register.js';
 import { verificationRunner } from './ipc/verify.js';
+import { scheduleCheckRunner } from './ipc/schedule-check.js';
 import { IPC } from './ipc/channels.js';
 import { gateIpcHandlersOn, resolveLoginShellEnv } from './login-env.js';
 import {
@@ -149,6 +151,8 @@ function createWindow() {
   );
   mainWindow = new BrowserWindow({
     ...initial.bounds,
+    minWidth: MIN_WINDOW_SIZE.width,
+    minHeight: MIN_WINDOW_SIZE.height,
     icon: getIconPath(),
     ...windowChromeOptions(process.platform),
     resizable: true,
@@ -178,6 +182,7 @@ function createWindow() {
   installIpcTracing(ipcMain);
   gateIpcHandlersOn(ipcMain, loginEnvReady);
   registerAllHandlers(mainWindow);
+  registerKeepAwakeHandlers();
   registerBrowserHandlers(mainWindow);
   // The renderer picks up the maximized state on mount (syncWindowMaximized);
   // this resize event fires before it is listening.
@@ -365,12 +370,14 @@ app.on('will-quit', () => {
   removeAllCanvasConfigs();
   // Detached process groups would outlive Electron otherwise.
   verificationRunner.cancelAll();
+  scheduleCheckRunner.cancelAll();
   cancelAllConsults();
   stopAllTaskScreens();
   stopAgentHookRuntime();
   stopAllPlanWatchers();
   stopAllDocumentWork();
   stopVoice();
+  stopKeepAwake();
 });
 
 // "Keep them alive in the background" hides the window; without this the dock

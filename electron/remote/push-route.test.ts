@@ -1,5 +1,5 @@
 import { createECDH, randomBytes } from 'crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import http from 'http';
@@ -196,4 +196,29 @@ it('serves the stable worker URL with revalidation', async () => {
   const response = await fetch(`http://127.0.0.1:${server.port}/sw.js`);
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('no-cache');
+});
+
+it('drops only the revoked phone’s subscription', async () => {
+  const revoked = await pair(true);
+  const kept = await pair(true);
+  const otherSubscription = {
+    ...subscription,
+    endpoint: 'https://fcm.googleapis.com/fcm/send/other',
+  };
+  await request('PUT', revoked, subscription);
+  await request('PUT', kept, otherSubscription);
+  expect(server.revokePairedDevice(server.listPairedDevices()[0].id)).toBe(true);
+  expect(readFileSync(join(directory, 'phone-push.json'), 'utf8')).not.toContain(
+    subscription.endpoint,
+  );
+  updateAttention('needs_input');
+  await vi.waitFor(() => expect(webPush.sendNotification).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(webPush.sendNotification).mock.calls[0][0]).toMatchObject({
+    endpoint: otherSubscription.endpoint,
+  });
+  await server.stop();
+  await start();
+  expect(await (await request('GET', kept)).json()).toMatchObject({
+    endpoint: otherSubscription.endpoint,
+  });
 });

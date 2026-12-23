@@ -124,6 +124,30 @@ describe('ReadinessSection', () => {
     expect(cancelTaskVerification).toHaveBeenCalledWith('task');
   });
 
+  it('shows a queued check as queued, cancels it, and turns to running in place', () => {
+    const queued = run({ status: 'running', queued: true, finishedAt: null });
+    const [task, setTask] = createStore({
+      id: 'task',
+      projectId: 'project',
+      verificationRun: queued,
+    } as Task);
+    dispose = render(
+      () => (
+        <ReadinessSection task={task} headSha={HEAD} hasDetails>
+          <div data-testid="body" />
+        </ReadinessSection>
+      ),
+      document.body,
+    );
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('Verify queued');
+    expect(status()).not.toContain('started');
+    button('Cancel')?.click();
+    expect(cancelTaskVerification).toHaveBeenCalledWith('task');
+    setTask('verificationRun', 'queued', undefined);
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('Verify running');
+    expect(status()).toContain('started just now');
+  });
+
   it('offers no Run while a review check run runs verify itself', () => {
     mount({ evidence: { assembling: true, checks: [], scan: { flags: [] } } as never });
     expect(button('Run')).toBeUndefined();

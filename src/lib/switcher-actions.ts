@@ -9,45 +9,53 @@ export interface ActionContext {
   activeName: string | null;
   /** The active item is a real task with a worktree, not a terminal or hidden agent. */
   taskActive: boolean;
+  /** The active task still has a branch to finish. */
+  canFinish: boolean;
+  /** It has that, and no pull request yet. */
+  canCreatePr: boolean;
   documentOpen: boolean;
 }
 
 /** Which active item an action needs; it is hidden without one. A prompt is
  *  on a real task or in a document workspace, never in a plain terminal. */
-type Scope = 'item' | 'task' | 'prompt' | 'document';
+type Scope = 'item' | 'task' | 'finish' | 'pull-request' | 'prompt' | 'document';
 
 interface ActionInfo {
   keywords?: string;
   scope?: Scope;
 }
 
-// Words people search for that the descriptions don't contain. The scopes
-// mirror the guards in App.tsx's handlers, which do nothing without them.
+// Words people search for that the descriptions don't contain, such as an
+// action's earlier name. The scopes mirror the guards in App.tsx's handlers,
+// which do nothing without them, and what the task menu offers.
 export const ACTION_INFO: Record<string, ActionInfo> = {
   newTask: { keywords: 'create add start agent worktree' },
   addIdea: { keywords: 'later backlog todo note' },
-  createTerminal: { keywords: 'shell console' },
-  spawnShell: { keywords: 'terminal console', scope: 'task' },
-  finishTask: { keywords: 'merge push done complete land', scope: 'task' },
-  createPullRequest: { keywords: 'pr github open draft', scope: 'task' },
+  createTerminal: { keywords: 'create standalone shell console' },
+  spawnShell: { keywords: 'spawn shell console', scope: 'task' },
+  finishTask: { keywords: 'merge push done complete land', scope: 'finish' },
+  createPullRequest: { keywords: 'pr github open draft', scope: 'pull-request' },
   closeTask: { keywords: 'delete remove discard', scope: 'item' },
   secondOpinion: { keywords: 'review compare another agent', scope: 'task' },
   sendPrompt: { keywords: 'submit run', scope: 'prompt' },
-  switchDocument: { keywords: 'file open', scope: 'document' },
-  toggleSidebar: { keywords: 'hide show' },
-  toggleFocusMode: { keywords: 'zen maximize tiles layout' },
-  toggleBoardView: { keywords: 'kanban overview' },
-  toggleGitHubIssues: { keywords: 'github issues pull requests pr' },
-  toggleProjectChat: { keywords: 'coordinator plan planner agent kanban' },
-  openNextAttentionTask: { keywords: 'attention waiting blocked question' },
+  switchDocument: { keywords: 'file open workspace', scope: 'document' },
+  toggleSidebar: { keywords: 'toggle collapse side bar' },
+  toggleFocusMode: { keywords: 'toggle focus mode side-by-side view zen maximize layout' },
+  toggleBoardView: { keywords: 'toggle open close kanban overview' },
+  toggleGitHubIssues: { keywords: 'toggle open close current pull requests pr' },
+  toggleProjectChat: {
+    keywords: 'toggle open close current coordinator plan planner agent kanban',
+  },
+  openNextAttentionTask: { keywords: 'attention waiting blocked question stopped' },
   openPreviousTask: { keywords: 'back last recent return toggle' },
-  toggleHelp: { keywords: 'shortcuts keyboard keys' },
-  toggleSettings: { keywords: 'preferences options config' },
+  toggleHelp: { keywords: 'toggle open help dialog keys' },
+  toggleSettings: { keywords: 'toggle dialog preferences options config' },
+  showRecentMessages: { keywords: 'notices notifications errors failed missed history' },
   newThinkingTour: { keywords: 'thinking space explain' },
   zoomIn: { keywords: 'bigger larger font size' },
   zoomOut: { keywords: 'smaller font size' },
   resetZoom: { keywords: 'font size default' },
-  redrawTerminals: { keywords: 'refresh repaint glitch' },
+  redrawTerminals: { keywords: 'refresh repaint fix rendering glitches garbled' },
 };
 
 /**
@@ -97,6 +105,8 @@ function paletteWorthy(action: string): boolean {
 function inScope(scope: Scope | undefined, context: ActionContext): boolean {
   if (scope === 'item') return context.activeName !== null;
   if (scope === 'task') return context.taskActive;
+  if (scope === 'finish') return context.canFinish;
+  if (scope === 'pull-request') return context.canCreatePr;
   if (scope === 'prompt') return context.taskActive || context.documentOpen;
   if (scope === 'document') return context.documentOpen;
   return true;

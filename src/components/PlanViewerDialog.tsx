@@ -2,6 +2,7 @@ import { Show, For, batch, createSignal, createEffect, on, onCleanup } from 'sol
 import { Portal } from 'solid-js/web';
 import { Dialog } from './Dialog';
 import { createDialogScroll } from '../lib/dialog-scroll';
+import { useDialogHold } from '../lib/dialog-stack';
 import { ReviewProvider, useReview } from './ReviewProvider';
 import { ReviewCommentsButton, ReviewSidebarPanel } from './ReviewSidebarPanel';
 import { ReviewCommentCard } from './ReviewCommentCard';
@@ -127,6 +128,8 @@ function insertPlanReviewFlowSlot(anchor: HTMLElement): HTMLDivElement {
 
 function PlanViewerContent(props: PlanViewerContentProps) {
   const review = useReview();
+  // Comments are lost with the viewer until they are sent.
+  useDialogHold(() => review.annotations().length > 0);
   const planHtml = createHighlightedMarkdown(() => props.planContent);
 
   let contentRef: HTMLDivElement | undefined;

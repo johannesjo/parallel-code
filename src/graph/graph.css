@@ -239,9 +239,18 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  position: relative;
+  min-width: 24px;
+  min-height: 24px;
   padding: 3px;
   line-height: 1;
   box-shadow: var(--shadow-soft);
+}
+/* Maps open at 70%, which shrinks the buttons; this keeps 24px to click there. */
+.investigation-graph-wrap .mindmap-node-actions button::before {
+  position: absolute;
+  inset: -5px;
+  content: '';
 }
 .mindmap-context-menu hr {
   margin: 4px 6px;
@@ -299,8 +308,8 @@
   color: var(--note-color);
   font-size: 9px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.08em);
+  text-transform: var(--label-case, uppercase);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -429,8 +438,8 @@
   font-size: 9px;
   line-height: 1;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.08em);
+  text-transform: var(--label-case, uppercase);
   display: flex;
   gap: 6px;
   align-items: center;
@@ -625,7 +634,7 @@
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 50%;
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg);
   cursor: pointer;
   font: 16px var(--font-ui);

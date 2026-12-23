@@ -5,10 +5,12 @@ type MockStore = {
   activeTaskId: string | null;
   activeDocumentProjectId: string | null;
   focusMode: boolean;
+  tilesEnabled: boolean;
   boardView: boolean;
   boardPeek: boolean;
   showNewTaskPanel: boolean;
   kanbanProjectId: string | null;
+  taskProjectFilter: string | null;
   githubIssuesProjectId: string | null;
   tasks: Record<
     string,
@@ -48,7 +50,8 @@ vi.mock('../lib/viewTransition', () => ({
   withoutViewTransition: (update: () => void) => update(),
 }));
 
-vi.mock('solid-js', () => ({
+vi.mock('solid-js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('solid-js')>()),
   batch: (fn: () => void) => fn(),
 }));
 
@@ -92,8 +95,10 @@ vi.mock('../../electron/ipc/channels', () => ({
   IPC: {},
 }));
 
+import { closeProjectPages } from './project-pages';
 import {
   setWorkspaceView,
+  switchOutOfFocus,
   switchWorkspaceView,
   toggleBoardView,
   workspaceView,
@@ -107,6 +112,8 @@ import {
   setProjectTasksCollapsed,
   setProjectsCollapsed,
   setTerminalScreenReaderMode,
+  setTilesEnabled,
+  focusCoversView,
 } from './ui';
 import { isTaskSectionCollapsed, type TaskPanelSection } from './focused-panel';
 beforeEach(() => {
@@ -115,10 +122,12 @@ beforeEach(() => {
     activeDocumentProjectId: null,
     activeTaskId: 'task-1',
     focusMode: false,
+    tilesEnabled: true,
     boardView: false,
     boardPeek: false,
     showNewTaskPanel: false,
     kanbanProjectId: null,
+    taskProjectFilter: null,
     githubIssuesProjectId: null,
     tasks: {
       'task-1': { id: 'task-1', projectId: 'project-1' },
@@ -242,6 +251,182 @@ describe('workspace views', () => {
     mockStore.githubIssuesProjectId = 'project-1';
 
     expect(workspaceViewTransitionTypes('focus')).toEqual([]);
+  });
+});
+
+describe('leaving focus mode', () => {
+  it('returns to the board it was opened from', () => {
+    mockStore.boardView = true;
+    switchWorkspaceView('focus');
+
+    switchOutOfFocus();
+
+    expect(workspaceView()).toBe('board');
+    expect(mockStore.focusMode).toBe(false);
+    expect(mockStore.boardPeek).toBe(false);
+  });
+
+  it('returns to the board when focus mode was already on beneath it', () => {
+    mockStore.focusMode = true;
+    mockStore.boardView = true;
+    switchWorkspaceView('focus');
+
+    switchOutOfFocus();
+
+    expect(workspaceView()).toBe('board');
+  });
+
+  it('shows a task expanded from the side panel beside the board again', () => {
+    mockStore.boardView = true;
+    mockStore.boardPeek = true;
+    toggleTaskFocusMode('task-1');
+
+    toggleTaskFocusMode('task-1');
+
+    expect(workspaceView()).toBe('board');
+    expect(mockStore.boardPeek).toBe(true);
+  });
+
+  it('returns to the plan while its project is still selected', () => {
+    Object.assign(mockStore, {
+      boardView: true,
+      kanbanProjectId: 'project-1',
+      taskProjectFilter: 'project-1',
+    });
+    switchWorkspaceView('focus');
+    expect(mockStore.kanbanProjectId).toBeNull();
+
+    switchOutOfFocus();
+
+    expect(mockStore.kanbanProjectId).toBe('project-1');
+  });
+
+  it('returns to the running tasks when another project was selected meanwhile', () => {
+    Object.assign(mockStore, {
+      boardView: true,
+      kanbanProjectId: 'project-1',
+      taskProjectFilter: 'project-1',
+    });
+    switchWorkspaceView('focus');
+    mockStore.taskProjectFilter = 'project-2';
+
+    switchOutOfFocus();
+
+    expect(workspaceView()).toBe('board');
+    expect(mockStore.kanbanProjectId).toBeNull();
+  });
+
+  it('returns to the board after a task opened from it showed the focus mode beneath', () => {
+    mockStore.focusMode = true;
+    mockStore.boardView = true;
+    // What activating a task from the sidebar does.
+    closeProjectPages();
+    expect(workspaceView()).toBe('focus');
+
+    switchOutOfFocus();
+
+    expect(workspaceView()).toBe('board');
+  });
+
+  it('returns to the board a project page covered', () => {
+    mockStore.boardView = true;
+    mockStore.githubIssuesProjectId = 'project-1';
+    switchWorkspaceView('focus');
+
+    switchOutOfFocus();
+
+    expect(workspaceView()).toBe('board');
+    expect(mockStore.githubIssuesProjectId).toBeNull();
+  });
+
+  it('still returns to the board after a project page covered focus mode', () => {
+    mockStore.boardView = true;
+    switchWorkspaceView('focus');
+    mockStore.githubIssuesProjectId = 'project-1';
+    toggleTaskFocusMode('task-1');
+    expect(workspaceView()).toBe('focus');
+
+    switchOutOfFocus();
+
+    expect(workspaceView()).toBe('board');
+  });
+
+  it('returns to tiles when opened from tiles, also after an earlier visit from the board', () => {
+    mockStore.boardView = true;
+    switchWorkspaceView('focus');
+    switchWorkspaceView('tiles');
+    expect(workspaceView()).toBe('tiles');
+
+    switchWorkspaceView('focus');
+    switchOutOfFocus();
+
+    expect(workspaceView()).toBe('tiles');
+  });
+});
+
+describe('with tiles turned off', () => {
+  it('moves from tiles to focus at once', () => {
+    setTilesEnabled(false);
+
+    expect(workspaceView()).toBe('focus');
+  });
+
+  it('stays in focus without a task to show', () => {
+    mockStore.activeTaskId = null;
+
+    setTilesEnabled(false);
+    setWorkspaceView('focus');
+
+    expect(workspaceView()).toBe('focus');
+  });
+
+  it('leaves focus for the board, and shows focus when the board closes', () => {
+    setTilesEnabled(false);
+
+    switchOutOfFocus();
+    expect(workspaceView()).toBe('board');
+    expect(mocks.withViewTransition).not.toHaveBeenCalled();
+
+    toggleBoardView();
+    expect(workspaceView()).toBe('focus');
+  });
+
+  it('shows a task expanded from the side panel beside the board again', () => {
+    setTilesEnabled(false);
+    mockStore.boardView = true;
+    mockStore.boardPeek = true;
+    toggleTaskFocusMode('task-1');
+    expect(workspaceView()).toBe('focus');
+
+    switchOutOfFocus();
+
+    expect(workspaceView()).toBe('board');
+    expect(mockStore.boardPeek).toBe(true);
+  });
+
+  // Escape closes the board too: reopening it would make a held Escape flip between the two.
+  it('has a view for Escape to return to only when focus was opened from the board', () => {
+    setTilesEnabled(false);
+    expect(focusCoversView()).toBe(false);
+
+    mockStore.boardView = true;
+    switchWorkspaceView('focus');
+    expect(focusCoversView()).toBe(true);
+
+    switchOutOfFocus();
+    toggleBoardView();
+    expect(workspaceView()).toBe('focus');
+    expect(focusCoversView()).toBe(false);
+  });
+
+  it('offers tiles again once turned back on', () => {
+    setTilesEnabled(false);
+    setTilesEnabled(true);
+    expect(focusCoversView()).toBe(true);
+
+    switchOutOfFocus();
+
+    expect(workspaceView()).toBe('tiles');
   });
 });
 

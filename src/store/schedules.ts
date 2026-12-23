@@ -6,12 +6,14 @@
 
 import { produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
+import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { stripAnsi } from '../../electron/shared/prompt-detect';
 import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
-import type { WorktreeStatus } from '../ipc/types';
+import type { VerificationRun, WorktreeStatus } from '../ipc/types';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { promptHistoryOf } from '../lib/prompt-history';
+import { readNestedWork } from '../lib/uncommitted-files';
 import {
   checkSchedule,
   expandSchedulePrompt,
@@ -23,6 +25,15 @@ import {
   SCHEDULE_LIMITS,
   type ProjectSchedule,
 } from '../lib/schedules';
+import {
+  capReason,
+  checkReportOutput,
+  checkRunResult,
+  judgeCheck,
+  wakeCapReached,
+  type CheckRunResult,
+  type ScheduleCheckState,
+} from '../lib/schedule-check';
 import { agentsLoaded } from './agents';
 import { setStore, store } from './core';
 import { armLibraryOutcome, disarmLibraryOutcome } from './library';
@@ -38,6 +49,7 @@ import {
   projectChatOutboxFull,
   sendToProjectChat,
 } from './project-chat-send';
+import { armSpCompletion } from './superProductivity';
 import { closeTask, createTask } from './tasks';
 import { getAgentOutputTail, getTaskAttentionState } from './taskStatus';
 import type { Project, Task } from './types';
@@ -48,14 +60,21 @@ export type ScheduleDraft = Pick<
   | 'preset'
   | 'prompt'
   | 'target'
+  | 'check'
   | 'agentId'
   | 'skipPermissions'
   | 'closeIfUnchanged'
   | 'enabled'
 >;
 
-/** What a run did: started a task, or went to Project chat, at once or to wait in its outbox. */
-export type ScheduleRun = { taskId: string } | { projectChat: 'sending' | 'waiting' };
+/**
+ * What a run did: started a task, went to Project chat (at once or to wait in its
+ * outbox), or ran its check and found nothing new, or only recorded a first baseline.
+ */
+export type ScheduleRun =
+  | { taskId: string }
+  | { projectChat: 'sending' | 'waiting' }
+  | { check: 'baseline' | 'unchanged' };
 
 export function projectSchedules(projectId: string): ProjectSchedule[] {
   return store.projects.find((p) => p.id === projectId)?.schedules ?? [];
@@ -139,7 +158,18 @@ export function saveSchedule(
   };
   if (toChat) schedule.target = 'project-chat';
   else delete schedule.target;
+  // A check belongs to Project chat runs; another command starts from a new baseline.
+  if (toChat && draft.check) schedule.check = { ...draft.check };
+  else delete schedule.check;
+  // Today's wake count stays, so editing the command does not lift the cap.
+  if (!schedule.check) delete schedule.checkState;
+  else if (schedule.check.command !== existing?.check?.command && schedule.checkState) {
+    const { wakeDay, wakes } = schedule.checkState;
+    schedule.checkState = { wakeDay, wakes };
+  }
   if (draft.enabled) schedule.confirmed = scheduleFingerprint(draft);
+  // Saving it, on or off, is the user's decision about a proposal.
+  delete schedule.proposed;
   const schedules = projectSchedules(projectId);
   setStore(
     'projects',
@@ -149,6 +179,18 @@ export function saveSchedule(
       ? schedules.map((s) => (s.id === existing.id ? schedule : s))
       : [...schedules, schedule],
   );
+  return schedule;
+}
+
+/** Adds a schedule Project chat proposes: off, and marked until the user decides. */
+export function saveProposedSchedule(
+  projectId: string,
+  draft: Pick<ScheduleDraft, 'name' | 'preset' | 'prompt' | 'target' | 'agentId'>,
+  now = new Date(),
+): ProjectSchedule {
+  const off = { ...draft, skipPermissions: false, closeIfUnchanged: false, enabled: false };
+  const schedule = saveSchedule(projectId, off, undefined, now);
+  updateSchedule(projectId, schedule.id, { proposed: true });
   return schedule;
 }
 
@@ -173,7 +215,7 @@ export function setScheduleEnabled(
   updateSchedule(
     projectId,
     scheduleId,
-    enabled ? { enabled, activeSince: now.toISOString() } : { enabled },
+    enabled ? { enabled, activeSince: now.toISOString(), proposed: undefined } : { enabled },
   );
 }
 
@@ -201,6 +243,10 @@ export function openScheduledTask(scheduleId: string): Task | undefined {
  */
 const starting = new Map<string, string>();
 
+export function scheduleRunStarting(scheduleId: string): boolean {
+  return starting.has(scheduleId);
+}
+
 function openScheduledTaskCount(projectId: string): number {
   const open = Object.values(store.tasks).filter(
     (t) => t.scheduleId && t.projectId === projectId && stillOpen(t),
@@ -220,9 +266,13 @@ export function scheduleRunWaiting(projectId: string, scheduleId: string): boole
   );
 }
 
+/** Project chat schedules whose check is running; a second run waits for it. */
+const checking = new Set<string>();
+
 /** Why a run cannot start now, or null. */
 function runBlocker(project: Project, schedule: ProjectSchedule): string | null {
   if (schedule.target === 'project-chat') {
+    if (checking.has(schedule.id)) return 'Its check is still running.';
     if (scheduleRunWaiting(project.id, schedule.id))
       return 'The previous run still waits for Project chat.';
     return projectChatOutboxFull(project.id) ? PROJECT_CHAT_OUTBOX_FULL : null;
@@ -233,6 +283,148 @@ function runBlocker(project: Project, schedule: ProjectSchedule): string | null 
   if (openScheduledTaskCount(project.id) >= SCHEDULE_LIMITS.openTasksPerProject)
     return `${SCHEDULE_LIMITS.openTasksPerProject} scheduled tasks are already open in this project.`;
   return null;
+}
+
+/** One run as `startRun` began it: which schedule, and what to record on it. */
+interface RunContext {
+  projectId: string;
+  scheduleId: string;
+  /** The run time a timer reached, or null for Run now. */
+  slot: Date | null;
+  now: Date;
+  /** Recorded whatever the run does: the slot it handled, and a one-off turned off. */
+  timed: ScheduleChange;
+  /** Recorded once a run goes out: a one-off has had its run. */
+  once: ScheduleChange;
+}
+
+/** Records why a run did nothing. Throws only for Run now, which reports to the user. */
+function skipRun(run: RunContext, reason: string, change: ScheduleChange = {}): null {
+  updateSchedule(run.projectId, run.scheduleId, {
+    ...run.timed,
+    ...change,
+    skipped: { at: run.now.toISOString(), reason },
+  });
+  void saveState();
+  if (!run.slot) throw new Error(reason);
+  return null;
+}
+
+/** Queues the prompt for Project chat; with `wake`, quoting what the check found. */
+function queueChatRun(
+  schedule: ProjectSchedule,
+  run: RunContext,
+  wake?: { output: string; state: ScheduleCheckState },
+): ScheduleRun | null {
+  const projectChat = sendToProjectChat(run.projectId, {
+    kind: 'schedule',
+    scheduleId: schedule.id,
+    name: schedule.name,
+    text: expandSchedulePrompt(schedule.prompt, schedule.lastRunAt),
+    // Only what the report sends is kept, so the outbox stays small.
+    ...(wake &&
+      schedule.check && {
+        check: {
+          command: schedule.check.command,
+          output: checkReportOutput(wake.output),
+        },
+      }),
+  });
+  // Callers checked the outbox with no await since: it cannot have filled meanwhile.
+  if (!projectChat || projectChat === 'full') {
+    if (!run.slot)
+      throw new Error(projectChat ? PROJECT_CHAT_OUTBOX_FULL : 'The project is no longer open.');
+    return null;
+  }
+  updateSchedule(run.projectId, run.scheduleId, {
+    ...run.timed,
+    ...run.once,
+    lastRunAt: run.now.toISOString(),
+    lastTaskId: undefined,
+    missedAt: undefined,
+    skipped: undefined,
+    ...(wake && { checkState: wake.state }),
+  });
+  void saveState();
+  return { projectChat };
+}
+
+async function runCheckCommand(
+  project: Project,
+  scheduleId: string,
+  command: string,
+): Promise<CheckRunResult> {
+  try {
+    const run = await invoke<VerificationRun>(IPC.RunScheduleCheck, {
+      projectRoot: project.path,
+      scheduleId,
+      taskId: kanbanAgentTaskId(project.id),
+      command,
+    });
+    return checkRunResult(run);
+  } catch (err) {
+    return { ok: false, reason: `The check did not run: ${errMessage(err)}` };
+  }
+}
+
+/**
+ * A run of a schedule with "Only when this changes": runs the check, and wakes
+ * Project chat only when its output differs from the last good run's, at most
+ * `dailyWakes` times a local day. The first good run only records a baseline;
+ * a failed or skipped wake keeps the old one, so the next run sees the change again.
+ */
+async function checkedChatRun(project: Project, run: RunContext): Promise<ScheduleRun | null> {
+  const schedule = findSchedule(run.projectId, run.scheduleId);
+  const check = schedule?.check;
+  if (!schedule || !check) return null;
+  if (wakeCapReached(check, schedule.checkState, run.now))
+    return skipRun(run, capReason(check), {
+      checkState: { ...schedule.checkState, checkedAt: run.now.toISOString(), outcome: 'capped' },
+    });
+  checking.add(run.scheduleId);
+  // Recorded before the await, so the next tick does not run this slot again.
+  updateSchedule(run.projectId, run.scheduleId, run.timed);
+  void saveState();
+  let result: CheckRunResult;
+  try {
+    result = await runCheckCommand(project, run.scheduleId, check.command);
+  } finally {
+    checking.delete(run.scheduleId);
+  }
+  // Edited or deleted meanwhile: this result is for a command that no longer applies.
+  const current = findSchedule(run.projectId, run.scheduleId);
+  // A timed run also stops when the schedule was turned off meanwhile.
+  if (
+    current?.check?.command !== check.command ||
+    current.confirmed !== scheduleFingerprint(current) ||
+    // A one-off turns itself off at its time; only the user turning it off counts.
+    (run.slot && !current.enabled && run.timed.enabled !== false)
+  ) {
+    if (!run.slot) throw new Error('The schedule changed while its check ran.');
+    return null;
+  }
+  const verdict = judgeCheck(current.checkState, result, run.now);
+  if (verdict.outcome === 'failed')
+    return skipRun(run, result.ok ? 'The check failed.' : result.reason, {
+      checkState: verdict.state,
+    });
+  if (verdict.outcome !== 'changed') {
+    updateSchedule(run.projectId, run.scheduleId, {
+      checkState: verdict.state,
+      missedAt: undefined,
+      skipped: undefined,
+    });
+    void saveState();
+    return { check: verdict.outcome };
+  }
+  // The outbox may have changed while the check ran.
+  const blocked = runBlocker(project, current);
+  // The baseline stays, so the next run sees this change again; the card says it was found.
+  if (blocked)
+    return skipRun(run, blocked, {
+      checkState: { ...current.checkState, checkedAt: run.now.toISOString(), outcome: 'changed' },
+    });
+  return queueChatRun(current, run, verdict);
 }
 
 /**
@@ -262,40 +454,12 @@ async function startRun(
   // A one-off has run (or tried to) once it reached its time, or once the user ran it.
   const once: ScheduleChange = schedule.preset.kind === 'once' ? { enabled: false } : {};
   const timed: ScheduleChange = slot ? { lastSlotAt: slot.toISOString(), ...once } : {};
+  const run: RunContext = { projectId, scheduleId, slot, now, timed, once };
   const blocked = runBlocker(project, schedule);
-  if (blocked) {
-    updateSchedule(projectId, scheduleId, {
-      ...timed,
-      skipped: { at: now.toISOString(), reason: blocked },
-    });
-    void saveState();
-    if (!slot) throw new Error(blocked);
-    return null;
-  }
+  if (blocked) return skipRun(run, blocked);
   if (schedule.target === 'project-chat') {
     // No await between the check above and the outbox: a second run sees this one waiting.
-    const projectChat = sendToProjectChat(projectId, {
-      kind: 'schedule',
-      scheduleId,
-      name: schedule.name,
-      text: expandSchedulePrompt(schedule.prompt, schedule.lastRunAt),
-    });
-    // Checked above, with no await since: the outbox cannot have filled meanwhile.
-    if (!projectChat || projectChat === 'full') {
-      if (!slot)
-        throw new Error(projectChat ? PROJECT_CHAT_OUTBOX_FULL : 'The project is no longer open.');
-      return null;
-    }
-    updateSchedule(projectId, scheduleId, {
-      ...timed,
-      ...once,
-      lastRunAt: now.toISOString(),
-      lastTaskId: undefined,
-      missedAt: undefined,
-      skipped: undefined,
-    });
-    void saveState();
-    return { projectChat };
+    return schedule.check ? checkedChatRun(project, run) : queueChatRun(schedule, run);
   }
   const agentDef = installedAgent(schedule.agentId);
   if (!agentDef) return null;
@@ -355,6 +519,9 @@ export async function runScheduleNow(
     updateSchedule(projectId, scheduleId, { confirmed: scheduleFingerprint(schedule) });
   const run = await startRun(projectId, scheduleId, null, new Date());
   if (!run) throw new Error('The run did not start.');
+  // A run decides on a proposal too: Project chat must not replace it after that.
+  // One that did not start leaves the proposal waiting.
+  updateSchedule(projectId, scheduleId, { proposed: undefined });
   return run;
 }
 
@@ -387,11 +554,11 @@ function notifyMissedRuns(missed: MissedRun[], now: Date): void {
       label: 'Run now',
       run: () => {
         runScheduleNow(projectId, schedule.id).catch((err: unknown) =>
-          showNotification(`“${schedule.name}” did not run: ${errMessage(err)}`, {
-            durationMs: NOTIFICATION_ERROR_MS,
-          }),
+          showNotification(`“${schedule.name}” did not run: ${errMessage(err)}`, { tone: 'error' }),
         );
       },
+      // Not once it was caught up or dismissed on the project's page.
+      available: () => findSchedule(projectId, schedule.id)?.missedAt === slot.toISOString(),
     },
   });
 }
@@ -428,6 +595,8 @@ async function checkDueSchedules(now: Date, missed: MissedRun[]): Promise<void> 
         missed.push({ projectId: project.id, schedule, slot: check.slot });
         continue;
       }
+      // shortcut: checks are awaited in turn, so a slow one delays later schedules
+      // by up to its timeout — run checks in the background if that bites.
       await startRun(project.id, schedule.id, check.slot, now);
     }
   }
@@ -456,7 +625,10 @@ function firstTurnEnded(task: Task): boolean {
   return getTaskAttentionState(task.id) === 'idle';
 }
 
-/** No commits ahead of the base, a clean tree, no Finish request and no suggestions. */
+/**
+ * Still on its branch, without commits ahead of the base, a clean tree, no Finish request, no
+ * suggestions, and no repository inside the worktree with work of its own.
+ */
 export async function runChangedNothing(task: Task): Promise<boolean> {
   if (task.finishRequest || pendingTaskSuggestions(task).length > 0) return false;
   const status = await invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
@@ -468,8 +640,10 @@ export async function runChangedNothing(task: Task): Promise<boolean> {
   // reports its flags false or missing, which must not read as "nothing changed".
   return (
     !!status.head_sha &&
+    status.current_branch === task.branchName &&
     status.has_commits_ahead === false &&
-    status.has_uncommitted_changes === false
+    status.has_uncommitted_changes === false &&
+    (await readNestedWork(task.worktreePath)).length === 0
   );
 }
 
@@ -506,6 +680,7 @@ export async function closeQuietRuns(): Promise<void> {
       const current = store.tasks[task.id];
       if (!current || !firstTurnEnded(current)) continue;
       armLibraryOutcome(task.id, 'nothing', { lastOutput: lastOutputLines(current) });
+      armSpCompletion(task.id, { kind: 'closed' });
       await closeTask(task.id);
       // closeTask reports a failure itself and keeps the task; whatever closes it
       // later is not this quiet run's close.

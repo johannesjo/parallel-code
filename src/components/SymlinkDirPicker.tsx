@@ -19,8 +19,8 @@ export function SymlinkDirPicker(props: SymlinkDirPickerProps) {
         style={{
           'font-size': '12px',
           color: theme.fgMuted,
-          'text-transform': 'uppercase',
-          'letter-spacing': '0.05em',
+          'text-transform': 'var(--label-case, uppercase)',
+          'letter-spacing': 'var(--label-tracking, 0.05em)',
         }}
       >
         {props.copyDirs && props.copyDirs.size > 0

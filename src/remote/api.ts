@@ -4,6 +4,7 @@
 
 import type {
   RemoteCloudHandoff,
+  RemoteMergeResult,
   RemoteProjectChatSendResult,
   RemoteTaskImage,
 } from '../../electron/remote/protocol';
@@ -31,6 +32,9 @@ async function request<T>(
       ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+  }).catch(() => {
+    // Without an answer the browser only says "Failed to fetch".
+    throw new ApiError('Cannot reach your computer', 0);
   });
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
@@ -175,6 +179,8 @@ export interface MergeReadiness {
     checks: ReadinessCheck[];
   };
   canMerge: boolean;
+  /** Uncommitted changes where the merge lands; absent without any, and from older desktops. */
+  targetChanges?: 'set-aside' | 'blocked';
   baseBranch: string;
   branchName: string;
   /** Whether closing also deletes the branch; absent from older desktops. */
@@ -193,15 +199,15 @@ export function fetchMergeReadiness(taskId: string): Promise<MergeReadiness> {
 /** Merge a task. Requires a paired token: this runs real git. */
 export function mergeTask(
   taskId: string,
-  opts: { squash: boolean; cleanup: boolean },
-): Promise<void> {
+  opts: { squash: boolean; cleanup: boolean; setAside: boolean },
+): Promise<RemoteMergeResult> {
   const token = getPairedToken();
   if (!token) throw new ApiError('Not paired', 401);
-  return request<{ ok: boolean }>(`/api/mobile/tasks/${encodeURIComponent(taskId)}/merge`, {
+  return request<RemoteMergeResult>(`/api/mobile/tasks/${encodeURIComponent(taskId)}/merge`, {
     method: 'POST',
     body: opts,
     token,
-  }).then(() => {});
+  });
 }
 
 /**

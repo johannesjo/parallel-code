@@ -20,6 +20,8 @@ import {
 } from '../store/pr-checks-state';
 import { IPC } from '../../electron/ipc/channels';
 import type { Task } from '../store/types';
+import type { VerificationRun } from '../ipc/types';
+import { boardLaneOf } from './task-board-lanes';
 import { confirm } from '../lib/dialog';
 import { applyAgentHookEvent, clearAgentHookStatus } from '../store/agentHookStatus';
 
@@ -109,6 +111,58 @@ it('opens a context menu on right-click that snoozes the task', () => {
   expect(isTaskBackgrounded('one')).toBe(false);
 });
 
+describe('a check waiting for a slot', () => {
+  const queuedRun: VerificationRun = {
+    command: 'npm test',
+    status: 'running',
+    queued: true,
+    exitCode: null,
+    headSha: null,
+    dirty: false,
+    startedAt: '2026-12-22T10:00:00Z',
+    finishedAt: null,
+    outputTail: '',
+  };
+  const activity = () => container.querySelector('.task-board-activity')?.textContent;
+  const spinner = () => container.querySelector('.status-glyph-spinner');
+
+  it('names a queued verify without a spinner, then a running one with it', () => {
+    setStore('tasks', 'one', 'verificationRun', { ...queuedRun });
+    expect(activity()).toBe('Verify queued');
+    expect(spinner()).toBeNull();
+    expect(boardLaneOf(store.tasks.one)).toBe('working');
+
+    setStore('tasks', 'one', 'verificationRun', 'queued', undefined);
+    expect(activity()).toBe('Running verify');
+    expect(spinner()).not.toBeNull();
+    expect(boardLaneOf(store.tasks.one)).toBe('working');
+  });
+
+  it('names a queued suite check without a spinner, then a running one with it', () => {
+    setStore('tasks', 'one', 'evidence', {
+      id: 'suite',
+      assembling: true,
+      scan: { headSha: 'a', baseSha: 'b', dirty: false, files: [], flags: [] },
+      checks: [{ ...queuedRun, checkId: 'unit', name: 'Unit', kind: 'unit' }],
+      skipped: [],
+    });
+    expect(activity()).toBe('Checks queued');
+    expect(spinner()).toBeNull();
+    expect(boardLaneOf(store.tasks.one)).toBe('working');
+
+    // A verify the user started runs on while the suite waits.
+    setStore('tasks', 'one', 'verificationRun', { ...queuedRun, queued: undefined });
+    expect(activity()).toBe('Running verify');
+    expect(spinner()).not.toBeNull();
+    setStore('tasks', 'one', 'verificationRun', undefined);
+
+    setStore('tasks', 'one', 'evidence', 'checks', 0, 'queued', undefined);
+    expect(activity()).toBe('Running checks');
+    expect(spinner()).not.toBeNull();
+    expect(boardLaneOf(store.tasks.one)).toBe('working');
+  });
+});
+
 it('names the task a snoozed card waits on', () => {
   setStore('tasks', 'two', { ...task, id: 'two', name: 'Ship sync', branchName: 'two' });
   setStore('taskOrder', ['one', 'two']);
@@ -134,7 +188,7 @@ it('keeps the open menu in place while other tasks update', () => {
   rightClick();
   const mode = menuItem('Snooze · keep running');
   mode?.click();
-  const item = menuItem('Ship sync');
+  const item = menuItem('Until a task is done…');
   expect(item).toBeDefined();
   setPrChecks('two', { ...failingChecks });
   // The submenu renders from the entry it opened with; a rebuild shows on the top level.

@@ -168,7 +168,7 @@ describeRealAgents('Coordinator real agent startup smoke', () => {
           branchName: 'main',
           worktreePath: repo,
         });
-        coordinator.setCoordinatorSpawnDefaults('coord-1', command, args);
+        coordinator.setCoordinatorSpawnDefaults('coord-1', { command, args, skipArgs: [] });
 
         const task = await coordinator.createTask({
           name: `${name} real startup smoke`,
@@ -245,10 +245,11 @@ describeRealCodex('Coordinator real Codex follow-ups', () => {
         branchName: 'main',
         worktreePath: repo,
       });
-      coordinator.setCoordinatorSpawnDefaults('coord-1', which('codex') ?? 'codex', [
-        '--dangerously-bypass-approvals-and-sandbox',
-        ...codexExtraArgs(),
-      ]);
+      coordinator.setCoordinatorSpawnDefaults('coord-1', {
+        command: which('codex') ?? 'codex',
+        args: ['--dangerously-bypass-approvals-and-sandbox', ...codexExtraArgs()],
+        skipArgs: [],
+      });
       const task = await coordinator.createTask({
         name: 'codex follow-up smoke',
         prompt: reply('ALPHA_TOKEN'),

@@ -1,6 +1,7 @@
 import { matchesTaskProjectFilter } from './task-project-filter';
 import { sortByProjectGroup } from './sidebar-order';
 import { produce } from 'solid-js/store';
+import { setPendingShellCommand } from '../lib/bookmarks';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { store, setStore, cleanupPanelEntries } from './core';
@@ -25,15 +26,16 @@ const REMOVE_ANIMATION_MS = 160;
 // Under reduced motion nothing animates, so a closed task need not linger.
 const removeDelayMs = () => (prefersMotion() ? REMOVE_ANIMATION_MS : 0);
 
-export function createTerminal(): void {
+/** `command` runs as soon as the shell is ready. */
+export function createTerminal(opts: { name?: string; command?: string } = {}): void {
   const now = Date.now();
   if (now - lastCreateTime < 300) return;
   lastCreateTime = now;
 
-  terminalCounter++;
   const id = crypto.randomUUID();
   const agentId = crypto.randomUUID();
-  const name = `Terminal ${terminalCounter}`;
+  const name = opts.name ?? `Terminal ${++terminalCounter}`;
+  if (opts.command) setPendingShellCommand(agentId, opts.command);
 
   const terminal: Terminal = { id, name, agentId };
 

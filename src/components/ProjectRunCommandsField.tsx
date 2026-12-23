@@ -1,5 +1,6 @@
 import { createSignal, For } from 'solid-js';
 import type { RunCommand } from '../store/types';
+import { useDialogHold } from '../lib/dialog-stack';
 import { theme } from '../lib/theme';
 import { RUN_NAME_MAX_LENGTH } from '../lib/run-commands';
 import { CloseIcon, PlusIcon } from './icons';
@@ -23,6 +24,7 @@ export function ProjectRunCommandsField(props: ProjectRunCommandsFieldProps) {
   const [command, setCommand] = createSignal('');
   const [url, setUrl] = createSignal('');
   const canAdd = () => !!name().trim() && !!command().trim();
+  useDialogHold(() => `${name()}${command()}${url()}`.trim() !== '');
 
   function add() {
     if (!canAdd()) return;

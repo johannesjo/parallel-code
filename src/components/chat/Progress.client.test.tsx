@@ -2,7 +2,7 @@ import { render } from 'solid-js/web';
 import { createStore } from 'solid-js/store';
 import { afterEach, expect, it } from 'vitest';
 import type { AgentChatState } from '../../../electron/shared/agent-chat-types';
-import { Progress } from './Progress';
+import { ChatStatus, Progress } from './Progress';
 
 let dispose = () => {};
 afterEach(() => {
@@ -21,7 +21,7 @@ it('announces what the agent is doing without re-announcing the ticking clock', 
     requests: [],
     startedAt: Date.now() - 65_500,
   };
-  dispose = render(() => <Progress state={state} />, container);
+  dispose = render(() => <ChatStatus state={state} />, container);
   const status = container.querySelector('[role="status"]');
   expect(status?.textContent).toBe('Working…');
   expect(status?.querySelector('time')).toBeNull();
@@ -56,7 +56,7 @@ it('keeps a status row across working, waiting, completed and disconnected turns
     items: [],
     requests: [],
   });
-  dispose = render(() => <Progress state={state} />, container);
+  dispose = render(() => <ChatStatus state={state} />, container);
   const row = container.querySelector('.chat-progress');
   expect(row).not.toBeNull();
   expect(row?.textContent).toBe('');
@@ -94,4 +94,30 @@ it('keeps a status row across working, waiting, completed and disconnected turns
   setState('interrupted', true);
   expect(container.querySelector('[role="status"]')?.textContent).toBe('Response stopped');
   expect(container.querySelector('.inline-spinner')).toBeNull();
+});
+
+it('lists what runs in the background, folded, also between turns', () => {
+  const [state, setState] = createStore<AgentChatState>({
+    status: 'ready',
+    items: [],
+    requests: [],
+    background: [
+      { id: 'tests', kind: 'shell', label: 'Run unit tests' },
+      { id: 'server', kind: 'shell', label: 'Dev server' },
+      { id: 'reviewer', kind: 'agent', label: 'Find callers' },
+    ],
+  });
+  dispose = render(() => <Progress state={state} />, document.body);
+  const details = document.querySelector<HTMLDetailsElement>('.chat-background');
+  expect(details?.open).toBe(false);
+  expect(details?.querySelector('summary')?.textContent).toBe('Background · 2 shells, 1 agent');
+  expect([...(details?.querySelectorAll('li') ?? [])].map((li) => li.textContent)).toEqual([
+    'Shell: Run unit tests',
+    'Shell: Dev server',
+    'Agent: Find callers',
+  ]);
+  setState('background', [{ id: 'reviewer', kind: 'agent', label: 'Find callers' }]);
+  expect(details?.querySelector('summary')?.textContent).toBe('Background · 1 agent');
+  setState('background', undefined);
+  expect(document.querySelector('.chat-background')).toBeNull();
 });

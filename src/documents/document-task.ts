@@ -256,7 +256,7 @@ async function deliver(task: Task, prompt: DocumentPrompt): Promise<void> {
     if (!waiting) throw err;
     if (queued[task.id] === prompt) setQueued(task.id, undefined);
     prompt.onTakenBack?.();
-    showNotification(`Could not send to the agent: ${errMessage(err)}`);
+    showNotification(`Could not send to the agent: ${errMessage(err)}`, { tone: 'error' });
     return;
   } finally {
     sending.delete(task.id);

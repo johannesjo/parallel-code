@@ -36,6 +36,7 @@ const pr = (over: Partial<PullRequestDetails> = {}): PullRequestDetails => ({
   headRefOid: SHA,
   mergeMethods: ['squash'],
   authoredByViewer: true,
+  createdAt: null,
   ...over,
 });
 
@@ -76,7 +77,9 @@ describe('requestFinish without a pull request', () => {
     expect(mocks.runTaskVerification).toHaveBeenCalledWith('t1', { expectedHeadSha: SHA });
     expect(result.status).toBe('waiting');
     expect(result.message).toContain('Nothing is merged yet.');
-    expect(result.message).toContain('Verify is running on this commit');
+    // Verify may still wait for a slot, so the agent is not told that it runs.
+    expect(result.message).toContain('Verify has not finished on this commit yet');
+    expect(result.message).not.toContain('is running');
   });
 
   it('is ready at once in a project without a verify command', async () => {
@@ -206,10 +209,13 @@ describe('requestFinish refuses', () => {
     await expect(requestFinish('t1', {})).rejects.toThrow('finish items are still listed');
   });
 
-  it('when GitHub cannot say whether the branch has a pull request', async () => {
-    mocks.searchTaskPrs.mockResolvedValue('failed');
-    await expect(requestFinish('t1', {})).rejects.toThrow('could not be asked');
-  });
+  it.each(['failed', 'logged-out'])(
+    'when GitHub cannot say whether the branch has a pull request: %s',
+    async (search) => {
+      mocks.searchTaskPrs.mockResolvedValue(search);
+      await expect(requestFinish('t1', {})).rejects.toThrow('could not be asked');
+    },
+  );
 
   it('a task that closed while GitHub answered', async () => {
     mocks.searchTaskPrs.mockImplementation(async () => {

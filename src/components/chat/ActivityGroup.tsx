@@ -1,7 +1,7 @@
 import { For, Index, Match, Show, Switch, createEffect, createMemo, on } from 'solid-js';
 import type { ChatItem } from '../../../electron/shared/agent-chat-types';
 import { createChatMarkdown } from './chat-markdown';
-import { DiffStat, DiffView } from './DiffView';
+import { DiffStat, DiffView, FilePath } from './DiffView';
 import { ChevronRightIcon, DiffIcon } from '../icons';
 import { Thinking } from './Thinking';
 import { callLabel } from './call-label';
@@ -87,13 +87,12 @@ function ActivityRow(props: ActivityActions & { item: ChatItem }) {
               <For each={activity()?.files}>
                 {(path) => (
                   <div class="chat-file">
-                    <button
-                      onClick={() => props.onOpenFile?.(path)}
-                      disabled={!props.onOpenFile || props.canOpenFile?.(path) === false}
-                      title={path}
-                    >
-                      {path}
-                    </button>
+                    <FilePath
+                      class="chat-file-path"
+                      path={path}
+                      onOpenFile={props.onOpenFile}
+                      canOpenFile={props.canOpenFile}
+                    />
                     <Show when={activity()?.type === 'files' && props.onReview}>
                       <button class="btn-with-icon" onClick={() => props.onReview?.(path)}>
                         <DiffIcon size={12} />

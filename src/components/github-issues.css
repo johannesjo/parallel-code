@@ -340,7 +340,7 @@
   max-width: 100%;
 }
 .github-issue-markdown a {
-  color: var(--accent);
+  color: var(--link);
 }
 .github-issue-markdown table {
   border-collapse: collapse;
@@ -426,7 +426,7 @@
   border-color: transparent;
 }
 .github-triage-types button[aria-pressed='true'] {
-  color: var(--accent);
+  color: var(--control-on-fg, var(--link));
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
@@ -647,7 +647,7 @@
   position: absolute;
   inset: 0;
   z-index: 1;
-  background: rgb(0 0 0 / 0.4);
+  background: var(--scrim, rgb(0 0 0 / 0.4));
 }
 @container (max-width: 899px) {
   .github-page {
@@ -664,7 +664,7 @@
     inset: 0 0 0 auto;
     width: min(420px, 100%) !important;
     z-index: 2;
-    box-shadow: -8px 0 24px rgb(0 0 0 / 0.35);
+    box-shadow: var(--shadow-float, -8px 0 24px rgb(0 0 0 / 0.35));
   }
   .github-agent .github-agent-close {
     display: inline-flex;

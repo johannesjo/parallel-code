@@ -14,8 +14,10 @@ import {
 import { showNotification } from './notification';
 import { isPlannableProject, pickAndAddProject } from './projects';
 import { matchProject, reorderTaskInTileOrder } from './tasks';
-import { closeProjectPages } from './project-pages';
-import { restoreFailedDraft } from './task-creation';
+import { closeProjectPages, openBoardSidePanel } from './project-pages';
+import { effectiveAgentId } from './agent-select';
+import { projectThreadId, shownProjectId } from './project-thread-view';
+import { restoreFailedDraft, setOpenDraftAside } from './task-creation';
 import { computeTileOrder, reorderBlock } from './sidebar-order';
 
 const AI_TERMINAL_PREFIX = 'ai-terminal:';
@@ -57,12 +59,31 @@ export function openItemName(id: string): string {
   );
 }
 
-/** `keepBoard` keeps the all-tasks board showing; see `closeProjectPages`.
- *  `besidePage` keeps Plan or the project page too: the task shows to its right. */
-export function setActiveTask(
-  id: string,
-  opts: { keepBoard?: boolean; besidePage?: boolean } = {},
-): void {
+interface ActivateOptions {
+  /** Selects the task without opening the board's side panel, for a task the user did not pick. */
+  behindBoard?: boolean;
+  /** Keeps Plan or the project page too: the task shows to its right. */
+  besidePage?: boolean;
+}
+
+/** Sets an open new-task draft aside; it returns on the next New task. */
+export function putDraftAside(): void {
+  if (!store.showNewTaskPanel) return;
+  setOpenDraftAside();
+  toggleNewTaskPanel(false);
+}
+
+/**
+ * Shows a task, terminal or the open document. The board is the layer below:
+ * while it is open, also under a project page, the item shows in its side panel.
+ * Only leaving the board itself (Escape, the view toggle, focus mode) closes it.
+ */
+export function setActiveTask(id: string, opts: ActivateOptions = {}): void {
+  // At once, or the side panel would first show the task that was active before.
+  batch(() => activate(id, opts));
+}
+
+function activate(id: string, opts: ActivateOptions): void {
   // Its panel lives on the GitHub page or the board, which an active task would close.
   if (isProjectPageAgentTaskId(id)) return;
   const task = store.tasks[id];
@@ -79,8 +100,25 @@ export function setActiveTask(
       stack: new Error().stack,
     });
   }
-  if (!isDocument && !matchesTaskProjectFilter(id)) setStore('taskProjectFilter', null);
-  if (!opts.besidePage) closeProjectPages(opts);
+  // A task already open beside Project chat is activated again by every click
+  // in it; that must not close the page around it.
+  if (!opts.besidePage && projectThreadId() !== id) {
+    // Beside a page the filter stays: it names the page's project, not the task's.
+    if (!isDocument && !matchesTaskProjectFilter(id)) {
+      // As in setTaskProjectFilter: all projects have no plan, so the Board shows instead.
+      setStore({ taskProjectFilter: null, kanbanProjectId: null });
+    }
+    // Restoring a minimized task has dropped the filter already, but not another project's plan.
+    if (task && !store.taskProjectFilter && task.projectId !== store.kanbanProjectId) {
+      setStore('kanbanProjectId', null);
+    }
+    closeProjectPages({ keepBoard: true });
+    if (store.boardView && !opts.behindBoard) {
+      // The draft would hold the side panel, except beside Visualizations, which shows the task over it.
+      if (!(store.showVisualizations && store.vizSidePanel)) putDraftAside();
+      openBoardSidePanel();
+    }
+  }
   setStore('newTaskPanelFocused', false);
   setStore('placeholderFocused', false);
   let activeAgentId: string | null = null;
@@ -96,6 +134,14 @@ export function setActiveTask(
   setStore('activeTaskId', id);
   setStore('activeAgentId', activeAgentId);
   markTaskOpened(id);
+}
+
+/** Makes a task the active one behind a page that stays open. Nobody sees it yet,
+ *  so unlike `setActiveTask` this does not count it as opened. */
+export function selectBehindPage(id: string | null): void {
+  const task = id ? store.tasks[id] : undefined;
+  setStore('activeTaskId', id);
+  setStore('activeAgentId', task ? effectiveAgentId(task) : null);
 }
 
 /** Activate a task from a click or tap into its column. Unlike `setActiveTask`,
@@ -159,6 +205,7 @@ export function jumpToTask(index: number): void {
   if (store.sidebarFocused) {
     setStore('sidebarFocusedTaskId', id);
     setStore('sidebarFocusedProjectId', null);
+    triggerFocus('sidebar');
   }
 }
 
@@ -247,14 +294,16 @@ export function setTaskProjectFilter(projectId: string | null): void {
       setStore('kanbanProjectId', isPlannableProject(projectId) ? projectId : null);
     }
     setStore('sidebarFocusedTaskId', null);
-    if (!store.activeTaskId || !openPanelOrder().includes(store.activeTaskId)) {
-      const nextId = openPanelOrder()[0];
-      // Narrowing the board's cards must not close the board.
-      if (nextId) setActiveTask(nextId, { keepBoard: true });
-      else {
-        setStore('activeTaskId', null);
-        setStore('activeAgentId', null);
-      }
-    }
+    const { activeTaskId } = store;
+    if (activeTaskId && openPanelOrder().includes(activeTaskId)) return;
+    // The task beside the chosen project's page may belong to another project.
+    if (activeTaskId && activeTaskId === projectThreadId() && projectId === shownProjectId())
+      return;
+    const nextId = openPanelOrder()[0];
+    // Choosing the project whose page is open must not close that page, and
+    // narrowing the board's cards must not close the board.
+    const onItsPage = projectId !== null && projectId === store.libraryProjectId;
+    if (!nextId || onItsPage) selectBehindPage(nextId ?? null);
+    else setActiveTask(nextId, { behindBoard: true });
   });
 }

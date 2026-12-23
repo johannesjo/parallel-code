@@ -51,6 +51,7 @@ vi.mock('../store/navigation', async () => {
   const { setStore } = await import('../store/core');
   return {
     setActiveTask: vi.fn(),
+    putDraftAside: vi.fn(() => setStore('showNewTaskPanel', false)),
     toggleNewTaskPanel: vi.fn((show: boolean) => setStore('showNewTaskPanel', show)),
   };
 });
@@ -672,7 +673,7 @@ describe('KanbanPage', () => {
     await settle();
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
       (el) =>
-        el.querySelector('.chat-menu-label')?.textContent === 'Confirm tasks before they start',
+        el.querySelector('.chat-menu-label')?.textContent === 'Confirm tasks you didn’t ask for',
     );
     if (!item) throw new Error('No confirm tasks item');
     expect(item.getAttribute('aria-checked')).toBe(checked);
@@ -687,7 +688,7 @@ describe('KanbanPage', () => {
     expect(store.projects[0]).not.toHaveProperty('projectChat.confirmTasks');
     expect(showNotification).toHaveBeenCalledWith(
       'Could not change confirming tasks: Main process unavailable',
-      { durationMs: 8000 },
+      { tone: 'error' },
     );
 
     await clickConfirmTasks('true');
@@ -946,7 +947,9 @@ describe('KanbanPage', () => {
     title.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await settle();
     const { showNotification } = await import('../store/notification');
-    expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('Not saved'));
+    expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('Not saved'), {
+      tone: 'error',
+    });
     expect(disk.text).not.toContain('Docs v2');
   });
 

@@ -8,6 +8,28 @@ import { effortChoices } from '../lib/ask-code-model';
 import { theme } from '../lib/theme';
 import type { AgentDef } from '../ipc/types';
 
+/** A full-width form field; `project-select` gives it the look of the selects around it. */
+const FIELD_STYLE: JSX.CSSProperties = {
+  display: 'flex',
+  'align-items': 'center',
+  'justify-content': 'space-between',
+  gap: '8px',
+  'text-align': 'left',
+};
+
+/** A small button for a row of actions: a routine action stays quiet. */
+const COMPACT_STYLE: JSX.CSSProperties = {
+  'flex-shrink': '0',
+  'white-space': 'nowrap',
+  padding: '3px 10px',
+  background: 'transparent',
+  border: `1px solid ${theme.border}`,
+  'border-radius': 'var(--radius-sm)',
+  color: theme.fgMuted,
+  'font-size': '12px',
+  cursor: 'pointer',
+};
+
 /**
  * Model and reasoning level for a new task. Empty means "Default": no flag is
  * added, so the agent runs whatever its own args or CLI configure.
@@ -19,8 +41,8 @@ export function NewTaskModelPicker(props: {
   effort: string;
   onChange: (model: string, effort: string) => void;
   disabled?: boolean;
-  /** Overrides the trigger's placement, such as its auto left margin. */
-  style?: JSX.CSSProperties;
+  /** Shows a full-width form field instead of a small button. */
+  field?: boolean;
 }) {
   const models = () =>
     props.provider === 'claude'
@@ -33,11 +55,16 @@ export function NewTaskModelPicker(props: {
   const efforts = (model: string) => effortChoices(props.provider, model);
   const defaultLabel = (configured: string) => (configured ? `Default (${configured})` : 'Default');
   // Names only what is set: the chosen value, else what the agent's own args set.
-  const modelText = () =>
-    models().find((choice) => choice.value === props.model)?.label ||
-    props.model ||
-    modelInArgs(props.agent.args) ||
-    'Default model';
+  const modelText = () => {
+    // One asked for in Project chat is named here before any menu opens and loads the names.
+    if (props.provider === 'codex' && props.model) loadCodexModels();
+    return (
+      models().find((choice) => choice.value === props.model)?.label ||
+      props.model ||
+      modelInArgs(props.agent.args) ||
+      'Default model'
+    );
+  };
   const effortText = () => {
     const effort = props.effort || effortInArgs(props.agent.args);
     return effort ? ` · ${reasoningEffortLabel(effort)}` : '';
@@ -47,7 +74,8 @@ export function NewTaskModelPicker(props: {
       label="Task model"
       text={`${modelText()}${effortText()}`}
       title="Model and reasoning level this task's agent starts with"
-      class="btn-secondary btn-with-icon"
+      class={props.field ? 'project-select' : 'btn-secondary btn-with-icon'}
+      matchTriggerWidth={props.field}
       groups={[
         {
           heading: props.provider === 'claude' ? 'Claude Code' : 'Codex',
@@ -73,20 +101,7 @@ export function NewTaskModelPicker(props: {
       }}
       onOpen={loadCodexModels}
       disabled={props.disabled}
-      // Matches the prompt's From GitHub button: a routine action stays quiet.
-      style={{
-        'margin-left': 'auto',
-        'flex-shrink': '0',
-        'white-space': 'nowrap',
-        padding: '4px 10px 4px 12px',
-        background: 'transparent',
-        border: `1px solid ${theme.border}`,
-        'border-radius': 'var(--radius-sm)',
-        color: theme.fgMuted,
-        'font-size': '12px',
-        cursor: 'pointer',
-        ...props.style,
-      }}
+      style={props.field ? FIELD_STYLE : COMPACT_STYLE}
     />
   );
 }

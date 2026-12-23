@@ -12,6 +12,7 @@ type MockStore = {
     terminalBookmarks?: Array<{ id: string; command: string }>;
     quickEditSource?: string;
     quickEditTransient?: boolean;
+    favorite?: boolean;
   }>;
   focusedPanel: Record<string, string>;
   panelUserSize: Record<string, number>;
@@ -89,6 +90,7 @@ import {
   navigateTask,
   isPanelFocused,
   isSideColumnPanel,
+  focusSidebar,
   registerAction,
   registerFocusFn,
   scrollTaskElementIntoView,
@@ -434,6 +436,38 @@ describe('focus navigation neighbor map', () => {
     navigateRow('down');
 
     expect(mockStore.sidebarFocusedProjectId).toBe('p3');
+  });
+
+  it('moves through sidebar projects as listed, favorites first', () => {
+    mockStore.projects = [{ id: 'p1' }, { id: 'p2' }, { id: 'fav', favorite: true }];
+    mockStore.sidebarFocused = true;
+    mockStore.sidebarFocusedProjectId = 'fav';
+
+    navigateRow('down');
+
+    expect(mockStore.sidebarFocusedProjectId).toBe('p1');
+  });
+
+  it('marks a row that shows when the current task has none in the sidebar', () => {
+    mockStore.taskOrder = ['task-2', 'task-3'];
+    mockStore.activeTaskId = 'task-3';
+    focusSidebar();
+    expect(mockStore.sidebarFocusedTaskId).toBe('task-3');
+
+    mockStore.activeTaskId = 'filtered-out';
+    focusSidebar();
+    expect(mockStore.sidebarFocusedTaskId).toBe('task-2');
+  });
+
+  it('brings the mark in the sidebar back before moving it', () => {
+    mockStore.taskOrder = ['task-1', 'task-2', 'task-3'];
+    mockStore.activeTaskId = 'task-2';
+    mockStore.sidebarFocused = true;
+
+    navigateRow('down');
+    expect(mockStore.sidebarFocusedTaskId).toBe('task-2');
+    navigateRow('down');
+    expect(mockStore.sidebarFocusedTaskId).toBe('task-3');
   });
 
   it('enters the leftmost task when moving right from the sidebar, ignoring the highlighted task', () => {

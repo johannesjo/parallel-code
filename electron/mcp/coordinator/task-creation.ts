@@ -25,7 +25,8 @@ import {
 } from '../../ipc/project-worktree.js';
 import { memoryForFirstPrompt } from '../../projects/memory-service.js';
 import {
-  getSkipPermissionsArgs,
+  missingSkipArgs,
+  resolveSkipPermissionsArgs,
   stripPermissionBypassArgs,
 } from '../../shared/skip-permissions.js';
 import { spawnAgent, killAgent, subscribeToAgent } from '../../ipc/pty.js';
@@ -55,6 +56,8 @@ export interface CreateTaskOptions {
   projectRoot?: string;
   agentCommand?: string;
   agentArgs?: string[];
+  /** `skip_permissions_args` of the definition `agentCommand` comes from. */
+  agentSkipArgs?: string[];
   agentEnvFile?: string;
   skipPermissions?: boolean;
   baseBranch?: string;
@@ -149,6 +152,7 @@ async function createTaskUnchecked(
     projectRoot?: string;
     agentCommand?: string;
     agentArgs?: string[];
+    agentSkipArgs?: string[];
     agentEnvFile?: string;
     skipPermissions?: boolean;
     baseBranch?: string;
@@ -271,7 +275,15 @@ async function createTaskUnchecked(
     }
   };
 
-  const agentCommand = opts.agentCommand ?? coordinatorState.spawnDefaults.command;
+  const { spawnDefaults } = coordinatorState;
+  const agentCommand = opts.agentCommand ?? spawnDefaults.command;
+  const agentSkipArgs = resolveSkipPermissionsArgs({
+    command: agentCommand,
+    // Another command would not know the default agent's flags.
+    skip_permissions_args:
+      opts.agentSkipArgs ??
+      (agentCommand === spawnDefaults.command ? spawnDefaults.skipArgs : undefined),
+  });
   const dockerContainerName =
     c.coordinators.get(task.coordinatorTaskId)?.dockerContainerName ?? null;
 
@@ -316,15 +328,16 @@ async function createTaskUnchecked(
     }
 
     const skipPermissions = opts.skipPermissions ?? coordinatorState.propagateSkipPermissions;
-    const inheritedArgs = opts.agentArgs ?? coordinatorState.spawnDefaults.args;
+    const inheritedArgs = opts.agentArgs ?? spawnDefaults.args;
     // Custom agent args may carry their own bypass flags; without propagation
     // the child must not inherit them.
     const agentArgs = skipPermissions
       ? inheritedArgs
-      : stripPermissionBypassArgs(agentCommand, inheritedArgs);
-    // Some CLIs (clap) reject a repeated flag, so add only what is missing.
-    const bypassArgs = skipPermissions ? getSkipPermissionsArgs(agentCommand) : [];
-    const baseArgs = [...agentArgs, ...bypassArgs.filter((arg) => !agentArgs.includes(arg))];
+      : stripPermissionBypassArgs(agentCommand, inheritedArgs, agentSkipArgs);
+    const bypassArgs = skipPermissions
+      ? missingSkipArgs(agentCommand, agentArgs, agentSkipArgs)
+      : [];
+    const baseArgs = [...agentArgs, ...bypassArgs];
     const mcpArgs = subTaskMcpConfig
       ? buildTaskMcpLaunchArgs(agentCommand, subTaskMcpConfigPath, subTaskMcpConfig)
       : [];
@@ -410,6 +423,7 @@ async function createTaskUnchecked(
       preambleFileExistedBefore: task.preambleFileExistedBefore,
       agentCommand: agentCommand,
       agentArgs: notifyAgentArgs,
+      agentSkipArgs,
       mcpLaunchArgs: mcpArgs,
       skipPermissions: opts.skipPermissions ?? coordinatorState.propagateSkipPermissions,
     });

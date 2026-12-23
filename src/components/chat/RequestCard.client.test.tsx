@@ -12,6 +12,8 @@ let dispose: () => void;
 let shown: (next: { request: ChatRequest; autoFocus: boolean } | undefined) => void;
 const respond = vi.fn(async () => undefined);
 const onResolved = vi.fn(() => composer.focus());
+/** What the host can open; none by default, as in a card outside a task's chat. */
+let files: { onOpenFile?: (path: string) => void; canOpenFile?: (path: string) => boolean };
 const approval = (overrides: Partial<ChatRequest> = {}): ChatRequest => ({
   id: 7,
   since: 1,
@@ -19,6 +21,12 @@ const approval = (overrides: Partial<ChatRequest> = {}): ChatRequest => ({
   text: 'Run npm test?',
   ...overrides,
 });
+const edit = () =>
+  approval({
+    action: 'Edit',
+    text: 'Edit: src/dates.ts',
+    diffs: [{ path: 'src/dates.ts', diff: '-old line\n+new line', added: 1, removed: 1 }],
+  });
 const question = (): ChatRequest =>
   approval({
     kind: 'question',
@@ -65,6 +73,7 @@ const hide = () => act(() => shown(undefined));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  files = {};
   host = document.createElement('div');
   document.body.append(host);
   host.className = 'chat-ui';
@@ -83,6 +92,8 @@ beforeEach(() => {
             agentName="Claude"
             autoFocus={current()?.autoFocus ?? false}
             onResolved={onResolved}
+            onTyping={() => composer.focus()}
+            {...files}
           />
         )}
       </Show>
@@ -132,6 +143,17 @@ describe('approval card keyboard handling', () => {
     } finally {
       outside.remove();
     }
+  });
+
+  it('leaves focus in a card the host shows inside the chat', async () => {
+    const cards = document.createElement('div');
+    cards.className = 'chat-cards';
+    const start = document.createElement('button');
+    cards.append(start);
+    host.prepend(cards);
+    start.focus();
+    await show(approval());
+    expect(document.activeElement).toBe(start);
   });
 
   it('does not focus an approval behind a modal even if its input has not focused yet', async () => {
@@ -220,6 +242,24 @@ describe('approval card keyboard handling', () => {
     expect(later.defaultPrevented).toBe(false);
   });
 
+  it('returns to a half-written answer, where Enter cannot approve', async () => {
+    await show(approval(), false);
+    const instead = container.querySelector<HTMLInputElement>('.chat-request-instead');
+    if (!instead) throw new Error('Missing note field');
+    instead.value = 'Use pnpm';
+    composer.focus();
+    expect(focusRequestCard(container.querySelector('.chat-request'))).toBe(true);
+    expect(document.activeElement).toBe(instead);
+  });
+
+  it('returns to the option already picked, so Enter sends that one', async () => {
+    await show(twoQuestions(), false);
+    button('Wide')?.click();
+    composer.focus();
+    expect(focusRequestCard(container.querySelector('.chat-request'))).toBe(true);
+    expect(focused()).toBe('Wide');
+  });
+
   it('lets Space press a choice the user tabbed to', async () => {
     await show(approval(), false);
     tabTo(button('Decline'));
@@ -235,6 +275,26 @@ describe('approval card keyboard handling', () => {
     button('Decline')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     button('Decline')?.focus();
     expect(space('keydown')).toBe(false);
+  });
+
+  it('answers nothing with a Space after a click in the diff', async () => {
+    files = { onOpenFile: vi.fn(), canOpenFile: () => true };
+    const clickFileName = () => {
+      const name = container.querySelector('.chat-diff-path');
+      name?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      name?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    };
+    await show(edit());
+    expect(focused()).toBe('Allow once');
+    // The click leaves the keyboard on the choice; Space is for what was clicked, or to scroll.
+    clickFileName();
+    expect(space('keydown')).toBe(true);
+    expect(space('keyup')).toBe(true);
+    // So it is when the user had moved the keyboard to the choice before.
+    tabTo(button('Allow once'));
+    expect(space('keydown')).toBe(false);
+    clickFileName();
+    expect(space('keydown')).toBe(true);
   });
 
   it('ignores a stray Space on a choice a closing dialog hands focus back to', async () => {
@@ -426,6 +486,29 @@ describe('choosing with arrow keys and Enter', () => {
     expect(button('Yes')?.getAttribute('aria-pressed')).toBe('false');
   });
 
+  // A click on a waiting task puts the keyboard on Allow once, not where the user may be typing.
+  it('moves text typed on a choice to the message field, so its Enter answers nothing', async () => {
+    for (const request of [approval(), question()]) {
+      await show(request);
+      expect(document.activeElement).toBeInstanceOf(HTMLButtonElement);
+      expect(await press('N', { shiftKey: true })).toBe(true);
+      expect(document.activeElement).toBe(composer);
+    }
+  });
+
+  it('leaves letters pressed with a modifier to the app', async () => {
+    await show(approval());
+    await press('k', { ctrlKey: true });
+    expect(focused()).toBe('Allow once');
+  });
+
+  it('does not approve with an Enter still held from opening the task', async () => {
+    await show(approval());
+    expect(await press('Enter', { repeat: true })).toBe(false);
+    // Pressed anew, it is the button's own.
+    expect(await press('Enter')).toBe(true);
+  });
+
   it('keeps arrow keys for the caret in a typed answer', async () => {
     await show(question());
     container.querySelector('input')?.focus();
@@ -604,22 +687,62 @@ describe('approval card contents', () => {
   });
 
   it('shows the change an edit asks to make without unfolding anything', async () => {
-    await show(
-      approval({
-        action: 'Edit',
-        text: 'Edit: src/dates.ts',
-        diffs: [{ path: 'src/dates.ts', diff: '-old line\n+new line', added: 1, removed: 1 }],
-      }),
-    );
+    await show(edit());
     const diff = container.querySelector('.chat-diff');
     expect(diff?.closest('details')).toBeNull();
     expect(diff?.querySelector('.chat-diff-path')?.textContent).toBe('src/dates.ts');
+    // It scrolls, so it can take the keyboard focus and needs a name to be read out.
+    expect(diff?.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe(
+      'Changes to src/dates.ts',
+    );
     const lines = diff?.querySelectorAll('.chat-diff-line');
     expect(Array.from(lines ?? [], (line) => line.getAttribute('data-kind'))).toEqual([
       'del',
       'add',
     ]);
     expect(Array.from(lines ?? [], (line) => line.textContent)).toEqual(['old line', 'new line']);
+  });
+
+  it('opens the file an edit names on a click, which leaves Enter to the approval', async () => {
+    const onOpenFile = vi.fn();
+    files = { onOpenFile };
+    await show(edit());
+    expect(focused()).toBe('Allow once');
+    const path = button('src/dates.ts');
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    path?.dispatchEvent(press);
+    // The press alone would move the focus here, and Enter would then open the file again.
+    expect(press.defaultPrevented).toBe(true);
+    await act(() => path?.click());
+    expect(onOpenFile.mock.calls).toEqual([['src/dates.ts']]);
+    expect(focused()).toBe('Allow once');
+    expect(respond).not.toHaveBeenCalled();
+  });
+
+  it('keeps the file name out of the choices the arrow keys walk', async () => {
+    files = { onOpenFile: vi.fn() };
+    await show(edit());
+    const arrow = async (key: string) =>
+      act(() =>
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })),
+      );
+    await arrow('ArrowRight');
+    expect(focused()).toBe('Decline');
+    await arrow('ArrowRight');
+    expect(focused()).toBe('Allow once');
+    tabTo(button('src/dates.ts'));
+    await arrow('ArrowDown');
+    expect(focused()).toBe('src/dates.ts');
+  });
+
+  it('shows the file name as plain text where the file cannot be opened', async () => {
+    await show(edit());
+    const path = () => container.querySelector('.chat-diff-path');
+    expect(path()?.tagName).toBe('SPAN');
+    files = { onOpenFile: vi.fn(), canOpenFile: () => false };
+    await show(edit());
+    expect(path()?.tagName).toBe('SPAN');
+    expect(path()?.textContent).toBe('src/dates.ts');
   });
 });
 
@@ -647,6 +770,8 @@ describe('declining with a note', () => {
     expect(container.querySelector('.chat-request-hint')?.textContent).toBe(
       'Enter declines and sends your note',
     );
+    // A phone shows no hint, so its keyboard's Enter key has to say it.
+    expect(note()?.getAttribute('enterkeyhint')).toBe('send');
     await enter();
     expect(respond).toHaveBeenCalledWith(approval(), {
       decision: 'decline',

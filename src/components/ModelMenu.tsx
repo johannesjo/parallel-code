@@ -36,6 +36,8 @@ interface ModelMenuProps {
   onOpen?: () => void;
   section?: ModelMenuSection;
   disabled?: boolean;
+  /** Opens the menu as wide as the trigger, as a select's picker is. */
+  matchTriggerWidth?: boolean;
   style?: JSX.CSSProperties;
   class?: string;
 }
@@ -53,8 +55,8 @@ function MenuGroup(props: { heading: string; children: JSX.Element }) {
         style={{
           padding: '6px 8px 2px',
           'font-size': sf(10),
-          'text-transform': 'uppercase',
-          'letter-spacing': '0.06em',
+          'text-transform': 'var(--label-case, uppercase)',
+          'letter-spacing': 'var(--label-tracking, 0.06em)',
           color: theme.fgMuted,
         }}
       >
@@ -120,17 +122,18 @@ function MenuRow(props: { choice: ModelMenuChoice; checked: boolean; onPick: () 
 }
 
 function ModelList(props: ModelMenuProps & { anchor?: HTMLElement; onClose: () => void }) {
+  const width = () =>
+    Math.max(MENU_WIDTH, props.matchTriggerWidth ? (props.anchor?.offsetWidth ?? 0) : 0);
   return (
     <PopupMenu
       label={props.label}
       anchor={props.anchor}
-      width={MENU_WIDTH}
+      width={width()}
       layer="var(--z-overlay)"
       onClose={props.onClose}
       style={{
-        width: `${MENU_WIDTH}px`,
+        width: `${width()}px`,
         'border-radius': 'var(--radius-md)',
-        'box-shadow': '0 6px 20px rgba(0, 0, 0, 0.35)',
         padding: '4px',
         display: 'flex',
         'flex-direction': 'column',

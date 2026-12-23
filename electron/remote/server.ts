@@ -4,11 +4,24 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'http';
 import { existsSync, readFile, readFileSync, rmSync, statSync } from 'fs';
 import { join, resolve, relative, extname, isAbsolute, dirname } from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
-import { randomBytes, randomInt, timingSafeEqual, createHash, createHmac } from 'crypto';
+import {
+  randomBytes,
+  randomInt,
+  randomUUID,
+  timingSafeEqual,
+  createHash,
+  createHmac,
+} from 'crypto';
 import { networkInterfaces, type NetworkInterfaceInfo } from 'os';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { warn } from '../log.js';
 import { createMobilePush, parsePushSubscription } from './push.js';
+import {
+  deviceNameFromUserAgent,
+  parsePairedDevicesFile,
+  type PairedDeviceInfo,
+  type StoredPairedDevice,
+} from './paired-devices.js';
 import {
   writeToAgent,
   resizeAgent,
@@ -35,10 +48,13 @@ import {
   type RemoteAttentionState,
   type RemoteTaskContext,
   type RemoteCloseResult,
+  type RemoteMergeResult,
   type RemoteCloudHandoff,
   type RemoteMergeReadiness,
+  type RemoteProjectChatMessage,
   type RemoteProjectChatSendResult,
   type RemoteTaskDiff,
+  type RemoteTaskFile,
   type RemoteTaskImage,
 } from './protocol.js';
 import {
@@ -60,6 +76,17 @@ import {
   parseGitHubList,
   type GitHubCustomList,
 } from '../shared/github-list.js';
+import {
+  DECISION_FLAG_LIMITS,
+  parseDecisionFlag,
+  type DecisionFlagInput,
+} from '../shared/project-chat-decision.js';
+import {
+  parseScheduleProposal,
+  SCHEDULE_PROPOSAL_LIMITS,
+  type ScheduleProposalInput,
+  type ScheduleProposalResult,
+} from '../shared/schedule-proposal.js';
 import {
   DOCUMENT_AGENT_TASK_PREFIX,
   isKanbanAgentTaskId,
@@ -295,6 +322,10 @@ interface RemoteServer {
    * while the server keeps running for canvas agents.
    */
   forgetRememberedDevices: () => void;
+  /** Paired phones, oldest first, without credentials or anything derived from them. */
+  listPairedDevices: () => PairedDeviceInfo[];
+  /** Revoke one paired phone; false when no phone has this ID. */
+  revokePairedDevice: (id: string) => boolean;
   /** The token a coordinator's agent authenticates with; it is valid only with that task ID. */
   coordinatorTokenFor: (coordinatorTaskId: string) => string;
   /** App-wide coordinator credential; main process only, never written into an agent config. */
@@ -307,6 +338,8 @@ interface RemoteServer {
   tailscaleUrl: string | null;
   wifiUrl: string | null;
   connectedClients: () => number;
+  /** The agents whose terminal or chat a connected phone has open. */
+  shownAgentIds: () => string[];
   bindHost: string;
   /** Mint a fresh pairing PIN (shown on the desktop) for a phone to enter. */
   generatePairingPin: () => { pin: string; expiresAt: number };
@@ -531,6 +564,8 @@ export function withProjectChats(
       taskId,
       status: session?.status ?? 'exited',
       exitCode: session?.exitCode ?? null,
+      // A native chat has no terminal to stream, so the phone opens the conversation.
+      ...(session?.kind && { kind: session.kind }),
       ...(session?.suspended && { suspended: true }),
       projectChat: projectId,
     });
@@ -581,6 +616,8 @@ type CanvasOps = Pick<
   | 'changeTaskSuggestions'
   | 'offerVisualization'
   | 'requestFinish'
+  | 'flagDecision'
+  | 'proposeSchedule'
   | 'readMemory'
   | 'proposeMemory'
   | 'searchLibrary'
@@ -600,6 +637,8 @@ type CanvasRoute =
   | 'task-suggestions'
   | 'visualizations'
   | 'finish-requests'
+  | 'decision-flags'
+  | 'schedule-proposals'
   | 'memory'
   | 'library'
   | 'consults';
@@ -714,6 +753,20 @@ async function canvasRequest(
     if (!ops.requestFinish) throw httpError(503, 'Finish requests unavailable');
     const input = parseFinishRequest(await readJsonBody(req, FINISH_REQUEST_LIMITS.payloadBytes));
     return ops.requestFinish(taskId, input);
+  }
+  if (route === 'decision-flags') {
+    if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
+    if (!ops.flagDecision) throw httpError(503, 'Decision flags unavailable');
+    const input = parseDecisionFlag(await readJsonBody(req, DECISION_FLAG_LIMITS.payloadBytes));
+    return ops.flagDecision(taskId, input);
+  }
+  if (route === 'schedule-proposals') {
+    if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
+    if (!ops.proposeSchedule) throw httpError(503, 'Schedule proposals unavailable');
+    const input = parseScheduleProposal(
+      await readJsonBody(req, SCHEDULE_PROPOSAL_LIMITS.payloadBytes),
+    );
+    return ops.proposeSchedule(taskId, input);
   }
   // The GitHub page's agent and a document workspace's agent change no code in
   // the project, so they have nothing to record about it or look up in its past.
@@ -1306,6 +1359,16 @@ export function startRemoteServer(opts: {
   /** Ask to finish the agent's own top-level task; the user merges from its card unless
    *  they approved merging, in the chat or on the card (renderer-backed). */
   requestFinish?: (taskId: string, input: FinishRequestInput) => Promise<FinishRequestResult>;
+  /** Mark Project chat as waiting for the user's decision (renderer-backed). */
+  flagDecision?: (
+    taskId: string,
+    input: DecisionFlagInput,
+  ) => Promise<{ ok: true; message: string }>;
+  /** Save a schedule Project chat proposes, off until the user turns it on (renderer-backed). */
+  proposeSchedule?: (
+    taskId: string,
+    input: ScheduleProposalInput,
+  ) => Promise<ScheduleProposalResult>;
   /** Start, read or cancel a consult the agent asks another agent; the caller is its own agent. */
   consult?: (taskId: string, agentId: string, body: unknown) => Promise<unknown>;
   /** The active project memory the agent's task may see (renderer resolves the project). */
@@ -1340,7 +1403,8 @@ export function startRemoteServer(opts: {
     taskId: string;
     squash: boolean;
     cleanup: boolean;
-  }) => Promise<void>;
+    setAside: boolean;
+  }) => Promise<RemoteMergeResult>;
   /** Persist a task's notes (renderer-backed). */
   setTaskNotes?: (taskId: string, notes: string) => Promise<void>;
   /** Close a task (renderer-backed); unless `force`, refuses when work would be lost. */
@@ -1349,6 +1413,8 @@ export function startRemoteServer(opts: {
   getTaskDiff?: (taskId: string) => Promise<RemoteTaskDiff>;
   /** An image in a task's folder as a data URL; refuses paths outside it. */
   getTaskImage?: (taskId: string, filePath: string) => Promise<string>;
+  /** A text file in a task's folder; refuses paths outside it and files that hold secrets. */
+  getTaskFile?: (taskId: string, filePath: string) => Promise<RemoteTaskFile>;
   /** The newest images in a task's folder (renderer-backed folder lookup). */
   listTaskImages?: (taskId: string) => Promise<RemoteTaskImage[]>;
   /** Renderer-derived task attention state (needs input, working, ready, …). */
@@ -1360,10 +1426,9 @@ export function startRemoteServer(opts: {
   /** The Project chat tasks the desktop describes, pinned above the tasks on phones. */
   getProjectChatTaskIds?: () => string[];
   /** Hand a paired phone's message to a project's Project chat (renderer-backed). */
-  sendToProjectChatFromMobile?: (req: {
-    projectId: string;
-    text: string;
-  }) => Promise<RemoteProjectChatSendResult>;
+  sendToProjectChatFromMobile?: (
+    req: RemoteProjectChatMessage,
+  ) => Promise<RemoteProjectChatSendResult>;
   /** The desktop's built-in chats; without it phones only see terminals. */
   chats?: RemoteChatSource;
   /** Ping interval for dropping silent sockets; tests shorten it. */
@@ -1441,24 +1506,26 @@ export function startRemoteServer(opts: {
   // Keep at most eight phones. Only hashes persist; bearer credentials stay on the phones.
   // Eviction rejects future authentication; existing sockets stay open until reconnect.
   const MAX_PAIRED_TOKENS = 8;
-  let rememberedHashes: string[] = [];
-  let pairedTokenBufs: Buffer[] = [];
+  /** `id` is random per run, so the desktop UI never sees anything derived from a credential. */
+  type PairedDevice = Omit<StoredPairedDevice, 'hash'> & {
+    id: string;
+    hash: Buffer;
+    remembered: boolean;
+  };
+  let pairedDevices: PairedDevice[] = [];
   let pairedDevicesPath: string | undefined;
   const push = createMobilePush((hash) => isPairedToken(Buffer.from(hash, 'hex')));
+  const rememberedHexes = () =>
+    pairedDevices.filter((d) => d.remembered).map((d) => d.hash.toString('hex'));
 
   function enableRememberedDevices(filePath: string): void {
     if (pairedDevicesPath === filePath) return;
-    let hashes: string[] = [];
+    let stored: StoredPairedDevice[] = [];
     try {
       if (existsSync(filePath)) {
-        const stored: unknown = JSON.parse(readFileSync(filePath, 'utf8'));
-        if (
-          !Array.isArray(stored) ||
-          !stored.every((v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v))
-        ) {
-          throw new Error('Invalid remembered phone credentials');
-        }
-        hashes = stored.slice(-MAX_PAIRED_TOKENS);
+        stored = parsePairedDevicesFile(JSON.parse(readFileSync(filePath, 'utf8'))).slice(
+          -MAX_PAIRED_TOKENS,
+        );
       }
     } catch {
       // A damaged/unreadable credential file must not strand a running server.
@@ -1469,48 +1536,96 @@ export function startRemoteServer(opts: {
       );
     }
     pairedDevicesPath = filePath;
-    rememberedHashes = hashes;
-    pairedTokenBufs = [...hashes.map((hash) => Buffer.from(hash, 'hex')), ...pairedTokenBufs].slice(
-      -MAX_PAIRED_TOKENS,
-    );
-    push.enable(join(dirname(filePath), 'phone-push.json'), rememberedHashes);
+    const restored = stored.map((device) => ({
+      ...device,
+      id: randomUUID(),
+      hash: Buffer.from(device.hash, 'hex'),
+      remembered: true,
+    }));
+    pairedDevices = [...restored, ...pairedDevices].slice(-MAX_PAIRED_TOKENS);
+    push.enable(join(dirname(filePath), 'phone-push.json'), rememberedHexes());
   }
 
-  function saveRememberedDevices(hashes: string[]): void {
+  function saveRememberedDevices(devices: readonly PairedDevice[]): void {
     if (!pairedDevicesPath) throw new Error('Remembering devices is unavailable');
-    atomicWriteFileSync(pairedDevicesPath, JSON.stringify(hashes), { mode: 0o600 });
-    rememberedHashes = hashes;
+    const stored: StoredPairedDevice[] = devices
+      .filter((d) => d.remembered)
+      .map(({ hash, name, pairedAt }) => ({ hash: hash.toString('hex'), name, pairedAt }));
+    atomicWriteFileSync(pairedDevicesPath, JSON.stringify(stored), { mode: 0o600 });
   }
 
   const describe = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+  /** Persist a revocation already applied in memory. A file that cannot be rewritten is deleted
+   *  instead: a stale file the next run reads back would revive the revoked phone, and an absent
+   *  one only means pairing again. Deleting needs a writable directory, which a full disk still
+   *  has even when the atomic write's temp file does not. */
+  function persistRevocation(): void {
+    if (!pairedDevicesPath) return;
+    try {
+      saveRememberedDevices(pairedDevices);
+    } catch (error) {
+      try {
+        rmSync(pairedDevicesPath, { force: true });
+        warn(
+          'remote',
+          `Could not update the remembered devices file, so it was removed; remembered phones must pair again after a restart: ${describe(error)}`,
+        );
+      } catch (removeError) {
+        warn(
+          'remote',
+          `Could not update the remembered devices file; revoked phones are refused for this run but the next start will accept them again: ${describe(error)}; ${describe(removeError)}`,
+        );
+      }
+    }
+  }
+
   /** Disconnect every paired phone, session-only ones included. Clearing the credential file
-   *  alone would not revoke anything: `isPairedToken` authenticates against `pairedTokenBufs`,
+   *  alone would not revoke anything: `isPairedToken` authenticates against `pairedDevices`,
    *  and re-enabling the same file is a no-op, so the file is never re-read. Sockets authenticate
    *  once on connect, so an open one keeps reading output and sending input until it is closed. */
   function revokePairedDevices(): void {
     // Revoke before persisting. A credential file that cannot be written — read-only directory,
     // full disk — must not leave every paired phone holding a working token.
-    pairedTokenBufs = [];
-    rememberedHashes = [];
+    pairedDevices = [];
     push.revoke();
     for (const [client, type] of clientTokenTypes) if (type === 'paired') client.terminate();
-    if (!pairedDevicesPath) return;
-    try {
-      saveRememberedDevices([]);
-    } catch (error) {
-      // Rewriting the file failed, so delete it instead: a stale file the next run reads back is
-      // the whole problem, and an absent one pairs from scratch. Deleting needs a writable
-      // directory, which a full disk still has even when the atomic write's temp file does not.
-      try {
-        rmSync(pairedDevicesPath, { force: true });
-      } catch (removeError) {
-        warn(
-          'remote',
-          `Could not clear the remembered devices file; phones are revoked for this run but the next start will accept them again: ${describe(error)}; ${describe(removeError)}`,
-        );
-      }
+    persistRevocation();
+  }
+
+  /** Revoke one phone: its token, its open sockets and its notifications. Others stay paired. */
+  function revokePairedDevice(id: string): boolean {
+    const device = pairedDevices.find((d) => d.id === id);
+    if (!device) return false;
+    pairedDevices = pairedDevices.filter((d) => d !== device);
+    push.retainOwners();
+    for (const [client, hash] of clientPairedHashes) {
+      if (hash.equals(device.hash)) client.terminate();
     }
+    if (device.remembered) persistRevocation();
+    // A phone whose paired token is refused falls back to the QR link's view-only token, so
+    // that token goes too. Other paired phones keep their own tokens; phones that only watch
+    // through the QR link scan the new code.
+    rotateMobileToken();
+    return true;
+  }
+
+  function listPairedDevices(): PairedDeviceInfo[] {
+    const connected = [...clientPairedHashes.values()];
+    return pairedDevices.map((d) => ({
+      id: d.id,
+      name: d.name ?? null,
+      pairedAt: d.pairedAt ?? null,
+      remembered: d.remembered,
+      connected: connected.some((hash) => hash.equals(d.hash)),
+    }));
+  }
+
+  /** Replace the QR code's view-only token and close the sockets that used it. */
+  function rotateMobileToken(): void {
+    mobileToken = randomBytes(24).toString('base64url');
+    mobileTokenBuf = Buffer.from(mobileToken);
+    for (const [client, type] of clientTokenTypes) if (type === 'mobile') client.terminate();
   }
 
   /** End every phone's access while the server keeps running for canvas agents. */
@@ -1518,9 +1633,7 @@ export function startRemoteServer(opts: {
     revokePairedDevices();
     // The QR code's view-only token too: enabling remote access again must not revive
     // a link shared before the disconnect.
-    mobileToken = randomBytes(24).toString('base64url');
-    mobileTokenBuf = Buffer.from(mobileToken);
-    for (const [client, type] of clientTokenTypes) if (type === 'mobile') client.terminate();
+    rotateMobileToken();
   }
 
   // At most one pending PIN at a time — a fresh mint replaces any prior one.
@@ -1529,7 +1642,9 @@ export function startRemoteServer(opts: {
 
   function isPairedToken(buf: Buffer): boolean {
     // Timing-safe membership check; length guard avoids timingSafeEqual throwing.
-    return pairedTokenBufs.some((t) => t.length === buf.length && timingSafeEqual(buf, t));
+    return pairedDevices.some(
+      ({ hash }) => hash.length === buf.length && timingSafeEqual(buf, hash),
+    );
   }
 
   function classifyCandidate(candidate: string | null | undefined): TokenClass | null {
@@ -1599,6 +1714,7 @@ export function startRemoteServer(opts: {
   function verifyPairingPin(
     submitted: string,
     remember: boolean,
+    name: string,
   ): { ok: true; token: string } | { ok: false } {
     if (stopping || !pairing || Date.now() > pairing.expiresAt) {
       pairing = null;
@@ -1617,15 +1733,14 @@ export function startRemoteServer(opts: {
     pairing = null; // single-use
     const pairedToken = randomBytes(24).toString('base64url');
     const hash = createHash('sha256').update(pairedToken).digest();
-    const nextTokens = [...pairedTokenBufs, hash].slice(-MAX_PAIRED_TOKENS);
-    const nextRemembered = rememberedHashes.filter((h) =>
-      nextTokens.some((t) => t.toString('hex') === h),
-    );
-    if (remember) nextRemembered.push(hash.toString('hex'));
-    if (remember || nextRemembered.length !== rememberedHashes.length) {
-      saveRememberedDevices(nextRemembered);
+    const device = { id: randomUUID(), hash, name, pairedAt: Date.now(), remembered: remember };
+    const next = [...pairedDevices, device].slice(-MAX_PAIRED_TOKENS);
+    const rememberedCount = (list: PairedDevice[]) => list.filter((d) => d.remembered).length;
+    // Saved when this phone is remembered or the cap evicted a remembered one.
+    if (remember || rememberedCount(next) !== rememberedCount(pairedDevices)) {
+      saveRememberedDevices(next);
     }
-    pairedTokenBufs = nextTokens;
+    pairedDevices = next;
     push.retainOwners();
     return { ok: true, token: pairedToken };
   }
@@ -1674,7 +1789,7 @@ export function startRemoteServer(opts: {
       const stillPaired = () => !stopping && classifyCandidate(rawToken) === 'paired';
 
       const mapMatch = url.pathname.match(
-        /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions|visualizations|finish-requests|memory|library|consults)\/([^/]+)$/,
+        /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions|visualizations|finish-requests|decision-flags|schedule-proposals|memory|library|consults)\/([^/]+)$/,
       );
       if (mapMatch) {
         const route = mapMatch[1] as CanvasRoute;
@@ -1707,6 +1822,14 @@ export function startRemoteServer(opts: {
           return jsonEnd(403, {
             error: 'Only a top-level task’s own agent can request its finish.',
           });
+        // Shared tokens reach many tasks; only Project chat's own agent flags itself.
+        if (route === 'decision-flags' && (tokenClass !== 'canvas' || !isKanbanAgentTaskId(taskId)))
+          return jsonEnd(403, { error: 'Only Project chat’s own agent can flag a decision.' });
+        if (
+          route === 'schedule-proposals' &&
+          (tokenClass !== 'canvas' || !isKanbanAgentTaskId(taskId))
+        )
+          return jsonEnd(403, { error: 'Only Project chat’s own agent can propose a schedule.' });
         if (req.method !== 'GET' && req.method !== 'POST')
           return jsonEnd(405, { error: 'Method not allowed' });
         if (route === 'consults') {
@@ -1766,7 +1889,7 @@ export function startRemoteServer(opts: {
               return jsonEnd(403, { error: 'Session expired' });
             if (opts.isOrchestrationEnabled?.() === false && body.name !== 'signal_done')
               return jsonEnd(403, {
-                error: 'Agent orchestration is disabled in Settings > Agents.',
+                error: 'Agent orchestration is disabled in Settings > Orchestration.',
               });
             const result = await opts.callSessionTool?.(
               { taskId: record.taskId, agentId, ...session, signal: clientGone },
@@ -1847,14 +1970,21 @@ export function startRemoteServer(opts: {
             }
             let outcome;
             try {
-              outcome = verifyPairingPin(pin, body.remember === true);
+              outcome = verifyPairingPin(
+                pin,
+                body.remember === true,
+                deviceNameFromUserAgent(req.headers['user-agent']),
+              );
             } catch {
               return jsonEnd(500, {
                 error:
                   'Could not remember this device. Try a new code or uncheck Keep this device authenticated.',
               });
             }
-            if (!outcome.ok) return jsonEnd(401, { error: 'invalid or expired code' });
+            if (!outcome.ok)
+              return jsonEnd(401, {
+                error: 'That code is wrong or has expired. Check Connect phone on your computer.',
+              });
             jsonEnd(201, { token: outcome.token });
           })
           .catch(() => jsonEnd(400, { error: 'bad request' }));
@@ -2033,6 +2163,35 @@ export function startRemoteServer(opts: {
         return;
       }
 
+      // --- Paired-mobile task file ---
+      // A text file the chat links to. Unlike a diff or an image this can name any
+      // source file, so it needs the paired token, not just the connection link.
+      const fileMatch = url.pathname.match(/^\/api\/mobile\/tasks\/([^/]+)\/file$/);
+      if (fileMatch) {
+        if (tokenClass !== 'paired') return jsonEnd(403, { error: 'forbidden' });
+        if (req.method !== 'GET') return jsonEnd(405, { error: 'method not allowed' });
+        if (!opts.getTaskFile) return jsonEnd(503, { error: 'files unavailable' });
+        let taskId: string;
+        try {
+          taskId = decodeURIComponent(fileMatch[1]);
+        } catch {
+          return jsonEnd(400, { error: 'invalid task id' });
+        }
+        if (taskId === '__proto__' || taskId === 'constructor' || taskId === 'prototype') {
+          return jsonEnd(400, { error: 'invalid task id' });
+        }
+        const filePath = url.searchParams.get('path');
+        if (!filePath || filePath.length > 4096 || filePath.includes('\0'))
+          return jsonEnd(400, { error: 'invalid path' });
+        void opts
+          .getTaskFile(taskId, filePath)
+          .then((file) => jsonEnd(200, file))
+          .catch((err: unknown) =>
+            jsonEnd(400, { error: err instanceof Error ? err.message : String(err) }),
+          );
+        return;
+      }
+
       // --- Paired-mobile task close ---
       // Closing stops the task's agents and removes its worktree, so it needs
       // the paired token. Without `force` the desktop refuses when work would
@@ -2181,12 +2340,15 @@ export function startRemoteServer(opts: {
               return jsonEnd(400, { error: 'squash must be a boolean' });
             if (body.cleanup !== undefined && typeof body.cleanup !== 'boolean')
               return jsonEnd(400, { error: 'cleanup must be a boolean' });
+            if (body.setAside !== undefined && typeof body.setAside !== 'boolean')
+              return jsonEnd(400, { error: 'setAside must be a boolean' });
             return mergeTaskFromMobile({
               taskId,
               squash: body.squash === true,
               cleanup: body.cleanup === true,
+              setAside: body.setAside === true,
             }).then(
-              () => jsonEnd(200, { ok: true }),
+              ({ kept }) => jsonEnd(200, { ok: true, kept }),
               (err: unknown) => jsonEnd(500, { error: String(err) }),
             );
           })
@@ -2373,7 +2535,9 @@ export function startRemoteServer(opts: {
         !(req.method === 'POST' && /^\/api\/tasks\/[^/]+\/done$/.test(url.pathname)) &&
         opts.isOrchestrationEnabled?.() === false;
       if (disabledAgentRoute())
-        return jsonEnd(403, { error: 'Agent orchestration is disabled in Settings > Agents.' });
+        return jsonEnd(403, {
+          error: 'Agent orchestration is disabled in Settings > Orchestration.',
+        });
       if (!orch && isCoordinatorRoute) {
         res.writeHead(503, { ...SECURITY_HEADERS, 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'coordinator not available' }));
@@ -2384,7 +2548,9 @@ export function startRemoteServer(opts: {
         const readBody = async () => {
           const body = await readCoordinatorBody(req, jsonReply);
           if (disabledAgentRoute()) {
-            jsonReply(403, { error: 'Agent orchestration is disabled in Settings > Agents.' });
+            jsonReply(403, {
+              error: 'Agent orchestration is disabled in Settings > Orchestration.',
+            });
             throw new Error('Agent orchestration disabled while reading the request');
           }
           return body;
@@ -2553,6 +2719,8 @@ export function startRemoteServer(opts: {
   const viewSizeOwners = new Map<string, WebSocket>();
   const authenticatedClients = new Set<WebSocket>();
   const clientTokenTypes = new Map<WebSocket, 'coordinator' | 'mobile' | 'paired'>();
+  /** Credential hash of each paired phone's socket, so revoking one phone closes only its sockets. */
+  const clientPairedHashes = new Map<WebSocket, Buffer>();
   const pendingSubmissions = new Map<string, ReturnType<typeof setTimeout>>();
   const authTimers = new WeakMap<WebSocket, ReturnType<typeof setTimeout>>();
   const clientChats = new WeakMap<WebSocket, ReturnType<typeof createChatSubscriptions>>();
@@ -2560,6 +2728,25 @@ export function startRemoteServer(opts: {
   // past this backlog, chat frames wait rather than pile up in the send buffer.
   const SOCKET_BACKLOG_BYTES = 1024 * 1024;
   const MAX_AGENT_SUBSCRIPTIONS = 256;
+
+  /** The project whose Project chat runs as this chat, if any. */
+  function projectOfChat(agentId: string): string | undefined {
+    const chat = opts.chats?.list().find((candidate) => candidate.agentId === agentId);
+    return chat && projectOfProjectChat(chat.taskId);
+  }
+
+  /**
+   * A message sent to Project chat like one to any other chat, as the Android app
+   * does, follows the desktop's rules for it all the same. That app shows nothing
+   * of what waits, so a message that would have to wait is refused with the reason.
+   */
+  async function sendChatToProjectChat(projectId: string, value: unknown): Promise<void> {
+    const send = opts.sendToProjectChatFromMobile;
+    if (!send) throw new Error('Project chat unavailable');
+    const text = projectChatMessage(value);
+    if (typeof text !== 'string') throw new Error(text.error);
+    await send({ projectId, text, onlyNow: true });
+  }
 
   /**
    * Stream an agent's terminal to a phone, starting from its rendered snapshot.
@@ -2748,6 +2935,9 @@ export function startRemoteServer(opts: {
         if (tokenType === 'coordinator' || tokenType === 'mobile' || tokenType === 'paired') {
           authenticatedClients.add(ws);
           clientTokenTypes.set(ws, tokenType);
+          if (tokenType === 'paired') {
+            clientPairedHashes.set(ws, createHash('sha256').update(msg.token).digest());
+          }
           const timer = authTimers.get(ws);
           if (timer) clearTimeout(timer);
           const list = agentList();
@@ -2822,7 +3012,15 @@ export function startRemoteServer(opts: {
             reply(false, 'Chat is not available from this computer.');
             break;
           }
-          runRemoteChatAction(opts.chats, msg).then(
+          // From a paired phone only: these count as the user's own words.
+          const projectId =
+            tokenType === 'paired' && msg.action === 'send'
+              ? projectOfChat(msg.agentId)
+              : undefined;
+          (projectId
+            ? sendChatToProjectChat(projectId, msg.params.text)
+            : runRemoteChatAction(opts.chats, msg)
+          ).then(
             () => reply(true),
             (error: unknown) =>
               reply(false, error instanceof Error ? error.message : String(error)),
@@ -2843,6 +3041,12 @@ export function startRemoteServer(opts: {
               );
             }
           };
+          // Only a message has a draft; a key press comes without `submit`.
+          const unavailable = () =>
+            reply(
+              false,
+              `This agent is no longer available.${msg.submit ? ' Your draft has been kept.' : ''}`,
+            );
           if (pendingSubmissions.has(msg.agentId)) {
             reply(false, 'Another message is being submitted. Try again in a moment.');
             break;
@@ -2851,7 +3055,7 @@ export function startRemoteServer(opts: {
             try {
               writeToAgent(msg.agentId, msg.data);
             } catch {
-              reply(false, 'This agent is no longer available. Your draft has been kept.');
+              unavailable();
               return;
             }
             if (!msg.submit) {
@@ -2883,7 +3087,7 @@ export function startRemoteServer(opts: {
           try {
             writeToAgent(msg.agentId, msg.prefixKey);
           } catch {
-            reply(false, 'This agent is no longer available. Your draft has been kept.');
+            unavailable();
             break;
           }
           // Keep holding the agent across the gap: the prefix needs its own
@@ -2972,6 +3176,7 @@ export function startRemoteServer(opts: {
       }
       authenticatedClients.delete(ws);
       clientTokenTypes.delete(ws);
+      clientPairedHashes.delete(ws);
       const timer = authTimers.get(ws);
       if (timer) clearTimeout(timer);
       const subs = clientSubs.get(ws);
@@ -3102,9 +3307,16 @@ export function startRemoteServer(opts: {
       return tailscale ? `${tailscale}?token=${mobileToken}` : null;
     },
     connectedClients: () => authenticatedClients.size,
+    shownAgentIds: () =>
+      [...authenticatedClients].flatMap((ws) => [
+        ...(clientWants.get(ws) ?? []),
+        ...(clientChats.get(ws)?.agentIds() ?? []),
+      ]),
     generatePairingPin,
     enableRememberedDevices,
     forgetRememberedDevices: disconnectPhones,
+    listPairedDevices,
+    revokePairedDevice,
     stop: (forgetDevices = false) => {
       if (forgetDevices) revokePairedDevices();
       // server.close() drains pending HTTP bodies. They must not mint new

@@ -2,7 +2,7 @@ import { createStore } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { getProject, getProjectPath } from './projects';
-import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
+import { showNotification } from './notification';
 import type { Task } from './types';
 
 /**
@@ -55,7 +55,7 @@ export function noteSetupShellExit(
   if (!passed) {
     showNotification(
       `Setup script failed in “${taskName}” (${setupExitLabel(exitCode, signal)}). Its terminal has the output.`,
-      { durationMs: NOTIFICATION_ERROR_MS },
+      { tone: 'error' },
     );
   }
 }
@@ -102,7 +102,7 @@ export function teardownScriptFor(projectId: string): {
 /** Teardown failures never block removal, so they must at least be seen. */
 export function reportTeardownWarning(taskName: string, warning: string | undefined): void {
   if (!warning) return;
-  showNotification(`Closed “${taskName}”. ${warning}`, { durationMs: NOTIFICATION_ERROR_MS });
+  showNotification(`Closed “${taskName}”. ${warning}`, { tone: 'error' });
 }
 
 type LifecycleTask = Pick<
@@ -139,7 +139,7 @@ export function runWorktreeLifecycleScript(
   const label = kind === 'suspend' ? 'Suspend' : 'Resume';
   const done = kind === 'suspend' ? 'Minimized' : 'Restored';
   const report = (warning: string) =>
-    showNotification(`${done} “${task.name}”. ${warning}`, { durationMs: NOTIFICATION_ERROR_MS });
+    showNotification(`${done} “${task.name}”. ${warning}`, { tone: 'error' });
   invoke<{ warning?: string } | undefined>(IPC.RunWorktreeLifecycleScript, {
     kind,
     taskId: task.id,

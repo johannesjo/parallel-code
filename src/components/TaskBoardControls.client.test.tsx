@@ -1,18 +1,22 @@
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GH_LOGGED_OUT_MESSAGE } from '../../electron/shared/gh-login';
 import { setStore, store } from '../store/core';
 import { toggleGitHubIssues } from '../store/github-issues-target';
 import { openKanban } from '../store/kanban';
 import { setTaskProjectFilter } from '../store/navigation';
+import { resizeWindow } from '../store/test-helpers';
 import { TaskBoardControls } from './TaskBoardControls';
 
 let flakyCalls = 0;
+let loggedOut = true;
 // Only /github-repo and /unasked-repo resolve to a github.com repository.
 const resolveRepository = vi.hoisted(() =>
   vi.fn(async (_channel: string, args: { projectRoot: string }) => {
     if (args.projectRoot === '/github-repo') return 'acme/api';
     // Kept for one test, as answers are cached for the whole file.
     if (args.projectRoot === '/unasked-repo') return 'acme/docs';
+    if (args.projectRoot === '/logged-out' && loggedOut) throw new Error(GH_LOGGED_OUT_MESSAGE);
     // Fails once, as when offline, then answers.
     if (args.projectRoot === '/flaky' && flakyCalls++ > 0) return 'acme/web';
     throw new Error('not a github.com repository');
@@ -46,6 +50,7 @@ function planToggle(host: HTMLElement): HTMLButtonElement {
 beforeEach(() => {
   setStore({
     projects: [{ id: 'p1', name: 'weather-app', color: '#abc', path: '/w' }],
+    missingProjectIds: {},
     taskProjectFilter: null,
     kanbanProjectId: null,
     githubIssuesProjectId: null,
@@ -211,11 +216,50 @@ describe('TaskBoardControls', () => {
     now.mockRestore();
   });
 
+  it('opens the page while gh is logged out, as it offers the login, and asks again later', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    setStore('projects', 1, { id: 'p2', name: 'web', color: '#def', path: '/logged-out' });
+    const host = mount();
+    setTaskProjectFilter('p2');
+    await settle();
+    expect(githubButton(host).disabled).toBe(false);
+    expect(githubButton(host).title).toBe('GitHub issues in web');
+    toggleGitHubIssues();
+    expect(store.githubIssuesProjectId).toBe('p2');
+
+    // Logged in, gh can tell that the project is not on GitHub.
+    loggedOut = false;
+    setStore('githubIssuesProjectId', null);
+    setTaskProjectFilter('p1');
+    now.mockReturnValue(1_000 + 60_000);
+    setTaskProjectFilter('p2');
+    expect(githubButton(host).disabled).toBe(false);
+    await settle();
+    expect(githubButton(host).disabled).toBe(true);
+    now.mockRestore();
+  });
+
   it('shows the project filter only while the sidebar, which has its own, is hidden', () => {
     const host = mount();
     expect(host.querySelector('.task-project-filter')).toBeNull();
     setStore('sidebarVisible', false);
     expect(host.querySelector('.task-project-filter')).not.toBeNull();
+  });
+
+  it('shows the project filter while a narrow window hides the sidebar', () => {
+    const host = mount();
+    resizeWindow({ width: 1000 });
+    expect(host.querySelector('.task-project-filter')).not.toBeNull();
+    resizeWindow({ width: 1400 });
+    expect(host.querySelector('.task-project-filter')).toBeNull();
+  });
+
+  // In a narrow window only the plus sign and the icon are left of the two labels.
+  it('names the buttons whose labels fold', () => {
+    setTaskProjectFilter('p1');
+    const host = mount();
+    expect(host.querySelector('.task-board-new')?.getAttribute('aria-label')).toBe('New task');
+    expect(planToggle(host).getAttribute('aria-label')).toBe('Plan');
   });
 
   it('keeps a plan on the selected project, and shows the running tasks for all projects', () => {
@@ -251,6 +295,15 @@ describe('toggleGitHubIssues', () => {
     expect(store.githubIssuesProjectId).toBe('p2');
   });
 
+  it("opens the project page's project over the one selected before it", () => {
+    setStore('projects', 1, { id: 'p2', name: 'api', color: '#def', path: '/github-repo' });
+    setTaskProjectFilter('p1');
+    setStore('libraryProjectId', 'p2');
+    toggleGitHubIssues();
+    expect(store.githubIssuesProjectId).toBe('p2');
+    expect(store.libraryProjectId).toBeNull();
+  });
+
   it("prefers an open plan's project, and refuses a known non-GitHub project", async () => {
     setStore('projects', 1, { id: 'p2', name: 'api', color: '#def', path: '/github-repo' });
     openKanban('p2');
@@ -268,8 +321,13 @@ describe('toggleGitHubIssues', () => {
     expect(store.githubIssuesProjectId).toBeNull();
   });
 
-  it('stays closed without a project or task', () => {
+  it('stays closed without a project or task, unless there is one project only', () => {
+    setStore('projects', 1, { id: 'p2', name: 'api', color: '#def', path: '/github-repo' });
     toggleGitHubIssues();
     expect(store.githubIssuesProjectId).toBeNull();
+    // A project that is no longer on disk is none to choose from.
+    setStore('missingProjectIds', { p1: true });
+    toggleGitHubIssues();
+    expect(store.githubIssuesProjectId).toBe('p2');
   });
 });

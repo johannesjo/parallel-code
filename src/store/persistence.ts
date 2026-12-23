@@ -20,8 +20,10 @@ import { restoreTaskVisit } from '../lib/task-visit';
 import { restoreTaskFinishItems } from '../lib/finish-items';
 import { restoreTaskSuggestions } from '../../electron/shared/task-suggestion';
 import { restoreFinishRequest } from '../../electron/shared/finish-request';
+import { restoreFinishedTurn } from '../lib/finished-turn';
 import { restoreReviewDismissed } from '../lib/review-summary';
 import type { PrBabysit } from '../lib/pr-babysit';
+import type { PrFollowUp } from '../lib/pr-feedback';
 import { parseProjectChecks } from '../../electron/shared/check-settings';
 import { delegationRequest, taskAuthorityInput } from './delegation';
 import { restoreCanvasTaskLinks } from '../lib/canvas-task-links';
@@ -69,6 +71,11 @@ import {
   SP_FOCUS_SETTLE_MS,
   SP_MIN_FOCUS_CHOICES_MS,
 } from '../../electron/shared/super-productivity';
+import {
+  isSpGrouping,
+  type SpPlacement,
+  type SpTag,
+} from '../../electron/shared/super-productivity-blocks';
 import { parseAgentTourPayload } from '../../electron/shared/agent-tour';
 import {
   DEFAULT_BRIEF_MODEL,
@@ -122,12 +129,12 @@ import type { AgentDef } from '../ipc/types';
 import { inferDockerSource } from '../lib/docker';
 import { dockerSubTaskFields } from './docker-task';
 import { DEFAULT_TERMINAL_FONT } from '../lib/fonts';
-import { defaultPresetForTone, isLookPreset } from '../lib/look';
+import { DEFAULT_INACTIVE_COLUMN_OPACITY, defaultPresetForTone, isLookPreset } from '../lib/look';
 import { validateCustomTheme, parseThemeCss, themeToCss } from '../lib/custom-theme';
 import type { CustomTheme } from '../lib/custom-theme';
 import { syncTerminalCounter } from './terminals';
 import { restoreVisualizations } from './visualizations';
-import { showNotification, NOTIFICATION_ERROR_MS } from './notification';
+import { showNotification } from './notification';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { canvasTabKey } from '../lib/canvas-tabs';
 import { restoreReviewModel } from '../lib/task-review';
@@ -393,26 +400,48 @@ function restoredCanvas(pt: PersistedTask): Pick<Task, 'canvasTabs' | 'canvasAct
 
 function restoreSuperProductivityLink(value: unknown): SuperProductivityLink | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { taskId, syncedTitle, groupTaskId, offToday } = value as Record<string, unknown>;
+  const { taskId, syncedTitle, groupTaskId, isPlannedBlock, offToday } = value as Record<
+    string,
+    unknown
+  >;
   if (!isValidSpId(taskId) || typeof syncedTitle !== 'string') return undefined;
   return {
     taskId,
     syncedTitle,
     ...(isValidSpId(groupTaskId) ? { groupTaskId } : {}),
+    ...(isValidSpId(groupTaskId) && isPlannedBlock === true ? { isPlannedBlock } : {}),
     ...(typeof offToday === 'boolean' ? { offToday } : {}),
   };
+}
+
+function restoreSpPlacement(value: unknown): SpPlacement | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { blockId, categoryTagId } = value as Record<string, unknown>;
+  return {
+    ...(isValidSpId(blockId) ? { blockId } : {}),
+    ...(isValidSpId(categoryTagId) ? { categoryTagId } : {}),
+  };
+}
+
+function restoreSpTag(value: unknown): SpTag | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { id, title } = value as Record<string, unknown>;
+  return isValidSpId(id) && typeof title === 'string' ? { id, title } : undefined;
 }
 
 function validBranch(value: unknown, exclude?: string): string | undefined {
   return typeof value === 'string' && value.length > 0 && value !== exclude ? value : undefined;
 }
 
+function restoredCount(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0;
+}
+
 function restoredPrBabysit(value: unknown): PrBabysit | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const { attempts, lastSentSha, stalled } = value as Record<string, unknown>;
   return {
-    attempts:
-      typeof attempts === 'number' && Number.isInteger(attempts) && attempts > 0 ? attempts : 0,
+    attempts: restoredCount(attempts),
     ...(typeof lastSentSha === 'string' && lastSentSha ? { lastSentSha } : {}),
     ...(stalled === true ? { stalled } : {}),
   };
@@ -422,6 +451,17 @@ function restoredStringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const list = value.filter((item): item is string => typeof item === 'string' && item !== '');
   return list.length > 0 ? list : undefined;
+}
+
+function restoredPrFollowUp(value: unknown): PrFollowUp | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { sentFeedback, rounds, readyHeads, gaveUpHeads } = value as Record<string, unknown>;
+  return {
+    sentFeedback: restoredStringList(sentFeedback) ?? [],
+    rounds: restoredCount(rounds),
+    ...(typeof readyHeads === 'string' && readyHeads ? { readyHeads } : {}),
+    ...(typeof gaveUpHeads === 'string' && gaveUpHeads ? { gaveUpHeads } : {}),
+  };
 }
 
 function isTaskIdea(value: unknown): value is TaskIdea {
@@ -484,6 +524,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     gitIsolation: task.gitIsolation,
     baseBranch: task.baseBranch,
     externalWorktree: task.externalWorktree,
+    keptAfterMerge: task.keptAfterMerge,
     skipPermissions: task.skipPermissions,
     extraFolders: task.extraFolders,
     dockerMode: task.dockerMode,
@@ -494,6 +535,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     prUrl: task.prUrl,
     cloudSessionId: task.cloudSessionId,
     superProductivity: task.superProductivity,
+    superProductivityPlacement: task.superProductivityPlacement,
     savedInitialPrompt: task.savedInitialPrompt,
     savedSelectedAgentIndex: task.savedSelectedAgentIndex,
     savedAgentSessionIds: task.savedAgentSessionIds,
@@ -515,6 +557,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     snoozedUntilCi: task.snoozedUntilCi,
     snoozedUntilTaskId: task.snoozedUntilTaskId,
     prBabysit: task.prBabysit,
+    prFollowUp: task.prFollowUp,
     autoBabysatPrs: task.autoBabysatPrs,
     ...(collapsed ? { collapsed: true } : {}),
     delegationParent: task.delegationParent,
@@ -550,6 +593,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     lastVisit: task.lastVisit,
     finishItems: task.finishItems,
     finishRequest: task.finishRequest,
+    finishedTurn: task.finishedTurn,
     taskSuggestions: task.taskSuggestions,
     reviewDismissed: task.reviewDismissed,
     reviewModel: task.reviewModel,
@@ -599,6 +643,7 @@ export async function saveState(): Promise<void> {
     tasks: {},
     activeTaskId: store.activeTaskId,
     sidebarVisible: store.sidebarVisible,
+    sidebarInNarrowWindow: store.sidebarInNarrowWindow,
     panelUserSize: { ...store.panelUserSize },
     panelUserSizeMigratedV2: true,
     globalScale: store.globalScale,
@@ -636,7 +681,10 @@ export async function saveState(): Promise<void> {
     sidebarNeedsInputFirst: store.sidebarNeedsInputFirst,
     projectsCollapsed: store.projectsCollapsed,
     desktopNotificationsEnabled: store.desktopNotificationsEnabled,
+    keepCommitTimes: store.keepCommitTimes,
     inactiveColumnOpacity: store.inactiveColumnOpacity,
+    // Restore raises a 60% saved without this, so every save after it says it did.
+    inactiveColumnOpacityRaised: true,
     editorCommand: store.editorCommand || undefined,
     dockerImage: store.dockerImage !== 'parallel-code-agent:latest' ? store.dockerImage : undefined,
     askCodeProvider: store.askCodeProvider !== 'claude' ? store.askCodeProvider : undefined,
@@ -654,7 +702,14 @@ export async function saveState(): Promise<void> {
     // Always stored: a missing value marks an install that predates the tips.
     featureHintsEnabled: store.featureHintsEnabled,
     seenFeatureHints: store.seenFeatureHints.length > 0 ? [...store.seenFeatureHints] : undefined,
-    superProductivityGroupTasks: store.superProductivityGroupTasks || undefined,
+    superProductivityGrouping:
+      store.superProductivityGrouping !== 'off' ? store.superProductivityGrouping : undefined,
+    superProductivityPickBlock: store.superProductivityPickBlock || undefined,
+    superProductivityUnplannedTag: store.superProductivityUnplannedTag,
+    superProductivityCategoryTags:
+      store.superProductivityCategoryTags.length > 0
+        ? [...store.superProductivityCategoryTags]
+        : undefined,
     superProductivityMinFocusMs:
       store.superProductivityMinFocusMs !== SP_FOCUS_SETTLE_MS
         ? store.superProductivityMinFocusMs
@@ -668,6 +723,7 @@ export async function saveState(): Promise<void> {
         : undefined,
     activeVisualizationId: store.activeVisualizationId ?? undefined,
     focusMode: store.focusMode || undefined,
+    tilesEnabled: store.tilesChosen ? store.tilesEnabled : undefined,
     boardView: store.boardView || undefined,
     boardSidePanelLeft: store.boardSidePanelLeft || undefined,
     verboseLogging: store.verboseLogging || undefined,
@@ -758,9 +814,7 @@ function notifySaveFailure(err: unknown): void {
   const now = Date.now();
   if (now - lastSaveFailureNotifiedAt < SAVE_FAILURE_NOTIFY_INTERVAL_MS) return;
   lastSaveFailureNotifiedAt = now;
-  showNotification(`Couldn't save app state: ${errMessage(err)}`, {
-    durationMs: NOTIFICATION_ERROR_MS,
-  });
+  showNotification(`Couldn't save app state: ${errMessage(err)}`, { tone: 'error' });
 }
 
 /** 20_000 px is ~10× the largest plausible monitor axis and big enough to let
@@ -845,6 +899,7 @@ interface LegacyPersistedState {
   activeTaskId: string | null;
   sidebarVisible: boolean;
   // Fields that may be present in newer state files (validated at runtime)
+  sidebarInNarrowWindow?: unknown;
   panelUserSize?: unknown;
   panelUserSizeMigratedV2?: unknown;
   /** Legacy field name — accepted on load as pins, never written on save. */
@@ -883,7 +938,9 @@ interface LegacyPersistedState {
   sidebarNeedsInputFirst?: unknown;
   projectsCollapsed?: unknown;
   desktopNotificationsEnabled?: unknown;
+  keepCommitTimes?: unknown;
   inactiveColumnOpacity?: unknown;
+  inactiveColumnOpacityRaised?: unknown;
   editorCommand?: unknown;
   dockerImage?: unknown;
   askCodeProvider?: unknown;
@@ -895,7 +952,12 @@ interface LegacyPersistedState {
   terminals?: unknown;
   keybindingMigrationDismissed?: unknown;
   featureHintsEnabled?: unknown;
+  /** Before blocks, grouping was on or off; on meant by project. */
   superProductivityGroupTasks?: unknown;
+  superProductivityGrouping?: unknown;
+  superProductivityPickBlock?: unknown;
+  superProductivityUnplannedTag?: unknown;
+  superProductivityCategoryTags?: unknown;
   superProductivityMinFocusMs?: unknown;
   seenFeatureHints?: unknown;
   taskIdeas?: unknown;
@@ -903,6 +965,7 @@ interface LegacyPersistedState {
   visualizations?: unknown;
   activeVisualizationId?: unknown;
   focusMode?: unknown;
+  tilesEnabled?: unknown;
   boardView?: unknown;
   boardSidePanelLeft?: unknown;
   verboseLogging?: unknown;
@@ -999,15 +1062,35 @@ export async function loadState(): Promise<void> {
       p.coverageReportPath = undefined;
     }
     p.tasksCollapsed = typeof p.tasksCollapsed === 'boolean' ? p.tasksCollapsed : undefined;
+    p.favorite = p.favorite === true ? true : undefined;
     p.quickEditSource = typeof p.quickEditSource === 'string' ? p.quickEditSource : undefined;
     p.quickEditTransient = p.quickEditTransient === true ? true : undefined;
     p.quickEditOpenedAt = Number.isFinite(p.quickEditOpenedAt) ? p.quickEditOpenedAt : undefined;
     p.evidenceChecks = parseProjectChecks(p.evidenceChecks);
     p.schedules = restoreSchedules(p.schedules);
     p.projectChat = restoreProjectChatSettings(p.projectChat);
+    p.babysitSince = Number.isFinite(p.babysitSince) ? p.babysitSince : undefined;
     p.projectChatModels = restoreProjectChatModels(p.projectChatModels);
     p.projectChatOutbox = restoreProjectChatOutbox(p.projectChatOutbox);
     p.projectChatReports = restoreStagedReports(p.projectChatReports);
+    // Drop a malformed visit as a whole. A partial baseline would announce old tasks as new.
+    const visit = p.projectChatVisit;
+    if (
+      !Array.isArray(visit) ||
+      !visit.every(
+        (entry) =>
+          entry &&
+          typeof entry.id === 'string' &&
+          typeof entry.result === 'string' &&
+          [entry.event, entry.head].every((v) => v === undefined || typeof v === 'string') &&
+          (entry.ci === undefined ||
+            (entry.ci &&
+              typeof entry.ci === 'object' &&
+              !Array.isArray(entry.ci) &&
+              Object.values(entry.ci).every((v) => typeof v === 'string'))),
+      )
+    )
+      p.projectChatVisit = undefined;
     // A task closed since is skipped when shown; see projectThreadId.
     p.projectChatThreadTaskId =
       typeof p.projectChatThreadTaskId === 'string' ? p.projectChatThreadTaskId : undefined;
@@ -1035,6 +1118,7 @@ export async function loadState(): Promise<void> {
     p.superProductivityGroupTaskId = isValidSpId(p.superProductivityGroupTaskId)
       ? p.superProductivityGroupTaskId
       : undefined;
+    p.superProductivityPickBlock = p.superProductivityPickBlock === false ? false : undefined;
     // Migrate defaultDirectMode -> defaultGitIsolation
     const legacy = p as Project & {
       defaultDirectMode?: boolean;
@@ -1072,9 +1156,12 @@ export async function loadState(): Promise<void> {
       enabled: raw.mcpOrchestrationEnabled !== false,
     });
   } catch (error) {
-    showNotification(`Could not restore MCP settings. Restart the app to retry: ${String(error)}`, {
-      durationMs: NOTIFICATION_ERROR_MS,
-    });
+    showNotification(
+      `Could not restore MCP settings. Restart the app to retry: ${errMessage(error)}`,
+      {
+        tone: 'error',
+      },
+    );
     throw error;
   }
   // Off in the main process until acknowledged, so a failure only keeps cross-project reads off.
@@ -1148,7 +1235,7 @@ export async function loadState(): Promise<void> {
         ),
       });
     } catch (error) {
-      authorityErrors.set(task.id, String(error));
+      authorityErrors.set(task.id, errMessage(error));
     }
   }
 
@@ -1168,6 +1255,7 @@ export async function loadState(): Promise<void> {
       s.taskOrder = raw.taskOrder;
       s.activeTaskId = raw.activeTaskId;
       s.sidebarVisible = raw.sidebarVisible;
+      s.sidebarInNarrowWindow = raw.sidebarInNarrowWindow === true;
       s.panelUserSize = resolveIncomingPanelUserSize(
         raw.panelUserSize,
         raw.panelSizes,
@@ -1271,6 +1359,7 @@ export async function loadState(): Promise<void> {
         typeof raw.desktopNotificationsEnabled === 'boolean'
           ? raw.desktopNotificationsEnabled
           : false;
+      s.keepCommitTimes = raw.keepCommitTimes === true;
       const rawOpacity = raw.inactiveColumnOpacity;
       s.inactiveColumnOpacity =
         typeof rawOpacity === 'number' &&
@@ -1278,12 +1367,18 @@ export async function loadState(): Promise<void> {
         rawOpacity >= 0.1 &&
         rawOpacity <= 1.0
           ? Math.round(rawOpacity * 100) / 100
-          : 0.6;
+          : DEFAULT_INACTIVE_COLUMN_OPACITY;
+      // 60% used to be the default and left text too faint to read. It is raised once, as a
+      // saved one was seldom chosen; whoever picks it again keeps it.
+      if (s.inactiveColumnOpacity === 0.6 && raw.inactiveColumnOpacityRaised !== true)
+        s.inactiveColumnOpacity = DEFAULT_INACTIVE_COLUMN_OPACITY;
 
       const rawEditorCommand = raw.editorCommand;
       s.editorCommand = typeof rawEditorCommand === 'string' ? rawEditorCommand.trim() : '';
 
-      s.focusMode = raw.focusMode === true;
+      s.tilesChosen = typeof raw.tilesEnabled === 'boolean';
+      s.tilesEnabled = raw.tilesEnabled !== false;
+      s.focusMode = raw.focusMode === true || !s.tilesEnabled;
       s.boardView = raw.boardView === true;
       s.boardSidePanelLeft = raw.boardSidePanelLeft === true;
 
@@ -1421,7 +1516,16 @@ export async function loadState(): Promise<void> {
       s.seenFeatureHints = Array.isArray(raw.seenFeatureHints)
         ? raw.seenFeatureHints.filter(isFeatureHintId)
         : [];
-      s.superProductivityGroupTasks = raw.superProductivityGroupTasks === true;
+      s.superProductivityGrouping = isSpGrouping(raw.superProductivityGrouping)
+        ? raw.superProductivityGrouping
+        : raw.superProductivityGroupTasks === true
+          ? 'project'
+          : 'off';
+      s.superProductivityPickBlock = raw.superProductivityPickBlock === true;
+      s.superProductivityUnplannedTag = restoreSpTag(raw.superProductivityUnplannedTag);
+      s.superProductivityCategoryTags = Array.isArray(raw.superProductivityCategoryTags)
+        ? raw.superProductivityCategoryTags.flatMap((tag) => restoreSpTag(tag) ?? [])
+        : [];
       const rawMinFocus = raw.superProductivityMinFocusMs;
       s.superProductivityMinFocusMs =
         typeof rawMinFocus === 'number' && SP_MIN_FOCUS_CHOICES_MS.includes(rawMinFocus)
@@ -1489,6 +1593,7 @@ export async function loadState(): Promise<void> {
           snoozedUntilTaskId:
             typeof pt.snoozedUntilTaskId === 'string' ? pt.snoozedUntilTaskId : undefined,
           prBabysit: restoredPrBabysit(pt.prBabysit),
+          prFollowUp: restoredPrFollowUp(pt.prFollowUp),
           autoBabysatPrs: restoredStringList(pt.autoBabysatPrs),
           notes: pt.notes,
           ...revealingDraft(
@@ -1507,6 +1612,7 @@ export async function loadState(): Promise<void> {
           gitIsolation: legacy.gitIsolation ?? (legacy.directMode ? 'direct' : 'worktree'),
           baseBranch: legacy.baseBranch || undefined,
           externalWorktree: pt.externalWorktree,
+          keptAfterMerge: pt.keptAfterMerge === true ? true : undefined,
           skipPermissions: pt.skipPermissions === true,
           extraFolders: sanitizeExtraFolders(pt.extraFolders),
           dockerMode: pt.dockerMode === true ? true : undefined,
@@ -1521,6 +1627,7 @@ export async function loadState(): Promise<void> {
           prUrl: pt.prUrl,
           cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),
+          superProductivityPlacement: restoreSpPlacement(pt.superProductivityPlacement),
           savedInitialPrompt: pt.savedInitialPrompt,
           savedSelectedAgentIndex: validAgentIndex(pt.savedSelectedAgentIndex),
           savedPromptedAgentIndexes: validPromptedAgentIndexes(pt.savedPromptedAgentIndexes),
@@ -1580,6 +1687,7 @@ export async function loadState(): Promise<void> {
           planHandoff: restorePlanHandoff(pt.planHandoff),
           finishItems: restoreTaskFinishItems(pt.finishItems),
           finishRequest: restoreFinishRequest(pt.finishRequest),
+          finishedTurn: restoreFinishedTurn(pt.finishedTurn),
           taskSuggestions: restoreTaskSuggestions(pt.taskSuggestions),
           reviewDismissed: restoreReviewDismissed(pt.reviewDismissed),
           reviewModel:
@@ -1682,6 +1790,7 @@ export async function loadState(): Promise<void> {
             legacyCollapsed.gitIsolation ?? (legacyCollapsed.directMode ? 'direct' : 'worktree'),
           baseBranch: legacyCollapsed.baseBranch || undefined,
           externalWorktree: pt.externalWorktree,
+          keptAfterMerge: pt.keptAfterMerge === true ? true : undefined,
           skipPermissions: pt.skipPermissions === true,
           extraFolders: sanitizeExtraFolders(pt.extraFolders),
           dockerMode: pt.dockerMode === true ? true : undefined,
@@ -1696,6 +1805,7 @@ export async function loadState(): Promise<void> {
           prUrl: pt.prUrl,
           cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),
+          superProductivityPlacement: restoreSpPlacement(pt.superProductivityPlacement),
           savedInitialPrompt: pt.savedInitialPrompt,
           savedSelectedAgentIndex: validAgentIndex(pt.savedSelectedAgentIndex),
           savedPromptedAgentIndexes: validPromptedAgentIndexes(pt.savedPromptedAgentIndexes),
@@ -1713,6 +1823,7 @@ export async function loadState(): Promise<void> {
           snoozedUntil: restoredSnoozedUntil(pt.snoozedUntil),
           // A collapsed task keeps its PR: babysitting picks up where it left off.
           prBabysit: restoredPrBabysit(pt.prBabysit),
+          prFollowUp: restoredPrFollowUp(pt.prFollowUp),
           autoBabysatPrs: restoredStringList(pt.autoBabysatPrs),
           savedAgentSessionIds: Array.isArray(pt.savedAgentSessionIds)
             ? agentDefs.map((_, index) => {
@@ -1768,6 +1879,7 @@ export async function loadState(): Promise<void> {
           planHandoff: restorePlanHandoff(pt.planHandoff),
           finishItems: restoreTaskFinishItems(pt.finishItems),
           finishRequest: restoreFinishRequest(pt.finishRequest),
+          finishedTurn: restoreFinishedTurn(pt.finishedTurn),
           taskSuggestions: restoreTaskSuggestions(pt.taskSuggestions),
           reviewDismissed: restoreReviewDismissed(pt.reviewDismissed),
           reviewModel:
@@ -1795,7 +1907,7 @@ export async function loadState(): Promise<void> {
       if (!activeValid) s.activeTaskId = null;
       if (s.focusMode && s.activeTaskId === null) {
         s.activeTaskId = s.taskOrder[0] ?? null;
-        if (s.activeTaskId === null) s.focusMode = false;
+        if (s.activeTaskId === null) s.focusMode = !s.tilesEnabled;
       }
 
       restoredRunningAgentIds.push(...startActiveTaskAgents(s));
@@ -1811,11 +1923,14 @@ export async function loadState(): Promise<void> {
   if (detachedRestores.length > 0) {
     showNotification(
       `Restored ${detachedRestores.join(', ')} as independent tasks because their parent is missing. Work is preserved; child launches are paused.`,
+      { tone: 'error' },
     );
   }
   for (const [taskId, error] of authorityErrors) {
     if (store.tasks[taskId])
-      showNotification(`Delegation unavailable for ${store.tasks[taskId].name}: ${error}`);
+      showNotification(`Delegation unavailable for ${store.tasks[taskId].name}: ${error}`, {
+        tone: 'error',
+      });
   }
 
   // Restored agents are considered running; reflect that immediately in task status dots.
@@ -1858,7 +1973,7 @@ export async function loadState(): Promise<void> {
     logWarn('persistence', 'Kept unreadable mind maps aside', { tasks: unreadableMindMaps });
     showNotification(
       `The saved mind map of ${unreadableMindMaps.join(', ')} could not be read; it is kept on disk but cannot be shown.`,
-      { durationMs: NOTIFICATION_ERROR_MS },
+      { tone: 'error' },
     );
   }
   stateLoaded = true;

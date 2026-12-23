@@ -63,6 +63,7 @@ export function taskAuthorityInput(
     delegationParent: task.delegationParent,
     agentCommand: agent?.command ?? '',
     agentArgs: agent?.args ?? [],
+    agentSkipArgs: agent?.skip_permissions_args,
     agentEnvFile,
     dockerMode: task.dockerMode,
     dockerImage: task.dockerImage,
@@ -209,6 +210,8 @@ export function peerDeliveryBlocker(
   state: Pick<DelegationState, 'paused' | 'coordinatorMessagesHeld'>,
   now = Date.now(),
 ): string | null {
+  // Drafts and typing hold terminals only, and a chat's session is not in this store.
+  if (message.toChat) return null;
   const { taskId, agentId, sessionInstanceId } = message.recipient;
   const task = store.tasks[taskId];
   const agent = store.agents[agentId];
@@ -286,7 +289,8 @@ export function startPeerMessageDelivery(onDelivered: (message: PeerMessage) => 
     const recipients = new Set<string>();
     for (const state of Object.values(delegationStates)) {
       for (const message of state.messages) {
-        if (message.state !== 'waiting') continue;
+        // Main delivers to chats itself.
+        if (message.state !== 'waiting' || message.toChat) continue;
         const { taskId, agentId, sessionInstanceId } = message.recipient;
         if (recipients.has(agentId)) continue;
         // A held coordinator message keeps its place without blocking other senders.

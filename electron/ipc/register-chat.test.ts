@@ -1,7 +1,8 @@
 import type { BrowserWindow } from 'electron';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { registerAllHandlers } from './register.js';
 import { IPC } from './channels.js';
 import * as chats from '../chat/sessions.js';
@@ -81,6 +82,13 @@ it('rejects an attachment that is not a supported image before it reaches the ag
 });
 
 describe('starting a chat', () => {
+  // Starting a chat writes `.claude` into its folder.
+  let workDir: string;
+  beforeAll(() => {
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'register-chat-'));
+  });
+  afterAll(() => fs.rmSync(workDir, { recursive: true, force: true }));
+
   const start = (args: Record<string, unknown>) => {
     registerWithChat();
     const started = vi
@@ -95,7 +103,7 @@ describe('starting a chat', () => {
         agentId: 'agent',
         taskId: 'kanban-agent-p1',
         command: 'claude',
-        cwd: os.tmpdir(),
+        cwd: workDir,
         channelId: '9b2f8c1e-4d3a-4f6b-8e7d-1a2b3c4d5e6f',
         ...args,
       }),
@@ -125,8 +133,8 @@ describe('starting a chat', () => {
         taskId: 'kanban-agent-p1',
         name: 'Project',
         projectId: 'p1',
-        projectRoot: os.tmpdir(),
-        worktreePath: os.tmpdir(),
+        projectRoot: workDir,
+        worktreePath: workDir,
         branchName: '',
         gitIsolation: 'none',
         agentCommand: 'claude',

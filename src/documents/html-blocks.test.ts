@@ -10,7 +10,7 @@ vi.mock('dompurify', () => {
 import { relocateAnchor } from './annotation-anchor';
 import { renderHtmlBlocks, scopePageCss } from './html-blocks';
 import { sectionRange } from './markdown-blocks';
-import { pageSelectionRange } from './page-selection-blocks';
+import { blockText, pageSelectionRange } from './page-selection-blocks';
 
 const box = { left: 0, top: 0, width: 10, height: 10 };
 
@@ -215,6 +215,25 @@ describe('renderHtmlBlocks', () => {
     expect(blocks[1]?.html).toBe(`<div><${tag}>x</${tag}></div>`);
     expect(blocks[2]?.html).toBe(`<p-${tag} data-${tag}="1">y</p-${tag}>`);
   });
+
+  // parse5 before 8.1.1 read two low surrogates in a row as one character that
+  // cannot exist and threw a RangeError (CVE-2026-133245).
+  it('shows a page with unpaired surrogates as written, however many there are', () => {
+    const text = 'a\uDC00\uDC00b \uD800\uD800 c\uDFFF \u{1F600}';
+    const run = '\uDC00'.repeat(200_000);
+    const source = `<!doctype html>\n<body>\n<p>${text}</p>\n<p>${run}</p>\n<p>after</p>\n</body>`;
+    const { blocks, html } = renderHtmlBlocks(source);
+    expect(blocks.map((b) => [b.type, b.startLine, b.html.length])).toEqual([
+      ['p', 3, 20],
+      ['p', 4, 200_007],
+      ['p', 5, 12],
+    ]);
+    expect(blocks[0]?.html).toBe(`<p>${text}</p>`);
+    expect(blocks[2]?.html).toBe('<p>after</p>');
+    expect(html).toContain(`<p data-block-index="0" class="doc-block">${text}</p>`);
+    for (const b of blocks) expect(source.slice(b.startOffset, b.endOffset) === b.raw).toBe(true);
+    expect(blockText(blocks[0])).toBe(text);
+  }, 2_000);
 
   it('renders a page without a body as no blocks', () => {
     expect(renderHtmlBlocks('<!doctype html><html><head></head></html>').blocks).toEqual([]);

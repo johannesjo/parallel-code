@@ -30,6 +30,7 @@ import {
 } from './agentHookStatus';
 import { getPrChecks, prBoardStatus, type PrBoardStatusKind } from './pr-checks-state';
 import { isLandedTaskState } from './landing';
+import { projectChatDecision } from './project-chat-decision';
 import { taskLeadWatchId } from './task-prs';
 import {
   AGENT_UPDATE_MENU_PATTERN,
@@ -371,6 +372,9 @@ const QUESTION_PATTERNS: RegExp[] = [
   /Are you sure/i,
   // TUI-garbled: words concatenated after ANSI strip ("Itrustthisfolder").
   /trust.*folder/i,
+  // Claude Code 2.1.353 and later, in a Git worktree: "Trustthisrepository?".
+  // Not in TRUST_PATTERNS: the user decides this one, also with auto-trust on.
+  /trust\s*this\s*repository/i,
   // Copilot CLI header: "Confirm folder trust" (normal and TUI-garbled "Confirmfoldertrust").
   /confirm.*folder.*trust/i,
 ];
@@ -1351,7 +1355,8 @@ export function getTaskAttentionState(taskId: string): TaskAttentionState {
   if (task.needsReview) return 'review';
 
   const hasQuestion = hasRunningTaskActivity(taskId, isAgentBlockedOnInput);
-  if (hasQuestion) return 'needs_input';
+  // Project chat flagged a decision it asked in its reply text.
+  if (hasQuestion || projectChatDecision(taskId)) return 'needs_input';
 
   if (isTaskWorking(taskId)) return 'active';
 

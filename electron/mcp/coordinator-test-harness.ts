@@ -114,6 +114,7 @@ vi.mock('child_process', () => ({
 }));
 
 vi.mock('fs', () => ({
+  constants: {},
   writeFileSync: mocks.mockWriteFileSync,
   readFileSync: mocks.mockReadFileSync,
   existsSync: mocks.mockExistsSync,
@@ -232,6 +233,9 @@ vi.mock('../ipc/git.js', () => ({
   mergeTask: mocks.mockGitMergeTask,
   rebaseTask: mocks.mockRebaseTask,
 }));
+
+// It reads the worktree's folder, which these tests do not have.
+vi.mock('../ipc/nested-repos.js', () => ({ findNestedWork: async () => [] }));
 
 // Stands in for "local main is behind origin/main" without real git.
 export const FRESH_UPSTREAM_SHA = 'f'.repeat(40);

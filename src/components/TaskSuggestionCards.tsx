@@ -7,7 +7,9 @@ import {
   isTaskSuggestionInHand,
   isTaskSuggestionStarting,
   pendingTaskSuggestions,
+  pickSuggestionModel,
   startTaskSuggestion,
+  suggestionModel,
 } from '../store/task-suggestions';
 import {
   dismissTaskProposal,
@@ -15,43 +17,27 @@ import {
   startTaskProposal,
   taskProposals,
 } from '../store/task-proposals';
-import { setActiveTask } from '../store/navigation';
-import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { newTaskAgentDef } from '../store/project-chat-models';
+import { openThread } from '../store/agent-threads';
+import { showNotification } from '../store/notification';
 import { store } from '../store/core';
+import { uncover } from '../store/uncover';
+import { toggleVisualizations } from '../store/visualizations';
 import { errMessage } from '../lib/log';
 import { modelProvider } from '../lib/agent-args';
-import { DEFAULT_MODEL_CHOICE, type ModelChoice } from '../lib/agent-handoff';
+import type { ModelChoice } from '../../electron/shared/ask-code-models';
 import type { AgentDef } from '../ipc/types';
 import type { Task } from '../store/types';
 import { ChevronDownIcon, ChevronRightIcon } from './icons';
 import { NewTaskModelPicker } from './NewTaskModelPicker';
 
 function agentDefOf(taskId: string): AgentDef | undefined {
-  const agentId = store.tasks[taskId]?.agentIds[0];
-  return agentId ? store.agents[agentId]?.def : undefined;
+  const task = store.tasks[taskId];
+  return task && newTaskAgentDef(task);
 }
 
 function agentNameOf(taskId: string): string {
   return agentDefOf(taskId)?.name || 'its agent';
-}
-
-/**
- * The model and reasoning level picked per card, by suggestion id, like
- * `createExpanded`. A pick holds only for the CLI it was made for: the
- * suggesting task can switch agents while the card waits.
- */
-function createModelChoices(agent: () => AgentDef | undefined) {
-  const [choices, setChoices] = createSignal<
-    ReadonlyMap<string, { command: string; choice: ModelChoice }>
-  >(new Map());
-  return {
-    of: (id: string): ModelChoice => {
-      const picked = choices().get(id);
-      return picked && picked.command === agent()?.command ? picked.choice : DEFAULT_MODEL_CHOICE;
-    },
-    set: (id: string, choice: ModelChoice) =>
-      setChoices((prev) => new Map(prev).set(id, { command: agent()?.command ?? '', choice })),
-  };
 }
 
 /** Which prompts are shown, by suggestion id: kept apart from the list, which the store rebuilds. */
@@ -68,7 +54,8 @@ function createExpanded() {
   };
 }
 
-async function start(title: string, starting: Promise<string>) {
+/** Says how the start of a task the user clicked ended. */
+export async function announceStart(title: string, starting: Promise<string>): Promise<void> {
   try {
     const taskId = await starting;
     // A notice, not a line here: removing a line later would resize the terminal.
@@ -77,14 +64,16 @@ async function start(title: string, starting: Promise<string>) {
       action: {
         label: 'Open',
         run: () => {
-          if (taskId in store.tasks) setActiveTask(taskId);
+          // The notice lies over these, the task would show behind them.
+          toggleVisualizations(false);
+          openThread(taskId);
+          uncover('the task');
         },
+        available: () => taskId in store.tasks,
       },
     });
   } catch (error) {
-    showNotification(`Could not start “${title}”: ${errMessage(error)}`, {
-      durationMs: NOTIFICATION_ERROR_MS,
-    });
+    showNotification(`Could not start “${title}”: ${errMessage(error)}`, { tone: 'error' });
   }
 }
 
@@ -149,14 +138,13 @@ function SuggestionCard(props: {
         </button>
         <Show when={modelChoice()}>
           {(choice) => (
+            // Before Show prompt, whose auto margin pins it right: a longer label moves nothing.
             <NewTaskModelPicker
               agent={choice().agent}
               provider={choice().provider}
               model={props.model.model}
               effort={props.model.effort}
               disabled={busy()}
-              // Before Show prompt, whose auto margin pins it right: a longer label moves nothing.
-              style={{ 'margin-left': '0', padding: '3px 10px' }}
               onChange={(model, effort) => props.onModel({ model, effort })}
             />
           )}
@@ -186,7 +174,6 @@ function SuggestionCard(props: {
 export function TaskSuggestionCards(props: { task: Task }) {
   const pending = () => pendingTaskSuggestions(props.task);
   const expanded = createExpanded();
-  const models = createModelChoices(() => agentDefOf(props.task.id));
   return (
     <Show when={pending().length > 0}>
       <section class="task-suggestions" aria-label="Suggested tasks">
@@ -198,13 +185,13 @@ export function TaskSuggestionCards(props: { task: Task }) {
               startTitle={`Starts a new task with ${agentNameOf(props.task.id)} in the background`}
               open={expanded.isOpen(suggestion.id)}
               agent={agentDefOf(props.task.id)}
-              model={models.of(suggestion.id)}
-              onModel={(choice) => models.set(suggestion.id, choice)}
+              model={suggestionModel(suggestion, agentDefOf(props.task.id))}
+              onModel={(choice) => pickSuggestionModel(props.task.id, suggestion.id, choice)}
               onToggle={() => expanded.toggle(suggestion.id)}
               onStart={() =>
-                void start(
+                void announceStart(
                   suggestion.title,
-                  startTaskSuggestion(props.task.id, suggestion.id, models.of(suggestion.id)),
+                  startTaskSuggestion(props.task.id, suggestion.id),
                 )
               }
               onEdit={() => edit(props.task.id, suggestion.id)}
@@ -217,8 +204,8 @@ export function TaskSuggestionCards(props: { task: Task }) {
   );
 }
 
-async function startAll(creatorTaskId: string, modelFor: (proposalId: string) => ModelChoice) {
-  const { started, failed } = await startAllTaskProposals(creatorTaskId, modelFor);
+async function startAll(creatorTaskId: string) {
+  const { started, failed } = await startAllTaskProposals(creatorTaskId);
   if (started.length)
     showNotification(started.length === 1 ? 'Started 1 task' : `Started ${started.length} tasks`, {
       tone: 'success',
@@ -228,7 +215,7 @@ async function startAll(creatorTaskId: string, modelFor: (proposalId: string) =>
       failed.length === 1
         ? `Could not start “${failed[0].title}”: ${failed[0].error}`
         : `Could not start ${failed.length} tasks, such as “${failed[0].title}”: ${failed[0].error}`,
-      { durationMs: NOTIFICATION_ERROR_MS },
+      { tone: 'error' },
     );
 }
 
@@ -243,14 +230,13 @@ function proposalLabel(proposal: TaskSuggestion): string {
 }
 
 /**
- * Tasks Project chat proposed while the user confirms tasks first, for its
- * tray above the prompt box: nothing starts until the user starts it. Cards
- * only; the tray around them is the list.
+ * Tasks Project chat proposed, for its tray above the prompt box: nothing
+ * starts until the user starts it here or tells Project chat to. Cards only;
+ * the tray around them is the list.
  */
 export function TaskProposalCards(props: { creatorTaskId: string }) {
   const proposals = () => taskProposals(props.creatorTaskId);
   const expanded = createExpanded();
-  const models = createModelChoices(() => agentDefOf(props.creatorTaskId));
   // Starting every card at once holds them all, so the button waits for the last.
   const idle = () => proposals().filter((p) => !isTaskSuggestionInHand(p.id));
   return (
@@ -262,7 +248,7 @@ export function TaskProposalCards(props: { creatorTaskId: string }) {
             type="button"
             disabled={idle().length === 0}
             title={`Starts every proposed task with ${agentNameOf(props.creatorTaskId)} and the model picked on its card, one after another, in the background`}
-            onClick={() => void startAll(props.creatorTaskId, models.of)}
+            onClick={() => void startAll(props.creatorTaskId)}
           >
             Start all
           </button>
@@ -276,13 +262,13 @@ export function TaskProposalCards(props: { creatorTaskId: string }) {
             startTitle={`Starts the task as Project chat asked, with ${agentNameOf(props.creatorTaskId)}, in the background`}
             open={expanded.isOpen(proposal.id)}
             agent={agentDefOf(props.creatorTaskId)}
-            model={models.of(proposal.id)}
-            onModel={(choice) => models.set(proposal.id, choice)}
+            model={suggestionModel(proposal, agentDefOf(props.creatorTaskId))}
+            onModel={(choice) => pickSuggestionModel(props.creatorTaskId, proposal.id, choice)}
             onToggle={() => expanded.toggle(proposal.id)}
             onStart={() =>
-              void start(
+              void announceStart(
                 proposal.title,
-                startTaskProposal(props.creatorTaskId, proposal.id, models.of(proposal.id)),
+                startTaskProposal(props.creatorTaskId, proposal.id),
               )
             }
             onEdit={() => edit(props.creatorTaskId, proposal.id)}

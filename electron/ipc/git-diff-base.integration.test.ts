@@ -2,8 +2,9 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { detectDiffBase, detectMainBranch } from './git-diff-base.js';
+import { forgetSandboxedWorktree, markSandboxedWorktree } from './sandboxed-worktrees.js';
 
 // Records the arguments of every git command; each still runs for real.
 const gitCalls = vi.hoisted((): string[][] => []);
@@ -23,6 +24,7 @@ const dirs: string[] = [];
 const savedEnv = Object.fromEntries(CLEARED_VARS.map((name) => [name, process.env[name]]));
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   for (const [name, value] of Object.entries(savedEnv)) {
     if (value === undefined) Reflect.deleteProperty(process.env, name);
@@ -168,4 +170,84 @@ it('finds the merge base once for worktrees on the same commit', async () => {
     expect(await detectDiffBase(worktree, head, 'main')).toEqual({ sha: head, ref: head });
   }
   expect(gitCalls.filter(([cmd]) => cmd === 'merge-base')).toEqual([['merge-base', 'main', head]]);
+});
+
+/** A repository and two of its worktrees under `.worktrees`, each with a commit of its own. */
+function repoWithTwoTasks(mainBranch: string) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pc-diff-base-')));
+  dirs.push(root);
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  git(repo, 'init', '-q', '-b', mainBranch);
+  commit(repo, 'init');
+  const forkedFrom = git(repo, 'rev-parse', 'HEAD');
+  const [gone, other] = ['gone', 'other'].map((name) => {
+    const worktree = path.join(repo, '.worktrees', name);
+    git(repo, 'worktree', 'add', '-q', '-b', name, worktree);
+    commit(worktree, `work on ${name}`);
+    return { worktree, head: git(worktree, 'rev-parse', 'HEAD') };
+  });
+  return { repo, forkedFrom, gone, other };
+}
+
+// Merging a task with cleanup removes its worktree while its status is still
+// polled. What git fails to read there must not become every task's answer.
+describe.each([
+  { state: 'git dir is partly deleted', deleted: '.git/worktrees/gone/HEAD' },
+  { state: 'folder is deleted', deleted: '.worktrees/gone' },
+])('after a task whose $state asked first', ({ deleted }) => {
+  it('measures another task from the commit it was forked from', async () => {
+    const { repo, forkedFrom, gone, other } = repoWithTwoTasks('main');
+    fs.rmSync(path.join(repo, deleted), { recursive: true });
+
+    await detectDiffBase(gone.worktree, gone.head, 'main');
+
+    expect((await detectDiffBase(other.worktree, other.head, 'main')).sha).toBe(forkedFrom);
+  });
+
+  it('finds the main branch of another task', async () => {
+    const { repo, gone, other } = repoWithTwoTasks('master');
+    fs.rmSync(path.join(repo, deleted), { recursive: true });
+
+    await detectMainBranch(gone.worktree);
+
+    expect(await detectMainBranch(other.worktree)).toBe('master');
+  });
+});
+
+// Git refuses to look for a bare repository on its own with this setting.
+it('finds the base and main branch in worktrees of a bare repository', async () => {
+  const { repo, forkedFrom } = repoWithTwoTasks('master');
+  const bare = path.join(repo, 'bare.git');
+  git(repo, 'clone', '-q', '--bare', repo, bare);
+  const worktree = path.join(repo, 'from-bare');
+  git(bare, 'worktree', 'add', '-q', '-b', 'task', worktree, 'master');
+  commit(worktree, 'work on task');
+  const head = git(worktree, 'rev-parse', 'HEAD');
+  vi.stubEnv('GIT_CONFIG_COUNT', '1');
+  vi.stubEnv('GIT_CONFIG_KEY_0', 'safe.bareRepository');
+  vi.stubEnv('GIT_CONFIG_VALUE_0', 'explicit');
+
+  expect(await detectMainBranch(worktree)).toBe('master');
+  expect((await detectDiffBase(worktree, head, 'master')).sha).toBe(forkedFrom);
+});
+
+it('finds the base and main branch in a worktree a Docker agent could write', async () => {
+  const { forkedFrom, other } = repoWithTwoTasks('master');
+  markSandboxedWorktree(other.worktree);
+  try {
+    expect(await detectMainBranch(other.worktree)).toBe('master');
+    expect((await detectDiffBase(other.worktree, other.head, 'master')).sha).toBe(forkedFrom);
+  } finally {
+    forgetSandboxedWorktree(other.worktree);
+  }
+});
+
+it('falls back to main outside a repository', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-diff-base-'));
+  dirs.push(root);
+  vi.stubEnv('GIT_CONFIG_GLOBAL', os.devNull);
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+
+  expect(await detectMainBranch(root)).toBe('main');
 });

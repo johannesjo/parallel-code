@@ -16,9 +16,11 @@ import { delegationRequest } from './delegation';
 import { triggerFocus } from './focused-panel';
 import { openKanban, planViewProjectId } from './kanban';
 import { errMessage } from '../lib/log';
-import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
+import { showNotification, type NotificationAction } from './notification';
 import { boardShown, boardSidePanelOpen, closeBoardSidePanel } from './project-pages';
-import { delegationPolicy, isPlannableProject } from './projects';
+import { delegationPolicy, isPlannableProject, onlyPlannableProjectId } from './projects';
+import { uncover } from './uncover';
+import { toggleVisualizations } from './visualizations';
 
 export function projectChatSettings(projectId: string): ProjectChatSettings {
   return store.projects.find((p) => p.id === projectId)?.projectChat ?? {};
@@ -40,8 +42,8 @@ export function setProjectChatSetting(
 }
 
 /**
- * Turns confirming Project chat's tasks on or off. The main process holds its
- * create_task calls, so the change takes effect there before the menu shows it.
+ * Turns confirming the tasks Project chat creates unasked on or off. The main process
+ * goes by it too, so the change takes effect there before the menu shows it.
  */
 export async function setProjectChatConfirmTasks(projectId: string, on: boolean): Promise<void> {
   const project = store.projects.find((p) => p.id === projectId);
@@ -56,15 +58,13 @@ export async function setProjectChatConfirmTasks(projectId: string, on: boolean)
 /** `setProjectChatConfirmTasks` for a click: a refusal is shown, not thrown. */
 export function changeProjectChatConfirmTasks(projectId: string, on: boolean): void {
   setProjectChatConfirmTasks(projectId, on).catch((error: unknown) =>
-    showNotification(`Could not change confirming tasks: ${errMessage(error)}`, {
-      durationMs: NOTIFICATION_ERROR_MS,
-    }),
+    showNotification(`Could not change confirming tasks: ${errMessage(error)}`, { tone: 'error' }),
   );
 }
 
 /**
- * Whether the user started the task from one of Project chat's proposal cards,
- * which stay after confirming is turned off, rather than Project chat itself.
+ * Whether the task came from one of Project chat's proposal cards, which the
+ * user started, or from its line, rather than from Project chat just now.
  */
 export function startedFromProjectChatCard(projectId: string, taskId: string): boolean {
   const cards = store.tasks[kanbanAgentTaskId(projectId)]?.taskSuggestions ?? [];
@@ -149,19 +149,32 @@ export function openProjectChat(projectId: string): boolean {
   return true;
 }
 
+/** The button of a notice about something in the project's chat. */
+export const openProjectChatAction = (projectId: string): NotificationAction => ({
+  label: 'Open Project chat',
+  run: () => {
+    // The notice lies over these, the chat would open behind them.
+    toggleVisualizations(false);
+    openProjectChat(projectId);
+    uncover('Project chat');
+  },
+  available: () => isPlannableProject(projectId),
+});
+
 /**
- * The project the shortcut opens Project chat for: the project page or plan on
- * screen, the selected project, else the active task's. The plan stays set
- * under the project page, so the page comes first.
+ * The project the shortcut opens Project chat for: the project page, GitHub
+ * issues or plan on screen, the selected project, the active task's, else the
+ * only one there is. The plan stays set under the pages, so they come first.
  */
 function projectChatTargetProjectId(): string | null {
   if (isPlannableProject(store.libraryProjectId)) return store.libraryProjectId;
+  if (isPlannableProject(store.githubIssuesProjectId)) return store.githubIssuesProjectId;
   if (isPlannableProject(store.kanbanProjectId)) return store.kanbanProjectId;
   const selected = planViewProjectId();
   if (selected) return selected;
   const id = store.activeTaskId;
   const taskProject = id ? store.tasks[id]?.projectId : undefined;
-  return taskProject && isPlannableProject(taskProject) ? taskProject : null;
+  return taskProject && isPlannableProject(taskProject) ? taskProject : onlyPlannableProjectId();
 }
 
 /**

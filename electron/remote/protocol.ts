@@ -49,10 +49,23 @@ export interface RemoteAgent {
   projectChat?: string;
   /** Messages waiting in Project chat's outbox until it can take them. */
   waiting?: number;
+  /** Why they wait, in words for someone away from the computer. */
+  waitReason?: string;
 }
 
 /** The longest message a phone sends to Project chat, as its message box allows. */
 export const MAX_PROJECT_CHAT_MESSAGE_CHARS = 4000;
+
+/** A paired phone's message for a project's Project chat, as the renderer gets it. */
+export interface RemoteProjectChatMessage {
+  projectId: string;
+  text: string;
+  /**
+   * Refuse it, saying why, where it would have to wait. For a phone that cannot
+   * show what waits: it keeps the text and its user decides.
+   */
+  onlyNow?: boolean;
+}
 
 /** What became of a message a paired phone sent to Project chat. */
 export interface RemoteProjectChatSendResult {
@@ -68,7 +81,7 @@ export interface RemoteTaskPr {
   /** The board's status line, such as "CI failed" or "CI passed · Review needed". */
   label?: string;
   kind?: RemotePrStatusKind;
-  /** Babysitting is on: the desktop sends failing checks to the agent until CI passes. */
+  /** Babysitting is on: the desktop sends the agent what the PR needs until it is merged. */
   babysit?: boolean;
 }
 
@@ -90,6 +103,13 @@ export const REMOTE_BOARD_LANES = [
 ] as const;
 export type RemoteBoardLane = (typeof REMOTE_BOARD_LANES)[number];
 
+/** A model the mobile "New task" screen offers, with the reasoning levels it takes. */
+export interface RemoteModelChoice {
+  id: string;
+  label: string;
+  efforts: readonly string[];
+}
+
 /** An agent the mobile "New task" screen can launch, with the models it offers. */
 export interface RemoteAgentChoice {
   id: string;
@@ -97,7 +117,12 @@ export interface RemoteAgentChoice {
   /** The agent the desktop New task dialog would preselect. */
   isDefault: boolean;
   /** Model overrides; empty when the agent only runs with its configured model. */
-  models: { id: string; label: string }[];
+  models: RemoteModelChoice[];
+  /** Reasoning levels that apply while no model is picked; empty when it takes none. */
+  efforts: readonly string[];
+  /** What the agent's own arguments set, which "Default" keeps; empty when they set none. */
+  configuredModel: string;
+  configuredEffort: string;
 }
 
 /**
@@ -106,12 +131,23 @@ export interface RemoteAgentChoice {
  */
 export type RemoteCloseResult = { closed: true } | { closed: false; warnings: string[] };
 
+/** A merge that went through. Work it would have deleted keeps the task open, a sentence each. */
+export interface RemoteMergeResult {
+  kept: string[];
+}
+
 /** A task's changes against its base branch, as a unified diff; `truncated` when cut short. */
 export interface RemoteTaskDiff {
   diff: string;
   truncated: boolean;
   /** True when the task has no branch of its own, so there is nothing to compare. */
   unsupported?: boolean;
+}
+
+/** A text file in a task's folder; `truncated` when only its start was sent. */
+export interface RemoteTaskFile {
+  content: string;
+  truncated: boolean;
 }
 
 /** An image in a task's folder, for the phone's image list. */
@@ -140,6 +176,11 @@ export interface RemoteMergeReadiness {
     checks: RemoteReadinessCheck[];
   };
   canMerge: boolean;
+  /**
+   * Uncommitted changes in the checkout the merge lands in, named in `checks`:
+   * the merge can set them aside, or waits until the user clears them.
+   */
+  targetChanges?: 'set-aside' | 'blocked';
   baseBranch: string;
   branchName: string;
 }
@@ -175,6 +216,7 @@ export type RemoteTaskContext = Pick<
   lane?: RemoteBoardLane;
   pr?: RemoteTaskPr;
   waiting?: number;
+  waitReason?: string;
 };
 
 /** Conversation actions a paired phone may take on a running chat. */

@@ -1,9 +1,11 @@
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { GH_LOGGED_OUT_MESSAGE } from '../../electron/shared/gh-login';
 import { ContributeDialog } from './ContributeDialog';
 import { findParallelCodeProject } from '../store/contribute';
 import { openGitHubIssuesWithLabel } from '../store/github';
+import { logInToGitHub } from '../store/github-login';
 import { pickAndAddProject } from '../store/projects';
 import type { Project } from '../store/types';
 
@@ -13,6 +15,7 @@ vi.mock('../store/contribute', async (original) => ({
   findParallelCodeProject: vi.fn(),
 }));
 vi.mock('../store/github', () => ({ openGitHubIssuesWithLabel: vi.fn() }));
+vi.mock('../store/github-login', () => ({ logInToGitHub: vi.fn() }));
 vi.mock('../store/projects', () => ({ pickAndAddProject: vi.fn() }));
 
 const checkout: Project = { id: 'pc', name: 'parallel-code', path: '/pc', color: '#fff' };
@@ -82,13 +85,15 @@ it('keeps the guidance when adding a project is cancelled', async () => {
 it('says gh could not check the projects, as the checkout may be among them', async () => {
   vi.mocked(findParallelCodeProject).mockResolvedValue({
     project: null,
-    lookupError: 'GitHub CLI is not logged in.',
+    lookupError: GH_LOGGED_OUT_MESSAGE,
   });
   button('Help wanted').click();
   await flush();
   expect(host.textContent).toContain(
-    'GitHub CLI could not check your projects (GitHub CLI is not logged in.)',
+    `GitHub CLI could not check your projects, so the checkout may be one of them. ${GH_LOGGED_OUT_MESSAGE}`,
   );
+  button('Log in').click();
+  expect(logInToGitHub).toHaveBeenCalledOnce();
 });
 
 it('reports a project that could not be added', async () => {

@@ -67,3 +67,17 @@ it('leaves the row of an agent working off-screen untinted', () => {
 it('still tints the row of an off-screen agent that asks a question', () => {
   expect(rowStandsOut('needs_input')).toBe(true);
 });
+
+it.each([
+  ['needs_input', 'Needs input, off-screen to the right'],
+  ['error', 'Error, off-screen to the right'],
+] as const)(
+  'leaves the row to the name: an arrow for %s, its words on hover',
+  (attention, words) => {
+    state.attention = attention;
+    dispose = render(() => <Sidebar />, host);
+    const mark = host.querySelector(`.task-item [aria-label="${words}"]`);
+    expect(mark?.textContent).toBe('→');
+    expect(mark?.getAttribute('title')).toBe(words);
+  },
+);

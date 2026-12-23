@@ -80,9 +80,7 @@ it('says plainly that a merge stopped on conflicts, without the IPC wrapper', as
       : undefined,
   );
   mocks.mergeTask.mockRejectedValue(
-    new Error(
-      "Error invoking remote method 'merge_task': Error: Merge stopped on conflicts in a.ts; nothing was merged.",
-    ),
+    new Error('Merge stopped on conflicts in a.ts; nothing was merged.'),
   );
   setStore({
     projects: [{ id: 'p1', name: 'App', path: '/repo', color: 'red' }],
@@ -147,7 +145,7 @@ it('flags a PR GitHub reports as conflicting, with the approval taken back', asy
     },
   } as never);
 
-  await mergeFinishRequest('t1', true);
+  await mergeFinishRequest('t1', { unattended: true });
 
   expect(finishRuntime('t1')).toEqual({
     note: 'Automatic merge stopped: The branch has conflicts with its base branch.',

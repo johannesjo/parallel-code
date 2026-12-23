@@ -16,10 +16,18 @@ import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissio
 import { store, setStore } from './core';
 import { toggleNewTaskPanel } from './navigation';
 import { createTask } from './tasks';
-import { DEFAULT_MODEL_CHOICE, reviewerWithModel, type ModelChoice } from '../lib/agent-handoff';
+import { modelProvider } from '../lib/agent-args';
+import {
+  DEFAULT_MODEL_CHOICE,
+  reviewerWithModel,
+  withoutExtraBypassArgs,
+} from '../lib/agent-handoff';
+import { newTaskAgentDef } from './project-chat-models';
 import { newTaskGitDefaults } from './task-git-defaults';
 import { linkTaskToIssueReference } from './github-issue-link';
 import { isHiddenAgentTaskId } from '../documents/task-id';
+import type { ModelChoice } from '../../electron/shared/ask-code-models';
+import type { AgentDef } from '../ipc/types';
 import type { Task } from './types';
 
 function ownTask(taskId: string): Task | undefined {
@@ -75,6 +83,35 @@ export function pendingTaskSuggestions(task: Pick<Task, 'taskSuggestions'>): Tas
 
 function findSuggestion(taskId: string, suggestionId: string): TaskSuggestion | undefined {
   return ownTask(taskId)?.taskSuggestions?.find((s) => s.id === suggestionId);
+}
+
+/**
+ * The model and reasoning level a suggestion starts with, as its card shows them. A choice
+ * holds only for the CLI it was made for: the suggesting task can switch agents while the
+ * card waits.
+ */
+export function suggestionModel(
+  { modelChoice }: Pick<TaskSuggestion, 'modelChoice'>,
+  agent: AgentDef | undefined,
+): ModelChoice {
+  return modelChoice && agent && modelChoice.provider === modelProvider(agent)
+    ? { model: modelChoice.model, effort: modelChoice.effort }
+    : DEFAULT_MODEL_CHOICE;
+}
+
+/** Keeps what the user picked on a suggestion's card; empty strings are a pick too: the agent's own. */
+export function pickSuggestionModel(
+  taskId: string,
+  suggestionId: string,
+  choice: ModelChoice,
+): void {
+  const task = ownTask(taskId);
+  const agent = task && newTaskAgentDef(task);
+  const provider = agent && modelProvider(agent);
+  if (!provider) return;
+  setStore('tasks', taskId, 'taskSuggestions', (s) => s.id === suggestionId, {
+    modelChoice: { provider, ...choice },
+  });
 }
 
 /**
@@ -177,15 +214,11 @@ export function markTaskSuggestionStarted(
 
 /**
  * Starts the suggestion as a top-level task in the suggesting task's project,
- * with its agent and sandbox and the New task dialog's defaults. It stays in the
- * background: the user is reading the suggesting task. `choice` is the model and
- * reasoning level picked on the card.
+ * with its agent and sandbox, the model picked on its card and the New task
+ * dialog's defaults. It stays in the background: the user is reading the
+ * suggesting task.
  */
-export async function startTaskSuggestion(
-  taskId: string,
-  suggestionId: string,
-  choice: ModelChoice = DEFAULT_MODEL_CHOICE,
-): Promise<string> {
+export async function startTaskSuggestion(taskId: string, suggestionId: string): Promise<string> {
   const task = ownTask(taskId);
   const suggestion = findSuggestion(taskId, suggestionId);
   if (!task || task.closingStatus || suggestion?.status !== 'pending')
@@ -194,14 +227,16 @@ export async function startTaskSuggestion(
     throw new Error('This suggestion is already being started or edited.');
   const project = store.projects.find((p) => p.id === task.projectId);
   if (!project) throw new Error('Project not found');
-  const agentId = task.agentIds[0];
-  const agentDef = agentId ? store.agents[agentId]?.def : undefined;
+  const agentDef = newTaskAgentDef(task);
   if (!agentDef) throw new Error('The suggesting task has no agent to start it with.');
+  const choice = suggestionModel(suggestion, agentDef);
   setStartingFlag(suggestionId, true);
   try {
     const startedTaskId = await createTask({
       name: suggestion.title,
-      agentDef: reviewerWithModel(agentDef, choice.model, choice.effort),
+      // Bypass typed into the pane's "Resume with flags…" is for that pane alone; the
+      // agent's own args apply to every task the user starts with it, so they stay.
+      agentDef: reviewerWithModel(withoutExtraBypassArgs(agentDef), choice.model, choice.effort),
       projectId: project.id,
       ...(await newTaskGitDefaults(project)),
       initialPrompt: suggestion.prompt,
@@ -223,8 +258,9 @@ export async function startTaskSuggestion(
 }
 
 /**
- * Opens the New task form prefilled with the suggestion, so the user can change
- * the prompt, agent or branch first. Never replaces an open form or its draft.
+ * Opens the New task form prefilled with the suggestion and the model on its card,
+ * so the user can change the prompt, agent or branch first. Never replaces an open
+ * form or its draft.
  */
 export function editTaskSuggestion(taskId: string, suggestionId: string): boolean {
   const task = ownTask(taskId);
@@ -236,6 +272,8 @@ export function editTaskSuggestion(taskId: string, suggestionId: string): boolea
     isTaskSuggestionInHand(suggestionId)
   )
     return false;
+  const agentDef = newTaskAgentDef(task);
+  const choice = suggestionModel(suggestion, agentDef);
   setStore('newTaskDropUrl', null);
   setStore('newTaskPrefillPrompt', {
     prompt: suggestion.prompt,
@@ -246,6 +284,8 @@ export function editTaskSuggestion(taskId: string, suggestionId: string): boolea
     ...(suggestion.card !== undefined && {
       kanban: { projectId: task.projectId, title: suggestion.card },
     }),
+    ...(agentDef &&
+      (choice.model || choice.effort) && { taskModel: { agentId: agentDef.id, ...choice } }),
   });
   toggleNewTaskPanel(true);
   return true;

@@ -10,7 +10,10 @@ import {
   type CloudHandoffInput,
   cloudLaunchArgs,
   isClaudeCommand,
+  NAMED_UNCOMMITTED_PATHS,
   remoteControlCommand,
+  summarizeUncommitted,
+  type UncommittedSummary,
 } from '../lib/claude-cloud';
 import { Channel, invoke } from '../lib/ipc';
 import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
@@ -150,29 +153,11 @@ export interface CloudHandoffFacts {
   shownPaths: string[];
 }
 
-/** Uncommitted changes, with a few paths to name in the dialog. */
-export interface UncommittedSummary {
-  count: number;
-  /** New files, untracked or staged: a commit would add them, and a push publish them. */
-  untracked: number;
-  paths: string[];
-}
-
-function summarizeUncommitted(files: readonly ChangedFile[]): UncommittedSummary {
-  return {
-    count: files.length,
-    untracked: files.filter((f) => f.status === '?' || f.status === 'A').length,
-    paths: files.slice(0, NAMED_UNCOMMITTED_PATHS).map((f) => f.path),
-  };
-}
-
 function readUncommitted(task: Task): Promise<ChangedFile[]> {
   return invoke<ChangedFile[]>(IPC.GetUncommittedChangedFiles, {
     worktreePath: task.worktreePath,
   }).then((files) => asArray<ChangedFile>(files));
 }
-
-const NAMED_UNCOMMITTED_PATHS = 5;
 
 function asArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];

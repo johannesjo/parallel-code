@@ -22,7 +22,8 @@ export interface ModelRequest {
 /**
  * One structured call with the project's provider, model and reasoning level:
  * (`purpose: 'checks'`) a suggested check setup, (`purpose: 'task-name'`) a
- * short task title, (`purpose: 'review'`) an independent rating of a task's work, (`purpose: 'pr-description'`) a
+ * short task title, (`purpose: 'task-block'`) a title and a block of the day's
+ * plan, (`purpose: 'review'`) an independent rating of a task's work, (`purpose: 'pr-description'`) a
  * pull request title and description, (`purpose: 'card'`) a card's values, or
  * (`purpose: 'card-layout'`) a card drafted from a description, or
  * (`purpose: 'resources'`) an explanation of one resource sample.
@@ -41,7 +42,14 @@ export function startModelRequest(
   } & (
     | { purpose: 'resources'; cwd?: never }
     | {
-        purpose: 'checks' | 'task-name' | 'review' | 'pr-description' | 'card' | 'card-layout';
+        purpose:
+          | 'checks'
+          | 'task-name'
+          | 'task-block'
+          | 'review'
+          | 'pr-description'
+          | 'card'
+          | 'card-layout';
         cwd: string;
       }
   ),

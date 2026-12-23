@@ -240,6 +240,56 @@ describe('fetchPrStatus', () => {
     ]);
   });
 
+  // super-productivity#12789: GitHub reported success, the app a failure.
+  it('ignores a failed run that a later run of the same check replaced', async () => {
+    const job = (id: number) => `https://github.com/a/b/actions/runs/${id}/job/${id}`;
+    const gate = { workflowName: 'E2E', name: 'Gate', status: 'COMPLETED' };
+    const old = { startedAt: '2026-12-23T12:15:05Z', detailsUrl: job(1) };
+    const latest = { startedAt: '2026-12-23T13:06:08Z', detailsUrl: job(2) };
+    stubGh((args, cb) =>
+      cb(
+        null,
+        JSON.stringify(
+          args[1] === 'checks'
+            ? [{ name: 'Gate', workflow: 'E2E', link: job(2), startedAt: latest.startedAt }]
+            : {
+                state: 'OPEN',
+                headRefOid: 'abc123',
+                statusCheckRollup: [
+                  { ...gate, ...old, conclusion: 'FAILURE' },
+                  { ...gate, ...latest, conclusion: 'SUCCESS' },
+                ],
+              },
+        ),
+        '',
+      ),
+    );
+    const out = await fetchPrStatus('https://github.com/a/b/pull/1');
+    expect(out.checks).toEqual([{ name: 'Gate', bucket: 'pass' }]);
+  });
+
+  it('reports a merged PR without asking which of its repeated runs count', async () => {
+    const gate = { workflowName: 'E2E', name: 'Gate', status: 'COMPLETED' };
+    const calls = stubGh((_args, cb) =>
+      cb(
+        null,
+        JSON.stringify({
+          state: 'MERGED',
+          headRefOid: 'abc123',
+          statusCheckRollup: [
+            { ...gate, conclusion: 'FAILURE' },
+            { ...gate, conclusion: 'SUCCESS' },
+          ],
+        }),
+        '',
+      ),
+    );
+    await expect(fetchPrStatus('https://github.com/a/b/pull/1')).resolves.toMatchObject({
+      state: 'MERGED',
+    });
+    expect(calls).toHaveLength(1);
+  });
+
   it('returns empty checks when response is malformed', async () => {
     stubGh((_args, cb) => cb(null, JSON.stringify(null), ''));
     const out = await fetchPrStatus('https://github.com/a/b/pull/1');
@@ -1022,6 +1072,7 @@ describe('startPrChecksWatcher — pushes made outside the app', () => {
       mergeable,
       mergeStateStatus: 'CLEAN',
       isDraft: false,
+      checksError: null as Error | null,
     };
     const local: { origin: string; error: (Error & { code?: unknown }) | null } = {
       origin: 'old-sha',
@@ -1030,6 +1081,10 @@ describe('startPrChecksWatcher — pushes made outside the app', () => {
     const calls = stubGh((args, cb, cmd) => {
       if (cmd === 'git') {
         cb(local.error, local.error ? '' : `${local.origin}\n`, '');
+        return;
+      }
+      if (args[1] === 'checks' && github.checksError) {
+        cb(github.checksError, '', '');
         return;
       }
       cb(
@@ -1131,14 +1186,18 @@ describe('startPrChecksWatcher — pushes made outside the app', () => {
     const { ghCalls } = await watchSettledPr(send, success, 'UNKNOWN');
     const before = ghCalls().length;
 
-    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3 * 60_000);
+    const expired = Date.now() + 3 * 60_000;
+    const now = vi.spyOn(Date, 'now').mockReturnValue(expired);
     try {
+      // The settled refresh is due by now; the tick after it must not poll again.
+      await __runTickForTests();
+      now.mockReturnValue(expired + 30_000);
       await __runTickForTests();
     } finally {
       now.mockRestore();
     }
 
-    expect(ghCalls()).toHaveLength(before);
+    expect(ghCalls()).toHaveLength(before + 1);
   });
 
   it('keeps polling while GitHub is still computing the merge state', async () => {
@@ -1175,6 +1234,22 @@ describe('startPrChecksWatcher — pushes made outside the app', () => {
     expect(ghCalls()).toHaveLength(1);
   });
 
+  it('notices checks started again on a green PR within two minutes', async () => {
+    const send = vi.fn();
+    const { github } = await watchSettledPr(send);
+
+    // A label or a manual re-run starts checks on the same head, without a push.
+    github.rollup = pending;
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 60_000);
+    try {
+      await __runTickForTests();
+    } finally {
+      now.mockRestore();
+    }
+
+    expect(send.mock.calls[send.mock.calls.length - 1]?.[1]).toMatchObject({ overall: 'pending' });
+  });
+
   it('notices a failed run re-run on the same head on the next tick', async () => {
     const send = vi.fn();
     const failure = [{ name: 'build', status: 'COMPLETED', conclusion: 'FAILURE' }];
@@ -1191,6 +1266,31 @@ describe('startPrChecksWatcher — pushes made outside the app', () => {
       overall: 'pending',
       headSha: 'old-sha',
     });
+  });
+
+  it('keeps the last status, not a failure, while gh cannot say which runs count', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const send = vi.fn();
+      const { github, ghCalls } = await watchSettledPr(send, pending);
+      send.mockClear();
+      const gate = { workflowName: 'E2E', name: 'Gate', status: 'COMPLETED' };
+      github.rollup = [
+        { ...gate, conclusion: 'FAILURE' },
+        { ...gate, conclusion: 'SUCCESS' },
+      ];
+      github.checksError = Object.assign(new Error('exit 1'), { stderr: 'HTTP 502' });
+      const before = ghCalls().length;
+
+      await __runTickForTests();
+      await __runTickForTests();
+
+      expect(send).not.toHaveBeenCalled();
+      // Both calls are made again on the next tick.
+      expect(ghCalls()).toHaveLength(before + 4);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   // The conflict is the only failure, and only a push resolves it.
@@ -1260,6 +1360,22 @@ describe('startPrChecksWatcher — pushes made outside the app', () => {
     await __runTickForTests();
 
     expect(ghCalls()).toHaveLength(3);
+    expect(send.mock.calls[send.mock.calls.length - 1]?.[1]).toMatchObject({
+      overall: 'pending',
+      headSha: 'new-sha',
+    });
+  });
+
+  it('keeps polling a new head whose first checks passed, as more may follow', async () => {
+    const send = vi.fn();
+    const { github } = await watchSettledPr(send);
+    github.head = 'new-sha';
+    refreshPrChecksWatcher('t1', true);
+    await flushPromises();
+
+    github.rollup = [...success, ...pending];
+    await __runTickForTests();
+
     expect(send.mock.calls[send.mock.calls.length - 1]?.[1]).toMatchObject({
       overall: 'pending',
       headSha: 'new-sha',
@@ -1617,7 +1733,7 @@ describe('startPrChecksWatcher — graceful degradation', () => {
     'You are not logged into any GitHub hosts.',
     // gh 2.101 with no account at all.
     'To get started with GitHub CLI, please run:  gh auth login',
-  ])('disables session when gh reports not authenticated: %s', async (stderr) => {
+  ])('pauses when gh reports not authenticated: %s', async (stderr) => {
     stubGh((_args, cb) => {
       const e = new Error('auth') as Error & { stderr?: string };
       e.stderr = stderr;
@@ -1634,5 +1750,46 @@ describe('startPrChecksWatcher — graceful degradation', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(__getStateForTests().disabled).toBe(true);
     expect(__getStateForTests().disabledReason).toBe('auth');
+  });
+
+  it('checks again once the user is back from logging in', async () => {
+    const send = vi.fn();
+    const window = fakeWindow(send);
+    initPrChecks(window);
+    let loggedIn = false;
+    const calls = stubGh((_args, cb) => {
+      if (loggedIn) cb(null, JSON.stringify({ state: 'OPEN', headRefOid: 'sha' }), '');
+      else cb(Object.assign(new Error('auth'), { stderr: 'You are not logged into any' }), '', '');
+    });
+    const start = (id: string) =>
+      startPrChecksWatcher({
+        taskId: id,
+        watchId: id,
+        prUrl: `https://github.com/a/b/pull/${id.slice(1)}`,
+        taskName: 'test',
+        babysit: false,
+        branch: null,
+      });
+    start('t1');
+    await flushPromises();
+    const on = window.on as unknown as ReturnType<typeof vi.fn>;
+    const focus = on.mock.calls.find(([event]) => event === 'focus')?.[1] as () => void;
+
+    // Still logged out: one more refusal, and it pauses again.
+    focus();
+    await flushPromises();
+    expect(__getStateForTests().disabledReason).toBe('auth');
+    expect(send).not.toHaveBeenCalled();
+
+    loggedIn = true;
+    calls.length = 0;
+    // A pull request made meanwhile is watched, and so is the one from before.
+    start('t2');
+    await __runTickForTests();
+    await flushPromises();
+    expect(__getStateForTests()).toMatchObject({ disabled: false, taskIds: ['t1', 't2'] });
+    expect(new Set(send.mock.calls.map(([, update]) => update.taskId))).toEqual(
+      new Set(['t1', 't2']),
+    );
   });
 });

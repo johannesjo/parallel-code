@@ -13,6 +13,7 @@ import {
   refreshWorktreeNodeModules,
   removeWorktree,
 } from './git.js';
+import { ensurePlansDirectory } from './plans.js';
 
 const tempDirs: string[] = [];
 const localGitEnvVars = execFileSync('git', ['rev-parse', '--local-env-vars'], {
@@ -80,7 +81,34 @@ function initBareRootWorkspaceRepository(): string {
   return root;
 }
 
+/**
+ * A developer's own ignore rules would hide the very files these tests look
+ * for, and their hooks or signing would break commits. Git reads the default
+ * ignore file from XDG_CONFIG_HOME even when GIT_CONFIG_GLOBAL is set.
+ */
+function useCleanGlobalGitConfig(): void {
+  const configHome = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-git-config-'));
+  tempDirs.push(configHome);
+  const configFile = path.join(configHome, 'gitconfig');
+  fs.writeFileSync(
+    configFile,
+    [
+      '[user]',
+      'name = Parallel Code Tests',
+      'email = tests@parallel-code.local',
+      '[init]',
+      'defaultBranch = main',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  vi.stubEnv('GIT_CONFIG_GLOBAL', configFile);
+  vi.stubEnv('XDG_CONFIG_HOME', configHome);
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+}
+
 beforeEach(() => {
+  useCleanGlobalGitConfig();
   for (const name of localGitEnvVars) {
     inheritedGitEnv.set(name, process.env[name]);
     Reflect.deleteProperty(process.env, name);
@@ -88,6 +116,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const [name, value] of inheritedGitEnv) {
     if (value === undefined) Reflect.deleteProperty(process.env, name);
     else process.env[name] = value;
@@ -415,7 +444,8 @@ describe('createWorktree', () => {
       return result;
     });
     try {
-      await vi.waitFor(() => expect(copySpy).toHaveBeenCalled());
+      // Git makes the worktree first, which takes a busy Windows machine more than a second.
+      await vi.waitFor(() => expect(copySpy).toHaveBeenCalled(), { timeout: 10_000 });
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(finished).toBe(false);
     } finally {
@@ -431,7 +461,7 @@ describe('createWorktree', () => {
     expect(fs.readFileSync(path.join(target, 'settings.local.json'), 'utf8')).toBe('{}\n');
     expect(fs.existsSync(path.join(target, 'plans'))).toBe(false);
     expect(fs.existsSync(path.join(target, 'steps.json'))).toBe(false);
-  });
+  }, 20_000);
 
   it('git-excludes the worktree container so the project root stays clean', async () => {
     const root = initRepository();
@@ -905,6 +935,23 @@ describe('claude settings placeholder excludes', () => {
     const exclude = fs.readFileSync(excludePath(root), 'utf8');
     expect(exclude).not.toContain('/.claude/settings.json');
     expect(exclude).toContain('/.claude/settings.local.json');
+  });
+
+  it('keeps hiding settings.local.json once the app set its plans folder there', async () => {
+    const root = initRepository();
+    const { path: worktreePath } = await createWorktree(root, 'task-claude-plans', []);
+    ensurePlansDirectory(worktreePath);
+    const local = path.join(worktreePath, '.claude', 'settings.local.json');
+    expect(fs.readFileSync(local, 'utf8')).toContain('plansDirectory');
+
+    // The next agent start checks the files again.
+    await ensureClaudeSandboxFiles(worktreePath, root);
+    expect(git(worktreePath, ['status', '--porcelain'])).toBe('');
+
+    // The user's own settings beside it are a change like any other.
+    fs.writeFileSync(local, '{"plansDirectory":"./.claude/plans","permissions":{}}\n');
+    await ensureClaudeSandboxFiles(worktreePath, root);
+    expect(git(worktreePath, ['status', '--porcelain'])).toContain('.claude');
   });
 
   it('keeps a real settings.json seeded from the source visible in the worktree', async () => {

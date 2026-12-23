@@ -4,14 +4,16 @@ import { ChatContext } from './ChatContext';
 import { ContextMeter } from './ContextMeter';
 import { MoreMenu, type MoreMenuItem } from './MoreMenu';
 import { mod } from '../../lib/platform';
+import type { OwnMessage } from '../../lib/project-chat-outbox';
+import { shellCommand } from '../../lib/shell-command';
 import { MentionList, createFileMention } from './file-mention';
 import { createInputHistory } from './input-history';
 import { CommandList, createCommandComplete } from './command-complete';
-import { shellCommand, type Composer as ComposerState } from './composer-state';
+import type { Composer as ComposerState, HostQueue, SavedQueue } from './composer-state';
 import { ModelPicker, PermissionPicker } from './ModelPicker';
 import { Progress } from './Progress';
 import { BTW_COMMAND } from './SideQuestions';
-import { RequestCard, type RespondToRequest } from './RequestCard';
+import { RequestCard, ViewOnlyRequest, type RespondToRequest } from './RequestCard';
 import { ArrowUpAltIcon, PencilIcon, SendIcon, StopSmallIcon, SyncIcon } from '../icons';
 
 export interface ChatHistoryEntry {
@@ -26,8 +28,13 @@ export interface ComposerProps {
   draft: string;
   disabled: boolean;
   active: boolean;
+  hostQueue?: HostQueue;
+  savedQueue?: SavedQueue;
   onDraft: (text: string) => void;
   onRespond: RespondToRequest;
+  onEnableReplies?: () => void;
+  onOpenFile?: (path: string) => void;
+  canOpenFile?: (path: string) => boolean;
   onSelectModel: (model: string, reasoningEffort?: string) => Promise<void>;
   onReloadModels: () => Promise<void>;
   onListFiles?: () => Promise<string[]>;
@@ -45,6 +52,30 @@ export interface ComposerProps {
   focus: () => void;
 }
 
+function QueuedEntry(props: {
+  text: string;
+  disabled?: boolean;
+  onEdit: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div>
+      <span>{props.text}</span>
+      <button class="btn-with-icon" disabled={props.disabled} onClick={() => props.onEdit()}>
+        <PencilIcon size={12} />
+        Edit
+      </button>
+      <button
+        disabled={props.disabled}
+        aria-label="Remove queued message"
+        onClick={() => props.onRemove()}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
 function Queue(props: ComposerProps) {
   // eslint-disable-next-line solid/reactivity -- one composer per conversation, never replaced
   const c = props.composer;
@@ -56,37 +87,66 @@ function Queue(props: ComposerProps) {
       </div>
       <For each={c.queue()}>
         {(entry) => (
-          <div>
-            <span>{entry.text}</span>
-            <button
-              class="btn-with-icon"
-              disabled={c.sending()}
-              onClick={() => {
-                if (c.editQueued(entry)) props.focus();
-              }}
-            >
-              <PencilIcon size={12} />
-              Edit
-            </button>
-            <button
-              disabled={c.sending()}
-              aria-label="Remove queued message"
-              onClick={() => c.dequeue(entry)}
-            >
-              ×
-            </button>
-          </div>
+          <QueuedEntry
+            text={entry.text}
+            disabled={c.sending()}
+            onEdit={() => {
+              if (c.editQueued(entry)) props.focus();
+            }}
+            onRemove={() => c.dequeue(entry)}
+          />
         )}
       </For>
       <Show when={paused()}>
-        <button
-          class="btn-with-icon"
-          disabled={c.willQueue() || props.disabled || props.state.status !== 'ready'}
-          onClick={() => c.retryQueue()}
-        >
+        <button class="btn-with-icon" disabled={!c.canTransmit()} onClick={() => c.retryQueue()}>
           <SyncIcon size={12} />
           Retry queued message
         </button>
+      </Show>
+    </div>
+  );
+}
+
+/** What waits in the queue the app keeps: what goes by itself, then what the user sends on. */
+function SavedQueueList(props: ComposerProps & { queue: SavedQueue }) {
+  // eslint-disable-next-line solid/reactivity -- one composer per conversation, never replaced
+  const c = props.composer;
+  const isPaused = (entry: OwnMessage) => props.queue.stuck || !!entry.held;
+  const paused = () => props.queue.messages.filter(isPaused);
+  const waiting = () => props.queue.messages.filter((entry) => !isPaused(entry));
+  const sends = () =>
+    `Sends ${props.queue.together && waiting().length > 1 ? 'together ' : ''}when the agent ${
+      props.state.status === 'working' ? 'finishes' : 'is ready'
+    }`;
+  const row = (entry: OwnMessage) => (
+    <QueuedEntry
+      text={entry.kind === 'phone' ? `From your phone: ${entry.text}` : entry.text}
+      onEdit={() => {
+        if (!c.reuse(entry.text, entry.kind === 'typed' ? entry.images : [])) return;
+        props.queue.remove(entry.id);
+        props.focus();
+      }}
+      onRemove={() => props.queue.remove(entry.id)}
+    />
+  );
+  return (
+    <div class="chat-queue" aria-label="Queued messages">
+      <Show when={waiting().length}>
+        <div>
+          {sends()} · {waiting().length}
+        </div>
+        <For each={waiting()}>{row}</For>
+      </Show>
+      <Show when={paused().length}>
+        <div>
+          <span>Queue paused · {paused().length}</span>
+          {/* Up here, as a long list scrolls and would hide it at its end. */}
+          <button class="btn-with-icon" onClick={() => props.queue.sendOn()}>
+            <SendIcon size={12} />
+            {paused().length > 1 ? 'Send queued messages' : 'Send queued message'}
+          </button>
+        </div>
+        <For each={paused()}>{row}</For>
       </Show>
     </div>
   );
@@ -98,7 +158,7 @@ export function Composer(props: ComposerProps) {
   const c = props.composer;
   const working = () => props.state.status === 'working';
   // Leaving the conversation mid-turn or mid-start would orphan the turn.
-  const switchBlocked = () => props.disabled || c.willQueue() || props.state.status === 'starting';
+  const switchBlocked = () => props.disabled || c.turnTaken() || props.state.status === 'starting';
   const moreItems = (): MoreMenuItem[] => [
     ...(props.onNewChat
       ? [{ label: 'New chat', disabled: switchBlocked(), run: () => props.onNewChat?.() }]
@@ -123,6 +183,11 @@ export function Composer(props: ComposerProps) {
       run: entry.open,
     })),
   ];
+  /** After an answer, typing goes on in the message field. Not on a touch-only screen, where
+   *  the focus would open the keyboard over the reply. */
+  const focusAfterAnswer = () => {
+    if (!window.matchMedia('(hover: none) and (pointer: coarse)').matches) props.focus();
+  };
   // A terminal shows the `!` as its prompt, so the field holds only the command after it.
   const shellPrefix = () => (c.shellMode() ? props.draft.indexOf('!') + 1 : 0);
   const shown = () => props.draft.slice(shellPrefix());
@@ -139,6 +204,7 @@ export function Composer(props: ComposerProps) {
       c.canRunShell() ? '! shell' : '',
     ].filter(Boolean);
   const placeholder = () => {
+    if (props.onEnableReplies) return `Enable replies to message ${props.agentName}`;
     if (c.shellMode()) return 'Command to run in this worktree… Backspace to leave';
     // Same lead while working: the send button already says the message queues.
     const lead = `Message ${props.agentName}`;
@@ -173,6 +239,14 @@ export function Composer(props: ComposerProps) {
       ? !!shellCommand(props.draft)
       : !!props.draft.trim() || c.images().length > 0 || c.files().length > 0;
   const busy = () => c.sending() || c.readingImages() || c.stopping();
+  // A message on its way to the host's queue that the log does not show.
+  const handingOver = () =>
+    (c.sending() && !c.pendingMessage()) || (c.queue().length > 0 && !c.queuePaused());
+  const hostLine = () =>
+    props.hostQueue && (props.hostQueue.waiting || (handingOver() ? 'Sending…' : ''));
+  const error = () =>
+    c.error() ||
+    (props.savedQueue?.failure && `Not sent, trying again: ${props.savedQueue.failure}`);
   let textarea: HTMLTextAreaElement | undefined;
   const mention = createFileMention({
     textarea: () => textarea,
@@ -222,28 +296,54 @@ export function Composer(props: ComposerProps) {
   return (
     <div class="chat-composer-dock">
       <Progress state={props.state} />
-      <Show when={c.queue().length}>
+      <Show when={c.queue().length && (!props.hostQueue || c.queuePaused())}>
         <Queue {...props} />
+      </Show>
+      <Show when={props.savedQueue?.messages.length ? props.savedQueue : undefined}>
+        {(queue) => <SavedQueueList {...props} queue={queue()} />}
+      </Show>
+      <Show when={hostLine()}>
+        <div class="chat-queue" role="status">
+          {hostLine()}
+        </div>
       </Show>
       <Show when={props.state.requests.length}>
         <div class="chat-requests" aria-label="Pending requests">
           {/* Keyed by request, so a card keeps its half-typed answers when one ahead resolves. */}
           <For each={props.state.requests}>
             {(request, index) => (
-              <RequestCard
-                request={request}
-                agentName={props.agentName}
-                respond={props.onRespond}
-                autoFocus={props.active && index() === 0}
-                onResolved={props.focus}
-              />
+              <Show
+                when={props.onEnableReplies}
+                fallback={
+                  <RequestCard
+                    request={request}
+                    agentName={props.agentName}
+                    respond={props.onRespond}
+                    autoFocus={props.active && index() === 0}
+                    onResolved={focusAfterAnswer}
+                    onTyping={props.focus}
+                    onOpenFile={props.onOpenFile}
+                    canOpenFile={props.canOpenFile}
+                  />
+                }
+              >
+                {(onEnableReplies) => (
+                  <ViewOnlyRequest
+                    request={request}
+                    agentName={props.agentName}
+                    onEnableReplies={onEnableReplies()}
+                    onOpenFile={props.onOpenFile}
+                    canOpenFile={props.canOpenFile}
+                  />
+                )}
+              </Show>
             )}
           </For>
         </div>
       </Show>
-      <Show when={c.error()}>
+      <Show when={error()}>
         <div role="alert" class="chat-error">
-          {c.error()}
+          {error()}
         </div>
       </Show>
       <CommandList complete={commands} />
@@ -251,8 +351,9 @@ export function Composer(props: ComposerProps) {
       <div class="chat-composer" classList={{ 'chat-composer-shell': c.shellMode() }}>
         {/* Laid out for the whole turn and shown once there is a draft, so typing moves nothing.
             Above the box: the composer is docked at the bottom, so a turn starting or ending
-            moves neither the box nor its controls. */}
-        <Show when={working()}>
+            moves neither the box nor its controls. A host's queue goes in order, so there
+            Stop does it: the message that waits goes next. */}
+        <Show when={working() && !props.hostQueue}>
           <button
             class="chat-interrupt btn-with-icon"
             style={{ visibility: hasContent() ? 'visible' : 'hidden' }}
@@ -326,7 +427,8 @@ export function Composer(props: ComposerProps) {
               if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
                 event.preventDefault();
                 event.stopPropagation();
-                void c.send();
+                // Held down since a choice in the command palette, it would send the draft.
+                if (!event.repeat) void c.send();
               }
             }}
             onPaste={(event) => {
@@ -387,7 +489,7 @@ export function Composer(props: ComposerProps) {
             <button
               class="chat-stop"
               style={{ visibility: working() ? 'visible' : 'hidden' }}
-              disabled={c.stopping()}
+              disabled={c.stopping() || !!props.onEnableReplies}
               aria-label={stopLabel()}
               title={stopLabel()}
               onClick={() => void c.stop()}

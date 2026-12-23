@@ -105,6 +105,20 @@ it('keeps a place for the branch bar between the title and the actions', () => {
   expect(container.querySelector('.task-title-branch-slot')).toBe(slot);
 });
 
+it('offers focus mode, not its exit, while a project page covers it', () => {
+  const focus = () =>
+    container.querySelector('[title="Exit focus mode"], [title="Focus on this task"]');
+  setStore({
+    focusMode: true,
+    projects: [{ id: 'project', name: 'project', path: '/tmp/project', color: 'red' }],
+  });
+  expect(focus()?.getAttribute('title')).toBe('Exit focus mode');
+  setStore('libraryProjectId', 'project');
+  const title = focus()?.getAttribute('title');
+  setStore({ libraryProjectId: null, projects: [] });
+  expect(title).toBe('Focus on this task');
+});
+
 it('names the full title first on hover, then the prompt it started from', () => {
   setStore('tasks', 'one', {
     name: 'Review older small fix PRs (#12173, #11543)',
@@ -328,6 +342,19 @@ it('exposes canvas and focus as named toggles', () => {
   expect(button('Exit focus mode')?.getAttribute('aria-pressed')).toBe('true');
 });
 
+it('returns to the board when the focus button is pressed again', () => {
+  setStore({ activeTaskId: 'one', boardView: true, boardPeek: true });
+  button('Focus on this task')?.click();
+  expect(store.focusMode).toBe(true);
+  expect(store.boardView).toBe(false);
+
+  button('Exit focus mode')?.click();
+  expect(store.focusMode).toBe(false);
+  expect(store.boardView).toBe(true);
+  expect(store.boardPeek).toBe(true);
+  setStore({ activeTaskId: null, boardView: false, boardPeek: false });
+});
+
 it('keeps plain actions free of toggle state', () => {
   for (const name of ['Later', 'Close task']) {
     const b = button(name);
@@ -410,6 +437,7 @@ it('offers running snooze presets directly in a submenu without a dialog', () =>
     ),
   ).toEqual([
     'Until new activity',
+    'Until a task is done…',
     '15 minutes',
     '30 minutes',
     '1 hour',
@@ -424,6 +452,19 @@ it('offers running snooze presets directly in a submenu without a dialog', () =>
   expect(store.tasks.one.collapsed).not.toBe(true);
   expect(isTaskBackgrounded('one')).toBe(true);
   expect(document.querySelector('[role="menu"]')).toBeNull();
+});
+
+it('disables waiting for a task when no other one is open', () => {
+  button('Later')?.click();
+  menuItem('Snooze · keep running')?.click();
+  expect(menuItem('Until a task is done…')?.disabled).toBe(true);
+  button('Later')?.click();
+
+  setStore('tasks', 'two', { ...task, id: 'two', name: 'Ship sync', branchName: 'two' });
+  setStore('taskOrder', ['one', 'two']);
+  button('Later')?.click();
+  menuItem('Snooze · keep running')?.click();
+  expect(menuItem('Until a task is done…')?.disabled).toBe(false);
 });
 
 it('offers longer presets for stopping agents while snoozed', async () => {
@@ -525,9 +566,7 @@ it('opens the submenu to the left and keeps it above the bottom edge when space 
   }
 });
 
-it('fits the submenu above the bottom edge, heading included', () => {
-  setStore('tasks', 'two', { ...task, id: 'two', name: 'Ship sync', branchName: 'two' });
-  setStore('taskOrder', ['one', 'two']);
+it('fits the whole submenu above the bottom edge', () => {
   button('Later')?.click();
   const mode = menuItem('Snooze · keep running');
   if (!mode) throw new Error('Missing snooze mode');
@@ -538,8 +577,8 @@ it('fits the submenu above the bottom edge, heading included', () => {
     const submenu = document.querySelector<HTMLElement>(
       '[role="menu"][aria-label="Snooze · keep running"]',
     );
-    // 9 entries of 27px, one 22px heading and 10px padding, 12px from the edge.
-    expect(submenu?.style.top).toBe(`${window.innerHeight - 12 - (9 * 27 + 22 + 10)}px`);
+    // 9 entries of 27px and 10px padding, 12px from the edge.
+    expect(submenu?.style.top).toBe(`${window.innerHeight - 12 - (9 * 27 + 10)}px`);
   } finally {
     rect.mockRestore();
   }

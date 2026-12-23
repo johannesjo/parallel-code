@@ -171,12 +171,51 @@ describe('Project chat proposals', () => {
     expect(restoreTaskSuggestions(answered)?.[0].requestId).toBe('plan-1');
   });
 
+  it('keeps a task’s place in line through saving, for Project chat’s waiting tasks alone', () => {
+    const queued = suggestion({ requestId: 'plan-1', queuedAt: 7 });
+    expect(restoreTaskSuggestions([queued])).toEqual([queued]);
+    // What cannot be placed in line waits for the user instead of starting by itself.
+    for (const queuedAt of ['7', NaN, null])
+      expect(restoreTaskSuggestions([{ ...queued, queuedAt }])).toEqual([
+        suggestion({ requestId: 'plan-1' }),
+      ]);
+    expect(restoreTaskSuggestions([suggestion({ queuedAt: 7 })])).toEqual([suggestion()]);
+    expect(
+      restoreTaskSuggestions([{ ...queued, status: 'dismissed', answeredAt: 8 }])?.[0],
+    ).not.toHaveProperty('queuedAt');
+  });
+
+  it('keeps the model a card starts with through saving, but none its CLI refuses', () => {
+    const proposal = suggestion({
+      requestId: 'plan-1',
+      modelChoice: { provider: 'claude', model: 'haiku', effort: 'low' },
+    });
+    expect(restoreTaskSuggestions([proposal])).toEqual([proposal]);
+    // It becomes CLI arguments; the card stays, with the agent's own model.
+    for (const modelChoice of [
+      { provider: 'claude', model: '--debug', effort: '' },
+      { provider: 'opencode', model: '', effort: '' },
+    ])
+      expect(restoreTaskSuggestions([{ ...proposal, modelChoice }])).toEqual([
+        suggestion({ requestId: 'plan-1' }),
+      ]);
+  });
+
   it('checks the app’s answers before the main process passes them on', () => {
     const proposalId = 'suggestion_ab12cd34';
     expect(parseTaskProposalResult({ status: 'awaiting_approval', proposalId })).toEqual({
       status: 'awaiting_approval',
       proposalId,
     });
+    const waiting = { status: 'awaiting_approval', proposalId };
+    const chosen = { ...waiting, model: 'gpt-5.1-codex', effort: 'high' };
+    expect(parseTaskProposalResult(chosen)).toEqual(chosen);
+    expect(parseTaskProposalResult({ ...waiting, model: 'two words', effort: 7 })).toEqual(waiting);
+    const queued = { status: 'queued', proposalId, model: 'haiku' };
+    expect(parseTaskProposalResult(queued)).toEqual(queued);
+    const replaced = { ...queued, replacedPrompt: 'Fix the\nlogin flow.' };
+    expect(parseTaskProposalResult(replaced)).toEqual(replaced);
+    expect(parseTaskProposalResult({ ...queued, replacedPrompt: 7 })).toEqual(queued);
     expect(parseTaskProposalResult({ status: 'started', proposalId, taskId: 'task-1' })).toEqual({
       status: 'started',
       proposalId,
@@ -190,17 +229,19 @@ describe('Project chat proposals', () => {
     expect(() => parseTaskProposalResult({ status: 'dismissed', proposalId: 'x' })).toThrow();
     expect(
       parseWaitingTaskProposals([
-        { proposalId, name: 'Fix auth' },
-        { proposalId, name: 'Fix docs', project: 'Other App' },
-        { proposalId, name: 'Fix more', project: 7 },
+        { proposalId, name: 'Fix auth', state: 'awaiting_approval' },
+        { proposalId, name: 'Fix docs', state: 'queued', project: 'Other App' },
+        { proposalId, name: 'Fix more', state: 'queued', startError: 'No space left' },
+        { proposalId, name: 'Odd', state: 7, project: 7, startError: 'x'.repeat(301) },
         { proposalId: 'junk', name: 'Dropped' },
         { proposalId, name: '' },
         null,
       ]),
     ).toEqual([
-      { proposalId, name: 'Fix auth' },
-      { proposalId, name: 'Fix docs', project: 'Other App' },
-      { proposalId, name: 'Fix more' },
+      { proposalId, name: 'Fix auth', state: 'awaiting_approval' },
+      { proposalId, name: 'Fix docs', state: 'queued', project: 'Other App' },
+      { proposalId, name: 'Fix more', state: 'queued', startError: 'No space left' },
+      { proposalId, name: 'Odd', state: 'awaiting_approval' },
     ]);
     expect(parseWaitingTaskProposals('junk')).toEqual([]);
   });

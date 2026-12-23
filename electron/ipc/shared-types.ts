@@ -77,6 +77,9 @@ export interface CoverageSummary {
 export interface WorktreeStatus {
   /** Actual commits ahead of the requested base, including merges. Absent when unchecked or unreadable. */
   has_commits_ahead?: boolean;
+  /** Commits only the task's branch has, when asked for a task about to close whose worktree
+   *  is on another branch or on none. */
+  task_branch_commits?: number;
   has_committed_changes: boolean;
   has_uncommitted_changes: boolean;
   current_branch: string | null;
@@ -109,6 +112,9 @@ export type VerificationRunStatus =
 export interface VerificationRun {
   command: string;
   status: VerificationRunStatus;
+  /** Set while a `running` run still waits for a free slot. A flag rather than a
+   *  status, so everything that treats a run as in flight covers it too. */
+  queued?: boolean;
   exitCode: number | null;
   /** HEAD sha when the run started; null outside a git checkout. */
   headSha: string | null;
@@ -222,6 +228,12 @@ export interface MergeTargetChanges {
   path: string;
   files: string[];
   overlap: string[];
+  /**
+   * Why a merge never stashes these changes, whichever files they are in: a Docker
+   * agent can write the checkout, a merge, rebase, cherry-pick or revert is under way
+   * (possibly with no uncommitted files), or files have unresolved conflicts.
+   */
+  blocked?: 'docker' | 'operation' | 'conflicts';
 }
 
 export type RemoteBranchState = 'unpushed' | 'differs' | 'pushed';
@@ -259,6 +271,21 @@ export interface NestedRepo {
   name: string;
   /** Checked-out branch, or `HEAD` when detached. */
   branch: string;
+  /** Behind a symlink: it lives elsewhere and outlasts the worktree. */
+  linked?: boolean;
+}
+
+/** A repository inside a worktree with work that goes when the worktree is deleted. */
+export interface NestedWork {
+  /** Its folder in the worktree. */
+  path: string;
+  /** How many of its commits no remote has, how many stashes it holds, and its uncommitted files;
+   *  null when git could not tell, or may not run there. */
+  work: {
+    commits: number;
+    stashes: number;
+    files: Pick<ChangedFile, 'path' | 'status'>[];
+  } | null;
 }
 
 export interface FileDiffResult {
@@ -434,6 +461,8 @@ export interface PullRequestDetails {
   mergeMethods: PrMergeMethod[];
   /** Whether the account gh is signed in as opened the PR; null when that is unknown. */
   authoredByViewer: boolean | null;
+  /** When the PR was opened (ISO time); null when that is unknown. */
+  createdAt: string | null;
 }
 
 export interface PrFailedCheck {
@@ -443,16 +472,35 @@ export interface PrFailedCheck {
   logTail: string | null;
 }
 
+interface PrFeedbackItem {
+  /** GitHub's ID; empty when it did not send one. */
+  id: string;
+  author: string;
+  body: string;
+  /** Submitted by a person who can push to the repository. Anyone can comment on a
+   *  public one, so nothing else may reach an agent before the user has read it. */
+  trusted: boolean;
+}
+
+export interface PrReview extends PrFeedbackItem {
+  state: string;
+}
+
+export interface PrReviewComment extends PrFeedbackItem {
+  /** By the account that opened the PR, which is also the one agents reply from. */
+  byPrAuthor: boolean;
+}
+
 export interface PrReviewThread {
   path: string;
   line: number | null;
   isOutdated: boolean;
-  comments: { author: string; body: string }[];
+  comments: PrReviewComment[];
 }
 
 export interface PrReviewFeedback {
   /** Non-empty summary bodies of submitted reviews. */
-  reviews: { author: string; state: string; body: string }[];
+  reviews: PrReview[];
   /** Unresolved inline review threads. */
   threads: PrReviewThread[];
   /** GitHub has more threads than were fetched. */

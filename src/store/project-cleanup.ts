@@ -1,7 +1,9 @@
+import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { store } from './core';
 import { removeProject } from './projects';
 import { disarmSpCompletion } from './superProductivity';
 import { allowLibrarySnapshot, suppressLibrarySnapshot } from './library';
+import { holdQueue } from './task-queue';
 import { closeTask } from './tasks';
 
 /**
@@ -10,6 +12,16 @@ import { closeTask } from './tasks';
  * project is kept so the user can retry without losing project metadata.
  */
 export async function removeProjectWithTasks(projectId: string): Promise<void> {
+  // Each close frees a place, which the next in Project chat's line would take.
+  const releaseQueue = holdQueue(kanbanAgentTaskId(projectId));
+  try {
+    await closeTasksAndRemove(projectId);
+  } finally {
+    releaseQueue();
+  }
+}
+
+async function closeTasksAndRemove(projectId: string): Promise<void> {
   const taskIds = store.taskOrder.filter((tid) => store.tasks[tid]?.projectId === projectId);
   const collapsedTaskIds = store.collapsedTaskOrder.filter(
     (tid) => store.tasks[tid]?.projectId === projectId,

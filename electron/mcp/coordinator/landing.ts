@@ -21,7 +21,9 @@ import {
   statusPaths,
   PREAMBLE_ARTIFACT_PATHS,
 } from './child-git.js';
+import { taskCommitTimeEnv } from '../../ipc/commit-times.js';
 import { exec } from '../../ipc/git-exec.js';
+import { findNestedWork } from '../../ipc/nested-repos.js';
 import { stageAll } from '../../ipc/sandboxed-git-ops.js';
 import type { CoordinatorNotifications } from './notifications.js';
 import type {
@@ -51,6 +53,27 @@ export interface LandingHost {
   /** Close a child after merge_task's cleanup option. */
   cleanupTask(taskId: string, merged?: MergedLines): Promise<void>;
   notifyRenderer(channel: string, data: unknown): void;
+}
+
+/**
+ * What deleting a worktree would lose in repositories inside it, and what to do about it. Only
+ * what is committed or stashed there counts: a build can patch a dependency it cloned.
+ */
+async function nestedWorkNote(worktreePath: string): Promise<string> {
+  const repos = await findNestedWork(worktreePath);
+  const named = (some: typeof repos) => some.map(({ path }) => path).join(', ');
+  const holding = repos.filter(({ work }) => work && work.commits + work.stashes > 0);
+  // Git must not look into one that a Docker agent could have made.
+  const unchecked = repos.filter(({ work }) => !work);
+  const notes: string[] = [];
+  if (holding.length > 0)
+    notes.push(`Its worktree has commits or stashes in ${named(holding)}. Save them elsewhere.`);
+  if (unchecked.length > 0)
+    notes.push(
+      `Its worktree has repositories that could not be checked for commits: ${named(unchecked)}. ` +
+        'Save what you need from them elsewhere, and delete them.',
+    );
+  return notes.join(' ');
 }
 
 const GIT_LOCK_RETRY_DELAY_MS = 2_000;
@@ -201,7 +224,7 @@ export class CoordinatorLanding {
     container: string | undefined,
   ): Promise<void> {
     const pending = pendingVerificationRun(command);
-    this.syncVerificationRun(task, pending);
+    this.syncVerificationRun(task, { ...pending, queued: true });
     const run = await verificationRunner
       .start({
         key: task.id,
@@ -210,6 +233,7 @@ export class CoordinatorLanding {
         command,
         container,
         env: buildVerifyEnv({ taskId: task.id, branchName: task.branchName, worktreePath }),
+        onStart: (startedAt) => this.syncVerificationRun(task, { ...pending, startedAt }),
       })
       // A rejected start means the runner could not even spawn. Report it as an
       // error run so it escalates like any failure instead of leaving the task
@@ -281,6 +305,11 @@ export class CoordinatorLanding {
         `Task worktree has uncommitted changes: ${nonPreamblePaths.join(', ')}. Commit or discard them before calling land_self.`,
       );
     }
+    const nested = await nestedWorkNote(task.worktreePath);
+    if (nested)
+      throw new Error(
+        `The task cannot land yet, as that deletes its worktree. ${nested} Then call land_self again.`,
+      );
 
     if (dirtyPaths.length > 0) {
       // nonPreamblePaths check above guarantees every path here is a preamble artifact.
@@ -292,12 +321,14 @@ export class CoordinatorLanding {
           `Unexpected non-preamble paths staged before cleanup commit: ${unexpectedPaths.join(', ')}`,
         );
       }
+      const env = await taskCommitTimeEnv(task.worktreePath, 'HEAD', task.baseBranch);
       assertAllowed();
       await stageAll(task.worktreePath, dirtyPaths);
       try {
         assertAllowed();
         await exec('git', ['commit', '-m', 'Remove Parallel Code sub-task preamble'], {
           cwd: task.worktreePath,
+          env,
         });
       } catch {
         /* no staged preamble cleanup */
@@ -524,12 +555,14 @@ export class CoordinatorLanding {
     // then auto-commit any uncommitted changes in the task worktree before merging.
     if (task.worktreePath) {
       await stripPreambleFromBranch(task);
+      const env = await taskCommitTimeEnv(task.worktreePath, 'HEAD', task.baseBranch);
       try {
         this.host.assertOrchestrationEnabled(epoch);
         await stageAll(task.worktreePath);
         this.host.assertOrchestrationEnabled(epoch);
         await exec('git', ['commit', '-m', 'WIP: auto-commit before merge'], {
           cwd: task.worktreePath,
+          env,
         });
       } catch {
         // Commit failed — check if uncommitted changes still exist
@@ -559,6 +592,11 @@ export class CoordinatorLanding {
     );
 
     if (opts?.cleanup) {
+      const nested = await nestedWorkNote(task.worktreePath);
+      if (nested)
+        throw new Error(
+          `Merged into ${result.mainBranch}, but the task was kept. ${nested} Then call close_task.`,
+        );
       try {
         await this.host.cleanupTask(taskId, {
           linesAdded: result.linesAdded,

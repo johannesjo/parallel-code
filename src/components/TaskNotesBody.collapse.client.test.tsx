@@ -65,8 +65,6 @@ function renderNotes(notesTask: Task, editorClosed = false) {
           understanding={createUnderstandingTour()}
           planTour={createUnderstandingTour()}
           onPlanTour={() => undefined}
-          areaQuestion=""
-          onAreaTour={() => undefined}
           collapsed={editorClosed}
           onOpenChange={() => undefined}
         />
@@ -141,12 +139,12 @@ describe('TaskNotesBody collapse', () => {
   it('keeps the pane floor at the heading row while collapsed and the full pane when not', () => {
     const { container, toggle } = renderNotes({ ...task, planContent: undefined });
 
-    // The full pane is the editor plus the tour bar, which is always there.
-    expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('131px');
+    // Without a plan the pane has no tour bar, so the full pane is the editor alone.
+    expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('100px');
     toggle.click();
     expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('');
     toggle.click();
-    expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('131px');
+    expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('100px');
   });
 
   it('shows only the heading over the action bar of a task without notes, and expands back onto it', () => {

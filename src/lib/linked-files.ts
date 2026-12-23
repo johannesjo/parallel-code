@@ -55,8 +55,8 @@ export function linkItems(reply: string, root: string | undefined): CardItem[] {
   const items: CardItem[] = [];
   for (const line of reply.split('\n')) {
     for (const { text, kind, index } of matchLinkTargets(line)) {
-      // A hook-reported reply is clipped with "…"; a link cut there points nowhere.
-      if (line.startsWith('…', index + text.length)) continue;
+      // A hook-reported reply is clipped with "…" (or " … " where its middle was); a link cut there points nowhere.
+      if (/^ ?…/.test(line.slice(index + text.length))) continue;
       // A folder ends in a slash; the card lists files.
       if (kind === 'path' && text.endsWith('/')) continue;
       const target = kind === 'url' ? text : shownPath(text, root);

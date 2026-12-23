@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardCheckResult, VerificationRun } from '../ipc/types';
 
-const { mockInvoke, mockDiff, mockCheck } = vi.hoisted(() => ({
+const { FakeChannel, mockInvoke, mockDiff, mockCheck } = vi.hoisted(() => ({
+  FakeChannel: class {
+    onmessage: ((message: string) => void) | null = null;
+    dispose = vi.fn();
+  },
   mockInvoke: vi.fn(),
   mockDiff: { reads: [] as string[] },
   mockCheck: { command: 'npm run check' },
 }));
-vi.mock('../lib/ipc', () => ({ invoke: mockInvoke }));
+vi.mock('../lib/ipc', () => ({ Channel: FakeChannel, invoke: mockInvoke }));
 vi.mock('../lib/load-task-diff', () => ({
   loadTaskDiff: () =>
     Promise.resolve({ rawDiff: mockDiff.reads.shift() ?? 'diff --git a/x b/x\n+x', cwd: '/wt' }),
@@ -57,6 +61,11 @@ function result(over: Partial<VerificationRun>): CardCheckResult {
   };
 }
 
+/** The channel the given run's start arrives on. */
+function startChannel(call: number): InstanceType<typeof FakeChannel> {
+  return mockInvoke.mock.calls[call][1].onStart;
+}
+
 beforeEach(() => {
   mockInvoke.mockReset();
   setStore('cardDefinitions', [CARD]);
@@ -98,6 +107,48 @@ describe('runCheckCard', () => {
       changed: false,
       outputTail: 'lint: 2 errors',
     });
+  });
+
+  it('is queued until the runner reports the start, then running until the result', async () => {
+    let finish: (value: CardCheckResult) => void = () => undefined;
+    mockInvoke.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const run = runCheckCard('t1', CARD.id);
+    expect(getCheckCardRun('t1', CARD.id)).toMatchObject({ running: true, queued: true });
+    await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(1));
+    expect(getCheckCardRun('t1', CARD.id)).toMatchObject({ running: true, queued: true });
+
+    const start = startChannel(0);
+    start.onmessage?.('2026-01-01T10:00:00.000Z');
+    expect(getCheckCardRun('t1', CARD.id)).toMatchObject({ running: true, queued: false });
+
+    finish(result({}));
+    await run;
+    expect(getCheckCardRun('t1', CARD.id)).toEqual({
+      changed: false,
+      outputTail: 'lint: 2 errors',
+    });
+    expect(start.dispose).toHaveBeenCalled();
+  });
+
+  it('leaves no queued mark on a run that fails before it starts', async () => {
+    mockInvoke.mockRejectedValueOnce(new Error('no shell'));
+    await runCheckCard('t1', CARD.id);
+    expect(getCheckCardRun('t1', CARD.id)).toEqual({ error: 'no shell' });
+    expect(startChannel(0).dispose).toHaveBeenCalled();
+  });
+
+  it('ignores the start of a run a newer one replaced', async () => {
+    const finish: ((value: CardCheckResult) => void)[] = [];
+    mockInvoke.mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
+    const first = runCheckCard('t1', CARD.id);
+    const second = runCheckCard('t1', CARD.id);
+    await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(2));
+    startChannel(0).onmessage?.('2026-01-01T10:00:00.000Z');
+    expect(getCheckCardRun('t1', CARD.id).queued).toBe(true);
+    startChannel(1).onmessage?.('2026-01-01T10:00:01.000Z');
+    expect(getCheckCardRun('t1', CARD.id).queued).toBe(false);
+    for (const end of finish) end(result({}));
+    await Promise.all([first, second]);
   });
 
   it('marks a result the code changed under', async () => {

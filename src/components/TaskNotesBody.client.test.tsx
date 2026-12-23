@@ -1,15 +1,16 @@
 import { createSignal } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { store } from '../store/store';
-import { setStore as setCoreStore } from '../store/core';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resizeWindow } from '../store/test-helpers';
 import type { Task } from '../store/types';
 import {
   createUnderstandingTour,
   type UnderstandingTourController,
 } from '../lib/create-understanding-tour';
-import { TaskNotesBody } from './TaskNotesBody';
+import { SUPPORT_PANE_MIN_HEIGHT } from '../lib/layout-sizes';
+import { notesMinHeight, TaskNotesBody } from './TaskNotesBody';
 import { tabTo } from './understanding/hint-test-helpers';
 
 const { setAskCodeProvider, setAskCodeModel, handoffBlocker } = vi.hoisted(() => ({
@@ -85,10 +86,6 @@ describe('TaskNotesBody plan button', () => {
     onAgentTour?: () => void;
     /** Overrides on the plan tour's real controller, to render a state without generating. */
     planTour?: Partial<UnderstandingTourController>;
-    /** Overrides on the card tours' real controller, which area tours use. */
-    understanding?: Partial<UnderstandingTourController>;
-    areaQuestion?: string;
-    onAreaTour?: (question: string) => void;
   }) {
     const container = document.createElement('div');
     document.body.append(container);
@@ -99,12 +96,10 @@ describe('TaskNotesBody plan button', () => {
             task={options.task}
             agentId="agent-1"
             onPlanFullscreen={options.onPlanFullscreen ?? (() => undefined)}
-            understanding={{ ...createUnderstandingTour(), ...options.understanding }}
+            understanding={createUnderstandingTour()}
             planTour={{ ...createUnderstandingTour(), ...options.planTour }}
             onPlanTour={options.onPlanTour ?? (() => undefined)}
             onAgentTour={options.onAgentTour ?? (() => undefined)}
-            areaQuestion={options.areaQuestion ?? ''}
-            onAreaTour={options.onAreaTour ?? (() => undefined)}
             collapsed={false}
             onOpenChange={() => undefined}
           />
@@ -121,7 +116,7 @@ describe('TaskNotesBody plan button', () => {
 
     expect(container.querySelector('textarea')?.value).toBe('Keep this note.');
     // Left to right: heading collapse toggle, send arrow, plan button, tour
-    // button, its model chevron, area tour.
+    // button, its model chevron.
     const buttons = Array.from(container.querySelectorAll('button'));
     expect(buttons.map((button) => button.textContent?.trim())).toEqual([
       '',
@@ -129,7 +124,6 @@ describe('TaskNotesBody plan button', () => {
       'Review plan',
       'Take tour',
       '',
-      'Tour an area',
     ]);
     buttonLabelled(container, 'Review plan').click();
     expect(onPlanFullscreen).toHaveBeenCalledOnce();
@@ -151,14 +145,13 @@ describe('TaskNotesBody plan button', () => {
     );
   });
 
-  // The footer used to come and go with the plan; it now always holds Tour an area.
-  it('reserves height for the footer, plan or not, so it never sits on the editor', () => {
+  it('reserves height for the footer so it never sits on the editor', () => {
     const withPlan = renderPlan({ task });
     const withoutPlan = renderPlan({ task: { ...task, planContent: undefined } });
 
     const height = (container: HTMLElement) =>
       container.querySelector<HTMLElement>('.task-notes-body')?.style.minHeight;
-    expect(height(withoutPlan)).toBe('131px');
+    expect(height(withoutPlan)).toBe('100px');
     expect(height(withPlan)).toBe('131px');
   });
 
@@ -169,9 +162,8 @@ describe('TaskNotesBody plan button', () => {
       store.focusMode = focusMode;
       try {
         const container = renderPlan({ task: { ...task, planContent: undefined } });
-        // The normal 100px floor plus the always-present tour footer.
         expect(container.querySelector<HTMLElement>('.task-notes-body')?.style.minHeight).toBe(
-          '131px',
+          '100px',
         );
       } finally {
         store.taskSplitMode[task.id] = false;
@@ -187,21 +179,20 @@ describe('TaskNotesBody plan button', () => {
     textarea?.focus();
 
     setNotesTask('planContent', '# New plan');
-    // Review plan, Take tour, the model chevron glued to it, and Tour an area.
-    expect(container.querySelectorAll('.notes-tour-footer button')).toHaveLength(4);
+    // Review plan, Take tour, and the model chevron glued to it.
+    expect(container.querySelectorAll('.notes-tour-footer button')).toHaveLength(3);
     expect(container.querySelector('textarea')).toBe(textarea);
     expect(document.activeElement).toBe(textarea);
 
     setNotesTask('planContent', undefined);
-    expect(container.querySelectorAll('.notes-tour-footer button')).toHaveLength(1);
+    expect(container.querySelector('.notes-tour-footer')).toBeNull();
     expect(container.querySelector('textarea')).toBe(textarea);
   });
 
   it('hides the plan button when plans are disabled', () => {
     store.showPlans = false;
     const container = renderPlan({ task });
-    expect(() => buttonLabelled(container, 'Review plan')).toThrow();
-    expect(() => buttonLabelled(container, 'Take tour')).toThrow();
+    expect(container.querySelector('.notes-tour-footer')).toBeNull();
     expect(container.querySelector('textarea')).not.toBeNull();
   });
 
@@ -358,114 +349,6 @@ describe('TaskNotesBody plan button', () => {
     expect(() => buttonLabelled(container, 'Agent tour')).toThrow();
   });
 
-  describe('Tour an area', () => {
-    const question = 'How does sync work?';
-    const field = () => document.querySelector<HTMLInputElement>('[role="dialog"] input');
-    const type = (text: string) => {
-      const input = field();
-      if (!input) throw new Error('No question field');
-      input.value = text;
-      input.dispatchEvent(new InputEvent('input', { bubbles: true }));
-      return input;
-    };
-
-    it('asks for the question first, even on a task without a plan', () => {
-      const onAreaTour = vi.fn();
-      const container = renderPlan({ task: { ...task, planContent: undefined }, onAreaTour });
-
-      buttonLabelled(container, 'Tour an area').click();
-      expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-        'Tour an area of the code',
-      );
-      expect(buttonLabelled(document.body, 'Start tour').disabled).toBe(true);
-      type('  How does sync handle conflicts?  ');
-      buttonLabelled(document.body, 'Start tour').click();
-
-      expect(onAreaTour).toHaveBeenCalledExactlyOnceWith('How does sync handle conflicts?');
-      expect(document.querySelector('[role="dialog"]')).toBeNull();
-    });
-
-    it('prefills the latest question, reopens its ready tour, and starts one for a new question', () => {
-      const onAreaTour = vi.fn();
-      const isReady = (kind: string, subject: string) => kind === 'area' && subject === question;
-      const container = renderPlan({
-        task,
-        onAreaTour,
-        areaQuestion: question,
-        understanding: { isReady },
-      });
-      const button = buttonLabelled(container, 'Tour an area');
-      expect(button.querySelector('[aria-label="Tour ready"]')).not.toBeNull();
-      expect(showHint(button).textContent).toContain('Click to open it or ask something else.');
-
-      button.click();
-      expect(field()?.value).toBe(question);
-      expect(() => buttonLabelled(document.body, 'Open tour')).not.toThrow();
-      const input = type('How do retries work?');
-      expect(() => buttonLabelled(document.body, 'Start tour')).not.toThrow();
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-
-      expect(onAreaTour).toHaveBeenCalledExactlyOnceWith('How do retries work?');
-    });
-
-    it('does not start a tour the chosen model cannot read the code for', () => {
-      const onAreaTour = vi.fn();
-      setCoreStore('askCodeProvider', 'minimax');
-      try {
-        renderPlan({ task, onAreaTour, areaQuestion: question });
-        buttonLabelled(document.body, 'Tour an area').click();
-        expect(buttonLabelled(document.body, 'Start tour').disabled).toBe(true);
-        expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-          'needs Claude Code or Codex',
-        );
-        field()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        expect(onAreaTour).not.toHaveBeenCalled();
-        document.body.replaceChildren();
-
-        // A finished tour opens without reading anything.
-        renderPlan({
-          task,
-          onAreaTour,
-          areaQuestion: question,
-          understanding: { isReady: (kind, subject) => kind === 'area' && subject === question },
-        });
-        buttonLabelled(document.body, 'Tour an area').click();
-        buttonLabelled(document.body, 'Open tour').click();
-        expect(onAreaTour).toHaveBeenCalledExactlyOnceWith(question);
-        onAreaTour.mockClear();
-        document.body.replaceChildren();
-
-        // Codex reads a task's files only outside Docker.
-        setCoreStore('askCodeProvider', 'codex');
-        renderPlan({ task: { ...task, dockerMode: true }, onAreaTour, areaQuestion: question });
-        buttonLabelled(document.body, 'Tour an area').click();
-        expect(buttonLabelled(document.body, 'Start tour').disabled).toBe(true);
-        expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Docker');
-        document.body.replaceChildren();
-
-        renderPlan({ task, onAreaTour, areaQuestion: question });
-        buttonLabelled(document.body, 'Tour an area').click();
-        buttonLabelled(document.body, 'Start tour').click();
-        expect(onAreaTour).toHaveBeenCalledExactlyOnceWith(question);
-      } finally {
-        setCoreStore('askCodeProvider', 'claude');
-      }
-    });
-
-    it('cancels the tour being generated instead of asking again', () => {
-      const cancel = vi.fn();
-      const container = renderPlan({
-        task,
-        areaQuestion: question,
-        understanding: { isLoading: (kind) => kind === 'area', cancel },
-      });
-
-      buttonLabelled(container, 'Tour an area').click();
-      expect(cancel).toHaveBeenCalledOnce();
-      expect(document.querySelector('[role="dialog"]')).toBeNull();
-    });
-  });
-
   it('marks empty notes even when a plan is available', () => {
     const container = renderPlan({ task });
     expect(container.querySelector('.task-notes-body')?.getAttribute('data-empty')).toBe('true');
@@ -491,8 +374,6 @@ describe('TaskNotesBody notes', () => {
             understanding={createUnderstandingTour()}
             planTour={createUnderstandingTour()}
             onPlanTour={() => undefined}
-            areaQuestion=""
-            onAreaTour={() => undefined}
             collapsed={options.collapsed?.() ?? false}
             onOpenChange={options.onOpenChange ?? (() => undefined)}
           />
@@ -509,7 +390,7 @@ describe('TaskNotesBody notes', () => {
     expect(container.querySelector('textarea')).toBeNull();
     expect(container.querySelector('.task-pane-heading')).toBeNull();
     const labels = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim());
-    expect(labels).toEqual(['Tour an area', 'Add note']);
+    expect(labels).toEqual(['Add note']);
     expect(container.querySelector<HTMLElement>('.task-notes-body')?.style.minHeight).toBe('31px');
   });
 
@@ -527,8 +408,21 @@ describe('TaskNotesBody notes', () => {
     const textarea = container.querySelector('textarea');
     expect(textarea).not.toBeNull();
     expect(document.activeElement).toBe(textarea);
-    // Hidden in place: the pointer that pressed it must not end up on Tour an
-    // area, whose hint would open over the editor.
+    // Nothing is left for the bar to hold.
+    expect(container.querySelector('.notes-tour-footer')).toBeNull();
+  });
+
+  it('keeps the place of Add note beside a tour button while the editor is open', () => {
+    const [collapsed, setCollapsed] = createSignal(true);
+    const container = renderNotes(task, {
+      collapsed,
+      onOpenChange: (open) => setCollapsed(!open),
+    });
+    const addNote = buttonLabelled(container, 'Add note');
+    addNote.click();
+
+    // Hidden in place: the pointer that pressed it must not end up on Take
+    // tour, whose hint would open over the editor.
     expect(buttonLabelled(container, 'Add note')).toBe(addNote);
     expect(addNote.style.visibility).toBe('hidden');
   });
@@ -583,6 +477,18 @@ describe('TaskNotesBody notes', () => {
     setNotesTask('notes', '');
     expect(panel?.style.minHeight).toBe(height);
     expect(container.querySelector('textarea')).toBe(textarea);
+  });
+
+  it('gives up its tall floor in Focus in a window too low for it', () => {
+    store.focusMode = true;
+    try {
+      expect(notesMinHeight(plainTask)).toBe(240);
+      resizeWindow({ height: 859 });
+      expect(notesMinHeight(plainTask)).toBe(SUPPORT_PANE_MIN_HEIGHT);
+    } finally {
+      resizeWindow({ height: 900 });
+      store.focusMode = false;
+    }
   });
 
   it('drops the empty marker once the task has notes', () => {

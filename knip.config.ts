@@ -11,7 +11,7 @@ const config: KnipConfig = {
     // Reached from page.html's script tag, which the `?viz-page` import bundles.
     'src/viz/star-map-3d/main.ts',
   ],
-  project: ['electron/**/*.ts', 'src/**/*.{ts,tsx}'],
+  project: ['electron/**/*.ts', 'src/**/*.{ts,tsx}', 'vite.solid.ts'],
   // Ambient module types: the compiler picks them up, nothing imports them.
   ignore: ['electron/voice/sherpa-onnx-node.d.ts'],
   ignoreBinaries: [

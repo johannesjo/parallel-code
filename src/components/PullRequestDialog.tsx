@@ -1,8 +1,9 @@
 import { For, Show, createEffect, createSignal, createUniqueId, on } from 'solid-js';
 import { Dialog } from './Dialog';
 import { DialogFooter } from './DialogFooter';
+import { GitHubLogInButton } from './GitHubLogInButton';
 import { errMessage } from '../lib/log';
-import { bannerStyle, dialogButtonStyle, theme } from '../lib/theme';
+import { bannerStyle, dialogButtonStyle, linkButtonStyle, theme } from '../lib/theme';
 import { getPrChecks } from '../store/store';
 import { MERGE_STATUS_LABELS } from '../store/pr-checks-state';
 import { showNotification } from '../store/notification';
@@ -109,7 +110,12 @@ export function PullRequestDialog(props: PullRequestDialogProps) {
         <Show when={details.error}>
           {(err) => (
             <div role="alert" style={{ ...bannerStyle(theme.error), 'font-size': '13px' }}>
-              {errMessage(err())}
+              {errMessage(err())}{' '}
+              <GitHubLogInButton
+                message={errMessage(err())}
+                taskId={props.task.id}
+                style={{ ...linkButtonStyle, 'font-size': 'inherit' }}
+              />
             </div>
           )}
         </Show>

@@ -29,6 +29,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 enum class ConnectionStatus { CONNECTING, CONNECTED, DISCONNECTED, WAITING_FOR_VPN }
@@ -407,8 +408,8 @@ class RemoteClient(
     }
 
     /**
-     * Start a top-level task on the desktop; returns its task id. A null [agentId]
-     * or [model] leaves that choice to the desktop's defaults.
+     * Start a top-level task on the desktop; returns its task id. A null [agentId],
+     * [model] or [effort] leaves that choice to the desktop's defaults.
      */
     override suspend fun createTask(
         projectId: String,
@@ -416,10 +417,12 @@ class RemoteClient(
         prompt: String,
         agentId: String?,
         model: String?,
+        effort: String?,
     ): String {
         val body = JSONObject().put("projectId", projectId).put("name", name).put("prompt", prompt)
         agentId?.let { body.put("agentId", it) }
         model?.let { body.put("model", it) }
+        effort?.let { body.put("effort", it) }
         return api("POST", "/api/mobile/tasks", body, pairedTokenOrThrow(), slow = true).getString("taskId")
     }
 
@@ -442,6 +445,30 @@ class RemoteClient(
             slow = true,
         )
         return TaskDiff.from(json)
+    }
+
+    /** A text file in the task's folder. Needs pairing: it can name any source file there. */
+    override suspend fun fetchTaskFile(taskId: String, path: String): TaskFile =
+        TaskFile.from(
+            api("GET", "/api/mobile/tasks/${encodePath(taskId)}/file?path=${encodePath(path)}", null, pairedTokenOrThrow(), slow = true),
+        )
+
+    /** An image in the task's folder; readable with the view-only token, like the diff. */
+    override suspend fun fetchTaskImage(taskId: String, path: String): ByteArray {
+        val json = api(
+            "GET",
+            "/api/mobile/tasks/${encodePath(taskId)}/image?path=${encodePath(path)}",
+            null,
+            credentials.pairedToken ?: credentials.link?.token,
+            slow = true,
+        )
+        return withContext(Dispatchers.Default) {
+            try {
+                Base64.getDecoder().decode(json.optString("dataUrl").substringAfter(";base64,", ""))
+            } catch (_: IllegalArgumentException) {
+                throw ApiException("Your computer sent an unexpected reply.")
+            }
+        }
     }
 
     /**
@@ -784,18 +811,12 @@ class RemoteClient(
         if (socketOpen) send(JSONObject().put("type", "chat-unsubscribe").put("agentId", agentId))
     }
 
-    /** One of the desktop's chat actions (send, interrupt, respond, …); needs pairing. */
+    /** One of the desktop's chat actions (send, interrupt, respond, selectModel, …); needs pairing. */
     override suspend fun sendChatAction(agentId: String, action: String, params: JSONObject) {
         if (params.toString().toByteArray().size > MAX_CHAT_MESSAGE_LENGTH) {
             throw IOException("This message is too long to send from a phone.")
         }
-        request(
-            JSONObject()
-                .put("type", "chat-action")
-                .put("agentId", agentId)
-                .put("action", action)
-                .put("params", params),
-        )
+        request(chatActionMessage(agentId, action, params))
     }
 
     /** Send a message the server confirms with an input-result for its requestId. */

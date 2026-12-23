@@ -67,6 +67,10 @@ it('keeps a focused task card mounted when live preview text and project color c
   expect(host.querySelector('.agent-card')).toBe(card);
   expect(document.activeElement).toBe(open);
   expect(card.textContent).toContain('Running tests');
+  const preview = card.querySelector<HTMLElement>('.agent-preview');
+  expect(preview?.title).toBe('Recent terminal output');
+  publish([{ ...agent, kind: 'chat', projectColor: '#0000ff' }]);
+  expect(preview?.title).toBe('Recent reply');
   expect(swatch()?.style.background).toBe('#0000ff');
   publish([{ ...agent, projectColor: '#0000ff', projectIcon: 'bug' }]);
   expect(swatch()?.style.color).toBe('#0000ff');
@@ -167,7 +171,9 @@ it('points Android browsers to the app and leaves other phones alone', () => {
     host,
   );
   const link = host.querySelector<HTMLAnchorElement>('.mobile-notifications a');
-  expect(link?.href).toBe('https://github.com/johannesjo/parallel-code#android-app');
+  expect(link?.href).toBe(
+    'https://github.com/johannesjo/parallel-code/blob/main/docs/phone.md#android-app',
+  );
   dispose();
 
   userAgent.mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)');

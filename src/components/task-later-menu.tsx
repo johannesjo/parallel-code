@@ -7,7 +7,6 @@ import {
   sendTaskToBack,
   snoozeTask,
   snoozeTaskUntilCi,
-  snoozeTaskUntilTaskDone,
 } from '../store/background-tasks';
 import { snoozeUntilTaskTargets } from '../store/snooze-until-task';
 import { collapseTask } from '../store/tasks';
@@ -23,6 +22,7 @@ import {
   StopIcon,
   UndoIcon,
 } from './icons';
+import { openSnoozeUntilTask } from './SnoozeUntilTaskDialog';
 
 function presetLabel(hours: number): string {
   if (hours < 1) return `${hours * 60} minutes`;
@@ -56,19 +56,6 @@ function canStopAgents(task: Task): boolean {
   return !task.coordinatorMode && !task.delegationParent && !task.coordinatedBy;
 }
 
-/** One entry per open task this one can wait on, under their own heading. */
-function untilTaskDoneChoices(taskId: string): MenuAction[] {
-  // Read once: tracking every task's PR and git state would rebuild the open menu
-  // under the pointer on each poll. Choosing a stale entry is rechecked, a no-op.
-  return untrack(() => snoozeUntilTaskTargets(taskId)).map((target) => ({
-    label: target.name,
-    group: 'Until task is done',
-    icon: <GitMergeIcon size={14} />,
-    title: `Returns when “${target.name}” is merged, closed or minimized.`,
-    run: () => snoozeTaskUntilTaskDone(taskId, target.id),
-  }));
-}
-
 /** Snoozes that keep agents running: until new activity, for a while, or until a task is done. */
 function keepRunningChoices(taskId: string, backgrounded: boolean): MenuAction[] {
   const untilActivity = {
@@ -76,11 +63,19 @@ function keepRunningChoices(taskId: string, backgrounded: boolean): MenuAction[]
     icon: <ActivityIcon size={14} />,
     run: () => sendTaskToBack(taskId),
   };
-  return [
-    ...(backgrounded ? [] : [untilActivity]),
-    ...snoozeChoices(taskId, true),
-    ...untilTaskDoneChoices(taskId),
-  ];
+  // Read once: tracking every task's PR and git state would rebuild the open menu
+  // under the pointer on each poll. The picker lists the current tasks.
+  const canWait = untrack(() => snoozeUntilTaskTargets(taskId)).length > 0;
+  const untilTaskDone = {
+    label: 'Until a task is done…',
+    icon: <GitMergeIcon size={14} />,
+    title: canWait
+      ? 'Returns when the task you pick is merged, closed or minimized.'
+      : 'No other open task to wait for.',
+    disabled: !canWait,
+    run: () => openSnoozeUntilTask(taskId),
+  };
+  return [...(backgrounded ? [] : [untilActivity]), untilTaskDone, ...snoozeChoices(taskId, true)];
 }
 
 const minimizeIcon = () => <MinusIcon size={14} />;
@@ -94,6 +89,7 @@ export function laterMenuItems(task: Task): MoreMenuItem[] {
       ? [
           {
             label: 'Restore to front',
+            keywords: 'later unsnooze',
             icon: <UndoIcon size={14} />,
             run: () => bringTaskToFront(task.id),
           },
@@ -103,6 +99,7 @@ export function laterMenuItems(task: Task): MoreMenuItem[] {
       ? [
           {
             label: 'Snooze until CI finishes',
+            keywords: 'later',
             icon: <CheckIcon size={14} />,
             title: 'Returns when the pull request checks pass or fail.',
             run: () => snoozeTaskUntilCi(task.id),
@@ -111,11 +108,13 @@ export function laterMenuItems(task: Task): MoreMenuItem[] {
       : []),
     {
       label: 'Snooze · keep running',
+      keywords: 'later background',
       icon: <PlayIcon size={14} />,
       children: keepRunningChoices(task.id, backgrounded),
     },
     {
       label: 'Snooze · stop agents',
+      keywords: 'later pause',
       icon: <StopIcon size={14} />,
       children: snoozeChoices(task.id, false),
       disabled: !stoppable,
@@ -125,6 +124,7 @@ export function laterMenuItems(task: Task): MoreMenuItem[] {
       ? [
           {
             label: 'Minimize (stop agents)',
+            keywords: 'later pause hide collapse',
             icon: minimizeIcon(),
             run: () => void collapseTask(task.id),
           },

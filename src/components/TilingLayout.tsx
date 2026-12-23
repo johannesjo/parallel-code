@@ -10,8 +10,8 @@ import {
   on,
   onMount,
   onCleanup,
+  untrack,
   ErrorBoundary,
-  lazy,
   type JSX,
 } from 'solid-js';
 import {
@@ -25,8 +25,8 @@ import {
   deletePanelUserSize,
   scrollTaskElementIntoView,
   toggleNewTaskPanel,
-  armSpCompletion,
 } from '../store/store';
+import { DocumentWorkspaceColumn } from '../documents/DocumentWorkspaceColumn';
 import { documentAgentTaskId } from '../documents/task-id';
 import { scrollTaskIntoView } from '../store/focused-panel';
 import { boardSidePanelOpen, withViewTransitionOffBoard } from '../store/project-pages';
@@ -34,13 +34,16 @@ import { projectThreadId, threadBeside } from '../store/project-thread-view';
 import { vizSidePanelOpen } from '../store/visualizations';
 import { isTaskBackgrounded } from '../store/background-tasks';
 import { codeProjects } from '../store/projects';
-import { closeTask } from '../store/tasks';
+import { readCloseLosses } from '../store/task-close-losses';
 import { autoTaskColumnWidth } from '../store/task-column';
 import { computeTileOrder } from '../store/sidebar-order';
+import type { Task } from '../store/types';
+import { closeTaskNow } from './CloseTaskDialog';
 import { TaskPanel } from './TaskPanel';
 import { TerminalPanel } from './TerminalPanel';
 import { NewTaskPanel } from './NewTaskPanel';
 import { NewTaskPlaceholder } from './NewTaskPlaceholder';
+import { PanelCrash } from './PanelCrash';
 import { markDirty } from '../lib/terminalFitManager';
 import { theme } from '../lib/theme';
 import { errMessage } from '../lib/log';
@@ -48,14 +51,7 @@ import { mod } from '../lib/platform';
 import { createCtrlShiftWheelResizeHandler } from '../lib/wheelZoom';
 import { prefersMotion } from '../lib/reducedMotion';
 import { TASK_TILE_DEFAULT_WIDTH, TASK_TILE_MIN_WIDTH } from '../lib/layout-sizes';
-import { FolderIcon, SyncIcon } from './icons';
-
-// Lazy: the document workspace (CodeMirror, parse5) loads when its panel opens.
-const DocumentWorkspacePanel = lazy(() =>
-  import('../documents/DocumentWorkspacePanel').then((m) => ({
-    default: m.DocumentWorkspacePanel,
-  })),
-);
+import { FolderIcon } from './icons';
 
 const VIEWPORT_EPSILON_PX = 4;
 
@@ -72,9 +68,23 @@ interface TileChild {
   content: () => JSX.Element;
 }
 
+let askingToClose = false;
+
+/** Asks in the system's dialog, as the app's own may be what crashed. */
+async function closeCrashedTask(task: Task): Promise<void> {
+  if (askingToClose) return;
+  askingToClose = true;
+  const losses = await readCloseLosses(task).finally(() => (askingToClose = false));
+  const question =
+    task.gitIsolation !== 'worktree' || task.externalWorktree
+      ? 'Close this task? Running agents and shells will be stopped.'
+      : 'Close this task? The worktree and branch will be deleted.';
+  if (window.confirm([question, ...losses].join('\n\n'))) closeTaskNow(task.id, 'closed');
+}
+
 /** The empty workspace's one action: neutral, as routine actions are. */
 const emptyStateButtonStyle = (): JSX.CSSProperties => ({
-  background: theme.bgElevated,
+  background: theme.controlBg,
   border: `1px solid ${theme.border}`,
   'border-radius': 'var(--radius-md)',
   padding: '8px 20px',
@@ -87,12 +97,32 @@ const emptyStateButtonStyle = (): JSX.CSSProperties => ({
   gap: '6px',
 });
 
+function WorkspaceMessage(props: { title: string; hint: string }) {
+  return (
+    <div style={{ 'text-align': 'center' }}>
+      <div
+        style={{
+          'font-size': '16px',
+          color: theme.fgMuted,
+          'font-weight': '500',
+          'margin-bottom': '6px',
+        }}
+      >
+        {props.title}
+      </div>
+      <div style={{ 'font-size': '13px', color: theme.fgSubtle }}>{props.hint}</div>
+    </div>
+  );
+}
+
 export function TilingLayout() {
   const documentTaskId = () =>
     store.activeDocumentProjectId ? documentAgentTaskId(store.activeDocumentProjectId) : null;
   // Snoozed tiles stay mounted, like filtered-out ones, so running agents keep
   // their terminals; hiding them means no click into one can end its snooze.
-  const isHiddenTask = (id: string) => !matchesTaskProjectFilter(id) || isTaskBackgrounded(id);
+  // The task beside Project chat shows whichever project the filter names.
+  const isHiddenTask = (id: string) =>
+    projectThreadId() !== id && (!matchesTaskProjectFilter(id) || isTaskBackgrounded(id));
   const hasPanels = () => store.taskOrder.some((id) => !isHiddenTask(id)) || !!documentTaskId();
   const hasSnoozedTasks = () =>
     [...store.taskOrder, ...store.collapsedTaskOrder].some(
@@ -105,7 +135,7 @@ export function TilingLayout() {
     vizSidePanelOpen() ||
     boardSidePanelOpen() ||
     threadBeside() ||
-    (store.focusMode && hasPanels());
+    (store.focusMode && (hasPanels() || store.showNewTaskPanel));
   const shownId = () =>
     threadBeside()
       ? projectThreadId()
@@ -326,6 +356,19 @@ export function TilingLayout() {
   // Solid re-inserts a kept panel when every neighbour changes at once (the
   // first task arriving beside an open draft), and a moved node loses focus.
   let focusBeforePanelUpdate: HTMLElement | null = null;
+  // Tasks start and close by themselves, so columns off screen come and go while the user reads.
+  let placeBeforePanelUpdate: { column: HTMLElement; left: number } | null = null;
+
+  /** The column to hold in place: the active one if it is on screen, else the first that is. */
+  function placeToHold(leaving: string[]): typeof placeBeforePanelUpdate {
+    const seen = store.taskViewportVisibility;
+    // One that closes on screen leaves its place to the next.
+    if (leaving.some((id) => !seen[id]?.startsWith('offscreen'))) return null;
+    const columns = containerRef?.querySelectorAll<HTMLElement>('[data-task-id]') ?? [];
+    const shown = [...columns].filter((el) => seen[el.dataset.taskId ?? ''] === 'visible');
+    const column = shown.find((el) => el.dataset.taskId === store.activeTaskId) ?? shown[0];
+    return column ? { column, left: column.getBoundingClientRect().left } : null;
+  }
 
   const panelChildren = createMemo((): TileChild[] => {
     const focused = document.activeElement;
@@ -337,9 +380,11 @@ export function TilingLayout() {
     if (store.showNewTaskPanel) currentIds.add('__new-task');
 
     // Remove stale entries for deleted tasks
-    for (const key of panelCache.keys()) {
-      if (!currentIds.has(key)) panelCache.delete(key);
-    }
+    const leaving = [...panelCache.keys()].filter((key) => !currentIds.has(key));
+    const arrives = store.taskOrder.some((id) => !panelCache.has(id));
+    placeBeforePanelUpdate =
+      leaving.length > 0 || arrives ? untrack(() => placeToHold(leaving)) : null;
+    for (const key of leaving) panelCache.delete(key);
 
     // Grouped visual order first; tasks hidden by the project filter stay
     // mounted (and display:none) so their terminals survive, but trail the
@@ -396,78 +441,16 @@ export function TilingLayout() {
               >
                 <ErrorBoundary
                   fallback={(err, reset) => (
-                    <div
-                      style={{
-                        height: '100%',
-                        display: 'flex',
-                        'flex-direction': 'column',
-                        'align-items': 'center',
-                        'justify-content': 'center',
-                        gap: '12px',
-                        padding: '24px',
-                        background: theme.islandBg,
-                        'border-radius': 'var(--radius-lg)',
-                        border: `1px solid ${theme.border}`,
-                        color: theme.fgMuted,
-                        'font-size': '14px',
+                    <PanelCrash
+                      message={errMessage(err)}
+                      onRetry={reset}
+                      closeLabel={store.tasks[panelId] ? 'Close task' : 'Close terminal'}
+                      onClose={() => {
+                        const task = store.tasks[panelId];
+                        if (task) void closeCrashedTask(task);
+                        else if (store.terminals[panelId]) closeTerminal(panelId);
                       }}
-                    >
-                      <div style={{ color: theme.error, 'font-weight': '600' }}>Panel crashed</div>
-                      <div
-                        style={{
-                          'text-align': 'center',
-                          'word-break': 'break-word',
-                          'max-width': '300px',
-                        }}
-                      >
-                        {errMessage(err)}
-                      </div>
-                      <div style={{ display: 'flex', gap: '8px' }}>
-                        <button
-                          class="btn-secondary btn-with-icon"
-                          onClick={reset}
-                          style={{
-                            background: theme.bgElevated,
-                            border: `1px solid ${theme.border}`,
-                            color: theme.fg,
-                            padding: '6px 16px',
-                            'border-radius': 'var(--radius-sm)',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <SyncIcon size={12} />
-                          Retry
-                        </button>
-                        <button
-                          class="btn-secondary"
-                          onClick={() => {
-                            const task = store.tasks[panelId];
-                            if (task) {
-                              const msg =
-                                task.gitIsolation !== 'worktree' || task.externalWorktree
-                                  ? 'Close this task? Running agents and shells will be stopped.'
-                                  : 'Close this task? The worktree and branch will be deleted.';
-                              if (window.confirm(msg)) {
-                                armSpCompletion(panelId, { kind: 'closed' });
-                                closeTask(panelId);
-                              }
-                            } else if (store.terminals[panelId]) {
-                              closeTerminal(panelId);
-                            }
-                          }}
-                          style={{
-                            background: theme.bgElevated,
-                            border: `1px solid ${theme.border}`,
-                            color: theme.error,
-                            padding: '6px 16px',
-                            'border-radius': 'var(--radius-sm)',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {store.tasks[panelId] ? 'Close task' : 'Close terminal'}
-                        </button>
-                      </div>
-                    </div>
+                    />
                   )}
                 >
                   {task ? (
@@ -507,7 +490,7 @@ export function TilingLayout() {
                 'box-sizing': 'border-box',
               }}
             >
-              <DocumentWorkspacePanel />
+              <DocumentWorkspaceColumn />
             </div>
           ),
         };
@@ -559,13 +542,20 @@ export function TilingLayout() {
     ),
   );
 
-  // Runs after the list update: give focus back so typing is not interrupted.
+  // Runs after the list update: give focus back so typing is not interrupted, and scroll by
+  // as much as the column on screen moved.
   createEffect(() => {
     panelChildren();
     const el = focusBeforePanelUpdate;
     focusBeforePanelUpdate = null;
     if (el?.isConnected && document.activeElement === document.body)
       el.focus({ preventScroll: true });
+    const place = placeBeforePanelUpdate;
+    placeBeforePanelUpdate = null;
+    if (!containerRef || !place?.column.isConnected) return;
+    const moved = place.column.getBoundingClientRect().left - place.left;
+    // Setting the same position again would end a scroll that is still running.
+    if (moved !== 0) containerRef.scrollLeft += moved;
   });
 
   function handleDragStart(index: number, e: MouseEvent) {
@@ -642,21 +632,10 @@ export function TilingLayout() {
               <Show
                 when={store.collapsedTaskOrder.length === 0 && !hasSnoozedTasks()}
                 fallback={
-                  <div style={{ 'text-align': 'center' }}>
-                    <div
-                      style={{
-                        'font-size': '16px',
-                        color: theme.fgMuted,
-                        'font-weight': '500',
-                        'margin-bottom': '6px',
-                      }}
-                    >
-                      {hasSnoozedTasks() ? 'All tasks are snoozed' : 'All tasks are collapsed'}
-                    </div>
-                    <div style={{ 'font-size': '13px', color: theme.fgSubtle }}>
-                      Click a task in the sidebar to restore it
-                    </div>
-                  </div>
+                  <WorkspaceMessage
+                    title={hasSnoozedTasks() ? 'All tasks are snoozed' : 'All tasks are collapsed'}
+                    hint="Click a task in the sidebar to restore it"
+                  />
                 }
               >
                 <Show
@@ -728,7 +707,7 @@ export function TilingLayout() {
                       or press{' '}
                       <kbd
                         style={{
-                          background: theme.bgElevated,
+                          background: theme.controlBg,
                           border: `1px solid ${theme.border}`,
                           'border-radius': 'var(--radius-xs)',
                           padding: '2px 6px',
@@ -742,6 +721,18 @@ export function TilingLayout() {
                   </div>
                 </Show>
               </Show>
+            </div>
+          </Show>
+          {/* A snoozed task can return, or an agent start one, with nothing selected. */}
+          <Show when={focusMode() && hasPanels() && !shownId()}>
+            <div
+              class="empty-state"
+              style={{ flex: '1', display: 'grid', 'place-content': 'center', height: '100%' }}
+            >
+              <WorkspaceMessage
+                title="No task is open"
+                hint="Click a task in the sidebar to open it"
+              />
             </div>
           </Show>
           <For each={panelChildren()}>

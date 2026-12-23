@@ -82,7 +82,8 @@ of chains of evidence nodes.
 
 Select a reasoning node with one click; double-click or F2 renames it on the canvas.
 Enter adds a child question, or saves the current title while editing. Tab saves and
-adds a child question. Arrows navigate spatially. New nodes start plain; pick another
+adds a child question; on a node that Tab itself landed on, the next Tab moves on
+instead. Arrows navigate spatially. New nodes start plain; pick another
 type afterwards from **Node type** in the menu. A selected card shows two quick
 buttons: **+** adds a child node and **⋯** opens the same menu as right-click. There,
 **Edit details** opens descriptions, evidence, and explicit conflict resolution, while

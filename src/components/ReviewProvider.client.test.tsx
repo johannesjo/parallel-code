@@ -13,6 +13,8 @@ import type {
 } from '../lib/quality-findings';
 import type { FileDiff } from '../lib/unified-diff-parser';
 import { ReviewProvider, useReview, type ReviewContextValue } from './ReviewProvider';
+import { ReviewCommentsButton } from './ReviewSidebarPanel';
+import { hasUnsentReviewComments } from './unsent-review-comments';
 
 vi.mock('../store/tasks', () => ({
   sendPrompt: vi.fn(),
@@ -97,6 +99,7 @@ function mountReview(
           onSubmitted={onSubmitted}
         >
           <CaptureReview />
+          <ReviewCommentsButton />
         </ReviewProvider>
       ),
       host,
@@ -113,6 +116,30 @@ async function flushAsyncWork(): Promise<void> {
 }
 
 describe('ReviewProvider client lifecycle', () => {
+  it('says its task has unsent comments, whether its viewer is open or not', async () => {
+    const { review, setOpen } = mountReview();
+    review.completeDiffLoad('diff-a', renderedDiff());
+    expect(hasUnsentReviewComments('task-a')).toBe(false);
+
+    review.addAnnotation({
+      id: 'annotation-1',
+      filePath: 'src/app.ts',
+      startLine: 10,
+      endLine: 10,
+      selectedText: 'runAsync();',
+      comment: 'Handle this promise.',
+    });
+    expect(hasUnsentReviewComments('task-a')).toBe(true);
+    expect(hasUnsentReviewComments('task-b')).toBe(false);
+
+    setOpen(false);
+    await flushAsyncWork();
+    expect(hasUnsentReviewComments('task-a')).toBe(true);
+
+    disposers.pop()?.();
+    expect(hasUnsentReviewComments('task-a')).toBe(false);
+  });
+
   it('keeps durable comments on same-diff reopen and clears transient interaction state', async () => {
     const loadFindings = vi.fn(async () => [finding('finding-1')]);
     const { review, setOpen } = mountReview({ loadFindings });
@@ -162,6 +189,25 @@ describe('ReviewProvider client lifecycle', () => {
       { id: 'finding-1', state: 'dismissed', freshness: 'current' },
     ]);
     expect(loadFindings).toHaveBeenCalledOnce();
+  });
+
+  it('says on the comments button whether the sidebar is open', () => {
+    const { review } = mountReview();
+    review.addAnnotation({
+      id: 'annotation-1',
+      filePath: 'src/app.ts',
+      startLine: 10,
+      endLine: 10,
+      selectedText: 'runAsync();',
+      comment: 'Handle this promise.',
+    });
+    review.setSidebarOpen(false);
+    const button = document.querySelector<HTMLButtonElement>('.review-comments-toggle');
+    expect(button?.getAttribute('aria-expanded')).toBe('false');
+
+    button?.click();
+
+    expect(button?.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('clears durable and transient state when the worktree identity changes', async () => {

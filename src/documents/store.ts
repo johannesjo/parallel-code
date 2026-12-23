@@ -54,12 +54,23 @@ import { relocateAnchor } from './annotation-anchor';
 import { blockRangeText, nearestHeading, type DocumentBlock } from './markdown-blocks';
 import { renderDocument } from './render-document';
 import { folderProjectListing } from './document-list';
-import { closeProjectPages, documentFocused, openBoardSidePanel } from '../store/project-pages';
+import {
+  boardToReturnTo,
+  closeProjectPages,
+  documentFocused,
+  setBoardBeforeFocus,
+  type CoveredBoard,
+} from '../store/project-pages';
 import { workspaceUi } from './workspace-ui';
 import {
+  leaveFocusMode,
+  restorePlan,
   setWorkspaceView,
+  switchWorkspaceView,
   toggleFocusMode,
   toggleTaskFocusMode,
+  focusCoversView,
+  viewAfterFocus,
   workspaceView,
   workspaceViewTransitionTypes,
   type WorkspaceView,
@@ -331,7 +342,7 @@ export async function retryQuickEditSync(): Promise<void> {
 
 /** Both sides changed while nothing synced; the copy's version is in a file the user has to be told about. */
 function notifyConflict(target: QuickEditTarget): void {
-  if (target.warning) showNotification(target.warning);
+  if (target.warning) showNotification(target.warning, { tone: 'error' });
 }
 
 interface QuickEditOpen {
@@ -410,20 +421,32 @@ export function quickEditClaimed(projectRoot: string): boolean {
  */
 export function editAsDocument(filePath: string, taskId?: string): void {
   openQuickEdit(filePath, { transient: true, taskId }).catch((err: unknown) =>
-    showNotification(`Could not open ${filePath} as a document: ${errMessage(err)}`),
+    showNotification(`Could not open ${filePath} as a document: ${errMessage(err)}`, {
+      tone: 'error',
+    }),
   );
 }
 
 type WorkspaceViewState = {
   focus: boolean;
   board: boolean;
+  /** A document already filled the window. */
+  document: boolean;
   /** The task the board showed in its side panel, shown there again on return. */
   besideBoard: string | null;
+  /** Where leaving focus mode goes once it shows a task instead of the document. */
+  coveredBoard: CoveredBoard | null;
 };
 
 function currentView(): WorkspaceViewState {
   const besideBoard = store.boardView && store.boardPeek ? store.activeTaskId : null;
-  return { focus: store.focusMode, board: store.boardView, besideBoard };
+  return {
+    focus: store.focusMode,
+    board: store.boardView,
+    document: documentFocused(),
+    besideBoard,
+    coveredBoard: boardToReturnTo(),
+  };
 }
 
 /** The view a document covered, restored when it closes, as a dialog would be. */
@@ -432,13 +455,18 @@ let viewBeforeDocument: WorkspaceViewState | null = null;
 /** Runs as the workspace shows `projectId`, before its content loads, so it never shows as a tile first. */
 function showFullPage(projectId: string, before: WorkspaceViewState | null): void {
   // Focus mode shows an open new-task draft instead; the document stays a tile
-  // rather than closing a draft the user is writing.
+  // rather than closing a draft the user is writing. (Going back to an open document
+  // from the board has already set the draft aside.)
   if (!before || store.showNewTaskPanel) return;
   const taskId = documentAgentTaskId(projectId);
   if (!before.focus || before.board) viewBeforeDocument = before;
+  // Focus mode showed a task: a record from an earlier visit no longer holds.
+  else if (!before.document) viewBeforeDocument = null;
   // toggleTaskFocusMode would leave focus mode when it is already on.
   if (store.focusMode && !store.boardView) setActiveTask(taskId);
   else toggleTaskFocusMode(taskId);
+  // Opening the document already closed the board, so entering focus mode could not see it.
+  setBoardBeforeFocus(before.coveredBoard);
 }
 
 /** Back to the view the document covered, if it is still what focus mode shows. */
@@ -449,6 +477,9 @@ function restoreViewBeforeDocument(documentShown: boolean): void {
   toggleFocusMode(previous.focus);
   if (!previous.board) return;
   setWorkspaceView('board');
+  if (previous.coveredBoard) restorePlan(previous.coveredBoard);
+  // Focus mode kept on beneath this board was not opened from it.
+  setBoardBeforeFocus(null);
   const besideBoard = previous.besideBoard;
   // The board's side panel shows a task, a standalone terminal, or this document while it stays open.
   // A closed document's agent task can outlive it, so only the open one counts.
@@ -456,8 +487,7 @@ function restoreViewBeforeDocument(documentShown: boolean): void {
     ? !!docStore.projectId && besideBoard === documentAgentTaskId(docStore.projectId)
     : !!besideBoard && !!(store.tasks[besideBoard] || store.terminals[besideBoard]);
   if (besideBoard && shown) {
-    openBoardSidePanel();
-    setActiveTask(besideBoard, { keepBoard: true });
+    setActiveTask(besideBoard);
   }
 }
 
@@ -489,11 +519,22 @@ function usedSinceOpen(): boolean {
   return workSignature() !== workAtOpen;
 }
 
+/** The view the document covered; tiles turned off meanwhile are no view to return to. */
+function coveredView(): WorkspaceViewState | null {
+  return viewBeforeDocument?.board || store.tilesEnabled ? viewBeforeDocument : null;
+}
+
+/** Whether Escape has anywhere to go: a document only read closes, a used one needs a view it covered. */
+export function documentFocusEscapes(): boolean {
+  return !!coveredView() || focusCoversView() || !usedSinceOpen();
+}
+
 /** Where leaving document focus goes, for the view transition that animates it. */
 export function viewAfterDocumentFocus(): WorkspaceView {
   // An unused document closes, and focus mode then stays on if it covered nothing else.
-  if (!viewBeforeDocument) return usedSinceOpen() ? 'tiles' : 'focus';
-  return viewBeforeDocument.board ? 'board' : 'tiles';
+  const covered = coveredView();
+  if (!covered) return usedSinceOpen() ? viewAfterFocus() : 'focus';
+  return covered.board ? 'board' : 'tiles';
 }
 
 /**
@@ -506,8 +547,8 @@ export function leaveDocumentFocus(): void {
   if (!documentFocused()) return;
   // Closing saves like leaving does, so a misjudged edit is closed, never lost.
   if (!usedSinceOpen()) return closeDocumentWorkspace();
-  if (viewBeforeDocument) restoreViewBeforeDocument(true);
-  else toggleFocusMode(false);
+  if (coveredView()) restoreViewBeforeDocument(true);
+  else leaveFocusMode();
 }
 
 /**
@@ -531,6 +572,19 @@ export function toggleDocumentFocus(taskId: string): void {
   const before = currentView();
   if (!before.focus || before.board) viewBeforeDocument = before;
   toggleTaskFocusMode(taskId);
+}
+
+/**
+ * Shows focus mode, as the workspace toggle and its shortcut do. A document
+ * records the view it covers, as its own focus button does, so Escape finds it.
+ */
+export function switchToFocus(): void {
+  const id = store.activeTaskId;
+  if (!id || !isDocumentAgentTaskId(id) || workspaceView() === 'focus')
+    return switchWorkspaceView('focus');
+  const enter = () => toggleDocumentFocus(id);
+  if (store.boardView) withoutViewTransition(enter);
+  else withViewTransition(enter, workspaceViewTransitionTypes('focus'));
 }
 
 interface WorkspaceOpen {
@@ -676,7 +730,7 @@ function commitEditsOnLeave(): void {
       if (!(await flushed)) {
         // Listed under Documents, so the file holding the kept draft can be found again.
         if (getProject(projectId)?.quickEditTransient) keepQuickEdit(projectId);
-        showNotification('Could not save your edits; your draft is kept.');
+        showNotification('Could not save your edits; your draft is kept.', { tone: 'error' });
         return;
       }
       // A no-op when nothing is dirty, so there is no check that could go
@@ -686,7 +740,7 @@ function commitEditsOnLeave(): void {
       // Only once the edits are saved: cleanup may delete the copy they were saved in.
       await documentLeftHandler?.(projectId);
     } catch (err) {
-      showNotification(errMessage(err));
+      showNotification(errMessage(err), { tone: 'error' });
     }
   })();
 }
@@ -701,7 +755,9 @@ let documentLeftHandler: ((projectId: string) => Promise<void>) | null = null;
  */
 export function afterLeaving(task: () => Promise<void>): void {
   const previous = leaving;
-  leaving = previous.then(task).catch((err: unknown) => showNotification(errMessage(err)));
+  leaving = previous
+    .then(task)
+    .catch((err: unknown) => showNotification(errMessage(err), { tone: 'error' }));
 }
 
 /**
@@ -920,7 +976,7 @@ export function saveDocumentNoteDraft(anchor: DocumentAnchor): Promise<boolean> 
     } catch (err) {
       if (isCurrent()) setDocStore('composerDraft', 'noteSaveStatus', 'error');
       else keepFailedNote(project, documentPath, { draft: { id, text, mode: 'note' }, selection });
-      showNotification(errMessage(err));
+      showNotification(errMessage(err), { tone: 'error' });
       return false;
     } finally {
       pendingNoteSaves.delete(id);
@@ -1359,7 +1415,7 @@ export function applyDocumentRunEvent(event: DocumentRunEvent): void {
           store.activeTaskId === documentAgentTaskId(project.id) &&
           project.documentPanelCollapsed === false &&
           workspaceUi.railTab === 'history';
-        if (!proposals) showNotification(noProposalNotice(event.run));
+        if (!proposals) notifyNoProposals(event.run);
         else if (!readingRuns && displayedReviewRunId() !== event.run.id)
           showNotification(`${proposals} proposal${proposals === 1 ? '' : 's'} ready to compare`);
       }
@@ -1369,12 +1425,14 @@ export function applyDocumentRunEvent(event: DocumentRunEvent): void {
 }
 
 /** A run without proposals: the agents' reason when every one failed; it stays listed until dismissed. */
-function noProposalNotice(run: DocumentRunRecord): string {
+function notifyNoProposals(run: DocumentRunRecord): void {
   const failed = run.candidates.filter((c) => c.status === 'failed' || c.status === 'interrupted');
-  if (!failed.length || failed.length < run.candidates.length)
-    return 'Run finished without changes';
+  if (!failed.length || failed.length < run.candidates.length) {
+    showNotification('Run finished without changes');
+    return;
+  }
   const reason = failed.find((c) => c.error)?.error;
-  return reason ? `Run failed: ${reason}` : 'Run failed';
+  showNotification(reason ? `Run failed: ${reason}` : 'Run failed', { tone: 'error' });
 }
 
 /** `partial` carries the composed document when the reader declined some changes. */
@@ -1397,7 +1455,7 @@ export async function acceptDocumentCandidate(
     );
     setDocStore({ compareRunId: null, compareCandidateId: null, reviewRunId: null });
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
   }
   await Promise.all([loadDocumentRuns(), refreshDocumentSnapshot()]);
 }
@@ -1478,13 +1536,15 @@ export async function rejectDocumentRun(runId: string): Promise<void> {
       setDocStore({ compareRunId: null, compareCandidateId: null });
     if (docStore.reviewRunId === runId) setDocStore('reviewRunId', null);
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
   }
   void refreshDocumentSnapshot();
 }
 
 export async function cancelDocumentRun(runId: string): Promise<void> {
-  await invoke(IPC.CancelDocumentRun, { runId }).catch((err) => showNotification(errMessage(err)));
+  await invoke(IPC.CancelDocumentRun, { runId }).catch((err) =>
+    showNotification(errMessage(err), { tone: 'error' }),
+  );
 }
 
 export async function setDocumentCandidateNote(
@@ -1502,7 +1562,7 @@ export async function setDocumentCandidateNote(
     });
     upsertRun(run);
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
   }
 }
 
@@ -1515,7 +1575,7 @@ export async function revertDocumentCommit(sha: string): Promise<boolean> {
     void refreshDocumentSnapshot();
     return true;
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
     return false;
   }
 }
@@ -1530,7 +1590,7 @@ export async function discardDocumentEdits(): Promise<boolean> {
     void refreshDocumentSnapshot();
     return true;
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
     return false;
   }
 }
@@ -1551,7 +1611,7 @@ export async function commitDocumentEdits(): Promise<boolean> {
     void refreshDocumentSnapshot();
     return true;
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
     return false;
   }
 }
@@ -1615,7 +1675,7 @@ export async function addDocumentAnnotation(
     if (kind === 'question' && askWith) await askDocumentAnnotation(saved.id, askWith);
     return saved;
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
     return null;
   }
 }
@@ -1648,7 +1708,7 @@ export async function askDocumentAnnotation(annotationId: string, agent: AgentDe
     const now = docStore.annotations.find((a) => a.id === annotationId);
     if (now?.answerStatus === 'pending' && stillOpen(project.id))
       putAnnotation({ ...now, ...before });
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
   }
 }
 
@@ -1680,7 +1740,7 @@ export async function updateDocumentAnnotationText(id: string, text: string): Pr
     await persistAnnotation({ ...current, text });
     return true;
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
     return false;
   }
 }
@@ -1699,7 +1759,7 @@ export async function deleteDocumentAnnotation(id: string): Promise<void> {
   try {
     await invoke(IPC.DeleteDocumentAnnotation, { projectRoot: project.path, id });
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
     putAnnotation(current);
     setDocStore('recentlyDeleted', (list) => list.filter((a) => a.id !== id));
   }
@@ -1732,7 +1792,7 @@ export async function removeSentAnnotations(
       if (deleted && isOpen())
         setDocStore('annotations', (list) => list.filter((a) => !unchanged(a)));
     } catch (err) {
-      showNotification(errMessage(err));
+      showNotification(errMessage(err), { tone: 'error' });
     } finally {
       edit.set(undefined);
     }
@@ -1746,7 +1806,7 @@ export async function undoDeleteDocumentAnnotation(): Promise<void> {
   try {
     await persistAnnotation(last);
   } catch (err) {
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
   }
 }
 
@@ -1821,7 +1881,7 @@ export function initDocumentListeners(): () => void {
       setDocStore('quickEditError', warning.synced ? null : warning.message);
       if (!warning.synced) return;
     }
-    if (warning.message) showNotification(warning.message);
+    if (warning.message) showNotification(warning.message, { tone: 'error' });
   });
   return () => {
     offRun();

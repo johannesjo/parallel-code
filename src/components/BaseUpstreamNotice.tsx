@@ -42,7 +42,7 @@ export function BaseUpstreamNotice(props: { task: Task; state: MergeState }) {
       setPreviousHead(previous);
       props.state.refetchAll();
     } catch (err) {
-      setError(errMessage(err).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''));
+      setError(errMessage(err));
       // A base that moved since the check needs fresh facts before another try.
       props.state.refetchAll();
     } finally {

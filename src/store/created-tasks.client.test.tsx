@@ -70,3 +70,10 @@ it('answers only for tasks the coordinator created in its own project', () => {
   ]);
   expect(() => createdTaskDetails('kanban-agent-gone', ['owned'])).toThrow('not open');
 });
+
+it('answers for the other tasks of the project too while it allows peer access', () => {
+  setStore('projects', 0, 'allowPeerAccess', true);
+  const details = createdTaskDetails(coordinator, ['owned', 'other', 'elsewhere']);
+  expect(details.map((detail) => detail.taskId)).toEqual(['owned', 'other']);
+  expect(details[1]).toMatchObject({ name: 'Task other', state: 'idle' });
+});

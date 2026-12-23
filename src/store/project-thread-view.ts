@@ -3,7 +3,7 @@
 // without importing navigation.
 
 import { store } from './core';
-import { boardShown } from './project-pages';
+import { boardCoversWorkspace, boardShown, projectPageOpen } from './project-pages';
 import { vizSidePanelOpen } from './visualizations';
 
 /**
@@ -25,7 +25,7 @@ export function projectThreadId(): string | null {
   const task = id ? store.tasks[id] : undefined;
   // An archived task would restart its agent when shown, so it is left out.
   // Snoozing forgets the thread (background-tasks.ts): showing it would wake it.
-  return task && !task.collapsed && task.projectId === projectId ? task.id : null;
+  return task && !task.collapsed ? task.id : null;
 }
 
 /** The thread is shown in the side panel; the visualizations panel covers it. */
@@ -39,4 +39,12 @@ export function threadBeside(): boolean {
  */
 export function threadReplacesPage(): boolean {
   return threadBeside() && store.libraryProjectId !== null;
+}
+
+/**
+ * Whether a page or the all-tasks board covers the task workspace and no task shows
+ * beside it. The active task is off screen then: leaving a task that way keeps it active.
+ */
+export function workspaceCovered(): boolean {
+  return !threadBeside() && !vizSidePanelOpen() && (projectPageOpen() || boardCoversWorkspace());
 }

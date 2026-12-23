@@ -42,6 +42,7 @@ import {
   type TaskPanelSection,
   runsInDocker,
 } from '../store/store';
+import { openThread } from '../store/agent-threads';
 import { markFeatureHintSeen } from '../store/onboarding';
 import { registerTaskTerminal } from '../lib/task-terminal-host';
 import { BorrowedTerminalNotice } from './BorrowedTerminalNotice';
@@ -51,6 +52,7 @@ import {
   isTaskColumnHighlighted,
   scheduleTaskFocus,
 } from '../store/focused-panel';
+import { taskNeedsUser } from '../store/sidebar-attention';
 import { ResizablePanel, type PanelChild } from './ResizablePanel';
 import {
   CANVAS_DEFAULT_WIDTH,
@@ -78,6 +80,7 @@ import { TaskAttentionBadges, TaskRoutineBadges } from './TaskHeaderBadges';
 import { TaskBranchAdoptionBanner } from './TaskBranchAdoptionBanner';
 import { ConsultStrip } from './ConsultStrip';
 import { TaskSuperProductivityBanner } from './TaskSuperProductivityBanner';
+import { CardsAbovePrompt } from './CardsAbovePrompt';
 import { TaskSuggestionCards } from './TaskSuggestionCards';
 import { VisualizationOfferCard } from './VisualizationOfferCard';
 import { FinishRequestCard } from './FinishRequestCard';
@@ -108,7 +111,12 @@ import type { ChangedFile, CommitInfo } from '../ipc/types';
 import type { TranscriptMarks } from '../investigation/transcript';
 import { isLandedTaskState } from '../store/landing';
 import { shouldPollTaskCommits } from './task-commit-polling';
-import { ACTIVE_TASK_SETTLE_MS, createSettledFlag } from '../lib/settled-flag';
+import {
+  ACTIVE_TASK_SETTLE_MS,
+  createHeldFlag,
+  createSettledFlag,
+  NEEDS_USER_HOLD_MS,
+} from '../lib/settled-flag';
 import { devQualityFindingProvider } from './dev-quality-finding-fixture';
 import { createEslintQualityFindingProvider } from '../lib/eslint-quality-findings';
 import { createChangeTour } from '../lib/create-change-tour';
@@ -197,6 +205,7 @@ function TaskPanelBody(props: TaskPanelProps) {
       single ? undefined : store.taskViewportVisibility[props.task.id],
     );
   }, ACTIVE_TASK_SETTLE_MS);
+  const needsUser = createHeldFlag(() => taskNeedsUser(props.task.id), NEEDS_USER_HOLD_MS);
   const [showCloseConfirm, setShowCloseConfirm] = createSignal(false);
   const [planFullscreen, setPlanFullscreen] = createSignal(false);
 
@@ -254,7 +263,7 @@ function TaskPanelBody(props: TaskPanelProps) {
   // are the only cues that one finished.
   const understanding = createUnderstandingTour({
     onReady: (subject) => showNotification(`Tour ready: ${subject}`),
-    onError: (message) => showNotification(`Tour failed: ${message}`),
+    onError: (message) => showNotification(`Tour failed: ${message}`, { tone: 'error' }),
   });
   const [understandingOpen, setUnderstandingOpen] = createSignal(false);
   // A plan or document is toured on its own page; the cards above keep the
@@ -369,7 +378,7 @@ function TaskPanelBody(props: TaskPanelProps) {
       });
       setUnderstandingOpen(true);
     } catch (error: unknown) {
-      showNotification(`Tour rejected: ${errMessage(error)}`);
+      showNotification(`Tour rejected: ${errMessage(error)}`, { tone: 'error' });
     }
   };
   /**
@@ -434,17 +443,6 @@ function TaskPanelBody(props: TaskPanelProps) {
       subject: planTourSubject(props.task),
       content: props.task.planContent ?? '',
     });
-  /** The latest question an area tour was asked; its button reports on that tour. */
-  const [areaQuestion, setAreaQuestion] = createSignal('');
-  const openAreaTour = (question: string) => {
-    setAreaQuestion(question);
-    startOrOpenTour({
-      kind: 'area',
-      taskName: props.task.name,
-      worktreePath: props.task.worktreePath,
-      subject: question,
-    });
-  };
   const openFileTour = (filePath: string) =>
     startOrOpenTour({
       kind: 'file',
@@ -487,7 +485,7 @@ function TaskPanelBody(props: TaskPanelProps) {
   const openDocumentTour = (path: string) => {
     if (isTourFilePath(path)) {
       openSavedTour(path).catch((error: unknown) =>
-        showNotification(`Could not open ${path}: ${errMessage(error)}`),
+        showNotification(`Could not open ${path}: ${errMessage(error)}`, { tone: 'error' }),
       );
       return;
     }
@@ -507,7 +505,9 @@ function TaskPanelBody(props: TaskPanelProps) {
         if (untrack(() => props.task.id) !== taskId) return;
         docTour.request({ kind, subject: path, content: snapshot.content });
       })
-      .catch((error: unknown) => showNotification(`Could not read ${path}: ${errMessage(error)}`));
+      .catch((error: unknown) =>
+        showNotification(`Could not read ${path}: ${errMessage(error)}`, { tone: 'error' }),
+      );
   };
   const [editingProjectId, setEditingProjectId] = createSignal<string | null>(null);
   const [editingChecks, setEditingChecks] = createSignal(false);
@@ -874,7 +874,8 @@ function TaskPanelBody(props: TaskPanelProps) {
   // <Show> branch), so when the user crosses the split threshold the DOM is
   // reparented instead of destroyed+recreated. That avoids the expensive
   // xterm.js teardown/reinit and scrollback replay on every layout flip.
-  // Suggested tasks sit under the terminal, next to the agent that proposed them.
+  // The agent's cards sit under its terminal, or above the prompt box of its chat.
+  const [cardsPlace, setCardsPlace] = createSignal<HTMLElement>();
   let aiTerminalNode: HTMLDivElement | undefined;
   let aiTerminalHome: HTMLDivElement | undefined;
   // The document workspace can borrow the terminal node; the slot is where it
@@ -909,11 +910,14 @@ function TaskPanelBody(props: TaskPanelProps) {
           onSelectAgent={setActiveAgent}
           promptHandle={promptHandle}
           onTranscriptMarksReady={handleTranscriptMarks}
+          onCardsPlace={setCardsPlace}
         />
       </div>
-      <TaskSuggestionCards task={props.task} />
-      <VisualizationOfferCard task={props.task} />
-      <FinishRequestCard task={props.task} />
+      <CardsAbovePrompt chatPlace={cardsPlace()}>
+        <TaskSuggestionCards task={props.task} />
+        <VisualizationOfferCard task={props.task} />
+        <FinishRequestCard task={props.task} />
+      </CardsAbovePrompt>
     </div>
   );
   const aiTerminalSlot = (
@@ -1005,8 +1009,6 @@ function TaskPanelBody(props: TaskPanelProps) {
       planTour={docTour.tour.controller}
       onPlanTour={openPlanTour}
       onAgentTour={openAgentTour}
-      areaQuestion={areaQuestion()}
-      onAreaTour={openAreaTour}
       collapsed={notesEditorClosed()}
       onOpenChange={setNotesOpen}
     />
@@ -1367,6 +1369,7 @@ function TaskPanelBody(props: TaskPanelProps) {
       classList={{
         active: isTaskColumnHighlighted(props.task.id) && !isSoloTaskColumn(),
         solo: isSoloTaskColumn(),
+        'needs-user': needsUser(),
         'focus-mode': store.focusMode,
       }}
       style={{
@@ -1492,8 +1495,10 @@ function TaskPanelBody(props: TaskPanelProps) {
                     title={`${parent().collapsed ? 'Resume and open parent' : 'Parent task'}: ${parent().name}`}
                     onClick={(event) => {
                       event.stopPropagation();
-                      if (parent().collapsed) uncollapseTask(parent().id);
-                      activateTaskFromPointer(parent().id);
+                      const { id, collapsed } = parent();
+                      // openThread activates it, where the current view can show it.
+                      if (collapsed) uncollapseTask(id, { activate: false });
+                      openThread(id);
                     }}
                   >
                     {parent().collapsed ? 'Resume and open parent' : 'Parent task'}: {parent().name}
@@ -1505,7 +1510,7 @@ function TaskPanelBody(props: TaskPanelProps) {
             <Show
               when={!!props.task.stagedNotification && !props.task.stagedNotification.userEdited}
             >
-              <span style={{ color: theme.accent, 'font-size': '11px', 'flex-shrink': '0' }}>
+              <span style={{ color: theme.accentLabel, 'font-size': '11px', 'flex-shrink': '0' }}>
                 {stagedCountdown()}
               </span>
             </Show>
@@ -1625,7 +1630,9 @@ function TaskPanelBody(props: TaskPanelProps) {
               if (!keepOpen) setFinishAction(null);
             }
             // A failed push keeps the dialog open so its error stays readable.
-            if (wasHidden) showNotification(success ? 'Push completed' : 'Push failed');
+            if (!wasHidden) return;
+            if (success) showNotification('Push completed');
+            else showNotification('Push failed', { tone: 'error' });
           }}
           onDiffFileClick={(file) => {
             // Finish reviews the cumulative change, regardless of the last browsed commit.

@@ -51,7 +51,8 @@ export function consultContext(taskId: string, agent: ConsultAgent): ConsultCont
       model: strategist.model || undefined,
       effort: strategist.effort || undefined,
     };
-  if (!store.consultEnabled) throw new Error('Consults are turned off in Settings › Agents.');
+  if (!store.consultEnabled)
+    throw new Error('Consults are turned off in Settings › Orchestration.');
   // A closing task's cleanup may already have run; nothing would stop a consult started now.
   if (!task || task.closingStatus || isHiddenAgentTaskId(taskId))
     throw new Error('This task cannot run consults.');

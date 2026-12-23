@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MCPClient } from '../mcp/client.js';
 import { getAgentMeta } from '../ipc/pty.js';
-import { changeMemory, readMemory } from '../projects/memory.js';
+import { changeMemory, proposeMemory, readMemory } from '../projects/memory.js';
 import { createAgentMemoryOps } from '../projects/memory-agent.js';
 import { startRemoteServer } from './server.js';
 
@@ -90,7 +90,7 @@ it('files a proposal under the task’s own project, which the agent never names
   expect(onChanged).toHaveBeenCalledWith('proj-a');
 });
 
-it('serves only active entries of the task’s own project', async () => {
+it('serves only accepted entries of the task’s own project, not what other tasks propose', async () => {
   await changeMemory(
     root,
     'proj-a',
@@ -103,10 +103,34 @@ it('serves only active entries of the task’s own project', async () => {
     { action: 'add', entry: { text: 'Secret of another project.', kind: 'fact' } },
     undefined,
   );
-  await client.proposeMemory('task-1', { text: 'Not accepted yet.', kind: 'fact' });
+  await proposeMemory(
+    root,
+    'proj-a',
+    { text: 'Not accepted yet.', kind: 'fact' },
+    { taskId: 'task-3', taskName: 'Add search' },
+  );
 
   const read = (await client.readMemory('task-1')) as { entries: { text: string }[] };
   expect(read.entries.map((entry) => entry.text)).toEqual(['Use the v2 API.']);
+});
+
+it('shows an agent its own waiting proposals, marked, so it does not file them again', async () => {
+  const read = async () =>
+    ((await client.readMemory('task-1')) as { entries: { text: string; note?: string }[] }).entries;
+  const { id } = (await client.proposeMemory('task-1', proposal)) as { id: string };
+  const other = (await client.proposeMemory('task-1', { text: 'Dropped.', kind: 'fact' })) as {
+    id: string;
+  };
+  expect(await read()).toEqual([
+    expect.objectContaining({ id, text: proposal.text, note: expect.stringContaining('waits') }),
+    expect.objectContaining({ id: other.id, note: expect.stringContaining('waits') }),
+  ]);
+
+  await changeMemory(root, 'proj-a', { action: 'accept', id }, undefined);
+  await changeMemory(root, 'proj-a', { action: 'dismiss', id: other.id }, undefined);
+  const decided = await read();
+  expect(decided).toEqual([expect.objectContaining({ id, text: proposal.text })]);
+  expect(decided[0]).not.toHaveProperty('note');
 });
 
 it('refuses other tasks, phone tokens and the app token', async () => {

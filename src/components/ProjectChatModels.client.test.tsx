@@ -45,13 +45,13 @@ afterEach(() => {
 describe('ProjectChatModels', () => {
   it('names the fast front desk and the strategist Project chat runs by default', () => {
     mount('claude');
-    expect(button('Project chat model: sonnet · Low')).toBeTruthy();
+    expect(button('Project chat model: Chat: sonnet · Low')).toBeTruthy();
     expect(button('Strategist model: Strategist: opus · High')).toBeTruthy();
   });
 
   it("stores a changed front desk level for the agent's provider", () => {
     mount('claude');
-    button('Project chat model: sonnet · Low')?.click();
+    button('Project chat model: Chat: sonnet · Low')?.click();
     pick('Reasoning', 'Medium');
     expect(store.projects[0].projectChatModels).toEqual({
       frontDesk: { claude: { model: 'sonnet', effort: 'medium' } },
@@ -70,7 +70,7 @@ describe('ProjectChatModels', () => {
 
   it('offers no front desk choice for an agent without model flags', () => {
     mount('copilot');
-    expect(button('Project chat model: sonnet · Low')).toBeUndefined();
+    expect(button('Project chat model: Chat: sonnet · Low')).toBeUndefined();
     expect(button('Strategist model: Strategist: opus · High')).toBeTruthy();
   });
 });

@@ -115,7 +115,7 @@ export function CommitTreeView(props: CommitTreeViewProps) {
                 >
                   <span
                     style={{
-                      color: theme.accent,
+                      color: theme.accentLabel,
                       'font-weight': '600',
                       'font-family': "'JetBrains Mono', monospace",
                     }}
@@ -171,6 +171,7 @@ interface RailProps {
 function Rail(props: RailProps) {
   const segment = (half: 'top' | 'bottom') => (
     <div
+      class="commit-rail-line"
       style={{
         position: 'absolute',
         left: '50%',

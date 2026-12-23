@@ -136,4 +136,25 @@ describe('HoverHint visibility', () => {
     next.focus();
     expect(hint()).toBeNull();
   });
+
+  it.each([
+    ['elsewhere', () => document.body],
+    ['on its control', () => document.body.querySelector('button')],
+  ])('closes on a press %s, even when the pointer was never seen leaving', (_where, target) => {
+    const { anchor, hint } = renderHint();
+    anchor.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(hint()).not.toBeNull();
+    target()?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    expect(hint()).toBeNull();
+  });
+
+  it('closes on a press that the pressed element keeps to itself', () => {
+    const { anchor, hint } = renderHint();
+    const overlay = document.createElement('div');
+    overlay.addEventListener('pointerdown', (event) => event.stopPropagation());
+    document.body.append(overlay);
+    anchor.dispatchEvent(new MouseEvent('mouseenter'));
+    overlay.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    expect(hint()).toBeNull();
+  });
 });

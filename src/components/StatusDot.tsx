@@ -180,7 +180,7 @@ export function StatusDot(props: {
         'line-height': `${SPINNERS[size()]}px`,
         'font-size': `${SPINNERS[size()] - 2}px`,
         background: color(),
-        color: theme.bg,
+        color: theme.islandBg,
         'box-shadow': shadow,
       }}
     >

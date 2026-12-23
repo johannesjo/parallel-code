@@ -75,6 +75,8 @@ fun NewTaskScreen(
     var agentId by rememberSaveable { mutableStateOf("") }
     // Empty runs the agent with the model its desktop settings configure.
     var modelId by rememberSaveable { mutableStateOf("") }
+    // Likewise for the reasoning level.
+    var effort by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
     var prompt by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -104,11 +106,13 @@ fun NewTaskScreen(
             val agent = choices.find { it.id == agentId } ?: choices.find { it.isDefault } ?: choices.firstOrNull()
             agentId = agent?.id.orEmpty()
             if (agent?.models?.none { it.id == modelId } != false) modelId = ""
+            if (agent == null || effort !in agent.effortsFor(modelId)) effort = ""
         } catch (e: ApiException) {
             // Without the list the desktop still starts its default agent.
             agents = emptyList()
             agentId = ""
             modelId = ""
+            effort = ""
             if (e.status == 401) onNeedsPairing()
         }
         agentsLoaded = true
@@ -183,17 +187,36 @@ fun NewTaskScreen(
                             onSelect = {
                                 if (it.id != agentId) modelId = ""
                                 agentId = it.id
+                                // The desktop refuses a level the new choice does not take.
+                                if (effort !in it.effortsFor(modelId)) effort = ""
                             },
                             enabled = !busy,
                         )
                         if (agent.models.isNotEmpty()) {
-                            val defaultModel = AgentModel("", "Default")
+                            val defaultModel = AgentModel("", defaultLabel(agent.configuredModel))
                             SelectField(
                                 label = "Model",
                                 options = listOf(defaultModel) + agent.models,
                                 selected = agent.models.find { it.id == modelId } ?: defaultModel,
                                 optionLabel = { it.label },
-                                onSelect = { modelId = it.id },
+                                onSelect = {
+                                    modelId = it.id
+                                    if (effort !in agent.effortsFor(it.id)) effort = ""
+                                },
+                                enabled = !busy,
+                            )
+                        }
+                        val efforts = agent.effortsFor(modelId)
+                        if (efforts.isNotEmpty()) {
+                            SelectField(
+                                label = "Reasoning",
+                                options = listOf("") + efforts,
+                                selected = effort,
+                                optionLabel = {
+                                    if (it.isEmpty()) defaultLabel(agent.configuredEffort)
+                                    else it.replaceFirstChar(Char::uppercase)
+                                },
+                                onSelect = { effort = it },
                                 enabled = !busy,
                             )
                         }
@@ -271,6 +294,7 @@ fun NewTaskScreen(
                                 prompt.trim(),
                                 agentId.ifEmpty { null },
                                 modelId.ifEmpty { null },
+                                effort.ifEmpty { null },
                             )
                             settings.lastProjectId = projectId
                             onDone()
@@ -289,6 +313,9 @@ fun NewTaskScreen(
     }
 }
 
+/** Names what "Default" keeps when the desktop says what the agent is configured with. */
+private fun defaultLabel(configured: String) = if (configured.isEmpty()) "Default" else "Default ($configured)"
+
 /** A read-only dropdown, the phone's equivalent of an HTML select. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -301,9 +328,10 @@ private fun <T> SelectField(
     enabled: Boolean,
     optionLeading: (@Composable (T) -> Unit)? = null,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    // Keyed on enabled, so a menu hidden by disabling it does not reopen by itself afterwards.
+    var expanded by remember(enabled) { mutableStateOf(false) }
     ExposedDropdownMenuBox(
-        expanded = expanded && enabled,
+        expanded = expanded,
         onExpandedChange = { if (enabled) expanded = it },
     ) {
         OutlinedTextField(
@@ -318,7 +346,7 @@ private fun <T> SelectField(
             } else {
                 null
             },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded && enabled) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             shape = MaterialTheme.shapes.large,
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = AppTheme.extra.inputBg,
@@ -330,7 +358,7 @@ private fun <T> SelectField(
                 .fillMaxWidth()
                 .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled),
         )
-        ExposedDropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
                 DropdownMenuItem(
                     text = {

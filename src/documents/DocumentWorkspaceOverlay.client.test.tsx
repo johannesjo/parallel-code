@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { setStore, store } from '../store/core';
 import { DocumentWorkspacePanel } from './DocumentWorkspacePanel';
 import {
+  closeDocumentWorkspace,
   documentStore,
   setDocumentComposerDraft,
   setDocumentSelection,
@@ -46,6 +47,8 @@ const disposers: Array<() => void> = [];
 
 afterEach(() => {
   while (disposers.length > 0) disposers.pop()?.();
+  // The column around the panel does this in the app.
+  closeDocumentWorkspace();
   for (const id of Object.keys(store.agents)) clearAgentActivity(id);
   document.body.replaceChildren();
   setStore({
@@ -172,6 +175,48 @@ describe('DocumentWorkspacePanel', () => {
     expect(host.querySelector('[aria-label="Project files"]')).not.toBeNull();
     path?.click();
     expect(host.querySelector('[aria-label="Project files"]')).toBeNull();
+  });
+
+  it('marks its column while the document agent needs the user, so that it is never dimmed', () => {
+    const host = openWorkspace();
+    const column = host.querySelector('.task-column');
+    expect(column?.classList.contains('needs-user')).toBe(false);
+    setStore('tasks', {
+      'doc-agent-docs': {
+        id: 'doc-agent-docs',
+        name: 'Release notes',
+        projectId: 'docs',
+        branchName: '',
+        worktreePath: '/projects/release',
+        agentIds: ['agent-1'],
+        shellAgentIds: [],
+        notes: '',
+        lastPrompt: '',
+        gitIsolation: 'none',
+      },
+    });
+    setStore('agents', {
+      'agent-1': {
+        id: 'agent-1',
+        taskId: 'doc-agent-docs',
+        def: {
+          id: 'claude',
+          name: 'Claude',
+          command: 'claude',
+          args: [],
+          resume_args: [],
+          skip_permissions_args: [],
+          description: '',
+        },
+        resumed: false,
+        status: 'exited',
+        exitCode: 1,
+        signal: null,
+        lastOutput: [],
+        generation: 0,
+      },
+    });
+    expect(column?.classList.contains('needs-user')).toBe(true);
   });
 
   it('stacks the document above the agent in a narrow panel', () => {

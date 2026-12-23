@@ -1,8 +1,14 @@
-import { Show, createSignal } from 'solid-js';
+import { Show, createEffect, createSignal } from 'solid-js';
 import { editAsDocument } from '../documents/store';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 import { isEditableDocumentPath } from '../lib/document-path';
 import { store } from '../store/store';
-import { closeHtmlPage, viewedHtmlPage, viewedHtmlPageTaskId } from '../store/html-page';
+import {
+  closeHtmlPage,
+  htmlPageHostTaskId,
+  viewedHtmlPage,
+  viewedHtmlPageTaskId,
+} from '../store/html-page';
 import { Dialog } from './Dialog';
 import { openWithDefaultApp } from './file-link-menu';
 import { IconButton } from './IconButton';
@@ -12,26 +18,38 @@ import './html-page-viewer.css';
 
 /** The page viewer, over whatever view it was opened from; mounted once for the window. */
 export function HtmlPageViewer() {
+  const inBackground = () => {
+    const host = htmlPageHostTaskId();
+    return host !== undefined && host !== store.activeTaskId;
+  };
+  // Its task will not come back to show it.
+  createEffect(() => {
+    const host = htmlPageHostTaskId();
+    if (host && !store.tasks[host]) closeHtmlPage();
+  });
   return (
-    <Dialog
-      open={viewedHtmlPage() !== null}
-      onClose={closeHtmlPage}
-      ariaLabel="Page viewer"
-      // A lightbox over everything, like the image viewer: pages open from popovers and dialogs too.
-      zIndex={3000}
-      width="96vw"
-      panelStyle={{
-        height: '92dvh',
-        'max-height': '92dvh',
-        'box-sizing': 'border-box',
-        padding: '0',
-        overflow: 'hidden',
-      }}
-    >
-      <Show when={viewedHtmlPage()} keyed>
-        {(filePath) => <HtmlPageBody filePath={filePath} onClose={closeHtmlPage} />}
-      </Show>
-    </Dialog>
+    <DialogsHiddenContext.Provider value={inBackground}>
+      <Dialog
+        open={viewedHtmlPage() !== null}
+        onClose={closeHtmlPage}
+        ariaLabel="Page viewer"
+        // A lightbox over everything, like the image viewer: pages open from popovers and dialogs too.
+        zIndex={3000}
+        width="96vw"
+        fullWindow
+        panelStyle={{
+          height: '92%',
+          'max-height': '92%',
+          'box-sizing': 'border-box',
+          padding: '0',
+          overflow: 'hidden',
+        }}
+      >
+        <Show when={viewedHtmlPage()} keyed>
+          {(filePath) => <HtmlPageBody filePath={filePath} onClose={closeHtmlPage} />}
+        </Show>
+      </Dialog>
+    </DialogsHiddenContext.Provider>
   );
 }
 

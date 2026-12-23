@@ -76,7 +76,7 @@ async function pair(): Promise<string> {
 
 beforeEach(() => {
   getMergeReadiness = vi.fn(async (_taskId: string) => READY);
-  mergeTaskFromMobile = vi.fn(async (_req) => {});
+  mergeTaskFromMobile = vi.fn(async (_req) => ({ kept: [] }));
 });
 
 afterEach(async () => {
@@ -213,26 +213,35 @@ describe('POST /api/mobile/tasks/:taskId/merge', () => {
     expect(mergeTaskFromMobile).not.toHaveBeenCalled();
   });
 
-  it('merges for a paired token and defaults both flags to false', async () => {
+  it('merges for a paired token and defaults every flag to false', async () => {
     const res = await request('POST', MERGE_PATH, { token: await pair(), body: {} });
     expect(res.status).toBe(200);
     expect(mergeTaskFromMobile).toHaveBeenCalledWith({
       taskId: 'task-1',
       squash: false,
       cleanup: false,
+      setAside: false,
     });
   });
 
-  it('forwards explicit squash and cleanup', async () => {
+  it('says what kept the task open', async () => {
+    const kept = ['The worktree has 1 uncommitted changed file (a.ts).'];
+    mergeTaskFromMobile.mockResolvedValueOnce({ kept });
+    const res = await request('POST', MERGE_PATH, { token: await pair(), body: { cleanup: true } });
+    expect(res).toEqual({ status: 200, json: { ok: true, kept } });
+  });
+
+  it('forwards explicit squash, cleanup and setAside', async () => {
     const res = await request('POST', MERGE_PATH, {
       token: await pair(),
-      body: { squash: true, cleanup: true },
+      body: { squash: true, cleanup: true, setAside: true },
     });
     expect(res.status).toBe(200);
     expect(mergeTaskFromMobile).toHaveBeenCalledWith({
       taskId: 'task-1',
       squash: true,
       cleanup: true,
+      setAside: true,
     });
   });
 
@@ -243,6 +252,7 @@ describe('POST /api/mobile/tasks/:taskId/merge', () => {
       400,
     );
     expect((await request('POST', MERGE_PATH, { token, body: { cleanup: 1 } })).status).toBe(400);
+    expect((await request('POST', MERGE_PATH, { token, body: { setAside: 1 } })).status).toBe(400);
     expect(mergeTaskFromMobile).not.toHaveBeenCalled();
   });
 

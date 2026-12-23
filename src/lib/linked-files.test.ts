@@ -66,6 +66,10 @@ describe('linkItems', () => {
 
   it('leaves out a link cut off where a long reply was clipped', () => {
     expect(texts('Saved shots/a.png and shots/before-and-after.p…')).toEqual(['shots/a.png']);
+    // A long reply keeps its opening and its ending, joined with " … " where its middle was.
+    expect(texts('See https://github.com/o/r/pull/1 … and the rest. Saved shots/a.png')).toEqual([
+      'shots/a.png',
+    ]);
   });
 
   it('keeps at most twenty links', () => {

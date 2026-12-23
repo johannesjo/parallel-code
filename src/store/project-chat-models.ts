@@ -1,14 +1,14 @@
 // Project chat's front desk and strategist models; the pure rules are in
 // `src/lib/project-chat-models.ts`.
 
+import type { ModelChoice } from '../../electron/shared/ask-code-models';
 import { isKanbanAgentTaskId } from '../documents/task-id';
 import type { AgentDef } from '../ipc/types';
 import { modelProvider } from '../lib/agent-args';
-import { reviewerWithModel } from '../lib/agent-handoff';
+import { reviewerWithModel, withoutExtraModelArgs } from '../lib/agent-handoff';
 import {
   frontDeskChoice,
   strategistChoice,
-  type ModelChoice,
   type ProjectChatModels,
   type StrategistChoice,
 } from '../lib/project-chat-models';
@@ -34,6 +34,18 @@ export function setProjectChatModels(projectId: string, models: ProjectChatModel
 export function launchAgentDef(task: Pick<Task, 'id' | 'projectId'>, def: AgentDef): AgentDef {
   const choice = frontDeskFor(task, def);
   return choice ? reviewerWithModel(def, choice.model, choice.effort) : def;
+}
+
+/**
+ * The agent def a task that `creator` asks for starts with: the creator's own. A model
+ * or level added to the creator's pane through "Resume with flags…" is for that pane
+ * alone: extra flags come last, so in the new task they would beat the agent's own model
+ * and one chosen for the task.
+ */
+export function newTaskAgentDef(creator: Pick<Task, 'agentIds'>): AgentDef | undefined {
+  const agentId = creator.agentIds[0];
+  const def = agentId ? store.agents[agentId]?.def : undefined;
+  return def && withoutExtraModelArgs(def);
 }
 
 /** Project chat's front desk choice for this agent; undefined for other tasks and agents. */

@@ -87,6 +87,7 @@ export function createChatSubscriptions(
   return {
     subscribe,
     unsubscribe,
+    agentIds: () => [...subscriptions.keys()],
     /** Call when the chat list changes. */
     rebind(): void {
       for (const agentId of [...subscriptions.keys()]) refresh(agentId);

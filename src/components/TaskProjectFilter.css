@@ -10,8 +10,8 @@
   color: var(--fg-muted);
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.05em);
+  text-transform: var(--label-case, uppercase);
 }
 .task-project-filter-trigger,
 .task-project-filter-clear {
@@ -71,7 +71,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+  box-shadow: var(--shadow-menu);
 }
 .task-project-filter-menu button {
   display: flex;

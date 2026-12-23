@@ -5,6 +5,7 @@ import { readContextUsage } from '../shared/agent-chat-types.js';
 import { unifiedDiff, wholeFileDiff } from '../shared/chat-diffs.js';
 import { elicitationResult, readElicitation } from './codex-elicitation.js';
 import { markTurnTook } from '../shared/chat-turn-time.js';
+import { describeToolCall } from '../chat/describe.js';
 import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
 import type {
   ChatDiff,
@@ -38,6 +39,32 @@ function changeDiff(value: unknown): ChatDiff | undefined {
 
 const paragraphs = (value: unknown): string =>
   (Array.isArray(value) ? value : []).map(string).filter(Boolean).join('\n\n');
+
+const COLLAB_LABELS: Readonly<Record<string, string>> = {
+  // Spawning returns at once, so its tick means the agent started, not finished.
+  spawnAgent: 'Start agent',
+  sendInput: 'Message agent',
+  sendMessage: 'Message agent',
+  followupTask: 'Message agent',
+  wait: 'Waiting for agents',
+  resumeAgent: 'Resume agent',
+  interruptAgent: 'Stop agent',
+  closeAgent: 'Close agent',
+  listAgents: 'List agents',
+};
+
+/** How a sub-agent that ended without an answer ended, so it does not vanish unsaid. */
+const SILENT_ENDS: Readonly<Record<string, string>> = {
+  errored: 'An agent failed.',
+  interrupted: 'An agent was stopped.',
+  notFound: 'An agent was not found.',
+};
+
+/** A sub-agent call named the way Claude's are, such as `Start agent: Find callers`. */
+function collabLabel(item: RecordValue): string {
+  const name = COLLAB_LABELS[string(item.tool)] ?? 'Agent tool';
+  return describeToolCall(name, { prompt: item.prompt });
+}
 
 function chatItem(item: RecordValue, completed: boolean): ChatItem | undefined {
   const id = string(item.id);
@@ -86,6 +113,8 @@ function chatItem(item: RecordValue, completed: boolean): ChatItem | undefined {
   )
     status = 'failed';
   if (item.status === 'declined') status = 'declined';
+  // Only a sub-agent call reports this; Stop ended it, which is not success.
+  if (item.status === 'interrupted') status = 'interrupted';
   if (item.type === 'commandExecution') {
     const userShell = item.source === 'userShell';
     // Codex reports an aborted shell as a failed command with a synthetic exit code.
@@ -127,13 +156,35 @@ function chatItem(item: RecordValue, completed: boolean): ChatItem | undefined {
       },
     };
   }
+  if (item.type === 'collabAgentToolCall') {
+    // What the sub-agents answered, on the call that waited for them. Other calls
+    // repeat the agents' last state, which would show each answer twice.
+    const states = item.tool === 'wait' ? record(item.agentsStates) : {};
+    const answers = Object.values(states)
+      .map((state) => string(record(state).message) || SILENT_ENDS[string(record(state).status)])
+      .filter(Boolean);
+    return {
+      id,
+      kind: 'tool',
+      text: answers.join('\n\n'),
+      activity: { type: 'tool', label: collabLabel(item), status },
+    };
+  }
   if (item.type === 'mcpToolCall') {
+    // Retain only the app's task receipts for thread links, never arbitrary MCP output.
+    const receipt =
+      item.server === 'parallel-code' &&
+      status === 'completed' &&
+      (item.tool === 'create_task' || item.tool === 'send_agent_prompt');
+    const content = record(item.result).content;
+    const result = receipt && Array.isArray(content) ? string(record(content[0]).text) : '';
     return {
       id,
       kind: 'tool',
       text: [
         `${string(item.server)} / ${string(item.tool)}: ${string(item.status)}`,
         string(record(item.error).message),
+        result && `\n${result}`,
       ]
         .filter(Boolean)
         .join('\n'),
@@ -283,10 +334,14 @@ export class CodexChat {
       if (endedAt) markTurnTook(this.state.items, endedAt);
     }
     this.interruptActivities();
-    this.state.status = 'ready';
     this.publish();
     await this.loadModels();
     await this.loadSkills();
+    // It may have stopped, or started a turn, meanwhile.
+    if (this.state.status !== 'starting') return;
+    // Only now: a message that waited for this goes at once, and may start with a skill.
+    this.state.status = 'ready';
+    this.publish();
   }
 
   private async loadSkills(): Promise<void> {

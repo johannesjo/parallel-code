@@ -6,10 +6,7 @@ import type { Task } from '../store/types';
 import { offerVisualization, visualizationOffer } from '../store/visualization-offers';
 import { VisualizationOfferCard } from './VisualizationOfferCard';
 
-vi.mock('../store/notification', () => ({
-  showNotification: vi.fn(),
-  NOTIFICATION_ERROR_MS: 10_000,
-}));
+vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
 
 let dispose: (() => void) | undefined;
 const button = (label: string) =>
@@ -80,7 +77,7 @@ it('says why a page could not be added', () => {
   button('Add to Visualizations')?.click();
   expect(showNotification).toHaveBeenCalledWith(
     'Could not add “Rain radar”: You can keep up to 12 visualizations. Remove one first.',
-    { durationMs: 10_000 },
+    { tone: 'error' },
   );
   expect(button('Add to Visualizations')).toBeDefined();
 });

@@ -35,8 +35,8 @@
 .agent-handoff .handoff-label {
   color: var(--fg-muted);
   font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.05em);
 }
 /* Holds one row of chips while sessions load, so the message box does not move. */
 .agent-handoff .handoff-choices {
@@ -72,6 +72,10 @@
 .agent-handoff .handoff-choice-detail {
   color: var(--fg-muted);
   font-size: 11px;
+}
+/* Muted text drops below 4.5:1 on some themes' selected tint (Classic). */
+.agent-handoff .handoff-choice.selected .handoff-choice-detail {
+  color: var(--fg);
 }
 /* One height whichever reviewer is picked, so switching never moves the message. */
 .agent-handoff .handoff-field-head {
@@ -184,7 +188,7 @@
   position: absolute;
   right: 8px;
   z-index: 13;
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
@@ -212,7 +216,8 @@
 }
 /* On white the mix would only grey the menu; the edge and a softer shadow lift it. */
 html[data-look='obsidian-light'] .terminal-selection-menu,
-html[data-look='islands-light'] .terminal-selection-menu {
+html[data-look='islands-light'] .terminal-selection-menu,
+html[data-look='hearth-light'] .terminal-selection-menu {
   background: var(--bg-elevated);
   box-shadow:
     0 0 0 1px rgba(0, 0, 0, 0.06),
@@ -221,7 +226,9 @@ html[data-look='islands-light'] .terminal-selection-menu {
 html[data-look='obsidian-light'] .terminal-selection-menu button:not(:disabled):hover,
 html[data-look='obsidian-light'] .terminal-selection-menu button:focus-visible,
 html[data-look='islands-light'] .terminal-selection-menu button:not(:disabled):hover,
-html[data-look='islands-light'] .terminal-selection-menu button:focus-visible {
+html[data-look='islands-light'] .terminal-selection-menu button:focus-visible,
+html[data-look='hearth-light'] .terminal-selection-menu button:not(:disabled):hover,
+html[data-look='hearth-light'] .terminal-selection-menu button:focus-visible {
   background: var(--bg-hover);
 }
 .terminal-selection-menu:focus {

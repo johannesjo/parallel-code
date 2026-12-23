@@ -97,6 +97,27 @@ function harness() {
 afterEach(() => vi.useRealTimers());
 
 describe('Codex chat app-server protocol', () => {
+  it('keeps task receipts for links without exposing other tool results', async () => {
+    const h = harness();
+    await h.start();
+    for (const tool of ['create_task', 'send_agent_prompt', 'get_agent_output']) {
+      const item = {
+        id: tool,
+        type: 'mcpToolCall',
+        server: 'parallel-code',
+        tool,
+        status: 'completed',
+        result: { content: [{ type: 'text', text: '{"taskId":"abc"}' }] },
+      };
+      h.receive({ method: 'item/completed', params: { item } });
+    }
+    expect(h.chat.state.items.map((item) => item.text)).toEqual([
+      'parallel-code / create_task: completed\n\n{"taskId":"abc"}',
+      'parallel-code / send_agent_prompt: completed\n\n{"taskId":"abc"}',
+      'parallel-code / get_agent_output: completed',
+    ]);
+  });
+
   const prUrl = 'https://github.com/acme/app/pull/42';
 
   it('restores a printed PR and waits for a complete reply before reporting a new one', async () => {
@@ -294,6 +315,35 @@ describe('Codex chat app-server protocol', () => {
     expect(h.chat.state.commands).toBeUndefined();
     expect(h.chat.state.status).toBe('working');
     h.chat.stop();
+  });
+
+  it('is ready only with its skills: a message that waited for it may start with one', async () => {
+    const h = harness();
+    const shown = () => h.publish.mock.calls.map(([state]) => state as AgentChatState);
+    h.publish.mockImplementation(() => h.publish.mock.lastCall?.splice(0, 1, { ...h.chat.state }));
+    await h.start(
+      'saved',
+      [{ items: [{ type: 'agentMessage', id: 'a', text: 'Earlier' }] }],
+      [{ name: 'review', path: '/skills/review/SKILL.md' }],
+    );
+    // The conversation shows meanwhile.
+    expect(shown()[0]).toMatchObject({ status: 'starting', items: [{ text: 'Earlier' }] });
+    const ready = shown().filter((state) => state.status === 'ready');
+    expect(ready[0]).toMatchObject({ commands: [{ name: 'review' }], models });
+    h.chat.stop();
+  });
+
+  it('stays closed when Codex exits before its models and skills are there', async () => {
+    const h = harness();
+    const started = h.chat.start('/worktree');
+    h.reply({});
+    await Promise.resolve();
+    h.reply({ thread: { id: 'thread-1', turns: [] } });
+    await Promise.resolve();
+    expect(h.messages[h.messages.length - 1]).toMatchObject({ method: 'model/list' });
+    h.proc.emit('exit');
+    await started;
+    expect(h.chat.state.status).toBe('closed');
   });
 
   it('tracks the latest context window separately from session totals and clears unknown limits', async () => {
@@ -724,6 +774,79 @@ describe('Codex chat app-server protocol', () => {
       { type: 'tool', label: 'docs / search', status: 'failed' },
       { type: 'command', command: 'npm test', label: 'npm test', status: 'interrupted' },
     ]);
+    h.chat.stop();
+  });
+
+  it('shows sub-agent calls, and what the sub-agents answered once a wait ends', async () => {
+    const h = harness();
+    await h.start();
+    const collab = (id: string, tool: string, extra = {}) => ({
+      id,
+      type: 'collabAgentToolCall',
+      tool,
+      status: 'inProgress',
+      senderThreadId: 'thread-1',
+      receiverThreadIds: [],
+      prompt: null,
+      agentsStates: {},
+      ...extra,
+    });
+    h.receive({
+      method: 'item/completed',
+      params: {
+        item: collab('spawn', 'spawnAgent', {
+          status: 'completed',
+          prompt: 'Find every caller of saveTask\nand list them',
+        }),
+      },
+    });
+    h.receive({ method: 'item/started', params: { item: collab('wait', 'wait') } });
+    expect(h.chat.state.items.map((item) => item.activity)).toEqual([
+      {
+        type: 'tool',
+        // Spawning returns at once; the tick says the agent started, not that it finished.
+        label: 'Start agent: Find every caller of saveTask … (+1 more line)',
+        status: 'completed',
+      },
+      { type: 'tool', label: 'Waiting for agents', status: 'running' },
+    ]);
+    h.receive({
+      method: 'item/completed',
+      params: {
+        item: collab('wait', 'wait', {
+          status: 'completed',
+          agentsStates: {
+            a: { status: 'completed', message: 'Three callers.' },
+            b: { status: 'errored', message: null },
+          },
+        }),
+      },
+    });
+    expect(h.chat.state.items[1]).toMatchObject({
+      // An agent that failed without a word still says so.
+      text: 'Three callers.\n\nAn agent failed.',
+      activity: { status: 'completed' },
+    });
+    // Closing reports the agent's last state again; its answer already showed on the wait.
+    h.receive({
+      method: 'item/completed',
+      params: {
+        item: collab('close', 'closeAgent', {
+          status: 'completed',
+          agentsStates: { a: { status: 'shutdown', message: 'Three callers.' } },
+        }),
+      },
+    });
+    expect(h.chat.state.items[2]?.text).toBe('');
+    h.receive({
+      method: 'item/completed',
+      params: { item: collab('stop', 'interruptAgent', { status: 'interrupted' }) },
+    });
+    expect(h.chat.state.items[3]?.activity).toEqual({
+      type: 'tool',
+      label: 'Stop agent',
+      status: 'interrupted',
+    });
     h.chat.stop();
   });
 

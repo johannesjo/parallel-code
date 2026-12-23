@@ -4,6 +4,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { showNotification } from '../store/notification';
 import {
   closeDocumentWorkspace,
+  documentFocusEscapes,
   documentStore,
   editAsDocument,
   initDocumentListeners,
@@ -17,8 +18,16 @@ import {
   setDocumentComposerDraft,
   switchOutOfDocumentFocus,
   toggleDocumentFocus,
+  switchToFocus,
 } from './store';
 import { registerMarkdownEditor, takeEditOnOpen } from './markdown-editing';
+import { setActiveTask } from '../store/navigation';
+import {
+  setTilesEnabled,
+  switchOutOfFocus,
+  toggleBoardView,
+  toggleTaskFocusMode,
+} from '../store/ui';
 import { viewedHtmlPage } from '../store/html-page';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -34,6 +43,7 @@ afterEach(async () => {
   closeDocumentWorkspace();
   await new Promise((resolve) => setTimeout(resolve, 0));
   setStore({ projects: [], activeDocumentProjectId: null, documentWorkspacesEnabled: false });
+  setStore({ tilesEnabled: true, focusMode: false, boardView: false });
   vi.clearAllMocks();
 });
 
@@ -146,7 +156,9 @@ it('tells the user when opening set a clashing copy aside', async () => {
   backend('Quick edit changed on both sides; saved the copy to /data/x.conflict.md');
   setStore({ documentWorkspacesEnabled: true });
   await openQuickEdit('/work/app/docs/spec.md');
-  expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('x.conflict.md'));
+  expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('x.conflict.md'), {
+    tone: 'error',
+  });
 });
 
 it('reports conflicts and shows a disconnection until the active file reconnects', async () => {
@@ -177,7 +189,7 @@ it('reports conflicts and shows a disconnection until the active file reconnects
   expect(documentStore.quickEditError).toBeNull();
   dispose();
   vi.unstubAllGlobals();
-  expect(showNotification).toHaveBeenCalledWith('kept at /x.conflict.md');
+  expect(showNotification).toHaveBeenCalledWith('kept at /x.conflict.md', { tone: 'error' });
 });
 
 it('opens a quick edit it created ready for typing, and an existing file for reading', async () => {
@@ -402,6 +414,199 @@ it('leaves document focus for tiles when the document did not cover another view
   leaveDocumentFocus();
   expect(store.focusMode).toBe(false);
   expect(store.boardView).toBe(false);
+});
+
+it('keeps a used document on Escape when tiles are off and it covered no board', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, boardView: false });
+  setTilesEnabled(false);
+  editAsDocument('/work/app/docs/spec.md');
+  await documentLoaded();
+  // Only read so far: Escape closes it.
+  expect(documentFocusEscapes()).toBe(true);
+  await editDocument();
+  expect(documentFocusEscapes()).toBe(false);
+});
+
+it('lets Escape return a used document to the board it covered with tiles off', async () => {
+  backend();
+  setTilesEnabled(false);
+  setStore({ documentWorkspacesEnabled: true, boardView: true, boardPeek: false });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.boardView).toBe(false));
+  await editDocument();
+  expect(documentFocusEscapes()).toBe(true);
+  leaveDocumentFocus();
+  expect(store.boardView).toBe(true);
+});
+
+it('leaves for the board when tiles were turned off over a document opened from them', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.focusMode).toBe(true));
+  await editDocument();
+  setTilesEnabled(false);
+  expect(documentFocusEscapes()).toBe(false);
+  // The Full page switch still leaves, in one step.
+  switchOutOfDocumentFocus();
+  expect(store.boardView).toBe(true);
+});
+
+it('returns to the board after switching from a document opened there to a task', async () => {
+  backend();
+  setStore({
+    documentWorkspacesEnabled: true,
+    focusMode: false,
+    boardView: true,
+    boardPeek: false,
+    tasks: { t1: { id: 't1', agentIds: [], shellAgentIds: [] } as never },
+  });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.focusMode).toBe(true));
+  setActiveTask('t1');
+  switchOutOfFocus();
+  expect(store.boardView).toBe(true);
+  expect(store.focusMode).toBe(false);
+  setStore({ boardView: false, tasks: {}, activeTaskId: null });
+});
+
+it('returns to the board on leaving a document opened over a task focused from there', async () => {
+  backend();
+  setStore({
+    documentWorkspacesEnabled: true,
+    focusMode: false,
+    boardView: true,
+    boardPeek: false,
+    tasks: { t1: { id: 't1', agentIds: [], shellAgentIds: [] } as never },
+    activeTaskId: 't1',
+  });
+  toggleTaskFocusMode('t1');
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.activeDocumentProjectId).not.toBeNull());
+  await editDocument();
+  leaveDocumentFocus();
+  expect(store.boardView).toBe(true);
+  expect(store.focusMode).toBe(false);
+  setStore({ boardView: false, tasks: {}, activeTaskId: null });
+});
+
+it('returns to the board on Escape from an unread document focused beside it', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  await openQuickEdit('/work/app/docs/spec.md');
+  const id = store.activeDocumentProjectId ?? '';
+  closeDocumentWorkspace();
+  setStore({ boardView: true, boardPeek: true });
+  await openDocumentWorkspace(id, { fullPage: false });
+  switchToFocus();
+  expect(store.focusMode).toBe(true);
+  expect(store.boardView).toBe(false);
+  leaveDocumentFocus();
+  expect(store.boardView).toBe(true);
+  expect(store.focusMode).toBe(false);
+  setStore({ boardView: false, boardPeek: false });
+});
+
+it('returns to the board although the document was first opened from tiles', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.focusMode).toBe(true));
+  await editDocument();
+  switchOutOfFocus();
+  expect(store.boardView).toBe(false);
+  setStore({ boardView: true, boardPeek: true });
+  switchToFocus();
+  leaveDocumentFocus();
+  expect(store.boardView).toBe(true);
+  expect(store.focusMode).toBe(false);
+  setStore({ boardView: false, boardPeek: false });
+});
+
+it('forgets the board once a document opened there closed and the board was dismissed', async () => {
+  backend();
+  setStore({
+    documentWorkspacesEnabled: true,
+    focusMode: true,
+    boardView: true,
+    boardPeek: false,
+    tasks: { t1: { id: 't1', agentIds: [], shellAgentIds: [] } as never },
+    activeTaskId: 't1',
+  });
+  editAsDocument('/work/app/docs/spec.md');
+  await documentLoaded();
+  leaveDocumentFocus();
+  expect(store.boardView).toBe(true);
+  toggleBoardView();
+  expect(store.focusMode).toBe(true);
+  switchOutOfFocus();
+  expect(store.boardView).toBe(false);
+  expect(store.focusMode).toBe(false);
+  setStore({ tasks: {}, activeTaskId: null });
+});
+
+it('returns to the board from a document reopened over a task focused there', async () => {
+  backend();
+  setStore({
+    documentWorkspacesEnabled: true,
+    focusMode: false,
+    boardView: false,
+    tasks: { t1: { id: 't1', agentIds: [], shellAgentIds: [] } as never },
+  });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.focusMode).toBe(true));
+  await editDocument();
+  const id = store.activeDocumentProjectId ?? '';
+  setActiveTask('t1');
+  switchOutOfFocus();
+  setStore({ boardView: true, boardPeek: true });
+  toggleTaskFocusMode('t1');
+  await openDocumentWorkspace(id);
+  switchOutOfDocumentFocus();
+  expect(store.boardView).toBe(true);
+  setStore({ boardView: false, boardPeek: false, tasks: {}, activeTaskId: null });
+});
+
+it('returns to tiles from a document reopened over a task focused there', async () => {
+  backend();
+  setStore({
+    documentWorkspacesEnabled: true,
+    focusMode: false,
+    boardView: true,
+    boardPeek: false,
+    tasks: { t1: { id: 't1', agentIds: [], shellAgentIds: [] } as never },
+  });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.focusMode).toBe(true));
+  await editDocument();
+  const id = store.activeDocumentProjectId ?? '';
+  switchOutOfFocus();
+  expect(store.boardView).toBe(true);
+  toggleBoardView();
+  setActiveTask('t1');
+  toggleTaskFocusMode('t1');
+  await openDocumentWorkspace(id);
+  switchOutOfDocumentFocus();
+  expect(store.boardView).toBe(false);
+  expect(store.focusMode).toBe(false);
+  setStore({ tasks: {}, activeTaskId: null });
+});
+
+it('returns to the plan a document was focused beside', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  await openQuickEdit('/work/app/docs/spec.md');
+  const id = store.activeDocumentProjectId ?? '';
+  closeDocumentWorkspace();
+  setStore({ boardView: true, boardPeek: true, kanbanProjectId: id, taskProjectFilter: id });
+  await openDocumentWorkspace(id, { fullPage: false });
+  switchToFocus();
+  await editDocument();
+  switchOutOfDocumentFocus();
+  expect(store.boardView).toBe(true);
+  expect(store.kanbanProjectId).toBe(id);
+  setStore({ boardView: false, boardPeek: false, kanbanProjectId: null, taskProjectFilter: null });
 });
 
 it('closes a document left unchanged instead of keeping it beside the board', async () => {

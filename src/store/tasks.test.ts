@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { CANVAS_INSTRUCTIONS } from '../../electron/shared/canvas-view';
 import { expectDefined, type MockStoreHarness } from './test-helpers';
@@ -56,6 +56,7 @@ const ipcHandlers = new Map<string, (data: unknown) => void>();
 
 vi.mock('../lib/ipc', () => ({ Channel: vi.fn(), invoke: mockInvoke }));
 vi.mock('./notification', () => ({ NOTIFICATION_ERROR_MS: 10_000, showNotification: vi.fn() }));
+vi.mock('./task-close-losses', () => ({ readMergeLeftovers: vi.fn(async () => []) }));
 
 vi.mock('./core', async () => {
   const { createMockStoreHarness } = await import('./test-helpers');
@@ -135,7 +136,10 @@ vi.mock('./completion', () => ({
   recordMergedLines: vi.fn(),
   recordTaskMerged: vi.fn(),
 }));
-vi.mock('../lib/log', () => ({ warn: vi.fn() }));
+vi.mock('../lib/log', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/log')>()),
+  warn: vi.fn(),
+}));
 vi.mock('../lib/clean-task-name', () => ({ cleanTaskName: vi.fn() }));
 vi.mock('./sidebar-order', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./sidebar-order')>();
@@ -187,6 +191,7 @@ import {
   collapseTask,
   uncollapseTask,
   closeTask,
+  keepTaskAfterMerge,
   mergeTask,
   pushTask,
   sendPrompt,
@@ -215,6 +220,7 @@ import {
   stopRunInTask,
   closeShell,
 } from './tasks';
+import { readMergeLeftovers } from './task-close-losses';
 import {
   consumePendingRunScript,
   forgetRunShells,
@@ -230,6 +236,7 @@ import { getCoordinatorChildren } from './sidebar-order';
 import { recordMergedLines, recordTaskMerged } from './completion';
 import { isAgentIdle, markAgentSpawned, rescheduleTaskStatusPolling } from './taskStatus';
 import { saveState } from './persistence';
+import { flagProjectChatDecision, projectChatDecision } from './project-chat-decision';
 import { MAX_PROMPT_HISTORY } from '../lib/prompt-history';
 import { getProject, getProjectBranchPrefix, getProjectPath, isProjectMissing } from './projects';
 import * as worktreeSetup from './worktree-setup';
@@ -714,6 +721,65 @@ describe('MCP_TaskCreated IPC handler', () => {
     const agent = mockAgents['agent-sub-1'] as { def: { skip_permissions_args: string[] } };
     expect(agent.def.skip_permissions_args).toEqual([]);
   });
+
+  describe('with a custom agent', () => {
+    const aider = {
+      id: 'custom-aider',
+      name: 'Aider',
+      description: '',
+      command: 'aider',
+      args: ['--yes-always', '--model', 'x'],
+      resume_args: ['--restore-chat-history', '--yes-always'],
+      skip_permissions_args: ['--yes-always'],
+    };
+    const event = {
+      ...baseEvent,
+      agentCommand: 'aider',
+      agentArgs: ['--model', 'x'],
+      agentSkipArgs: ['--yes-always'],
+    };
+    const createdDef = () => (mockAgents['agent-sub-1'] as { def: typeof aider }).def;
+    const setAvailableAgents = (agents: unknown[]) => {
+      expectDefined(core.harness, 'mock store harness').store.availableAgents = agents;
+    };
+    afterEach(() => setAvailableAgents([]));
+
+    it('strips its skip flag from the resume args when permissions do not propagate', () => {
+      setAvailableAgents([aider]);
+      taskCreatedHandler({ ...event, skipPermissions: false });
+      expect(createdDef().args).toEqual(['--model', 'x']);
+      expect(createdDef().resume_args).toEqual(['--restore-chat-history']);
+    });
+
+    it("strips a built-in agent's bypass flag from the resume args too", () => {
+      setAvailableAgents([
+        {
+          ...aider,
+          command: 'claude',
+          resume_args: ['--continue', '--dangerously-skip-permissions'],
+        },
+      ]);
+      taskCreatedHandler({ ...baseEvent, agentCommand: 'claude', skipPermissions: false });
+      expect(createdDef().resume_args).toEqual(['--continue']);
+    });
+
+    it('keeps the resume args when permissions propagate', () => {
+      setAvailableAgents([aider]);
+      taskCreatedHandler({ ...event, skipPermissions: true });
+      expect(createdDef().resume_args).toEqual(aider.resume_args);
+    });
+
+    it('keeps its skip args on a definition synthesised for an unknown agent', () => {
+      taskCreatedHandler({ ...event, skipPermissions: true });
+      expect(createdDef().skip_permissions_args).toEqual(['--yes-always']);
+    });
+
+    it('tells apart two agents with the same command by their skip args', () => {
+      setAvailableAgents([{ ...aider, id: 'custom-other', skip_permissions_args: [] }, aider]);
+      taskCreatedHandler({ ...event, skipPermissions: false });
+      expect(createdDef().id).toBe('custom-aider');
+    });
+  });
 });
 
 describe('task automation activity lease', () => {
@@ -942,6 +1008,25 @@ describe('collapseTask and reopen', () => {
     expect(mockTasks['sub-task-1'].savedAgentIds).toBeUndefined();
     // Replace rather than reattach: the killed process may not have exited yet.
     expect(mockAgents['agent-1']).toMatchObject({ resumed: true, attachExisting: false });
+  });
+
+  it('moves sidebar focus to the current task when the focused one closes', () => {
+    const state = expectDefined(core.harness, 'mock store harness').state() as unknown as Record<
+      string,
+      unknown
+    >;
+    mockTasks['task-1'] = { id: 'task-1', agentIds: [], shellAgentIds: [] };
+    mockTasks['task-2'] = { id: 'task-2', agentIds: [], shellAgentIds: [] };
+    mockTaskOrder.push('task-1', 'task-2');
+    Object.assign(state, {
+      activeTaskId: 'task-2',
+      sidebarFocusedTaskId: 'task-2',
+      taskGitStatus: {},
+    });
+
+    forgetTask('task-2', []);
+
+    expect(state.sidebarFocusedTaskId).toBe('task-1');
   });
 
   it('moves sidebar focus to the coordinator when it archives the focused child', async () => {
@@ -1314,6 +1399,28 @@ describe('MCP startup status transitions', () => {
     expect(mockTasks['coord-1'].mcpLaunchArgs).toEqual(['--mcp-config', '/tmp/coord.json']);
   });
 
+  it("sends the coordinator agent's own skip args to the main process", async () => {
+    mockTasks['coord-1'] = {
+      agentIds: ['agent-coord'],
+      shellAgentIds: [],
+      coordinatorMode: true,
+      projectId: 'proj-1',
+      gitIsolation: 'worktree',
+      worktreePath: '/repo/.worktrees/coord',
+    };
+    mockAgents['agent-coord'] = {
+      def: { command: 'aider', args: [], skip_permissions_args: ['--yes-always'] },
+    };
+    mockInvoke.mockResolvedValueOnce({ mcpLaunchArgs: [] });
+
+    await retryTaskMcpStartup('coord-1');
+
+    expect(mockInvoke).toHaveBeenCalledWith(
+      IPC.StartMCPServer,
+      expect.objectContaining({ agentSkipArgs: ['--yes-always'] }),
+    );
+  });
+
   it('allows Claude Docker coordinator MCP startup with no launch args', async () => {
     mockTasks['coord-1'] = {
       agentIds: ['agent-coord'],
@@ -1681,6 +1788,17 @@ describe('createTask worktree setup', () => {
     mockInvoke.mockResolvedValue(undefined);
     const id = await create('direct');
     expect(mockTasks[id].shellAgentIds).toEqual([]);
+  });
+
+  it('lets its caller record the task before both are saved', async () => {
+    vi.mocked(getProject).mockReturnValue({ id: 'proj-1', path: '/repo' } as never);
+    const onAdded = vi.fn((taskId: string) => {
+      expect(mockTasks[taskId]).toBeDefined();
+      expect(saveState).not.toHaveBeenCalled();
+    });
+    await create('worktree', { onAdded });
+    expect(onAdded).toHaveBeenCalledExactlyOnceWith('task-s');
+    expect(saveState).toHaveBeenCalled();
   });
 
   it('sends copied entries separately from symlinks', async () => {
@@ -2063,6 +2181,30 @@ describe('sendPrompt', () => {
     await manual;
     expect(writePayloads()).toEqual(['\x1b[I', 'Manual prompt', '\r']);
     vi.useRealTimers();
+  });
+
+  it('clears the decision Project chat flagged when it is sent a message', async () => {
+    const chat = 'kanban-agent-p1';
+    mockTasks = { [chat]: { agentIds: ['agent-1'], shellAgentIds: [], lastPrompt: '' } };
+    mockAgents['agent-1'] = { id: 'agent-1', taskId: chat, status: 'running' };
+    flagProjectChatDecision(chat, { question: 'API first?' });
+    await sendPrompt(chat, 'agent-1', 'API first');
+    expect(projectChatDecision(chat)).toBeUndefined();
+  });
+
+  it('keeps the decision Project chat flagged when the message fails to reach it', async () => {
+    const chat = 'kanban-agent-p1';
+    mockTasks = { [chat]: { agentIds: ['agent-1'], shellAgentIds: [], lastPrompt: '' } };
+    mockAgents['agent-1'] = { id: 'agent-1', taskId: chat, status: 'running' };
+    flagProjectChatDecision(chat, { question: 'API first?' });
+    await expect(
+      sendPrompt(chat, 'agent-1', 'API first', {
+        assertDocumentTarget: () => {
+          throw new Error('target moved');
+        },
+      }),
+    ).rejects.toThrow('target moved');
+    expect(projectChatDecision(chat)?.question).toBe('API first?');
   });
 
   it('wraps prompt text in bracketed paste when the agent enabled it', async () => {
@@ -2926,7 +3068,73 @@ describe('Super Productivity completion wiring', () => {
     );
     expect(showNotification).toHaveBeenCalledWith(
       'Merged “Add forecast” into main · +10 −2. Changes kept.',
-      { durationMs: 10_000 },
+      { tone: 'error', durationMs: 10_000 },
+    );
+  });
+
+  it('deletes no worktree with work the user was not shown', async () => {
+    const [files, web] = [
+      'The worktree has 1 uncommitted changed file (a.ts).',
+      'The repository web in this worktree has 2 stashes.',
+    ];
+    const finds = (...left: string[]) => vi.mocked(readMergeLeftovers).mockResolvedValue(left);
+    onTestFinished(() => void finds());
+    mockTasks['task-1'] = { ...worktreeTask(), name: 'Add forecast' };
+    const merged = { main_branch: 'main', lines_added: 10, lines_removed: 2 };
+    mockInvoke.mockImplementation((channel: string) =>
+      Promise.resolve(channel === IPC.MergeTask ? merged : undefined),
+    );
+    finds(files, web);
+    expect(await mergeTask('task-1', { cleanup: true })).toEqual([files, web]);
+    expect(mockInvoke).toHaveBeenCalledWith(
+      IPC.MergeTask,
+      expect.objectContaining({ cleanup: false }),
+    );
+    expect(mockTasks['task-1'].closingStatus).toBeUndefined();
+    expect(showNotification).toHaveBeenCalledWith(
+      `Merged “Add forecast” into main · +10 −2. The task stays open. ${files} ${web}`,
+      { tone: 'success', durationMs: 10_000 },
+    );
+
+    // One of them turned up after the dialog had read the worktree.
+    expect(await mergeTask('task-1', { cleanup: true, shownLeftovers: [web] })).toEqual([files]);
+    expect(mockInvoke).not.toHaveBeenCalledWith(
+      IPC.MergeTask,
+      expect.objectContaining({ cleanup: true }),
+    );
+    const shownLeftovers = [web, files];
+    expect(await mergeTask('task-1', { cleanup: true, shownLeftovers })).toEqual([]);
+    expect(mockInvoke).toHaveBeenCalledWith(
+      IPC.MergeTask,
+      expect.objectContaining({ cleanup: true }),
+    );
+  });
+
+  it('merges no task that closed while its worktree was read', async () => {
+    mockTasks['task-1'] = worktreeTask();
+    vi.mocked(readMergeLeftovers).mockImplementationOnce(async () => {
+      delete mockTasks['task-1'];
+      return [];
+    });
+    await expect(mergeTask('task-1', { cleanup: true })).rejects.toThrow('Task no longer exists');
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.MergeTask, expect.anything());
+  });
+
+  it('says all there is to know after a merge in one notice', async () => {
+    const left = 'The worktree has uncommitted changes.';
+    vi.mocked(readMergeLeftovers).mockResolvedValueOnce([left]);
+    mockTasks['task-1'] = { ...worktreeTask(), name: 'Add forecast' };
+    mockInvoke.mockResolvedValue({
+      main_branch: 'main',
+      lines_added: 10,
+      lines_removed: 2,
+      warning: 'Changes kept.',
+    });
+    await mergeTask('task-1', { cleanup: true, note: 'Close by hand: #12.' });
+    expect(showNotification).toHaveBeenCalledOnce();
+    expect(showNotification).toHaveBeenCalledWith(
+      `Merged “Add forecast” into main · +10 −2. Close by hand: #12. The task stays open. ${left} Changes kept.`,
+      { tone: 'error', durationMs: 10_000 },
     );
   });
 
@@ -2946,9 +3154,11 @@ describe('Super Productivity completion wiring', () => {
       headSha: 'abc1234def5678',
       requestedAt: 1,
     };
-    mockTasks['task-1'] = { ...worktreeTask(), finishRequest };
+    mockTasks['task-1'] = { ...worktreeTask(), finishRequest, finishedTurn: { at: 5 } };
     await mergeTask('task-1', { cleanup: false });
     expect(mockTasks['task-1'].finishRequest).toBeUndefined();
+    // Nor does Project chat go on listing it as finished.
+    expect(mockTasks['task-1'].finishedTurn).toMatchObject({ hidden: true });
   });
 
   it('closeTask fires on removal but never arms by itself (project removal relies on this)', async () => {
@@ -3430,6 +3640,16 @@ describe('mergeTask / pushTask preconditions', () => {
     mockInvoke.mockRejectedValueOnce(new Error('rejected'));
     await expect(pushTask('task-1', channel)).rejects.toThrow('rejected');
     expect(mockRefreshBranchFacts).not.toHaveBeenCalled();
+  });
+});
+
+describe('keepTaskAfterMerge', () => {
+  it('marks the task, and only one that is still there', () => {
+    const task = { agentIds: [], shellAgentIds: [] };
+    mockTasks = { 'task-1': task };
+    keepTaskAfterMerge('task-1');
+    keepTaskAfterMerge('task-2');
+    expect(mockTasks).toEqual({ 'task-1': { ...task, keptAfterMerge: true } });
   });
 });
 

@@ -281,13 +281,14 @@
 /* Code sits a step below the panel while bubbles sit a step above, so the two
    never read as the same surface. Lightness is shifted rather than mixed with
    black so light looks get a soft grey, not a dark slab; the floor keeps it
-   visible on a pure black panel (midnight). Gated because an unsupported value
-   containing var() computes to no background at all on older phone browsers
-   instead of falling back to the shared code-block rule. */
-@supports (color: oklch(from red l c h)) {
+   visible on a pure black panel (midnight). Not oklch: Chrome takes the hue of a
+   colour this dark for missing, which turns the block red. Gated because an
+   unsupported value containing var() computes to no background at all on older
+   phone browsers instead of falling back to the shared code-block rule. */
+@supports (color: oklab(from red l a b)) {
   .chat-ui .chat-markdown.plan-markdown pre {
-    background: oklch(
-      from var(--chat-bg, var(--task-panel-bg, var(--bg-elevated))) max(l - 0.04, 0.12) c h
+    background: oklab(
+      from var(--chat-bg, var(--task-panel-bg, var(--bg-elevated))) max(l - 0.04, 0.12) a b
     );
   }
 }
@@ -324,8 +325,9 @@
   color: var(--fg);
 }
 .chat-transcript a:focus-visible,
-.chat-ui button:focus-visible,
-.chat-ui summary:focus-visible,
+.chat-ui button:where(:not(.chat-cards *)):focus-visible,
+.chat-ui .chat-linked-image:focus-visible,
+.chat-ui summary:where(:not(.chat-cards *)):focus-visible,
 .chat-ui input:focus-visible,
 .chat-ui select:focus-visible {
   outline: 2px solid var(--border-focus);
@@ -431,10 +433,17 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--link);
   font-family: var(--font-mono);
   text-align: left;
   overflow-wrap: anywhere;
+}
+.chat-diff-header button.chat-diff-path {
+  /* Room around the name for the hover fill; the margin keeps the name in its place. */
+  margin: -2px 0 -2px -4px;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  /* Some text colour in it: the header's tint takes contrast from this small text. */
+  color: color-mix(in srgb, var(--link) 85%, var(--fg));
   cursor: pointer;
 }
 .chat-diff-header button:not(.chat-diff-path),
@@ -455,11 +464,14 @@
   font-family: var(--font-mono);
   font-size: 11px;
 }
-.chat-diff-added {
-  color: var(--success);
+/* Some text colour in the small text of a diff: tinted lines take contrast from it. */
+.chat-diff-added,
+.chat-diff-line[data-kind='add'] .chat-diff-text::before {
+  color: color-mix(in srgb, var(--success) 70%, var(--fg));
 }
-.chat-diff-removed {
-  color: var(--error);
+.chat-diff-removed,
+.chat-diff-line[data-kind='del'] .chat-diff-text::before {
+  color: color-mix(in srgb, var(--error) 70%, var(--fg));
 }
 .chat-tool .chat-diff-body,
 .chat-request .chat-diff-body {
@@ -489,8 +501,7 @@
   width: 5ch;
   padding-right: 1ch;
   text-align: right;
-  color: var(--fg-muted);
-  opacity: 0.7;
+  color: color-mix(in srgb, var(--fg-subtle) 70%, var(--fg));
   user-select: none;
 }
 .chat-diff-text {
@@ -504,11 +515,9 @@
 }
 .chat-diff-line[data-kind='add'] .chat-diff-text::before {
   content: '+';
-  color: var(--success);
 }
 .chat-diff-line[data-kind='del'] .chat-diff-text::before {
   content: '−';
-  color: var(--error);
 }
 .chat-tool summary .chat-diff-stat {
   margin-left: auto;
@@ -619,6 +628,14 @@
   border-color: var(--chat-accent);
   background: color-mix(in srgb, var(--chat-accent) 18%, var(--chat-surface-strong));
 }
+/* Options that can only be read: boxes would look like buttons. */
+.chat-option-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.chat-option-list > li + li {
+  margin-top: 6px;
+}
 .chat-option-description {
   display: block;
   color: var(--fg-muted);
@@ -642,7 +659,19 @@
 .chat-request:focus-within .chat-request-hint {
   visibility: visible;
 }
-.chat-ui button:disabled {
+/* An approval's hint is about its default choice or its note. With the focus on the file,
+   the diff or another button, Enter does that instead. */
+.chat-request:has(.chat-request-default):not(:has(:is(.chat-request-default, input):focus))
+  .chat-request-hint {
+  visibility: hidden;
+}
+/* No keys to press on a touch-only screen, so the line needs no space there either. */
+@media (hover: none) and (pointer: coarse) {
+  .chat-request-hint {
+    display: none;
+  }
+}
+.chat-ui button:where(:not(.chat-cards *)):disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -657,7 +686,7 @@
   width: 100%;
   max-width: 768px;
   margin: 0 auto;
-  padding: 8px 12px 12px;
+  padding: 2px 12px 12px;
 }
 .chat-composer {
   display: flex;
@@ -812,7 +841,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 6px 20px #0006;
+  box-shadow: var(--shadow-menu);
 }
 .chat-composer-settings option {
   padding: 5px 8px;
@@ -840,6 +869,13 @@
   margin-left: 8px;
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* Browsers keep a closed fold's body laid out on demand. A selection that crosses closed
+   folds then lays out and walks all their hidden output on every mouse move, which froze
+   the window; a body that is not rendered at all costs nothing. */
+.chat-transcript details:not([open])::details-content {
+  display: none;
 }
 
 /* Keep completed turns mounted: search, selections, and disclosure state belong
@@ -881,7 +917,7 @@
   font-size: 11px;
   font-weight: 600;
 }
-.chat-ui button {
+.chat-ui button:where(:not(.chat-cards *)) {
   font: inherit;
 }
 .chat-toolbar,
@@ -919,7 +955,7 @@
   justify-content: center;
   gap: 6px;
 }
-.chat-ui button:enabled:hover {
+.chat-ui button:where(:not(.chat-cards *)):enabled:hover {
   background-color: var(--chat-surface-strong);
   color: var(--fg);
 }
@@ -947,7 +983,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--chat-border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px #0003;
+  box-shadow: var(--shadow-menu);
 }
 .chat-search-results {
   max-height: 35cqh;
@@ -1065,13 +1101,17 @@
   gap: 8px;
   padding: 4px 10px;
 }
-.chat-file button:first-child {
+.chat-file-path {
   min-width: 0;
-  overflow-wrap: anywhere;
+  padding: 4px 7px;
+  font-size: 11px;
   text-align: left;
+  overflow-wrap: anywhere;
+}
+.chat-file button.chat-file-path {
   color: var(--link);
 }
-.chat-file button:last-child {
+.chat-file button:not(.chat-file-path) {
   flex-shrink: 0;
 }
 .chat-plan {
@@ -1106,7 +1146,7 @@
 .chat-plan-count {
   font-variant-numeric: tabular-nums;
 }
-.chat-plan ol {
+.chat-plan :is(ol, ul) {
   max-height: 22cqh;
   overflow-y: auto;
   list-style: none;
@@ -1120,11 +1160,27 @@
   overflow-wrap: anywhere;
   padding: 3px 0;
 }
+/* Wide enough for the longest kind ("Workflow:") that heads each background task. */
+.chat-background li {
+  grid-template-columns: 5em minmax(0, 1fr);
+}
+.chat-background-kind {
+  color: var(--fg-muted);
+}
 .chat-plan li[data-status='completed'] {
   color: var(--fg-muted);
 }
 .chat-plan li[data-status='in_progress'] {
   color: var(--chat-accent);
+}
+/* Lines up with the prompt box below. */
+.chat-status {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 768px;
+  margin: 0 auto;
+  padding: 10px 16px 4px;
 }
 .chat-progress {
   display: flex;
@@ -1133,13 +1189,12 @@
   /* Reserve the row between turns so the transcript and composer stay put. */
   min-height: 22px;
   box-sizing: border-box;
-  margin: 2px 4px 6px;
   color: var(--fg-muted);
   font-size: 12px;
 }
 .chat-progress:has(.inline-spinner) {
   width: fit-content;
-  max-width: calc(100% - 8px);
+  max-width: 100%;
   padding: 0 8px;
   border: 1px solid var(--chat-border);
   border-radius: 999px;
@@ -1337,6 +1392,38 @@
 .chat-image {
   margin: 6px;
 }
+/* Image files an answer links to. The size is fixed before an image loads, so the
+   log does not jump. */
+.chat-linked-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.chat-linked-image {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  /* Two fit side by side in a task column of the default width. */
+  width: 176px;
+  max-width: 100%;
+  height: 124px;
+  overflow: hidden;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--radius-md);
+  color: var(--fg-muted);
+  font-size: 12px;
+  text-decoration: none;
+  cursor: zoom-in;
+}
+.chat-linked-image:hover {
+  border-color: var(--fg-muted);
+}
+.chat-linked-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 122px;
+}
 .chat-mention-status {
   margin: 0 0 8px;
   padding: 4px 6px;
@@ -1424,6 +1511,9 @@
   .chat-composer-dock {
     padding-inline: 6px;
   }
+  .chat-status {
+    padding-inline: 10px;
+  }
   .chat-toolbar {
     padding-inline: 8px;
   }
@@ -1444,17 +1534,56 @@
 .chat-empty p {
   margin-top: 8px;
 }
+.chat-empty-action {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-top: 20px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.chat-empty-action button {
+  padding: 6px 12px;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font-weight: 600;
+  cursor: pointer;
+}
+/* The conversation and, under it, the status row and the host's cards: they take their room from the
+   conversation alone, so the prompt box below stays where it is. */
+.chat-log {
+  flex: 1;
+  min-height: 0;
+  /* A request that needs the whole chat leaves no room for the status row either. */
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+/* The cards look as they do outside the chat: its rules for every button leave them out. */
+.chat-cards {
+  /* However many cards wait, part of the conversation stays in sight. */
+  max-height: calc((100% - 36px) * 0.75); /* 36px: the status row */
+  overflow-y: auto;
+  /* Half of the pane, as beside a terminal; a percentage here is a share of the cards. */
+  --card-section-cap: 50cqh;
+}
 .chat-scroll-container {
   position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
 }
+/* Opaque, in the chat's own colour: as a resolved request card leaves the dock, the
+   log grows into its place, and Android Chromium can leave the card's pixels
+   unrepainted beneath a transparent scroller, so the new rows draw over them. */
 .chat-scroll {
   flex: 1;
   min-width: 0;
   overflow: auto;
   overflow-anchor: none;
+  background: var(--chat-bg, var(--task-panel-bg, var(--bg-elevated)));
 }
 .chat-jump {
   position: absolute;
@@ -1466,7 +1595,7 @@
   color: var(--fg);
   border: 1px solid var(--chat-border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 2px 8px #0003;
+  box-shadow: var(--shadow-float, 0 2px 8px #0003);
   cursor: pointer;
   font-size: 12px;
 }

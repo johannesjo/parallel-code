@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -52,17 +52,22 @@ vi.mock('./plans.js', async (original) => ({
   startPlanWatcher: vi.fn(),
 }));
 
+let workDir: string;
+beforeAll(() => {
+  workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'register-canvas-'));
+});
+afterAll(() => fs.rmSync(workDir, { recursive: true, force: true }));
+
 afterEach(async () => {
   await handlers.get(IPC.StopRemoteServer)?.(undefined, {});
   handlers.clear();
   vi.clearAllMocks();
   getAgentMeta.mockReturnValue(null);
   vi.restoreAllMocks();
-  for (const agent of ['startup-test-agent', 'cleanup-test-agent'])
+  for (const agent of ['startup-test-agent', 'cleanup-test-agent', 'docker-test-agent'])
     fs.rmSync(path.join(os.tmpdir(), `parallel-code-canvas-${agent}.json`), { force: true });
-  // Docker sessions write into the task mount, which is the temp directory here.
-  for (const file of ['parallel-code-canvas-docker-test-agent.json', 'canvas-mcp-server.cjs'])
-    fs.rmSync(path.join(os.tmpdir(), '.parallel-code', file), { force: true });
+  // Docker sessions write into the task mount.
+  fs.rmSync(path.join(workDir, '.parallel-code'), { recursive: true, force: true });
 });
 
 /** Source-mode tests lack the packaged bundle that Docker sessions copy into the worktree. */
@@ -107,7 +112,7 @@ it('gives chat a separate canvas token and config and removes both on close', as
       command: 'claude',
       taskId: 'task',
       agentId: 'terminal-agent',
-      cwd: os.tmpdir(),
+      cwd: workDir,
       channelId: '12345678-1234-4234-8234-123456789012',
     });
     expect(result).toEqual({ canvasTools: true });
@@ -161,7 +166,7 @@ it.each(['transport', 'configuration'])(
       agentId: 'agent',
       cols: 80,
       rows: 24,
-      cwd: os.tmpdir(),
+      cwd: workDir,
       canvasMcp: true,
       env: { KEEP: 'value' },
     };
@@ -186,7 +191,7 @@ it('ignores Docker mounts chosen by the renderer', async () => {
     agentId: 'agent',
     cols: 80,
     rows: 24,
-    cwd: os.tmpdir(),
+    cwd: workDir,
     dockerMode: true,
     dockerReadOnlyMounts: ['/home'],
   });
@@ -214,7 +219,7 @@ it.each([
       agentId: 'agent',
       cols: 80,
       rows: 24,
-      cwd: os.tmpdir(),
+      cwd: workDir,
     };
     await handlers.get(IPC.SpawnAgent)?.(undefined, args);
     expect(start).not.toHaveBeenCalled();
@@ -250,7 +255,7 @@ it('starts an ordinary Codex terminal with canvas MCP when the development port 
       agentId: 'startup-test-agent',
       cols: 80,
       rows: 24,
-      cwd: os.tmpdir(),
+      cwd: workDir,
       canvasMcp: true,
       attachExisting: true,
       onOutput: { __CHANNEL_ID__: 'test-output' },
@@ -336,7 +341,7 @@ it.each([IPC.KillAgent, IPC.KillAllAgents])(
       agentId: 'agent',
       cols: 80,
       rows: 24,
-      cwd: os.tmpdir(),
+      cwd: workDir,
       canvasMcp: true,
     });
     const rejected = expect(result).rejects.toThrow('startup was cancelled');
@@ -369,7 +374,7 @@ it('preserves the configured capability when reattaching, without reconfiguring 
     agentId: 'agent',
     cols: 80,
     rows: 24,
-    cwd: os.tmpdir(),
+    cwd: workDir,
     canvasMcp: true,
     attachExisting: true,
   };
@@ -406,7 +411,7 @@ it('deletes the credential file when the agent exits', async () => {
     agentId: 'cleanup-test-agent',
     cols: 80,
     rows: 24,
-    cwd: os.tmpdir(),
+    cwd: workDir,
     canvasMcp: true,
   });
   const configPath = path.join(os.tmpdir(), 'parallel-code-canvas-cleanup-test-agent.json');
@@ -451,7 +456,7 @@ it('refuses to narrow the bind while Docker agents on macOS use the canvas', asy
       agentId: 'docker-test-agent',
       cols: 80,
       rows: 24,
-      cwd: os.tmpdir(),
+      cwd: workDir,
       canvasMcp: true,
       dockerMode: true,
     });
@@ -497,7 +502,7 @@ it('ends phone access but keeps the canvas transport on loopback while agents us
     agentId: 'startup-test-agent',
     cols: 80,
     rows: 24,
-    cwd: os.tmpdir(),
+    cwd: workDir,
     canvasMcp: true,
   });
   expect(await handlers.get(IPC.StopRemoteServer)?.(undefined, {})).toEqual({ stopped: true });
@@ -507,6 +512,7 @@ it('ends phone access but keeps the canvas transport on loopback while agents us
   expect(await handlers.get(IPC.GetRemoteStatus)?.(undefined, {})).toEqual({
     enabled: false,
     connectedClients: 0,
+    pairedPhones: [],
   });
   server.hasCanvasAgents = () => false;
 });
@@ -533,6 +539,8 @@ function mockServer(overrides: { platform?: string } = {}) {
     enableRememberedDevices: vi.fn(),
     forgetRememberedDevices: vi.fn(),
     connectedClients: () => 0,
+    shownAgentIds: () => [],
+    listPairedDevices: () => [],
     rebind: vi.fn(async (host: string) => {
       server.bindHost = host;
     }),
@@ -549,7 +557,7 @@ const canvasSpawn = (agentId: string, extra: Record<string, unknown> = {}) => ({
   agentId,
   cols: 80,
   rows: 24,
-  cwd: os.tmpdir(),
+  cwd: workDir,
   canvasMcp: true,
   ...extra,
 });
@@ -738,6 +746,31 @@ it('passes the tasks the desktop reports as suspended on to the phone server', a
   // Each report replaces the last, so a resumed task drops out.
   await report({ waiting: { suspended: false } });
   expect(suspended()).toEqual([]);
+});
+
+it('tells phones how many messages wait for Project chat and why', async () => {
+  vi.spyOn(fs, 'accessSync').mockImplementationOnce(() => {});
+  registerAllHandlers(testWindow());
+  const start = vi.spyOn(remote, 'startRemoteServer');
+  start.mockResolvedValueOnce(asHandle(mockServer({ platform: 'darwin' })));
+  await handlers.get(IPC.StartRemoteServer)?.(undefined, {});
+  const report = async (context: Record<string, unknown>) => {
+    await handlers.get(IPC.Remote_UpdateTaskStatus)?.(undefined, {
+      statuses: {},
+      contexts: { 'kanban-agent-p1': context },
+    });
+    const described = start.mock.calls[0][0].getTaskContext?.('kanban-agent-p1');
+    return { waiting: described?.waiting, waitReason: described?.waitReason };
+  };
+
+  expect(await report({ waiting: 2, waitReason: 'Project chat is working.' })).toEqual({
+    waiting: 2,
+    waitReason: 'Project chat is working.',
+  });
+  expect((await report({ waiting: 1, waitReason: 'x'.repeat(500) })).waitReason).toHaveLength(200);
+  expect(await report({ waiting: 1, waitReason: 7 })).toEqual({ waiting: 1 });
+  // Nothing waits, so there is nothing to explain.
+  expect(await report({ waiting: 0, waitReason: 'Project chat is working.' })).toEqual({});
 });
 
 const onDarwin = async (run: () => Promise<void>) => {

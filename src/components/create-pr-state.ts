@@ -1,5 +1,6 @@
 import { createEffect, createSignal, on, untrack } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
+import { GH_LOGGED_OUT_MESSAGE, saysGhLoggedOut } from '../../electron/shared/gh-login';
 import type { PrDraft } from '../../electron/shared/pr-draft';
 import type { BranchPrDetectionResult, CommitInfo, RemoteBranchState } from '../ipc/types';
 import { invoke } from '../lib/ipc';
@@ -26,7 +27,7 @@ export interface CreatePrStateProps {
 /** Why gh cannot be used at all; the dialog says so before anything is written. */
 const UNAVAILABLE = {
   missing: 'GitHub CLI (gh) was not found. Install it to create pull requests from here.',
-  auth: 'GitHub CLI is not logged in. Run "gh auth login" in a terminal, then reopen this dialog.',
+  auth: GH_LOGGED_OUT_MESSAGE,
   // Opened by the shortcut or menu; Finish itself offers no PR without an origin.
   none: 'This branch has no origin remote to open a pull request on.',
 } as const;
@@ -41,6 +42,7 @@ export function createPrState(props: CreatePrStateProps) {
   const [stage, setStage] = createSignal<'push' | 'create' | null>(null);
   const [error, setError] = createSignal('');
   const [ghUnavailable, setGhUnavailable] = createSignal('');
+  const [checkingGh, setCheckingGh] = createSignal(false);
   const unavailable = () => {
     if (props.remote === 'none') return UNAVAILABLE.none;
     // gh would refuse it only after the push; Finish says "Nothing to merge" too.
@@ -79,7 +81,9 @@ export function createPrState(props: CreatePrStateProps) {
         if (!open) return drafting.stop();
         // A create still running from the last visit keeps its fields.
         if (untrack(stage)) return;
-        reset();
+        // So does one that was left to log in; whether that worked is checked anew.
+        if (untrack(ghUnavailable)) setGhUnavailable('');
+        else reset();
         drafting.applyPending();
         preflight(props.task);
         void loadTemplate(props.task.worktreePath);
@@ -109,19 +113,22 @@ export function createPrState(props: CreatePrStateProps) {
 
   /** Learns before anything is written whether gh works and the branch already has a PR. */
   function preflight(task: Task): void {
+    setCheckingGh(true);
     invoke<BranchPrDetectionResult>(IPC.DetectPrForBranch, {
       worktreePath: task.worktreePath,
       branchName: task.branchName,
       ...(task.baseBranch ? { baseBranch: task.baseBranch } : {}),
     })
       .then((result) => {
-        if (result.unavailable) setGhUnavailable(UNAVAILABLE[result.unavailable]);
-        else setExistingUrl(result.url);
+        setGhUnavailable(result.unavailable ? UNAVAILABLE[result.unavailable] : '');
+        if (!result.unavailable) setExistingUrl(result.url);
       })
       // Creating reports gh's own error; the preflight only saves a wasted draft.
-      .catch((err: unknown) =>
-        logWarn('github', 'PR preflight failed', { error: errMessage(err) }),
-      );
+      .catch((err: unknown) => {
+        setGhUnavailable('');
+        logWarn('github', 'PR preflight failed', { error: errMessage(err) });
+      })
+      .finally(() => setCheckingGh(false));
   }
 
   function editTitle(value: string): void {
@@ -160,7 +167,10 @@ export function createPrState(props: CreatePrStateProps) {
       });
       props.onCreated({ ...pr, draft: isDraft });
     } catch (err) {
-      setError(errMessage(err));
+      const reason = errMessage(err);
+      // An expired login shows only now; said where the way to log in is.
+      if (saysGhLoggedOut(reason)) setGhUnavailable(GH_LOGGED_OUT_MESSAGE);
+      else setError(reason);
     } finally {
       setStage(null);
     }
@@ -174,7 +184,12 @@ export function createPrState(props: CreatePrStateProps) {
     props.onCreated({ url, existed: true, draft: false });
   }
 
+  /** Whether closing would lose text. What is being created, or waits for a login, is kept. */
+  const holdsText = () =>
+    !stage() && !ghUnavailable() && (titleEdited() || body() !== (template ?? ''));
+
   return {
+    holdsText,
     title,
     editTitle,
     body,
@@ -185,6 +200,10 @@ export function createPrState(props: CreatePrStateProps) {
     stage,
     error,
     unavailable,
+    checkingGh,
+    checkGh: () => {
+      if (!checkingGh()) preflight(props.task);
+    },
     existingUrl,
     needsPush,
     submit,

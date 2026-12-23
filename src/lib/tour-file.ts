@@ -33,7 +33,7 @@ const TOUR_FILE_VERSION = 1;
  */
 export type TourFileKind = UnderstandingTourKind | 'thinking';
 
-const KINDS: readonly TourFileKind[] = ['plan', 'file', 'document', 'agent', 'area', 'thinking'];
+const KINDS: readonly TourFileKind[] = ['plan', 'file', 'document', 'agent', 'thinking'];
 const WARNED = new Set<TourTone>(['risk', 'uncertainty']);
 const META_PREFIX = '<!-- tour-card ';
 const SOURCE_PREFIX = '> Source: “';

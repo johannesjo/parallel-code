@@ -145,8 +145,13 @@ describe('startFreshProjectChat', () => {
     expect(mocks.save).toHaveBeenCalled();
   });
 
-  it('lists its proposals still waiting in the brief, not the ones answered', () => {
-    const proposal = (id: string, status: 'pending' | 'dismissed', title: string) => ({
+  it('lists what it asked for that has not started in the brief, not what was answered', () => {
+    const proposal = (
+      id: string,
+      status: 'pending' | 'dismissed',
+      title: string,
+      queuedAt?: number,
+    ) => ({
       id,
       title,
       tldr: '',
@@ -154,18 +159,47 @@ describe('startFreshProjectChat', () => {
       createdAt: 1,
       status,
       requestId: `r-${id}`,
+      ...(queuedAt !== undefined && { queuedAt }),
     });
     setup({
       taskSuggestions: [
         proposal('suggestion_00000001', 'pending', 'Fix auth'),
         proposal('suggestion_00000002', 'dismissed', 'Drop the cache'),
+        proposal('suggestion_00000003', 'pending', 'Signup form', 9),
+        proposal('suggestion_00000004', 'pending', 'Retry logic', 5),
       ],
     });
     expect(startFreshProjectChat('proj')).toBeNull();
     const brief = store.tasks[CHAT]?.initialPrompt ?? '';
-    expect(brief).toContain('Do not propose them again');
-    expect(brief).toContain('- “Fix auth”.');
+    const [proposed, queued] = brief.split('Tasks that wait in line');
+    expect(proposed).toContain('Do not propose them again');
+    expect(proposed).toContain('- “Fix auth”.');
+    expect(queued).toContain('- “Retry logic”.\n- “Signup form”.');
+    expect(queued).not.toContain('Fix auth');
     expect(brief).not.toContain('Drop the cache');
+  });
+
+  it('lists the schedules it proposed that still wait in the brief, not the user’s own', () => {
+    const schedule = (id: string, name: string, proposed: boolean) => ({
+      id,
+      name,
+      preset: { kind: 'daily', time: '09:00' } as const,
+      prompt: 'Look at new issues.',
+      agentId: 'claude',
+      skipPermissions: false,
+      closeIfUnchanged: false,
+      enabled: !proposed,
+      activeSince: '2026-12-08T10:00:00.000Z',
+      ...(proposed && { proposed: true as const }),
+    });
+    setStore('projects', 0, 'schedules', [
+      schedule('sched_00000001', 'Triage', true),
+      schedule('sched_00000002', 'Release notes', false),
+    ]);
+    expect(startFreshProjectChat('proj')).toBeNull();
+    const brief = store.tasks[CHAT]?.initialPrompt ?? '';
+    expect(brief).toContain('- “Triage”, Every day at 09:00.');
+    expect(brief).not.toContain('Release notes');
   });
 
   it('puts the reports it had not seen into the brief, keeping scheduled prompts queued', () => {
@@ -199,6 +233,18 @@ describe('startFreshProjectChat', () => {
     expect(brief).toContain('“Task gone”: its agent exited.');
     expect(store.projects[0]?.projectChatReports).toBeUndefined();
     expect(store.projects[0]?.projectChatOutbox?.map((item) => item.id)).toEqual(['s1']);
+  });
+
+  it('words the carried reports by the project’s setting for answering routine questions', () => {
+    setStore('projects', 0, {
+      projectChat: { answerTaskQuestions: true },
+      projectChatReports: {
+        reports: [report('owned', 'waiting')],
+        createdAt: '2026-12-08T10:01:00.000Z',
+      },
+    });
+    startFreshProjectChat('proj');
+    expect(store.tasks[CHAT]?.initialPrompt).toContain('Never answer it yourself');
   });
 
   it('changes nothing when refused', () => {

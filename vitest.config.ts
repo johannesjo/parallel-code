@@ -1,7 +1,7 @@
 import { availableParallelism } from 'node:os';
 import { defineConfig } from 'vitest/config';
-import solidPlugin from 'vite-plugin-solid';
 import { vizPagePlugin } from './electron/vite.viz-page.ts';
+import { solidPlugin } from './vite.solid.ts';
 
 /**
  * Worker cap for both test configs. Vitest's default, one worker per core minus

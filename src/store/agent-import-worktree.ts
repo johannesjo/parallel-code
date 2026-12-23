@@ -2,9 +2,11 @@
 // which worktrees are already tasks. Mirrors the Import Worktrees dialog with
 // the creator's project and agent and the dialog's default session choice.
 
+import { withoutBypassArgs } from '../lib/agent-handoff';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { store } from './core';
+import { newTaskAgentDef } from './project-chat-models';
 import { getProjectPath } from './projects';
 import { listWorktreeSessions } from './sessions';
 import { createImportedTask } from './tasks';
@@ -27,7 +29,7 @@ export async function importWorktreeForAgent(
   if (creator.dockerMode) throw new Error('A task in a Docker sandbox cannot import worktrees');
   const projectRoot = getProjectPath(creator.projectId);
   if (!projectRoot) throw new Error('Project not found');
-  const agentDef = creator.agentIds[0] ? store.agents[creator.agentIds[0]]?.def : undefined;
+  const agentDef = newTaskAgentDef(creator);
   if (!agentDef) throw new Error('Importing agent not found');
 
   const worktree = await findImportable(projectRoot, req.path);
@@ -40,7 +42,9 @@ export async function importWorktreeForAgent(
   const taskId = await createImportedTask({
     projectId: creator.projectId,
     worktree,
-    agentDef,
+    // Same rule as createTaskForAgent: no user starts this task, so bypass flags are
+    // handed on only when the user allowed the creator to.
+    agentDef: creator.propagateSkipPermissions === true ? agentDef : withoutBypassArgs(agentDef),
     resumeSessionId: sessionId,
     cleanupOnClose: req.cleanupOnClose,
     // The user did not ask for this task directly, so it must not take focus.

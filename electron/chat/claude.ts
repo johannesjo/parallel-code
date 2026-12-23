@@ -11,6 +11,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk';
 import type {
   AgentChatState,
+  ChatBackgroundTask,
   ChatCommand,
   ChatItem,
   ChatImage,
@@ -66,6 +67,15 @@ const record = (value: unknown): Record<string, unknown> =>
     : {};
 const string = (value: unknown): string => (typeof value === 'string' ? value : '');
 
+/**
+ * When the CLI exits, the SDK ends its error with the CLI's last stderr output, and rejects
+ * every request still in flight with that error. Once a session runs, the output can include
+ * private tool arguments; the exit code or signal before it cannot. Returns a new error
+ * without a cause, because Electron logs whatever an IPC handler throws.
+ */
+const withoutStderr = (error: unknown): Error =>
+  new Error(errMessage(error).split('. stderr: ', 1)[0]);
+
 /** Background work the lead waits on, as the terminal's hook gate counts it. Other
  *  types, such as cloud sessions, run until stopped or outlive the turn. */
 const HELD_TASK_TYPES: ReadonlySet<string> = new Set([
@@ -86,6 +96,25 @@ function heldBackgroundTasks(tasks: readonly unknown[], openEnded: ReadonlySet<s
       !openEnded.has(string(task.task_id))
     );
   }).length;
+}
+
+const BACKGROUND_KINDS: Readonly<Record<string, ChatBackgroundTask['kind']>> = {
+  local_bash: 'shell',
+  local_agent: 'agent',
+  local_workflow: 'workflow',
+};
+
+/** The listed background tasks the user sees: servers and watchers too, but not the
+ *  housekeeping Claude marks ambient. */
+function shownBackgroundTasks(tasks: readonly unknown[]): ChatBackgroundTask[] | undefined {
+  const shown = tasks.flatMap((value) => {
+    const task = record(value);
+    const id = string(task.task_id);
+    if (!id || task.ambient === true) return [];
+    const kind = BACKGROUND_KINDS[string(task.task_type)] ?? 'task';
+    return [{ id, kind, label: string(task.description) || 'Background task' }];
+  });
+  return shown.length ? shown : undefined;
 }
 
 /** Ids of the calls in a message that wait rather than work: Bash calls that start
@@ -227,7 +256,9 @@ export class ClaudeChat implements AgentChat {
   private changedItems = new Set<string>();
   /** Launch output only: before the first prompt it cannot contain tool arguments. */
   private launchDiagnostics: string[] = [];
-  private connecting = true;
+  /** Set only by a launch that succeeded: the error of a failed one can reach `read`
+   *  after `start` has settled. */
+  private launched = false;
   private contextRequest = 0;
   /** The mode passed at launch; Claude's first report of it changes nothing. */
   private launchedMode?: string;
@@ -244,12 +275,17 @@ export class ClaudeChat implements AgentChat {
   async start(): Promise<void> {
     try {
       await this.connect();
+      this.launched = true;
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      const launch = this.launchDiagnostics.join('').trim();
-      throw launch ? new Error(`${detail}\n${launch}`) : error;
+      const launch = this.launchDiagnostics.join('').split('\n');
+      const missing = launch.filter((line) => !detail.includes(line.trim()));
+      // After an exit, the SDK's message ends with the last 2048 characters of this output,
+      // secrets replaced. For a longer output, show just that end: a crash of a bundled CLI
+      // prints its source before the reason.
+      const shown = !missing.length || detail.includes('. stderr: ');
+      throw shown ? error : new Error([detail, ...missing].join('\n'));
     } finally {
-      this.connecting = false;
       this.launchDiagnostics = [];
     }
   }
@@ -341,7 +377,7 @@ export class ClaudeChat implements AgentChat {
         // Diagnostics can include private tool arguments once a session is running.
         // Keep the launch output only, and never forward the rest to the UI or log.
         stderr: (line) => {
-          if (this.connecting && this.launchDiagnostics.length < 20)
+          if (!this.launched && this.launchDiagnostics.length < 20)
             this.launchDiagnostics.push(line);
         },
       },
@@ -353,6 +389,9 @@ export class ClaudeChat implements AgentChat {
       throw new Error(this.state.error ?? 'Claude disconnected while connecting.');
     await this.loadModels();
     await this.readAppliedModel();
+    // A crash rejects that request just before `read` sees it. Let `read` go first, so
+    // that a crash this late still counts as a failed launch.
+    await new Promise((resolve) => setImmediate(resolve));
     if (this.isClosed())
       throw new Error(this.state.error ?? 'Claude disconnected while connecting.');
     this.noteUnadoptedSettingsMode(settingsMode);
@@ -375,7 +414,7 @@ export class ClaudeChat implements AgentChat {
       recordClaudeUsageReport(report);
     } catch (err) {
       // Optional: the meter keeps its last numbers, as it would with no session running.
-      logDebug('claude-chat', 'usage report unavailable', { error: errMessage(err) });
+      logDebug('claude-chat', 'usage report unavailable', { error: withoutStderr(err).message });
     }
   }
 
@@ -473,6 +512,8 @@ export class ClaudeChat implements AgentChat {
         this.state.reasoningEffort = effort;
         await this.readAppliedModel();
       }
+    } catch (error) {
+      throw withoutStderr(error);
     } finally {
       if (!this.isClosed()) {
         this.state.status = 'ready';
@@ -526,7 +567,7 @@ export class ClaudeChat implements AgentChat {
       // Older CLIs reject a request type they predate with this wording.
       if (/unsupported control request|does not handle control_request/i.test(String(error)))
         throw new Error('Update Claude Code to ask side questions.');
-      throw error;
+      throw withoutStderr(error);
     });
     if (!answer) throw new Error('Claude had no answer. Try again.');
     return answer.response;
@@ -536,7 +577,9 @@ export class ClaudeChat implements AgentChat {
     if (this.isClosed() || !this.query) throw new Error('Reconnect Chat before changing this.');
     if (this.opts.skipPermissions)
       throw new Error('This task skips permissions; turn that off to choose a mode.');
-    await this.query.setPermissionMode(mode);
+    await this.query.setPermissionMode(mode).catch((error: unknown) => {
+      throw withoutStderr(error);
+    });
     this.state.permissionMode = mode;
     // The user has now chosen for themselves what the settings could not carry over.
     this.state.permissionNote = undefined;
@@ -674,7 +717,7 @@ export class ClaudeChat implements AgentChat {
       await this.query.interrupt();
     } catch (error) {
       this.state.interrupted = false;
-      throw error;
+      throw withoutStderr(error);
     }
     this.publish();
     // The result event marks the turn finished. Keep Send disabled until it arrives.
@@ -780,7 +823,8 @@ export class ClaudeChat implements AgentChat {
       }
       if (!this.isClosed()) this.fail('Claude chat disconnected. Reopen Chat to reconnect.');
     } catch (error) {
-      if (!this.isClosed()) this.fail(error instanceof Error ? error.message : String(error));
+      if (!this.isClosed())
+        this.fail(this.launched ? withoutStderr(error).message : errMessage(error));
     } finally {
       this.query?.close();
     }
@@ -799,11 +843,17 @@ export class ClaudeChat implements AgentChat {
     });
     pending.resolve();
   }
-  /** Recounts the background tasks that keep the task busy; true when the count changed. */
+  /** Recounts and relists the background tasks; true when either changed. */
   private countBackgroundTasks(): boolean {
     const held = heldBackgroundTasks(this.backgroundList, this.openEndedTasks) || undefined;
-    if (held === this.state.backgroundTasks) return false;
+    const shown = shownBackgroundTasks(this.backgroundList);
+    if (
+      held === this.state.backgroundTasks &&
+      JSON.stringify(shown) === JSON.stringify(this.state.background)
+    )
+      return false;
     this.state.backgroundTasks = held;
+    this.state.background = shown;
     return true;
   }
   private fail(message: string): void {
@@ -812,6 +862,8 @@ export class ClaudeChat implements AgentChat {
     this.state.status = 'closed';
     // Background tasks end with the CLI process.
     this.state.backgroundTasks = undefined;
+    this.state.background = undefined;
+    this.backgroundList = [];
     this.state.error = message;
     this.pendingSend?.reject(new Error(message));
     this.pendingSend = undefined;
@@ -1094,7 +1146,7 @@ export class ClaudeChat implements AgentChat {
       if (!this.countBackgroundTasks()) return;
     } else if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
       this.backgroundList = Array.isArray(message.tasks) ? message.tasks : [];
-      // Each publish sends the whole conversation, so only a changed count is worth one.
+      // Each publish sends the whole conversation, so only a changed count or list is worth one.
       if (!this.countBackgroundTasks()) return;
     } else if (message.type === 'stream_event') {
       this.acceptSend();

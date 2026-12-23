@@ -1,6 +1,6 @@
 /**
  * Running check cards: on demand, when Finish opens, or after each turn. Values land in the task's cards like any
- * other card's; the run's state (running, its error, whether the code changed
+ * other card's; the run's state (queued, running, its error, whether the code changed
  * under it, the output tail) is transient and never saved.
  */
 
@@ -9,7 +9,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { CARD_PUBLISH_MAX_BYTES } from '../../electron/shared/card-publish';
 import { checkCardOutcome, codeChangedDuringRun } from '../lib/check-card';
 import { diffFingerprint } from '../lib/diff-excerpt';
-import { invoke } from '../lib/ipc';
+import { Channel, invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
 import type { ProjectCheck } from '../../electron/shared/checks';
 import type { CardDefinition, CheckTrigger } from '../lib/cards';
@@ -27,7 +27,10 @@ import type { Task } from './types';
 const OUTPUT_TAIL_CHARS = 4_000;
 
 interface CheckCardRun {
+  /** From the click until the result, the wait for a slot included. */
   running?: boolean;
+  /** Set while `running` until the runner reports the check got its slot. */
+  queued?: boolean;
   /** Why the last run left the previous values, shown on the card's top line. */
   error?: string;
   /** The code changed while the last run went, so its result covers neither. */
@@ -79,28 +82,35 @@ function invokedMode(card: CardDefinition) {
 /**
  * Runs a project check for a card in the task's worktree, through the card
  * runner. `askedByUser` says the user started this run: in a folder a Docker
- * agent writes, the main process runs no other.
+ * agent writes, the main process runs no other. `onStart` is called once the
+ * check gets its slot.
  */
-export function invokeCheck(
+export async function invokeCheck(
   task: Task,
   card: CardDefinition,
   check: ProjectCheck,
-  diff: string,
-  askedByUser: boolean,
-) {
-  return invoke<CardCheckResult>(IPC.RunCardCheck, {
-    taskId: task.id,
-    cardId: card.id,
-    worktreePath: task.worktreePath,
-    command: check.command,
-    mode: invokedMode(card),
-    branchName: task.branchName,
-    baseBranch: task.baseBranch,
-    taskName: task.name,
-    previous: previousJson(task.id, card.id),
-    diff,
-    askedByUser,
-  });
+  options: { diff: string; askedByUser: boolean; onStart?: () => void },
+): Promise<CardCheckResult> {
+  const start = new Channel<string>();
+  start.onmessage = () => options.onStart?.();
+  try {
+    return await invoke<CardCheckResult>(IPC.RunCardCheck, {
+      taskId: task.id,
+      cardId: card.id,
+      worktreePath: task.worktreePath,
+      command: check.command,
+      mode: invokedMode(card),
+      branchName: task.branchName,
+      baseBranch: task.baseBranch,
+      taskName: task.name,
+      previous: previousJson(task.id, card.id),
+      diff: options.diff,
+      askedByUser: options.askedByUser,
+      onStart: start,
+    });
+  } finally {
+    start.dispose();
+  }
 }
 
 /** Runs a card's check because the user asked for it; see `runCheck`. */
@@ -130,15 +140,19 @@ async function runCheck(
   const generation = (generations.get(key) ?? 0) + 1;
   generations.set(key, generation);
   const current = () => generations.get(key) === generation;
-  setRun(key, { ...runs[key], running: true });
+  setRun(key, { ...runs[key], running: true, queued: true });
   const at = Date.now();
   const diff = run.diff ?? (await readTaskDiff(task));
-  const result = await invokeCheck(task, card, check, diff ?? '', run.askedByUser).catch(
-    (error: unknown) => {
-      if (current()) setRun(key, { error: errMessage(error) });
-      return undefined;
+  const result = await invokeCheck(task, card, check, {
+    diff: diff ?? '',
+    askedByUser: run.askedByUser,
+    onStart: () => {
+      if (current()) setRun(key, { ...runs[key], queued: false });
     },
-  );
+  }).catch((error: unknown) => {
+    if (current()) setRun(key, { error: errMessage(error) });
+    return undefined;
+  });
   if (!result || !current()) return;
   // Saving the card replaces its definition; the result was made for a layout that may be gone.
   const saved = store.cardDefinitions.find((entry) => entry.id === cardId) !== card;

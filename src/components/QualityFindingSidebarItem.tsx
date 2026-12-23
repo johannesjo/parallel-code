@@ -24,6 +24,7 @@ export function QualityFindingSidebarItem(props: QualityFindingSidebarItemProps)
 
   return (
     <div
+      class="diff-note"
       onClick={() => {
         if (isActionable()) props.onScrollTo();
       }}
@@ -51,7 +52,7 @@ export function QualityFindingSidebarItem(props: QualityFindingSidebarItemProps)
             color: isActionable() ? color() : theme.fgMuted,
             'font-size': sf(11),
             'font-weight': '700',
-            'text-transform': 'uppercase',
+            'text-transform': 'var(--label-case, uppercase)',
           }}
         >
           Automated · {props.finding.severity} · {props.finding.category}
@@ -64,7 +65,7 @@ export function QualityFindingSidebarItem(props: QualityFindingSidebarItemProps)
                 color: theme.fgMuted,
                 'font-size': sf(11),
                 'font-weight': '700',
-                'text-transform': 'uppercase',
+                'text-transform': 'var(--label-case, uppercase)',
               }}
             >
               {label()}
@@ -93,20 +94,32 @@ export function QualityFindingSidebarItem(props: QualityFindingSidebarItemProps)
         </button>
       </div>
 
-      <div
+      {/* A button so the keyboard can do what a click on the item does. */}
+      <button
+        type="button"
+        disabled={!isActionable()}
+        aria-label={`Go to ${formatQualityFindingLocation(props.finding)}`}
         style={{
+          display: 'block',
+          width: '100%',
           'font-size': sf(11),
           color: theme.fgSubtle,
           'font-family': "'JetBrains Mono', monospace",
+          'line-height': 'inherit',
+          'text-align': 'left',
           overflow: 'hidden',
           'text-overflow': 'ellipsis',
           'white-space': 'nowrap',
           'margin-top': '3px',
+          padding: '0',
+          border: 'none',
+          background: 'none',
+          cursor: 'inherit',
         }}
         title={formatQualityFindingLocation(props.finding)}
       >
         {formatQualityFindingLocation(props.finding)}
-      </div>
+      </button>
 
       <div
         style={{

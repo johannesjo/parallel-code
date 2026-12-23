@@ -1,5 +1,5 @@
 import { reconcile } from 'solid-js/store';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setStore, store } from './core';
 import { getPullRequestDetails } from './github';
 import { showNotification } from './notification';
@@ -12,14 +12,16 @@ import {
   setTaskExtraPrs,
   type PrChecksState,
 } from './pr-checks-state';
+import { setProjectChatSetting } from './project-chat';
 import type { PullRequestDetails } from '../ipc/types';
-import type { Task } from './types';
+import type { Project, Task } from './types';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));
 vi.mock('./persistence', () => ({ saveState: vi.fn(() => Promise.resolve()) }));
 vi.mock('./notification', () => ({ showNotification: vi.fn() }));
 vi.mock('./github', () => ({
   getPullRequestDetails: vi.fn(() => Promise.resolve({ authoredByViewer: true })),
+  getPrReviewFeedback: vi.fn(() => Promise.resolve({ reviews: [], threads: [], truncated: false })),
   loadFailedChecksPrompt: vi.fn(() => Promise.resolve('fix CI')),
 }));
 
@@ -239,4 +241,139 @@ it('drops a task that closed while gh was asked', async () => {
   answer({ authoredByViewer: true } as PullRequestDetails);
   await tick();
   expect(store.tasks['task-1']).toBeUndefined();
+});
+
+describe('tasks Project chat created', () => {
+  const NOW = '2026-10-23T12:00:00Z';
+  const BEFORE = '2026-10-23T11:59:00Z';
+  const AFTER = '2026-10-23T12:01:00Z';
+  const chatTask = (over: Partial<Task> = {}) =>
+    task({ createdByTaskId: 'kanban-agent-project-1', ...over });
+
+  function openedAt(createdAt: string | null): void {
+    vi.mocked(getPullRequestDetails).mockImplementation(() =>
+      Promise.resolve({ authoredByViewer: true, createdAt } as PullRequestDetails),
+    );
+  }
+
+  beforeEach(() => {
+    vi.setSystemTime(new Date(NOW));
+    setStore('autoBabysit', false);
+    setStore('projects', [{ id: 'project-1', name: 'App', path: '/repo' } as Project]);
+    setStore('tasks', reconcile({ 'task-1': chatTask() }));
+    openedAt(AFTER);
+  });
+
+  afterEach(() => setStore('projects', []));
+
+  it('babysits a pull request they open while the setting is off, until the user stops it', async () => {
+    stop = startAutoBabysitWatcher();
+    setPrChecks('task-1', { ...pending });
+    await tick();
+    expect(store.tasks['task-1']?.prBabysit).toEqual({ attempts: 0 });
+
+    stopPrBabysit('task-1');
+    await tick();
+    await tick();
+    expect(store.tasks['task-1']?.prBabysit).toBeUndefined();
+  });
+
+  it('does the same for no other task', async () => {
+    for (const other of [
+      task(),
+      task({ createdByTaskId: 'task-9' }),
+      task({ createdByTaskId: 'kanban-agent-project-2' }),
+      // The user started it and handed it over later.
+      task({ handedToTaskId: 'kanban-agent-project-1' }),
+    ]) {
+      setStore('tasks', reconcile({ 'task-1': other }));
+      setPrChecks('task-1', { ...pending });
+      stop = startAutoBabysitWatcher();
+      await tick();
+      stop();
+      expect(store.tasks['task-1']?.prBabysit).toBeUndefined();
+    }
+    expect(getPullRequestDetails).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['is left alone when Project chat created the task', chatTask, undefined],
+    // As before Project chat's tasks had a choice of their own.
+    ['follows the setting in any other task', task, { attempts: 0 }],
+  ])('a pull request the task only links to %s', async (_, create, prBabysit) => {
+    setStore('autoBabysit', true);
+    const linked = create({ prUrl: undefined, githubUrl: prUrl });
+    setStore('tasks', reconcile({ 'task-1': linked }));
+    setPrChecks('task-1', { ...pending, headRefName: 'other-branch' });
+    stop = startAutoBabysitWatcher();
+    await tick();
+    expect(store.tasks['task-1']?.prBabysit).toEqual(prBabysit);
+  });
+
+  it('leaves them to the user where the project turned it off, whatever the setting says', async () => {
+    setProjectChatSetting('project-1', 'babysitTasks', false);
+    setStore('autoBabysit', true);
+    setPrChecks('task-1', { ...pending });
+    stop = startAutoBabysitWatcher();
+    await tick();
+    expect(store.tasks['task-1']?.prBabysit).toBeUndefined();
+    expect(getPullRequestDetails).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    'counts pull requests as tried that were open when the app first did this, with the setting at %s',
+    async (setting) => {
+      setStore('autoBabysit', setting);
+      openedAt(BEFORE);
+      setPrChecks('task-1', { ...pending });
+      stop = startAutoBabysitWatcher();
+      await tick();
+      expect(store.tasks['task-1']?.prBabysit).toBeUndefined();
+      expect(store.tasks['task-1']?.autoBabysatPrs).toEqual([prUrl]);
+      expect(showNotification).not.toHaveBeenCalled();
+
+      openedAt(AFTER);
+      setTaskExtraPrs('task-1', [{ url: extraUrl }]);
+      setPrChecks(extraWatchId, { ...pending });
+      await tick();
+      expect(store.tasks['task-1']?.prBabysit).toEqual({ attempts: 0 });
+    },
+  );
+
+  it('babysits a pull request opened while the app was closed', async () => {
+    setStore('projects', 0, 'babysitSince', Date.parse('2026-10-20T00:00:00Z'));
+    openedAt(BEFORE);
+    setPrChecks('task-1', { ...pending });
+    stop = startAutoBabysitWatcher();
+    await tick();
+    expect(store.tasks['task-1']?.prBabysit).toEqual({ attempts: 0 });
+  });
+
+  it('asks again later when GitHub does not say when the pull request was opened', async () => {
+    openedAt(null);
+    setPrChecks('task-1', { ...pending });
+    stop = startAutoBabysitWatcher();
+    await tick();
+    await tick();
+    expect(getPullRequestDetails).toHaveBeenCalledTimes(1);
+    expect(store.tasks['task-1']?.prBabysit).toBeUndefined();
+    expect(store.tasks['task-1']?.autoBabysatPrs).toBeUndefined();
+
+    openedAt(AFTER);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(store.tasks['task-1']?.prBabysit).toEqual({ attempts: 0 });
+  });
+
+  it('turned on again, leaves pull requests alone that were opened meanwhile', async () => {
+    setProjectChatSetting('project-1', 'babysitTasks', false);
+    setStore('projects', 0, 'babysitSince', Date.parse('2026-10-20T00:00:00Z'));
+    openedAt(BEFORE);
+    setPrChecks('task-1', { ...pending });
+    stop = startAutoBabysitWatcher();
+    await tick();
+    setProjectChatSetting('project-1', 'babysitTasks', true);
+    await tick();
+    expect(store.tasks['task-1']?.prBabysit).toBeUndefined();
+    expect(store.tasks['task-1']?.autoBabysatPrs).toEqual([prUrl]);
+  });
 });

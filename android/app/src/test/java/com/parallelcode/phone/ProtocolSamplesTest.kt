@@ -78,6 +78,8 @@ class ProtocolSamplesTest {
         val expected = ChatState(
             status = "working",
             model = "claude-opus-5-5",
+            reasoningEffort = "high",
+            models = listOf(ChatModel("claude-opus-5-5", "Opus 5.5", "medium", listOf("medium", "high"))),
             items = listOf(
                 ChatItem("i1", "user", "Run the tests", null),
                 ChatItem("i2", "tool", "2 passed", ChatActivity("command", "npm test", "completed", "npm test")),

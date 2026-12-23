@@ -28,6 +28,7 @@ let dispose: () => void;
 let open: () => boolean;
 const ran: string[] = [];
 let focusedOnRun: Element | null = null;
+let favorites: string[] = [];
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 const actions = [
   {
@@ -40,6 +41,12 @@ const actions = [
   { id: 'toggleSidebar', name: 'Toggle sidebar', detail: '', shortcut: 'Ctrl + B' },
   { id: 'zoomIn', name: 'Zoom in', detail: '', shortcut: '' },
 ];
+const more = ['Theme: Noir', 'Settings: Cards'].map((name) => ({
+  id: name,
+  name,
+  detail: '',
+  run: () => void ran.push(name),
+}));
 const names = () => options().map((o) => o.querySelector('.task-switcher-name')?.textContent);
 
 const input = () => document.querySelector<HTMLInputElement>('.task-switcher-input');
@@ -71,6 +78,7 @@ beforeEach(() => {
   setStore('activeDocumentProjectId', null);
   localStorage.clear();
   ran.length = 0;
+  favorites = [];
   mount();
 });
 
@@ -90,6 +98,23 @@ function mount(): void {
           ran.push(id);
           focusedOnRun = document.activeElement;
         }}
+        moreActions={() => [
+          ...more,
+          ...favorites.map((name) => ({
+            id: `chat:${name}`,
+            name: `Chat: ${name}`,
+            detail: '',
+            run: () => void ran.push(`chat:${name}`),
+          })),
+        ]}
+        favoriteChats={() =>
+          favorites.map((name) => ({
+            id: `chat:${name}`,
+            name,
+            detail: '',
+            run: () => void ran.push(`chat:${name}`),
+          }))
+        }
       />
     ),
     host,
@@ -175,7 +200,7 @@ it('narrows by every word and says when nothing matches', () => {
   ]);
   type('nothing like this');
   expect(options()).toHaveLength(0);
-  expect(document.body.textContent).toContain('No task or action matches.');
+  expect(document.body.textContent).toContain('No task, chat or action matches.');
   press('Enter');
   expect(store.activeTaskId).toBe('login');
 });
@@ -217,6 +242,35 @@ it('lists the last-run actions first, also after a restart', async () => {
   expect(names()).toEqual(['Zoom in', 'Finish task', 'Toggle sidebar']);
 });
 
+it('finds the further actions once something is typed, and runs them', async () => {
+  type('>');
+  expect(names()).toEqual(['Finish task', 'Toggle sidebar', 'Zoom in']);
+  type('noir');
+  expect(names()).toEqual(['Theme: Noir']);
+  press('Enter');
+  expect(open()).toBe(false);
+  await nextFrame();
+  expect(ran).toEqual(['Theme: Noir']);
+});
+
+it('lists a further action without typing once it was run, and forgets one that is gone', async () => {
+  localStorage.setItem(
+    'task-switcher:recent-actions',
+    JSON.stringify(['Theme: Deleted', 'zoomIn']),
+  );
+  dispose();
+  document.body.replaceChildren();
+  mount();
+  type('cards');
+  press('Enter');
+  await nextFrame();
+  dispose();
+  document.body.replaceChildren();
+  mount();
+  type('>');
+  expect(names()).toEqual(['Settings: Cards', 'Zoom in', 'Finish task', 'Toggle sidebar']);
+});
+
 it('runs an action once focus is back where the switcher was opened from', async () => {
   dispose();
   document.body.replaceChildren();
@@ -230,4 +284,30 @@ it('runs an action once focus is back where the switcher was opened from', async
   await nextFrame();
   expect(ran).toEqual(['zoomIn']);
   expect(focusedOnRun).toBe(terminal);
+});
+
+it("opens the first favorite project's chat on Enter, without counting it as a recent action", async () => {
+  dispose();
+  favorites = ['web', 'api'];
+  mount();
+  expect(names().slice(0, 3)).toEqual(['web', 'api', 'Fix login']);
+  press('Enter');
+  expect(open()).toBe(false);
+  await nextFrame();
+  expect(ran).toEqual(['chat:web']);
+  expect(localStorage.getItem('task-switcher:recent-actions')).toBeNull();
+});
+
+it('lists a favorite chat once: first by its project, else among the actions', () => {
+  dispose();
+  favorites = ['shop'];
+  mount();
+  type('shop');
+  expect(names()).toEqual(['shop']);
+  type('chat');
+  expect(names()).toEqual(['Chat: shop']);
+  type('>');
+  expect(names()).toEqual(['Finish task', 'Toggle sidebar', 'Zoom in']);
+  type('>shop');
+  expect(names()).toEqual(['Chat: shop']);
 });

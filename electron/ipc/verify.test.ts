@@ -287,6 +287,56 @@ describe('verification runner', () => {
     expect(order).toEqual(['a', 'b']);
   });
 
+  it('reports each start once a slot is free, with the time its result carries', async () => {
+    const r = createVerificationRunner({ shell: '/bin/sh' });
+    const starts: Record<string, string> = {};
+    const start = (key: string, command: string) =>
+      r.start({
+        key,
+        taskId: key,
+        worktreePath: tmpDir(),
+        command,
+        onStart: (startedAt) => (starts[key] = startedAt),
+      });
+    const a = start('a', 'sleep 30');
+    const b = start('b', 'sleep 30');
+    const c = start('c', 'echo c');
+    await sleep(100);
+    expect(Object.keys(starts)).toEqual(['a', 'b']);
+
+    r.cancel('a');
+    const third = await c;
+    expect(third.status).toBe('passed');
+    expect(starts.c).toBe(third.startedAt);
+    expect(Date.parse(starts.c)).toBeGreaterThanOrEqual(Date.parse(starts.a) + 90);
+
+    r.cancel('b');
+    await Promise.all([a, b]);
+  });
+
+  it('never reports a start for a run cancelled while queued', async () => {
+    const r = createVerificationRunner({ shell: '/bin/sh', maxConcurrent: 1 });
+    const onStart = vi.fn();
+    const blocker = r.start({
+      key: 'a',
+      taskId: 't1',
+      worktreePath: tmpDir(),
+      command: 'sleep 30',
+    });
+    const queued = r.start({
+      key: 'b',
+      taskId: 't1',
+      worktreePath: tmpDir(),
+      command: 'echo never',
+      onStart,
+    });
+    r.cancel('b');
+    expect((await queued).status).toBe('cancelled');
+    r.cancel('a');
+    await blocker;
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
   it('cancelling a queued run settles it at once, not when a slot frees up', async () => {
     const r = createVerificationRunner({ shell: '/bin/sh', maxConcurrent: 1 });
     const blocker = r.start({
@@ -482,6 +532,16 @@ describe('verification runner', () => {
       command: 'true',
     });
     expect(clean).toMatchObject({ status: 'passed', headSha: head, dirty: false });
+
+    // No commit here takes a repository inside it, so it would stay dirty for good.
+    execFileSync('git', ['init', '-q', path.join(repo, 'apps', 'new')]);
+    const beside = await runner().start({
+      key: 't1',
+      taskId: 't1',
+      worktreePath: repo,
+      command: 'true',
+    });
+    expect(beside).toMatchObject({ status: 'passed', headSha: head, dirty: false });
 
     fs.writeFileSync(path.join(repo, 'new.txt'), 'x');
     const dirty = await runner().start({

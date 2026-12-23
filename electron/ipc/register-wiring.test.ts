@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { IPC } from './channels.js';
+import { keepsCommitTimes, setKeepCommitTimes } from './commit-times.js';
 import { registerAllHandlers } from './register.js';
 
 /**
@@ -16,11 +17,12 @@ import { registerAllHandlers } from './register.js';
 
 type Handler = (event: unknown, args: Record<string, unknown>) => unknown;
 
-const { handlers, duplicates, onPtyEvent, showOpenDialog } = vi.hoisted(() => ({
+const { handlers, duplicates, onPtyEvent, showOpenDialog, loadAppState } = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, args: Record<string, unknown>) => unknown>(),
   duplicates: [] as string[],
   onPtyEvent: vi.fn((_event: string, _listener: (agentId: string) => void) => () => {}),
   showOpenDialog: vi.fn(),
+  loadAppState: vi.fn((): string | null => null),
 }));
 
 vi.mock('electron', () => ({
@@ -44,6 +46,11 @@ vi.mock('./pty.js', async (original) => ({
   ...(await original<typeof import('./pty.js')>()),
   onPtyEvent,
 }));
+vi.mock('./persistence.js', async (original) => ({
+  ...(await original<typeof import('./persistence.js')>()),
+  loadAppState,
+  saveAppState: vi.fn(),
+}));
 // Only what `ensureCoordinator` calls exists, so StartMCPServer stops right after it.
 vi.mock('../mcp/coordinator.js', () => ({
   Coordinator: class {
@@ -59,6 +66,8 @@ const NOT_HANDLED_HERE: readonly string[] = [
   IPC.BrowserBounds,
   IPC.BrowserCommand,
   IPC.LogFromRenderer,
+  IPC.GetKeepAwake,
+  IPC.SetKeepAwake,
   // Main → renderer only.
   IPC.AgentHookEvent,
   IPC.AgentBackgroundWork,
@@ -86,6 +95,8 @@ const NOT_HANDLED_HERE: readonly string[] = [
   IPC.MCP_TaskSuggestionRequest,
   IPC.MCP_VisualizationOfferRequest,
   IPC.MCP_FinishRequest,
+  IPC.MCP_FlagDecisionRequest,
+  IPC.MCP_ProposeScheduleRequest,
   IPC.MCP_ConsultContextRequest,
   IPC.MCP_MemoryContextRequest,
   IPC.MCP_CreatedTasksRequest,
@@ -249,6 +260,44 @@ it('only sends coverage data when the renderer needs a new snapshot', async () =
   } finally {
     fs.rmSync(repoRoot, { recursive: true, force: true });
   }
+});
+
+describe('Keep original commit times', () => {
+  afterEach(() => setKeepCommitTimes(false));
+
+  const save = (state: unknown) =>
+    handlers.get(IPC.SaveAppState)?.(undefined, { json: JSON.stringify(state) });
+
+  it('follows the saved setting, for merges the coordinator starts without the renderer', async () => {
+    register();
+    expect(await keepsCommitTimes()).toBe(false);
+    save({ keepCommitTimes: true });
+    expect(await keepsCommitTimes()).toBe(true);
+    save({ keepCommitTimes: false });
+    expect(await keepsCommitTimes()).toBe(false);
+  });
+
+  it('applies the setting when the app starts', async () => {
+    register();
+    loadAppState.mockReturnValueOnce(JSON.stringify({ keepCommitTimes: true }));
+    handlers.get(IPC.LoadAppState)?.(undefined, {});
+    expect(await keepsCommitTimes()).toBe(true);
+  });
+
+  it.each([{}, { keepCommitTimes: 'true' }, { keepCommitTimes: 1 }])(
+    'is off unless the saved value is true: %j',
+    async (state) => {
+      register();
+      setKeepCommitTimes(true);
+      save(state);
+      expect(await keepsCommitTimes()).toBe(false);
+    },
+  );
+
+  it('tells the settings page that the installed git can keep them', async () => {
+    register();
+    expect(await handlers.get(IPC.CheckKeepCommitTimes)?.(undefined, {})).toBeNull();
+  });
 });
 
 describe('DialogOpen', () => {

@@ -24,6 +24,7 @@ import {
   VISUALIZATION_TOOLS,
   FINISH_REQUEST_TOOLS,
   FINISH_REQUEST_INSTRUCTIONS,
+  DECISION_FLAG_INSTRUCTIONS,
   MEMORY_TOOLS,
   LIBRARY_TOOLS,
   TASK_SUGGESTION_INSTRUCTIONS,
@@ -283,6 +284,50 @@ describe('request_finish', () => {
   });
 });
 
+describe('schedule_propose', () => {
+  it('is offered to Project chat only', () => {
+    const names = (taskId: string) => selectTools(taskId, '', true).map((tool) => tool.name);
+    expect(names('kanban-agent-p1')).toContain('schedule_propose');
+    expect(names('gh-agent-p1')).not.toContain('schedule_propose');
+    expect(names('task')).not.toContain('schedule_propose');
+  });
+});
+
+describe('flag_decision', () => {
+  const names = (...args: Parameters<typeof selectTools>) =>
+    selectTools(...args).map((tool) => tool.name);
+  const page = { profile: 'page' as const, canCreate: true, peers: true };
+
+  it('is offered to Project chat only, with orchestration on or off', () => {
+    expect(names('kanban-agent-p1', '', false, page)).toContain('flag_decision');
+    expect(names('kanban-agent-p1', '', true)).toContain('flag_decision');
+    expect(names('gh-agent-p1', '', false, page)).not.toContain('flag_decision');
+    expect(names('doc-agent-p1', '', true)).not.toContain('flag_decision');
+    expect(names('task', '', true)).not.toContain('flag_decision');
+    expect(
+      names('task', '', false, { profile: 'ordinary', canCreate: true, peers: true }),
+    ).not.toContain('flag_decision');
+    expect(names('', 'coordinator-xyz')).not.toContain('flag_decision');
+  });
+
+  it('tells Project chat to flag every turn it ends on the user’s choice', () => {
+    const chat = serverInstructions({
+      taskId: 'kanban-agent-p1',
+      coordinatorId: '',
+      canvasOnly: false,
+      sessionCapabilities: page,
+    });
+    expect(chat).toContain(DECISION_FLAG_INSTRUCTIONS);
+    // Current Claude Code cuts server instructions at 4096 characters.
+    expect(
+      chat.indexOf(DECISION_FLAG_INSTRUCTIONS) + DECISION_FLAG_INSTRUCTIONS.length,
+    ).toBeLessThanOrEqual(4096);
+    expect(
+      serverInstructions({ taskId: 'gh-agent-p1', coordinatorId: '', canvasOnly: true }),
+    ).not.toContain(DECISION_FLAG_INSTRUCTIONS);
+  });
+});
+
 it('steers noticed work to suggest_task instead of an independent task', () => {
   const createTask = selectTools('task', '', false, {
     profile: 'ordinary',
@@ -350,6 +395,15 @@ it('gives the project coordinator its created-task list and peer tools, nothing 
   for (const forbidden of ['merge_task', 'close_task', 'land_self', 'send_prompt', 'list_tasks'])
     expect(names).not.toContain(forbidden);
   expect(sessionInstructions(capabilities)).toContain('list_created_tasks');
+  expect(sessionInstructions(capabilities)).toContain(
+    'Reuse a matching task via send_agent_prompt',
+  );
+  expect(sessionInstructions(capabilities)).toContain('memory_propose');
+  const create = selectTools('kanban-agent-p1', '', false, capabilities).find(
+    (tool) => tool.name === 'create_task',
+  );
+  expect(create?.description).toContain('Check list_created_tasks first');
+  expect(create?.description).not.toContain('neither supervise');
   expect(sessionInstructions({ ...capabilities, peers: false })).toContain(
     'You cannot supervise, message or merge',
   );
@@ -358,6 +412,16 @@ it('gives the project coordinator its created-task list and peer tools, nothing 
       (tool) => tool.name,
     ),
   ).not.toContain('list_created_tasks');
+});
+
+it('tells Project chat that readOnly tasks count as overlap but take no messages', () => {
+  const capabilities = { profile: 'page' as const, canCreate: true, peers: true };
+  expect(sessionInstructions(capabilities)).toContain(
+    'if it is readOnly, ask the user to hand it to you',
+  );
+  const tools = selectTools('kanban-agent-p1', '', false, capabilities);
+  for (const name of ['list_created_tasks', 'list_agent_sessions', 'send_agent_prompt'])
+    expect(tools.find((tool) => tool.name === name)?.description).toContain('readOnly');
 });
 
 it('offers merge_impact to Project chat only', () => {
@@ -374,16 +438,28 @@ it('offers merge_impact to Project chat only', () => {
   ).not.toContain('merge_impact');
 });
 
-it('tells only Project chat that its create_task may wait for the user, or start from a card', () => {
+it('tells only Project chat that its create_task may wait for the user, start from a card or take a model', () => {
   const tool = (taskId: string, peers: boolean) =>
     selectTools(taskId, '', false, { profile: 'page', canCreate: true, peers }).find(
       (t) => t.name === 'create_task',
     );
-  expect(tool('kanban-agent-p1', true)?.description).toContain('awaiting_approval');
-  expect(tool('kanban-agent-p1', true)?.inputSchema.properties.card).toEqual({ type: 'string' });
-  expect(tool('gh-agent-p1', false)?.description).not.toContain('awaiting_approval');
+  for (const status of ['awaiting_approval', 'queued']) {
+    expect(tool('kanban-agent-p1', true)?.description).toContain(status);
+    expect(tool('gh-agent-p1', false)?.description).not.toContain(status);
+  }
   expect(tool('gh-agent-p1', false)?.description).toContain('The result reports only its taskId.');
-  expect(tool('gh-agent-p1', false)?.inputSchema.properties.card).toBeUndefined();
+  for (const [property, type] of [
+    ['card', 'string'],
+    ['model', 'string'],
+    ['effort', 'string'],
+    ['propose', 'boolean'],
+  ]) {
+    expect(tool('kanban-agent-p1', true)?.inputSchema.properties[property]).toEqual({ type });
+    expect(tool('gh-agent-p1', false)?.inputSchema.properties[property]).toBeUndefined();
+  }
+  // It starts a proposal the user agrees to by its name, whose prompt the card holds.
+  expect(tool('kanban-agent-p1', true)?.inputSchema.required).not.toContain('prompt');
+  expect(tool('gh-agent-p1', false)?.inputSchema.required).toContain('prompt');
 });
 
 it('explains the canvases to every session that advertises canvas tools', () => {

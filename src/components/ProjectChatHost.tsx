@@ -21,9 +21,9 @@ import type { Project } from '../store/types';
 import { AgentPaneFallback, GitHubAgentPane, type AgentPaneState } from './GitHubAgentPane';
 import { HiddenAgentPane } from './HiddenAgentPane';
 import { ProjectChatHandoverStatus, ProjectChatMenu } from './ProjectChatMenu';
-import { ProjectChatModels } from './ProjectChatModels';
 import { writingHandover } from '../store/project-chat-fresh-handover';
 import { ProjectChatTray } from './ProjectChatTray';
+import { ProjectCatchUp } from './ProjectCatchUp';
 import { SubTaskStrip } from './SubTaskStrip';
 
 /**
@@ -31,16 +31,18 @@ import { SubTaskStrip } from './SubTaskStrip';
  * into the slot a chat pane offers (on Plan or the project page) or, kept running, into an off-screen
  * holder; see `src/store/project-chat-host.ts`.
  */
-export function ProjectChatHost() {
+export function ProjectChatHost(props: { focused: boolean }) {
   return (
     // Inert: a control that shows itself with `visibility` must not take focus off screen.
     <div class="project-chat-holders" aria-hidden="true" inert>
-      <For each={hostedProjectChatIds()}>{(id) => <HostedProjectChat projectId={id} />}</For>
+      <For each={hostedProjectChatIds()}>
+        {(id) => <HostedProjectChat projectId={id} focused={props.focused} />}
+      </For>
     </div>
   );
 }
 
-function HostedProjectChat(props: { projectId: string }) {
+function HostedProjectChat(props: { projectId: string; focused: boolean }) {
   const projectId = untrack(() => props.projectId);
   let holder: HTMLDivElement | undefined;
   const [placed, setPlaced] = createSignal<HTMLElement>();
@@ -48,6 +50,9 @@ function HostedProjectChat(props: { projectId: string }) {
   // its owner, so Plan's own handlers, such as Escape, would miss them.
   const body = (
     <div class="project-chat-body">
+      <Show when={placed() && placed() !== holder}>
+        <ProjectCatchUp projectId={projectId} focused={props.focused} />
+      </Show>
       {/* Keyed: a new place remounts the terminal, which re-attaches to the session. */}
       <Show when={placed()} keyed>
         {(place) => (
@@ -106,12 +111,7 @@ export function ProjectChatPane(props: {
       taskId={kanbanAgentTaskId(projectId)}
       label="Project chat"
       title="Project chat"
-      actions={
-        <>
-          <ProjectChatModels projectId={projectId} />
-          <ProjectChatMenu project={props.project} />
-        </>
-      }
+      actions={<ProjectChatMenu project={props.project} />}
       body={<ProjectChatSlot projectId={projectId} />}
       hint={
         // Stacked over the hidden hint, so the header keeps its height.

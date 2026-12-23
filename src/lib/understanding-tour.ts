@@ -99,17 +99,16 @@ export interface TourCard {
 /**
  * 'document' tours explain any Markdown document; 'plan' tours the task's own
  * plan, for its approver. 'agent' tours are written by the coding agent and
- * published through MCP. 'area' tours answer the reader's question about part
- * of the code, which the request reads for itself.
+ * published through MCP.
  */
-export type UnderstandingTourKind = 'plan' | 'file' | 'document' | 'agent' | 'area';
+export type UnderstandingTourKind = 'plan' | 'file' | 'document' | 'agent';
 
 /**
  * Doc and concept tours: their cards are slides, a claim plus a few bullet
  * points, with the prose moved to notes. Code tours keep prose bodies.
  */
-export function isSlideTourKind(kind: string): kind is 'plan' | 'document' | 'agent' | 'area' {
-  return kind === 'plan' || kind === 'document' || kind === 'agent' || kind === 'area';
+export function isSlideTourKind(kind: string): kind is 'plan' | 'document' | 'agent' {
+  return kind === 'plan' || kind === 'document' || kind === 'agent';
 }
 
 /** Tours built from one Markdown text, which their quotes are checked against. */

@@ -20,8 +20,9 @@ vi.mock('../lib/ipc', () => ({
 
 let host: HTMLDivElement;
 let dispose: () => void;
-const row = (id: string) =>
-  host.querySelector<HTMLElement>(`.project-row[data-project-id="${id}"]`);
+const row = (id: string) => host.querySelector<HTMLElement>(`#sidebar-project-${id}`);
+const menuButton = (name: string) =>
+  host.querySelector<HTMLElement>(`button[aria-label="${name} · Project actions"]`);
 /** A document's row under Documents, found by its file name. */
 const docRow = (name: string) =>
   [...host.querySelectorAll<HTMLElement>('.sidebar-documents-open')].find(
@@ -69,6 +70,12 @@ it("opens a code project's page on its threads on click", () => {
   expect(row('web')?.getAttribute('aria-haspopup')).toBeNull();
 });
 
+it.each(['Enter', ' '])("opens a code project's page on %j", (key) => {
+  row('web')?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  expect(store.libraryProjectId).toBe('web');
+  expect(libraryView()).toBe('threads');
+});
+
 it('offers the menu instead when the project folder is missing', () => {
   row('gone')?.click();
   expect(store.libraryProjectId).toBeNull();
@@ -83,12 +90,21 @@ it("lists an older version's document project under Documents, not Projects", ()
   expect(store.libraryProjectId).toBeNull();
 });
 
-it("keeps a code project's full menu on right-click", () => {
-  row('web')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+it.each([
+  [
+    'right-click',
+    () =>
+      row('web')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })),
+  ],
+  ['its button', () => menuButton('Website')?.click()],
+])("opens a code project's full menu from %s", (_way, open) => {
+  expect(menuButton('Website')?.getAttribute('aria-expanded')).toBe('false');
+  open();
   const menu = document.querySelector('[role="menu"]')?.textContent ?? '';
   expect(menu).toContain('Project page');
   expect(menu).toContain('Settings');
   expect(menu).toContain('Remove project');
+  expect(menuButton('Website')?.getAttribute('aria-expanded')).toBe('true');
   expect(store.libraryProjectId).toBeNull();
 });
 
@@ -148,4 +164,35 @@ it("stops a document's held spinner when the board forgets its holds", () => {
   expect(docRow('notes.md')?.querySelector('.status-glyph-spinner')).not.toBeNull();
   forgetWorkingHolds();
   expect(docRow('notes.md')?.querySelector('.status-glyph-spinner')).toBeNull();
+});
+
+it('lists favorite projects first, with a star', () => {
+  const rows = () => [...host.querySelectorAll('.project-row')].map((el) => el.id);
+  expect(rows()).toEqual(['sidebar-project-web', 'sidebar-project-gone']);
+  setStore('projects', 1, 'favorite', true);
+  expect(rows()).toEqual(['sidebar-project-gone', 'sidebar-project-web']);
+  expect(row('gone')?.querySelector('[aria-label="Favorite"]')).not.toBeNull();
+  expect(row('web')?.querySelector('[aria-label="Favorite"]')).toBeNull();
+});
+
+it('keeps the keyboard on the project whose row moves as it becomes a favorite', () => {
+  setStore('missingProjectIds', reconcile({}));
+  // Browsers take the focus from an element that is moved; happy-dom leaves it.
+  const insertBefore = Node.prototype.insertBefore;
+  const moves = vi.spyOn(Node.prototype, 'insertBefore').mockImplementation(function <
+    T extends Node,
+  >(this: Node, node: T, before: Node | null): T {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && node.contains(focused)) focused.blur();
+    return insertBefore.call(this, node, before) as T;
+  });
+  row('gone')?.focus();
+  row('gone')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  const add = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (item) => item.textContent === 'Add to favorites',
+  );
+  add?.click();
+  expect(host.querySelector('.project-row')?.id).toBe('sidebar-project-gone');
+  expect(document.activeElement).toBe(row('gone'));
+  moves.mockRestore();
 });

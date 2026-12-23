@@ -1,5 +1,5 @@
 import { Show } from 'solid-js';
-import { agentStatusDisplay } from './attention';
+import { agentStatusDisplay, messagesWait } from './attention';
 import { TaskPr } from './TaskPr';
 import type { FinishStep } from './TaskActionsDialog';
 import { ProjectSwatch } from '../components/ProjectSwatch';
@@ -38,6 +38,8 @@ export function TaskCard(props: TaskCardProps) {
   const display = () =>
     agentStatusDisplay(props.agent.pr?.label ? { ...props.agent, ci: undefined } : props.agent);
   const failed = () => props.agent.attention === 'error' || props.agent.pr?.kind === 'failed';
+  const previewTitle = () =>
+    props.agent.kind === 'chat' ? 'Recent reply' : 'Recent terminal output';
   // Failed CI has no ask row, as on the desktop: its PR row or status already says so.
   const action = () => (props.asking ? ASK_ACTION[props.agent.attention] : undefined);
   // The desktop card's quiet rows: without a PR, Ready to merge means the app's
@@ -79,16 +81,14 @@ export function TaskCard(props: TaskCardProps) {
         <Show when={!action()}>
           <span class="agent-status">
             {display().label}
-            {props.agent.waiting
-              ? ` · ${props.agent.waiting} ${props.agent.waiting === 1 ? 'message waits' : 'messages wait'}`
-              : ''}
+            {props.agent.waiting ? ` · ${messagesWait(props.agent.waiting)}` : ''}
           </span>
         </Show>
       </div>
       {/* Always rendered so output starting or stopping never changes the card's height. */}
       <p
         class="agent-preview"
-        title={props.agent.lastLine ? 'Recent terminal output' : undefined}
+        title={props.agent.lastLine ? previewTitle() : undefined}
         aria-hidden={props.agent.lastLine ? undefined : 'true'}
       >
         {props.agent.lastLine || ' '}

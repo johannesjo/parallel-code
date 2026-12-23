@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
+import { SnoozeUntilTaskDialog } from '../components/SnoozeUntilTaskDialog';
 import { TaskActions } from '../components/TaskActions';
 import { TaskRoutineBadges } from '../components/TaskHeaderBadges';
 import { store, setStore } from './core';
@@ -66,7 +67,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.mocked(invoke).mockClear().mockResolvedValue(undefined);
   setStore('taskProjectFilter', null);
-  setStore('focusMode', false);
+  setStore({ focusMode: false, tilesEnabled: true });
   setStore('tasks', reconcile({ one: task('one'), two: task('two'), three: task('three') }));
   setStore('agents', reconcile({}));
   setStore('taskGitStatus', reconcile({}));
@@ -124,6 +125,18 @@ it('moves a running task to the back, keeps its agent, and focuses another task'
   vi.advanceTimersByTime(1);
   hook('working', 'PostToolUse');
   expect(isTaskBackgrounded('one')).toBe(true);
+});
+
+it('keeps the board open without showing the neighbor beside it', () => {
+  setStore({ boardView: true, boardPeek: false });
+  try {
+    sendTaskToBack('one');
+    expect(store.activeTaskId).toBe('two');
+    expect(store.boardView).toBe(true);
+    expect(store.boardPeek).toBe(false);
+  } finally {
+    setStore({ boardView: false, boardPeek: false });
+  }
 });
 
 it('hands selection to the neighbor, not the first task', () => {
@@ -616,6 +629,15 @@ it('does not cancel a restored snooze through the saved active selection', () =>
   expect(store.focusMode).toBe(false);
 });
 
+it('stays in focus on startup with every task snoozed when tiles are turned off', () => {
+  stop();
+  setStore({ taskOrder: ['one'], tilesEnabled: false, focusMode: true });
+  setStore('tasks', 'one', 'snoozedUntil', Date.now() + 3_600_000);
+  stop = startBackgroundTaskWatcher();
+  expect(store.activeTaskId).toBeNull();
+  expect(store.focusMode).toBe(true);
+});
+
 it('restores coordinator snooze ownership even when a child was the saved selection', () => {
   stop();
   setStore('tasks', 'two', 'coordinatedBy', 'one');
@@ -1106,6 +1128,7 @@ describe('snooze until another task is done', () => {
             pushSuccess={false}
           />
           <TaskRoutineBadges task={store.tasks.one} />
+          <SnoozeUntilTaskDialog />
         </>
       ),
       container,
@@ -1117,11 +1140,11 @@ describe('snooze until another task is done', () => {
     try {
       container.querySelector<HTMLButtonElement>('button[aria-label="Later"]')?.click();
       menuItem('Snooze · keep running')?.click();
-      expect(
-        document.querySelector('.chat-menu-group')?.textContent,
-        'the waited tasks are listed under their own heading',
-      ).toBe('Until task is done');
-      menuItem('three')?.click();
+      expect(menuItem('three'), 'tasks are picked in a dialog, not listed here').toBeUndefined();
+      menuItem('Until a task is done…')?.click();
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((option) => option.textContent?.includes('three'))
+        ?.click();
       expect(getTaskSnoozedUntilTaskId('one')).toBe('three');
       expect(container.textContent).toContain('Snoozed until “three” is done');
     } finally {

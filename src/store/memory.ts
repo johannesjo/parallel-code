@@ -15,7 +15,7 @@ import { isHiddenAgentTaskId } from '../documents/task-id';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { setStore, store } from './core';
-import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
+import { showNotification } from './notification';
 import { syncProjectWorktreeSettings } from './projects';
 
 // Bumped whenever the main process reports a change, so open views reload.
@@ -176,21 +176,29 @@ export async function rememberFromPrompt(taskId: string, sent: string): Promise<
       showNotification('Already in project memory');
       return;
     }
+    const [undone, setUndone] = createSignal(false);
     showNotification(`Remembered as a ${note.kind}: ${entry.summary}`, {
       durationMs: REMEMBERED_NOTICE_MS,
-      action: { label: 'Undo', run: () => void forgetRemembered(project.id, entry.id) },
+      action: {
+        label: 'Undo',
+        run: () => void forgetRemembered(project.id, entry.id).then(setUndone),
+        available: () => !undone(),
+      },
     });
   } catch (err) {
-    showNotification(`Not remembered: ${errMessage(err)}`, { durationMs: NOTIFICATION_ERROR_MS });
+    showNotification(`Not remembered: ${errMessage(err)}`, { tone: 'error' });
   }
 }
 
-async function forgetRemembered(projectId: string, entryId: string): Promise<void> {
+/** True once the note is gone. */
+async function forgetRemembered(projectId: string, entryId: string): Promise<boolean> {
   try {
     await changeMemory(projectId, { action: 'remove', id: entryId });
     showNotification('Removed from project memory');
+    return true;
   } catch (err) {
-    showNotification(`Could not undo: ${errMessage(err)}`, { durationMs: NOTIFICATION_ERROR_MS });
+    showNotification(`Could not undo: ${errMessage(err)}`, { tone: 'error' });
+    return false;
   }
 }
 
@@ -198,13 +206,17 @@ async function forgetRemembered(projectId: string, entryId: string): Promise<voi
  * Accepts proposals one at a time, as the Finish dialog does for the ticked
  * ones. Two proposals may replace the same entry: the first replaces it, and a
  * later one keeps only replacements that are still active instead of failing.
- * One that is no longer a proposal is skipped.
+ * One that is no longer a proposal is skipped. Returns the ids it accepted.
  */
-export async function acceptProposals(projectId: string, ids: readonly string[]): Promise<void> {
+export async function acceptProposals(
+  projectId: string,
+  ids: readonly string[],
+): Promise<string[]> {
   const project = store.projects.find((p) => p.id === projectId);
   if (!project) throw new Error('The project is no longer open.');
   const view = await invoke<MemoryView>(IPC.MemoryRead, { projectId, projectPath: project.path });
   const active = new Set(view.entries.filter((e) => e.status === 'active').map((e) => e.id));
+  const accepted: string[] = [];
   const failures: string[] = [];
   for (const id of ids) {
     const proposal = view.entries.find((e) => e.id === id);
@@ -221,9 +233,11 @@ export async function acceptProposals(projectId: string, ids: readonly string[])
       });
       for (const target of kept) active.delete(target);
       active.add(id);
+      accepted.push(id);
     } catch (error) {
       failures.push(errMessage(error));
     }
   }
   if (failures.length) throw new Error(failures.join(' '));
+  return accepted;
 }

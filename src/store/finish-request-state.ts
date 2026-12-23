@@ -7,6 +7,7 @@
 import { createSignal } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
 import { VERIFY_CHECK_ID } from '../../electron/shared/checks';
+import type { MergeTargetChanges } from '../../electron/ipc/shared-types';
 import type { TaskFinishRequest } from '../../electron/shared/finish-request';
 import { reusableVerifyRun } from '../lib/check-plan';
 import { parseGitHubUrl } from '../lib/github-url';
@@ -39,7 +40,7 @@ export interface FirstGreen {
   checks: number;
 }
 
-export type FinishVerify = 'none' | 'passed' | 'running' | 'failed' | 'not-run';
+export type FinishVerify = 'none' | 'passed' | 'queued' | 'running' | 'failed' | 'not-run';
 
 export interface FinishFacts {
   request: TaskFinishRequest;
@@ -73,10 +74,14 @@ export interface FinishView {
   needsClick?: boolean;
   /** Ready for a click, but an approved merge waits for a later report to confirm it. */
   confirming?: boolean;
+  /** Waiting for verify to get its turn: nothing is at work yet. */
+  queued?: boolean;
   /** What the Finish dialog offers here, said under the card's status. */
   next?: string;
   /** Merging would stop on conflicts with the base until the branch takes it in. */
   conflicts?: boolean;
+  /** Only a missing or failed check blocks it: the merge itself would go through. */
+  overridable?: boolean;
 }
 
 /** Whether `c` is a later look than the first green one that still has all its checks. */
@@ -97,6 +102,7 @@ function confirmGreen(facts: FinishFacts, c: PrChecksState, view: FinishView): F
 }
 
 function describePr(facts: FinishFacts, pr: NonNullable<FinishFacts['pr']>): FinishView {
+  // The card's badge names the PR, so a status that needs no subject leaves it out.
   const name = `PR #${pr.number}`;
   if (pr.onOtherBranch)
     return { kind: 'blocked', text: `${name} is on another branch; choose how to finish.` };
@@ -118,34 +124,46 @@ function describePr(facts: FinishFacts, pr: NonNullable<FinishFacts['pr']>): Fin
     return { kind: 'blocked', text: `${name} has conflicts with its base branch`, conflicts: true };
   const noCi = c.overall === 'none' && facts.now - facts.request.requestedAt >= NO_CI_GRACE_MS;
   if (c.overall === 'none' && !noCi)
-    return { kind: 'waiting', text: `${name}: waiting for CI to start`, refresh: true };
+    return { kind: 'waiting', text: 'Waiting for CI to start', refresh: true };
   const status = prBoardStatus(noCi ? { ...c, overall: 'success' } : c);
   // CI that registers late could still come, so only the user decides there is none.
   if (status?.kind === 'ready' && noCi)
-    return { kind: 'ready', text: `${name}: no CI checks`, needsClick: true };
+    return { kind: 'ready', text: 'No CI checks', needsClick: true };
   if (status?.kind === 'ready')
-    return confirmGreen(facts, c, { kind: 'ready', text: `${name}: all checks passed` });
-  if (status?.kind === 'failed') return { kind: 'failed', text: `${name}: CI failed` };
-  if (status?.kind === 'running') return { kind: 'waiting', text: `${name}: CI running` };
+    return confirmGreen(facts, c, { kind: 'ready', text: 'All checks passed' });
+  if (status?.kind === 'failed') {
+    const view: FinishView = { kind: 'failed', text: 'CI failed' };
+    // UNSTABLE: only checks the repository does not require failed, so GitHub allows the merge.
+    // It also allows one a reviewer objects to, which failed CI must not hide.
+    const reviewed = !c.reviewDecision || c.reviewDecision === 'APPROVED';
+    return c.mergeStateStatus === 'UNSTABLE' && !c.isDraft && reviewed
+      ? { ...view, next: 'Open Finish to see why, or merge anyway.', overridable: true }
+      : view;
+  }
+  // The regular PR watcher can pause while the window is hidden.
+  if (status?.kind === 'running') return { kind: 'waiting', text: 'CI running', refresh: true };
   if (mergeStateUnknown(c))
-    return { kind: 'waiting', text: `${name}: GitHub is checking whether it can merge` };
-  const label = (status?.label ?? 'cannot merge yet').replace(/^CI passed · /, '');
-  return { kind: 'blocked', text: `${name}: ${label}` };
+    return { kind: 'waiting', text: 'GitHub is checking whether it can merge', refresh: true };
+  const label = (status?.label ?? 'Cannot merge yet').replace(/^CI passed · /, '');
+  return { kind: 'blocked', text: label };
 }
 
 const LOCAL: Record<FinishVerify, FinishView> = {
   none: { kind: 'ready', text: 'Merges locally; this project has no verify command' },
   passed: { kind: 'ready', text: 'Verify passed on this commit' },
+  queued: { kind: 'waiting', text: 'Verify queued', queued: true },
   running: { kind: 'waiting', text: 'Verify running' },
   failed: {
     kind: 'blocked',
     text: 'Verify failed on this commit',
     next: 'Open Finish to see why, or merge anyway.',
+    overridable: true,
   },
   'not-run': {
     kind: 'blocked',
     text: 'Verify has not run on this commit',
     next: 'Open Finish to run it, or merge anyway.',
+    overridable: true,
   },
 };
 
@@ -160,7 +178,11 @@ function conflictText({ base, files }: FinishConflicts): string {
 
 /** The card's state, most decisive fact first. */
 export function describeFinish(facts: FinishFacts): FinishView {
-  if (facts.merging) return { kind: 'merging', text: 'Merging…' };
+  if (facts.merging) {
+    // Kept while merging, so the card's "Merge anyway" does not go and move its neighbours.
+    const { overridable } = describeFinish({ ...facts, merging: false });
+    return { kind: 'merging', text: 'Merging…', ...(overridable && { overridable }) };
+  }
   if (facts.headSha && facts.headSha !== facts.request.headSha)
     return { kind: 'stale', text: 'New commits since the agent asked' };
   if (facts.otherOpenPrs > 0)
@@ -185,6 +207,8 @@ export interface FinishRuntime {
   failed?: boolean;
   /** The last merge stopped on conflicts with the base, so merging again would too. */
   conflicts?: boolean;
+  /** The last merge stopped on uncommitted changes in the checkout it would land in. */
+  target?: MergeTargetChanges;
   // Kept while CI runs again on the same commit: a later green report with as
   // many checks is still the second look, e.g. after a slow check registered.
   firstGreen?: FirstGreen;
@@ -217,6 +241,11 @@ export function noteFirstGreen(taskId: string): void {
   });
 }
 
+/** The clock the watcher ticks, for ages on the card. */
+export function finishClock(): number {
+  return now();
+}
+
 /** Advances the clock the no-CI grace and the green confirmation are measured on; the watcher calls it. */
 export function tickFinishClock(): void {
   setNow(Date.now());
@@ -230,7 +259,8 @@ export function finishRequest(taskId: string): TaskFinishRequest | undefined {
 function verifyState(task: Task, headSha: string): FinishVerify {
   const check = getTaskChecks(task.id).find((c) => c.id === VERIFY_CHECK_ID);
   if (!check) return 'none';
-  if (task.verificationRun?.status === 'running') return 'running';
+  if (task.verificationRun?.status === 'running')
+    return task.verificationRun.queued ? 'queued' : 'running';
   const run = reusableVerifyRun(task.verificationRun, check, headSha);
   if (!run) return 'not-run';
   return run.status === 'passed' ? 'passed' : 'failed';

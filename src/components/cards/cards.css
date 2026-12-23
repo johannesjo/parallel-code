@@ -79,7 +79,7 @@
     color: var(--fg);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+    box-shadow: var(--shadow-menu);
     white-space: nowrap;
     opacity: 0;
     pointer-events: none;
@@ -172,8 +172,8 @@
 
 .slot-label {
   font-size: 10px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.06em);
+  text-transform: var(--label-case, uppercase);
   color: var(--fg-muted);
 }
 .slot-placeholder {
@@ -494,7 +494,7 @@ li[data-state='warn'] .slot-mark {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-menu);
 }
 
 /* The split view's cards pane: flat on the column's background like Notes and
@@ -561,8 +561,8 @@ li[data-state='warn'] .slot-mark {
 .card-line-label {
   flex-shrink: 0;
   font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.06em);
+  text-transform: var(--label-case, uppercase);
   color: var(--fg-muted);
 }
 .card-line-text {
@@ -671,7 +671,7 @@ button.pin-group:hover .pin:not([data-warn]) b {
   border: 1px solid var(--island-border);
   border-radius: var(--radius-md);
   background: var(--island-bg);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-menu);
   color: var(--fg);
   font-size: 13px;
   line-height: 1.45;
@@ -753,6 +753,22 @@ button.pin-group:hover .pin:not([data-warn]) b {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Sized for its widest label from the start, whichever that is in the user's font, so a run going
+   from queued to running to done never resizes the button or the command beside it. Only a check's
+   button stands beside a command. Hidden content is left out of the button's accessible name. */
+.card-check code + .card-check-run {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+.card-check code + .card-check-run::after {
+  content: 'Run again\A Queued…\A Running…';
+  white-space: pre;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
 .card-check-output summary {
   font-size: 11px;
   color: var(--fg-muted);
@@ -771,11 +787,14 @@ button.pin-group:hover .pin:not([data-warn]) b {
    corner of the eye, nothing waits on it, and it never delays the new value. */
 .slot[data-flash],
 .confidence[data-flash],
-.card[data-flash] {
+.card[data-flash],
+[data-setting][data-flash] {
   animation: cardFlash 800ms var(--ease-out);
 }
+/* :where, so a setting with corners of its own keeps them. */
 .slot[data-flash],
-.confidence[data-flash] {
+.confidence[data-flash],
+:where([data-setting][data-flash]) {
   border-radius: var(--radius-sm);
 }
 @keyframes cardFlash {
@@ -783,8 +802,8 @@ button.pin-group:hover .pin:not([data-warn]) b {
     background-color: color-mix(in srgb, var(--fg) 12%, transparent);
     box-shadow: 0 0 0 4px color-mix(in srgb, var(--fg) 12%, transparent);
   }
+  /* Without a background: it fades to the one the element has. */
   to {
-    background-color: transparent;
     box-shadow: 0 0 0 4px transparent;
   }
 }
@@ -800,7 +819,8 @@ button.pin-group:hover .pin:not([data-warn]) b {
   }
   .slot[data-flash],
   .confidence[data-flash],
-  .card[data-flash] {
+  .card[data-flash],
+  [data-setting][data-flash] {
     animation: none;
   }
 }

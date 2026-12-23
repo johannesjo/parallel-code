@@ -1,6 +1,7 @@
 import { createSignal } from 'solid-js';
 import { setStore, store } from './core';
 import { toggleNewTaskPanel } from './navigation';
+import { boardCoversWorkspace } from './project-pages';
 import { codeProjects } from './projects';
 import { taskProjectFilter } from './task-project-filter';
 import type { TaskIdea } from './types';
@@ -40,13 +41,24 @@ export function addTaskIdea(text: string, projectId: string | null): void {
 }
 
 /**
- * Where a new idea goes unless picked otherwise: the project the board is
- * filtered to, else the one the last idea went to, while it still exists.
+ * Where a new idea goes unless picked otherwise: the project on screen, that is
+ * the open project page's, the selected one or the active task's, else the one
+ * the last idea went to, or the only one there is. Skips documents, and projects
+ * that no longer exist.
  */
 export function defaultIdeaProject(): string | null {
-  const last = store.lastIdeaProjectId;
-  const lastExists = codeProjects().some((project) => project.id === last);
-  return taskProjectFilter() ?? (lastExists ? last : null);
+  const projects = codeProjects();
+  const task = store.activeTaskId ? store.tasks[store.activeTaskId] : undefined;
+  const candidates = [
+    store.githubIssuesProjectId,
+    store.libraryProjectId,
+    taskProjectFilter(),
+    // The board covers the active task, so there it says nothing about the project.
+    boardCoversWorkspace() ? null : task?.projectId,
+    store.lastIdeaProjectId,
+    projects.length === 1 ? projects[0].id : null,
+  ];
+  return candidates.find((id) => projects.some((project) => project.id === id)) ?? null;
 }
 
 /** Rewrites an idea's text; an empty edit keeps the old text. */

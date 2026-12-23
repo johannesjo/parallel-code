@@ -22,7 +22,8 @@ export function ImportWorktreeOptions(props: {
   disabled: boolean;
   onChange: (choice: ImportChoice) => void;
 }) {
-  const textStyle = { 'font-size': '12px', color: theme.fgMuted };
+  // These options show on a selected row, where muted text is too faint in some themes.
+  const textStyle = { 'font-size': '12px', color: theme.fg };
   return (
     <div style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
       <Show when={props.sessions} fallback={<span style={textStyle}>Looking for sessions…</span>}>

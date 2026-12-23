@@ -4,7 +4,6 @@ import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
 import { sf } from '../lib/fontScale';
 import { theme } from '../lib/theme';
-import { REMOTE_ERROR_PREFIX } from './ImageViewer';
 
 /** Height reserved while the image loads, so the files below don't jump. */
 const PREVIEW_HEIGHT = 320;
@@ -33,9 +32,7 @@ export function DiffImagePreview(props: { filePath: string; onOpen: (filePath: s
       }}
     >
       <Show when={src.loading}>Loading image…</Show>
-      <Show when={src.state === 'errored'}>
-        Could not show image: {errMessage(src.error).replace(REMOTE_ERROR_PREFIX, '')}
-      </Show>
+      <Show when={src.state === 'errored'}>Could not show image: {errMessage(src.error)}</Show>
       <Show when={src.state === 'ready' && src()}>
         {(url) => (
           <button

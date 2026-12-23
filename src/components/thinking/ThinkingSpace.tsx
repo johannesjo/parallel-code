@@ -15,7 +15,7 @@ interface ListedTours {
 }
 
 const TASK_NAME = 'Thinking';
-/** Above a task's own tour (1450): the shortcut opens the space over any dialog. */
+/** Above a menu left open: the shortcut opens the space from anywhere. */
 const LAYER = 1500;
 
 /** The listed files that are thinking tours; anything else in the folder is skipped. */

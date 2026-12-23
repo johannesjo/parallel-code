@@ -27,6 +27,7 @@ import {
 } from '../lib/diff-review-lifecycle';
 import type { FileDiff } from '../lib/unified-diff-parser';
 import type { ReviewAnnotation, DiffInteractionMode } from './review-types';
+import { noteReviewComments } from './unsent-review-comments';
 
 /** Generic selection info used to create annotations or questions. */
 export interface ContentSelection {
@@ -212,6 +213,11 @@ export function ReviewProvider(props: ReviewProviderProps) {
   });
 
   onCleanup(invalidateFindingLoad);
+
+  const hasComments = () => annotations().length > 0 || parkedAnnotations.length > 0;
+  createEffect(() => {
+    if (props.taskId) onCleanup(noteReviewComments(props.taskId, hasComments));
+  });
 
   // Auto-open sidebar when human comments or provider findings are added.
   createEffect(() => {

@@ -48,6 +48,7 @@ const DOC = [
 ].join('\n');
 
 let root: string;
+let fakeAgentDir: string;
 let fakeAgent: string;
 const events: DocumentRunEvent[] = [];
 const win = {
@@ -103,8 +104,8 @@ beforeAll(() => {
   git(root, 'commit', '-q', '-m', 'initial');
 
   // The fake CLI lives outside the repo so it never shows up as a change.
-  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-bin-'));
-  fakeAgent = path.join(binDir, 'fake-claude.sh');
+  fakeAgentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-bin-'));
+  fakeAgent = path.join(fakeAgentDir, 'fake-claude.sh');
   fs.writeFileSync(
     fakeAgent,
     [
@@ -126,6 +127,7 @@ afterEach(() => stopAllDocumentRuns());
 
 afterAll(() => {
   fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(fakeAgentDir, { recursive: true, force: true });
 });
 
 describe('document workspace lifecycle', () => {
@@ -1204,8 +1206,17 @@ describe('a document whose name git could read as a pattern', () => {
 });
 
 describe('readDocumentSnapshot git state', () => {
-  function makeRepo(): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docsnap-'));
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docsnap-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  function commitFiles(): void {
     git(dir, 'init', '-q', '-b', 'main');
     fs.writeFileSync(path.join(dir, 'spec.md'), '# Spec\n');
     fs.writeFileSync(path.join(dir, 'README.md'), '# Readme\n');
@@ -1213,11 +1224,10 @@ describe('readDocumentSnapshot git state', () => {
     fs.writeFileSync(path.join(dir, '.parallel', 'run.json'), '{}\n');
     git(dir, 'add', '.');
     git(dir, 'commit', '-q', '-m', 'initial');
-    return dir;
   }
 
   it('counts a tracked edit elsewhere as dirty', async () => {
-    const dir = makeRepo();
+    commitFiles();
     fs.appendFileSync(path.join(dir, 'README.md'), 'edit\n');
     const snap = await readDocumentSnapshot(dir, 'spec.md');
     expect(snap.dirty).toBe(true);
@@ -1226,7 +1236,7 @@ describe('readDocumentSnapshot git state', () => {
   });
 
   it('ignores untracked files and run records', async () => {
-    const dir = makeRepo();
+    commitFiles();
     fs.writeFileSync(path.join(dir, 'scratch.txt'), 'scratch\n');
     fs.appendFileSync(path.join(dir, '.parallel', 'run.json'), 'changed\n');
     const snap = await readDocumentSnapshot(dir, 'spec.md');
@@ -1234,7 +1244,7 @@ describe('readDocumentSnapshot git state', () => {
   });
 
   it('reports detached HEAD without a branch', async () => {
-    const dir = makeRepo();
+    commitFiles();
     git(dir, 'checkout', '-q', '--detach');
     const snap = await readDocumentSnapshot(dir, 'spec.md');
     expect(snap.branch).toBeNull();
@@ -1242,7 +1252,6 @@ describe('readDocumentSnapshot git state', () => {
   });
 
   it('reports an unborn branch with no HEAD sha', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docsnap-'));
     git(dir, 'init', '-q', '-b', 'main');
     fs.writeFileSync(path.join(dir, 'spec.md'), '# Spec\n');
     const snap = await readDocumentSnapshot(dir, 'spec.md');
