@@ -161,9 +161,6 @@ export function CardStage(props: {
     else if ((event.key === 'Delete' || event.key === 'Backspace') && editable()) {
       props.onRemove(slotId);
       if (props.selected) focusSlot(props.selected);
-    } else if (event.key === 'Escape' && props.selected) {
-      // Leaves the slot first: closing the editor from here would throw its changes away.
-      props.onSelect(undefined);
     } else return;
     event.preventDefault();
   }

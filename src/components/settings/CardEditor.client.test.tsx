@@ -422,6 +422,17 @@ describe('Slots', () => {
     expect(document.body.querySelector('#card-editor-title')).toBeNull();
   });
 
+  it('goes back from a field of a slot on Escape, keeping what was typed', () => {
+    button('Edit').click();
+    press(slot('old'), 'Enter');
+    type(field('Label'), 'Newer note');
+    press(document.activeElement, 'Escape');
+    expect(field('Name').value).toBe('Risks');
+    // On the slot again, so the arrow keys go on from there.
+    expect(document.activeElement).toBe(slot('old'));
+    expect(slot('old').querySelector('.slot-label')?.textContent).toBe('Newer note');
+  });
+
   it('takes a slot out of the card, keeping it in reach', () => {
     button('Edit').click();
     slot('old').click();

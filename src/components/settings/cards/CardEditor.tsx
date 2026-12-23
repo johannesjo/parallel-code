@@ -133,6 +133,7 @@ export function CardEditor(props: CardEditorProps) {
     return open.kind === 'slot' ? draft.slots.find((entry) => entry.id === open.id) : undefined;
   });
   let label: HTMLInputElement | undefined;
+  let layout: HTMLDivElement | undefined;
 
   const [description, setDescription] = createSignal('');
   const [proposal, setProposal] = createSignal<CardDefinition>();
@@ -156,6 +157,20 @@ export function CardEditor(props: CardEditorProps) {
     selectSlot(slotId);
     label?.focus();
     label?.select();
+  }
+  /** Back to the card's settings, with the keyboard on the slot it was in: its fields are gone. */
+  function leavePanel() {
+    const from = slot()?.id;
+    selectSlot(undefined);
+    [...(layout?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]
+      .find((option) => option.dataset.slot === from)
+      ?.focus();
+  }
+  /** Escape takes one step back first: closing the editor from a slot would throw its changes away. */
+  function onEscape(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.isComposing || panel().kind === 'card') return;
+    event.preventDefault();
+    leavePanel();
   }
   /** One step, so the panel goes from slot to slot without passing through the card's settings. */
   const removeSlot = (slotId: string) => batch(() => selectSlot(card.removeSlot(slotId)));
@@ -223,7 +238,7 @@ export function CardEditor(props: CardEditorProps) {
       <h2 id="card-editor-title" class="card-editor-title">
         {props.isNew ? 'Add card' : `Edit ${props.card.name}`}
       </h2>
-      <div class="card-editor-layout">
+      <div ref={layout} class="card-editor-layout" onKeyDown={onEscape}>
         {/* First: the card is what the settings are about, so it is read first and stays on top when stacked. */}
         <CardStage
           card={card}
@@ -240,7 +255,7 @@ export function CardEditor(props: CardEditorProps) {
               {(open) => (
                 <>
                   <header class="card-editor-head">
-                    <BackButton onClick={() => selectSlot(undefined)} />
+                    <BackButton onClick={leavePanel} />
                     <Show when={layoutEditable(draft)}>
                       <SlotTools
                         card={card}
@@ -257,7 +272,7 @@ export function CardEditor(props: CardEditorProps) {
             </Match>
             <Match when={panel().kind === 'redraft'}>
               <header class="card-editor-head">
-                <BackButton onClick={() => selectSlot(undefined)} />
+                <BackButton onClick={leavePanel} />
               </header>
               <div class="card-editor-body">
                 <RedraftFields
