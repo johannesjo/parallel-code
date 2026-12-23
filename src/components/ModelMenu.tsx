@@ -53,8 +53,8 @@ function MenuGroup(props: { heading: string; children: JSX.Element }) {
         style={{
           padding: '6px 8px 2px',
           'font-size': sf(10),
-          'text-transform': 'uppercase',
-          'letter-spacing': '0.06em',
+          'text-transform': 'var(--label-case, uppercase)',
+          'letter-spacing': 'var(--label-tracking, 0.06em)',
           color: theme.fgMuted,
         }}
       >

@@ -172,8 +172,8 @@
 
 .slot-label {
   font-size: 10px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.06em);
+  text-transform: var(--label-case, uppercase);
   color: var(--fg-muted);
 }
 .slot-placeholder {
@@ -561,8 +561,8 @@ li[data-state='warn'] .slot-mark {
 .card-line-label {
   flex-shrink: 0;
   font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.06em);
+  text-transform: var(--label-case, uppercase);
   color: var(--fg-muted);
 }
 .card-line-text {

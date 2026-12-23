@@ -291,8 +291,8 @@ export function HelpDialog(props: HelpDialogProps) {
               style={{
                 'font-size': '12px',
                 color: theme.fgMuted,
-                'text-transform': 'uppercase',
-                'letter-spacing': '0.05em',
+                'text-transform': 'var(--label-case, uppercase)',
+                'letter-spacing': 'var(--label-tracking, 0.05em)',
                 'font-weight': '600',
               }}
             >
@@ -433,7 +433,7 @@ export function HelpDialog(props: HelpDialogProps) {
                         <div
                           style={{
                             background: `color-mix(in srgb, ${theme.warning} 8%, transparent)`,
-                            border: `1px solid color-mix(in srgb, ${theme.warning} 20%, transparent)`,
+                            border: `1px solid var(--tint-border, color-mix(in srgb, ${theme.warning} 20%, transparent))`,
                             'border-radius': 'var(--radius-sm)',
                             padding: '6px 10px',
                             'margin-top': '4px',

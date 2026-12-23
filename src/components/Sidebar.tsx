@@ -290,7 +290,7 @@ function taskAttentionStyles(
       store.sidebarFocused && store.sidebarFocusedTaskId === taskId
         ? `1.5px solid var(--border-focus)`
         : offscreenAttention.hasAttention()
-          ? `1.5px solid color-mix(in srgb, ${offscreenAttention.color()} 38%, transparent)`
+          ? `1.5px solid var(--tint-border, color-mix(in srgb, ${offscreenAttention.color()} 38%, transparent))`
           : '1.5px solid transparent',
   };
 }
@@ -740,8 +740,8 @@ export function Sidebar() {
               <span
                 style={{
                   'font-size': sf(12),
-                  'text-transform': 'uppercase',
-                  'letter-spacing': '0.05em',
+                  'text-transform': 'var(--label-case, uppercase)',
+                  'letter-spacing': 'var(--label-tracking, 0.05em)',
                 }}
               >
                 Projects
@@ -862,7 +862,10 @@ export function Sidebar() {
           </div>
         </div>
 
-        <div style={{ height: '1px', 'flex-shrink': '0', background: theme.border }} />
+        <div
+          class="sidebar-divider"
+          style={{ height: '1px', 'flex-shrink': '0', background: theme.border }}
+        />
 
         {/* New task / Add project button */}
         <Show

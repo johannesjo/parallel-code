@@ -53,8 +53,8 @@ export function CommitFilesPopover(props: CommitFilesPopoverProps) {
                 style={{
                   color: theme.fgMuted,
                   'font-weight': '600',
-                  'text-transform': 'uppercase',
-                  'letter-spacing': '0.05em',
+                  'text-transform': 'var(--label-case, uppercase)',
+                  'letter-spacing': 'var(--label-tracking, 0.05em)',
                   'font-size': sf(11),
                   'margin-bottom': '2px',
                 }}

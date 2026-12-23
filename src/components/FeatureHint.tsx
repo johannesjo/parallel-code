@@ -275,8 +275,8 @@ export function FeatureHint(props: FeatureHintProps) {
                   display: 'block',
                   color: theme.fgSubtle,
                   'font-size': sf(11),
-                  'text-transform': 'uppercase',
-                  'letter-spacing': '0.05em',
+                  'text-transform': 'var(--label-case, uppercase)',
+                  'letter-spacing': 'var(--label-tracking, 0.05em)',
                 }}
               >
                 Tip

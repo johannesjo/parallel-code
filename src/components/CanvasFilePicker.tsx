@@ -153,8 +153,8 @@ export function CanvasFilePicker(props: CanvasFilePickerProps) {
                     padding: '6px 8px 2px',
                     color: theme.fgSubtle,
                     'font-size': sf(10),
-                    'text-transform': 'uppercase',
-                    'letter-spacing': '0.04em',
+                    'text-transform': 'var(--label-case, uppercase)',
+                    'letter-spacing': 'var(--label-tracking, 0.04em)',
                   }}
                 >
                   {section.title}

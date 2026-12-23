@@ -15,6 +15,7 @@
   --bg-input: #0c1218;
   --bg-hover: #1b252f;
   --bg-selected: #18343e;
+  --control-bg: var(--bg-elevated);
   --border: #29343d;
   --border-subtle: #1e272f;
   --border-focus: #67d9ed;

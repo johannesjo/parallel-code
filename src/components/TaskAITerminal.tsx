@@ -912,7 +912,7 @@ function AgentTerminalPane(props: {
                       restartAgent(a().id, true);
                     }}
                     style={{
-                      background: theme.bgElevated,
+                      background: theme.controlBg,
                       border: `1px solid ${theme.border}`,
                       color: theme.fg,
                       padding: '2px 8px',
@@ -1092,7 +1092,7 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
           restartAgent(props.agentId, false);
         }}
         style={{
-          background: theme.bgElevated,
+          background: theme.controlBg,
           border: `1px solid ${theme.border}`,
           color: theme.fg,
           padding: '2px 8px',
@@ -1116,7 +1116,7 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
           setShowAgentMenu(!showAgentMenu());
         }}
         style={{
-          background: theme.bgElevated,
+          background: theme.controlBg,
           border: `1px solid ${theme.border}`,
           color: theme.fg,
           padding: '2px 4px',

@@ -37,6 +37,7 @@ function SidebarAnnotationItem(props: {
 
   return (
     <div
+      class="diff-note"
       onClick={() => props.onScrollTo()}
       style={{
         padding: '8px 10px',
@@ -133,6 +134,7 @@ export function ReviewSidebar(props: ReviewSidebarProps) {
 
   return (
     <div
+      class="review-sidebar-list"
       style={{
         // As tall as the viewer, so a long list scrolls and leaves the button below it in reach.
         flex: '1',
@@ -172,7 +174,7 @@ export function ReviewSidebar(props: ReviewSidebarProps) {
               color: theme.fgMuted,
               'font-size': sf(11),
               'font-weight': '700',
-              'text-transform': 'uppercase',
+              'text-transform': 'var(--label-case, uppercase)',
               'margin-bottom': '6px',
             }}
           >
@@ -196,7 +198,7 @@ export function ReviewSidebar(props: ReviewSidebarProps) {
               color: theme.fgMuted,
               'font-size': sf(11),
               'font-weight': '700',
-              'text-transform': 'uppercase',
+              'text-transform': 'var(--label-case, uppercase)',
               margin: props.findings.length > 0 ? '12px 0 6px' : '0 0 6px',
             }}
           >

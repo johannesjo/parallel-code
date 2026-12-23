@@ -310,7 +310,7 @@ export function CustomThemeDialog(props: CustomThemeDialogProps) {
                 gap: '4px',
                 padding: '8px 10px',
                 background: `color-mix(in srgb, ${theme.warning} 8%, transparent)`,
-                border: `1px solid color-mix(in srgb, ${theme.warning} 25%, transparent)`,
+                border: `1px solid var(--tint-border, color-mix(in srgb, ${theme.warning} 25%, transparent))`,
                 'border-radius': 'var(--radius-sm)',
               }}
             >

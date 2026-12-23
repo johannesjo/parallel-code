@@ -1015,7 +1015,7 @@ html[data-look^='islands-'] .task-board {
   padding: 9px 20px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg);
   font: inherit;
   font-size: 14px;
@@ -1134,7 +1134,7 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
    (App.tsx) and a dimmed frame surrounds the document. */
 .task-workspace.document-focus {
   padding: 20px 28px;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--scrim, rgba(0, 0, 0, 0.45));
 }
 ::view-transition-group(*),
 ::view-transition-old(*),

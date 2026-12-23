@@ -1,4 +1,5 @@
 import { For } from 'solid-js';
+import { accentControlColors } from '../lib/controlStyle';
 import { theme } from '../lib/theme';
 
 export interface SegmentedOption<T extends string> {
@@ -79,11 +80,8 @@ export function SegmentedButtons<T extends string>(props: SegmentedButtonsProps<
                 padding: '6px 12px',
                 'font-size': '13px',
                 'border-radius': 'var(--radius-sm)',
-                border: `1px solid ${isActive() ? theme.accent : theme.border}`,
-                background: isActive()
-                  ? `color-mix(in srgb, ${theme.accent} 15%, transparent)`
-                  : theme.bgInput,
-                color: isActive() ? theme.fg : theme.fgMuted,
+                ...accentControlColors(isActive()),
+                ...(isActive() ? {} : { background: theme.bgInput }),
                 cursor: opt.disabled ? 'not-allowed' : 'pointer',
                 opacity: opt.disabled ? '0.5' : '1',
                 'font-weight': isActive() ? '600' : '400',

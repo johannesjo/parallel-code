@@ -276,8 +276,8 @@ export function ConnectPhoneModal(props: ConnectPhoneModalProps) {
     border: 'none',
     'font-size': '13px',
     cursor: 'pointer',
-    background: active ? theme.accent : 'transparent',
-    color: active ? theme.accentText : theme.fgMuted,
+    background: active ? `var(--control-on-bg, ${theme.accent})` : 'transparent',
+    color: active ? `var(--control-on-fg, ${theme.accentText})` : theme.fgMuted,
     'font-weight': active ? '600' : '400',
   });
 

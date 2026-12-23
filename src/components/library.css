@@ -376,8 +376,8 @@
   gap: 8px;
 }
 .memory-card > header small {
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.04em);
   font-size: 11px;
 }
 /* Actions repeat on every card, so they sit smaller than the page's own tools. */

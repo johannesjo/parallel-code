@@ -57,7 +57,7 @@
 }
 .codex-chat-error button {
   margin-left: 8px;
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);

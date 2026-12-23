@@ -136,7 +136,7 @@ export function TerminalBookmarkGutter(props: TerminalBookmarkGutterProps): JSX.
             border: `1px solid ${theme.border}`,
             color: theme.fgMuted,
             cursor: 'pointer',
-            'box-shadow': '0 1px 4px rgba(0, 0, 0, 0.4)',
+            'box-shadow': 'var(--shadow-float, 0 1px 4px rgba(0, 0, 0, 0.4))',
             'pointer-events': 'auto',
           }}
         >

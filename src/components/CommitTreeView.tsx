@@ -171,6 +171,7 @@ interface RailProps {
 function Rail(props: RailProps) {
   const segment = (half: 'top' | 'bottom') => (
     <div
+      class="commit-rail-line"
       style={{
         position: 'absolute',
         left: '50%',

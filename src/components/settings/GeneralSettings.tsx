@@ -209,7 +209,7 @@ export function GeneralSettings() {
     padding: '6px 12px',
     'border-radius': 'var(--radius-sm)',
     border: `1px solid ${theme.border}`,
-    background: theme.bgElevated,
+    background: theme.controlBg,
     color: theme.fg,
     'font-size': '13px',
     cursor: disabled ? 'default' : 'pointer',

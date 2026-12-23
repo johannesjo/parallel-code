@@ -34,6 +34,7 @@ export function SettingsCard(props: {
 }) {
   return (
     <div
+      class="settings-card"
       data-setting={props.setting}
       data-setting-keywords={props.keywords}
       style={{

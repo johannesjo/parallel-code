@@ -1595,7 +1595,7 @@
   color: var(--fg);
   border: 1px solid var(--chat-border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 2px 8px #0003;
+  box-shadow: var(--shadow-float, 0 2px 8px #0003);
   cursor: pointer;
   font-size: 12px;
 }
