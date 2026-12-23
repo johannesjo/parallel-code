@@ -32,6 +32,8 @@ function initRepository(): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-git-worktree-'));
   tempDirs.push(root);
   git(root, ['init', '--quiet', '--initial-branch=main']);
+  // A developer's global ignore rules would hide the very files these tests look for.
+  git(root, ['config', 'core.excludesFile', '/dev/null']);
   fs.writeFileSync(path.join(root, 'tracked.txt'), 'initial\n', 'utf8');
   git(root, ['add', 'tracked.txt']);
   git(root, [
