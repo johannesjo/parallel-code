@@ -61,3 +61,28 @@ it('leaves Escape to the open list of a select, and to nothing behind it', () =>
     unregister();
   }
 });
+
+it('presses a button once for a held Enter, and leaves it to text areas', () => {
+  const stop = initShortcuts();
+  const [button, field] = [document.createElement('button'), document.createElement('textarea')];
+  document.body.append(button, field);
+  const enter = (target: Element, repeat: boolean) => {
+    const event = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      repeat,
+      bubbles: true,
+      cancelable: true,
+    });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  try {
+    expect(enter(button, false)).toBe(false);
+    expect(enter(button, true)).toBe(true);
+    expect(enter(field, true)).toBe(false);
+  } finally {
+    button.remove();
+    field.remove();
+    stop();
+  }
+});

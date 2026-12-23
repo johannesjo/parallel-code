@@ -140,6 +140,15 @@ function leaveToOpenList(e: KeyboardEvent): void {
   if (e.key === 'Escape' && e.composedPath()[0] instanceof HTMLOptionElement) e.stopPropagation();
 }
 
+/** Held down, Enter would press a control again and again, also one that got the focus only
+ *  meanwhile, such as Cancel in a dialog that Enter just opened. One press is one press, as with
+ *  Space. In text areas, holding Enter still adds lines. */
+function pressOnce(e: KeyboardEvent): void {
+  const target = e.composedPath()[0];
+  if (e.key !== 'Enter' || !e.repeat || !(target instanceof Element)) return;
+  if (target.matches('button, input, a, summary')) e.preventDefault();
+}
+
 export function initShortcuts(): () => void {
   const handler = (e: KeyboardEvent) => {
     // Don't intercept when typing in input/textarea — unless the shortcut is global
@@ -174,9 +183,11 @@ export function initShortcuts(): () => void {
   };
 
   window.addEventListener('keydown', leaveToOpenList, true);
+  window.addEventListener('keydown', pressOnce, true);
   window.addEventListener('keydown', handler);
   return () => {
     window.removeEventListener('keydown', leaveToOpenList, true);
+    window.removeEventListener('keydown', pressOnce, true);
     window.removeEventListener('keydown', handler);
   };
 }
