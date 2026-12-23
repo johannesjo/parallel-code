@@ -47,6 +47,15 @@ describe('filterSwitcherItems', () => {
     expect(ids(filterSwitcherItems(list, 'pla'))).toEqual(['plan', 'chat']);
   });
 
+  it('puts a name typed to its end before a longer one that comes earlier', () => {
+    const recentFirst = [
+      { id: 'light', name: 'Theme: Obsidian Light', detail: '' },
+      { id: 'dark', name: 'Theme: Obsidian', detail: '' },
+    ];
+    expect(ids(filterSwitcherItems(recentFirst, 'obsidian'))).toEqual(['dark', 'light']);
+    expect(ids(filterSwitcherItems(recentFirst, 'obsid'))).toEqual(['light', 'dark']);
+  });
+
   it('searches hidden keywords, and the detail only when asked to', () => {
     const actions = [
       { id: 'finish', name: 'Finish task', detail: 'Dark mode', keywords: 'merge push' },

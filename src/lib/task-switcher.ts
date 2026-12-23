@@ -20,8 +20,9 @@ export interface FilterOptions {
 /**
  * Items whose name, detail or keywords contain every whitespace-separated word
  * of the query, case-insensitively. Plain substring words keep matches
- * predictable: "api fix" finds "Fix login" in project "api". Names and keywords
- * with every word in full rank first, so "pr" finds a pull request before
+ * predictable: "api fix" finds "Fix login" in project "api". A name typed to its
+ * end ranks first, so "obsidian" never picks "Theme: Obsidian Light"; then names
+ * and keywords with every word in full, so "pr" finds a pull request before
  * "Project page"; then names starting with the query, then items where every
  * word starts a word, as in VS Code and Raycast. Ties keep their original order.
  */
@@ -49,13 +50,14 @@ export function filterSwitcherItems(
 function matchRank(item: SwitcherItem, haystack: string, words: string[]): number {
   const name = item.name.toLowerCase();
   const query = words.join(' ');
-  // The start of a name, or of what follows its category, as in "Project: Plan".
+  // A category before the name does not count, as in "Project: Plan".
+  if (name === query || name.endsWith(`: ${query}`)) return 0;
   const leads = name.startsWith(query) || name.includes(`: ${query}`);
   const own = textWords(`${name} ${item.keywords ?? ''}`);
-  if (words.every((word) => own.includes(word))) return leads ? 0 : 1;
-  if (leads) return 2;
+  if (words.every((word) => own.includes(word))) return leads ? 1 : 2;
+  if (leads) return 3;
   const starts = textWords(haystack);
-  return words.every((word) => starts.some((start) => start.startsWith(word))) ? 3 : 4;
+  return words.every((word) => starts.some((start) => start.startsWith(word))) ? 4 : 5;
 }
 
 function textWords(text: string): string[] {
