@@ -453,6 +453,43 @@ body.font-smoothing {
   pointer-events: none;
 }
 
+/* The tooltip for every `title`, see TooltipLayer.tsx, which also sets its place and width. */
+.app-tooltip {
+  inset: 0 auto auto 0;
+  display: -webkit-box;
+  box-sizing: border-box;
+  width: max-content;
+  margin: 0;
+  padding: 4px 8px;
+  /* At the text, or the first line that was cut would show in the padding. */
+  overflow: clip;
+  overflow-clip-margin: content-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 16;
+  background: var(--bg-elevated);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-pop);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  animation: fadeIn var(--motion-fast) var(--ease-out);
+}
+.app-tooltip.instant {
+  animation: none;
+}
+.app-tooltip kbd {
+  margin-left: 8px;
+  color: var(--fg-muted);
+  font: inherit;
+  white-space: nowrap;
+}
+
 /* Status text and badges in the branch bar: attention items hold their width
    at the row's end; routine ones close the row and give way first. */
 .task-header-badges {
@@ -7302,6 +7339,7 @@ button.tour-save-state:not(:disabled):hover {
     animation: none;
   }
 
+  .app-tooltip,
   .dialog-overlay,
   .dialog-overlay > form,
   .dialog-overlay > .dialog-content,

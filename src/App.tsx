@@ -70,6 +70,7 @@ import { SnoozeUntilTaskDialog } from './components/SnoozeUntilTaskDialog';
 import { TaskSwitcher } from './components/TaskSwitcher';
 import { PaletteDialogs, paletteEntries } from './components/palette-entries';
 import { canCreateTaskPr, canFinishTask } from './components/task-context-menu';
+import { TooltipLayer } from './components/TooltipLayer';
 import { SettingsDialog } from './components/SettingsDialog';
 import { WindowTitleBar } from './components/WindowTitleBar';
 import { MacTitleBar } from './components/MacTitleBar';
@@ -1273,6 +1274,7 @@ function App() {
           <HoldToQuit />
         </Show>
         <AppNotice onShowRecent={showRecentMessages} />
+        <TooltipLayer />
       </div>
     </ErrorBoundary>
   );

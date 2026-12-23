@@ -39,6 +39,7 @@ When committing, use conventional commit messages, such as `fix(terminal): resto
 
 - Reserve visual intensity for urgency. Filled or tinted backgrounds, accent or status colours, and strong borders signal something that needs attention now, such as failures, blocking questions, or conflicts. Routine actions stay neutral: no accent fill, a plain border. A dialog's primary action, such as Finish, is marked by full-strength text, not colour, so it never looks quieter than Cancel or other secondary actions beside it. Routine actions can gain emphasis on hover. Showing state is an exception: a pressed toggle or a brief success confirmation may use accent or success colour.
 - Dense areas such as task headers already contain status text and badges. Don't add another attention-seeking element; use a label, placement, or spacing to make an action discoverable.
+- Explain a control with `title`. `src/components/TooltipLayer.tsx` shows it for the pointer and for keyboard focus, in place of the browser's tooltip, so don't build another one. A shortcut goes last, in brackets: `Settings (Ctrl+,)`. While the pointer is on an element, its `title` is blank in the DOM: don't read it back or find elements by it.
 - Content must not jump. Focus, hover, typing, or a state change should not move surrounding content. Reserve space for elements that come and go, such as hints, badges, and errors (for example, toggle `visibility` or `opacity` rather than `display`), or overlay them. Accept layout shift only when it is unavoidable, such as new content arriving.
 
 ### Motion
