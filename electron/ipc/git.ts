@@ -773,23 +773,25 @@ export function parseStatusV2(out: string): {
 }
 
 /**
- * Whether the worktree has uncommitted changes of the task's. A repository inside it is none: no
- * commit here takes that, so the worktree would never be clean. Nor are the rules the app gives a
- * sub-task in a file. `options` are for `git status`.
+ * Whether a commit in the worktree would have something of the task's to take. It takes no
+ * repository inside it, so the worktree would never be clean, nor the rules the app gives a
+ * sub-task in a file. `options` are for `git status`, which else lists what it is set up to list.
  */
 export async function hasOwnChanges(worktreePath: string, ...options: string[]): Promise<boolean> {
-  // Each untracked file, as a new folder may hold nothing but a repository.
-  const status = ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all'];
-  const { stdout } = await exec('git', [...status, ...options], {
-    cwd: worktreePath,
-    maxBuffer: Infinity,
-  });
-  const isNestedRepo = (entry: string) =>
-    entry.startsWith('?? ') && isNestedRepoRoot(worktreePath, entry.slice(3).replace(/\/$/, ''));
-  const changes = stdout.split('\0').filter((entry) => entry && !isNestedRepo(entry));
+  const status = async (...more: string[]) => {
+    const args = ['--no-optional-locks', 'status', '--porcelain', '-z', ...options, ...more];
+    const { stdout } = await exec('git', args, { cwd: worktreePath, maxBuffer: Infinity });
+    return stdout.split('\0').filter(Boolean);
+  };
+  let changes = await status();
+  // A new folder may hold nothing but a repository.
+  if (changes.some((entry) => entry.startsWith('?? ') && entry.endsWith('/')))
+    changes = await status('--untracked-files=all');
   if (changes.length === 0) return false;
   const rules = await filesWithOnlyPreamble(worktreePath);
-  return changes.some((entry) => !rules.has(entry.slice(3)));
+  const isNestedRepo = (entry: string) =>
+    entry.startsWith('?? ') && isNestedRepoRoot(worktreePath, entry.slice(3).replace(/\/$/, ''));
+  return changes.some((entry) => !rules.has(entry.slice(3)) && !isNestedRepo(entry));
 }
 
 /** Commits that no branch but this one has, here or on a remote. None if it does not exist. */
@@ -819,6 +821,8 @@ export async function getWorktreeStatus(
   if (!fs.existsSync(worktreePath)) {
     return UNREADABLE_WORKTREE_STATUS;
   }
+  // Whatever the settings hide.
+  const everything = forTaskClose ? ['--untracked-files=normal', '--ignore-submodules=none'] : [];
   let statusOut: string;
   try {
     // Polled every few seconds while agents run git in the same worktree:
@@ -834,8 +838,7 @@ export async function getWorktreeStatus(
         '--porcelain=v2',
         '--branch',
         '--no-ahead-behind',
-        // Whatever the settings hide.
-        ...(forTaskClose ? ['--untracked-files=normal', '--ignore-submodules=none'] : []),
+        ...everything,
       ],
       { cwd: worktreePath, maxBuffer: forTaskClose ? Infinity : MAX_BUFFER },
     ));
@@ -847,8 +850,7 @@ export async function getWorktreeStatus(
   // Before a close, `findNestedWork` tells what a repository inside the worktree holds.
   const hasUncommittedChanges =
     status.hasUncommittedChanges &&
-    (!forTaskClose ||
-      (await hasOwnChanges(worktreePath, '--ignore-submodules=none').catch(() => true)));
+    (!forTaskClose || (await hasOwnChanges(worktreePath, ...everything).catch(() => true)));
   // Started now so it overlaps the reads below instead of adding to the poll.
   const origin =
     currentBranch && headSha

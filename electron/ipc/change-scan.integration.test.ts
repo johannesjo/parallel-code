@@ -75,6 +75,15 @@ describe('scanChange', () => {
     ]);
   });
 
+  it('leaves out the untracked files that git status is set up not to list', async () => {
+    const root = fixture();
+    git(root, 'config', 'status.showUntrackedFiles', 'no');
+    write(root, 'build/out.o', 'x\n');
+    expect((await scanChange(root, 'main')).dirty).toBe(false);
+    write(root, 'package.json', '{}\n');
+    expect((await scanChange(root, 'main')).dirty).toBe(true);
+  });
+
   it('reports a clean tree and handles deleted and renamed files', async () => {
     const root = fixture();
     git(root, 'rm', '-q', 'src/other.test.ts');
