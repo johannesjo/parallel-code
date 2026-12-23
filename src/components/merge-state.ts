@@ -278,8 +278,9 @@ export function createMergeState(props: MergeStateProps) {
     if (squash() && !squashTitle().trim()) return EMPTY_TITLE_NOTE;
     return undefined;
   };
-  // A commit still running is said by its own button, so it adds no blocker to the footer.
-  const canMerge = () => !merging() && !committing() && !mergeBlocker();
+  // A commit or an update still running is said by its own button, so neither adds a blocker to
+  // the footer.
+  const canMerge = () => !merging() && !worktreeBusy() && !mergeBlocker();
 
   createEffect(() => {
     if (props.open) {

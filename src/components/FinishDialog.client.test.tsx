@@ -1182,6 +1182,7 @@ describe('FinishDialog with uncommitted work', () => {
   function dirtyWorktree(options: {
     commits?: number;
     mainAhead?: number;
+    remote?: string;
     commit?: () => unknown;
     read?: (channel: string) => unknown;
   }) {
@@ -1196,7 +1197,11 @@ describe('FinishDialog with uncommitted work', () => {
       if (channel === IPC.GetBranchCommits)
         return hashes.map((hash) => ({ hash, message: `work ${hash}`, body: '' }));
       if (channel === IPC.CheckMergeStatus)
-        return { conflicting_files: [], main_ahead_count: options.mainAhead ?? 0 };
+        return {
+          conflicting_files: [],
+          main_ahead_count: options.mainAhead ?? 0,
+          remote: options.remote,
+        };
       if (channel === IPC.CommitAll) {
         await options.commit?.();
         files.length = 0;
@@ -1342,6 +1347,32 @@ describe('FinishDialog with uncommitted work', () => {
     expect(text()).toContain('main has 2 new commits');
     expect(text()).toContain('Committed 2 files.');
     expect(confirmButton()?.disabled).toBe(false);
+  });
+
+  it('sends nothing anywhere while it commits, which would leave the commit behind', async () => {
+    let finishCommit = () => {};
+    dirtyWorktree({
+      commits: 1,
+      remote: 'unpushed',
+      commit: () => new Promise<void>((resolve) => (finishCommit = resolve)),
+    });
+    mount();
+    await flush();
+    const pushOff = () => button('Push')?.getAttribute('aria-disabled');
+    expect(pushOff()).toBe('false');
+    expect(button('Create draft PR')?.disabled).toBe(false);
+    await writeMessage();
+    await submit();
+    expect(pushOff()).toBe('true');
+    expect(button('Push')?.title).toBe('Git is still working on this branch.');
+    expect(button('Create draft PR')?.disabled).toBe(true);
+    button('Push')?.click();
+    expect(pushTask).not.toHaveBeenCalled();
+    finishCommit();
+    await flush();
+    await flush();
+    expect(pushOff()).toBe('false');
+    expect(button('Create draft PR')?.disabled).toBe(false);
   });
 
   it('shows why a commit hook refused, and keeps the message for the next try', async () => {
