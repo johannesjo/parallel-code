@@ -136,6 +136,11 @@ body.font-smoothing {
   text-rendering: geometricPrecision;
 }
 
+/* The browser draws the button that empties a search field in bright blue on light looks. */
+::-webkit-search-cancel-button {
+  filter: grayscale(1);
+}
+
 /* Visible keyboard focus indicators for interactive controls. The selector
    includes native elements and ARIA widgets so keyboard focus remains visible
    across the app, including content mounted through Solid <Portal>. The colour is
