@@ -4224,12 +4224,14 @@ html:is(
   outline: none;
 }
 
-.project-select::picker-icon {
+.project-select::picker-icon,
+.project-select > svg {
   color: var(--fg-muted);
   transition: rotate var(--motion-fast) var(--ease-out);
 }
 
-.project-select:open::picker-icon {
+.project-select:open::picker-icon,
+.project-select[aria-expanded='true'] > svg {
   rotate: 180deg;
 }
 
@@ -9068,7 +9070,9 @@ html[data-look^='clean'] .btn-secondary:has(> .new-task-cloud-label) {
 
 /* Keep reduced-motion overrides last so class-based rules win by source order. */
 @media (prefers-reduced-motion: reduce) {
-  .projects-collapser {
+  .projects-collapser,
+  .project-select::picker-icon,
+  .project-select > svg {
     transition: none;
   }
 
