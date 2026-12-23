@@ -22,7 +22,7 @@ import { mergeFinishRequest } from './finish-request-merge';
 /** Why an approved merge whose checks passed still waits, beside the status. */
 const REVIEW_NOTES: Record<NonNullable<ReturnType<typeof reviewHold>>, string> = {
   open: ' · waiting until review comments are settled',
-  'gave-up': ' · reviews open, so Merge needs your click',
+  'gave-up': ' · reviews open, so Merge PR needs your click',
   unread: ' · checking for open review comments first',
 };
 
@@ -87,7 +87,9 @@ export function createFinishAction(task: Accessor<Task>, openFinish: () => void)
     if (view()?.kind === 'merging') return 'Merging…';
     if (needsDialog()) return 'Open Finish';
     if (target()) return setsAside() ? 'Set aside and merge' : 'Try again';
-    return waiting() ? 'Merge when ready' : 'Merge';
+    // Names the route: a pull request merges on GitHub, anything else on this machine.
+    const merge = view()?.prNumber ? 'Merge PR' : 'Merge';
+    return waiting() ? `${merge} when ready` : merge;
   };
   /** What reviewers hold an approved merge for; a click on Merge goes ahead regardless. */
   const heldFor = () =>
@@ -97,7 +99,7 @@ export function createFinishAction(task: Accessor<Task>, openFinish: () => void)
   // Close in length to each other, so the status line keeps its height as they swap.
   const approvalNote = () => {
     if (!request()?.userApproved) return '';
-    if (view()?.needsClick) return ' · no CI to wait for, so Merge needs your click';
+    if (view()?.needsClick) return ' · no CI to wait for, so Merge PR needs your click';
     const held = heldFor();
     if (held) return REVIEW_NOTES[held];
     if (view()?.confirming) return ' · confirming before merging, as you asked';

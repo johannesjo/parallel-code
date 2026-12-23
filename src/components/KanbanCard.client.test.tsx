@@ -106,7 +106,7 @@ afterEach(() => {
 });
 
 const mergeButton = () =>
-  [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Merge');
+  [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Merge PR');
 
 it('offers Merge on a card whose task PR is ready, opening Finish', () => {
   expect(mergeButton()).toBeUndefined();

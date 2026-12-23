@@ -327,7 +327,7 @@ it('says an approved PR without CI checks still waits for the click', () => {
   });
   ask({ userApproved: true });
   const text = document.body.textContent;
-  expect(text).toContain('No CI checks · no CI to wait for, so Merge needs your click');
+  expect(text).toContain('No CI checks · no CI to wait for, so Merge PR needs your click');
   expect(text).not.toContain('merges by itself');
 });
 
@@ -366,25 +366,25 @@ it('refreshes cached CI when asked to finish and again on approval', async () =>
   };
   setPrChecks('t1', pending);
   await requestFinish('t1', {});
-  expect(button('Merge')).toBeUndefined();
+  expect(button('Merge PR')).toBeUndefined();
   expect(invoke).toHaveBeenCalledWith(IPC.RefreshPrChecksWatcher, { taskId: 't1', pushed: false });
   invoke.mockClear();
   vi.advanceTimersByTime(45_000);
   expect(invoke).not.toHaveBeenCalled();
-  button('Merge when ready')?.click();
+  button('Merge PR when ready')?.click();
   expect(finishRequest('t1')?.userApproved).toBe(true);
   expect(invoke).toHaveBeenCalledWith(IPC.RefreshPrChecksWatcher, { taskId: 't1', pushed: false });
   vi.advanceTimersByTime(15_000);
   expect(invoke).toHaveBeenCalledTimes(1);
-  expect(button('Merge when ready')?.disabled).toBe(true);
+  expect(button('Merge PR when ready')?.disabled).toBe(true);
   expect(document.body.textContent).toContain('merges by itself once ready');
   // The watcher merges once checks pass; the click itself merges nothing.
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
   button('Cancel auto-merge')?.click();
   expect(finishRequest('t1')?.userApproved).toBe(false);
-  expect(button('Merge when ready')?.disabled).toBe(false);
+  expect(button('Merge PR when ready')?.disabled).toBe(false);
   setPrChecks('t1', { ...pending, overall: 'success', pending: 0, passing: 1 });
-  expect(button('Merge')?.disabled).toBe(false);
+  expect(button('Merge PR')?.disabled).toBe(false);
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
 });
 
@@ -410,7 +410,7 @@ it('says an approved PR with green checks is confirming them, while Merge still 
   expect(text).toContain('All checks passed · confirming before merging, as you asked');
   expect(text).not.toContain('merges by itself');
   expect(spinner()).not.toBeNull();
-  button('Merge')?.click();
+  button('Merge PR')?.click();
   expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1');
 });
 
