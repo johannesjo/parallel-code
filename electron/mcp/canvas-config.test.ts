@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { parseArgs } from './server.js';
 import {
   canConfigureCanvasMcp,
+  prepareCanvasMcp,
   prepareCanvasMcpArgs,
   removeAllCanvasConfigs,
   removeCanvasConfig,
@@ -134,6 +135,23 @@ it('keeps the Codex token out of argv and points the server at the credential fi
   const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
   expect(config.mcpServers['parallel-code'].env).toEqual({ PARALLEL_CODE_MCP_TOKEN: 'test-token' });
 });
+
+it.each(['codex', 'claude'])(
+  'names the credential file, not the token, in the servers for a %s conversation',
+  (command) => {
+    const { mcpServers } = prepareCanvasMcp({ ...options(), command });
+    const configPath = path.join(os.tmpdir(), `parallel-code-canvas-${id}.json`);
+    const saved = JSON.parse(fs.readFileSync(configPath, 'utf8')).mcpServers['parallel-code'];
+    expect(mcpServers).toEqual({
+      'parallel-code': {
+        command: saved.command,
+        args: [...saved.args, '--token-file', configPath],
+        env: {},
+      },
+    });
+    expect(JSON.stringify(mcpServers)).not.toContain('test-token');
+  },
+);
 
 it('removes tracked credential files on exit and quit, tolerating files already gone', () => {
   const configPath = prepareCanvasMcpArgs(options())[1];

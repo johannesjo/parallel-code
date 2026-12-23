@@ -43,7 +43,7 @@ An agent running in Parallel Code asks another agent a question, carries on or e
 - **Process handling:** `spawnCandidate` and `killCandidate` in `electron/documents/runs.ts`. They give an own process group, a timeout and a kill grace period.
   - Killing by negative pid is POSIX-only, so on Windows only the direct child dies (`runs.ts:516-535`).
   - Document runs are not killed when the app quits; quit only calls `killAllAgents` (`electron/main.ts:345`).
-- **Locked-down flags:** ask-code runs Claude with `--tools Read,Grep,Glob --restricted --strict-mcp-config --no-session-persistence` and passes the user's login settings back through `reviewLogin`, because `--restricted` drops them (`ask-code.ts:105-130, 184-187`). It runs Codex with `-c mcp_servers={}` and `-c tools.web_search=false`.
+- **Locked-down flags:** ask-code runs Claude with `--tools Read,Grep,Glob --restricted --strict-mcp-config --no-session-persistence` and passes the user's login settings back through `reviewLogin`, because `--restricted` drops them (`ask-code.ts:105-130, 184-187`). It runs Codex without web search: `--web-search disabled`, or `-c` settings before Codex 0.180.0. The MCP servers in the user's Codex config still start: Codex has no flag against them, and versions from 0.73 on ignore `-c mcp_servers={}`.
 - **Codex read-only is not a read boundary.** Codex's shell tool cannot be switched off (`ask-code.ts:306-308`). `--sandbox read-only` blocks writes, and network access on macOS and Linux. It does not stop reads of `~/.ssh`, `~/.aws` or other projects.
 - **Session-tool route.** `/api/session/tools` rejects every tool but `signal_done` when orchestration is off (`electron/remote/server.ts:1541-1544`), and `DelegationService.callTool` asserts orchestration (`electron/mcp/delegation.ts:650-651`).
   - Canvas-token tools such as `request_finish` work with orchestration off (`electron/mcp/mcp-tool-list.ts:1019-1021`, `electron/mcp/server.ts:110-130, 270`).
@@ -98,7 +98,7 @@ consult_cancel { consultId } → { state }
 1. Move `buildHeadlessLaunch`, `createHeadlessParser` and the kill logic to `electron/headless/`. Move the `documentAgentSupport` table they need to `electron/shared/`. Document runs and `electron/documents/annotations.ts`, which has its own kill logic (`:437-450`), move onto it unchanged.
 2. Consult launches, fresh runs only in phase 1:
    - **Claude:** `-p` with the prompt over stdin, `--output-format stream-json --verbose`, `--tools Read,Glob,Grep --restricted --strict-mcp-config --no-session-persistence`, and the login settings via `reviewLogin`. This is the flag set ask-code already runs.
-   - **Codex:** `exec --json --ephemeral --sandbox read-only -c mcp_servers={} -c tools.web_search=false -`, with the prompt over stdin. `--ephemeral` keeps it from saving a session the user's panes would resume.
+   - **Codex:** `exec --json --ephemeral --sandbox read-only --web-search disabled -`, with the prompt over stdin. `--ephemeral` keeps it from saving a session the user's panes would resume.
    - **System prompt for the consult role:** answer the question, read but change nothing, do not commit, push or call any Parallel Code tool. It explicitly overrides the instructions Parallel Code adds to a child worktree's instruction file (`electron/mcp/preamble.ts`), and it does not repeat that file's delimiters.
 3. **Windows:**
    - Spawn with `windowsHide`.
@@ -133,7 +133,7 @@ A small queue of its own in the consult service, not peer messages:
 ## Security and spend
 
 - **Claude consults:** reads only, inside the worktree (`--restricted`), no shell, no MCP servers, no saved session.
-- **Codex consults:** no writes and no network (macOS and Linux), no MCP servers or web search, but reads anywhere the user can, through its shell. This is no more than the user running `codex` themselves, and it is stated in the setting. Disabled on Windows until checked.
+- **Codex consults:** no writes and no network for its shell (macOS and Linux), and no web search, but reads anywhere the user can, through its shell. This is no more than the user running `codex` themselves, and it is stated in the setting. The MCP servers in the user's Codex config start too, with their tools; the setting does not say so. Disabled on Windows until checked.
 - **Docker tasks get no consult tools.** A consult runs on the host with the user's logins, so a containerised agent could use it to read host files, which would be a sandbox escape.
 - **No recursion:** consulted runs have no MCP config.
 - **Bounded:** caps per task and app, the timeout, a 64 KB question limit, and the bounded record list. Consult caps are separate from ask-code's and document runs'; there is no app-wide model budget yet.
