@@ -131,26 +131,39 @@ const EXIT_DRAIN_MS = 500;
 const STDERR_TAIL_CHARS = 64 * 1024;
 
 /**
- * Git was stopped before it finished: the user cancelled, or it took too long.
+ * Git was stopped before it finished: the user cancelled, it took too long, or
+ * something other than the app killed it.
  * Its name stays `Error`, which is what the renderer takes off an IPC error.
  */
 export class GitStoppedError extends Error {
   constructor(
-    readonly reason: 'cancelled' | 'timed out',
+    readonly reason: 'cancelled' | 'timed out' | 'killed',
     message = 'Cancelled.',
   ) {
     super(message);
   }
 }
 
+function lastOutput(stderr: string): string {
+  const last = stripAnsi(stderr).trim().split('\n').pop()?.trim().slice(-200);
+  return last ? ` The last output was: ${last}` : '';
+}
+
 function timedOutError(timeoutMs: number, stderr: string): GitStoppedError {
   const limit =
     timeoutMs >= 60_000 ? `${Math.round(timeoutMs / 60_000)} min` : `${timeoutMs / 1000} s`;
-  const last = stripAnsi(stderr).trim().split('\n').pop()?.trim().slice(-200);
   return new GitStoppedError(
     'timed out',
     `Git did not finish within ${limit} and was stopped. A hook of this repository, or commit ` +
-      `signing, may be waiting for something.${last ? ` The last output was: ${last}` : ''}`,
+      `signing, may be waiting for something.${lastOutput(stderr)}`,
+  );
+}
+
+function killedError(killedBy: NodeJS.Signals, stderr: string): GitStoppedError {
+  const why = killedBy === 'SIGKILL' ? ' The system does that when memory runs out.' : '';
+  return new GitStoppedError(
+    'killed',
+    `Git ended unexpectedly (${killedBy}).${why}${lastOutput(stderr)}`,
   );
 }
 
@@ -260,6 +273,15 @@ export async function dropDriverFiles(cwd: string, since: number): Promise<void>
   }
 }
 
+/**
+ * The time that a file git was writing when it failed, or was stopped, cannot be older than;
+ * `err` is what `runGit` rejected with.
+ */
+export function writingSince(err: unknown): number | undefined {
+  const { endedAt } = (err ?? {}) as { endedAt?: unknown };
+  return typeof endedAt === 'number' ? endedAt - FILE_TIME_SLACK_MS : undefined;
+}
+
 /** What lets the user stop a git command. */
 export interface GitStep {
   /** Stops the command, with any hook it runs. */
@@ -273,6 +295,8 @@ interface RunGitOptions extends GitStep {
   maxBuffer?: number;
   /** Written to stdin, which is closed without it. */
   input?: string | Buffer;
+  /** Takes what git prints, which is then not collected. */
+  onOutput?: (chunk: Buffer) => void;
 }
 
 const operationId = new AsyncLocalStorage<string>();
@@ -292,15 +316,15 @@ export function inOperation<T>(id: string, work: () => T): T {
  * Runs git for a step that can wait for something outside it: a hook, a signing
  * prompt, a filter. `exec` would wait forever, and its `timeout` stops only git:
  * the hook goes on, and keeps the promise pending. Here git has a process group
- * of its own, stopped as a whole when `signal` aborts or the time is up, and the
- * promise settles once nothing in it runs. What a hook that finished left in the
- * background is neither waited for nor stopped.
+ * of its own, stopped as a whole when `signal` aborts, when the time is up, or
+ * when something else killed git, and the promise settles once nothing in it runs.
+ * What a hook that finished left in the background is neither waited for nor stopped.
  */
 export function runGit(
   args: string[],
   options: RunGitOptions,
 ): Promise<{ stdout: string; stderr: string }> {
-  const { cwd, env, signal, input } = options;
+  const { cwd, env, signal, input, onOutput } = options;
   const { timeoutMs = GIT_TIMEOUT_MS, maxBuffer = MAX_BUFFER } = options;
   const operation = operationId.getStore();
   if (signal?.aborted) return Promise.reject(new GitStoppedError('cancelled'));
@@ -317,6 +341,7 @@ export function runGit(
     let stderr = '';
     let exited = false;
     let stopping = false;
+    let endedAt: number | undefined;
     let drain: ReturnType<typeof setTimeout> | undefined;
     const settle = (finish: () => void) => {
       clearTimeout(limit);
@@ -327,27 +352,31 @@ export function runGit(
         stream?.removeAllListeners('data').resume();
       finish();
     };
+    const fail = (error: Error) => reject(Object.assign(error, { endedAt }));
     const stop = (why: () => Error) => {
       if (exited || stopping || child.pid === undefined) return;
       stopping = true;
+      endedAt ??= Date.now();
       void stopProcessGroup(child.pid)
         .then(async (killed) => {
-          // Git removes its locks when it is asked to end.
-          if (killed || child.signalCode === 'SIGKILL') await dropLeftLocks(cwd, startedAt);
+          // Git removes its locks when it is asked to end, not when it is killed or crashes.
+          const asked = !killed && (child.signalCode === null || child.signalCode === 'SIGTERM');
+          if (!asked) await dropLeftLocks(cwd, startedAt);
           await dropDriverFiles(cwd, startedAt);
         })
-        .then(() => settle(() => reject(why())));
+        .then(() => settle(() => fail(why())));
     };
     const onAbort = () => stop(() => new GitStoppedError('cancelled'));
     const limit = setTimeout(() => stop(() => timedOutError(timeoutMs, stderr)), timeoutMs);
     signal?.addEventListener('abort', onAbort, { once: true });
     child.stdout?.on(
       'data',
-      utf8Text((text) => {
-        stdout += text;
-        if (stdout.length > maxBuffer)
-          stop(() => new Error(`git ${args[0]} printed more than ${maxBuffer} characters`));
-      }),
+      onOutput ??
+        utf8Text((text) => {
+          stdout += text;
+          if (stdout.length > maxBuffer)
+            stop(() => new Error(`git ${args[0]} printed more than ${maxBuffer} characters`));
+        }),
     );
     child.stderr?.on(
       'data',
@@ -361,13 +390,16 @@ export function runGit(
         if (code === 0) return resolve({ stdout, stderr });
         // As `exec` rejects, for the callers that read these.
         const error = new Error(`Command failed: git ${args.join(' ')}\n${stderr}`);
-        reject(Object.assign(error, { code, signal: killedBy, stdout, stderr }));
+        fail(Object.assign(error, { code, signal: killedBy, stdout, stderr }));
       });
     };
     child.on('error', (err) => settle(() => reject(err)));
     child.on('close', finished);
     // `close` also waits for whoever still holds the pipes.
     child.on('exit', (code, killedBy) => {
+      endedAt ??= Date.now();
+      // What it ran goes on without it, unless it was the app that stopped both.
+      if (killedBy) stop(() => killedError(killedBy, stderr));
       exited = true;
       drain = setTimeout(() => finished(code, killedBy), EXIT_DRAIN_MS);
     });

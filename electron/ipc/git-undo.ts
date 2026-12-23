@@ -6,7 +6,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { warn as logWarn } from '../log.js';
-import { exec, gitErrorText, MAX_BUFFER, NO_HOOKS, runGit } from './git-exec.js';
+import { exec, gitErrorText, MAX_BUFFER, NO_HOOKS, runGit, writingSince } from './git-exec.js';
+import { BRIEFLY } from './git-merge-tree.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
 /** Paths per git call, well inside Windows' command-line limit. */
@@ -219,6 +220,95 @@ export async function filesWrittenFrom(
   });
 }
 
+/** Those of `files` that a commit or tree has. */
+async function filesOfTree(
+  cwd: string,
+  tree: string,
+  files: readonly string[],
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  await inGroups(files, async (paths) => {
+    const args = ['ls-tree', '-r', '--name-only', '-z', tree, '--', ...paths];
+    for (const file of await gitNames(cwd, args)) found.add(file);
+  });
+  return found;
+}
+
+/** How git ended while it may have been writing files, which it does in place. */
+export interface CutOff {
+  /** What it was writing by then is not older than this. */
+  since: number;
+  /** Called with what it had only begun to write, before that goes, where it may be someone's. */
+  save?: (files: string[]) => Promise<void>;
+}
+
+/** That of a git that failed or was stopped: `err` is what `runGit` rejected with. */
+export function cutOff(err: unknown): CutOff | undefined {
+  const since = writingSince(err);
+  return since === undefined ? undefined : { since };
+}
+
+/** Whether git writes for `file` from `tree` what the checkout has there by now, or that and more. */
+async function isBegun(cwd: string, tree: string, file: string): Promise<boolean> {
+  const handle = await fs.promises.open(path.join(cwd, file), 'r');
+  try {
+    const { size } = await handle.stat();
+    if (size === 0) return true;
+    let at = 0;
+    let differs = false;
+    const seen = new AbortController();
+    const onOutput = (chunk: Buffer) => {
+      if (seen.signal.aborted) return;
+      const begun = Buffer.alloc(Math.min(chunk.length, size - at));
+      const read = fs.readSync(handle.fd, begun, 0, begun.length, at);
+      differs = read < begun.length || !chunk.subarray(0, read).equals(begun);
+      at += read;
+      if (differs || at === size) seen.abort();
+    };
+    const args = [...NO_HOOKS, 'cat-file', '--filters', `${tree}:${file}`];
+    await runGit(args, { cwd, onOutput, signal: seen.signal, ...BRIEFLY }).catch(() => undefined);
+    return !differs && at === size;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Those of `files` that git had only begun to write from one of `trees` when it ended. */
+export async function filesBegun(
+  cwd: string,
+  trees: readonly (string | undefined)[],
+  files: readonly string[],
+  ended: CutOff | undefined,
+): Promise<string[]> {
+  if (!ended) return [];
+  const { since, save } = ended;
+  const isRecent = (file: string) => {
+    try {
+      const stat = fs.lstatSync(path.join(cwd, file));
+      return stat.isFile() && stat.mtimeMs >= since;
+    } catch {
+      // It is gone, or in a folder that may not be entered.
+      return false;
+    }
+  };
+  const begun = new Set<string>();
+  try {
+    const recent = files.filter(isRecent);
+    for (const tree of trees) {
+      const left = recent.filter((file) => !begun.has(file));
+      if (!tree || left.length === 0) continue;
+      const has = await filesOfTree(cwd, tree, left);
+      for (const file of left)
+        if (has.has(file) && (await isBegun(cwd, tree, file))) begun.add(file);
+    }
+    if (begun.size > 0) await save?.([...begun]);
+    return [...begun];
+  } catch (err) {
+    logWarn('git', 'could not tell what git had begun to write', { cwd, err: gitErrorText(err) });
+    return [];
+  }
+}
+
 /** Whether a name is not UTF-8. Git does not find a file by what is left of such a name here. */
 const isGarbled = (file: string) => file.includes('\uFFFD');
 
@@ -245,11 +335,7 @@ export async function restoreFiles(cwd: string, files: readonly string[]): Promi
   const all = await changedFiles(cwd);
   const changed = all.filter(({ file }) => wanted.has(file));
   const names = [...new Set(changed.map(({ file }) => file))];
-  const committed = new Set<string>();
-  await inGroups(names, async (paths) => {
-    const args = ['ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', ...paths];
-    for (const file of await gitNames(cwd, args)) committed.add(file);
-  });
+  const committed = await filesOfTree(cwd, 'HEAD', names);
   const submodules = new Set(changed.filter((c) => c.submodule).map(({ file }) => file));
   const existing = names.filter((file) => !submodules.has(file) && committed.has(file));
   const added = names.filter((file) => !submodules.has(file) && !committed.has(file));
@@ -273,14 +359,17 @@ export async function restoreFiles(cwd: string, files: readonly string[]): Promi
 
 /**
  * `restoreFiles` for a checkout where someone may have worked since: only files
- * in one of the versions git may have written, which are those in `trees`.
+ * in one of the versions git may have written, which are those in `trees`, and
+ * those that it had only begun to write as it `ended`.
  */
 export async function restoreLeftBehind(
   cwd: string,
   trees: readonly (string | undefined)[],
   files: readonly string[],
+  ended: CutOff | undefined,
 ): Promise<void> {
   const theirs = new Set(await filesUnlike(cwd, trees, files));
+  for (const file of await filesBegun(cwd, trees, [...theirs], ended)) theirs.delete(file);
   await restoreFiles(
     cwd,
     files.filter((file) => !theirs.has(file)),
@@ -555,14 +644,19 @@ async function writeLeftOut(cwd: string, sha: string, files: readonly string[]):
 }
 
 /**
- * Applies a stash; `staged` stages again what was. Where its changes conflict with what is there
- * now, none of them stay.
+ * Applies a stash; `staged` stages again what was. None of its changes stay where they conflict
+ * with what is there now, or cannot be written.
  */
-async function applyStash(cwd: string, sha: string, staged: boolean): Promise<void> {
+async function applyStash(
+  cwd: string,
+  sha: string,
+  { staged = false, ended }: { staged?: boolean; ended?: CutOff },
+): Promise<void> {
   const files = await filesOfStash(cwd, sha);
-  // Some or all of it may be there already, if the app or git was killed at this once. Git writes
-  // over no file that has changes.
-  await restoreLeftBehind(cwd, [sha, `${sha}^2`, `${sha}^1`], files);
+  const versions = [sha, `${sha}^2`, `${sha}^1`];
+  // Some or all of it may be there already, if the app or git was killed at this once, or still, if
+  // that was as git set it aside. Git writes over no file that has changes.
+  await restoreLeftBehind(cwd, versions, files, ended);
   const before = await changedFiles(cwd);
   // Git would unstage them first, and then fail.
   if (staged && before.some(({ state }) => isStaged(state)))
@@ -571,14 +665,14 @@ async function applyStash(cwd: string, sha: string, staged: boolean): Promise<vo
     await quietGit(cwd, ['stash', 'apply', ...(staged ? ['--index'] : []), sha]);
   } catch (err) {
     const conflicts = (await changedFiles(cwd)).filter((c) => c.unmerged);
+    const theirs = new Set(before.map(({ file }) => file));
+    const own = files.filter((file) => !theirs.has(file));
     // Git does not begin where there are any.
     if (conflicts.length > 0 && !before.some((c) => c.unmerged)) {
       await keepOurs(cwd, conflicts);
-      const theirs = new Set(before.map(({ file }) => file));
-      await restoreFiles(
-        cwd,
-        files.filter((file) => !theirs.has(file)),
-      );
+      await restoreFiles(cwd, own);
+    } else {
+      await restoreLeftBehind(cwd, versions, own, cutOff(err));
     }
     throw err;
   }
@@ -614,11 +708,13 @@ export async function unstash(
   cwd: string,
   stash: StashName,
   {
-    staged = false,
     onApplied,
+    ...how
   }: {
     /** Stages again what was. */
     staged?: boolean;
+    /** How git did, as it set them aside or put them back. */
+    ended?: CutOff;
     /** Called once the changes are back, and before the stash goes. */
     onApplied?: () => void;
   } = {},
@@ -629,7 +725,7 @@ export async function unstash(
     // Known by its commit alone it is git's, which drops it when it has put the changes back.
     const commit = listed?.sha ?? (message ? sha : undefined);
     if (!commit) return undefined;
-    await applyStash(cwd, commit, staged);
+    await applyStash(cwd, commit, how);
   } catch (err) {
     logWarn('git', 'could not put stashed changes back', { cwd, err: gitErrorText(err) });
     return leaveStashed(cwd, stash);
@@ -734,13 +830,15 @@ export async function abortRebase(cwd: string): Promise<string | undefined> {
  * it is in, though git was stopped at the end of it, or its files are taken out
  * again. `--abort` fails until git has written down what it is doing, which it
  * has not when a pre-rebase hook refuses or a pre-merge-commit hook is stopped,
- * and never does for a squash. Then puts back what git had set aside. `ref` is
- * the branch. Resolves to what to tell the user, if anything.
+ * and never does for a squash. Then puts back what git had set aside; see
+ * `unstash` for how it `ended`. `ref` is the branch. Resolves to what to tell
+ * the user, if anything.
  */
 export async function endOperation(
   cwd: string,
   kind: 'merge' | 'rebase',
   ref: string,
+  ended: CutOff | undefined,
 ): Promise<string | undefined> {
   if (sandboxedWorktreeOf(cwd)) return undefined;
   const autostash = await autostashOf(cwd, kind);
@@ -756,5 +854,5 @@ export async function endOperation(
     if ((await gitDirFiles(cwd, [REBASE_DIR])).length > 0)
       await quietGit(cwd, ['rebase', '--quit']);
   }
-  return autostash ? unstash(cwd, { sha: autostash }) : undefined;
+  return autostash ? unstash(cwd, { sha: autostash }, { ended }) : undefined;
 }

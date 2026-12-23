@@ -21,7 +21,9 @@ import {
   autostashOf,
   type ChangedFile,
   changedFiles,
+  type CutOff,
   endOperation,
+  filesBegun,
   filesIn,
   filesOfCommits,
   filesUnlike,
@@ -39,6 +41,7 @@ import {
   pseudoRef,
   REBASE_DIR,
   restoreFiles,
+  restoreLeftBehind,
   stashFiles,
   unstash,
 } from './git-undo.js';
@@ -219,6 +222,8 @@ interface Ended {
   crashed?: boolean;
   /** By itself, in a conflict, so that nobody had the time to. */
   conflicted?: boolean;
+  /** Maybe among the files that it was writing. */
+  cutOff?: CutOff;
 }
 
 function hasConflictMarkers(file: string): boolean {
@@ -269,13 +274,32 @@ async function editedFiles(
 /** Saves someone's edits to `files` in a stash. */
 export async function saveEdits(
   { branch, startedAt }: UnfinishedMerge,
-  { kind, cwd }: GitProgress,
+  { kind, cwd }: Pick<GitProgress, 'kind' | 'cwd'>,
   files: string[],
 ): Promise<{ sha: string; message: string; note: string }> {
   const message = `Parallel Code: unfinished ${kind} of ${branch} (${startedAt})`;
   const sha = await stashFiles(cwd, files, message);
   const note = `Edits made meanwhile to ${fileList(files)} in ${cwd} are saved in the stash “${message}”.`;
   return { sha, message, note };
+}
+
+/**
+ * How git ended there in a crash of the app. Since then, someone may have cut off the end of a file
+ * that it seems to have only begun to write, so that goes to a stash, which `notes` names.
+ */
+export function cutOffByCrash(
+  merge: UnfinishedMerge,
+  progress: Pick<GitProgress, 'kind' | 'cwd'>,
+  notes: string[],
+): CutOff {
+  const save = async (files: string[]) => {
+    const { message } = await saveEdits(merge, progress, files);
+    notes.push(
+      `Git may not have finished writing ${fileList(files)} in ${progress.cwd}. ` +
+        `What was there is saved in the stash “${message}”.`,
+    );
+  };
+  return { since: Date.parse(merge.startedAt), save };
 }
 
 /** Takes the files that git had written out of a checkout that is still on its branch. */
@@ -307,13 +331,16 @@ async function takeOut(
   const isWritten = changed.some(({ state }) => isStaged(state));
   if (edited.length > 0 && isWritten) add((await saveEdits(merge, progress, edited)).note);
   const theirs = new Set(isWritten ? [] : edited);
+  if (!isWritten)
+    for (const file of await filesBegun(cwd, [tree, other], edited, ended.cutOff))
+      theirs.delete(file);
   // Edits may also be to what is in a folder that has taken the place of a file.
   const written = [...changed.map(({ file }) => file), ...edited];
   await restoreFiles(
     cwd,
     written.filter((file) => !theirs.has(file)),
   );
-  add(await endOperation(cwd, kind, ref));
+  add(await endOperation(cwd, kind, ref, ended.cutOff));
 }
 
 /**
@@ -347,8 +374,13 @@ async function takeBack(
       { tree, versions },
     );
   const edited = await editedAmong(all.filter((c) => !isGits(c)));
+  // As in `takeOut`.
+  const begun = all.some(({ state }) => isStaged(state))
+    ? []
+    : await filesBegun(cwd, [tree, picked], edited, ended.cutOff);
+  const theirs = edited.filter((file) => !begun.includes(file));
   const committed = await hasOwnCommits(cwd);
-  if (ended.crashed && (edited.length > 0 || committed))
+  if (ended.crashed && (theirs.length > 0 || committed))
     return add(
       `The rebase of “${merge.branch}” onto ${merge.base} is unfinished in ${cwd}. ` +
         'There, `git rebase --continue` goes on with it, and `git rebase --abort` undoes it' +
@@ -367,7 +399,7 @@ async function takeBack(
   if (committed) await keep('HEAD', 'unfinished');
   const save = async (files: string[]) =>
     files.length > 0 ? saveEdits(merge, progress, files) : undefined;
-  add((await save(edited.filter((file) => written.has(file))))?.note);
+  add((await save(theirs.filter((file) => written.has(file))))?.note);
   // Git does not abort over a file that it wrote but does not know of yet.
   await restoreFiles(cwd, [...written]);
   // All that is left is someone's. A filter may have taken its time by now, so it is looked for
@@ -390,6 +422,7 @@ async function takeBack(
 export async function takeOutBase(
   { cwd, ref, head, other, untracked = [] }: GitProgress,
   theirs: readonly string[],
+  ended: CutOff | undefined,
 ): Promise<void> {
   if ((await gitDirFiles(cwd, [REBASE_DIR, 'MERGE_HEAD'])).length > 0) return;
   if ((await headRef(cwd)) !== ref || (await resolveCommit(cwd, 'HEAD')) !== head) return;
@@ -397,11 +430,7 @@ export async function takeOutBase(
   for (const file of [...theirs, ...untracked]) wanted.delete(file);
   const changed = (await changedFiles(cwd)).filter((c) => !c.submodule && wanted.has(c.file));
   const files = changed.map(({ file }) => file);
-  const edited = await filesUnlike(cwd, [head, other], files);
-  await restoreFiles(
-    cwd,
-    files.filter((file) => !edited.includes(file)),
-  );
+  await restoreLeftBehind(cwd, [head, other], files, ended);
 }
 
 /** Words that a checkout is not as it was. */
@@ -433,10 +462,11 @@ export async function settleProgress(
   try {
     landed = await hasLanded(progress);
     // The app was at this already, and git may have made it a stash by then.
-    if (progress.autostash) add(await unstash(cwd, { sha: progress.autostash }));
+    if (progress.autostash)
+      add(await unstash(cwd, { sha: progress.autostash }, { ended: ended.cutOff }));
     if (!(await isLeftOf(progress))) return landed;
     const noted = await noteAutostash(merge, progress);
-    if (landed) add(await endOperation(cwd, kind, ref));
+    if (landed) add(await endOperation(cwd, kind, ref, ended.cutOff));
     else if (await isRebasing(cwd)) await takeBack(merge, noted, add, ended);
     else await takeOut(merge, noted, add, ended);
   } catch (err) {

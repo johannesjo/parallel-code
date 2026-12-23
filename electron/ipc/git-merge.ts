@@ -24,6 +24,7 @@ import {
 import { hasChangesOf, mergeTrees, resolveCommit } from './git-merge-tree.js';
 import { gitOperation } from './git-operations.js';
 import {
+  cutOff,
   filesIn,
   fullRef,
   gitDirFiles,
@@ -598,14 +599,15 @@ export function mergeTask(
         landed = await (squash ? landSquashed(landing, message) : landCommits(landing));
       } catch (e) {
         const stopped = signal.aborted || e instanceof GitStoppedError;
-        notes.push(...(await putBack(merge, stopped ? { hooks: false } : { signal })));
+        const step = stopped ? { hooks: false } : { signal };
+        notes.push(...(await putBack(merge, { ...step, ended: cutOff(e) })));
         // The reason alone would leave the user unaware of what is not back in place.
         if (signal.aborted) throw new Error([MERGE_CANCELLED, ...notes].join(' '));
         throw notes.length > 0 ? new Error([errMessage(e), ...notes].join(' ')) : e;
       }
       invalidateDiffBaseCache();
       const { stopped } = landed;
-      if (stopped?.reason === 'timed out') notes.push(LATE_HOOK_STOPPED);
+      notes.push(...lateNotes(stopped));
       notes.push(...(await putBack(merge, stopped ? { hooks: false } : { signal })));
       return landed.mergedHead;
     });
@@ -645,7 +647,17 @@ interface Landed {
   stopped?: GitStoppedError;
 }
 
-const LATE_HOOK_STOPPED = 'A hook that runs afterwards did not finish in time and was stopped.';
+/** What the user has to know of a git that was stopped when the merge was in. */
+function lateNotes(stopped: GitStoppedError | undefined): string[] {
+  switch (stopped?.reason) {
+    case 'timed out':
+      return ['A hook that runs afterwards did not finish in time and was stopped.'];
+    case 'killed':
+      return ['Git ended unexpectedly afterwards, maybe before a hook that runs then was done.'];
+    default:
+      return [];
+  }
+}
 
 /**
  * What a git command that failed has come to: it is undone, unless it was done
@@ -662,7 +674,8 @@ async function settle(
     return { landed: await settleProgress(merge, notes), conflicts: error.files };
   const conflicts = await conflictedFiles(cwd);
   const conflicted = conflicts.length > 0 && !(error instanceof GitStoppedError);
-  return { landed: await settleProgress(merge, notes, { conflicted }), conflicts };
+  const ended = { conflicted, cutOff: cutOff(error) };
+  return { landed: await settleProgress(merge, notes, ended), conflicts };
 }
 
 /**
@@ -1044,12 +1057,12 @@ async function bringBaseIn(
         // Changes to tracked files are in that stash, or in place again.
         const lines = porcelain.split('\n').filter(Boolean);
         const inPlace = (await leftStashed()) ? lines.filter((l) => l.startsWith('??')) : lines;
-        await takeOutBase(rebase, statusPaths(inPlace)).catch(sayNotUndone);
+        await takeOutBase(rebase, statusPaths(inPlace), cutOff(error)).catch(sayNotUndone);
       }
       await putBackLeft();
       return { conflicts, error };
     }
-    if (stoppedLate(error)?.reason === 'timed out') notes.push(LATE_HOOK_STOPPED);
+    notes.push(...lateNotes(stoppedLate(error)));
   }
   await putBackLeft();
   invalidateDiffBaseCache();

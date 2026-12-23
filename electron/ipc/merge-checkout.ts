@@ -24,6 +24,8 @@ import { resolveCommit } from './git-merge-tree.js';
 import { gitOperation } from './git-operations.js';
 import {
   changedFiles,
+  type CutOff,
+  cutOff,
   filesIn,
   filesOfStash,
   gitDirFiles,
@@ -52,7 +54,7 @@ import {
   type UnfinishedMerge,
   unfinishedMergesIn,
 } from './merge-journal.js';
-import { notUndone, saveEdits, settleProgress } from './merge-undo.js';
+import { cutOffByCrash, notUndone, saveEdits, settleProgress } from './merge-undo.js';
 import type { HoldCheckout } from './repo-lock.js';
 import { isAncestor } from './sandboxed-git-ops.js';
 import { realOrResolved, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
@@ -85,10 +87,11 @@ function revisionOf([first, commit]: readonly string[]): string {
   return commit ?? `refs/heads/${first}`;
 }
 
-/** Puts files back to HEAD that git had already written to move the checkout to `to`. */
+/** Puts files back to HEAD that git had written to move the checkout to `to` when it `ended`. */
 async function undoMove(
   cwd: string,
   to: string,
+  ended: CutOff | undefined,
   /** Files with changes that were there before. */
   changed: readonly string[] = [],
 ): Promise<void> {
@@ -98,6 +101,7 @@ async function undoMove(
     cwd,
     versions,
     files.filter((file) => !changed.includes(file)),
+    ended,
   );
 }
 
@@ -110,11 +114,11 @@ export async function moveCheckout(
   args: string[],
   { cwd, to, signal }: GitStep & { cwd: string; to: string },
 ): Promise<void> {
-  const before = (await changedFiles(cwd)).map(({ file }) => file);
+  const changed = (await changedFiles(cwd)).map(({ file }) => file);
   try {
     await runGit(args, { cwd, signal });
   } catch (err) {
-    await undoMove(cwd, to, before).catch((undoErr: unknown) =>
+    await undoMove(cwd, to, cutOff(err), changed).catch((undoErr: unknown) =>
       logWarn('git', 'could not undo a move of the checkout', { cwd, err: gitErrorText(undoErr) }),
     );
     throw err;
@@ -311,12 +315,17 @@ export async function setAside(
 
 /**
  * Ends a merge: the checkout returns to what was checked out, unless `stay`
- * says to leave it, with its uncommitted changes and the board's edits.
- * Resolves to what the user has to know of it.
+ * says to leave it, with its uncommitted changes and the board's edits; git may
+ * have `ended` while it set them aside. Resolves to what the user has to know of
+ * it.
  */
 export async function putBack(
   merge: UnfinishedMerge,
-  { stay = false, ...step }: GitStep & { hooks?: boolean; stay?: boolean } = {},
+  {
+    stay = false,
+    ended,
+    ...step
+  }: GitStep & { hooks?: boolean; stay?: boolean; ended?: CutOff } = {},
 ): Promise<string[]> {
   const { root, base, returnTo, stash, stashId } = merge;
   const notes: (string | undefined)[] = [];
@@ -335,7 +344,7 @@ export async function putBack(
     notes.push(
       // Someone may have switched the checkout, and there they would land on the wrong branch.
       await ((await isAt(root, returnTo ?? [base]))
-        ? unstash(root, changes, { staged: true, onApplied })
+        ? unstash(root, changes, { staged: true, ended, onApplied })
         : leaveStashed(root, changes)),
     );
   }
@@ -438,20 +447,23 @@ async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise
   const notes: string[] = [];
   await stopLeftBehind(merge);
   const refs = ['refs/stash', ...(progress ? [progress.ref] : [])];
-  const since = Date.parse(merge.startedAt);
+  const ended = cutOffByCrash(merge, { kind: 'merge', cwd: root }, notes);
   for (const dir of new Set([root, progress?.cwd ?? root])) {
     if (!fs.existsSync(dir)) continue;
-    await dropLeftLocks(dir, since, refs);
-    await dropDriverFiles(dir, since);
+    await dropLeftLocks(dir, ended.since, refs);
+    await dropDriverFiles(dir, ended.since);
   }
   try {
     // Later, git had got there, or someone has gone elsewhere since.
     if (returnTo && merge.switching && merge.switching === (await lastSwitch(root)))
-      await undoMove(root, revisionOf((await isAt(root, [base])) ? returnTo : [base]));
+      await undoMove(root, revisionOf((await isAt(root, [base])) ? returnTo : [base]), ended);
   } catch (err) {
     notes.push(notUndone(root, err));
   }
-  const settled = await settleProgress(merge, notes, { crashed: true });
+  const settled = await settleProgress(merge, notes, {
+    crashed: true,
+    cutOff: progress && cutOffByCrash(merge, progress, notes),
+  });
   // Elsewhere, git has nothing to set aside.
   if (progress && (kind === 'update' || progress.prepares))
     await noteLeftByGit(progress, base, notes);
@@ -466,7 +478,7 @@ async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise
         `${root} is still on ${base}, as it has uncommitted changes there now. Before the merge it was on ${describeTarget(returnTo)}.`,
       );
   }
-  notes.push(...(await putBack(merge, { hooks: false, stay })));
+  notes.push(...(await putBack(merge, { hooks: false, stay, ended })));
   if (notes.length === 0 && (returnTo || stash || board))
     notes.push(`Your branch and uncommitted changes in ${root} are back in place.`);
   const what = kind === 'merge' ? `merged into ${base}` : `updated from ${base}`;

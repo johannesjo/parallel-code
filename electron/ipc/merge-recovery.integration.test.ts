@@ -453,6 +453,40 @@ describeOnPosix.concurrent('killed together with git, among the files it was wri
     expect(expectPutBack(repo, action, before)).toBe(done);
   });
 
+  it.each<[string, Action, Shape, string, 'root' | 'worktree', number, string, boolean]>([
+    ['setting edits aside', 'merge', 'rebase', 'notes.txt', 'root', 1, 'no', false],
+    ['switching to the base', 'merge', 'rebase', 'plan.txt', 'root', 1, 'pl', false],
+    ['merging', 'merge', 'merge commit', 'feature.txt', 'root', 1, 'wo', false],
+    ['switching back', 'merge', 'merge commit', 'plan.txt', 'root', 2, '', true],
+    ['putting edits back', 'merge', 'merge commit', 'notes.txt', 'root', 2, 'sta', true],
+    ['setting edits aside', 'rebase', 'rebase', 'plan.txt', 'worktree', 1, 'pl', false],
+    ['switching to the base', 'rebase', 'rebase', 'base.txt', 'worktree', 1, 'moved', false],
+    ['replaying a commit', 'rebase', 'renames', 'feature.txt', 'worktree', 1, '', false],
+    ['putting edits back', 'rebase', 'rebase', 'plan.txt', 'worktree', 2, 'edi', true],
+    ['merging', 'merge-base', 'renames', 'base.txt', 'worktree', 1, 'mo', false],
+    ['putting edits back', 'merge-base', 'rebase', 'plan.txt', 'worktree', 2, 'edi', true],
+  ])(
+    'halfway through one of them: %s (%s, %s)',
+    async (_when, action, shape, file, where, nth, half, done) => {
+      const repo = createRepo(base, shape);
+      const before = snapshot(repo);
+      hangingFilter(repo, file, repo[where], nth);
+      await crashWithGit(repo, action);
+      write(repo[where], file, half);
+      const [outcome, ...others] = await restart(repo);
+      expect(others).toEqual([]);
+      const what = action === 'merge' ? 'merged into' : 'updated from';
+      expect(outcome).toContain(
+        `${done ? 'had been' : 'was not'} ${what} main. Git may not have finished writing ` +
+          `${file} in ${repo[where]}. What was there is saved in the stash “Parallel Code: ` +
+          `unfinished ${action === 'rebase' ? 'rebase' : 'merge'} of ${BRANCH}`,
+      );
+      expect(git(repo.root, 'show', `stash@{0}:${file}`)).toBe(half);
+      git(repo.root, 'stash', 'drop', '-q');
+      expect(expectPutBack(repo, action, before)).toBe(done);
+    },
+  );
+
   it('while it waited for a merge driver', async () => {
     const repo = createRepo(base, 'conflict');
     // Because of those it would run the driver before it begins.

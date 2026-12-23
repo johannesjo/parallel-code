@@ -35,6 +35,7 @@ import {
   hookRuns,
   isAlive,
   noteAsWritten,
+  read,
   releaseHook,
   removeHook,
   type Shape,
@@ -262,6 +263,28 @@ describeOnPosix('undoing that fails', () => {
         `What Git left unfinished in ${repo.root} could not be undone: No space left on device.`,
     });
     expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
+  });
+
+  it('leaves nothing of edits that git can only put back in part, as on a full disk', async () => {
+    const repo = createRepo(base);
+    write(repo.root, 'dev.txt', 'mine\n');
+    const before = snapshot(repo);
+    const cannotWrite = "awk '/^staged/ { exit 1 } { print }'";
+    for (const [name, value] of [
+      ['clean', 'cat'],
+      ['smudge', cannotWrite],
+      ['required', 'true'],
+    ])
+      git(repo.root, 'config', `filter.full.${name}`, value);
+    write(repo.root, '.git/info/attributes', 'notes.txt filter=full\n');
+    const { warning } = (await merge(repo)) as { warning?: string };
+    expect(warning).toMatch(
+      /^Your uncommitted changes in .* could not be put back; they are saved in the stash “[^”]+”\.$/,
+    );
+    expect(git(repo.root, 'status', '--porcelain')).toBe(' M KANBAN.md\n?? scratch.txt');
+    git(repo.root, 'config', 'filter.full.smudge', 'cat');
+    git(repo.root, 'stash', 'pop', '-q', '--index');
+    expect(snapshot(repo).rest).toEqual(before.rest);
   });
 
   it('does not say that a rebase was undone', async () => {
@@ -598,6 +621,103 @@ describeOnPosix.concurrent('git that ends without cleaning up, as on Windows', (
     removeHook(repo, 'post-checkout');
     await merge(repo);
     expect(git(repo.root, 'ls-files', '-v', 'settings.txt')).toBe('h settings.txt');
+  });
+});
+
+// Git writes a file in place, which for a large one takes a while.
+describeOnPosix.concurrent('git that is stopped halfway through a file', () => {
+  type Case = [string, Shape, boolean, string, 'root' | 'worktree', string];
+  const cases: Case[] = [
+    ['setting edits aside', 'fast-forward', false, 'notes.txt', 'root', 'no'],
+    ['switching to the base', 'fast-forward', false, 'plan.txt', 'root', 'pl'],
+    ['merging', 'fast-forward', false, 'feature.txt', 'root', 'wo'],
+    ['squashing', 'delete conflict', true, 'one.txt', 'root', 'line 0\nli'],
+    ['setting the task’s edits aside', 'rebase', false, 'plan.txt', 'worktree', 'pl'],
+    ['moving the task', 'rebase', false, 'base.txt', 'worktree', 'moved'],
+    ['replaying the task', 'rebase', false, 'feature.txt', 'worktree', ''],
+  ];
+
+  it.each(cases)('takes that away again: %s', async (_when, shape, squash, file, where, half) => {
+    const repo = createRepo(base, shape);
+    const before = snapshot(repo);
+    hangingFilter(repo, file, repo[where]);
+    const merging = cancelWhileHanging(repo, merge(repo, squash), () =>
+      write(repo[where], file, half),
+    );
+    expect(await merging).toEqual(new Error(MERGE_CANCELLED));
+    expect(unfinishedMergesIn(repo.root)).toEqual([]);
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it.each([
+    ['is something else', 'mine', 0],
+    ['was there before', 'wo', 60_000],
+  ])('leaves alone what %s', async (_what, text, age) => {
+    const repo = createRepo(base);
+    const before = snapshot(repo);
+    hangingFilter(repo, 'feature.txt', repo.root);
+    const file = path.join(repo.root, 'feature.txt');
+    const merging = cancelWhileHanging(repo, merge(repo), () => {
+      fs.writeFileSync(file, text);
+      const written = new Date(Date.now() - age);
+      fs.utimesSync(file, written, written);
+    });
+    expect(await merging).toEqual(new Error(MERGE_CANCELLED));
+    expect(read(file)).toBe(text);
+    fs.rmSync(file);
+    expect(snapshot(repo)).toEqual(before);
+  });
+});
+
+// As the system does when memory runs out.
+describeOnPosix.concurrent('git that something else kills', () => {
+  const parentOf = (pid: number) =>
+    Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }));
+
+  it.each<[string, Shape, boolean, string, 'root' | 'worktree']>([
+    ['switching to the base', 'fast-forward', false, 'plan.txt', 'root'],
+    ['merging', 'fast-forward', false, 'feature.txt', 'root'],
+    ['squashing', 'delete conflict', true, 'one.txt', 'root'],
+    ['replaying the task', 'rebase', false, 'feature.txt', 'worktree'],
+  ])('undoes what it had written by then: %s', async (_when, shape, squash, file, where) => {
+    const repo = createRepo(base, shape);
+    const before = snapshot(repo);
+    hangingFilter(repo, file, repo[where]);
+    const merging = merge(repo, squash).catch((err: unknown) => err);
+    const filter = await hookRuns(repo);
+    process.kill(parentOf(filter), 'SIGKILL');
+    expect(String(await merging)).toContain('Git ended unexpectedly (SIGKILL).');
+    expect(isAlive(filter)).toBe(false);
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it('ends the hook that would go on without it', async () => {
+    const repo = createRepo(base, 'rebase');
+    const before = snapshot(repo);
+    hangingHook(repo, 'pre-commit', { in: repo.root });
+    const merging = merge(repo, true).catch((err: unknown) => String(err));
+    const hook = await hookRuns(repo);
+    process.kill(parentOf(parentOf(hook)), 'SIGKILL');
+    expect(await merging).toBe(
+      'Error: Commit failed: Git ended unexpectedly (SIGKILL). The system does that when memory ' +
+        'runs out. The last output was: waiting for the lint server',
+    );
+    expect(isAlive(hook)).toBe(false);
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it('counts a merge that is in by then', async () => {
+    const repo = createRepo(base);
+    const before = snapshot(repo);
+    hangingHook(repo, 'post-merge', { in: repo.root });
+    const merging = merge(repo);
+    const hook = await hookRuns(repo);
+    process.kill(parentOf(parentOf(hook)), 'SIGKILL');
+    expect((await merging).warning).toBe(
+      'Git ended unexpectedly afterwards, maybe before a hook that runs then was done.',
+    );
+    expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
+    expect(snapshot(repo).rest).toEqual(before.rest);
   });
 });
 

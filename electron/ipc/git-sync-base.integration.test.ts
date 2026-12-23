@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
@@ -47,6 +47,7 @@ function fixture(childEdit: { file: string; content: string }) {
   return { root, child };
 }
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const directory of directories.splice(0))
     rmSync(directory, { recursive: true, force: true });
 });
@@ -324,10 +325,15 @@ describe('rebaseTask', () => {
 
   /**
    * Git before 2.36 takes the failure of a post-checkout hook for its own, when it is on the base
-   * already. The hook does here what that git does then, and ends a newer one. Before that,
-   * someone does `meanwhile` in the checkout.
+   * already. The hook does here what that git does then, and ends a newer one, which then seems
+   * to have failed by itself. Before that, someone does `meanwhile` in the checkout.
    */
   function endOnBase(root: string, meanwhile = ':'): void {
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const bin = join(root, '.git/bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\n'${real}' "$@" || exit 1\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
     const hook = `#!/bin/sh
 ${meanwhile}
 echo 'refused by the hook' >&2
