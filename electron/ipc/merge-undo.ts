@@ -461,6 +461,13 @@ export const notUndone = (cwd: string, err: unknown) =>
 export const isUndone = (notes: readonly string[]) =>
   !notes.some((note) => / could not be undone: /.test(note));
 
+/** Says where the uncommitted changes are that git still has set aside for what it left there. */
+async function noteSetAside({ kind, cwd }: GitProgress): Promise<string | undefined> {
+  if (!(await autostashOf(cwd, kind))) return undefined;
+  if (kind === 'merge' && !(await gitDirFile(cwd, 'MERGE_HEAD'))) return undefined;
+  return `There, \`git ${kind} --abort\` undoes it, and puts back the uncommitted changes that Git set aside.`;
+}
+
 /**
  * Settles what was noted last: git was stopped, or refused to finish. Resolves
  * to whether it was done after all, having waited for a hook that runs
@@ -492,6 +499,7 @@ export async function settleProgress(
   } catch (err) {
     logWarn('git', `could not undo a ${kind}`, { cwd, err: gitErrorText(err) });
     add(notUndone(cwd, err));
+    add(await noteSetAside(progress).catch(() => undefined));
   }
   return landed;
 }

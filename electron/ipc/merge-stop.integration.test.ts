@@ -23,6 +23,7 @@ vi.mock('./git-exec.js', async (original) => {
 import { MERGE_CANCELLED, UPDATE_CANCELLED } from '../shared/git-cancelled.js';
 import { checkoutBranch, commitAll, mergeBaseIntoTask, mergeTask, rebaseTask } from './git.js';
 import { cancelGitOperations, gitOperationsRunning, stopGitOperations } from './git-operations.js';
+import { recoverMerges } from './merge-checkout.js';
 import { openMergeJournal, unfinishedMergesIn } from './merge-journal.js';
 import {
   BRANCH,
@@ -287,12 +288,24 @@ describeOnPosix('undoing that fails', () => {
     expect(snapshot(repo).rest).toEqual(before.rest);
   });
 
-  it('does not say that a rebase was undone', async () => {
+  it.each([
+    ['rebase', '--abort', rebaseTask],
+    ['merge', '--quit', mergeBaseIntoTask],
+  ])('says how to undo a %s, and with it get the edits back', async (kind, on, update) => {
     const repo = createRepo(base, 'conflict');
-    failing.on = '--abort';
-    await expect(rebaseTask(repo.worktree, 'main')).rejects.toThrow(
-      /^Rebase stopped on conflicts in README\.md; the branch is unchanged\. .* could not be undone: No space left on device\.$/,
+    const before = snapshot(repo);
+    failing.on = on;
+    const { message } = (await update(repo.worktree, 'main').catch((err: unknown) => err)) as Error;
+    expect(message).toMatch(/ stopped on conflicts in README\.md; the branch is unchanged\. /);
+    expect(message).toContain(
+      `What Git left unfinished in ${repo.worktree} could not be undone: No space left on device. ` +
+        `There, \`git ${kind} --abort\` undoes it, and puts back the uncommitted changes that Git set aside.`,
     );
+    failing.on = undefined;
+    git(repo.worktree, kind, '--abort');
+    // Until a rebase has ended, git skips the edits that it would erase otherwise.
+    expect(await recoverMerges(unfinishedMergesIn(repo.worktree))).toEqual([]);
+    expect(snapshot(repo)).toEqual(before);
   });
 });
 

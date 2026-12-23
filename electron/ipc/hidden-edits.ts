@@ -10,7 +10,14 @@ import { warn as logWarn } from '../log.js';
 import { fileList } from '../shared/file-list.js';
 import { exec, gitErrorText, type GitStep } from './git-exec.js';
 import { BRIEFLY, mergeTrees } from './git-merge-tree.js';
-import { filesFlagged, filesIn, filesOfCommits, flagFiles, hiddenEdits } from './git-undo.js';
+import {
+  filesFlagged,
+  filesIn,
+  filesOfCommits,
+  flagFiles,
+  hiddenEdits,
+  isRebasing,
+} from './git-undo.js';
 import { noteMerge, type SkippedFiles, tryToNote, type UnfinishedMerge } from './merge-journal.js';
 import { isAncestor } from './sandboxed-git-ops.js';
 
@@ -202,6 +209,9 @@ export async function endSkip(merge: UnfinishedMerge, cwd?: string): Promise<str
 /** Has git look at the files again. Resolves to why it did not, if so. */
 async function lookAgain({ cwd, files }: SkippedFiles): Promise<string | undefined> {
   try {
+    // One that could not be undone, or that someone is at.
+    if (await isRebasing(cwd))
+      return 'a rebase is unfinished there, and aborting it would otherwise erase them';
     // Git takes none at all where it does not know one of them any more.
     const flagged = new Set(await filesFlagged(cwd, 'sS'));
     await flagFiles(

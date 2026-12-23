@@ -167,11 +167,11 @@ function run(
 
 const journal = (repo: TestRepo) => path.join(repo.state, 'merge-journal.json');
 
-/** Starts the app again, and returns what it reports. */
-async function restart(repo: TestRepo): Promise<string[]> {
+/** Starts the app again, and returns what it reports. It may have to leave something for later. */
+async function restart(repo: TestRepo, leaves = false): Promise<string[]> {
   const { result, err } = await run(repo, 'recover').ended;
   expect(err).toBe('');
-  expect(fs.existsSync(journal(repo))).toBe(false);
+  expect(fs.existsSync(journal(repo))).toBe(leaves);
   return result as string[];
 }
 
@@ -617,7 +617,17 @@ describeOnPosix.concurrent('someone went on working before the next start', () =
 
   const unfinished = (undoes: string) =>
     `The rebase of “${BRANCH}” onto main is unfinished in <worktree>. ` +
-    `There, \`git rebase --continue\` goes on with it, and \`git rebase --abort\` undoes ${undoes}.`;
+    `There, \`git rebase --continue\` goes on with it, and \`git rebase --abort\` undoes ${undoes}. ` +
+    'Git may still skip settings.txt in <worktree>, where you have edits that it was told not to ' +
+    'look for: a rebase is unfinished there, and aborting it would otherwise erase them. Parallel ' +
+    'Code tries to end that again at the next merge there or at its next start; ' +
+    '`git update-index --no-skip-worktree <file>` ends it, too.';
+
+  /** Once they are done with it, git has the flags of before again, and the edits are there. */
+  async function expectHiddenBack(repo: TestRepo): Promise<void> {
+    expect(await restart(repo)).toEqual([]);
+    expect(snapshot(repo).rest.worktree.hidden).toEqual({ 'h settings.txt': 'my own\n' });
+  }
 
   it('leaves a rebase alone in which they have committed', async () => {
     const repo = createRepo(base, 'rebase');
@@ -627,8 +637,8 @@ describeOnPosix.concurrent('someone went on working before the next start', () =
     write(repo.worktree, 'new.txt', 'new\n');
     git(repo.worktree, 'add', 'new.txt');
     git(repo.worktree, 'commit', '-qm', 'theirs');
-    const [outcome] = await restart(repo);
-    expect(outcome.replace(repo.worktree, '<worktree>')).toBe(
+    const [outcome] = await restart(repo, true);
+    expect(outcome.split(repo.worktree).join('<worktree>')).toBe(
       `“${BRANCH}” was not updated from main. ${unfinished('it, along with the commits made since')}`,
     );
     expect(git(repo.worktree, 'log', '-1', '--format=%s')).toBe('theirs');
@@ -636,6 +646,7 @@ describeOnPosix.concurrent('someone went on working before the next start', () =
     expect(git(repo.root, 'show', `${BRANCH}:new.txt`)).toBe('new');
     expect(git(repo.root, 'show', `${BRANCH}:feature.txt`)).toBe('work');
     expect(read(path.join(repo.worktree, 'plan.txt'))).toBe('edited by the agent\n');
+    await expectHiddenBack(repo);
   });
 
   it('does not put edits to the base on the branch they switched to', async () => {
@@ -668,10 +679,13 @@ describeOnPosix.concurrent('someone went on working before the next start', () =
     const conflicted = path.join(repo.worktree, 'README.md');
     expect(fs.readFileSync(conflicted, 'utf8')).toContain('<<<<<<<');
     fs.writeFileSync(conflicted, 'resolved\n');
-    const [outcome] = await restart(repo);
-    expect(outcome.replace(repo.worktree, '<worktree>').replace(/\(\d{4}-.+?Z\)/, '(<time>)')).toBe(
-      `“${BRANCH}” was not updated from main. ${told}`,
-    );
+    const [outcome] = await restart(repo, action === 'rebase');
+    expect(
+      outcome
+        .split(repo.worktree)
+        .join('<worktree>')
+        .replace(/\(\d{4}-.+?Z\)/, '(<time>)'),
+    ).toBe(`“${BRANCH}” was not updated from main. ${told}`);
     const kept =
       action === 'rebase'
         ? fs.readFileSync(conflicted, 'utf8')
@@ -684,6 +698,7 @@ describeOnPosix.concurrent('someone went on working before the next start', () =
       );
     else git(repo.worktree, 'rebase', '--abort');
     expect(git(repo.worktree, 'status', '--porcelain')).toBe(' M plan.txt\n?? draft.txt');
+    await expectHiddenBack(repo);
   });
 
   it('waits for a Git that works', async () => {
