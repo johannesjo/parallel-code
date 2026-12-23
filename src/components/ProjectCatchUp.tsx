@@ -1,5 +1,4 @@
 import {
-  For,
   Show,
   createEffect,
   createMemo,
@@ -11,7 +10,8 @@ import {
 } from 'solid-js';
 import { openThread } from '../store/agent-threads';
 import { store } from '../store/core';
-import { threadGroups, createProjectCatchUp, type ThreadUpdate } from '../store/project-catch-up';
+import { createProjectCatchUp, type ThreadUpdate } from '../store/project-catch-up';
+import { boardSidePanelOpen } from '../store/project-pages';
 import { projectThreadId } from '../store/project-thread-view';
 import { taskPrUrl } from '../store/task-prs';
 import { setThreadNews, threadNews } from '../store/thread-news';
@@ -30,7 +30,7 @@ function TaskLink(props: { task: Task }) {
   );
 }
 
-/** Marks the changed threads' rows on the project page, until the user has opened them. */
+/** Marks the changed threads' rows in the Threads list, until the user has opened them. */
 function createThreadNews(
   projectId: string,
   { rows, updates }: Pick<ReturnType<typeof createProjectCatchUp>, 'rows' | 'updates'>,
@@ -53,8 +53,10 @@ function createThreadNews(
       (row) => !row.ownChat && !opened().has(row.task.id),
     ),
   );
+  // Beside the chat, or where the Board opens it.
+  const openTask = () => projectThreadId() ?? (boardSidePanelOpen() ? store.activeTaskId : null);
   createEffect(
-    on([focused, projectThreadId], ([here, thread], before) => {
+    on([focused, openTask], ([here, thread], before) => {
       if (!here) return void (before?.[0] && setEarlier(untrack(news)));
       // A new visit brings its own news, except about the thread it returns to.
       const seen = before?.[0] ? untrack(opened) : [];
@@ -64,51 +66,12 @@ function createThreadNews(
   createEffect(() => setThreadNews(projectId, news()));
 }
 
-/**
- * What changed while the user was away: a recap above the conversation or, beside Threads,
- * which lists the same tasks already, only a mark on their rows.
- */
-export function ProjectCatchUp(props: {
-  projectId: string;
-  focused: boolean;
-  besideThreads: boolean;
-}) {
+/** Finds out what changed while the user was away, for the marks in the Threads list. */
+export function ProjectCatchUp(props: { projectId: string; focused: boolean }) {
   const projectId = untrack(() => props.projectId);
   const focused = () => props.focused;
-  const catchUp = createProjectCatchUp(projectId, focused);
-  const { reviewThreads, updates } = catchUp;
-  createThreadNews(projectId, catchUp, focused);
-  return (
-    <Show when={!props.besideThreads && updates().length}>
-      <details class="project-catch-up" open>
-        <summary>While you were away · {updates().length}</summary>
-        <For each={threadGroups}>
-          {(group) => {
-            const rows = createMemo(() => updates().filter((row) => row.group === group));
-            return (
-              <Show when={rows().length}>
-                <h4>{group === 'Idle' ? 'Other updates' : group}</h4>
-                <Show when={group === 'Ready for review'}>
-                  <ReviewOrder reviews={rows().map((row) => row.task)} threads={reviewThreads()} />
-                </Show>
-                <For each={rows()}>
-                  {(row) => (
-                    <div class="catch-up-row">
-                      <Show when={!row.ownChat} fallback="Project chat">
-                        <TaskLink task={row.task} />
-                      </Show>
-                      {row.detail && ` · ${row.detail}`}
-                      <Show when={row.checks}>{(checks) => <small> · {checks()}</small>}</Show>
-                    </div>
-                  )}
-                </For>
-              </Show>
-            );
-          }}
-        </For>
-      </details>
-    </Show>
-  );
+  createThreadNews(projectId, createProjectCatchUp(projectId, focused), focused);
+  return null;
 }
 
 interface Suggestion {

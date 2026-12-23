@@ -1,5 +1,7 @@
+import { Show, createSignal } from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
 import { confirm } from '../lib/dialog';
+import { store } from '../store/core';
 import { triggerFocus } from '../store/focused-panel';
 import { prefillKanbanPlanPrompt } from '../store/kanban';
 import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
@@ -14,6 +16,7 @@ import { setUpProject } from '../store/project-setup';
 import type { Project } from '../store/types';
 import { MoreMenu, type MoreMenuItem } from './chat/MoreMenu';
 import { KebabIcon } from './icons';
+import { MCPLogDialog } from './MCPLogDialog';
 
 function planGoal(project: Project): void {
   prefillKanbanPlanPrompt(project);
@@ -56,6 +59,7 @@ export function ProjectChatHandoverStatus(props: { projectId: string }) {
 
 /** Project chat's own menu, beside its title: what you do with it, and its settings. */
 export function ProjectChatMenu(props: { project: Project }) {
+  const [logsOpen, setLogsOpen] = createSignal(false);
   const items = (): MoreMenuItem[] => [
     {
       label: 'Plan a goal…',
@@ -87,14 +91,20 @@ export function ProjectChatMenu(props: { project: Project }) {
       separator: true,
       run: () => openProjectChatSettings(props.project.id),
     },
+    ...(store.verboseLogging ? [{ label: 'MCP logs', run: () => setLogsOpen(true) }] : []),
   ];
   return (
-    <MoreMenu
-      class="github-agent-menu"
-      label="Project chat menu"
-      icon={<KebabIcon size={14} />}
-      iconOnly
-      items={items()}
-    />
+    <>
+      <MoreMenu
+        class="github-agent-menu"
+        label="Project chat menu"
+        icon={<KebabIcon size={14} />}
+        iconOnly
+        items={items()}
+      />
+      <Show when={logsOpen()}>
+        <MCPLogDialog onClose={() => setLogsOpen(false)} />
+      </Show>
+    </>
   );
 }

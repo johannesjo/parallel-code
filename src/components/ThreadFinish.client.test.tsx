@@ -4,6 +4,7 @@ import { render } from 'solid-js/web';
 import { setStore, store } from '../store/core';
 import { setFinishRuntime } from '../store/finish-request-state';
 import type { Project, Task } from '../store/types';
+import type { ProjectMemory } from './MemoryPanel';
 import { ProjectThreads } from './ProjectThreads';
 
 const mocks = vi.hoisted(() => ({ mergeFinishRequest: vi.fn(), openThread: vi.fn() }));
@@ -38,6 +39,12 @@ const task = (id: string, fields: Partial<Task> = {}): Task => ({
   ...fields,
 });
 
+const noMemory = {
+  current: () => null,
+  view: { error: undefined },
+  refetch: () => undefined,
+} as unknown as ProjectMemory;
+
 let host: HTMLDivElement;
 let dispose: () => void;
 
@@ -67,7 +74,10 @@ beforeEach(async () => {
   setStore('pendingAction', null);
   host = document.createElement('div');
   document.body.append(host);
-  dispose = render(() => <ProjectThreads project={store.projects[0] as Project} />, host);
+  dispose = render(
+    () => <ProjectThreads project={store.projects[0] as Project} memory={noMemory} />,
+    host,
+  );
   await settle();
 });
 

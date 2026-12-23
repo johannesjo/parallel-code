@@ -1,11 +1,11 @@
-import { onCleanup } from 'solid-js';
+import { createSignal, onCleanup, type Accessor } from 'solid-js';
 import { holdPress } from '../lib/click-hold';
 
 // Text that changes in its own fixed space, so nothing below it moves.
 const IN_PLACE =
-  '.thread-line:not(.whole), .thread-meta, .task-board-glyph, .thread-screen, .chat-request-hint, .thread-finish-status';
+  '.thread-line:not(.whole), .thread-meta, .task-board-glyph, .thread-screen, .chat-request-hint, .thread-finish-status, .task-suggestion-actions, h3';
 // What a click acts on at once, as opposed to a row, which only opens its task.
-const ACTS = '.thread-answer, .thread-finish';
+const ACTS = '.thread-answer, .thread-finish, .thread-stop, .task-suggestion';
 
 function movesRows(record: MutationRecord): boolean {
   const at = record.target instanceof Element ? record.target : record.target.parentElement;
@@ -22,13 +22,11 @@ const rowOf = (list: HTMLElement, taskId: string) =>
  */
 function rowAfter(list: HTMLElement, taskId: string, answering: boolean): HTMLElement | null {
   const own = rowOf(list, taskId);
-  const stillAsks = !!own?.closest('.thread-item')?.querySelector('.thread-answer');
+  // One that waits folded up shows no answer yet, so the row itself says that it asks.
+  const stillAsks = !!own?.closest('[data-asks]');
   const next =
     answering && !stillAsks
-      ? list
-          .querySelector('.thread-answer')
-          ?.closest('.thread-item')
-          ?.querySelector<HTMLElement>('.thread-row')
+      ? list.querySelector<HTMLElement>('[data-asks] .thread-row')
       : undefined;
   return next ?? own ?? list.querySelector<HTMLElement>('.thread-row');
 }
@@ -77,4 +75,35 @@ export function guardThreadList(list: HTMLElement): () => void {
     }),
   );
   return () => (movedAt = Date.now());
+}
+
+/** How long rows wait for the pointer or the keyboard to go on before they move after all. */
+const HOLD_MS = 5_000;
+
+/**
+ * True while the user points at the list or types in it, so rows keep their place. It ends as
+ * the pointer leaves, and by itself, as a pointer left lying there must not freeze the list.
+ */
+export function createListHold(): { held: Accessor<boolean>; watch: (list: HTMLElement) => void } {
+  const [held, setHeld] = createSignal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const release = () => {
+    clearTimeout(timer);
+    setHeld(false);
+  };
+  const hold = () => {
+    clearTimeout(timer);
+    timer = setTimeout(release, HOLD_MS);
+    setHeld(true);
+  };
+  onCleanup(() => clearTimeout(timer));
+  return {
+    held,
+    watch: (list) => {
+      list.addEventListener('pointermove', hold);
+      list.addEventListener('pointerleave', release);
+      // Also for the Tab that brought the focus here: its key goes up on the new control.
+      list.addEventListener('keyup', hold);
+    },
+  };
 }

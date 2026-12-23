@@ -585,18 +585,56 @@
   overflow-wrap: anywhere;
 }
 
-/* Threads: the tasks Project chat follows, one calm list grouped by what they
-   need. Only a waiting thread's glyph carries colour; the rows stay neutral. */
+/* Threads: everything Project chat follows and proposes, one calm list grouped by what it
+   needs. Only what needs the user carries colour; the rows stay neutral. Its rules hold
+   on the project page and in the sheet over the chat alike. */
 .threads-body {
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
   padding: 12px 16px 24px;
+}
+.threads-list {
+  color: var(--fg);
+  font-size: 13px;
   display: grid;
   /* A long command or diff scrolls in its own box instead of widening the list. */
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 16px;
+}
+.threads-list button {
+  font: inherit;
+  cursor: pointer;
+}
+.threads-list :is(button, summary):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.threads-group > summary h3 {
+  display: inline;
+  padding: 0;
+}
+.threads-group > summary {
+  margin-bottom: 4px;
+  padding: 0 10px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+/* Proposals and what could not start: the cards of the Board's Proposed lane. */
+.thread-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.thread-cards:empty {
+  display: none;
+}
+.threads-group > :is(.thread-cards, .task-suggestion) {
+  margin: 4px 10px 0;
 }
 .threads-group h3 {
   margin: 0 0 4px;
@@ -617,17 +655,48 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 1px;
 }
-.library-page .thread-row {
+.thread-head {
+  display: flex;
+  align-items: flex-start;
+}
+/* The same room in every row, so ages line up whether a row has a button there or not. */
+.thread-side {
+  flex: 0 0 28px;
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+}
+.threads-list .thread-side > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--fg-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+.threads-list .thread-side > button:hover {
+  color: var(--fg);
+  background: var(--bg-hover);
+}
+.threads-list .thread-row {
+  flex: 1 1 auto;
+  min-width: 0;
   width: 100%;
   display: flex;
   align-items: flex-start;
   gap: 10px;
   padding: 7px 10px;
+  color: var(--fg);
   text-align: left;
   background: transparent;
-  border-color: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
 }
-.library-page .thread-row:hover:not(:disabled) {
+.threads-list .thread-row:hover:not(:disabled) {
   background: var(--bg-hover);
 }
 .thread-row .task-board-glyph {
@@ -717,18 +786,24 @@
   align-items: center;
   gap: 10px;
 }
-.library-page .thread-finish-step > button {
+.threads-list .thread-finish-step > button {
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
+  gap: 6px;
   padding: 4px 12px;
   color: var(--fg-muted);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   font-size: 12px;
 }
-.library-page .thread-finish-step > button:hover:not(:disabled) {
+.threads-list .thread-finish-step > button:hover:not(:disabled) {
   color: var(--fg);
 }
 /* Fits "Set aside and merge", so the status beside it stays put as the label changes. */
-.library-page .thread-finish-step > .thread-finish-asked {
+.threads-list .thread-finish-step > .thread-finish-asked {
   min-width: 12em;
   color: var(--fg);
 }
@@ -750,14 +825,14 @@
 .threads-order {
   padding: 0 10px;
 }
-.library-page .threads-order .project-chat-report-link {
+.threads-list .threads-order .project-chat-report-link {
   display: inline;
   padding: 0;
   background: transparent;
   border: none;
   color: inherit;
 }
-.library-page .threads-order .project-chat-report-link:hover {
+.threads-list .threads-order .project-chat-report-link:hover {
   color: var(--fg);
 }
 .threads-order p {
@@ -780,15 +855,16 @@
   padding: 4px 10px;
   color: var(--fg-muted);
 }
-.library-page .threads-history {
+.threads-list .threads-history {
   justify-self: start;
   padding: 3px 10px;
   background: transparent;
-  border-color: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   color: var(--fg-muted);
   font-size: 12px;
 }
-.library-page .threads-history:hover:not(:disabled) {
+.threads-list .threads-history:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--fg);
 }

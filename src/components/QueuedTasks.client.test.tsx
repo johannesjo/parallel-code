@@ -5,7 +5,6 @@ import { IPC } from '../../electron/ipc/channels';
 import type { TaskSuggestion } from '../../electron/shared/task-suggestion';
 import { setStore, store } from '../store/core';
 import { showNotification } from '../store/notification';
-import { resetProjectChatSendState } from '../store/project-chat-send';
 import {
   clearQueueFailures,
   queuedTasks,
@@ -13,7 +12,8 @@ import {
   setQueueFailure,
 } from '../store/task-queue';
 import type { Task } from '../store/types';
-import { ProjectChatTray } from './ProjectChatTray';
+import { createProjectMemory } from './MemoryPanel';
+import { ProjectThreadList } from './ProjectThreadList';
 
 const mocks = vi.hoisted(() => ({ createTask: vi.fn() }));
 vi.mock('../store/tasks', async (original) => ({
@@ -64,13 +64,16 @@ function waiting(...taskSuggestions: TaskSuggestion[]): void {
 }
 
 const show = () => {
-  dispose = render(() => <ProjectChatTray projectId="p1" />, host);
+  dispose = render(() => {
+    const memory = createProjectMemory(() => store.projects[0]);
+    return <ProjectThreadList projectId="p1" memory={memory} watching />;
+  }, host);
 };
-const line = () => host.querySelector<HTMLDetailsElement>('[aria-label="Tasks in line"]');
+const line = () => host.querySelector<HTMLDetailsElement>('[aria-label="Up next"]');
 const summary = () => line()?.querySelector('summary')?.textContent;
-const rows = () => [...(line()?.querySelectorAll<HTMLElement>('.finished-task') ?? [])];
-const names = () => rows().map((row) => row.querySelector('.finished-task-name')?.textContent);
-const notes = () => rows().map((row) => row.querySelector('.finished-task-standing')?.textContent);
+const rows = () => [...(line()?.querySelectorAll<HTMLElement>('.queued-task') ?? [])];
+const names = () => rows().map((row) => row.querySelector('.queued-task-name')?.textContent);
+const notes = () => rows().map((row) => row.querySelector('.queued-task-standing')?.textContent);
 const settled = () => new Promise((resolve) => setTimeout(resolve));
 
 function button(name: string): HTMLButtonElement {
@@ -104,7 +107,6 @@ afterEach(() => {
   dispose = undefined;
   host.remove();
   vi.clearAllMocks();
-  resetProjectChatSendState();
   clearQueueFailures(['a', 'b'].map((title) => queued(title, 0).id));
   setStore('tasks', reconcile({}));
   setStore('agents', reconcile({}));
@@ -113,12 +115,12 @@ afterEach(() => {
 
 it('lists the tasks in line, the next one first, closed and with the reason they wait', () => {
   show();
-  expect(host.textContent).toBe('');
+  expect(line()).toBeNull();
   waiting(queued('b', 2, { projectId: 'p2' }), queued('a', 1), {
     ...queued('card', 3),
     queuedAt: undefined,
   });
-  expect(summary()).toBe('Tasks in line (2), started as open ones close');
+  expect(summary()).toBe('Up next · 2');
   expect(line()?.open).toBe(false);
   expect(names()).toEqual(['a', 'b']);
   expect(notes()).toEqual(['', 'In project “Other”']);
@@ -137,12 +139,12 @@ it('says why it stands still while Project chat may start nothing', () => {
   waiting(queued('a', 1));
   show();
   setStore('mcpOrchestrationEnabled', false);
-  expect(summary()).toBe('Tasks in line (1), on hold while agents may not orchestrate tasks');
+  expect(line()?.textContent).toContain('On hold while agents may not orchestrate tasks.');
   setStore('mcpOrchestrationEnabled', true);
   setStore('tasks', CHAT, 'delegationPaused', true);
-  expect(summary()).toBe('Tasks in line (1), on hold while Project chat is paused');
+  expect(line()?.textContent).toContain('On hold while Project chat is paused.');
   setStore('tasks', CHAT, 'delegationPaused', undefined);
-  expect(summary()).toBe('Tasks in line (1), started as open ones close');
+  expect(line()?.textContent).toContain('They start as open ones close.');
 });
 
 it('starts one on a click, and takes one out of the line', async () => {
@@ -169,29 +171,24 @@ it('keeps the rows still under the pointer while the line moves on', async () =>
   list?.dispatchEvent(new Event('pointermove', { bubbles: true }));
   button('Start now: a').click();
   await settled();
-  expect(summary()).toContain('Tasks in line (1)');
+  expect(summary()).toBe('Up next · 1');
   expect(names()).toEqual(['a', 'b']);
   expect(notes()).toEqual(['Started', '']);
   expect(button('Start now: a').disabled).toBe(true);
-  // What the user takes out goes at once, and with it what was only kept in place.
-  button('Dismiss: b').click();
-  expect(line()).toBeNull();
+  list?.closest('.threads-list')?.dispatchEvent(new Event('pointerleave'));
+  expect(names()).toEqual(['b']);
 });
 
-it('says which one could not start and why, and puts it back in line', () => {
+it('puts one that could not start under Needs you, until the user puts it back in line', () => {
   waiting(queued('a', 1), queued('b', 2));
   show();
   setQueueFailure(queued('a', 1).id, 'no space left on device');
-  // Said in the summary; the list does not open under the user.
-  expect(summary()).toBe('Tasks in line (2), 1 could not start');
-  expect(line()?.open).toBe(false);
-  expect(notes()).toEqual(['Could not start: no space left on device', '']);
-  dispose?.();
-  show();
-  expect(line()?.open).toBe(true);
+  const failed = () => host.querySelector('[aria-label="Needs you"]');
+  expect(failed()?.textContent).toContain('Could not start: no space left on device');
+  expect(names()).toEqual(['b']);
   button('Try again').click();
   expect(queueFailure(queued('a', 1).id)).toBeUndefined();
-  expect(summary()).toBe('Tasks in line (2), started as open ones close');
-  expect(line()?.open).toBe(true);
+  expect(failed()).toBeNull();
   expect(queuedTasks(CHAT).map((task) => task.title)).toEqual(['a', 'b']);
+  expect(names()).toEqual(['a', 'b']);
 });

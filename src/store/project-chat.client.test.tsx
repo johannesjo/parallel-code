@@ -9,7 +9,6 @@ import { boardChatOpen, boardChatProjectId, resetBoardChatState } from './board-
 import {
   openProjectChat,
   openProjectChatAction,
-  projectChatOnScreen,
   projectChatOpenOnPlan,
   setProjectChatAutoReview,
   setProjectChatClosed,
@@ -138,20 +137,16 @@ describe('openProjectChat', () => {
     expect(openProjectChat('p1')).toBe(true);
     expect(store.kanbanProjectId).toBe('p1');
     expect(store.boardPeek).toBe(false);
-    expect(projectChatOnScreen('p1')).toBe(true);
     await flush();
     expect(triggerFocus).toHaveBeenCalledWith('kanban-agent-p1:prompt');
   });
 
   it('opens the chat in the panel on the running-tasks Board, staying there', async () => {
     setStore({ boardView: true, boardPeek: true } as never);
-    expect(projectChatOnScreen('p2')).toBe(false);
     expect(openProjectChat('p2')).toBe(true);
     expect(store.kanbanProjectId).toBeNull();
     expect(store.boardPeek).toBe(true);
     expect(boardChatProjectId()).toBe('p2');
-    expect(projectChatOnScreen('p2')).toBe(true);
-    expect(projectChatOnScreen('p1')).toBe(false);
     await flush();
     expect(triggerFocus).toHaveBeenCalledWith('kanban-agent-p2:prompt');
   });
@@ -161,7 +156,6 @@ describe('openProjectChat', () => {
     expect(openProjectChat('p1')).toBe(true);
     expect(store.showNewTaskPanel).toBe(true);
     expect(store.kanbanProjectId).toBe('p1');
-    expect(projectChatOnScreen('p1')).toBe(false);
     expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('new task'));
     await flush();
     expect(triggerFocus).not.toHaveBeenCalled();
@@ -170,7 +164,6 @@ describe('openProjectChat', () => {
   it('focuses the chat the project page already shows, staying on the page', () => {
     // The plan stays set under the project page.
     setStore({ libraryProjectId: 'p1', kanbanProjectId: 'p2', boardView: true } as never);
-    expect(projectChatOnScreen('p1')).toBe(true);
     expect(openProjectChat('p1')).toBe(true);
     expect(store.libraryProjectId).toBe('p1');
     expect(store.kanbanProjectId).toBe('p2');
@@ -185,7 +178,6 @@ describe('openProjectChat', () => {
   it('opens from a notice in place of the Visualizations view', () => {
     setStore({ showVisualizations: true });
     openProjectChatAction('p1').run();
-    expect(projectChatOnScreen('p1')).toBe(true);
     expect(store.showVisualizations).toBe(false);
   });
 
@@ -201,17 +193,14 @@ describe('toggleProjectChat', () => {
   it('closes the chat while Plan shows it, and opens it again', () => {
     openProjectChat('p1');
     toggleProjectChat();
-    expect(projectChatOnScreen('p1')).toBe(false);
     expect(store.projects[0]).toMatchObject({ projectChat: { closed: true } });
     toggleProjectChat();
-    expect(projectChatOnScreen('p1')).toBe(true);
   });
 
   it("opens the active task's project when no project is selected", () => {
     setStore({ activeTaskId: 't1', tasks: { t1: { id: 't1', projectId: 'p2' } } } as never);
     toggleProjectChat();
     expect(store.kanbanProjectId).toBe('p2');
-    expect(projectChatOnScreen('p2')).toBe(true);
   });
 
   it('prefers the selected project over the active task', () => {
@@ -238,14 +227,12 @@ describe('toggleProjectChat', () => {
     setStore({ githubIssuesProjectId: 'p1', kanbanProjectId: 'p2', boardView: true } as never);
     toggleProjectChat();
     expect(store.kanbanProjectId).toBe('p1');
-    expect(projectChatOnScreen('p1')).toBe(true);
   });
 
   it("opens and closes the running-tasks Board's panel, for the filtered project", () => {
     setStore({ boardView: true, taskProjectFilter: 'p2' } as never);
     toggleProjectChat();
     expect(boardChatOpen()).toBe(true);
-    expect(projectChatOnScreen('p2')).toBe(true);
     expect(store.kanbanProjectId).toBeNull();
     toggleProjectChat();
     expect(boardChatOpen()).toBe(false);

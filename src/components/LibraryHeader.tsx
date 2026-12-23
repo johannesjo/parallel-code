@@ -50,12 +50,16 @@ export function LibraryHeader(props: {
   project: Project;
   /** Says how many proposals wait, beside the Memory tab; plain text, no badge. */
   memoryNote?: string;
+  memoryUnreadable?: boolean;
 }) {
   const viewList = createMemo(() => projectViews(props.project.id));
   const current = (): HeaderTab => (chatTabShown() ? 'chat' : shownLibraryView(props.project.id));
   const show = (view: HeaderTab) => (view === 'chat' ? showChatTab() : setLibraryView(view));
   // Beside the chat there is room for the list itself; as a tab it can be out of sight.
-  const { needYou } = createWaitingThreads(() => (chatIsTab() ? props.project.id : null));
+  const { needYou } = createWaitingThreads(
+    () => (chatIsTab() ? props.project.id : null),
+    () => ({ proposed: 0, unreadable: props.memoryUnreadable === true }),
+  );
   // Missed runs wait here until the user runs or dismisses them.
   const missedNote = () => {
     const missed = props.project.schedules?.filter((s) => s.missedAt).length ?? 0;

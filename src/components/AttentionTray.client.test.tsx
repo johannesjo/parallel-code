@@ -5,6 +5,8 @@ import { invoke } from '../lib/ipc';
 import { store, setStore } from '../store/core';
 import { applyAgentHookEvent } from '../store/agentHookStatus';
 import { clearAgentActivity } from '../store/taskStatus';
+import { clearProjectChatDecision, flagProjectChatDecision } from '../store/project-chat-decision';
+import { openProjectChat } from '../store/project-chat';
 import { clearTaskLandingReview, uncollapseTask } from '../store/tasks';
 import { setDelegationStates } from '../store/delegation';
 import type { Task } from '../store/types';
@@ -16,6 +18,10 @@ vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => ({})) }));
 vi.mock('./PromptPeek', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./PromptPeek')>()),
   openPromptPeek: vi.fn(),
+}));
+vi.mock('../store/project-chat', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../store/project-chat')>()),
+  openProjectChat: vi.fn(),
 }));
 vi.mock('../store/tasks', () => ({
   uncollapseTask: vi.fn(),
@@ -265,4 +271,26 @@ it('stamps the visit with the current HEAD when the user leaves a task', () => {
   } finally {
     stop();
   }
+});
+
+it('lists what Project chat asks, and leads to the chat', () => {
+  const chatId = 'kanban-agent-project';
+  setStore('tasks', chatId, {
+    ...task,
+    id: chatId,
+    name: 'Project chat',
+    coordinatedBy: undefined,
+  });
+  setStore('tasks', chatId, 'agentIds', ['one']);
+  setStore('tasks', 'child', 'agentIds', []);
+  flagProjectChatDecision(chatId, { question: 'Whole app or per city?' });
+
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0]?.textContent).toContain('Project chat');
+  expect(rows()[0]?.textContent).toContain('Whole app or per city?');
+  rows()[0]?.click();
+  expect(openProjectChat).toHaveBeenCalledExactlyOnceWith('project');
+
+  clearProjectChatDecision(chatId);
+  expect(rows()).toHaveLength(0);
 });

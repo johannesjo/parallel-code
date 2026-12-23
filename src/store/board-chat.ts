@@ -109,12 +109,6 @@ export function boardChatAsks(query = ''): { projectId: string; state: 'needs_in
   });
 }
 
-/** Whether the Board's Proposed lane shows the project's proposals now. */
-export function boardShowsProposals(projectId: string): boolean {
-  const filter = taskProjectFilter();
-  return runningBoardShown() && (!filter || filter === projectId);
-}
-
 /** Test seam: forgets the pick and closes the panel. */
 export function resetBoardChatState(): void {
   setPicked(null);

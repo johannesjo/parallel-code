@@ -32,6 +32,7 @@ const STATUS: Record<CardTaskState, VizStatus> = {
 
 const ATTENTION: Record<TaskReason['kind'], VizAttention['kind']> = {
   question: 'question',
+  project_chat: 'question',
   review: 'review',
   launch_failed: 'problem',
   delivery_failed: 'problem',

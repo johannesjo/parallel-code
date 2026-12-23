@@ -12,12 +12,12 @@ import {
   type ProjectChatSetting,
   type ProjectChatSettings,
 } from '../lib/project-chat';
-import { boardChatShows, openBoardChat, runningBoardShown, toggleBoardChat } from './board-chat';
+import { openBoardChat, runningBoardShown, toggleBoardChat } from './board-chat';
 import { setStore, store } from './core';
 import { delegationRequest } from './delegation';
 import { triggerFocus } from './focused-panel';
 import { openKanban, planViewProjectId } from './kanban';
-import { chatIsTab, chatTabShown, showChatTab } from './library-page';
+import { showChatTab } from './library-page';
 import { errMessage } from '../lib/log';
 import { showNotification, type NotificationAction } from './notification';
 import { boardShown, boardSidePanelOpen, closeBoardSidePanel } from './project-pages';
@@ -131,15 +131,6 @@ function projectChatShownOnPlan(projectId: string): boolean {
 /** Whether the project page shows the project; Project chat is always open there. */
 function projectChatOnProjectPage(projectId: string): boolean {
   return store.libraryProjectId === projectId && isPlannableProject(projectId);
-}
-
-/** Whether Project chat is on screen now: on Plan, the project page or the Board's chat panel. */
-export function projectChatOnScreen(projectId: string): boolean {
-  return (
-    projectChatShownOnPlan(projectId) ||
-    (projectChatOnProjectPage(projectId) && (!chatIsTab() || chatTabShown())) ||
-    boardChatShows(projectId)
-  );
 }
 
 const promptKey = (projectId: string) => `${kanbanAgentTaskId(projectId)}:prompt`;

@@ -1,4 +1,5 @@
 import { batch } from 'solid-js';
+import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { store } from './core';
 import { delegationStates } from './delegation';
 import { isLandedTaskState } from './landing';
@@ -18,11 +19,20 @@ import { uncollapseTask } from './tasks';
 import { awaitsOpenPr } from './task-prs';
 import { isPrBabysat } from './pr-babysit';
 import { getTaskAttentionState, getTaskOpenQuestions, isTaskWorking } from './taskStatus';
+import { projectChatDecision } from './project-chat-decision';
+import { chatNeedsUser } from './project-chat-needs';
 import { getTaskChangesSinceVisit } from './task-visits';
 
 export interface AttentionEntry {
   key: string;
-  kind: 'question' | 'review' | 'launch_failed' | 'delivery_failed' | 'integration_issue';
+  /** `project_chat`: Project chat itself waits, whose task has no panel of its own to open. */
+  kind:
+    | 'question'
+    | 'project_chat'
+    | 'review'
+    | 'launch_failed'
+    | 'delivery_failed'
+    | 'integration_issue';
   taskId: string;
   label: string;
   detail?: string;
@@ -145,7 +155,8 @@ function taskAttentionEntries(taskId: string): TaskReason[] {
 
 /** How soon a reason needs the user: an agent blocked on a question first, reviews last. */
 function attentionRank(entry: { kind: AttentionEntry['kind'] }): number {
-  return entry.kind === 'question' ? 0 : entry.kind === 'review' ? 2 : 1;
+  if (entry.kind === 'question' || entry.kind === 'project_chat') return 0;
+  return entry.kind === 'review' ? 2 : 1;
 }
 
 /** The tray's order: by rank, and the newest question first. */
@@ -187,7 +198,28 @@ export function computeAttentionEntries(): AttentionEntry[] {
       }));
     },
   );
-  return entries.sort(byUrgency);
+  return [...entries, ...projectChatEntries()].sort(byUrgency);
+}
+
+/** Each project's Project chat that asks the user something or stopped; no list holds its task. */
+function projectChatEntries(): AttentionEntry[] {
+  return store.projects.flatMap(({ id }) => {
+    const reason = chatNeedsUser(id);
+    if (!reason) return [];
+    const taskId = kanbanAgentTaskId(id);
+    const since = projectChatDecision(taskId)?.since;
+    return [
+      {
+        key: JSON.stringify([taskId, 'project_chat', reason]),
+        kind: 'project_chat',
+        taskId,
+        label: reason,
+        ...(since !== undefined && { since }),
+        panel: null,
+        changes: [],
+      },
+    ];
+  });
 }
 
 /** Count child tasks once even when they have several reasons; launches have no child yet. */

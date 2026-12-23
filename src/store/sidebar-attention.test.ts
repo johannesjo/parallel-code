@@ -11,6 +11,7 @@ type MockStore = {
   agents: Record<string, never>;
   taskOrder: string[];
   collapsedTaskOrder: string[];
+  projects: { id: string }[];
 };
 
 const core = vi.hoisted(() => ({
@@ -30,6 +31,7 @@ vi.mock('./core', async () => {
     agents: {},
     taskOrder: [],
     collapsedTaskOrder: [],
+    projects: [],
   });
   return core.harness.moduleMock();
 });
@@ -92,7 +94,13 @@ let mockStore: MockStore;
 
 beforeEach(() => {
   const harness = expectDefined(core.harness, 'mock store harness');
-  mockStore = harness.reset({ tasks: {}, agents: {}, taskOrder: [], collapsedTaskOrder: [] });
+  mockStore = harness.reset({
+    tasks: {},
+    agents: {},
+    taskOrder: [],
+    collapsedTaskOrder: [],
+    projects: [],
+  });
   status.questions.clear();
   status.working.clear();
   status.attention.clear();

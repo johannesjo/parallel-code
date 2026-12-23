@@ -17,8 +17,6 @@ import {
   type SchedulePreset,
 } from '../lib/schedules';
 import { store } from './core';
-import { showNotification } from './notification';
-import { openProjectChatAction, projectChatOnScreen } from './project-chat';
 import {
   projectSchedules,
   removeSchedule,
@@ -82,9 +80,5 @@ export function proposeSchedule(
   // Removed first, so a project that holds all the schedules it can still takes the correction.
   if (older) removeSchedule(projectId, older.id);
   const schedule = saveProposedSchedule(projectId, { name, preset, prompt, target, agentId }, now);
-  if (!projectChatOnScreen(projectId))
-    showNotification(`Project chat proposes the schedule “${name}”`, {
-      action: openProjectChatAction(projectId),
-    });
   return { scheduleId: schedule.id, status: 'awaiting_approval' };
 }

@@ -40,13 +40,7 @@ export function ProjectPageSplit(props: { project: Project; page: () => JSX.Elem
     minSize: 280,
     defaultSize: 420,
     resizeLabel: 'Resize Project chat pane',
-    content: () => (
-      <ProjectChatPane
-        project={props.project}
-        agentPane={ALWAYS_OPEN}
-        hint="Plans with you, keeps the project's memory, and starts and follows its tasks."
-      />
-    ),
+    content: () => <ProjectChatPane project={props.project} agentPane={ALWAYS_OPEN} />,
   };
   return (
     <div

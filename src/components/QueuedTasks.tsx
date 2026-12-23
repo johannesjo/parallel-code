@@ -1,9 +1,9 @@
-// The tasks in Project chat's line, above its prompt box. Each starts by itself as a place
-// frees up, so the list stays closed; its summary says when one could not start.
+// The tasks in Project chat's line, in its Threads list. Each starts by itself as a place frees
+// up; one that could not start waits for the user apart from them.
 
 import './TaskSuggestionCards.css';
 import './project-chat.css';
-import { For, onCleanup, Show, untrack } from 'solid-js';
+import { For } from 'solid-js';
 import type { TaskSuggestion } from '../../electron/shared/task-suggestion';
 import { countLabel } from '../lib/plural';
 import { store } from '../store/core';
@@ -14,10 +14,8 @@ import { isTaskSuggestionInHand, isTaskSuggestionStarting } from '../store/task-
 import type { HeldRows } from './held-rows';
 import { announceStart } from './TaskSuggestionCards';
 
-/** What a row says besides its name: why it could not start, or where it starts if elsewhere. */
+/** Where a task starts that is not for this project. */
 function rowNote(task: TaskSuggestion): string {
-  const failure = queueFailure(task.id);
-  if (failure) return `Could not start: ${failure}`;
   if (task.projectId === undefined) return '';
   const name = store.projects.find((p) => p.id === task.projectId)?.name ?? 'a removed project';
   return `In project “${name}”`;
@@ -35,21 +33,16 @@ function QueuedRow(props: {
     return props.task.status === 'started' ? 'Started' : 'No longer in line';
   };
   return (
-    <li class="finished-task" classList={{ 'finished-task-past': !props.waits }}>
-      <div class="finished-task-head">
-        <span class="finished-task-name" title={props.task.title}>
+    <li class="queued-task" classList={{ 'queued-task-past': !props.waits }}>
+      <div class="queued-task-head">
+        <span class="queued-task-name" title={props.task.title}>
           {props.task.title}
         </span>
-        <span class="finished-task-status" title={note()}>
-          <span
-            class="finished-task-standing"
-            classList={{ 'finish-request-conflict': props.waits && !!queueFailure(props.task.id) }}
-          >
-            {note()}
-          </span>
+        <span class="queued-task-status" title={note()}>
+          <span class="queued-task-standing">{note()}</span>
         </span>
       </div>
-      <p class="task-suggestion-tldr finished-task-result" title={props.task.tldr}>
+      <p class="task-suggestion-tldr queued-task-result" title={props.task.tldr}>
         {props.task.tldr}
       </p>
       <div class="task-suggestion-actions">
@@ -78,48 +71,24 @@ function QueuedRow(props: {
   );
 }
 
+const start = (creatorTaskId: string, task: TaskSuggestion) =>
+  void announceStart(task.title, startTaskProposal(creatorTaskId, task.id));
+
 /** `list`: the tasks in line, the next one first (`queuedTasks`). */
 export function QueuedTasks(props: { creatorTaskId: string; list: HeldRows<TaskSuggestion> }) {
-  const failed = () => props.list.listed().filter((task) => queueFailure(task.id));
   const standing = () => {
-    if (queueMoves(props.creatorTaskId)) return 'started as open ones close';
+    if (queueMoves(props.creatorTaskId)) return 'They start as open ones close.';
     return store.mcpOrchestrationEnabled
-      ? 'on hold while Project chat is paused'
-      : 'on hold while agents may not orchestrate tasks';
+      ? 'On hold while Project chat is paused.'
+      : 'On hold while agents may not orchestrate tasks.';
   };
-  // Removing the list from under the pointer, as dismissing its last row does, fires no leave.
-  onCleanup(() => props.list.hold(false));
-  function dismiss(task: TaskSuggestion): void {
-    // Goes at once, also under the pointer; the next move holds the others again.
-    props.list.hold(false);
-    dismissTaskProposal(props.creatorTaskId, task.id);
-  }
   return (
-    <details
-      class="task-suggestion"
-      aria-label="Tasks in line"
-      // As the list first shows only: opening later would move what the user reads.
-      open={untrack(() => failed().length > 0)}
-    >
-      <summary>
-        Tasks in line ({props.list.listed().length}),{' '}
-        <Show when={failed().length > 0} fallback={standing()}>
-          <span class="finish-request-conflict">{failed().length} could not start</span>
-        </Show>
-      </summary>
+    <div class="task-suggestion">
       <div class="project-chat-tray-item">
         <span class="task-suggestion-tldr">
-          Project chat keeps at most {countLabel(store.maxIndependentTasksPerCreator, 'task')} open.
+          Project chat keeps at most {countLabel(store.maxIndependentTasksPerCreator, 'task')} open.{' '}
+          {standing()}
         </span>
-        <Show when={failed().length > 0}>
-          <button
-            type="button"
-            title="Puts the tasks that could not start back in line"
-            onClick={() => clearQueueFailures(failed().map((task) => task.id))}
-          >
-            Try again
-          </button>
-        </Show>
         <button
           type="button"
           title="Opens Settings → Orchestration, which has the limit"
@@ -128,24 +97,57 @@ export function QueuedTasks(props: { creatorTaskId: string; list: HeldRows<TaskS
           Change limit
         </button>
       </div>
-      <ul
-        class="finished-tasks"
-        onPointerMove={() => props.list.hold(true)}
-        onPointerLeave={() => props.list.hold(false)}
-      >
+      <ul class="queued-tasks">
         <For each={props.list.rows()}>
           {(task) => (
             <QueuedRow
               task={task}
               waits={props.list.listed().includes(task)}
-              onStart={() =>
-                void announceStart(task.title, startTaskProposal(props.creatorTaskId, task.id))
-              }
-              onDismiss={() => dismiss(task)}
+              onStart={() => start(props.creatorTaskId, task)}
+              onDismiss={() => dismissTaskProposal(props.creatorTaskId, task.id)}
             />
           )}
         </For>
       </ul>
-    </details>
+    </div>
+  );
+}
+
+/** One that lost its turn: the line goes on without it until the user decides. */
+export function UnstartedTask(props: { creatorTaskId: string; task: TaskSuggestion }) {
+  const busy = () => isTaskSuggestionInHand(props.task.id);
+  return (
+    <article class="task-suggestion" aria-label={`Could not start: ${props.task.title}`}>
+      <div class="task-suggestion-title">{props.task.title}</div>
+      <p class="task-suggestion-tldr">Could not start: {queueFailure(props.task.id)}</p>
+      <div class="task-suggestion-actions">
+        <button
+          type="button"
+          class="task-suggestion-start"
+          title="Puts it back in line"
+          disabled={busy()}
+          onClick={() => clearQueueFailures([props.task.id])}
+        >
+          Try again
+        </button>
+        <button
+          type="button"
+          title="Starts it at once, past the limit of open tasks"
+          disabled={busy()}
+          onClick={() => start(props.creatorTaskId, props.task)}
+        >
+          {isTaskSuggestionStarting(props.task.id) ? 'Starting…' : 'Start now'}
+        </button>
+        <button
+          type="button"
+          class="task-suggestion-dismiss"
+          title="Takes it out of the line; Project chat hears of it"
+          disabled={busy()}
+          onClick={() => dismissTaskProposal(props.creatorTaskId, props.task.id)}
+        >
+          Dismiss
+        </button>
+      </div>
+    </article>
   );
 }

@@ -145,35 +145,34 @@
   overflow-wrap: anywhere;
 }
 
-/* The finished tasks, and those in line: a row each. The tray is short, so the buttons share
+/* The tasks in line: a row each. The list is narrow, so the buttons share
    the lines of the name and status, and only a very narrow column gives them a line of their
    own. */
-.finished-tasks {
+.queued-tasks {
   container-type: inline-size;
   margin: 4px 0 0;
   padding: 0;
   list-style: none;
 }
 
-.finished-task {
+.queued-task {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2px 12px;
   padding: 6px 0;
 }
 
-.finished-task + .finished-task {
+.queued-task + .queued-task {
   border-top: 1px solid var(--border-subtle);
 }
 
-.finished-task:last-child {
+.queued-task:last-child {
   padding-bottom: 0;
 }
 
 /* Cut, however long; the tooltips have the whole text. */
-.finished-task-name,
-.finished-task-standing,
-.finished-task-reason {
+.queued-task-name,
+.queued-task-standing {
   display: block;
   max-width: 100%;
   overflow: hidden;
@@ -181,19 +180,18 @@
   white-space: nowrap;
 }
 
-.task-suggestion .finished-task-name {
+.task-suggestion .queued-task-name {
   color: var(--fg);
   font-weight: 600;
 }
 
-.task-suggestion .finished-task-name:disabled {
+.task-suggestion .queued-task-name:disabled {
   cursor: default;
 }
 
 /* Always one line, as it changes while the row waits and must not move the rows around it.
-   Without room for its first words, the reason wraps out of sight instead of being cut to
-   nothing readable. */
-.finished-task-status {
+*/
+.queued-task-status {
   display: flex;
   flex-wrap: wrap;
   height: 1lh;
@@ -201,47 +199,42 @@
   color: var(--fg-muted);
 }
 
-.finished-task-reason {
-  flex: 1 1 10em;
-  white-space: pre;
-}
-
-.finished-task-result {
+.queued-task-result {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
 
-.finished-task > .task-suggestion-actions {
+.queued-task > .task-suggestion-actions {
   flex-wrap: nowrap;
   margin-top: 4px;
 }
 
 /* Landed or gone, and only keeping its place under the pointer. */
-.finished-task-past {
+.queued-task-past {
   opacity: 0.6;
 }
 
-.finished-task-past > .task-suggestion-actions {
+.queued-task-past > .task-suggestion-actions {
   visibility: hidden;
 }
 
-/* What the task came to, and why a merge failed, still get the full width. */
+/* What the task is about still gets the full width. */
 @container (min-width: 340px) {
-  .finished-task {
+  .queued-task {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .finished-task > * {
+  .queued-task > * {
     grid-column: 1 / -1;
   }
 
-  .finished-task > .finished-task-head {
+  .queued-task > .queued-task-head {
     grid-column: 1;
   }
 
-  .finished-task > .task-suggestion-actions {
+  .queued-task > .task-suggestion-actions {
     grid-area: 1 / 2;
     align-self: start;
     margin-top: 0;
@@ -249,26 +242,26 @@
 }
 
 @container (min-width: 560px) {
-  .finished-task > * {
+  .queued-task > * {
     grid-column: 1;
   }
 
-  .finished-task > .task-suggestion-actions {
+  .queued-task > .task-suggestion-actions {
     grid-area: 1 / 2 / span 3;
   }
 
-  .finished-task-head {
+  .queued-task-head {
     display: flex;
     align-items: baseline;
     gap: 8px;
   }
 
-  .finished-task-name {
+  .queued-task-name {
     flex: 0 1 auto;
   }
 
   /* Its basis is the least it gets beside a long name. */
-  .finished-task-status {
+  .queued-task-status {
     flex: 1 0 45%;
   }
 }
@@ -304,7 +297,7 @@
   color: var(--fg);
 }
 
-.project-chat-tray-item > button {
+:is(.project-chat-tray, .threads-list) .project-chat-tray-item > button {
   padding: 2px 8px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -317,18 +310,18 @@
     color var(--motion-fast) var(--ease-out);
 }
 
-.project-chat-tray-item > button:hover {
+:is(.project-chat-tray, .threads-list) .project-chat-tray-item > button:hover {
   background: var(--bg-hover);
   color: var(--fg);
 }
 
-.project-chat-tray-item > button:focus-visible {
+:is(.project-chat-tray, .threads-list) .project-chat-tray-item > button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .project-chat-tray-item > button {
+  :is(.project-chat-tray, .threads-list) .project-chat-tray-item > button {
     transition: none;
   }
 }
@@ -441,41 +434,92 @@
   flex: 1 1 0 !important;
 }
 
-.project-catch-up {
-  max-height: 32cqh;
-  overflow: auto;
-  overflow-wrap: anywhere;
-  border-bottom: 1px solid var(--border);
-  padding: 6px 12px;
-  font-size: 13px;
-  line-height: 1.45;
+/* The chat's place, and the Threads list unfolded over it: an overlay, so the terminal
+   keeps its size, and short enough that the prompt box stays in view. */
+.project-chat-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.thread-sheet {
+  position: absolute;
+  inset: 0 6px auto;
+  z-index: 3;
+  max-height: 72%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 6px 16px;
+  /* A raised panel, so what it covers halfway reads as lying behind it. */
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 10px 10px;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.55);
+  animation: thread-sheet-in var(--motion-enter) var(--ease-out);
+}
+@keyframes thread-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
 }
 
-.project-catch-up summary {
+/* The count under the chat's title: one line at a fixed height, whatever it says. */
+.project-chat-count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 20px;
+}
+.project-chat-count > :not(.thread-count) {
+  flex-shrink: 0;
+}
+.thread-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  /* Its text lines up with the title above, its hover reaches past it. */
+  margin-left: -4px;
+  padding: 1px 4px;
+  color: var(--fg-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
+}
+.thread-count:hover {
+  color: var(--fg);
+  background: var(--bg-hover);
+}
+.thread-count:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.thread-count-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-count-needs {
+  color: var(--warning);
   font-weight: 600;
 }
-
-.project-catch-up h4 {
-  font-size: 12px;
-  margin: 8px 0 2px;
+.thread-count-chevron {
+  flex-shrink: 0;
+  display: inline-flex;
+}
+.thread-count-chevron.open {
+  transform: rotate(180deg);
 }
 
-.project-catch-up p {
-  margin: 2px 0;
-}
-
-.project-catch-up p,
-.catch-up-row small {
-  color: var(--fg-muted);
-  font-size: 12px;
-}
-
-.catch-up-row + .catch-up-row {
-  margin-top: 6px;
-}
-
-.project-catch-up .project-chat-report-link {
-  cursor: pointer;
-  font: inherit;
+@media (prefers-reduced-motion: reduce) {
+  .thread-sheet {
+    animation: none;
+  }
 }

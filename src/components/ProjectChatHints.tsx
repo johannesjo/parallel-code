@@ -3,12 +3,12 @@ import { kanbanAgentTaskId } from '../documents/task-id';
 import { projectChatSettingOn, type ProjectChatSetting } from '../lib/project-chat';
 import { isUsersMessage } from '../lib/project-chat-app-messages';
 import {
-  changeProjectChatConfirmTasks,
   projectChatSettings,
   projectChatCreatedTaskIds,
   setProjectChatSetting,
   startedFromProjectChatCard,
 } from '../store/project-chat';
+import { openProjectChatSettings } from '../store/project-chat-settings-dialog';
 import { isAgentSuspended } from '../store/agent-suspend';
 import { waitingTasks } from '../store/task-queue';
 import { isTaskSuggestionInHand } from '../store/task-suggestions';
@@ -29,6 +29,7 @@ function offered(projectId: string, setting: ProjectChatSetting, hidden: Project
 function HintOffer(props: {
   label: string;
   title: string;
+  hideLabel?: string;
   onAccept: () => void;
   onHide: () => void;
 }) {
@@ -40,8 +41,8 @@ function HintOffer(props: {
       <button
         type="button"
         class="project-chat-offer-hide"
-        aria-label={`Hide “${props.label}” for this project`}
-        title="Hide for this project"
+        aria-label={props.hideLabel ?? `Hide “${props.label}” for this project`}
+        title={props.hideLabel ?? 'Hide for this project'}
         onClick={() => props.onHide()}
       >
         ×
@@ -155,17 +156,18 @@ export function createConfirmHintTask(projectId: string): Accessor<Task | undefi
   return task;
 }
 
-/** After Project chat started a task on its own: offers to confirm such tasks first. */
-export function ConfirmTasksHint(props: { projectId: string; task: Task | undefined }) {
+/** After Project chat started a task on its own: says so, and leads to the setting. */
+export function StartedAlone(props: { projectId: string; task: Task | undefined }) {
   return (
     <Show when={props.task}>
       {(task) => (
         <p class="project-chat-offer-row">
           <span>Project chat started “{task().name}” on its own.</span>
           <HintOffer
-            label="Approve tasks you didn’t ask for?"
-            title="Turns on Confirm tasks you didn’t ask for: what Project chat creates after a task report or a scheduled prompt waits here for you"
-            onAccept={() => changeProjectChatConfirmTasks(props.projectId, true)}
+            label="Change this…"
+            hideLabel="Hide such notices for this project"
+            title="Opens Project chat’s settings: turn off Start tasks you didn’t ask for, and what it creates unasked waits for you under Proposed"
+            onAccept={() => openProjectChatSettings(props.projectId)}
             onHide={() => setProjectChatSetting(props.projectId, 'confirmTasksHintHidden', true)}
           />
         </p>

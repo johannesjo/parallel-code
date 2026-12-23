@@ -7,6 +7,7 @@ import {
   jumpToWaitingTask,
   type AttentionEntry,
 } from '../store/sidebar-attention';
+import { openProjectChat } from '../store/project-chat';
 import { getTaskAttentionState, getTaskDotStatus } from '../store/taskStatus';
 import { formatRelativeAge } from '../lib/relativeAge';
 import { sf } from '../lib/fontScale';
@@ -36,6 +37,8 @@ function AttentionRow(props: {
 }) {
   const task = () => store.tasks[props.entry.taskId];
   const project = () => store.projects.find((p) => p.id === task()?.projectId);
+  // Its task is named after the project, which the line below says already.
+  const name = () => (props.entry.kind === 'project_chat' ? 'Project chat' : task()?.name);
   const resume = () => task()?.collapsed && !opensReview(props.entry);
   // The row already frames these as news; the prefix lives in the tooltip so
   // two changes still fit a narrow sidebar.
@@ -53,7 +56,7 @@ function AttentionRow(props: {
             data-attention={getTaskAttentionState(props.entry.taskId)}
             data-attention-task={props.entry.taskId}
             title={[
-              t().name,
+              name(),
               props.entry.label,
               props.entry.detail,
               changesLine() && 'Since you looked: ' + changesLine(),
@@ -61,7 +64,10 @@ function AttentionRow(props: {
               .filter(Boolean)
               .join(' — ')}
             onClick={(event) => props.onOpen(event.currentTarget)}
-            onContextMenu={(event) => menu.onContextMenu(event)}
+            onContextMenu={(event) => {
+              // Its menu holds what one does to a task; Project chat has its own.
+              if (props.entry.kind !== 'project_chat') menu.onContextMenu(event);
+            }}
             style={{
               display: 'flex',
               'flex-direction': 'column',
@@ -85,7 +91,7 @@ function AttentionRow(props: {
                 size="sm"
                 attention={getTaskAttentionState(t().id)}
               />
-              <span class="task-item-name">{t().name}</span>
+              <span class="task-item-name">{name()}</span>
             </div>
             <span style={{ 'font-size': sf(11), color: theme.warning }}>
               {props.entry.label}
@@ -168,7 +174,10 @@ export function AttentionTray(props: { nowMs: number }) {
   function open(entry: AttentionEntry, anchor?: HTMLElement) {
     // A removed/resolved action must not revive a task from a stale click.
     if (!entries().some((current) => current.key === entry.key)) return;
-    if (opensReview(entry)) setReviewTaskId(entry.taskId);
+    if (entry.kind === 'project_chat') {
+      const projectId = store.tasks[entry.taskId]?.projectId;
+      if (projectId) openProjectChat(projectId);
+    } else if (opensReview(entry)) setReviewTaskId(entry.taskId);
     else if (anchor && entry.kind === 'question' && canPeekTask(entry.taskId))
       openPromptPeek(entry.taskId, anchor);
     else jumpToWaitingTask(entry.taskId, entry.panel);
