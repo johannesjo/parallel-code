@@ -193,6 +193,31 @@ describe('getFailedChecks', () => {
     expect(checks.map((c) => c.logTail)).toEqual(['FAIL a.test.ts', null]);
     expect(calls).toHaveLength(3);
   });
+
+  it('leaves out a failed run that a later run of the same check replaced', async () => {
+    const job = (id: number) => `https://github.com/o/r/actions/runs/${id}/job/${id}`;
+    const unit = { workflowName: 'CI', name: 'unit', status: 'COMPLETED' };
+    const latest = { startedAt: '2026-01-01T02:00:00Z', detailsUrl: job(2) };
+    const listed = { name: 'unit', workflow: 'CI', link: job(2), startedAt: latest.startedAt };
+    stubGh((args) =>
+      JSON.stringify(
+        args[1] === 'checks'
+          ? [listed]
+          : {
+              statusCheckRollup: [
+                {
+                  ...unit,
+                  conclusion: 'FAILURE',
+                  startedAt: '2026-01-01T01:00:00Z',
+                  detailsUrl: job(1),
+                },
+                { ...unit, ...latest, conclusion: 'SUCCESS' },
+              ],
+            },
+      ),
+    );
+    await expect(getFailedChecks('https://github.com/o/r/pull/7')).resolves.toEqual([]);
+  });
 });
 
 describe('parseReviewFeedback', () => {

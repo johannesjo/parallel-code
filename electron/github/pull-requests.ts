@@ -20,6 +20,7 @@ import {
   type PrRef,
 } from './gh.js';
 import { cleanJobLog } from './job-log.js';
+import { dropReplacedRuns } from './latest-checks.js';
 
 const MAX_LOG_JOBS = 3;
 
@@ -140,7 +141,9 @@ export async function markPullRequestReady(prUrl: string): Promise<void> {
 export async function getFailedChecks(prUrl: string): Promise<PrFailedCheck[]> {
   const ref = requirePrRef(prUrl);
   const raw = asRecord(await runGhJson(['pr', 'view', prUrl, '--json', 'statusCheckRollup']));
-  const failed = parseFailedChecks(raw?.['statusCheckRollup']);
+  const failed = parseFailedChecks(
+    await dropReplacedRuns(prUrl, asArray(raw?.['statusCheckRollup'])),
+  );
   // Map runs synchronously, so the budget goes to the first jobs in order.
   let budget = MAX_LOG_JOBS;
   return Promise.all(
