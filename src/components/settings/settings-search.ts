@@ -5,7 +5,7 @@ export interface FoundSetting {
   element: HTMLElement;
   tab: SettingsTab;
   label: string;
-  /** Where it is, such as "Appearance · Display". */
+  /** Where it is, such as "Appearance · Sidebar". */
   place: string;
 }
 
@@ -29,8 +29,9 @@ function textOf(node: Node): string {
  *
  * They are read from the page, not from a list that could go out of date: each element marked
  * `data-setting` (the shared rows mark themselves) is one, found by all it shows, its
- * `data-setting-keywords`, its section and its tab. A setting that a condition hides is not on the
- * page, so it is not found either. All tabs must be mounted when this runs, hidden or not.
+ * `data-setting-keywords`, its section with what that says about itself, and its tab. A setting that
+ * a condition hides is not on the page, so it is not found either. All tabs must be mounted when
+ * this runs, hidden or not.
  */
 export function findSettings(tabs: DialogTab<SettingsTab>[], query: string): FoundSetting[] {
   // Without a plural s, so "shortcuts" also finds "shortcut".
@@ -46,13 +47,16 @@ export function findSettings(tabs: DialogTab<SettingsTab>[], query: string): Fou
     const panel = document.getElementById(dialogTabPanelId('settings', tab.id));
     for (const element of panel?.querySelectorAll<HTMLElement>('[data-setting]') ?? []) {
       const { setting: label = '', settingKeywords = '' } = element.dataset;
-      const section =
-        element.closest<HTMLElement>('[data-settings-section]')?.dataset.settingsSection ?? '';
+      const around = element.closest<HTMLElement>('[data-settings-section]');
+      const section = around?.dataset.settingsSection ?? '';
+      const about = around?.querySelector(':scope > .settings-note')?.textContent ?? '';
       const place =
         section && ![label, tab.label].includes(section) ? `${tab.label} · ${section}` : tab.label;
       const found = { element, tab: tab.id, label, place };
       if (says(label)) byLabel.push(found);
-      else if (says(`${label} ${textOf(element)} ${settingKeywords} ${section} ${tab.label}`))
+      else if (
+        says(`${label} ${textOf(element)} ${settingKeywords} ${section} ${about} ${tab.label}`)
+      )
         byText.push(found);
     }
   }

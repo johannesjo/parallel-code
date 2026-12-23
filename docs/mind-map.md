@@ -47,7 +47,7 @@ to change the share, which is remembered separately from the tiling width.
   unfinished notes; conflicting saves retain your draft. Copy it and press Escape
   in the notes field to adopt the latest version.
 - Ideas you edited or created show a faint lock; its tooltip lists the protected
-  fields. **Release to agent** lets the agent change them again. **Settings →
+  fields. **Release to agent** lets the agent change them again. **Settings → Appearance →
   Show ownership badges on canvases** hides the locks and the release actions.
 - Selecting an idea keeps it, its parent, its children and its cross-linked ideas at
   full strength and fades the rest; hovering an idea moves the highlight to it after a
@@ -199,7 +199,7 @@ no prompts.
 Both canvases mark ideas you edited or created with a faint lock; hovering lists
 the protected fields, and **Release to agent** (per idea or for the whole map) lets
 the agent change them again. Undoing a removal restores the agent's authority
-over the restored ideas. **Settings → Show ownership badges on canvases** turns the
+over the restored ideas. **Settings → Appearance → Show ownership badges on canvases** turns the
 badges and release actions off. Both canvases also export through **Export**, in the
 same four formats: a self-contained HTML page carrying the current canvas, a Markdown
 outline, a Mermaid diagram, or the JSON document, downloaded as a file.

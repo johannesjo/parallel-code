@@ -2,12 +2,12 @@ import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
-import { closeShownDialogs } from '../lib/dialog-stack';
+import { closeShownDialogs, isTopmost } from '../lib/dialog-stack';
 import { setStore, store } from '../store/core';
-import { toggleHelpDialog, toggleSettingsDialog } from '../store/focus';
+import { openSettingsTab, toggleHelpDialog, toggleSettingsDialog } from '../store/focus';
 import { refreshSpConnection } from '../store/superProductivity';
 import { HelpDialog } from './HelpDialog';
-import { SettingsDialog } from './SettingsDialog';
+import { SETTINGS_TABS, SettingsDialog } from './SettingsDialog';
 import * as codexModelsModule from '../lib/codex-models';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
@@ -36,8 +36,8 @@ function selectTab(label: string): void {
 }
 
 function orchestrationCheckbox(): HTMLInputElement {
-  const label = [...document.querySelectorAll('#settings-panel-agents label')].find((element) =>
-    element.textContent?.includes('Allow agents to orchestrate tasks'),
+  const label = [...document.querySelectorAll('#settings-panel-orchestration label')].find(
+    (element) => element.textContent?.includes('Allow agents to orchestrate tasks'),
   );
   const input = label?.querySelector<HTMLInputElement>('input[type="checkbox"]');
   if (!input) throw new Error('Missing agent orchestration switch');
@@ -74,9 +74,7 @@ function press(key: string, target: EventTarget | null = document.activeElement)
 }
 
 const shownPanel = () =>
-  [...document.querySelectorAll<HTMLElement>('[role="tabpanel"]')].find(
-    (panel) => panel.style.display !== 'none',
-  );
+  [...document.querySelectorAll<HTMLElement>('[role="tabpanel"]')].find((panel) => !panel.hidden);
 const selectedTab = () => document.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
 
 beforeEach(() => {
@@ -89,32 +87,42 @@ beforeEach(() => {
 afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
+  setStore({ showSettingsDialog: false, showHelpDialog: false });
   vi.clearAllMocks();
 });
 
-it('groups agent orchestration and child update controls in the Agents tab', () => {
-  selectTab('Agents');
-  expect(document.querySelector('#settings-panel-agents')?.textContent).toContain(
-    'Allow agents to orchestrate tasks',
+it('shows one page per kind of setting, with its settings on it', () => {
+  const pages: [label: string, settings: string[]][] = [
+    ['General', ['Desktop notifications', 'Resume agents on launch', 'Updates', 'Report a bug']],
+    ['Appearance', ['Mode', 'Sidebar', 'Inactive column opacity', 'Usage meters show']],
+    ['Terminal and chat', ['Start new tasks in Chat', 'Screen reader mode', 'Terminal font']],
+    ['Agents', ['Auto-trust folders', 'Dangerously skip all confirms', 'Custom agents']],
+    ['Orchestration', ['Allow agents to orchestrate tasks', 'Child update delay', 'consult']],
+    [
+      'Tasks',
+      ['Name tasks with a model', 'Reviewer model', 'Keep original commit times', 'Babysit'],
+    ],
+    ['Cards', ['Show cards', 'Default AI model']],
+    ['Q&A and tours', ['Provider', 'Voice tours']],
+    ['Integrations', ['Editor command', 'Super Productivity']],
+    ['Experimental', ['Document workspaces']],
+  ];
+  const tabs = [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
+  expect(tabs).toEqual(pages.map(([label]) => label));
+  for (const [label, settings] of pages) {
+    selectTab(label);
+    const panels = document.querySelectorAll('[role="tabpanel"]');
+    expect(panels).toHaveLength(1);
+    for (const setting of settings) expect(panels[0].textContent).toContain(setting);
+  }
+});
+
+it('opens on the page asked for', () => {
+  openSettingsTab('orchestration');
+  expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe(
+    'Orchestration',
   );
-  expect(document.querySelector('#settings-panel-agents')?.textContent).toContain(
-    'Child update delay',
-  );
-  expect(document.querySelector('#settings-panel-agents')?.textContent).not.toContain(
-    'Coordinator mode',
-  );
-  selectTab('AI assist');
-  expect(document.querySelector('#settings-panel-ai')?.textContent).toContain('Voice tours');
-  selectTab('Experimental');
-  expect(document.querySelector('#settings-panel-experimental')?.textContent).toContain(
-    'Document workspaces',
-  );
-  expect(document.querySelector('#settings-panel-experimental')?.textContent).not.toContain(
-    'Voice tours',
-  );
-  expect(document.querySelector('#settings-panel-experimental')?.textContent).not.toContain(
-    'Coordinator mode',
-  );
+  expect(store.settingsTabRequest).toBeNull();
 });
 
 it('waits for backend acknowledgement before displaying the disabled setting', async () => {
@@ -122,7 +130,7 @@ it('waits for backend acknowledgement before displaying the disabled setting', a
   vi.mocked(invoke).mockImplementation(
     () => new Promise<void>((resolve) => (acknowledge = resolve)),
   );
-  selectTab('Agents');
+  selectTab('Orchestration');
   const checkbox = orchestrationCheckbox();
   checkbox.click();
   expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
@@ -140,7 +148,7 @@ it('waits for backend acknowledgement before displaying the disabled setting', a
 
 it('keeps the setting enabled and reports a rejected backend change', async () => {
   vi.mocked(invoke).mockRejectedValue(new Error('Backend unavailable'));
-  selectTab('Agents');
+  selectTab('Orchestration');
   const checkbox = orchestrationCheckbox();
   checkbox.click();
   await vi.waitFor(() =>
@@ -151,26 +159,133 @@ it('keeps the setting enabled and reports a rejected backend change', async () =
   expect(checkbox.disabled).toBe(false);
 });
 
-it('toggles the global UI mode preference in Agents settings', () => {
-  selectTab('Agents');
-  const label = [...document.querySelectorAll('label')].find((element) =>
-    element.textContent?.includes('Start supported tasks in Chat'),
+function checkbox(label: string): HTMLInputElement {
+  const row = [...document.querySelectorAll('[role="tabpanel"] label')].find((element) =>
+    element.textContent?.startsWith(label),
   );
-  const checkbox = label?.querySelector('input');
-  expect(checkbox).toBeDefined();
-  expect(checkbox?.checked).toBe(false);
-  checkbox?.click();
+  const input = row?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  if (!input) throw new Error(`Missing ${label} switch`);
+  return input;
+}
+
+it('toggles the global UI mode preference', () => {
+  selectTab('Terminal and chat');
+  const toggle = checkbox('Start new tasks in Chat');
+  expect(toggle.checked).toBe(false);
+  toggle.click();
   expect(store.preferUiMode).toBe(true);
-  expect(checkbox?.checked).toBe(true);
-  checkbox?.click();
+  expect(toggle.checked).toBe(true);
+  toggle.click();
   expect(store.preferUiMode).toBe(false);
+});
+
+it('ticks Chat for Claude Code while the setting that disables it is off', () => {
+  selectTab('Terminal and chat');
+  const toggle = checkbox('Use Chat for Claude Code');
+  expect(toggle.checked).toBe(true);
+  toggle.click();
+  expect(store.disableClaudeUiMode).toBe(true);
+  expect(toggle.checked).toBe(false);
+  toggle.click();
+  expect(store.disableClaudeUiMode).toBe(false);
+});
+
+it('names a switch by its label and describes it by the text below', () => {
+  selectTab('Terminal and chat');
+  const toggle = checkbox('Start new tasks in Chat');
+  const text = (attribute: string) =>
+    document.getElementById(toggle.getAttribute(attribute) ?? '')?.textContent;
+  expect(text('aria-labelledby')).toBe('Start new tasks in Chat');
+  expect(text('aria-describedby')).toBe('Applies to new Claude Code and Codex tasks.');
+});
+
+it('keeps a typed number within its limits without rewriting it half typed', () => {
+  selectTab('Orchestration');
+  const label = [...document.querySelectorAll('label')].find((element) =>
+    element.textContent?.startsWith('Child update delay'),
+  );
+  const field = document.getElementById(label?.getAttribute('for') ?? '') as HTMLInputElement;
+  const type = (value: string) => {
+    field.value = value;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    return [field.value, store.coordinatorNotificationDelayMs];
+  };
+  expect(type('1')).toEqual(['1', 60_000]);
+  expect(type('12')).toEqual(['12', 12_000]);
+  expect(type('120')).toEqual(['120', 120_000]);
+  expect(type('1200')).toEqual(['300', 300_000]);
+  const leave = (value: string) => {
+    type(value);
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    return [field.value, store.coordinatorNotificationDelayMs];
+  };
+  expect(leave('')).toEqual(['300', 300_000]);
+  expect(leave('2')).toEqual(['5', 5_000]);
+  setStore('coordinatorNotificationDelayMs', 60_000);
+});
+
+it('opens the keyboard shortcuts in front, which return to the button', async () => {
+  dispose?.();
+  const host = document.createElement('div');
+  document.body.replaceChildren(host);
+  dispose = render(
+    () => (
+      <>
+        <HelpDialog open={store.showHelpDialog} onClose={() => setStore('showHelpDialog', false)} />
+        <SettingsDialog open onClose={vi.fn()} />
+      </>
+    ),
+    host,
+  );
+  const button = [...document.querySelectorAll('button')].find(
+    (element) => element.textContent === 'Open shortcuts',
+  );
+  button?.focus();
+  button?.click();
+  await vi.waitFor(() => expect(document.activeElement).not.toBe(button));
+  expect(isTopmost('help')).toBe(true);
+  press('Escape');
+  await vi.waitFor(() => expect(document.activeElement).toBe(button));
+  expect(store.showHelpDialog).toBe(false);
+});
+
+it('describes a field by the text below its label', () => {
+  selectTab('Q&A and tours');
+  const provider = document.querySelector('[role="tabpanel"] select');
+  const description = document.getElementById(provider?.getAttribute('aria-describedby') ?? '');
+  expect(description?.textContent).toContain('Requires Claude Code to be installed');
+});
+
+it('fills the usage meters with what is left or what is used', () => {
+  selectTab('Appearance');
+  const group = document.querySelector('[role="group"][aria-label="Usage meters show"]');
+  const [left, used] = [...(group?.querySelectorAll('button') ?? [])];
+  expect(left.getAttribute('aria-pressed')).toBe('true');
+  used.click();
+  expect(store.showUsageAsUsed).toBe(true);
+  expect(used.getAttribute('aria-pressed')).toBe('true');
+  left.click();
+  expect(store.showUsageAsUsed).toBe(false);
+});
+
+it('shows the picked model when picking it drops the saved one from the list', () => {
+  setStore({ askCodeProvider: 'minimax', askCodeModel: 'MiniMax-Old' });
+  selectTab('Q&A and tours');
+  const model = document.querySelectorAll<HTMLSelectElement>('[role="tabpanel"] select')[1];
+  expect(model.value).toBe('MiniMax-Old');
+  model.value = 'MiniMax-M3';
+  model.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(store.askCodeModel).toBe('MiniMax-M3');
+  expect(model.value).toBe('MiniMax-M3');
+  expect([...model.options].map((option) => option.value)).not.toContain('MiniMax-Old');
+  setStore({ askCodeProvider: 'claude', askCodeModel: 'sonnet' });
 });
 
 it('scrolls the active tab from the dialog while keeping its heading and tabs outside', () => {
   const panel = document.querySelector<HTMLElement>('[role="dialog"]');
   if (!panel) throw new Error('Missing settings dialog');
 
-  for (const label of ['General', 'Appearance', 'Agents', 'AI assist', 'Experimental']) {
+  for (const label of ['General', 'Appearance', 'Orchestration', 'Q&A and tours']) {
     selectTab(label);
     const body = panel.querySelector<HTMLElement>('[data-dialog-scroll]');
     if (!body) throw new Error(`Missing ${label} scroll region`);
@@ -188,7 +303,7 @@ it('scrolls the active tab from the dialog while keeping its heading and tabs ou
 });
 
 it('leaves native select keyboard handling alone inside the scrolling tab', () => {
-  selectTab('AI assist');
+  selectTab('Q&A and tours');
   const body = document.querySelector<HTMLElement>('[data-dialog-scroll]');
   const select = body?.querySelector('select');
   if (!body || !select) throw new Error('Missing settings select');
@@ -208,7 +323,7 @@ it("names Codex's own default model once its list loads, with no placeholder bef
   };
   setStore('askCodeProvider', 'codex');
   setStore('askCodeModel', '');
-  selectTab('AI assist');
+  selectTab('Q&A and tours');
   // MiniMax is offered only for code Q&A, which tells its select from the reviewer's.
   const select = () =>
     [...document.querySelectorAll<HTMLSelectElement>('select')]
@@ -232,12 +347,16 @@ it('moves selection and focus between tabs with arrow, Home and End keys', () =>
   const press = (key: string) =>
     document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
   tabs()[0].focus();
-  expect(tabs().map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1, -1, -1]);
+  expect(tabs().map((tab) => tab.tabIndex)).toEqual([0, ...Array(9).fill(-1)]);
 
   press('ArrowLeft');
   expect(document.activeElement?.textContent).toBe('Experimental');
   expect(document.querySelector('#settings-panel-experimental')).not.toBeNull();
   press('ArrowRight');
+  expect(document.activeElement?.textContent).toBe('General');
+  press('ArrowDown');
+  expect(document.activeElement?.textContent).toBe('Appearance');
+  press('ArrowUp');
   expect(document.activeElement?.textContent).toBe('General');
   press('End');
   expect(document.activeElement?.textContent).toBe('Experimental');
@@ -246,19 +365,19 @@ it('moves selection and focus between tabs with arrow, Home and End keys', () =>
   expect(document.activeElement?.textContent).toBe('General');
 });
 
-it('loads Codex models only once the AI assist tab shows the Codex provider', () => {
+it('loads Codex models only once Q&A and tours shows the Codex provider', () => {
   setStore('askCodeProvider', 'codex');
   expect(codexModelsModule.loadCodexModels).not.toHaveBeenCalled();
-  selectTab('AI assist');
+  selectTab('Q&A and tours');
   expect(codexModelsModule.loadCodexModels).toHaveBeenCalled();
   setStore('askCodeProvider', 'claude');
 });
 
 it('keeps the propagate default in place but disabled while orchestration is off', () => {
   setStore('mcpOrchestrationEnabled', false);
-  selectTab('Agents');
-  const label = [...document.querySelectorAll('#settings-panel-agents label')].find((element) =>
-    element.textContent?.includes('Propagate skip-permissions to sub-tasks'),
+  selectTab('Orchestration');
+  const label = [...document.querySelectorAll('#settings-panel-orchestration label')].find(
+    (element) => element.textContent?.includes('Propagate skip-permissions to sub-tasks'),
   );
   expect(label?.querySelector('input')?.disabled).toBe(true);
   setStore('mcpOrchestrationEnabled', true);
@@ -288,23 +407,31 @@ it('opens a pre-filled bug report from the General tab', () => {
 
 describe('search', () => {
   it('finds settings on every tab by label, help text and everyday words', () => {
-    expect(search('notification')[0]).toBe('Desktop notifications, General · Behavior');
+    expect(search('notification')[0]).toBe('Desktop notifications, General · App');
     expect(search('rebase')).toEqual([]);
     expect(search('git log')).toEqual([
-      'Keep original commit times when merging, General · Behavior',
+      'Keep original commit times when merging, Tasks · Merging and pull requests',
     ]);
-    expect(search('dark mode')[0]).toBe('Mode, Appearance');
-    expect(search('font size')).toEqual(['Terminal font, Appearance · Terminal']);
-    expect(search('islands light')).toEqual(['Themes, Appearance']);
-    expect(search('custom theme')).toEqual(['Themes, Appearance']);
-    expect(search('new card')).toEqual(['Add card, Cards']);
-    expect(search('coordinator')).toContain(
-      'Allow agents to orchestrate tasks, Agents · Orchestration',
-    );
-    expect(search('subtasks')).toContain(
-      'Allow agents to orchestrate tasks, Agents · Orchestration',
-    );
-    expect(search('markdown')).toEqual(['Document workspaces, Experimental']);
+    expect(search('dark mode')[0]).toBe('Mode, Appearance · Theme');
+    expect(search('font size')).toEqual(['Terminal font, Terminal and chat']);
+    expect(search('islands light')).toEqual(['Theme, Appearance']);
+    expect(search('custom theme')).toEqual(['Theme, Appearance']);
+    expect(search('new card')).toEqual(['Add card, Cards · Your cards']);
+    const orchestrate =
+      'Allow agents to orchestrate tasks, Orchestration · Tasks started by agents';
+    expect(search('coordinator')).toContain(orchestrate);
+    expect(search('subtasks')).toContain(orchestrate);
+    expect(search('markdown')).toEqual([
+      'Document workspaces, Experimental · Experimental features',
+    ]);
+  });
+
+  it('finds the settings of a section by what the section says about itself', () => {
+    setStore('availableAgents', [
+      { id: 'claude-code', name: 'Claude Code', available: true },
+    ] as typeof store.availableAgents);
+    expect(search('api key')).toEqual(['Claude Code, Agents · Agent environment']);
+    setStore('availableAgents', []);
   });
 
   it('puts settings named like the search first', () => {
@@ -357,7 +484,7 @@ describe('search', () => {
     results()[0].click();
     expect(selectedTab()).toBe('Appearance');
     expect(document.activeElement?.getAttribute('aria-pressed')).toBe('true');
-    expect(document.activeElement?.closest('[data-setting="Themes"]')).not.toBeNull();
+    expect(document.activeElement?.closest('[data-setting="Theme"]')).not.toBeNull();
   });
 
   it('puts the keyboard on a setting that is disabled right now', () => {
@@ -431,14 +558,13 @@ describe('search', () => {
     expect(searchField().value).toBe('');
 
     search('theme');
-    setStore('settingsTabRequest', 'ai');
-    expect(selectedTab()).toBe('AI assist');
+    setStore('settingsTabRequest', 'questions');
+    expect(selectedTab()).toBe('Q&A and tours');
     expect(searchField().value).toBe('');
   });
 });
 
 describe('with every setting that depends on another one shown', () => {
-  const TAB_LABELS = ['General', 'Appearance', 'Agents', 'AI assist', 'Cards', 'Experimental'];
   const conditions = {
     dockerAvailable: true,
     superProductivityGrouping: 'block',
@@ -466,8 +592,11 @@ describe('with every setting that depends on another one shown', () => {
       return undefined;
     });
     mount();
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Bugfix'));
   });
+
+  /** Super Productivity's tags arrive a moment after its settings are shown. */
+  const tagsShown = () =>
+    vi.waitFor(() => expect(document.body.textContent).toContain('Unplanned tag'));
 
   afterEach(async () => {
     setStore(before);
@@ -482,15 +611,18 @@ describe('with every setting that depends on another one shown', () => {
     return (
       (labelledBy
         ? document.getElementById(labelledBy)?.textContent
-        : (field.getAttribute('aria-label') ?? field.closest('label')?.textContent)
+        : (field.getAttribute('aria-label') ??
+          (field.closest('label') ?? document.querySelector(`label[for="${field.id}"]`))
+            ?.textContent)
       )?.trim() ?? ''
     );
   }
 
-  it('gives every field a name', () => {
+  it('gives every field a name', async () => {
     const names: Record<string, string[]> = {};
-    for (const label of TAB_LABELS) {
+    for (const { label } of SETTINGS_TABS) {
       selectTab(label);
+      if (label === 'Integrations') await tagsShown();
       const fields = document.querySelectorAll('[role="tabpanel"] :is(input, select, textarea)');
       names[label] = [...fields].map(nameOf);
       expect(names[label], label).not.toContain('');
@@ -499,21 +631,22 @@ describe('with every setting that depends on another one shown', () => {
     // The label alone; the help text describes the field instead of naming it.
     expect(names.General).toContain('Desktop notifications');
     // The conditions above did their part: these four are easily lost.
-    expect(names.General).toEqual(expect.arrayContaining(['CPU target (%)', 'Bugfix']));
+    expect(names.General).toContain('CPU target (%)');
+    expect(names.Integrations).toContain('Bugfix');
     expect(names.Agents).toContain('Default image');
-    expect(names['AI assist']).toContain('MiniMax API key');
+    expect(names['Q&A and tours']).toContain('MiniMax API key');
   });
 
   // The search reads the page, so what no `data-setting` covers can never be found.
-  it('lets the search find every field, under a name that is shown', () => {
+  it('lets the search find every field, under a name that is shown', async () => {
     search('model');
+    await tagsShown();
     const inPanels = <E extends Element>(selector: string) => [
       ...document.querySelectorAll<E>(`[role="tabpanel"] :is(${selector})`),
     ];
     const hidden = (field: Element) => !field.closest('[data-setting]');
     expect(inPanels('input, select, textarea').filter(hidden).map(nameOf)).toEqual([]);
-    const sectionOf = (element: Element) =>
-      element.closest('[data-settings-section], [data-setting="Themes"]');
+    const sectionOf = (element: Element) => element.closest('[data-settings-section]');
     expect(
       inPanels('button')
         .filter((button) => hidden(button) && !sectionOf(button)?.querySelector('[data-setting]'))
@@ -526,25 +659,28 @@ describe('with every setting that depends on another one shown', () => {
       const shown = (sectionOf(setting) ?? setting).textContent;
       expect(shown).toContain(setting.dataset.setting);
     }
-    expect(search('minimax key')).toEqual(['MiniMax API key, AI assist · Ask about code']);
-    expect(search('tags unplanned')).toEqual(['Tags, General · Super Productivity']);
+    expect(search('minimax key')).toEqual(['MiniMax API key, Q&A and tours · Code Q&A and tours']);
+    expect(search('category tags')).toEqual(['Category tags, Integrations · Super Productivity']);
   });
 
   it('names each group of choices and says which one is on', () => {
     setStore('appearanceMode', 'system');
+    const chosen = () =>
+      Object.fromEntries(
+        [...document.querySelectorAll('[role="tabpanel"] [role="group"]')].map((group) => [
+          nameOf(group),
+          group.querySelectorAll('[aria-pressed="true"]').length,
+        ]),
+      );
     selectTab('Appearance');
-    const chosen = Object.fromEntries(
-      [...document.querySelectorAll('[role="tabpanel"] [role="group"]')].map((group) => [
-        nameOf(group),
-        group.querySelectorAll('[aria-pressed="true"]').length,
-      ]),
-    );
-    expect(chosen).toEqual({
+    expect(chosen()).toEqual({
       Mode: 1,
       'Dark theme': 1,
       'Light theme': 1,
-      'Terminal font': 1,
+      'Usage meters show': 1,
     });
+    selectTab('Terminal and chat');
+    expect(chosen()).toEqual({ 'Terminal font': 1 });
     setStore('appearanceMode', 'dark');
   });
 });
@@ -580,6 +716,7 @@ it('stays for an access token that is not used yet', async () => {
   );
   const onClose = vi.fn();
   mount(onClose);
+  selectTab('Integrations');
   await refreshSpConnection();
   const token = document.querySelector<HTMLInputElement>(
     'input[aria-label="Super Productivity access token"]',

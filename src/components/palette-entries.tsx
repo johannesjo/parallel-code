@@ -97,11 +97,15 @@ function projectEntries(project: Project): SwitcherItem[] {
 
 /** What each tab holds, in the words people look for it by. */
 const TAB_KEYWORDS: Record<SettingsTab, string> = {
-  general: 'preferences notifications editor updates performance logging',
-  appearance: 'theme dark light mode font',
-  agents: 'chat docker orchestration environment permissions',
-  ai: 'model names review voice',
+  general: 'preferences notifications updates performance logging',
+  appearance: 'theme dark light mode sidebar usage',
+  terminal: 'font prompt screen reader',
+  agents: 'permissions docker environment custom',
+  orchestration: 'mcp sub-tasks consult',
+  tasks: 'names review merge babysit pull requests',
   cards: 'bar pin',
+  questions: 'model provider voice',
+  integrations: 'editor super productivity',
   experimental: 'documents workspaces',
 };
 
@@ -145,7 +149,7 @@ function themeEntries(): SwitcherItem[] {
 /**
  * What the command palette finds beside the shortcut actions: the menus of
  * `task`, the one on screen, and of the current project, the themes, the
- * Settings tabs and connecting a phone. Built from the lists those places use.
+ * Settings pages and connecting a phone. Built from the lists those places use.
  */
 export function paletteEntries(task: Task | undefined): SwitcherItem[] {
   const project = currentProject();

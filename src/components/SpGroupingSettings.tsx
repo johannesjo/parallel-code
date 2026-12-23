@@ -19,18 +19,19 @@ import {
 } from '../../electron/shared/super-productivity-blocks';
 import { TASK_NAME_MODELS, type TaskNameModelId } from '../../electron/shared/task-name-model';
 import {
-  ModelSelect,
-  SettingsCard,
+  SettingsButton,
   SettingsCheckboxRow,
-  settingsFieldStyle,
+  SettingsRow,
+  SettingsSelect,
+  modelOptions,
 } from './settings/settings-ui';
 import { theme } from '../lib/theme';
 
-const GROUPING_LABEL: Record<SpGrouping, string> = {
-  off: 'Off',
-  project: 'By project',
-  block: 'By block',
-};
+const GROUPINGS: { value: SpGrouping; label: string }[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'project', label: 'By project' },
+  { value: 'block', label: 'By block' },
+];
 
 const GROUPING_HINT: Record<SpGrouping, string> = {
   off: 'Each task gets its own row in Super Productivity.',
@@ -39,8 +40,6 @@ const GROUPING_HINT: Record<SpGrouping, string> = {
   block:
     'New tasks become subtasks of a block: a task you planned for today in the linked Super Productivity project. Everything else goes to one Unplanned task per project, so you see what you planned and what just happened.',
 };
-
-const hintStyle = { 'font-size': '12px', color: theme.fgSubtle };
 
 /** How new tasks are grouped in Super Productivity. Blocks work without any tags. */
 export function SpGroupingSettings() {
@@ -57,12 +56,12 @@ export function SpGroupingSettings() {
   );
 
   const [creating, setCreating] = createSignal(false);
-  const [createError, setCreateError] = createSignal('');
+  const [createError, setCreateError] = createSignal<string | null>(null);
 
   async function createTags() {
     if (creating()) return;
     setCreating(true);
-    setCreateError('');
+    setCreateError(null);
     const res = await createSuggestedSpTags();
     setCreating(false);
     if (res.ok) {
@@ -97,103 +96,56 @@ export function SpGroupingSettings() {
 
   return (
     <>
-      <label
-        data-setting="Group tasks"
-        style={{ display: 'flex', 'flex-direction': 'column', gap: '2px', padding: '8px 0' }}
-      >
-        <span
-          style={{ display: 'flex', 'align-items': 'center', gap: '10px', 'font-size': '14px' }}
-        >
-          <span style={{ color: theme.fg }}>Group tasks</span>
-          <select
-            value={store.superProductivityGrouping}
-            onChange={(e) => changeGrouping(e.currentTarget.value)}
-            style={{ ...settingsFieldStyle, 'font-size': '13px', cursor: 'pointer' }}
-          >
-            <For each={Object.entries(GROUPING_LABEL)}>
-              {([id, label]) => <option value={id}>{label}</option>}
-            </For>
-          </select>
-        </span>
-        <span style={hintStyle}>{GROUPING_HINT[store.superProductivityGrouping]}</span>
-      </label>
+      <SettingsSelect
+        label="Group tasks"
+        value={store.superProductivityGrouping}
+        options={GROUPINGS}
+        onChange={changeGrouping}
+        description={GROUPING_HINT[store.superProductivityGrouping]}
+      />
       <Show when={store.superProductivityGrouping === 'block'}>
         <SettingsCheckboxRow
           label="Pick the block with a model"
           checked={store.superProductivityPickBlock}
           onChange={setSpPickBlock}
-          description="Ask the task-naming model which block a new task belongs to; sends the prompt, the titles of today's blocks in that project and your category names to its provider. Off, a task goes to Unplanned unless you pick a block in the New task form"
+          description="Ask the task-naming model which block a new task belongs to. Sends the prompt, the titles of today's blocks in that project and your category names to its provider. When off, a task goes to Unplanned unless you pick a block in the New task form."
         />
         <Show when={store.superProductivityPickBlock}>
-          <ModelSelect
+          <SettingsSelect
             label="Model"
             value={store.taskNameModel}
-            choices={TASK_NAME_MODELS}
+            options={modelOptions(TASK_NAME_MODELS)}
             onChange={(id) => setTaskNameModel(id as TaskNameModelId)}
-            hint="Also names tasks, when that is on under AI assist. Project settings can turn picking off for a project."
+            description="The same choice as the naming model under Tasks. Project settings can turn picking off for a project."
           />
         </Show>
         <Show when={tags()}>
           {(list) => (
-            <SettingsCard gap="10px" setting="Tags">
-              <span style={{ 'font-size': '13px', color: theme.fg }}>Tags (optional)</span>
-              <span style={hintStyle}>Tags show in Super Productivity where your time went.</span>
+            <>
               <Show when={missingSpBlockTags(list()).length > 0}>
-                <div style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
-                  <button
-                    type="button"
-                    class="btn-secondary"
-                    disabled={creating()}
-                    onClick={() => void createTags()}
-                    style={{
-                      ...settingsFieldStyle,
-                      'align-self': 'flex-start',
-                      'font-size': '13px',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {creating() ? 'Creating…' : 'Create suggested tags'}
-                  </button>
-                  <span style={hintStyle}>
-                    Adds {missingSpBlockTags(list()).join(', ')} to Super Productivity.
-                  </span>
-                </div>
-              </Show>
-              <Show when={createError()}>
-                <div role="alert" style={{ 'font-size': '12px', color: theme.error }}>
-                  {createError()}
-                </div>
-              </Show>
-              <label style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}>
-                <span style={{ 'font-size': '13px', color: theme.fg }}>Unplanned</span>
-                <select
-                  value={unplannedId()}
-                  onChange={(e) =>
-                    setSpUnplannedTag(list().find((t) => t.id === e.currentTarget.value))
-                  }
-                  style={{ ...settingsFieldStyle, 'font-size': '13px', cursor: 'pointer' }}
+                <SettingsRow
+                  label="Suggested tags"
+                  error={createError()}
+                  description={`Optional. Adds ${missingSpBlockTags(list()).join(', ')} to Super Productivity, to show there where your time went.`}
                 >
-                  <option value="">No tag</option>
-                  <For each={list()}>{(tag) => <option value={tag.id}>{tag.title}</option>}</For>
-                </select>
-              </label>
-              <fieldset style={{ border: 'none', margin: '0', padding: '0', 'min-width': '0' }}>
-                <legend style={{ 'font-size': '13px', color: theme.fg, padding: '0 0 6px' }}>
-                  Categories
-                </legend>
-                <div style={{ display: 'flex', 'flex-wrap': 'wrap', gap: '6px 16px' }}>
+                  <SettingsButton
+                    disabled={creating()}
+                    busy={creating()}
+                    busyLabel="Creating…"
+                    onClick={() => void createTags()}
+                  >
+                    Create suggested tags
+                  </SettingsButton>
+                </SettingsRow>
+              </Show>
+              <SettingsRow
+                label="Category tags"
+                description="Optional. With categories picked, only tasks carrying one of them count as blocks, and the model tags unplanned work with the one that fits."
+              >
+                <fieldset class="settings-controls" aria-label="Categories">
                   <For each={list().filter((tag) => tag.id !== unplannedId())}>
                     {(tag) => (
-                      <label
-                        style={{
-                          display: 'flex',
-                          'align-items': 'center',
-                          gap: '6px',
-                          'font-size': '13px',
-                          color: theme.fg,
-                          cursor: 'pointer',
-                        }}
-                      >
+                      <label class="settings-tag">
                         <input
                           type="checkbox"
                           checked={isCategory(tag)}
@@ -204,13 +156,19 @@ export function SpGroupingSettings() {
                       </label>
                     )}
                   </For>
-                </div>
-              </fieldset>
-              <span style={hintStyle}>
-                With categories picked, only tasks carrying one of them count as blocks, and the
-                model tags unplanned work with the one that fits.
-              </span>
-            </SettingsCard>
+                </fieldset>
+              </SettingsRow>
+              <SettingsSelect
+                label="Unplanned tag"
+                description="Optional. Marks the Unplanned tasks in Super Productivity."
+                value={unplannedId()}
+                options={[
+                  { value: '', label: 'No tag' },
+                  ...list().map((tag) => ({ value: tag.id, label: tag.title })),
+                ]}
+                onChange={(id) => setSpUnplannedTag(list().find((tag) => tag.id === id))}
+              />
+            </>
           )}
         </Show>
       </Show>

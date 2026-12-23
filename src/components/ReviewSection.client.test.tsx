@@ -239,7 +239,7 @@ describe('ReviewSection', () => {
       verifyCommand: undefined,
       newChecks: [],
     });
-    // The reviewer was left as it was, so the task keeps following Settings › Review.
+    // The reviewer was left as it was, so the task keeps following Settings › Tasks.
     expect(mockSetModel).not.toHaveBeenCalled();
     expect(mockRate).toHaveBeenCalledWith('task');
     expect(root.querySelector('fieldset')).toBeNull();
@@ -401,7 +401,7 @@ describe('ReviewSection', () => {
     expect(mockSetModel).not.toHaveBeenCalled();
     button(root, /Start review/).click();
     expect(mockSetModel).toHaveBeenCalledWith('task', { provider: 'claude', model: 'sonnet' });
-    // Settings › Review stays the default for other tasks.
+    // Settings › Tasks stays the default for other tasks.
     expect(store.reviewModel).toEqual({ provider: 'claude', model: 'opus' });
     expect(mockRate).toHaveBeenCalledWith('task');
   });
