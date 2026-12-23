@@ -57,7 +57,7 @@ async function isLeftover(
   worktreePath: string,
   mainCheckout: string | undefined,
 ): Promise<boolean> {
-  // The Library keeps a closed task's plan.
+  // The Library keeps the newest plan of a closed task, which takes the place of older ones.
   if (relative.startsWith(PLANS) || relative === LOCAL_SETTINGS) return true;
   const file = path.join(worktreePath, relative);
   if (relative === SETTINGS) {
