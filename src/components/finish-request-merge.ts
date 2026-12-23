@@ -122,10 +122,9 @@ async function mergeRequested(
   if (search !== 'done')
     throw new Error('GitHub could not be asked whether this branch has a pull request.');
   // After asking GitHub, so the gap before the merge is one local read.
-  // shortcut: HEAD and a clean worktree are checked here, not inside the merge's worktree
-  // lock, so a commit or edit made in that moment goes with a local merge, and its cleanup
-  // removes the edit. Upgrade path: pass the sha to the backend merge and check both under
-  // the lock.
+  // shortcut: HEAD is checked here, not inside the merge's worktree lock, so a commit made in
+  // that moment goes with a local merge. Upgrade path: pass the sha to the backend merge and
+  // check it under the lock. An edit made then keeps the task open (see mergeTask).
   const scan = await scanCommitted(task);
   if (scan.headSha !== options.headSha)
     throw new Error('The branch has new commits since the agent asked to finish.');
