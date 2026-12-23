@@ -1,15 +1,19 @@
 .codex-chat {
   --chat-border: var(--border);
   --chat-accent: var(--accent);
+  /* The chat reads a step darker than the surrounding panel in dark looks so
+     bubbles and cards lift off it; light looks (lightness above 0.5) keep the
+     panel colour, where darkening would only turn white into grey. The step is
+     kept small: a larger one landed on the window backdrop (default look), so
+     the chat pane lost its edges and light text glared on near-black. */
+  --chat-bg: oklch(
+    from var(--task-panel-bg, var(--bg-elevated)) calc(l - 0.025 * (1 - round(l))) c h
+  );
   /* Every theme gives --bg-elevated the same value as the panel background, so
      cards painted with it disappeared into the chat. Derive a nested ramp from
      the actual backdrop instead; it stays right for light and custom themes. */
-  --chat-surface: color-mix(in srgb, var(--fg) 5%, var(--task-panel-bg, var(--bg-elevated)));
-  --chat-surface-strong: color-mix(
-    in srgb,
-    var(--fg) 10%,
-    var(--task-panel-bg, var(--bg-elevated))
-  );
+  --chat-surface: color-mix(in srgb, var(--fg) 5%, var(--chat-bg));
+  --chat-surface-strong: color-mix(in srgb, var(--fg) 10%, var(--chat-bg));
   /* Keep chat overlays below the surrounding panel's focus outline. */
   isolation: isolate;
   display: flex;
@@ -17,7 +21,7 @@
   height: 100%;
   min-height: 0;
   color: var(--fg);
-  background: var(--task-panel-bg, var(--bg-elevated));
+  background: var(--chat-bg);
   font-size: 13px;
 }
 .codex-chat-note {
@@ -31,17 +35,50 @@
   flex: 1;
   min-height: 0;
 }
+/* A stack trace can be longer than the pane, so the error scrolls. Its 35% leaves
+   the prompt area the 65% it may take without an error (chat.css). */
 .codex-chat-error {
+  container-type: scroll-state;
+  max-height: min(35%, 200px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   padding: 8px 16px;
   color: var(--error);
   font-size: 12px;
 }
+/* Reconnect and its hint take about 60px, which in a short pane is all of the 35%.
+   130px leaves four lines for the text. Below about 280px the prompt box gives way. */
+.codex-chat-error:has(.codex-chat-reconnect) {
+  max-height: clamp(130px, 35%, 200px);
+}
+/* In a short pane the transcript gives way to the error, not the prompt box. */
+.codex-chat-island:has(+ .codex-chat-error) .chat-composer-dock {
+  max-height: none;
+}
 .codex-chat-error button {
   margin-left: 8px;
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 4px 10px;
   cursor: pointer;
+}
+/* Reconnect follows the last word of an error that fits. Once the text scrolls,
+   Reconnect and its hint stay in view on rows of their own. */
+.codex-chat-reconnect {
+  display: contents;
+}
+@container scroll-state(scrollable: y) {
+  .codex-chat-reconnect {
+    display: block;
+    position: sticky;
+    bottom: 0;
+    background: var(--chat-bg);
+    /* Covers the padding below, where the text would show through. */
+    box-shadow: 0 8px var(--chat-bg);
+  }
+  .codex-chat-reconnect button {
+    margin-left: 0;
+  }
 }

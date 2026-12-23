@@ -56,6 +56,18 @@ it('offers another agent when none exists and a second opinion when no text is s
   button('Ask another agent…').click();
   expect(onSend).toHaveBeenCalledWith('Proposal', undefined);
 });
+it('offers only Copy for a selection when the terminal has no agent to send to', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => (
+      <TerminalSelectionMenu x={20} y={30} text="ls output" recipients={[]} onClose={vi.fn()} />
+    ),
+    host,
+  );
+  expect(button('Copy')).toBeDefined();
+  expect(document.body.textContent).not.toContain('Ask another agent');
+});
 it('keeps second opinion accessible through the menu without a selection', () => {
   const { onOpinion } = mount('', []);
   expect(document.body.textContent).not.toContain('Copy');
@@ -199,4 +211,55 @@ it('offers actions on the terminal process even without a selection', () => {
   button('Resume with flags…').click();
   expect(run).toHaveBeenCalled();
   expect(onClose).toHaveBeenCalledWith(false);
+});
+
+it('shows a blocked pane action without running it', () => {
+  const run = vi.fn();
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => (
+      <TerminalSelectionMenu
+        x={20}
+        y={30}
+        text=""
+        recipients={[]}
+        onSend={vi.fn()}
+        onClose={vi.fn()}
+        paneActions={[{ label: 'Enable Claude Remote Control…', disabled: true, run }]}
+      />
+    ),
+    host,
+  );
+  button('Enable Claude Remote Control…').click();
+  expect(run).not.toHaveBeenCalled();
+});
+
+it('steps over a blocked pane action with the arrow keys', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => (
+      <TerminalSelectionMenu
+        x={20}
+        y={30}
+        text=""
+        recipients={[]}
+        onSend={vi.fn()}
+        onClose={vi.fn()}
+        paneActions={[
+          { label: 'Continue in cloud…', run: vi.fn() },
+          { label: 'Enable Claude Remote Control…', disabled: true, run: vi.fn() },
+          { label: 'Resume with flags…', run: vi.fn() },
+        ]}
+      />
+    ),
+    host,
+  );
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
+  const press = () =>
+    menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  press();
+  press();
+  expect(document.activeElement?.textContent?.trim()).toBe('Resume with flags…');
 });

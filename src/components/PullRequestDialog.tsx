@@ -91,7 +91,7 @@ export function PullRequestDialog(props: PullRequestDialogProps) {
           id={titleId}
           style={{ margin: '0', 'font-size': '17px', color: theme.fg, 'font-weight': '600' }}
         >
-          Pull Request
+          Pull request
           <Show when={actions.pr()}>
             {(d) => (
               <>

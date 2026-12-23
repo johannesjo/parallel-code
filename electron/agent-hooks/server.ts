@@ -20,11 +20,12 @@ import {
   buildHookScript,
   buildStatusLineScript,
 } from './hook-script.js';
-import { mapCodexHookPayload } from './codex-status.js';
-import { isCurrentAgentLaunch } from './observations.js';
-import { mapClaudeHookPayload, type AgentHookEventPayload } from './status.js';
-import { createSubagentGate } from './subagents.js';
-import { createToolCallMatcher } from './tool-calls.js';
+import { createHookPayloadMapper } from './hook-pipeline.js';
+import { createBackgroundWorkClock, type AgentBackgroundWork } from '../shared/background-work.js';
+import { isCurrentAgentLaunch, reconcileCodexHook } from './observations.js';
+import { buildProjectChatGuardScript } from './project-chat-guard.js';
+import { recordSessionHook } from './session-recorder.js';
+import type { AgentHookEventPayload } from './status.js';
 import { readUserStatusLine } from './user-status-line.js';
 import { warn as logWarn, errMessage } from '../log.js';
 
@@ -39,6 +40,8 @@ export interface AgentHookServerOptions {
   onEvent: (event: AgentHookEventPayload) => void;
   /** Also given each event that came from Codex, after `onEvent`. */
   onCodexEvent?: (event: AgentHookEventPayload) => void;
+  /** An agent's running sub-agents and background commands changed. */
+  onBackgroundWork?: (work: AgentBackgroundWork) => void;
   /** A Claude Code status line payload, which carries the rate-limit windows. */
   onUsage?: (payload: unknown) => void;
   now?: () => number;
@@ -100,6 +103,7 @@ function parseJson(body: string | null): unknown {
 interface HookFiles {
   hookScriptPath: string;
   codexHookScriptPath: string;
+  guardScriptPath: string;
   statusLineScriptPath: string;
   /** Hooks only: for a launch whose own status line could not be read. */
   hooksOnlySettingsPath: string;
@@ -111,20 +115,28 @@ function writeFiles(dir: string, port: number, token: string): HookFiles {
   const hookScriptPath = path.join(dir, 'hook.sh');
   const codexHookScriptPath = path.join(dir, 'codex-hook.sh');
   const statusLineScriptPath = path.join(dir, 'statusline.sh');
+  const guardScriptPath = path.join(dir, 'project-chat-guard.sh');
   const hooksOnlySettingsPath = path.join(dir, 'claude-settings.json');
   fs.writeFileSync(endpointPath, buildEndpointFile(port, token), { mode: 0o600 });
   fs.writeFileSync(hookScriptPath, buildHookScript('claude'), { mode: 0o755 });
   fs.writeFileSync(codexHookScriptPath, buildHookScript('codex'), { mode: 0o755 });
   fs.writeFileSync(statusLineScriptPath, buildStatusLineScript(), { mode: 0o755 });
+  fs.writeFileSync(guardScriptPath, buildProjectChatGuardScript(), { mode: 0o755 });
   fs.writeFileSync(
     hooksOnlySettingsPath,
-    JSON.stringify(buildClaudeHookSettings(hookScriptPath), null, 2) + '\n',
+    JSON.stringify(buildClaudeHookSettings(hookScriptPath, guardScriptPath), null, 2) + '\n',
   );
   // `mode` only applies on creation; a directory or token file left over from
   // an older build (or loosened by hand) must be tightened again every launch.
   fs.chmodSync(dir, 0o700);
   fs.chmodSync(endpointPath, 0o600);
-  return { hookScriptPath, codexHookScriptPath, statusLineScriptPath, hooksOnlySettingsPath };
+  return {
+    hookScriptPath,
+    codexHookScriptPath,
+    guardScriptPath,
+    statusLineScriptPath,
+    hooksOnlySettingsPath,
+  };
 }
 
 /**
@@ -140,6 +152,7 @@ function statusLineSettings(
   return (user) => {
     const settings = buildClaudeHookSettings(
       files.hookScriptPath,
+      files.guardScriptPath,
       buildStatusLineSetting(files.statusLineScriptPath, user),
     );
     const json = JSON.stringify(settings, null, 2) + '\n';
@@ -162,8 +175,8 @@ function statusLineSettings(
 export function startAgentHookServer(options: AgentHookServerOptions): Promise<AgentHookServer> {
   const token = randomUUID();
   const now = options.now ?? Date.now;
-  const gateSubagents = createSubagentGate();
-  const matchToolCalls = createToolCallMatcher();
+  const mapPayload = createHookPayloadMapper();
+  const clockWork = createBackgroundWorkClock(now);
   const server = http.createServer(async (req, res) => {
     if (req.method !== 'POST' || !ROUTES.has(req.url ?? '')) {
       res.writeHead(404).end();
@@ -187,14 +200,13 @@ export function startAgentHookServer(options: AgentHookServerOptions): Promise<A
     if (!agentId || !isCurrentAgentLaunch(agentId, taskId, launchId)) return;
     const payload = parseJson(body);
     const fromCodex = req.url === '/hook/codex';
-    // The gate follows Claude Code's background work, which Codex does not report.
-    const update = fromCodex
-      ? mapCodexHookPayload(payload)
-      : gateSubagents(
-          launchId,
-          payload,
-          matchToolCalls(launchId, payload, mapClaudeHookPayload(payload)),
-        );
+    const source = fromCodex ? 'codex' : 'claude';
+    recordSessionHook(launchId, source, payload);
+    const mapped = mapPayload(source, launchId, payload);
+    // Before the status check: a sub-agent's stop often changes no status, only the work.
+    const work = clockWork(agentId, launchId, mapPayload.running(launchId));
+    if (work) options.onBackgroundWork?.({ agentId, work });
+    const update = fromCodex && mapped ? reconcileCodexHook(agentId, mapped) : mapped;
     if (!update) return;
     const event = { ...update, agentId, taskId, launchId, at: now() };
     options.onEvent(event);

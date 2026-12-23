@@ -1,6 +1,7 @@
 import { isTaskBackgrounded } from '../store/background-tasks';
 import { store, setStore } from '../store/core';
 import { boardShown, boardSidePanelOpen, towardBoard } from '../store/project-pages';
+import { threadBeside } from '../store/project-thread-view';
 import {
   focusBoardSidePanel,
   focusSidebar,
@@ -50,8 +51,8 @@ export function stepInGrid<T>(columns: T[][], current: T, move: BoardMove): T | 
 }
 
 const CARD = '.task-board-title';
-// Ideas aren't tasks: the keyboard and the side panel step past their lane.
-const LANE = '.task-board-lane:not(.lane-ideas)';
+// Ideas and proposals aren't tasks: the keyboard and the side panel step past their lanes.
+const LANE = '.task-board-lane:not(.lane-ideas):not(.lane-proposed)';
 
 function boardElement(): HTMLElement | null {
   return document.querySelector<HTMLElement>('.task-board');
@@ -100,9 +101,13 @@ function boardTaskColumns(): string[][] {
   );
 }
 
-/** The cards, the actions in the board's heading, or the filter in the title bar. */
+/**
+ * The cards, the actions in the board's heading, or the filter in the title
+ * bar; not the Project chat panel over the lanes, whose keys are the chat's.
+ */
 export function boardHasFocus(): boolean {
   const active = document.activeElement;
+  if (active?.closest('.board-chat-sheet')) return false;
   return !!boardElement()?.contains(active) || !!active?.closest('.task-board-search-box');
 }
 
@@ -168,7 +173,8 @@ function boardKeysEnabled(): boolean {
 /** Whether the board, rather than a task's panes or the sidebar, takes the navigation keys. */
 function boardTakesKeys(): boolean {
   if (boardHasFocus()) return true;
-  return !store.sidebarFocused && !boardSidePanelOpen();
+  // A task Project chat opened keeps the keys its panes have, as the side panel does.
+  return !store.sidebarFocused && !boardSidePanelOpen() && !threadBeside();
 }
 
 /** Whether the side panel, rather than the board or the sidebar, has the keyboard. */

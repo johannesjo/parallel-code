@@ -1,12 +1,14 @@
-import { spawn, type ChildProcess } from 'child_process';
-import { existsSync, readFileSync } from 'fs';
-import { homedir } from 'os';
-import { join } from 'path';
+import { CONSULT_LIMITS } from '../shared/consult.js';
+import type { ChildProcess } from 'child_process';
+import { spawnTask } from '../task-cpu/controller.js';
+import { trackOwnedProcess, type ProcessOwner } from './process-owners.js';
 import type { BrowserWindow } from 'electron';
 import { validateCommand, ENV_BLOCK_LIST } from './pty.js';
+import { restrictedClaudeLogin } from './claude-login.js';
 import { loadEnvFile } from './env-file.js';
+import { utf8Text } from './utf8-text.js';
 import { projectAgentEnv } from './project-env.js';
-import { warn as logWarn } from '../log.js';
+import { neutralFolder, neutralFolderEnv, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 import { defaultCodexEffort, defaultCodexModel, listCodexModels } from './codex-models.js';
 import {
   ASK_CODE_CLAUDE_EFFORT,
@@ -17,7 +19,9 @@ import {
   askCodePromptLimit,
   askCodeSystemPrompt,
   askCodeTimeoutMs,
+  CONSULT_TIMEOUT_MS,
   isStructuredPurpose,
+  readsWorktree,
   type AskCodePurpose,
 } from './ask-code-purpose.js';
 import {
@@ -49,12 +53,61 @@ interface AskCodeRequest {
   envFile?: string;
   /** Project whose agent env vars apply, as set with `SetProjectAgentEnv`. */
   projectId?: string;
+  /** The task the CLI counts toward in the Resources panel; unset outside a task. */
+  taskId?: string;
 }
+
+const taskOwner = (args: AskCodeRequest): ProcessOwner | undefined =>
+  args.taskId ? { kind: 'task', taskId: args.taskId } : undefined;
 
 const activeRequests = new RequestRegistry<ChildProcess>({
   maxConcurrent: ASK_CODE_MAX_CONCURRENT,
   timeoutMs: ASK_CODE_TIMEOUT_MS,
 });
+
+/** Agent consults get their own slots, so running ones never starve tours and reviews. */
+const consultRequests = new RequestRegistry<ChildProcess>({
+  maxConcurrent: CONSULT_LIMITS.runningTotal,
+  timeoutMs: CONSULT_TIMEOUT_MS,
+});
+
+/** One consult run: another agent's question, answered read-only in the caller's worktree. */
+export interface ConsultRun {
+  requestId: string;
+  /** The task whose agent asked; the CLI counts toward it in the Resources panel. */
+  taskId: string;
+  prompt: string;
+  cwd: string;
+  provider: 'claude' | 'codex';
+  envFile?: string;
+  projectId?: string;
+  /** Validated by the caller; the CLI's own default when unset. */
+  model?: string;
+  effort?: string;
+}
+
+/**
+ * Runs a consult with the same CLI launch as a review, but with the CLI's own default
+ * model unless one is given, a consult's deadline, and no saved session (a saved Codex session would be the
+ * one the user's next Codex pane resumes). `send` gets the ask-code channel messages.
+ */
+export function runConsult(run: ConsultRun, send: (msg: unknown) => void): void {
+  const args: AskCodeRequest = { ...run, channelId: '', purpose: 'consult' };
+  assertPromptWithinLimit(run.prompt, askCodePromptLimit('consult'));
+  assertCanStart(consultRequests, run.requestId);
+  consultRequests.cancel(run.requestId);
+  if (run.provider === 'codex') askAboutCodeCodex(args, send, consultRequests);
+  else askAboutCodeClaude(args, send, consultRequests);
+}
+
+export function cancelConsult(requestId: string): void {
+  consultRequests.cancel(requestId);
+}
+
+/** The app is quitting; a consult may run for minutes and must not outlive it. */
+export function cancelAllConsults(): void {
+  consultRequests.cancelAll();
+}
 
 /**
  * The environment an ask-code CLI runs in. It is the same CLI an agent
@@ -78,68 +131,25 @@ export function askCodeEnv(envFile?: string, projectId?: string): Record<string,
   return filtered;
 }
 
-// Only what logs the CLI in: the rest of the file could run code (hooks) or
-// widen reads past the worktree (permissions.additionalDirectories).
-const LOGIN_SETTINGS = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport'] as const;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function readUserSettings(env: Record<string, string>): Record<string, unknown> {
-  const file = join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json');
-  if (!existsSync(file)) return {};
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    return isRecord(parsed) ? parsed : {};
-  } catch (err) {
-    logWarn('askCode', 'Could not read the Claude settings for a review', {
-      file,
-      err: String(err),
-    });
-    return {};
-  }
-}
-
-/**
- * A review runs `--restricted`, which skips the user's settings file, where
- * their Claude login or endpoint may live, so its login part is passed back:
- * the helper commands as `--settings`, and its `env` through the environment,
- * where an API key in it stays out of the process list.
- * shortcut: project and local settings stay skipped — pass them too if a
- * project ever sets its login there.
- */
-function reviewLogin(env: Record<string, string>): { args: string[]; env: Record<string, string> } {
-  const settings = readUserSettings(env);
-  const helpers = Object.fromEntries(
-    LOGIN_SETTINGS.filter((key) => typeof settings[key] === 'string').map((key) => [
-      key,
-      settings[key],
-    ]),
-  );
-  const extra = isRecord(settings.env) ? settings.env : {};
-  const loginEnv = { ...env };
-  for (const [key, value] of Object.entries(extra)) {
-    if (typeof value === 'string' && !ENV_BLOCK_LIST.has(key)) loginEnv[key] = value;
-  }
-  return {
-    args: Object.keys(helpers).length > 0 ? ['--settings', JSON.stringify(helpers)] : [],
-    env: loginEnv,
-  };
-}
-
 export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
-  const { requestId, channelId, prompt, cwd, provider, envFile } = args;
+  const { requestId, channelId, prompt, provider } = args;
 
   // Route to MiniMax backend when configured
   if (provider === 'minimax') {
+    // It answers from the prompt alone, so a check of the code would be made up.
+    if (args.purpose === 'understand-code' || args.purpose === 'tour-code')
+      throw new Error('Reading the code needs Claude Code or Codex as the provider.');
     activeRequests.cancel(requestId);
-    askAboutCodeMinimax(win, { requestId, channelId, prompt, purpose: args.purpose });
+    askAboutCodeMinimax(win, {
+      requestId,
+      channelId,
+      prompt,
+      purpose: args.purpose,
+      model: args.model,
+    });
     return;
   }
 
-  // Structured purposes (tours) pipe their prompt over stdin and answer with JSON.
-  const isStructured = isStructuredPurpose(args.purpose);
   assertPromptWithinLimit(prompt, askCodePromptLimit(args.purpose));
   assertCanStart(activeRequests, requestId);
 
@@ -151,51 +161,88 @@ export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
   };
 
   if (provider === 'codex') {
-    askAboutCodeCodex(args, sendToChannel);
+    askAboutCodeCodex(args, sendToChannel, activeRequests);
     return;
   }
+  askAboutCodeClaude(args, sendToChannel, activeRequests);
+}
 
+function askAboutCodeClaude(
+  args: AskCodeRequest,
+  send: (msg: unknown) => void,
+  registry: RequestRegistry<ChildProcess>,
+): void {
+  const { requestId, prompt, cwd, envFile } = args;
+  const isStructured = isStructuredPurpose(args.purpose);
+  // Structured purposes (tours) pipe their prompt over stdin and answer with JSON.
+  const consult = args.purpose === 'consult';
   validateCommand('claude');
   const baseEnv = askCodeEnv(envFile, args.projectId);
-  const login = args.purpose === 'review' ? reviewLogin(baseEnv) : { args: [], env: baseEnv };
+  const reads = readsWorktree(args.purpose);
+  const login = reads ? restrictedClaudeLogin(baseEnv) : { args: [], env: baseEnv };
+  // In a folder a Docker agent writes, the settings Claude Code loads there
+  // (hooks, MCP servers, an API key helper) are the agent's to choose. A run
+  // that reads the worktree loads none (--restricted); one that answers from
+  // its prompt alone runs in the app's empty folder instead, with the user's
+  // own settings only.
+  const away = !reads && sandboxedWorktreeOf(cwd) !== null;
 
-  const proc = spawn(
-    'claude',
-    [
-      '-p',
-      ...(isStructured ? [] : [prompt]),
-      '--output-format',
-      'text',
-      '--model',
-      args.model ?? ASK_CODE_MODELS.claude,
-      // Named even when none is chosen, so the level shown is the one that runs.
-      '--effort',
-      args.effort || ASK_CODE_CLAUDE_EFFORT,
-      // Empty string disables all tool usage for quick Q&A responses. A review
-      // reads callers and tests outside the diff, so it may read but not run
-      // or change anything. Repo text steers what it reads, so reads stay in
-      // the worktree (--restricted) and nothing reaches an MCP server.
-      '--tools',
-      args.purpose === 'review' ? 'Read,Grep,Glob' : '',
-      ...(args.purpose === 'review' ? ['--restricted', '--strict-mcp-config', ...login.args] : []),
-      '--no-session-persistence',
-      // A title replaces Claude Code's prompt: appended to it, the repository
-      // context there (status, recent commits) leads Haiku to answer a vague
-      // prompt such as "what should we do next?" instead of naming it.
-      args.purpose === 'task-name' ? '--system-prompt' : '--append-system-prompt',
-      askCodeSystemPrompt(args.purpose),
-    ],
-    {
-      cwd,
-      env: login.env,
-      stdio: [isStructured ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-    },
+  const proc = trackOwnedProcess(
+    spawnTask(
+      'claude',
+      [
+        '-p',
+        ...(isStructured ? [] : [prompt]),
+        '--output-format',
+        'text',
+        // A consult runs the model the user's own Claude sessions use, unless Project
+        // chat's strategist names one; there is no level to show.
+        ...(consult
+          ? [
+              ...(args.model ? ['--model', args.model] : []),
+              ...(args.effort ? ['--effort', args.effort] : []),
+            ]
+          : [
+              '--model',
+              args.model ?? ASK_CODE_MODELS.claude,
+              // Named even when none is chosen, so the level shown is the one that runs.
+              '--effort',
+              args.effort || ASK_CODE_CLAUDE_EFFORT,
+            ]),
+        // Empty string disables all tool usage for quick Q&A responses. A review
+        // reads callers and tests outside the diff, and a code check the files a
+        // document describes, so they may read but not run or change anything.
+        // Repo text steers what they read, so reads stay in the worktree
+        // (--restricted) and nothing reaches an MCP server.
+        '--tools',
+        reads ? 'Read,Grep,Glob' : '',
+        ...(reads ? ['--restricted', '--strict-mcp-config', ...login.args] : []),
+        ...(away ? ['--setting-sources', 'user', '--strict-mcp-config'] : []),
+        '--no-session-persistence',
+        // A title replaces Claude Code's prompt: appended to it, the repository
+        // context there (status, recent commits) leads Haiku to answer a vague
+        // prompt such as "what should we do next?" instead of naming it. A card
+        // draft runs in whichever project comes first, so that repo stays out of it too.
+        args.purpose === 'task-name' ||
+        args.purpose === 'task-block' ||
+        args.purpose === 'card-layout' ||
+        args.purpose === 'resources'
+          ? '--system-prompt'
+          : '--append-system-prompt',
+        askCodeSystemPrompt(args.purpose),
+      ],
+      {
+        cwd: away ? neutralFolder() : cwd,
+        env: away ? { ...login.env, ...neutralFolderEnv() } : login.env,
+        stdio: [isStructured ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+        windowsHide: consult,
+      },
+    ),
+    taskOwner(args),
   );
 
-  const send = sendToChannel;
-
   const session = AskCodeSession.start(
-    activeRequests,
+    registry,
     requestId,
     proc,
     send,
@@ -203,13 +250,15 @@ export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
     askCodeTimeoutMs(args.purpose),
   );
 
-  proc.stdout?.on('data', (chunk: Buffer) => {
-    send({ type: 'chunk', text: chunk.toString('utf8') });
-  });
+  proc.stdout?.on(
+    'data',
+    utf8Text((text) => send({ type: 'chunk', text })),
+  );
 
-  proc.stderr?.on('data', (chunk: Buffer) => {
-    send({ type: 'error', text: chunk.toString('utf8') });
-  });
+  proc.stderr?.on(
+    'data',
+    utf8Text((text) => send({ type: 'error', text })),
+  );
 
   proc.on('close', (code) => {
     session.cleanup();
@@ -231,7 +280,7 @@ export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
     proc.stdin?.on('error', (err: Error) => {
       if (!session.complete()) return;
       session.cleanup();
-      send({ type: 'error', text: `Could not send tour prompt: ${err.message}` });
+      send({ type: 'error', text: `Could not send model prompt: ${err.message}` });
       send({ type: 'done', exitCode: 1 });
       proc.kill('SIGTERM');
     });
@@ -249,18 +298,39 @@ type ChannelMessage = { type: 'chunk' | 'error'; text: string };
  */
 class CodexJsonl {
   private partial = '';
+  private lastMessage = '';
+
+  /**
+   * `finalOnly` holds agent messages back and answers with the last one on close: over a
+   * long run Codex writes progress notes ("I'll read the tests first") as messages of
+   * their own, and only the final one answers the question, as `--output-last-message`.
+   */
+  constructor(private readonly finalOnly = false) {}
 
   push(chunk: string): ChannelMessage[] {
     const lines = (this.partial + chunk).split('\n');
     this.partial = lines.pop() ?? '';
-    return lines.flatMap((line) => this.event(line));
+    return lines.flatMap((line) => this.hold(this.event(line)));
   }
 
   /** The last line of output has no trailing newline, so it is parsed on close. */
   flush(): ChannelMessage[] {
     const rest = this.partial;
     this.partial = '';
-    return this.event(rest);
+    const messages = this.hold(this.event(rest));
+    if (!this.lastMessage) return messages;
+    const last: ChannelMessage = { type: 'chunk', text: this.lastMessage };
+    this.lastMessage = '';
+    return [...messages, last];
+  }
+
+  private hold(messages: ChannelMessage[]): ChannelMessage[] {
+    if (!this.finalOnly) return messages;
+    return messages.filter((message) => {
+      if (message.type !== 'chunk') return true;
+      this.lastMessage = message.text;
+      return false;
+    });
   }
 
   private event(line: string): ChannelMessage[] {
@@ -297,54 +367,84 @@ function asText(value: unknown): string {
  * MCP servers and web search are switched off. shortcut: Codex has no flag for its own shell tool, so the
  * read-only sandbox is the ceiling here — drop the tool itself once the CLI
  * supports it.
+ *
+ * That sandbox lets the shell read any file on this computer, and Codex loads
+ * instructions and runs git where it starts. So in a folder a Docker agent
+ * writes, a run that answers from its prompt alone starts in the app's empty
+ * folder, and one that reads the worktree is refused.
  */
-function askAboutCodeCodex(args: AskCodeRequest, send: (msg: unknown) => void): void {
+function askAboutCodeCodex(
+  args: AskCodeRequest,
+  send: (msg: unknown) => void,
+  registry: RequestRegistry<ChildProcess>,
+): void {
   validateCommand('codex');
+  const away = sandboxedWorktreeOf(args.cwd) !== null;
+  if (away && readsWorktree(args.purpose)) {
+    throw new Error(
+      "Codex can read any file on this computer, so it does not read a Docker task's files. Choose Claude Code for this.",
+    );
+  }
+  const consult = args.purpose === 'consult';
   // Named even when the reader picked none, so the model shown is the one that runs.
-  const listed = listCodexModels();
-  const model = args.model || defaultCodexModel(listed);
-  const effort = args.effort || defaultCodexEffort(model, listed);
-  const proc = spawn(
-    'codex',
-    [
-      'exec',
-      '--json',
-      '--sandbox',
-      'read-only',
-      '--skip-git-repo-check',
-      '-c',
-      'mcp_servers={}',
-      '-c',
-      'tools.web_search=false',
-      ...(model ? ['-m', model] : []),
-      // Codex has no effort flag; the config override takes a TOML value.
-      ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []),
-      '-',
-    ],
-    {
-      cwd: args.cwd,
-      env: askCodeEnv(args.envFile, args.projectId),
-      stdio: ['pipe', 'pipe', 'pipe'],
-    },
+  // A consult runs the model the user's own Codex sessions use, unless one is named.
+  const listed = consult ? [] : listCodexModels();
+  const model = consult ? (args.model ?? '') : args.model || defaultCodexModel(listed);
+  const effort = consult ? (args.effort ?? '') : args.effort || defaultCodexEffort(model, listed);
+  const proc = trackOwnedProcess(
+    spawnTask(
+      'codex',
+      [
+        'exec',
+        '--json',
+        // Codex panes resume the folder's latest session; a consult's must not become it.
+        ...(consult ? ['--ephemeral'] : []),
+        '--sandbox',
+        'read-only',
+        '--skip-git-repo-check',
+        '-c',
+        'mcp_servers={}',
+        '-c',
+        'tools.web_search=false',
+        ...(model ? ['-m', model] : []),
+        // Codex has no effort flag; the config override takes a TOML value.
+        ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []),
+        '-',
+      ],
+      {
+        cwd: away ? neutralFolder() : args.cwd,
+        env: {
+          ...askCodeEnv(args.envFile, args.projectId),
+          ...(away ? neutralFolderEnv() : {}),
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: consult,
+      },
+    ),
+    taskOwner(args),
   );
 
   const session = AskCodeSession.start(
-    activeRequests,
+    registry,
     args.requestId,
     proc,
     send,
     (request) => request.kill('SIGTERM'),
     askCodeTimeoutMs(args.purpose),
   );
-  const parser = new CodexJsonl();
+  const parser = new CodexJsonl(consult);
 
-  proc.stdout?.on('data', (chunk: Buffer) => {
-    for (const message of parser.push(chunk.toString('utf8'))) send(message);
-  });
+  proc.stdout?.on(
+    'data',
+    utf8Text((text) => {
+      for (const message of parser.push(text)) send(message);
+    }),
+  );
 
-  proc.stderr?.on('data', (chunk: Buffer) => {
-    send({ type: 'error', text: chunk.toString('utf8') });
-  });
+  proc.stderr?.on(
+    'data',
+    utf8Text((text) => send({ type: 'error', text })),
+  );
 
   proc.on('close', (code) => {
     for (const message of parser.flush()) send(message);

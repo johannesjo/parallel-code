@@ -8,20 +8,24 @@
 // main-side cache, and electron/remote/server.ts buildAgentList for how the
 // cached attention is attached to each RemoteAgent.
 
+import { projectChatDecision } from './project-chat-decision';
+import { projectChatWaitForPhones } from './project-chat-send';
 import { createEffect, createRoot, onCleanup, untrack } from 'solid-js';
 import { store } from './store';
 import {
   getTaskAttentionState,
   getTaskOpenQuestion,
   getAgentOutputTail,
+  taskPrBoardStatus,
   stripAnsi,
 } from './taskStatus';
-import { taskUsesAgentChat } from './agent-chat';
+import { leadChatState, taskUsesAgentChat } from './agent-chat';
 import { isAgentSuspended } from './agent-suspend';
-import { getPrChecks, isPrReadyToMerge, prBoardStatus } from './pr-checks-state';
+import { getPrChecks } from './pr-checks-state';
 import { hasOpenTaskPr } from './pr-babysit';
 import { taskLeadPr, taskLinkedPrUrl } from './task-prs';
 import { fireAndForget } from '../lib/ipc';
+import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { boardLaneOf } from '../components/task-board-lanes';
 import { IPC } from '../../electron/ipc/channels';
 import type {
@@ -61,10 +65,26 @@ export function remoteOutputPreview(rawTail: string): string {
   return (content.at(-1) ?? '').slice(0, 300);
 }
 
+/** How long after its last message a Project chat stays listed on the phone. */
+const PROJECT_CHAT_PHONE_RECENT_MS = 24 * 60 * 60 * 1000;
+
+/** Whether a message went to this Project chat within the last day, typed or sent by the app. */
+function projectChatUsedRecently(chat: Task, now = Date.now()): boolean {
+  const sentAt = chat.promptHistory?.at(-1)?.sentAt ?? 0;
+  return now - sentAt < PROJECT_CHAT_PHONE_RECENT_MS;
+}
+
 /** The last line the agent wrote in a chat, as the phone's task card preview. */
 export function remoteChatPreview(state: AgentChatState | undefined): string {
   const reply = state?.items.findLast((item) => item.kind === 'assistant' && item.text.trim());
   return (reply?.text.trim().split('\n').at(-1) ?? '').trim().slice(0, 300);
+}
+
+/** The preview on a task's card: the last line of its chat, or of its agent's terminal. */
+function agentPreview(task: Task, agentId: string | undefined): string {
+  // Untracked like the terminal tail: a streaming reply changes every frame.
+  if (taskUsesAgentChat(task)) return untrack(() => remoteChatPreview(leadChatState(task)));
+  return agentId ? remoteOutputPreview(getAgentOutputTail(agentId)) : '';
 }
 
 /** A merged PR no longer gates anything, and 'none' means GitHub reported no checks.
@@ -74,7 +94,8 @@ function remoteCiStatus(task: Task): RemoteCiStatus | undefined {
   const lead = taskLeadPr(task);
   const checks = lead && getPrChecks(lead.watchId);
   if (!checks || checks.merged || checks.overall === 'none') return undefined;
-  if (checks.overall === 'success' && !isPrReadyToMerge(checks)) return undefined;
+  if (checks.overall === 'success' && taskPrBoardStatus(task.id, lead.watchId)?.kind !== 'ready')
+    return undefined;
   return checks.overall;
 }
 
@@ -83,7 +104,7 @@ function remotePr(task: Task): RemoteTaskPr | undefined {
   const url = taskLinkedPrUrl(task);
   if (!url) return undefined;
   const lead = taskLeadPr(task);
-  const status = lead && prBoardStatus(getPrChecks(lead.watchId));
+  const status = lead && taskPrBoardStatus(task.id, lead.watchId);
   return {
     url,
     ...(status && { label: status.label, kind: status.kind }),
@@ -102,7 +123,7 @@ export function startRemoteStatusSync(): () => void {
   // on onCleanup/owner-disposal alone would leave the effect running forever.
   return createRoot((dispose) => {
     const sync = () => {
-      // Only sync while the remote (Connect Phone) server is running — otherwise
+      // Only sync while the remote (Connect phone) server is running — otherwise
       // no phone is listening and the push is wasted. Reading `enabled` here also
       // makes the effect re-run (and resume syncing) when the server starts.
       if (!store.remoteAccess.enabled) {
@@ -126,6 +147,8 @@ export function startRemoteStatusSync(): () => void {
           | 'ci'
           | 'lane'
           | 'pr'
+          | 'waiting'
+          | 'waitReason'
         >
       > = {};
       for (const taskId of [...store.taskOrder, ...store.collapsedTaskOrder]) {
@@ -151,16 +174,35 @@ export function startRemoteStatusSync(): () => void {
           projectIcon: project?.icon ?? '',
           pr: remotePr(task),
           agentName: agent?.def.name ?? task.savedAgentDef?.name ?? '',
-          // Untracked like the terminal tail: a streaming reply changes every frame.
-          lastLine: taskUsesAgentChat(task)
-            ? untrack(() =>
-                remoteChatPreview(
-                  task.agentIds[0] ? store.agents[task.agentIds[0]]?.chatState : undefined,
-                ),
-              )
-            : agentId
-              ? remoteOutputPreview(getAgentOutputTail(agentId))
-              : '',
+          lastLine: agentPreview(task, agentId),
+        };
+      }
+
+      // Each project's Project chat, which phones pin above the tasks. It is not
+      // on the board, so it has no lane. Listed only while it is in use: it
+      // keeps running in every project it was ever opened in, which would pin
+      // one per project.
+      for (const project of store.projects) {
+        if (project.kind === 'document') continue;
+        const chatId = kanbanAgentTaskId(project.id);
+        const chat = store.tasks[chatId];
+        if (!chat) continue;
+        const agentId = chat.agentIds[0];
+        const agent = agentId ? store.agents[agentId] : undefined;
+        const wait = projectChatWaitForPhones(project.id);
+        const status = getTaskOpenQuestion(chatId) ? 'needs_input' : getTaskAttentionState(chatId);
+        if (!wait.waiting && status !== 'needs_input' && !projectChatUsedRecently(chat)) continue;
+        statuses[chatId] = status;
+        contexts[chatId] = {
+          taskName: 'Project chat',
+          projectName: project.name,
+          projectColor: project.color ?? '',
+          projectIcon: project.icon ?? '',
+          agentName: agent?.def.name ?? '',
+          suspended: isAgentSuspended(agent),
+          // The decision Project chat flagged says what it waits on better than its last words.
+          lastLine: projectChatDecision(chatId)?.question ?? agentPreview(chat, agentId),
+          ...wait,
         };
       }
 

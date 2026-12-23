@@ -5,6 +5,7 @@ import { sf } from '../lib/fontScale';
 import { getStatusColor } from '../lib/status-colors';
 import { openFileInEditor } from '../lib/shell';
 import { highlightLines, detectLang } from '../lib/shiki-highlighter';
+import { highlightSearchInHtml } from '../lib/diff-search-highlight';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import type { FileDiff, Hunk, DiffLine } from '../lib/unified-diff-parser';
@@ -14,7 +15,10 @@ import { getDiffSelection } from '../lib/diff-selection';
 import { prefersMotion } from '../lib/reducedMotion';
 import { getContextGapLineCount, type ContextGapRange } from '../lib/diff-context-gaps';
 import { countFileSearchMatches, getInitialCollapsedFiles } from '../lib/diff-collapse';
+import { isImagePath } from '../../electron/shared/image-file';
 import { AskCodeCard } from './AskCodeCard';
+import { DiffImagePreview } from './DiffImagePreview';
+import { createImageViewer } from './ImageViewer';
 import { ExternalLinkIcon } from './icons';
 import { ReviewCommentCard } from './ReviewCommentCard';
 import { QualityFindingCard } from './QualityFindingCard';
@@ -33,6 +37,8 @@ interface ScrollingDiffViewProps {
   worktreePath: string;
   /** Captured tours must not fetch context from the live worktree. */
   allowContextExpansion?: boolean;
+  /** Why unchanged lines cannot be expanded, shown on each gap; "not captured" by default. */
+  contextNote?: string;
   /** Base branch for diff comparison (e.g. 'main', 'develop'). Undefined = auto-detect. */
   baseBranch?: string;
   searchQuery?: string;
@@ -132,27 +138,7 @@ function highlightSearchMatches(text: string, query: string | undefined): JSX.El
   return <>{parts}</>;
 }
 
-function highlightSearchInHtml(html: string, query: string | undefined): string {
-  if (!query || query.length === 0) return html;
-  const lowerQuery = query.toLowerCase();
-  // Split HTML into tags and text segments, only replace in text segments
-  return html.replace(/([^<>]+)|(<[^>]*>)/g, (_match, text, tag) => {
-    if (tag) return tag; // keep HTML tags unchanged
-    const segment: string = text; // guaranteed defined since one of text/tag always matches
-    const lowerText = segment.toLowerCase();
-    let result = '';
-    let lastIdx = 0;
-    let idx = lowerText.indexOf(lowerQuery);
-    while (idx !== -1) {
-      result += segment.slice(lastIdx, idx);
-      result += `<mark style="background:${SEARCH_HIGHLIGHT_BG};color:inherit;border-radius:2px">${segment.slice(idx, idx + query.length)}</mark>`;
-      lastIdx = idx + query.length;
-      idx = lowerText.indexOf(lowerQuery, lastIdx);
-    }
-    result += segment.slice(lastIdx);
-    return result;
-  });
-}
+const SEARCH_MARK_OPEN = `<mark style="background:${SEARCH_HIGHLIGHT_BG};color:inherit;border-radius:2px">`;
 
 // ---------------------------------------------------------------------------
 // Sub-components
@@ -165,7 +151,8 @@ function DiffLineView(props: {
   filePath: string;
   highlighted?: boolean;
 }) {
-  const bg = () => (props.highlighted ? CURRENT_MATCH_BG : LINE_BG[props.line.type]);
+  const bg = () =>
+    props.highlighted ? `var(--control-on-bg, ${CURRENT_MATCH_BG})` : LINE_BG[props.line.type];
 
   return (
     <div
@@ -229,7 +216,11 @@ function DiffLineView(props: {
             'padding-right': '8px',
           }}
           // eslint-disable-next-line solid/no-innerhtml -- HTML from our own Shiki highlighter, safe
-          innerHTML={highlightSearchInHtml(props.highlightedHtml, props.searchQuery)}
+          innerHTML={highlightSearchInHtml(
+            props.highlightedHtml,
+            props.searchQuery,
+            SEARCH_MARK_OPEN,
+          )}
         />
       ) : (
         <span
@@ -324,6 +315,7 @@ async function loadContextLines(args: {
 
 function ContextGapView(props: {
   allowContextExpansion?: boolean;
+  contextNote?: string;
   range: ContextGapRange;
   lang: string;
   worktreePath: string;
@@ -438,10 +430,10 @@ function ContextGapView(props: {
           >
             {props.allowContextExpansion === false
               ? hiddenCount() !== null
-                ? `${hiddenCount()} lines not captured`
-                : 'Additional context not captured'
+                ? `${hiddenCount()} lines ${props.contextNote ?? 'not captured'}`
+                : `Additional context ${props.contextNote ?? 'not captured'}`
               : loading()
-                ? 'Loading...'
+                ? 'Loading…'
                 : hiddenCount() !== null
                   ? `${hiddenCount()} lines hidden`
                   : '\u00B7\u00B7\u00B7'}
@@ -466,6 +458,7 @@ function ContextGapView(props: {
 
 function FileSection(props: {
   allowContextExpansion?: boolean;
+  contextNote?: string;
   file: FileDiff;
   worktreePath: string;
   baseBranch?: string;
@@ -487,8 +480,15 @@ function FileSection(props: {
   pendingInput?: { filePath: string; afterLine: number } | null;
   onSubmit: (text: string, mode: 'review' | 'ask') => void;
   onDismiss: () => void;
+  /** Opens a worktree image full screen; absent where the live worktree must not be read. */
+  onOpenImage?: (filePath: string) => void;
 }) {
   const lang = () => detectLang(props.file.path);
+  const isImage = () => props.file.binary && isImagePath(props.file.path);
+  const imagePath = () =>
+    isImage() && props.file.status !== 'D' && props.worktreePath && props.onOpenImage
+      ? `${props.worktreePath}/${props.file.path}`
+      : undefined;
   const added = () =>
     props.file.hunks.reduce((s, h) => s + h.lines.filter((l) => l.type === 'add').length, 0);
   const removed = () =>
@@ -497,6 +497,7 @@ function FileSection(props: {
   return (
     <div
       ref={props.ref}
+      class="diff-file"
       style={{
         margin: '16px 10px',
         border: `1px solid ${theme.border}`,
@@ -505,11 +506,12 @@ function FileSection(props: {
         background: theme.bgElevated,
         opacity: props.dimmed ? '0.25' : '0.9',
         // Dims at once; only the return to full strength fades.
-        transition: props.dimmed ? 'none' : 'opacity 400ms var(--ease-out)',
+        transition: props.dimmed ? 'none' : 'opacity var(--motion-enter) var(--ease-out)',
       }}
     >
       {/* Sticky file header */}
       <div
+        class="diff-file-header"
         onClick={() => props.onCollapsedChange(!props.collapsed)}
         style={{
           position: 'sticky',
@@ -525,19 +527,27 @@ function FileSection(props: {
           'user-select': 'none',
         }}
       >
-        {/* Collapse indicator */}
-        <span
+        {/* Collapse toggle. The header's click handler does the toggling; the
+            button makes it reachable by keyboard, where Enter and Space click it. */}
+        <button
+          type="button"
+          aria-expanded={!props.collapsed}
+          aria-label={props.file.path}
           style={{
+            background: 'transparent',
+            border: 'none',
+            padding: '0',
+            font: 'inherit',
             color: theme.fgSubtle,
             'font-size': sf(12),
-            'user-select': 'none',
+            cursor: 'pointer',
             transition: 'transform var(--motion-fast) var(--ease-out)',
             transform: props.collapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
             display: 'inline-block',
           }}
         >
           ▾
-        </span>
+        </button>
 
         {/* Status badge */}
         <span
@@ -609,6 +619,7 @@ function FileSection(props: {
 
         {/* Open in editor button */}
         <button
+          class="icon-btn"
           onClick={(e) => {
             e.stopPropagation();
             openFileInEditor(props.worktreePath, props.file.path);
@@ -633,7 +644,10 @@ function FileSection(props: {
 
       {/* File body */}
       <Show when={!props.collapsed}>
-        <Show when={props.file.binary}>
+        <Show when={imagePath()}>
+          {(path) => <DiffImagePreview filePath={path()} onOpen={(p) => props.onOpenImage?.(p)} />}
+        </Show>
+        <Show when={props.file.binary && !imagePath()}>
           <div
             style={{
               padding: '24px',
@@ -642,12 +656,15 @@ function FileSection(props: {
               'font-size': sf(13),
             }}
           >
-            Binary file — cannot display diff
+            {isImage() && props.file.status === 'D'
+              ? 'Image deleted'
+              : 'Binary file — cannot display diff'}
           </div>
         </Show>
 
         <Show when={!props.file.binary}>
           <div
+            class="diff-file-body"
             style={{
               'padding-bottom': '8px',
               background: 'color-mix(in srgb, var(--fg) 6%, transparent)',
@@ -656,6 +673,7 @@ function FileSection(props: {
             <Show when={props.file.hunks.length > 0 && props.file.status === 'M'}>
               <ContextGapView
                 allowContextExpansion={props.allowContextExpansion}
+                contextNote={props.contextNote}
                 range={{
                   startLine: 1,
                   endLine: props.file.hunks[0].newStart,
@@ -676,6 +694,7 @@ function FileSection(props: {
                   <Show when={hunkIdx() > 0 && props.file.status === 'M'}>
                     <ContextGapView
                       allowContextExpansion={props.allowContextExpansion}
+                      contextNote={props.contextNote}
                       range={{
                         startLine:
                           props.file.hunks[hunkIdx() - 1].newStart +
@@ -780,6 +799,7 @@ function FileSection(props: {
             <Show when={props.file.hunks.length > 0 && props.file.status === 'M'}>
               <ContextGapView
                 allowContextExpansion={props.allowContextExpansion}
+                contextNote={props.contextNote}
                 range={{
                   startLine:
                     props.file.hunks[props.file.hunks.length - 1].newStart +
@@ -810,6 +830,14 @@ function FileSection(props: {
 
 export function ScrollingDiffView(props: ScrollingDiffViewProps) {
   const review = useReview();
+  const imageViewer = createImageViewer();
+  function openImage(filePath: string) {
+    // Arrows in the viewer step through the diff's other changed images.
+    const images = props.files
+      .filter((f) => f.binary && f.status !== 'D' && isImagePath(f.path))
+      .map((f) => `${props.worktreePath}/${f.path}`);
+    imageViewer.show(filePath, undefined, images);
+  }
   const sectionRefs = new Map<string, HTMLDivElement>();
   // Seeded eagerly rather than from the effect below: effects run *after* the
   // first render, so a lazily-collapsed diff would build every file's rows and
@@ -1041,6 +1069,7 @@ export function ScrollingDiffView(props: ScrollingDiffViewProps) {
             it.
           </span>
           <button
+            class="btn-secondary"
             onClick={expandAll}
             style={{
               background: 'transparent',
@@ -1062,6 +1091,7 @@ export function ScrollingDiffView(props: ScrollingDiffViewProps) {
         {(file) => (
           <FileSection
             allowContextExpansion={props.allowContextExpansion}
+            contextNote={props.contextNote}
             file={file}
             worktreePath={props.worktreePath}
             baseBranch={props.baseBranch}
@@ -1101,9 +1131,12 @@ export function ScrollingDiffView(props: ScrollingDiffViewProps) {
             })()}
             onSubmit={handleSubmit}
             onDismiss={dismissInput}
+            // Captured diffs must not show what the live worktree holds now.
+            onOpenImage={props.allowContextExpansion === false ? undefined : openImage}
           />
         )}
       </For>
+      {imageViewer.view()}
 
       <Show when={props.files.length === 0}>
         <div

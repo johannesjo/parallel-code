@@ -1,9 +1,7 @@
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { Notification, type BrowserWindow } from 'electron';
 import { stat } from 'fs/promises';
 import { IPC } from './channels.js';
-import { parseMergeable, parsePrRef } from '../github/gh.js';
+import { isGhNoGitHubRemoteError, parseMergeable, parsePrRef } from '../github/gh.js';
 import type {
   PrCheckBucket,
   PrCheckRun,
@@ -12,6 +10,8 @@ import type {
   PrMergeable,
   PrReviewDecision,
 } from './shared-types.js';
+import { exec } from './git-exec.js';
+import { listRemotes } from './git-remotes.js';
 
 export type {
   PrCheckBucket,
@@ -20,8 +20,6 @@ export type {
   PrChecksUpdatePayload,
   PrReviewDecision,
 } from './shared-types.js';
-
-const exec = promisify(execFile);
 
 const TICK_MS = 30_000;
 const SETTLED_REFRESH_MS = 5 * 60_000;
@@ -65,6 +63,7 @@ interface TaskEntry {
   failing: number;
   checks: PrCheckRun[];
   headRefOid: string | null;
+  headRefName?: string;
   hasFetched: boolean;
   lastRefreshedAt: number;
   /** SHA at which we last fired a settled notification. null if never notified. */
@@ -195,7 +194,8 @@ export function stopPrChecksWatcher(watchId: string): void {
   if (tasks.size === 0) clearTickInterval();
 }
 
-/** Polls a task's PRs now, e.g. after a merge or ready-for-review. With
+/** Polls a task's PRs now, e.g. after a merge or ready-for-review, and reports
+ *  each result even when unchanged. With
  *  `pushed`, the PRs of its pushed branch are marked as freshly pushed first:
  *  its primary PR and further PRs sharing that head. Nested repositories' PRs
  *  keep their state. Only a push may hide the current checks: without a new
@@ -206,7 +206,7 @@ export function refreshPrChecksWatcher(taskId: string, pushed: boolean): void {
   ensureInterval();
   // Poll now instead of up to a tick later: a merge or ready-for-review shows
   // at once, and GitHub may already report a pushed head.
-  for (const watchId of due) refreshOne(watchId).catch(handleGhError);
+  for (const watchId of due) refreshOne(watchId, true).catch(handleGhError);
 }
 
 /** A PR merged or reviewed in the browser is usually settled, so it would wait
@@ -387,7 +387,8 @@ async function readOriginSha(branch: PrBranch): Promise<string | null> {
   }
 }
 
-async function refreshOne(watchId: string): Promise<void> {
+/** `report` sends the result even when nothing changed: whoever asked learns when it looked. */
+async function refreshOne(watchId: string, report = false): Promise<void> {
   const entry = tasks.get(watchId);
   if (!entry) return;
 
@@ -406,6 +407,8 @@ async function refreshOne(watchId: string): Promise<void> {
   // meanwhile; a replacement polls on its own or on the next tick.
   if (tasks.get(watchId) !== entry || entry.pollSeq !== seq) return;
 
+  const branchChanged = entry.headRefName !== status.headRefName;
+  entry.headRefName = status.headRefName;
   if (status.state === 'MERGED' || status.state === 'CLOSED') {
     // Emit one final `cleared` update so the renderer drops its watcher
     // bookkeeping and can restart if the same PR later reopens or the
@@ -416,6 +419,9 @@ async function refreshOne(watchId: string): Promise<void> {
     entry.failing = 0;
     entry.checks = [];
     entry.lastRefreshedAt = Date.now();
+    // The merged head lets the board tell a finished task from one with commits
+    // made after the merge; a first poll after restart has no earlier head.
+    if (status.headRefOid) entry.headRefOid = status.headRefOid;
     sendUpdate(entry, {
       cleared: true,
       merged: status.state === 'MERGED',
@@ -460,6 +466,7 @@ async function refreshOne(watchId: string): Promise<void> {
     // Review metadata is PR-wide, so it can advance while old-head CI data
     // remains suppressed during the post-push grace period.
     if (
+      branchChanged ||
       entry.isDraft !== status.isDraft ||
       entry.reviewDecision !== status.reviewDecision ||
       entry.mergeable !== status.mergeable ||
@@ -475,6 +482,7 @@ async function refreshOne(watchId: string): Promise<void> {
   }
   const nothingChanged =
     !firstRefresh &&
+    !branchChanged &&
     entry.overall === overall &&
     entry.isDraft === status.isDraft &&
     entry.reviewDecision === status.reviewDecision &&
@@ -508,7 +516,10 @@ async function refreshOne(watchId: string): Promise<void> {
   entry.hasFetched = true;
   entry.lastRefreshedAt = Date.now();
 
-  if (nothingChanged) return;
+  if (nothingChanged) {
+    if (report) sendUpdate(entry);
+    return;
+  }
 
   sendUpdate(entry);
 
@@ -554,6 +565,7 @@ function sendUpdate(
     failing: entry.failing,
     checks: entry.checks,
     headSha: entry.headRefOid ?? undefined,
+    headRefName: entry.headRefName,
     checkedAt: new Date(entry.lastRefreshedAt).toISOString(),
     cleared: opts?.cleared ?? false,
     merged: opts?.merged ?? false,
@@ -637,13 +649,9 @@ export async function listOpenPrUrlsForBranch(
   branchName: string,
 ): Promise<string[]> {
   if (!(await isDirectory(worktreePath))) return [];
-  const { stdout: remotes } = await exec('git', ['remote', '-v'], {
-    cwd: worktreePath,
-    timeout: GH_TIMEOUT_MS,
-    maxBuffer: GH_MAX_BUFFER,
-  });
+  const remotes = await listRemotes(worktreePath);
   if (!remotes.trim()) return [];
-  const { stdout } = await exec(
+  const listed = await exec(
     'gh',
     [
       'pr',
@@ -658,7 +666,13 @@ export async function listOpenPrUrlsForBranch(
       '20',
     ],
     { cwd: worktreePath, timeout: GH_TIMEOUT_MS, maxBuffer: GH_MAX_BUFFER },
-  );
+  ).catch((err: unknown) => {
+    // Answered, not failed: Finish waits on this before offering a local merge.
+    if (isGhNoGitHubRemoteError(err)) return null;
+    throw err;
+  });
+  if (!listed) return [];
+  const { stdout } = listed;
   const parsed: unknown = JSON.parse(stdout);
   if (!Array.isArray(parsed)) return [];
   const owners = remoteOwners(remotes);
@@ -706,21 +720,32 @@ async function isDirectory(path: string): Promise<boolean> {
   }
 }
 
-/** A PR's state and head, without the checks `fetchPrStatus` also loads. */
-export async function fetchPrHead(
-  prUrl: string,
-): Promise<{ state: string; headRefOid: string; headRefName: string }> {
+/**
+ * A PR's state and head, without the checks `fetchPrStatus` also loads.
+ * `mergeCommitOid` is the commit a merge added to the base branch, empty unless merged.
+ */
+export async function fetchPrHead(prUrl: string): Promise<{
+  state: string;
+  headRefOid: string;
+  headRefName: string;
+  mergeCommitOid: string;
+}> {
   const { stdout } = await exec(
     'gh',
-    ['pr', 'view', prUrl, '--json', 'state,headRefOid,headRefName'],
+    ['pr', 'view', prUrl, '--json', 'state,headRefOid,headRefName,mergeCommit'],
     { timeout: GH_TIMEOUT_MS, maxBuffer: GH_MAX_BUFFER },
   );
   const parsed: unknown = JSON.parse(stdout);
   const r = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  const mergeCommit = r['mergeCommit'];
   return {
     state: asString(r['state']) ?? 'UNKNOWN',
     headRefOid: asString(r['headRefOid']) ?? '',
     headRefName: asString(r['headRefName']) ?? '',
+    mergeCommitOid:
+      (mergeCommit && typeof mergeCommit === 'object'
+        ? asString((mergeCommit as Record<string, unknown>)['oid'])
+        : undefined) ?? '',
   };
 }
 
@@ -733,6 +758,7 @@ export async function fetchPrStatus(prUrl: string): Promise<{
   state: string;
   mergedAt?: string;
   headRefOid: string;
+  headRefName?: string;
   isDraft: boolean;
   reviewDecision: PrReviewDecision | null;
   mergeable: PrMergeable;
@@ -746,7 +772,7 @@ export async function fetchPrStatus(prUrl: string): Promise<{
       'view',
       prUrl,
       '--json',
-      'state,mergedAt,headRefOid,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup',
+      'state,mergedAt,headRefOid,headRefName,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup',
     ],
     { timeout: GH_TIMEOUT_MS, maxBuffer: GH_MAX_BUFFER },
   );
@@ -783,6 +809,7 @@ export async function fetchPrStatus(prUrl: string): Promise<{
     state: asString(r['state']) ?? 'UNKNOWN',
     mergedAt: asString(r['mergedAt']),
     headRefOid: asString(r['headRefOid']) ?? '',
+    headRefName: asString(r['headRefName']),
     isDraft: r['isDraft'] === true,
     reviewDecision: parseReviewDecision(r['reviewDecision']),
     mergeable: parseMergeable(r['mergeable']),

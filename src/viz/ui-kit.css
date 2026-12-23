@@ -1,0 +1,251 @@
+/*
+ * The cards a visualization borrows from the board (`pc.ui.card` and
+ * `pc.ui.taskCard`) and the controls its own panels can wear (`.pc-button`,
+ * `.pc-input`), sent into its frame with the page. The class names and
+ * variables here are what pages style, so they are a contract: rename none.
+ *
+ * shortcut: a copy of `.task-board-card` in src/components/task-board.css,
+ * kept in step by hand, with a plain dot where the board draws a glyph per
+ * state. Upgrade path: one stylesheet both use, if the two drift apart.
+ *
+ * Each rule weighs one class at most (`:where()` adds nothing) and the sheet
+ * goes first in the page's head, so a page's own rule on the same class wins.
+ * The app writes its theme into the variables below, after these defaults.
+ */
+:root {
+  --pc-font: system-ui, sans-serif;
+  --pc-fg: #d7e4f0;
+  --pc-fg-muted: #9bb0c3;
+  --pc-focus: #2ec8ff;
+  --pc-radius: 8px;
+  --pc-radius-sm: 6px;
+  --pc-input-bg: #1a232e;
+  --pc-border: #2e3e50;
+  --pc-hover: #253240;
+  --pc-working: #2ec8ff;
+  --pc-needs-you: #ffc569;
+  --pc-failed: #ff5f73;
+  --pc-done: #c084fc;
+  --pc-idle: #7990a4;
+}
+
+.pc-card {
+  --pc-card-tone: var(--pc-idle);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--pc-radius);
+  background: color-mix(in srgb, var(--pc-fg) 4.5%, transparent);
+  color: var(--pc-fg);
+  font: 13px/1.4 var(--pc-font);
+  text-align: left;
+}
+.pc-card:where(:has(> button.pc-card-title):hover) {
+  background: color-mix(in srgb, var(--pc-fg) 7%, transparent);
+}
+.pc-card:where(:has(> .pc-card-title:focus-visible)) {
+  box-shadow: 0 0 0 1px var(--pc-focus);
+}
+.pc-card:where([data-status='working']) {
+  --pc-card-tone: var(--pc-working);
+}
+.pc-card:where([data-status='needs-you']) {
+  --pc-card-tone: var(--pc-needs-you);
+}
+.pc-card:where([data-status='done']) {
+  --pc-card-tone: var(--pc-done);
+}
+/* Failure keeps one signal, as on the board: a faint red surface. */
+.pc-card:where([data-status='failed']) {
+  --pc-card-tone: var(--pc-failed);
+  background: color-mix(in srgb, var(--pc-failed) 9%, transparent);
+}
+
+.pc-card-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  line-height: 18px;
+  text-align: inherit;
+  letter-spacing: -0.005em;
+}
+/* A title that opens something stretches over the card: a click anywhere opens it. */
+.pc-card-title:where(button) {
+  cursor: pointer;
+  outline: none;
+}
+.pc-card-title:where(button)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.pc-card-name {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+/* A 12px lane, centred on the title's first 18px line, as the board's glyph. */
+.pc-card-glyph {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin: 5px 2px 0;
+  border-radius: 50%;
+  background: var(--pc-card-tone);
+}
+:where(.pc-card:not([data-status='idle'])[data-status]) .pc-card-glyph {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pc-card-tone) 22%, transparent);
+}
+:where(.pc-card[data-status='working']) .pc-card-glyph {
+  animation: pc-card-pulse 1.9s ease-in-out infinite;
+}
+@keyframes pc-card-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* Rows start under the name: the glyph's 12px lane and the title's 5px gap. */
+.pc-card-meta,
+.pc-card-ask,
+.pc-card-error {
+  min-width: 0;
+  margin: 0;
+  padding-left: 17px;
+  font-size: 12px;
+}
+.pc-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--pc-fg-muted);
+}
+.pc-card-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.pc-card-meta-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* Short already, and meaningless cut: the project and agents give way instead. */
+.pc-card-meta-item:has(> .pc-card-age) {
+  flex-shrink: 0;
+}
+/* A bar, not a dot: the dot beside the title is the state. */
+.pc-card-color {
+  flex-shrink: 0;
+  width: 3px;
+  height: 11px;
+  border-radius: 1.5px;
+}
+/* Every ask row is as tall as its button, with or without one. */
+.pc-card-ask {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  padding-top: 2px;
+}
+.pc-card-label {
+  font-weight: 500;
+  color: var(--pc-card-tone);
+}
+/* Waiting on a review is routine, so its label stays plain, as on the board. */
+:where(.pc-card[data-status='done']) .pc-card-label {
+  color: var(--pc-fg);
+}
+/* Above the stretched title. Primary by full-strength text, not colour. */
+.pc-card-action {
+  position: relative;
+  z-index: 1;
+  height: 24px;
+  margin: 0 0 0 auto;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--pc-radius-sm);
+  background: color-mix(in srgb, var(--pc-fg) 7%, transparent);
+  color: var(--pc-fg);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.pc-card-action:where(:hover) {
+  background: color-mix(in srgb, var(--pc-fg) 11%, transparent);
+}
+.pc-card-action:where(:focus-visible) {
+  outline: 1px solid var(--pc-focus);
+  outline-offset: 1px;
+}
+.pc-card-error {
+  color: var(--pc-failed);
+}
+
+/*
+ * Controls for a page's own panels, as the app's dialogs draw them: a routine
+ * button stays quiet, the one a panel is for has full-strength text, not colour.
+ */
+.pc-button {
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--pc-border);
+  border-radius: var(--pc-radius);
+  background: transparent;
+  color: var(--pc-fg-muted);
+  font: 500 13px var(--pc-font);
+  cursor: pointer;
+}
+.pc-button-primary {
+  background: var(--pc-input-bg);
+  color: var(--pc-fg);
+}
+.pc-button:where(:hover:not(:disabled)) {
+  background: var(--pc-hover);
+  color: var(--pc-fg);
+}
+.pc-button:where(:disabled) {
+  opacity: 0.5;
+  cursor: default;
+}
+.pc-input {
+  box-sizing: border-box;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--pc-border);
+  border-radius: var(--pc-radius);
+  background: var(--pc-input-bg);
+  color: var(--pc-fg);
+  font: 13px/1.4 var(--pc-font);
+}
+.pc-button:where(:focus-visible),
+.pc-input:where(:focus) {
+  border-color: var(--pc-focus);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--pc-focus) 38%, transparent);
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pc-card-glyph {
+    animation: none;
+  }
+}

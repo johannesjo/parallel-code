@@ -35,7 +35,7 @@ export function CommitFilesPopover(props: CommitFilesPopoverProps) {
           background: theme.bgElevated,
           border: `1px solid ${theme.border}`,
           'border-radius': 'var(--radius-sm)',
-          'box-shadow': '0 4px 16px rgba(0, 0, 0, 0.3)',
+          'box-shadow': 'var(--shadow-float, 0 4px 16px rgba(0, 0, 0, 0.3))',
           padding: '6px',
           'font-size': sf(11),
           display: 'flex',
@@ -53,8 +53,8 @@ export function CommitFilesPopover(props: CommitFilesPopoverProps) {
                 style={{
                   color: theme.fgMuted,
                   'font-weight': '600',
-                  'text-transform': 'uppercase',
-                  'letter-spacing': '0.05em',
+                  'text-transform': 'var(--label-case, uppercase)',
+                  'letter-spacing': 'var(--label-tracking, 0.05em)',
                   'font-size': sf(11),
                   'margin-bottom': '2px',
                 }}

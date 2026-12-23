@@ -1,14 +1,15 @@
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setStore } from '../store/core';
-import { GitGraphIcon, NoteIcon, QuestionIcon } from '../components/icons';
-import { ActionIcon, BLOCK_ACTIONS } from './BlockActions';
+import { NoteIcon } from '../components/icons';
+import { BLOCK_ACTIONS } from './BlockActions';
 import { RunComposer } from './RunComposer';
 import { documentStore, setDocumentComposerDraft, type DocumentSelection } from './store';
 import type { DocumentBlock } from './markdown-blocks';
 
-vi.mock('./agent-task', () => ({
-  sendToDocumentAgent: vi.fn(() => Promise.resolve()),
+vi.mock('./document-task', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./document-task')>()),
+  sendToDocumentTask: vi.fn(() => Promise.resolve()),
 }));
 
 const disposers: Array<() => void> = [];
@@ -42,31 +43,9 @@ const passage: DocumentSelection = {
 };
 
 describe('block action glyphs', () => {
-  it('points every action at its shared icon-module component', () => {
-    expect(BLOCK_ACTIONS.find((a) => a.kind === 'proposals')?.icon).toBe(GitGraphIcon);
-    expect(BLOCK_ACTIONS.find((a) => a.kind === 'note')?.icon).toBe(NoteIcon);
-    expect(BLOCK_ACTIONS.find((a) => a.kind === 'question')?.icon).toBe(QuestionIcon);
-  });
-
-  it('renders the same glyph body as the module icon itself', () => {
-    for (const action of BLOCK_ACTIONS) {
-      const host = document.createElement('div');
-      document.body.append(host);
-      const Icon = action.icon;
-      disposers.push(
-        render(
-          () => (
-            <>
-              <ActionIcon kind={action.kind} />
-              <Icon size={14} />
-            </>
-          ),
-          host,
-        ),
-      );
-      const [fromAction, fromModule] = Array.from(host.querySelectorAll('path'));
-      expect(fromAction.getAttribute('d'), action.kind).toBe(fromModule.getAttribute('d'));
-    }
+  it('offers Comment and Ask on a passage, Comment with the shared note icon', () => {
+    expect(BLOCK_ACTIONS.map((a) => a.kind)).toEqual(['note', 'ask']);
+    expect(BLOCK_ACTIONS[0].icon).toBe(NoteIcon);
   });
 });
 
@@ -91,7 +70,9 @@ describe('RunComposer draft mode', () => {
       render(() => <RunComposer selection={passage} blocks={blocks} onClose={onClose} />, host),
     );
 
-    expect(host.querySelector('.docws-composer-title')?.textContent).toBe('Rewrite');
+    expect(host.querySelector('.docws-composer-title')?.textContent).toBe(
+      'Rewrite selected paragraph',
+    );
     expect(host.querySelector('[role="tablist"]')).toBeNull();
     host.querySelector<HTMLButtonElement>('[aria-label="Close"]')?.click();
 
@@ -106,7 +87,7 @@ describe('RunComposer draft mode', () => {
     );
 
     expect(host.querySelector('[aria-label="Close"]')).not.toBeNull();
-    expect(host.textContent).toContain('Whole document');
+    expect(host.textContent).toContain('Rewrite whole document');
   });
 });
 

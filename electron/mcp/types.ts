@@ -97,10 +97,20 @@ export interface PendingNotification {
 
 export type CoordinatorLifecycle = 'starting' | 'ready' | 'closing' | 'closed';
 
+/** The agent a coordinator's sub-tasks run unless an assignment names another. */
+export interface SpawnDefaults {
+  command: string;
+  args: string[];
+  /** `skip_permissions_args` of the agent definition; empty when it names none. */
+  skipArgs: string[];
+}
+
 export interface CoordinatorState {
   automaticNotifications?: boolean;
   paused?: boolean;
   launchEpoch?: number;
+  /** Children a stop took out of the coordinator's hands; resuming gives them back. */
+  stoppedChildIds?: Set<string>;
   taskId: string;
   lifecycle: CoordinatorLifecycle;
   projectId: string;
@@ -119,7 +129,7 @@ export interface CoordinatorState {
     serverPath: string;
   } | null;
   /** Per-coordinator agent spawn defaults; set when the coordinator registers. */
-  spawnDefaults: { command: string; args: string[] };
+  spawnDefaults: SpawnDefaults;
   /** Env file the coordinator's own agent uses; sub-tasks inherit it so they
    *  get the same credentials. Undefined when no env file is configured. */
   agentEnvFile?: string;

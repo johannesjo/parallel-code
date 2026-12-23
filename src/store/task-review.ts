@@ -1,4 +1,4 @@
-import { createEffect, createRoot } from 'solid-js';
+import { batch, createEffect, createRoot } from 'solid-js';
 import { produce } from 'solid-js/store';
 import { modelToRun } from '../lib/ask-code-model';
 import { startModelRequest } from '../lib/model-request';
@@ -6,7 +6,7 @@ import { IPC } from '../../electron/ipc/channels';
 import type { WorktreeStatus } from '../ipc/types';
 import { invoke } from '../lib/ipc';
 import { errMessage, info as logInfo, warn as logWarn } from '../lib/log';
-import { diffFingerprint } from '../lib/task-brief';
+import { diffFingerprint } from '../lib/diff-excerpt';
 import {
   buildTaskReviewPrompt,
   parseTaskReviewResponse,
@@ -14,13 +14,14 @@ import {
   withReviewEffort,
   type ReviewModelSettings,
 } from '../lib/task-review';
+import { storeRating } from './confidence';
 import { store, setStore } from './core';
 import { setPendingAction } from './focus';
 import { isLandedTaskState } from './landing';
 import { setActiveTask } from './navigation';
 import { showNotification, NOTIFICATION_ERROR_MS } from './notification';
 import { getReviewDismissals } from './review';
-import { isLiveTask, noteCodeFingerprint, promptsSince, readTaskDiff } from './task-brief';
+import { isLiveTask, noteCodeFingerprint, promptsSince, readTaskDiff } from './task-diff';
 import { uncollapseTask } from './tasks';
 import type { Task } from './types';
 
@@ -37,7 +38,7 @@ export function takeUnseenReview(taskId: string): boolean {
 }
 
 /** Finish opens only on a worktree task that has not landed; see TaskPanel. */
-function canFinish(task: Task | undefined): task is Task {
+export function canFinish(task: Task | undefined): task is Task {
   return task?.gitIsolation === 'worktree' && !isLandedTaskState(task.landingState);
 }
 
@@ -61,12 +62,12 @@ function setReviewStatus(taskId: string, status: Task['reviewStatus']): void {
   );
 }
 
-/** The model a task's reviews run on: its own pick, else the one in Settings › Review. */
+/** The model a task's reviews run on: its own pick, else the one in Settings › Tasks. */
 export function taskReviewModel(taskId: string): ReviewModelSettings {
   return store.tasks[taskId]?.reviewModel ?? store.reviewModel;
 }
 
-/** Picks the reviewer for one task; other tasks keep the Settings › Review choice. */
+/** Picks the reviewer for one task; other tasks keep the Settings › Tasks choice. */
 export function setTaskReviewModel(taskId: string, model: ReviewModelSettings): void {
   setStore(
     produce((s) => {
@@ -159,6 +160,7 @@ export async function startTaskReview(
       settings: { ...settings, model: model || undefined },
       agentEnvFiles: store.agentEnvFiles,
       projectId: task.projectId,
+      taskId: task.id,
       purpose: 'review',
     });
     cancelRequest = request.cancel;
@@ -167,22 +169,17 @@ export async function startTaskReview(
     const payload = parseTaskReviewResponse(response, `Review by ${reviewer}`);
     // Before the status clears: an open review section takes the flag as the run ends.
     unseen.add(taskId);
-    // Replaced, not merged: a field the new rating leaves out must not survive from the old one.
+    // Replaced, not merged: a part the new rating leaves out must not survive from the old one.
     // Dated when it started, so code changed while the model read counts as newer.
-    setStore(
-      produce((s) => {
-        const target = s.tasks[taskId];
-        if (!target) return;
-        target.confidence = {
-          ...payload,
-          publishedAt: startedAt,
-          ...(fingerprint && { fingerprint }),
-          origin: 'review',
-          ...(headSha && { headSha }),
-        };
-        target.reviewStatus = undefined;
-      }),
-    );
+    batch(() => {
+      storeRating(taskId, payload, {
+        at: startedAt,
+        ...(fingerprint && { fingerprint }),
+        origin: 'review',
+        ...(headSha && { headSha }),
+      });
+      setStore('tasks', taskId, 'reviewStatus', undefined);
+    });
     logInfo('taskReview', 'Review finished', { taskId, durationMs: Date.now() - startedAt });
     // The review is read in the Finish dialog; where that is off or cannot open, or a
     // section on screen already took the flag, a plain notice says it is done.

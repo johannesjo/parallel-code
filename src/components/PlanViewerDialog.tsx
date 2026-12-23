@@ -7,7 +7,9 @@ import { ReviewCommentsButton, ReviewSidebarPanel } from './ReviewSidebarPanel';
 import { ReviewCommentCard } from './ReviewCommentCard';
 import { InlineInput } from './InlineInput';
 import { AskCodeCard } from './AskCodeCard';
-import { CloseIcon, ExternalLinkIcon } from './icons';
+import { PlanHandoffActions } from './PlanHandoffActions';
+import { ExternalLinkIcon } from './icons';
+import { DialogCloseButton } from './DialogCloseButton';
 import { createHighlightedMarkdown } from '../lib/marked-shiki';
 import { renderMermaidIn } from '../lib/mermaid';
 import {
@@ -80,6 +82,7 @@ export function PlanViewerDialog(props: PlanViewerDialogProps) {
           planContent={props.planContent}
           planFileName={props.planFileName}
           worktreePath={props.worktreePath}
+          taskId={props.taskId}
           onClose={props.onClose}
           onTakeTour={props.onTakeTour}
         />
@@ -92,6 +95,8 @@ interface PlanViewerContentProps {
   planContent: string;
   planFileName: string;
   worktreePath?: string;
+  /** Offers the fresh-session handoff for this task's plan; omit to hide it. */
+  taskId?: string;
   onClose: () => void;
   onTakeTour?: () => void;
 }
@@ -316,6 +321,10 @@ function PlanViewerContent(props: PlanViewerContentProps) {
 
         <span style={{ flex: '1' }} />
 
+        <Show when={props.taskId}>
+          {(taskId) => <PlanHandoffActions taskId={taskId()} onHandedOff={props.onClose} />}
+        </Show>
+
         <Show when={props.onTakeTour}>
           <button
             class="plan-take-tour-btn"
@@ -332,12 +341,13 @@ function PlanViewerContent(props: PlanViewerContentProps) {
             title="Guided tour of the plan"
             aria-haspopup="dialog"
           >
-            Take Tour
+            Take tour
           </button>
         </Show>
 
         <Show when={props.worktreePath}>
           <button
+            class="icon-btn"
             onClick={() => {
               if (props.worktreePath) openFileInEditor(props.worktreePath, props.planFileName);
             }}
@@ -357,22 +367,7 @@ function PlanViewerContent(props: PlanViewerContentProps) {
           </button>
         </Show>
 
-        <button
-          onClick={() => props.onClose()}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: theme.fgMuted,
-            cursor: 'pointer',
-            padding: '4px',
-            display: 'flex',
-            'align-items': 'center',
-            'border-radius': 'var(--radius-xs)',
-          }}
-          title="Close"
-        >
-          <CloseIcon />
-        </button>
+        <DialogCloseButton label="Close" onClick={() => props.onClose()} />
       </div>
 
       {/* Body */}

@@ -7,6 +7,7 @@ import {
   startTaskIdea,
   updateTaskIdea,
 } from '../store/ideas';
+import { getProject } from '../store/projects';
 import type { TaskIdea } from '../store/types';
 import { BoardLane } from './board/BoardLane';
 import { boardNow } from './board/task-state';
@@ -78,6 +79,7 @@ function IdeaEditor(props: { idea: TaskIdea; onDone: (refocus: boolean) => void 
 function IdeaCard(props: { idea: TaskIdea }) {
   const [editing, setEditing] = createSignal(false);
   let title: HTMLButtonElement | undefined;
+  const project = () => (props.idea.projectId ? getProject(props.idea.projectId)?.name : undefined);
   // True from a click that opened the editor until a fresh click inside it, so
   // a double-click on the card starts the task, while one in the field still
   // selects a word.
@@ -103,7 +105,8 @@ function IdeaCard(props: { idea: TaskIdea }) {
             ref={title}
             type="button"
             class="task-board-title"
-            title={`${props.idea.text}\n\nClick to edit, double-click to start a task`}
+            // The title's click area covers the card, so this names the project the label may cut.
+            title={`${[props.idea.text, project()].filter(Boolean).join('\n')}\n\nClick to edit, double-click to start a task`}
             aria-label={`Edit idea: ${props.idea.text}`}
             onClick={(e) => {
               openedByClick = e.detail > 0;
@@ -128,9 +131,7 @@ function IdeaCard(props: { idea: TaskIdea }) {
       </Show>
       <p class="task-board-meta">
         <BoardProjectLabel projectId={props.idea.projectId} />
-        <span class="task-board-age" title="Noted">
-          {formatRelativeAge(props.idea.createdAt, boardNow())}
-        </span>
+        <span class="task-board-age">{formatRelativeAge(props.idea.createdAt, boardNow())}</span>
       </p>
       <div class="task-board-idea-actions">
         <button

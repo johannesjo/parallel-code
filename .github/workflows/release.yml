@@ -15,6 +15,8 @@ jobs:
       release_id: ${{ steps.create.outputs.id }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
 
       - name: Create draft release
         id: create
@@ -28,6 +30,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -46,11 +50,25 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: npm
+
+      # Install before the signing certificate and notarization key below reach
+      # the runner, so no dependency's install script runs while they are there.
+      # A step that runs dependency code without needing them belongs up here too.
+      - run: npm ci
+
+      # npm installs only the runner's own voice engine binary; the universal
+      # app needs the Intel one too.
+      - name: Add both Mac voice engine binaries
+        run: |
+          v=$(node -p "require('./package.json').dependencies['sherpa-onnx-node']")
+          npm install --no-save --force --ignore-scripts "sherpa-onnx-darwin-x64@$v" "sherpa-onnx-darwin-arm64@$v"
 
       - name: Import code signing certificate
         env:
@@ -82,8 +100,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/private_keys"
           echo -n "$APPLE_API_KEY_B64" | base64 --decode > "$RUNNER_TEMP/private_keys/AuthKey.p8"
 
-      - run: npm ci
-
       - name: Build, sign, and publish
         env:
           NODE_OPTIONS: '--max-old-space-size=4096'
@@ -92,6 +108,22 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run build -- --universal --publish always
+
+      # Electron 44 and later do not start on macOS 12. electron-updater skips
+      # an update whose minimumSystemVersion is above os.release() (the Darwin
+      # version: 22 is macOS 13), so macOS 12 stays on the last Electron 42
+      # release. electron-builder does not write the field, so add it here.
+      - name: Require macOS 13 in the update feed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          feed=release/latest-mac.yml
+          if grep -q '^minimumSystemVersion:' "$feed"; then
+            echo "::error::$feed already sets minimumSystemVersion; check its value and drop this step"
+            exit 1
+          fi
+          printf 'minimumSystemVersion: 22.0.0\n' >> "$feed"
+          gh release upload "$GITHUB_REF_NAME" "$feed" --clobber
 
       - name: Cleanup signing artifacts
         if: always()
@@ -114,6 +146,8 @@ jobs:
         run: git config --global core.autocrlf false
 
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -127,7 +161,10 @@ jobs:
 
       - run: npm ci
 
+      # Keeps the runAsNode fuse on (electronFuses in package.json turns it off):
+      # node-pty's ConPTY kill() lists a closed terminal's processes with
+      # child_process.fork(), which needs it.
       - name: Build and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npm run build -- --publish always
+        run: npm run build -- --publish always --config.electronFuses.runAsNode

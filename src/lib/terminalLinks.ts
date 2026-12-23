@@ -1,3 +1,7 @@
+import { joinedLineAt, type JoinedLine, type TerminalBuffer } from './terminalLinkRows';
+import type { PrintWidths } from './terminalPrintWidths';
+import { findThreadMentions, type ThreadRef } from './thread-mentions';
+
 export interface TerminalLinkMouseEvent {
   ctrlKey: boolean;
   metaKey: boolean;
@@ -37,49 +41,41 @@ export function createTerminalHttpLinkHandler(options: TerminalLinkHandlerOption
   };
 }
 
-// --- File-path link detection (wrapping-aware) ---------------------------------
-//
-// xterm stores a soft-wrapped line as several buffer rows, with `isWrapped` set on
-// each continuation row. A link provider that only looks at a single row therefore
-// misses any path that wraps — only the first-row fragment is clickable. These
-// helpers reconstruct the whole logical line (joining wrapped rows) and map string
-// offsets back to buffer coordinates, mirroring xterm's own WebLinksAddon so a
-// wrapped path resolves to one link whose range spans the rows it occupies.
-
-/** Minimal structural view of the xterm buffer API these helpers need. */
-export interface TerminalBufferCell {
-  getChars(): string;
-  getWidth(): number;
-}
-export interface TerminalBufferLine {
-  readonly length: number;
-  readonly isWrapped: boolean;
-  translateToString(trimRight?: boolean): string;
-  getCell(x: number, cell?: TerminalBufferCell): TerminalBufferCell | undefined;
-}
-export interface TerminalBuffer {
-  getLine(y: number): TerminalBufferLine | undefined;
-  getNullCell(): TerminalBufferCell;
-}
+// --- Link detection ------------------------------------------------------------
 
 export interface PathMatch {
   index: number;
   text: string;
 }
 
-export interface TerminalPathLink {
+export interface TerminalLinkRange {
+  start: { x: number; y: number };
+  end: { x: number; y: number };
+}
+
+export interface TerminalLink {
   text: string;
-  /** A file name with no folder, which links only once the caller finds the file. */
-  bare?: true;
-  range: { start: { x: number; y: number }; end: { x: number; y: number } };
+  /** `bare`: a file name with no folder, which links only once the caller finds the file. */
+  kind: 'url' | 'path' | 'bare';
+  /** 1-based buffer cells, end inclusive. */
+  range: TerminalLinkRange;
+  /**
+   * Set on a path joined across a row an agent broke, which could instead be two
+   * tokens printed one under the other. Link it only if the file exists, else
+   * link these: what the rows match on their own.
+   */
+  fallback?: TerminalLink[];
 }
 
 // Match file paths: absolute, ~/ home-relative, ./ or ../ relative, and bare
 // relative with a slash. Supports @scoped packages and line:col suffixes like foo.ts:42:10.
 // A file:// prefix belongs to the link; without it the match would start at the
 // slashes and leave "file:" unclickable.
+// A bare relative path is tried only where a word starts, not after a letter,
+// digit, @ or dot (even across / and -), or right after a :line suffix. Tried at
+// every letter, it rescanned a long word from each one: seconds for one line.
 const PATH_REGEX =
-  /(?:(?:file:\/\/(?=\/))?~?\/[\w@./-]+|\.{1,2}\/[\w@./-]+|[\w@.][\w@./-]*\/[\w@./-]+)(?::\d+(?::\d+)?)?/g;
+  /(?:(?:file:\/\/(?=\/))?~?\/[\w@./-]+|\.{1,2}\/[\w@./-]+|(?=[\w@.])(?:(?<![\w@.][/-]*)|(?!\d)(?<=:\d+)|(?<=:\d+[/-]+))[\w@.][\w@./-]*\/[\w@./-]+)(?::\d+(?::\d+)?)?/g;
 
 /** Find file-path matches within a single (already-joined) line of text. */
 export function matchTerminalPaths(line: string): PathMatch[] {
@@ -87,11 +83,15 @@ export function matchTerminalPaths(line: string): PathMatch[] {
   PATH_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = PATH_REGEX.exec(line)) !== null) {
-    // Strip trailing punctuation that's not part of the path.
-    const text = match[0].replace(/[.,;:!?)]+$/, '');
+    // Strip trailing punctuation that's not part of the path, trying only where a
+    // run of it starts so that a long run of dots stays linear.
+    const text = match[0].replace(/(?<![.,;:!?)])[.,;:!?)]+$/, '');
     if (!text) continue;
     // Must contain a dot (file extension) to avoid matching plain directories.
     if (!text.includes('.')) continue;
+    // Windows reads `//host/share` as a network path: checking or opening one, as
+    // hovering a link joined across rows does, sends the user's credentials there.
+    if (terminalLinkFilePath(text).startsWith('//')) continue;
     matches.push({ index: match.index, text });
   }
   return matches;
@@ -118,124 +118,184 @@ export function terminalLinkLine(text: string): number | undefined {
   return line ? Number(line) || undefined : undefined;
 }
 
-// Cap how far we scan across wrapped rows, matching xterm's own guard.
-const MAX_WRAP_SCAN = 2048;
+// xterm's WebLinksAddon pattern: a URL ends before quotes, brackets and
+// trailing punctuation.
+const URL_REGEX = /(https?|HTTPS?):[/]{2}[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/g;
+
+function matchUrls(line: string): PathMatch[] {
+  return [...line.matchAll(URL_REGEX)]
+    .filter((m) => normalizeHttpUrl(m[0]))
+    .map((m) => ({ index: m.index, text: m[0] }));
+}
+
+interface LineMatch extends PathMatch {
+  kind: TerminalLink['kind'];
+}
+
+/** URLs, then paths and bare names outside them: `//host/a.ts` belongs to its URL. */
+function matchLinks(text: string): LineMatch[] {
+  const urls = matchUrls(text);
+  const outsideUrls = (m: PathMatch) =>
+    !urls.some((u) => m.index < u.index + u.text.length && u.index < m.index + m.text.length);
+  return [
+    ...urls.map((m) => ({ ...m, kind: 'url' as const })),
+    ...matchTerminalPaths(text)
+      .filter(outsideUrls)
+      .map((m) => ({ ...m, kind: 'path' as const })),
+    ...matchBareFileNames(text)
+      .filter(outsideUrls)
+      .map((m) => ({ ...m, kind: 'bare' as const })),
+  ];
+}
+
+/** URLs and file paths in one line of text, in order; bare names need a lookup, so they're left out. */
+export function matchLinkTargets(line: string): (PathMatch & { kind: 'url' | 'path' })[] {
+  return matchLinks(line)
+    .flatMap((m) => (m.kind === 'bare' ? [] : [{ ...m, kind: m.kind }]))
+    .sort((a, b) => a.index - b.index);
+}
+
+interface FoundLink {
+  link: TerminalLink;
+  /** Whether the link runs across a row an agent broke onto. */
+  crossesHardBreak: boolean;
+}
+
+function linksIn(line: JoinedLine): FoundLink[] {
+  return matchLinks(line.text).map(({ index, text, kind }) => {
+    const range = rangeIn(line, index, text.length);
+    const crossesHardBreak = line.hardBreaks.some((b) => b > index && b < index + text.length);
+    return { link: { text, kind, range }, crossesHardBreak };
+  });
+}
+
+/** The buffer cells `length` units of `line.text` from `index` occupy. */
+function rangeIn(line: JoinedLine, index: number, length: number): TerminalLinkRange {
+  const first = line.cells[index];
+  const last = line.cells[index + length - 1];
+  return {
+    start: { x: first.start + 1, y: first.row + 1 },
+    end: { x: last.end, y: last.row + 1 },
+  };
+}
+
+/** A mention of one of the agent's threads, which opens that task. */
+export interface ThreadLink {
+  text: string;
+  taskId: string;
+  range: TerminalLinkRange;
+}
 
 /**
- * Reconstruct the logical line that visual row `row` belongs to by walking back
- * over wrapped continuation rows and forward over the rest. Returns each row's
- * string and the buffer index of the logical line's first row. Ported from
- * xterm's LinkComputer._getWindowedLineStrings.
+ * Mentions of `threads` around buffer row `row` (0-based), across rows xterm
+ * wrapped. Leaves out any that overlap `others`, the row's URL and path links,
+ * so one click never means two things.
  */
-function windowedLineStrings(
+export function computeThreadLinks(
   buffer: TerminalBuffer,
   row: number,
-): { strings: string[]; startRow: number } {
-  const strings: string[] = [];
-  let startRow = row;
-  const first = buffer.getLine(row);
-  if (!first) return { strings, startRow };
-  const current = first.translateToString(true);
+  threads: readonly ThreadRef[],
+  others: readonly { range: TerminalLinkRange }[] = [],
+): ThreadLink[] {
+  if (!threads.length) return [];
+  // shortcut: `others` still holds path candidates a later lookup rejects, so a
+  // name containing a path-like part ("update docs/readme") never links; filtering
+  // after the lookups would link it.
+  // shortcut: rows join only where one token crosses them, so a name wrapped at
+  // a space links on neither row; joining whole wrapped lines would link it.
+  const line = joinedLineAt(buffer, row, false);
+  return findThreadMentions(line.text, threads)
+    .map(({ index, length, taskId }) => ({
+      text: line.text.slice(index, index + length),
+      taskId,
+      range: rangeIn(line, index, length),
+    }))
+    .filter((link) => !others.some((other) => overlaps(other.range, link.range)));
+}
 
-  // Walk backward to the logical start (a leading space means this row didn't
-  // continue a token, so there's nothing to join backward).
-  if (first.isWrapped && current[0] !== ' ') {
-    let scanned = 0;
-    let r = row;
-    for (;;) {
-      const prev = buffer.getLine(--r);
-      if (!prev || scanned >= MAX_WRAP_SCAN) break;
-      const s = prev.translateToString(true);
-      scanned += s.length;
-      strings.push(s);
-      startRow = r;
-      if (!prev.isWrapped || s.indexOf(' ') !== -1) break;
-    }
-    strings.reverse();
-  }
-
-  strings.push(current);
-
-  // Walk forward over the continuation rows of this logical line.
-  let scanned = 0;
-  let r = row;
-  for (;;) {
-    const next = buffer.getLine(++r);
-    if (!next || !next.isWrapped || scanned >= MAX_WRAP_SCAN) break;
-    const s = next.translateToString(true);
-    scanned += s.length;
-    strings.push(s);
-    if (s.indexOf(' ') !== -1) break;
-  }
-
-  return { strings, startRow };
+function overlaps(a: TerminalLinkRange, b: TerminalLinkRange): boolean {
+  const atOrBefore = (p: TerminalLinkRange['start'], q: TerminalLinkRange['start']) =>
+    p.y < q.y || (p.y === q.y && p.x <= q.x);
+  return atOrBefore(a.start, b.end) && atOrBefore(b.start, a.end);
 }
 
 /**
- * Map a string offset within the reconstructed line to a buffer `[row, col]`,
- * accounting for wide (2-cell) characters and the empty cell left when a wide
- * char wraps to the next row. Ported from xterm's LinkComputer._mapStrIdx.
+ * Clickable URLs and file paths around buffer row `row` (0-based). A link may
+ * span rows, whether xterm wrapped them or an agent broke the token itself, so
+ * it is clickable across every row it occupies. `widths` tells where an agent
+ * broke rows, which may have been at a width from before a resize.
  */
-function mapStrIdx(
+export function computeTerminalLinks(
   buffer: TerminalBuffer,
-  startRow: number,
-  startCol: number,
-  count: number,
-): [number, number] {
-  const nullCell = buffer.getNullCell();
-  let row = startRow;
-  let col = startCol;
-  let remaining = count;
-  while (remaining > 0) {
-    const line = buffer.getLine(row);
-    if (!line) return [-1, -1];
-    for (let a = col; a < line.length; a++) {
-      const cell = line.getCell(a, nullCell);
-      if (!cell) break;
-      const chars = cell.getChars();
-      if (cell.getWidth()) {
-        remaining -= chars.length || 1;
-        // A wide char that couldn't fit at the row edge leaves this last cell
-        // empty and wraps to the next row; skip the phantom cell.
-        if (a === line.length - 1 && chars === '') {
-          const next = buffer.getLine(row + 1);
-          if (next?.isWrapped) {
-            const nextCell = next.getCell(0, nullCell);
-            if (nextCell?.getWidth() === 2) remaining += 1;
-          }
-        }
-      }
-      if (remaining < 0) return [row, a];
-    }
-    row++;
-    col = 0;
-  }
-  return [row, col];
+  row: number,
+  widths: PrintWidths,
+): TerminalLink[] {
+  const found = linksIn(joinedLineAt(buffer, row, widths));
+  // A URL can't be checked, so a joined one links as is.
+  // shortcut: a URL that exactly fills an agent's wrap width still joins the
+  // first word of an indented row below it; knowing which agent runs would
+  // narrow the widths to its own.
+  const unsure = ({ link, crossesHardBreak }: FoundLink) => crossesHardBreak && link.kind !== 'url';
+  if (!found.some(unsure)) return found.map(({ link }) => link);
+  const apart = linksIn(joinedLineAt(buffer, row, false)).map(({ link }) => link);
+  return found.map((f) =>
+    unsure(f)
+      ? { ...f.link, fallback: apart.filter((other) => overlaps(other.range, f.link.range)) }
+      : f.link,
+  );
+}
+
+/** How the caller finds the files links point at. */
+export interface TerminalLinkLookups {
+  /** The absolute path a matched path points at. */
+  resolvePath(text: string): string;
+  findBareFile(name: string): Promise<string | undefined>;
+  pathExists(path: string): Promise<boolean>;
+}
+
+/** A link with what it opens: its URL, or the file's path. */
+export interface TerminalLinkTarget {
+  link: TerminalLink;
+  target: string;
+}
+
+/** What the links open when none needs a file looked up first, else undefined. */
+export function knownTerminalLinkTargets(
+  links: TerminalLink[],
+  resolvePath: (text: string) => string,
+): TerminalLinkTarget[] | undefined {
+  if (links.some((link) => link.kind === 'bare' || link.fallback)) return undefined;
+  return links.map((link) => ({
+    link,
+    target: link.kind === 'url' ? link.text : resolvePath(link.text),
+  }));
 }
 
 /**
- * Compute clickable file-path links for the logical line containing buffer row
- * `row` (0-based). Ranges use 1-based buffer coordinates and may span rows, so a
- * wrapped path is clickable across every row it occupies.
+ * What a link opens once its file is looked up. A bare name links only to a file
+ * that is found, never to a guess; a name or path joined across an agent's line
+ * break only if it exists, else the rows link on their own.
  */
-export function computeWrappedPathLinks(buffer: TerminalBuffer, row: number): TerminalPathLink[] {
-  const { strings, startRow } = windowedLineStrings(buffer, row);
-  if (strings.length === 0) return [];
-  const joined = strings.join('');
-  const links: TerminalPathLink[] = [];
-  const matches = [
-    ...matchTerminalPaths(joined).map((match) => ({ ...match, bare: false })),
-    ...matchBareFileNames(joined).map((match) => ({ ...match, bare: true })),
-  ];
-  for (const { index, text, bare } of matches) {
-    const [sr, sc] = mapStrIdx(buffer, startRow, 0, index);
-    const [er, ec] = mapStrIdx(buffer, sr, sc, text.length);
-    if (sr < 0 || sc < 0 || er < 0 || ec < 0) continue;
-    links.push({
-      text,
-      ...(bare ? { bare } : {}),
-      range: { start: { x: sc + 1, y: sr + 1 }, end: { x: ec, y: er + 1 } },
-    });
-  }
-  return links;
+export async function lookUpTerminalLink(
+  link: TerminalLink,
+  lookups: TerminalLinkLookups,
+): Promise<TerminalLinkTarget[]> {
+  const known = knownTerminalLinkTargets([link], lookups.resolvePath);
+  if (known) return known;
+  const target = await lookUpFile(link, lookups);
+  if (target) return [{ link, target }];
+  const found = await Promise.all(
+    (link.fallback ?? []).map((other) => lookUpTerminalLink(other, lookups)),
+  );
+  return found.flat();
+}
+
+/** The file a path or bare name points at, if it exists. */
+async function lookUpFile(
+  link: TerminalLink,
+  lookups: TerminalLinkLookups,
+): Promise<string | undefined> {
+  if (link.kind === 'bare') return lookups.findBareFile(terminalLinkFilePath(link.text));
+  const target = lookups.resolvePath(link.text);
+  return (await lookups.pathExists(target)) ? target : undefined;
 }

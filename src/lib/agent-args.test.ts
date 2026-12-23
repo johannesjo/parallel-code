@@ -66,6 +66,94 @@ describe('buildTaskAgentArgs with pane flags', () => {
       '--chrome',
     ]);
   });
+
+  it('lets a model typed for a Claude pane win by coming last', () => {
+    const def = {
+      ...claudeAgent,
+      args: ['--model', 'opus'],
+      resume_args: ['--continue', '--model', 'opus'],
+      extra_args: ['--model', 'sonnet'],
+    };
+    expect(modelInArgs(buildTaskAgentArgs(def, {}, false))).toBe('sonnet');
+    expect(modelInArgs(buildTaskAgentArgs(def, {}, true))).toBe('sonnet');
+  });
+
+  // Codex refuses to start with two model flags.
+  it('launches Codex with only the model typed for its pane', () => {
+    const def = {
+      ...codexAgent,
+      args: ['--model', 'gpt-own', '--search'],
+      resume_args: ['resume', '--last', '--model=gpt-own'],
+      extra_args: ['-m', 'gpt-typed'],
+    };
+    expect(buildTaskAgentArgs(def, {}, false)).toEqual(['--search', '-m', 'gpt-typed']);
+    expect(buildTaskAgentArgs(def, {}, true)).toEqual(['resume', '--last', '-m', 'gpt-typed']);
+    expect(buildTaskAgentArgs(def, {}, true, undefined, SESSION)).toEqual([
+      'resume',
+      SESSION,
+      '-m',
+      'gpt-typed',
+    ]);
+  });
+
+  it('continues a Codex chat in the terminal with only the model typed for its pane', () => {
+    const task = {
+      agentIds: ['primary'],
+      codexChatHandoff: { threadId: 'thread', model: 'gpt-chat', reasoningEffort: 'high' },
+    };
+    const def = { ...codexAgent, extra_args: ['--model', 'gpt-typed'] };
+    expect(buildTaskAgentArgs(def, task, true, 'primary')).toEqual([
+      'resume',
+      'thread',
+      '-c',
+      'model_reasoning_effort="high"',
+      '--model',
+      'gpt-typed',
+    ]);
+  });
+
+  it("keeps Codex's own model when only other flags were typed", () => {
+    const def = { ...codexAgent, args: ['--model', 'gpt-own'], extra_args: ['--search'] };
+    expect(buildTaskAgentArgs(def, {}, false)).toEqual(['--model', 'gpt-own', '--search']);
+  });
+});
+
+describe('buildTaskAgentArgs with extra folders', () => {
+  const SESSION = 'fb4f2bc6-62d9-4b29-a795-240caf2fc459';
+  const task = { extraFolders: ['/home/me/web', '/home/me/api'] };
+
+  it('gives Claude every folder on a fresh launch and on resume', () => {
+    expect(buildTaskAgentArgs(claudeAgent, task, false, undefined, SESSION)).toEqual([
+      '--session-id',
+      SESSION,
+      '--add-dir',
+      '/home/me/web',
+      '--add-dir',
+      '/home/me/api',
+    ]);
+    expect(buildTaskAgentArgs(claudeAgent, task, true, undefined, SESSION)).toEqual([
+      '--resume',
+      SESSION,
+      '--add-dir',
+      '/home/me/web',
+      '--add-dir',
+      '/home/me/api',
+    ]);
+  });
+
+  it('gives Codex every folder', () => {
+    expect(buildTaskAgentArgs(codexAgent, task, false)).toEqual([
+      '--add-dir',
+      '/home/me/web',
+      '--add-dir',
+      '/home/me/api',
+    ]);
+  });
+
+  it('adds nothing for an agent without a known flag', () => {
+    const opencode = { ...claudeAgent, id: 'opencode', command: 'opencode' };
+    expect(buildTaskAgentArgs(opencode, task, false)).toEqual([]);
+  });
 });
 
 describe('buildTaskAgentArgs with a session id', () => {
@@ -605,6 +693,49 @@ describe('buildTaskAgentArgs — skip-permissions on a degraded definition', () 
   });
 });
 
+describe("buildTaskAgentArgs — a custom agent's own skip flag", () => {
+  const aider = {
+    id: 'custom-aider',
+    name: 'Aider',
+    description: '',
+    command: 'aider',
+    args: ['--yes-always', '--model', 'x'],
+    resume_args: ['--restore', '--yes-always'],
+    skip_permissions_args: ['--yes-always'],
+  };
+  const subTask = { coordinatedBy: 'coord-1', mcpConfigPath: undefined, mcpLaunchArgs: undefined };
+
+  // Editing the custom agent writes its args, flag included, to the sub-task's def again.
+  it('keeps it from a sub-task whose coordinator did not propagate it', () => {
+    const task = { ...subTask, skipPermissions: false };
+    expect(buildTaskAgentArgs(aider, task, false)).toEqual(['--model', 'x']);
+    expect(buildTaskAgentArgs(aider, task, true)).toEqual(['--restore']);
+  });
+
+  it("keeps a flag the user typed into a sub-task's pane", () => {
+    const def = { ...aider, extra_args: ['--yes-always'] };
+    expect(buildTaskAgentArgs(def, { ...subTask, skipPermissions: false }, true)).toEqual([
+      '--restore',
+      '--yes-always',
+    ]);
+  });
+
+  it('passes it once to a sub-task that skips permissions', () => {
+    const task = { ...subTask, skipPermissions: true };
+    expect(buildTaskAgentArgs(aider, task, false)).toEqual(aider.args);
+    expect(buildTaskAgentArgs(aider, task, true)).toEqual(aider.resume_args);
+    expect(buildTaskAgentArgs({ ...aider, resume_args: ['--restore'] }, task, true)).toEqual([
+      '--restore',
+      '--yes-always',
+    ]);
+  });
+
+  it("leaves a top-level task's configured flag alone", () => {
+    const task = { ...subTask, coordinatedBy: undefined, skipPermissions: false };
+    expect(buildTaskAgentArgs(aider, task, true)).toEqual(aider.resume_args);
+  });
+});
+
 it('resumes the handed-off Codex session with its selected model and reasoning', () => {
   const agent = {
     id: 'codex',
@@ -649,10 +780,16 @@ describe('the model and level a launch sets itself', () => {
 
 describe('buildTaskAgentArgs for a teleported web session', () => {
   const TELEPORT = 'session_011CUabcXYZ';
-  const task = { teleportSessionId: TELEPORT, agentIds: ['a1'] };
+  const task = { teleport: { sessionId: TELEPORT }, agentIds: ['a1'] };
 
   it('teleports the first launch of the first pane', () => {
     expect(buildTaskAgentArgs(claudeAgent, task, false, 'a1')).toEqual(['--teleport', TELEPORT]);
+  });
+
+  it("opens the CLI's session picker when no session was named", () => {
+    expect(buildTaskAgentArgs(claudeAgent, { ...task, teleport: {} }, false, 'a1')).toEqual([
+      '--teleport',
+    ]);
   });
 
   it('keeps permissions flags alongside the teleport', () => {

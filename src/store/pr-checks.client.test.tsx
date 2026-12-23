@@ -98,6 +98,26 @@ it('stops watching additional PRs once the task leaves its worktree', async () =
   expect(getTaskExtraPrs('task-1')).toEqual([]);
 });
 
+// Without commits of its own a task sits at its base's tip, which may be pushed with a PR.
+it('names the branch the task is based on without a printed PR link', async () => {
+  vi.mocked(invoke).mockResolvedValue({ url: null });
+  setStore(
+    'tasks',
+    reconcile({ 'task-1': task({ prUrl: undefined, baseBranch: 'origin/release' }) }),
+  );
+  createRoot((d) => {
+    dispose = d;
+    startPrChecksSubscription();
+  });
+  await flushPromises();
+
+  expect(invoke).toHaveBeenLastCalledWith(IPC.DetectPrForBranch, {
+    worktreePath: '/repo/.worktrees/task-1',
+    branchName: 'task/task-1',
+    baseBranch: 'origin/release',
+  });
+});
+
 it('probes the branch again as soon as an agent turn ends', async () => {
   vi.mocked(invoke).mockResolvedValue({ url: null });
   setStore('tasks', reconcile({ 'task-1': task({ prUrl: undefined }) }));

@@ -47,6 +47,14 @@ describe('escapePath', () => {
     expect(escapePath('')).toBe('""');
   });
 
+  it('quotes a Windows path instead of escaping its separators', () => {
+    expect(escapePath('C:\\Users\\me\\shot.png', 'win32')).toBe('C:\\Users\\me\\shot.png');
+    expect(escapePath('C:\\Users\\me\\My Shots\\a&b (1).png', 'win32')).toBe(
+      '"C:\\Users\\me\\My Shots\\a&b (1).png"',
+    );
+    expect(escapePath('', 'win32')).toBe('""');
+  });
+
   it('chains escapes for paths with multiple metacharacters', () => {
     expect(escapePath(`/tmp/it's "weird" & cool.png`)).toBe(
       `/tmp/it\\'s\\ \\"weird\\"\\ \\&\\ cool.png`,

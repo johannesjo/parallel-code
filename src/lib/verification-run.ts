@@ -8,8 +8,14 @@ export function isFailedRunStatus(status: string): boolean {
   return FAILED_STATUSES.has(status);
 }
 
+/** Whether a run in flight still waits for a free slot, so its command has not started. */
+export function isQueuedRun(run: VerificationRun | undefined): boolean {
+  return run?.status === 'running' && run.queued === true;
+}
+
 export type VerificationSummaryKind =
   | 'none'
+  | 'queued'
   | 'running'
   | 'passed'
   | 'stale'
@@ -72,6 +78,12 @@ export function summarizeVerificationRun(
   const olderCommit = stale ? ' at an older commit' : '';
   switch (run.status) {
     case 'running':
+      if (isQueuedRun(run))
+        return {
+          kind: 'queued',
+          label: 'Queued',
+          detail: `\`${run.command}\` waits for other checks to finish.`,
+        };
       return { kind: 'running', label: 'Running', detail: `Running \`${run.command}\`…` };
     case 'passed':
       if (stale) {
@@ -110,7 +122,13 @@ export function summarizeVerificationRun(
 /** Solid's setStore merges objects, so an optional key missing from a new run
  *  would keep the previous run's value. Spelling it out makes the merge drop it. */
 export function asStoreVerificationRun(run: VerificationRun): VerificationRun {
-  return { message: undefined, headShaAfter: undefined, dirtyAfter: undefined, ...run };
+  return {
+    message: undefined,
+    headShaAfter: undefined,
+    dirtyAfter: undefined,
+    queued: undefined,
+    ...run,
+  };
 }
 
 /** The last pass worth pointing at: same command, a different commit. */

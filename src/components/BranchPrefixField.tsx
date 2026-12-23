@@ -18,7 +18,7 @@ export function BranchPrefixField(props: BranchPrefixFieldProps) {
     >
       <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
         <label style={{ 'font-size': '12px', color: theme.fgSubtle, 'white-space': 'nowrap' }}>
-          Branch prefix
+          Branch name
         </label>
         <input
           class="input-field"
@@ -26,6 +26,7 @@ export function BranchPrefixField(props: BranchPrefixFieldProps) {
           value={props.branchPrefix}
           onInput={(e) => props.onPrefixChange(e.currentTarget.value)}
           placeholder="task"
+          title="A prefix like task, or a pattern with {name}, {date} and {id}"
           style={{
             background: theme.bgInput,
             border: `1px solid ${props.error ? theme.error : theme.border}`,
@@ -35,7 +36,9 @@ export function BranchPrefixField(props: BranchPrefixFieldProps) {
             'font-size': '13px',
             'font-family': "'JetBrains Mono', monospace",
             outline: 'none',
-            width: '120px',
+            // Fits a pattern such as session/jdoe/{date}-{name}.
+            flex: '0 1 240px',
+            'min-width': '0',
           }}
         />
       </div>

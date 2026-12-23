@@ -44,10 +44,12 @@ export function openKanban(projectId: string | null): void {
   batch(() => {
     if (projectId) {
       setStore('githubIssuesProjectId', null);
+      setStore('libraryProjectId', null);
       setStore('boardView', true);
-      setTaskProjectFilter(projectId);
     }
+    // Before the filter, which keeps the task open beside the plan it now belongs to.
     setStore('kanbanProjectId', projectId);
+    if (projectId) setTaskProjectFilter(projectId);
   });
 }
 
@@ -138,6 +140,14 @@ export function startKanbanCardTask(
   // The draft opens beside the plan, which stays.
   toggleNewTaskPanel(true);
   return true;
+}
+
+/** Whether the project's board has a card with this title, outside the archive. */
+export async function hasKanbanCard(projectId: string, title: string): Promise<boolean> {
+  const projectRoot = getProjectPath(projectId);
+  if (!projectRoot) return false;
+  const current = await readKanbanFile(projectRoot);
+  return current !== null && findCard(parseKanban(current), { title }) !== null;
 }
 
 /**

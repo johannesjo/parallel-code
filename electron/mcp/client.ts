@@ -5,8 +5,16 @@ import type { MindMapDocument, MindMapUpdate } from '../shared/mindmap.js';
 import type { CanvasRequest } from '../shared/canvas-view.js';
 import type { AgentTourPayload } from '../shared/agent-tour.js';
 import type { ConfidencePayload } from '../shared/task-confidence.js';
+import type { CardPublishRequest } from '../shared/card-publish.js';
+import type { CardConfigChange } from '../shared/card-config.js';
 import type { PrDraft } from '../shared/pr-draft.js';
 import type { GitHubCustomList } from '../shared/github-list.js';
+import type { TaskSuggestionRequest, TaskSuggestionResult } from '../shared/task-suggestion.js';
+import type { VisualizationOffer, VisualizationOfferResult } from '../shared/visualization.js';
+import type { FinishRequestInput, FinishRequestResult } from '../shared/finish-request.js';
+import type { DecisionFlagInput } from '../shared/project-chat-decision.js';
+import type { ScheduleProposalInput, ScheduleProposalResult } from '../shared/schedule-proposal.js';
+import type { AgentMemoryEntry, MemoryProposalInput } from '../shared/memory.js';
 import type { ReasoningDocument } from '../shared/reasoning.js';
 import type { ReasoningUpdate } from '../shared/reasoning-state.js';
 import { randomUUID } from 'crypto';
@@ -220,6 +228,25 @@ export class MCPClient {
     return this.taskOwnerRequest('POST', `/api/confidence/${encodeURIComponent(taskId)}`, payload);
   }
 
+  async listCards(taskId: string): Promise<unknown> {
+    return this.taskOwnerRequest('GET', `/api/cards/${encodeURIComponent(taskId)}`);
+  }
+
+  async publishCard(
+    taskId: string,
+    request: CardPublishRequest,
+  ): Promise<{ ok: true; card: string }> {
+    return this.taskOwnerRequest('POST', `/api/cards/${encodeURIComponent(taskId)}`, request);
+  }
+
+  async readCardConfig(taskId: string): Promise<unknown> {
+    return this.taskOwnerRequest('GET', `/api/card-config/${encodeURIComponent(taskId)}`);
+  }
+
+  async changeCardConfig(taskId: string, change: CardConfigChange): Promise<unknown> {
+    return this.taskOwnerRequest('POST', `/api/card-config/${encodeURIComponent(taskId)}`, change);
+  }
+
   async publishPrDraft(taskId: string, draft: PrDraft): Promise<{ ok: true; title: string }> {
     return this.taskOwnerRequest('POST', `/api/pr-drafts/${encodeURIComponent(taskId)}`, draft);
   }
@@ -230,11 +257,96 @@ export class MCPClient {
     });
   }
 
+  async changeTaskSuggestions(
+    taskId: string,
+    request: TaskSuggestionRequest,
+  ): Promise<TaskSuggestionResult> {
+    return this.taskOwnerRequest(
+      'POST',
+      `/api/task-suggestions/${encodeURIComponent(taskId)}`,
+      request,
+    );
+  }
+
+  async offerVisualization(
+    taskId: string,
+    offer: VisualizationOffer,
+  ): Promise<VisualizationOfferResult> {
+    return this.taskOwnerRequest(
+      'POST',
+      `/api/visualizations/${encodeURIComponent(taskId)}`,
+      offer,
+    );
+  }
+
+  /** Start, read or cancel a consult; the server ties it to this session's own agent. */
+  async consult(taskId: string, body: Record<string, unknown>): Promise<unknown> {
+    return this.taskOwnerRequest('POST', `/api/consults/${encodeURIComponent(taskId)}`, body);
+  }
+
+  async requestFinish(taskId: string, input: FinishRequestInput): Promise<FinishRequestResult> {
+    return this.taskOwnerRequest(
+      'POST',
+      `/api/finish-requests/${encodeURIComponent(taskId)}`,
+      input,
+    );
+  }
+
+  async proposeSchedule(
+    taskId: string,
+    input: ScheduleProposalInput,
+  ): Promise<ScheduleProposalResult> {
+    return this.taskOwnerRequest(
+      'POST',
+      `/api/schedule-proposals/${encodeURIComponent(taskId)}`,
+      input,
+    );
+  }
+
+  async flagDecision(
+    taskId: string,
+    input: DecisionFlagInput,
+  ): Promise<{ ok: true; message: string }> {
+    return this.taskOwnerRequest(
+      'POST',
+      `/api/decision-flags/${encodeURIComponent(taskId)}`,
+      input,
+    );
+  }
+
   async publishGitHubList(
     taskId: string,
     list: GitHubCustomList,
   ): Promise<{ ok: true; name: string }> {
     return this.taskOwnerRequest('POST', `/api/github-lists/${encodeURIComponent(taskId)}`, list);
+  }
+
+  async readMemory(taskId: string): Promise<{ entries: AgentMemoryEntry[] }> {
+    const result = await this.taskOwnerRequest<{ entries?: unknown }>(
+      'GET',
+      `/api/memory/${encodeURIComponent(taskId)}`,
+    );
+    if (!Array.isArray(result?.entries)) throw new Error('The app sent no memory entries.');
+    return { entries: result.entries as AgentMemoryEntry[] };
+  }
+
+  async proposeMemory(taskId: string, input: MemoryProposalInput): Promise<unknown> {
+    return this.taskOwnerRequest('POST', `/api/memory/${encodeURIComponent(taskId)}`, input);
+  }
+
+  // POST although both only read: the query and the id travel in the body, as JSON.
+  async searchLibrary(taskId: string, input: { query: string; limit: number }): Promise<unknown> {
+    return this.taskOwnerRequest('POST', `/api/library/${encodeURIComponent(taskId)}`, {
+      action: 'search',
+      ...input,
+    });
+  }
+
+  async readLibrary(taskId: string, id: string): Promise<unknown> {
+    return this.taskOwnerRequest('POST', `/api/library/${encodeURIComponent(taskId)}`, {
+      action: 'read',
+      id,
+    });
   }
 
   async signalDone(taskId: string, input: SignalDoneInput): Promise<SignalDoneResult> {

@@ -1,17 +1,24 @@
-import { Show, createSignal, createEffect, createUniqueId, on } from 'solid-js';
+import { For, Show, createSignal, createEffect, createUniqueId, on } from 'solid-js';
 import type { JSX } from 'solid-js';
 import { Dialog } from './Dialog';
 import { DialogCloseButton } from './DialogCloseButton';
-import { DialogTabs, dialogTabId, dialogTabPanelId, type DialogTab } from './DialogTabs';
+import { DialogTabs, dialogTabId, dialogTabPanelId } from './DialogTabs';
 import { getAvailableTerminalFonts, fetchAvailableTerminalFonts } from '../lib/fonts';
 import { theme } from '../lib/theme';
-import { store, setTaskContext, setDocumentWorkspacesEnabled } from '../store/store';
+import { store, clearSettingsTabRequest } from '../store/store';
 import { mod } from '../lib/platform';
-import { SettingsCheckboxRow, SettingsSection, type SettingsTab } from './settings/settings-ui';
+import type { SettingsTab } from '../store/types';
 import { GeneralSettings } from './settings/GeneralSettings';
 import { AppearanceSettings } from './settings/AppearanceSettings';
+import { TerminalChatSettings } from './settings/TerminalChatSettings';
 import { AgentSettings } from './settings/AgentSettings';
-import { AiAssistSettings } from './settings/AiAssistSettings';
+import { OrchestrationSettings } from './settings/OrchestrationSettings';
+import { TaskSettings } from './settings/TaskSettings';
+import { CardsSettings } from './settings/CardsSettings';
+import { QuestionSettings } from './settings/QuestionSettings';
+import { IntegrationSettings } from './settings/IntegrationSettings';
+import { ExperimentalSettings } from './settings/ExperimentalSettings';
+import './settings/settings.css';
 
 interface SettingsDialogProps {
   open: boolean;
@@ -23,39 +30,35 @@ function ensureSelectedFont(available: string[]): string[] {
   return [store.terminalFont, ...available];
 }
 
-const SETTINGS_TABS: DialogTab<SettingsTab>[] = [
-  { id: 'general', label: 'General' },
-  { id: 'appearance', label: 'Appearance' },
-  { id: 'agents', label: 'Agents' },
-  { id: 'ai', label: 'AI assist' },
-  { id: 'experimental', label: 'Experimental' },
-];
-
-function SettingsTabPanel(props: { tab: SettingsTab; children: JSX.Element }) {
-  return (
-    <div
-      id={dialogTabPanelId('settings', props.tab)}
-      role="tabpanel"
-      aria-labelledby={dialogTabId('settings', props.tab)}
-      data-dialog-scroll
-      style={{
-        'min-height': '0',
-        'overflow-y': 'auto',
-        padding: '4px',
-        display: 'flex',
-        'flex-direction': 'column',
-        gap: '18px',
-      }}
-    >
-      {props.children}
-    </div>
-  );
-}
-
 export function SettingsDialog(props: SettingsDialogProps) {
   const titleId = createUniqueId();
   const [fonts, setFonts] = createSignal<string[]>(ensureSelectedFont(getAvailableTerminalFonts()));
   const [activeTab, setActiveTab] = createSignal<SettingsTab>('general');
+
+  /** The app first, then agents, what happens to a task, and what is around it. */
+  const pages: { id: SettingsTab; label: string; content: () => JSX.Element }[] = [
+    { id: 'general', label: 'General', content: () => <GeneralSettings /> },
+    { id: 'appearance', label: 'Appearance', content: () => <AppearanceSettings /> },
+    {
+      id: 'terminal',
+      label: 'Terminal and chat',
+      content: () => <TerminalChatSettings fonts={fonts()} />,
+    },
+    { id: 'agents', label: 'Agents', content: () => <AgentSettings /> },
+    { id: 'orchestration', label: 'Orchestration', content: () => <OrchestrationSettings /> },
+    { id: 'tasks', label: 'Tasks', content: () => <TaskSettings /> },
+    { id: 'cards', label: 'Cards', content: () => <CardsSettings /> },
+    { id: 'questions', label: 'Q&A and tours', content: () => <QuestionSettings /> },
+    { id: 'integrations', label: 'Integrations', content: () => <IntegrationSettings /> },
+    { id: 'experimental', label: 'Experimental', content: () => <ExperimentalSettings /> },
+  ];
+
+  createEffect(() => {
+    const tab = store.settingsTabRequest;
+    if (!tab) return;
+    setActiveTab(tab);
+    clearSettingsTabRequest();
+  });
 
   // Fetch system fonts when the dialog opens
   createEffect(
@@ -75,13 +78,16 @@ export function SettingsDialog(props: SettingsDialogProps) {
     <Dialog
       open={props.open}
       onClose={props.onClose}
-      width="640px"
+      width="860px"
       zIndex={1100}
       labelledBy={titleId}
+      // Fixed height: switching pages must not resize the dialog under the pointer.
       panelStyle={{
         'max-width': 'calc(100vw - 32px)',
+        height: 'min(720px, calc(100vh - 32px))',
+        'max-height': 'calc(100vh - 32px)',
         padding: '24px',
-        gap: '18px',
+        gap: '16px',
         overflow: 'hidden',
       }}
     >
@@ -93,7 +99,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
           'justify-content': 'space-between',
         }}
       >
-        <div style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
+        <div style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}>
           <h2
             id={titleId}
             style={{
@@ -105,73 +111,49 @@ export function SettingsDialog(props: SettingsDialogProps) {
           >
             Settings
           </h2>
-          <span style={{ 'font-size': '13px', color: theme.fgSubtle }}>
-            Customize your workspace. Shortcut:{' '}
-            <kbd
-              style={{
-                background: theme.bgInput,
-                border: `1px solid ${theme.border}`,
-                'border-radius': 'var(--radius-xs)',
-                padding: '1px 6px',
-                'font-family': "'JetBrains Mono', monospace",
-                color: theme.fgMuted,
-              }}
-            >
-              {mod}+,
-            </kbd>
-          </span>
+          <kbd
+            title="Shortcut for Settings"
+            style={{
+              background: theme.bgInput,
+              border: `1px solid ${theme.border}`,
+              'border-radius': 'var(--radius-xs)',
+              padding: '1px 6px',
+              'font-family': "'JetBrains Mono', monospace",
+              'font-size': '12px',
+              color: theme.fgMuted,
+            }}
+          >
+            {mod}+,
+          </kbd>
         </div>
         <DialogCloseButton label="Close settings" onClick={() => props.onClose()} />
       </div>
 
-      <DialogTabs
-        tabs={SETTINGS_TABS}
-        active={activeTab()}
-        onChange={setActiveTab}
-        idPrefix="settings"
-        label="Settings tabs"
-      />
-
-      <Show when={activeTab() === 'general'}>
-        <SettingsTabPanel tab="general">
-          <GeneralSettings />
-        </SettingsTabPanel>
-      </Show>
-      <Show when={activeTab() === 'appearance'}>
-        <SettingsTabPanel tab="appearance">
-          <AppearanceSettings fonts={fonts()} />
-        </SettingsTabPanel>
-      </Show>
-      <Show when={activeTab() === 'agents'}>
-        <SettingsTabPanel tab="agents">
-          <AgentSettings />
-        </SettingsTabPanel>
-      </Show>
-      <Show when={activeTab() === 'ai'}>
-        <SettingsTabPanel tab="ai">
-          <AiAssistSettings />
-        </SettingsTabPanel>
-      </Show>
-      <Show when={activeTab() === 'experimental'}>
-        <SettingsTabPanel tab="experimental">
-          <SettingsSection title="Document workspaces">
-            <SettingsCheckboxRow
-              label="Document workspaces"
-              checked={store.documentWorkspacesEnabled}
-              onChange={setDocumentWorkspacesEnabled}
-              description="Add document projects: a folder with one Markdown document, set up for you if it is not a Git repository yet. Select a passage, send the same instruction to one or more agents running headlessly in isolated worktrees, compare the proposals side by side, and accept one as a single readable commit. Adds Documents as an Open as choice when adding a project."
-            />
-          </SettingsSection>
-          <SettingsSection title="Task context">
-            <SettingsCheckboxRow
-              label="Task context"
-              checked={store.taskContext}
-              onChange={setTaskContext}
-              description="Show the task's goal and the agent's plan in place of the brief under the task title: as a Context pane above Changed files when the task is wide, or as one line under the title that opens the full plan when it is narrow. Shows the prompt box whenever the agent waits on you."
-            />
-          </SettingsSection>
-        </SettingsTabPanel>
-      </Show>
+      <div class="settings-body">
+        <DialogTabs
+          tabs={pages}
+          active={activeTab()}
+          onChange={setActiveTab}
+          idPrefix="settings"
+          label="Settings pages"
+          orientation="vertical"
+        />
+        <For each={pages}>
+          {(page) => (
+            <Show when={activeTab() === page.id}>
+              <div
+                id={dialogTabPanelId('settings', page.id)}
+                class="settings-page"
+                role="tabpanel"
+                aria-labelledby={dialogTabId('settings', page.id)}
+                data-dialog-scroll
+              >
+                {page.content()}
+              </div>
+            </Show>
+          )}
+        </For>
+      </div>
     </Dialog>
   );
 }

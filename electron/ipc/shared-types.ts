@@ -65,6 +65,8 @@ export interface CoverageFileSummary {
 }
 
 export interface CoverageSummary {
+  /** Identifies a parsed report, including its checkout-relative source paths, for polling. */
+  revision?: string;
   format: 'istanbul-summary' | 'lcov';
   generatedAt: string;
   reportPath: string;
@@ -73,6 +75,8 @@ export interface CoverageSummary {
 }
 
 export interface WorktreeStatus {
+  /** Actual commits ahead of the requested base, including merges. Absent when unchecked or unreadable. */
+  has_commits_ahead?: boolean;
   has_committed_changes: boolean;
   has_uncommitted_changes: boolean;
   current_branch: string | null;
@@ -86,6 +90,11 @@ export interface WorktreeStatus {
    *  Absent from older senders and when unreadable. */
   lines_added?: number;
   lines_removed?: number;
+  /** The checked-out branch on origin as of the last fetch or push. Absent
+   *  without an origin, on a detached HEAD, and from older senders. */
+  remote?: RemoteBranchState;
+  /** With `remote: 'differs'`: commits only the branch has, and only origin has. */
+  remote_divergence?: RemoteDivergence;
 }
 
 export type VerificationRunStatus =
@@ -100,6 +109,9 @@ export type VerificationRunStatus =
 export interface VerificationRun {
   command: string;
   status: VerificationRunStatus;
+  /** Set while a `running` run still waits for a free slot. A flag rather than a
+   *  status, so everything that treats a run as in flight covers it too. */
+  queued?: boolean;
   exitCode: number | null;
   /** HEAD sha when the run started; null outside a git checkout. */
   headSha: string | null;
@@ -117,17 +129,33 @@ export interface VerificationRun {
   message?: string;
 }
 
+/** A check card's run: the verify run, plus what a JSON-mode check wrote. */
+export interface CardCheckResult {
+  run: VerificationRun;
+  /** The object a JSON-mode check wrote, still to be checked against the card's slots. */
+  output?: Record<string, unknown>;
+  /** Why a passed JSON-mode run gave no usable output. */
+  error?: string;
+}
+
 export interface ImportableWorktree {
   path: string;
   branch_name: string;
   has_committed_changes: boolean;
   has_uncommitted_changes: boolean;
+  /** Sits where Parallel Code puts the worktrees it creates, so it is likely a
+   *  lost task's; the import dialog then offers cleanup on close by default. */
+  app_created: boolean;
 }
 
 export interface MergeStatus {
   /** 0 when `already_landed`: nothing the base gained needs bringing in. */
   main_ahead_count: number;
   conflicting_files: string[];
+  /** Why conflicts with the base could not be checked, such as git older than
+   *  2.38; `conflicting_files` is then empty and proves nothing. Absent when
+   *  the check ran and from older senders. */
+  conflicts_unknown?: string;
   base_branch: string;
   /** Every commit of the branch is on the base already, e.g. cherry-picked
    *  there, so there is nothing left to merge. Absent otherwise and from
@@ -141,6 +169,13 @@ export interface MergeStatus {
    *  at another commit than HEAD, or at HEAD. Absent without an origin, on a
    *  detached HEAD, and from older senders. */
   remote?: RemoteBranchState;
+  /** With `remote: 'differs'`: commits only the branch has, and commits only
+   *  origin's copy has. Absent otherwise, when they could not be counted, and
+   *  from older senders. */
+  remote_divergence?: RemoteDivergence;
+  /** When the local copy of origin's branch was last fetched or pushed to,
+   *  in ms. Absent when it never was, without an origin, and from older senders. */
+  remote_seen_at?: number;
   /** The task's uncommitted files the base's newer commits changed too.
    *  Bringing the base in could not put them back cleanly. Absent when there
    *  are none and from older senders. */
@@ -152,6 +187,25 @@ export interface MergeStatus {
   /** The base has commits on neither its upstream nor this branch, and is
    *  behind its upstream. Absent otherwise and from older senders. */
   base_upstream?: BaseUpstreamDivergence;
+}
+
+/** What merging a task does to another open task on the same base. */
+export interface MergeImpact {
+  taskId: string;
+  /** Files that would conflict only once this task merged; existing conflicts are left out. */
+  newConflicts: string[];
+  /** The other task's uncommitted files this task changes; merge-tree cannot see them. */
+  uncommittedOverlap: string[];
+  /** Why this task's conflicts could not be checked. */
+  unknown?: string;
+}
+
+export interface MergeImpactResult {
+  /** `unknown` when the check could not run at all, e.g. this task conflicts with its base. */
+  status: 'ok' | 'unknown';
+  reason?: string;
+  /** Only tasks something happens to; the rest are left out. */
+  impacts: MergeImpact[];
 }
 
 export interface BaseUpstreamDivergence {
@@ -171,9 +225,20 @@ export interface MergeTargetChanges {
   path: string;
   files: string[];
   overlap: string[];
+  /**
+   * Why a merge never stashes these changes, whichever files they are in: a Docker
+   * agent can write the checkout, a merge, rebase, cherry-pick or revert is under way
+   * (possibly with no uncommitted files), or files have unresolved conflicts.
+   */
+  blocked?: 'docker' | 'operation' | 'conflicts';
 }
 
 export type RemoteBranchState = 'unpushed' | 'differs' | 'pushed';
+
+export interface RemoteDivergence {
+  ahead: number;
+  behind: number;
+}
 
 export interface DeleteTaskResult {
   /** Set when the project's teardown script did not pass; the worktree was removed anyway. */
@@ -187,6 +252,15 @@ export interface MergeResult {
   /** Set when the merge went through but something around it did not. */
   warning?: string;
 }
+
+/**
+ * Uncommitted changes in one of a task's extra folders, or why none can be
+ * listed: the folder is gone, or it is not the root of a git repository.
+ */
+export type ExtraFolderChanges =
+  | { kind: 'changes'; files: ChangedFile[] }
+  | { kind: 'missing' }
+  | { kind: 'not-git' };
 
 /** A Git repository inside a task's worktree that the task's own repository does not track. */
 export interface NestedRepo {
@@ -241,6 +315,7 @@ export interface PrChecksUpdatePayload {
   checks: PrCheckRun[];
   /** PR head commit the checks belong to. Absent before the first fetch. */
   headSha?: string;
+  headRefName?: string;
   checkedAt: string;
   /** True when the main process has stopped watching this task (PR merged or
    *  closed). The renderer should drop its bookkeeping so a later restart of
@@ -368,6 +443,8 @@ export interface PullRequestDetails {
   mergeMethods: PrMergeMethod[];
   /** Whether the account gh is signed in as opened the PR; null when that is unknown. */
   authoredByViewer: boolean | null;
+  /** When the PR was opened (ISO time); null when that is unknown. */
+  createdAt: string | null;
 }
 
 export interface PrFailedCheck {
@@ -377,16 +454,35 @@ export interface PrFailedCheck {
   logTail: string | null;
 }
 
+interface PrFeedbackItem {
+  /** GitHub's ID; empty when it did not send one. */
+  id: string;
+  author: string;
+  body: string;
+  /** Submitted by a person who can push to the repository. Anyone can comment on a
+   *  public one, so nothing else may reach an agent before the user has read it. */
+  trusted: boolean;
+}
+
+export interface PrReview extends PrFeedbackItem {
+  state: string;
+}
+
+export interface PrReviewComment extends PrFeedbackItem {
+  /** By the account that opened the PR, which is also the one agents reply from. */
+  byPrAuthor: boolean;
+}
+
 export interface PrReviewThread {
   path: string;
   line: number | null;
   isOutdated: boolean;
-  comments: { author: string; body: string }[];
+  comments: PrReviewComment[];
 }
 
 export interface PrReviewFeedback {
   /** Non-empty summary bodies of submitted reviews. */
-  reviews: { author: string; state: string; body: string }[];
+  reviews: PrReview[];
   /** Unresolved inline review threads. */
   threads: PrReviewThread[];
   /** GitHub has more threads than were fetched. */
@@ -458,14 +554,27 @@ export interface ResourceProcess {
   memoryBytes: number;
 }
 
-/** A PTY's process tree, the app itself, or the app's other subprocesses. */
+/**
+ * An agent's or shell's process tree, what the app runs for a task outside its
+ * agents (checks, scripts, servers), a document run, the app itself, or the
+ * app's other subprocesses.
+ */
 export interface ResourceGroup {
-  kind: 'agent' | 'shell' | 'app' | 'other';
+  kind: 'agent' | 'shell' | 'task' | 'document-run' | 'app' | 'other';
   agentId: string | null;
   taskId: string | null;
+  /** Set for kind 'document-run'. */
+  documentRun?: { runId: string; documentPath: string };
+  /** Includes `exitedCpuPercent`. */
   cpuPercent: number;
   memoryBytes: number;
   processes: ResourceProcess[];
+  /**
+   * Percent of one core used by commands in this group that exited since the
+   * previous sample (hooks, short shell and test runs). Absent where the
+   * platform cannot measure it (macOS).
+   */
+  exitedCpuPercent?: number;
 }
 
 export interface ResourceSnapshot {
@@ -473,6 +582,12 @@ export interface ResourceSnapshot {
   cpuCount: number;
   totalMemoryBytes: number;
   sampledAt: number;
+}
+
+export interface TaskCpuLimitStatus {
+  enabled: boolean;
+  percent: number;
+  error?: string;
 }
 
 export type UpdatePhase =
@@ -497,7 +612,7 @@ export interface UpdateStatus {
   error: string | null;
 }
 
-/** This computer's Tailscale state, as Connect Phone explains it. */
+/** This computer's Tailscale state, as Connect phone explains it. */
 export type TailscaleState =
   | { state: 'running' }
   | { state: 'needs-login'; loginUrl: string | null }

@@ -1,10 +1,11 @@
-import { For, Show, createResource, createSignal, onCleanup, onMount } from 'solid-js';
+import { For, Show, createResource, createSignal } from 'solid-js';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import { listResumableSessions, resumeAgentSession } from '../store/sessions';
 import { canResumeSessionId } from '../../electron/shared/session-resume';
 import type { SessionRecord } from '../../electron/shared/session-record';
 import { HistoryIcon } from './icons';
+import { PopupMenu } from './PopupMenu';
 
 /** Relative age of a session, via the platform formatter rather than a table
  *  of thresholds. Exported for its test, which pins `locale` so the wording it
@@ -24,7 +25,7 @@ export function relativeTime(epochMs: number, now = Date.now(), locale?: string)
 }
 
 /** What to call a session with no title of its own yet. */
-function sessionLabel(session: SessionRecord): string {
+export function sessionLabel(session: SessionRecord): string {
   return session.title ?? `Session ${session.id.slice(0, 8)}`;
 }
 
@@ -43,7 +44,7 @@ export function SessionPicker(props: {
   currentSessionId?: string;
 }) {
   const [open, setOpen] = createSignal(false);
-  let rootRef: HTMLSpanElement | undefined;
+  let toggle: HTMLButtonElement | undefined;
 
   // Fetching is keyed on being open, so the transcript scan runs when someone
   // asks for the list and not on every render of an exited pane.
@@ -53,13 +54,6 @@ export function SessionPicker(props: {
       source ? listResumableSessions(source.taskId, source.command) : Promise.resolve([]),
   );
 
-  const handleClickOutside = (e: MouseEvent) => {
-    if (rootRef && !rootRef.contains(e.target as Node)) setOpen(false);
-  };
-
-  onMount(() => document.addEventListener('mousedown', handleClickOutside));
-  onCleanup(() => document.removeEventListener('mousedown', handleClickOutside));
-
   const pick = (session: SessionRecord) => {
     setOpen(false);
     resumeAgentSession(props.taskId, props.agentId, session.id);
@@ -67,17 +61,19 @@ export function SessionPicker(props: {
 
   return (
     <Show when={canResumeSessionId(props.command)}>
-      <span style={{ position: 'relative', display: 'inline-flex' }} ref={(el) => (rootRef = el)}>
+      <span style={{ position: 'relative', display: 'inline-flex' }}>
         <button
+          ref={toggle}
           class="btn-with-icon"
           aria-label="Resume a specific session"
+          aria-haspopup="menu"
           aria-expanded={open()}
           onClick={(e) => {
             e.stopPropagation();
             setOpen(!open());
           }}
           style={{
-            background: theme.bgElevated,
+            background: theme.controlBg,
             border: `1px solid ${theme.border}`,
             color: theme.fg,
             padding: '2px 8px',
@@ -90,22 +86,22 @@ export function SessionPicker(props: {
           Resume session…
         </button>
         <Show when={open()}>
-          <div
+          {/* The exit badge sits in a pane that clips its overflow, and a list wider
+              than a narrow pane was cut off at its edge, so it floats over the window.
+              Its rows may still be loading; focus waits on the list until they come. */}
+          <PopupMenu
+            label="Sessions to resume"
+            anchor={toggle}
+            width={Math.min(420, window.innerWidth - 24)}
+            maxHeight={320}
+            layer="var(--z-floating)"
+            onClose={() => setOpen(false)}
             style={{
-              position: 'absolute',
-              top: '100%',
-              right: '0',
-              'margin-top': '4px',
-              background: theme.bgElevated,
-              border: `1px solid ${theme.border}`,
               'border-radius': 'var(--radius-sm)',
               padding: '4px 0',
-              'z-index': '20',
               'min-width': '280px',
               'max-width': '420px',
-              'max-height': '320px',
-              'overflow-y': 'auto',
-              'box-shadow': '0 4px 12px rgba(0,0,0,0.3)',
+              'box-shadow': 'var(--shadow-float, 0 4px 12px rgba(0,0,0,0.3))',
             }}
           >
             <Show
@@ -127,6 +123,8 @@ export function SessionPicker(props: {
                 <For each={sessions() ?? []}>
                   {(session) => (
                     <button
+                      role="menuitem"
+                      class="menu-row"
                       onClick={(e) => {
                         e.stopPropagation();
                         pick(session);
@@ -163,7 +161,7 @@ export function SessionPicker(props: {
                 </For>
               </Show>
             </Show>
-          </div>
+          </PopupMenu>
         </Show>
       </span>
     </Show>

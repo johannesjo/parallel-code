@@ -85,13 +85,14 @@ fun QuickRepliesButton(
     onPick: (String) -> Unit,
 ) {
     if (replies.isEmpty()) return
-    var open by remember { mutableStateOf(false) }
+    // Keyed on enabled, so a menu hidden by disabling it does not reopen by itself afterwards.
+    var open by remember(enabled) { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     Box {
         IconButton(onClick = { open = true }, enabled = enabled, modifier = modifier) {
             Icon(Icons.Filled.Star, contentDescription = "Quick replies")
         }
-        DropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) {
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             replies.forEach { reply ->
                 DropdownMenuItem(
                     text = { Text(reply, maxLines = 2, overflow = TextOverflow.Ellipsis) },

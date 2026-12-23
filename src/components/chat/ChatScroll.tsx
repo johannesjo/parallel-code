@@ -1,5 +1,7 @@
 import { Show, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
 
+// Px a finger may wander down during a swipe without counting as a pull back up.
+const TOUCH_DRIFT = 10;
 const SCROLL_UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home']);
 
 /** Native scrolling keeps the reader in charge while streaming and disclosures resize.
@@ -14,6 +16,7 @@ export function ChatScroll(props: {
   let content: HTMLDivElement | undefined;
   let following = true;
   let lastTop = 0;
+  let touchY = 0;
   const [latest, setLatest] = createSignal(true);
   const atBottom = (element: HTMLElement) =>
     element.scrollHeight - element.scrollTop - element.clientHeight < 24;
@@ -31,6 +34,13 @@ export function ChatScroll(props: {
     window.removeEventListener('pointerup', release);
     window.removeEventListener('pointercancel', release);
     if (event.type === 'pointercancel') return;
+    requestAnimationFrame(() => {
+      if (scroll && atBottom(scroll)) bottom();
+    });
+  }
+  function settleTouch(event: TouchEvent) {
+    const endY = event.changedTouches[0]?.clientY ?? touchY;
+    if (endY - touchY > TOUCH_DRIFT) return;
     requestAnimationFrame(() => {
       if (scroll && atBottom(scroll)) bottom();
     });
@@ -83,6 +93,15 @@ export function ChatScroll(props: {
         onKeyDown={(event) => {
           if (SCROLL_UP_KEYS.has(event.key)) following = false;
         }}
+        onTouchStart={(event) => {
+          touchY = event.touches[0]?.clientY ?? 0;
+        }}
+        // A swipe at the end of the log scrolls nothing, so no scroll event resumes
+        // following after its pointerdown paused it. One that did not pull the log
+        // back toward older messages (finger moving down past a little drift) and
+        // left it at the bottom resumes here; a cancelled touch is settled the same way.
+        onTouchEnd={settleTouch}
+        onTouchCancel={settleTouch}
         onPointerDown={() => {
           following = false;
           window.addEventListener('pointerup', release);

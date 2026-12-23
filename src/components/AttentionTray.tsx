@@ -13,6 +13,7 @@ import { sf } from '../lib/fontScale';
 import { theme } from '../lib/theme';
 import { DelegationReviewDialog } from './DelegationReviewDialog';
 import { IconButton } from './IconButton';
+import { canPeekTask, openPromptPeek } from './PromptPeek';
 import { ProjectSwatch } from './ProjectSwatch';
 import { StatusDot } from './StatusDot';
 import { createTaskContextMenu } from './task-context-menu';
@@ -27,10 +28,18 @@ function opensReview(entry: AttentionEntry): boolean {
   );
 }
 
-function AttentionRow(props: { entry: AttentionEntry; nowMs: number; onOpen: () => void }) {
+function AttentionRow(props: {
+  entry: AttentionEntry;
+  nowMs: number;
+  /** With the row as anchor, a question opens the peek beside it instead of the task. */
+  onOpen: (anchor?: HTMLElement) => void;
+}) {
   const task = () => store.tasks[props.entry.taskId];
   const project = () => store.projects.find((p) => p.id === task()?.projectId);
   const resume = () => task()?.collapsed && !opensReview(props.entry);
+  // The row already frames these as news; the prefix lives in the tooltip so
+  // two changes still fit a narrow sidebar.
+  const changesLine = () => props.entry.changes.join(' · ');
   // Finish needs the task's panel, so it opens the task the way a click on this row does.
   const menu = createTaskContextMenu({ task: () => task(), open: () => props.onOpen() });
   return (
@@ -42,8 +51,16 @@ function AttentionRow(props: { entry: AttentionEntry; nowMs: number; onOpen: () 
             class="task-item sidebar-attention-row"
             aria-current={store.activeTaskId === props.entry.taskId ? 'true' : undefined}
             data-attention={getTaskAttentionState(props.entry.taskId)}
-            title={[t().name, props.entry.label, props.entry.detail].filter(Boolean).join(' — ')}
-            onClick={() => props.onOpen()}
+            data-attention-task={props.entry.taskId}
+            title={[
+              t().name,
+              props.entry.label,
+              props.entry.detail,
+              changesLine() && 'Since you looked: ' + changesLine(),
+            ]
+              .filter(Boolean)
+              .join(' — ')}
+            onClick={(event) => props.onOpen(event.currentTarget)}
             onContextMenu={(event) => menu.onContextMenu(event)}
             style={{
               display: 'flex',
@@ -77,6 +94,23 @@ function AttentionRow(props: { entry: AttentionEntry; nowMs: number; onOpen: () 
                 · {props.entry.detail}
               </Show>
             </span>
+            {/* Neutral, and always present on a review row: it is evidence, not
+                urgency, and the row must not grow when a change arrives. */}
+            <Show when={props.entry.kind === 'review'}>
+              <span
+                data-testid="attention-changes"
+                style={{
+                  'font-size': sf(11),
+                  color: theme.fgSubtle,
+                  overflow: 'hidden',
+                  'text-overflow': 'ellipsis',
+                  'white-space': 'nowrap',
+                  width: '100%',
+                }}
+              >
+                {changesLine() || ' '}
+              </span>
+            </Show>
             <div
               style={{
                 display: 'flex',
@@ -131,10 +165,12 @@ export function AttentionTray(props: { nowMs: number }) {
     const id = reviewTaskId();
     return id ? store.tasks[id] : undefined;
   };
-  function open(entry: AttentionEntry) {
+  function open(entry: AttentionEntry, anchor?: HTMLElement) {
     // A removed/resolved action must not revive a task from a stale click.
     if (!entries().some((current) => current.key === entry.key)) return;
     if (opensReview(entry)) setReviewTaskId(entry.taskId);
+    else if (anchor && entry.kind === 'question' && canPeekTask(entry.taskId))
+      openPromptPeek(entry.taskId, anchor);
     else jumpToWaitingTask(entry.taskId, entry.panel);
   }
   return (
@@ -156,7 +192,11 @@ export function AttentionTray(props: { nowMs: number }) {
             {(key) => (
               <Show when={entries().find((entry) => entry.key === key)}>
                 {(entry) => (
-                  <AttentionRow entry={entry()} nowMs={props.nowMs} onOpen={() => open(entry())} />
+                  <AttentionRow
+                    entry={entry()}
+                    nowMs={props.nowMs}
+                    onOpen={(anchor) => open(entry(), anchor)}
+                  />
                 )}
               </Show>
             )}

@@ -3,8 +3,8 @@ import { createComputed, createRoot } from 'solid-js';
 import { ensureProjectAgentTask } from '../store/github-agent';
 import { IPC } from '../../electron/ipc/channels';
 import { setStore, store } from '../store/core';
-import { applyAgentHookEvent, clearAgentHookStatus } from '../store/agentHookStatus';
-import { clearAgentActivity, markAgentOutput } from '../store/taskStatus';
+import { clearAgentHookStatus } from '../store/agentHookStatus';
+import { clearAgentActivity } from '../store/taskStatus';
 import type { AgentDef } from '../ipc/types';
 import type { Project, Task } from '../store/types';
 import {
@@ -15,19 +15,11 @@ import {
   ensureHiddenAgentTask,
   rearmDocumentAgents,
   releaseDocumentAgentTask,
-  sendToDocumentAgent,
 } from './agent-task';
-import { resetWorkspaceUi, setRailTab, workspaceUi } from './workspace-ui';
+import { resetWorkspaceUi } from './workspace-ui';
 
-const { sendPrompt, invoke } = vi.hoisted(() => ({
-  sendPrompt: vi.fn(() => Promise.resolve()),
-  invoke: vi.fn(() => Promise.resolve()),
-}));
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn(() => Promise.resolve()) }));
 
-vi.mock('../store/tasks', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../store/tasks')>()),
-  sendPrompt,
-}));
 vi.mock('../lib/ipc', () => ({
   invoke,
   Channel: class {
@@ -147,103 +139,6 @@ describe('rearmDocumentAgents', () => {
     expect(store.agents[id]?.status).toBe('running');
     expect(store.agents[id]?.exitCode).toBeNull();
     expect(store.agents[id]?.lastOutput).toEqual([]);
-  });
-});
-
-describe('sendToDocumentAgent', () => {
-  it('prefills resumed sessions without sending prose into a possible picker', async () => {
-    install('codex');
-    const task = ensureDocumentAgentTask(project);
-    if (!task) throw new Error('Document task was not created');
-    setStore('agents', task.agentIds[0], 'resumed', true);
-    await sendToDocumentAgent(project, 'Check this first');
-    expect(store.tasks[task.id].prefillPrompt).toBe('Check this first');
-    expect(store.tasks[task.id].initialPrompt).toBeUndefined();
-    expect(sendPrompt).not.toHaveBeenCalled();
-    await expect(sendToDocumentAgent(project, 'Another instruction')).rejects.toThrow(
-      'existing prompt',
-    );
-  });
-
-  it('queues the prompt for a first agent that is still starting, on the agent tab', async () => {
-    install('codex');
-    setRailTab('runs');
-
-    await sendToDocumentAgent(project, 'Tighten the intro.');
-
-    expect(workspaceUi.railTab).toBe('agent');
-    expect(store.tasks[documentAgentTaskId('docs')]?.initialPrompt).toBe('Tighten the intro.');
-    expect(sendPrompt).not.toHaveBeenCalled();
-  });
-
-  it('types the prompt in when the agent sits at its prompt', async () => {
-    install('codex');
-    const id = ensureDocumentAgentTask(project)?.id ?? '';
-    clearAgentActivity(id);
-
-    await sendToDocumentAgent(project, 'Tighten the intro.');
-
-    expect(sendPrompt).toHaveBeenCalledWith(id, id, 'Tighten the intro.');
-  });
-
-  it('holds the instruction while the hooks say a turn is in flight', async () => {
-    install('codex');
-    const id = ensureDocumentAgentTask(project)?.id ?? '';
-    clearAgentActivity(id);
-    applyAgentHookEvent({
-      agentId: id,
-      taskId: id,
-      at: Date.now(),
-      state: 'working',
-      event: 'PreToolUse',
-    });
-
-    await sendToDocumentAgent(project, 'Tighten the intro.');
-
-    expect(sendPrompt).not.toHaveBeenCalled();
-    expect(store.tasks[id]?.initialPrompt).toBe('Tighten the intro.');
-  });
-
-  it('sends once Claude sits silent at its prompt after a turn whose Stop was lost', async () => {
-    vi.useFakeTimers();
-    try {
-      const claudeProject = { ...project, documentTerminalAgentId: 'claude' };
-      install('claude');
-      setStore({ projects: [claudeProject] });
-      const id = ensureDocumentAgentTask(claudeProject)?.id ?? '';
-      clearAgentActivity(id);
-      applyAgentHookEvent({
-        agentId: id,
-        taskId: id,
-        at: Date.now(),
-        state: 'working',
-        event: 'PreToolUse',
-      });
-      vi.advanceTimersByTime(1_000);
-      markAgentOutput(id, new TextEncoder().encode('✻ Worked for 1s\r\n❯ '), id);
-      vi.advanceTimersByTime(15_000);
-
-      await sendToDocumentAgent(claudeProject, 'Tighten the intro.');
-
-      expect(sendPrompt).toHaveBeenCalledWith(id, id, 'Tighten the intro.');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('refuses a second instruction while the first still waits', async () => {
-    install('codex');
-    await sendToDocumentAgent(project, 'Tighten the intro.');
-
-    await expect(sendToDocumentAgent(project, 'Cut the outro.')).rejects.toThrow(
-      'The agent has not taken the previous instruction yet.',
-    );
-    expect(store.tasks[documentAgentTaskId('docs')]?.initialPrompt).toBe('Tighten the intro.');
-  });
-
-  it('refuses when no agent is installed', async () => {
-    setStore({ projects: [project] });
-    await expect(sendToDocumentAgent(project, 'x')).rejects.toThrow('No agent is installed.');
   });
 });
 

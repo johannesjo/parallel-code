@@ -6,12 +6,15 @@
 import fs from 'fs';
 import path from 'path';
 import { exec, execFileSync, MAX_BUFFER } from './git-exec.js';
+import { WORKTREES_FOLDER, forgetSandboxedWorktree } from './sandboxed-worktrees.js';
+import { PLANS_ONLY_SETTINGS } from './plans.js';
 import { detectRepoLockKey, findLocalBranchPrefixConflict } from './git-diff-base.js';
 import {
-  appendGitInfoExcludeBlock,
   appendGitInfoExcludeBlockAtPath,
+  gitInfoExcludePath,
   normalizeExcludeLine,
   resolveGitInfoExcludePath,
+  syncGitInfoExcludeEntriesAtPath,
 } from './git-exclude.js';
 import {
   findForeignOwnedEntries,
@@ -78,6 +81,12 @@ const CLAUDE_DIR_EXCLUDE = new Set(['plans', 'steps.json', 'worktrees']);
  * exist at the worktree path or the sandbox fails before Claude launches.
  */
 const CLAUDE_REQUIRED_FILES = ['settings.json', 'settings.local.json'];
+
+/** Content written for a missing sandbox settings file — and the "still a placeholder" check. */
+const CLAUDE_SETTINGS_PLACEHOLDER = '{}\n';
+
+const CLAUDE_SETTINGS_EXCLUDE_MARKER = '# parallel-code: claude settings placeholders';
+const CLAUDE_SETTINGS_EXCLUDE_PATTERNS = CLAUDE_REQUIRED_FILES.map((file) => `/.claude/${file}`);
 
 /**
  * Worktree-root filenames bwrap leaves behind as character-device placeholders
@@ -174,6 +183,34 @@ export function splitContentLines(content: string): string[] {
   return content.endsWith('\n') ? lines.slice(0, -1) : lines;
 }
 
+/** True when something, even a dangling link, occupies `p`. */
+function lexists(p: string): boolean {
+  try {
+    fs.lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isLink(p: string): boolean {
+  try {
+    return fs.lstatSync(p).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the link at `link` resolves to `target`, the way the old seeding wrote them. */
+function linksTo(link: string, target: string): boolean {
+  try {
+    const resolved = path.resolve(path.dirname(link), fs.readlinkSync(link));
+    return resolved === target || safeRealpath(resolved) === safeRealpath(target);
+  } catch {
+    return false;
+  }
+}
+
 export function safeRealpath(p: string): string {
   try {
     return fs.realpathSync(p);
@@ -257,7 +294,7 @@ async function removeDirWithRetries(dirPath: string): Promise<unknown> {
 
 /** Where `createWorktree` puts the worktree for a branch. */
 export function worktreePathFor(repoRoot: string, branchName: string): string {
-  return `${repoRoot}/.worktrees/${branchName}`;
+  return `${repoRoot}/${WORKTREES_FOLDER}/${branchName}`;
 }
 
 export async function createWorktree(
@@ -448,16 +485,23 @@ async function seedClaudeSandboxFiles(
   repoRoot?: string | null,
 ): Promise<void> {
   const claudeDir = path.join(worktreePath, '.claude');
+  // A linked .claude would carry every write below out of the checkout.
+  if (isLink(claudeDir)) {
+    console.warn(`${claudeDir} is a symbolic link; leaving it as it is`);
+    return;
+  }
   try {
     fs.mkdirSync(claudeDir, { recursive: true });
   } catch (err) {
     console.warn(`Failed to create ${claudeDir}:`, err);
     return;
   }
+  const root = repoRoot === undefined ? detectRepoRoot(worktreePath) : repoRoot;
 
-  // Remove any symlinks under .claude/ — they're leftover from the old
-  // shallow-symlink behavior and bwrap cannot bind to them. Real files/dirs
-  // are preserved (may contain worktree-local edits).
+  // Remove the links the old shallow-symlink behavior left here, which point at
+  // the same entry in the main checkout's .claude/: bwrap cannot bind to them.
+  // Links the repository holds stay, as do real files and directories (which
+  // may contain worktree-local edits).
   let existing: fs.Dirent[] = [];
   try {
     existing = fs.readdirSync(claudeDir, { withFileTypes: true });
@@ -465,17 +509,18 @@ async function seedClaudeSandboxFiles(
     console.warn(`Failed to readdir ${claudeDir}:`, err);
   }
   for (const entry of existing) {
-    if (!entry.isSymbolicLink()) continue;
+    if (!entry.isSymbolicLink() || !root || root === worktreePath) continue;
+    const link = path.join(claudeDir, entry.name);
+    if (!linksTo(link, path.join(root, '.claude', entry.name))) continue;
     try {
-      fs.unlinkSync(path.join(claudeDir, entry.name));
+      fs.unlinkSync(link);
     } catch (err) {
-      console.warn(`Failed to unlink ${path.join(claudeDir, entry.name)}:`, err);
+      console.warn(`Failed to unlink ${link}:`, err);
     }
   }
 
   // Seed missing entries from the main repo's .claude/. Dereferences any
   // symlinks in the source so the copy is pure real files (bwrap-safe).
-  const root = repoRoot === undefined ? detectRepoRoot(worktreePath) : repoRoot;
   if (root && root !== worktreePath) {
     const source = path.join(root, '.claude');
     if (fs.existsSync(source)) {
@@ -488,7 +533,8 @@ async function seedClaudeSandboxFiles(
       for (const entry of srcEntries) {
         if (CLAUDE_DIR_EXCLUDE.has(entry.name)) continue;
         const dst = path.join(claudeDir, entry.name);
-        if (fs.existsSync(dst)) continue;
+        // A dangling link counts as present: copying onto it would write where it points.
+        if (lexists(dst)) continue;
         try {
           // Recursive copies can be large; never block Electron's main thread.
           await fs.promises.cp(path.join(source, entry.name), dst, {
@@ -506,28 +552,136 @@ async function seedClaudeSandboxFiles(
   // absent from both worktree and source.
   for (const file of CLAUDE_REQUIRED_FILES) {
     const p = path.join(claudeDir, file);
-    if (fs.existsSync(p)) continue;
+    if (lexists(p)) continue;
     try {
-      fs.writeFileSync(p, '{}\n');
+      // Exclusive creation never follows a link put there in the meantime.
+      fs.writeFileSync(p, CLAUDE_SETTINGS_PLACEHOLDER, { flag: 'wx' });
     } catch (err) {
       console.warn(`Failed to create placeholder ${p}:`, err);
     }
   }
+
+  syncClaudeSettingsExcludes(worktreePath, root);
+}
+
+/** The app adds its plans folder to settings.local.json only; in settings.json it is the user's. */
+function isAppWrittenSettings(file: string, content: string): boolean {
+  return (
+    content === CLAUDE_SETTINGS_PLACEHOLDER ||
+    (file === 'settings.local.json' && content === PLANS_ONLY_SETTINGS)
+  );
+}
+
+/**
+ * Keep the seeded `.claude/` settings placeholders out of `git status` and
+ * `git add -A`, but only while they still hold the placeholder `{}` or
+ * nothing but the plans folder the app itself set there. A
+ * settings file with real content — written by the user, the agent, or
+ * seeded from the source checkout — gets its exclude entry removed so it
+ * surfaces like any other change instead of needing `git add -f` for no
+ * visible reason. The exclude file is shared by every checkout of the repo,
+ * so a pattern stays desired only while NO checkout sharing it holds
+ * non-placeholder content — otherwise a spawn in a checkout still holding
+ * the placeholder would re-hide real files elsewhere. `repoRoot === null`
+ * means the caller already determined the path is not in a repo.
+ */
+function syncClaudeSettingsExcludes(worktreePath: string, repoRoot: string | null): void {
+  // Not in a repo at all (caller already probed): no exclude file exists.
+  if (repoRoot === null) return;
+
+  // Resolve the shared exclude file without a subprocess when the main
+  // checkout root is known (`.git` is a real directory there); a linked
+  // worktree root holds a gitfile instead, so fall back to `git rev-parse`.
+  let excludePath: string | null = null;
+  if (repoRoot) {
+    try {
+      const gitDir = path.join(repoRoot, '.git');
+      if (fs.statSync(gitDir).isDirectory()) excludePath = gitInfoExcludePath(gitDir);
+    } catch {
+      /* fall through to rev-parse */
+    }
+  }
+  excludePath ??= resolveGitInfoExcludePath(worktreePath);
+  if (!excludePath) return;
+
+  // Every checkout sharing this exclude file: the main checkout, this
+  // worktree, and each linked worktree registered at
+  // <commonDir>/worktrees/<id>/gitdir — that file holds the worktree's own
+  // .git path, so enumeration needs no `git` subprocess.
+  const commonDir = path.dirname(path.dirname(excludePath));
+  const checkoutRoots = new Set<string>();
+  const addRoot = (root: string): void => {
+    checkoutRoots.add(realpathOrNull(root) ?? path.resolve(root));
+  };
+  addRoot(worktreePath);
+  addRoot(path.dirname(commonDir));
+  try {
+    const worktreesDir = path.join(commonDir, 'worktrees');
+    for (const entry of fs.readdirSync(worktreesDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      try {
+        const raw = fs.readFileSync(path.join(worktreesDir, entry.name, 'gitdir'), 'utf8').trim();
+        const gitfile = path.isAbsolute(raw)
+          ? raw
+          : path.resolve(path.join(worktreesDir, entry.name), raw);
+        addRoot(path.dirname(gitfile));
+      } catch {
+        /* unreadable entry — nothing verifiable to add */
+      }
+    }
+  } catch {
+    /* no linked worktrees registered */
+  }
+
+  const desired: string[] = [];
+  for (const [i, file] of CLAUDE_REQUIRED_FILES.entries()) {
+    let allPlaceholder = true;
+    for (const root of checkoutRoots) {
+      try {
+        if (
+          !isAppWrittenSettings(file, fs.readFileSync(path.join(root, '.claude', file), 'utf8'))
+        ) {
+          allPlaceholder = false;
+          break;
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        // Present but unreadable — can't prove it's a placeholder.
+        allPlaceholder = false;
+        break;
+      }
+    }
+    if (allPlaceholder) desired.push(CLAUDE_SETTINGS_EXCLUDE_PATTERNS[i]);
+  }
+
+  syncGitInfoExcludeEntriesAtPath(
+    excludePath,
+    CLAUDE_SETTINGS_EXCLUDE_MARKER,
+    CLAUDE_SETTINGS_EXCLUDE_PATTERNS,
+    desired,
+    (err) => console.warn(`Failed to update ${excludePath}:`, err),
+  );
 }
 
 /**
  * Keep the worktree container out of the project's `git status`. `.worktrees/`
  * sits inside the repo's own working tree, so in a project whose `.gitignore`
  * doesn't list it every task leaves the root dirty — and merging then fails on
- * the clean-tree guard with "Working tree has uncommitted changes". Writing to
+ * the clean-tree guard with "… has uncommitted changes". Writing to
  * `.git/info/exclude` leaves a tracked `.gitignore` alone; the leading `/`
  * keeps a nested `foo/.worktrees/` visible. Also runs as a backfill on agent
  * spawn, for worktrees created before this rule existed. `pathInRepo` may be
  * the repo root or any worktree — both resolve to the shared exclude file.
  */
 export function ensureWorktreeContainerExclude(pathInRepo: string): void {
-  appendGitInfoExcludeBlock(
-    pathInRepo,
+  const excludePath = resolveGitInfoExcludePath(pathInRepo);
+  if (excludePath) ensureWorktreeContainerExcludeAt(excludePath);
+}
+
+/** `ensureWorktreeContainerExclude` for a caller that already resolved the exclude file. */
+export function ensureWorktreeContainerExcludeAt(excludePath: string): void {
+  appendGitInfoExcludeBlockAtPath(
+    excludePath,
     WORKTREE_CONTAINER_EXCLUDE,
     `${WORKTREE_CONTAINER_EXCLUDE_HEADER}\n${WORKTREE_CONTAINER_EXCLUDE}\n`,
     (err) => console.warn(`Failed to git-exclude ${WORKTREE_CONTAINER_EXCLUDE}:`, err),
@@ -543,8 +697,13 @@ export function ensureWorktreeContainerExclude(pathInRepo: string): void {
  * process lifetime.
  */
 export function ensureSandboxExcludes(worktreePath: string): void {
-  const excludePath = resolveGitInfoExcludePath(worktreePath, execFileSync);
-  if (!excludePath || seededSandboxExcludes.has(excludePath)) return;
+  const excludePath = resolveGitInfoExcludePath(worktreePath);
+  if (excludePath) ensureSandboxExcludesAt(excludePath);
+}
+
+/** `ensureSandboxExcludes` for a caller that already resolved the exclude file. */
+export function ensureSandboxExcludesAt(excludePath: string): void {
+  if (seededSandboxExcludes.has(excludePath)) return;
   const result = appendGitInfoExcludeBlockAtPath(
     excludePath,
     SANDBOX_EXCLUDE_HEADER,
@@ -618,14 +777,26 @@ export function ensureSymlinkExcludes(worktreePath: string, symlinkNames: string
  * --git-common-dir`. Returns null when the cwd isn't inside a git repo.
  */
 export function detectRepoRoot(worktreePath: string): string | null {
+  return detectRepoGitPaths(worktreePath)?.repoRoot ?? null;
+}
+
+/**
+ * The main repository root and the shared `.git/info/exclude` file from one
+ * `git rev-parse --git-common-dir`. Agent spawn needs both, and each sync
+ * subprocess blocks the main thread that pumps every PTY.
+ */
+export function detectRepoGitPaths(
+  worktreePath: string,
+): { repoRoot: string; excludePath: string } | null {
   try {
     const out = execFileSync('git', ['rev-parse', '--git-common-dir'], {
       cwd: worktreePath,
       encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 3000,
     }).trim();
-    const abs = path.isAbsolute(out) ? out : path.join(worktreePath, out);
-    return path.dirname(abs);
+    const commonDir = path.isAbsolute(out) ? out : path.join(worktreePath, out);
+    return { repoRoot: path.dirname(commonDir), excludePath: gitInfoExcludePath(commonDir) };
   } catch {
     return null;
   }
@@ -637,10 +808,12 @@ export function detectRepoRoot(worktreePath: string): string | null {
  * installed in the main checkout since the worktree was created, including
  * workspace packages' own installs. Only acts on
  * a `node_modules` this app manages (`isManagedNodeModules`) — the main
- * checkout's real install, a worktree-local `npm ci`, and a foreign symlink
- * are all left untouched. The ownership check also backstops the main-repo
- * path guard: a real install has no entry links into itself, so it can never
- * be classified as managed.
+ * checkout's real install, a worktree's own install (`npm ci`, or even a
+ * `pnpm add` that leaves other links in place), and a foreign symlink are all
+ * left untouched. The ownership check also backstops the main-repo
+ * path guard: a real install has no entry links into itself, and one without
+ * them only counts as managed when it holds no packages, so a refresh has
+ * nothing to change in it.
  *
  * Pass `repoRoot` when the caller already resolved it (null meaning "not a
  * repo") to avoid a redundant `git rev-parse` subprocess.
@@ -676,6 +849,7 @@ export async function removeWorktree(
   if (fs.existsSync(worktreePath)) {
     await forceRemoveWorktreeDir(repoRoot, worktreePath);
   }
+  forgetSandboxedWorktree(worktreePath);
 
   // Prune stale worktree entries
   try {

@@ -5,6 +5,7 @@ import { TOUR_CARD_LIMITS, TOUR_TONES } from '../shared/understanding-limits.js'
 import { acceptUpdate, emptyHistory } from '../shared/reasoning-state.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import type { JsonSchemaType } from '@modelcontextprotocol/sdk/validation/types.js';
+import type { SessionCapabilities } from '../shared/delegation-types.js';
 import {
   selectTools,
   SUBTASK_TOOLS,
@@ -15,11 +16,21 @@ import {
   CANVAS_INSTRUCTIONS,
   TOUR_TOOLS,
   CONFIDENCE_TOOLS,
+  CARD_TOOLS,
   PR_DRAFT_TOOLS,
   FINISH_ITEMS_TOOLS,
   GITHUB_LIST_TOOLS,
+  TASK_SUGGESTION_TOOLS,
+  VISUALIZATION_TOOLS,
+  FINISH_REQUEST_TOOLS,
+  FINISH_REQUEST_INSTRUCTIONS,
+  DECISION_FLAG_INSTRUCTIONS,
+  MEMORY_TOOLS,
+  LIBRARY_TOOLS,
+  TASK_SUGGESTION_INSTRUCTIONS,
   hasCanvasTools,
   APP_TASK_INSTRUCTIONS,
+  CONFIDENCE_INSTRUCTIONS,
   serverInstructions,
   GITHUB_AGENT_INSTRUCTIONS,
   sessionInstructions,
@@ -36,7 +47,12 @@ describe('selectTools — role-based tool list', () => {
       ...CANVAS_VIEW_TOOLS,
       ...TOUR_TOOLS,
       ...CONFIDENCE_TOOLS,
+      ...CARD_TOOLS,
       ...PR_DRAFT_TOOLS,
+      ...TASK_SUGGESTION_TOOLS,
+      ...VISUALIZATION_TOOLS,
+      ...MEMORY_TOOLS,
+      ...LIBRARY_TOOLS,
     ]);
     expect(tools.map((t: ToolDef) => t.name)).toStrictEqual([
       'land_self',
@@ -48,7 +64,19 @@ describe('selectTools — role-based tool list', () => {
       'canvas_open',
       'tour_publish',
       'confidence_publish',
+      'card_list',
+      'card_publish',
+      'card_config_read',
+      'card_config_save',
+      'card_config_remove',
       'pr_draft_publish',
+      'suggest_task',
+      'withdraw_task_suggestion',
+      'visualization_save',
+      'memory_read',
+      'memory_propose',
+      'library_search',
+      'library_read',
     ]);
   });
 
@@ -61,6 +89,7 @@ describe('selectTools — role-based tool list', () => {
       ...CANVAS_VIEW_TOOLS,
       ...TOUR_TOOLS,
       ...CONFIDENCE_TOOLS,
+      ...CARD_TOOLS,
     ]);
   });
 
@@ -159,9 +188,153 @@ it('ordinary canvas sessions advertise only map tools', () => {
     ...CANVAS_VIEW_TOOLS,
     ...TOUR_TOOLS,
     ...CONFIDENCE_TOOLS,
+    ...CARD_TOOLS,
     ...PR_DRAFT_TOOLS,
     ...FINISH_ITEMS_TOOLS,
+    ...TASK_SUGGESTION_TOOLS,
+    ...VISUALIZATION_TOOLS,
+    ...FINISH_REQUEST_TOOLS,
+    ...MEMORY_TOOLS,
+    ...LIBRARY_TOOLS,
   ]);
+});
+
+it('offers memory to sessions of a project task, not to the GitHub page or document agents', () => {
+  const names = (taskId: string, coordinatorId = '') =>
+    selectTools(taskId, coordinatorId, true).map((tool) => tool.name);
+  expect(names('normal-task')).toEqual(expect.arrayContaining(['memory_read', 'memory_propose']));
+  // The Kanban agent plans the project's work, so it reads and proposes too.
+  expect(names('kanban-agent-p1')).toContain('memory_propose');
+  expect(names('gh-agent-p1')).not.toContain('memory_read');
+  expect(names('doc-agent-p1')).not.toContain('memory_read');
+  // The Library holds the same project's finished tasks, so the same sessions read it.
+  expect(names('normal-task')).toEqual(expect.arrayContaining(['library_search', 'library_read']));
+  expect(names('kanban-agent-p1')).toContain('library_search');
+  for (const pageAgent of ['gh-agent-p1', 'doc-agent-p1'])
+    for (const tool of ['library_search', 'library_read'])
+      expect(names(pageAgent)).not.toContain(tool);
+  expect(MEMORY_TOOLS.find((tool) => tool.name === 'memory_propose')?.inputSchema.required).toEqual(
+    ['text', 'kind'],
+  );
+});
+
+it('offers task suggestions only to sessions with a task panel to show them on', () => {
+  const names = (taskId: string, coordinatorId = '') =>
+    selectTools(taskId, coordinatorId, true).map((tool) => tool.name);
+  expect(names('normal-task')).toContain('suggest_task');
+  expect(names('gh-agent-p1')).not.toContain('suggest_task');
+  expect(names('kanban-agent-p1')).not.toContain('suggest_task');
+  expect(names('doc-agent-p1')).not.toContain('suggest_task');
+  expect(selectTools('', 'coordinator-xyz').map((tool) => tool.name)).not.toContain('suggest_task');
+  expect(
+    serverInstructions({ taskId: 'normal-task', coordinatorId: '', canvasOnly: true }),
+  ).toContain(TASK_SUGGESTION_INSTRUCTIONS);
+  expect(
+    serverInstructions({ taskId: 'gh-agent-p1', coordinatorId: '', canvasOnly: true }),
+  ).not.toContain(TASK_SUGGESTION_INSTRUCTIONS);
+});
+
+describe('request_finish', () => {
+  const names = (...args: Parameters<typeof selectTools>) =>
+    selectTools(...args).map((tool) => tool.name);
+  const caps = (profile: 'ordinary' | 'child-review' | 'child-automatic' | 'page') => ({
+    profile,
+    canCreate: true,
+    peers: true,
+  });
+
+  it('is offered to top-level task sessions, with orchestration on or off', () => {
+    expect(names('task', '', false, caps('ordinary'))).toContain('request_finish');
+    // Orchestration off: a top-level task launches canvas-only, without capabilities.
+    expect(names('normal-task', '', true)).toContain('request_finish');
+  });
+
+  it('is not offered to sub-tasks, coordinators, page or app agents', () => {
+    expect(names('task', '', false, caps('child-review'))).not.toContain('request_finish');
+    expect(names('task', '', false, caps('child-automatic'))).not.toContain('request_finish');
+    expect(names('project-page', '', false, caps('page'))).not.toContain('request_finish');
+    // A legacy sub-task launch: task id without capabilities or canvas-only.
+    expect(names('task-abc', '')).not.toContain('request_finish');
+    expect(names('', 'coordinator-xyz')).not.toContain('request_finish');
+    for (const appAgent of ['gh-agent-p1', 'kanban-agent-p1', 'doc-agent-p1'])
+      expect(names(appAgent, '', true)).not.toContain('request_finish');
+  });
+
+  it('takes no branch, project or task argument', () => {
+    expect(FINISH_REQUEST_TOOLS.map((tool) => Object.keys(tool.inputSchema.properties))).toEqual([
+      ['closes', 'followUps', 'userApproved'],
+    ]);
+  });
+
+  it('tells the agent to ask the app only when it has the tool', () => {
+    expect(
+      serverInstructions({ taskId: 'normal-task', coordinatorId: '', canvasOnly: true }),
+    ).toContain(FINISH_REQUEST_INSTRUCTIONS);
+    expect(
+      serverInstructions({
+        taskId: 'task',
+        coordinatorId: '',
+        canvasOnly: false,
+        sessionCapabilities: caps('child-review'),
+      }),
+    ).not.toContain(FINISH_REQUEST_INSTRUCTIONS);
+    expect(
+      serverInstructions({ taskId: 'doc-agent-p1', coordinatorId: '', canvasOnly: true }),
+    ).not.toContain(FINISH_REQUEST_INSTRUCTIONS);
+  });
+});
+
+describe('schedule_propose', () => {
+  it('is offered to Project chat only', () => {
+    const names = (taskId: string) => selectTools(taskId, '', true).map((tool) => tool.name);
+    expect(names('kanban-agent-p1')).toContain('schedule_propose');
+    expect(names('gh-agent-p1')).not.toContain('schedule_propose');
+    expect(names('task')).not.toContain('schedule_propose');
+  });
+});
+
+describe('flag_decision', () => {
+  const names = (...args: Parameters<typeof selectTools>) =>
+    selectTools(...args).map((tool) => tool.name);
+  const page = { profile: 'page' as const, canCreate: true, peers: true };
+
+  it('is offered to Project chat only, with orchestration on or off', () => {
+    expect(names('kanban-agent-p1', '', false, page)).toContain('flag_decision');
+    expect(names('kanban-agent-p1', '', true)).toContain('flag_decision');
+    expect(names('gh-agent-p1', '', false, page)).not.toContain('flag_decision');
+    expect(names('doc-agent-p1', '', true)).not.toContain('flag_decision');
+    expect(names('task', '', true)).not.toContain('flag_decision');
+    expect(
+      names('task', '', false, { profile: 'ordinary', canCreate: true, peers: true }),
+    ).not.toContain('flag_decision');
+    expect(names('', 'coordinator-xyz')).not.toContain('flag_decision');
+  });
+
+  it('tells Project chat to flag every turn it ends on the user’s choice', () => {
+    const chat = serverInstructions({
+      taskId: 'kanban-agent-p1',
+      coordinatorId: '',
+      canvasOnly: false,
+      sessionCapabilities: page,
+    });
+    expect(chat).toContain(DECISION_FLAG_INSTRUCTIONS);
+    // Current Claude Code cuts server instructions at 4096 characters.
+    expect(
+      chat.indexOf(DECISION_FLAG_INSTRUCTIONS) + DECISION_FLAG_INSTRUCTIONS.length,
+    ).toBeLessThanOrEqual(4096);
+    expect(
+      serverInstructions({ taskId: 'gh-agent-p1', coordinatorId: '', canvasOnly: true }),
+    ).not.toContain(DECISION_FLAG_INSTRUCTIONS);
+  });
+});
+
+it('steers noticed work to suggest_task instead of an independent task', () => {
+  const createTask = selectTools('task', '', false, {
+    profile: 'ordinary',
+    canCreate: true,
+    peers: false,
+  }).find((tool) => tool.name === 'create_task');
+  expect(createTask?.description).toContain('use suggest_task instead');
 });
 
 it('offers github_list_publish only to the GitHub page agent', () => {
@@ -171,11 +344,12 @@ it('offers github_list_publish only to the GitHub page agent', () => {
     ...CANVAS_VIEW_TOOLS,
     ...TOUR_TOOLS,
     ...CONFIDENCE_TOOLS,
+    ...CARD_TOOLS,
     ...GITHUB_LIST_TOOLS,
   ]);
 });
 
-it('gives a page agent only independent task creation besides its page tools', () => {
+it('gives a page agent only independent task creation and worktree import besides its page tools', () => {
   const capabilities = { profile: 'page' as const, canCreate: true, peers: false };
   const tools = selectTools('gh-agent-p1', '', false, capabilities);
   const createTask = tools.find((tool) => tool.name === 'create_task');
@@ -191,11 +365,99 @@ it('gives a page agent only independent task creation besides its page tools', (
       ...CANVAS_VIEW_TOOLS,
       ...TOUR_TOOLS,
       ...CONFIDENCE_TOOLS,
+      ...CARD_TOOLS,
       ...GITHUB_LIST_TOOLS,
     ].map((tool) => tool.name),
     'create_task',
+    'import_worktree',
   ]);
   expect(sessionInstructions(capabilities)).toContain("relation 'independent'");
+});
+
+it('gives the project coordinator its created-task list and peer tools, nothing that merges', () => {
+  const capabilities = { profile: 'page' as const, canCreate: true, peers: true };
+  const names = selectTools('kanban-agent-p1', '', false, capabilities).map((tool) => tool.name);
+  expect(names).toEqual(
+    expect.arrayContaining([
+      'create_task',
+      'import_worktree',
+      'list_created_tasks',
+      'list_agent_sessions',
+      'get_agent_output',
+      'send_agent_prompt',
+      'wait_for_agent_prompt',
+      'memory_read',
+      'memory_propose',
+      'library_search',
+      'library_read',
+    ]),
+  );
+  for (const forbidden of ['merge_task', 'close_task', 'land_self', 'send_prompt', 'list_tasks'])
+    expect(names).not.toContain(forbidden);
+  expect(sessionInstructions(capabilities)).toContain('list_created_tasks');
+  expect(sessionInstructions(capabilities)).toContain(
+    'Reuse a matching task via send_agent_prompt',
+  );
+  expect(sessionInstructions(capabilities)).toContain('memory_propose');
+  const create = selectTools('kanban-agent-p1', '', false, capabilities).find(
+    (tool) => tool.name === 'create_task',
+  );
+  expect(create?.description).toContain('Check list_created_tasks first');
+  expect(create?.description).not.toContain('neither supervise');
+  expect(sessionInstructions({ ...capabilities, peers: false })).toContain(
+    'You cannot supervise, message or merge',
+  );
+  expect(
+    selectTools('kanban-agent-p1', '', false, { ...capabilities, peers: false }).map(
+      (tool) => tool.name,
+    ),
+  ).not.toContain('list_created_tasks');
+});
+
+it('tells Project chat that readOnly tasks count as overlap but take no messages', () => {
+  const capabilities = { profile: 'page' as const, canCreate: true, peers: true };
+  expect(sessionInstructions(capabilities)).toContain(
+    'if it is readOnly, ask the user to hand it to you',
+  );
+  const tools = selectTools('kanban-agent-p1', '', false, capabilities);
+  for (const name of ['list_created_tasks', 'list_agent_sessions', 'send_agent_prompt'])
+    expect(tools.find((tool) => tool.name === name)?.description).toContain('readOnly');
+});
+
+it('offers merge_impact to Project chat only', () => {
+  const names = (taskId: string, peers: boolean) =>
+    selectTools(taskId, '', false, { profile: 'page', canCreate: true, peers }).map(
+      (tool) => tool.name,
+    );
+  expect(names('kanban-agent-p1', true)).toContain('merge_impact');
+  expect(names('gh-agent-p1', false)).not.toContain('merge_impact');
+  expect(
+    selectTools('task', '', false, { profile: 'ordinary', canCreate: true, peers: true }).map(
+      (tool) => tool.name,
+    ),
+  ).not.toContain('merge_impact');
+});
+
+it('tells only Project chat that its create_task may wait for the user, start from a card or take a model', () => {
+  const tool = (taskId: string, peers: boolean) =>
+    selectTools(taskId, '', false, { profile: 'page', canCreate: true, peers }).find(
+      (t) => t.name === 'create_task',
+    );
+  expect(tool('kanban-agent-p1', true)?.description).toContain('awaiting_approval');
+  expect(tool('gh-agent-p1', false)?.description).not.toContain('awaiting_approval');
+  expect(tool('gh-agent-p1', false)?.description).toContain('The result reports only its taskId.');
+  for (const [property, type] of [
+    ['card', 'string'],
+    ['model', 'string'],
+    ['effort', 'string'],
+    ['propose', 'boolean'],
+  ]) {
+    expect(tool('kanban-agent-p1', true)?.inputSchema.properties[property]).toEqual({ type });
+    expect(tool('gh-agent-p1', false)?.inputSchema.properties[property]).toBeUndefined();
+  }
+  // It starts a proposal the user agrees to by its name, whose prompt the card holds.
+  expect(tool('kanban-agent-p1', true)?.inputSchema.required).not.toContain('prompt');
+  expect(tool('gh-agent-p1', false)?.inputSchema.required).toContain('prompt');
 });
 
 it('explains the canvases to every session that advertises canvas tools', () => {
@@ -279,10 +541,20 @@ describe('session capability tool sets', () => {
     'canvas_open',
     'tour_publish',
     'confidence_publish',
+    'card_list',
+    'card_publish',
+    'card_config_read',
+    'card_config_save',
+    'card_config_remove',
     'pr_draft_publish',
   ];
   // Only sessions that reach the Finish dialog record loose ends for it.
   const finish = ['finish_items_publish'];
+  // Both wait on the task panel for the user.
+  const suggestions = ['suggest_task', 'withdraw_task_suggestion', 'visualization_save'];
+  // A top-level task asks the app to finish it; children integrate through their parent.
+  const merge = ['request_finish'];
+  const memory = ['memory_read', 'memory_propose', 'library_search', 'library_read'];
   const supervision = [
     'list_tasks',
     'get_task_status',
@@ -301,8 +573,33 @@ describe('session capability tool sets', () => {
   ) => selectTools('task', '', false, { profile, canCreate, peers }).map((tool) => tool.name);
 
   it('exposes exact ordinary rights separately from agent creation consent', () => {
-    expect(names('ordinary')).toEqual([...canvas, ...finish, ...supervision]);
-    expect(names('ordinary', true)).toEqual([...canvas, ...finish, 'create_task', ...supervision]);
+    expect(names('ordinary')).toEqual([
+      ...canvas,
+      ...finish,
+      ...suggestions,
+      ...merge,
+      ...memory,
+      ...supervision,
+    ]);
+    expect(names('ordinary', true)).toEqual([
+      ...canvas,
+      ...finish,
+      ...suggestions,
+      ...merge,
+      ...memory,
+      'create_task',
+      ...supervision,
+      'import_worktree',
+    ]);
+  });
+
+  it('offers import_worktree to page agents only with creation consent', () => {
+    const page = (canCreate: boolean) =>
+      selectTools('project-page', '', false, { profile: 'page', canCreate, peers: false }).map(
+        (tool) => tool.name,
+      );
+    expect(page(true)).toContain('import_worktree');
+    expect(page(false)).not.toContain('import_worktree');
   });
 
   it('makes ordinary sessions choose between a child and an independent task', () => {
@@ -318,9 +615,32 @@ describe('session capability tool sets', () => {
     });
   });
 
+  it('tells ordinary sessions, not legacy coordinators, that get_task_diff reads peers', () => {
+    const description = (tools: ToolDef[]) =>
+      tools.find((tool) => tool.name === 'get_task_diff')?.description ?? '';
+    const ordinary = description(
+      selectTools('task', '', false, { profile: 'ordinary', canCreate: true, peers: true }),
+    );
+    expect(ordinary).toContain('list_agent_sessions');
+    expect(ordinary).not.toContain('Scoped to your own direct children');
+    expect(description(selectTools('', 'coordinator-xyz'))).not.toContain('peer');
+  });
+
   it('never grants children creation even if a malformed capability requests it', () => {
-    expect(names('child-review', true)).toEqual([...canvas, ...finish, 'signal_done']);
-    expect(names('child-automatic', true)).toEqual([...canvas, 'land_self', 'signal_done']);
+    expect(names('child-review', true)).toEqual([
+      ...canvas,
+      ...finish,
+      ...suggestions,
+      ...memory,
+      'signal_done',
+    ]);
+    expect(names('child-automatic', true)).toEqual([
+      ...canvas,
+      ...suggestions,
+      ...memory,
+      'land_self',
+      'signal_done',
+    ]);
   });
 
   it('keeps finish items from sessions that never reach the Finish dialog', () => {
@@ -343,6 +663,8 @@ describe('session capability tool sets', () => {
     expect(names('child-review', false, true)).toEqual([
       ...canvas,
       ...finish,
+      ...suggestions,
+      ...memory,
       'signal_done',
       'list_agent_sessions',
       'get_agent_output',
@@ -370,6 +692,22 @@ describe('session capability tool sets', () => {
       'Use land_self',
     );
   });
+});
+
+it('keeps every create_task description within the client limit for tool descriptions', () => {
+  // Claude Code cuts MCP tool descriptions at 2048 characters, like server instructions.
+  const sessions: Array<[string, SessionCapabilities]> = [
+    ['task-abc', { profile: 'ordinary', canCreate: true, peers: true }],
+    ['project-page', { profile: 'page', canCreate: true, peers: true }],
+    ['kanban-agent-p1', { profile: 'page', canCreate: true, peers: true }],
+  ];
+  for (const [taskId, capabilities] of sessions) {
+    const createTask = selectTools(taskId, '', false, capabilities).find(
+      (tool) => tool.name === 'create_task',
+    );
+    expect(createTask?.description).toContain('pass project: its name');
+    expect(createTask?.description.length).toBeLessThanOrEqual(2048);
+  }
 });
 
 describe('serverInstructions', () => {
@@ -409,6 +747,34 @@ describe('serverInstructions', () => {
     expect(APP_TASK_INSTRUCTIONS).toContain('project page agent');
   });
 
+  it("keeps the project coordinator's role and app guidance within the client limit", () => {
+    const sessionCapabilities = { profile: 'page' as const, canCreate: true, peers: true };
+    const text = serverInstructions({
+      taskId: 'kanban-agent-p1',
+      coordinatorId: '',
+      canvasOnly: false,
+      sessionCapabilities,
+    });
+    const essential = `${sessionInstructions(sessionCapabilities)}\n\n${APP_TASK_INSTRUCTIONS}`;
+    expect(text.startsWith(essential)).toBe(true);
+    expect(essential.length).toBeLessThanOrEqual(CLIENT_LIMIT);
+    // The fast front desk's brief: route, delegate depth, escalate on named triggers.
+    expect(essential).toContain('tasks read code and diffs');
+    expect(essential).toContain('Use consult, if listed,');
+    expect(essential).toContain('when told to think hard');
+  });
+
+  it('tells only the project coordinator to hand code changes to tasks', () => {
+    const rule = 'Never change code in this session';
+    expect(sessionInstructions({ profile: 'page', canCreate: true, peers: true })).toContain(rule);
+    expect(sessionInstructions({ profile: 'page', canCreate: true, peers: false })).not.toContain(
+      rule,
+    );
+    expect(
+      sessionInstructions({ profile: 'ordinary', canCreate: true, peers: true }),
+    ).not.toContain(rule);
+  });
+
   it('leads with app guidance for sessions without capabilities', () => {
     for (const [taskId, coordinatorId, canvasOnly] of [
       ['', 'coordinator', false],
@@ -431,6 +797,50 @@ describe('serverInstructions', () => {
     expect(
       serverInstructions({ taskId: 'task', coordinatorId: '', canvasOnly: true }),
     ).not.toContain(GITHUB_AGENT_INSTRUCTIONS);
+  });
+
+  it('tells task agents to publish ratings, right after the role and app guidance', () => {
+    // Clients defer MCP tool descriptions, so only the instructions reach the agent.
+    // Not held to CLIENT_LIMIT: role and app guidance already fill it for a top-level
+    // task with peers, and current Claude Code delivers instructions well past it.
+    expect(CONFIDENCE_INSTRUCTIONS).toContain('confidence_publish');
+    // Agent cards such as Bottom line stay empty unless the agent learns to fill them.
+    expect(CONFIDENCE_INSTRUCTIONS).toContain('card_list');
+    for (const profile of ['ordinary', 'child-review', 'child-automatic'] as const) {
+      const sessionCapabilities = { profile, canCreate: true, peers: true };
+      const text = serverInstructions({
+        taskId: 'task',
+        coordinatorId: '',
+        canvasOnly: false,
+        sessionCapabilities,
+      });
+      const essential = `${sessionInstructions(sessionCapabilities)}\n\n${APP_TASK_INSTRUCTIONS}`;
+      expect(text.startsWith(`${essential}\n\n${CONFIDENCE_INSTRUCTIONS}`)).toBe(true);
+    }
+  });
+
+  it('keeps suggestion and finish guidance ahead of the canvas text, within the current cut', () => {
+    // Current Claude Code cuts instructions at 4096 characters (observed in a top-level
+    // task with peers). Past the cut, agents never learn request_finish and no Finish card
+    // appears; the canvas text may trail, as chat prompts naming a canvas carry it again.
+    const CURRENT_CLIENT_LIMIT = 4096;
+    for (const canCreate of [false, true]) {
+      for (const peers of [false, true]) {
+        const text = serverInstructions({
+          taskId: 'task',
+          coordinatorId: '',
+          canvasOnly: false,
+          sessionCapabilities: { profile: 'ordinary', canCreate, peers },
+        });
+        const canvasAt = text.indexOf(CANVAS_INSTRUCTIONS);
+        for (const line of [TASK_SUGGESTION_INSTRUCTIONS, FINISH_REQUEST_INSTRUCTIONS]) {
+          const at = text.indexOf(line);
+          expect(at).toBeGreaterThan(-1);
+          expect(at).toBeLessThan(canvasAt);
+          expect(at + line.length).toBeLessThanOrEqual(CURRENT_CLIENT_LIMIT);
+        }
+      }
+    }
   });
 
   it('still includes app and canvas guidance', () => {

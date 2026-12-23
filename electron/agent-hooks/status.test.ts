@@ -165,7 +165,20 @@ describe('mapClaudeHookPayload', () => {
       payload({ hook_event_name: 'Stop', last_assistant_message: 'x'.repeat(5000) }),
     );
     expect(long?.lastAssistantMessage).toHaveLength(2000);
-    expect(long?.lastAssistantMessage?.endsWith('…')).toBe(true);
+    expect(long?.lastAssistantMessage).toContain('x … x');
+  });
+
+  it('keeps the opening and the ending of a long final message', () => {
+    const reply = `Summary first. ${'a'.repeat(1500)} ${'z'.repeat(1400)} Shall I merge it?`;
+    const update = mapClaudeHookPayload(
+      payload({ hook_event_name: 'Stop', last_assistant_message: reply }),
+    );
+    const kept = update?.lastAssistantMessage ?? '';
+    expect(reply.length).toBeGreaterThan(2900);
+    expect(kept.length).toBeLessThanOrEqual(2000);
+    expect(kept.startsWith('Summary first. aaa')).toBe(true);
+    expect(kept.endsWith('zzz Shall I merge it?')).toBe(true);
+    expect(kept).toContain(' … ');
   });
 
   it('names background shell commands still running when the turn ends', () => {

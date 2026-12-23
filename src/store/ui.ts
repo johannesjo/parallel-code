@@ -10,9 +10,9 @@ import { osIsDark } from '../lib/os-appearance';
 import type { CustomTheme } from '../lib/custom-theme';
 import { themeToCss } from '../lib/custom-theme';
 import type { ReviewModelSettings } from '../lib/task-review';
-import type { BriefBarFields } from '../lib/task-brief';
 import type { PersistedWindowState, TaskViewportVisibility } from './types';
 import { invoke } from '../lib/ipc';
+import { withViewTransition, withoutViewTransition } from '../lib/viewTransition';
 import { IPC } from '../../electron/ipc/channels';
 import { clampIndependentTasksPerCreator } from '../lib/coordinator-limits';
 import { clampKeepWarmIntervalMinutes, clampKeepWarmMaxHours } from './keep-warm-policy';
@@ -176,6 +176,16 @@ export function setKanbanHideDetails(hide: boolean): void {
   setStore('kanbanHideDetails', hide);
 }
 
+/** Remembers how a task's plan and document tours show: as cards, or on the text. */
+export function setDocTourCards(cards: boolean): void {
+  setStore('docTourCards', cards);
+}
+
+/** Remembers whether an agent's tour plays on its own page or as cards. */
+export function setAgentTourFocus(focus: boolean): void {
+  setStore('agentTourFocus', focus);
+}
+
 export function setModelTaskNames(enabled: boolean): void {
   setStore('modelTaskNames', enabled);
 }
@@ -184,12 +194,8 @@ export function setTaskNameModel(model: TaskNameModelId): void {
   setStore('taskNameModel', model);
 }
 
-export function setTaskBriefs(enabled: boolean): void {
-  setStore('taskBriefs', enabled);
-}
-
-export function setBriefBarField(field: keyof BriefBarFields, shown: boolean): void {
-  setStore('briefBarFields', field, shown);
+export function setTaskSideCollapsed(collapsed: boolean): void {
+  setStore('taskSideCollapsed', collapsed);
 }
 
 export function setBriefModel(model: BriefModelId): void {
@@ -206,6 +212,10 @@ export function setShowSidebarTips(show: boolean): void {
 
 export function setShowSidebarProgress(show: boolean): void {
   setStore('showSidebarProgress', show);
+}
+
+export function setShowUsageAsUsed(enabled: boolean): void {
+  setStore('showUsageAsUsed', enabled);
 }
 
 export function setSidebarNeedsInputFirst(enabled: boolean): void {
@@ -265,6 +275,10 @@ export function setDesktopNotificationsEnabled(enabled: boolean): void {
   setStore('desktopNotificationsEnabled', enabled);
 }
 
+export function setKeepCommitTimes(enabled: boolean): void {
+  setStore('keepCommitTimes', enabled);
+}
+
 export function setVerboseLogging(enabled: boolean): void {
   setStore('verboseLogging', enabled);
 }
@@ -275,6 +289,10 @@ export function setPreferUiMode(enabled: boolean): void {
 
 export function setDisableClaudeUiMode(disabled: boolean): void {
   setStore('disableClaudeUiMode', disabled);
+}
+
+export function setShowChatToolCalls(show: boolean): void {
+  setStore('showChatToolCalls', show);
 }
 
 export function setDefaultSkipPermissions(enabled: boolean): void {
@@ -367,8 +385,16 @@ export function setShareDockerAgentAuth(enabled: boolean): void {
   setStore('shareDockerAgentAuth', enabled);
 }
 
-export function setTaskContext(enabled: boolean): void {
-  setStore('taskContext', enabled);
+export function setConsultEnabled(enabled: boolean): void {
+  setStore('consultEnabled', enabled);
+}
+
+export function setVoiceToursEnabled(enabled: boolean): void {
+  setStore('voiceToursEnabled', enabled);
+}
+
+export function setVoiceSpeed(speed: number): void {
+  setStore('voiceSpeed', speed);
 }
 
 export function setDocumentWorkspacesEnabled(enabled: boolean): void {
@@ -378,10 +404,6 @@ export function setDocumentWorkspacesEnabled(enabled: boolean): void {
 
 export function setDocumentFullWidth(fullWidth: boolean): void {
   setStore('documentFullWidth', fullWidth);
-}
-
-export function toggleArena(show?: boolean): void {
-  setStore('showArena', show ?? !store.showArena);
 }
 
 /** Opens the thinking space on its list, or on a new blank tour; null closes it. */
@@ -397,9 +419,10 @@ export function toggleTaskFocusMode(taskId: string | null = store.activeTaskId):
   const isDocument =
     store.activeDocumentProjectId && taskId === documentAgentTaskId(store.activeDocumentProjectId);
   if (!taskId || (!store.tasks[taskId] && !isDocument)) return;
-  // From the board's side panel the button expands the task into focus mode.
-  const enteringFocusMode = !store.focusMode || store.boardView;
+  // From the board's side panel, or beside Project chat, the button expands the task into focus mode.
+  const enteringFocusMode = !store.focusMode || store.boardView || projectPageOpen();
   if (store.activeTaskId !== taskId) setActiveTask(taskId);
+  closeProjectPages();
   closeBoard();
   toggleFocusMode(enteringFocusMode);
   // An open draft is what focus mode shows; it keeps its own focus.
@@ -441,10 +464,21 @@ export function setWorkspaceView(view: WorkspaceView): void {
   });
 }
 
+/** Shows `view` as the workspace toggle does. Opening or closing the board
+ *  switches at once: a view transition there restyles and snapshots the whole
+ *  tiled workspace first, a long frame. Tiles and focus still glide. */
+export function switchWorkspaceView(view: WorkspaceView): void {
+  if (workspaceView() === 'board' || view === 'board')
+    withoutViewTransition(() => setWorkspaceView(view));
+  else withViewTransition(() => setWorkspaceView(view), workspaceViewTransitionTypes(view));
+}
+
 /** Opens the board, or returns to the focus or tiles view it covered. */
 export function toggleBoardView(): void {
-  if (store.boardView) closeBoard();
-  else setWorkspaceView('board');
+  withoutViewTransition(() => {
+    if (store.boardView) closeBoard();
+    else setWorkspaceView('board');
+  });
 }
 
 export function setTaskSplitMode(taskId: string, active: boolean): void {

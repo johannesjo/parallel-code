@@ -1,5 +1,6 @@
 import { projectAgentEnv } from './project-env.js';
 import { optionalWorktreeScript } from './worktree-scripts.js';
+import { normalizeBranchPattern } from '../shared/branch-name.js';
 
 /**
  * Per-project worktree settings, pushed by the renderer (which owns project
@@ -10,12 +11,22 @@ import { optionalWorktreeScript } from './worktree-scripts.js';
 interface WorktreeSettings {
   teardownScript?: string;
   includes?: { name: string; mode: 'symlink' | 'copy' }[];
+  /** Set only when the project turned project memory in first prompts off. */
+  memoryInPrompts?: false;
+  /** The project's branch prefix or pattern, normalised; unset means the default. */
+  branchPrefix?: string;
 }
 const settingsByProject = new Map<string, WorktreeSettings>();
 
 // Before saved lists existed, sub-tasks always linked this. (`.claude` was listed
 // too, but createWorktree never links it: every worktree gets its own.)
 const DEFAULT_SUBTASK_SYMLINKS = ['node_modules'];
+
+function validBranchPrefix(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'string') throw new Error('branchPrefix must be a string');
+  return normalizeBranchPattern(raw);
+}
 
 function validIncludes(raw: unknown): WorktreeSettings['includes'] {
   if (raw === undefined || raw === null) return undefined;
@@ -31,14 +42,37 @@ function validIncludes(raw: unknown): WorktreeSettings['includes'] {
 /** Replaces the project's settings; missing values clear them. Throws on invalid input and keeps the old ones. */
 export function setProjectWorktreeSettings(
   projectId: string,
-  raw: { teardownScript?: unknown; includes?: unknown },
+  raw: {
+    teardownScript?: unknown;
+    includes?: unknown;
+    memoryInPrompts?: unknown;
+    branchPrefix?: unknown;
+  },
 ): void {
   const settings: WorktreeSettings = {
     teardownScript: optionalWorktreeScript(raw.teardownScript, 'teardownScript'),
     includes: validIncludes(raw.includes),
+    ...(raw.memoryInPrompts === false && { memoryInPrompts: false }),
+    branchPrefix: validBranchPrefix(raw.branchPrefix),
   };
-  if (settings.teardownScript || settings.includes) settingsByProject.set(projectId, settings);
+  if (
+    settings.teardownScript ||
+    settings.includes ||
+    settings.memoryInPrompts === false ||
+    settings.branchPrefix
+  )
+    settingsByProject.set(projectId, settings);
   else settingsByProject.delete(projectId);
+}
+
+/** Whether a sub-task's first prompt carries the project's accepted memory; on unless turned off. */
+export function projectMemoryInPrompts(projectId: string): boolean {
+  return settingsByProject.get(projectId)?.memoryInPrompts !== false;
+}
+
+/** The branch prefix or pattern new sub-tasks are named with, as the project saved it. */
+export function projectBranchPrefix(projectId: string): string {
+  return settingsByProject.get(projectId)?.branchPrefix ?? normalizeBranchPattern('');
 }
 
 /** `deleteTask` options that run the project's teardown script, or none without one. */

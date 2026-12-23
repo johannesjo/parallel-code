@@ -18,12 +18,13 @@ Electron desktop app for running coding agents in isolated Git worktrees. Deskto
   - `npm run test:changed` runs the tests of both suites that uncommitted changes affect; run it before committing.
 - For code changes, run `npm run check` and relevant tests before handoff. It runs backend and frontend type checking, lint, and a formatting check in parallel, reports every failing step in one run, and prints output only for failures; caches in `node_modules/.cache` make repeat runs fast. For documentation-only changes, check the changed files with Prettier.
 - Vitest switches to its compact `agent` reporter (failures only) when it detects a coding agent, so don't pass `--reporter` or pipe test output through `tail`.
+- A test run uses at most 6 workers, because agents in other worktrees often test at the same time. `--maxWorkers` overrides the limit for one run.
 - `npm test` runs both test suites. `npm run test:ci` adds unit coverage thresholds. `npm run check:static` includes dead-code and architecture checks as well as type checking and lint; use it when changing exports or module dependencies.
 - See `.github/workflows/ci.yml` for the complete CI sequence, including security-rule fixture tests and the real-PTY coordinator test. Ordinary test runs skip opt-in PTY, Docker, and real-agent suites; real-agent tests can launch paid services. Report skipped or unavailable verification.
 - CI tests that Semgrep rules work on fixtures; it does not scan the repository with Semgrep. `npm run lint:security` and `npm run lint:secrets` run separate scans and require Semgrep and Gitleaks respectively.
 - happy-dom cannot verify native Electron views. For browser-preview changes, follow the native smoke checks in `docs/browser-preview.md`.
 
-When committing, use conventional commit messages, such as `fix(terminal): restore focus`. Git hooks enforce the format and run `lint-staged`, `npm run check`, and a lockfile check on commit; pushing runs `check` and `npm test`. Changes to `package.json` must include the corresponding `package-lock.json` update.
+When committing, use conventional commit messages, such as `fix(terminal): restore focus`. Git hooks enforce the format and, on commit, run `lint-staged` (lint and format of the staged files), both type checks, and a lockfile check; pushing runs `check` and `npm test`. Changes to `package.json` must include the corresponding `package-lock.json` update.
 
 ## Architecture and conventions
 
@@ -47,7 +48,6 @@ When committing, use conventional commit messages, such as `fix(terminal): resto
 - Use motion to hide latency, not add it. When work takes time (creating a worktree, spawning an agent, merging, loading), respond at once with the final layout, a placeholder, or a working indicator. Then fill in the result. Spinners and pulses are reserved for real ongoing work; prefer the `statusPulse` and `spinnerSpin` keyframes in `src/styles.css` over adding new loops.
 - Everything stays smooth. Animate `opacity` and `transform`, not layout properties, on large or frequently updated elements (collapsing a small sidebar row is fine); never animate terminal sizes. Keep JavaScript timers that wait for an animation equal to its CSS duration, and zero when reduced motion turns it off. A newer change cancels or overrides a running animation instead of queueing behind it.
 - Respect `prefers-reduced-motion`. Add new CSS animations to the reduced-motion block at the end of `src/styles.css`, or to a `prefers-reduced-motion` rule in their own stylesheet. Gate JavaScript animations with `prefersMotion()` from `src/lib/reducedMotion.ts`, or `createReducedMotion()` when a component must react to the setting changing. Query `matchMedia` directly only to handle its `change` event outside a signal, as `src/components/chat/create-reveal.ts` does.
-- Deliberate showpieces (arena countdown and results) may run longer, but never on a path the user takes repeatedly.
 
 ### IPC changes
 
@@ -60,6 +60,7 @@ When committing, use conventional commit messages, such as `fix(terminal): resto
 ### Worktree and runtime boundaries
 
 - Worktree cleanup must not follow symlinks into the main checkout. Preserve the handling in `electron/ipc/worktree-cleanup.ts`.
+- A worktree's `node_modules` links single packages into the main checkout, never a directory or file that a package manager writes into: scope directories and `.bin` are real directories in the worktree, and package-manager state (npm's hidden lockfile, pnpm's `.pnpm` store and `.modules.yaml`, yarn's state files) is not linked. Package managers write through a linked directory or file, so `npm install` in a worktree would empty the main checkout's packages, and `pnpm add` would install into its `.pnpm` store. `electron/ipc/worktree-node-modules.integration.test.ts` runs real npm and pnpm installs against this layout; the pnpm suite skips where pnpm is not installed.
 - Subtask instructions injected by the app are temporary runtime content. Keep them out of committed project guidance. When editing instruction-file handling, read `electron/mcp/preamble.ts`; do not copy its reserved delimiter strings into these guidance files, because cleanup treats them as runtime markers even inside Markdown examples.
 - Preserve remote token roles and task scoping. Keep coordinator tokens out of shared URLs and bearer tokens out of logs; reuse the validation and redaction helpers in `electron/remote/server.ts`.
 - Use the existing atomic-write helpers in `electron/mcp/atomic.ts` for coordinator persistence. Validate setup inputs before filesystem side effects; see `.semgrep/filesystem-safety.yml`.

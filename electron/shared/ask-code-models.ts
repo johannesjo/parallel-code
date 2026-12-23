@@ -1,7 +1,10 @@
 import { documentAgentSupport } from '../documents/shared.js';
 
 /** Shared with the renderer so tour help describes the actual requested model. */
-export const ASK_CODE_MODELS = { claude: 'sonnet', minimax: 'MiniMax-M2.7' } as const;
+export const ASK_CODE_MODELS = { claude: 'sonnet', minimax: 'MiniMax-M3.1-Flash' } as const;
+
+/** Ordinary MiniMax choices; saved legacy/custom API model ids remain valid. */
+export const ASK_CODE_MINIMAX_MODELS = ['MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M4'] as const;
 
 /** Which CLI or API answers code questions and generates tours. */
 export type AskCodeProvider = 'claude' | 'minimax' | 'codex';
@@ -31,7 +34,11 @@ export interface CodexModelChoice {
 export function isAskCodeModel(provider: AskCodeProvider, value: unknown): value is string {
   if (typeof value !== 'string') return false;
   if (provider === 'codex') return CODEX_MODEL_PATTERN.test(value);
-  if (provider === 'minimax') return value === ASK_CODE_MODELS.minimax;
+  // This is a JSON API field, not a CLI argument. Keep explicit saved/custom
+  // model ids without putting them in the ordinary model picker.
+  if (provider === 'minimax') {
+    return value === value.trim() && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$/.test(value);
+  }
   return (ASK_CODE_CLAUDE_MODELS as readonly string[]).includes(value);
 }
 
@@ -75,4 +82,35 @@ export function askCodeEfforts(provider: AskCodeProvider): readonly string[] {
 /** Guards an effort before it becomes a CLI argument. */
 export function isAskCodeEffort(provider: AskCodeProvider, value: unknown): value is string {
   return typeof value === 'string' && askCodeEfforts(provider).includes(value);
+}
+
+/** The CLIs that take a model and reasoning level for a task's launch. */
+export type ModelProvider = 'claude' | 'codex';
+
+/** A model and reasoning level picked for a launch; empty strings keep the agent's own. */
+export interface ModelChoice {
+  model: string;
+  effort: string;
+}
+
+/** A choice with the CLI it was made for, since its values mean nothing to another. */
+export interface CliModelChoice extends ModelChoice {
+  provider: ModelProvider;
+}
+
+/** A saved choice, or undefined: both reach a CLI's argv, so only values it accepts survive a restart. */
+export function restoreModelChoice(
+  provider: ModelProvider,
+  value: unknown,
+): ModelChoice | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { model, effort } = value as Record<string, unknown>;
+  const modelOk = model === '' || isAskCodeModel(provider, model);
+  const effortOk = effort === '' || isAskCodeEffort(provider, effort);
+  return modelOk && effortOk ? { model: model as string, effort: effort as string } : undefined;
+}
+
+/** Guards a chat model id before it becomes a CLI argument; full ids come from agents' own args. */
+export function isChatModelId(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9][\w.[\]-]{0,99}$/.test(value);
 }

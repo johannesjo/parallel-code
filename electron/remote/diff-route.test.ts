@@ -1,10 +1,11 @@
 // HTTP access control + validation for the mobile task-diff route
-// (GET /api/mobile/tasks/:taskId/diff): readable by the view-only and paired
-// phone tokens, like notes, and by nothing else.
+// (GET /api/mobile/tasks/:taskId/diff) and the task-image route beside it:
+// readable by the view-only and paired phone tokens, like notes, and by nothing else.
+// The task-file route can name any source file, so it takes the paired token only.
 
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import http from 'node:http';
-import type { RemoteTaskDiff } from './protocol.js';
+import type { RemoteTaskDiff, RemoteTaskFile, RemoteTaskImage } from './protocol.js';
 
 vi.mock('../ipc/pty.js', () => ({
   writeToAgent: vi.fn(),
@@ -154,5 +155,101 @@ describe('GET /api/mobile/tasks/:taskId/diff', () => {
 
   it('returns 405 for writes', async () => {
     expect((await request('POST', PATH, { token: await pair(), body: {} })).status).toBe(405);
+  });
+});
+
+describe('GET /api/mobile/tasks/:taskId/image', () => {
+  const IMAGE = '/api/mobile/tasks/task-1/image?path=shots%2Fhome.png';
+  let getTaskImage: Mock<(taskId: string, filePath: string) => Promise<string>>;
+  let listTaskImages: Mock<(taskId: string) => Promise<RemoteTaskImage[]>>;
+  beforeEach(() => {
+    getTaskImage = vi.fn(async () => 'data:image/png;base64,AQID');
+    listTaskImages = vi.fn(async () => [{ path: 'shots/home.png', modifiedAt: 1 }]);
+    return start({ getTaskImage, listTaskImages });
+  });
+
+  it('lists the task folder images for the view-only and paired tokens', async () => {
+    for (const token of [mobileToken, await pair()]) {
+      const res = await request('GET', '/api/mobile/tasks/task-1/images', { token });
+      expect(res).toEqual({
+        status: 200,
+        json: { images: [{ path: 'shots/home.png', modifiedAt: 1 }] },
+      });
+    }
+    const res = await request('GET', '/api/mobile/tasks/task-1/images', { token: subtaskToken });
+    expect(res.status).toBe(403);
+    expect(listTaskImages).toHaveBeenCalledTimes(2);
+    expect(listTaskImages).toHaveBeenCalledWith('task-1');
+  });
+
+  it('returns the image for the view-only and paired tokens', async () => {
+    for (const token of [mobileToken, await pair()]) {
+      const res = await request('GET', IMAGE, { token });
+      expect(res.status).toBe(200);
+      expect(res.json).toEqual({ dataUrl: 'data:image/png;base64,AQID' });
+    }
+    expect(getTaskImage).toHaveBeenCalledWith('task-1', 'shots/home.png');
+  });
+
+  it('refuses coordinator and subtask tokens and requests without a token', async () => {
+    expect((await request('GET', IMAGE)).status).toBe(401);
+    for (const token of [coordinatorToken, subtaskToken]) {
+      expect((await request('GET', IMAGE, { token })).status).toBe(403);
+    }
+    expect(getTaskImage).not.toHaveBeenCalled();
+  });
+
+  it('rejects a missing path, a malformed task id and writes', async () => {
+    const token = mobileToken;
+    expect((await request('GET', '/api/mobile/tasks/task-1/image', { token })).status).toBe(400);
+    expect((await request('GET', '/api/mobile/tasks/%/image?path=a.png', { token })).status).toBe(
+      400,
+    );
+    expect((await request('POST', IMAGE, { token, body: {} })).status).toBe(405);
+    expect(getTaskImage).not.toHaveBeenCalled();
+  });
+
+  it('passes a refusal through as its message', async () => {
+    getTaskImage.mockRejectedValueOnce(new Error('Only images inside the task folder'));
+    const res = await request('GET', IMAGE, { token: mobileToken });
+    expect(res).toEqual({ status: 400, json: { error: 'Only images inside the task folder' } });
+  });
+});
+
+describe('GET /api/mobile/tasks/:taskId/file', () => {
+  const FILE = '/api/mobile/tasks/task-1/file?path=docs%2Fplan.md';
+  let getTaskFile: Mock<(taskId: string, filePath: string) => Promise<RemoteTaskFile>>;
+  beforeEach(() => {
+    getTaskFile = vi.fn(async () => ({ content: '# Plan', truncated: false }));
+    return start({ getTaskFile });
+  });
+
+  it('returns the file for the paired token', async () => {
+    const res = await request('GET', FILE, { token: await pair() });
+    expect(res).toEqual({ status: 200, json: { content: '# Plan', truncated: false } });
+    expect(getTaskFile).toHaveBeenCalledWith('task-1', 'docs/plan.md');
+  });
+
+  it('refuses the view-only, coordinator and subtask tokens and requests without one', async () => {
+    expect((await request('GET', FILE)).status).toBe(401);
+    for (const token of [mobileToken, coordinatorToken, subtaskToken]) {
+      expect((await request('GET', FILE, { token })).status).toBe(403);
+    }
+    expect(getTaskFile).not.toHaveBeenCalled();
+  });
+
+  it('rejects a missing path, a malformed task id and writes', async () => {
+    const token = await pair();
+    for (const path of ['task-1/file', '%/file?path=a.md', '__proto__/file?path=a.md']) {
+      expect((await request('GET', `/api/mobile/tasks/${path}`, { token })).status).toBe(400);
+    }
+    expect((await request('POST', FILE, { token, body: {} })).status).toBe(405);
+    expect(getTaskFile).not.toHaveBeenCalled();
+  });
+
+  it('passes a refusal through as its message', async () => {
+    getTaskFile.mockRejectedValueOnce(new Error('This file may hold secrets'));
+    const res = await request('GET', FILE, { token: await pair() });
+    expect(res).toEqual({ status: 400, json: { error: 'This file may hold secrets' } });
   });
 });

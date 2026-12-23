@@ -4,6 +4,16 @@ import { getTaskAttentionState, type TaskAttentionState } from './taskStatus';
 import { setActiveTask } from './navigation';
 import { fireAndForget } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
+import {
+  coordinatorFollows,
+  isKanbanAgentTaskId,
+  kanbanAgentTaskId,
+} from '../../electron/shared/project-page-agents';
+import { finishRequest, finishView, type FinishView } from './finish-request-state';
+import { openProjectChat } from './project-chat';
+import { autoSends } from './project-chat-reports';
+import { ownMessagesHeld, projectChatRendered } from './project-chat-send';
+import { getProject } from './projects';
 import type { Agent, Task } from './types';
 
 const DEBOUNCE_MS = 3_000;
@@ -20,8 +30,19 @@ export function shouldShowDesktopNotification(
   return type === 'needs_input';
 }
 
-type DesktopNotificationTask = Pick<Task, 'coordinatedBy' | 'agentIds' | 'shellAgentIds'>;
-type DesktopNotificationAgent = Pick<Agent, 'status'>;
+type DesktopNotificationTask = Pick<
+  Task,
+  | 'coordinatedBy'
+  | 'agentIds'
+  | 'shellAgentIds'
+  | 'projectId'
+  | 'createdByTaskId'
+  | 'handedToTaskId'
+  | 'closingStatus'
+  | 'delegationPaused'
+  | 'mainAgentView'
+>;
+type DesktopNotificationAgent = Pick<Agent, 'status' | 'chatState'>;
 
 function taskHasRunningAgent(
   task: DesktopNotificationTask,
@@ -42,6 +63,52 @@ export function hasRunningCoordinatedChild(
   );
 }
 
+/**
+ * Whether Project chat relays this task's events to the user: it follows the
+ * task, sends reports on its own, and its session is mounted, running and unpaused, so a
+ * report reaches it instead of waiting in its outbox.
+ */
+function projectChatRelays(
+  task: DesktopNotificationTask,
+  tasks: Readonly<Record<string, DesktopNotificationTask | undefined>>,
+  agents: Readonly<Record<string, DesktopNotificationAgent | undefined>>,
+): boolean {
+  const chatId = kanbanAgentTaskId(task.projectId);
+  // Project chat stops hearing of a task once it is being closed.
+  if (task.closingStatus || !coordinatorFollows(chatId, task)) return false;
+  if (!autoSends(task.projectId) || !projectChatRendered(task.projectId)) return false;
+  // Reports wait behind messages the user paused, for as long as those stay.
+  if (ownMessagesHeld(task.projectId)) return false;
+  const chat = tasks[chatId];
+  const agentId = chat?.agentIds[0];
+  // A paused Project chat keeps reports in its outbox until the user resumes it.
+  const agent = agentId ? agents[agentId] : undefined;
+  if (!chat || chat.delegationPaused || agent?.status !== 'running') return false;
+  if (chat.mainAgentView !== 'chat') return true;
+  const state = agent.chatState;
+  return !!state && (state.status === 'working' || state.status === 'ready') && !state.error;
+}
+
+/** Finish views the user hears of without this watcher, at once or when their checks pass. */
+const TOLD_VIEWS: ReadonlySet<FinishView['kind']> = new Set([
+  'waiting',
+  'ready',
+  'merging',
+  'merged',
+]);
+
+/**
+ * Whether the task's request to finish tells the user of the turn that made it: that it can
+ * be merged, or that it has conflicts (`finish-request-watcher.ts`). One from before the
+ * last prompt was told then, and one that needs another look first says nothing.
+ */
+function finishRequestTells(taskId: string): boolean {
+  const view = finishView(taskId);
+  const promptedAt = Date.parse(store.tasks[taskId]?.lastInputAt ?? '');
+  if (!view || !((finishRequest(taskId)?.requestedAt ?? 0) > promptedAt)) return false;
+  return view.conflicts === true || TOLD_VIEWS.has(view.kind);
+}
+
 export function shouldShowDesktopNotificationForTask(
   type: NotificationType,
   taskId: string,
@@ -50,8 +117,22 @@ export function shouldShowDesktopNotificationForTask(
 ): boolean {
   const task = tasks[taskId];
   if (!task) return false;
+  // Project chat finishes a turn with every reply; only what it asks waits for the user.
+  if (isKanbanAgentTaskId(taskId)) return type === 'needs_input';
   if (!shouldShowDesktopNotification(type, task.coordinatedBy)) return false;
+  // Project chat takes up a failure at once. It cannot answer a task's permission prompt,
+  // and finished work waits for the user's merge, so those stay a ping: one for each.
+  if (type !== 'needs_input' && projectChatRelays(task, tasks, agents)) {
+    if (type === 'error' || finishRequestTells(taskId)) return false;
+  }
   return type !== 'ready' || !hasRunningCoordinatedChild(taskId, tasks, agents);
+}
+
+/** Opens what a clicked notification is about. */
+function openNotified(taskId: string): void {
+  if (!isKanbanAgentTaskId(taskId)) return setActiveTask(taskId);
+  const projectId = store.tasks[taskId]?.projectId;
+  if (projectId) openProjectChat(projectId);
 }
 
 function notificationKey(taskId: string, type: NotificationType): string {
@@ -131,7 +212,9 @@ export function startDesktopNotificationWatcher(windowFocused: Accessor<boolean>
     pending = new Map();
 
     const ready = items.filter(([, type]) => type === 'ready');
-    const needsInput = items.filter(([, type]) => type === 'needs_input');
+    const asking = items.filter(([, type]) => type === 'needs_input');
+    const needsInput = asking.filter(([id]) => !isKanbanAgentTaskId(id));
+    const chats = asking.filter(([id]) => isKanbanAgentTaskId(id));
     const errored = items.filter(([, type]) => type === 'error');
     rememberShownDesktopNotifications(shownWhileUnfocused, items);
 
@@ -141,7 +224,7 @@ export function startDesktopNotificationWatcher(windowFocused: Accessor<boolean>
         ready.length === 1
           ? `${taskName(taskIds[0])} is ready for review`
           : `${ready.length} tasks ready for review`;
-      fireAndForget(IPC.ShowNotification, { title: 'Task Ready', body, taskIds });
+      fireAndForget(IPC.ShowNotification, { title: 'Task ready', body, taskIds });
     }
 
     if (needsInput.length > 0) {
@@ -150,7 +233,17 @@ export function startDesktopNotificationWatcher(windowFocused: Accessor<boolean>
         needsInput.length === 1
           ? `${taskName(taskIds[0])} needs your input`
           : `${needsInput.length} tasks need your input`;
-      fireAndForget(IPC.ShowNotification, { title: 'Task Needs Input', body, taskIds });
+      fireAndForget(IPC.ShowNotification, { title: 'Task needs input', body, taskIds });
+    }
+
+    if (chats.length > 0) {
+      const taskIds = chats.map(([id]) => id);
+      const project = getProject(store.tasks[taskIds[0]]?.projectId ?? '');
+      const body =
+        chats.length === 1
+          ? `Project chat in ${project?.name ?? 'a project'} needs your input`
+          : `${chats.length} Project chats need your input`;
+      fireAndForget(IPC.ShowNotification, { title: 'Project chat needs input', body, taskIds });
     }
 
     if (errored.length > 0) {
@@ -159,7 +252,7 @@ export function startDesktopNotificationWatcher(windowFocused: Accessor<boolean>
         errored.length === 1
           ? `${taskName(taskIds[0])} encountered an error`
           : `${errored.length} tasks encountered errors`;
-      fireAndForget(IPC.ShowNotification, { title: 'Task Error', body, taskIds });
+      fireAndForget(IPC.ShowNotification, { title: 'Task error', body, taskIds });
     }
   }
 
@@ -182,7 +275,12 @@ export function startDesktopNotificationWatcher(windowFocused: Accessor<boolean>
 
   // Track attention transitions
   createEffect(() => {
-    const allTaskIds = [...store.taskOrder, ...store.collapsedTaskOrder];
+    const allTaskIds = [
+      ...store.taskOrder,
+      ...store.collapsedTaskOrder,
+      // Hidden from the task lists, but what it asks waits for the user all the same.
+      ...store.projects.map((project) => kanbanAgentTaskId(project.id)),
+    ];
     const seen = new Set<string>();
 
     for (const taskId of allTaskIds) {
@@ -224,17 +322,14 @@ export function startDesktopNotificationWatcher(windowFocused: Accessor<boolean>
     (data: unknown) => {
       const msg = data as Record<string, unknown>;
       const taskIds = Array.isArray(msg?.taskIds) ? (msg.taskIds as string[]) : [];
-      if (taskIds.length) {
-        setActiveTask(taskIds[0]);
-      }
+      if (taskIds.length) openNotified(taskIds[0]);
     },
   );
 
   // Surface notification failures to the UI.
-  // NOTE: The `failed` event only fires on macOS from Electron 42+ (UNNotification
-  // migration). On the current Electron 40, this path is macOS-inert — it fires
-  // on Windows only. After an Electron 42 upgrade, unsigned macOS builds will
-  // trigger this handler, letting the user know notifications need code-signing.
+  // The `failed` event fires on Windows, and on macOS since Electron 42's
+  // UNNotification migration: unsigned macOS builds land here, letting the
+  // user know notifications need code-signing.
   const offNotificationFailed = window.electron.ipcRenderer.on(
     IPC.NotificationFailed,
     (data: unknown) => {

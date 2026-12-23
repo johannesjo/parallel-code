@@ -4,12 +4,15 @@ import { batch, createEffect, createRoot, createSignal, onCleanup, untrack } fro
 import { store, setStore } from './core';
 import { AGENT_HOOK_STALE_MS, getAgentHookStatus, type AgentHookStatus } from './agentHookStatus';
 import { scrollTaskIntoView } from './focused-panel';
-import { setActiveTask } from './navigation';
+import { selectBehindPage, setActiveTask } from './navigation';
+import { projectThreadId } from './project-thread-view';
 import { collapseTask, uncollapseTask } from './tasks';
+import { closeVizSidePanel } from './visualizations';
 import { getPrChecks } from './pr-checks-state';
 import { getCoordinatorChildren, sortByProjectGroup } from './sidebar-order';
 import { getTaskOpenQuestions, isAgentIdle, type TaskOpenQuestion } from './taskStatus';
 import { isKeepWarmPingInFlight } from './keep-warm-flight';
+import { isWaitedTaskDone, snoozeUntilTaskTargets } from './snooze-until-task';
 
 // Activity baselines are session-only. Timed snoozes are also saved on the task.
 const [backgroundTasks, setBackgroundTasks] = createSignal<ReadonlyMap<string, BackgroundTask>>(
@@ -23,6 +26,8 @@ interface BackgroundTask extends ActivitySnapshot {
   /** Checks were observed this session, so their removal means the PR went away
    * rather than that the watcher has not reported yet after a restart. */
   ciSeen?: boolean;
+  /** Returns once this other task is merged or closed, ignoring agent activity. */
+  untilTaskId?: string;
 }
 
 export function getTaskSnoozedUntil(taskId: string): number | undefined {
@@ -33,6 +38,12 @@ export function getTaskSnoozedUntil(taskId: string): number | undefined {
 export function isTaskSnoozedUntilCi(taskId: string): boolean {
   const owner = backgroundOwner(taskId);
   return owner ? backgroundTasks().get(owner)?.untilCi === true : false;
+}
+
+/** The task a snoozed task waits on to be done, if it was snoozed that way. */
+export function getTaskSnoozedUntilTaskId(taskId: string): string | undefined {
+  const owner = backgroundOwner(taskId);
+  return owner ? backgroundTasks().get(owner)?.untilTaskId : undefined;
 }
 
 /** Only pending checks have an outcome to wait for; a finished run would wake at once. */
@@ -180,7 +191,7 @@ export async function snoozeTask(taskId: string, hours: number, keepRunning = tr
   // The coordinator registry owns its agents; collapse cannot safely replace them.
   if (task.coordinatorMode || task.delegationParent || task.coordinatedBy) return;
   const snoozedUntil = Date.now() + hours * 3_600_000;
-  await collapseTask(taskId);
+  await collapseTask(taskId, snoozedUntil);
   if (!store.tasks[taskId]?.collapsed) return;
   batch(() => {
     setStore('tasks', taskId, 'snoozedUntil', snoozedUntil);
@@ -203,9 +214,15 @@ export function snoozeTaskUntilCi(taskId: string): void {
   moveTaskToBack(taskId, { untilCi: true, ciSeen: true });
 }
 
+/** Keeps agents running and returns the task once `waitedId` is merged or closed. */
+export function snoozeTaskUntilTaskDone(taskId: string, waitedId: string): void {
+  if (!snoozeUntilTaskTargets(taskId).some((target) => target.id === waitedId)) return;
+  moveTaskToBack(taskId, { untilTaskId: waitedId });
+}
+
 function moveTaskToBack(
   taskId: string,
-  mode: Pick<BackgroundTask, 'snoozedUntil' | 'untilCi' | 'ciSeen'>,
+  mode: Pick<BackgroundTask, 'snoozedUntil' | 'untilCi' | 'ciSeen' | 'untilTaskId'>,
 ): void {
   taskId = backgroundOwner(taskId) ?? taskId;
   const task = store.tasks[taskId];
@@ -214,10 +231,14 @@ function moveTaskToBack(
   const remaining = store.taskOrder.filter((id) => !block.includes(id));
   const snapshot: BackgroundTask = { ...activitySnapshot(taskId), ...mode };
   const neighbor = foregroundNeighbor(taskId, block);
+  // Snoozed from beside Project chat, only its panel closes, not the page.
+  const thread = projectThreadId();
+  const besidePage = thread !== null && block.includes(thread);
   batch(() => {
     for (const id of block) {
       setStore('tasks', id, 'snoozedUntil', undefined);
       setStore('tasks', id, 'snoozedUntilCi', undefined);
+      setStore('tasks', id, 'snoozedUntilTaskId', undefined);
     }
     setBackgroundTasks((previous) => {
       const next = new Map(previous);
@@ -226,13 +247,20 @@ function moveTaskToBack(
     });
     setStore('tasks', taskId, 'snoozedUntil', snapshot.snoozedUntil);
     setStore('tasks', taskId, 'snoozedUntilCi', snapshot.untilCi);
+    setStore('tasks', taskId, 'snoozedUntilTaskId', snapshot.untilTaskId);
+    // Shown beside Project chat again, it would count as opened and wake.
+    setStore(
+      'projects',
+      (p) => !!p.projectChatThreadTaskId && block.includes(p.projectChatThreadTaskId),
+      'projectChatThreadTaskId',
+      undefined,
+    );
     setStore('taskOrder', [...remaining, ...block]);
     if (store.activeTaskId && block.includes(store.activeTaskId)) {
-      if (neighbor) setActiveTask(neighbor);
-      else {
-        setStore('activeTaskId', null);
-        setStore('activeAgentId', null);
-      }
+      // As on close: the neighbour is not what the user put beside the page.
+      closeVizSidePanel();
+      if (neighbor && !besidePage) setActiveTask(neighbor);
+      else selectBehindPage(neighbor ?? null);
     }
   });
 }
@@ -240,7 +268,10 @@ function moveTaskToBack(
 export function bringTaskToFront(taskId: string): void {
   const owner = backgroundOwner(taskId);
   if (!owner) return;
+  // Both must be timed: minimizing clears the task's deadline, and stopping agents
+  // for a new timed snooze sets it before that snooze replaces the ending one.
   const restorePaused =
+    backgroundTasks().get(owner)?.snoozedUntil !== undefined &&
     store.tasks[owner]?.snoozedUntil !== undefined &&
     !store.tasks[owner]?.closingStatus &&
     store.collapsedTaskOrder.includes(owner);
@@ -248,6 +279,7 @@ export function bringTaskToFront(taskId: string): void {
     if (store.tasks[owner]) {
       setStore('tasks', owner, 'snoozedUntil', undefined);
       setStore('tasks', owner, 'snoozedUntilCi', undefined);
+      setStore('tasks', owner, 'snoozedUntilTaskId', undefined);
     }
     setBackgroundTasks((previous) => {
       const next = new Map(previous);
@@ -281,8 +313,14 @@ function returnReason(
   if (!placed) return 'moved';
   if (baseline.snoozedUntil !== undefined && task.snoozedUntil === undefined) return 'unsnoozed';
   if (baseline.untilCi === true && !task.snoozedUntilCi) return 'unsnoozed';
+  if (baseline.untilTaskId !== undefined && task.snoozedUntilTaskId !== baseline.untilTaskId) {
+    return 'unsnoozed';
+  }
   if (taskBlock(taskId).includes(store.activeTaskId ?? '')) return 'activated';
   if (newActivity) return 'activity';
+  if (baseline.untilTaskId !== undefined && isWaitedTaskDone(baseline.untilTaskId)) {
+    return 'waited task done';
+  }
   if (!ciDone) return undefined;
   // Checks only vanish once the PR closes or the task loses its PR link.
   return getPrChecks(taskId) ? 'ci finished' : 'checks gone';
@@ -305,6 +343,15 @@ export function startBackgroundTaskWatcher(): () => void {
           if (!task.collapsed && (task.prUrl || task.githubUrl)) {
             restored.set(taskId, { ...activitySnapshot(taskId), untilCi: true });
           } else setStore('tasks', taskId, 'snoozedUntilCi', undefined);
+        } else if (task?.snoozedUntilTaskId) {
+          // Restored even when the waited task closed while the app was shut:
+          // it then counts as done and the watcher below returns this one.
+          if (!task.collapsed) {
+            restored.set(taskId, {
+              ...activitySnapshot(taskId),
+              untilTaskId: task.snoozedUntilTaskId,
+            });
+          } else setStore('tasks', taskId, 'snoozedUntilTaskId', undefined);
         }
       }
       setBackgroundTasks(restored);
@@ -352,7 +399,7 @@ export function startBackgroundTaskWatcher(): () => void {
     createEffect(() => {
       for (const [taskId, baseline] of backgroundTasks()) {
         const current =
-          baseline.snoozedUntil === undefined && !baseline.untilCi
+          baseline.snoozedUntil === undefined && !baseline.untilCi && !baseline.untilTaskId
             ? activitySnapshot(taskId)
             : undefined;
         const change = current ? activityChange(baseline, current) : 'same';

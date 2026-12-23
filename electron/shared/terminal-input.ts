@@ -1,3 +1,7 @@
+/** Electron IPC forwards thrown errors to the renderer as text. */
+export const AGENT_INPUT_WAITING_MESSAGE =
+  'The agent needs your input. Check its terminal before sending another prompt.';
+
 function isCsiTerminator(ch: string): boolean {
   const code = ch.charCodeAt(0);
   return code >= 0x40 && code <= 0x7e;
@@ -65,6 +69,8 @@ export function hasTerminalUserActivity(data: string): boolean {
 // history recall can.
 // eslint-disable-next-line no-control-regex
 const NON_DRAFT_KEY = /^\x1b(?:[bf]|\[(?:1;\d+)?[CDHF]|O[CDHFPQRS]|\[1;\d+[PQRS]|\[\d+(?:;\d+)?~)$/;
+/** Backspace, Ctrl+U, and Ctrl+A/Ctrl+B (line start, back one character). */
+const NON_DRAFT_CONTROL = new Set(['\x7f', '\x15', '\x01', '\x02']);
 
 /**
  * Whether input may have left a draft in the agent's prompt. Unknown escape
@@ -81,7 +87,7 @@ export function hasTerminalDraftActivity(data: string): boolean {
       const seq = data.slice(i, end + 1);
       if (!isTerminalReport(data, i, end) && !NON_DRAFT_KEY.test(seq)) return true;
       i = end;
-    } else if (ch !== '\x7f') {
+    } else if (!NON_DRAFT_CONTROL.has(ch)) {
       return true;
     }
   }
@@ -90,12 +96,37 @@ export function hasTerminalDraftActivity(data: string): boolean {
 
 // Plain Enter in the kitty keyboard protocol, unmodified or with modifier 1 (none).
 const KITTY_ENTER = new Set(['\x1b[13u', '\x1b[13;1u']);
+// Keys after which the cursor may sit before the draft's end, or on another of
+// its lines: ←, Home, Alt+B, ↑/↓ (multi-line drafts and history recall), and
+// newlines that Shift+Enter or Alt+Enter insert. Ctrl+U then deletes only
+// part of the draft.
+// eslint-disable-next-line no-control-regex
+const PARTIAL_KILL_KEY = /^\x1b(?:[b\r\n]|\[(?:1;\d+)?[ABDH]|O[ABDH]|\[[17](?:;\d+)?~|\[13;\d+u)$/;
+
+/**
+ * A button press reported by an agent that tracks the mouse (SGR encoding):
+ * a click may put the cursor inside the draft. Pointer moves (+32) and the
+ * wheel (+64) move no cursor.
+ */
+function isMousePress(sequence: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  const press = /^\x1b\[<(\d+);\d+;\d+M$/.exec(sequence);
+  return !!press && (Number(press[1]) & (32 | 64)) === 0;
+}
+
+/** What typed input says about the agent's prompt line. */
+export interface TerminalDraft {
+  /** Text may sit unsent in the prompt. */
+  pending: boolean;
+  /** Ctrl+U may leave some of that text: the cursor moved back or up, or the draft spans lines. */
+  partialKill: boolean;
+}
 
 function scanTerminalInput(
-  currentPending: boolean,
+  current: TerminalDraft,
   data: string,
-): { pending: boolean; submitted: boolean } {
-  let pending = currentPending;
+): TerminalDraft & { submitted: boolean } {
+  let { pending, partialKill } = current;
   let submitted = false;
   let inPaste = false;
   for (let i = 0; i < data.length; i++) {
@@ -105,29 +136,56 @@ function scanTerminalInput(
       const sequence = data.slice(i, end + 1);
       if (sequence === '\x1b[200~') inPaste = true;
       else if (sequence === '\x1b[201~') inPaste = false;
-      else if (!inPaste && pending && KITTY_ENTER.has(sequence)) submitted = true;
+      else if (!inPaste && pending && KITTY_ENTER.has(sequence)) {
+        submitted = true;
+        pending = false;
+      } else if (PARTIAL_KILL_KEY.test(sequence) || isMousePress(sequence)) partialKill = true;
       i = end;
     } else if (inPaste) {
       // Newlines inside bracketed paste insert text; only a later Enter submits.
       pending = true;
-    } else if (ch === '\r' || ch === '\n' || ch === '\x03' || ch === '\x15') {
+      if (ch === '\r' || ch === '\n') partialKill = true;
+    } else if (ch === '\r' || ch === '\n' || ch === '\x03') {
       if (pending && (ch === '\r' || ch === '\n')) submitted = true;
       pending = false;
+    } else if (ch === '\x15') {
+      if (!partialKill) pending = false;
+    } else if (ch === '\x01' || ch === '\x02') {
+      partialKill = true;
     } else if (ch === '\x7f') {
       // Backspace: can't know if line is now empty without a char counter; leave pending unchanged.
     } else if (ch >= ' ') {
       pending = true;
     }
   }
-  return { pending, submitted };
+  // Only a draft has a part to leave behind.
+  return { pending, partialKill: pending && partialKill, submitted };
 }
 
+/** Whether `data` leaves a draft pending, when no earlier key moved the cursor. */
 export function nextTerminalInputPending(currentPending: boolean, data: string): boolean {
-  return scanTerminalInput(currentPending, data).pending;
+  return scanTerminalInput({ pending: currentPending, partialKill: false }, data).pending;
 }
 
 /** Whether input sends a draft to the agent. The draft may be typed in the same
  *  chunk as its Enter: the phone and pasted text arrive that way. */
 export function submitsTerminalDraft(currentPending: boolean, data: string): boolean {
-  return scanTerminalInput(currentPending, data).submitted;
+  return scanTerminalInput({ pending: currentPending, partialKill: false }, data).submitted;
+}
+
+/** Whether `data` sends a draft, and what draft remains after it. */
+export function followTerminalDraft(
+  current: TerminalDraft,
+  data: string,
+): TerminalDraft & { submitted: boolean } {
+  // History recall can populate a draft without printable input. Cursor,
+  // editing and function keys, Escape and Backspace preserve a draft but
+  // cannot create one on an empty line.
+  const draftActivity = hasTerminalUserActivity(data) && hasTerminalDraftActivity(data);
+  const { submitted } = scanTerminalInput(current, data);
+  const after = scanTerminalInput(
+    { pending: current.pending || draftActivity, partialKill: current.partialKill },
+    data,
+  );
+  return { submitted, pending: after.pending, partialKill: after.partialKill };
 }

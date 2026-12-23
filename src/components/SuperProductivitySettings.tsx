@@ -1,16 +1,28 @@
-import { createSignal, onMount, Show, type JSX } from 'solid-js';
+import { createSignal, onMount, Show } from 'solid-js';
 import {
   connectSuperProductivity,
   disconnectSuperProductivity,
   refreshSpConnection,
-  setSpGroupTasks,
+  setSpMinFocusMs,
   spConnection,
   store,
 } from '../store/store';
-import { SettingsCheckboxRow } from './settings/settings-ui';
+import {
+  SettingsButton,
+  SettingsGroup,
+  SettingsRow,
+  SettingsSection,
+  SettingsSelect,
+  settingsFieldStyle,
+} from './settings/settings-ui';
+import { SpGroupingSettings } from './SpGroupingSettings';
 import { theme } from '../lib/theme';
 import { errMessage } from '../lib/log';
-import type { SpConnectionState } from '../../electron/shared/super-productivity';
+import {
+  SP_FOCUS_SETTLE_MS,
+  SP_MIN_FOCUS_CHOICES_MS,
+  type SpConnectionState,
+} from '../../electron/shared/super-productivity';
 import { CloseIcon, PlugIcon, SyncIcon } from './icons';
 
 /** IPC errors arrive as "Error invoking remote method '…': Error: <message>". */
@@ -31,15 +43,17 @@ const STATUS_TEXT: Record<SpConnectionState, string> = {
   not_ready: 'Super Productivity is still starting',
 };
 
-const buttonStyle = (primary: boolean): JSX.CSSProperties => ({
-  padding: '6px 14px',
-  background: primary ? theme.accent : 'transparent',
-  border: primary ? 'none' : `1px solid ${theme.border}`,
-  'border-radius': 'var(--radius-sm)',
-  color: primary ? theme.accentText : theme.fgMuted,
-  cursor: 'pointer',
-  'font-size': '13px',
-});
+function minFocusLabel(ms: number): string {
+  if (ms === SP_FOCUS_SETTLE_MS) return '1.5 seconds (default)';
+  if (ms < 60_000) return `${ms / 1000} seconds`;
+  const minutes = ms / 60_000;
+  return minutes === 1 ? '1 minute' : `${minutes} minutes`;
+}
+
+const MIN_FOCUS_OPTIONS = SP_MIN_FOCUS_CHOICES_MS.map((ms) => ({
+  value: String(ms),
+  label: minFocusLabel(ms),
+}));
 
 /**
  * Connection to Super Productivity's Local REST API. The token is handed to
@@ -48,14 +62,14 @@ const buttonStyle = (primary: boolean): JSX.CSSProperties => ({
 export function SuperProductivitySettings() {
   const [token, setToken] = createSignal('');
   const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal('');
+  const [error, setError] = createSignal<string | null>(null);
 
   onMount(() => void refreshSpConnection());
 
   async function run(action: () => Promise<unknown>): Promise<void> {
     if (busy()) return;
     setBusy(true);
-    setError('');
+    setError(null);
     try {
       await action();
     } catch (err) {
@@ -88,86 +102,79 @@ export function SuperProductivitySettings() {
   };
 
   return (
-    <div style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
-      <div style={{ 'font-size': '12px', color: theme.fgSubtle, 'line-height': '1.5' }}>
-        Track time in Super Productivity on the task you focus here (creating a task there when
-        needed), keep task titles in sync, and mark tasks done when you merge or close them. In
-        Super Productivity, turn on <strong>Settings → Misc → Local REST API</strong> and paste its
-        access token below.
-      </div>
-      <div role="status" style={{ 'font-size': '12px', color: statusColor() }}>
-        {busy() ? 'Checking…' : STATUS_TEXT[spConnection()]}
-      </div>
-      <Show when={needsToken()}>
-        <form style={{ display: 'flex', gap: '8px' }} onSubmit={connect}>
-          <input
-            type="password"
-            autocomplete="off"
-            spellcheck={false}
-            placeholder="Access token"
-            aria-label="Super Productivity access token"
-            value={token()}
-            onInput={(e) => {
-              setToken(e.currentTarget.value);
-              setError('');
-            }}
-            style={{
-              flex: '1',
-              padding: '6px 8px',
-              background: theme.bgInput,
-              border: `1px solid ${theme.border}`,
-              'border-radius': 'var(--radius-sm)',
-              color: theme.fg,
-              'font-size': '12px',
-              'font-family': "'JetBrains Mono', monospace",
-            }}
+    <SettingsSection
+      title="Super Productivity"
+      description="Tracks your time on the task you focus here, keeps task titles in sync and marks tasks done when you merge or close them. Creates missing tasks in Super Productivity when needed."
+    >
+      <SettingsGroup>
+        <SettingsRow
+          label="Connection"
+          error={error()}
+          description={
+            <span role="status" style={{ color: statusColor() }}>
+              {busy() ? 'Checking…' : STATUS_TEXT[spConnection()]}
+            </span>
+          }
+        >
+          <Show when={spConnection() !== 'not_configured'}>
+            <div class="settings-controls">
+              <SettingsButton disabled={busy()} onClick={() => void run(refreshSpConnection)}>
+                <SyncIcon size={14} />
+                Check again
+              </SettingsButton>
+              <SettingsButton
+                disabled={busy()}
+                onClick={() => void run(disconnectSuperProductivity)}
+              >
+                <CloseIcon size={14} />
+                Disconnect
+              </SettingsButton>
+            </div>
+          </Show>
+        </SettingsRow>
+        <Show when={needsToken()}>
+          <SettingsRow
+            label="Access token"
+            description={
+              <>
+                In Super Productivity, turn on <strong>Settings → Misc → Local REST API</strong> and
+                copy its access token.
+              </>
+            }
+          >
+            <form class="settings-controls" onSubmit={connect}>
+              <input
+                type="password"
+                class="settings-text"
+                autocomplete="off"
+                spellcheck={false}
+                placeholder="Access token"
+                aria-label="Super Productivity access token"
+                value={token()}
+                onInput={(e) => {
+                  setToken(e.currentTarget.value);
+                  setError(null);
+                }}
+                style={settingsFieldStyle}
+              />
+              <SettingsButton type="submit" disabled={busy() || !token().trim()}>
+                <PlugIcon size={14} />
+                {spConnection() === 'not_configured' ? 'Connect' : 'Replace token'}
+              </SettingsButton>
+            </form>
+          </SettingsRow>
+        </Show>
+        <Show when={spConnection() !== 'not_configured'}>
+          <SettingsSelect
+            label="Minimum focus time"
+            value={String(store.superProductivityMinFocusMs)}
+            options={MIN_FOCUS_OPTIONS}
+            onChange={(ms) => setSpMinFocusMs(Number(ms))}
+            description="How long you focus a task here, added up across visits, before Super Productivity adds and tracks it. Until then it keeps tracking what it tracked before."
           />
-          <button
-            type="submit"
-            class="btn-primary btn-with-icon"
-            disabled={busy() || !token().trim()}
-            style={{ ...buttonStyle(true), opacity: busy() || !token().trim() ? 0.5 : 1 }}
-          >
-            <PlugIcon size={14} />
-            {spConnection() === 'not_configured' ? 'Connect' : 'Replace token'}
-          </button>
-        </form>
-      </Show>
-      <Show when={spConnection() !== 'not_configured'}>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <button
-            type="button"
-            class="btn-secondary btn-with-icon"
-            disabled={busy()}
-            style={buttonStyle(false)}
-            onClick={() => void run(refreshSpConnection)}
-          >
-            <SyncIcon size={14} />
-            Check again
-          </button>
-          <button
-            type="button"
-            class="btn-secondary btn-with-icon"
-            disabled={busy()}
-            style={buttonStyle(false)}
-            onClick={() => void run(disconnectSuperProductivity)}
-          >
-            <CloseIcon size={14} />
-            Disconnect
-          </button>
-        </div>
-        <SettingsCheckboxRow
-          label="Group tasks by project"
-          checked={store.superProductivityGroupTasks}
-          onChange={setSpGroupTasks}
-          description="Create new tasks as subtasks of one “Parallel Code · project” task, so Super Productivity's Today shows one row per project"
-        />
-      </Show>
-      <Show when={error()}>
-        <div role="alert" style={{ 'font-size': '12px', color: theme.error }}>
-          {error()}
-        </div>
-      </Show>
-    </div>
+          <SpGroupingSettings />
+        </Show>
+      </SettingsGroup>
+    </SettingsSection>
   );
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildBabysitFeedbackPrompt,
   buildFailedChecksPrompt,
   buildMergeConflictPrompt,
   buildIssuePrompt,
@@ -103,19 +104,25 @@ describe('buildMergeConflictPrompt', () => {
   });
 });
 
+// The user reads this prompt before it is sent, so it quotes everyone, trusted or not.
+const item = (author: string, body: string) => ({
+  id: '',
+  author,
+  body,
+  trusted: false,
+  byPrAuthor: false,
+});
+
 describe('buildReviewFeedbackPrompt', () => {
   it('lists review summaries and inline threads with locations', () => {
     const prompt = buildReviewFeedbackPrompt(pr, {
-      reviews: [{ author: 'ann', state: 'CHANGES_REQUESTED', body: 'Split this.' }],
+      reviews: [{ ...item('ann', 'Split this.'), state: 'CHANGES_REQUESTED' }],
       threads: [
         {
           path: 'src/a.ts',
           line: 12,
           isOutdated: true,
-          comments: [
-            { author: 'ann', body: 'Rename\nthis' },
-            { author: 'bob', body: 'Agreed' },
-          ],
+          comments: [item('ann', 'Rename\nthis'), item('bob', 'Agreed')],
         },
       ],
       truncated: false,
@@ -129,7 +136,7 @@ describe('buildReviewFeedbackPrompt', () => {
 
   it('caps long review comments', () => {
     const prompt = buildReviewFeedbackPrompt(pr, {
-      reviews: [{ author: 'ann', state: 'COMMENTED', body: 'x'.repeat(10_000) }],
+      reviews: [{ ...item('ann', 'x'.repeat(10_000)), state: 'COMMENTED' }],
       threads: [],
       truncated: false,
     });
@@ -140,6 +147,39 @@ describe('buildReviewFeedbackPrompt', () => {
   it('points to the PR when not every thread was fetched', () => {
     const prompt = buildReviewFeedbackPrompt(pr, { reviews: [], threads: [], truncated: true });
     expect(prompt).toContain(`More review threads exist than were fetched; check ${pr.url}`);
+  });
+});
+
+describe('buildBabysitFeedbackPrompt', () => {
+  const feedback = {
+    reviews: [],
+    threads: [
+      {
+        path: 'src/a.ts',
+        line: 4,
+        isOutdated: false,
+        comments: [{ ...item('ann', 'rename this'), trusted: true }],
+      },
+    ],
+    truncated: false,
+  };
+
+  it('asks for a pushed fix and keeps the agent off GitHub', () => {
+    const prompt = buildBabysitFeedbackPrompt(pr, feedback);
+    expect(prompt).toContain('on pull request #7 (https://github.com/o/r/pull/7)');
+    expect(prompt).toContain('1. src/a.ts:4\n   @ann:\n```text\nrename this\n```');
+    expect(prompt).toContain('commit and push');
+    // The user decides what is posted in their name.
+    expect(prompt).toContain('not on GitHub');
+    // Nobody reads this prompt first, so the agent must not go and read the rest.
+    expect(prompt).toContain('left out on purpose');
+    expect(prompt).not.toContain('nested repository');
+  });
+
+  it('points the agent at the nested repository a PR belongs to', () => {
+    expect(buildBabysitFeedbackPrompt({ ...pr, repo: 'api' }, feedback)).toContain(
+      'The pull request is in the nested repository `api/`; change and commit there.',
+    );
   });
 });
 

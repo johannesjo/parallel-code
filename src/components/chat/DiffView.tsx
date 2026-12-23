@@ -22,6 +22,7 @@ export function DiffView(props: {
   applied: boolean;
   onReview?: (path?: string) => void;
   onOpenFile?: (path: string) => void;
+  canOpenFile?: (path: string) => boolean;
 }) {
   const lines = createMemo(() => parseDiff(props.diff.diff));
   const [expanded, setExpanded] = createSignal(false);
@@ -33,7 +34,7 @@ export function DiffView(props: {
         <button
           class="chat-diff-path"
           onClick={() => props.onOpenFile?.(props.diff.path)}
-          disabled={!props.onOpenFile}
+          disabled={!props.onOpenFile || props.canOpenFile?.(props.diff.path) === false}
           title={`Open ${props.diff.path}`}
         >
           {props.diff.path}

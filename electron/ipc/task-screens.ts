@@ -1,9 +1,7 @@
-import { execFile } from 'child_process';
 import { rmSync } from 'fs';
 import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { promisify } from 'util';
 import { getDiffBaseSha } from './git.js';
 import { killAllCaptures, startCapture } from './task-screens-run.js';
 import { freePorts, startServer } from './task-screens-serve.js';
@@ -25,8 +23,8 @@ import type {
   TaskScreensResult,
 } from '../shared/task-screens.js';
 import { errMessage, warn as logWarn } from '../log.js';
-
-const execFileAsync = promisify(execFile);
+import { exec } from './git-exec.js';
+import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
 // Every image crosses IPC as a data URL and stays in the renderer's memory.
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -37,6 +35,7 @@ type Origins = Partial<Record<Side, Origin>>;
 
 /** What serving one run's versions needs. */
 interface ServeContext {
+  taskId: string;
   dirs: Record<Side, string>;
   ports: Record<Side, number>;
   /** The capture's environment, so ending the capture stops the servers too. */
@@ -50,8 +49,8 @@ async function serveVersion(side: Side, command: string, ctx: ServeContext): Pro
   const port = ctx.ports[side];
   const logFile = join(ctx.logDir, `${side}.log`);
   try {
-    const { env, cancelled } = ctx;
-    await startServer({ cwd: ctx.dirs[side], command, port, env, logFile, cancelled });
+    const { taskId, env, cancelled } = ctx;
+    await startServer({ taskId, cwd: ctx.dirs[side], command, port, env, logFile, cancelled });
     return { url: `http://localhost:${port}` };
   } catch (error) {
     return { error: `The version ${side} the task did not start: ${errMessage(error)}` };
@@ -229,7 +228,7 @@ export function stopAllTaskScreens(): void {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  return (await execFileAsync('git', args, { cwd })).stdout.trim();
+  return (await exec('git', args, { cwd })).stdout.trim();
 }
 
 async function removeBaseCheckout(worktree: string, baseRoot: string): Promise<void> {
@@ -308,6 +307,7 @@ async function captureWithBase(
     if (run.cancelled) throw new Error('cancelled');
     const ports = { after: afterPort, before: beforePort };
     const capture = startCapture({
+      taskId: args.taskId,
       cwd: worktree,
       addDirs: [base],
       prompt: buildScreensPrompt({ worktree, base, baseSha, ports }),
@@ -321,7 +321,8 @@ async function captureWithBase(
       const answer = parseScreensAnswer(await capture.result);
       const dirs = { after: worktree, before: base };
       const cancelled = () => run.cancelled;
-      const ctx = { dirs, ports, env: capture.env, logDir: baseRoot, cancelled };
+      const { taskId } = args;
+      const ctx = { taskId, dirs, ports, env: capture.env, logDir: baseRoot, cancelled };
       return { ...(await serveAndShoot({ args, answer, ctx, target: { outDir, run } })), headSha };
     } finally {
       // The servers started for the screenshots carry the run's tag.
@@ -366,6 +367,12 @@ async function runCapture(args: CaptureArgs, run: ActiveRun): Promise<TaskScreen
  * the previous one's screenshots, and a failed or cancelled run leaves none.
  */
 export async function captureTaskScreens(args: CaptureArgs): Promise<TaskScreensResult> {
+  // Claude runs the checkout's commands and starts its app on this computer.
+  if (sandboxedWorktreeOf(args.worktreePath)) {
+    throw new Error(
+      "Screens are not captured for a Docker task: starting its app would run its agent's files on this computer.",
+    );
+  }
   const { taskId } = args;
   await replaceRun(taskId);
   // Two requests replacing the same run: only the first starts.

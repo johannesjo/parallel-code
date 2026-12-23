@@ -55,24 +55,43 @@ export function applyLoginShellEnv(output: string, env: NodeJS.ProcessEnv): void
 /**
  * Resolve the login shell environment into process.env without blocking the
  * main process (an interactive login shell takes ~0.5–1 s on a typical rc).
- * Never rejects: on failure the inherited environment stays in place.
+ * Never rejects, and settles even if the shell never exits: every IPC handler
+ * waits on it. On failure the inherited environment stays in place.
  */
-export function resolveLoginShellEnv(): Promise<void> {
+export function resolveLoginShellEnv(
+  opts: { shell?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
+): Promise<void> {
   if (process.platform === 'win32') return Promise.resolve();
+  const timeoutMs = opts.timeoutMs ?? 5000;
   return new Promise((resolve) => {
-    execFile(
-      resolveUserShell(),
+    let settled = false;
+    const settle = () => {
+      settled = true;
+      clearTimeout(fallback);
+      resolve();
+    };
+    // The kill below ends the shell, but a process it started can keep its output open.
+    const fallback = setTimeout(() => {
+      console.warn('[fixEnv] The login shell did not finish; keeping the inherited environment');
+      settle();
+    }, timeoutMs + 2000);
+    const child = execFile(
+      opts.shell ?? resolveUserShell(),
       [
         '-ilc',
         `printf '${SENTINEL}' && perl -e 'print "$_=$ENV{$_}\\0" for keys %ENV' && printf '${SENTINEL}'`,
       ],
-      { encoding: 'utf8', timeout: 5000, maxBuffer: 10 * 1024 * 1024 },
+      // An interactive shell ignores SIGTERM, so the timeout has to kill it outright.
+      { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 10 * 1024 * 1024 },
       (err, stdout) => {
+        if (settled) return;
         if (err) console.warn('[fixEnv] Failed to resolve login shell environment:', err);
-        else applyLoginShellEnv(stdout, process.env);
-        resolve();
+        else applyLoginShellEnv(stdout, opts.env ?? process.env);
+        settle();
       },
     );
+    // An rc file that asks for input would otherwise wait for it until the timeout.
+    child.stdin?.end();
   });
 }
 

@@ -6,7 +6,7 @@ import { clearAgentActivity, markAgentOutput } from '../store/taskStatus';
 import { closeTerminal, createTerminal } from '../store/terminals';
 import type { Task } from '../store/types';
 import { setBoardQuery } from './BoardSearch';
-import { openBesideBoard } from './board/TaskStatus';
+import { openBesideBoard } from '../store/board-side-panel';
 import { TaskBoard } from './TaskBoard';
 import { WORKING_HOLD_MS } from './task-board-hold';
 
@@ -142,7 +142,7 @@ it('still says why the task lanes are empty while terminals are open', () => {
 });
 
 it('opens a terminal created from the board in its side panel', () => {
-  openBesideBoard(null, createTerminal);
+  openBesideBoard(createTerminal);
   const created = store.activeTaskId ?? '';
   expect(store.terminals[created]).toBeDefined();
   expect(store.boardView).toBe(true);
@@ -170,4 +170,25 @@ it('keeps the side panel when another terminal closes', async () => {
   expect(store.boardPeek).toBe(true);
   expect(store.activeTaskId).toBe('term-scratch');
   await vi.waitFor(() => expect(store.terminals['term-dev']).toBeUndefined());
+});
+
+const pickFromMenu = (name: string, label: string) => {
+  terminalCard(name)?.dispatchEvent(
+    new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }),
+  );
+  [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find((item) => item.textContent?.trim() === label)
+    ?.click();
+};
+
+it('opens a terminal from its right-click menu', () => {
+  pickFromMenu('Scratch', 'Open');
+  expect(store.boardPeek).toBe(true);
+  expect(store.activeTaskId).toBe('term-scratch');
+});
+
+it('closes a terminal from its right-click menu', async () => {
+  pickFromMenu('Scratch', 'Close');
+  await vi.waitFor(() => expect(store.terminals['term-scratch']).toBeUndefined());
+  expect(terminalCard('Scratch')).toBeUndefined();
 });

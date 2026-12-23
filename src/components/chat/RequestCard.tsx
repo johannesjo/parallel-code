@@ -1,17 +1,16 @@
-import { For, Show, createEffect, createSignal, on } from 'solid-js';
+import { For, Show, createEffect, createSignal, on, onCleanup } from 'solid-js';
 import { getDeepActiveElement } from '../../lib/dom-focus';
 import type {
   ChatDecision,
   ChatQuestion,
+  ChatReply,
   ChatRequest,
 } from '../../../electron/shared/agent-chat-types';
 import { CheckIcon, CloseIcon, SendIcon } from '../icons';
+import { DiffView } from './DiffView';
+import { LinkifiedText } from './linkify';
 
-export type RespondToRequest = (
-  request: ChatRequest,
-  decision: ChatDecision,
-  answers: Record<string, string>,
-) => Promise<void>;
+export type RespondToRequest = (request: ChatRequest, reply: ChatReply) => Promise<void>;
 
 /**
  * Whether the user has words in flight here. Focusing the composer is how the app
@@ -34,17 +33,34 @@ const NEXT_KEYS = new Set(['ArrowDown', 'ArrowRight']);
 const PREVIOUS_KEYS = new Set(['ArrowUp', 'ArrowLeft']);
 
 /**
+ * Cards holding focus the app gave them rather than the user. Keys pressed then
+ * may have been meant for the composer, so Enter answers, as the hint says, but
+ * the Space after a typed word must not approve anything. Focus arriving without
+ * a Tab or a press on the card counts as given, such as a closing dialog handing
+ * it back; Tab, the arrow keys or the pointer hand the card to the user.
+ */
+const placedFocus = new WeakSet<Element>();
+
+export const writtenAnswer = (card: Element): HTMLInputElement | undefined =>
+  [...card.querySelectorAll('input')].find(holdsUnsentText);
+
+/**
  * Gives the keyboard to a request card's default choice so Enter alone answers it.
  * Questions have nothing safe to preselect, so they start on their first control.
+ * An answer already given goes first: typing on and pressing Enter must not approve
+ * or switch to another option.
  * Returns whether the card now holds focus.
  */
 export function focusRequestCard(card: Element | null | undefined): boolean {
   if (!card) return false;
   (
-    card.querySelector<HTMLElement>('.chat-request-default') ??
+    writtenAnswer(card) ??
+    card.querySelector<HTMLElement>('.chat-request-default, [aria-pressed="true"]') ??
     card.querySelector<HTMLElement>('button, input')
   )?.focus();
-  return card.contains(getDeepActiveElement());
+  const holds = card.contains(getDeepActiveElement());
+  if (holds) placedFocus.add(card);
+  return holds;
 }
 
 /**
@@ -62,9 +78,39 @@ export function RequestCard(props: {
   // Options and typed text are kept apart, so a click never writes into the text field.
   const [selected, setSelected] = createSignal<Record<string, string[]>>({});
   const [typed, setTyped] = createSignal<Record<string, string>>({});
+  // What to do instead of the approval; Decline sends it with the refusal.
+  const [note, setNote] = createSignal('');
+  const [inNote, setInNote] = createSignal(false);
   const [pending, setPending] = createSignal(false);
   const [error, setError] = createSignal('');
   let card: HTMLElement | undefined;
+  const userFocus = () => card && placedFocus.delete(card);
+  // Set while a Tab or a press on the card moves focus. Focus moves as that input's
+  // default action, in the same task, so the mark ends with the task.
+  let navigating = false;
+  let navigationTimer: ReturnType<typeof setTimeout> | undefined;
+  const navigate = () => {
+    navigating = true;
+    clearTimeout(navigationTimer);
+    navigationTimer = setTimeout(() => (navigating = false));
+  };
+  // Captured on the document: a Tab's keydown fires on the element focus is leaving.
+  const onTab = (event: KeyboardEvent) => {
+    if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) navigate();
+  };
+  document.addEventListener('keydown', onTab, true);
+  onCleanup(() => {
+    document.removeEventListener('keydown', onTab, true);
+    clearTimeout(navigationTimer);
+  });
+  /** Focus arriving from outside is the user's only if they moved it here: a dialog
+   *  handing it back as it closes looks just like a visit by Tab. */
+  const arrive = (event: FocusEvent) => {
+    const from = event.relatedTarget;
+    if (!card || (from instanceof Node && card.contains(from))) return;
+    if (navigating) placedFocus.delete(card);
+    else placedFocus.add(card);
+  };
   const allowIsDefault = () => props.request.kind === 'approval' && !props.request.defaultToNo;
   // Only an approval can be remembered; an answer to a question is not a permission.
   const canRemember = () =>
@@ -76,9 +122,11 @@ export function RequestCard(props: {
       (autoFocus) => {
         if (!autoFocus || modalOpen()) return;
         const active = getDeepActiveElement();
-        // Focus elsewhere in the app (a dialog, another panel) belongs to that place.
-        if (active && active !== document.body && !card?.closest('.chat-ui')?.contains(active))
-          return;
+        const inChat =
+          card?.closest('.chat-ui')?.contains(active) && !active?.closest('.chat-cards');
+        // Focus elsewhere in the app (a dialog, another panel, a card the host shows in the
+        // chat) belongs to that place.
+        if (active && active !== document.body && !inChat) return;
         // Never pull the caret out of a half-written message — Enter there means "send
         // my message" — and never re-grab focus this card already holds.
         if (card?.contains(active) || holdsUnsentText(active)) return;
@@ -93,7 +141,12 @@ export function RequestCard(props: {
     setPending(true);
     setError('');
     try {
-      await props.respond(props.request, decision, answers());
+      const instead = decision === 'decline' ? note().trim() : '';
+      await props.respond(props.request, {
+        decision,
+        answers: answers(),
+        ...(instead ? { note: instead } : {}),
+      });
       // The state notification may remove the card before the IPC response arrives,
       // which leaves focus on the body rather than on anything the user chose.
       const active = getDeepActiveElement();
@@ -136,7 +189,23 @@ export function RequestCard(props: {
     if (choices.some((q) => !q.multiSelect)) return 'Arrow keys move, Enter chooses';
     if (choices.length) return 'Arrow keys move, Enter toggles';
     if (props.request.kind === 'question') return '';
+    if (inNote())
+      return note().trim() ? 'Enter declines and sends your note' : 'Type what to do instead';
     return allowIsDefault() ? 'Enter allows once' : 'Enter declines';
+  };
+  /** Swallows a Space on a button the app focused; returns whether it did. */
+  const ignoreStraySpace = (event: KeyboardEvent): boolean => {
+    if (event.key === 'Tab' || NEXT_KEYS.has(event.key) || PREVIOUS_KEYS.has(event.key))
+      userFocus();
+    if (
+      !card ||
+      !placedFocus.has(card) ||
+      event.key !== ' ' ||
+      !(event.target instanceof HTMLButtonElement)
+    )
+      return false;
+    event.preventDefault();
+    return true;
   };
   /** Arrow keys walk the card's choices like a menu; text inputs keep them for the caret. */
   const moveFocus = (event: KeyboardEvent) => {
@@ -167,7 +236,16 @@ export function RequestCard(props: {
       data-default={props.request.defaultToNo ? 'decline' : 'allow'}
       aria-label={`${props.agentName} request`}
       ref={card}
-      onKeyDown={moveFocus}
+      onKeyDown={(event) => {
+        if (!ignoreStraySpace(event)) moveFocus(event);
+      }}
+      // A button clicks on Space's keyup, so that is swallowed as well.
+      onKeyUp={ignoreStraySpace}
+      onPointerDown={() => {
+        userFocus();
+        navigate();
+      }}
+      onFocusIn={arrive}
     >
       <strong>
         {props.request.kind === 'question'
@@ -176,7 +254,10 @@ export function RequestCard(props: {
             `Approval needed${props.request.action ? `: ${props.request.action}` : ''}`}
       </strong>
       <Show when={props.request.kind === 'approval'}>
-        <p class="chat-request-text">{props.request.text}</p>
+        <p class="chat-request-text">
+          <LinkifiedText text={props.request.text} />
+        </p>
+        <For each={props.request.diffs}>{(diff) => <DiffView diff={diff} applied={false} />}</For>
         <Show when={props.request.details}>
           <details class="chat-request-details">
             <summary>Details</summary>
@@ -188,7 +269,7 @@ export function RequestCard(props: {
         {(q) => (
           // Not a <label>: a label forwards a click on its text to the first option.
           <div class="chat-request-question" role="group" aria-label={q.question}>
-            {q.question}
+            <LinkifiedText text={q.question} />
             <div class="chat-options">
               <For each={q.options}>
                 {(option) => (
@@ -264,6 +345,24 @@ export function RequestCard(props: {
           </button>
         </Show>
       </div>
+      <Show when={props.request.kind === 'approval'}>
+        <input
+          class="chat-request-instead"
+          aria-label={`Decline and tell ${props.agentName} what to do instead`}
+          placeholder={`Or tell ${props.agentName} what to do instead`}
+          disabled={pending()}
+          value={note()}
+          onInput={(event) => setNote(event.currentTarget.value)}
+          onFocus={() => setInNote(true)}
+          onBlur={() => setInNote(false)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || modified(event) || event.isComposing) return;
+            event.preventDefault();
+            // An empty note decides nothing; a plain decline is the Decline button.
+            if (note().trim()) void submit('decline');
+          }}
+        />
+      </Show>
       <Show when={canRemember() && props.request.alwaysAllowNote}>
         {/* Said out loud, not hidden in a tooltip: remembering can outlive the session. */}
         <p class="chat-request-note">Always allow will {props.request.alwaysAllowNote}.</p>

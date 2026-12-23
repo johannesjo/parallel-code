@@ -22,21 +22,38 @@ export interface ModelRequest {
 /**
  * One structured call with the project's provider, model and reasoning level:
  * (`purpose: 'checks'`) a suggested check setup, (`purpose: 'task-name'`) a
- * short task title, (`purpose: 'brief'`) a task brief, (`purpose: 'review'`)
- * an independent rating of a task's work, or (`purpose: 'pr-description'`) a
- * pull request title and description.
+ * short task title, (`purpose: 'task-block'`) a title and a block of the day's
+ * plan, (`purpose: 'review'`) an independent rating of a task's work, (`purpose: 'pr-description'`) a
+ * pull request title and description, (`purpose: 'card'`) a card's values, or
+ * (`purpose: 'card-layout'`) a card drafted from a description, or
+ * (`purpose: 'resources'`) an explanation of one resource sample.
  * Resolves with the response text; rejects on provider failure, a runaway
  * response, or the client deadline.
  */
-export function startModelRequest(options: {
-  prompt: string;
-  cwd: string;
-  settings: Pick<CheckModelSettings, 'provider' | 'model' | 'effort'>;
-  agentEnvFiles: Record<string, string>;
-  /** Whose project env vars the call runs with. */
-  projectId: string | undefined;
-  purpose: 'checks' | 'task-name' | 'brief' | 'review' | 'pr-description';
-}): ModelRequest {
+export function startModelRequest(
+  options: {
+    prompt: string;
+    settings: Pick<CheckModelSettings, 'provider' | 'model' | 'effort'>;
+    agentEnvFiles: Record<string, string>;
+    /** Whose project env vars the call runs with. */
+    projectId: string | undefined;
+    /** The task the call counts toward in the Resources panel. */
+    taskId: string | undefined;
+  } & (
+    | { purpose: 'resources'; cwd?: never }
+    | {
+        purpose:
+          | 'checks'
+          | 'task-name'
+          | 'task-block'
+          | 'review'
+          | 'pr-description'
+          | 'card'
+          | 'card-layout';
+        cwd: string;
+      }
+  ),
+): ModelRequest {
   const requestId = crypto.randomUUID();
   const channel = new Channel<AskMessage>();
   let active = true;
@@ -95,6 +112,7 @@ export function startModelRequest(options: {
     effort,
     envFile: askCodeEnvFile(provider, options.agentEnvFiles),
     projectId: options.projectId,
+    taskId: options.taskId,
   }).catch((error: unknown) => {
     if (end()) settle.reject(error instanceof Error ? error : new Error(String(error)));
   });

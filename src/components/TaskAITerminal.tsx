@@ -1,4 +1,5 @@
-import { Show, For, createSignal, createEffect, onMount, onCleanup, untrack } from 'solid-js';
+import { Show, For, createSignal, createEffect, onCleanup, untrack } from 'solid-js';
+import { PopupMenu } from './PopupMenu';
 import type { TranscriptMarks } from '../investigation/transcript';
 
 import {
@@ -10,6 +11,7 @@ import {
   markAgentOutput,
   registerFocusFn,
   unregisterFocusFn,
+  triggerFocus,
   setTaskFocusedPanel,
   aiTerminalPanelId,
   isPanelFocused,
@@ -21,8 +23,12 @@ import {
   showNotification,
   retryTeleportInRepo,
   toggleAITerminalLayout,
+  runsInDocker,
+  dockerImageOf,
+  dockerMountsWorktreeParent,
 } from '../store/store';
 import { markDirty } from '../lib/terminalFitManager';
+import { isTaskTerminalBorrowed } from '../lib/task-terminal-host';
 import { forgetAgentOutput, isAgentAskingQuestion, isAgentSettled } from '../store/taskStatus';
 import { isAgentSuspended } from '../store/agent-suspend';
 import { warn as logWarn } from '../lib/log';
@@ -35,6 +41,8 @@ import { fileLinkMenu, type ChangesLink, type FileLinkMenu } from './file-link-m
 import { findBareFile } from '../lib/find-bare-file';
 import { parseTeleportRepoMismatch } from '../lib/claude-session-url';
 import { createMarkdownViewer } from './MarkdownViewerDialog';
+import { createImageViewer } from './ImageViewer';
+import { imageDestinationForTask } from './send-image-to-agent';
 import { SessionPicker } from './SessionPicker';
 import { createResumeWithFlags } from './resume-with-flags';
 import { AgentChatView } from './AgentChatView';
@@ -45,6 +53,8 @@ import { editAsDocument } from '../documents/store';
 import { saveState } from '../store/persistence';
 import { registerAction, unregisterAction } from '../store/focus';
 import { ConfirmDialog } from './ConfirmDialog';
+import { CloudHandoffDialog } from './CloudHandoffDialog';
+import { claudeAiActions } from './claude-ai-actions';
 import {
   CloseIcon,
   ColumnsIcon,
@@ -62,6 +72,7 @@ import { codexResumeId } from '../../electron/shared/codex-resume';
 import type { Agent, Task } from '../store/types';
 import type { AgentDef } from '../ipc/types';
 import type { PromptInputHandle } from './PromptInput';
+import { launchAgentDef } from '../store/project-chat-models';
 import { buildTaskAgentArgs, isResumeArgsFailure } from '../lib/agent-args';
 
 interface TaskAITerminalProps {
@@ -81,9 +92,12 @@ interface TaskAITerminalProps {
   onOpenInSidePanel?: (relativePath: string) => void;
   /** The task's changed files, which links open in the changes dialog. */
   changes?: ChangesLink;
-  onReview?: (path?: string) => void;
+  onReview?: (path?: string, line?: number) => void;
   /** Opens the tour the agent published through `tour_publish`. */
   onOpenTour?: () => void;
+  /** Reports where the lead agent's chat takes cards above its prompt box; undefined while
+   *  that chat is not on show. */
+  onCardsPlace?: (place: HTMLElement | undefined) => void;
 }
 
 export function TaskAITerminal(props: TaskAITerminalProps) {
@@ -119,7 +133,8 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
     registerAction(key, open);
     onCleanup(() => unregisterAction(key, open));
   });
-  const markdownViewer = createMarkdownViewer();
+  const markdownViewer = createMarkdownViewer(() => props.task.id);
+  const imageViewer = createImageViewer();
   /** Markdown the caller doesn't take opens in the dialog. */
   const routeMarkdown = (filePath: string) => {
     if (!props.onFileLink?.(filePath)) markdownViewer.show(filePath);
@@ -136,8 +151,12 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
   /** Whether leaving the terminal hands its conversation over, rather than
    *  leaving a running CLI behind and opening a separate chat. */
   const terminalHandoff = () => agentViewHandsOff(props.task, firstAgentId(), 'chat');
+  /** Why Chat cannot open in this task at all (Settings, Docker, coordination).
+   *  The button's tooltip says so, and is its description for screen readers;
+   *  an alert would stand until Settings change, or for good, so none shows. */
+  const chatUnavailable = () => agentChatUnavailableReason(props.task);
   const switchBlockedReason = () => {
-    const unavailable = agentChatUnavailableReason(props.task);
+    const unavailable = chatUnavailable();
     if (unavailable) return unavailable;
     if (currentView() === 'chat') {
       const state = store.agents[firstAgentId()]?.chatState;
@@ -157,7 +176,8 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
   // transient: report whichever one holds *now*, so the alert can neither keep
   // asking for something already done nor resurface a reason that has since
   // been replaced by a different one.
-  const viewNotice = () => viewError() || (noticeRequested() ? switchBlockedReason() : '');
+  const viewNotice = () =>
+    viewError() || (noticeRequested() && !chatUnavailable() ? switchBlockedReason() : '');
   // Drop a question whose cost has gone, so a later restart cannot make the
   // dialog reappear for a switch the user asked about minutes ago.
   createEffect(() => {
@@ -170,9 +190,10 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
     if (confirmed) setPendingSwitch(null);
     if (currentView() === mode || switchingView()) return;
     // A disabled button's tooltip is unreachable by keyboard and screen readers,
-    // so the precondition is reported where the handoff errors already appear.
+    // so a precondition is reported where the handoff errors already appear;
+    // Chat being unavailable in this task is not one (see `chatUnavailable`).
     const blocked = switchBlockedReason();
-    setNoticeRequested(!!blocked);
+    setNoticeRequested(!!blocked && !chatUnavailable());
     setViewError('');
     if (blocked) return;
     // Quitting a live CLI is the user's call, and the answer is asked for again
@@ -204,6 +225,11 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
     props.task.agentIds.includes(props.selectedAgentId)
       ? props.selectedAgentId
       : (props.task.agentIds[0] ?? '');
+
+  const [chatCardsPlace, setChatCardsPlace] = createSignal<HTMLElement>();
+  // Behind another agent's tab, the chat would hide the cards with it.
+  const chatOnShow = () => !tabsMode() || visibleAgentId() === firstAgentId();
+  createEffect(() => props.onCardsPlace?.(chatOnShow() ? chatCardsPlace() : undefined));
 
   // In tabs mode only the selected pane is shown; the others stay mounted but
   // hidden (visibility:hidden) so their pty sessions and scrollback survive the
@@ -258,6 +284,15 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
   };
 
   function selectAgent(agentId: string) {
+    if (isTaskTerminalBorrowed(props.task.id)) {
+      // Remember the tab for Open task, but keep the document active. The
+      // usual focus scheduler only runs for the active task's own panels.
+      const panel = aiTerminalPanelId(agentId);
+      setStore('tasks', props.task.id, 'selectedAgentId', agentId);
+      setStore('focusedPanel', props.task.id, panel);
+      triggerFocus(`${props.task.id}:${panel}`);
+      return;
+    }
     setActiveTask(props.task.id);
     props.onSelectAgent?.(agentId);
     setActiveAgent(agentId);
@@ -270,12 +305,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
     const nextAgentId = ids[idx + 1] ?? ids[idx - 1];
     const wasSelected = props.selectedAgentId === agentId;
     await closeAgentInTask(props.task.id, agentId);
-    if (wasSelected && nextAgentId) {
-      setActiveTask(props.task.id);
-      props.onSelectAgent?.(nextAgentId);
-      setActiveAgent(nextAgentId);
-      setTaskFocusedPanel(props.task.id, aiTerminalPanelId(nextAgentId));
-    }
+    if (wasSelected && nextAgentId) selectAgent(nextAgentId);
   }
 
   function registerAgentFocus(agentId: string, focusFn: () => void) {
@@ -297,11 +327,13 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
           display: 'flex',
           'flex-direction': 'column',
         }}
-        onPointerDown={() =>
-          setTaskFocusedPanel(props.task.id, aiTerminalPanelId(props.selectedAgentId))
-        }
+        onPointerDown={() => {
+          if (!isTaskTerminalBorrowed(props.task.id))
+            setTaskFocusedPanel(props.task.id, aiTerminalPanelId(props.selectedAgentId));
+        }}
       >
         <InfoBar
+          class="agent-info-bar"
           allowOverflow
           onDblClick={() => {
             const prompt = props.task.lastPrompt;
@@ -328,6 +360,9 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                   {(agentId, i) => {
                     const agent = () => store.agents[agentId];
                     const selected = () => props.selectedAgentId === agentId;
+                    // A single agent is a label, not a choice: the accent only
+                    // marks which one of several is showing.
+                    const marked = () => selected() && props.task.agentIds.length > 1;
                     return (
                       <span
                         style={{
@@ -338,6 +373,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                       >
                         <button
                           type="button"
+                          class="agent-tab"
                           title={agent()?.def.description ?? agent()?.def.name}
                           aria-pressed={selected()}
                           onClick={(e) => {
@@ -350,17 +386,17 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                             gap: '4px',
                             height: '20px',
                             padding: '0 7px',
-                            background: selected() ? theme.bgSelected : theme.bgInput,
-                            border: selected()
+                            background: marked()
+                              ? theme.bgSelected
+                              : props.task.agentIds.length > 1
+                                ? theme.bgInput
+                                : 'transparent',
+                            border: marked()
                               ? `1px solid ${theme.accent}`
                               : `1px solid ${theme.border}`,
                             'border-right':
-                              props.task.agentIds.length > 1
-                                ? 'none'
-                                : selected()
-                                  ? `1px solid ${theme.accent}`
-                                  : `1px solid ${theme.border}`,
-                            color: selected() ? theme.fg : theme.fgMuted,
+                              props.task.agentIds.length > 1 ? 'none' : `1px solid ${theme.border}`,
+                            color: marked() ? theme.fg : theme.fgMuted,
                             'border-radius': props.task.agentIds.length > 1 ? '5px 0 0 5px' : '5px',
                             cursor: 'pointer',
                             'font-size': sf(11),
@@ -375,6 +411,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                         <Show when={props.task.agentIds.length > 1}>
                           <button
                             type="button"
+                            class="btn-secondary"
                             title="Close AI agent"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -407,6 +444,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
               <Show when={multipleAgents()}>
                 <button
                   type="button"
+                  class="btn-secondary"
                   title={
                     tabsMode() ? 'Show agents side by side' : 'Show one agent at a time (tabs)'
                   }
@@ -440,7 +478,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                   </Show>
                 </button>
               </Show>
-              <AddAgentMenu taskId={props.task.id} />
+              <AddAgentMenu taskId={props.task.id} onSelect={selectAgent} />
               <Show when={agentChatProvider(firstAgentId())}>
                 <div
                   class="agent-view-switch"
@@ -450,8 +488,19 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                 >
                   <For each={['chat', 'terminal'] as const}>
                     {(mode) => {
+                      const label = mode === 'chat' ? 'Chat' : 'Terminal';
                       const selected = () => currentView() === mode;
                       const blocked = () => !selected() && !!switchBlockedReason();
+                      const title = () => {
+                        if (switchingView()) return 'Switching conversation…';
+                        if (selected()) return `${label} (current view)`;
+                        if (blocked()) return switchBlockedReason();
+                        if (agentViewHandsOff(props.task, firstAgentId(), mode))
+                          return `Continue this conversation in ${label}`;
+                        return mode === 'chat'
+                          ? `Open a separate ${agentName()} chat in this worktree`
+                          : 'Open the terminal conversation';
+                      };
                       return (
                         <button
                           type="button"
@@ -460,25 +509,15 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                           // Never `disabled`: it would move focus to <body> mid
                           // handoff, and `switchView` already guards re-entry.
                           aria-disabled={blocked() || switchingView()}
-                          title={
-                            // Without this the button announces itself disabled
-                            // mid-handoff while promising that it works.
-                            switchingView()
-                              ? 'Switching conversation…'
-                              : blocked()
-                                ? switchBlockedReason()
-                                : mode === 'chat'
-                                  ? terminalHandoff()
-                                    ? 'Continue this conversation in Chat'
-                                    : `Open a separate ${agentName()} chat in this worktree`
-                                  : 'Open the terminal conversation'
-                          }
+                          classList={{ unavailable: blocked() && !!chatUnavailable() }}
+                          title={title()}
                           onClick={(event) => {
                             event.stopPropagation();
                             void switchView(mode);
                           }}
                         >
                           {mode === 'chat' ? <CommentIcon size={12} /> : <TerminalIcon size={12} />}
+                          <span>{label}</span>
                         </button>
                       );
                     }}
@@ -530,17 +569,29 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                 onSelect={() => selectAgent(agentId)}
                 fileLinkMenu={(filePath, line) =>
                   fileLinkMenu(filePath, line, {
+                    taskId: props.task.id,
                     worktreePath: props.task.worktreePath,
                     openDialog: markdownViewer.show,
                     openMarkdown: props.onFileLink ? routeMarkdown : undefined,
                     openInSidePanel: props.onOpenInSidePanel,
                     changes: props.changes,
+                    openImage: (path) => {
+                      const taskId = props.task.id;
+                      imageViewer.show(path, imageDestinationForTask(taskId, agentId));
+                    },
                   })
                 }
+                onOpenInSidePanel={props.onOpenInSidePanel}
+                changes={props.changes}
                 findBareFile={(name) => findBareFile(name, props.task)}
-                onEditAsDocument={store.documentWorkspacesEnabled ? editAsDocument : undefined}
+                onEditAsDocument={
+                  store.documentWorkspacesEnabled
+                    ? (path) => editAsDocument(path, props.task.id)
+                    : undefined
+                }
                 onReview={props.onReview}
                 onOpenTour={props.onOpenTour}
+                onCardsPlace={setChatCardsPlace}
                 onSendSelection={
                   canHandoff(agentId) && !handoff()
                     ? (selection, recipientAgentId) =>
@@ -567,6 +618,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
         </div>
       </div>
       {markdownViewer.view()}
+      {imageViewer.view()}
       <Show when={pendingSwitch()}>
         {(mode) => (
           // Re-read on every render: the CLI on the other side may have exited
@@ -590,31 +642,21 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
   );
 }
 
-function AddAgentMenu(props: { taskId: string }) {
+function AddAgentMenu(props: { taskId: string; onSelect: (agentId: string) => void }) {
   const [open, setOpen] = createSignal(false);
   const [addingAgentId, setAddingAgentId] = createSignal<string | null>(null);
-  let menuRef: HTMLSpanElement | undefined;
+  let trigger: HTMLButtonElement | undefined;
 
   const availableAgents = () => store.availableAgents.filter((agent) => agent.available !== false);
-
-  const handleClickOutside = (e: MouseEvent) => {
-    if (menuRef && !menuRef.contains(e.target as Node)) setOpen(false);
-  };
-
-  onMount(() => document.addEventListener('mousedown', handleClickOutside));
-  onCleanup(() => document.removeEventListener('mousedown', handleClickOutside));
 
   async function addAgent(agentDef: AgentDef) {
     if (addingAgentId()) return;
     setAddingAgentId(agentDef.id);
     try {
       const agentId = await addAgentToTask(props.taskId, agentDef);
-      if (agentId) {
-        setActiveTask(props.taskId);
-        setActiveAgent(agentId);
-        setTaskFocusedPanel(props.taskId, aiTerminalPanelId(agentId));
-      }
+      // Close first: the menu hands focus back to "+", then the new agent takes it.
       setOpen(false);
+      if (agentId) props.onSelect(agentId);
     } catch (err) {
       console.error('Failed to add agent:', err);
     } finally {
@@ -623,10 +665,14 @@ function AddAgentMenu(props: { taskId: string }) {
   }
 
   return (
-    <span style={{ position: 'relative', display: 'inline-flex' }} ref={(el) => (menuRef = el)}>
+    <span style={{ position: 'relative', display: 'inline-flex' }}>
       <button
+        ref={trigger}
         type="button"
+        class="btn-secondary"
         title="Add AI agent"
+        aria-haspopup="menu"
+        aria-expanded={open()}
         onClick={(e) => {
           e.stopPropagation();
           setOpen(!open());
@@ -648,28 +694,26 @@ function AddAgentMenu(props: { taskId: string }) {
         <PlusSmallIcon size={13} />
       </button>
       <Show when={open()}>
-        <div
-          style={{
-            position: 'absolute',
-            top: '100%',
-            right: '0',
-            'margin-top': '4px',
-            background: theme.bgElevated,
-            border: `1px solid ${theme.border}`,
-            'border-radius': 'var(--radius-sm)',
-            padding: '4px 0',
-            'z-index': '30',
-            'min-width': '180px',
-            'box-shadow': '0 4px 12px rgba(0,0,0,0.3)',
-          }}
+        <PopupMenu
+          label="Add agent"
+          anchor={trigger}
+          width={180}
+          layer="var(--z-floating)"
+          onClose={() => setOpen(false)}
+          style={COMPACT_MENU}
         >
-          <div style={{ padding: '4px 10px', 'font-size': sf(11), color: theme.fgMuted }}>
+          <div
+            aria-hidden="true"
+            style={{ padding: '4px 10px', 'font-size': sf(11), color: theme.fgMuted }}
+          >
             Add agent
           </div>
           <For each={availableAgents()}>
             {(agentDef) => (
               <button
                 type="button"
+                role="menuitem"
+                class="menu-row"
                 title={agentDef.description}
                 disabled={addingAgentId() !== null}
                 onClick={(e) => {
@@ -687,19 +731,12 @@ function AddAgentMenu(props: { taskId: string }) {
                   'font-size': sf(11),
                   'text-align': 'left',
                 }}
-                onMouseEnter={(e) => {
-                  if (addingAgentId() === null) e.currentTarget.style.background = theme.bgHover;
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background =
-                    addingAgentId() === agentDef.id ? theme.bgSelected : 'transparent';
-                }}
               >
                 {agentDef.name}
               </button>
             )}
           </For>
-        </div>
+        </PopupMenu>
       </Show>
     </span>
   );
@@ -722,8 +759,9 @@ function AgentTerminalPane(props: {
   onSecondOpinion?: () => void;
   handoffRecipients: { id: string; label: string }[];
   task: Task;
-  onReview?: (path?: string) => void;
+  onReview?: (path?: string, line?: number) => void;
   onOpenTour?: () => void;
+  onCardsPlace: (place: HTMLElement | undefined) => void;
   agentId: string;
   canClose: boolean;
   /** When true the pane is one of several stacked tabs (only `visible` shown). */
@@ -731,6 +769,9 @@ function AgentTerminalPane(props: {
   visible: boolean;
   onSelect: () => void;
   fileLinkMenu: (filePath: string, line: number | undefined) => FileLinkMenu;
+  /** For the chat view's file links, which build their menu with the chat's own viewers. */
+  onOpenInSidePanel?: (relativePath: string) => void;
+  changes?: ChangesLink;
   findBareFile: (name: string) => Promise<string | undefined>;
   onEditAsDocument?: (filePath: string) => void;
   onReady: (agentId: string, focusFn: () => void) => void;
@@ -743,6 +784,20 @@ function AgentTerminalPane(props: {
   const dockerOverlayLabel = () => getTaskDockerOverlayLabel(props.task.dockerSource);
   const agent = () => store.agents[props.agentId];
   const resumeWithFlags = createResumeWithFlags(() => props.agentId);
+  const [confirmingCloud, setConfirmingCloud] = createSignal(false);
+  // Only the lead agent's pane: Remote Control types into that agent, not the one clicked.
+  const claudeAiPaneActions = () =>
+    props.task.agentIds[0] === props.agentId
+      ? claudeAiActions(
+          props.task,
+          {
+            // The menu closes without refocusing; the CLI's confirmation needs the keyboard.
+            open: () => terminalFocus?.(),
+            confirmCloudHandoff: () => setConfirmingCloud(true),
+          },
+          'terminal',
+        )
+      : [];
   const [terminalOpened, setTerminalOpened] = createSignal(
     untrack(() => !isAgentChat(props.task, props.agentId)),
   );
@@ -809,6 +864,14 @@ function AgentTerminalPane(props: {
         </div>
       </Show>
       <resumeWithFlags.Dialog />
+      <Show when={props.task.agentIds[0] === props.agentId}>
+        <CloudHandoffDialog
+          open={confirmingCloud()}
+          task={props.task}
+          showTask={() => undefined}
+          onDone={() => setConfirmingCloud(false)}
+        />
+      </Show>
       <Show when={agent()}>
         {(a) => (
           <>
@@ -849,7 +912,7 @@ function AgentTerminalPane(props: {
                       restartAgent(a().id, true);
                     }}
                     style={{
-                      background: theme.bgElevated,
+                      background: theme.controlBg,
                       border: `1px solid ${theme.border}`,
                       color: theme.fg,
                       padding: '2px 8px',
@@ -874,6 +937,9 @@ function AgentTerminalPane(props: {
               <AgentChatView
                 onReview={props.onReview}
                 onOpenTour={props.onOpenTour}
+                onCardsPlace={props.onCardsPlace}
+                onOpenInSidePanel={props.onOpenInSidePanel}
+                changes={props.changes}
                 task={props.task}
                 agentId={props.agentId}
                 active={
@@ -907,7 +973,7 @@ function AgentTerminalPane(props: {
                     }
                     command={a().def.command}
                     args={buildTaskAgentArgs(
-                      a().def,
+                      launchAgentDef(props.task, a().def),
                       props.task,
                       a().resumed,
                       a().id,
@@ -915,27 +981,9 @@ function AgentTerminalPane(props: {
                     )}
                     cwd={props.task.worktreePath}
                     envFile={store.agentEnvFiles[a().def.id]}
-                    dockerMode={
-                      props.task.dockerMode ||
-                      Boolean(
-                        props.task.coordinatedBy &&
-                        store.tasks[props.task.coordinatedBy]?.dockerMode,
-                      )
-                    }
-                    dockerImage={
-                      props.task.dockerMode
-                        ? props.task.dockerImage
-                        : props.task.coordinatedBy
-                          ? store.tasks[props.task.coordinatedBy]?.dockerImage
-                          : undefined
-                    }
-                    dockerMountWorktreeParent={
-                      (props.task.coordinatorMode && props.task.dockerMode) ||
-                      Boolean(
-                        props.task.coordinatedBy &&
-                        store.tasks[props.task.coordinatedBy]?.dockerMode,
-                      )
-                    }
+                    dockerMode={runsInDocker(props.task)}
+                    dockerImage={dockerImageOf(props.task)}
+                    dockerMountWorktreeParent={dockerMountsWorktreeParent(props.task)}
                     attachExisting={a().attachExisting}
                     preserveSessionOnCleanup
                     onExit={(code) => {
@@ -957,7 +1005,7 @@ function AgentTerminalPane(props: {
                         props.task.codexChatHandoff
                       ) {
                         const threadId =
-                          code.exit_code === 0 && (!code.signal || code.signal === '0')
+                          code.exit_code === 0 && !code.signal
                             ? codexResumeId(code.last_output.join('\n'))
                             : undefined;
                         // /new and /model in the CLI may change the session or its settings.
@@ -980,7 +1028,9 @@ function AgentTerminalPane(props: {
                         showNotification(
                           'Resume failed. Your existing conversation was not replaced; review the terminal error before retrying.',
                         );
-                      const teleportId = props.task.teleportSessionId;
+                      // Only a named session can be refused: the CLI's picker (no id)
+                      // lists just the sessions of the repo it runs in.
+                      const teleportId = props.task.teleport?.sessionId;
                       const teleportRepo =
                         teleportId && props.task.agentIds[0] === a().id && !a().resumed
                           ? parseTeleportRepoMismatch(code.last_output)
@@ -1000,6 +1050,7 @@ function AgentTerminalPane(props: {
                     findBareFile={props.findBareFile}
                     onEditAsDocument={props.onEditAsDocument}
                     paneActions={[
+                      ...claudeAiPaneActions(),
                       {
                         label: 'Resume with flags…',
                         icon: () => <SyncIcon size={14} />,
@@ -1029,27 +1080,18 @@ function AgentTerminalPane(props: {
 /** Restart/switch-agent dropdown menu shown on the exit badge. */
 function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
   const [showAgentMenu, setShowAgentMenu] = createSignal(false);
-  let menuRef: HTMLSpanElement | undefined;
-
-  const handleClickOutside = (e: MouseEvent) => {
-    if (menuRef && !menuRef.contains(e.target as Node)) {
-      setShowAgentMenu(false);
-    }
-  };
-
-  onMount(() => document.addEventListener('mousedown', handleClickOutside));
-  onCleanup(() => document.removeEventListener('mousedown', handleClickOutside));
+  let toggle: HTMLButtonElement | undefined;
 
   return (
-    <span style={{ position: 'relative', display: 'inline-flex' }} ref={(el) => (menuRef = el)}>
+    <span style={{ position: 'relative', display: 'inline-flex' }}>
       <button
-        class="btn-with-icon"
+        class="btn-secondary btn-with-icon"
         onClick={(e) => {
           e.stopPropagation();
           restartAgent(props.agentId, false);
         }}
         style={{
-          background: theme.bgElevated,
+          background: theme.controlBg,
           border: `1px solid ${theme.border}`,
           color: theme.fg,
           padding: '2px 8px',
@@ -1063,14 +1105,17 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
         Restart
       </button>
       <button
+        ref={toggle}
+        class="btn-secondary"
         aria-label="More ways to restart"
+        aria-haspopup="menu"
         aria-expanded={showAgentMenu()}
         onClick={(e) => {
           e.stopPropagation();
           setShowAgentMenu(!showAgentMenu());
         }}
         style={{
-          background: theme.bgElevated,
+          background: theme.controlBg,
           border: `1px solid ${theme.border}`,
           color: theme.fg,
           padding: '2px 4px',
@@ -1082,22 +1127,18 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
         ▾
       </button>
       <Show when={showAgentMenu()}>
-        <div
-          style={{
-            position: 'absolute',
-            top: '100%',
-            right: '0',
-            'margin-top': '4px',
-            background: theme.bgElevated,
-            border: `1px solid ${theme.border}`,
-            'border-radius': 'var(--radius-sm)',
-            padding: '4px 0',
-            'z-index': '20',
-            'min-width': '160px',
-            'box-shadow': '0 4px 12px rgba(0,0,0,0.3)',
-          }}
+        {/* The exit badge sits in a pane that clips its overflow; beside a document
+            the menu was cut off at the pane's edge, so it floats over the window. */}
+        <PopupMenu
+          label="Restart with"
+          anchor={toggle}
+          width={160}
+          layer="var(--z-floating)"
+          onClose={() => setShowAgentMenu(false)}
+          style={COMPACT_MENU}
         >
           <div
+            aria-hidden="true"
             style={{
               padding: '4px 10px',
               'font-size': sf(11),
@@ -1109,6 +1150,9 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
           <For each={store.availableAgents.filter((ag) => ag.available !== false)}>
             {(agentDef) => (
               <button
+                role="menuitem"
+                // The current agent keeps its selected fill on hover.
+                classList={{ 'menu-row': agentDef.id !== props.agentDefId }}
                 title={agentDef.description}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -1130,14 +1174,6 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
                   'font-size': sf(11),
                   'text-align': 'left',
                 }}
-                onMouseEnter={(e) => {
-                  if (agentDef.id !== props.agentDefId)
-                    e.currentTarget.style.background = theme.bgHover;
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background =
-                    agentDef.id === props.agentDefId ? theme.bgSelected : 'transparent';
-                }}
               >
                 {agentDef.name}
                 <Show when={agentDef.id === props.agentDefId}>
@@ -1147,8 +1183,15 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
               </button>
             )}
           </For>
-        </div>
+        </PopupMenu>
       </Show>
     </span>
   );
 }
+
+/** The look of the small menus on the pane's header and exit badge. */
+const COMPACT_MENU = {
+  'border-radius': 'var(--radius-sm)',
+  padding: '4px 0',
+  'box-shadow': 'var(--shadow-float, 0 4px 12px rgba(0,0,0,0.3))',
+} as const;

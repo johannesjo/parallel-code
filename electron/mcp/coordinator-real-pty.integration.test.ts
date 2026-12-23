@@ -85,13 +85,11 @@ async function expectPromptDeliveredOnce(params: {
       branchName: 'main',
       worktreePath: repo,
     });
-    coordinator.setCoordinatorSpawnDefaults('coord-1', command, [
-      '--profile',
-      params.profile,
-      '--capture',
-      capturePath,
-      ...(params.extraArgs ?? []),
-    ]);
+    coordinator.setCoordinatorSpawnDefaults('coord-1', {
+      command,
+      args: ['--profile', params.profile, '--capture', capturePath, ...(params.extraArgs ?? [])],
+      skipArgs: [],
+    });
 
     const task = await coordinator.createTask({
       name: `${params.profile} startup delivery`,

@@ -13,9 +13,9 @@ const HEADINGS: Record<UnderstandingTourKind, string> = {
 
 /** What an idle button's tour will cover; agent tours are written, not generated. */
 const IDLE_BODIES: Record<Exclude<UnderstandingTourKind, 'agent'>, string> = {
-  plan: 'A handful of cards on what this plan proposes: the gist, the key decisions, what it leaves for you to decide, and its risks. About a minute of reading.',
+  plan: 'A few stops on the plan itself, each explaining one passage: the gist, the key decisions, what it leaves for you to decide, and its risks. About a minute of reading.',
   document:
-    'A handful of cards on what this document is, what it claims or decides, and what it asks of you. About a minute of reading.',
+    'A few stops on the document itself, each explaining one passage: what it is, what it claims or decides, and what it asks of you. About a minute of reading.',
   file: 'A handful of cards on what this file is, how it works and what to watch out for. It reads the file and its direct imports.',
 };
 

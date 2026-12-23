@@ -123,6 +123,8 @@ it.each(['Please inspect this patch', 'Please inspect this patch. '.repeat(12)])
       sessionInstanceId: 'sender-instance',
       taskId: 'other',
       name: 'Other task',
+      projectId: 'project',
+      projectName: 'Project',
       agentLabel: 'Claude',
       branchName: 'other',
       status: 'running',
@@ -253,6 +255,8 @@ it('keeps an automatic failure visible after remount until explicitly dismissed'
     sessionInstanceId: 'old-instance',
     taskId: 'parent',
     name: 'Parent',
+    projectId: 'project',
+    projectName: 'Project',
     agentLabel: 'Claude',
     branchName: 'task/parent',
     status: 'exited',
@@ -305,6 +309,8 @@ it('uses only the exact recipient empty composer and marks handling without send
     sessionInstanceId: 'exact-instance',
     taskId: 'parent',
     name: 'Parent',
+    projectId: 'project',
+    projectName: 'Project',
     agentLabel: 'Claude',
     branchName: 'task/parent',
     status: 'running',
@@ -499,6 +505,8 @@ it('opens a queued handoff and says why it is still waiting', async () => {
     sessionInstanceId: 'exact-instance',
     taskId: 'parent',
     name: 'Parent',
+    projectId: 'project',
+    projectName: 'Project',
     agentLabel: 'Codex',
     branchName: 'task/parent',
     status: 'running',
@@ -526,6 +534,40 @@ it('opens a queued handoff and says why it is still waiting', async () => {
   expect(host.textContent).toContain('Waiting for the recipient to be ready');
 });
 
+// Neither recipient is in this store: a chat's session never is, a terminal's only once it ended.
+it.each([
+  { recipient: 'a busy chat', toChat: true, shown: 'Recipient is working' },
+  { recipient: 'an ended terminal', toChat: undefined, shown: 'Recipient session ended' },
+])('says why a message waits for $recipient', async ({ toChat, shown }) => {
+  const session = {
+    agentId: 'a-session-this-store-does-not-know',
+    sessionInstanceId: 'exact-instance',
+    taskId: 'parent',
+    name: 'Parent',
+    projectId: 'project',
+    projectName: 'Project',
+    agentLabel: 'Claude',
+    branchName: 'task/parent',
+    status: 'running',
+  };
+  state.messages = [
+    {
+      deliveryId: 'peer-message',
+      sender: { ...session, agentId: 'sender', taskId: 'other' },
+      recipient: session,
+      prompt: 'Please inspect this patch',
+      state: 'waiting',
+      reason: 'Recipient is working',
+      createdAt: new Date().toISOString(),
+      toChat,
+    },
+  ];
+  dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
+  await vi.waitFor(() => expect(host.textContent).toContain('Please inspect this patch'));
+  const lines = [...host.querySelectorAll('article .delegation-message-meta')];
+  expect(lines.map((line) => line.textContent)).toContain(shown);
+});
+
 it('drops the typing reason once the typing hold ends', async () => {
   vi.useFakeTimers();
   const session = {
@@ -533,6 +575,8 @@ it('drops the typing reason once the typing hold ends', async () => {
     sessionInstanceId: 'exact-instance',
     taskId: 'parent',
     name: 'Parent',
+    projectId: 'project',
+    projectName: 'Project',
     agentLabel: 'Codex',
     branchName: 'task/parent',
     status: 'running',
@@ -566,6 +610,8 @@ it('keeps the queue open after a handoff leaves it', async () => {
     sessionInstanceId: 'exact-instance',
     taskId: 'parent',
     name: 'Parent',
+    projectId: 'project',
+    projectName: 'Project',
     agentLabel: 'Codex',
     branchName: 'task/parent',
     status: 'running',
@@ -593,6 +639,8 @@ it('leaves a collapsed queue closed while its messages only change state', async
     sessionInstanceId: 'exact-instance',
     taskId: 'parent',
     name: 'Parent',
+    projectId: 'project',
+    projectName: 'Project',
     agentLabel: 'Codex',
     branchName: 'task/parent',
     status: 'running',
@@ -639,6 +687,8 @@ it('says why a handoff was not delivered', async () => {
     sessionInstanceId: 'exact-instance',
     taskId: 'parent',
     name: 'Parent',
+    projectId: 'project',
+    projectName: 'Project',
     agentLabel: 'Codex CLI',
     branchName: 'task/parent',
     status: 'running',
@@ -664,6 +714,8 @@ it('confirms a delivered handoff briefly instead of keeping it', async () => {
     sessionInstanceId: 'exact-instance',
     taskId: 'parent',
     name: 'Parent',
+    projectId: 'project',
+    projectName: 'Project',
     agentLabel: 'Codex CLI',
     branchName: 'task/parent',
     status: 'running',
@@ -684,4 +736,71 @@ it('confirms a delivered handoff briefly instead of keeping it', async () => {
   expect(host.textContent).not.toContain('Delivered to');
   expect(host.querySelector('[aria-label="Task collaboration"]')).toBeNull();
   vi.useRealTimers();
+});
+
+it('lets the user take back a task they handed to Project chat', async () => {
+  setStore('tasks', 'parent', 'handedToTaskId', 'kanban-agent-project');
+  vi.mocked(invoke).mockImplementation(async (_channel, args) => {
+    if (args?.action === 'state') return state;
+    return {};
+  });
+  const section = () => document.querySelector('.delegation-coordinator');
+  dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
+  await Promise.resolve();
+  expect(section()?.textContent).toContain(
+    'You handed this task to Project chat and may send it follow-up messages.',
+  );
+  expect(button('Stop Project chat messages')).toBeTruthy();
+  button('Take back')?.click();
+  await vi.waitFor(() => expect(store.tasks.parent?.handedToTaskId).toBeUndefined());
+  expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+    action: 'handOver',
+    taskId: 'parent',
+    to: null,
+  });
+  // Followed no more, so the section goes with it.
+  expect(section()).toBeNull();
+});
+
+it('offers no Take back for a task Project chat started itself', async () => {
+  setStore('tasks', 'parent', 'createdByTaskId', 'kanban-agent-project');
+  vi.mocked(invoke).mockImplementation(async (_channel, args) =>
+    args?.action === 'state' ? state : {},
+  );
+  dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
+  await Promise.resolve();
+  expect(button('Stop Project chat messages')).toBeTruthy();
+  expect(button('Take back')).toBeFalsy();
+});
+
+it('lets the user stop and allow Project chat messages to a task it started', async () => {
+  setStore('tasks', 'parent', 'createdByTaskId', 'kanban-agent-project');
+  vi.mocked(invoke).mockImplementation(async (_channel, args) => {
+    if (args?.action === 'holdCoordinatorMessages')
+      state = { ...state, coordinatorMessagesHeld: args.held === true };
+    if (args?.action === 'state') return state;
+    return {};
+  });
+  const summary = () => document.querySelector('.delegation-coordinator summary')?.textContent;
+  dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
+  await Promise.resolve();
+  expect(summary()).toBe('Project chat');
+  // Following is not coordinating: no subtask controls for a task without children.
+  expect(document.body.textContent).not.toContain('Subtask controls');
+  button('Stop Project chat messages')?.click();
+  await vi.waitFor(() => expect(summary()).toBe('Project chat · Messages stopped'));
+  // Only the coordinator's messages: a general pause would also stop the task's sub-tasks.
+  expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+    action: 'holdCoordinatorMessages',
+    taskId: 'parent',
+    held: true,
+  });
+  expect(invoke).not.toHaveBeenCalledWith(
+    IPC.DelegationRequest,
+    expect.objectContaining({ action: 'pause' }),
+  );
+  expect(document.body.textContent).not.toContain('Subtask controls');
+  await vi.waitFor(() => expect(button('Allow Project chat messages')?.disabled).toBe(false));
+  button('Allow Project chat messages')?.click();
+  await vi.waitFor(() => expect(summary()).toBe('Project chat'));
 });

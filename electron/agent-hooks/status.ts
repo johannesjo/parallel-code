@@ -9,6 +9,7 @@
  */
 
 import { isPlanSteps, parseTodoWriteInput, type PlanStep } from '../shared/agent-plan.js';
+import { parsePromptMenu } from '../shared/prompt-menu.js';
 
 export type AgentHookStatusState = 'working' | 'waiting' | 'done';
 
@@ -56,6 +57,9 @@ export interface AgentHookEventPayload extends AgentHookStatusUpdate {
 
 const DETAIL_MAX_CHARS = 200;
 const LAST_MESSAGE_MAX_CHARS = 2000;
+/** Of a clipped final message, the opening kept; the rest of the room goes to its ending. */
+const LAST_MESSAGE_HEAD_CHARS = 1200;
+const ELIDED = ' … ';
 
 /** Notification types that mean Claude is blocked on the human. */
 const WAITING_NOTIFICATION_TYPES = new Set([
@@ -82,6 +86,18 @@ function clip(text: string | undefined, max: number): string | undefined {
   const single = text.replace(/\s+/g, ' ').trim();
   if (single.length === 0) return undefined;
   return single.length > max ? `${single.slice(0, max - 1)}…` : single;
+}
+
+/**
+ * Like `clip`, but keeps the message's ending as well as its opening: a reply often
+ * ends with the question it asks the user, and readers check for that question.
+ */
+function clipEnds(text: string | undefined): string | undefined {
+  // Collapse whitespace first: the limit applies to the text as stored.
+  const single = clip(text, Number.MAX_SAFE_INTEGER);
+  if (!single || single.length <= LAST_MESSAGE_MAX_CHARS) return single;
+  const tail = LAST_MESSAGE_MAX_CHARS - LAST_MESSAGE_HEAD_CHARS - ELIDED.length;
+  return `${single.slice(0, LAST_MESSAGE_HEAD_CHARS).trimEnd()}${ELIDED}${single.slice(-tail).trimStart()}`;
 }
 
 /** Vendors spell the ask-the-user tool differently; compare without punctuation. */
@@ -298,7 +314,7 @@ function mapClaudeEvent(
         state: 'done',
         event,
         ...(event === 'StopFailure' || detail ? { detail } : {}),
-        lastAssistantMessage: clip(asString(body.last_assistant_message), LAST_MESSAGE_MAX_CHARS),
+        lastAssistantMessage: clipEnds(asString(body.last_assistant_message)),
       };
     }
     default:
@@ -325,6 +341,46 @@ export interface ActivityEvidence {
 export interface ReducedAgentHookStatus extends AgentHookStatusUpdate {
   since: number;
   updatedAt: number;
+}
+
+const ENTER_KEYS = new Set(['\r', '\n', '\r\n', '\x1b[13u', '\x1b[13;1u']);
+// Codex also accepts a letter for yes or to remember the approval for this tool.
+const CODEX_PERMISSION_KEYS: ReadonlyMap<string, string> = new Map([
+  ['Bash', 'yp'],
+  ['apply_patch', 'ya'],
+]);
+// eslint-disable-next-line no-control-regex -- left mouse button released at a terminal cell
+const LEFT_CLICK_RELEASE = /^\x1b\[<0;\d+;(\d+)m$/;
+const CURSOR_OPTION_LINE = /^\s*[❯›]\s*\d+\.\s/;
+
+/** A permission key is conclusive on its own or needs the menu drawn when it was pressed.
+ * A program reporting its dialog over OSC also reports when the dialog closes. */
+export function terminalPermissionAnswer(
+  status: AgentHookStatusUpdate,
+  data: string,
+  codex: boolean,
+): boolean | ((screen: string) => boolean) {
+  if (
+    status.state !== 'waiting' ||
+    status.prompt !== 'permission' ||
+    status.event === 'ProgramStatus'
+  )
+    return false;
+  if (ENTER_KEYS.has(data)) return true;
+  if (/^[1-9]$/.test(data))
+    return (screen) =>
+      parsePromptMenu(screen)?.options.some((option) => option.key === data && !option.typed) ===
+      true;
+  if (
+    codex &&
+    data.length === 1 &&
+    (CODEX_PERMISSION_KEYS.get(status.toolName ?? '') ?? 'y').includes(data)
+  )
+    return true;
+  const row = LEFT_CLICK_RELEASE.exec(data)?.[1];
+  return row === undefined
+    ? false
+    : (screen) => CURSOR_OPTION_LINE.test(screen.split('\n')[Number(row) - 1] ?? '');
 }
 
 const TOOL_ACTIVITY: ReadonlySet<string> = new Set([
@@ -406,12 +462,13 @@ export function activityEvidenceFromHook(
   launchId: string | undefined,
   status: ReducedAgentHookStatus,
   now = Date.now(),
+  source: 'hook' | 'terminal' = 'hook',
 ): ActivityEvidence {
   const finished = status.event === 'Stop' || status.event === 'StopFailure';
   return {
     agentId,
     launchId,
-    source: 'hook',
+    source,
     activity: status.state === 'done' ? (finished ? 'turn_finished' : 'ready') : status.state,
     event: status.event,
     observedAt: status.updatedAt,
@@ -435,7 +492,12 @@ export type AgentActivityObservation =
       sequence: number;
       at: number;
     }
-  | (AgentHookEventPayload & { kind: 'hook'; launchId: string; sequence: number; since: number });
+  | (AgentHookEventPayload & {
+      kind: 'hook' | 'terminal';
+      launchId: string;
+      sequence: number;
+      since: number;
+    });
 
 export interface AgentActivitySnapshot {
   sequence: number;
@@ -457,7 +519,7 @@ export function isAgentActivityObservation(value: unknown): value is AgentActivi
     v.sequence < 0
   )
     return false;
-  if (v.kind === 'hook')
+  if (v.kind === 'hook' || v.kind === 'terminal')
     return isAgentHookEventPayload(v) && typeof v.since === 'number' && Number.isFinite(v.since);
   return v.kind === 'launch' || v.kind === 'retired' || v.kind === 'invalidated';
 }

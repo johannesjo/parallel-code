@@ -4,11 +4,11 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import {
-  convertQuickEdit,
   onQuickEditWarning,
   openQuickEdit,
   stopAllQuickEditSyncs,
   stopQuickEditSync,
+  syncQuickEditForAgent,
 } from './quick-edit.js';
 
 const made: string[] = [];
@@ -51,6 +51,39 @@ afterEach(() => {
 });
 
 describe('openQuickEdit', () => {
+  it('flushes edits before agent delivery and refuses a different or missing original', async () => {
+    const { spec } = codeRepo();
+    const { projectRoot, documentPath } = await openQuickEdit(tmpFolder(), spec);
+    fs.writeFileSync(path.join(projectRoot, documentPath), 'Just typed.');
+    expect(() => syncQuickEditForAgent(projectRoot, spec + '.md')).toThrow(/reconnect/);
+    syncQuickEditForAgent(projectRoot, spec);
+    expect(fs.readFileSync(spec, 'utf8')).toBe('Just typed.');
+    fs.unlinkSync(spec);
+    expect(() => syncQuickEditForAgent(projectRoot, spec)).toThrow(/moved or deleted/);
+    expect(fs.existsSync(spec)).toBe(false);
+  });
+
+  it('shows the disconnected warning once when a send to the agent finds the sync failing', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const heard = vi.fn();
+    try {
+      const { spec } = codeRepo();
+      const { projectRoot } = await openQuickEdit(tmpFolder(), spec);
+      onQuickEditWarning(heard);
+      fs.unlinkSync(spec);
+      expect(() => syncQuickEditForAgent(projectRoot, spec)).toThrow(/moved or deleted/);
+      vi.advanceTimersByTime(700);
+      expect(heard).toHaveBeenCalledExactlyOnceWith({
+        sourcePath: spec,
+        message: expect.stringContaining('moved or deleted'),
+        synced: false,
+      });
+    } finally {
+      onQuickEditWarning(() => {});
+      vi.useRealTimers();
+    }
+  });
+
   it('works on a committed copy and commits nothing where the file lives', async () => {
     const { repo, spec } = codeRepo();
     const data = tmpFolder();
@@ -72,6 +105,7 @@ describe('openQuickEdit', () => {
 
     const second = await openQuickEdit(data, spec);
     expect(second.projectRoot).toBe(first.projectRoot);
+    expect([first.created, second.created]).toEqual([true, false]);
     expect(fs.readFileSync(path.join(second.projectRoot, 'spec.md'), 'utf8')).toBe(
       '# Spec\n\nEdited elsewhere.\n',
     );
@@ -151,6 +185,41 @@ describe('openQuickEdit', () => {
     expect(fs.readFileSync(path.join(target.projectRoot, 'latin1.md')).equals(bytes)).toBe(true);
   });
 
+  it('reports the saved conflict path before sending to the agent', async () => {
+    const { spec } = codeRepo();
+    const { projectRoot, documentPath } = await openQuickEdit(tmpFolder(), spec);
+    fs.writeFileSync(path.join(projectRoot, documentPath), 'Local edits');
+    fs.writeFileSync(spec, 'Original edits');
+    expect(syncQuickEditForAgent(projectRoot, spec)).toContain('.conflict-');
+    expect(fs.readFileSync(spec, 'utf8')).toBe('Original edits');
+  });
+
+  it('says once, not every poll, that edits no longer reach a deleted original', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { spec } = codeRepo();
+    const target = await openQuickEdit(tmpFolder(), spec);
+    const heard = vi.fn();
+    onQuickEditWarning(heard);
+    try {
+      fs.rmSync(spec);
+      fs.writeFileSync(path.join(target.projectRoot, target.documentPath), '# Changed\n');
+      vi.advanceTimersByTime(700 * 3);
+      expect(heard).toHaveBeenCalledTimes(1);
+      expect(heard).toHaveBeenCalledWith({
+        sourcePath: spec,
+        message: expect.stringMatching(/moved or deleted/),
+        synced: false,
+      });
+      fs.writeFileSync(spec, '# Spec\n');
+      vi.advanceTimersByTime(700 * 3);
+      expect(heard).toHaveBeenCalledTimes(2);
+      expect(heard).toHaveBeenLastCalledWith({ sourcePath: spec, message: null, synced: true });
+    } finally {
+      onQuickEditWarning(() => {});
+      vi.useRealTimers();
+    }
+  });
+
   it(
     'stops syncing a quick edit that was removed',
     async () => {
@@ -207,12 +276,14 @@ describe('openQuickEdit', () => {
     expect(heard).toHaveBeenCalledWith({
       sourcePath: spec,
       message: expect.stringContaining('.conflict'),
+      synced: true,
     });
     onQuickEditWarning(() => {});
   });
 
-  // Windows chmod only toggles read-only, so the spec cannot be made unreadable.
-  it.skipIf(process.platform === 'win32')(
+  // Root reads any file, and Windows chmod only toggles read-only, so the spec
+  // cannot be made unreadable there.
+  it.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
     'reports a failing sync once until it works again, even as the error changes',
     async () => {
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -245,7 +316,8 @@ describe('openQuickEdit', () => {
         vi.advanceTimersByTime(700);
         unreadable();
         vi.advanceTimersByTime(700);
-        expect(heard).toHaveBeenCalledTimes(2);
+        expect(heard).toHaveBeenCalledTimes(3);
+        expect(heard.mock.calls.map(([event]) => event.synced)).toEqual([false, true, false]);
       } finally {
         readable();
         onQuickEditWarning(() => {});
@@ -297,74 +369,5 @@ describe('openQuickEdit', () => {
     await expect(openQuickEdit(tmpFolder(), path.join(repo, 'index.ts'))).rejects.toThrow(
       'Markdown and HTML',
     );
-  });
-});
-
-describe('convertQuickEdit', () => {
-  it('copies the document into a new project folder and leaves the original', async () => {
-    const { spec } = codeRepo();
-    const data = tmpFolder();
-    const target = await openQuickEdit(data, spec);
-    fs.writeFileSync(path.join(target.projectRoot, 'spec.md'), '# Spec\n\nDraft.\n');
-    const folder = path.join(tmpFolder(), 'spec-project');
-
-    const setup = await convertQuickEdit(data, target.projectRoot, 'spec.md', folder);
-    expect(setup.documentPath).toBe('spec.md');
-    expect(git(folder, 'show', 'HEAD:spec.md')).toBe('# Spec\n\nDraft.\n');
-    expect(fs.existsSync(spec)).toBe(true);
-  });
-
-  it('brings along an edit to the original that no poll has seen yet', async () => {
-    const { spec } = codeRepo();
-    const data = tmpFolder();
-    const target = await openQuickEdit(data, spec);
-    fs.writeFileSync(spec, '# Spec\n\nJust saved in an editor.\n');
-    const folder = path.join(tmpFolder(), 'spec-project');
-
-    await convertQuickEdit(data, target.projectRoot, 'spec.md', folder);
-    expect(fs.readFileSync(path.join(folder, 'spec.md'), 'utf8')).toContain('Just saved');
-  });
-
-  it('refuses a folder inside a repository before writing anything', async () => {
-    const { repo, spec } = codeRepo();
-    const data = tmpFolder();
-    const target = await openQuickEdit(data, spec);
-    const inside = path.join(repo, 'notes');
-
-    await expect(convertQuickEdit(data, target.projectRoot, 'spec.md', inside)).rejects.toThrow(
-      'inside the Git repository',
-    );
-    expect(fs.existsSync(inside)).toBe(false);
-  });
-
-  it('refuses a code repository as the new home', async () => {
-    const { repo, spec } = codeRepo();
-    const data = tmpFolder();
-    const target = await openQuickEdit(data, spec);
-
-    await expect(convertQuickEdit(data, target.projectRoot, 'spec.md', repo)).rejects.toThrow(
-      'holds code',
-    );
-    expect(fs.existsSync(path.join(repo, 'spec.md'))).toBe(false);
-  });
-
-  it('refuses the quick-edit folder itself as a root', async () => {
-    const data = tmpFolder();
-    await openQuickEdit(data, codeRepo().spec);
-    await expect(
-      convertQuickEdit(
-        data,
-        path.join(data, 'quick-edits'),
-        'spec.md',
-        path.join(tmpFolder(), 'x'),
-      ),
-    ).rejects.toThrow('not a quick edit');
-  });
-
-  it('refuses a root that is not one of its quick edits', async () => {
-    const { repo } = codeRepo();
-    await expect(
-      convertQuickEdit(tmpFolder(), repo, 'docs/spec.md', path.join(tmpFolder(), 'x')),
-    ).rejects.toThrow('not a quick edit');
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { submitsTerminalDraft } from './terminal-input.js';
+import { followTerminalDraft, submitsTerminalDraft, type TerminalDraft } from './terminal-input.js';
 
 describe('submitsTerminalDraft', () => {
   it('submits a draft typed in the same chunk as its Enter', () => {
@@ -26,5 +26,63 @@ describe('submitsTerminalDraft', () => {
     expect(submitsTerminalDraft(true, '\x1b[13;2u')).toBe(false);
     expect(submitsTerminalDraft(true, '\x03')).toBe(false);
     expect(submitsTerminalDraft(true, '\x15')).toBe(false);
+  });
+});
+
+describe('followTerminalDraft', () => {
+  /** Feeds keystrokes one onData chunk at a time, as a terminal delivers them. */
+  function type(...chunks: string[]): TerminalDraft {
+    let draft: TerminalDraft = { pending: false, partialKill: false };
+    for (const chunk of chunks) {
+      const next = followTerminalDraft(draft, chunk);
+      draft = { pending: next.pending, partialKill: next.partialKill };
+    }
+    return draft;
+  }
+
+  it('lets Ctrl+U clear a draft typed up to the cursor', () => {
+    expect(type('h', 'i', '\x15').pending).toBe(false);
+  });
+
+  it('keeps the draft when the cursor moved back before Ctrl+U', () => {
+    for (const move of [
+      '\x1b[D',
+      '\x1bOD',
+      '\x1b[1;5D',
+      '\x1b[H',
+      '\x1b[1~',
+      '\x01',
+      '\x02',
+      '\x1bb',
+    ])
+      expect(type('hello', move, '\x15').pending, JSON.stringify(move)).toBe(true);
+  });
+
+  it('keeps the draft after typing that follows a cursor move', () => {
+    expect(type('hello', '\x1b[D', 'x', '\x15', '\x15').pending).toBe(true);
+  });
+
+  it('keeps a draft that spans lines, since Ctrl+U clears only one', () => {
+    expect(type('one', '\x1b\r', 'two', '\x15').pending).toBe(true);
+    expect(type('one', '\x1b[13;2u', 'two', '\x15').pending).toBe(true);
+    expect(type('\x1b[200~one\ntwo\x1b[201~', '\x15').pending).toBe(true);
+    expect(type('\x1b[A', '\x15').pending).toBe(true);
+  });
+
+  it('keeps the draft after a click, which may have moved the cursor in an agent that tracks the mouse', () => {
+    expect(type('hello', '\x1b[<0;3;5M', '\x1b[<0;3;5m', '\x15').pending).toBe(true);
+    // Pointer moves and the wheel move no cursor.
+    expect(type('hello', '\x1b[<35;3;5M', '\x15').pending).toBe(false);
+    expect(type('hello', '\x1b[<64;3;5M', '\x15').pending).toBe(false);
+  });
+
+  it('forgets the cursor move once Enter or Ctrl+C ends the draft', () => {
+    expect(type('hello', '\x1b[D', '\r', 'next', '\x15').pending).toBe(false);
+    expect(type('hello', '\x1b[D', '\x03', 'next', '\x15').pending).toBe(false);
+  });
+
+  it('does not take Ctrl+A or Ctrl+B on an empty line for a draft', () => {
+    expect(type('\x01')).toEqual({ pending: false, partialKill: false });
+    expect(type('\x02', '\x15').pending).toBe(false);
   });
 });

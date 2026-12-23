@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { UsageState } from '../store/types';
 import { UsageStatusBar } from './UsageStatusBar';
 
-const { mockRefreshUsage, usage } = vi.hoisted(() => {
+const { mockRefreshUsage, usage, storeMock } = vi.hoisted(() => {
   const idle: UsageState = {
     fiveHour: null,
     sevenDay: null,
@@ -12,23 +12,25 @@ const { mockRefreshUsage, usage } = vi.hoisted(() => {
     error: null,
   };
   const inAnHour = Date.now() + 3_600_000;
+  const usageState = {
+    claude: {
+      fiveHour: { usedPercent: 40, resetsAt: inAnHour },
+      sevenDay: { usedPercent: 10, resetsAt: inAnHour },
+      fetchedAt: Date.now(),
+      status: 'ok',
+      error: null,
+    } satisfies UsageState,
+    codex: idle,
+  };
   return {
     mockRefreshUsage: vi.fn(),
-    usage: {
-      claude: {
-        fiveHour: { usedPercent: 40, resetsAt: inAnHour },
-        sevenDay: { usedPercent: 10, resetsAt: inAnHour },
-        fetchedAt: Date.now(),
-        status: 'ok',
-        error: null,
-      } satisfies UsageState,
-      codex: idle,
-    },
+    usage: usageState,
+    storeMock: { usage: usageState, showUsageAsUsed: false },
   };
 });
 
 vi.mock('../store/store', () => ({
-  store: { usage },
+  store: storeMock,
   refreshUsage: mockRefreshUsage,
   USAGE_PROVIDERS: ['claude', 'codex'],
 }));
@@ -42,6 +44,7 @@ afterEach(() => {
   while (disposers.length > 0) disposers.pop()?.();
   document.body.replaceChildren();
   mockRefreshUsage.mockClear();
+  storeMock.showUsageAsUsed = false;
 });
 
 function mount(): HTMLElement {
@@ -71,6 +74,16 @@ describe('UsageStatusBar', () => {
     expect(meter?.firstElementChild).toHaveProperty('style.width', '60%');
   });
 
+  it('can fill the meter with what is used', () => {
+    storeMock.showUsageAsUsed = true;
+    const container = mount();
+    const meter = container.querySelector<HTMLElement>('[role="progressbar"]');
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('40% used');
+    expect(meter?.getAttribute('aria-label')).toBe('5h window used');
+    expect(meter?.getAttribute('aria-valuenow')).toBe('40');
+    expect(meter?.firstElementChild).toHaveProperty('style.width', '40%');
+  });
+
   it('opens a popover with both windows and the refresh time on hover', () => {
     const container = mount();
     const entry = container.querySelector<HTMLElement>('[role="status"]');
@@ -87,6 +100,21 @@ describe('UsageStatusBar', () => {
 
     entry.dispatchEvent(new MouseEvent('mouseleave'));
     expect(popover()).toBeNull();
+  });
+
+  it('lines the popover windows up as rows of one grid', () => {
+    // happy-dom does no layout. Check the structure that aligns the columns:
+    // each window is a subgrid row of the same grid, with bars of one width.
+    mount()
+      .querySelector<HTMLElement>('[role="status"]')
+      ?.dispatchEvent(new MouseEvent('mouseenter'));
+    const bars = [...(popover()?.querySelectorAll<HTMLElement>('[role="progressbar"]') ?? [])];
+    expect(bars).toHaveLength(2);
+    const [fiveHour, sevenDay] = bars.map((bar) => bar.parentElement);
+    expect(fiveHour?.parentElement).toBe(sevenDay?.parentElement);
+    expect(fiveHour?.style.gridTemplateColumns).toBe('subgrid');
+    expect(sevenDay?.style.gridTemplateColumns).toBe('subgrid');
+    expect(bars[0].style.width).toBe(bars[1].style.width);
   });
 
   it('refreshes just the clicked provider', () => {

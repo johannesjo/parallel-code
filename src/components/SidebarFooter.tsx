@@ -3,7 +3,6 @@ import {
   store,
   getMergedTasksTodayCount,
   toggleHelpDialog,
-  toggleArena,
   openThinkingSpace,
   hasAnyCoordinatorTask,
   startMCPStatusPolling,
@@ -15,7 +14,7 @@ import { theme } from '../lib/theme';
 import { alt, mod } from '../lib/platform';
 import { ContributeDialog } from './ContributeDialog';
 import { FeatureHint } from './FeatureHint';
-import { GitPullRequestIcon, IdeaIcon, KeyboardIcon, PhoneIcon, ScrambleIcon } from './icons';
+import { GitPullRequestIcon, IdeaIcon, KeyboardIcon, PhoneIcon } from './icons';
 
 const REPO_URL = 'https://github.com/johannesjo/parallel-code';
 /** Merges in a day that show the app is earning its keep, so asking for a star is fair. */
@@ -86,15 +85,6 @@ export function SidebarFooter(props: { onConnectPhone: () => void }) {
             <Show when={phoneConnected()}>
               <span class="sidebar-footer-connected-dot" aria-hidden="true" />
             </Show>
-          </button>
-          <button
-            onClick={() => toggleArena(true)}
-            title="Arena: run two agents on the same prompt and compare"
-            type="button"
-            class="sidebar-footer-action"
-          >
-            <ScrambleIcon size={14} />
-            Arena
           </button>
           <button
             onClick={() => openThinkingSpace('list')}

@@ -47,6 +47,9 @@ function measureCards(container: HTMLElement): Map<string, Card> {
   return cards;
 }
 
+const resized = (was: DOMRect, now: DOMRect): boolean =>
+  Math.abs(was.width - now.width) >= 1 || Math.abs(was.height - now.height) >= 1;
+
 const toPoints = (cards: Map<string, Card>): Map<string, Point> =>
   new Map([...cards].map(([id, { rect }]) => [id, { left: rect.left, top: rect.top }]));
 
@@ -68,6 +71,8 @@ function fadeOutGhost(container: HTMLElement, card: Card): void {
     height: `${card.rect.height}px`,
     margin: '0',
     pointerEvents: 'none',
+    // Gliding cards sit at 1 while they pass others.
+    zIndex: '2',
   });
   container.append(ghost);
   ghost
@@ -82,6 +87,14 @@ function fadeOutGhost(container: HTMLElement, card: Card): void {
     );
 }
 
+/** A glide: how far its card started from `to`, where the card ends up. */
+type Glide = { dx: number; dy: number; to: Point };
+/** A glide cut short by a board update, and where on the timeline it was. */
+type Interrupted = { glide: Glide; startTime: number | null; at: number };
+
+const sameSpot = (a: Point, b: Point): boolean =>
+  Math.abs(a.left - b.left) < 1 && Math.abs(a.top - b.top) < 1;
+
 /**
  * Animates the board's cards between layouts (FLIP): a card that changes lane
  * or place glides from where it was, a new card fades in, and a removed one
@@ -89,14 +102,87 @@ function fadeOutGhost(container: HTMLElement, card: Card): void {
  * cards are measured before Solid applies a change to it and animated after.
  */
 export function useCardMotion(container: () => HTMLElement | undefined, layout: () => unknown) {
-  let before: Map<string, Card> | undefined;
-  const moving = new WeakMap<HTMLElement, Animation>();
+  let before: { box: DOMRect; cards: Map<string, Card> } | undefined;
+  const moving = new WeakMap<HTMLElement, Glide & { anim: Animation }>();
+
+  function startGlide(el: HTMLElement, glide: Glide): Animation {
+    const keyframes = [
+      { transform: `translate(${glide.dx}px, ${glide.dy}px)` },
+      { transform: 'none' },
+    ];
+    const anim = el.animate(keyframes, { duration: MOVE_MS, easing: EASE_OUT });
+    moving.set(el, { ...glide, anim });
+    // A card changing lane or moving up its lane now comes earlier in the page
+    // than cards it passes, which would otherwise paint over it.
+    if (Math.abs(glide.dx) >= 1 || glide.dy >= 1) el.style.zIndex = '1';
+    const settle = () => {
+      if (moving.get(el)?.anim === anim) el.style.zIndex = '';
+    };
+    anim.finished.then(settle, settle);
+    return anim;
+  }
+
+  /**
+   * Cancels every glide, so cards are measured where they will end, and
+   * returns the ones that were under way by card id: Solid may re-create a
+   * card's element when its lane re-renders.
+   */
+  function stopGlides(root: HTMLElement, was: Map<string, Card>) {
+    const gliding = new Map<string, Interrupted>();
+    for (const [id, { el }] of was) {
+      const running = moving.get(el);
+      const at = running?.anim.currentTime;
+      if (running?.anim.playState === 'running' && typeof at === 'number') {
+        const { dx, dy, to } = running;
+        const start = running.anim.startTime;
+        gliding.set(id, {
+          glide: { dx, dy, to },
+          startTime: typeof start === 'number' ? start : null,
+          at,
+        });
+      }
+      running?.anim.cancel();
+    }
+    for (const el of root.querySelectorAll<HTMLElement>(ANIMATED)) moving.get(el)?.anim.cancel();
+    return gliding;
+  }
+
+  /**
+   * Boards update in bursts, often several times within one glide. A card
+   * still headed for the same place carries on, in the same frame, rather
+   * than restarting its curve from where it is, which reads as a stutter.
+   * Other cards that moved glide from where they were.
+   */
+  function glideMoved(
+    moved: CardMotionPlan['moved'],
+    after: Map<string, Card>,
+    gliding: Map<string, Interrupted>,
+  ): void {
+    const resumed = new Set<string>();
+    for (const [id, { el, rect }] of after) {
+      const cut = gliding.get(id);
+      if (!cut || !sameSpot(cut.glide.to, rect)) continue;
+      const anim = startGlide(el, cut.glide);
+      // The old start time keeps it on the timeline; a glide started this
+      // frame has none yet, so it resumes from its elapsed time instead.
+      if (cut.startTime === null) anim.currentTime = cut.at;
+      else anim.startTime = cut.startTime;
+      resumed.add(id);
+    }
+    for (const { id, dx, dy } of moved) {
+      const card = after.get(id);
+      if (card && !resumed.has(id)) startGlide(card.el, { dx, dy, to: card.rect });
+    }
+  }
 
   // Pure computations run before the render effects that update the DOM.
   createComputed(
     on(layout, () => {
       const root = container();
-      before = root && prefersMotion() ? measureCards(root) : undefined;
+      before =
+        root && prefersMotion()
+          ? { box: root.getBoundingClientRect(), cards: measureCards(root) }
+          : undefined;
     }),
   );
 
@@ -105,21 +191,18 @@ export function useCardMotion(container: () => HTMLElement | undefined, layout: 
       layout,
       () => {
         const root = container();
-        const was = before;
+        const measured = before;
         before = undefined;
-        if (!root || !was || typeof root.animate !== 'function') return;
-        // A card still gliding from the last change is measured where it will end.
-        for (const el of root.querySelectorAll<HTMLElement>(ANIMATED)) {
-          moving.get(el)?.cancel();
-        }
+        if (!root || !measured || typeof root.animate !== 'function') return;
+        const gliding = stopGlides(root, measured.cards);
+        // The board resized in the same change, e.g. its side panel closed as a
+        // task left: every card moved with it, and lanes may have unstacked, so
+        // gliding them all would only throw the whole board around.
+        if (resized(measured.box, root.getBoundingClientRect())) return;
+        const was = measured.cards;
         const after = measureCards(root);
         const plan = planCardMotion(toPoints(was), toPoints(after));
-        for (const { id, dx, dy } of plan.moved) {
-          const el = after.get(id)?.el;
-          if (!el) continue;
-          const keyframes = [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }];
-          moving.set(el, el.animate(keyframes, { duration: MOVE_MS, easing: EASE_OUT }));
-        }
+        glideMoved(plan.moved, after, gliding);
         for (const id of plan.added) {
           after.get(id)?.el.animate([{ opacity: 0, transform: 'scale(0.97)' }, {}], {
             duration: FADE_MS,

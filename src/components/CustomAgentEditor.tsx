@@ -82,7 +82,7 @@ function AgentForm(props: {
         value={value()}
         onInput={(e) => setValue(e.currentTarget.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') submit();
+          if (e.key === 'Enter' && !e.isComposing) submit();
         }}
         style={inputStyle()}
       />
@@ -280,7 +280,7 @@ export function CustomAgentEditor() {
           </button>
         }
       >
-        <AgentForm submitLabel="Add Agent" onSubmit={add} onCancel={() => setAdding(false)} />
+        <AgentForm submitLabel="Add agent" onSubmit={add} onCancel={() => setAdding(false)} />
       </Show>
     </div>
   );

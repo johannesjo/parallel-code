@@ -38,6 +38,8 @@ vi.mock('./task-prs', () => ({
   awaitsOpenPr: (task: Task) => prs.awaiting.has(task.id),
 }));
 vi.mock('./pr-babysit', () => ({ isPrBabysat: () => false }));
+// Its own behaviour is covered in AttentionTray.client.test.tsx.
+vi.mock('./task-visits', () => ({ getTaskChangesSinceVisit: () => [] }));
 
 vi.mock('./taskStatus', () => ({
   getTaskOpenQuestions: (taskId: string) => status.questions.get(taskId) ?? [],
@@ -73,6 +75,7 @@ import {
   computeAttentionEntries,
   getChildAttentionSummary,
   jumpToWaitingTask,
+  mostPressingAttention,
 } from './sidebar-attention';
 
 function questionEntries() {
@@ -327,6 +330,8 @@ describe('independent attention reasons', () => {
       sessionInstanceId: 'session',
       taskId: 'task-1',
       name: 'Task',
+      projectId: 'project',
+      projectName: 'Project',
       agentLabel: 'Claude',
       branchName: 'task',
       status: 'running',
@@ -362,6 +367,33 @@ describe('independent attention reasons', () => {
     expect(computeAttentionEntries().map((entry) => entry.kind)).toEqual(['review']);
   });
 
+  it('names a task’s most pressing reason as the tray ranks them: questions, then failures, then reviews', () => {
+    seedReview();
+    expect(mostPressingAttention('task-1')).toMatchObject({ kind: 'question', since: 100 });
+    // Of two askers, the one the tray lists first: the newest.
+    status.questions.set('task-1', [
+      { agentId: 'agent-1', since: 100 },
+      { agentId: 'agent-2', since: 200 },
+    ]);
+    expect(mostPressingAttention('task-1')).toMatchObject({ kind: 'question', since: 200 });
+    status.questions.clear();
+    expect(mostPressingAttention('task-1')).toMatchObject({
+      kind: 'review',
+      label: 'Review result',
+      since: Date.parse('2026-09-26T10:00:00Z'),
+    });
+    delegation.states['task-1'] = {
+      attempts: [{ parentTaskId: 'task-1', requestId: 'r', name: 'Child', status: 'failed' }],
+      messages: [],
+      paused: false,
+    };
+    expect(mostPressingAttention('task-1')).toMatchObject({
+      kind: 'launch_failed',
+      label: 'Child launch failed: Child',
+    });
+    expect(mostPressingAttention('nothing')).toBeUndefined();
+  });
+
   it('omits closing or removed tasks', () => {
     seedReview();
     mockStore.tasks['task-1'].closingStatus = 'closing';
@@ -370,6 +402,15 @@ describe('independent attention reasons', () => {
     expect(computeAttentionEntries()).toEqual([]);
     delete mockStore.tasks['task-1'];
     expect(computeAttentionEntries()).toEqual([]);
+  });
+
+  it('counts the tasks Project chat created or was handed as its children', () => {
+    seedReview();
+    mockStore.tasks['task-1'].createdByTaskId = 'kanban-agent-p1';
+    expect(getChildAttentionSummary('kanban-agent-p1')).toBe('1 need attention');
+    mockStore.tasks['task-1'].createdByTaskId = undefined;
+    mockStore.tasks['task-1'].handedToTaskId = 'kanban-agent-p1';
+    expect(getChildAttentionSummary('kanban-agent-p1')).toBe('1 need attention');
   });
 
   it('counts distinct children and independent working tasks, with failed launches separate', () => {

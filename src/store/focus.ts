@@ -1,15 +1,19 @@
 import { isDocumentAgentTaskId } from '../documents/task-id';
 import { batch } from 'solid-js';
 import { store, setStore } from './core';
+import { projectThreadId } from './project-thread-view';
+import { isTaskPromptInputShown } from './prompt-input-visibility';
 import { openPanelOrder, setActiveTask } from './navigation';
 import { showNotification } from './notification';
 import { computeSidebarTaskOrder } from './sidebar-order';
+import { codeProjects } from './projects';
 import { isTaskBackgrounded } from './background-tasks';
 import { uncollapseTask } from './tasks';
 import { isTaskCanvasVisible } from '../lib/canvas-tabs';
-import { boardShown, boardSidePanelOpen, towardBoard } from './project-pages';
-import type { PendingAction } from './types';
+import { boardShown, boardSidePanelOpen, sidebarShown, towardBoard } from './project-pages';
+import type { PendingAction, SettingsTab } from './types';
 import { getTaskShellLayout } from './shell-layout';
+import { hasShellToolbar } from './shell-toolbar';
 import { shellColumns } from '../lib/shellLayout';
 import {
   AI_TERMINAL_PANEL,
@@ -33,6 +37,7 @@ export {
   defaultPanelFor,
   getTaskFocusedPanel,
   isAiTerminalPanel,
+  recordTaskFocusedPanel,
   registerFocusFn,
   scrollTaskElementIntoView,
   setTaskFocusedPanel,
@@ -66,7 +71,13 @@ export function triggerAction(key: string): void {
 
 const SHELL_TOOLBAR_PANEL_PREFIX = 'shell-toolbar:';
 
-function shellToolbarPanels(task: { projectId: string }): string[] {
+/** The toolbar's buttons, none while the row is hidden. */
+function shellToolbarPanels(task: {
+  id: string;
+  projectId: string;
+  shellAgentIds: string[];
+}): string[] {
+  if (!hasShellToolbar(task)) return [];
   const bookmarkCount =
     store.projects.find((p) => p.id === task.projectId)?.terminalBookmarks?.length ?? 0;
   return Array.from({ length: 1 + bookmarkCount }, (_, i) => `${SHELL_TOOLBAR_PANEL_PREFIX}${i}`);
@@ -82,7 +93,7 @@ function edgeIndex(count: number, entryEdge: 'left' | 'right'): number {
 
 function pickTargetTerminalFamilyPanel(
   current: string,
-  targetTask: { shellAgentIds: string[]; projectId: string },
+  targetTask: { id: string; shellAgentIds: string[]; projectId: string },
   entryEdge: 'left' | 'right',
 ): string | null {
   if (isAiTerminalPanel(current)) return AI_TERMINAL_PANEL;
@@ -109,6 +120,11 @@ function isLeftColumnPanel(panel: string): boolean {
   return (
     panel === 'title' || panel === 'prompt' || panel === 'terminal' || isAiTerminalPanel(panel)
   );
+}
+
+/** Cells of the split layout's side column, which the user can hide. */
+export function isSideColumnPanel(panel: string): boolean {
+  return panel !== 'canvas' && !isLeftColumnPanel(panel);
 }
 
 /** Shell panel ids split into the visual rows of the task's shell layout. */
@@ -139,6 +155,10 @@ function buildMainGrid(panelId: string): string[][] {
     const aiCols = aiTerminalPanels(task);
     if (isDocumentAgentTaskId(panelId)) return [aiCols, ['prompt']];
 
+    if (store.taskSplitMode[panelId] && store.taskSideCollapsed) {
+      return [['title'], aiCols, ...(isTaskPromptInputShown(task) ? [['prompt']] : [])];
+    }
+
     if (store.taskSplitMode[panelId]) {
       const grid: string[][] = [['title']];
       grid.push([...aiCols, 'changed-files']);
@@ -148,7 +168,7 @@ function buildMainGrid(panelId: string): string[][] {
       // whatever's at the bottom-right, so → from prompt jumps into the shell
       // section instead of falling off to the next task. Left cells are padded
       // to the AI pane count so the right column keeps one column index.
-      const leftBottom = store.showPromptInput ? 'prompt' : aiCols[0];
+      const leftBottom = isTaskPromptInputShown(task) ? 'prompt' : aiCols[0];
       const bottomCols = aiCols.map(() => leftBottom);
       const rows = shellRows(panelId, task.shellAgentIds.length);
       if (rows.length > 0) {
@@ -164,10 +184,10 @@ function buildMainGrid(panelId: string): string[][] {
 
     const grid: string[][] = [['title']];
     grid.push(['notes', 'changed-files']);
-    grid.push(toolbarCols);
+    if (toolbarCols.length > 0) grid.push(toolbarCols);
     grid.push(...shellRows(panelId, task.shellAgentIds.length));
     grid.push(aiCols);
-    if (store.showPromptInput) {
+    if (isTaskPromptInputShown(task)) {
       grid.push(['prompt']);
     }
     return grid;
@@ -232,7 +252,11 @@ export function unfocusPlaceholder(): void {
 /** Arrow-key travel order. It skips snoozed tiles: activating one ends its
  *  snooze, so passing through would undo the snooze. Sidebar clicks and Ctrl+N still reach them. */
 function travelOrder(): string[] {
-  return openPanelOrder().filter((id) => !isTaskBackgrounded(id));
+  const order = openPanelOrder().filter((id) => !isTaskBackgrounded(id));
+  // A task of a project the filter leaves out can show beside Project chat;
+  // without it the arrow keys could not leave it.
+  const thread = projectThreadId();
+  return thread && !order.includes(thread) ? [thread, ...order] : order;
 }
 
 function focusTaskPanel(taskId: string, panel: string): void {
@@ -299,7 +323,9 @@ export function navigateRow(direction: 'up' | 'down'): void {
   }
 
   if (store.sidebarFocused) {
-    const { projects, sidebarFocusedProjectId, sidebarFocusedTaskId } = store;
+    // Only the rows the sidebar shows: hidden quick edits are not reachable.
+    const projects = codeProjects();
+    const { sidebarFocusedProjectId, sidebarFocusedTaskId } = store;
     const allTasks = computeSidebarTaskOrder();
     // When the Projects section is collapsed, hidden items aren't a navigable
     // axis — ↑/↓ stays in task mode regardless of any leftover project focus.
@@ -372,7 +398,7 @@ export function navigateRow(direction: 'up' | 'down'): void {
   }
 
   if (store.taskSplitMode[taskId]) {
-    if (direction === 'down' && isAiTerminalPanel(current) && store.showPromptInput) {
+    if (direction === 'down' && isAiTerminalPanel(current) && isTaskPromptInputShown(task)) {
       setTaskFocusedPanel(taskId, 'prompt');
       return;
     }
@@ -429,7 +455,7 @@ export function navigateColumn(direction: 'left' | 'right'): void {
       const lastTaskId = travelOrder().at(-1);
       if (lastTaskId) {
         focusTaskPanel(lastTaskId, getTaskFocusedPanel(lastTaskId));
-      } else if (store.sidebarVisible) {
+      } else if (sidebarShown()) {
         focusSidebar();
       }
     }
@@ -448,7 +474,7 @@ export function navigateColumn(direction: 'left' | 'right'): void {
       if (lastTaskId) {
         setActiveTask(lastTaskId);
         setTaskFocusedPanel(lastTaskId, getTaskFocusedPanel(lastTaskId));
-      } else if (store.sidebarVisible) {
+      } else if (sidebarShown()) {
         focusSidebar();
       }
     }
@@ -543,7 +569,7 @@ export function navigateColumn(direction: 'left' | 'right'): void {
 
   if (direction === 'left') {
     if (taskIdx === 0) {
-      if (store.sidebarVisible) focusSidebar();
+      if (sidebarShown()) focusSidebar();
       return;
     }
     const prevTaskId = taskOrder[taskIdx - 1];
@@ -657,6 +683,15 @@ export function toggleHelpDialog(show?: boolean): void {
 
 export function toggleSettingsDialog(show?: boolean): void {
   setStore('showSettingsDialog', show ?? !store.showSettingsDialog);
+}
+
+/** Opens Settings on one tab, such as Cards from a task's cards popover. */
+export function openSettingsTab(tab: SettingsTab): void {
+  setStore({ showSettingsDialog: true, settingsTabRequest: tab });
+}
+
+export function clearSettingsTabRequest(): void {
+  setStore('settingsTabRequest', null);
 }
 
 export function sendActivePrompt(): void {

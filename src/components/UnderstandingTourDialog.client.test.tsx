@@ -6,9 +6,12 @@ import { createUnderstandingTour } from '../lib/create-understanding-tour';
 import { invoke } from '../lib/ipc';
 import { renderMermaidIn } from '../lib/mermaid';
 import { openFileInEditor } from '../lib/shell';
+import { showNotification } from '../store/store';
+import * as storeModule from '../store/store';
 import { GIST_LABEL } from '../lib/understanding-tour';
 import { UnderstandingTourDialog } from './UnderstandingTourDialog';
 import { UnderstandButton } from './understanding/UnderstandButton';
+import { tabTo } from './understanding/hint-test-helpers';
 
 const channels = vi.hoisted(
   () =>
@@ -29,12 +32,18 @@ vi.mock('../lib/ipc', () => ({
 }));
 vi.mock('../store/store', async () => {
   const { createStore } = await import('solid-js/store');
-  const [store] = createStore({
+  const [store, setStore] = createStore({
     askCodeProvider: 'minimax',
     agentEnvFiles: {},
     editorCommand: 'code',
+    voiceToursEnabled: false,
+    voiceSpeed: 1,
   });
-  return { store };
+  return {
+    store,
+    showNotification: vi.fn(),
+    setVoiceToursEnabled: (enabled: boolean) => setStore('voiceToursEnabled', enabled),
+  };
 });
 vi.mock('../lib/mermaid', () => ({ renderMermaidIn: vi.fn() }));
 vi.mock('../lib/shell', () => ({ openFileInEditor: vi.fn(() => Promise.resolve()) }));
@@ -111,6 +120,16 @@ const currentTitle = () =>
 function clickIcon(label: string) {
   iconButton(label).click();
 }
+/** The tour's less used actions sit in a menu, which opens over the dialog. */
+function menuItems() {
+  clickIcon('More tour actions');
+  return [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+}
+function chooseFromMenu(label: string) {
+  const item = menuItems().find((candidate) => candidate.textContent === label);
+  if (!item) throw new Error(`No menu item ${label}: ${menuItems().map((b) => b.textContent)}`);
+  item.click();
+}
 const progressText = () => panel().querySelector('.understanding-progress')?.textContent ?? '';
 const askInput = () => {
   const input = panel().querySelector<HTMLInputElement>('.understanding-ask-input');
@@ -126,7 +145,10 @@ const PLAN_INPUT = {
   subject: 'output buffering',
 } as const;
 
-function mount() {
+function mount(changes?: {
+  has: (path: string) => boolean;
+  open: (path: string, line?: number) => void;
+}) {
   const host = document.createElement('div');
   document.body.append(host);
   const onClose = vi.fn();
@@ -144,6 +166,7 @@ function mount() {
           worktreePath="/repo"
           onReference={onReference}
           onOpenFile={onOpenFile}
+          changes={changes}
         />
       );
     }, host),
@@ -153,8 +176,8 @@ function mount() {
 }
 
 /** Mounts the dialog with a generated tour, on its first card: the gist. */
-async function mountWithTour(response = TOUR_JSON) {
-  const mounted = mount();
+async function mountWithTour(response = TOUR_JSON, changes?: Parameters<typeof mount>[0]) {
+  const mounted = mount(changes);
   void mounted.tour.generate(PLAN_INPUT);
   await flush();
   channels[0].onmessage?.({ type: 'chunk', text: response });
@@ -262,6 +285,27 @@ describe('UnderstandingTourDialog', () => {
     await mountWithTour();
     clickIcon('Next card');
     clickButton('electron/ipc/pty.ts:189');
+    expect(openFileInEditor).toHaveBeenCalledWith('/repo', 'electron/ipc/pty.ts', {
+      line: 189,
+      editorCommand: 'code',
+    });
+  });
+
+  it('opens a reference to a changed file in the task diff at its line', async () => {
+    const open = vi.fn();
+    await mountWithTour(TOUR_JSON, { has: (path) => path === 'electron/ipc/pty.ts', open });
+    clickIcon('Next card');
+    clickButton('electron/ipc/pty.ts:189');
+    expect(open).toHaveBeenCalledWith('electron/ipc/pty.ts', 189);
+    expect(openFileInEditor).not.toHaveBeenCalled();
+  });
+
+  it('opens a reference outside the changes in the editor even when a diff is available', async () => {
+    const open = vi.fn();
+    await mountWithTour(TOUR_JSON, { has: () => false, open });
+    clickIcon('Next card');
+    clickButton('electron/ipc/pty.ts:189');
+    expect(open).not.toHaveBeenCalled();
     expect(openFileInEditor).toHaveBeenCalledWith('/repo', 'electron/ipc/pty.ts', {
       line: 189,
       editorCommand: 'code',
@@ -731,28 +775,31 @@ describe('UnderstandingTourDialog', () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     await mountWithTour();
-    clickIcon('Copy tour as Markdown');
+    chooseFromMenu('Copy tour as Markdown');
     await flush();
     const markdown = String(writeText.mock.calls[0]?.[0 as never]);
     expect(markdown).toContain('# Tour: output buffering');
     expect(markdown).toContain('\n## Third card\n');
     expect(markdown).not.toContain('parallel-code-tour');
-    expect(iconButton('Tour copied')).toBeDefined();
+    // The menu has closed, so the confirmation comes as a notification.
+    expect(showNotification).toHaveBeenCalledWith('Tour copied as Markdown');
   });
 
-  it('saves the tour to the worktree and shows that it is saved', async () => {
+  it('saves the tour to the worktree and shows that it is saving, then saved', async () => {
     const { tour, onOpenFile } = await mountWithTour();
+    let finish: (path: string) => void = () => undefined;
     vi.mocked(invoke).mockImplementation(((channel: IPC) =>
       channel === IPC.SaveTourFile
-        ? Promise.resolve('output-buffering.tour.md')
+        ? new Promise<string>((resolve) => (finish = resolve))
         : Promise.resolve(undefined)) as typeof invoke);
-    clickIcon('Save tour');
+    chooseFromMenu('Save tour');
+    await flush();
+    expect(panel().querySelector('.tour-save-state')?.textContent).toBe('Saving…');
+    finish('output-buffering.tour.md');
     await flush();
     expect(tour.savedPath()).toBe('output-buffering.tour.md');
-    // Saved is a state, not something left to press.
-    expect(buttons().some((button) => button.getAttribute('aria-label') === 'Save tour')).toBe(
-      false,
-    );
+    // Saved is a state in the top row, not something left to press.
+    expect(menuItems().map((item) => item.textContent)).not.toContain('Save tour');
     const saved = panel().querySelector<HTMLButtonElement>('.tour-save-state');
     expect(saved?.textContent).toBe('Saved · output-buffering.tour.md');
     expect(saved?.title).toContain('new answers update it');
@@ -771,7 +818,7 @@ describe('UnderstandingTourDialog', () => {
       }
       return Promise.resolve(args?.path);
     }) as typeof invoke);
-    clickIcon('Save tour');
+    chooseFromMenu('Save tour');
     await flush();
     failNext = true;
     clickIcon('Go deeper');
@@ -857,7 +904,7 @@ describe('UnderstandingTourDialog', () => {
   it('hands the card on screen to the chat with its place in the tour', async () => {
     const { onReference } = await mountWithTour();
     clickIcon('Next card');
-    clickIcon('Reference in chat');
+    chooseFromMenu('Reference in chat');
     expect(onReference).toHaveBeenCalledOnce();
     const reference = String(onReference.mock.calls[0][0]);
     expect(reference).toContain('tour: output buffering');
@@ -933,14 +980,14 @@ describe('UnderstandingTourDialog', () => {
 
   it('reworks the tour from the rework bar; Escape closes only the bar', async () => {
     const { onClose } = await mountWithTour();
-    clickIcon('Rework tour');
+    chooseFromMenu('Rework tour');
     const input = panel().querySelector<HTMLInputElement>('.tour-rework input');
     if (!input) throw new Error('Rework input is missing');
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(panel().querySelector('.tour-rework')).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
 
-    clickIcon('Rework tour');
+    chooseFromMenu('Rework tour');
     const again = panel().querySelector<HTMLInputElement>('.tour-rework input');
     if (!again) throw new Error('Rework input is missing');
     again.value = 'Only the risks';
@@ -950,6 +997,78 @@ describe('UnderstandingTourDialog', () => {
     expect(panel().textContent).toContain('Reworking tour…');
     const asks = vi.mocked(invoke).mock.calls.filter(([channel]) => channel === IPC.AskAboutCode);
     expect(String(asks[1][1]?.prompt)).toContain('"Only the risks"');
+  });
+
+  it('keeps the top row to the views and the less used actions in a menu', async () => {
+    await mountWithTour();
+    const labels = buttons().map((b) => b.getAttribute('aria-label'));
+    expect(labels).toEqual(
+      expect.arrayContaining(['Show outline', 'More tour actions', 'Close tour']),
+    );
+    for (const moved of ['Copy tour as Markdown', 'Save tour', 'Reference in chat', 'Rework tour'])
+      expect(labels).not.toContain(moved);
+    expect(menuItems().map((item) => item.textContent)).toEqual([
+      'Copy tour as Markdown',
+      'Save tour',
+      'Reference in chat',
+      'Rework tour',
+    ]);
+  });
+
+  function mountWithFocusView(focusView: { stage: string; open: () => void }, noRework: boolean) {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const tour = createUnderstandingTour();
+    disposers.push(
+      render(
+        () => (
+          <UnderstandingTourDialog
+            tour={tour}
+            open={true}
+            onClose={vi.fn()}
+            worktreePath="/repo"
+            onReference={vi.fn()}
+            focusView={focusView}
+            noRework={noRework}
+          />
+        ),
+        host,
+      ),
+    );
+    return tour;
+  }
+
+  it('offers the focus view, not rework, for a tour that also plays on its text', async () => {
+    const onFocusView = vi.fn();
+    const tour = mountWithFocusView({ stage: 'the text', open: onFocusView }, true);
+    void tour.generate(PLAN_INPUT);
+    await flush();
+    channels[0].onmessage?.({ type: 'chunk', text: TOUR_JSON });
+    channels[0].onmessage?.({ type: 'done', exitCode: 0 });
+    await flush();
+
+    expect(iconButton('Focus view').getAttribute('aria-pressed')).toBe('false');
+    expect(iconButton('Focus view').title).toBe('Focus view: play the tour on the text');
+    expect(menuItems().map((item) => item.textContent)).not.toContain('Rework tour');
+    clickIcon('Focus view');
+    expect(onFocusView).toHaveBeenCalledOnce();
+  });
+
+  it('keeps rework beside the focus view for a tour that plays on its own page', async () => {
+    const tour = mountWithFocusView({ stage: 'its own page', open: vi.fn() }, false);
+    void tour.generate(PLAN_INPUT);
+    await flush();
+    channels[0].onmessage?.({ type: 'chunk', text: TOUR_JSON });
+    channels[0].onmessage?.({ type: 'done', exitCode: 0 });
+    await flush();
+
+    expect(iconButton('Focus view').title).toBe('Focus view: play the tour on its own page');
+    expect(menuItems().map((item) => item.textContent)).toContain('Rework tour');
+  });
+
+  it('offers no focus view for a tour with nothing to play on', async () => {
+    await mountWithTour();
+    expect(buttons().some((b) => b.getAttribute('aria-label') === 'Focus view')).toBe(false);
   });
 
   it('offers Regenerate when a reopened file tour is out of date', async () => {
@@ -1026,6 +1145,110 @@ describe('UnderstandingTourDialog', () => {
   });
 });
 
+describe('narration', () => {
+  // Added by the store mock above; the real store sets the flag through Settings.
+  const setVoiceToursEnabled = (
+    storeModule as unknown as { setVoiceToursEnabled: (on: boolean) => void }
+  ).setVoiceToursEnabled;
+  const spoken = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([channel]) => channel === IPC.VoiceSpeak)
+      .map(([, args]) => (args as { text: string }).text);
+  const FILE_INPUT = {
+    kind: 'file',
+    taskName: 'Task',
+    worktreePath: '/repo',
+    filePath: 'src/a.ts',
+  } as const;
+  function voiceReady(state = 'ready') {
+    setVoiceToursEnabled(true);
+    vi.mocked(invoke).mockImplementation(((channel: IPC) =>
+      Promise.resolve(
+        {
+          [IPC.VoiceStatus]: { state, downloadedBytes: 0, totalBytes: 114_000_000 },
+          [IPC.VoiceSpeak]: { samples: new Float32Array(), sampleRate: 22_050 },
+          [IPC.ReadFileTourContext]: {
+            filePath: 'src/a.ts',
+            files: [{ path: 'src/a.ts', content: 'export const a = 1;', truncated: false }],
+            omitted: [],
+          },
+        }[channel as string],
+      )) as typeof invoke);
+    disposers.push(() => setVoiceToursEnabled(false));
+  }
+  async function mountFileTour() {
+    const mounted = mount();
+    void mounted.tour.generate(FILE_INPUT);
+    await flush();
+    channels[0].onmessage?.({ type: 'chunk', text: TOUR_JSON });
+    channels[0].onmessage?.({ type: 'done', exitCode: 0 });
+    await flush();
+    return mounted;
+  }
+  const filePrompt = () =>
+    String(
+      vi.mocked(invoke).mock.calls.find(([channel]) => channel === IPC.AskAboutCode)?.[1]?.prompt,
+    );
+
+  it('offers no Play and asks for no spoken script while voice tours are off', async () => {
+    vi.mocked(invoke).mockImplementation(((channel: IPC) =>
+      Promise.resolve(
+        channel === IPC.ReadFileTourContext
+          ? { filePath: 'src/a.ts', files: [], omitted: [] }
+          : undefined,
+      )) as typeof invoke);
+    await mountFileTour();
+    expect(() => iconButton('Play narration')).toThrow();
+    expect(filePrompt()).not.toContain('"say"');
+  });
+
+  it('asks a file tour for a spoken script, reads each card aloud and moves on', async () => {
+    voiceReady();
+    await mountFileTour();
+    expect(filePrompt()).toContain('Give every card a "say"');
+    clickIcon('Play narration');
+    await vi.waitFor(() => expect(spoken()).toEqual(['Gist title.', 'Body text.']));
+    expect(iconButton('Pause narration')).toBeTruthy();
+    await vi.waitFor(() => expect(currentTitle()).toBe('First card'), { timeout: 3_000 });
+    await vi.waitFor(() => expect(spoken()).toContain('First card.'));
+  });
+
+  it('plays and pauses with P', async () => {
+    voiceReady();
+    await mountWithTour();
+    const press = () =>
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'p', bubbles: true }),
+      );
+    press();
+    await vi.waitFor(() => expect(iconButton('Pause narration')).toBeTruthy());
+    press();
+    expect(iconButton('Play narration')).toBeTruthy();
+  });
+
+  it('types P into the Ask field instead of playing, and pauses when the reader starts typing', async () => {
+    voiceReady();
+    await mountWithTour();
+    clickIcon('Play narration');
+    await vi.waitFor(() => expect(iconButton('Pause narration')).toBeTruthy());
+    askInput().focus();
+    expect(iconButton('Play narration')).toBeTruthy();
+    askInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true }));
+    expect(iconButton('Play narration')).toBeTruthy();
+  });
+
+  it('offers the one-time download when the voice is missing', async () => {
+    voiceReady('missing');
+    await mountWithTour();
+    clickIcon('Play narration');
+    await vi.waitFor(() =>
+      expect(panel().textContent).toContain('Voice needs a one-time download (114 MB).'),
+    );
+    expect(spoken()).toEqual([]);
+  });
+});
+
 describe('UnderstandButton', () => {
   function mountButton() {
     const host = document.createElement('div');
@@ -1091,7 +1314,7 @@ describe('UnderstandButton', () => {
     expect(button.querySelector('.inline-spinner')).not.toBeNull();
     // One line only: the phase and elapsed time live in the hint.
     expect(button.textContent).toContain('Understand');
-    button.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    tabTo(button);
     const hint = () => document.querySelector('[role="tooltip"]')?.textContent ?? '';
     expect(hint()).toContain('Waiting for provider');
     expect(hint()).toContain('Click to cancel.');

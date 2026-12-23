@@ -17,8 +17,12 @@ interface EditableTextProps {
 export function EditableText(props: EditableTextProps) {
   const [editing, setEditing] = createSignal(false);
   const [draft, setDraft] = createSignal('');
+  // Closing the editor removes the focused input, and Chromium then fires blur:
+  // without this, Escape would commit the draft and Enter would commit twice.
+  let done = false;
 
   function startEdit() {
+    done = false;
     setDraft(props.value);
     setEditing(true);
   }
@@ -28,6 +32,8 @@ export function EditableText(props: EditableTextProps) {
   });
 
   function commit() {
+    if (done) return;
+    done = true;
     const val = draft().trim();
     setEditing(false);
     if (val && val !== props.value) {
@@ -36,6 +42,8 @@ export function EditableText(props: EditableTextProps) {
   }
 
   function cancel() {
+    if (done) return;
+    done = true;
     setEditing(false);
   }
 
@@ -65,6 +73,7 @@ export function EditableText(props: EditableTextProps) {
         value={draft()}
         onInput={(e) => setDraft(e.currentTarget.value)}
         onKeyDown={(e) => {
+          if (e.isComposing) return;
           if (e.key === 'Enter') commit();
           if (e.key === 'Escape') cancel();
         }}

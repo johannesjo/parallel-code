@@ -1,9 +1,10 @@
-import * as childProcess from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
+import { atomicWriteFileSync } from '../mcp/atomic.js';
+import { execFileSync } from './git-exec.js';
+
 export type AppendGitInfoExcludeResult = 'appended' | 'present' | 'missing' | 'failed';
-type ExecFileSync = typeof childProcess.execFileSync;
 
 /**
  * Normalize an exclude line for dedup comparison the way Git parses it: a CR
@@ -21,22 +22,42 @@ export function normalizeExcludeLine(line: string): string {
   return noCr;
 }
 
-export function resolveGitInfoExcludePath(
-  worktreePath: string,
-  execFileSyncImpl: ExecFileSync = childProcess.execFileSync,
-): string | null {
+/** The exclude file Git reads for a common git dir (shared by all its worktrees). */
+export function gitInfoExcludePath(commonDir: string): string {
+  return path.join(commonDir, 'info', 'exclude');
+}
+
+export function resolveGitInfoExcludePath(worktreePath: string): string | null {
   try {
-    const out = execFileSyncImpl('git', ['rev-parse', '--git-common-dir'], {
+    const out = execFileSync('git', ['rev-parse', '--git-common-dir'], {
       cwd: worktreePath,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 3000,
     }).trim();
     const commonDir = path.isAbsolute(out) ? out : path.join(worktreePath, out);
-    return path.join(commonDir, 'info', 'exclude');
+    return gitInfoExcludePath(commonDir);
   } catch {
     return null;
   }
+}
+
+/**
+ * Create `info/` for `excludePath` inside its common git dir, but never the git
+ * dir itself: a `.git` made in a folder that is not a repository turns it (and
+ * every folder below it) into a "checkout" for ancestor-`.git` probes.
+ * Returns false when the common git dir does not exist.
+ */
+function ensureInfoDir(excludePath: string): boolean {
+  const infoDir = path.dirname(excludePath);
+  try {
+    if (!fs.statSync(path.dirname(infoDir)).isDirectory()) return false;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw err;
+  }
+  fs.mkdirSync(infoDir, { recursive: true });
+  return true;
 }
 
 export function appendGitInfoExcludeBlockAtPath(
@@ -51,7 +72,7 @@ export function appendGitInfoExcludeBlockAtPath(
   skipMarkerCheck?: boolean,
 ): AppendGitInfoExcludeResult {
   try {
-    fs.mkdirSync(path.dirname(excludePath), { recursive: true });
+    if (!ensureInfoDir(excludePath)) return 'missing';
     let existing = knownExisting;
     if (existing === undefined) {
       existing = '';
@@ -92,10 +113,78 @@ export function appendGitInfoExcludeBlock(
   return appendGitInfoExcludeBlockAtPath(excludePath, marker, block, onError);
 }
 
+/**
+ * Reconcile marker-prefixed exclude entries to exactly `desiredPatterns`.
+ * A managed entry is a two-line unit: the `marker` comment immediately
+ * followed by a pattern line. Units whose pattern is in `managedPatterns`
+ * are removed and rewritten as needed; the same pattern written outside a
+ * marker pair (e.g. by the user) is left alone, so removal only ever
+ * un-hides what this mechanism hid. The file is rewritten only when the
+ * managed set differs from `desiredPatterns`; unrelated lines keep their
+ * order and position.
+ */
+export function syncGitInfoExcludeEntriesAtPath(
+  excludePath: string,
+  marker: string,
+  managedPatterns: readonly string[],
+  desiredPatterns: readonly string[],
+  onError?: (err: unknown) => void,
+): 'synced' | 'unchanged' | 'missing' | 'failed' {
+  try {
+    if (!ensureInfoDir(excludePath)) return 'missing';
+    let existing = '';
+    try {
+      existing = fs.readFileSync(excludePath, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+    const managed = new Set(managedPatterns.map(normalizeExcludeLine));
+    // Desired entries outside the managed universe can never be satisfied.
+    const desired = new Set(
+      desiredPatterns.map(normalizeExcludeLine).filter((pattern) => managed.has(pattern)),
+    );
+
+    const lines = existing.split('\n');
+    // The split artifact of a trailing newline is not a real line.
+    if (lines[lines.length - 1] === '') lines.pop();
+    const kept: string[] = [];
+    const present = new Set<string>();
+    for (let i = 0; i < lines.length; i++) {
+      if (normalizeExcludeLine(lines[i]) !== marker) {
+        kept.push(lines[i]);
+        continue;
+      }
+      // Marker lines are dropped either way — needed ones are rewritten
+      // below. The pattern after a marker is ours only when it belongs to
+      // the managed set; anything else stays as a user-written line.
+      if (i + 1 < lines.length && managed.has(normalizeExcludeLine(lines[i + 1]))) {
+        present.add(normalizeExcludeLine(lines[i + 1]));
+        i++;
+      }
+    }
+
+    if (present.size === desired.size && [...present].every((p) => desired.has(p))) {
+      return 'unchanged';
+    }
+
+    for (const pattern of managedPatterns) {
+      if (desired.has(normalizeExcludeLine(pattern))) kept.push(marker, pattern);
+    }
+    const body = kept.join('\n');
+    // Whole-file rewrite (unlike the append-only helpers): atomic so a crash
+    // can't leave a torn exclude file with half the user's entries missing.
+    atomicWriteFileSync(excludePath, body.length > 0 ? `${body}\n` : '');
+    return 'synced';
+  } catch (err) {
+    onError?.(err);
+    return 'failed';
+  }
+}
+
 /** Whether Git tracks `file`; exclusion cannot hide a tracked file from `git status`. */
 export function isTrackedByGit(workspace: string, file: string): boolean {
   try {
-    childProcess.execFileSync('git', ['ls-files', '--error-unmatch', '--', file], {
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', file], {
       cwd: workspace,
       stdio: 'ignore',
       timeout: 3000,

@@ -26,6 +26,17 @@ export type DemoChat = {
   reply?: ChatStep[];
 };
 
+/** Claude Code as the app ships it, so the task can open in chat view. */
+export const CLAUDE_CODE_AGENT = {
+  id: 'claude-code',
+  name: 'Claude Code',
+  command: 'claude',
+  args: [],
+  resume_args: ['--continue'],
+  skip_permissions_args: ['--dangerously-skip-permissions'],
+  description: "Anthropic's Claude Code CLI agent",
+};
+
 export const FORECAST_SOURCE = 'export const forecast = (city: string) => `Sunny in ${city}`;\n';
 
 export const FIVE_DAY_HELPER =
@@ -128,10 +139,13 @@ export const writeChatSession = (home: string, cwd: string, chat: DemoChat): voi
   fs.mkdirSync(dir, { recursive: true });
   let parentUuid: string | null = null;
   const lines: string[] = [];
+  // Entries are spaced like a working agent's, so the chat shows how long the turn took.
+  let at = Date.now() - 5 * 60_000;
   const add = (type: 'user' | 'assistant', message: Record<string, unknown>): void => {
     const uuid = randomUUID();
     const entry = { type, uuid, parentUuid, sessionId: chat.sessionId, cwd, isSidechain: false };
-    lines.push(JSON.stringify({ ...entry, timestamp: new Date().toISOString(), message }));
+    const timestamp = new Date((at += 37_000)).toISOString();
+    lines.push(JSON.stringify({ ...entry, timestamp, message }));
     parentUuid = uuid;
   };
   const assistant = (content: unknown[]): void =>

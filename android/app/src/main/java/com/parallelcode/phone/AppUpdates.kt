@@ -150,6 +150,6 @@ class AppUpdates(private val context: Context) {
         private val STORE_INSTALLERS = setOf("com.android.vending", "org.fdroid.fdroid", "com.aurora.store")
 
         /** Where to send people who need the install steps. */
-        const val INSTALL_GUIDE_URL = "https://github.com/johannesjo/parallel-code#android-app"
+        const val INSTALL_GUIDE_URL = "https://github.com/johannesjo/parallel-code/blob/main/docs/phone.md#android-app"
     }
 }

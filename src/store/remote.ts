@@ -1,6 +1,7 @@
 import { setStore } from './core';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
+import type { PairedPhone } from './types';
 
 interface ServerResult {
   url: string;
@@ -20,7 +21,7 @@ export function setAutoStartRemoteAccess(enabled: boolean): void {
 }
 
 // Dedupe concurrent starts. With auto-start on launch, the persisted-state
-// trigger can race the Connect Phone modal's open effect: both pass the
+// trigger can race the Connect phone modal's open effect: both pass the
 // backend's `if (remoteServer)` guard while it's still null, and the second
 // listen() fails with EADDRINUSE. Sharing one in-flight promise prevents that.
 let startInflight: Promise<ServerResult> | null = null;
@@ -64,6 +65,7 @@ export async function stopRemoteAccess(): Promise<{ stopped: boolean; reason?: s
       wifiUrl: null,
       tailscaleUrl: null,
       connectedClients: 0,
+      pairedPhones: [],
     });
   }
   return result;
@@ -82,6 +84,7 @@ export async function refreshRemoteStatus(): Promise<void> {
   const result = await invoke<{
     enabled: boolean;
     connectedClients: number;
+    pairedPhones: PairedPhone[];
     url?: string;
     wifiUrl?: string;
     tailscaleUrl?: string;
@@ -95,6 +98,7 @@ export async function refreshRemoteStatus(): Promise<void> {
     setStore('remoteAccess', {
       enabled: true,
       connectedClients: result.connectedClients,
+      pairedPhones: result.pairedPhones,
       url: result.url ?? null,
       wifiUrl: result.wifiUrl ?? null,
       tailscaleUrl: result.tailscaleUrl ?? null,
@@ -103,5 +107,12 @@ export async function refreshRemoteStatus(): Promise<void> {
   } else {
     setStore('remoteAccess', 'enabled', false);
     setStore('remoteAccess', 'connectedClients', 0);
+    setStore('remoteAccess', 'pairedPhones', []);
   }
+}
+
+/** Revoke one paired phone; the others stay paired. */
+export async function revokePairedPhone(id: string): Promise<void> {
+  await invoke<boolean>(IPC.RevokePairedPhone, { id });
+  await refreshRemoteStatus();
 }

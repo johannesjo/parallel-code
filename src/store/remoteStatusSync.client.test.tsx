@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { fireAndForget } from '../lib/ipc';
 import { applyAgentHookEvent } from './agentHookStatus';
-import { setStore } from './core';
+import { setStore, store } from './core';
 import {
   extraPrWatchId,
   getTaskExtraPrs,
@@ -13,6 +13,7 @@ import {
   setTaskExtraPrs,
   type PrChecksState,
 } from './pr-checks-state';
+import { flagProjectChatDecision, resetProjectChatDecisions } from './project-chat-decision';
 import { startRemoteStatusSync } from './remoteStatusSync';
 import { clearAgentActivity, markAgentOutput } from './taskStatus';
 
@@ -189,6 +190,28 @@ it('publishes the PR check status, and drops it once the PR merges or has no che
   setPrChecks('task', { ...green, mergeStateStatus: 'CLEAN' });
   expect(lastCi()).toBe('success');
 
+  setStore('taskGitStatus', 'task', {
+    current_branch: 'task/test',
+    base_branch: 'main',
+    has_committed_changes: true,
+    has_uncommitted_changes: false,
+    head_sha: 'local',
+    refreshedAt: Date.now(),
+  });
+  setPrChecks('task', {
+    ...green,
+    mergeStateStatus: 'CLEAN',
+    headRefName: 'task/test',
+    headSha: 'remote',
+  });
+  expect(lastCi()).toBeUndefined();
+  expect(vi.mocked(fireAndForget).mock.lastCall?.[1]).toMatchObject({
+    contexts: {
+      task: { lane: 'needs', pr: { kind: 'blocked', label: 'Local branch differs from PR' } },
+    },
+  });
+  setStore('taskGitStatus', reconcile({}));
+
   // The phone reads success as "Ready to merge", which a branch behind its base is not.
   setPrChecks('task', { ...green, mergeStateStatus: 'BEHIND' });
   expect(lastCi()).toBeUndefined();
@@ -284,4 +307,186 @@ it('publishes the PR row and project icon the board card shows', () => {
   });
   setStore('tasks', 'task', 'prBabysit', { attempts: 0 });
   expect(lastContext().pr).toEqual({ url, label: 'CI failed', kind: 'failed', babysit: true });
+});
+
+it('describes each project’s Project chat for the phone, apart from the board', () => {
+  const lastPayload = () =>
+    (vi.mocked(fireAndForget).mock.lastCall?.[1] ?? {}) as {
+      statuses: Record<string, string>;
+      contexts: Record<string, Record<string, unknown>>;
+    };
+  setStore('projects', [
+    { id: 'project', name: 'App', path: '/tmp', color: '#fff', icon: 'rocket' },
+    { id: 'docs', name: 'Notes', path: '/tmp/notes', color: '#000', kind: 'document' },
+  ]);
+  stop = startRemoteStatusSync();
+  // No Project chat yet: nothing to describe.
+  expect(Object.keys(lastPayload().contexts)).toEqual(['task']);
+
+  setStore('tasks', 'kanban-agent-project', {
+    id: 'kanban-agent-project',
+    name: 'App',
+    projectId: 'project',
+    branchName: '',
+    worktreePath: '/tmp',
+    agentIds: ['agent'],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+    gitIsolation: 'none',
+  });
+  setStore('tasks', 'doc-agent-docs', {
+    id: 'doc-agent-docs',
+    name: 'Notes',
+    projectId: 'docs',
+    branchName: '',
+    worktreePath: '/tmp/notes',
+    agentIds: [],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+    gitIsolation: 'none',
+  });
+  setStore('projects', 0, 'projectChatOutbox', [
+    { id: 'm1', kind: 'phone', text: 'Hi', createdAt: '2026-12-08T10:00:00.000Z' },
+  ]);
+  vi.advanceTimersByTime(2000);
+  const { statuses, contexts } = lastPayload();
+  expect(Object.keys(contexts).sort()).toEqual(['kanban-agent-project', 'task']);
+  expect(statuses['kanban-agent-project']).toBeDefined();
+  expect(contexts['kanban-agent-project']).toMatchObject({
+    taskName: 'Project chat',
+    projectName: 'App',
+    projectIcon: 'rocket',
+    agentName: 'Claude',
+    waiting: 1,
+    waitReason: expect.stringContaining('Project chat is not open on your computer.'),
+  });
+  // Not on the board, so it has no lane.
+  expect(contexts['kanban-agent-project'].lane).toBeUndefined();
+});
+
+it('previews the last line Project chat wrote when it runs as a native chat', () => {
+  const chatId = 'kanban-agent-project';
+  setStore('projects', [{ id: 'project', name: 'App', path: '/tmp', color: '#fff' }]);
+  setStore('tasks', chatId, {
+    id: chatId,
+    name: 'App',
+    projectId: 'project',
+    branchName: '',
+    worktreePath: '/tmp',
+    agentIds: [chatId],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: 'Plan the release',
+    promptHistory: [{ text: 'Plan the release', sentAt: Date.now() }],
+    gitIsolation: 'none',
+    mainAgentView: 'chat',
+  });
+  setStore('agents', chatId, {
+    ...store.agents.agent,
+    id: chatId,
+    taskId: chatId,
+    def: { ...store.agents.agent.def, id: 'claude-code' },
+    chatState: {
+      status: 'ready',
+      requests: [],
+      items: [
+        { id: '1', kind: 'user', text: 'Plan the release' },
+        { id: '2', kind: 'assistant', text: 'Two tasks are left.\n\nThe docs go first.' },
+      ],
+    },
+  });
+  // A native chat writes nothing to a terminal; an earlier terminal's output is stale.
+  markAgentOutput(chatId, new TextEncoder().encode('old terminal line\r\n'), chatId);
+  stop = startRemoteStatusSync();
+  const { contexts } = vi.mocked(fireAndForget).mock.lastCall?.[1] as {
+    contexts: Record<string, { lastLine: string }>;
+  };
+  expect(contexts[chatId].lastLine).toBe('The docs go first.');
+});
+
+it('lists a Project chat on the phone only while it is in use', () => {
+  vi.setSystemTime(new Date('2026-12-10T12:00:00.000Z'));
+  const contextIds = () =>
+    Object.keys(
+      (
+        (vi.mocked(fireAndForget).mock.lastCall?.[1] ?? {}) as {
+          contexts: Record<string, unknown>;
+        }
+      ).contexts ?? {},
+    ).sort();
+  setStore('projects', [{ id: 'project', name: 'App', path: '/tmp', color: '#fff' }]);
+  // Kept running since it was last used two days ago.
+  setStore('tasks', 'kanban-agent-project', {
+    id: 'kanban-agent-project',
+    name: 'App',
+    projectId: 'project',
+    branchName: '',
+    worktreePath: '/tmp',
+    agentIds: ['other'],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: 'Plan the release',
+    promptHistory: [{ text: 'Plan the release', sentAt: Date.parse('2026-12-08T12:00:00.000Z') }],
+    gitIsolation: 'none',
+  });
+  stop = startRemoteStatusSync();
+  expect(contextIds()).toEqual(['task']);
+
+  // A message waits for it.
+  setStore('projects', 0, 'projectChatOutbox', [
+    { id: 'm1', kind: 'phone', text: 'Hi', createdAt: '2026-12-10T11:00:00.000Z' },
+  ]);
+  vi.advanceTimersByTime(2000);
+  expect(contextIds()).toEqual(['kanban-agent-project', 'task']);
+  setStore('projects', 0, 'projectChatOutbox', undefined);
+  vi.advanceTimersByTime(2000);
+  expect(contextIds()).toEqual(['task']);
+
+  // Messaged within the last day, and gone again a day after.
+  setStore('tasks', 'kanban-agent-project', 'promptHistory', [
+    { text: 'What is left?', sentAt: Date.parse('2026-12-10T12:00:04.000Z') },
+  ]);
+  vi.advanceTimersByTime(2000);
+  expect(contextIds()).toEqual(['kanban-agent-project', 'task']);
+  vi.setSystemTime(new Date('2026-12-11T12:00:04.000Z'));
+  vi.advanceTimersByTime(2000);
+  expect(contextIds()).toEqual(['task']);
+
+  // It asks the user something.
+  applyAgentHookEvent({
+    agentId: 'other',
+    taskId: 'kanban-agent-project',
+    state: 'waiting',
+    event: 'PermissionRequest',
+    at: Date.now(),
+  });
+  vi.advanceTimersByTime(2000);
+  expect(contextIds()).toEqual(['kanban-agent-project', 'task']);
+});
+
+it('lists a Project chat that flagged a decision as needing input, with its question', () => {
+  setStore('projects', [{ id: 'project', name: 'App', path: '/tmp', color: '#fff' }]);
+  setStore('tasks', 'kanban-agent-project', {
+    id: 'kanban-agent-project',
+    name: 'App',
+    projectId: 'project',
+    branchName: '',
+    worktreePath: '/tmp',
+    agentIds: ['other'],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+    gitIsolation: 'none',
+  });
+  flagProjectChatDecision('kanban-agent-project', { question: 'Ship the API first?' });
+  stop = startRemoteStatusSync();
+  const { statuses, contexts } = vi.mocked(fireAndForget).mock.lastCall?.[1] as {
+    statuses: Record<string, string>;
+    contexts: Record<string, { lastLine: string }>;
+  };
+  expect(statuses['kanban-agent-project']).toBe('needs_input');
+  expect(contexts['kanban-agent-project'].lastLine).toBe('Ship the API first?');
+  resetProjectChatDecisions();
 });

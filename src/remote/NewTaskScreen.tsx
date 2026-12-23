@@ -6,6 +6,7 @@ import { status } from './ws';
 import { ConnectionBanner } from './ConnectionBanner';
 import { ProjectSwatch } from '../components/ProjectSwatch';
 import { sanitizeProjectIcon } from '../lib/project-icon';
+import { reasoningEffortLabel } from '../../electron/shared/chat-messages';
 
 interface NewTaskScreenProps {
   onCreated: (taskId: string, name: string) => void;
@@ -28,6 +29,12 @@ export function NewTaskScreen(props: NewTaskScreenProps) {
   const title = () => name().trim() || prompt().trim().replace(/\s+/g, ' ').slice(0, 80);
   const selectedProject = () => projects().find((p) => p.id === projectId());
   const agentName = () => selectedProject()?.agentName;
+  // Remembered across tasks like the project; a level the agent no longer takes
+  // counts as "Default", so the task never starts with a rejected flag.
+  const [effortChoice, setEffortChoice] = createSignal(readLocal('new-effort'));
+  const efforts = () => selectedProject()?.efforts ?? [];
+  const effort = () => (efforts().includes(effortChoice()) ? effortChoice() : '');
+  createEffect(() => writeLocal('new-effort', effortChoice()));
   createEffect(() => writeLocal('project', projectId()));
   createEffect(() => writeLocal('new-name', name()));
   createEffect(() => writeLocal('new-prompt', prompt()));
@@ -77,6 +84,7 @@ export function NewTaskScreen(props: NewTaskScreenProps) {
         projectId: projectId(),
         name: taskName,
         prompt: draftPrompt.trim(),
+        ...(effort() ? { effort: effort() } : {}),
       });
       if (readLocal('new-prompt') === draftPrompt && readLocal('new-name') === draftName) {
         writeLocal('new-name', '');
@@ -155,6 +163,31 @@ export function NewTaskScreen(props: NewTaskScreenProps) {
               {agentName() ? `Runs with ${agentName()}` : 'Runs with your default agent'} · Desktop
               settings
             </p>
+          </Show>
+          <Show when={!loading() && efforts().length}>
+            <label>
+              Reasoning
+              <select
+                class="mobile-input"
+                name="effort"
+                value={effort()}
+                onChange={(e) => setEffortChoice(e.currentTarget.value)}
+                disabled={busy()}
+              >
+                <option value="" selected={!effort()}>
+                  {selectedProject()?.configuredEffort
+                    ? `Default (${selectedProject()?.configuredEffort})`
+                    : 'Default'}
+                </option>
+                <For each={efforts()}>
+                  {(level) => (
+                    <option value={level} selected={level === effort()}>
+                      {reasoningEffortLabel(level)}
+                    </option>
+                  )}
+                </For>
+              </select>
+            </label>
           </Show>
           <Show when={!loading() && !projects().length && !error()}>
             <p class="muted">Add a project in Parallel Code on your computer, then retry.</p>

@@ -1,18 +1,10 @@
-import { Match, Show, Switch, batch } from 'solid-js';
+import { Match, Show, Switch, createMemo } from 'solid-js';
 import { IPC } from '../../../electron/ipc/channels';
 import { invoke } from '../../lib/ipc';
 import { parseGitHubIssueUrl } from '../../lib/kanban';
-import { withViewTransition } from '../../lib/viewTransition';
-import { getPrChecks, prBoardStatus, type PrBoardStatusKind } from '../../store/pr-checks-state';
-import { store } from '../../store/core';
-import { toggleNewTaskPanel } from '../../store/navigation';
-import {
-  boardSidePanelOpen,
-  openBoardSidePanel,
-  toggleBoardSidePanelSide,
-} from '../../store/project-pages';
-import { setOpenDraftAside } from '../../store/task-creation';
-import { getTaskAttentionState, getTaskDotStatus } from '../../store/taskStatus';
+import { getPrChecks, type PrBoardStatusKind } from '../../store/pr-checks-state';
+import { openBesideBoard } from '../../store/board-side-panel';
+import { getTaskAttentionState, getTaskDotStatus, taskPrBoardStatus } from '../../store/taskStatus';
 import type { Task } from '../../store/types';
 import { hasOpenTaskPr, isPrBabysitStuck } from '../../store/pr-babysit';
 import { BabysitButton } from '../BabysitButton';
@@ -31,33 +23,9 @@ function prNumber(url: string): string {
   return url.match(/\/pull\/(\d+)/)?.[1] ?? '';
 }
 
-/**
- * Shows `id` in the board's side panel, moving the panel across first when
- * asked; `open` makes it the active item, `null` naming one it creates. The
- * board stays, so it never jumps to the tiled view.
- */
-export function openBesideBoard(id: string | null, open: () => void, otherSide = false): void {
-  // Only a panel that stays put swaps its item; opening or moving it has its own motion.
-  const switching = !otherSide && boardSidePanelOpen() && store.activeTaskId !== id;
-  withViewTransition(
-    () =>
-      batch(() => {
-        // The draft holds the side panel, so it steps aside and returns on the next New Task.
-        if (store.showNewTaskPanel) {
-          setOpenDraftAside();
-          toggleNewTaskPanel(false);
-        }
-        if (otherSide) toggleBoardSidePanelSide();
-        openBoardSidePanel();
-        open();
-      }),
-    switching ? ['task-switch'] : [],
-  );
-}
-
 /** Opens the task in the board's side panel, moving the panel across first when asked. */
-export function openBeside(task: Task, otherSide = false, panel?: string | null): void {
-  openBesideBoard(task.id, () => openTask(task, panel), otherSide);
+export function openBeside(task: Task, otherSide = false): void {
+  openBesideBoard(() => openTask(task), otherSide);
 }
 
 /** The task's status dot, the same glyph as the title-bar pills, which the board hides. */
@@ -88,11 +56,18 @@ function prTone(kind: PrBoardStatusKind | undefined, conflicting: boolean): stri
 /**
  * The state of the task's PR as one label, toned by urgency, with Babysit; the
  * link sits in the task's line. `watchId` names the PR it describes, see
- * `taskLeadPr`. `onMerge` adds a Merge button once the task's own PR is ready.
+ * `taskLeadPr`. Finish resolves a head mismatch or confirms a merge.
  */
-export function TaskPr(props: { taskId: string; watchId: string; onMerge?: () => void }) {
+export function TaskPr(props: {
+  taskId: string;
+  watchId: string;
+  onFinish?: () => void;
+  offerMerge?: boolean;
+}) {
   const checks = () => getPrChecks(props.watchId);
-  const status = () => prBoardStatus(checks());
+  const status = createMemo(() => taskPrBoardStatus(props.taskId, props.watchId));
+  const ownPrReady = () => props.watchId === props.taskId && status()?.kind === 'ready';
+  const differs = () => status()?.headMismatch;
   const kind = () => status()?.kind;
   // A stalled Babysit is why a failing PR, CI or conflict, is back in Needs you, so say so.
   const label = () => {
@@ -102,7 +77,7 @@ export function TaskPr(props: { taskId: string; watchId: string; onMerge?: () =>
       : text;
   };
   return (
-    <div class="task-board-ask">
+    <div class="task-board-ask" classList={{ 'pr-head-mismatch': differs() }}>
       <span
         class={`task-board-status ${prTone(kind(), checks()?.mergeable === 'CONFLICTING')}`}
         title={label()}
@@ -117,23 +92,39 @@ export function TaskPr(props: { taskId: string; watchId: string; onMerge?: () =>
             <GitMergeIcon size={12} />
           </Match>
         </Switch>
-        <span class="task-board-status-text">{label()}</span>
+        <span class="task-board-status-text">
+          {label()}
+          {/* The title glyph is easy to miss; stepping dots make the label itself read as in progress. */}
+          <Show when={kind() === 'running'}>
+            <span class="task-board-dots" aria-hidden="true">
+              <span>.</span>
+              <span>.</span>
+              <span>.</span>
+            </span>
+          </Show>
+        </span>
       </span>
       <span class="task-board-actions">
         <Show when={hasOpenTaskPr(props.taskId)}>
           <BabysitButton taskId={props.taskId} class="task-board-chip" />
         </Show>
         {/* Finish merges the task's own PR only. */}
-        <Show when={kind() === 'ready' && props.watchId === props.taskId && props.onMerge}>
-          {(merge) => (
+        <Show when={((ownPrReady() && props.offerMerge) || differs()) && props.onFinish}>
+          {(finish) => (
             <button
               type="button"
               class="task-board-chip"
-              title="CI passed — open Finish to merge"
-              onClick={() => merge()()}
+              title={
+                differs()
+                  ? 'CI passed on a different commit from the local branch'
+                  : 'CI passed — open Finish to merge'
+              }
+              onClick={() => finish()()}
             >
-              <GitMergeIcon size={11} />
-              Merge
+              <Show when={!differs()}>
+                <GitMergeIcon size={11} />
+              </Show>
+              {differs() ? 'Open Finish' : 'Merge'}
             </button>
           )}
         </Show>
@@ -143,7 +134,7 @@ export function TaskPr(props: { taskId: string; watchId: string; onMerge?: () =>
 }
 
 /** A neutral badge that opens a GitHub link in the browser. */
-function LinkBadge(props: { url: string; kind: 'issue' | 'pr'; text: string }) {
+export function LinkBadge(props: { url: string; kind: 'issue' | 'pr'; text: string }) {
   const noun = () => (props.kind === 'pr' ? 'pull request' : 'issue');
   return (
     <button

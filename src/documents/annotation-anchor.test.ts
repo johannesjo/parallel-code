@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { createAnchor, relocateAnchor } from './annotation-anchor';
+import {
+  createAnchor,
+  isUnplacedAnchor,
+  relocateAnchor,
+  unplacedAnchor,
+} from './annotation-anchor';
 import type { DocumentBlock } from './markdown-blocks';
 
 function blocks(raws: string[], headings: Record<number, string> = {}): DocumentBlock[] {
@@ -232,5 +237,19 @@ describe('relocateAnchor across section boundaries', () => {
       { 1: 'Groups', 3: 'Users' },
     );
     expect(relocateAnchor(onUsers, after)).toEqual({ startBlock: 4, endBlock: 4, exact: false });
+  });
+});
+
+describe('an anchor for text the blocks do not hold', () => {
+  it('is told apart from one placed in the text', () => {
+    expect(isUnplacedAnchor(unplacedAnchor('page.html', null, 'Use <div> tags'))).toBe(true);
+    expect(
+      isUnplacedAnchor({
+        startLine: 1,
+        endLine: 1,
+        prefix: '',
+        suffix: 'Revenue grew',
+      }),
+    ).toBe(false);
   });
 });

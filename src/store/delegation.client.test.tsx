@@ -62,6 +62,8 @@ function message(deliveryId = 'one', agentId = 'second'): PeerMessage {
     taskId: task.id,
     sessionInstanceId: `${agentId}-instance`,
     name: task.name,
+    projectId: 'project',
+    projectName: 'Project',
     agentLabel: 'Claude',
     branchName: task.branchName,
     status: 'running',
@@ -215,6 +217,14 @@ it('does not deliver to removed tasks, exited agents, or an unrelated pane', asy
   expect(invoke).not.toHaveBeenCalled();
 });
 
+it('leaves a message to a chat to the main process', async () => {
+  // Marked, so not even a recipient this store knows makes it a terminal's message.
+  inbox([{ ...message('to-chat', 'first'), toChat: true }, message('to-terminal', 'second')]);
+  await vi.advanceTimersByTimeAsync(2_000);
+  const offered = vi.mocked(invoke).mock.calls.map(([, args]) => args?.deliveryId);
+  expect(new Set(offered)).toEqual(new Set(['to-terminal']));
+});
+
 it('serializes queued messages per recipient and continues after readiness becomes available', async () => {
   inbox([message(), message('two')]);
   let resolve: ((value: unknown) => void) | undefined;
@@ -228,6 +238,20 @@ it('serializes queued messages per recipient and continues after readiness becom
   vi.mocked(invoke).mockResolvedValue({ deliveryId: 'two', state: 'delivered' });
   await vi.advanceTimersByTimeAsync(1_000);
   expect(invoke).toHaveBeenLastCalledWith(
+    IPC.DelegationRequest,
+    expect.objectContaining({ deliveryId: 'two' }),
+  );
+});
+
+it('lets other senders past a coordinator message the user stopped', async () => {
+  const fromCoordinator = message('lead');
+  fromCoordinator.sender = { ...fromCoordinator.sender, taskId: 'kanban-agent-project' };
+  inbox([fromCoordinator, message('two')]);
+  setStore('tasks', task.id, 'coordinatorMessagesHeld', true);
+  vi.mocked(invoke).mockResolvedValue({ deliveryId: 'two', state: 'delivered' });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(invoke).toHaveBeenCalledOnce();
+  expect(invoke).toHaveBeenCalledWith(
     IPC.DelegationRequest,
     expect.objectContaining({ deliveryId: 'two' }),
   );

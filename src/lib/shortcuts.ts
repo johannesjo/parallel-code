@@ -96,7 +96,7 @@ export function registerZoomShortcuts(handlers: ZoomShortcutHandlers): () => voi
  * Register Shift variants of Cmd+1..9 jump-to-task shortcuts.
  *
  * The canonical bindings (Cmd+1..9 without Shift) live in the keybindings
- * registry so they appear in the Keyboard Shortcuts UI and are user-overridable.
+ * registry so they appear in the Keyboard shortcuts UI and are user-overridable.
  * The Shift variants exist only so layouts where the digit row requires Shift
  * (e.g. AZERTY) still work — keeping them out of the registry avoids 9 duplicate
  * rows in the UI, mirroring how the Cmd+0 reset-zoom shift variant is handled.
@@ -113,9 +113,17 @@ export function registerJumpToTaskShortcuts(handler: (index: number) => void): (
   return () => cleanups.forEach((cleanup) => cleanup());
 }
 
-/** Whether a dialog overlay is currently mounted in the DOM. */
+/** Whether a dialog overlay is currently shown. The Visualizations
+ *  view counts as one: it covers the workspace, so nothing should act behind it.
+ *  Not while focus is in the task it shows beside its page: that is the workspace,
+ *  and its terminal must get Escape and the keys it always gets. */
 function isDialogOpen(): boolean {
-  return document.querySelector('.dialog-overlay') !== null;
+  // A background task's dialogs stay mounted but hidden; they must not block keys.
+  if (document.querySelector('.dialog-overlay:not([hidden])') !== null) return true;
+  return (
+    document.querySelector('.viz-overlay') !== null &&
+    !document.activeElement?.closest('.viz-side-panel')
+  );
 }
 
 /** Returns true if the event matches any shortcut that should bypass terminal input. */

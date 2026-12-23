@@ -1,4 +1,5 @@
-import { createSignal, onCleanup, onMount } from 'solid-js';
+import { createSignal, onCleanup, onMount, useContext } from 'solid-js';
+import { DialogsHiddenContext, isUnderAnotherDialog } from '../lib/dialog-stack';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import type { DiffInteractionMode } from './review-types';
@@ -13,15 +14,20 @@ export function InlineInput(props: InlineInputProps) {
   const [text, setText] = createSignal('');
   const [mode, setMode] = createSignal<DiffInteractionMode>('review');
   let inputRef: HTMLInputElement | undefined;
+  let rootRef: HTMLDivElement | undefined;
+  // Hidden with its background task's dialog: Escape belongs to the task shown,
+  // and the draft waits for the user's return.
+  const hidden = useContext(DialogsHiddenContext);
 
   onMount(() => {
     requestAnimationFrame(() => inputRef?.focus());
     const onGlobalKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        props.onDismiss();
-      }
+      if (e.key !== 'Escape' || e.isComposing || hidden()) return;
+      // A dialog opened over this one's owns Escape; the draft stays.
+      if (isUnderAnotherDialog(rootRef)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      props.onDismiss();
     };
     document.addEventListener('keydown', onGlobalKeyDown, true);
     onCleanup(() => document.removeEventListener('keydown', onGlobalKeyDown, true));
@@ -37,6 +43,7 @@ export function InlineInput(props: InlineInputProps) {
   }
 
   function handleKeyDown(e: KeyboardEvent) {
+    if (e.isComposing) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       submit();
@@ -48,6 +55,8 @@ export function InlineInput(props: InlineInputProps) {
 
   return (
     <div
+      ref={rootRef}
+      class="diff-note"
       onMouseUp={(e) => e.stopPropagation()}
       style={{
         margin: '4px 40px 4px 80px',
@@ -73,10 +82,13 @@ export function InlineInput(props: InlineInputProps) {
         }}
       >
         <button
+          classList={{ 'text-btn': mode() !== 'review' }}
           onClick={() => setMode('review')}
           style={{
-            background: mode() === 'review' ? theme.warning : 'transparent',
-            color: mode() === 'review' ? theme.accentText : theme.fgMuted,
+            background:
+              mode() === 'review' ? `var(--control-on-bg, ${theme.warning})` : 'transparent',
+            color:
+              mode() === 'review' ? `var(--control-on-fg, ${theme.accentText})` : theme.fgMuted,
             border: 'none',
             'font-size': sf(11),
             padding: '2px 8px',
@@ -86,10 +98,11 @@ export function InlineInput(props: InlineInputProps) {
           Comment
         </button>
         <button
+          classList={{ 'text-btn': mode() !== 'ask' }}
           onClick={() => setMode('ask')}
           style={{
-            background: mode() === 'ask' ? theme.accent : 'transparent',
-            color: mode() === 'ask' ? theme.accentText : theme.fgMuted,
+            background: mode() === 'ask' ? `var(--control-on-bg, ${theme.accent})` : 'transparent',
+            color: mode() === 'ask' ? `var(--control-on-fg, ${theme.accentText})` : theme.fgMuted,
             border: 'none',
             'font-size': sf(11),
             padding: '2px 8px',
@@ -115,7 +128,7 @@ export function InlineInput(props: InlineInputProps) {
           'border-radius': 'var(--radius-xs)',
           color: theme.fg,
           'font-size': sf(13),
-          'font-family': "'JetBrains Mono', monospace",
+          'font-family': 'var(--font-ui)',
           padding: '4px 8px',
           outline: 'none',
         }}
@@ -123,13 +136,13 @@ export function InlineInput(props: InlineInputProps) {
 
       {/* Submit button */}
       <button
-        class="btn-with-icon"
+        class="btn-secondary btn-with-icon"
         onClick={submit}
         disabled={!text().trim()}
         style={{
-          background: text().trim() ? borderColor() : 'transparent',
-          border: `1px solid ${text().trim() ? borderColor() : theme.borderSubtle}`,
-          color: text().trim() ? theme.accentText : theme.fgMuted,
+          background: text().trim() ? theme.bgInput : 'transparent',
+          border: `1px solid ${text().trim() ? theme.border : theme.borderSubtle}`,
+          color: text().trim() ? theme.fg : theme.fgMuted,
           cursor: text().trim() ? 'pointer' : 'default',
           padding: '4px 10px',
           'border-radius': 'var(--radius-xs)',
@@ -143,6 +156,7 @@ export function InlineInput(props: InlineInputProps) {
 
       {/* Cancel button */}
       <button
+        class="btn-secondary"
         onClick={() => props.onDismiss()}
         title="Cancel (Esc)"
         aria-label="Cancel"

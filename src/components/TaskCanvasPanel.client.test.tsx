@@ -25,6 +25,7 @@ import { TaskCanvasPanel } from './TaskCanvasPanel';
 import { createUnderstandingTour } from '../lib/create-understanding-tour';
 import { CANVAS_AUTOSAVE_IDLE_MS } from './TaskCanvasEditor';
 import type { CanvasWrite } from './TaskCanvasEditor';
+import { tabTo } from './understanding/hint-test-helpers';
 
 vi.mock('../lib/ipc', () => ({
   invoke: vi.fn(),
@@ -76,11 +77,14 @@ beforeEach(() => {
   });
 });
 
+// A cold transform of these lazy modules exceeds the default 10s hook timeout
+// when the whole client suite runs in parallel (pre-push hook).
+const COLD_TRANSFORM_TIMEOUT_MS = 60_000;
 // The panel lazy-loads the document editor; transform it up front so the
 // first test's polling budget is not spent compiling CodeMirror.
 beforeAll(async () => {
   await import('./TaskCanvasDocument');
-});
+}, COLD_TRANSFORM_TIMEOUT_MS);
 
 afterEach(() => {
   while (disposers.length > 0) disposers.pop()?.();
@@ -498,6 +502,42 @@ describe('TaskCanvasPanel', () => {
     expect(openCanvasDocument).toHaveBeenCalledWith('task-1', 'docs/design.md');
   });
 
+  it('lists no files while the column is hidden, and offers them once it shows', async () => {
+    mockIpc();
+    const [task, setTask] = createStore<Task>({ ...baseTask(), canvasOpen: undefined });
+    const container = document.createElement('div');
+    document.body.append(container);
+    disposers.push(
+      render(() => <TaskCanvasPanel task={task} agentId="agent-1" isActive={true} />, container),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls(IPC.ListDocumentFiles)).toHaveLength(0);
+    expect(calls(IPC.GetUncommittedChangedFiles)).toHaveLength(0);
+
+    setTask('canvasOpen', true);
+    await waitFor(() => options(container).length === 3);
+    expect(options(container)).toEqual(['docs/notes.md', 'README.md', 'docs/design.md']);
+  });
+
+  it('offers the file picker again when an emptied canvas is shown again', async () => {
+    mockIpc();
+    const [task, setTask] = createStore<Task>({ ...baseTask(), canvasOpen: true });
+    const container = document.createElement('div');
+    document.body.append(container);
+    disposers.push(
+      render(() => <TaskCanvasPanel task={task} agentId="agent-1" isActive={true} />, container),
+    );
+    await waitFor(() => options(container).length === 3);
+    container
+      .querySelector('[placeholder="Filter files…"]')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(container.querySelector('[aria-label="Choose a Markdown file"]')).toBeNull();
+
+    setTask('canvasOpen', undefined);
+    setTask('canvasOpen', true);
+    await waitFor(() => options(container).length === 3);
+  });
+
   it.each(['reasoning', 'mindmap'] as const)(
     'dismisses the initial Markdown picker when an external request opens %s',
     async (kind) => {
@@ -511,8 +551,9 @@ describe('TaskCanvasPanel', () => {
 
       // Explicitly choosing Markdown must still reopen the picker.
       container.querySelector<HTMLButtonElement>('[title="Open another canvas"]')?.click();
+      // The menu floats over the window, outside the panel.
       const item = await waitFor(() =>
-        container.querySelector<HTMLButtonElement>('[role="menuitem"]'),
+        document.querySelector<HTMLButtonElement>('[role="menuitem"]'),
       );
       item.click();
       await waitFor(() => options(container).length === 3);
@@ -528,8 +569,9 @@ describe('TaskCanvasPanel', () => {
       canvasActiveTab: 'mindmap',
     });
     container.querySelector<HTMLButtonElement>('[title="Open another canvas"]')?.click();
+    // The menu floats over the window, outside the panel.
     const item = await waitFor(() =>
-      container.querySelector<HTMLButtonElement>('[role="menuitem"]'),
+      document.querySelector<HTMLButtonElement>('[role="menuitem"]'),
     );
     item.click();
     await waitFor(() => options(container).length === 3);
@@ -565,8 +607,8 @@ describe('TaskCanvasPanel', () => {
     await editorLine(container, 'Keep state in one store.');
 
     const button = container.querySelector<HTMLButtonElement>('.canvas-tour-btn');
-    expect(button?.textContent?.trim()).toBe('Take Tour');
-    button?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(button?.textContent?.trim()).toBe('Take tour');
+    if (button) tabTo(button);
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('docs/design.md');
     button?.click();
     expect(onTakeTour).toHaveBeenCalledWith('docs/design.md');
@@ -582,8 +624,8 @@ describe('TaskCanvasPanel', () => {
     await editorLine(container, 'Keep state in one store.');
     const hintFor = () => {
       const button = container.querySelector<HTMLButtonElement>('.canvas-tour-btn');
-      button?.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
-      button?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      button?.blur();
+      if (button) tabTo(button);
       return document.querySelector('[role="tooltip"]')?.textContent ?? '';
     };
     expect(hintFor()).toContain('Guided tour of this document');
@@ -597,7 +639,7 @@ describe('TaskCanvasPanel', () => {
     const { container } = mount('cache.tour.md', { onTakeTour });
     await editorLine(container, 'Keep state in one store.');
     const button = container.querySelector<HTMLButtonElement>('.canvas-tour-btn');
-    expect(button?.textContent?.trim()).toBe('Open Tour');
+    expect(button?.textContent?.trim()).toBe('Open tour');
     expect(button?.title).toBe('Open cache.tour.md as a tour');
     button?.click();
     expect(onTakeTour).toHaveBeenCalledWith('cache.tour.md');
@@ -722,6 +764,37 @@ describe('TaskCanvasPanel', () => {
     expect(writtenContent(calls(IPC.WriteDocumentBlock)[0][1])).toBe(
       '# Design\n\nKeep state in one place, one **store**.\n',
     );
+  });
+
+  it('saves edits autosave had yet to write when the task closes the canvas', async () => {
+    mockIpc();
+    const { container } = mount('docs/design.md');
+    const paragraph = await editorLine(container, 'Keep state in one store.');
+    typeInto(paragraph, 'Keep state in one place, one ');
+    await waitFor(() => saveButton(container));
+    // The task collapsed, snoozed or closed before the pause ran out.
+    disposers.pop()?.();
+    await waitFor(() => calls(IPC.WriteDocumentBlock).length === 1);
+    expect(writtenContent(calls(IPC.WriteDocumentBlock)[0][1])).toBe(
+      '# Design\n\nKeep state in one place, one **store**.\n',
+    );
+  });
+
+  it('writes nothing of edits the user chose to discard', async () => {
+    mockIpc();
+    const { container, setTask } = mount('docs/design.md');
+    vi.mocked(closeCanvasTab).mockImplementationOnce(() => setTask('canvasTabs', []));
+    const paragraph = await editorLine(container, 'Keep state in one store.');
+    typeInto(paragraph, 'Keep state in one place, one ');
+    await waitFor(() => saveButton(container));
+    container.querySelector<HTMLButtonElement>('[aria-label="Close design.md"]')?.click();
+    const dialog = await waitFor(() => document.querySelector<HTMLElement>('[role="dialog"]'));
+    [...dialog.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Discard')
+      ?.click();
+    await waitFor(() => !container.querySelector('[data-testid="canvas-editor"]'));
+    await new Promise((resolve) => setTimeout(resolve, CANVAS_AUTOSAVE_IDLE_MS + 100));
+    expect(calls(IPC.WriteDocumentBlock)).toHaveLength(0);
   });
 
   it('returns to clean without saving when undo restores the loaded source', async () => {
@@ -1051,8 +1124,9 @@ describe('TaskCanvasPanel', () => {
     await editorLine(container, 'Keep state in one store.');
     expect(container.querySelector('[role="dialog"]')).toBeNull();
     container.querySelector<HTMLButtonElement>('[title="Open another canvas"]')?.click();
+    // The menu floats over the window, outside the panel.
     const item = await waitFor(() =>
-      container.querySelector<HTMLButtonElement>('[role="menuitem"]'),
+      document.querySelector<HTMLButtonElement>('[role="menuitem"]'),
     );
     expect(item.textContent).toBe('Markdown file…');
     item.click();

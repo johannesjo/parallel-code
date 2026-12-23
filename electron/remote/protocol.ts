@@ -42,6 +42,37 @@ export interface RemoteAgent {
   lane?: RemoteBoardLane;
   /** The task's open pull request, as the desktop board card shows it. */
   pr?: RemoteTaskPr;
+  /**
+   * Set on a project's Project chat, which the phone pins above the tasks: the
+   * project's id. Set by the main process from the task id, never by the renderer.
+   */
+  projectChat?: string;
+  /** Messages waiting in Project chat's outbox until it can take them. */
+  waiting?: number;
+  /** Why they wait, in words for someone away from the computer. */
+  waitReason?: string;
+}
+
+/** The longest message a phone sends to Project chat, as its message box allows. */
+export const MAX_PROJECT_CHAT_MESSAGE_CHARS = 4000;
+
+/** A paired phone's message for a project's Project chat, as the renderer gets it. */
+export interface RemoteProjectChatMessage {
+  projectId: string;
+  text: string;
+  /**
+   * Refuse it, saying why, where it would have to wait. For a phone that cannot
+   * show what waits: it keeps the text and its user decides.
+   */
+  onlyNow?: boolean;
+}
+
+/** What became of a message a paired phone sent to Project chat. */
+export interface RemoteProjectChatSendResult {
+  /** `sending`: being written to Project chat now; `waiting`: in its outbox until it can take it. */
+  status: 'sending' | 'waiting';
+  /** Why it waits, as the desktop puts it. */
+  reason?: string;
 }
 
 /** Mirrors the board card's PR row (src/components/board/TaskStatus.tsx). */
@@ -50,7 +81,7 @@ export interface RemoteTaskPr {
   /** The board's status line, such as "CI failed" or "CI passed · Review needed". */
   label?: string;
   kind?: RemotePrStatusKind;
-  /** Babysitting is on: the desktop sends failing checks to the agent until CI passes. */
+  /** Babysitting is on: the desktop sends the agent what the PR needs until it is merged. */
   babysit?: boolean;
 }
 
@@ -67,18 +98,31 @@ export const REMOTE_BOARD_LANES = [
   'working',
   'pr',
   'ready',
+  'done',
   'snoozed',
 ] as const;
 export type RemoteBoardLane = (typeof REMOTE_BOARD_LANES)[number];
 
-/** An agent the mobile "New Task" screen can launch, with the models it offers. */
+/** A model the mobile "New task" screen offers, with the reasoning levels it takes. */
+export interface RemoteModelChoice {
+  id: string;
+  label: string;
+  efforts: readonly string[];
+}
+
+/** An agent the mobile "New task" screen can launch, with the models it offers. */
 export interface RemoteAgentChoice {
   id: string;
   name: string;
-  /** The agent the desktop New Task dialog would preselect. */
+  /** The agent the desktop New task dialog would preselect. */
   isDefault: boolean;
   /** Model overrides; empty when the agent only runs with its configured model. */
-  models: { id: string; label: string }[];
+  models: RemoteModelChoice[];
+  /** Reasoning levels that apply while no model is picked; empty when it takes none. */
+  efforts: readonly string[];
+  /** What the agent's own arguments set, which "Default" keeps; empty when they set none. */
+  configuredModel: string;
+  configuredEffort: string;
 }
 
 /**
@@ -93,6 +137,20 @@ export interface RemoteTaskDiff {
   truncated: boolean;
   /** True when the task has no branch of its own, so there is nothing to compare. */
   unsupported?: boolean;
+}
+
+/** A text file in a task's folder; `truncated` when only its start was sent. */
+export interface RemoteTaskFile {
+  content: string;
+  truncated: boolean;
+}
+
+/** An image in a task's folder, for the phone's image list. */
+export interface RemoteTaskImage {
+  /** Relative to the task folder, with `/` separators. */
+  path: string;
+  /** Last modified, in ms since the epoch. */
+  modifiedAt: number;
 }
 
 /** One readiness row in a phone's merge dialog; mirrors the desktop's panel. */
@@ -113,9 +171,34 @@ export interface RemoteMergeReadiness {
     checks: RemoteReadinessCheck[];
   };
   canMerge: boolean;
+  /**
+   * Uncommitted changes in the checkout the merge lands in, named in `checks`:
+   * the merge can set them aside, or waits until the user clears them.
+   */
+  targetChanges?: 'set-aside' | 'blocked';
   baseBranch: string;
   branchName: string;
 }
+
+/**
+ * Whether a task can continue in a claude.ai cloud session, with what the phone's
+ * dialog shows: the desktop's default prompt, whether its branch can be pushed first,
+ * the uncommitted changes a push would leave behind unless committed, and the link of
+ * the task's last cloud session.
+ */
+export type RemoteCloudHandoff =
+  | {
+      available: true;
+      prompt: string;
+      branchName: string;
+      canPush: boolean;
+      /** Optional: desktops from before it was added leave it out. */
+      uncommitted?: { count: number; untracked: number; paths: string[] };
+      /** The prompt for each choice about the uncommitted changes; `prompt` is the default one. */
+      prompts?: { committing: string; leavingBehind: string };
+      sessionUrl?: string;
+    }
+  | { available: false; reason: string };
 
 /** Metadata attached to a task's remote agent entry. */
 export type RemoteTaskContext = Pick<
@@ -127,6 +210,8 @@ export type RemoteTaskContext = Pick<
   ci?: RemoteCiStatus;
   lane?: RemoteBoardLane;
   pr?: RemoteTaskPr;
+  waiting?: number;
+  waitReason?: string;
 };
 
 /** Conversation actions a paired phone may take on a running chat. */
@@ -196,8 +281,11 @@ export interface InputResultMessage {
  */
 export interface AddressesMessage {
   type: 'addresses';
+  /** The first of `lan`, kept for phone builds that predate `lan`. */
   wifi: string | null;
   tailscale: string | null;
+  /** Every local-network address, such as Wi-Fi and Ethernet on one desktop. */
+  lan: string[];
 }
 
 export type ServerMessage =

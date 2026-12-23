@@ -2,13 +2,15 @@
 export { store } from './core';
 export {
   getProject,
+  closesTaskOnMerge,
+  cleansUpOnMerge,
   addProject,
   removeProject,
   updateProject,
+  getProjectBaseBranch,
   getProjectPath,
   getProjectBranchPrefix,
   pickAndAddProject,
-  addDocumentProject,
   codeProjects,
   isDocumentProject,
   validateProjectPaths,
@@ -18,6 +20,8 @@ export {
   PROJECT_COLORS,
 } from './projects';
 export { removeProjectWithTasks } from './project-cleanup';
+export { dockerImageOf, dockerMountsWorktreeParent, runsInDocker } from './docker-task';
+export { setAutoBabysit } from './pr-auto-babysit';
 export {
   loadAgents,
   addAgentToTask,
@@ -35,6 +39,8 @@ export { publishAgentTour, referenceTourCard } from './agent-tour';
 export {
   openCanvasDocument,
   openCanvasBrowser,
+  openCanvasBrowserAt,
+  browserNavigateRequest,
   setTaskBrowserUrl,
   appendBrowserReference,
   markBrowserFocused,
@@ -69,13 +75,14 @@ export {
   reorderTaskInTileOrder,
   spawnShellForTask,
   runBookmarkInTask,
+  startRunInTask,
+  stopRunInTask,
   closeShell,
   hasDirectTask,
   collapseTask,
   uncollapseTask,
   getGitHubDropDefaults,
   setNewTaskDropUrl,
-  setNewTaskPrefillPrompt,
   setPlanContent,
   toggleAITerminalLayout,
   setTaskLastInputAt,
@@ -113,6 +120,7 @@ export {
   triggerAction,
   getTaskFocusedPanel,
   setTaskFocusedPanel,
+  recordTaskFocusedPanel,
   aiTerminalPanelId,
   shellPanelId,
   isPanelFocused,
@@ -122,6 +130,7 @@ export {
   unfocusSidebar,
   unfocusPlaceholder,
   focusBoardSidePanel,
+  isSideColumnPanel,
   samePanelKindIn,
   switchTaskKeepingPanel,
   navigateRow,
@@ -131,6 +140,8 @@ export {
   clearPendingAction,
   toggleHelpDialog,
   toggleSettingsDialog,
+  openSettingsTab,
+  clearSettingsTabRequest,
   sendActivePrompt,
   scrollTaskElementIntoView,
 } from './focus';
@@ -145,14 +156,15 @@ export {
   getTaskViewportVisibility,
   setTaskViewportVisibility,
   toggleSidebar,
-  toggleArena,
   openThinkingSpace,
-  setTaskContext,
   setDocumentWorkspacesEnabled,
+  setVoiceToursEnabled,
+  setVoiceSpeed,
   toggleFocusMode,
   toggleTaskFocusMode,
   workspaceView,
   setWorkspaceView,
+  switchWorkspaceView,
   workspaceViewTransitionTypes,
   toggleBoardView,
   setTaskSplitMode,
@@ -168,21 +180,24 @@ export {
   setAutoTrustFolders,
   setShowPlans,
   setKanbanHideDetails,
+  setDocTourCards,
+  setAgentTourFocus,
   setShowPromptInput,
   setModelTaskNames,
   setTaskNameModel,
-  setTaskBriefs,
-  setBriefBarField,
+  setTaskSideCollapsed,
   setBriefModel,
   setReviewGuidance,
   setShowSidebarTips,
   setShowSidebarProgress,
+  setShowUsageAsUsed,
   setSidebarNeedsInputFirst,
   setArchivedChildrenShown,
   setProjectTasksCollapsed,
   setProjectsCollapsed,
   setFontSmoothing,
   setDesktopNotificationsEnabled,
+  setKeepCommitTimes,
   setVerboseLogging,
   setCoordinatorNotificationDelayMs,
   setKeepWarmEnabled,
@@ -194,6 +209,7 @@ export {
   setDockerImage,
   setDockerAvailable,
   setShareDockerAgentAuth,
+  setConsultEnabled,
   setAskCodeProvider,
   setAskCodeModel,
   setAskCodeEffort,
@@ -201,6 +217,7 @@ export {
   setWindowState,
   setPreferUiMode,
   setDisableClaudeUiMode,
+  setShowChatToolCalls,
   setDefaultSkipPermissions,
   setCanvasOwnershipBadges,
   setFinishReview,
@@ -208,6 +225,7 @@ export {
   setReviewModel,
   setDefaultPropagateSkipPermissions,
 } from './ui';
+export { concealTaskPromptInput, isTaskPromptInputShown } from './prompt-input-visibility';
 export {
   getTaskDotStatus,
   getTaskAttentionState,
@@ -225,6 +243,7 @@ export {
   isAgentTrustQuestionAutoHandled,
   isAutoTrustSettling,
   isAgentAskingQuestion,
+  isAgentBlockedOnInput,
   isAgentIdle,
   getBranchDivergence,
   refreshTaskStatus,
@@ -238,7 +257,13 @@ export { setShellLayoutOverride, setTaskShellAutoLayout, getTaskShellLayout } fr
 export { isTaskUnread, noteAgentTerminalInput } from './agentHookStatus';
 export type { TaskAgentHookStatus } from './agentHookStatus';
 export { showNotification, clearNotification, notificationAction } from './notification';
-export { startPrChecksSubscription, getPrChecks, type PrChecksState } from './pr-checks';
+export {
+  startPrChecksSubscription,
+  getPrChecks,
+  searchTaskPrs,
+  type PrChecksState,
+  type TaskPrSearch,
+} from './pr-checks';
 export {
   backgroundVerifyEnabled,
   cancelTaskVerification,
@@ -252,7 +277,12 @@ export {
 } from './verification';
 export type { BackgroundVerifyHold } from './verification';
 export { stageCheckFailurePrompt } from './check-suite';
-export { getCheckSuiteUiState, getTaskChecks, isCheckSuiteBusy } from './check-suite-state';
+export {
+  getCheckSuiteUiState,
+  getProjectChecks,
+  getTaskChecks,
+  isCheckSuiteBusy,
+} from './check-suite-state';
 export { getMergedTasksTodayCount } from './completion';
 export {
   createTerminal,
@@ -292,7 +322,7 @@ export {
 } from './mcpStatus';
 export { refreshUsage, startUsagePolling, stopUsagePolling, USAGE_PROVIDERS } from './usage';
 
-export { setMcpOrchestrationEnabled } from './delegation';
+export { setMcpOrchestrationEnabled, setAllowCrossProjectReads } from './delegation';
 export {
   spConnection,
   spBanner,
@@ -301,10 +331,57 @@ export {
   disconnectSuperProductivity,
   listSpProjects,
   setProjectSpMapping,
-  setSpGroupTasks,
+  setSpGrouping,
+  setSpPickBlock,
+  setProjectSpPickBlock,
+  listSpTags,
+  setSpUnplannedTag,
+  setSpCategoryTag,
+  applySuggestedSpTags,
+  createSuggestedSpTags,
+  listPlannedSpBlocks,
+  picksSpBlock,
+  placeNewTaskInSp,
+  setSpMinFocusMs,
   trackTaskInSp,
   dismissSpBanner,
   armSpCompletion,
   startSuperProductivitySync,
 } from './superProductivity';
 export { startSpOpenListener } from './superProductivityOpen';
+export {
+  remoteControlAgent,
+  remoteControlBlocker,
+  remoteControlStarted,
+  runRemoteControl,
+  bringBackCloudSession,
+  bringBackCloudSessionId,
+  cloudHandoffCommand,
+  type CloudHandoffFacts,
+  cloudHandoffPrompt,
+  cloudHandoffPromptFor,
+  commitForCloudHandoff,
+  commitsByDefault,
+  loadCloudHandoffFacts,
+  NewFilesSinceShownError,
+  startCloudSession,
+} from './claude-cloud';
+export { answerCardChange, waitingCardChanges } from './card-config';
+export {
+  answerCardsOffer,
+  enabledCards,
+  modelCallsPerTurn,
+  moveCard,
+  setCardEnabled,
+  setCardMini,
+  setShowCards,
+  setSlotPinned,
+  addCard,
+  removeCard,
+  saveCard,
+} from './cards';
+export { allProjectChecks, draftCard } from './card-layout';
+export { cardTaskState, refreshBranchFacts } from './app-facts';
+export { cardCheck, getCheckCardRun, runCheckCard, runFinishCheckCards } from './card-checks';
+export { getModelCardRun, runFinishCards, runModelCard, updateModelCards } from './card-models';
+export { removeCardItem } from './card-values';

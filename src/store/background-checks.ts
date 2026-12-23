@@ -1,7 +1,7 @@
 import { createEffect, createRoot, onCleanup, untrack } from 'solid-js';
 import { store } from './core';
 import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
-import { getTaskDotStatus } from './taskStatus';
+import { areTaskAgentsSettled } from './taskStatus';
 import {
   backgroundVerifyEnabled,
   cancelBackgroundVerify,
@@ -18,7 +18,7 @@ let draining = false;
 
 /** A failed background verify is worth a note; the title bar shows the rest. */
 async function verifyInBackground(taskId: string): Promise<void> {
-  const run = await runBackgroundVerify(taskId, () => getTaskDotStatus(taskId) !== 'busy');
+  const run = await runBackgroundVerify(taskId, () => areTaskAgentsSettled(taskId));
   const task = store.tasks[taskId];
   // An `error` run (say, a missing worktree) is not the code failing.
   if (!task || (run?.status !== 'failed' && run?.status !== 'timed_out')) return;
@@ -32,7 +32,7 @@ async function drain(): Promise<void> {
   draining = true;
   try {
     for (let taskId = queue.shift(); taskId !== undefined; taskId = queue.shift()) {
-      if (!backgroundVerifyEnabled(taskId) || getTaskDotStatus(taskId) === 'busy') continue;
+      if (!backgroundVerifyEnabled(taskId) || !areTaskAgentsSettled(taskId)) continue;
       try {
         await verifyInBackground(taskId);
       } catch (err) {
@@ -55,7 +55,7 @@ function queueBuild(taskId: string): void {
  */
 export function startBackgroundChecks(): () => void {
   return createRoot((dispose) => {
-    const wasBusy = new Map<string, boolean>();
+    const wasSettled = new Map<string, boolean>();
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     const cancel = (taskId: string) => {
       // Its result would describe a tree the agent is about to change.
@@ -67,9 +67,9 @@ export function startBackgroundChecks(): () => void {
     };
     createEffect(() => {
       for (const taskId of Object.keys(store.tasks)) {
-        const busy = getTaskDotStatus(taskId) === 'busy';
-        if (busy) cancel(taskId);
-        else if (wasBusy.get(taskId)) {
+        const settled = areTaskAgentsSettled(taskId);
+        if (!settled) cancel(taskId);
+        else if (wasSettled.get(taskId) === false) {
           cancel(taskId);
           timers.set(
             taskId,
@@ -79,7 +79,7 @@ export function startBackgroundChecks(): () => void {
             }, AUTO_BUILD_SETTLE_MS),
           );
         }
-        wasBusy.set(taskId, busy);
+        wasSettled.set(taskId, settled);
       }
     });
     onCleanup(() => {

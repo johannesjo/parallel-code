@@ -1,19 +1,14 @@
-import { Show, createSignal } from 'solid-js';
-import { theme } from '../../lib/theme';
+import { Show } from 'solid-js';
+import { DEFAULT_DOCKER_IMAGE, PROJECT_DOCKERFILE_RELATIVE_PATH } from '../../lib/docker';
 import {
-  store,
-  setDockerImage,
-  setShareDockerAgentAuth,
-  setMcpOrchestrationEnabled,
-  setCoordinatorNotificationDelayMs,
-  setMaxIndependentTasksPerCreator,
-  setPreferUiMode,
-  setDisableClaudeUiMode,
+  setAutoTrustFolders,
   setDefaultSkipPermissions,
-  setDefaultPropagateSkipPermissions,
+  setDockerImage,
   setKeepWarmEnabled,
   setKeepWarmIntervalMinutes,
   setKeepWarmMaxHours,
+  setShareDockerAgentAuth,
+  store,
 } from '../../store/store';
 import {
   DEFAULT_KEEP_WARM_INTERVAL_MINUTES,
@@ -23,310 +18,107 @@ import {
   MIN_KEEP_WARM_INTERVAL_MINUTES,
   MIN_KEEP_WARM_MAX_HOURS,
 } from '../../store/keep-warm-policy';
-import { CustomAgentEditor } from '../CustomAgentEditor';
 import { AgentEnvFileEditor } from '../AgentEnvFileEditor';
+import { CustomAgentEditor } from '../CustomAgentEditor';
 import {
-  DEFAULT_COORDINATOR_CONCURRENT_TASKS,
-  DEFAULT_INDEPENDENT_TASKS_PER_CREATOR,
-  MAX_INDEPENDENT_TASKS_PER_CREATOR,
-  MIN_INDEPENDENT_TASKS_PER_CREATOR,
-} from '../../lib/coordinator-limits';
-import { DEFAULT_DOCKER_IMAGE, PROJECT_DOCKERFILE_RELATIVE_PATH } from '../../lib/docker';
-import {
-  SettingsCard,
   SettingsCheckboxRow,
+  SettingsGroup,
+  SettingsNote,
+  SettingsNumber,
   SettingsSection,
-  settingsFieldStyle,
+  SettingsText,
 } from './settings-ui';
 
 export function AgentSettings() {
-  const [savingMcpSetting, setSavingMcpSetting] = createSignal(false);
-  const [mcpSettingError, setMcpSettingError] = createSignal<string | null>(null);
-
-  async function changeMcpOrchestration(enabled: boolean) {
-    setSavingMcpSetting(true);
-    setMcpSettingError(null);
-    try {
-      await setMcpOrchestrationEnabled(enabled);
-    } catch (error) {
-      setMcpSettingError(`Could not change agent orchestration: ${String(error)}`);
-    } finally {
-      setSavingMcpSetting(false);
-    }
-  }
   return (
     <>
-      <SettingsSection title="New task defaults">
-        <SettingsCheckboxRow
-          label="Always prefer UI mode"
-          checked={store.preferUiMode}
-          onChange={setPreferUiMode}
-          description="Start new Claude and Codex tasks in Chat when supported. You can still switch each task to Terminal. Existing tasks keep their current view."
-        />
-        <SettingsCheckboxRow
-          label="Turn off UI mode for Claude Code"
-          checked={store.disableClaudeUiMode}
-          onChange={setDisableClaudeUiMode}
-          description="Run Claude Code in the terminal only. Tasks can no longer switch to Chat, and tasks saved in Chat reopen in the terminal on the same conversation. A chat open now keeps running until you switch it to Terminal."
-        />
-        <SettingsCheckboxRow
-          label="Dangerously skip all confirms by default"
-          checked={store.defaultSkipPermissions}
-          onChange={setDefaultSkipPermissions}
-          description="Pre-tick skip-permissions for every new task. The agent will run without asking for confirmation. Only honoured when the selected agent supports it."
-        />
+      <SettingsSection title="Permissions">
+        <SettingsGroup>
+          <SettingsCheckboxRow
+            label="Auto-trust folders"
+            checked={store.autoTrustFolders}
+            onChange={setAutoTrustFolders}
+            description="Accept trust and permission dialogs from agents for you, except ones that mention things like deleting or credentials."
+          />
+          <SettingsCheckboxRow
+            label="Dangerously skip all confirms by default"
+            checked={store.defaultSkipPermissions}
+            onChange={setDefaultSkipPermissions}
+            description="Pre-ticks this option for every new task, so its agent runs without asking for confirmation. Only for agents that support it."
+          />
+        </SettingsGroup>
       </SettingsSection>
       <SettingsSection title="Prompt cache">
-        <SettingsCheckboxRow
-          label="Keep idle conversations' prompt cache warm"
-          checked={store.keepWarmEnabled}
-          onChange={setKeepWarmEnabled}
-          align="flex-start"
-          description={
-            <>
-              Claude Code on a subscription caches a conversation for an hour. Coming back later
-              writes the whole context again, at about twice the input price; a tiny prompt within
-              the hour only reads it back, at about a tenth. When on, an open Claude Code task that
-              sat idle at its prompt for the interval below gets a prompt asking for a bare "ok",
-              unless it needs you, holds a draft, has something queued, or is driven by a
-              coordinator. Each ping still costs a cache read of the whole context, so it pays off
-              only for breaks of a few hours. It only helps within your plan's included usage: in
-              extra usage Claude Code caches for five minutes, and the pings achieve nothing.
-            </>
-          }
-        />
-        {/* Disabled rather than hidden so toggling doesn't shift the rows below. */}
-        <SettingsCard>
-          <label
-            style={{
-              display: 'flex',
-              'align-items': 'center',
-              gap: '10px',
-              opacity: store.keepWarmEnabled ? '1' : '0.6',
-            }}
-          >
-            <span style={{ 'font-size': '14px', color: theme.fg, 'white-space': 'nowrap' }}>
-              Ping after idle (minutes)
-            </span>
-            <input
-              type="number"
-              min={MIN_KEEP_WARM_INTERVAL_MINUTES}
-              max={MAX_KEEP_WARM_INTERVAL_MINUTES}
-              step="1"
-              disabled={!store.keepWarmEnabled}
-              value={store.keepWarmIntervalMinutes}
-              onChange={(e) => {
-                setKeepWarmIntervalMinutes(Number(e.currentTarget.value));
-                e.currentTarget.value = String(store.keepWarmIntervalMinutes);
-              }}
-              style={{
-                width: '80px',
-                ...settingsFieldStyle,
-                'font-size': '14px',
-                'font-family': "'JetBrains Mono', monospace",
-                'text-align': 'right',
-              }}
-            />
-          </label>
-          <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-            Must stay under the cache's 60 minutes. Default: {DEFAULT_KEEP_WARM_INTERVAL_MINUTES}.
-          </span>
-        </SettingsCard>
-        <SettingsCard>
-          <label
-            style={{
-              display: 'flex',
-              'align-items': 'center',
-              gap: '10px',
-              opacity: store.keepWarmEnabled ? '1' : '0.6',
-            }}
-          >
-            <span style={{ 'font-size': '14px', color: theme.fg, 'white-space': 'nowrap' }}>
-              Stop after (hours)
-            </span>
-            <input
-              type="number"
-              min={MIN_KEEP_WARM_MAX_HOURS}
-              max={MAX_KEEP_WARM_MAX_HOURS}
-              step="1"
-              disabled={!store.keepWarmEnabled}
-              value={store.keepWarmMaxHours}
-              onChange={(e) => {
-                setKeepWarmMaxHours(Number(e.currentTarget.value));
-                e.currentTarget.value = String(store.keepWarmMaxHours);
-              }}
-              style={{
-                width: '80px',
-                ...settingsFieldStyle,
-                'font-size': '14px',
-                'font-family': "'JetBrains Mono', monospace",
-                'text-align': 'right',
-              }}
-            />
-          </label>
-          <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-            A task untouched this long after its first ping is left to go cold; using it starts
-            over. Default: {DEFAULT_KEEP_WARM_MAX_HOURS}.
-          </span>
-        </SettingsCard>
-      </SettingsSection>
-      <SettingsSection title="Orchestration">
-        <SettingsCheckboxRow
-          label="Allow agents to orchestrate tasks"
-          checked={store.mcpOrchestrationEnabled}
-          disabled={savingMcpSetting()}
-          onChange={(enabled) => void changeMcpOrchestration(enabled)}
-          description="Allow supported agents in top-level worktree tasks to create and manage Parallel Code tasks through MCP by default in new sessions. Peer access between tasks also requires project permission."
-        />
-        {/* Reserved under the toggle it reports on, so a failed save doesn't push the rows below. */}
-        <span role="alert" style={{ 'font-size': '12px', color: theme.error, 'min-height': '1lh' }}>
-          {mcpSettingError()}
-        </span>
-        <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-          Child tasks launch additional agent sessions and may incur provider charges. The default
-          concurrent child limit is {DEFAULT_COORDINATOR_CONCURRENT_TASKS}; each parent can have a
-          configured limit. This is not a spending cap.
-        </span>
-        <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-          Turning this off blocks new agent orchestration actions. Existing tasks keep running,
-          worktrees are preserved, and canvas tools remain available. After enabling, restart agent
-          sessions if their orchestration tools are not available. Use restart and resume to
-          preserve the conversation where supported.
-        </span>
-        {/* Disabled rather than hidden so toggling orchestration doesn't shift the rows below. */}
-        <SettingsCheckboxRow
-          label="Propagate skip-permissions to sub-tasks"
-          checked={store.defaultPropagateSkipPermissions}
-          disabled={!store.mcpOrchestrationEnabled}
-          onChange={setDefaultPropagateSkipPermissions}
-          description="Pre-tick Propagate to sub-tasks when skip-permissions are enabled for an eligible worktree task. Needs agent orchestration"
-        />
-        <SettingsCard>
-          <label
-            style={{
-              display: 'flex',
-              'align-items': 'center',
-              gap: '10px',
-            }}
-          >
-            <span style={{ 'font-size': '14px', color: theme.fg, 'white-space': 'nowrap' }}>
-              Child update delay (seconds)
-            </span>
-            <input
-              type="number"
-              min="5"
-              max="300"
-              step="5"
-              value={Math.round(store.coordinatorNotificationDelayMs / 1000)}
-              onInput={(e) => {
-                const seconds = Number(e.currentTarget.value);
-                if (Number.isFinite(seconds)) {
-                  setCoordinatorNotificationDelayMs(seconds * 1000);
-                }
-              }}
-              style={{
-                width: '80px',
-                ...settingsFieldStyle,
-                'font-size': '14px',
-                'font-family': "'JetBrains Mono', monospace",
-                'text-align': 'right',
-              }}
-            />
-          </label>
-          <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-            How long to wait before automatically sending an update after a child task completes.
-            Default: 60s. Failed sub-tasks use max(10s, delay ÷ 4).
-          </span>
-        </SettingsCard>
-        <SettingsCard>
-          <label
-            style={{
-              display: 'flex',
-              'align-items': 'center',
-              gap: '10px',
-            }}
-          >
-            <span style={{ 'font-size': '14px', color: theme.fg, 'white-space': 'nowrap' }}>
-              Open independent tasks per task
-            </span>
-            <input
-              type="number"
-              min={MIN_INDEPENDENT_TASKS_PER_CREATOR}
-              max={MAX_INDEPENDENT_TASKS_PER_CREATOR}
-              step="1"
-              value={store.maxIndependentTasksPerCreator}
-              onInput={(e) => {
-                const limit = Number(e.currentTarget.value);
-                if (Number.isFinite(limit) && limit > 0) setMaxIndependentTasksPerCreator(limit);
-              }}
-              style={{
-                width: '80px',
-                ...settingsFieldStyle,
-                'font-size': '14px',
-                'font-family': "'JetBrains Mono', monospace",
-                'text-align': 'right',
-              }}
-            />
-          </label>
-          <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-            How many independent tasks one agent may keep open at once. Closing or merging one frees
-            a slot. Guards against an agent starting worktrees in a loop. Default:{' '}
-            {DEFAULT_INDEPENDENT_TASKS_PER_CREATOR}.
-          </span>
-        </SettingsCard>
-      </SettingsSection>
-      <Show when={store.dockerAvailable}>
-        <SettingsSection title="Docker isolation">
-          <SettingsCard>
-            <label
-              style={{
-                display: 'flex',
-                'align-items': 'center',
-                gap: '10px',
-              }}
-            >
-              <span style={{ 'font-size': '14px', color: theme.fg, 'white-space': 'nowrap' }}>
-                Default image
-              </span>
-              <input
-                type="text"
-                value={store.dockerImage}
-                onInput={(e) => setDockerImage(e.currentTarget.value)}
-                placeholder={DEFAULT_DOCKER_IMAGE}
-                style={{
-                  flex: '1',
-                  ...settingsFieldStyle,
-                  'font-size': '14px',
-                  'font-family': "'JetBrains Mono', monospace",
-                }}
-              />
-            </label>
-            <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-              Docker image used when "Run in Docker container" is enabled for a task. The agent runs
-              inside the container with only the project directory mounted.
-            </span>
-            <div style={{ 'font-size': '11px', color: theme.fgMuted, 'margin-top': '4px' }}>
-              Projects with a{' '}
-              <code style={{ 'font-family': "'JetBrains Mono', monospace", 'font-size': '11px' }}>
-                {PROJECT_DOCKERFILE_RELATIVE_PATH}
-              </code>{' '}
-              will use a project-specific image instead.
-            </div>
-          </SettingsCard>
+        <SettingsGroup>
           <SettingsCheckboxRow
-            label="Share agent auth across Linux containers"
-            checked={store.shareDockerAgentAuth}
-            onChange={setShareDockerAgentAuth}
-            description="Persist agent credentials in a user-owned host directory so you only need to sign in once per agent type. Auth on first run is saved automatically for future containers."
+            label="Keep idle conversations' prompt cache warm"
+            checked={store.keepWarmEnabled}
+            onChange={setKeepWarmEnabled}
+            description={
+              'Sends an open Claude Code task that sits idle at its prompt a tiny prompt, answered with a bare "ok", before its cache expires. Tasks that need you, hold a draft, have something queued or are driven by a coordinator are left alone.'
+            }
           />
-        </SettingsSection>
-      </Show>
-      <SettingsSection title="Custom agents">
+          {/* Disabled rather than hidden, so the switch above doesn't move what follows. */}
+          <SettingsNumber
+            label="Ping after idle (minutes)"
+            value={store.keepWarmIntervalMinutes}
+            min={MIN_KEEP_WARM_INTERVAL_MINUTES}
+            max={MAX_KEEP_WARM_INTERVAL_MINUTES}
+            disabled={!store.keepWarmEnabled}
+            onChange={setKeepWarmIntervalMinutes}
+            description={`Must stay under the cache's 60 minutes. Default: ${DEFAULT_KEEP_WARM_INTERVAL_MINUTES}.`}
+          />
+          <SettingsNumber
+            label="Stop after (hours)"
+            value={store.keepWarmMaxHours}
+            min={MIN_KEEP_WARM_MAX_HOURS}
+            max={MAX_KEEP_WARM_MAX_HOURS}
+            disabled={!store.keepWarmEnabled}
+            onChange={setKeepWarmMaxHours}
+            description={`A task untouched this long after its first ping is left to go cold; using it starts over. Default: ${DEFAULT_KEEP_WARM_MAX_HOURS}.`}
+          />
+        </SettingsGroup>
+        <SettingsNote>
+          On a subscription, Claude Code caches a conversation for an hour. Coming back later writes
+          the whole context again, at about twice the input price; a prompt within the hour reads it
+          back at about a tenth. Each ping costs one such read, so this pays off for breaks of a few
+          hours. In extra usage the cache lasts five minutes, and pings achieve nothing.
+        </SettingsNote>
+      </SettingsSection>
+      <SettingsSection
+        title="Custom agents"
+        description="Any other terminal agent, offered beside the built-in ones when you start a task."
+      >
         <CustomAgentEditor />
       </SettingsSection>
-      <SettingsSection title="Agent environment">
-        <AgentEnvFileEditor />
-      </SettingsSection>
+      <AgentEnvFileEditor />
+      <Show when={store.dockerAvailable}>
+        <SettingsSection
+          title="Docker isolation"
+          description="For tasks with “Run in Docker container” on. Their agent runs inside the container with only the project directory mounted."
+        >
+          <SettingsGroup>
+            <SettingsText
+              label="Default image"
+              value={store.dockerImage}
+              onInput={setDockerImage}
+              placeholder={DEFAULT_DOCKER_IMAGE}
+              description={
+                <>
+                  A project with a <code>{PROJECT_DOCKERFILE_RELATIVE_PATH}</code> uses its own
+                  image instead.
+                </>
+              }
+            />
+            <SettingsCheckboxRow
+              label="Share agent auth across Linux containers"
+              checked={store.shareDockerAgentAuth}
+              onChange={setShareDockerAgentAuth}
+              description="Keeps agent logins in a folder of yours on this computer, so you sign in once per agent instead of once per container."
+            />
+          </SettingsGroup>
+        </SettingsSection>
+      </Show>
     </>
   );
 }

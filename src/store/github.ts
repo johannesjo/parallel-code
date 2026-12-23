@@ -119,12 +119,16 @@ export async function stageFailedChecksPrompt(
   return true;
 }
 
+export function getPrReviewFeedback(prUrl: string): Promise<PrReviewFeedback> {
+  return invoke<PrReviewFeedback>(IPC.GetPrReviewFeedback, { prUrl });
+}
+
 /** Stages an "address review" prompt. Returns false when there is no open feedback. */
 export async function stageReviewFeedbackPrompt(
   taskId: string,
   pr: { number: number; url: string },
 ): Promise<boolean> {
-  const feedback = await invoke<PrReviewFeedback>(IPC.GetPrReviewFeedback, { prUrl: pr.url });
+  const feedback = await getPrReviewFeedback(pr.url);
   if (!hasReviewFeedback(feedback)) return false;
   stagePrompt(taskId, buildReviewFeedbackPrompt(pr, feedback));
   return true;
@@ -136,6 +140,8 @@ const stagePrompt = stageTaskPrompt;
 
 /** Browser state is separate from the task composer and survives task handoff. */
 export function openGitHubIssues(projectId: string | null): void {
+  // One project page at a time.
+  if (projectId) setStore('libraryProjectId', null);
   setStore('githubIssuesProjectId', projectId);
 }
 

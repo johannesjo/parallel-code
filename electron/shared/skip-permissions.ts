@@ -36,8 +36,7 @@ const SKIP_PERMISSIONS_ARGS = new Map<string, readonly string[]>([
  * not be reachable for mutation.
  */
 export function getSkipPermissionsArgs(command: string): string[] {
-  const basename = command.split('/').filter(Boolean).pop() ?? command;
-  return [...(SKIP_PERMISSIONS_ARGS.get(basename) ?? [])];
+  return [...(SKIP_PERMISSIONS_ARGS.get(commandBasename(command)) ?? [])];
 }
 
 /**
@@ -150,9 +149,12 @@ const BYPASS_RULES = new Map<string, BypassRules>([
   ['agy', { flags: ['--dangerously-skip-permissions'], valued: new Map() }],
 ]);
 
+function commandBasename(command: string): string {
+  return command.split('/').filter(Boolean).pop() ?? command;
+}
+
 function bypassRulesFor(command: string): BypassRules {
-  const basename = command.split('/').filter(Boolean).pop() ?? command;
-  const known = BYPASS_RULES.get(basename);
+  const known = BYPASS_RULES.get(commandBasename(command));
   if (known) return known;
   // Unknown command: strip the union rather than guess which agent it wraps.
   const all = [...BYPASS_RULES.values()];
@@ -175,7 +177,10 @@ function bypassRulesFor(command: string): BypassRules {
 
 /** Split `--flag=value`, `-Xvalue` and `-X=value` (short valued flags only, the
  *  forms clap and commander accept) into name and attached value. */
-function splitArg(arg: string, valued: BypassRules['valued']): { name: string; attached?: string } {
+function splitArg(
+  arg: string,
+  valued: { has(flag: string): boolean },
+): { name: string; attached?: string } {
   if (arg.startsWith('--')) {
     const eq = arg.indexOf('=');
     return eq === -1 ? { name: arg } : { name: arg.slice(0, eq), attached: arg.slice(eq + 1) };
@@ -186,6 +191,64 @@ function splitArg(arg: string, valued: BypassRules['valued']): { name: string; a
     return { name: short, attached: rest.startsWith('=') ? rest.slice(1) : rest };
   }
   return { name: arg };
+}
+
+/** Split a definition's skip args into flags, each with the values that follow it:
+ *  `--mode auto --yes` is `[--mode, auto]` and `[--yes]`. Words before the first
+ *  flag are left out: alone they could be any other flag's value. */
+function groupByFlag(args: readonly string[]): string[][] {
+  const groups: string[][] = [];
+  for (const arg of args) {
+    if (arg.startsWith('-')) {
+      const { name, attached } = splitArg(arg, new Set());
+      groups.push(attached === undefined ? [name] : [name, attached]);
+    } else {
+      groups[groups.length - 1]?.push(arg);
+    }
+  }
+  return groups;
+}
+
+/** How many args, from `start` on, spell one of the flags in `groups` with the same
+ *  values; 0 when none does. */
+function matchedLength(args: readonly string[], start: number, groups: string[][]): number {
+  const valued = new Set(groups.filter((group) => group.length > 1).map(([flag]) => flag));
+  const { name, attached } = splitArg(args[start], valued);
+  const isAttached = attached !== undefined;
+  const given = [name, ...(isAttached ? [attached] : []), ...args.slice(start + 1)];
+  const lengths = groups
+    .filter((group) => group.every((part, index) => given[index] === part))
+    .map((group) => (isAttached && group.length > 1 ? group.length - 1 : group.length));
+  return Math.max(0, ...lengths);
+}
+
+/** For each arg, how many args from there on spell one of the flags in `groups`. */
+function matchedLengths(command: string, args: readonly string[], groups: string[][]): number[] {
+  // What precedes the package name is for npx itself: its `-y` skips no agent's prompts.
+  const firstPositional = args.findIndex((arg) => !arg.startsWith('-'));
+  const isNpxOwn = (index: number) =>
+    commandBasename(command) === 'npx' && (firstPositional === -1 || index < firstPositional);
+  return args.map((_, index) => (isNpxOwn(index) ? 0 : matchedLength(args, index, groups)));
+}
+
+/**
+ * The `skipArgs` that `args` do not carry yet: some CLIs (clap) reject a repeated
+ * flag. A flag counts as present only with the same values, so `--mode plan` does
+ * not stand in for `--mode auto`.
+ */
+export function missingSkipArgs(
+  command: string,
+  args: readonly string[],
+  skipArgs: readonly string[],
+): string[] {
+  const flags: string[][] = [];
+  for (const arg of skipArgs) {
+    if (arg.startsWith('-') || flags.length === 0) flags.push([arg]);
+    else flags[flags.length - 1].push(arg);
+  }
+  return flags
+    .filter((flag) => matchedLengths(command, args, groupByFlag(flag)).every((n) => n === 0))
+    .flat();
 }
 
 /**
@@ -201,14 +264,26 @@ function splitArg(arg: string, valued: BypassRules['valued']): { name: string; a
  * `--approve-for-me`, copilot `--allow-tool`) are kept. For unknown commands a
  * wrapper option's value counts as the first positional, so `npx --package p -y`
  * loses its `-y`: erring towards stripping.
+ *
+ * `ownSkipArgs` are the `skip_permissions_args` of the agent definition. A custom
+ * agent names its own there, which the rules for built-in agents cannot know.
  */
-export function stripPermissionBypassArgs(command: string, args: readonly string[]): string[] {
+export function stripPermissionBypassArgs(
+  command: string,
+  args: readonly string[],
+  ownSkipArgs: readonly string[] = [],
+): string[] {
   const rules = bypassRulesFor(command);
+  const ownLengths = matchedLengths(command, args, groupByFlag(ownSkipArgs));
   const out: string[] = [];
   let afterPositional = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     afterPositional ||= !arg.startsWith('-');
+    if (ownLengths[i] > 0) {
+      i += ownLengths[i] - 1;
+      continue;
+    }
     const { name, attached } = splitArg(arg, rules.valued);
     if (rules.flags.includes(name)) continue;
     if (afterPositional && rules.wrappedFlags?.includes(name)) continue;

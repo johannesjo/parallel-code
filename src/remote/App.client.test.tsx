@@ -2,6 +2,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import { App } from './App';
 import { reconnect } from './ws';
+import type { RemoteAgent } from '../../electron/remote/protocol';
+
+// The task screen's terminal is beside the point here: only how it was asked to open.
+vi.mock('./ChatDetail', () => ({
+  ChatDetail: (props: { projectChat?: string }) => (
+    <p class="stub-chat">{props.projectChat ? `Project chat of ${props.projectChat}` : 'chat'}</p>
+  ),
+}));
+vi.mock('./AgentDetail', () => ({
+  AgentDetail: (props: { takeStartOnFinish: () => string | undefined; onBack: () => void }) => {
+    // eslint-disable-next-line solid/reactivity -- taken once on mount, as AgentDetail does
+    const step = props.takeStartOnFinish() ?? 'plain';
+    return (
+      <button class="stub-detail" onClick={() => props.onBack()}>
+        {step}
+      </button>
+    );
+  },
+}));
 
 class Socket {
   static OPEN = 1;
@@ -121,4 +140,89 @@ describe('automatic pairing on mobile', () => {
     mount();
     expect(isPairing()).toBe(true);
   });
+});
+
+describe('Finish from a board card', () => {
+  it('opens the task on Finish once, and plainly when opened again', () => {
+    localStorage.setItem('parallel-code-paired-token', 'remembered');
+    mount();
+    const agent: RemoteAgent = {
+      agentId: 'a1',
+      taskId: 't1',
+      taskName: 'Reviewed',
+      status: 'running',
+      exitCode: null,
+      lastLine: '',
+      attention: 'idle',
+      lane: 'ready',
+    };
+    Socket.current.onmessage?.({ data: JSON.stringify({ type: 'agents', list: [agent] }) });
+    const button = (text: string) =>
+      [...host.querySelectorAll('button')].find((b) => b.textContent === text);
+    button('Merge')?.click();
+    expect(host.querySelector('.stub-detail')?.textContent).toBe('finish');
+    // The desktop switching the task to chat and back remounts the screen without Finish.
+    const send = (kind?: 'chat') =>
+      Socket.current.onmessage?.({
+        data: JSON.stringify({ type: 'agents', list: [{ ...agent, kind }] }),
+      });
+    send('chat');
+    send();
+    expect(host.querySelector('.stub-detail')?.textContent).toBe('plain');
+    host.querySelector<HTMLButtonElement>('.stub-detail')?.click();
+    // Returning through history remounts the task screen; Finish was a one-time ask.
+    window.history.pushState({}, '', '/#task=t1');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(host.querySelector('.stub-detail')?.textContent).toBe('plain');
+    host.querySelector<HTMLButtonElement>('.stub-detail')?.click();
+    host.querySelector<HTMLButtonElement>('.agent-card-title')?.click();
+    expect(host.querySelector('.stub-detail')?.textContent).toBe('plain');
+  });
+
+  it("opens a Done card's Close on the close step", () => {
+    localStorage.setItem('parallel-code-paired-token', 'remembered');
+    mount();
+    const agent: RemoteAgent = {
+      agentId: 'a1',
+      taskId: 't1',
+      taskName: 'Merged',
+      status: 'running',
+      exitCode: null,
+      lastLine: '',
+      attention: 'idle',
+      lane: 'done',
+    };
+    Socket.current.onmessage?.({ data: JSON.stringify({ type: 'agents', list: [agent] }) });
+    [...host.querySelectorAll('button')].find((b) => b.textContent === 'Close')?.click();
+    expect(host.querySelector('.stub-detail')?.textContent).toBe('close');
+  });
+});
+
+it('opens Project chat as the conversation it is, and follows it to its terminal', async () => {
+  vi.useRealTimers();
+  localStorage.setItem('parallel-code-paired-token', 'remembered');
+  mount();
+  const chat: RemoteAgent = {
+    agentId: 'planner',
+    taskId: 'kanban-agent-p1',
+    taskName: 'Project chat',
+    status: 'running',
+    exitCode: null,
+    lastLine: 'The docs go first.',
+    attention: 'idle',
+    kind: 'chat',
+    projectChat: 'p1',
+  };
+  const list = (agent: RemoteAgent) =>
+    Socket.current.onmessage?.({ data: JSON.stringify({ type: 'agents', list: [agent] }) });
+  list(chat);
+  expect(host.querySelector('.agent-preview')?.textContent).toBe('The docs go first.');
+  host.querySelector<HTMLButtonElement>('.agent-card-title')?.click();
+  // The chat screen loads on first use.
+  await vi.waitFor(() =>
+    expect(host.querySelector('.stub-chat')?.textContent).toBe('Project chat of p1'),
+  );
+  list({ ...chat, kind: undefined });
+  expect(host.querySelector('.stub-chat')).toBeNull();
+  expect(host.querySelector('.stub-detail')).not.toBeNull();
 });

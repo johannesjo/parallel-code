@@ -1,17 +1,11 @@
-import {
-  Show,
-  For,
-  createSignal,
-  createEffect,
-  onCleanup,
-  onMount,
-  untrack,
-  type JSX,
-} from 'solid-js';
+import { Show, For, createSignal, createEffect, onCleanup, onMount, untrack } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import {
   store,
   getProject,
+  dockerImageOf,
+  dockerMountsWorktreeParent,
+  runsInDocker,
   spawnShellForTask,
   runBookmarkInTask,
   closeShell,
@@ -28,46 +22,43 @@ import {
   getTaskShellLayout,
   setTaskShellAutoLayout,
 } from '../store/store';
+import { stageTaskPrompt } from '../store/staged-prompt';
 import { TerminalView } from './TerminalView';
 import { fileLinkMenu, type ChangesLink } from './file-link-menu';
 import { findBareFile } from '../lib/find-bare-file';
 import { createMarkdownViewer } from './MarkdownViewerDialog';
+import { createImageViewer } from './ImageViewer';
+import { imageDestinationForTask } from './send-image-to-agent';
 import { editAsDocument } from '../documents/store';
-import { CloseIcon, TerminalSmallIcon } from './icons';
+import { CloseIcon, SendIcon, TerminalSmallIcon } from './icons';
+import { terminalOutputPrompt } from '../lib/terminal-output-prompt';
+import { AddCommandBookmark } from './AddCommandBookmark';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import { mod } from '../lib/platform';
-import { extractLabel, consumePendingShellCommand } from '../lib/bookmarks';
+import {
+  extractLabel,
+  consumePendingShellCommand,
+  consumePendingShellLaunch,
+} from '../lib/bookmarks';
 import {
   consumePendingSetupScript,
   noteSetupShellExit,
-  setupExitLabel,
   setupShellState,
   worktreeScriptEnv,
 } from '../store/worktree-setup';
+import { consumePendingRunScript, noteRunShellExit, runShellInfo } from '../store/runs';
+import { shellBadge, type ShellBadge } from './shell-badge';
+import { toolbarBtnStyle } from './shell-toolbar-style';
+import { TaskRunButtons } from './TaskRunButtons';
 import { autoShellLayout, shellColumns } from '../lib/shellLayout';
 import { ShellLayoutMenu } from './ShellLayoutMenu';
 import type { Task } from '../store/types';
 
-/** Outlined terminal launchers retain a clear boundary without a filled bar. */
-const toolbarBtnStyle = (highlighted: boolean, iconOnly = false): JSX.CSSProperties => ({
-  background: 'transparent',
-  border: `1px solid ${highlighted ? theme.borderFocus : theme.border}`,
-  color: highlighted ? theme.fg : theme.fgMuted,
-  cursor: 'pointer',
-  'border-radius': 'var(--radius-sm)',
-  'box-sizing': 'border-box',
-  height: '26px',
-  width: iconOnly ? '26px' : undefined,
-  padding: iconOnly ? '0' : '0 9px',
-  'font-size': sf(12),
-  'line-height': '16px',
-  display: 'flex',
-  'align-items': 'center',
-  'justify-content': 'center',
-  'flex-shrink': '0',
-  gap: '5px',
-});
+function badgeColor(badge: ShellBadge): string {
+  if (badge.tone === 'error') return theme.error;
+  return badge.tone === 'success' ? theme.success : theme.fgMuted;
+}
 
 interface TaskShellSectionProps {
   task: Task;
@@ -169,7 +160,8 @@ export function TaskShellSection(props: TaskShellSectionProps) {
     return '140px';
   };
 
-  const markdownViewer = createMarkdownViewer();
+  const markdownViewer = createMarkdownViewer(() => props.task.id);
+  const imageViewer = createImageViewer();
 
   return (
     <div
@@ -200,7 +192,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
           onFocus={() => setShellToolbarFocused(true)}
           onBlur={() => setShellToolbarFocused(false)}
           onKeyDown={(e) => {
-            if (e.altKey) return;
+            if (e.altKey || e.target !== e.currentTarget) return;
             const itemCount = 1 + projectBookmarks().length;
             if (e.key === 'ArrowRight') {
               e.preventDefault();
@@ -272,7 +264,9 @@ export function TaskShellSection(props: TaskShellSectionProps) {
               </button>
             )}
           </For>
+          <AddCommandBookmark projectId={props.task.projectId} />
         </div>
+        <TaskRunButtons task={props.task} />
         <Show when={shellCount() >= 2}>
           <ShellLayoutMenu taskId={props.task.id} mode={layout()} />
         </Show>
@@ -296,8 +290,18 @@ export function TaskShellSection(props: TaskShellSectionProps) {
           <For each={props.task.shellAgentIds}>
             {(shellId, i) => {
               const initialCommand = consumePendingShellCommand(shellId);
+              const launch = consumePendingShellLaunch(shellId);
               const setupScript = consumePendingSetupScript(shellId);
-              const setupState = () => setupShellState(shellId);
+              const runScript = consumePendingRunScript(shellId);
+              let readOutput: (() => string) | undefined;
+              const badge = () => {
+                const run = runShellInfo(shellId);
+                return shellBadge({
+                  setup: setupShellState(shellId),
+                  run: run && { name: run.name, state: run.state },
+                  exit: shellExits[shellId],
+                });
+              };
               let shellFocusFn: (() => void) | undefined;
               let registeredKey: string | undefined;
 
@@ -348,60 +352,27 @@ export function TaskShellSection(props: TaskShellSectionProps) {
                   >
                     <CloseIcon size={12} />
                   </button>
-                  {/* Same corner as the exit badge, which replaces it: no shift. */}
-                  <Show when={setupState() === 'running' && !shellExits[shellId]}>
-                    <div
-                      class="exit-badge"
-                      style={{
-                        position: 'absolute',
-                        top: '8px',
-                        right: '12px',
-                        'z-index': '10',
-                        'font-size': sf(12),
-                        color: theme.fgMuted,
-                        background: 'color-mix(in srgb, var(--island-bg) 80%, transparent)',
-                        padding: '4px 12px',
-                        'border-radius': 'var(--radius-md)',
-                        border: `1px solid ${theme.border}`,
-                      }}
-                    >
-                      Setup script running…
-                    </div>
-                  </Show>
-                  <Show when={shellExits[shellId]}>
-                    <div
-                      class="exit-badge"
-                      style={{
-                        position: 'absolute',
-                        top: '8px',
-                        right: '12px',
-                        'z-index': '10',
-                        'font-size': sf(12),
-                        // A finished setup stays on screen, so it is quiet;
-                        // only a failure is tinted.
-                        color:
-                          setupState() === 'passed'
-                            ? theme.fgMuted
-                            : setupState() === 'failed'
-                              ? theme.error
-                              : shellExits[shellId]?.exitCode === 0
-                                ? theme.success
-                                : theme.error,
-                        background: 'color-mix(in srgb, var(--island-bg) 80%, transparent)',
-                        padding: '4px 12px',
-                        'border-radius': 'var(--radius-md)',
-                        border: `1px solid ${theme.border}`,
-                      }}
-                    >
-                      {setupState() === 'passed'
-                        ? 'Setup script finished'
-                        : setupState() === 'failed'
-                          ? `Setup script failed (${setupExitLabel(
-                              shellExits[shellId]?.exitCode ?? null,
-                              shellExits[shellId]?.signal ?? null,
-                            )})`
-                          : `Process exited (${shellExits[shellId]?.exitCode ?? '?'})`}
-                    </div>
+                  {/* One corner for every status, so a change of status never shifts it. */}
+                  <Show when={badge()}>
+                    {(current) => (
+                      <div
+                        class="exit-badge"
+                        style={{
+                          position: 'absolute',
+                          top: '8px',
+                          right: '12px',
+                          'z-index': '10',
+                          'font-size': sf(12),
+                          color: badgeColor(current()),
+                          background: 'color-mix(in srgb, var(--island-bg) 80%, transparent)',
+                          padding: '4px 12px',
+                          'border-radius': 'var(--radius-md)',
+                          border: `1px solid ${theme.border}`,
+                        }}
+                      >
+                        {current().text}
+                      </div>
+                    )}
                   </Show>
                   <TerminalView
                     taskId={props.task.id}
@@ -409,27 +380,38 @@ export function TaskShellSection(props: TaskShellSectionProps) {
                     isShell
                     bookmarksEnabled={false}
                     isFocused={isShellPanelFocused()}
-                    command={''}
-                    args={['-l']}
+                    command={launch?.command ?? ''}
+                    args={launch?.args ?? ['-l']}
+                    envFile={launch?.envFile}
                     cwd={props.task.worktreePath}
-                    onEditAsDocument={store.documentWorkspacesEnabled ? editAsDocument : undefined}
+                    onEditAsDocument={
+                      store.documentWorkspacesEnabled
+                        ? (path) => editAsDocument(path, props.task.id)
+                        : undefined
+                    }
                     fileLinkMenu={(filePath, line) =>
                       fileLinkMenu(filePath, line, {
+                        taskId: props.task.id,
                         worktreePath: props.task.worktreePath,
                         openDialog: markdownViewer.show,
                         openInSidePanel: props.onOpenInSidePanel,
                         changes: props.changes,
+                        openImage: (path) =>
+                          imageViewer.show(path, imageDestinationForTask(props.task.id)),
                       })
                     }
                     findBareFile={(name) => findBareFile(name, props.task)}
-                    dockerMode={props.task.dockerMode}
-                    dockerImage={props.task.dockerImage}
+                    // As the task's agent runs: a sub-task's in its coordinator's container.
+                    dockerMode={runsInDocker(props.task)}
+                    dockerImage={dockerImageOf(props.task)}
+                    dockerMountWorktreeParent={dockerMountsWorktreeParent(props.task)}
                     initialCommand={initialCommand}
-                    shellScript={setupScript}
-                    env={setupScript ? setupEnv() : undefined}
+                    shellScript={setupScript ?? runScript}
+                    env={setupScript || runScript ? setupEnv() : undefined}
                     onData={(data) => markAgentOutput(shellId, data, props.task.id)}
                     onExit={(info) => {
                       noteSetupShellExit(shellId, props.task.name, info.exit_code, info.signal);
+                      noteRunShellExit(shellId, props.task.name, info.exit_code, info.signal);
                       clearAgentActivity(shellId);
                       refreshTaskStatus(props.task.id);
                       setShellExits(shellId, {
@@ -441,10 +423,23 @@ export function TaskShellSection(props: TaskShellSectionProps) {
                       shellFocusFn = focusFn;
                       if (registeredKey) registerFocusFn(registeredKey, focusFn);
                     }}
+                    onBufferReady={(read) => (readOutput = read)}
+                    paneActions={[
+                      {
+                        label: 'Send output to agent',
+                        icon: () => <SendIcon size={14} />,
+                        title:
+                          "Add this terminal's output to the agent's prompt, to send with your note",
+                        run: () => {
+                          const output = readOutput?.();
+                          if (output) stageTaskPrompt(props.task.id, terminalOutputPrompt(output));
+                        },
+                      },
+                    ]}
                     fontSize={12}
-                    // The setup terminal opens on its own; it must not take
-                    // focus from the prompt the user is about to type.
-                    autoFocus={!setupScript}
+                    // The setup terminal opens on its own and a run terminal is
+                    // a log; neither may take focus from the prompt.
+                    autoFocus={!setupScript && !runScript}
                   />
                 </div>
               );
@@ -453,6 +448,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
         </div>
       </Show>
       {markdownViewer.view()}
+      {imageViewer.view()}
     </div>
   );
 }

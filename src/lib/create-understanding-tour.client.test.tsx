@@ -589,6 +589,28 @@ describe('createUnderstandingTour', () => {
     expect(tour.open({ ...edited })).toBe(true);
   });
 
+  it('tells which finished tour would open, without opening or dropping it', async () => {
+    const tour = await generatedPlanTour();
+    void tour.generate(FILE_INPUT);
+    await flush();
+    stream(1, TOUR_JSON);
+    await flush();
+
+    expect(tour.peek(PLAN_INPUT)?.map((node) => node.card.title)).toEqual([
+      'Gist title',
+      'One',
+      'Two',
+      'Three',
+    ]);
+    expect(tour.kind()).toBe('file');
+
+    const edited = { ...PLAN_INPUT, planContent: `${PLAN_INPUT.planContent}\nNew step.` };
+    expect(tour.peek(edited)).toBeUndefined();
+    // Only asked, not opened: the tour of the text as it was stays for when it reads so again.
+    expect(tour.peek(PLAN_INPUT)).toHaveLength(4);
+    expect(tour.peek({ ...PLAN_INPUT, subject: 'another plan' })).toBeUndefined();
+  });
+
   it('routes only the real plan path to a plan tour', () => {
     expect(documentTourKind({ planPath: 'docs/plan.md' }, 'docs/plan.md')).toBe('plan');
     expect(documentTourKind({ planPath: 'docs/plan.md' }, 'README.md')).toBe('document');
@@ -867,7 +889,7 @@ describe('createUnderstandingTour', () => {
     await flush();
     expect(promptOf(0)).toContain('Reads are 90% of traffic.');
     expect(promptOf(0)).toContain('went deeper from spine card 1 of 2');
-    // The file is its own tour; the document's Take Tour still makes or opens its own.
+    // The file is its own tour; the document's Take tour still makes or opens its own.
     expect(tour.isReady('document', 'docs/cache.md')).toBe(false);
   });
 

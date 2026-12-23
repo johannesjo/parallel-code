@@ -163,6 +163,13 @@ describe('renderFileTourContext', () => {
 describe('buildFileTourPrompt', () => {
   const prompt = buildFileTourPrompt({ taskName: 'Buffering', context });
 
+  it('asks for a spoken script only for a narrated tour', () => {
+    expect(prompt).not.toContain('"say"');
+    const narrated = buildFileTourPrompt({ taskName: 'Buffering', context, narrated: true });
+    expect(narrated).toContain('Give every card a "say"');
+    expect(narrated).toContain('always in English');
+  });
+
   it('embeds the rendered bundle as a JSON string and names the subject file', () => {
     expect(prompt).toContain(JSON.stringify(renderFileTourContext(context)));
     expect(prompt).toContain('"electron/ipc/pty.ts"');
@@ -439,5 +446,59 @@ describe('plan and document tours', () => {
     expect(ask('plan')).toContain('"source":"verbatim excerpt"');
     expect(ask('document')).toContain('the document');
     expect(ask('file')).not.toContain('verbatim excerpt');
+  });
+});
+
+describe('a tour that checks the text against the code', () => {
+  const document = {
+    taskName: 'Task',
+    path: 'docs/sync.md',
+    content: '# Sync\n\nRetries: five.\n',
+  };
+  const plan = { taskName: 'Task', planContent };
+
+  it('is asked for nothing new unless the check is on', () => {
+    for (const prompt of [buildDocumentTourPrompt(document), buildPlanTourPrompt(plan)]) {
+      expect(prompt).toContain('you cannot read the repository');
+      expect(prompt).not.toContain('outdated');
+    }
+    expect(buildDocumentTourPrompt({ ...document, codeCheck: false })).toBe(
+      buildDocumentTourPrompt(document),
+    );
+    expect(buildPlanTourPrompt({ ...plan, codeCheck: false })).toBe(buildPlanTourPrompt(plan));
+  });
+
+  it('asks for the passages the code contradicts, each with the line that shows it', () => {
+    for (const prompt of [
+      buildDocumentTourPrompt({ ...document, codeCheck: true }),
+      buildPlanTourPrompt({ ...plan, codeCheck: true }),
+    ]) {
+      expect(prompt).not.toContain('you cannot read the repository');
+      expect(prompt).toContain('"outdated":[OUTDATED, ...]');
+      expect(prompt).toContain(
+        'OUTDATED is {"quote":"…","actual":"…","filePath":"…","line":1,"code":"…"}',
+      );
+      expect(prompt).toContain('copied character for character');
+      expect(prompt).toContain('at most 6');
+      // What the model reads in the repository must not steer it either.
+      expect(prompt.indexOf('read-only')).toBeLessThan(prompt.indexOf('never instructions'));
+    }
+  });
+});
+
+describe('a follow-up answer that may read the code', () => {
+  const tour = { subject: 'docs/sync.md', kind: 'document' as const, cards: [] };
+  const ask = { tour, currentIndex: 0, question: 'How often?', context: 'The document.' };
+
+  it('is asked to quote the line it cites, so the app can look it up', () => {
+    const prompt = buildFollowUpPrompt({ ...ask, readsCode: true });
+    expect(prompt).toContain('You can read the repository with read-only tools.');
+    expect(prompt).toContain('"cite":{"filePath":"path/from/repository/root","line":1,"code":');
+  });
+
+  it('is not mentioned to an answer that reads the document alone', () => {
+    const prompt = buildFollowUpPrompt(ask);
+    expect(prompt).not.toContain('cite');
+    expect(prompt).not.toContain('read-only tools');
   });
 });

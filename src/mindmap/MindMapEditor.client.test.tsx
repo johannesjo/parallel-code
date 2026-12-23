@@ -1178,6 +1178,20 @@ it('offers to send manual changes when provided, respecting blockers and reporti
   ).not.toContain('Send changes');
 });
 
+it('sends a change set once when Send changes is clicked again while sending', async () => {
+  let finish: () => void = () => undefined;
+  const send = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+  mount(twoBranches(), undefined, 1, undefined, { sendChanges: { send } });
+  button('Send changes').click();
+  button('Send changes').click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(send).toHaveBeenCalledTimes(1);
+  finish();
+  await vi.advanceTimersByTimeAsync(0);
+  button('Send changes').click();
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
 it('keeps focus on Send changes while the map keeps changing', () => {
   const send = vi.fn(async () => undefined);
   const { state, setState, setExtra } = mount(twoBranches(), undefined, 1, undefined, {

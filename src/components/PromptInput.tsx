@@ -28,7 +28,7 @@ import {
   looksLikeQuestion,
   isAgentTrustQuestionAutoHandled,
   isAutoTrustSettling,
-  isAgentAskingQuestion,
+  isAgentBlockedOnInput,
   isAgentIdle,
   setTaskLastInputAt,
   isPanelFocused,
@@ -36,15 +36,22 @@ import {
   markTaskUserActivity,
   setTaskPromptDraft,
   setTaskPromptDraftActive,
+  setTaskFocusedPanel,
   setTaskTerminalInputPending,
   showNotification,
+  concealTaskPromptInput,
 } from '../store/store';
 import {
+  AgentInputBusyError,
+  AgentInputWaitingError,
+  AgentPromptPastedError,
   clearStagedNotification,
+  holdInterruptedPromptPaste,
   setStagedNotificationUserEdited,
   setTaskTerminalInputPendingFromQuestion,
 } from '../store/tasks';
 import { taskUsesAgentChat } from '../store/agent-chat';
+import { rememberFromPrompt } from '../store/memory';
 import { isLandedTaskState } from '../store/landing';
 import { processAutoFireTick } from './autofire-tick';
 import { ArrowUpIcon } from './icons';
@@ -83,8 +90,6 @@ interface PromptInputProps {
   autoSendChildUpdates?: boolean;
   controlledBy?: 'human' | 'coordinator';
   stagedNotification?: StagedNotification;
-  /** The task brief's question for the user, shown where the answer is typed. */
-  needsYou?: string;
   nowMs?: () => number;
   initialPrompt?: string;
   prefillPrompt?: string;
@@ -126,10 +131,10 @@ const PROMPT_MARKER_SCAN_CHARS = 500;
 // uniquely identify the prompt without risking a false match on short snippets.
 const PROMPT_ECHO_HANDOFF_SUPPRESS_MS = 5_000;
 
-/** True when auto-send should be blocked by a question in the output.
- *  Trust-dialog questions are NOT blocking when auto-trust handles them. */
+/** Automatic sends also check the fresh screen for dialogs that have not been analyzed yet. */
 const isQuestionBlockingAutoSend = (agentId: string, tail: string): boolean =>
-  looksLikeQuestion(tail) && !isAgentTrustQuestionAutoHandled(agentId, tail);
+  isAgentBlockedOnInput(agentId) ||
+  (looksLikeQuestion(tail) && !isAgentTrustQuestionAutoHandled(agentId, tail));
 
 export function PromptInput(props: PromptInputProps) {
   // The draft lives in the store (persisted across restarts) as well as in this
@@ -149,7 +154,25 @@ export function PromptInput(props: PromptInputProps) {
   // A suspended agent has no process to send to. Unlike a detected question,
   // this cannot stick: Resume in the agent's pane always ends it.
   const suspended = () => isAgentSuspended(store.agents[props.agentId]);
-  const [autoSentInitialPrompt, setAutoSentInitialPrompt] = createSignal<string | null>(null);
+  // Keyed by launch: a plan handed to a fresh session can repeat an earlier
+  // initial prompt word for word, and that launch has not received it yet.
+  const [autoSentInitialPrompt, setAutoSentInitialPrompt] = createSignal<{
+    text: string;
+    generation: number | undefined;
+  } | null>(null);
+  const launchGeneration = () => untrack(() => store.agents[props.agentId]?.generation);
+  const interruptedPaste = () => store.tasks[props.taskId]?.interruptedPromptPaste;
+  const terminalPasteNeedsReview = () => {
+    const paste = interruptedPaste();
+    return (
+      paste?.agentId === props.agentId &&
+      paste.generation === store.agents[props.agentId]?.generation
+    );
+  };
+  createEffect(() => {
+    if (interruptedPaste() && !terminalPasteNeedsReview())
+      setTaskTerminalInputPending(props.taskId, false);
+  });
   // Incremented when promptAppearedInOutput fails so the auto-send createEffect
   // restarts a fresh attempt rather than treating the prompt as delivered.
   const [autoSendRetry, setAutoSendRetry] = createSignal(0);
@@ -243,11 +266,14 @@ export function PromptInput(props: PromptInputProps) {
       // Keep the queued instruction editable, but never type it into a picker.
       return;
     }
-    if (autoSentInitialPrompt() === ip) return;
+    const sent = autoSentInitialPrompt();
+    if (sent?.text === ip && sent.generation === launchGeneration()) return;
 
+    const taskId = props.taskId;
     const agentId = props.agentId;
     const coordinatedBy = props.coordinatedBy;
     const spawnedAt = Date.now();
+    let startupWaitSince: number | undefined = spawnedAt;
     let quiescenceTimer: number | undefined;
     let pendingSendTimer: ReturnType<typeof setTimeout> | undefined;
     let lastRawTail = '';
@@ -266,6 +292,7 @@ export function PromptInput(props: PromptInputProps) {
     let stabilityCheckFailures = 0;
 
     function cleanup() {
+      if (cancelled) return;
       cancelled = true;
       offAgentReady(agentId);
       if (pendingSendTimer) {
@@ -283,17 +310,26 @@ export function PromptInput(props: PromptInputProps) {
       return store.agents[agentId]?.status === 'exited';
     }
 
+    function hasUserTerminalDraft(): boolean {
+      const currentTask = store.tasks[taskId];
+      return (
+        currentTask?.terminalInputPending === true && !currentTask.terminalInputPendingFromQuestion
+      );
+    }
+
     function trySend() {
-      if (cancelled) return;
+      if (cancelled || sending()) return;
       if (isAgentDead()) {
         cleanup();
         return;
       }
       // Don't tear down the auto-send mechanism if we can't send yet —
       // the quiescence timer needs to stay alive to retry after settling.
-      if (isAutoTrustSettling(agentId)) return;
-      if (isScreenBlockingAutoSend(getAgentOutputTail(agentId))) return;
-      cleanup();
+      // The visible prompt marker can sit beside a user's unsent text.
+      if (isAutoTrustSettling(agentId) || hasUserTerminalDraft()) return;
+      const tail = getAgentOutputTail(agentId);
+      if (isScreenBlockingAutoSend(tail) || isQuestionBlockingAutoSend(agentId, tail)) return;
+      stableSince = Date.now();
       void handleSend('auto');
     }
 
@@ -302,8 +338,11 @@ export function PromptInput(props: PromptInputProps) {
     // The callback is one-shot (deleted after firing in markAgentOutput),
     // so we re-register when a question guard blocks to keep the fast path alive.
     function onReady() {
-      if (cancelled) return;
-      if (isQuestionBlockingAutoSend(agentId, getAgentOutputTail(agentId))) {
+      if (cancelled || sending()) return;
+      if (
+        hasUserTerminalDraft() ||
+        isQuestionBlockingAutoSend(agentId, getAgentOutputTail(agentId))
+      ) {
         onAgentReady(agentId, onReady);
         return;
       }
@@ -342,13 +381,13 @@ export function PromptInput(props: PromptInputProps) {
         const snapshot = normalizeCurrentFrame(getAgentOutputTail(agentId));
         pendingSendTimer = setTimeout(() => {
           pendingSendTimer = undefined;
-          if (cancelled) return;
+          if (cancelled || sending()) return;
           const tail = getAgentOutputTail(agentId);
           if (isScreenBlockingAutoSend(tail)) {
             onAgentReady(agentId, onReady);
             return;
           }
-          if (isQuestionBlockingAutoSend(agentId, tail)) {
+          if (hasUserTerminalDraft() || isQuestionBlockingAutoSend(agentId, tail)) {
             onAgentReady(agentId, onReady);
             return;
           }
@@ -386,13 +425,25 @@ export function PromptInput(props: PromptInputProps) {
     // idle and no new PTY data would trigger the fast-path callback).
     // For agents without recognizable prompt markers, falls through to pure
     // quiescence (1.5s of stable output).
+    // eslint-disable-next-line solid/reactivity -- poll the current composer and terminal state
     quiescenceTimer = window.setInterval(() => {
-      if (cancelled) return;
+      if (cancelled || sending()) return;
       if (isAgentDead()) {
         cleanup();
         return;
       }
-      const elapsed = Date.now() - spawnedAt;
+      // Start a fresh readiness window once the user's draft or question is resolved.
+      if (hasUserTerminalDraft() || isAgentBlockedOnInput(agentId)) {
+        startupWaitSince = undefined;
+        lastRawTail = '';
+        stableSince = 0;
+        clearTimeout(pendingSendTimer);
+        pendingSendTimer = undefined;
+        return;
+      }
+      const now = Date.now();
+      startupWaitSince ??= now;
+      const tail = getAgentOutputTail(agentId);
 
       // Background/focus-hidden terminals may not populate the renderer tail
       // until the user switches to them. Coordinated sub-task assignments also
@@ -401,20 +452,19 @@ export function PromptInput(props: PromptInputProps) {
       // non-coordinated prompts once output is visible; otherwise keep polling.
       if (
         shouldAbortInitialPromptAfterTimeout({
-          elapsedMs: elapsed,
+          elapsedMs: now - startupWaitSince,
           maxWaitMs: AUTOSEND_MAX_WAIT_MS,
           coordinatedBy,
-          tail: getAgentOutputTail(agentId),
+          tail,
         })
       ) {
         cleanup();
         return;
       }
-      if (elapsed < AUTOSEND_MIN_WAIT_MS) return;
+      if (now - spawnedAt < AUTOSEND_MIN_WAIT_MS) return;
       // After auto-trust acceptance, wait for the agent to fully initialize.
       if (isAutoTrustSettling(agentId)) return;
 
-      const tail = getAgentOutputTail(agentId);
       if (!tail) return;
       if (isScreenBlockingAutoSend(tail)) {
         lastRawTail = tail;
@@ -426,11 +476,8 @@ export function PromptInput(props: PromptInputProps) {
       // instead of pure quiescence — they verify ❯ persists AND output is stable.
       // Kick off the checks directly rather than just re-registering a callback,
       // because the agent may be idle (no new PTY data to trigger the callback).
-      // Guard: skip if the agent is known to be showing a question (e.g. a TUI
-      // dialog with a ❯ selection cursor).  The stability check inside also guards,
-      // but skipping here avoids scheduling unnecessary timers.
       if (/[❯›]/.test(stripAnsi(tail).slice(-PROMPT_MARKER_SCAN_CHARS))) {
-        if (!pendingSendTimer && !questionActive()) startStabilityChecks();
+        if (!pendingSendTimer) startStabilityChecks();
         return;
       }
 
@@ -502,6 +549,7 @@ export function PromptInput(props: PromptInputProps) {
     }
     const taskId = props.taskId;
     const agentId = props.agentId;
+    const generation = launchGeneration();
     autoFireAbortController?.abort();
     const controller = new AbortController();
     autoFireAbortController = controller;
@@ -513,7 +561,10 @@ export function PromptInput(props: PromptInputProps) {
     controller.signal.addEventListener('abort', holdCanceledBatch, { once: true });
     void (async () => {
       try {
-        await sendPrompt(taskId, agentId, staged.text, { signal: controller.signal });
+        await sendPrompt(taskId, agentId, staged.text, {
+          signal: controller.signal,
+          stopOnQuestion: true,
+        });
         if (controller.signal.aborted) return;
         await invoke(IPC.MCP_CoordinatorNotificationAck, {
           coordinatorTaskId: taskId,
@@ -524,6 +575,30 @@ export function PromptInput(props: PromptInputProps) {
         setTaskPromptDraftActive(taskId, false);
         logWarn('autofire', 'auto-fire succeeded', { taskId });
       } catch (e) {
+        if (
+          !controller.signal.aborted &&
+          props.stagedNotification?.batchId === staged.batchId &&
+          (e instanceof AgentInputWaitingError || e instanceof AgentInputBusyError)
+        ) {
+          // No body was pasted. Give the same batch another readiness check.
+          startAutoFireInterval();
+          return;
+        }
+        if (e instanceof AgentPromptPastedError) {
+          const stagedText =
+            props.stagedNotification?.batchId === staged.batchId && !text()
+              ? staged.text
+              : undefined;
+          if (!holdInterruptedPromptPaste(taskId, agentId, generation, { stagedText })) return;
+          if (stagedText) setTextSignal(store.tasks[taskId]?.promptDraft ?? '');
+          if (!controller.signal.aborted)
+            showNotification(
+              'Check the pasted update in the terminal and press Enter when ready.',
+              {
+                durationMs: NOTIFICATION_ERROR_MS,
+              },
+            );
+        }
         holdCanceledBatch();
         if (controller.signal.aborted) return;
         logWarn('autofire', 'auto-fire failed', { taskId, err: String(e) });
@@ -535,8 +610,10 @@ export function PromptInput(props: PromptInputProps) {
     })();
   }
   let autoFirePromptMissCount = 0;
+  const isAutoFireBlockedOnQuestion = (tail: string) =>
+    isQuestionBlockingAutoSend(props.agentId, tail) || isAutoTrustSettling(props.agentId);
 
-  createEffect(() => {
+  function startAutoFireInterval() {
     const notification = props.stagedNotification;
 
     if (autoFireInterval !== undefined) {
@@ -577,7 +654,8 @@ export function PromptInput(props: PromptInputProps) {
         autoFireInterval = undefined;
         return;
       }
-      const currentTail = stripAnsi(untrack(() => getAgentOutputTail(props.agentId)));
+      const rawTail = untrack(() => getAgentOutputTail(props.agentId));
+      const currentTail = stripAnsi(rawTail);
       // If the agent produced new output since the last tick it is actively working
       // (e.g. mid-tool-call). Reset the miss counter so a long tool call doesn't
       // accumulate misses and trigger the escalation path prematurely.
@@ -590,8 +668,8 @@ export function PromptInput(props: PromptInputProps) {
         now: Date.now(),
         controlledBy: untrack(() => store.tasks[props.taskId]?.controlledBy),
         allowPromptlessGrace: props.autoSendChildUpdates || props.controlledBy === 'coordinator',
-        questionActive: untrack(() => questionActive()),
-        menuBlocking: isMenuBlockingAutoSend(untrack(() => getAgentOutputTail(props.agentId))),
+        questionActive: untrack(() => isAutoFireBlockedOnQuestion(rawTail)),
+        menuBlocking: isMenuBlockingAutoSend(rawTail),
         promptDraftActive: hasUserPromptDraft(staged),
         terminalInputPending:
           untrack(() => store.tasks[props.taskId]?.terminalInputPending) === true,
@@ -649,7 +727,8 @@ export function PromptInput(props: PromptInputProps) {
       logWarn('autofire', 'firing notification into coordinator PTY', { taskId: props.taskId });
       executeAutoFire(staged);
     }, 1_000);
-  });
+  }
+  createEffect(startAutoFireInterval);
 
   onCleanup(() => {
     if (autoFireInterval !== undefined) {
@@ -674,18 +753,19 @@ export function PromptInput(props: PromptInputProps) {
           staged &&
           !staged.userEdited
         ) {
-          const tail = stripAnsi(untrack(() => getAgentOutputTail(props.agentId)));
+          const tail = untrack(() => getAgentOutputTail(props.agentId));
           const tick = processAutoFireTick({
             staged,
             now: Date.now(),
             controlledBy: cb,
             allowPromptlessGrace: props.autoSendChildUpdates || cb === 'coordinator',
-            questionActive: untrack(() => questionActive()),
+            questionActive: untrack(() => isAutoFireBlockedOnQuestion(tail)),
+            menuBlocking: isMenuBlockingAutoSend(tail),
             promptDraftActive: hasUserPromptDraft(staged),
             terminalInputPending:
               untrack(() => store.tasks[props.taskId]?.terminalInputPending) === true,
             userActivityHoldUntil: untrack(() => store.tasks[props.taskId]?.userActivityHoldUntil),
-            tail,
+            tail: stripAnsi(tail),
             currentMissCount: autoFirePromptMissCount,
           });
           if (tick.outcome === 'fire') {
@@ -717,7 +797,7 @@ export function PromptInput(props: PromptInputProps) {
 
   // When the agent shows a question/dialog, block automation so it does not
   // type into the TUI while leaving the user's current focus alone.
-  const questionActive = () => isAgentAskingQuestion(props.agentId);
+  const questionActive = () => isAgentBlockedOnInput(props.agentId);
   const promptPlaceholder = () => {
     if (suspended()) return 'Resume the agent to send a message…';
     if (questionActive()) return 'Agent is waiting for input in terminal…';
@@ -759,8 +839,10 @@ export function PromptInput(props: PromptInputProps) {
           })
         ) {
           markTaskUserActivity(props.taskId);
-          setTaskTerminalInputPendingFromQuestion(props.taskId);
-          setTaskTerminalInputPending(props.taskId, true);
+          if (!store.tasks[props.taskId]?.terminalInputPending) {
+            setTaskTerminalInputPendingFromQuestion(props.taskId);
+            setTaskTerminalInputPending(props.taskId, true);
+          }
           showNotification('Agent needs input. Answer in the terminal when ready.');
         }
         if (questionJustResolved) {
@@ -817,51 +899,47 @@ export function PromptInput(props: PromptInputProps) {
 
   async function handleSend(mode: 'manual' | 'auto' = 'manual') {
     if (sending() || suspended()) return;
-    if (isLandedTaskState(store.tasks[props.taskId]?.landingState)) return;
-    // Block sends while the agent is showing a question/dialog.
-    // For auto-sends, use a fresh tail-buffer check instead of the reactive
-    // signal — the signal may be stale (updated by throttled analysis) while
-    // the callers (onReady, quiescence timer) already verified with fresh data.
+    const taskId = props.taskId;
+    const agentId = props.agentId;
+    if (isLandedTaskState(store.tasks[taskId]?.landingState) || terminalPasteNeedsReview()) return;
+    // Auto-trust suppresses its dialog in the question state while it handles the selection.
+    if (isAutoTrustSettling(props.agentId)) return;
     if (mode === 'auto') {
       const tail = getAgentOutputTail(props.agentId);
-      if (isScreenBlockingAutoSend(tail)) {
-        return;
-      }
-      if (isQuestionBlockingAutoSend(props.agentId, tail)) {
-        return;
-      }
-      if (isAutoTrustSettling(props.agentId)) {
-        return;
-      }
-    } else {
-      if (questionActive()) return;
-      // Also block manual sends while auto-trust is actively handling a trust
-      // dialog.  With autoTrustFolders enabled, questionActive is suppressed to
-      // false for trust dialogs so the textarea stays enabled — but the user
-      // must not accidentally send text into the dialog before auto-trust
-      // accepts it (the \r from sendPrompt would confirm the TUI selection).
-      if (isAutoTrustSettling(props.agentId)) return;
-    }
-    cleanupAutoSend?.();
-    cleanupAutoSend = undefined;
-
-    const val = text().trim();
-    if (!val) {
-      if (mode === 'auto') return;
-      fireAndForget(IPC.WriteToAgent, { agentId: props.agentId, data: '\r' });
-      setTaskLastInputAt(props.taskId);
-      markTaskUserActivity(props.taskId);
+      if (isScreenBlockingAutoSend(tail) || isQuestionBlockingAutoSend(props.agentId, tail)) return;
+    } else if (questionActive()) {
       return;
     }
-    if (mode === 'manual') markTaskUserActivity(props.taskId);
+    const cleanupAttempt = cleanupAutoSend;
+    if (mode === 'manual') {
+      cleanupAttempt?.();
+      cleanupAutoSend = undefined;
+    }
 
-    sendAbortController?.abort();
-    sendAbortController = new AbortController();
-    const { signal } = sendAbortController;
+    const sentText = text();
+    const val = sentText.trim();
+    if (!val && mode === 'auto') return;
+    if (mode === 'manual') markTaskUserActivity(props.taskId);
+    const initialPromptSnapshot = props.initialPrompt?.trim();
+    const sendGeneration = launchGeneration();
 
     setSending(true);
     try {
-      const initialPromptSnapshot = props.initialPrompt?.trim();
+      if (!val) {
+        const written = await invoke<false | undefined>(IPC.WriteToAgent, {
+          taskId: props.taskId,
+          agentId: props.agentId,
+          data: '\r',
+          stopOnQuestion: true,
+        });
+        if (written === false) throw new Error('Another prompt is being delivered.');
+        setTaskLastInputAt(props.taskId);
+        return;
+      }
+
+      sendAbortController?.abort();
+      sendAbortController = new AbortController();
+      const { signal } = sendAbortController;
       const shouldAckInitialPrompt = shouldAckInitialPromptDelivery({
         coordinatedBy: props.coordinatedBy,
         initialPrompt: initialPromptSnapshot,
@@ -869,9 +947,12 @@ export function PromptInput(props: PromptInputProps) {
       });
       // Snapshot tail before send for verification comparison.
       const preSendTail = getAgentOutputTail(props.agentId);
-      await sendPrompt(props.taskId, props.agentId, val);
+      await sendPrompt(taskId, agentId, val, { stopOnQuestion: true });
+      // Only what the user sends by hand: "remember that…" also saves a note.
+      if (mode === 'manual') void rememberFromPrompt(taskId, val);
 
       if (mode === 'auto') {
+        cleanupAttempt?.();
         // Wait for the prompt to appear in output before marking it delivered.
         const appeared = await pollUntilPromptAppearsInOutput(
           props.agentId,
@@ -898,12 +979,18 @@ export function PromptInput(props: PromptInputProps) {
           // re-runs the effect exactly once.  On giveup we clear it for good so
           // a stray effect re-run can't fire again.  Either way the text stays
           // in the field so the user can send manually.
-          if (outcome === 'retry') {
+          // A relaunch that resumed a conversation (such as going back to the
+          // planning session) is not the one the prompt was queued for; a fresh
+          // fallback launch still is.
+          const resumedElsewhere =
+            launchGeneration() !== sendGeneration &&
+            untrack(() => store.agents[props.agentId]?.resumed) === true;
+          if (outcome === 'retry' && !resumedElsewhere) {
             batch(() => {
               if (initialPromptSnapshot) setInitialPrompt(props.taskId, initialPromptSnapshot);
               setAutoSendRetry((n) => n + 1);
             });
-          } else if (outcome === 'giveup') {
+          } else {
             clearInitialPrompt(props.taskId);
           }
           return;
@@ -917,7 +1004,7 @@ export function PromptInput(props: PromptInputProps) {
       // draft must still be cleared or it reappears when the box reopens.
       setTaskPromptDraftActive(props.taskId, false);
       if (initialPromptSnapshot && val === initialPromptSnapshot) {
-        setAutoSentInitialPrompt(initialPromptSnapshot);
+        setAutoSentInitialPrompt({ text: initialPromptSnapshot, generation: sendGeneration });
       }
       if (shouldAckInitialPrompt) {
         invoke(IPC.MCP_CoordinatedTaskPromptDelivered, { taskId: props.taskId }).catch(() => {});
@@ -942,9 +1029,45 @@ export function PromptInput(props: PromptInputProps) {
         }).catch(() => {});
       }
       props.onSend?.(val);
-      setText('');
+      // The box stays editable while the prompt goes out: whatever was typed
+      // meanwhile is the next message, so only what was sent goes.
+      const current = untrack(text);
+      const left = current.startsWith(sentText)
+        ? current.slice(sentText.length).trimStart()
+        : current;
+      setText(left);
+      setTaskPromptDraftActive(props.taskId, hasUserPromptDraft());
+      // A box shown only for a staged draft or a queued plan goes once it is
+      // sent, back to the terminal-only layout the user chose in Settings,
+      // unless it holds the next message, which would vanish with it. The
+      // reveal ends with the send whatever the setting, so turning the setting
+      // off later hides this box too.
+      if (!left.trim()) {
+        const wasRevealed = store.tasks[props.taskId]?.promptInputRevealed === true;
+        concealTaskPromptInput(props.taskId);
+        if (wasRevealed && !store.showPromptInput && isPanelFocused(props.taskId, 'prompt')) {
+          setTaskFocusedPanel(props.taskId, 'ai-terminal');
+        }
+      }
     } catch (e) {
+      if (mode === 'auto') {
+        if (e instanceof AgentInputWaitingError || e instanceof AgentInputBusyError) return;
+        cleanupAttempt?.();
+      }
       console.error('Failed to send prompt:', e);
+      if (e instanceof AgentPromptPastedError) {
+        if (
+          !holdInterruptedPromptPaste(taskId, agentId, sendGeneration, {
+            initialText: initialPromptSnapshot === val ? val : undefined,
+          })
+        )
+          return;
+        showNotification(
+          'The pasted prompt may still be in the terminal, unsent. Check the text and press Enter there to submit it, or clear the line before retrying here.',
+          { durationMs: NOTIFICATION_ERROR_MS },
+        );
+        return;
+      }
       // The text stays in the field for a retry; without a notice the agent just looks like it ignored the prompt.
       const reason = errMessage(e).replace(
         /^Error invoking remote method '[^']+': (?:Error: )?/,
@@ -960,8 +1083,6 @@ export function PromptInput(props: PromptInputProps) {
     !!props.autoSendChildUpdates &&
     !!props.stagedNotification &&
     !props.stagedNotification.userEdited;
-  // A question waiting in the terminal is answered there, and the staged label owns the same spot.
-  const question = () => (questionActive() || staged() ? '' : (props.needsYou ?? ''));
 
   return (
     <div
@@ -983,7 +1104,7 @@ export function PromptInput(props: PromptInputProps) {
               left: '8px',
               'font-size': '11px',
               color: theme.accent,
-              background: `${theme.accent}22`,
+              background: `color-mix(in srgb, ${theme.accent} 13%, transparent)`,
               padding: '1px 6px',
               'border-radius': 'var(--radius-xs)',
               'pointer-events': 'none',
@@ -993,52 +1114,34 @@ export function PromptInput(props: PromptInputProps) {
             {store.mcpOrchestrationEnabled ? 'Staged for auto-send' : 'Ready for review'}
           </div>
         </Show>
-        <Show when={question()}>
-          <div
-            class="prompt-needs-you"
-            style={{
-              position: 'absolute',
-              top: '4px',
-              right: '36px',
-              display: 'flex',
-              gap: '6px',
-              'align-items': 'baseline',
-              'font-size': sf(14),
-              color: theme.fg,
-              overflow: 'hidden',
-              'white-space': 'nowrap',
-              'pointer-events': 'none',
-              'z-index': '1',
-              'padding-bottom': '3px',
-              'border-bottom': `1px solid color-mix(in srgb, ${theme.warning} 55%, transparent)`,
-            }}
-          >
-            <span
+        {/* Shown with the staged label, in the strip reserved for it, so it never narrows the box. */}
+        <Show when={autoFireCountdownText()}>
+          {(countdown) => (
+            <div
               style={{
-                color: theme.warning,
-                'font-weight': '700',
-                'letter-spacing': '0.06em',
-                'text-transform': 'uppercase',
-                'flex-shrink': '0',
-              }}
-            >
-              Needs you
-            </span>
-            <span
-              style={{
+                position: 'absolute',
+                top: '4px',
+                right: '8px',
+                // Clear of the staged label's longest text, "Staged for auto-send".
+                left: '150px',
+                'text-align': 'right',
                 overflow: 'hidden',
                 'text-overflow': 'ellipsis',
-                'min-width': '0',
-                'font-weight': '600',
+                'white-space': 'nowrap',
+                'font-size': '11px',
+                color: theme.fgSubtle,
+                padding: '1px 0',
+                'pointer-events': 'none',
+                'z-index': '1',
               }}
             >
-              {question()}
-            </span>
-          </div>
+              {countdown()}
+            </div>
+          )}
         </Show>
         <textarea
           class="prompt-textarea"
-          classList={{ 'prompt-textarea--labelled': !!staged() || !!question() }}
+          classList={{ 'prompt-textarea--labelled': !!staged() }}
           ref={(el) => {
             textareaRef = el;
             props.ref?.(el);
@@ -1059,7 +1162,8 @@ export function PromptInput(props: PromptInputProps) {
             setTaskPromptDraftActive(props.taskId, hasUserPromptDraft());
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            // Enter that confirms an IME conversion must not send the prompt.
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
               e.preventDefault();
               handleSend();
             }
@@ -1068,7 +1172,9 @@ export function PromptInput(props: PromptInputProps) {
           style={{
             flex: '1',
             background: theme.bgInput,
-            border: staged() ? `1px solid ${theme.accent}60` : `1px solid ${theme.border}`,
+            border: staged()
+              ? `1px solid color-mix(in srgb, ${theme.accent} 38%, transparent)`
+              : `1px solid ${theme.border}`,
             'border-radius': 'var(--radius-lg)',
             padding: '6px 36px 6px 10px',
             color: theme.fg,
@@ -1082,7 +1188,7 @@ export function PromptInput(props: PromptInputProps) {
         <button
           class="prompt-send-btn"
           type="button"
-          disabled={!text().trim() || questionActive() || suspended()}
+          disabled={!text().trim() || questionActive() || suspended() || terminalPasteNeedsReview()}
           onClick={() => handleSend()}
           style={{
             position: 'absolute',
@@ -1102,7 +1208,9 @@ export function PromptInput(props: PromptInputProps) {
             transition:
               'background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)',
           }}
-          title="Send prompt"
+          title={
+            terminalPasteNeedsReview() ? 'Submit or clear the draft in the terminal' : 'Send prompt'
+          }
         >
           <ArrowUpIcon size={14} />
         </button>
@@ -1129,18 +1237,6 @@ export function PromptInput(props: PromptInputProps) {
           </div>
         </Show>
       </div>
-      <Show when={autoFireCountdownText() !== null}>
-        <div
-          style={{
-            'font-size': '11px',
-            color: theme.fgSubtle,
-            padding: '2px 4px',
-            'margin-top': '2px',
-          }}
-        >
-          {autoFireCountdownText()}
-        </div>
-      </Show>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import type { CanvasDraft } from '../components/TaskCanvasEditor';
+import { isMarkdownPath } from '../lib/canvas-tabs';
 
 const draftKey = (root: string, path: string): string =>
   `document-markdown-draft:${JSON.stringify([root, path])}`;
@@ -23,7 +24,22 @@ export function writeMarkdownDraft(root: string, path: string, draft: CanvasDraf
   else localStorage.removeItem(key);
 }
 
-let saveEditor: (() => Promise<boolean>) | undefined;
+// The document just created, until its workspace shows it: one at a time.
+let created: string | null = null;
+
+/** Has a Markdown document just created open in the editor, ready for typing. */
+export function editOnOpen(root: string, path: string): void {
+  created = isMarkdownPath(path) ? draftKey(root, path) : null;
+}
+
+/** True once, for the document `editOnOpen` named. */
+export function takeEditOnOpen(root: string, path: string): boolean {
+  if (created !== draftKey(root, path)) return false;
+  created = null;
+  return true;
+}
+
+let editor: { save: () => Promise<boolean>; dirty: () => boolean } | undefined;
 
 // Writes outlive their editor. Reopening the same file waits until recovery state is reconciled.
 const pendingWrites = new Map<string, Promise<boolean>>();
@@ -47,23 +63,31 @@ export function trackMarkdownWrite(
 }
 
 /** Flush before actions that read or replace the canonical document. */
-export function registerMarkdownEditor(save: () => Promise<boolean>): () => void {
-  saveEditor = save;
+export function registerMarkdownEditor(
+  save: () => Promise<boolean>,
+  dirty = () => true,
+): () => void {
+  const registered = { save, dirty };
+  editor = registered;
   return () => {
-    if (saveEditor === save) saveEditor = undefined;
+    if (editor === registered) editor = undefined;
   };
 }
 
+export function markdownEditorDirty(): boolean {
+  return editor?.dirty() ?? false;
+}
+
 export async function flushMarkdownEditor(): Promise<boolean> {
-  return saveEditor ? saveEditor() : true;
+  return editor ? editor.save() : true;
 }
 
 /** Preserve synchronous navigation when no editor is mounted. */
 export function afterSavingMarkdown(action: () => void): void {
-  const save = saveEditor;
+  const save = editor?.save;
   if (!save) action();
   else
     void save().then((ok) => {
-      if (ok && saveEditor === save) action();
+      if (ok && editor?.save === save) action();
     });
 }

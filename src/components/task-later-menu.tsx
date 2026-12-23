@@ -1,3 +1,4 @@
+import { untrack } from 'solid-js';
 import { hoursUntilTomorrowMorning } from '../lib/date';
 import {
   bringTaskToFront,
@@ -7,6 +8,7 @@ import {
   snoozeTask,
   snoozeTaskUntilCi,
 } from '../store/background-tasks';
+import { snoozeUntilTaskTargets } from '../store/snooze-until-task';
 import { collapseTask } from '../store/tasks';
 import type { Task } from '../store/types';
 import type { MenuAction, MoreMenuItem } from './chat/MoreMenu';
@@ -14,11 +16,13 @@ import {
   ActivityIcon,
   CheckIcon,
   ClockIcon,
+  GitMergeIcon,
   MinusIcon,
   PlayIcon,
   StopIcon,
   UndoIcon,
 } from './icons';
+import { openSnoozeUntilTask } from './SnoozeUntilTaskDialog';
 
 function presetLabel(hours: number): string {
   if (hours < 1) return `${hours * 60} minutes`;
@@ -52,6 +56,28 @@ function canStopAgents(task: Task): boolean {
   return !task.coordinatorMode && !task.delegationParent && !task.coordinatedBy;
 }
 
+/** Snoozes that keep agents running: until new activity, for a while, or until a task is done. */
+function keepRunningChoices(taskId: string, backgrounded: boolean): MenuAction[] {
+  const untilActivity = {
+    label: 'Until new activity',
+    icon: <ActivityIcon size={14} />,
+    run: () => sendTaskToBack(taskId),
+  };
+  // Read once: tracking every task's PR and git state would rebuild the open menu
+  // under the pointer on each poll. The picker lists the current tasks.
+  const canWait = untrack(() => snoozeUntilTaskTargets(taskId)).length > 0;
+  const untilTaskDone = {
+    label: 'Until a task is done…',
+    icon: <GitMergeIcon size={14} />,
+    title: canWait
+      ? 'Returns when the task you pick is merged, closed or minimized.'
+      : 'No other open task to wait for.',
+    disabled: !canWait,
+    run: () => openSnoozeUntilTask(taskId),
+  };
+  return [...(backgrounded ? [] : [untilActivity]), untilTaskDone, ...snoozeChoices(taskId, true)];
+}
+
 const minimizeIcon = () => <MinusIcon size={14} />;
 
 /** Ways to set a task aside for later: snoozes, restoring a snoozed task, and minimizing. */
@@ -59,11 +85,15 @@ export function laterMenuItems(task: Task): MoreMenuItem[] {
   const backgrounded = isTaskBackgrounded(task.id);
   const stoppable = canStopAgents(task);
   return [
-    {
-      label: backgrounded ? 'Restore to front' : 'Snooze until new activity',
-      icon: backgrounded ? <UndoIcon size={14} /> : <ActivityIcon size={14} />,
-      run: () => (backgrounded ? bringTaskToFront(task.id) : sendTaskToBack(task.id)),
-    },
+    ...(backgrounded
+      ? [
+          {
+            label: 'Restore to front',
+            icon: <UndoIcon size={14} />,
+            run: () => bringTaskToFront(task.id),
+          },
+        ]
+      : []),
     ...(canSnoozeTaskUntilCi(task.id)
       ? [
           {
@@ -77,7 +107,7 @@ export function laterMenuItems(task: Task): MoreMenuItem[] {
     {
       label: 'Snooze · keep running',
       icon: <PlayIcon size={14} />,
-      children: snoozeChoices(task.id, true),
+      children: keepRunningChoices(task.id, backgrounded),
     },
     {
       label: 'Snooze · stop agents',

@@ -1,19 +1,20 @@
-import { existsSync, readdirSync } from 'fs';
+import { existsSync, readdirSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { gitCalls, statusOut, mockStart, mockBaseSha, mockShoot, mockServe, mockPorts } = vi.hoisted(
-  () => ({
+const { gitCalls, statusOut, tempRoot, mockStart, mockBaseSha, mockShoot, mockServe, mockPorts } =
+  vi.hoisted(() => ({
     gitCalls: [] as string[][],
     /** What each `git status` answers, in order; then nothing changed. */
     statusOut: [] as string[],
+    /** Set by the `os` mock, so cleanup can never reach the real temp folder. */
+    tempRoot: { path: undefined as string | undefined },
     mockPorts: vi.fn(),
     mockStart: vi.fn(),
     mockBaseSha: vi.fn(),
     mockShoot: vi.fn(),
     mockServe: vi.fn(),
-  }),
-);
+  }));
 
 vi.mock('child_process', () => ({
   execFile: (
@@ -33,9 +34,14 @@ vi.mock('os', async (importOriginal) => {
   const { mkdtempSync } = await import('fs');
   const { join } = await import('path');
   const root = mkdtempSync(join(os.tmpdir(), 'pc-screens-test-'));
+  tempRoot.path = root;
   return { ...os, tmpdir: () => root };
 });
 vi.mock('./git.js', () => ({ getDiffBaseSha: mockBaseSha }));
+vi.mock('./sandboxed-worktrees.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./sandboxed-worktrees.js')>()),
+  sandboxedWorktreeOf: (dir: string) => (dir.startsWith('/docker') ? '/docker' : null),
+}));
 vi.mock('./task-screens-run.js', () => ({ startCapture: mockStart, killAllCaptures: vi.fn() }));
 vi.mock('./task-screens-serve.js', () => ({
   freePorts: mockPorts,
@@ -86,7 +92,20 @@ beforeEach(() => {
   mockPorts.mockReset().mockResolvedValue([8101, 8102]);
 });
 
+afterAll(() => {
+  if (tempRoot.path) rmSync(tempRoot.path, { recursive: true, force: true });
+});
+
 describe('captureTaskScreens', () => {
+  it('refuses a Docker task without running anything in its folder', async () => {
+    answerWith({ screens: [login] });
+    await expect(captureTaskScreens({ ...args, worktreePath: '/docker/wt' })).rejects.toThrow(
+      /not captured for a Docker task/,
+    );
+    expect(mockStart).not.toHaveBeenCalled();
+    expect(gitCalls).toEqual([]);
+  });
+
   it('serves both versions with the run’s environment, photographs them, then stops the servers', async () => {
     const capture = answerWith({ shots: [login] });
     const result = await captureTaskScreens(args);

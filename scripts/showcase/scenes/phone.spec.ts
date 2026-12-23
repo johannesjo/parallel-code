@@ -28,7 +28,7 @@ test('phone: every task and what needs you, from your phone', async () => {
         }) as Promise<RemoteServer>,
       PORT,
     );
-    // Opening Connect Phone adopts the running server, which starts the task
+    // Opening Connect phone adopts the running server, which starts the task
     // status sync; without it the phone shows every task as idle.
     await page.getByRole('button', { name: 'Connect phone' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
@@ -51,7 +51,11 @@ test('phone: every task and what needs you, from your phone', async () => {
     await phone.getByRole('button', { name: 'Continue viewing only' }).click();
     await expect(phone.getByText('Your tasks')).toBeVisible();
     // The committed task turns ready on the second git poll, about 30 s in.
-    await expect(phone.getByText('Ready to review')).toBeVisible({ timeout: 45_000 });
+    await expect(
+      phone.getByRole('region', { name: 'Stopped' }).getByText('Ready', { exact: true }),
+    ).toBeVisible({
+      timeout: 45_000,
+    });
     await phone.waitForTimeout(1000);
     await phone.screenshot({ path: OUTPUT });
   } finally {

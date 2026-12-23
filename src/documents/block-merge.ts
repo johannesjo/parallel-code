@@ -1,7 +1,9 @@
 import {
+  diffSequence,
   normalizeSource,
   renderDocumentBlocks,
   type BlockChange,
+  type BlockRange,
   type DocumentBlock,
 } from './markdown-blocks';
 
@@ -56,6 +58,53 @@ export function blockHunks(diff: { base: BlockChange[]; candidate: BlockChange[]
   return hunks;
 }
 
+// Only plain text from the sanitized renderer can enter the inline marks. Rich
+// Markdown keeps its links, code, emphasis and other markup in the block diff.
+const PLAIN_PROSE = /^<(p|h[1-6])>([^<>]*)<\/\1>$/;
+const WORDS = /&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);|[\p{L}\p{M}\p{N}]+|\s+|./giu;
+
+/** Render small, one-to-one prose edits with their shared words shown just once. */
+export function wordChangeBlocks(
+  base: readonly DocumentBlock[],
+  candidate: readonly DocumentBlock[],
+  hunks: readonly BlockHunk[],
+): Map<number, DocumentBlock> {
+  const marked = new Map<number, DocumentBlock>();
+  for (const hunk of hunks) {
+    if (hunk.baseEnd - hunk.baseStart !== 1 || hunk.candEnd - hunk.candStart !== 1) continue;
+    const original = base[hunk.baseStart];
+    const next = candidate[hunk.candStart];
+    if (original.type !== next.type || (next.type !== 'paragraph' && next.type !== 'heading'))
+      continue;
+    const before = PLAIN_PROSE.exec(original.html.trim());
+    const after = PLAIN_PROSE.exec(next.html.trim());
+    if (!before || !after || before[1] !== after[1]) continue;
+    const a = before[2].match(WORDS) ?? [];
+    const b = after[2].match(WORDS) ?? [];
+    // Bound the quadratic alignment; long passages retain the block-level diff.
+    if (a.length * b.length > 40_000) continue;
+    const diff = diffSequence(a, b);
+    if (!b.some((word, i) => diff.candidate[i] === 'same' && /[\p{L}\p{N}]/u.test(word))) continue;
+    const edits = blockHunks(diff);
+    if (!edits.length) continue;
+    let html = '';
+    let cursor = 0;
+    for (const edit of edits) {
+      html += b.slice(cursor, edit.candStart).join('');
+      const removed = a.slice(edit.baseStart, edit.baseEnd).join('');
+      const added = b.slice(edit.candStart, edit.candEnd).join('');
+      if (removed) html += `<del class="docws-word-del">${removed}</del>`;
+      if (added) html += `<ins class="docws-word-ins">${added}</ins>`;
+      cursor = edit.candEnd;
+    }
+    marked.set(hunk.candStart, {
+      ...next,
+      html: `<${after[1]}>${html}${b.slice(cursor).join('')}</${after[1]}>`,
+    });
+  }
+  return marked;
+}
+
 /**
  * The candidate's blocks with the base blocks it drops or rewrites kept in
  * place, marked `removed`: one document read as tracked changes.
@@ -66,17 +115,21 @@ export function trackedBlocks(
   diff: { base: BlockChange[]; candidate: BlockChange[] },
 ): { blocks: DocumentBlock[]; changes: BlockChange[] } {
   const hunks = blockHunks(diff);
+  const words = wordChangeBlocks(base, candidate, hunks);
   const blocks: DocumentBlock[] = [];
   const changes: BlockChange[] = [];
   for (let j = 0; j <= candidate.length; j++) {
-    for (const hunk of hunks.filter((h) => h.candStart === j)) {
-      for (const block of base.slice(hunk.baseStart, hunk.baseEnd)) {
-        blocks.push(block);
-        changes.push('removed');
+    const marked = words.get(j);
+    if (!marked) {
+      for (const hunk of hunks.filter((h) => h.candStart === j)) {
+        for (const block of base.slice(hunk.baseStart, hunk.baseEnd)) {
+          blocks.push(block);
+          changes.push('removed');
+        }
       }
     }
     if (j < candidate.length) {
-      blocks.push(candidate[j]);
+      blocks.push(marked ?? candidate[j]);
       changes.push(diff.candidate[j]);
     }
   }
@@ -89,6 +142,24 @@ export function hunkKind(hunk: BlockHunk): HunkKind {
   if (hunk.baseStart === hunk.baseEnd) return 'insertion';
   if (hunk.candStart === hunk.candEnd) return 'deletion';
   return 'rewrite';
+}
+
+export type HunkScope = 'inside' | 'outside' | 'crossing';
+
+/**
+ * Where a change sits against the passage a run was scoped to, given as the
+ * inclusive range of base blocks it covers. A change that rewrites selected
+ * and unselected blocks together is `crossing`: it cannot be kept or left out
+ * without taking the other part along. A block added at either edge of the
+ * passage counts as inside, because agents extend the passage they rewrite.
+ */
+export function hunkScope(hunk: BlockHunk, range: BlockRange): HunkScope {
+  if (hunk.baseStart === hunk.baseEnd)
+    return hunk.baseStart >= range.start && hunk.baseStart <= range.end + 1 ? 'inside' : 'outside';
+  const selected =
+    Math.min(hunk.baseEnd - 1, range.end) - Math.max(hunk.baseStart, range.start) + 1;
+  if (selected <= 0) return 'outside';
+  return selected === hunk.baseEnd - hunk.baseStart ? 'inside' : 'crossing';
 }
 
 /** Enough of a passage to recognise it, on one line. */

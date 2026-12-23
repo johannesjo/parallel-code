@@ -13,7 +13,7 @@ function fence(source: string): string {
   return '`'.repeat(longest + 1);
 }
 
-function cardMarkdown(card: TourCard, heading: string): string {
+function cardMarkdown(card: TourCard, heading: string, openNotes: boolean): string {
   const label = `${WARNED.has(card.tone) ? '⚠ ' : ''}${card.label}`;
   const parts = [`${heading} ${card.title}`, `**${label}**`];
   if (card.body) parts.push(card.body);
@@ -25,7 +25,9 @@ function cardMarkdown(card: TourCard, heading: string): string {
   }
   if (card.comparison)
     parts.push(card.comparison.map((side) => `- **${side.label}:** ${side.text}`).join('\n'));
-  if (card.notes) parts.push(`<details><summary>Notes</summary>\n\n${card.notes}\n\n</details>`);
+  if (card.notes && openNotes) parts.push(`**Notes**\n\n${card.notes}`);
+  else if (card.notes)
+    parts.push(`<details><summary>Notes</summary>\n\n${card.notes}\n\n</details>`);
   if (card.source) parts.push(`> Source: “${card.source}”`);
   if (card.whyItMatters) parts.push(`> **Why this matters:** ${card.whyItMatters}`);
   if (card.refs.length) parts.push(`Refs: ${card.refs.map(refText).join(', ')}`);
@@ -42,17 +44,20 @@ export function tourMarkdown(input: {
   threads: TourBranch[];
   /** Sections the tour left out, listed after the last card. */
   omitted?: string[];
+  /** Notes as plain text, for a page that renders each block alone and so cannot fold them. */
+  openNotes?: boolean;
 }): string {
+  const openNotes = input.openNotes === true;
   const sections = input.cards.map((card, index) => {
     const answers = input.threads
       .filter((thread) => thread.fromIndex === index)
       .map((thread) =>
         [
           `### ↳ ${thread.question}`,
-          ...thread.cards.map((answer) => cardMarkdown(answer, '####')),
+          ...thread.cards.map((answer) => cardMarkdown(answer, '####', openNotes)),
         ].join('\n\n'),
       );
-    return [cardMarkdown(card, `## ${index + 1}.`), ...answers].join('\n\n');
+    return [cardMarkdown(card, `## ${index + 1}.`, openNotes), ...answers].join('\n\n');
   });
   const omitted = input.omitted?.length ? `\n\n_Not covered: ${input.omitted.join(', ')}_` : '';
   return `# ${input.title}\n\n${sections.join('\n\n---\n\n')}${omitted}\n`;

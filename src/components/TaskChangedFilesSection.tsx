@@ -8,6 +8,7 @@ import {
 } from '../store/store';
 import { isTaskWorking } from '../store/taskStatus';
 import { ChangedFilesList } from './ChangedFilesList';
+import { ExtraFolderChanges } from './ExtraFolderChanges';
 import { CommitTreeOverlay } from './CommitTreeOverlay';
 import {
   CommitNavBar,
@@ -34,6 +35,8 @@ interface TaskChangedFilesSectionProps {
   tourDisabled?: boolean;
   task: Task;
   isActive: boolean;
+  /** Whether the panel is in sight; the list reads git only then. */
+  isShown: boolean;
   commitList: CommitInfo[];
   selectedCommit: CommitSelection;
   onCommitNavigate: (selection: CommitSelection) => void;
@@ -111,28 +114,19 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
       onPointerDown={focusChangedFilesPanel}
     >
       <div class="task-pane-heading" style={{ 'font-size': sf(11) }}>
-        <span
-          title={headingLabel()}
-          style={{
-            flex: '1',
-            'min-width': '0',
-            overflow: 'hidden',
-            'white-space': 'nowrap',
-            'text-overflow': 'ellipsis',
-          }}
-        >
-          {headingLabel()}
-        </span>
-        <Show when={fileCount() > 0}>
-          <span style={{ display: 'flex', gap: '6px', 'flex-shrink': '0' }}>
-            <span title={`${totals().added} added lines`} style={{ color: theme.success }}>
-              +{totals().added}
+        <div class="changed-files-summary">
+          <span title={headingLabel()}>{headingLabel()}</span>
+          <Show when={fileCount() > 0}>
+            <span style={{ display: 'flex', gap: '6px' }}>
+              <span title={`${totals().added} added lines`} style={{ color: theme.success }}>
+                +{totals().added}
+              </span>
+              <span title={`${totals().removed} removed lines`} style={{ color: theme.error }}>
+                -{totals().removed}
+              </span>
             </span>
-            <span title={`${totals().removed} removed lines`} style={{ color: theme.error }}>
-              -{totals().removed}
-            </span>
-          </span>
-        </Show>
+          </Show>
+        </div>
         <Show when={hasCommitNav()}>
           <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-shrink': '0' }}>
             <Show when={canShowTree()}>
@@ -208,10 +202,14 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
       >
         <ChangedFilesList
           worktreePath={props.task.worktreePath}
+          taskId={props.task.id}
           projectRoot={getProject(props.task.projectId)?.path}
           branchName={props.task.branchName}
           baseBranch={diffBaseBranch()}
+          // Commits are listed oldest first.
+          headCommit={props.commitList[props.commitList.length - 1]?.hash}
           isActive={props.isActive}
+          hidden={!props.isShown}
           panelFocused={isPanelFocused(props.task.id, 'changed-files')}
           coverageReportPath={coverageReportPath()}
           selectedCommit={props.selectedCommit}
@@ -230,6 +228,9 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
           ref={(el) => (changedFilesRef = el)}
         />
       </div>
+      <Show when={props.task.extraFolders?.length ? props.task.extraFolders : undefined}>
+        {(folders) => <ExtraFolderChanges folders={folders()} isActive={props.isActive} />}
+      </Show>
       <Show when={props.tour}>
         {(tour) => (
           <div ref={tourAnchor} style={{ 'flex-shrink': '0' }}>

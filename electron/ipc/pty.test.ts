@@ -16,12 +16,18 @@ const { mockExecFileSync, mockExecFile, mockChildProcessSpawn, mockPtySpawn, moc
     });
 
     const mockExecFile = vi.fn();
+    // Answers like a command that printed nothing; tests script other replies.
+    mockExecFile.mockImplementation((...args: unknown[]) => {
+      const callback = args[args.length - 1];
+      if (typeof callback === 'function') callback(null, '', '');
+    });
     const mockChildProcessSpawn = vi.fn(() => ({
       stdout: { on: vi.fn() },
       stderr: { on: vi.fn() },
       on: vi.fn(),
     }));
 
+    let nextPid = 1000;
     const mockPtySpawn = vi.fn(
       (_command: string, _args: string[], options: { cols: number; rows: number }) => {
         let onDataHandler: ((data: string) => void) | undefined;
@@ -30,6 +36,7 @@ const { mockExecFileSync, mockExecFile, mockChildProcessSpawn, mockPtySpawn, moc
         >();
 
         const proc = {
+          pid: nextPid++,
           cols: options.cols,
           rows: options.rows,
           write: vi.fn(),
@@ -106,6 +113,7 @@ import {
   killAgent,
   killAllAgents,
   listRunningAgentIds,
+  listBusyShellIds,
   onPtyEvent,
   projectImageTag,
   resizeAgent,
@@ -120,9 +128,13 @@ import {
   validateCommand,
   writeToAgent,
   writeAgentPrompt,
+  writeDocumentPrompt,
   getAgentInputBlocker,
 } from './pty.js';
+import { startAgentHookServer } from '../agent-hooks/server.js';
 import { setProjectAgentEnv } from './project-env.js';
+import { taskCpuLimit } from '../task-cpu/controller.js';
+import { forgetSandboxedWorktree, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
 let tempPaths: string[] = [];
 let agentCounter = 0;
@@ -364,6 +376,29 @@ describe('spawnAgent project env', () => {
   });
 });
 
+describe('spawnAgent task CPU limit', () => {
+  it('uses the native launcher and releases the PTY process on exit', async () => {
+    const release = vi.fn();
+    const track = vi.spyOn(taskCpuLimit, 'track').mockReturnValue(release);
+    const launch = { command: '/cpu-wrapper', args: ['claude', '--print', 'hello'] };
+    vi.spyOn(taskCpuLimit, 'command').mockReturnValue(launch);
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ dockerMode: false }));
+    expect(getLastSpawnCall()).toMatchObject(launch);
+    const proc = mockPtySpawn.mock.results[0].value as ReturnType<typeof mockPtySpawn>;
+    expect(track).toHaveBeenCalledExactlyOnceWith(proc.pid);
+    proc.emitExit({ exitCode: 0, signal: undefined });
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the Docker CLI outside the native task budget', async () => {
+    const wrap = vi.spyOn(taskCpuLimit, 'command');
+    const track = vi.spyOn(taskCpuLimit, 'track');
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ dockerMode: true }));
+    expect(wrap).not.toHaveBeenCalled();
+    expect(track).not.toHaveBeenCalled();
+  });
+});
+
 describe('spawnAgent docker mode', () => {
   it('uses --network host (not --add-host, which is incompatible with host networking on Linux)', async () => {
     await spawnAgent(createMockNotify(), buildSpawnArgs({ cwd: '/workspace/project' }));
@@ -485,21 +520,30 @@ describe('spawnAgent docker mode', () => {
     expect(logged).not.toContain('split-secret');
   });
 
-  it('redacts shell command strings in spawn debug logs', async () => {
-    await spawnAgent(
-      createMockNotify(),
-      buildSpawnArgs({
-        command: '/bin/sh',
-        args: ['-c', 'codex exec "prompt containing private context"'],
-        dockerMode: false,
-      }),
-    );
+  it.each([false, true])(
+    'redacts shell commands in spawn logs with a CPU wrapper: %s',
+    async (wrapped) => {
+      if (wrapped) {
+        vi.spyOn(taskCpuLimit, 'command').mockImplementation((command, args) => ({
+          command: '/app/mac-helper',
+          args: ['exec', '/temporary-gate', command, ...args],
+        }));
+      }
+      await spawnAgent(
+        createMockNotify(),
+        buildSpawnArgs({
+          command: '/bin/sh',
+          args: ['-c', 'codex exec "prompt containing private context"'],
+          dockerMode: false,
+        }),
+      );
 
-    const ctx = getSpawnCommandLogCtx();
+      const ctx = getSpawnCommandLogCtx();
 
-    expect(ctx.command).toBe('/bin/sh');
-    expect(ctx.args).toEqual(['-c', '<redacted>']);
-  });
+      expect(ctx.command).toBe('/bin/sh');
+      expect(ctx.args).toEqual(['-c', '<redacted>']);
+    },
+  );
 
   it('redacts a setup script run inside Docker, whose -e is not a docker flag', async () => {
     await spawnAgent(
@@ -840,24 +884,74 @@ describe('spawnAgent docker mode', () => {
   });
 
   describe('dockerMountWorktreeParent', () => {
-    it('mounts parent directory when dockerMountWorktreeParent is true', async () => {
-      await spawnAgent(
-        createMockNotify(),
-        buildSpawnArgs({
-          cwd: '/Users/alice/git/my-repo/.worktrees/task/coordinator-abc',
-          dockerMountWorktreeParent: true,
-        }),
+    /** A repository with a linked worktree at `.worktrees/task/<name>`, as git makes one. */
+    function linkedWorktree(name: string): { repo: string; worktree: string; gitDir: string } {
+      const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pty-gitdir-')));
+      const worktree = path.join(repo, '.worktrees', 'task', name);
+      const gitDir = path.join(repo, '.git', 'worktrees', name);
+      fs.mkdirSync(path.join(repo, '.git', 'objects'), { recursive: true });
+      fs.mkdirSync(path.join(repo, '.git', 'refs'), { recursive: true });
+      // Every repository has one; without it the mounts can't tell whether the disk ignores case.
+      fs.writeFileSync(
+        path.join(repo, '.git', 'config'),
+        '[core]\n\trepositoryformatversion = 0\n',
       );
+      fs.mkdirSync(gitDir, { recursive: true });
+      fs.mkdirSync(worktree, { recursive: true });
+      fs.writeFileSync(path.join(gitDir, 'commondir'), '../..\n');
+      fs.writeFileSync(path.join(gitDir, 'gitdir'), `${path.join(worktree, '.git')}\n`);
+      // What `git worktree add --relative-paths` writes.
+      fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ../../../.git/worktrees/${name}\n`);
+      return { repo, worktree, gitDir };
+    }
 
-      const volumeFlags = getFlagValues(getLastSpawnCall().args, '-v');
-      // Parent directory should be mounted
-      expect(volumeFlags).toContain(
-        '/Users/alice/git/my-repo/.worktrees/task:/Users/alice/git/my-repo/.worktrees/task',
-      );
-      // Coordinator worktree itself still mounted
-      expect(volumeFlags).toContain(
-        '/Users/alice/git/my-repo/.worktrees/task/coordinator-abc:/Users/alice/git/my-repo/.worktrees/task/coordinator-abc',
-      );
+    it('shows sibling worktrees read-only and keeps the .git file read-only', async () => {
+      const { repo, worktree } = linkedWorktree('coordinator-abc');
+      try {
+        await spawnAgent(
+          createMockNotify(),
+          buildSpawnArgs({ cwd: worktree, dockerMountWorktreeParent: true }),
+        );
+
+        const volumeFlags = getFlagValues(getLastSpawnCall().args, '-v');
+        const parent = path.dirname(worktree);
+        expect(volumeFlags).toContain(`${parent}:${parent}:ro`);
+        // The worktree itself is still writable, all but its .git file.
+        expect(volumeFlags).toContain(`${worktree}:${worktree}`);
+        const pointer = path.join(worktree, '.git');
+        expect(volumeFlags).toContain(`${pointer}:${pointer}:ro`);
+        expect(sandboxedWorktreeOf(worktree)).toBe(worktree);
+      } finally {
+        forgetSandboxedWorktree(worktree);
+        fs.rmSync(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('lets git in the container commit without making the repository config writable', async () => {
+      const { repo, worktree, gitDir } = linkedWorktree('child');
+      try {
+        await spawnAgent(
+          createMockNotify(),
+          buildSpawnArgs({ cwd: worktree, dockerMountWorktreeParent: true }),
+        );
+
+        const volumeFlags = getFlagValues(getLastSpawnCall().args, '-v');
+        const mainGitDir = path.join(repo, '.git');
+        expect(volumeFlags).toContain(`${mainGitDir}:${mainGitDir}:ro`);
+        for (const dir of ['objects', 'refs', 'logs']) {
+          const p = path.join(mainGitDir, dir);
+          expect(volumeFlags).toContain(`${p}:${p}`);
+        }
+        expect(volumeFlags).toContain(`${gitDir}:${gitDir}`);
+        for (const file of ['commondir', 'gitdir', 'config.worktree']) {
+          const p = path.join(gitDir, file);
+          expect(volumeFlags).toContain(`${p}:${p}:ro`);
+        }
+        expect(fs.readFileSync(path.join(gitDir, 'config.worktree'), 'utf8')).toBe('');
+      } finally {
+        forgetSandboxedWorktree(worktree);
+        fs.rmSync(repo, { recursive: true, force: true });
+      }
     });
 
     it('mounts dockerReadOnlyMounts read-only', async () => {
@@ -1006,6 +1100,142 @@ describe('PTY hook launch ownership', () => {
     expect(probe).not.toHaveBeenCalled();
   });
 
+  it('leaves out an extra folder that is gone, which would stop Copilot from starting', async () => {
+    const kept = makeTempHome([]);
+    const args = ['--add-dir', '/no/such/folder', '--add-dir', kept];
+    await spawnAgent(
+      createMockNotify(),
+      buildSpawnArgs({
+        agentId: 'agent-copilot-dirs',
+        command: 'copilot',
+        args,
+        dockerMode: false,
+      }),
+    );
+    expect(lastSpawn().args).toEqual(['--add-dir', kept]);
+  });
+
+  it('reads arbitrary program status only from a launch without hooks', async () => {
+    const blocked = '\x1b]7501;state=blocked:kind=permission\x07';
+    hookCodex(() => Promise.resolve([]));
+    await spawnAgent(createMockNotify(), codexSpawnArgs('agent-osc-plain', []));
+    const plain = mockPtySpawn.mock.results.slice(-1)[0]?.value as ReturnType<typeof mockPtySpawn>;
+    plain.emitData(blocked);
+    await vi.waitFor(() =>
+      expect(getAgentActivityEvidence('agent-osc-plain')).toMatchObject({
+        activity: 'waiting',
+        prompt: 'permission',
+      }),
+    );
+
+    hookCodex(() => Promise.resolve(['-c', 'hooks.Stop=[]']));
+    await spawnAgent(createMockNotify(), codexSpawnArgs('agent-osc-hooked', []));
+    const hooked = mockPtySpawn.mock.results.slice(-1)[0]?.value as ReturnType<typeof mockPtySpawn>;
+    hooked.emitData(`${blocked}\x1b]7501;?\x07`);
+    // Same parser queue: once this later write lands, the report was seen and ignored.
+    hooked.emitData('\x1b[6n');
+    await vi.waitFor(() => expect(hooked.write).toHaveBeenCalled());
+    expect(hooked.write).toHaveBeenCalledWith('\x1b]7501;?\x1b\\');
+    expect(getAgentActivityEvidence('agent-osc-hooked')?.activity).not.toBe('waiting');
+  });
+
+  it('waits for a visible Codex approval while hooks also report automatic reviews', async () => {
+    const agentId = 'codex-auto-review';
+    const dir = makeTempHome([]);
+    const server = await startAgentHookServer({ dir, onEvent: observeAgentHook });
+    try {
+      hookCodex(() => Promise.resolve(['-c', 'hooks.Stop=[]']));
+      await spawnAgent(createMockNotify(), codexSpawnArgs(agentId, []));
+      const proc = mockPtySpawn.mock.results.slice(-1)[0]?.value as ReturnType<typeof mockPtySpawn>;
+      const activity = () => getAgentActivityEvidence(agentId)?.activity;
+      const hook = async (
+        event: string,
+        tool = 'Bash',
+        command = 'npm test',
+        subagentId?: string,
+      ) => {
+        const token = fs
+          .readFileSync(path.join(dir, 'endpoint.env'), 'utf8')
+          .match(/TOKEN=(.+)/)?.[1];
+        const res = await fetch(`http://127.0.0.1:${server.port}/hook/codex`, {
+          method: 'POST',
+          headers: {
+            'x-parallel-code-hook-token': token ?? '',
+            'x-parallel-code-agent-id': agentId,
+            'x-parallel-code-task-id': 'task-1',
+            'x-parallel-code-launch-id': getAgentActivityEvidence(agentId)?.launchId ?? '',
+          },
+          body: JSON.stringify({
+            hook_event_name: event,
+            agent_id: subagentId,
+            tool_name: tool,
+            tool_input: { command },
+          }),
+        });
+        expect(res.status).toBe(204);
+      };
+      const writeTerminal = async (data: string) => {
+        proc.write.mockClear();
+        proc.emitData(data + '\x1b[6n');
+        await vi.waitFor(() => expect(proc.write).toHaveBeenCalled());
+      };
+
+      const report = (status: string) => writeTerminal(`\x1b]7501;app=codex:state=${status}\x07`);
+
+      await hook('UserPromptSubmit');
+      await hook('PermissionRequest'); // Legacy Codex has only the hook to signal an approval.
+      expect(activity()).toBe('waiting');
+      await report('working');
+      await hook('PermissionRequest');
+      expect(activity()).toBe('working');
+      await hook('PostToolUse');
+      expect(activity()).toBe('working');
+
+      await hook('PermissionRequest');
+      await hook('PermissionRequest', 'Bash', 'npm run lint');
+      await report('blocked:kind=permission');
+      expect(getAgentActivityEvidence(agentId)).toMatchObject({
+        activity: 'waiting',
+        prompt: 'permission',
+        detail: undefined,
+      });
+      // Only a description supplied by the dialog itself identifies what needs approval.
+      await report(
+        'blocked:kind=permission:msg=' + Buffer.from('Allow npm test?').toString('base64'),
+      );
+      await hook('PermissionRequest', 'Bash', 'npm run build');
+      await hook('PostToolUse'); // A parallel tool finishes while the dialog is open.
+      expect(getAgentActivityEvidence(agentId)).toMatchObject({
+        activity: 'waiting',
+        detail: 'Allow npm test?',
+      });
+      await report('working');
+      expect(activity()).toBe('working');
+
+      await report('blocked:kind=permission');
+      await writeTerminal('\x1bc'); // A terminal reset clears the dialog and its status record.
+      expect(activity()).toBe('working');
+
+      await hook('PreToolUse', 'request_user_input');
+      await hook('PermissionRequest');
+      expect(getAgentActivityEvidence(agentId)).toMatchObject({
+        activity: 'waiting',
+        prompt: 'question',
+      });
+      await hook('Stop');
+      expect(activity()).toBe('turn_finished');
+      // A child's automatic review can outlive the lead's turn.
+      await hook('PermissionRequest', 'Bash', 'npm test', 'child');
+      expect(activity()).toBe('turn_finished');
+      await report('blocked:kind=permission');
+      expect(activity()).toBe('waiting');
+      await report('idle');
+      expect(activity()).toBe('ready');
+    } finally {
+      await server.close();
+    }
+  });
+
   it('does not launch Codex once it was stopped while its hooks were being checked', async () => {
     let release: (args: string[]) => void = () => {};
     const probe = vi.fn(() => new Promise<string[]>((resolve) => (release = resolve)));
@@ -1087,6 +1317,97 @@ describe('PTY hook launch ownership', () => {
       activity: 'unknown',
       event: 'PromptSubmitted',
     });
+  });
+
+  it('withholds automatic Enter when a permission request arrives after a paste', async () => {
+    const agentId = 'agent-hook-wait';
+    const taskId = 'hook-task';
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId, taskId, command: 'claude' }));
+    const launchId = getAgentActivityEvidence(agentId)?.launchId;
+    if (!launchId) throw new Error('Missing launch');
+    writeToAgent(agentId, 'fix CI', true);
+    observeAgentHook({
+      agentId,
+      taskId,
+      launchId,
+      at: Date.now(),
+      event: 'PermissionRequest',
+      state: 'waiting',
+      prompt: 'permission',
+    });
+    expect(() => writeToAgent(agentId, '\r', true)).toThrow('needs your input');
+    const proc = mockPtySpawn.mock.results[0].value as ReturnType<typeof mockPtySpawn>;
+    expect(proc.write).not.toHaveBeenCalledWith('\r');
+    const submitted = vi.fn();
+    const unsubscribe = onPtyEvent('prompt-submitted', submitted);
+    try {
+      writeToAgent(agentId, '\r');
+      expect(proc.write).toHaveBeenCalledWith('\r');
+      expect(submitted).not.toHaveBeenCalled();
+      writeToAgent(agentId, '\r', true);
+      expect(submitted).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('accepts a guarded follow-up after a terminal approval and holds it for the next question', async () => {
+    const agentId = 'agent-hook-answer';
+    const taskId = 'hook-task';
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId, taskId, command: 'claude' }));
+    const launchId = getAgentActivityEvidence(agentId)?.launchId;
+    if (!launchId) throw new Error('Missing launch');
+    const wait = (prompt: 'permission' | 'question') =>
+      observeAgentHook({
+        agentId,
+        taskId,
+        launchId,
+        at: Date.now(),
+        state: 'waiting',
+        event: 'PermissionRequest',
+        prompt,
+      });
+    wait('permission');
+    const proc = mockPtySpawn.mock.results[0].value as ReturnType<typeof mockPtySpawn>;
+    proc.emitData('Allow this command?\r\n❯ 1. Yes\r\n  2. Always allow\r\n  3. No');
+    await vi.waitFor(() => expect(getAgentPromptSnapshot(agentId)?.text).toContain('3. No'));
+    writeToAgent(agentId, '\x1b[A');
+    writeToAgent(agentId, '9');
+    expect(() => writeToAgent(agentId, 'follow up', true)).toThrow('needs your input');
+    // The menu is still on screen while the mirror is parsing a colour change.
+    proc.emitData('\x1b[0m');
+    expect(getAgentPromptSnapshot(agentId)).toBeNull();
+    writeToAgent(agentId, '2');
+    await vi.waitFor(() => expect(getAgentActivityEvidence(agentId)?.activity).toBe('working'));
+    writeToAgent(agentId, 'follow up', true);
+    expect(getAgentActivityEvidence(agentId)).toMatchObject({
+      activity: 'working',
+      source: 'terminal',
+      event: 'PermissionAnswered',
+    });
+    wait('permission');
+    // A redraw received before the key can remove the choice. A later question can also replace it.
+    proc.emitData('\x1b[2J\x1b[H❯ 1. Yes');
+    writeToAgent(agentId, '2');
+    await vi.waitFor(() => expect(getAgentPromptSnapshot(agentId)?.text).toContain('1. Yes'));
+    expect(getAgentActivityEvidence(agentId)?.activity).toBe('waiting');
+    proc.emitData('\x1b[0m');
+    writeToAgent(agentId, '1');
+    wait('question');
+    await vi.waitFor(() => expect(getAgentPromptSnapshot(agentId)).not.toBeNull());
+    writeToAgent(agentId, '1');
+    expect(() => writeToAgent(agentId, '\r', true)).toThrow('needs your input');
+    observeAgentHook({
+      agentId,
+      taskId,
+      launchId,
+      at: Date.now(),
+      state: 'waiting',
+      event: 'ProgramStatus',
+      prompt: 'permission',
+    });
+    writeToAgent(agentId, '\r');
+    expect(() => writeToAgent(agentId, 'follow up', true)).toThrow('needs your input');
   });
 });
 
@@ -1192,6 +1513,64 @@ describe('listRunningAgentIds', () => {
   });
 });
 
+describe('listBusyShellIds', () => {
+  it('counts a silent direct launch until exit, including after reattachment', async () => {
+    const args = buildSpawnArgs({ isShell: true, command: 'sleep', args: ['60'] });
+    await spawnAgent(createMockNotify(), args);
+    await spawnAgent(createMockNotify(), buildSpawnArgs());
+    await spawnAgent(createMockNotify(), { ...args, command: '', attachExisting: true });
+    expect(await listBusyShellIds()).toEqual([args.agentId]);
+    killAgent(args.agentId);
+    expect(await listBusyShellIds()).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'uses terminal ownership for a pipeline and a shell prompt ending on a blank line',
+    async () => {
+      const args = buildSpawnArgs({ isShell: true, command: '', args: [], dockerMode: false });
+      await spawnAgent(createMockNotify(), args);
+      const proc = mockPtySpawn.mock.results[0].value as ReturnType<typeof mockPtySpawn>;
+      function sample(foreground: number) {
+        mockExecFile.mockImplementationOnce((_file, _args, _options, cb) =>
+          cb(null, [proc.pid, proc.pid, foreground].join('    ')),
+        );
+        return listBusyShellIds();
+      }
+      writeToAgent(args.agentId, 'true | sh -c "printf progress; sleep 60"\r');
+      proc.emitData('progress');
+      await vi.waitFor(() =>
+        expect(getAgentPromptSnapshot(args.agentId)?.text).toContain('progress'),
+      );
+      expect(await sample(proc.pid + 1)).toEqual([args.agentId]);
+      expect(mockExecFile).toHaveBeenCalledWith(
+        '/bin/ps',
+        ['-p', String(proc.pid), '-o', 'pid=,pgid=,tpgid='],
+        expect.any(Object),
+        expect.any(Function),
+      );
+      proc.emitData('\r\nprompt\r\n');
+      await vi.waitFor(() =>
+        expect(getAgentPromptSnapshot(args.agentId)?.text).toContain('prompt'),
+      );
+      expect(await sample(proc.pid)).toEqual([]);
+    },
+  );
+
+  it('tracks a silent command inside Docker until the prompt returns', async () => {
+    const args = buildSpawnArgs({ isShell: true, command: '', args: [] });
+    await spawnAgent(createMockNotify(), args);
+    const proc = mockPtySpawn.mock.results[0].value as ReturnType<typeof mockPtySpawn>;
+    proc.emitData('repo $ ');
+    await vi.waitFor(() => expect(getAgentPromptSnapshot(args.agentId)?.text).toContain('repo $'));
+    expect(await listBusyShellIds()).toEqual([]);
+    writeToAgent(args.agentId, 'sleep 60\r');
+    proc.emitData('sleep 60\r\n');
+    await vi.waitFor(async () => expect(await listBusyShellIds()).toEqual([args.agentId]));
+    proc.emitData('repo $ ');
+    await vi.waitFor(async () => expect(await listBusyShellIds()).toEqual([]));
+  });
+});
+
 describe('spawnAgent output batching', () => {
   function dataMessages(notify: Mock<Notify>): string[] {
     return vi
@@ -1253,6 +1632,21 @@ describe('spawnAgent output batching', () => {
       .filter((line) => line.length > 0);
     expect(exit?.data).toMatchObject({ last_output: expected });
     expect(expected[expected.length - 1]).toBe(lines[99]);
+  });
+
+  it.each([
+    { name: 'a clean exit (signal 0)', exitCode: 0, signal: 0, expected: null },
+    { name: 'no signal', exitCode: 1, signal: undefined, expected: null },
+    { name: 'a kill', exitCode: 0, signal: 15, expected: '15' },
+  ])('reports $name as signal $expected', async ({ exitCode, signal, expected }) => {
+    const { notify, proc } = await launch(`agent-exit-signal-${String(signal)}`);
+    proc.emitExit({ exitCode, signal });
+
+    const exit = vi
+      .mocked(notify)
+      .mock.calls.map(([, message]) => message as { type: string; data?: unknown })
+      .find((payload) => payload.type === 'Exit');
+    expect(exit?.data).toMatchObject({ exit_code: exitCode, signal: expected });
   });
 
   it('sends raw bytes to the window and base64 to subscribers', async () => {
@@ -1330,6 +1724,84 @@ describe('peer prompt delivery', () => {
   }
 
   afterEach(() => vi.useRealTimers());
+
+  it('refuses document input over an unfinished phone draft', async () => {
+    const { args, proc } = await launch();
+    writeToAgent(args.agentId, 'unsent phone draft');
+    await expect(
+      writeDocumentPrompt(args.taskId, args.agentId, 'Ask', () => false),
+    ).rejects.toThrow('unsent input');
+    expect(proc.write.mock.calls).toEqual([['unsent phone draft']]);
+  });
+
+  it('does not release a document prompt when Ctrl+U leaves text after the cursor', async () => {
+    const { args, proc } = await launch();
+    writeToAgent(args.agentId, 'unsent fragment');
+    writeToAgent(args.agentId, '\x1b[H');
+    writeToAgent(args.agentId, '\x15');
+    expect(getAgentInputBlocker(args.agentId)).toBe('unsent-input');
+    await expect(
+      writeDocumentPrompt(args.taskId, args.agentId, 'Ask', () => false),
+    ).rejects.toThrow('unsent input');
+    expect(proc.write).toHaveBeenCalledTimes(3);
+  });
+
+  it('releases document prompts once Ctrl+U clears a draft typed up to the cursor', async () => {
+    const { args } = await launch();
+    writeToAgent(args.agentId, 'unsent fragment');
+    writeToAgent(args.agentId, '\x15');
+    expect(getAgentInputBlocker(args.agentId)).not.toBe('unsent-input');
+    vi.advanceTimersByTime(5_000);
+    expect(getAgentInputBlocker(args.agentId)).toBeNull();
+  });
+
+  it('keeps holding after Ctrl+U on a draft that spans lines', async () => {
+    const { args } = await launch();
+    writeToAgent(args.agentId, 'first line');
+    writeToAgent(args.agentId, '\x1b\r');
+    writeToAgent(args.agentId, 'second line');
+    writeToAgent(args.agentId, '\x15');
+    expect(getAgentInputBlocker(args.agentId)).toBe('unsent-input');
+  });
+
+  it('submits the document alone and preserves competing phone input as a draft', async () => {
+    const { args, proc } = await launch();
+    writeToAgent(args.agentId, '\x15');
+    const delivery = writeDocumentPrompt(args.taskId, args.agentId, 'Ask', () => false);
+    writeToAgent(args.agentId, 'new phone draft');
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await delivery).toBe(true);
+    expect(proc.write.mock.calls).toEqual([
+      ['\x15'],
+      ['\x1b[I'],
+      ['\x1b[200~Ask\x1b[201~'],
+      ['\r'],
+      ['new phone draft'],
+    ]);
+    expect(getAgentInputBlocker(args.agentId)).toBe('unsent-input');
+  });
+
+  it('withholds document Enter when the agent asks for input during paste', async () => {
+    const { args, proc } = await launch();
+    const { agentId, taskId } = args;
+    const launchId = getAgentActivityEvidence(agentId)?.launchId;
+    if (!launchId) throw new Error('Missing launch');
+    const delivery = writeDocumentPrompt(taskId, agentId, 'Ask', () => false);
+    observeAgentHook({
+      agentId,
+      taskId,
+      launchId,
+      at: Date.now(),
+      event: 'PermissionRequest',
+      state: 'waiting',
+      prompt: 'permission',
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await delivery).toMatchObject({
+      pasteError: expect.stringContaining('needs your input'),
+    });
+    expect(proc.write).not.toHaveBeenCalledWith('\r');
+  });
 
   it('refuses output that is still being parsed, without writing', async () => {
     const { args, proc } = await launch();
@@ -1488,7 +1960,7 @@ describe('peer prompt delivery', () => {
       await vi.advanceTimersByTimeAsync(5_000);
       expect(await writeAgentPrompt(args.agentId, 'peer', () => {})).toBe(false);
       expect(proc.write.mock.calls).toEqual([[draft]]);
-      writeToAgent(args.agentId, '\x15');
+      writeToAgent(args.agentId, '\x03');
       expect(await writeAgentPrompt(args.agentId, 'peer', () => {})).toBe(false);
       await vi.advanceTimersByTimeAsync(5_000);
       writeToAgent(args.agentId, '\x1b[I');
@@ -1552,6 +2024,7 @@ describe('peer prompt delivery', () => {
     });
     const delivery = writeAgentPrompt(args.agentId, prompt, () => {}, onSubmitted);
     await vi.advanceTimersByTimeAsync(30);
+    expect(writeToAgent(args.agentId, 'fix CI', true)).toBe(false);
     writeToAgent(args.agentId, '\x1b[I');
     writeToAgent(args.agentId, 'competing body');
     await vi.advanceTimersByTimeAsync(70);
@@ -1711,6 +2184,27 @@ describe('validateCommand', () => {
     expect(() => validateCommand('sh')).not.toThrow();
   });
 
+  it('looks a found command up once for the agents a restart brings back', () => {
+    const lookups = () =>
+      mockExecFileSync.mock.calls.filter(
+        ([command, args]) => command === 'which' && args?.[0] === 'restored-agent',
+      );
+    validateCommand('restored-agent');
+    validateCommand('restored-agent');
+    expect(lookups()).toHaveLength(1);
+  });
+
+  it('looks a missing command up again on every start', () => {
+    const lookups = () =>
+      mockExecFileSync.mock.calls.filter(
+        ([command, args]) => command === 'which' && args?.[0] === 'nonexistent-binary-xyz',
+      );
+    const before = lookups().length;
+    expect(() => validateCommand('nonexistent-binary-xyz')).toThrow(/not found in PATH/);
+    expect(() => validateCommand('nonexistent-binary-xyz')).toThrow(/not found in PATH/);
+    expect(lookups()).toHaveLength(before + 2);
+  });
+
   it('throws for an empty command string', () => {
     expect(() => validateCommand('')).toThrow(/must not be empty/);
   });
@@ -1831,6 +2325,38 @@ describe('buildDockerImage', () => {
   });
 });
 
+describe('buildDockerImage default image', () => {
+  it('tries again after a build that found no Dockerfile', async () => {
+    const exists = vi.spyOn(fs, 'existsSync').mockReturnValue(false);
+    try {
+      await expect(buildDockerImage(createMockNotify(), 'channel:build')).resolves.toEqual({
+        ok: false,
+        error: 'Dockerfile not found',
+      });
+    } finally {
+      exists.mockRestore();
+    }
+    mockChildProcessSpawn.mockClear();
+
+    const retry = buildDockerImage(createMockNotify(), 'channel:build');
+
+    expect(mockChildProcessSpawn).toHaveBeenCalledWith(
+      'docker',
+      expect.arrayContaining(['build']),
+      expect.anything(),
+    );
+    // End the build so later tests start their own.
+    const proc = mockChildProcessSpawn.mock.results[0]?.value as {
+      on: ReturnType<typeof vi.fn>;
+    };
+    const close = proc.on.mock.calls.find(([event]) => event === 'close')?.[1] as (
+      code: number,
+    ) => void;
+    close(0);
+    await expect(retry).resolves.toEqual({ ok: true });
+  });
+});
+
 describe('killAgent — Docker container lifecycle', () => {
   it('calls docker stop with the predictable container name when agent is killed', async () => {
     const agentId = nextAgentId();
@@ -1854,6 +2380,52 @@ describe('killAgent — Docker container lifecycle', () => {
     // (no random suffix) so we can always `docker stop` it by name.
     expect(expected.startsWith('parallel-code-')).toBe(true);
     expect(expected.length).toBe(14 + 12); // 'parallel-code-' + 12 chars
+  });
+
+  it('removes a container holding its name before each launch', async () => {
+    const agentId = nextAgentId();
+    const rmCalls = () =>
+      mockExecFile.mock.calls.flatMap((call, index) =>
+        call[0] === 'docker' && (call[1] as string[])[0] === 'rm'
+          ? [{ args: call[1], order: mockExecFile.mock.invocationCallOrder[index] ?? 0 }]
+          : [],
+      );
+
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId }));
+    // A relaunch kills only the old `docker run` client, which leaves its container running.
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId }));
+
+    const removals = rmCalls();
+    const launches = mockPtySpawn.mock.invocationCallOrder;
+    expect(removals.map((call) => call.args)).toEqual([
+      ['rm', '-f', `parallel-code-${agentId.slice(0, 12)}`],
+      ['rm', '-f', `parallel-code-${agentId.slice(0, 12)}`],
+    ]);
+    expect(removals[0].order).toBeLessThan(launches[0] ?? 0);
+    expect(removals[1].order).toBeGreaterThan(launches[0] ?? 0);
+    expect(removals[1].order).toBeLessThan(launches[1] ?? 0);
+  });
+
+  it('removes the old container before a same-id relaunch reuses its name', async () => {
+    const agentId = nextAgentId();
+    const containerName = `parallel-code-${agentId.slice(0, 12)}`;
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId }));
+    // Clear the first launch's calls so the relaunch's line up with their order.
+    mockExecFile.mockClear();
+    mockPtySpawn.mockClear();
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId }));
+
+    const order = mockExecFile.mock.calls.map(
+      (call: unknown[]) => `${String(call[0])} ${(call[1] as string[]).join(' ')}`,
+    );
+    const removal = order.indexOf(`docker rm -f ${containerName}`);
+    expect(removal).toBeGreaterThanOrEqual(0);
+    expect(mockPtySpawn).toHaveBeenCalledOnce();
+    // Removed before the new `docker run --name` starts, which would clash with it.
+    expect(mockExecFile.mock.invocationCallOrder[removal]).toBeLessThan(
+      mockPtySpawn.mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(getFlagValues(getLastSpawnCall().args, '--name')).toEqual([containerName]);
   });
 
   it('does not call docker stop for a non-Docker agent', async () => {

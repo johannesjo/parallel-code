@@ -53,6 +53,10 @@ describe('countOutOfScopeHunks', () => {
     const diff = ['@@ -2,3 +2,4 @@', '@@ -30,0 +32,2 @@', '@@ -15 +16 @@'].join('\n');
     expect(countOutOfScopeHunks(diff, scope)).toBe(2);
   });
+  it('flags one change that runs on past either edge of the scope', () => {
+    expect(countOutOfScopeHunks('@@ -18,6 +18,2 @@', scope)).toBe(1);
+    expect(countOutOfScopeHunks('@@ -7,5 +7,3 @@', scope)).toBe(1);
+  });
   it('treats an insertion right after the scope as in scope', () => {
     expect(countOutOfScopeHunks('@@ -20,0 +21,3 @@', scope)).toBe(0);
     expect(countOutOfScopeHunks('@@ -22,0 +23,3 @@', scope)).toBe(1);

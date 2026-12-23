@@ -39,6 +39,16 @@ describe('analyzeDiff', () => {
     ]);
   });
 
+  it('flags a rename out of the execution surface by its old path', () => {
+    const result = analyzeDiff([
+      { path: 'docs/ci.yml', oldPath: '.github/workflows/ci.yml', status: 'R' },
+      { path: 'src/b.ts', oldPath: 'src/a.ts', status: 'R' },
+    ]);
+    expect(result.flags.map((f) => [f.rule, f.file])).toEqual([
+      ['execution-surface-changed', '.github/workflows/ci.yml'],
+    ]);
+  });
+
   it('caps lists and reports truncation', () => {
     const many = Array.from({ length: CHECK_SUITE_LIMITS.maxFlags + 5 }, (_, i) =>
       file(`pkg${i}/package.json`),

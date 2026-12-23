@@ -101,6 +101,14 @@ function mergeSafetyCheck(input: MergeReadinessInput): MergeReadinessCheck {
       detail: 'Merge safety could not be checked.',
     };
   }
+  // No conflicting files listed proves nothing when the check itself failed.
+  if (merge.conflicts_unknown) {
+    return {
+      label: 'Merge safety',
+      status: 'warning',
+      detail: `Conflicts with ${merge.base_branch} could not be checked: ${merge.conflicts_unknown}. Rebase to find out.`,
+    };
+  }
   if (merge.main_ahead_count > 0) {
     return {
       label: 'Merge safety',
@@ -120,6 +128,7 @@ function mergeSafetyCheck(input: MergeReadinessInput): MergeReadinessCheck {
 
 const RUN_KIND_STATUS: Record<VerificationSummaryKind, MergeReadinessCheckStatus> = {
   none: 'warning',
+  queued: 'checking',
   running: 'checking',
   passed: 'pass',
   stale: 'warning',
@@ -146,7 +155,10 @@ function verificationRunCheck(
   return {
     label: 'Verify command',
     status: RUN_KIND_STATUS[summary.kind],
-    detail: summary.kind === 'running' ? summary.detail : `${summary.label}. ${summary.detail}`,
+    detail:
+      summary.kind === 'running' || summary.kind === 'queued'
+        ? summary.detail
+        : `${summary.label}. ${summary.detail}`,
   };
 }
 

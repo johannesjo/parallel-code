@@ -1,3 +1,4 @@
+import type { RunningWork } from '../shared/background-work.js';
 import { isServerCommand } from './server-command.js';
 import {
   describeShells,
@@ -7,11 +8,14 @@ import {
 } from './status.js';
 
 /** Hook update after the gate; null drops the event. */
-type SubagentGate = (
+type SubagentGate = ((
   launchId: string,
   payload: unknown,
   update: AgentHookStatusUpdate | null,
-) => AgentHookStatusUpdate | null;
+) => AgentHookStatusUpdate | null) & {
+  /** The launch's sub-agents and background commands running after the last event. */
+  running(launchId: string): RunningWork[];
+};
 
 /** Claude Code's name for an MCP tool call it moved to the background. */
 const MCP_TASK = 'MCP task';
@@ -20,11 +24,22 @@ const MCP_TASK = 'MCP task';
  *  and cloud-session tasks are left out: they run until stopped or outlive the turn. */
 const HELD_TASK_TYPES: ReadonlySet<string> = new Set(['subagent', 'workflow', 'shell', MCP_TASK]);
 const WORKFLOW_AGENT = 'workflow-subagent';
+/** The tool a background sub-agent reports its result with, around its stop. */
+const HANDBACK = 'SubagentHandback';
 
 interface LaunchWork {
   open: Set<string>;
+  /** Sub-agents that stopped but that Claude may still list as running: since
+   *  2.1.326 a handed-back sub-agent stays listed until the session ends. */
+  stopped: Set<string>;
   /** Names of the running workflows, as Claude last listed them. */
   workflows: string[];
+  /** Ids of those workflows. */
+  workflowIds: string[];
+  /** Background commands started since Claude last listed its work. Shown as
+   *  running work only, never held as `working`: until the list names them, a
+   *  start is all that is known, and the list then replaces them. */
+  launched: string[];
   /** The running shell commands and MCP tool calls, as Claude last listed them. */
   shells: unknown[];
   /** Commands started with the Monitor tool that may still run. */
@@ -102,12 +117,20 @@ function track(prev: LaunchWork | undefined, payload: unknown): LaunchWork {
   // Claude's own list wins when present, healing a stop we never saw. A
   // sub-agent's stop still lists itself, so its own event applies after.
   const ids = listed?.map((task) => field(task, 'id')).filter((v) => v !== undefined);
-  const open = new Set(ids ?? prev?.open);
+  // Forget stops once Claude drops the id, so the set stays small.
+  const stopped = new Set(ids ? ids.filter((v) => prev?.stopped.has(v)) : prev?.stopped);
+  const open = new Set(ids ? ids.filter((v) => !stopped.has(v)) : prev?.open);
   const workflows = listed
     ? listed
         .filter((task) => field(task, 'type') === 'workflow')
         .map((task) => field(task, 'name') ?? 'workflow')
     : (prev?.workflows ?? []);
+  const workflowIds = listed
+    ? listed
+        .filter((task) => field(task, 'type') === 'workflow')
+        .flatMap((task) => field(task, 'id') ?? [])
+    : (prev?.workflowIds ?? []);
+  const launched = listed ? [] : [...(prev?.launched ?? []), ...startedCommand(payload)];
   const shells = listed
     ? listed.filter((task) => {
         const type = field(task, 'type');
@@ -120,24 +143,72 @@ function track(prev: LaunchWork | undefined, payload: unknown): LaunchWork {
   let agentsDone = fresh ? 0 : (prev?.agentsDone ?? 0);
   if (event === 'SubagentStart' && id) {
     open.add(id);
+    stopped.delete(id);
     if (field(payload, 'agent_type') === WORKFLOW_AGENT) agents.add(id);
   }
   if (event === 'SubagentStop' && id) {
     open.delete(id);
+    stopped.add(id);
     if (agents.delete(id)) agentsDone += 1;
+  } else if (id && event !== 'SubagentStart' && field(payload, 'tool_name') !== HANDBACK) {
+    // A stopped sub-agent that works again was resumed; its hand-back is not work.
+    if (stopped.delete(id)) open.add(id);
   }
   // A new session starts with no sub-agents; a lost stop must not pin `working`.
-  if (event === 'SessionStart' && field(payload, 'source') !== 'compact') open.clear();
+  const newSession = event === 'SessionStart' && field(payload, 'source') !== 'compact';
+  if (newSession) {
+    open.clear();
+    stopped.clear();
+  }
   const leadIdle = prev?.leadIdle ?? false;
   const { leadMessage, prompt } = prev ?? {};
   const counts = { agents, agentsDone };
-  return { open, workflows, shells, monitors, ...counts, leadIdle, leadMessage, prompt };
+  const listedWork = { workflows, workflowIds, shells, launched: newSession ? [] : launched };
+  return { open, stopped, ...listedWork, monitors, ...counts, leadIdle, leadMessage, prompt };
 }
 
-/** What a launch with no open work still has to remember: its watchers. */
-function settled(monitors: readonly string[]): LaunchWork {
-  const none = { open: new Set<string>(), workflows: [], shells: [], agents: new Set<string>() };
-  return { ...none, monitors, agentsDone: 0, leadIdle: false };
+/** The id of a background command this event started; servers never end, so they have none. */
+function startedCommand(payload: unknown): string[] {
+  if (field(payload, 'hook_event_name') !== 'PostToolUse') return [];
+  if (field(payload, 'tool_name') !== 'Bash') return [];
+  const body = payload as Record<string, unknown>;
+  const input = body.tool_input as Record<string, unknown> | undefined;
+  if (input?.run_in_background !== true || isServerCommand(field(input, 'command') ?? ''))
+    return [];
+  const id = field(body.tool_response, 'backgroundTaskId');
+  return id ? [id] : [];
+}
+
+/** The open work by kind: listed shell commands and MCP tool calls are processes, the rest
+ *  sub-agents. A workflow counts as one only while none of its agents runs, so it is not
+ *  counted on top of them. */
+function runningWork(work: LaunchWork | undefined): RunningWork[] {
+  if (!work) return [];
+  const processes = new Set(work.shells.map((task) => field(task, 'id')));
+  const hidden = new Set(work.agents.size > 0 ? work.workflowIds : []);
+  // Claude lists a workflow, not its agents; those are known from their own starts.
+  const open = [...new Set([...work.open, ...work.agents])].filter((id) => !hidden.has(id));
+  return [
+    ...open.map((id): RunningWork => ({ id, kind: processes.has(id) ? 'process' : 'subagent' })),
+    ...work.launched
+      .filter((id) => !work.open.has(id))
+      .map((id): RunningWork => ({ id, kind: 'process' })),
+  ];
+}
+
+/** What a launch with no open work still has to remember: its watchers, stopped sub-agents
+ *  and commands started but not yet listed. */
+function settled(work: LaunchWork): LaunchWork {
+  const none = { open: new Set<string>(), workflows: [], workflowIds: [], shells: [] };
+  return {
+    ...none,
+    agents: new Set<string>(),
+    stopped: work.stopped,
+    monitors: work.monitors,
+    launched: work.launched,
+    agentsDone: 0,
+    leadIdle: false,
+  };
 }
 
 /** The status shown while the lead idles at its prompt, waiting on background work. */
@@ -196,11 +267,17 @@ function ownerStopped(
  * occur (Claude's own helpers), so sub-agents are tracked by id.
  */
 export function createSubagentGate(): SubagentGate {
-  // shortcut: entries of a launch that dies mid-sub-agent or with a Monitor
-  // running are never removed — a few ids or commands per crashed launch; hook
-  // retireAgentLaunch if that ever matters.
+  // shortcut: entries of a launch that dies mid-sub-agent, with a Monitor
+  // running or with stopped sub-agents still listed are never removed — a few
+  // ids or commands per launch; hook retireAgentLaunch if that ever matters.
+  // A background command seen starting is forgotten only when Claude next lists
+  // its work; an event without that list leaves its moon until then.
   const launches = new Map<string, LaunchWork>();
-  return (launchId, payload, mapped) => {
+  const gate = (
+    launchId: string,
+    payload: unknown,
+    mapped: AgentHookStatusUpdate | null,
+  ): AgentHookStatusUpdate | null => {
     const previous = launches.get(launchId);
     const update = mapped ?? ownerStopped(previous?.prompt, payload);
     const work = track(previous, payload);
@@ -208,8 +285,9 @@ export function createSubagentGate(): SubagentGate {
     // it is working again, and Esc can interrupt it.
     const leadIdle = work.leadIdle && (!update || field(payload, 'agent_id') !== undefined);
     if (work.open.size === 0) {
-      if (work.monitors.length === 0) launches.delete(launchId);
-      else launches.set(launchId, settled(work.monitors));
+      const remembers = work.monitors.length + work.stopped.size + work.launched.length > 0;
+      if (!remembers) launches.delete(launchId);
+      else launches.set(launchId, settled(work));
       // The last sub-agent's stop can end its own dialog while the lead still idles.
       return update && leadIdle ? { ...update, background: true } : update;
     }
@@ -229,4 +307,7 @@ export function createSubagentGate(): SubagentGate {
     if (work.workflows.length > 0 && !prompt) return held(work);
     return update ? { ...update, background: true } : update;
   };
+  return Object.assign(gate, {
+    running: (launchId: string) => runningWork(launches.get(launchId)),
+  });
 }

@@ -40,7 +40,13 @@ export function restoredCheckSuite(value: unknown): CheckSuite | undefined {
     },
     checks: pkg.checks.map((run) =>
       run.status === 'running'
-        ? { ...run, status: 'cancelled', finishedAt, message: 'Interrupted when the app quit.' }
+        ? {
+            ...run,
+            status: 'cancelled',
+            queued: undefined,
+            finishedAt,
+            message: 'Interrupted when the app quit.',
+          }
         : run,
     ),
     skipped: pkg.skipped,

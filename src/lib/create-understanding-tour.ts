@@ -9,6 +9,7 @@
 import { batch, createMemo, createSignal, onCleanup } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from './ipc';
+import { store } from '../store/store';
 import { errMessage, warn as logWarn } from './log';
 import { startUnderstandingRequest, type UnderstandingRequestKind } from './understanding-request';
 import {
@@ -21,12 +22,15 @@ import {
   compactSpine,
   renderFileTourContext,
 } from './understanding-prompt';
+import { parseOutdatedClaims, verifiedOutdated, withVerifiedCitations } from './tour-citations';
 import {
   groundBranch,
   groundTour,
+  isTextTourKind,
   parseTourBranch,
   parseUnderstandingTour,
   type FileTourContext,
+  type TourCard,
   type UnderstandingTour,
   type UnderstandingTourKind,
 } from './understanding-tour';
@@ -77,6 +81,13 @@ export function documentTourKind(task: { planPath?: string }, path: string): 'pl
 export interface UnderstandingTourOptions {
   onReady?: (subject: string) => void;
   onError?: (message: string) => void;
+  /** A rule every answer to a question keeps, for a surface that shows less of a card than the tour dialog. */
+  answerRule?: () => string;
+  /**
+   * Whether an answer to a question may read the repository and cite it, a
+   * larger, costlier request. Asked at each question, so a switch can turn it.
+   */
+  answersFromCode?: () => boolean;
 }
 
 /** The reader's "Rework tour" request, carried so Retry repeats it. */
@@ -84,30 +95,43 @@ interface ReworkInstructions {
   instructions?: string;
 }
 
+/**
+ * Asks a plan or document tour to check its text against the repository too.
+ * The request may then read the worktree, so it is a larger, costlier run.
+ */
+interface CodeCheck {
+  codeCheck?: boolean;
+}
+
 export type UnderstandingTourInput = ReworkInstructions &
   (
-    | {
+    | ({
         kind: 'plan';
         taskName: string;
         worktreePath: string;
         planContent: string;
         subject: string;
-      }
+      } & CodeCheck)
     | { kind: 'file'; taskName: string; worktreePath: string; filePath: string }
     /** A Markdown document from the canvas, read fresh when the tour starts. */
-    | {
+    | ({
         kind: 'document';
         taskName: string;
         worktreePath: string;
         content: string;
         subject: string;
-      }
+      } & CodeCheck)
     /**
      * A tour the agent published. It is only regenerated when the reader
      * reworks it, from `context`: the material the agent summarised.
      */
     | { kind: 'agent'; taskName: string; worktreePath: string; subject: string; context?: string }
   );
+
+/** Whether a tour of this input reads the repository to check its text against the code. */
+function checksCode(input: UnderstandingTourInput): boolean {
+  return (input.kind === 'plan' || input.kind === 'document') && input.codeCheck === true;
+}
 
 /** The cache key's subject for one input; both entry buttons and open() need it. */
 export function tourInputSubject(input: UnderstandingTourInput): string {
@@ -224,6 +248,56 @@ function isStale(cached: UnderstandingTourInput, input: UnderstandingTourInput):
   if (cached.kind === 'document' && input.kind === 'document')
     return cached.content !== input.content;
   return false;
+}
+
+/**
+ * A tour that never checked the code cannot stand in for one asked to. The
+ * other way round it can: a checked tour is the same tour with more notes.
+ */
+function lacksCodeCheck(cached: CachedTour, input: UnderstandingTourInput): boolean {
+  return checksCode(input) && cached.tour.outdated === undefined;
+}
+
+/** Whether a finished tour is the one a request asks for, so nothing has to be written. */
+function answers(cached: CachedTour, input: UnderstandingTourInput): boolean {
+  return !isStale(cached.input, input) && !lacksCodeCheck(cached, input);
+}
+
+/**
+ * An answer's cards with the code they cite, where the files bear it out. The
+ * answer is paid for, so when the files cannot be read it is shown without its
+ * citations rather than lost: uncited, it claims nothing about the code.
+ */
+async function citedCards(text: string, cards: TourCard[], cwd: string): Promise<TourCard[]> {
+  try {
+    return await withVerifiedCitations(text, cards, cwd);
+  } catch (cause) {
+    logWarn('understandingTour', 'Could not check the citations of an answer', {
+      error: errMessage(cause),
+    });
+    return cards;
+  }
+}
+
+/**
+ * The tour a response holds. One that checked the code also carries what it
+ * found out of date, and only what the real files bear out; a checker that
+ * fails throws, so no tour is shown on citations nobody looked up.
+ */
+async function tourOf(
+  text: string,
+  input: UnderstandingTourInput,
+  context: string,
+): Promise<UnderstandingTour> {
+  const parsed = groundTour(
+    parseUnderstandingTour(text, input.kind, tourInputSubject(input)),
+    context,
+  );
+  if (!checksCode(input)) return parsed;
+  const against = { text: context, worktreePath: input.worktreePath };
+  const outdated = await verifiedOutdated(text, against);
+  // Counted, so a tour whose every finding was left out does not read as one that found nothing.
+  return { ...parsed, outdated, unconfirmed: parseOutdatedClaims(text).length - outdated.length };
 }
 
 export function createUnderstandingTour(options: UnderstandingTourOptions = {}) {
@@ -356,12 +430,14 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
     active: number;
     /** The card a follow-up was asked on; its provider errors belong there. */
     nodeId?: string;
+    readsCode?: boolean;
   }): Promise<string | undefined> {
     const { active } = options;
     const handle = startUnderstandingRequest({
       prompt: options.prompt,
       cwd,
       request: options.request,
+      readsCode: options.readsCode,
       onElapsed: (seconds) => {
         if (active === token) setElapsedSeconds(seconds);
       },
@@ -404,6 +480,7 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
           taskName: input.taskName,
           planContent: input.planContent,
           instructions,
+          codeCheck: input.codeCheck,
         }),
         context: input.planContent,
       };
@@ -414,6 +491,7 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
           path: input.subject,
           content: input.content,
           instructions,
+          codeCheck: input.codeCheck,
         }),
         context: input.content,
       };
@@ -422,7 +500,13 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
       filePath: input.filePath,
     });
     return {
-      prompt: buildFileTourPrompt({ taskName: input.taskName, context: bundle, instructions }),
+      prompt: buildFileTourPrompt({
+        taskName: input.taskName,
+        context: bundle,
+        instructions,
+        // Narration costs output, so only a reader who turned voice tours on pays for it.
+        narrated: store.voiceToursEnabled,
+      }),
       context: renderFileTourContext(bundle),
     };
   }
@@ -452,12 +536,11 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
       if (active !== token) return;
       context = built.context;
       setProgress(input.instructions ? 'Reworking tour…' : 'Generating tour…');
-      const text = await run({ prompt: built.prompt, request: 'tour', active });
+      const readsCode = checksCode(input);
+      const text = await run({ prompt: built.prompt, request: 'tour', active, readsCode });
       if (text === undefined) return;
-      const parsed = groundTour(
-        parseUnderstandingTour(text, input.kind, tourSubject),
-        built.context,
-      );
+      const parsed = await tourOf(text, input, built.context);
+      if (active !== token) return;
       const parsedTree = treeOf(parsed);
       setCache((prev) =>
         new Map(prev).set(shownKey, {
@@ -612,7 +695,7 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
     const key = cacheKey(tourKind, tourSubject);
     const cached = cache().get(key);
     if (!cached) return false;
-    if (isStale(cached.input, input)) {
+    if (!answers(cached, input)) {
       setCache((prev) => {
         const next = new Map(prev);
         next.delete(key);
@@ -624,6 +707,15 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
     if (shownKey !== key || !tour()) showEntry(key, cached);
     void checkFileFreshness(cached);
     return true;
+  }
+
+  /**
+   * The cards open() would show, without showing them and without dropping a
+   * tour that no longer answers: for a host that shows the route before the tour.
+   */
+  function peek(input: UnderstandingTourInput): TourNode[] | undefined {
+    const cached = cache().get(cacheKey(input.kind, tourInputSubject(input)));
+    return cached && answers(cached, input) ? cached.tree : undefined;
   }
 
   /** Puts a cached tour on screen, opening on its gist. */
@@ -684,7 +776,7 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
   /**
    * A tour reopened from its file is that file's record of an exploration, so
    * it is never regenerated in place: a new tour of its subject starts from the
-   * subject's own Take Tour.
+   * subject's own Take tour.
    */
   function fromFile(): boolean {
     return shownKey.startsWith(SAVED_KEY_PREFIX);
@@ -1088,7 +1180,10 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
    * and a reader still on that card is taken into the first of them; earlier
    * answers there are replayed so a second question builds on them.
    */
-  async function ask(question: string): Promise<void> {
+  async function ask(
+    question: string,
+    selectedContext?: { context: string; contextNote: string },
+  ): Promise<void> {
     const current = tour();
     const asked = currentNode();
     if (!current || !asked || !question.trim() || !canAsk()) return;
@@ -1101,6 +1196,7 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
     setError('');
     setElapsedSeconds(0);
     setReceiving(false);
+    const readsCode = isTextTourKind(current.kind) && options.answersFromCode?.() === true;
     try {
       const prompt = buildFollowUpPrompt({
         tour: current,
@@ -1108,16 +1204,21 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
         path: path.slice(1).map((node) => node.card),
         question,
         context,
+        ...selectedContext,
         earlier: answersUnder(asked),
+        rule: options.answerRule?.(),
+        readsCode,
       });
-      const text = await run({ prompt, request: 'follow-up', active, nodeId });
+      const text = await run({ prompt, request: 'follow-up', active, nodeId, readsCode });
       if (text === undefined) return;
       const branch = groundBranch(
         parseTourBranch(text, rootIndexOf(tree(), nodeId), question),
         current.kind,
         context,
       );
-      const answers = nodesFromCards(branch.cards, createNodeIds(tree()), question);
+      const cards = readsCode ? await citedCards(text, branch.cards, cwd) : branch.cards;
+      if (active !== token) return;
+      const answers = nodesFromCards(cards, createNodeIds(tree()), question);
       const nextTree = appendChildren(tree(), nodeId, answers);
       setTree(nextTree);
       cacheTree(nextTree);
@@ -1214,6 +1315,7 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
     generate,
     publish,
     open,
+    peek,
     restore,
     save,
     thinking,

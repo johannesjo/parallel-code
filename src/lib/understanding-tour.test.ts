@@ -267,6 +267,23 @@ describe('slide cards', () => {
     expect(parsed.points).toEqual(['a b']);
   });
 
+  it('keeps a spoken script as one line, and drops one that is not text', () => {
+    const [, said] = parse({
+      cards: [{ ...slide, say: ' Every task\n gets its own copy. ' }],
+    }).cards;
+    expect(said.say).toBe('Every task gets its own copy.');
+    const [, broken] = parse({ cards: [{ ...slide, say: 42 }] }).cards;
+    expect(broken.say).toBeUndefined();
+  });
+
+  it('cuts a spoken script that runs long at a sentence end instead of failing the tour', () => {
+    const sentence = 'Each task works in its own copy of the repository. ';
+    const say = sentence.repeat(20);
+    const [, parsed] = parse({ cards: [{ ...slide, say }] }).cards;
+    expect(parsed.say?.endsWith('repository.')).toBe(true);
+    expect(parsed.say?.length).toBeLessThanOrEqual(toleratedCap(TOUR_CARD_LIMITS.say));
+  });
+
   it('needs a body when no points, evidence, notes or takeaway title say anything', () => {
     expect(() => parse({ cards: [{ ...slide, points: [''], notes: undefined }] })).toThrow(
       'Card 1 body is missing.',

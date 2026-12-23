@@ -5,6 +5,7 @@
 
 import { getMainBranch, mergeTask as gitMergeTask, rebaseTask } from '../../ipc/git.js';
 import { buildVerifyEnv, verificationRunner } from '../../ipc/verify.js';
+import { getAgentContainerName } from '../../ipc/pty.js';
 import { pendingVerificationRun } from '../../shared/verification-run.js';
 import type { VerificationRun } from '../../ipc/shared-types.js';
 import { IPC } from '../../ipc/channels.js';
@@ -14,13 +15,15 @@ import {
   stripPreambleFromBranch,
 } from '../preamble.js';
 import {
-  execAsync,
   execStdout,
   containsBranch,
   currentBranch,
   statusPaths,
   PREAMBLE_ARTIFACT_PATHS,
 } from './child-git.js';
+import { taskCommitTimeEnv } from '../../ipc/commit-times.js';
+import { exec } from '../../ipc/git-exec.js';
+import { stageAll } from '../../ipc/sandboxed-git-ops.js';
 import type { CoordinatorNotifications } from './notifications.js';
 import type {
   ApiLandSelfResult,
@@ -141,9 +144,20 @@ export class CoordinatorLanding {
     task: CoordinatedTask,
     assertAllowed: () => void,
   ): Promise<void> {
-    const command = this.host.coordinators.get(task.coordinatorTaskId)?.verifyCommand;
+    const coordinator = this.host.coordinators.get(task.coordinatorTaskId);
+    const command = coordinator?.verifyCommand;
     const worktreePath = task.worktreePath;
     if (!command || !worktreePath) return;
+    // A Docker child writes its own worktree, `package.json` scripts included, so
+    // the check runs in the child's container: on the host it would let the child out.
+    const container = coordinator?.dockerContainerName
+      ? (getAgentContainerName(task.agentId) ?? null)
+      : undefined;
+    if (container === null) {
+      const reason = `\`${command}\` runs in this task's Docker container, which is not running. Restart the task's agent and land again, or verify and merge it from the desktop.`;
+      this.escalateLanding(task, 'landing_escalated', reason);
+      throw new Error(reason);
+    }
     // The merge replays the task onto its base, so a pass on the branch alone
     // says nothing about what lands. Verify the rebased branch instead; the
     // merge's own rebase is then a no-op and fast-forwards to the checked HEAD.
@@ -152,8 +166,12 @@ export class CoordinatorLanding {
     const baseBranch = task.baseBranch ?? (await getMainBranch(task.projectRoot));
     for (let attempt = 1; attempt <= LANDING_VERIFY_ATTEMPTS; attempt++) {
       assertAllowed();
-      await this.escalateOnError(task, () => rebaseTask(worktreePath, baseBranch));
-      await this.runLandingVerification(task, worktreePath, command);
+      // A task that merged its base before keeps those merge commits: the base is
+      // merged in again rather than rebased onto, which would drop them.
+      await this.escalateOnError(task, () =>
+        rebaseTask(worktreePath, baseBranch, { mergeIfMerged: true }),
+      );
+      await this.runLandingVerification(task, worktreePath, command, container);
       const settled = await this.escalateOnError(task, () =>
         containsBranch(worktreePath, baseBranch),
       );
@@ -181,15 +199,19 @@ export class CoordinatorLanding {
     task: CoordinatedTask,
     worktreePath: string,
     command: string,
+    container: string | undefined,
   ): Promise<void> {
     const pending = pendingVerificationRun(command);
-    this.syncVerificationRun(task, pending);
+    this.syncVerificationRun(task, { ...pending, queued: true });
     const run = await verificationRunner
       .start({
         key: task.id,
+        taskId: task.id,
         worktreePath,
         command,
+        container,
         env: buildVerifyEnv({ taskId: task.id, branchName: task.branchName, worktreePath }),
+        onStart: (startedAt) => this.syncVerificationRun(task, { ...pending, startedAt }),
       })
       // A rejected start means the runner could not even spawn. Report it as an
       // error run so it escalates like any failure instead of leaving the task
@@ -272,12 +294,14 @@ export class CoordinatorLanding {
           `Unexpected non-preamble paths staged before cleanup commit: ${unexpectedPaths.join(', ')}`,
         );
       }
+      const env = await taskCommitTimeEnv(task.worktreePath, 'HEAD', task.baseBranch);
       assertAllowed();
-      await execAsync('git', ['add', '-A', '--', ...dirtyPaths], { cwd: task.worktreePath });
+      await stageAll(task.worktreePath, dirtyPaths);
       try {
         assertAllowed();
-        await execAsync('git', ['commit', '-m', 'Remove Parallel Code sub-task preamble'], {
+        await exec('git', ['commit', '-m', 'Remove Parallel Code sub-task preamble'], {
           cwd: task.worktreePath,
+          env,
         });
       } catch {
         /* no staged preamble cleanup */
@@ -352,7 +376,7 @@ export class CoordinatorLanding {
     let lastError: unknown;
     for (const attempt of attempts) {
       try {
-        const result = await execAsync('git', ['rev-parse', attempt.rev], { cwd: attempt.cwd });
+        const result = await exec('git', ['rev-parse', attempt.rev], { cwd: attempt.cwd });
         return execStdout(result).trim();
       } catch (err) {
         lastError = err;
@@ -504,16 +528,18 @@ export class CoordinatorLanding {
     // then auto-commit any uncommitted changes in the task worktree before merging.
     if (task.worktreePath) {
       await stripPreambleFromBranch(task);
+      const env = await taskCommitTimeEnv(task.worktreePath, 'HEAD', task.baseBranch);
       try {
         this.host.assertOrchestrationEnabled(epoch);
-        await execAsync('git', ['add', '-A'], { cwd: task.worktreePath });
+        await stageAll(task.worktreePath);
         this.host.assertOrchestrationEnabled(epoch);
-        await execAsync('git', ['commit', '-m', 'WIP: auto-commit before merge'], {
+        await exec('git', ['commit', '-m', 'WIP: auto-commit before merge'], {
           cwd: task.worktreePath,
+          env,
         });
       } catch {
         // Commit failed — check if uncommitted changes still exist
-        const { stdout: statusOut } = await execAsync(
+        const { stdout: statusOut } = await exec(
           'git',
           ['--no-optional-locks', 'status', '--porcelain'],
           {

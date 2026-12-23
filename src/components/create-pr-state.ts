@@ -112,6 +112,7 @@ export function createPrState(props: CreatePrStateProps) {
     invoke<BranchPrDetectionResult>(IPC.DetectPrForBranch, {
       worktreePath: task.worktreePath,
       branchName: task.branchName,
+      ...(task.baseBranch ? { baseBranch: task.baseBranch } : {}),
     })
       .then((result) => {
         if (result.unavailable) setGhUnavailable(UNAVAILABLE[result.unavailable]);

@@ -125,6 +125,34 @@ describe('Dialog backdrop', () => {
   });
 });
 
+describe('Dialog presses', () => {
+  it('keeps a press inside the dialog from reaching the component that opened it', () => {
+    // A task's agent pane focuses its own input on any press; Solid hands
+    // presses in a portal to the portal's owner tree too.
+    const hostPress = vi.fn();
+    const host = document.createElement('div');
+    document.body.append(host);
+    disposers.push(
+      render(
+        () => (
+          <div onPointerDown={hostPress}>
+            <Dialog open={true} onClose={vi.fn()}>
+              <textarea aria-label="comment" />
+            </Dialog>
+          </div>
+        ),
+        host,
+      ),
+    );
+
+    document
+      .querySelector('[aria-label="comment"]')
+      ?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+
+    expect(hostPress).not.toHaveBeenCalled();
+  });
+});
+
 describe('Dialog initial focus', () => {
   const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 

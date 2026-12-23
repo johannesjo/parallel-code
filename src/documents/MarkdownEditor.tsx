@@ -1,4 +1,5 @@
-import { Show, createEffect, createSignal, on, onCleanup, untrack } from 'solid-js';
+import type { Extension } from '@codemirror/state';
+import { Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
 import { TaskCanvasEditor } from '../components/TaskCanvasEditor';
 import type { CanvasDraft, CanvasEditorApi, CanvasWrite } from '../components/TaskCanvasEditor';
@@ -24,6 +25,10 @@ interface MarkdownEditorProps {
   /** The move was made; the owner drops it so a remount does not repeat it. */
   onRevealed?: () => void;
   onSaved: () => void | Promise<void>;
+  /** Extra CodeMirror extensions, such as the comment marks and images. */
+  extensions?: readonly Extension[];
+  /** The live editor, once mounted; undefined when it goes. */
+  onApi?: (api: CanvasEditorApi | undefined) => void;
 }
 
 export function MarkdownEditor(props: MarkdownEditorProps) {
@@ -33,6 +38,7 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
   const [error, setError] = createSignal('');
   let mounted = true;
   let saveEditor: (() => Promise<boolean>) | undefined;
+  let hasEdits = () => true;
   const waiting = pending
     ?.then(async () => {
       if (!mounted) return;
@@ -44,7 +50,12 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
       if (mounted) setError(errMessage(err));
     });
   const save = () => (mounted && saveEditor ? saveEditor() : Promise.resolve(false));
-  onCleanup(registerMarkdownEditor(() => (waiting ? waiting.then(save) : save())));
+  onCleanup(
+    registerMarkdownEditor(
+      () => (waiting ? waiting.then(save) : save()),
+      () => hasEdits(),
+    ),
+  );
   onCleanup(() => {
     mounted = false;
   });
@@ -60,8 +71,9 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     >
       <MarkdownEditorSession
         {...props}
-        onReady={(save) => {
+        onReady={(save, dirty) => {
           saveEditor = save;
+          hasEdits = dirty;
         }}
       />
     </Show>
@@ -69,7 +81,9 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
 }
 
 function MarkdownEditorSession(
-  props: MarkdownEditorProps & { onReady: (save: () => Promise<boolean>) => void },
+  props: MarkdownEditorProps & {
+    onReady: (save: () => Promise<boolean>, dirty: () => boolean) => void;
+  },
 ) {
   const root = untrack(() => props.projectRoot);
   const path = untrack(() => props.documentPath);
@@ -81,6 +95,7 @@ function MarkdownEditorSession(
   const [base, setBase] = createSignal(initialDraft?.source ?? untrack(() => props.source));
   const [dirty, setDirty] = createSignal(!!initialDraft);
   const [saving, setSaving] = createSignal(false);
+  const hasEdits = createMemo(() => dirty() || saving());
   const [error, setError] = createSignal('');
   const [backupError, setBackupError] = createSignal('');
   let editor: CanvasEditorApi | undefined;
@@ -120,7 +135,9 @@ function MarkdownEditorSession(
       if (mounted) setBackupError('');
     } catch {
       if (mounted)
-        setBackupError('Could not back up your draft. Save before closing or switching documents.');
+        setBackupError(
+          'Could not back up your draft. Press Cmd/Ctrl+S to save before closing or switching documents.',
+        );
     }
   }
 
@@ -175,6 +192,7 @@ function MarkdownEditorSession(
 
   onCleanup(() => {
     mounted = false;
+    props.onApi?.(undefined);
   });
   if (stored && !initialDraft) backup(null);
 
@@ -191,7 +209,22 @@ function MarkdownEditorSession(
         >
           {notice()}
         </span>
-        <span role="status">{saving() ? 'Saving…' : dirty() ? 'Unsaved edits' : 'Saved'}</span>
+        {/* Autosave plus Cmd/Ctrl+S cover saving; a Save button beside "Saved"
+            was a second control for the same thing, disabled most of the time. */}
+        <span role="status" title="Autosaves when you pause; Cmd/Ctrl+S saves now">
+          {saving() ? 'Saving…' : dirty() ? 'Unsaved edits' : 'Saved'}
+        </span>
+        {/* Only a failed save needs a button: it says what to do next. */}
+        <Show when={error() && dirty()}>
+          <button
+            type="button"
+            class="docws-btn docws-btn-sm"
+            disabled={saving()}
+            onClick={() => void editor?.save()}
+          >
+            Retry save
+          </button>
+        </Show>
         <Show when={changedOnDisk()}>
           <button
             type="button"
@@ -203,15 +236,6 @@ function MarkdownEditorSession(
             {confirmReload() ? 'Discard my draft?' : 'Reload from disk'}
           </button>
         </Show>
-        <button
-          type="button"
-          class="docws-btn docws-btn-sm"
-          disabled={saving() || !dirty()}
-          onClick={() => void editor?.save()}
-          title="Save now (Cmd/Ctrl+S); autosaves when you pause"
-        >
-          Save
-        </button>
       </div>
       <TaskCanvasEditor
         documentPath={path}
@@ -221,10 +245,12 @@ function MarkdownEditorSession(
         onDraft={backup}
         onSave={(write) => trackMarkdownWrite(root, path, save(write))}
         onSelect={() => {}}
+        extensions={props.extensions}
         ref={(api) => {
           editor = api;
+          props.onApi?.(api);
           revealNow();
-          props.onReady(api.save);
+          props.onReady(api.save, hasEdits);
         }}
       />
     </div>

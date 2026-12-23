@@ -1,8 +1,6 @@
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { errMessage, warn as logWarn } from '../log.js';
+import { exec } from './git-exec.js';
 
-const execFileAsync = promisify(execFile);
 const MAX_NAMED = 3;
 
 /**
@@ -11,7 +9,7 @@ const MAX_NAMED = 3;
  */
 export async function worktreeStatus(cwd: string): Promise<Set<string> | undefined> {
   try {
-    const { stdout } = await execFileAsync(
+    const { stdout } = await exec(
       'git',
       // Without the index lock the task's own agent may need meanwhile.
       ['--no-optional-locks', 'status', '--porcelain'],

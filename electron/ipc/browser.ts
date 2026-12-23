@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { IPC } from './channels.js';
 import {
+  isNetworkFileUrl,
   normalizeBrowserUrl,
   parseBrowserBounds,
   parsePickedElement,
@@ -33,6 +34,16 @@ export function isBrowserCloseShortcut(
     !input.alt &&
     !input.shift
   );
+}
+
+/** Whether a guest may go to `url` by itself; only the user opens local files. */
+function isGuestUrl(url: string, allowFile: boolean): boolean {
+  try {
+    const target = normalizeBrowserUrl(url);
+    return allowFile || !target.startsWith('file:');
+  } catch {
+    return false;
+  }
 }
 
 /** Native views need explicit bounds and disposal; they are not DOM children.
@@ -96,6 +107,10 @@ export function registerBrowserHandlers(win: BrowserWindow): void {
         previewSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
         previewSession.setPermissionCheckHandler(() => false);
         previewSession.on('will-download', (e) => e.preventDefault());
+        // Covers subresources and frames too, which navigation events never see.
+        previewSession.webRequest.onBeforeRequest((details, callback) =>
+          callback({ cancel: isNetworkFileUrl(details.url) }),
+        );
         taskSession = { session: previewSession, clearing: Promise.resolve() };
         taskSessions.set(args.taskId, taskSession);
       }
@@ -167,19 +182,15 @@ export function registerBrowserHandlers(win: BrowserWindow): void {
         if (!input.isAutoRepeat) publish({ closeRequested: true });
       });
       wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+      // The loaded page, not a pending loadURL target, decides what a guest may open.
+      let committedUrl = '';
+      // A confirmed local page may follow links to other files; a web page or a
+      // redirect must never reach the disk.
       wc.on('will-navigate', (e, url) => {
-        try {
-          normalizeBrowserUrl(url);
-        } catch {
-          e.preventDefault();
-        }
+        if (!isGuestUrl(url, committedUrl.startsWith('file:'))) e.preventDefault();
       });
       wc.on('will-redirect', (e, url) => {
-        try {
-          normalizeBrowserUrl(url);
-        } catch {
-          e.preventDefault();
-        }
+        if (!isGuestUrl(url, false)) e.preventDefault();
       });
       wc.on('will-attach-webview', (e) => e.preventDefault());
       wc.on('content-bounds-updated', (e) => e.preventDefault());
@@ -191,6 +202,7 @@ export function registerBrowserHandlers(win: BrowserWindow): void {
         publish();
       });
       wc.on('did-navigate', (_e, url) => {
+        committedUrl = url;
         state.url = url;
         publish();
       });
@@ -242,6 +254,8 @@ export function registerBrowserHandlers(win: BrowserWindow): void {
     switch (args.action) {
       case 'navigate': {
         const url = normalizeBrowserUrl(args.url);
+        if (url.startsWith('file:') && args.confirmedFile !== true)
+          throw new Error('Confirm before opening a file from this computer.');
         state.error = null;
         state.url = url;
         // did-fail-load provides the UI error, including for reload/history navigations.

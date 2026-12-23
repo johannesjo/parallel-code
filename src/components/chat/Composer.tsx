@@ -4,12 +4,15 @@ import { ChatContext } from './ChatContext';
 import { ContextMeter } from './ContextMeter';
 import { MoreMenu, type MoreMenuItem } from './MoreMenu';
 import { mod } from '../../lib/platform';
-import { createFileMention } from './file-mention';
+import type { OwnMessage } from '../../lib/project-chat-outbox';
+import { shellCommand } from '../../lib/shell-command';
+import { MentionList, createFileMention } from './file-mention';
 import { createInputHistory } from './input-history';
 import { CommandList, createCommandComplete } from './command-complete';
-import { shellCommand, type Composer as ComposerState } from './composer-state';
+import type { Composer as ComposerState, HostQueue, SavedQueue } from './composer-state';
 import { ModelPicker, PermissionPicker } from './ModelPicker';
 import { Progress } from './Progress';
+import { BTW_COMMAND } from './SideQuestions';
 import { RequestCard, type RespondToRequest } from './RequestCard';
 import { ArrowUpAltIcon, PencilIcon, SendIcon, StopSmallIcon, SyncIcon } from '../icons';
 
@@ -25,6 +28,8 @@ export interface ComposerProps {
   draft: string;
   disabled: boolean;
   active: boolean;
+  hostQueue?: HostQueue;
+  savedQueue?: SavedQueue;
   onDraft: (text: string) => void;
   onRespond: RespondToRequest;
   onSelectModel: (model: string, reasoningEffort?: string) => Promise<void>;
@@ -34,12 +39,38 @@ export interface ComposerProps {
   permissionsDisabled?: boolean;
   onPermissionMode?: (mode: ChatPermissionMode) => Promise<void>;
   onNewChat?: () => void;
+  quiet?: boolean;
+  onQuiet?: (quiet: boolean) => void;
   /** Earlier conversations the host can reopen, newest first. */
   history?: ChatHistoryEntry[];
   /** Set when search has no button of its own, so the menu offers it. */
   onSearch?: () => void;
   textarea: (element: HTMLTextAreaElement) => void;
   focus: () => void;
+}
+
+function QueuedEntry(props: {
+  text: string;
+  disabled?: boolean;
+  onEdit: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div>
+      <span>{props.text}</span>
+      <button class="btn-with-icon" disabled={props.disabled} onClick={() => props.onEdit()}>
+        <PencilIcon size={12} />
+        Edit
+      </button>
+      <button
+        disabled={props.disabled}
+        aria-label="Remove queued message"
+        onClick={() => props.onRemove()}
+      >
+        ×
+      </button>
+    </div>
+  );
 }
 
 function Queue(props: ComposerProps) {
@@ -53,37 +84,66 @@ function Queue(props: ComposerProps) {
       </div>
       <For each={c.queue()}>
         {(entry) => (
-          <div>
-            <span>{entry.text}</span>
-            <button
-              class="btn-with-icon"
-              disabled={c.sending()}
-              onClick={() => {
-                if (c.editQueued(entry)) props.focus();
-              }}
-            >
-              <PencilIcon size={12} />
-              Edit
-            </button>
-            <button
-              disabled={c.sending()}
-              aria-label="Remove queued message"
-              onClick={() => c.dequeue(entry.id)}
-            >
-              ×
-            </button>
-          </div>
+          <QueuedEntry
+            text={entry.text}
+            disabled={c.sending()}
+            onEdit={() => {
+              if (c.editQueued(entry)) props.focus();
+            }}
+            onRemove={() => c.dequeue(entry)}
+          />
         )}
       </For>
       <Show when={paused()}>
-        <button
-          class="btn-with-icon"
-          disabled={c.sending() || props.disabled || props.state.status !== 'ready'}
-          onClick={() => c.retryQueue()}
-        >
+        <button class="btn-with-icon" disabled={!c.canTransmit()} onClick={() => c.retryQueue()}>
           <SyncIcon size={12} />
           Retry queued message
         </button>
+      </Show>
+    </div>
+  );
+}
+
+/** What waits in the queue the app keeps: what goes by itself, then what the user sends on. */
+function SavedQueueList(props: ComposerProps & { queue: SavedQueue }) {
+  // eslint-disable-next-line solid/reactivity -- one composer per conversation, never replaced
+  const c = props.composer;
+  const isPaused = (entry: OwnMessage) => props.queue.stuck || !!entry.held;
+  const paused = () => props.queue.messages.filter(isPaused);
+  const waiting = () => props.queue.messages.filter((entry) => !isPaused(entry));
+  const sends = () =>
+    `Sends ${props.queue.together && waiting().length > 1 ? 'together ' : ''}when the agent ${
+      props.state.status === 'working' ? 'finishes' : 'is ready'
+    }`;
+  const row = (entry: OwnMessage) => (
+    <QueuedEntry
+      text={entry.kind === 'phone' ? `From your phone: ${entry.text}` : entry.text}
+      onEdit={() => {
+        if (!c.reuse(entry.text, entry.kind === 'typed' ? entry.images : [])) return;
+        props.queue.remove(entry.id);
+        props.focus();
+      }}
+      onRemove={() => props.queue.remove(entry.id)}
+    />
+  );
+  return (
+    <div class="chat-queue" aria-label="Queued messages">
+      <Show when={waiting().length}>
+        <div>
+          {sends()} · {waiting().length}
+        </div>
+        <For each={waiting()}>{row}</For>
+      </Show>
+      <Show when={paused().length}>
+        <div>
+          <span>Queue paused · {paused().length}</span>
+          {/* Up here, as a long list scrolls and would hide it at its end. */}
+          <button class="btn-with-icon" onClick={() => props.queue.sendOn()}>
+            <SendIcon size={12} />
+            {paused().length > 1 ? 'Send queued messages' : 'Send queued message'}
+          </button>
+        </div>
+        <For each={paused()}>{row}</For>
       </Show>
     </div>
   );
@@ -95,13 +155,23 @@ export function Composer(props: ComposerProps) {
   const c = props.composer;
   const working = () => props.state.status === 'working';
   // Leaving the conversation mid-turn or mid-start would orphan the turn.
-  const switchBlocked = () => props.disabled || working() || props.state.status === 'starting';
+  const switchBlocked = () => props.disabled || c.turnTaken() || props.state.status === 'starting';
   const moreItems = (): MoreMenuItem[] => [
     ...(props.onNewChat
       ? [{ label: 'New chat', disabled: switchBlocked(), run: () => props.onNewChat?.() }]
       : []),
     ...(props.onSearch
       ? [{ label: 'Search conversation', hint: `${mod}+F`, run: () => props.onSearch?.() }]
+      : []),
+    ...(props.onQuiet
+      ? [
+          {
+            label: 'Show tool calls',
+            checked: !props.quiet,
+            toggle: true,
+            run: () => props.onQuiet?.(!props.quiet),
+          },
+        ]
       : []),
     ...(props.history ?? []).map((entry) => ({
       label: entry.title,
@@ -133,13 +203,23 @@ export function Composer(props: ComposerProps) {
     return hints.length ? `${lead}… ${hints.join(' · ')}` : `${lead}…`;
   };
   const sendLabel = () =>
-    c.shellMode()
-      ? working()
-        ? 'Queue command'
-        : 'Run command'
-      : working()
-        ? 'Queue message'
-        : 'Send message';
+    c.sideMode()
+      ? 'Ask side question'
+      : c.shellMode()
+        ? c.willQueue()
+          ? 'Queue command'
+          : 'Run command'
+        : c.willQueue()
+          ? 'Queue message'
+          : 'Send message';
+  const sendTitle = () => {
+    if (!c.shellMode()) return `${sendLabel()} (Enter)`;
+    const hint =
+      props.agentName === 'Claude'
+        ? 'Claude answers its output.'
+        : 'Uses your local shell permissions.';
+    return `${sendLabel()} in this worktree (Enter). ${hint}`;
+  };
   const stopLabel = () =>
     props.state.items.some((item) => item.kind === 'shell' && item.activity?.status === 'running')
       ? 'Stop command'
@@ -150,15 +230,28 @@ export function Composer(props: ComposerProps) {
       ? !!shellCommand(props.draft)
       : !!props.draft.trim() || c.images().length > 0 || c.files().length > 0;
   const busy = () => c.sending() || c.readingImages() || c.stopping();
+  // A message on its way to the host's queue that the log does not show.
+  const handingOver = () =>
+    (c.sending() && !c.pendingMessage()) || (c.queue().length > 0 && !c.queuePaused());
+  const hostLine = () =>
+    props.hostQueue && (props.hostQueue.waiting || (handingOver() ? 'Sending…' : ''));
+  const error = () =>
+    c.error() ||
+    (props.savedQueue?.failure && `Not sent, trying again: ${props.savedQueue.failure}`);
   let textarea: HTMLTextAreaElement | undefined;
   const mention = createFileMention({
     textarea: () => textarea,
     draft: () => props.draft,
     onDraft: (text) => props.onDraft(text),
     files: () => c.files(),
+    onFiles: (files) => c.setFiles(files),
+    listFiles: () => props.onListFiles?.() ?? Promise.resolve([]),
   });
   const commands = createCommandComplete({
-    commands: () => props.state.commands,
+    commands: () =>
+      c.canAsk()
+        ? [BTW_COMMAND, ...(props.state.commands ?? []).filter((command) => command.name !== 'btw')]
+        : props.state.commands,
     draft: () => props.draft,
     onDraft: (text) => props.onDraft(text),
   });
@@ -194,8 +287,16 @@ export function Composer(props: ComposerProps) {
   return (
     <div class="chat-composer-dock">
       <Progress state={props.state} />
-      <Show when={c.queue().length}>
+      <Show when={c.queue().length && (!props.hostQueue || c.queuePaused())}>
         <Queue {...props} />
+      </Show>
+      <Show when={props.savedQueue?.messages.length ? props.savedQueue : undefined}>
+        {(queue) => <SavedQueueList {...props} queue={queue()} />}
+      </Show>
+      <Show when={hostLine()}>
+        <div class="chat-queue" role="status">
+          {hostLine()}
+        </div>
       </Show>
       <Show when={props.state.requests.length}>
         <div class="chat-requests" aria-label="Pending requests">
@@ -213,13 +314,29 @@ export function Composer(props: ComposerProps) {
           </For>
         </div>
       </Show>
-      <Show when={c.error()}>
+      <Show when={error()}>
         <div role="alert" class="chat-error">
-          {c.error()}
+          {error()}
         </div>
       </Show>
       <CommandList complete={commands} />
+      <MentionList mention={mention} />
       <div class="chat-composer" classList={{ 'chat-composer-shell': c.shellMode() }}>
+        {/* Laid out for the whole turn and shown once there is a draft, so typing moves nothing.
+            Above the box: the composer is docked at the bottom, so a turn starting or ending
+            moves neither the box nor its controls. A host's queue goes in order, so there
+            Stop does it: the message that waits goes next. */}
+        <Show when={working() && !props.hostQueue}>
+          <button
+            class="chat-interrupt btn-with-icon"
+            style={{ visibility: hasContent() ? 'visible' : 'hidden' }}
+            disabled={busy() || props.disabled}
+            onClick={() => void c.stop(true)}
+          >
+            <SendIcon size={12} />
+            Interrupt and send now
+          </button>
+        </Show>
         <div class="chat-composer-row">
           <Show when={c.shellMode()}>
             <span class="chat-shell-prompt" aria-hidden="true">
@@ -233,17 +350,27 @@ export function Composer(props: ComposerProps) {
             }}
             aria-label={c.shellMode() ? 'Shell command' : `Message ${props.agentName}`}
             placeholder={placeholder()}
+            spellcheck={!c.shellMode() && !mention.open()}
             role="combobox"
             aria-autocomplete="list"
             aria-haspopup="listbox"
-            aria-expanded={commands.matches().length > 0}
-            aria-controls={commands.matches().length ? commands.listId : undefined}
-            aria-activedescendant={commands.activeId()}
+            aria-expanded={commands.matches().length > 0 || mention.listed()}
+            aria-controls={
+              commands.matches().length
+                ? commands.listId
+                : mention.listed()
+                  ? mention.listId
+                  : undefined
+            }
+            aria-activedescendant={commands.activeId() ?? mention.activeId()}
             disabled={props.disabled}
             value={shown()}
             onInput={onInput}
+            onKeyUp={(event) => mention.onCaret(event.currentTarget)}
+            onClick={(event) => mention.onCaret(event.currentTarget)}
             onKeyDown={(event) => {
-              if (commands.onKeyDown(event) || history.onKeyDown(event)) return;
+              if (commands.onKeyDown(event) || mention.onKeyDown(event) || history.onKeyDown(event))
+                return;
               const interrupt =
                 !event.shiftKey &&
                 !event.altKey &&
@@ -295,27 +422,15 @@ export function Composer(props: ComposerProps) {
         <ChatContext
           files={c.files()}
           images={c.images()}
-          disabled={props.disabled || busy()}
-          open={mention.open()}
+          disabled={props.disabled || c.readingImages() || c.stopping()}
           onFiles={c.setFiles}
           onRemoveImage={c.removeImage}
-          onClose={mention.close}
-          onListFiles={props.onListFiles}
+          onCommentImage={c.commentImage}
         />
         <Show when={c.readingImages()}>
           <div role="status" class="chat-composer-status">
             Reading images…
           </div>
-        </Show>
-        <Show when={working() && hasContent()}>
-          <button
-            class="chat-interrupt btn-with-icon"
-            disabled={busy() || props.disabled}
-            onClick={() => void c.stop(true)}
-          >
-            <SendIcon size={12} />
-            Interrupt and send now
-          </button>
         </Show>
         <div class="chat-composer-settings">
           <ModelPicker
@@ -341,39 +456,28 @@ export function Composer(props: ComposerProps) {
             <Show when={moreItems().length}>
               <MoreMenu items={moreItems()} />
             </Show>
-            {/* Keep Stop available when a follow-up is ready to queue. */}
-            <Show when={!working() || hasContent()}>
-              <button
-                class="chat-send"
-                disabled={
-                  busy() ||
-                  props.disabled ||
-                  !['ready', 'working'].includes(props.state.status) ||
-                  !hasContent()
-                }
-                aria-label={sendLabel()}
-                // In the tooltip, not a status row: entering shell mode must not move the layout.
-                title={
-                  c.shellMode()
-                    ? `${sendLabel()} in this worktree (Enter). ${props.agentName} answers its output.`
-                    : `${sendLabel()} (Enter)`
-                }
-                onClick={() => void c.send()}
-              >
-                <ArrowUpAltIcon size={16} />
-              </button>
-            </Show>
-            <Show when={working()}>
-              <button
-                class="chat-stop"
-                disabled={c.stopping()}
-                aria-label={stopLabel()}
-                title={stopLabel()}
-                onClick={() => void c.stop()}
-              >
-                <StopSmallIcon size={16} />
-              </button>
-            </Show>
+            {/* Stop's slot is kept while idle and Send stays at the edge, so neither a
+                turn starting nor the first keystroke moves the controls. */}
+            <button
+              class="chat-stop"
+              style={{ visibility: working() ? 'visible' : 'hidden' }}
+              disabled={c.stopping()}
+              aria-label={stopLabel()}
+              title={stopLabel()}
+              onClick={() => void c.stop()}
+            >
+              <StopSmallIcon size={16} />
+            </button>
+            <button
+              class="chat-send"
+              disabled={!c.canSubmit() || !hasContent()}
+              aria-label={sendLabel()}
+              // In the tooltip, not a status row: entering shell mode must not move the layout.
+              title={sendTitle()}
+              onClick={() => void c.send()}
+            >
+              <ArrowUpAltIcon size={16} />
+            </button>
           </span>
         </div>
       </div>

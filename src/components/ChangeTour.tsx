@@ -1,12 +1,12 @@
 import { Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
 import type { ChangeTourController } from '../lib/create-change-tour';
 import { stopToCard, type TourLocation } from '../lib/change-tour';
-import { errMessage, warn as logWarn } from '../lib/log';
-import { openFileInEditor } from '../lib/shell';
 import { TOUR_KEYS, isTypingTarget } from '../lib/tour-keys';
 import { tourMarkdown } from '../lib/tour-markdown';
 import type { TourRef } from '../lib/understanding-tour';
 import { store } from '../store/store';
+import { VoiceLineView } from '../documents/tour/TourVoice';
+import { createTourNarrator } from '../voice/create-tour-narrator';
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -16,11 +16,13 @@ import {
   PencilIcon,
   SyncIcon,
 } from './icons';
+import { openRefInEditor } from './understanding/open-ref';
 import { TourAskBar } from './understanding/TourAskBar';
 import { TourCard } from './understanding/TourCard';
 import { TourCopyButton } from './understanding/TourCopyButton';
 import { TourIconButton } from './understanding/TourIconButton';
 import { TourOverview } from './understanding/TourOverview';
+import { TourPlayButton, isPlayKey, pauseToType } from './understanding/TourPlayButton';
 import { TourProgress } from './understanding/TourProgress';
 import { TourReworkBar } from './understanding/TourReworkBar';
 import { TourThreads } from './understanding/TourThreads';
@@ -43,6 +45,25 @@ export function ChangeTour(props: {
   const [overview, setOverview] = createSignal(false);
   let sectionRef: HTMLElement | undefined;
   let contentRef: HTMLDivElement | undefined;
+  const voiced = () => store.voiceToursEnabled;
+  // Unmounted with the reader, which stops the sound.
+  const voice = createTourNarrator(
+    {
+      // The title too: a rework brings new cards under the same step.
+      shown: () => {
+        const shown = card();
+        return shown && { id: `${props.tour.step()}:${shown.title}`, card: shown };
+      },
+      isOnStop: () =>
+        !props.tour.loading() && Boolean(card()) && !overview() && !props.tour.pendingQuestion(),
+      advance: () => {
+        if (isLastStep()) return false;
+        props.tour.navigate(props.tour.step() + 1);
+        return true;
+      },
+    },
+    voiced,
+  );
 
   createEffect(() => {
     const location = props.tour.stops()[props.tour.step()]?.locations[0];
@@ -64,10 +85,12 @@ export function ChangeTour(props: {
   createEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const move = TOUR_KEYS[event.key];
-      if (!move || isTypingTarget(event.target) || !cards().length) return;
+      const play = voiced() && isPlayKey(event);
+      if ((!move && !play) || isTypingTarget(event.target) || !cards().length) return;
       if (!(event.target instanceof Node) || !sectionRef?.contains(event.target)) return;
       event.preventDefault();
-      props.tour.navigate(move(props.tour.step(), cards().length - 1));
+      if (move) props.tour.navigate(move(props.tour.step(), cards().length - 1));
+      else voice.toggle();
     };
     document.addEventListener('keydown', onKeyDown);
     onCleanup(() => document.removeEventListener('keydown', onKeyDown));
@@ -80,10 +103,7 @@ export function ChangeTour(props: {
       props.onNavigate({ ...ref, line: ref.line });
       return;
     }
-    const at = { line: ref.line, editorCommand: store.editorCommand.trim() };
-    void openFileInEditor(props.worktreePath, ref.filePath, at).catch((error) =>
-      logWarn('changeTour', 'Could not open reference', { error: errMessage(error) }),
-    );
+    openRefInEditor(props.worktreePath, ref, 'changeTour');
   }
 
   function markdown(): string {
@@ -95,7 +115,12 @@ export function ChangeTour(props: {
   }
 
   return (
-    <section ref={sectionRef} class="change-tour" aria-label="Guided change tour">
+    <section
+      ref={sectionRef}
+      class="change-tour"
+      aria-label="Guided change tour"
+      onFocusIn={(event) => pauseToType(event, voice)}
+    >
       <div class="change-tour-top">
         <Show
           when={!props.tour.loading() && card()}
@@ -115,6 +140,9 @@ export function ChangeTour(props: {
           >
             <ListIcon size={14} />
           </TourIconButton>
+          <Show when={voiced()}>
+            <TourPlayButton voice={voice} />
+          </Show>
           <TourCopyButton markdown={markdown} />
           <TourIconButton
             label="Rework tour"
@@ -125,6 +153,10 @@ export function ChangeTour(props: {
           </TourIconButton>
         </Show>
       </div>
+
+      <Show when={voiced()}>
+        <VoiceLineView voice={voice} />
+      </Show>
 
       <Show when={reworking() && !props.tour.loading() && card()}>
         <TourReworkBar

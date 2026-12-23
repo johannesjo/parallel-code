@@ -72,6 +72,22 @@ describe('validateAnnotationInput', () => {
       validateAnnotationInput({ ...note('q-2'), followUpOf: 'no way' }).followUpOf,
     ).toBeUndefined();
   });
+
+  it('keeps the words picked inside the passage, and drops a malformed pick but not the comment', () => {
+    const picked = { offset: 13, text: 'Old goals' };
+    const withPick = (excerpt: unknown) =>
+      validateAnnotationInput({ ...note('n-1'), anchor: { ...anchor, excerpt } }).anchor;
+    expect(withPick(picked).excerpt).toEqual({ offset: 13, text: 'Old goals' });
+    expect(validateAnnotationInput(note('n-1')).anchor).not.toHaveProperty('excerpt');
+    for (const bad of [
+      'Old goals',
+      { offset: -1, text: 'x' },
+      { offset: 2 },
+      { offset: 1.5, text: 'x' },
+    ])
+      expect(withPick(bad)).not.toHaveProperty('excerpt');
+    expect(withPick({ offset: 0, text: '' })).not.toHaveProperty('excerpt');
+  });
 });
 
 function answered(
@@ -162,6 +178,7 @@ describe('buildAnnotationPrompt', () => {
 
 describe('annotations file and asking', () => {
   let root: string;
+  let binDir: string;
   let fakeAgent: string;
   const events: DocumentAnnotationEvent[] = [];
   const win = {
@@ -171,7 +188,7 @@ describe('annotations file and asking', () => {
 
   beforeAll(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-ann-'));
-    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-ann-bin-'));
+    binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-ann-bin-'));
     fakeAgent = path.join(binDir, 'fake-claude.sh');
     fs.writeFileSync(
       fakeAgent,
@@ -187,6 +204,7 @@ describe('annotations file and asking', () => {
 
   afterAll(() => {
     fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(binDir, { recursive: true, force: true });
   });
 
   it('round-trips annotations and keeps a pending answer across edits', async () => {
@@ -200,7 +218,14 @@ describe('annotations file and asking', () => {
     expect(edited.text).toBe('edited');
     expect(readAnnotations(root)[0].createdAt).toBe('2026-01-01T00:00:00Z');
 
-    await deleteAnnotation(root, 'a-1');
+    expect(await deleteAnnotation(root, 'a-1', { updatedAt: edited.updatedAt, text: 'old' })).toBe(
+      false,
+    );
+    expect(await deleteAnnotation(root, 'a-1', { updatedAt: 'old', text: edited.text })).toBe(
+      false,
+    );
+    expect(readAnnotations(root)[0].text).toBe('edited');
+    expect(await deleteAnnotation(root, 'a-1', edited)).toBe(true);
     expect(readAnnotations(root).map((a) => a.id)).toEqual(['a-2']);
   });
 
@@ -242,6 +267,14 @@ describe('annotations file and asking', () => {
     expect(readAnnotations(root)[0].text).toBe('Why?');
   });
 
+  it('keeps entries it cannot read when it saves', async () => {
+    await saveAnnotation(root, note('a-3'));
+    const raw = JSON.parse(fs.readFileSync(annotationsFile(root), 'utf8')) as {
+      annotations: unknown[];
+    };
+    expect(raw.annotations).toContainEqual({ id: 'bad', kind: 'note' });
+  });
+
   it('refuses agents without a headless mode and unknown annotations', async () => {
     await expect(
       askAnnotation(win, {
@@ -263,5 +296,62 @@ describe('annotations file and asking', () => {
         command: fakeAgent,
       }),
     ).rejects.toThrow(/not found/);
+  });
+
+  it('leaves a question it could not start askable again, not waiting', async () => {
+    const ask = askAnnotation(win, {
+      projectRoot: root,
+      documentPath: 'docs/spec.md',
+      annotationId: 'a-2',
+      agentId: 'claude-code',
+      agentName: 'Fake Claude',
+      command: fakeAgent,
+      envFile: path.join(root, 'no-such.env'),
+    });
+    await expect(ask).rejects.toThrow(/no-such\.env/);
+    expect(readAnnotations(root).find((a) => a.id === 'a-2')?.answerStatus).toBe('failed');
+  });
+});
+
+function annotationsFile(root: string): string {
+  return path.join(root, '.parallel', 'annotations.json');
+}
+
+describe('annotations file it cannot fully read', () => {
+  let root: string;
+
+  beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-ann-bad-'));
+    fs.mkdirSync(path.join(root, '.parallel'));
+  });
+
+  afterAll(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['merge conflict markers', '<<<<<<< HEAD\n{"version":1,"annotations":[]}\n=======\n'],
+    ['a newer format', JSON.stringify({ version: 2, annotations: [note('n-1')] })],
+  ])('never overwrites a file with %s', async (_label, content) => {
+    fs.writeFileSync(annotationsFile(root), content);
+    expect(() => readAnnotations(root)).toThrow(/annotations\.json/);
+    await expect(saveAnnotation(root, note('new-1'))).rejects.toThrow(/annotations\.json/);
+    await expect(deleteAnnotation(root, 'n-1')).rejects.toThrow(/annotations\.json/);
+    expect(fs.readFileSync(annotationsFile(root), 'utf8')).toBe(content);
+  });
+
+  it('reports a question the app closed on as interrupted, so it can be asked again', async () => {
+    const waiting = note('q-1', { kind: 'question', text: 'Why?', answerStatus: 'pending' });
+    fs.writeFileSync(annotationsFile(root), JSON.stringify({ version: 1, annotations: [waiting] }));
+    const [read] = readAnnotations(root);
+    expect(read.answerStatus).toBe('failed');
+    expect(read.answerError).toMatch(/interrupted/i);
+
+    // An edit stores the interruption instead of bringing "pending" back.
+    await saveAnnotation(root, { ...read, text: 'Why exactly?' });
+    const raw = JSON.parse(fs.readFileSync(annotationsFile(root), 'utf8')) as {
+      annotations: DocumentAnnotation[];
+    };
+    expect(raw.annotations[0].answerStatus).toBe('failed');
   });
 });

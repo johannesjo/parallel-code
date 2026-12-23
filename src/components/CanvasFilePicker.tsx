@@ -67,6 +67,7 @@ export function CanvasFilePicker(props: CanvasFilePickerProps) {
   });
 
   function onKeyDown(e: KeyboardEvent): void {
+    if (e.isComposing) return;
     const count = flat().length;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -103,7 +104,7 @@ export function CanvasFilePicker(props: CanvasFilePickerProps) {
         background: theme.bgElevated,
         border: `1px solid ${theme.border}`,
         'border-radius': 'var(--radius-md)',
-        'box-shadow': '0 8px 24px rgba(0,0,0,0.4)',
+        'box-shadow': 'var(--shadow-float, 0 8px 24px rgba(0,0,0,0.4))',
         display: 'flex',
         'flex-direction': 'column',
         'max-height': 'min(360px, 60vh)',
@@ -152,8 +153,8 @@ export function CanvasFilePicker(props: CanvasFilePickerProps) {
                     padding: '6px 8px 2px',
                     color: theme.fgSubtle,
                     'font-size': sf(10),
-                    'text-transform': 'uppercase',
-                    'letter-spacing': '0.04em',
+                    'text-transform': 'var(--label-case, uppercase)',
+                    'letter-spacing': 'var(--label-tracking, 0.04em)',
                   }}
                 >
                   {section.title}

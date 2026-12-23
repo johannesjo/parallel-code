@@ -32,8 +32,11 @@ const CTX_MAX_BYTES = 4 * 1024;
 const STACK_MAX_LINES = 50;
 const RENDERER_MALFORMED_SHAPES = new Set<string>();
 
-const isProd = process.env.NODE_ENV === 'production';
-let minLevel: LogLevel = isProd ? 'warn' : 'debug';
+// Debug by default only under `npm run dev`, as in the renderer. No build sets
+// NODE_ENV, so testing it left packaged apps logging every git command and IPC
+// call on the main thread until the renderer first reported its level.
+const isDev = process.env.VITE_DEV_SERVER_URL !== undefined;
+let minLevel: LogLevel = isDev ? 'debug' : 'warn';
 
 let inLogger = false;
 

@@ -21,6 +21,7 @@ import type {
   ApiLandSelfResult,
   ArchiveResult,
   LandSelfInput,
+  SpawnDefaults,
   WaitForSignalDoneResult,
 } from './types.js';
 import { IPC } from '../ipc/channels.js';
@@ -115,9 +116,10 @@ export class Coordinator implements CoordinatorInternals {
   projectRoot: string | null = null;
   projectId: string | null = null;
   defaultCoordinatorTaskId: string | null = null;
-  private coordinatorSpawnDefaults: { command: string; args: string[] } = {
+  private coordinatorSpawnDefaults: SpawnDefaults = {
     command: 'claude',
     args: [],
+    skipArgs: [],
   };
   private coordinatorAgentEnvFile: string | undefined;
   coordinators = new Map<string, CoordinatorState>();
@@ -203,6 +205,8 @@ export class Coordinator implements CoordinatorInternals {
       return;
     }
     this.controlMap.set(taskId, who);
+    // A person's choice outlasts a stop: resuming the parent leaves the child as set.
+    this.coordinators.get(task.coordinatorTaskId)?.stoppedChildIds?.delete(taskId);
     if (who === 'human') {
       // Resolve any pending idle waiters immediately — human has taken over
       resolveIdleWaiters(this, taskId, 'human_control');
@@ -259,13 +263,13 @@ export class Coordinator implements CoordinatorInternals {
     );
   }
 
-  setCoordinatorSpawnDefaults(coordinatorTaskId: string, command: string, args: string[]): void {
+  setCoordinatorSpawnDefaults(coordinatorTaskId: string, defaults: SpawnDefaults): void {
     const state = this.coordinators.get(coordinatorTaskId);
     if (state) {
-      state.spawnDefaults = { command, args };
+      state.spawnDefaults = { ...defaults };
     }
     // Also update global fallback.
-    this.coordinatorSpawnDefaults = { command, args };
+    this.coordinatorSpawnDefaults = { ...defaults };
   }
 
   /** Sub-tasks run the same agent CLI as the coordinator, so they need the same
@@ -299,7 +303,9 @@ export class Coordinator implements CoordinatorInternals {
   }
 
   resumeChildren(parentId: string): void {
-    resumeChildren(this, parentId);
+    // The stop held every child for a person, which only this side knew:
+    // without giving them back, prompts to a restarted child would wait forever.
+    for (const taskId of resumeChildren(this, parentId)) this.setTaskControl(taskId, 'coordinator');
   }
 
   reserveChildRestart(taskId: string): (() => void) & { assertAllowed: () => void } {
@@ -471,7 +477,7 @@ export class Coordinator implements CoordinatorInternals {
     projectId: string,
     opts?: {
       projectRoot?: string;
-      spawnDefaults?: { command: string; args: string[] };
+      spawnDefaults?: SpawnDefaults;
       agentEnvFile?: string;
       automaticNotifications?: boolean;
       paused?: boolean;

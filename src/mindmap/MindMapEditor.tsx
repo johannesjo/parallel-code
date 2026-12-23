@@ -409,14 +409,21 @@ export function MindMapEditor(props: Props) {
       setError(cause instanceof Error ? cause.message : 'Could not export the map.');
     }
   }
+  // The agent counts as busy only once the prompt is typed in, so a second
+  // click meanwhile would send the change set twice. Not disabled: that would
+  // take keyboard focus off the button.
+  let sending = false;
   async function sendChanges() {
     const delivery = props.sendChanges;
-    if (!delivery || delivery.blocker || !saveTitle()) return;
+    if (!delivery || delivery.blocker || sending || !saveTitle()) return;
+    sending = true;
     try {
       await delivery.send();
     } catch (cause) {
       if (!disposed)
         setError(cause instanceof Error ? cause.message : 'Could not send the changes.');
+    } finally {
+      sending = false;
     }
   }
   function commands(id: string): NodeCommands {

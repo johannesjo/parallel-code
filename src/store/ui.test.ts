@@ -40,6 +40,12 @@ const mocks = vi.hoisted(() => ({
   setTaskFocusedPanel: vi.fn((taskId: string, panel: string) => {
     mockStore.focusedPanel[taskId] = panel;
   }),
+  withViewTransition: vi.fn((update: () => void, _types?: string[]) => update()),
+}));
+
+vi.mock('../lib/viewTransition', () => ({
+  withViewTransition: mocks.withViewTransition,
+  withoutViewTransition: (update: () => void) => update(),
 }));
 
 vi.mock('solid-js', () => ({
@@ -77,6 +83,7 @@ vi.mock('../../electron/ipc/channels', () => ({
 
 import {
   setWorkspaceView,
+  switchWorkspaceView,
   toggleBoardView,
   workspaceView,
   workspaceViewTransitionTypes,
@@ -195,6 +202,22 @@ describe('workspace views', () => {
 
     mockStore.boardView = true;
     expect(workspaceViewTransitionTypes('tiles')).toEqual([]);
+  });
+
+  it('opens and closes the board at once, without a view transition', () => {
+    switchWorkspaceView('board');
+    expect(workspaceView()).toBe('board');
+
+    switchWorkspaceView('focus');
+    expect(workspaceView()).toBe('focus');
+    expect(mocks.withViewTransition).not.toHaveBeenCalled();
+  });
+
+  it('still animates switching between tiles and focus', () => {
+    switchWorkspaceView('focus');
+
+    expect(workspaceView()).toBe('focus');
+    expect(mocks.withViewTransition).toHaveBeenCalledWith(expect.any(Function), ['focus-enter']);
   });
 
   it('skips the animation when there is no task to focus', () => {

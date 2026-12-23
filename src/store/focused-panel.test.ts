@@ -6,6 +6,7 @@ import {
   isSoloTaskColumn,
   isTaskColumnHighlighted,
 } from './focused-panel';
+import { boardCoversWorkspace } from './project-pages';
 
 beforeEach(() => {
   setStore({
@@ -17,6 +18,8 @@ beforeEach(() => {
     boardPeek: false,
     boardFocused: false,
     focusedPanel: {},
+    showVisualizations: false,
+    vizSidePanel: false,
   });
 });
 
@@ -41,6 +44,14 @@ it('treats focus mode and the board side panel as a single column', () => {
   expect(isSoloTaskColumn()).toBe(true);
   setStore({ focusMode: false, boardView: true, boardPeek: true });
   expect(isSoloTaskColumn()).toBe(true);
+});
+
+it('shows the task beside the Visualizations view alone, over a board behind it', () => {
+  setStore({ tasks: { 'task-1': { id: 'task-1' } } as never, boardView: true });
+  expect(boardCoversWorkspace()).toBe(true);
+  setStore({ showVisualizations: true, vizSidePanel: true });
+  expect(isSoloTaskColumn()).toBe(true);
+  expect(boardCoversWorkspace()).toBe(false);
 });
 
 it('keeps focus mode a single column while the draft shows', () => {

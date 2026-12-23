@@ -29,6 +29,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 enum class ConnectionStatus { CONNECTING, CONNECTED, DISCONNECTED, WAITING_FOR_VPN }
@@ -407,8 +408,8 @@ class RemoteClient(
     }
 
     /**
-     * Start a top-level task on the desktop; returns its task id. A null [agentId]
-     * or [model] leaves that choice to the desktop's defaults.
+     * Start a top-level task on the desktop; returns its task id. A null [agentId],
+     * [model] or [effort] leaves that choice to the desktop's defaults.
      */
     override suspend fun createTask(
         projectId: String,
@@ -416,10 +417,12 @@ class RemoteClient(
         prompt: String,
         agentId: String?,
         model: String?,
+        effort: String?,
     ): String {
         val body = JSONObject().put("projectId", projectId).put("name", name).put("prompt", prompt)
         agentId?.let { body.put("agentId", it) }
         model?.let { body.put("model", it) }
+        effort?.let { body.put("effort", it) }
         return api("POST", "/api/mobile/tasks", body, pairedTokenOrThrow(), slow = true).getString("taskId")
     }
 
@@ -442,6 +445,30 @@ class RemoteClient(
             slow = true,
         )
         return TaskDiff.from(json)
+    }
+
+    /** A text file in the task's folder. Needs pairing: it can name any source file there. */
+    override suspend fun fetchTaskFile(taskId: String, path: String): TaskFile =
+        TaskFile.from(
+            api("GET", "/api/mobile/tasks/${encodePath(taskId)}/file?path=${encodePath(path)}", null, pairedTokenOrThrow(), slow = true),
+        )
+
+    /** An image in the task's folder; readable with the view-only token, like the diff. */
+    override suspend fun fetchTaskImage(taskId: String, path: String): ByteArray {
+        val json = api(
+            "GET",
+            "/api/mobile/tasks/${encodePath(taskId)}/image?path=${encodePath(path)}",
+            null,
+            credentials.pairedToken ?: credentials.link?.token,
+            slow = true,
+        )
+        return withContext(Dispatchers.Default) {
+            try {
+                Base64.getDecoder().decode(json.optString("dataUrl").substringAfter(";base64,", ""))
+            } catch (_: IllegalArgumentException) {
+                throw ApiException("Your computer sent an unexpected reply.")
+            }
+        }
     }
 
     /**
@@ -505,6 +532,23 @@ class RemoteClient(
     }
 
     private fun fixCiPath(taskId: String) = "/api/mobile/tasks/${encodePath(taskId)}/fix-ci"
+
+    /** Whether the task can continue in a claude.ai cloud session, with its default prompt. Paired only. */
+    override suspend fun fetchCloudHandoff(taskId: String): CloudHandoff =
+        parseCloudHandoff(api("GET", cloudPath(taskId), null, pairedTokenOrThrow(), slow = true))
+
+    /** Push the branch when asked, then start the cloud session on the desktop. */
+    override suspend fun startCloudHandoff(taskId: String, prompt: String, push: Boolean) {
+        api(
+            "POST",
+            cloudPath(taskId),
+            JSONObject().put("prompt", prompt).put("push", push),
+            pairedTokenOrThrow(),
+            slow = true,
+        )
+    }
+
+    private fun cloudPath(taskId: String) = "/api/mobile/tasks/${encodePath(taskId)}/cloud"
 
     private val _usage = MutableStateFlow<List<ProviderUsage>>(emptyList())
 
@@ -767,18 +811,12 @@ class RemoteClient(
         if (socketOpen) send(JSONObject().put("type", "chat-unsubscribe").put("agentId", agentId))
     }
 
-    /** One of the desktop's chat actions (send, interrupt, respond, …); needs pairing. */
+    /** One of the desktop's chat actions (send, interrupt, respond, selectModel, …); needs pairing. */
     override suspend fun sendChatAction(agentId: String, action: String, params: JSONObject) {
         if (params.toString().toByteArray().size > MAX_CHAT_MESSAGE_LENGTH) {
             throw IOException("This message is too long to send from a phone.")
         }
-        request(
-            JSONObject()
-                .put("type", "chat-action")
-                .put("agentId", agentId)
-                .put("action", action)
-                .put("params", params),
-        )
+        request(chatActionMessage(agentId, action, params))
     }
 
     /** Send a message the server confirms with an input-result for its requestId. */
@@ -905,13 +943,15 @@ class RemoteClient(
                 viewSize?.let { (agentId, cols, rows) -> if (agentId == msg.agentId && viewSizeSent) buffer.resize(cols, rows) }
                 terminalListeners[msg.agentId]?.toList()?.forEach { it.onScrollback(msg.data, msg.cols, msg.rows) }
             }
+            // Without this the phone keeps the old width and garbles everything written after a resize.
+            is ServerMessage.TerminalSize -> terminalBuffers[msg.agentId]?.resize(msg.cols, msg.rows)
             is ServerMessage.Output -> {
                 terminalBuffers[msg.agentId]?.onOutput(msg.data)
                 terminalListeners[msg.agentId]?.toList()?.forEach { it.onOutput(msg.data) }
             }
             is ServerMessage.Chat -> chats[msg.agentId]?.value = msg.state
             is ServerMessage.Addresses -> {
-                credentials.saveAddresses(msg.wifi, msg.tailscale)
+                credentials.saveAddresses(msg.wifi, msg.tailscale, msg.lan)
                 _computers.value = credentials.computers
             }
             is ServerMessage.InputResult -> {
@@ -926,6 +966,7 @@ class RemoteClient(
     }
 
     private fun onDisconnect(code: Int) {
+        val failedToConnect = _state.value.status == ConnectionStatus.CONNECTING
         closeSocket()
         // 4001: the desktop rejected the token. A stale paired token falls back to view-only; a
         // stale QR-code token needs a fresh scan. 4003: this phone lost its typing rights.
@@ -950,6 +991,12 @@ class RemoteClient(
         if (mustWaitForVpn()) {
             _state.update { it.copy(status = ConnectionStatus.WAITING_FOR_VPN, canControl = false) }
             return
+        }
+        // A desktop on Wi-Fi and Ethernet loses one address when that interface goes away; retry
+        // through its next one. A drop after connecting retries the same address first.
+        if (failedToConnect && code == CLOSE_ABNORMAL && credentials.switchLanAddress()) {
+            _computers.value = credentials.computers
+            _state.update { it.copy(link = credentials.link) }
         }
         reconnectJob = scope.launch {
             delay(RECONNECT_DELAY_MS)

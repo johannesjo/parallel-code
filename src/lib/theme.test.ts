@@ -12,6 +12,37 @@ afterEach(() => {
   resetTerminalThemeCacheForTest();
 });
 
+// `black` is omitted: TUIs use it as a fill, not as text on the background.
+const TERMINAL_TEXT_COLORS = [
+  'foreground',
+  'cursor',
+  'red',
+  'green',
+  'yellow',
+  'blue',
+  'magenta',
+  'cyan',
+  'white',
+  'brightBlack',
+  'brightRed',
+  'brightGreen',
+  'brightYellow',
+  'brightBlue',
+  'brightMagenta',
+  'brightCyan',
+  'brightWhite',
+] as const;
+
+function expectReadableText(
+  palette: { background: string } & Record<(typeof TERMINAL_TEXT_COLORS)[number], string>,
+): void {
+  const background = colord(palette.background).luminance() + 0.05;
+  for (const name of TERMINAL_TEXT_COLORS) {
+    const contrast = (colord(palette[name]).luminance() + 0.05) / background;
+    expect(contrast, name).toBeGreaterThanOrEqual(4.5);
+  }
+}
+
 describe('theme tokens', () => {
   it('exposes semantic diff and search colors', () => {
     expect(theme).toMatchObject({
@@ -99,33 +130,22 @@ describe('getTerminalTheme', () => {
     const noir = getTerminalTheme('noir');
     expect(noir).toMatchObject({ background: '#15151b', cursor: '#b7a5f5' });
     if (!('brightBlack' in noir)) throw new Error('Noir terminal palette is missing');
-    // `black` is omitted: TUIs use it as a fill, not as text on the background.
-    const textColors = [
-      'foreground',
-      'cursor',
-      'red',
-      'green',
-      'yellow',
-      'blue',
-      'magenta',
-      'cyan',
-      'white',
-      'brightBlack',
-      'brightRed',
-      'brightGreen',
-      'brightYellow',
-      'brightBlue',
-      'brightMagenta',
-      'brightCyan',
-      'brightWhite',
-    ] as const;
-    for (const name of textColors) {
-      const contrast =
-        (colord(noir[name]).luminance() + 0.05) / (colord(noir.background).luminance() + 0.05);
-      expect(contrast, name).toBeGreaterThanOrEqual(4.5);
-    }
+    expectReadableText(noir);
     // Magenta output must not be mistaken for the lilac focus accent.
     expect(colord(noir.magenta).hue() - colord(noir.cursor).hue()).toBeGreaterThan(40);
+  });
+
+  it('keeps Clean terminal text readable on its page surface', () => {
+    const root = { dataset: { look: 'clean' } };
+    vi.stubGlobal('document', { documentElement: root, getElementById: () => null });
+    vi.stubGlobal('getComputedStyle', () => ({
+      getPropertyValue: (name: string) => (name === '--task-panel-bg' ? '#141414' : ''),
+    }));
+
+    const clean = getTerminalTheme('clean');
+    expect(clean).toMatchObject({ background: '#141414', cursorAccent: '#141414' });
+    if (!('brightBlack' in clean)) throw new Error('Clean terminal palette is missing');
+    expectReadableText(clean);
   });
 
   it('uses the Islands Dark ANSI palette on its CSS-derived background only', () => {
@@ -140,7 +160,7 @@ describe('getTerminalTheme', () => {
     expect(islands).toMatchObject({
       background: '#181a1d',
       foreground: '#bcbec4',
-      cursor: '#6d9df8',
+      cursor: '#67d9ed',
       cursorAccent: '#181a1d',
       red: '#f75464',
       green: '#6aab73',

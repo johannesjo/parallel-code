@@ -44,7 +44,8 @@ export function shortSha(sha: string): string {
   return sha.slice(0, 7);
 }
 
-function ago(iso: string | null | undefined, now: number): string {
+/** "3m ago", "just now", or "" without a valid time. */
+export function ago(iso: string | null | undefined, now: number): string {
   const at = iso ? Date.parse(iso) : NaN;
   if (Number.isNaN(at)) return '';
   const age = formatRelativeAge(at, now);
@@ -126,6 +127,14 @@ export function readinessLine(input: ReadinessLineInput): ReadinessLine {
   const summary = summarizeVerificationRun(run, input.headSha);
   const sha = run.headSha ? shortSha(run.headSha) : '';
   switch (summary.kind) {
+    case 'queued':
+      return {
+        tone: 'neutral',
+        text: 'Verify queued',
+        command,
+        detail: 'waits for other checks to finish',
+        action: 'cancel',
+      };
     case 'running':
       return {
         tone: 'neutral',

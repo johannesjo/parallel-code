@@ -1,10 +1,12 @@
 #!/bin/sh
+# git runs this script directly (core.hooksPath is .husky, not husky's
+# `sh -e` wrapper in .husky/_), so stop at the first failing check ourselves.
+set -e
 unset $(git rev-parse --local-env-vars)
 npm run check
 
 echo "Running tests before push..."
-npm test
-if [ $? -ne 0 ]; then
+if ! npm test; then
   echo ""
   echo "Tests failed. Fix failing tests before pushing."
   echo "Run 'npm test' to see details."

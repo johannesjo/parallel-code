@@ -29,6 +29,8 @@ export interface QuickEditTarget {
   documentPath: string;
   /** The original file, resolved through symlinks. */
   sourcePath: string;
+  /** True when this open set the copy up; a copy that existed may hold saved versions. */
+  created: boolean;
   /** Set when opening found both sides changed and set the copy's version aside. */
   warning?: string;
 }
@@ -192,6 +194,19 @@ export interface DocumentAnchor {
   prefix: string;
   suffix: string;
   heading?: string;
+  /**
+   * The words picked inside the anchored blocks, which the editor marks
+   * instead of the whole blocks. Absent on older comments and on passages
+   * picked as whole blocks.
+   */
+  excerpt?: AnchorExcerpt;
+}
+
+/** Text picked inside an anchor's blocks. */
+export interface AnchorExcerpt {
+  /** Characters from the start of the anchor's first line to the picked text when it was picked. */
+  offset: number;
+  text: string;
 }
 
 export type DocumentAnnotationKind = 'note' | 'question';
@@ -227,6 +242,40 @@ export interface DocumentAnnotation {
 export interface DocumentAnnotationsFile {
   version: 1;
   annotations: DocumentAnnotation[];
+}
+
+/**
+ * A note a document tour left about the document, as it is kept for the next
+ * tour of the same text. What it is about names it, so it carries no id.
+ */
+export interface SavedTourNote {
+  kind: 'outdated' | 'missing' | 'elsewhere' | 'unclear';
+  /** Heading the note was raised under. */
+  heading?: string;
+  /** The reader's question; absent on an unclear mark and on what the guide found. */
+  question?: string;
+  claim: string;
+  /** The passage the note is about. */
+  quote?: string;
+  /** Where the code shows it, with the line as it read when checked, to check it again later. */
+  cite?: { filePath: string; line: number; code: string };
+  /** The document block the note was raised at; a later tour has other stops. */
+  block?: number;
+  /** Whether the reader left it in the brief for a revision. */
+  ticked: boolean;
+}
+
+/** One document's notes, with the fingerprint of the text they were made on. */
+export interface SavedTourNotes {
+  textHash: string;
+  notes: SavedTourNote[];
+}
+
+/** Persisted as `.parallel/tour-notes.json` inside the document project. */
+export interface TourNotesFile {
+  version: 1;
+  /** By document path, relative to the project. */
+  documents: Record<string, SavedTourNotes>;
 }
 
 export interface DocumentAnnotationEvent {

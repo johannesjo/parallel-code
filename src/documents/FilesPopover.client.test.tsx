@@ -15,11 +15,11 @@ vi.mock('../lib/ipc', () => ({
 
 let dispose: (() => void) | undefined;
 
-function mount(recentPaths: string[] = []) {
+function mount(recentPaths: string[] = [], openPath = 'notes.md') {
   const host = document.createElement('div');
   document.body.append(host);
   dispose = render(
-    () => <FilesPopover projectRoot="/p" openPath="notes.md" recentPaths={recentPaths} />,
+    () => <FilesPopover projectRoot="/p" openPath={openPath} recentPaths={recentPaths} />,
     host,
   );
   return host;
@@ -45,9 +45,11 @@ afterEach(() => {
 });
 
 describe('FilesPopover', () => {
-  it('is a button that announces a popup', () => {
-    const host = mount();
+  it('names the open file and announces its full path and popup', () => {
+    const host = mount([], 'docs/guide.md');
     const button = host.querySelector('.docws-file-path');
+    expect(button?.textContent?.trim()).toBe('guide.md');
+    expect(button?.getAttribute('aria-label')).toBe('Switch document: docs/guide.md');
     expect(button?.getAttribute('aria-haspopup')).toBe('dialog');
     expect(button?.getAttribute('aria-expanded')).toBe('false');
   });
@@ -104,6 +106,7 @@ describe('FilesPopover', () => {
     window.removeEventListener('keydown', reached);
     expect(workspaceUi.filesOpen).toBe(false);
     expect(reached).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(host.querySelector('.docws-file-path'));
   });
 
   it('opens when the shortcut sets the shared flag', async () => {

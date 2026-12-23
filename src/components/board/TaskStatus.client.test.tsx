@@ -47,12 +47,17 @@ it('shows a green, mergeable PR as ready to merge, then as merged', () => {
 it("offers Merge only for the task's own PR, which Finish merges", () => {
   const merge = () => undefined;
   setPrChecks('t', green());
-  dispose = render(() => <TaskPr taskId="t" watchId="t" onMerge={merge} />, document.body);
+  dispose = render(
+    () => <TaskPr taskId="t" watchId="t" onFinish={merge} offerMerge />,
+    document.body,
+  );
   expect(document.querySelector('[title="CI passed — open Finish to merge"]')).not.toBeNull();
   dispose();
   setPrChecks('t|https://github.com/o/lib/pull/3', green());
   dispose = render(
-    () => <TaskPr taskId="t" watchId="t|https://github.com/o/lib/pull/3" onMerge={merge} />,
+    () => (
+      <TaskPr taskId="t" watchId="t|https://github.com/o/lib/pull/3" onFinish={merge} offerMerge />
+    ),
     document.body,
   );
   expect(status()?.textContent).toBe('Ready to merge');
@@ -65,6 +70,19 @@ it('says failed CI once, in the label', () => {
   dispose = render7();
   expect(status()?.textContent).toBe('CI failed');
   expect(status()?.classList).toContain('error');
+});
+
+it('marks running CI with ellipsis dots that screen readers skip, and drops them when CI ends', () => {
+  setPrChecks('t', { ...green(), overall: 'pending', pending: 1 });
+  dispose = render7();
+  expect(status()?.getAttribute('title')).toBe('CI running');
+  expect(status()?.classList).toContain('muted');
+  const dots = status()?.querySelector('[aria-hidden="true"]');
+  expect(dots?.textContent).toBe('...');
+  expect(status()?.textContent).toBe('CI running...');
+
+  setPrChecks('t', green());
+  expect(status()?.textContent).toBe('Ready to merge');
 });
 
 it('warns about conflicts but not about a routine wait for review', () => {

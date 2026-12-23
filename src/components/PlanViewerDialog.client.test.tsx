@@ -167,7 +167,7 @@ describe('PlanViewerDialog tour action', () => {
     renderViewer(onTakeTour);
 
     const button = document.querySelector<HTMLButtonElement>('.plan-take-tour-btn');
-    expect(button?.textContent?.trim()).toBe('Take Tour');
+    expect(button?.textContent?.trim()).toBe('Take tour');
     button?.click();
     expect(onTakeTour).toHaveBeenCalledOnce();
   });

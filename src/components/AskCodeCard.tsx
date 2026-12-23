@@ -5,7 +5,8 @@ import { Channel, invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { askCodeEnvFile } from '../../electron/shared/ask-code-models';
 import { store } from '../store/store';
-import { projectIdForPath } from '../store/project-path';
+import { effortToSend } from '../lib/ask-code-model';
+import { projectIdForPath, taskIdForPath } from '../store/project-path';
 import { warn as logWarn, errMessage } from '../lib/log';
 import { CloseIcon } from './icons';
 
@@ -68,8 +69,10 @@ export function AskCodeCard(props: AskCodeCardProps) {
       onOutput: channel,
       provider: store.askCodeProvider,
       model: store.askCodeModel || undefined,
+      effort: effortToSend(store.askCodeProvider, store.askCodeModel),
       envFile: askCodeEnvFile(store.askCodeProvider, store.agentEnvFiles),
       projectId: projectIdForPath(props.worktreePath),
+      taskId: taskIdForPath(props.worktreePath),
     }).catch((err: unknown) => {
       setError(errMessage(err));
       setLoading(false);
@@ -92,6 +95,7 @@ export function AskCodeCard(props: AskCodeCardProps) {
 
   return (
     <div
+      class="diff-note"
       style={{
         margin: '4px 40px 4px 80px',
         border: `1px solid ${theme.border}`,

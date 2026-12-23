@@ -1,4 +1,6 @@
 import { createSignal } from 'solid-js';
+import type { AgentChatState, ChatItem } from '../../../electron/shared/agent-chat-types';
+import { chatWorkingSince, leadChatState } from '../../store/agent-chat';
 import { store } from '../../store/core';
 import { getAgentHookStatus } from '../../store/agentHookStatus';
 import { isCheckSuiteBusy } from '../../store/check-suite-state';
@@ -6,6 +8,8 @@ import { computeAttentionEntries, jumpToWaitingTask } from '../../store/sidebar-
 import { getReadyLabel, getTaskAttentionState, isAgentHookWorking } from '../../store/taskStatus';
 import type { Task } from '../../store/types';
 import { isUserVerifyRunning } from '../../store/verification';
+import { plainMarkdownLine } from '../../lib/plain-markdown';
+import { isQueuedRun } from '../../lib/verification-run';
 
 /** How a linked task is doing, from the card's point of view. */
 export type CardTaskState = 'needs_input' | 'error' | 'review' | 'active' | 'ready' | 'idle';
@@ -38,16 +42,30 @@ export function cardTaskState(task: Task): CardTaskState {
   return state === 'ready' ? 'ready' : 'idle';
 }
 
+/** A check started from Finish, as a card names it. */
+export interface FinishCheck {
+  label: string;
+  /** Waits for a free slot: in flight like a running one, but nothing works yet. */
+  queued: boolean;
+}
+
 /**
- * What a check started from Finish is doing, or '' when none runs. The
+ * What a check started from Finish is doing, or undefined when none runs. The
  * verify command's background run after each turn doesn't count: it would
  * hold every finished task back from Needs you until its tests end.
  */
-export function finishCheckLabel(task: Task): string {
-  if (task.reviewStatus?.state === 'running') return 'Reviewing';
-  if (task.evidence && isCheckSuiteBusy(task.evidence)) return 'Running checks';
-  if (isUserVerifyRunning(task.id)) return 'Running verify';
-  return '';
+export function finishCheck(task: Task): FinishCheck | undefined {
+  if (task.reviewStatus?.state === 'running') return { label: 'Reviewing', queued: false };
+  const suite = task.evidence && isCheckSuiteBusy(task.evidence) ? task.evidence : undefined;
+  const verifying = isUserVerifyRunning(task.id);
+  // Suite checks run one at a time, so a queued one means none of them is running.
+  const suiteQueued = suite?.checks.some(isQueuedRun);
+  if (suite && !suiteQueued) return { label: 'Running checks', queued: false };
+  // A verify run started by hand can hold a slot while the suite waits for one.
+  if (verifying && !isQueuedRun(task.verificationRun))
+    return { label: 'Running verify', queued: false };
+  if (suite) return { label: 'Checks queued', queued: true };
+  return verifying ? { label: 'Verify queued', queued: true } : undefined;
 }
 
 export function stateLabel(task: Task, state: CardTaskState): string {
@@ -67,7 +85,8 @@ export function stateLabel(task: Task, state: CardTaskState): string {
   }
 }
 
-function firstLine(text: string | undefined): string {
+/** The first line of `text` with any text, trimmed; '' when there is none. */
+export function firstLine(text: string | undefined): string {
   return (
     (text ?? '')
       .split('\n')
@@ -87,12 +106,28 @@ export function activityLine(task: Task): { text: string; since?: number } {
       since: hook.since,
     };
   }
-  const said = firstLine(hook?.lastAssistantMessage);
+  // A chat lead sends no hook reports, so a hook above is another agent's.
+  const chat = leadChatState(task);
+  if (chat) return chatActivityLine(task, chat);
+  // A preview shows no Markdown, so its markup would read as stray symbols.
+  const said = plainMarkdownLine(firstLine(hook?.lastAssistantMessage));
   if (said) return { text: said, since: hook?.since };
   // Nothing reported yet: name the agent rather than echo the prompt, which
   // starts with the card's own title.
   return { text: agentName(task), since: hook?.since };
 }
+
+/** `activityLine` from the chat's own record, since a chat sends no hook reports. */
+function chatActivityLine(task: Task, chat: AgentChatState): { text: string; since?: number } {
+  const since = chatWorkingSince(chat);
+  const running = since === undefined ? undefined : chat.items.findLast(isRunning);
+  const doing = firstLine(running?.activity?.label);
+  if (doing) return { text: doing, since };
+  const reply = chat.items.findLast((item) => item.kind === 'assistant' && item.text.trim());
+  return { text: plainMarkdownLine(firstLine(reply?.text)) || agentName(task), since };
+}
+
+const isRunning = (item: ChatItem): boolean => item.activity?.status === 'running';
 
 /** The name of the task's agent, or '' before one is known. */
 export function agentName(task: Task): string {

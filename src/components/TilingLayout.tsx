@@ -1,5 +1,4 @@
 import { createProjectFilterTransition } from '../lib/projectFilterTransition';
-import { withViewTransition } from '../lib/viewTransition';
 import { matchesTaskProjectFilter, taskProjectFilter } from '../store/task-project-filter';
 import {
   batch,
@@ -12,7 +11,6 @@ import {
   onMount,
   onCleanup,
   ErrorBoundary,
-  lazy,
   type JSX,
 } from 'solid-js';
 import {
@@ -28,9 +26,12 @@ import {
   toggleNewTaskPanel,
   armSpCompletion,
 } from '../store/store';
+import { DocumentWorkspaceColumn } from '../documents/DocumentWorkspaceColumn';
 import { documentAgentTaskId } from '../documents/task-id';
 import { scrollTaskIntoView } from '../store/focused-panel';
-import { boardSidePanelOpen } from '../store/project-pages';
+import { boardSidePanelOpen, withViewTransitionOffBoard } from '../store/project-pages';
+import { projectThreadId, threadBeside } from '../store/project-thread-view';
+import { vizSidePanelOpen } from '../store/visualizations';
 import { isTaskBackgrounded } from '../store/background-tasks';
 import { codeProjects } from '../store/projects';
 import { closeTask } from '../store/tasks';
@@ -40,20 +41,15 @@ import { TaskPanel } from './TaskPanel';
 import { TerminalPanel } from './TerminalPanel';
 import { NewTaskPanel } from './NewTaskPanel';
 import { NewTaskPlaceholder } from './NewTaskPlaceholder';
+import { PanelCrash } from './PanelCrash';
 import { markDirty } from '../lib/terminalFitManager';
 import { theme } from '../lib/theme';
+import { errMessage } from '../lib/log';
 import { mod } from '../lib/platform';
 import { createCtrlShiftWheelResizeHandler } from '../lib/wheelZoom';
 import { prefersMotion } from '../lib/reducedMotion';
 import { TASK_TILE_DEFAULT_WIDTH, TASK_TILE_MIN_WIDTH } from '../lib/layout-sizes';
-import { FolderIcon, SyncIcon } from './icons';
-
-// Lazy: the document workspace (CodeMirror, parse5) loads when its panel opens.
-const DocumentWorkspacePanel = lazy(() =>
-  import('../documents/DocumentWorkspacePanel').then((m) => ({
-    default: m.DocumentWorkspacePanel,
-  })),
-);
+import { FolderIcon } from './icons';
 
 const VIEWPORT_EPSILON_PX = 4;
 
@@ -72,7 +68,7 @@ interface TileChild {
 
 /** The empty workspace's one action: neutral, as routine actions are. */
 const emptyStateButtonStyle = (): JSX.CSSProperties => ({
-  background: theme.bgElevated,
+  background: theme.controlBg,
   border: `1px solid ${theme.border}`,
   'border-radius': 'var(--radius-md)',
   padding: '8px 20px',
@@ -90,15 +86,28 @@ export function TilingLayout() {
     store.activeDocumentProjectId ? documentAgentTaskId(store.activeDocumentProjectId) : null;
   // Snoozed tiles stay mounted, like filtered-out ones, so running agents keep
   // their terminals; hiding them means no click into one can end its snooze.
-  const isHiddenTask = (id: string) => !matchesTaskProjectFilter(id) || isTaskBackgrounded(id);
+  // The task beside Project chat shows whichever project the filter names.
+  const isHiddenTask = (id: string) =>
+    projectThreadId() !== id && (!matchesTaskProjectFilter(id) || isTaskBackgrounded(id));
   const hasPanels = () => store.taskOrder.some((id) => !isHiddenTask(id)) || !!documentTaskId();
   const hasSnoozedTasks = () =>
     [...store.taskOrder, ...store.collapsedTaskOrder].some(
       (id) => matchesTaskProjectFilter(id) && isTaskBackgrounded(id),
     );
   // Focus mode and the board's side panel show one item, the draft while there is one.
-  const focusMode = () => boardSidePanelOpen() || (store.focusMode && hasPanels());
-  const shownId = () => (store.showNewTaskPanel ? '__new-task' : store.activeTaskId);
+  // The Visualizations view shows the task picked on its page, even over a draft.
+  // Beside Project chat, the task it opened shows; a draft hides it until sent or cancelled.
+  const focusMode = () =>
+    vizSidePanelOpen() ||
+    boardSidePanelOpen() ||
+    threadBeside() ||
+    (store.focusMode && hasPanels());
+  const shownId = () =>
+    threadBeside()
+      ? projectThreadId()
+      : store.showNewTaskPanel && !vizSidePanelOpen()
+        ? '__new-task'
+        : store.activeTaskId;
   let containerRef: HTMLDivElement | undefined;
   createProjectFilterTransition(taskProjectFilter, () => containerRef);
   let previousProjectFilter = taskProjectFilter();
@@ -383,77 +392,26 @@ export function TilingLayout() {
               >
                 <ErrorBoundary
                   fallback={(err, reset) => (
-                    <div
-                      style={{
-                        height: '100%',
-                        display: 'flex',
-                        'flex-direction': 'column',
-                        'align-items': 'center',
-                        'justify-content': 'center',
-                        gap: '12px',
-                        padding: '24px',
-                        background: theme.islandBg,
-                        'border-radius': 'var(--radius-lg)',
-                        border: `1px solid ${theme.border}`,
-                        color: theme.fgMuted,
-                        'font-size': '14px',
+                    <PanelCrash
+                      message={errMessage(err)}
+                      onRetry={reset}
+                      closeLabel={store.tasks[panelId] ? 'Close task' : 'Close terminal'}
+                      onClose={() => {
+                        const task = store.tasks[panelId];
+                        if (task) {
+                          const msg =
+                            task.gitIsolation !== 'worktree' || task.externalWorktree
+                              ? 'Close this task? Running agents and shells will be stopped.'
+                              : 'Close this task? The worktree and branch will be deleted.';
+                          if (window.confirm(msg)) {
+                            armSpCompletion(panelId, { kind: 'closed' });
+                            closeTask(panelId);
+                          }
+                        } else if (store.terminals[panelId]) {
+                          closeTerminal(panelId);
+                        }
                       }}
-                    >
-                      <div style={{ color: theme.error, 'font-weight': '600' }}>Panel crashed</div>
-                      <div
-                        style={{
-                          'text-align': 'center',
-                          'word-break': 'break-word',
-                          'max-width': '300px',
-                        }}
-                      >
-                        {String(err)}
-                      </div>
-                      <div style={{ display: 'flex', gap: '8px' }}>
-                        <button
-                          class="btn-with-icon"
-                          onClick={reset}
-                          style={{
-                            background: theme.bgElevated,
-                            border: `1px solid ${theme.border}`,
-                            color: theme.fg,
-                            padding: '6px 16px',
-                            'border-radius': 'var(--radius-sm)',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <SyncIcon size={12} />
-                          Retry
-                        </button>
-                        <button
-                          onClick={() => {
-                            const task = store.tasks[panelId];
-                            if (task) {
-                              const msg =
-                                task.gitIsolation !== 'worktree' || task.externalWorktree
-                                  ? 'Close this task? Running agents and shells will be stopped.'
-                                  : 'Close this task? The worktree and branch will be deleted.';
-                              if (window.confirm(msg)) {
-                                armSpCompletion(panelId, { kind: 'closed' });
-                                closeTask(panelId);
-                              }
-                            } else if (store.terminals[panelId]) {
-                              closeTerminal(panelId);
-                            }
-                          }}
-                          style={{
-                            background: theme.bgElevated,
-                            border: `1px solid ${theme.border}`,
-                            color: theme.error,
-                            padding: '6px 16px',
-                            'border-radius': 'var(--radius-sm)',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {store.tasks[panelId] ? 'Close Task' : 'Close Terminal'}
-                        </button>
-                      </div>
-                    </div>
+                    />
                   )}
                 >
                   {task ? (
@@ -493,7 +451,7 @@ export function TilingLayout() {
                 'box-sizing': 'border-box',
               }}
             >
-              <DocumentWorkspacePanel />
+              <DocumentWorkspaceColumn />
             </div>
           ),
         };
@@ -512,7 +470,7 @@ export function TilingLayout() {
           content: () => (
             <NewTaskPanel
               open={store.showNewTaskPanel}
-              onClose={() => withViewTransition(() => toggleNewTaskPanel(false))}
+              onClose={() => withViewTransitionOffBoard(() => toggleNewTaskPanel(false))}
             />
           ),
         };
@@ -680,6 +638,7 @@ export function TilingLayout() {
                         </div>
                       </div>
                       <button
+                        class="btn-secondary"
                         type="button"
                         onClick={() => pickAndAddProject()}
                         style={emptyStateButtonStyle()}
@@ -702,8 +661,9 @@ export function TilingLayout() {
                       No tasks yet
                     </div>
                     <button
+                      class="btn-secondary"
                       type="button"
-                      onClick={() => withViewTransition(() => toggleNewTaskPanel(true))}
+                      onClick={() => withViewTransitionOffBoard(() => toggleNewTaskPanel(true))}
                       style={{ ...emptyStateButtonStyle(), margin: '10px auto' }}
                     >
                       New task
@@ -712,7 +672,7 @@ export function TilingLayout() {
                       or press{' '}
                       <kbd
                         style={{
-                          background: theme.bgElevated,
+                          background: theme.controlBg,
                           border: `1px solid ${theme.border}`,
                           'border-radius': 'var(--radius-xs)',
                           padding: '2px 6px',

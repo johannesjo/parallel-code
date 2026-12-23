@@ -1,6 +1,4 @@
 import { Match, Switch } from 'solid-js';
-import { SaveIcon } from '../icons';
-import { TourIconButton } from './TourIconButton';
 
 /** The file's name without its folders, short enough for the tour's top row. */
 function fileName(path: string): string {
@@ -9,8 +7,9 @@ function fileName(path: string): string {
 
 /**
  * Whether the tour is kept, said in quiet words rather than an icon's state:
- * a Save button before the first save, then Saving…, Not saved (press to
- * retry) or Saved with the file's name, which opens it on the canvas.
+ * Saving…, Not saved (press to retry) or Saved with the file's name, which
+ * opens it on the canvas. Nothing before the first save starts, which the
+ * tour's menu offers.
  */
 export function TourSaveState(props: {
   savedPath: string;
@@ -21,19 +20,8 @@ export function TourSaveState(props: {
   onOpen?: (path: string) => void;
 }) {
   return (
-    <Switch
-      fallback={
-        <TourIconButton
-          label="Save tour"
-          tooltip="Save to the worktree as Markdown, to reopen or share"
-          disabled={props.saving}
-          onClick={() => props.onSave()}
-        >
-          <SaveIcon size={14} />
-        </TourIconButton>
-      }
-    >
-      <Match when={props.savedPath && props.saving}>
+    <Switch>
+      <Match when={props.saving}>
         <span class="tour-save-state" role="status">
           Saving…
         </span>

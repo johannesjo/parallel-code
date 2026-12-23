@@ -15,6 +15,7 @@ export interface PrChecksState {
   failing: number;
   checks: PrCheckRun[];
   headSha?: string;
+  headRefName?: string;
   checkedAt: string;
 }
 
@@ -39,6 +40,7 @@ export function checksFromUpdate(msg: Partial<PrChecksUpdatePayload>): PrChecksS
     pending: typeof msg.pending === 'number' ? msg.pending : 0,
     failing: typeof msg.failing === 'number' ? msg.failing : 0,
     checks: Array.isArray(msg.checks) ? (msg.checks as PrCheckRun[]) : [],
+    headRefName: typeof msg.headRefName === 'string' ? msg.headRefName : undefined,
     headSha: typeof msg.headSha === 'string' && msg.headSha ? msg.headSha : undefined,
     checkedAt: typeof msg.checkedAt === 'string' ? msg.checkedAt : new Date().toISOString(),
   };
@@ -204,7 +206,7 @@ export const MERGE_STATUS_LABELS: Record<string, string> = {
 };
 
 /** GitHub has not yet worked out whether the PR can merge, e.g. after its base moved. */
-function mergeStateUnknown(c: PrChecksState): boolean {
+export function mergeStateUnknown(c: PrChecksState): boolean {
   return (
     c.mergeable === 'UNKNOWN' ||
     c.mergeable === undefined ||

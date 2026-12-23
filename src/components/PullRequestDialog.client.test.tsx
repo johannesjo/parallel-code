@@ -47,6 +47,7 @@ const openPr: PullRequestDetails = {
   headRefOid: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
   mergeMethods: ['rebase', 'squash'],
   authoredByViewer: true,
+  createdAt: null,
 };
 
 let dispose: (() => void) | undefined;
@@ -169,7 +170,7 @@ it('names the dialog after its title', async () => {
   const dialog = document.querySelector('[role="dialog"]');
   const titleId = dialog?.getAttribute('aria-labelledby');
   expect(titleId).toBeTruthy();
-  expect(document.getElementById(titleId ?? '')?.textContent).toContain('Pull Request');
+  expect(document.getElementById(titleId ?? '')?.textContent).toContain('Pull request');
 });
 
 it('returns keyboard focus to the merge action after cancelling confirmation', async () => {

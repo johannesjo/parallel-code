@@ -304,6 +304,17 @@ export function BookmarkIcon(props: IconProps): JSX.Element {
   );
 }
 
+export function BookmarkPlusIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <path
+        fill-rule="evenodd"
+        d="M3 2.5A1.5 1.5 0 0 1 4.5 1h7A1.5 1.5 0 0 1 13 2.5V15l-5-3-5 3V2.5ZM7.25 4h1.5v2h2v1.5h-2v2h-1.5v-2h-2V6h2V4Z"
+      />
+    </SvgIcon>
+  );
+}
+
 export function SaveIcon(props: IconProps): JSX.Element {
   return (
     <SvgIcon {...props}>
@@ -362,6 +373,27 @@ export function ExternalLinkIcon(props: IconProps): JSX.Element {
   return (
     <SvgIcon {...props}>
       <path d="M3.5 2a1.5 1.5 0 0 0-1.5 1.5v9A1.5 1.5 0 0 0 3.5 14h9a1.5 1.5 0 0 0 1.5-1.5v-3a.75.75 0 0 1 1.5 0v3A3 3 0 0 1 12.5 16h-9A3 3 0 0 1 0 12.5v-9A3 3 0 0 1 3.5 0h3a.75.75 0 0 1 0 1.5h-3ZM10 .75a.75.75 0 0 1 .75-.75h4.5a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-1.5 0V2.56L8.53 8.53a.75.75 0 0 1-1.06-1.06L13.44 1.5H10.75A.75.75 0 0 1 10 .75Z" />
+    </SvgIcon>
+  );
+}
+
+/** An open hand: look around an image without marking it. */
+export function HandIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <g
+        transform="scale(0.6667)"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2.25"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M18 11V6a2 2 0 0 0-4 0" />
+        <path d="M14 10V4a2 2 0 0 0-4 0v2" />
+        <path d="M10 10.5V6a2 2 0 0 0-4 0v8" />
+        <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+      </g>
     </SvgIcon>
   );
 }
@@ -464,6 +496,23 @@ export function PlayIcon(props: IconProps): JSX.Element {
   );
 }
 
+export function PauseIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0ZM6.25 5a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-1.5 0v-4.5A.75.75 0 0 1 6.25 5Zm3.5 0a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-1.5 0v-4.5A.75.75 0 0 1 9.75 5Z" />
+    </SvgIcon>
+  );
+}
+
+export function MicIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <path d="M8 1a2.5 2.5 0 0 0-2.5 2.5v4a2.5 2.5 0 0 0 5 0v-4A2.5 2.5 0 0 0 8 1Z" />
+      <path d="M3.75 7a.75.75 0 0 1 .75.75 3.5 3.5 0 0 0 7 0 .75.75 0 0 1 1.5 0 5 5 0 0 1-4.25 4.944V14h1.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5h1.5v-1.306A5 5 0 0 1 3 7.75.75.75 0 0 1 3.75 7Z" />
+    </SvgIcon>
+  );
+}
+
 export function StopIcon(props: IconProps): JSX.Element {
   return (
     <SvgIcon {...props}>
@@ -542,6 +591,14 @@ export function GitHubIcon(props: IconProps): JSX.Element {
   return (
     <SvgIcon {...props}>
       <path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656" />
+    </SvgIcon>
+  );
+}
+
+export function CloudIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <path d="M2 7.25A5.225 5.225 0 0 1 7.25 2a5.222 5.222 0 0 1 4.767 3.029A4.472 4.472 0 0 1 16 9.5c0 2.505-1.995 4.5-4.5 4.5h-8A3.474 3.474 0 0 1 0 10.5c0-1.41.809-2.614 2.001-3.17Zm1.54.482a.75.75 0 0 1-.556.832c-.86.22-1.484.987-1.484 1.936 0 1.124.876 2 2 2h8c1.676 0 3-1.324 3-3s-1.324-3-3-3a.75.75 0 0 1-.709-.504A3.72 3.72 0 0 0 7.25 3.5C5.16 3.5 3.5 5.16 3.5 7.25c.001.163.014.327.04.482Z" />
     </SvgIcon>
   );
 }
@@ -887,12 +944,12 @@ export function PhoneIcon(props: IconProps): JSX.Element {
   );
 }
 
-/** Crossing strokes: the Arena (agent-vs-agent) affordance. */
-export function ScrambleIcon(props: IconProps): JSX.Element {
+/** A ringed planet: the Visualizations view. */
+export function OrbitIcon(props: IconProps): JSX.Element {
   return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <path d="M3 3L13 13M9 12L12 9" />
-      <path d="M13 3L3 13M4 9L7 12" />
+    <StrokeSvgIcon {...props} strokeWidth="1.4" roundCaps roundJoins>
+      <circle cx="8" cy="8" r="3" />
+      <ellipse cx="8" cy="8" rx="6.5" ry="2.4" transform="rotate(-25 8 8)" />
     </StrokeSvgIcon>
   );
 }
@@ -971,15 +1028,6 @@ export function ChevronRightThinIcon(props: IconProps): JSX.Element {
   );
 }
 
-/** Rounded stroke chevron for Arena back buttons; see also ChevronLeftIcon above. */
-export function ChevronLeftThinIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <path d="M10 3L5 8l5 5" />
-    </StrokeSvgIcon>
-  );
-}
-
 /** Corners-out brackets: shown while focus mode is active, as the exit-focus affordance; pairs with CollapseAltIcon. */
 export function ExpandAltIcon(props: IconProps): JSX.Element {
   return (
@@ -1042,95 +1090,6 @@ export function QuestionIcon(props: IconProps): JSX.Element {
     <SvgIcon {...props}>
       <path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.92 6.085h.001a.749.749 0 1 1-1.342-.67c.169-.339.436-.701.849-.977C6.845 4.16 7.369 4 8 4a2.756 2.756 0 0 1 1.637.525c.503.377.863.965.863 1.725 0 .448-.115.83-.329 1.15-.205.307-.47.513-.692.662-.109.072-.22.138-.313.195l-.006.004a6.24 6.24 0 0 0-.26.16.952.952 0 0 0-.276.245.75.75 0 0 1-1.248-.832c.184-.264.42-.489.692-.661.103-.067.207-.132.313-.195l.007-.004c.1-.061.182-.11.258-.161a.969.969 0 0 0 .277-.245C8.96 6.514 9 6.427 9 6.25a.612.612 0 0 0-.262-.525A1.27 1.27 0 0 0 8 5.5c-.369 0-.595.09-.74.187a1.01 1.01 0 0 0-.34.398ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z" />
     </SvgIcon>
-  );
-}
-
-/** Filled square: stop a running arena competitor; StopIcon above is the octagon. */
-export function StopAltIcon(props: IconProps): JSX.Element {
-  return (
-    <SvgIcon {...props}>
-      <rect x="3" y="3" width="10" height="10" rx="1" />
-    </SvgIcon>
-  );
-}
-
-/** Stroke-drawn trash bin: delete a history match; TrashIcon above is the filled one. */
-export function TrashAltIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <path d="M3 4h10M6 4V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1M5 4v9a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1V4" />
-    </StrokeSvgIcon>
-  );
-}
-
-/** Five-pointed star: rate an arena competitor's approach. */
-export function StarIcon(props: IconProps): JSX.Element {
-  return (
-    <SvgIcon {...props}>
-      <path d="M8 1.3l1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4L2.2 5.5l4-.6L8 1.3z" />
-    </SvgIcon>
-  );
-}
-
-/** Cradle joining two nodes: merge a worktree into the project's main branch. */
-export function MergeIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <circle cx="4" cy="4" r="2" />
-      <circle cx="12" cy="4" r="2" />
-      <circle cx="8" cy="13" r="2" />
-      <path d="M4 6v1c0 2 4 4 4 4M12 6v1c0 2-4 4-4 4" />
-    </StrokeSvgIcon>
-  );
-}
-
-/** Box with a center seam: the arena project's container; ShieldIcon above is the filled badge. */
-export function BoxIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <path d="M2 4l6-2 6 2v8l-6 2-6-2z" />
-      <path d="M8 2v12" />
-    </StrokeSvgIcon>
-  );
-}
-
-/** Two ruled columns: compare every arena approach side by side. */
-export function CompareIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <path d="M3 3h4v10H3zM9 3h4v10H9zM5 6H3M5 8H3M5 10H3M11 6H9M11 8H9M11 10H9" />
-    </StrokeSvgIcon>
-  );
-}
-
-/** Chasing arrows: run the arena match again; SyncIcon above is the filled one. */
-export function SyncAltIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <path d="M2 8a6 6 0 0 1 10.2-4.3" />
-      <path d="M14 8a6 6 0 0 1-10.2 4.3" />
-      <path d="M12 1v3h-3" />
-      <path d="M4 15v-3h3" />
-    </StrokeSvgIcon>
-  );
-}
-
-/** Stroke-drawn plus: start a fresh arena match. */
-export function PlusThinIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <path d="M8 3v10M3 8h10" />
-    </StrokeSvgIcon>
-  );
-}
-
-/** Stroke-drawn clock face: arena match history; ClockIcon above is the filled one. */
-export function ClockAltIcon(props: IconProps): JSX.Element {
-  return (
-    <StrokeSvgIcon {...props} strokeWidth="1.5" roundCaps roundJoins>
-      <circle cx="8" cy="8" r="6" />
-      <path d="M8 4.5V8l2.5 2.5" />
-    </StrokeSvgIcon>
   );
 }
 
@@ -1257,5 +1216,20 @@ export function StatusCheckIcon(props: IconProps): JSX.Element {
     <StrokeSvgIcon {...props} viewBox="0 0 12 12" strokeWidth="2" roundCaps roundJoins>
       <path d="M2.5 6.3 4.9 8.7 9.6 3.5" />
     </StrokeSvgIcon>
+  );
+}
+
+/**
+ * Claude's mark, for actions that hand work to claude.ai. Path from Simple Icons
+ * (CC0); the mark itself is Anthropic's trademark. Drawn on a 24-unit grid.
+ */
+export function ClaudeIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <path
+        transform="scale(0.6667)"
+        d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"
+      />
+    </SvgIcon>
   );
 }

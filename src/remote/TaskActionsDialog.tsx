@@ -1,10 +1,18 @@
-import { createSignal, createResource, For, Show, type JSX } from 'solid-js';
+import {
+  createSignal,
+  createResource,
+  For,
+  Show,
+  type JSX,
+  type ResourceFetcherInfo,
+} from 'solid-js';
 import { CheckIcon, CloseIcon } from '../components/icons';
 import {
   fetchMergeReadiness,
   mergeTask as mergeTaskRequest,
   closeTask as closeTaskRequest,
   ApiError,
+  type MergeReadiness,
   type ReadinessCheck,
 } from './api';
 
@@ -17,9 +25,14 @@ interface TaskActionsDialogProps {
   onNeedsPairing: () => void;
   /** Fired after a successful merge or close so the list can drop the task. */
   onDone: () => void;
+  /** Open on the close confirmation, as a Done card's Close does on the desktop. */
+  startOnClose?: boolean;
+  /** Leaves Finish for the cloud handoff dialog. */
+  onContinueInCloud: () => void;
 }
 
-type Mode = 'actions' | 'merge' | 'close' | null;
+/** Where Finish opens: its main screen, or straight on the close confirmation. */
+export type FinishStep = 'finish' | 'close';
 
 const OVERALL_COPY: Record<string, { title: string; detail: string }> = {
   ready: { title: 'Ready to merge', detail: 'Known checks passed.' },
@@ -48,8 +61,8 @@ function statusClass(status: ReadinessCheck['status'] | string): string {
 }
 
 /**
- * Phone-side task lifecycle: merge and close, with the desktop's readiness
- * checks shown read-only.
+ * The phone's Finish: the desktop's readiness checks shown read-only, then how
+ * to merge, with Merge and Close in the footer as in desktop Finish.
  *
  * The checks are advisory here exactly as on the desktop — the panel never runs
  * verification or tests, it only reports what was already known. A blocked
@@ -57,7 +70,11 @@ function statusClass(status: ReadinessCheck['status'] | string): string {
  * from their desk still has to be able to merge with eyes open.
  */
 export function TaskActionsDialog(props: TaskActionsDialogProps) {
-  const [mode, setMode] = createSignal<Mode>(null);
+  // Finish itself, or the close confirmation that replaces it.
+  // Read once, where the dialog opens. A view-only phone cannot close, so it
+  // opens on Finish's pairing hint instead.
+  // eslint-disable-next-line solid/reactivity
+  const [closing, setClosing] = createSignal(!!props.startOnClose && props.canAct);
   const [squash, setSquash] = createSignal(false);
   const [cleanup, setCleanup] = createSignal(false);
   // What the desktop says closing would lose; non-empty only after it refused.
@@ -66,17 +83,37 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal('');
 
-  const [readiness] = createResource(
+  const errorText = (err: unknown) => (err instanceof ApiError ? err.message : String(err));
+
+  const [readiness, { refetch: recheck }] = createResource(
     () => props.taskId,
-    (id) => fetchMergeReadiness(id),
+    async (id, { value, refetching }: ResourceFetcherInfo<MergeReadiness>) => {
+      try {
+        return await fetchMergeReadiness(id);
+      } catch (err) {
+        if (!refetching || !value) throw err;
+        // A failed recheck keeps the last checks, and the error of the merge that asked for it.
+        setError((shown) => shown || errorText(err));
+        return value;
+      }
+    },
   );
+  // Reading an errored resource throws, so only read it once it has loaded.
+  // A recheck leaves the previous checks on screen, so nothing jumps.
+  const loaded = () =>
+    readiness.state === 'ready' || readiness.state === 'refreshing' ? readiness() : undefined;
+  function checkAgain() {
+    setError('');
+    void recheck();
+  }
 
   const copy = () =>
-    OVERALL_COPY[readiness()?.readiness.overall ?? 'checking'] ?? OVERALL_COPY.checking;
-  const canMerge = () => readiness()?.canMerge === true;
-  const baseBranch = () => readiness()?.baseBranch || 'the base branch';
+    OVERALL_COPY[loaded()?.readiness.overall ?? 'checking'] ?? OVERALL_COPY.checking;
+  const canMerge = () => loaded()?.canMerge === true;
+  const setsAside = () => loaded()?.targetChanges === 'set-aside';
+  const baseBranch = () => loaded()?.baseBranch || 'the base branch';
   const closeCopy = () => {
-    const deleteBranch = readiness()?.deleteBranchOnClose;
+    const deleteBranch = loaded()?.deleteBranchOnClose;
     if (deleteBranch === true) {
       return 'This stops the agent and deletes its worktree and branch. Commits that are not merged are lost.';
     }
@@ -86,11 +123,11 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
     return 'This stops the agent and removes its worktree.';
   };
 
-  function start(next: Exclude<Mode, null>) {
+  function startClose() {
     setError('');
     setCloseWarnings([]);
     setCloseForce(false);
-    setMode(next);
+    setClosing(true);
   }
 
   /**
@@ -104,10 +141,10 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
     setError('');
     try {
       if ((await action()) === false) return;
-      setMode(null);
+      setClosing(false);
       props.onDone();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -118,9 +155,15 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
     if (!id) return;
     // Read the signals now: inside the async callback they would be captured
     // outside the reactive scope, and the value sent could be stale.
-    const options = { squash: squash(), cleanup: cleanup() };
+    const options = { squash: squash(), cleanup: cleanup(), setAside: setsAside() };
     void run(async () => {
-      await mergeTaskRequest(id, options);
+      try {
+        await mergeTaskRequest(id, options);
+      } catch (err) {
+        // What stopped it may be new since the dialog opened, e.g. edits in the main checkout.
+        void recheck();
+        throw err;
+      }
       return true;
     });
   }
@@ -145,11 +188,11 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
 
   return (
     <div class="mobile-dialog-backdrop" role="presentation">
-      <div class="mobile-dialog" role="dialog" aria-modal="true" aria-label="Task actions">
-        <Show when={mode() === null}>
-          <h2 class="mobile-dialog-title">{props.taskName}</h2>
+      <div class="mobile-dialog" role="dialog" aria-modal="true" aria-label="Finish task">
+        <Show when={!closing()}>
+          <h2 class="mobile-dialog-title">Finish {props.taskName}</h2>
 
-          <Show when={readiness.loading}>
+          <Show when={readiness.loading && !loaded()}>
             <p class="muted">Checking merge readiness…</p>
           </Show>
           <Show when={readiness.error}>
@@ -158,7 +201,7 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
             </p>
           </Show>
 
-          <Show when={readiness()}>
+          <Show when={loaded()}>
             {(data) => (
               <section
                 class={`mobile-readiness mobile-readiness-${statusClass(data().readiness.overall)}`}
@@ -186,72 +229,77 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
             )}
           </Show>
 
-          <Show when={!props.canAct}>
-            <p class="muted">Pair this phone to merge or close tasks.</p>
-          </Show>
-
-          <div class="mobile-dialog-actions">
-            <button class="mobile-button primary" onClick={() => props.onClose()}>
-              Done
+          <Show
+            when={props.canAct}
+            fallback={<p class="muted">Pair this phone to merge or close tasks.</p>}
+          >
+            <section class="mobile-finish-merge" aria-label="Merge options">
+              <h3>Merge into {baseBranch()}</h3>
+              <label class="mobile-dialog-option">
+                <input
+                  type="checkbox"
+                  checked={squash()}
+                  onChange={(e) => setSquash(e.currentTarget.checked)}
+                />
+                Squash into one commit
+              </label>
+              <label class="mobile-dialog-option">
+                <input
+                  type="checkbox"
+                  checked={cleanup()}
+                  onChange={(e) => setCleanup(e.currentTarget.checked)}
+                />
+                Close the task and delete its worktree afterwards
+              </label>
+            </section>
+            {/* Not in the footer: it hands the work on rather than finishing it. */}
+            <button
+              class="mobile-button"
+              disabled={busy()}
+              onClick={() => props.onContinueInCloud()}
+            >
+              Continue in cloud…
             </button>
-            <Show when={props.canAct}>
-              <button
-                class="mobile-button"
-                disabled={!canMerge() || readiness.loading}
-                onClick={() => start('merge')}
-              >
-                Merge
-              </button>
-              <button class="mobile-button" onClick={() => start('close')}>
-                Close
-              </button>
-            </Show>
-          </div>
-        </Show>
-
-        <Show when={mode() === 'merge'}>
-          <h2 class="mobile-dialog-title">Merge into {baseBranch()}</h2>
-          <Show when={!canMerge()}>
-            <p class="mobile-error" role="alert">
-              A merge blocker must be resolved first.
-            </p>
           </Show>
-          <label class="mobile-dialog-option">
-            <input
-              type="checkbox"
-              checked={squash()}
-              onChange={(e) => setSquash(e.currentTarget.checked)}
-            />
-            Squash into one commit
-          </label>
-          <label class="mobile-dialog-option">
-            <input
-              type="checkbox"
-              checked={cleanup()}
-              onChange={(e) => setCleanup(e.currentTarget.checked)}
-            />
-            Close the task and delete its worktree afterwards
-          </label>
           <Show when={error()}>
             <p class="mobile-error" role="alert">
               {error()}
             </p>
           </Show>
-          <div class="mobile-dialog-actions">
-            <button class="mobile-button" disabled={busy()} onClick={() => setMode(null)}>
-              Cancel
+
+          <div class="mobile-dialog-actions mobile-finish-actions">
+            <button class="mobile-button" disabled={busy()} onClick={() => props.onClose()}>
+              {props.canAct ? 'Cancel' : 'Done'}
             </button>
-            <button
-              class="mobile-button primary"
-              disabled={busy() || !canMerge()}
-              onClick={confirmMerge}
-            >
-              {busy() ? 'Merging…' : 'Merge'}
-            </button>
+            <Show when={props.canAct}>
+              <button class="mobile-button" disabled={busy()} onClick={startClose}>
+                Close task…
+              </button>
+              {/* The user clears these changes at the desk, not in this dialog. */}
+              <Show when={loaded()?.targetChanges === 'blocked'}>
+                <button
+                  class="mobile-button"
+                  disabled={busy() || readiness.loading}
+                  onClick={checkAgain}
+                >
+                  Check again
+                </button>
+              </Show>
+              {/* A blocker disables it; the checks above say which. */}
+              <button
+                class="mobile-button primary"
+                // A line of its own, so the row keeps its height as the label turns to "Merging…".
+                classList={{ wide: setsAside() }}
+                disabled={busy() || !canMerge() || readiness.loading}
+                onClick={confirmMerge}
+              >
+                {busy() ? 'Merging…' : setsAside() ? 'Set aside and merge' : 'Merge'}
+              </button>
+            </Show>
           </div>
         </Show>
 
-        <Show when={mode() === 'close'}>
+        <Show when={closing()}>
           <h2 class="mobile-dialog-title">Close {props.taskName}?</h2>
           <p class="muted">{closeCopy()}</p>
           <Show when={error()}>
@@ -276,19 +324,21 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
             </label>
           </Show>
           <div class="mobile-dialog-actions">
-            <button class="mobile-button" disabled={busy()} onClick={() => setMode(null)}>
+            {/* Back to Finish; a failed close's error belongs to this step only. */}
+            <button
+              class="mobile-button"
+              disabled={busy()}
+              onClick={() => {
+                setError('');
+                setClosing(false);
+              }}
+            >
               Cancel
             </button>
             <button class="mobile-button primary" disabled={busy()} onClick={confirmClose}>
               {busy() ? 'Closing…' : 'Close task'}
             </button>
           </div>
-        </Show>
-
-        <Show when={error() && mode() === null}>
-          <p class="mobile-error" role="alert">
-            {error()}
-          </p>
         </Show>
       </div>
     </div>

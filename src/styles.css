@@ -2,8 +2,10 @@
 /* Fonts are bundled locally via @fontsource — see src/App.tsx for the imports. */
 
 :root {
-  --font-ui: 'Sora', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-display: 'Space Grotesk', 'Sora', sans-serif;
+  /* One UI face in every look; only Parallel Code sets headings apart.
+     The Android app mirrors this in android/.../phone/Fonts.kt. */
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: var(--font-ui);
   --font-mono:
     'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
     monospace;
@@ -20,6 +22,8 @@
   --bg-hover: #253240;
   --bg-selected: #1c3e55;
   --bg-selected-subtle: #1c3e5540;
+  /* Fill of a framed button or field. A look that draws no frames sets its own. */
+  --control-bg: var(--bg-elevated);
 
   --border: #2e3e50;
   --border-subtle: #222e3a;
@@ -53,13 +57,11 @@
   --task-container-bg: #151e28;
   --task-panel-bg: #1c2630;
 
-  /* A thin line with a soft inner glow marks the focused pane without the
-     weight of a 2px frame. Both are inset shadows, so the pane's own clip
-     never cuts them, and the small radius keeps the corners from reading as
-     a box drawn on top. Square looks override both. */
-  --pane-focus-ring:
-    inset 0 0 0 1.5px var(--border-focus),
-    inset 0 0 14px -6px color-mix(in srgb, var(--border-focus) 55%, transparent);
+  /* A hairline marks the focused pane without the weight of a 2px frame. It
+     keeps the full focus colour, so it stays easy to find. An inset shadow,
+     so the pane's own clip never cuts it, and the small radius keeps the
+     corners from reading as a box drawn on top. Square looks override both. */
+  --pane-focus-ring: inset 0 0 0 1px var(--border-focus);
   --pane-focus-radius: 4px;
 
   --shadow-soft: 0 14px 30px rgba(0, 0, 0, 0.28);
@@ -102,7 +104,7 @@ body {
 }
 
 /* Proportional digits make diff counts and timers jitter as they update. */
-:is(.info-bar, .changed-files-list-panel, .sidebar-footer) {
+:is(.info-bar, .changed-files-list-panel, .extra-folder-changes-list, .sidebar-footer) {
   font-variant-numeric: tabular-nums;
 }
 
@@ -175,6 +177,8 @@ body.font-smoothing {
    branch share the branch bar below, so the header is two rows in all. */
 .task-title-bar {
   position: relative;
+  container-name: task-title;
+  container-type: inline-size;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
@@ -193,6 +197,48 @@ body.font-smoothing {
   grid-column: 2;
   font-size: inherit;
   letter-spacing: -0.025em;
+}
+
+/* A column wide enough for title, branch bar and actions side by side shows
+   them in one row (`createHeaderOneRow` decides). The divider the branch bar
+   draws below the header moves here, inside the same 38px. */
+/* The title gives way first, down to the narrowest the header measured it at
+   (`ONE_ROW_TITLE_MIN`); the last column keeps the title actions clear. */
+.task-title-bar[data-one-row='true'] {
+  grid-template-columns:
+    auto minmax(0, max-content) max-content
+    minmax(calc(var(--title-actions-width, 0px) + 8px), 1fr);
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Renaming needs the row's width: the field covers the branch bar's place, so
+   nothing moves while typing and the bar is back once the name is set. */
+.task-title-bar[data-one-row='true'] > .editable-text-input {
+  grid-column: 2 / -1;
+  grid-row: 1;
+}
+
+.task-title-bar[data-one-row='true']:has(> .editable-text-input) > .task-title-branch-slot {
+  visibility: hidden;
+}
+
+/* Empty in a two-row header, where it would otherwise take a grid cell. In
+   one row it is as wide as the branch bar's content, which the header has
+   measured to fit before the title actions. A bar that outgrew its place
+   squeezes the title only until the header has measured again and gone back
+   to two rows, which happens before the next paint. */
+.task-title-branch-slot {
+  display: none;
+}
+
+/* Centred 1.5px lower, so its smaller text sits on the title's baseline. A
+   margin, not a transform, which would trap the bar's fixed-position menus. */
+.task-title-bar[data-one-row='true'] > .task-title-branch-slot {
+  display: block;
+  grid-column: 3;
+  grid-row: 1;
+  margin-top: 3px;
 }
 
 /* Overlaid rather than a grid column, so columns you are not working in show
@@ -224,7 +270,8 @@ body.font-smoothing {
   pointer-events: none;
 }
 
-.task-title-bar:is(
+/* In one row the title is never under the actions: the branch bar ends before them. */
+.task-title-bar:not([data-one-row='true']):is(
     [data-active='true'],
     [data-actions-pinned='true'],
     .task-column:hover *,
@@ -237,6 +284,32 @@ body.font-smoothing {
     transparent calc(var(--title-actions-width, 0px) + 8px),
     #000 calc(var(--title-actions-width, 0px) + 32px)
   );
+}
+
+/* With cards on, Finish and Later end the card line instead, so the title keeps
+   its width. Same reveal as the title actions; transparent rather than hidden,
+   so the card line never changes width. */
+.task-card-row {
+  container-name: task-card-row;
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+}
+.task-card-row > .card-line {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+.task-card-row-actions {
+  flex-shrink: 0;
+  padding-right: 10px;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.task-column:not(:hover)
+  .task-card-row:not([data-active='true']):not([data-actions-pinned='true'])
+  .task-card-row-actions:not(:focus-within):not(:has([aria-expanded='true'])) {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .task-action-group {
@@ -264,10 +337,63 @@ body.font-smoothing {
   cursor: pointer;
 }
 
+/* Narrow columns keep Create PR as an icon, so the title stays readable. */
+@container task-title (max-width: 480px) {
+  .task-create-pr-label {
+    display: none;
+  }
+  .task-create-pr-btn {
+    padding: 0 6px;
+  }
+}
+
+/* The card row shares its width with the actions even while they are
+   transparent, so it gives up what says least before the card's values are cut:
+   first Create PR's label, then the chevron and a name the line reads without
+   (Confidence: its scores say what they are). A card that needs attention keeps
+   its name. The widths are what the row needs for a two-score Confidence line
+   at the default font. */
+@container task-card-row (max-width: 580px) {
+  .task-create-pr-label {
+    display: none;
+  }
+  .task-create-pr-btn {
+    padding: 0 6px;
+  }
+}
+@container task-card-row (max-width: 510px) {
+  .card-line-chevron {
+    display: none;
+  }
+  /* Out of sight, still the button's name for screen readers. */
+  .card-line-label[data-optional]:not([data-urgent]) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 .task-finish-btn:hover {
   background: var(--bg-hover);
   border-color: var(--border);
   color: var(--fg);
+}
+
+/* See StableLabel: the hidden widest alternative takes a zero-height first row
+   and the text the row below, so the label is as wide as the wider of the two.
+   The grid's baseline is its top, so hosts should be flex, as all current ones are. */
+.stable-label {
+  display: inline-grid;
+}
+
+.stable-label::after {
+  grid-area: 1 / 1;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  content: attr(data-reserve) / '';
 }
 
 .task-finish-reports {
@@ -314,7 +440,7 @@ body.font-smoothing {
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-float, 0 4px 16px rgba(0, 0, 0, 0.3));
   font-family: var(--font-ui);
   font-size: 12px;
   font-weight: 400;
@@ -323,8 +449,8 @@ body.font-smoothing {
   pointer-events: none;
 }
 
-/* Status text and badges in the branch bar: attention items lead and hold
-   their width; routine ones close the row and give way first. */
+/* Status text and badges in the branch bar: attention items hold their width
+   at the row's end; routine ones close the row and give way first. */
 .task-header-badges {
   display: inline-flex;
   align-items: center;
@@ -346,6 +472,12 @@ body.font-smoothing {
 
 .task-header-badges--routine:not(:empty) {
   margin: 0 0 0 8px;
+}
+
+/* At the row's end, where the panel's right-hand controls line up. */
+.task-branch-terminal {
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 /* Reads as the status text it extends; the pointer cursor shows it opens Finish. */
@@ -500,7 +632,7 @@ body.font-smoothing {
 }
 .reasoning-setup button {
   color: var(--fg);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 4px 10px;
@@ -525,6 +657,8 @@ body.font-smoothing {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  /* Here, not inline, so the hover rule below can win. */
+  color: inherit;
 }
 
 .task-pr-link {
@@ -630,8 +764,8 @@ body.font-smoothing {
   max-width: min(32ch, 30%);
 }
 
-/* Routine link: neutral like the rest of the bar, emphasis on hover only. */
-.task-branch-source:hover {
+/* Routine links: neutral like the rest of the bar, emphasis on hover only. */
+.task-branch-info-button:hover {
   color: var(--fg);
 }
 
@@ -641,9 +775,59 @@ body.font-smoothing {
   flex: 0 0 auto;
 }
 
+/* The folder sits close to the branch it opens; the gap after the pair is
+   the folder's, or the branch's own where narrow columns drop the folder. */
+.task-branch-name {
+  margin-right: 4px;
+}
+
 .task-branch-path {
   flex: 0 0 auto;
-  margin-right: auto;
+  margin-right: 12px;
+}
+
+/* Pushes the routine badges and the terminal button to the row's end. */
+.task-branch-fill {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* In the title row (a wide column) the bar is sized by its content, so it
+   cannot be a size container. It keeps that width even where its slot is
+   narrower: the header measures what the bar needs, not what it was given,
+   and a squeezed bar would always seem to fit. The divider moves to the title
+   bar. Three classes, so each look's own divider rule gives way. */
+.task-title-branch-slot > .task-branch-info-bar.task-branch-info-bar--inline {
+  container-type: normal;
+  width: max-content;
+  border-bottom: 0;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+
+/* Last in the title row, so space a hidden badge keeps runs into the free
+   space before the title actions instead of opening a gap before the
+   terminal button. Its own row has that free space already. */
+.task-branch-info-bar--inline > .task-header-badges:not(.task-header-badges--routine) {
+  order: 1;
+}
+
+/* A share of the bar's width means nothing while the bar is sized by its content. */
+.task-branch-info-bar--inline .task-branch-source {
+  max-width: 32ch;
+}
+
+/* `ONE_ROW_BRANCH_NAME_MAX` in `src/lib/header-fit.ts`; the tooltip has the whole name. */
+.task-branch-info-bar--inline .task-branch-name-label {
+  max-width: 176px;
+}
+
+.task-branch-project-mark {
+  flex: 0 0 auto;
+  width: 3px;
+  height: 12px;
+  margin-right: 8px;
+  border-radius: 1px;
 }
 
 .task-branch-existing-worktree {
@@ -651,6 +835,8 @@ body.font-smoothing {
   flex: 0 0 auto;
 }
 
+/* `ONE_ROW_MIN_WIDTH` in `src/lib/header-fit.ts` sits just above the widest
+   of these: the header measures the bar with its full labels. */
 @container task-branch-info (max-width: 720px) {
   .task-branch-source-prefix,
   .task-branch-source-label {
@@ -669,6 +855,7 @@ body.font-smoothing {
   }
 
   .task-branch-name {
+    margin-right: 12px;
     flex: 1 1 auto;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -689,6 +876,19 @@ body.font-smoothing {
   /* With one project the initials tell nothing apart, so the name gives its room to the branch. */
   .task-branch-info-bar--single-project .task-branch-project {
     display: none;
+  }
+
+  /* PR chips and their buttons don't shrink, so here they would push attention
+     items out of the clipped row; those lead it instead, right after the
+     project. A hidden check flag then keeps its space mid-row, the smaller loss. */
+  .task-branch-info-bar:not(.task-branch-info-bar--inline):has(.task-pr-link)
+    > .task-branch-project {
+    order: -2;
+  }
+
+  .task-branch-info-bar:not(.task-branch-info-bar--inline):has(.task-pr-link)
+    > .task-header-badges:not(.task-header-badges--routine) {
+    order: -1;
   }
 }
 
@@ -849,7 +1049,8 @@ html[data-look='parallel-code'] :is(.prompt-textarea, .task-notes-body textarea)
   line-height: 1.65;
 }
 
-html[data-look='parallel-code'] :is(.info-bar, .changed-files-list-panel) {
+html[data-look='parallel-code']
+  :is(.info-bar, .changed-files-list-panel, .extra-folder-changes-list) {
   font-family: var(--font-ui) !important;
 }
 
@@ -857,8 +1058,10 @@ html[data-look='parallel-code'] .settings-theme-desc {
   line-height: 1.6;
 }
 
-/* Let task names and the focused workspace lead, with quieter utility controls. */
-html[data-look='parallel-code'] .icon-btn:not(.sidebar-create-btn):not(:hover):not(:focus-visible) {
+/* Let task names and the focused workspace lead, with quieter utility controls.
+   A greyed one stays as quiet under the pointer, since it does nothing there. */
+html[data-look='parallel-code']
+  .icon-btn:not(.sidebar-create-btn):is(:not(:hover), :disabled):not(:focus-visible) {
   border-color: transparent !important;
 }
 
@@ -866,12 +1069,13 @@ html[data-look='parallel-code'] .task-title-actions {
   background: transparent;
 }
 
-html[data-look='parallel-code'] .task-branch-info-bar {
+html[data-look='parallel-code'] .task-branch-info-bar,
+html[data-look='parallel-code'] .task-title-bar[data-one-row='true'] {
   border-color: var(--border-subtle);
 }
 
 html[data-look='parallel-code'] .task-notes-body textarea {
-  padding: 10px 14px 32px !important;
+  padding: 10px 36px 32px 14px !important;
 }
 
 html[data-look='parallel-code'] .task-notes-body textarea::placeholder {
@@ -923,11 +1127,13 @@ html[data-look='parallel-code'] .settings-theme-card.active {
 }
 
 /* Color changes are enough feedback for compact controls; avoid lifting or glowing. */
-html[data-look='parallel-code'] :is(.btn-primary, .btn-danger):hover:not(:disabled) {
+html[data-look='parallel-code']
+  :is(.btn-primary, .btn-danger):hover:not(:disabled, [aria-disabled='true']) {
   box-shadow: none;
 }
 
-html[data-look='parallel-code'] :is(.btn-primary, .btn-danger):active:not(:disabled) {
+html[data-look='parallel-code']
+  :is(.btn-primary, .btn-danger):active:not(:disabled, [aria-disabled='true']) {
   transform: none;
 }
 
@@ -985,7 +1191,8 @@ html[data-look='noir'] .sidebar-panel {
   gap: 20px !important;
 }
 
-html[data-look='noir'] .icon-btn:not(.sidebar-create-btn):not(:hover):not(:focus-visible) {
+html[data-look='noir']
+  .icon-btn:not(.sidebar-create-btn):is(:not(:hover), :disabled):not(:focus-visible) {
   border-color: transparent !important;
 }
 
@@ -1022,11 +1229,13 @@ html[data-look='noir'] .task-title-actions {
   background: transparent;
 }
 
-html[data-look='noir'] .task-branch-info-bar {
+html[data-look='noir'] .task-branch-info-bar,
+html[data-look='noir'] .task-title-bar[data-one-row='true'] {
   border-bottom: 1px solid var(--border-subtle);
 }
 
-html[data-look='noir'] :is(.info-bar, .changed-files-list-panel, .task-notes-body textarea) {
+html[data-look='noir']
+  :is(.info-bar, .changed-files-list-panel, .extra-folder-changes-list, .task-notes-body textarea) {
   font-family: var(--font-ui) !important;
 }
 
@@ -1045,7 +1254,7 @@ html[data-look='noir'] :is(.input-field, .project-select):focus {
 }
 
 html[data-look='noir'] .task-notes-body textarea {
-  padding: 12px 14px 32px !important;
+  padding: 12px 36px 32px 14px !important;
   font-size: 13px !important;
   line-height: 1.65;
 }
@@ -1171,9 +1380,8 @@ html[data-look='obsidian-light'] {
   background: none;
 }
 
-/* Flat and square: the focus ring keeps its line but drops the glow. */
+/* Flat and square: the focus ring keeps its line, without rounded corners. */
 html[data-look^='obsidian'] {
-  --pane-focus-ring: inset 0 0 0 1.5px var(--border-focus);
   --pane-focus-radius: 0px;
 }
 
@@ -1187,7 +1395,7 @@ html[data-look^='obsidian'] .sidebar-panel {
 }
 
 /* Quiet utility controls let the primary action and task names lead. */
-html[data-look^='obsidian'] .icon-btn:not(.sidebar-create-btn):not(:hover) {
+html[data-look^='obsidian'] .icon-btn:not(.sidebar-create-btn):is(:not(:hover), :disabled) {
   border-color: transparent !important;
 }
 
@@ -1221,7 +1429,8 @@ html[data-look^='obsidian'] .task-column.active {
   border-top-color: var(--accent) !important;
 }
 
-html[data-look^='obsidian'] .task-branch-info-bar {
+html[data-look^='obsidian'] .task-branch-info-bar,
+html[data-look^='obsidian'] .task-title-bar[data-one-row='true'] {
   border-bottom-color: var(--border-subtle);
 }
 
@@ -1257,12 +1466,13 @@ html[data-look^='obsidian'] .settings-theme-card.active {
 }
 
 /* Prose and navigation use the UI face; code and terminal output remain mono. */
-html[data-look^='obsidian'] :is(.info-bar, .changed-files-list-panel, .task-notes-body textarea) {
+html[data-look^='obsidian']
+  :is(.info-bar, .changed-files-list-panel, .extra-folder-changes-list, .task-notes-body textarea) {
   font-family: var(--font-ui) !important;
 }
 
 html[data-look^='obsidian'] .task-notes-body textarea {
-  padding: 12px 14px 32px !important;
+  padding: 12px 36px 32px 14px !important;
   font-size: 13px !important;
   line-height: 1.65;
 }
@@ -1567,28 +1777,28 @@ html[data-look='catppuccin-mocha'] .task-column.active {
 }
 
 /* Islands Dark — JetBrains 2025.3 inspired: lighter tinted frame, darker uniform island panels.
-   Frame uses a color→gray radial reminiscent of JetBrains' "Project Gradient". */
+   Frame uses a color→gray radial reminiscent of JetBrains' "Project Gradient".
+   Accent and frame tint use Parallel Code's cyan instead of JetBrains blue. */
 html[data-look='islands-dark'] {
   color-scheme: dark;
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-display: var(--font-ui);
-  --bg: radial-gradient(circle at 0% 0%, #30445e 0%, #2b323d 8%, #26282c 18%);
+  --bg: radial-gradient(circle at 0% 0%, #1f4652 0%, #29343a 8%, #26282c 18%);
   --bg-elevated: #181a1d;
   --bg-input: #1e2126;
   --bg-hover: #23262c;
-  --bg-selected: #25324d;
-  --bg-selected-subtle: #25324d40;
+  --bg-selected: #18343e;
+  --bg-selected-subtle: #18343e80;
   --border: #2c2f34;
   --border-subtle: #232529;
-  --border-focus: #286cf5;
+  --border-focus: #67d9ed;
   --fg: #bcbec4;
   --fg-muted: #9a9da4;
   --fg-subtle: #81848b;
-  --accent: #286cf5;
-  --accent-hover: #6d9df8;
-  --accent-hover-bg: #2468f2;
-  --accent-text: #ffffff;
-  --link: #6d9df8;
+  --accent: #67d9ed;
+  --accent-hover: #91e5f3;
+  --accent-text: #080c10;
+  --link: #67d9ed;
   --success: #6aab73;
   --error: #f75464;
   --warning: #e8a33e;
@@ -1666,6 +1876,13 @@ html[data-look^='islands-'] .task-column.active {
 html[data-look='islands-dark'] .task-title-bar[data-active='true'],
 html[data-look='islands-dark'] .island-header-active {
   box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* Focus mode shows a single task, so there is nothing for the marker to pick out. */
+html:is([data-look='islands-dark'], [data-look='noir'])
+  .task-column.focus-mode
+  .task-title-bar[data-active='true'] {
+  box-shadow: none;
 }
 
 html[data-look^='islands-'] .tiling-layout-strip > .resize-handle-h {
@@ -1750,13 +1967,15 @@ html[data-look^='islands-'] .task-column.focus-mode .task-header-stack {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 
-html[data-look^='islands-'] .task-column.focus-mode .task-branch-info-bar {
+html[data-look^='islands-'] .task-column.focus-mode .task-branch-info-bar,
+html[data-look^='islands-'] .task-column.focus-mode .task-title-bar[data-one-row='true'] {
   border-bottom: none;
 }
 
+/* The cards pane is an island like the notes and files below it. */
 html[data-look^='islands-']
   .task-column.focus-mode
-  .focusable-panel:not(.shell-terminal-container) {
+  :is(.focusable-panel:not(.shell-terminal-container), .cards-pane) {
   background: var(--task-panel-bg) !important;
   border: 1px solid var(--island-border);
   border-radius: 8px !important;
@@ -1771,7 +1990,9 @@ html[data-look^='islands-']
    shape on whatever portion of the panel is visible. The focus outline lifts
    onto the cell for the same reason — drawn inside the panel it would also
    get clipped at the bottom. */
-html[data-look^='islands-'] .task-column.focus-mode .rp-cell:has(> .focusable-panel) {
+html[data-look^='islands-']
+  .task-column.focus-mode
+  .rp-cell:has(> :is(.focusable-panel, .cards-pane)) {
   border-radius: var(--radius-md);
   position: relative;
 }
@@ -1887,7 +2108,9 @@ html[data-look='noir'] .task-column .resize-handle-h::before {
    inter-panel divider for themes that use full-bleed seams instead of
    gapped islands (islands, workbench). */
 html[data-look^='islands-'] .task-branch-info-bar,
-html[data-look='workbench'] .task-branch-info-bar {
+html[data-look='workbench'] .task-branch-info-bar,
+html[data-look^='islands-'] .task-title-bar[data-one-row='true'],
+html[data-look='workbench'] .task-title-bar[data-one-row='true'] {
   border-bottom: 1px solid var(--border);
 }
 
@@ -2159,6 +2382,56 @@ html:not(
   color: var(--fg);
 }
 
+/* A pill on a boundary between two panes, which collapses or closes one of
+   them; the user of the class places it. */
+.edge-tab {
+  position: absolute;
+  top: 50%;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 44px;
+  padding: 0;
+  translate: 0 -50%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.edge-tab:hover {
+  border-color: var(--fg-muted);
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+/* The side column's toggle straddles the column boundary, anchored to its
+   resize handle so it follows a drag. The wrapper scopes the anchor name to
+   its own task. Hidden, the column leaves the toggle in a gutter at the body's
+   right edge, clear of the terminal's scrollbar and last column. */
+.task-main-body {
+  position: relative;
+  anchor-scope: --task-side-edge;
+}
+.task-split-cols > .resize-handle-h {
+  anchor-name: --task-side-edge;
+}
+.task-main-body > .task-side-toggle {
+  left: anchor(--task-side-edge center);
+  translate: -50% -50%;
+}
+.task-main-body.side-collapsed {
+  padding-right: 20px;
+}
+.task-main-body > .task-side-toggle.collapsed {
+  left: auto;
+  right: 2px;
+  translate: 0 -50%;
+}
+
 /* The focused pane's ring already marks the active task; a column glow too
    would double the signal. Shadowed looks keep their resting shadow. */
 html:not([data-look^='obsidian'], [data-look^='islands-'], [data-look='workbench'])
@@ -2257,6 +2530,173 @@ html:not([data-look^='obsidian'], [data-look^='islands-'], [data-look='workbench
   .prompt-send-btn:hover:not(:disabled) {
   background: var(--bg-hover) !important;
   transform: none;
+}
+
+/* Hearth: calm, warm neutrals with soft corners and a copper accent used
+   sparingly. Structural rules match both variants via [data-look^='hearth-'].
+   These follow the shared pane rules above, which they refine at equal
+   specificity. Copper is the accent, so errors lean pink and warnings gold. */
+html[data-look='hearth-dark'] {
+  color-scheme: dark;
+  --bg: #1a1613;
+  --bg-elevated: #2e2924;
+  --bg-input: #2a2520;
+  --bg-hover: #38322b;
+  --bg-selected: #43372d;
+  --bg-selected-subtle: #302821;
+  --border: #423a32;
+  --border-subtle: #332d27;
+  --border-focus: #d6976b;
+  --fg: #f1ebe3;
+  --fg-muted: #c9beb1;
+  --fg-subtle: #a99d8e;
+  --accent: #d6976b;
+  --accent-hover: #e4ae87;
+  --accent-text: #20150c;
+  --link: #e4ae87;
+  --success: #9dbf8a;
+  --error: #ee8a93;
+  --warning: #e5bd5c;
+  --review: #c0a8e2;
+  --info: #93b4d6;
+  --diff-add-bg: rgba(157, 191, 138, 0.13);
+  --diff-remove-bg: rgba(238, 138, 147, 0.13);
+  --search-match: #e5bd5c;
+  --search-match-active: #ea9a5a;
+  --island-bg: #211d19;
+  --island-border: #3a332c;
+  --task-container-bg: #211d19;
+  --task-panel-bg: #211d19;
+  --shadow-soft: 0 6px 20px rgba(10, 7, 4, 0.22);
+  --shadow-pop: 0 16px 44px rgba(10, 7, 4, 0.42);
+}
+
+/* Accent and status hues are darkened to keep AA text contrast on the paper. */
+html[data-look='hearth-light'] {
+  color-scheme: light;
+  --bg: #f0e9df;
+  --bg-elevated: #ffffff;
+  --bg-input: #f6f1e9;
+  --bg-hover: #ebe2d5;
+  --bg-selected: #e6d5c2;
+  --bg-selected-subtle: #e7dccd;
+  --border: #dbd0c1;
+  --border-subtle: #e9e0d4;
+  --border-focus: #8f4f24;
+  --fg: #2b2520;
+  --fg-muted: #5e5349;
+  --fg-subtle: #675c4f;
+  --accent: #8f4f24;
+  --accent-hover: #773f1a;
+  --accent-text: #ffffff;
+  --link: #8f4f24;
+  --success: #336839;
+  --error: #a92840;
+  --warning: #775500;
+  --review: #6448a6;
+  --info: #2d5d85;
+  --diff-add-bg: rgba(51, 104, 57, 0.13);
+  --diff-remove-bg: rgba(169, 40, 64, 0.1);
+  --search-match: #d6a52e;
+  --search-match-active: #dd7a36;
+  --island-bg: #fcf9f5;
+  --island-border: #dbd0c1;
+  --task-container-bg: #fcf9f5;
+  --task-panel-bg: #fcf9f5;
+  --shadow-soft: 0 1px 3px rgba(74, 52, 30, 0.08);
+  --shadow-pop: 0 14px 36px rgba(74, 52, 30, 0.18);
+}
+
+html[data-look^='hearth-'] {
+  --island-radius: 14px;
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+}
+
+.app-shell[data-look^='hearth-']::before {
+  background: none;
+}
+
+html[data-look^='hearth-']
+  .icon-btn:not(.sidebar-create-btn):is(:not(:hover), :disabled):not(:focus-visible) {
+  border-color: transparent !important;
+}
+
+/* The project colour is a 3px inline left border that every look repaints in
+   the neutral border colour; an even hairline keeps the rounded corners true. */
+html[data-look^='hearth-'] .task-column {
+  border-left-width: 1px !important;
+}
+
+html[data-look^='hearth-'] .task-title-actions {
+  background: transparent;
+}
+
+html[data-look^='hearth-'] .task-branch-info-bar,
+html[data-look^='hearth-'] .task-title-bar[data-one-row='true'] {
+  border-color: var(--border-subtle);
+}
+
+/* Prose and navigation use the UI face; code and terminal output remain mono. */
+html[data-look^='hearth-']
+  :is(
+    .info-bar,
+    .changed-files-list-panel,
+    .extra-folder-changes-list,
+    .prompt-textarea,
+    .task-notes-body textarea
+  ) {
+  font-family: var(--font-ui) !important;
+}
+
+html[data-look^='hearth-'] .info-bar button:not(:hover):not(:focus-visible) {
+  border-color: transparent !important;
+}
+
+/* Of several agents, the showing one keeps its outline, around its close button
+   too. A lone agent's tab has no close button and stays a quiet label. */
+html[data-look^='hearth-'] .info-bar .agent-tab[aria-pressed='true']:not(:last-child),
+html[data-look^='hearth-'] .info-bar .agent-tab[aria-pressed='true'] + button {
+  border-color: var(--accent) !important;
+}
+
+html[data-look^='hearth-'] .task-notes-body textarea {
+  padding: 12px 36px 32px 14px !important;
+  line-height: 1.65;
+}
+
+/* The composer is a card inside its pane, matching the chat composer's corners,
+   and the focus ring follows the card. */
+html[data-look^='hearth-'] .prompt-input-panel {
+  padding: 8px !important;
+}
+
+html[data-look^='hearth-'] .prompt-input-panel > div {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+/* The card's margin takes height from the text, so its own padding is tighter. */
+html[data-look^='hearth-'] .prompt-textarea {
+  padding-block: 6px !important;
+}
+
+html[data-look^='hearth-']
+  .prompt-input-panel:is(:focus-within, [data-panel-focused='true'])::after {
+  inset: 8px;
+  border-radius: var(--radius-lg);
+}
+
+html[data-look^='hearth-'] :is(.input-field, .project-select):focus {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+html[data-look^='hearth-'] .settings-theme-card.active {
+  background: var(--bg-selected-subtle);
+  box-shadow: none;
 }
 
 * {
@@ -2460,6 +2900,12 @@ button {
   background: var(--task-panel-bg);
 }
 
+/* Add note can be alone in the bar; keep it at the right edge, where it stays
+   when a plan or tour button arrives beside it. */
+.notes-tour-footer .change-tour-segment {
+  margin-left: auto;
+}
+
 /* Secondary segments size to their label; only the tour action stretches. */
 .change-tour-row .change-tour-segment {
   flex: 0 0 auto;
@@ -2640,6 +3086,30 @@ button {
   gap: 8px;
 }
 
+/* Cards marked for Finish: as wide as the other follow-ups, framed like the popover. */
+.finish-cards {
+  width: min(100%, 24rem);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+/* The TL;DR and Bottom line open the dialog at full width, above the merge options. */
+.finish-bottom-line {
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.finish-bottom-line-ask {
+  margin-bottom: 8px;
+}
+
+.finish-bottom-line-ask > p {
+  min-height: 1.45em;
+  margin: 4px 0 0;
+  color: var(--fg-subtle);
+  font-size: 12px;
+}
+
 .finish-followup {
   width: min(100%, 24rem);
   min-width: 0;
@@ -2668,6 +3138,20 @@ button {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* Outside a dialog footer the shared button classes carry no size of their own. */
+.finish-items-send {
+  padding: 5px 12px;
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.finish-items-send:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* An optional extra about the session, not the change, so it sits a step below
@@ -2728,11 +3212,149 @@ button {
   animation: fadeIn var(--motion-enter) var(--ease-out);
 }
 
+.resource-table {
+  max-height: 50vh;
+  overflow: auto;
+}
+
+.resource-heading,
+.resource-total {
+  position: sticky;
+  z-index: 1;
+  background: var(--bg-elevated);
+}
+
+.resource-heading {
+  top: 0;
+  margin-bottom: 3px;
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
+.resource-heading > :first-child {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.resource-group-toggle {
+  border-radius: var(--radius-xs);
+  background: transparent;
+}
+
+.resource-group-toggle:hover {
+  background: var(--bg-hover);
+}
+
+.resource-group-toggle svg {
+  flex: none;
+  color: var(--fg-muted);
+}
+
+.resource-group-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+
+.resource-process-row {
+  margin-left: 13px;
+  border-left: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
+.resource-process-row > :first-child {
+  padding-left: 14px;
+}
+
+.resource-total {
+  bottom: 0;
+  margin-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.resource-total small,
+.resource-sample-time {
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.resource-total small {
+  margin-left: 4px;
+}
+
+.resource-analysis {
+  margin-top: 4px;
+  padding: 4px 5px 2px;
+  border-top: 1px solid var(--border-subtle);
+  white-space: normal;
+}
+
+.resource-analysis-message {
+  margin: 6px 3px 3px;
+  color: var(--fg);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.resource-analysis-message[role='alert'] {
+  color: var(--warning);
+}
+
+.resource-sample-time {
+  margin-top: 3px;
+}
+
+.resource-analysis-controls {
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.resource-analysis-controls :is(button, select) {
+  padding: 2px 3px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.resource-analysis-controls :is(button, select):hover:enabled {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.resource-analysis-controls button.btn-with-icon {
+  min-width: 9.5em;
+  justify-content: flex-start;
+}
+
+.resource-analysis-controls :disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.resource-analysis-controls option {
+  background: var(--bg-elevated);
+  color: var(--fg);
+}
+
 .review-control {
   padding: 4px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-xs);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg);
   font: inherit;
   cursor: pointer;
@@ -2759,7 +3381,7 @@ textarea::placeholder {
 }
 
 .task-item:hover:not([aria-current='true']) {
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg-hover)) !important;
+  background: var(--bg-hover) !important;
   color: var(--fg) !important;
 }
 
@@ -2796,6 +3418,19 @@ textarea::placeholder {
   font-weight: 600;
 }
 
+/* With many tasks, rows that are not the user's move (working, idle) step back
+   so the ones that need a decision read first. Only the name dims: the status
+   glyph still shows work in progress. Hover, selection and focus restore it. */
+.task-item[data-quiet='true']:not(
+    :hover,
+    :focus-visible,
+    [aria-current='true'],
+    [data-kbd-focused='true']
+  )
+  .task-item-name {
+  color: var(--fg-subtle);
+}
+
 /* Title line of a task row: glyph, name, badges. A wrapped two-line name must
    not drag the glyph to the middle of the block, so everything beside the name
    is pinned to the first line. */
@@ -2811,33 +3446,6 @@ textarea::placeholder {
 .task-item-head > .status-glyph,
 .task-item-head > svg {
   height: 1.35em;
-}
-
-/* The brief line is routine: it shows its fill and chevron only when hovered or
-   open. The chevron fades rather than appearing, so the text never shifts. */
-.task-brief-bar {
-  background: transparent;
-}
-.task-brief-bar:hover,
-.task-brief-bar[aria-expanded='true'] {
-  background: var(--bg-elevated);
-}
-/* Tinted only when the agent waits on the user; hover still darkens it. */
-.task-brief-bar[data-urgent] {
-  background: color-mix(in srgb, var(--warning) 10%, transparent);
-}
-.task-brief-bar[data-urgent]:hover,
-.task-brief-bar[data-urgent][aria-expanded='true'] {
-  background: color-mix(in srgb, var(--warning) 16%, transparent);
-}
-.task-brief-chevron {
-  opacity: 0;
-  transition: opacity var(--motion-fast) var(--ease-out);
-}
-.task-brief-bar:hover .task-brief-chevron,
-.task-brief-bar:focus-visible .task-brief-chevron,
-.task-brief-bar[aria-expanded='true'] .task-brief-chevron {
-  opacity: 1;
 }
 
 /* Task names wrap to two lines rather than being cut mid-word — at sidebar
@@ -2921,6 +3529,32 @@ textarea::placeholder {
   transform: translateY(1px);
 }
 
+/* Borderless text buttons (links, disclosures, tabs) have no fill or border to
+   change, so hover brings the label to full strength instead. */
+.text-btn:hover:not(:disabled) {
+  color: var(--fg) !important;
+}
+
+/* The shell of PopupMenu: a layer over the window that takes the press closing
+   the menu, and the menu floating on it. Padding, corners and shadow stay each
+   menu's own. */
+.popup-menu-layer {
+  position: fixed;
+  inset: 0;
+}
+.popup-menu {
+  position: fixed;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+
+/* Rows in small pop-up menus light up under the pointer; keyboard focus gets
+   the shared focus ring. */
+.menu-row:hover:not(:disabled) {
+  background: var(--bg-hover) !important;
+}
+
 /* Projects-section header toggle (collapsed/expanded). Subtle hover so the
    whole row reads as clickable, plus a focus ring matching other sidebar
    controls. */
@@ -2963,10 +3597,27 @@ textarea::placeholder {
   font-weight: 500;
 }
 
+/* The file count never truncates. When the line totals don't fit beside it
+   they wrap onto a second line, which is clipped, so they drop out whole. */
+.changed-files-summary {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  height: 1lh;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
 /* The editor geometry must stay the same when the first character is entered. */
 .task-notes-body textarea {
   box-sizing: border-box;
   min-height: 0;
+  /* A line cut by the pane's bottom edge fades out, so it reads as more text
+     below rather than as clipped. Scrolled to the end, the 32px bottom padding
+     keeps the last line clear of the fade. */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
 }
 
 .task-notes-body .send-notes-btn:disabled {
@@ -2981,10 +3632,14 @@ textarea::placeholder {
 /* CSS-only collapse animation. The grid-rows trick lets the row collapse from
    1fr → 0fr without measuring the children. The intermediate `.projects-clip`
    provides the `overflow: hidden` clip without stealing scroll from the inner
-   list (which needs its own overflow-y: auto). */
+   list (which needs its own overflow-y: auto). On a short window the sidebar
+   section shrinks below the list's max-height; `min-height: 0` here and the
+   flex column on the clip pass that squeeze down so the list scrolls instead
+   of spilling over the controls below it. */
 .projects-collapser {
   display: grid;
   grid-template-rows: 1fr;
+  min-height: 0;
   opacity: 1;
   transition:
     grid-template-rows var(--motion-enter) var(--ease-out),
@@ -2997,6 +3652,8 @@ textarea::placeholder {
 }
 
 .projects-clip {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   overflow: hidden;
 }
@@ -3170,8 +3827,8 @@ html:is(
   color: var(--fg) !important;
 }
 
-.btn-primary:hover:not(:disabled),
-.btn-secondary:hover:not(:disabled),
+.btn-primary:hover:not(:disabled, [aria-disabled='true']),
+.btn-secondary:hover:not(:disabled, [aria-disabled='true']),
 .sidebar-create-btn:hover:not(:disabled),
 .prompt-send-btn:hover:not(:disabled) {
   background: var(--bg-hover) !important;
@@ -3179,16 +3836,16 @@ html:is(
   color: var(--fg) !important;
 }
 
-.btn-primary:active:not(:disabled) {
+.btn-primary:active:not(:disabled, [aria-disabled='true']) {
   transform: scale(0.98);
 }
 
-.btn-danger:hover:not(:disabled) {
+.btn-danger:hover:not(:disabled, [aria-disabled='true']) {
   filter: brightness(1.12);
   box-shadow: 0 0 18px color-mix(in srgb, var(--error) 35%, transparent);
 }
 
-.btn-danger:active:not(:disabled) {
+.btn-danger:active:not(:disabled, [aria-disabled='true']) {
   transform: scale(0.98);
 }
 
@@ -3215,11 +3872,54 @@ html:is(
   font-size: 12px;
 }
 
+/* Something to fix before the main action runs: tinted so it reads at a glance,
+   on its own row so a long one stays on one line instead of a narrow column
+   beside the buttons. The row comes with a check's result, not with typing;
+   dialogs keep notes about a field being edited quiet so the buttons stay put.
+   Once shown it keeps a blocker's height (line, padding, border) after clearing. */
+.dialog-footer-lead--blocks {
+  flex-basis: 100%;
+  min-height: calc(13px * 1.4 + 10px);
+}
+
+.dialog-footer-blocker {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  /* Warning text on its own tint falls below 4.5:1 in light looks; the icon,
+     tint and border carry the colour. */
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.dialog-footer-blocker > svg {
+  flex-shrink: 0;
+  color: var(--warning);
+  margin-top: 2px;
+}
+
 .dialog-footer-actions {
   display: flex;
+  max-width: 100%;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.dialog-footer :is(.btn-primary, .btn-secondary, .btn-danger) > svg {
+  flex-shrink: 0;
+}
+
+.dialog-footer-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dialog-footer-error {
@@ -3227,9 +3927,17 @@ html:is(
   font-size: 13px;
 }
 
+/* Beside a blocker an error would wrap around its box; it reads as its own line. */
+.dialog-footer-blocker + .dialog-footer-error:not(:empty) {
+  display: block;
+  margin-top: 6px;
+}
+
 .dialog-footer :is(.btn-primary, .btn-secondary, .btn-danger) {
   display: inline-flex;
   flex-shrink: 0;
+  /* A label naming a long branch truncates inside the dialog rather than running past its edge. */
+  max-width: 100%;
   white-space: nowrap;
   align-items: center;
   justify-content: center;
@@ -3257,7 +3965,9 @@ html:is(
   color: #fff;
 }
 
-.dialog-footer :is(.btn-primary, .btn-secondary, .btn-danger):disabled {
+/* aria-disabled: still reachable by Tab, so a typed key sequence stays stable while a dialog loads. */
+.dialog-footer
+  :is(.btn-primary, .btn-secondary, .btn-danger):is(:disabled, [aria-disabled='true']) {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -3296,9 +4006,10 @@ html:is(
   background: color-mix(in srgb, var(--accent) 8%, var(--bg-input)) !important;
 }
 
-.dialog-overlay .btn-secondary:focus,
-.dialog-overlay .btn-primary:focus,
-.dialog-overlay .btn-danger:focus {
+/* :focus-visible, not :focus: a mouse click is not a reason for a focus ring. */
+.dialog-overlay .btn-secondary:focus-visible,
+.dialog-overlay .btn-primary:focus-visible,
+.dialog-overlay .btn-danger:focus-visible {
   outline: 2.5px solid var(--border-focus);
   outline-offset: 1.5px;
 }
@@ -3355,7 +4066,7 @@ html:is(
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-float, 0 12px 30px rgba(0, 0, 0, 0.4));
   padding: 4px;
 }
 
@@ -3437,7 +4148,7 @@ html:is(
 }
 
 .new-task-appearing {
-  animation: taskAppear 0.16s var(--ease-out);
+  animation: taskAppear var(--motion-enter) var(--ease-out);
 }
 
 /* No max-height here: rows whose name wraps to two lines are taller than any
@@ -3502,6 +4213,8 @@ html:is(
   }
 }
 
+/* Exit durations stay explicit: REMOVE_ANIMATION_MS in src/store/tasks.ts and
+   src/store/terminals.ts waits on them, so change both together. */
 .task-removing {
   animation: taskRemove 0.16s var(--ease-out) forwards;
   pointer-events: none;
@@ -3562,12 +4275,49 @@ html:is(
   opacity: 1;
 }
 
+/* Fullscreen, the canvas is the only pane on screen, so a focus ring would
+   just frame the whole window. */
+.task-canvas-panel[data-fullscreen='true']::after {
+  display: none;
+}
+
 /* The shell toolbar scrolls sideways once a project has many bookmarks, but a
    scrollbar inside the compact bar would clip the buttons. Wheel and the toolbar's
    own arrow-key navigation still reach the overflow. */
 .shell-toolbar-button:hover {
   background: var(--bg-hover) !important;
   color: var(--fg) !important;
+}
+
+.shell-bookmark-button {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--fg-subtle);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* Keep its space and keyboard access; touch devices have no hover to reveal it. */
+@media (hover: hover) {
+  .shell-bookmark-button {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .shell-toolbar-panel:is(:hover, :focus-within) .shell-bookmark-button,
+  .shell-bookmark-button[aria-expanded='true'] {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 /* A setting, not a launcher: no outline, unlike the toolbar's terminal buttons.
@@ -3596,6 +4346,10 @@ html:is(
 
 .shell-toolbar-panel::-webkit-scrollbar {
   display: none;
+}
+
+.agent-info-bar {
+  container: agent-info-bar / inline-size;
 }
 
 .agent-header-controls {
@@ -3657,6 +4411,28 @@ html:is(
   color: var(--fg);
   box-shadow: 0 0 0 1px var(--border);
 }
+.agent-view-switch button[aria-pressed='false'][aria-disabled='false']:hover {
+  color: var(--fg);
+  background: var(--bg-hover);
+}
+.agent-view-switch button > span {
+  display: none;
+}
+@container agent-info-bar (min-width: 390px) {
+  .agent-view-switch button {
+    width: auto;
+    padding: 0 5px;
+    gap: 4px;
+  }
+  .agent-view-switch button > span {
+    display: inline;
+  }
+}
+@container agent-info-bar (390px <= width < 550px) {
+  .agent-view-switch button > svg {
+    display: none;
+  }
+}
 .agent-view-switch button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -3665,8 +4441,35 @@ html:is(
 .agent-view-switch button[aria-disabled='true'] {
   opacity: 0.55;
 }
+/* Chat cannot open in this task at all: a click does nothing, the tooltip says why. */
+.agent-view-switch button.unavailable {
+  cursor: not-allowed;
+}
 
+/* Long agent names must compress (ellipsis) so a tab's close button stays
+   inside the strip's view instead of scrolling out of reach (#339). The
+   64px wrapper floor is the tab button's 44px label floor plus its 20px
+   close button; the inner button absorbs any further shrink with the
+   ellipsis, and only below this floor does the strip scroll. */
 .agent-header-tabs > * {
+  min-width: 64px;
+}
+
+.agent-header-tabs .agent-tab {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.agent-header-tabs .agent-tab > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-header-tabs button > span + span,
+.agent-header-tabs button + button {
   flex-shrink: 0;
 }
 
@@ -3813,7 +4616,7 @@ html:is(
 
 .dialog-overlay > form,
 .dialog-overlay > .dialog-content {
-  animation: slideUp 0.16s var(--ease-out);
+  animation: slideUp var(--motion-enter) var(--ease-out);
 }
 
 .new-task-panel-form {
@@ -3821,9 +4624,16 @@ html:is(
   user-select: none;
 }
 
-/* A narrow tile keeps Cancel and Create Task on one line; the shortcut still works. */
+/* A narrow tile keeps Cancel and Create task on one line; the shortcut still works. */
 @container new-task-panel (max-width: 400px) {
   .new-task-submit-kbd {
+    display: none;
+  }
+}
+
+/* Three footer buttons fit in a narrow tile only if the cloud one drops its label. */
+@container new-task-panel (max-width: 480px) {
+  .new-task-cloud-label {
     display: none;
   }
 }
@@ -3967,6 +4777,18 @@ html:is(
   border: 2px solid color-mix(in srgb, currentColor 28%, transparent);
   border-top-color: currentColor;
   animation: spinnerSpin 0.9s linear infinite;
+}
+
+/* Terminal busy: the classic CLI spinner (| / — \) stepping round. A bar, not
+   a ring, so a running shell never reads as an agent working; under reduced
+   motion the still bar keeps it apart from the agent's hollow ring. */
+.status-glyph-shell {
+  display: inline-block;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  /* A bar repeats every 180°, so 8 steps per turn show all four poses. */
+  animation: spinnerSpin 1s steps(8) infinite;
 }
 
 /* CI progress: a wedge that fills from 12 o'clock as checks finish, inside a
@@ -4262,7 +5084,10 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
   width: 100%;
 }
 
-.settings-theme-grid > div:hover .preset-clone-btn {
+/* Keyboard focus on the card or its action shows the action, as hovering does:
+   a focused button nobody can see is no use. */
+.settings-theme-grid > div:hover .preset-clone-btn,
+.settings-theme-grid > div:has(:focus-visible) .preset-clone-btn {
   opacity: 1 !important;
 }
 
@@ -4393,7 +5218,7 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
   pointer-events: none;
 }
 
-/* The Islands frame is blue, so its logo needs a contrasting neutral. */
+/* The Islands frame is tinted, so its logo needs a contrasting neutral. */
 html[data-look='islands-dark'] .window-title-icon {
   color: #f4f5f7;
 }
@@ -4589,6 +5414,56 @@ html[data-look='islands-light'] .window-title-icon {
   font-size: 11px;
 }
 
+.task-switcher-detail .project-swatch {
+  margin-right: 6px;
+}
+
+.task-switcher-detail .project-swatch-icon {
+  vertical-align: -2px;
+}
+
+.snooze-until-task-intro {
+  padding: 4px 8px;
+}
+
+.snooze-until-task-intro h2 {
+  margin: 0;
+  overflow: hidden;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.snooze-until-task-intro p {
+  margin: 4px 0 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+/* Held Ctrl+Tab list. Placed and dimmed like the Cmd+K switcher, but it never
+   takes focus: the keys keep going to the shortcut handlers. */
+.task-cycle-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  background: var(--scrim, rgba(0, 0, 0, 0.55));
+}
+
+.task-cycle {
+  position: fixed;
+  top: 14vh;
+  left: 50%;
+  width: min(520px, calc(100vw - 32px));
+  padding: 10px;
+  transform: translateX(-50%);
+  border: 1px solid var(--island-border);
+  border-radius: var(--radius-lg);
+  background: var(--island-bg);
+  box-shadow: var(--shadow-float, 0 4px 24px rgba(0, 0, 0, 0.4));
+}
+
 /* Shown to teach the key, so it reads as a plain hint, not a control. */
 .task-switcher-shortcut {
   color: var(--fg-muted);
@@ -4598,7 +5473,7 @@ html[data-look='islands-light'] .window-title-icon {
 }
 
 /* macOS native titlebar spacer (overlay style). Its height is mirrored by
-   trafficLightPosition in electron/main.ts, which centres the traffic lights
+   trafficLightPosition in electron/window-chrome.ts, which centres the traffic lights
    on this row. */
 .mac-titlebar-spacer {
   padding-left: 90px;
@@ -4611,6 +5486,13 @@ html[data-look='islands-light'] .window-title-icon {
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+
+/* The whole row drags the window, traffic-light corner included; the
+   controls drawn above it carve themselves out. */
+.mac-titlebar-drag-region {
+  position: absolute;
+  inset: 0;
 }
 
 .keybinding-migration-notice {
@@ -4629,7 +5511,7 @@ html[data-look='islands-light'] .window-title-icon {
   border: 1px solid var(--island-border);
   border-radius: var(--radius-md);
   background: var(--island-bg);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-float, 0 4px 24px rgba(0, 0, 0, 0.4));
   color: var(--fg);
   font-size: 13px;
   line-height: 1.45;
@@ -4682,7 +5564,7 @@ html[data-look='islands-light'] .window-title-icon {
   border: 1px solid var(--island-border);
   border-radius: var(--radius-md);
   background: var(--island-bg);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-float, 0 4px 24px rgba(0, 0, 0, 0.4));
   color: var(--fg);
   font-size: 14px;
   text-align: center;
@@ -4822,8 +5704,8 @@ html[data-look='islands-light'] .window-title-icon {
   font-size: 0.75em;
   color: var(--fg-subtle);
   margin-bottom: 0.3em;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.05em);
 }
 .plan-markdown input[type='checkbox'] {
   margin-right: 0.4em;
@@ -4958,8 +5840,8 @@ html[data-look='islands-light'] .window-title-icon {
   font-weight: 600;
   color: var(--fg-muted);
   font-size: 0.85em;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.03em);
 }
 .plan-markdown-dialog tr:hover {
   background: color-mix(in srgb, var(--fg) 2%, transparent);
@@ -5024,7 +5906,7 @@ html[data-look='islands-light'] .window-title-icon {
   padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg-muted);
   cursor: pointer;
   opacity: 0;
@@ -5041,48 +5923,6 @@ html[data-look='islands-light'] .window-title-icon {
   border-color: var(--border-focus);
 }
 
-/* The diagram at the size of the window, over everything else. */
-.mermaid-lightbox {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-top);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 40px;
-  background: rgba(0, 0, 0, 0.82);
-  cursor: zoom-out;
-}
-
-.mermaid-lightbox-body {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.mermaid-lightbox-body svg {
-  cursor: default;
-}
-
-.mermaid-lightbox-close {
-  position: absolute;
-  top: 14px;
-  right: 14px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
-  color: var(--fg);
-  cursor: pointer;
-}
-
 /* AskCodeCard loading animation */
 @keyframes askcode-pulse {
   0%,
@@ -5096,9 +5936,6 @@ html[data-look='islands-light'] .window-title-icon {
 
 .canvas-tab-strip {
   scrollbar-width: none;
-}
-.canvas-kind-menu button:hover {
-  background: var(--bg-hover);
 }
 
 .task-canvas-editor {
@@ -5142,8 +5979,8 @@ html[data-look='islands-light'] .window-title-icon {
   font-size: 10px;
   font-weight: 600;
   line-height: 1.4;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.08em);
+  text-transform: var(--label-case, uppercase);
   color: var(--fg-subtle);
 }
 
@@ -5735,7 +6572,7 @@ span.tour-outline-twisty[data-open] {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--fg) 4%, var(--bg-elevated));
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-float, 0 24px 64px rgba(0, 0, 0, 0.45));
 }
 
 /* States with no card to read: keep the few words they need in the middle. */
@@ -5752,8 +6589,8 @@ span.tour-outline-twisty[data-open] {
   font-family: var(--font-ui);
   font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.12em);
+  text-transform: var(--label-case, uppercase);
 }
 
 /* The headline states the claim; the content underneath supports it. */
@@ -5775,7 +6612,7 @@ span.tour-outline-twisty[data-open] {
   background: color-mix(in srgb, var(--fg) 3%, transparent);
   color: var(--fg-muted);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.7;
   white-space: pre;
 }
@@ -5924,7 +6761,7 @@ span.tour-outline-twisty[data-open] {
 .understanding-notes-body {
   margin-top: 8px;
   color: var(--fg-muted);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.6;
 }
 
@@ -5958,7 +6795,7 @@ span.tour-outline-twisty[data-open] {
   padding: 20px 22px;
   border: 1px solid var(--border-subtle);
   color: var(--fg);
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .understanding-card[data-form='flow'] .mermaid-rendered {
@@ -6388,7 +7225,7 @@ button.tour-save-state:not(:disabled):hover {
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-float, 0 4px 16px rgba(0, 0, 0, 0.3));
   font-size: 12px;
   line-height: 1.45;
   pointer-events: none;
@@ -6418,14 +7255,1437 @@ button.tour-save-state:not(:disabled):hover {
   color: var(--fg-muted);
 }
 
+/* Clean and Clean Light: everything sits on one flat surface. Type and space
+   set parts off instead of boxes and lines, controls are soft fills, and colour
+   is left to what carries meaning: status, diffs, links and work that needs
+   you. The accent is ink for the same reason. Structural rules match both tones
+   via [data-look^='clean']. The section comes after every shared rule above, so
+   it wins their specificity ties. */
+html[data-look='clean'] {
+  color-scheme: dark;
+  --bg: #141414;
+  --bg-elevated: #1b1b1b;
+  --bg-input: #202020;
+  --bg-hover: #282828;
+  --bg-selected: #303030;
+  --bg-selected-subtle: #2a2a2a;
+  --border: #2c2c2c;
+  --border-subtle: #242424;
+  --border-focus: #747474;
+  --fg: #ececec;
+  --fg-muted: #ababab;
+  --fg-subtle: #999999;
+  --accent: #ececec;
+  --accent-hover: #ffffff;
+  --accent-text: #141414;
+  --link: #a9c4e6;
+  --success: #7fc8a0;
+  --error: #f09090;
+  --warning: #e8b765;
+  --review: #bba8ea;
+  --info: #93b8e0;
+  --diff-add-bg: rgba(127, 200, 160, 0.1);
+  --diff-remove-bg: rgba(240, 144, 144, 0.1);
+  --search-match: #e8c878;
+  --search-match-active: #f0a860;
+  --island-bg: #181818;
+  --island-border: #2c2c2c;
+  --task-container-bg: #141414;
+  --task-panel-bg: #141414;
+  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 16px 48px rgba(0, 0, 0, 0.5);
+}
+
+html[data-look='clean-light'] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-elevated: #fafafa;
+  --bg-input: #f5f5f5;
+  --bg-hover: #eeeeee;
+  --bg-selected: #e6e6e6;
+  --bg-selected-subtle: #ebebeb;
+  --border: #e2e2e2;
+  --border-subtle: #ebebeb;
+  --border-focus: #868686;
+  --fg: #1a1a1a;
+  --fg-muted: #585858;
+  --fg-subtle: #656565;
+  --accent: #1a1a1a;
+  --accent-hover: #000000;
+  --accent-text: #ffffff;
+  --link: #2b5c9e;
+  --success: #197046;
+  --error: #b83138;
+  --warning: #8f5000;
+  --review: #6a4cc0;
+  --info: #2b62a8;
+  --diff-add-bg: rgba(25, 112, 70, 0.08);
+  --diff-remove-bg: rgba(184, 49, 56, 0.07);
+  --search-match: #e8c04a;
+  --search-match-active: #e8873c;
+  --island-bg: #ffffff;
+  --island-border: #e2e2e2;
+  --task-container-bg: #ffffff;
+  --task-panel-bg: #ffffff;
+  --shadow-pop: 0 0 0 1px rgba(0, 0, 0, 0.07), 0 16px 48px rgba(0, 0, 0, 0.14);
+}
+
+/* Colours are mixed from --task-panel-bg, which is the page's colour here: a
+   custom theme built on this look may bring a gradient as --bg, and a mix with
+   a gradient is no colour at all. */
+html[data-look^='clean'] {
+  accent-color: var(--accent);
+  --hairline: var(--border-subtle);
+  --shadow-soft: var(--shadow-pop);
+  --shadow-float: var(--shadow-pop);
+  --scrim: color-mix(in srgb, var(--task-panel-bg) 78%, transparent);
+  --task-column-shadow: none;
+  --label-case: none;
+  --label-tracking: normal;
+  --control-bg: var(--bg-input);
+  --control-on-bg: var(--bg-selected);
+  --control-on-border: transparent;
+  --control-on-fg: var(--fg);
+  --tint-border: transparent;
+  --pane-focus-radius: 8px;
+}
+
+/* Components draw their frames and rules from these tokens. Switched off below
+   <html>, every one of them disappears at once and still keeps its width, so
+   nothing moves. Lines that carry structure use --hairline instead. */
+html[data-look^='clean'] body {
+  --border: transparent;
+  --border-subtle: transparent;
+  --island-border: transparent;
+}
+
+/* A floating panel is a step off the page, so the controls on it go a step on. */
+html[data-look^='clean']
+  :is(.doc-tour-balloon, .docws-composer, .docws-marker-pop, .mindmap-notes, .prompt-peek) {
+  --bg-input: var(--bg-selected-subtle);
+  --bg-hover: var(--bg-selected);
+  --control-bg: var(--bg-selected-subtle);
+}
+
+.app-shell[data-look^='clean']::before {
+  background: none;
+}
+
+body:has(
+    .app-shell[data-look^='clean'][data-window-border='true'][data-window-maximized='false']
+  )::after {
+  border-color: var(--hairline);
+}
+
+/* The lines that stay: the edge of a side panel, table rows, quotes, menu
+   sections and the branches of a tree. */
+html[data-look^='clean']
+  :is(
+    .chat-aside,
+    .diff-viewer-sidebar,
+    .docws-column,
+    .investigation-inspector,
+    .library-list,
+    .task-canvas-panel,
+    .viz-side-panel
+  ) {
+  border-inline-color: var(--hairline) !important;
+}
+
+html[data-look^='clean'] .review-sidebar {
+  border-left: 1px solid var(--hairline);
+}
+
+html[data-look^='clean'] :is(th, td):not(.docws-page *) {
+  border-bottom-color: var(--hairline) !important;
+}
+
+html[data-look^='clean'] th:not(.docws-page *) {
+  background: none;
+}
+
+html[data-look^='clean'] .agent-terminal-pane + .agent-terminal-pane,
+html[data-look^='clean'] .shell-terminals-row > .shell-terminal-container {
+  border-color: var(--hairline) !important;
+}
+
+html[data-look^='clean']
+  :is(
+    blockquote:not(.docws-page *),
+    .cm-md-quote,
+    .doc-tour-quote,
+    .docws-bubble-quote,
+    .docws-composer-quote
+  ) {
+  border-left-color: var(--hairline) !important;
+}
+
+html[data-look^='clean'] :is(hr, .cm-md-hr, .docws-options-sep):not(.docws-page *) {
+  border-block-color: var(--hairline) !important;
+}
+
+/* So does the frame around a picture or a preview: where one ends would be a
+   guess without it. */
+html[data-look^='clean'] :is(.chat-linked-image, .screens-frame):not(:hover),
+html[data-look^='clean'] :is(.card-editor-live-views .cards-pane, .card-editor-live-surface),
+html[data-look^='clean'] :is(.docws-bubble.is-detached, .docws-detached-section) {
+  border-color: var(--hairline);
+}
+
+html[data-look^='clean'] .docws-content:not(.docws-page) .doc-block.is-declined {
+  box-shadow: inset 3px 0 0 var(--hairline);
+}
+
+html[data-look^='clean'] .commit-rail-line,
+html[data-look^='clean'] .task-board-card.subtask::before,
+html[data-look^='clean'] :is(.github-page, .github-issues-content) .resize-handle-h::before,
+html[data-look^='clean'] .project-page-split.stacked .resize-handle-v::before {
+  background: var(--hairline) !important;
+}
+
+html[data-look^='clean'] .investigation-tree-edge:not([data-path='true']) {
+  stroke: color-mix(in srgb, var(--fg) 20%, transparent);
+}
+
+/* The empty part of a meter. */
+html[data-look^='clean'] :is(.slot-meter, .doc-tour-track, .hold-to-quit-track) {
+  background: var(--bg-selected);
+}
+
+:where(html[data-look^='clean']) .understanding-segments > button::before {
+  background: var(--bg-selected);
+}
+
+html[data-look^='clean'] .chat-context-meter-ring circle:first-child {
+  stroke: var(--bg-selected);
+}
+
+/* A tint needs no edge of the same colour around it. */
+html[data-look^='clean']
+  :is(
+    .chat-activity-summary[data-status='failed'],
+    .dialog-footer-blocker,
+    .docws-badge,
+    .docws-banner-error,
+    .docws-older-banner,
+    .github-issues-error,
+    .graph-task-badge[data-state],
+    .schedule-missed,
+    .subtask-chip[data-urgent],
+    .task-suggestion .finish-request-failure
+  ) {
+  border-color: transparent;
+}
+
+/* What only its outline set apart takes the soft fill of a control instead. */
+html[data-look^='clean']
+  :is(
+    .chat-aside-input,
+    .chat-queue,
+    .contribute-missing,
+    .finish-followup-quiet,
+    .investigation-node,
+    .investigation-node-shell:is([data-kind='goal'], [data-kind='work']) .investigation-node,
+    .task-suggestion,
+    .thinking-proposal
+  ),
+html[data-look^='clean']
+  :is(
+    .chat-empty-action button,
+    .doc-tour-chips button,
+    .doc-tour-next,
+    .doc-tour-round,
+    .project-chat-models > button,
+    .prompt-peek-choices button,
+    .prompt-peek-send,
+    .subtask-chip:not([data-urgent]),
+    .task-proposals-head button,
+    .thinking-space-new,
+    .understanding-ref
+  ):not(:hover) {
+  background: var(--bg-input);
+}
+
+/* On such a fill, the buttons of a suggestion go a step further. */
+html[data-look^='clean']
+  .task-suggestion-actions
+  button:not(.btn-secondary, .task-suggestion-dismiss, .task-suggestion-disclosure) {
+  background: var(--bg-selected);
+}
+
+/* Selected text is tinted like a link and keeps its own colour. Set on the page
+   alone: the rest inherits it, and a rule for every element slows each focus and
+   hover down. Documents set their own, so they need the second selector. */
+html[data-look^='clean']::selection,
+html[data-look^='clean'] .docws-content ::selection {
+  background: color-mix(in srgb, var(--link) 26%, transparent);
+}
+
+/* Scrollbars wait until the pointer is over what they scroll, so a pane at rest
+   shows only its content. No specificity: a scroller that hides or colours its
+   own keeps it. The value is inherited, so a change restyles every child: the two
+   long lists that do not scroll themselves are left out. */
+:where(html[data-look^='clean'] *) {
+  scrollbar-color: transparent transparent;
+}
+
+:where(
+  html[data-look^='clean'] *:not(.chat-transcript, .diff-file-body):is(:hover, textarea:focus)
+) {
+  scrollbar-color: color-mix(in srgb, var(--fg) 24%, transparent) transparent;
+}
+
+/* Dragging this bar is how you move along the tasks, so it stays in sight. */
+html[data-look^='clean'] .tiling-layout-strip {
+  scrollbar-color: color-mix(in srgb, var(--fg) 12%, transparent) transparent;
+}
+
+html[data-look^='clean'] .xterm:not(:hover) .xterm-slider {
+  background: transparent !important;
+}
+
+/* Controls: the fill alone shows the shape, a pressed or chosen one is a step
+   stronger, and nothing moves under the pointer. */
+html[data-look^='clean'] :is(.icon-btn, .btn-primary, .btn-danger):active {
+  transform: none;
+}
+
+html[data-look^='clean'] :is(.btn-primary, .docws-btn-primary) {
+  background: var(--bg-selected) !important;
+}
+
+html[data-look^='clean']
+  :is(.btn-primary, .docws-btn-primary):hover:not(:disabled, [aria-disabled='true']),
+html[data-look^='clean']
+  .task-suggestion-actions
+  button:not(.btn-secondary, .task-suggestion-dismiss, .task-suggestion-disclosure):hover:not(
+    :disabled
+  ) {
+  background: color-mix(in srgb, var(--fg) 8%, var(--bg-selected)) !important;
+}
+
+html[data-look^='clean']
+  :is(
+    .contribute-choice,
+    .delegation-button,
+    .delegation-surface button,
+    .doc-tour-notes-btn,
+    .doc-tour-pin,
+    .docws-marker-btn,
+    .subtask-chip,
+    .subtask-stop,
+    .task-browser-panel button,
+    .thinking-space-new,
+    .understanding-notice-action,
+    .understanding-ref
+  ):hover:not(:disabled) {
+  border-color: transparent;
+}
+
+html[data-look^='clean']
+  :is(
+    .contribute-choice,
+    .delegation-button,
+    .delegation-surface button,
+    .doc-tour-notes-btn,
+    .subtask-chip:not([data-urgent]),
+    .subtask-stop,
+    .task-browser-panel button,
+    .thinking-space-new,
+    .understanding-notice-action,
+    .understanding-ref
+  ):hover:not(:disabled, [aria-pressed='true']) {
+  background: var(--bg-hover);
+}
+
+/* What destroys work is tinted, as strong as a request that needs you. */
+html[data-look^='clean'] .dialog-footer .btn-danger {
+  background: color-mix(in srgb, var(--error) 14%, transparent);
+  color: var(--error);
+}
+
+html[data-look^='clean'] .dialog-footer .btn-danger:hover:not(:disabled, [aria-disabled='true']) {
+  background: color-mix(in srgb, var(--error) 20%, transparent);
+  box-shadow: none;
+  filter: none;
+}
+
+html[data-look^='clean']
+  button[aria-pressed='true']:not(:where(.doc-tour-link, .doc-tour-notes-btn)) {
+  border-color: transparent !important;
+  background-color: var(--bg-selected);
+}
+
+html[data-look^='clean'] :is(.agent-btn, .agent-btn:hover:not(:disabled)) {
+  border-color: transparent !important;
+}
+
+html[data-look^='clean']
+  :is(
+    .agent-btn.selected,
+    .docws-agent-pick.is-on .docws-count-btn,
+    .docws-content:not(.docws-page) .doc-block.is-selected,
+    .docws-history-entry[aria-selected='true'],
+    .handoff-choice.selected,
+    .task-board-chip.task-pr-babysit[aria-pressed='true']
+  ) {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+html[data-look^='clean'] .docws-agent-pick.is-on .docws-count-btn {
+  background: var(--bg-selected);
+}
+
+/* One focus mark at a time: an outline on controls, a frame on fields, menu items
+   and panes. Always the same grey, never the accent, which is ink here. */
+html[data-look^='clean'] body :focus-visible {
+  outline-color: var(--border-focus);
+}
+
+html[data-look^='clean'] :is(.btn-primary, .btn-secondary, .agent-btn):focus-visible {
+  border-color: transparent !important;
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+html[data-look^='clean']
+  :is(
+    .input-field,
+    .project-select,
+    .docws-bubble-edit,
+    .docws-composer textarea,
+    .docws-model-input,
+    .docws-note,
+    .task-browser-panel input
+  ):is(:focus, :focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+html[data-look^='clean'] .task-browser-panel input:focus {
+  border-color: var(--border-focus);
+}
+
+:where(html[data-look^='clean'])
+  :where(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea) {
+  font-family: inherit;
+}
+
+:where(html[data-look^='clean'])
+  :where(
+    input:not([type='checkbox'], [type='radio'], [type='range']),
+    select,
+    textarea,
+    [role^='menuitem'],
+    [role='option']
+  ):focus-visible {
+  outline-width: 1px;
+  outline-offset: -1px;
+}
+
+/* These take focus as a whole, and their frame or their size already says so. */
+html[data-look^='clean'] :is(.task-canvas-panel, .docws-workspace):focus-visible {
+  outline: none;
+}
+
+/* A pane inside a pane leaves the frame to the outer one, and the pane that was
+   last in use loses it once the keyboard is in another one of its task. */
+html[data-look^='clean'] .focusable-panel .focusable-panel::after {
+  content: none;
+}
+
+html[data-look^='clean']
+  .task-column:has(.focusable-panel:focus-within)
+  .focusable-panel[data-panel-focused='true']:not(:focus-within)::after {
+  content: none;
+}
+
+html[data-look^='clean']
+  .task-column:has(.focusable-panel:focus-within)
+  .focusable-panel[data-panel-focused='true']:not(:focus-within)
+  :is(.chat-composer, .prompt-textarea) {
+  border-color: transparent !important;
+}
+
+/* Title bar */
+html[data-look^='clean'] .window-title-icon {
+  color: var(--fg-muted);
+}
+
+html[data-look^='clean'] .toggle-group {
+  gap: 2px;
+}
+
+html[data-look^='clean'] .toggle-group button {
+  border: 0;
+  border-radius: var(--radius-sm);
+}
+
+html[data-look^='clean'] .focus-mode-task-indicator.active {
+  border-color: transparent;
+  background: var(--bg-selected-subtle);
+}
+
+/* Where one of a row of things is selected, the one under the pointer shows
+   less than it. */
+html[data-look^='clean']
+  :is(
+    .focus-mode-task-indicator:not(.active),
+    .project-row,
+    .sidebar-create-btn,
+    .sidebar-footer-action,
+    .task-item:not([aria-current='true'])
+  ):hover,
+html[data-look^='clean']
+  .agent-view-switch
+  button[aria-pressed='false'][aria-disabled='false']:hover {
+  background: var(--bg-input) !important;
+}
+
+/* Sidebar: space sets the sections apart, and headings, marks and names each
+   keep one left edge. */
+html[data-look^='clean'] .sidebar-panel {
+  padding: 8px 12px 16px !important;
+  gap: 20px !important;
+}
+
+html[data-look^='clean'] .sidebar-divider {
+  display: none !important;
+}
+
+html[data-look^='clean']
+  :is(
+    .projects-toggle[aria-controls='sidebar-projects-list'],
+    .task-project-filter-label,
+    .sidebar-documents-heading,
+    .sidebar-footer-heading
+  ) {
+  color: var(--fg-muted) !important;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+html[data-look^='clean'] .projects-toggle[aria-controls='sidebar-projects-list'] {
+  flex-direction: row-reverse;
+  justify-content: flex-end !important;
+  padding-left: 6px !important;
+}
+
+html[data-look^='clean'] .sidebar-panel .task-project-filter {
+  padding-left: 8px;
+}
+
+html[data-look^='clean'] :is(.sidebar-footer-heading, .sidebar-documents-header) {
+  margin-left: 8px;
+}
+
+html[data-look^='clean'] .project-row {
+  gap: 9px !important;
+  padding-left: 10px !important;
+}
+
+html[data-look^='clean'] .sidebar-create-btn {
+  justify-content: flex-start !important;
+  padding: 7px 8px !important;
+  color: var(--fg) !important;
+}
+
+html[data-look^='clean'] .sidebar-footer-action {
+  padding-inline: 8px;
+}
+
+html[data-look^='clean'] .task-project-filter-trigger.is-filtered {
+  border-color: transparent;
+  background: var(--bg-selected-subtle);
+}
+
+html[data-look^='clean'] .task-item[aria-current='true'] {
+  background: var(--bg-selected-subtle) !important;
+  box-shadow: none;
+}
+
+html[data-look^='clean'] .task-item[aria-current='true']:hover {
+  background: var(--bg-selected) !important;
+}
+
+/* Needs you: one tint, a step stronger under the task on screen and under the
+   pointer. */
+html[data-look^='clean'] .sidebar-attention-tray {
+  border-color: transparent;
+}
+
+html[data-look^='clean'] .sidebar-attention-row + .sidebar-attention-row {
+  border-top-color: transparent;
+}
+
+html[data-look^='clean']
+  .sidebar-attention-tray
+  .sidebar-attention-row:is([aria-current='true'], :hover) {
+  background: color-mix(in srgb, var(--warning) 12%, transparent) !important;
+}
+
+/* The quietest grey is too weak on a tint. */
+html[data-look^='clean'] .sidebar-attention-row {
+  --fg-subtle: var(--fg-muted);
+}
+
+/* The chevron of a task group waits in the margin; a folded group keeps it. */
+html[data-look^='clean'] .projects-toggle[aria-controls^='sidebar-project-tasks-'] {
+  padding-left: 0 !important;
+}
+
+html[data-look^='clean']
+  .projects-toggle[aria-expanded='true']:not(:hover, :focus-visible)
+  > svg:first-child {
+  opacity: 0;
+}
+
+/* Columns: one hairline tells neighbouring tasks apart, nothing else frames
+   them. Headings, notes, files, chat and prompt share the title's left edge. */
+html[data-look^='clean'] div[data-task-id] {
+  padding: 0 !important;
+}
+
+html[data-look^='clean'] .task-column {
+  margin: 0;
+  border: 0 !important;
+  border-left: 1px solid var(--hairline) !important;
+  border-radius: 0 !important;
+}
+
+html[data-look^='clean'] .task-title-actions {
+  background: none;
+}
+
+html[data-look^='clean'] .task-branch-info-bar {
+  border-left-color: transparent !important;
+}
+
+html[data-look^='clean'] .task-pane-heading {
+  padding-left: 16px;
+}
+
+html[data-look^='clean'] .task-notes-body textarea {
+  padding-left: 16px !important;
+}
+
+html[data-look^='clean'] .changed-files-scroll {
+  padding-inline: 8px 4px !important;
+}
+
+html[data-look^='clean'] .changed-files-uncommitted-mark {
+  background: var(--bg-selected) !important;
+}
+
+html[data-look^='clean'] .task-column .change-tour-action {
+  padding-left: 16px;
+}
+
+/* An icon stays with its label; the room kept for a longer one goes behind it. */
+html[data-look^='clean']
+  :is(.task-finish-btn, .dialog-footer .btn-secondary)
+  > svg
+  ~ .stable-label {
+  justify-items: start;
+}
+
+html[data-look^='clean'] .agent-info-bar {
+  padding-left: 16px !important;
+}
+
+html[data-look^='clean'] .task-suggestions {
+  padding-inline: 16px;
+}
+
+/* Prose and navigation use the UI face; code and terminal output remain mono. */
+html[data-look^='clean']
+  :is(
+    .info-bar,
+    .info-bar button,
+    .task-pane-heading button,
+    .changed-files-list-panel,
+    .extra-folder-changes-list,
+    .task-notes-body textarea,
+    .prompt-textarea,
+    .canvas-tab-strip [role='tab'],
+    .status-bar,
+    .diff-viewer-header :is(button, input, span),
+    .docws-history-meta,
+    .kanban-branch,
+    .task-board-activity:not(.question),
+    .task-board-diff,
+    .task-browser-panel input,
+    .understanding-progress
+  ) {
+  font-family: var(--font-ui) !important;
+}
+
+html[data-look^='clean'] :is(.status-bar, .understanding-progress) {
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-look^='clean'] .agent-header-controls :is(.btn-secondary, .agent-tab) {
+  border-color: transparent !important;
+}
+
+html[data-look^='clean'] .agent-header-controls :is(.btn-secondary, .agent-tab):not(:hover) {
+  background: transparent !important;
+}
+
+/* A lone agent needs no mark; of several, the one on show has the fill. */
+html[data-look^='clean'] .agent-header-controls .agent-tab[aria-pressed='true']:not(:only-child),
+html[data-look^='clean']
+  .agent-header-controls
+  .agent-tab[aria-pressed='true']
+  + .btn-secondary:not(:hover) {
+  background: var(--bg-selected-subtle) !important;
+}
+
+html[data-look^='clean'] .agent-view-switch {
+  background: none;
+}
+
+html[data-look^='clean'] .agent-view-switch button[aria-pressed='true'] {
+  background: var(--bg-selected-subtle);
+}
+
+html[data-look^='clean'] .shell-toolbar-panel {
+  padding-left: 10px !important;
+}
+
+html[data-look^='clean'] .shell-terminals-row > .shell-terminal-container {
+  padding-left: 12px;
+}
+
+/* The sidebar has the same edge beside every page. Beside tasks it covers the
+   first column's own line, which scrolls away with the column. */
+html[data-look^='clean'] .sidebar-panel + .resize-handle-h {
+  position: relative;
+  z-index: 1;
+  background: linear-gradient(var(--hairline), var(--hairline)) right / 1px 100% no-repeat;
+}
+
+html[data-look^='clean']
+  .task-workspace:is(:not(.board-side-panel, .document-focus, .viz-side-panel), .panel-left)
+  .tiling-layout-strip {
+  margin-left: -1px;
+  padding-left: 0;
+}
+
+/* Seams between panes carry no line of their own, only the side column keeps
+   an edge; a handle shows itself under the pointer. */
+html[data-look^='clean'] .task-split-cols > .resize-handle-h {
+  background-image: linear-gradient(var(--hairline), var(--hairline));
+}
+
+html[data-look^='clean'] .task-column .task-side-stack > .resize-handle-v {
+  background: none;
+}
+
+html[data-look^='clean'] .task-column .task-side-stack > .resize-handle-v::after {
+  content: none;
+}
+
+html[data-look^='clean'] .resize-handle-h:is(:hover, .dragging),
+html[data-look^='clean'] .task-column .resize-handle-h:is(:hover, .dragging) {
+  background: linear-gradient(var(--border-focus), var(--border-focus)) center / 2px 100% no-repeat;
+}
+
+html[data-look^='clean']
+  :is(.sidebar-panel + .resize-handle-h, .tiling-strip-handle):is(:hover, .dragging) {
+  background-position: right;
+}
+
+html[data-look^='clean'] .resize-handle-v:is(:hover, .dragging),
+html[data-look^='clean'] .task-column .resize-handle-v:is(:hover, .dragging),
+html[data-look^='clean'] .task-column .task-side-stack > .resize-handle-v:is(:hover, .dragging) {
+  background: linear-gradient(var(--border-focus), var(--border-focus)) center / 100% 2px no-repeat;
+}
+
+html[data-look^='clean'] .edge-tab {
+  border-color: transparent;
+  background: var(--task-panel-bg);
+  box-shadow: none;
+  color: var(--fg-subtle);
+}
+
+html[data-look^='clean'] .edge-tab:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+html[data-look^='clean'] .new-task-placeholder {
+  border-color: transparent !important;
+}
+
+html[data-look^='clean'] .new-task-placeholder:not(:hover) {
+  background: none !important;
+}
+
+html[data-look^='clean'] .new-task-placeholder:hover {
+  background: var(--bg-hover) !important;
+  color: var(--fg) !important;
+}
+
+html[data-look^='clean']
+  .tiling-layout-scroll-affordance:not(.tiling-layout-scroll-affordance-attention)::before {
+  border-color: transparent;
+  background: var(--bg-selected);
+  opacity: 1;
+}
+
+/* Chat: the pane's own surface, with the composer as the one filled field. It
+   lines up with the text above it and shows focus for the whole pane. */
+html[data-look^='clean'] .codex-chat {
+  --chat-bg: var(--task-panel-bg);
+  --chat-surface: var(--bg-input);
+}
+
+html[data-look^='clean'] .codex-chat :is(.chat-transcript, .chat-composer-dock, .chat-status) {
+  max-width: 744px;
+  padding-inline: 16px;
+}
+
+/* Text runs out softly at the edges of the log instead of being cut. */
+html[data-look^='clean'] .codex-chat .chat-scroll-container::before,
+html[data-look^='clean'] .codex-chat .chat-scroll-container::after {
+  content: '';
+  position: absolute;
+  inset: 0 12px auto 0;
+  z-index: 1;
+  height: 16px;
+  background: linear-gradient(var(--chat-bg), transparent);
+  pointer-events: none;
+}
+
+html[data-look^='clean'] .codex-chat .chat-scroll-container::after {
+  inset-block: auto 0;
+  rotate: 180deg;
+}
+
+html[data-look^='clean'] .chat-user-message {
+  background: var(--bg-selected-subtle);
+}
+
+html[data-look^='clean'] .chat-activity-quiet > details:first-child > .chat-activity-more {
+  margin-left: -6px;
+}
+
+html[data-look^='clean'] .focusable-panel:has(.chat-composer)::after {
+  content: none;
+}
+
+html[data-look^='clean'] .focusable-panel[data-panel-focused='true'] .chat-composer,
+html[data-look^='clean'] .chat-composer:focus-within {
+  border-color: var(--border-focus);
+}
+
+/* An answer in focus has its own outline. */
+html[data-look^='clean']
+  .focusable-panel[data-panel-focused='true']
+  .chat-requests:focus-within
+  ~ .chat-composer {
+  border-color: transparent;
+}
+
+html[data-look^='clean'] .chat-progress:has(.inline-spinner) {
+  padding-inline: 0;
+  background: none;
+  font-weight: 500;
+}
+
+html[data-look^='clean'] .chat-progress time {
+  padding-inline-start: 0;
+  font-family: var(--font-ui);
+}
+
+html[data-look^='clean'] .chat-activity-summary:not([data-status='failed']) {
+  background: var(--chat-surface);
+}
+
+/* A request blocks the agent, so it carries the same tint as Needs you. */
+html[data-look^='clean'] .chat-requests {
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--warning) 7%, var(--chat-bg));
+}
+
+html[data-look^='clean'] .chat-request {
+  padding: 14px 16px;
+  border-left: 0;
+}
+
+html[data-look^='clean'] .chat-options button {
+  border-color: transparent;
+}
+
+html[data-look^='clean']
+  .chat-options
+  button:enabled:hover:not([aria-pressed='true'], .chat-request-default) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--fg) 16%, var(--chat-bg));
+}
+
+/* A picked answer is ink, like the choice an approval suggests: one step of
+   grey more would be easy to miss. */
+html[data-look^='clean'] .chat-options button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+html[data-look^='clean'] .chat-options [aria-pressed='true'] .chat-option-description {
+  color: inherit;
+}
+
+html[data-look^='clean'] .chat-diff {
+  background: var(--chat-surface);
+}
+
+html[data-look^='clean'] .chat-request .chat-diff {
+  background: var(--chat-bg);
+}
+
+html[data-look^='clean'] .github-agent {
+  background: var(--task-panel-bg);
+}
+
+html[data-look^='clean'] .github-agent > header {
+  padding-inline: 16px;
+}
+
+/* GitHub issues: only what you type in and the main action are filled. A row
+   and its checkbox are one shape, as wide as the fields above. */
+html[data-look^='clean']
+  .github-issues
+  button:not(.github-issue-primary, [aria-pressed='true'], :hover) {
+  background: none;
+}
+
+html[data-look^='clean']
+  .github-issues
+  button:hover:not(:disabled, [aria-pressed='true'], .github-issue-row) {
+  background: var(--bg-hover);
+}
+
+html[data-look^='clean'] .github-issue-selectable-row {
+  margin-inline: 20px 8px;
+  border-radius: var(--radius-md);
+}
+
+html[data-look^='clean'] .github-issue-selectable-row:has(> [aria-pressed='true']) {
+  background: var(--bg-selected-subtle);
+}
+
+html[data-look^='clean'] .github-issues .github-issue-row[aria-pressed='true'] {
+  background: none;
+  box-shadow: none;
+}
+
+html[data-look^='clean'] :is(.github-issue-labels span, .github-item-kind) {
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+
+html[data-look^='clean'] .github-issues-pagination {
+  padding-inline: 20px 8px;
+}
+
+/* Text from GitHub reads like the app's own: room between its parts, lists set
+   in from the edge. */
+html[data-look^='clean']
+  .github-issue-markdown
+  :is(p, ul, ol, pre, blockquote, table):not(:last-child) {
+  margin-bottom: 0.8em;
+}
+
+html[data-look^='clean'] .github-issue-markdown :is(ul, ol) {
+  padding-left: 1.5em;
+}
+
+html[data-look^='clean'] .github-issue-markdown blockquote {
+  padding-left: 12px;
+  border-left: 2px solid;
+  color: var(--fg-muted);
+}
+
+/* The terminal's prompt is the same filled field. */
+html[data-look^='clean'] .prompt-input-panel {
+  padding: 2px 16px 12px !important;
+}
+
+html[data-look^='clean'] .prompt-input-panel::after {
+  content: none !important;
+}
+
+html[data-look^='clean'] :is(.prompt-textarea, .prompt-textarea:focus) {
+  border: 1px solid transparent !important;
+  border-radius: var(--radius-lg) !important;
+  background: var(--bg-input) !important;
+}
+
+html[data-look^='clean']
+  .prompt-input-panel:is(:focus-within, [data-panel-focused='true'])
+  .prompt-textarea {
+  border-color: var(--border-focus) !important;
+}
+
+html[data-look^='clean'] .prompt-send-btn:not(:hover) {
+  background: transparent !important;
+}
+
+/* Long content fades out above the end of its area instead of being cut there.
+   Moving by keyboard stops short of the fade. */
+html[data-look^='clean']
+  :is(.cards-pane-list, .change-tour-stage, .task-switcher-list, [data-dialog-scroll]) {
+  padding-bottom: 20px !important;
+  scroll-padding-bottom: 20px;
+  mask-image: linear-gradient(to top, transparent 4px, #000 20px);
+}
+
+/* Cards keep the column's text edge. */
+html[data-look^='clean'] .cards-pane :is(.card, .cards-pane-empty) {
+  padding-inline: 16px;
+}
+
+html[data-look^='clean'] .cards-pane .card-unnamed .card-head {
+  right: 16px;
+}
+
+/* Board and plan. A terminal's card is a card like the rest; its lane and its
+   symbol say what it is. */
+html[data-look^='clean'] .task-board-card.task-board-terminal-card {
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--fg) 4.5%, transparent);
+}
+
+html[data-look^='clean'] .task-board-card.task-board-terminal-card:hover {
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+
+html[data-look^='clean'] :is(.drop-indicator, .drag-drop-indicator) {
+  box-shadow: none;
+}
+
+html[data-look^='clean'] .task-board-card.shown,
+html[data-look^='clean'] .task-board-card.shown:hover {
+  background: var(--bg-selected);
+}
+
+html[data-look^='clean'] .kanban .kanban-summary.urgent {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+
+html[data-look^='clean'] .kanban .kanban-summary.urgent[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--warning) 22%, transparent);
+}
+
+/* Tabs are pills wherever they are. */
+html[data-look^='clean'] .canvas-tab-strip {
+  gap: 2px;
+  align-items: center;
+}
+
+html[data-look^='clean'] :is(.dialog-tabs, .canvas-tab-strip, .library-views) [role='tab'] {
+  border-color: transparent !important;
+  border-radius: var(--radius-sm) !important;
+}
+
+html[data-look^='clean'] .canvas-tab-strip [role='tab'] {
+  height: 24px;
+}
+
+html[data-look^='clean'] .dialog-tabs {
+  gap: 4px !important;
+}
+
+html[data-look^='clean'] .library-page .library-views button {
+  padding: 5px 10px;
+  border-bottom-width: 0;
+}
+
+html[data-look^='clean'] .library-page .library-views {
+  margin-bottom: 4px;
+}
+
+html[data-look^='clean']
+  :is(.dialog-tabs, .canvas-tab-strip, .library-views)
+  [role='tab'][aria-selected='true'] {
+  background: var(--bg-selected-subtle) !important;
+}
+
+/* A tour's card stands on the veil by its fill; its stage would cut a shadow. */
+html[data-look^='clean'] .understanding-card {
+  box-shadow: none;
+}
+
+html[data-look^='clean'] .understanding-card:not([data-tone='risk']) .understanding-why {
+  border-left-color: var(--hairline);
+}
+
+html[data-look^='clean'] .understanding-ask-input {
+  background: var(--bg-input);
+}
+
+html[data-look^='clean'] .understanding-ask-input:not(:focus) {
+  border-color: transparent;
+}
+
+/* The change tour shares the sidebar's surface; its card is what stands out. */
+html[data-look^='clean'] .change-tour {
+  padding-inline: 20px;
+  border-top-color: transparent;
+  background: none;
+}
+
+/* A node's label and symbol name its kind; it needs no bar for that. */
+html[data-look^='clean']
+  .investigation-node-shell:not([data-emphasis='working'])
+  .investigation-node {
+  border-color: transparent;
+}
+
+html[data-look^='clean']
+  .investigation-node-shell:not([data-kind='experiment'])
+  .investigation-node {
+  border-radius: var(--radius-md);
+}
+
+html[data-look^='clean'] .investigation-relation {
+  border-left-color: var(--hairline);
+}
+
+/* A document lies on the page itself. Alone on screen it keeps a thin edge: a
+   click beside it goes back. */
+html[data-look^='clean'] :is(.docws-header, .docws-doc-main, .docws-rail) {
+  background: none;
+}
+
+html[data-look^='clean'] .document-focus .docws-workspace {
+  border: 1px solid var(--hairline) !important;
+  border-radius: var(--radius-lg) !important;
+}
+
+html[data-look^='clean'] .docws-header {
+  padding-inline: 12px;
+}
+
+html[data-look^='clean'] .docws-segments {
+  gap: 2px;
+}
+
+html[data-look^='clean'] .docws-segment {
+  border-radius: var(--radius-sm);
+}
+
+html[data-look^='clean'] .docws-files-popover .docws-tree {
+  padding: 4px;
+}
+
+html[data-look^='clean'] :is(.docws-file-path, .docws-tree-row) {
+  border-radius: var(--radius-sm);
+}
+
+html[data-look^='clean'] .docws-files-filter {
+  background: var(--bg-selected-subtle);
+}
+
+html[data-look^='clean'] .task-browser-panel input {
+  background: var(--bg-input);
+}
+
+/* Fields that set no corner of their own round like the rest. */
+:where(html[data-look^='clean']) .input-field {
+  border-radius: var(--radius-md);
+}
+
+/* A document tour dims the rest of the text the way a dialog dims the app. */
+html[data-look^='clean'] .doc-tour-hole {
+  box-shadow:
+    0 0 0 1px var(--hairline),
+    0 0 0 200vmax var(--scrim);
+}
+
+html[data-look^='clean'] .doc-tour-leader {
+  stroke: var(--fg-subtle);
+}
+
+html[data-look^='clean'] .doc-tour-ring {
+  fill: var(--task-panel-bg);
+}
+
+html[data-look^='clean'] .doc-tour-dot {
+  fill: var(--fg-subtle);
+}
+
+html[data-look^='clean'] .doc-tour-balloon {
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-float);
+}
+
+html[data-look^='clean'] .doc-tour-ask {
+  padding: 0 4px 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+}
+
+html[data-look^='clean'] .doc-tour-ask:focus-within {
+  border-color: var(--border-focus);
+}
+
+/* Code in a text being edited stands off the edge of its fill, as it does once
+   it is rendered. */
+html[data-look^='clean'] .cm-md-code-block {
+  padding-inline: 12px;
+}
+
+html[data-look^='clean'] .cm-line:not(.cm-md-code-block) + .cm-md-code-block {
+  padding-top: 6px;
+  border-start-start-radius: var(--radius-md);
+  border-start-end-radius: var(--radius-md);
+}
+
+html[data-look^='clean'] .cm-md-code-block:has(+ .cm-line:not(.cm-md-code-block)) {
+  padding-bottom: 6px;
+  border-end-start-radius: var(--radius-md);
+  border-end-end-radius: var(--radius-md);
+}
+
+/* An image lies on the dialog, not on a dotted board. The edge of a swatch keeps
+   the colours nearest the page in sight. */
+html[data-look^='clean'] .markup-stage {
+  background-image: none;
+}
+
+html[data-look^='clean'] .markup-swatch::before {
+  border-color: color-mix(in srgb, var(--fg) 24%, transparent);
+}
+
+/* Diagrams lie flat on their panel: no glow, and labels hide the line behind
+   them without a grey box. Important, because Mermaid scopes its own styles to
+   the diagram's id. */
+html[data-look^='clean'] .mermaid-block.mermaid-rendered {
+  --diagram-bg: var(--bg-elevated);
+  background: var(--bg-elevated);
+}
+
+html[data-look^='clean'] .lightbox-body {
+  --diagram-bg: var(--task-panel-bg);
+}
+
+html[data-look^='clean'] :is(.mermaid-block, .lightbox-body) > svg * {
+  filter: none !important;
+}
+
+html[data-look^='clean']
+  :is(.mermaid-block, .lightbox-body)
+  > svg
+  :is(.edgeLabel, .edgeLabel p, .labelBkg) {
+  background-color: var(--diagram-bg) !important;
+}
+
+html[data-look^='clean'] :is(.mermaid-block, .lightbox-body) > svg .edgeLabel rect {
+  fill: var(--diagram-bg) !important;
+}
+
+/* One even outline instead of Mermaid's gradient, mid-grey so that it holds on
+   the dark page and, traded below, on the light one. */
+html[data-look^='clean']
+  :is(.mermaid-block, .lightbox-body)
+  > svg
+  [data-look='neo'].node
+  :is(rect, polygon, path, circle) {
+  stroke: #505050 !important;
+}
+
+/* Mermaid draws for a dark page. On a light one, light and dark trade places,
+   with a little contrast so its boxes turn pale rather than grey. A colour meant
+   to match the page is given as what the filter turns into it. */
+html[data-look='clean-light'] :is(.mermaid-block, .lightbox-body) > svg {
+  --diagram-bg: #151515;
+  filter: invert(1) hue-rotate(180deg) contrast(1.15);
+}
+
+html[data-look='clean-light'] .lightbox-body > svg {
+  --diagram-bg: #000000;
+}
+
+/* An enlarged picture stands alone; the page behind it would run through it. */
+html[data-look^='clean'] .lightbox {
+  background: color-mix(in srgb, var(--task-panel-bg) 97%, transparent);
+}
+
+/* The menu over a terminal is a menu like any other. */
+html[data-look^='clean'] .terminal-selection-menu {
+  border-color: transparent;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-float);
+}
+
+html[data-look^='clean'] .terminal-selection-menu button:is(:focus-visible, :hover:not(:disabled)) {
+  background: var(--bg-hover);
+}
+
+html[data-look^='clean'] .app-notice {
+  border-color: transparent;
+  background: var(--island-bg);
+  box-shadow: var(--shadow-float);
+}
+
+/* Dialogs: the app steps back behind a veil of its own surface colour (--scrim),
+   and only the main action is filled. */
+html[data-look^='clean'] .dialog-footer .btn-secondary:not(:hover) {
+  background: transparent;
+}
+
+/* The room for the fade comes out of the gap below. */
+html[data-look^='clean'] :is(.dialog-panel, .settings-body) > [data-dialog-scroll] {
+  margin-bottom: -16px !important;
+}
+
+html[data-look^='clean'] :is(.change-tour-stage, .task-switcher-list) {
+  margin-bottom: -8px;
+}
+
+/* Words share the title's edge; what frames them reaches past it. */
+html[data-look^='clean'] .dialog-panel > .dialog-tabs {
+  margin-inline: -14px;
+}
+
+html[data-look^='clean'] .dialog-panel > [role='tabpanel'] {
+  margin-inline: -4px;
+}
+
+/* Settings keeps its list of pages beside the open one, so only their outer
+   edges reach out: a page's groups by the padding of its rows. */
+html[data-look^='clean'] .settings-body > .dialog-tabs {
+  margin-inline: -14px 10px;
+}
+
+html[data-look^='clean'] .settings-page {
+  margin-inline: -10px -18px;
+  padding-inline: 14px;
+}
+
+html[data-look^='clean'] .settings-group {
+  margin-inline: -14px;
+  border: 0;
+  background: none;
+}
+
+html[data-look^='clean'] .settings-row {
+  border-radius: var(--radius-sm);
+}
+
+html[data-look^='clean']
+  .settings-group
+  :is(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea) {
+  background-color: var(--bg-input) !important;
+}
+
+html[data-look^='clean'] :is(.settings-theme-card, .settings-font-card),
+html[data-look^='clean'] :is(.settings-theme-card, .settings-font-card):hover {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+html[data-look^='clean'] :is(.settings-theme-card, .settings-font-card):hover {
+  background: var(--bg-hover);
+}
+
+html[data-look^='clean'] :is(.settings-theme-card, .settings-font-card).active {
+  background: var(--bg-selected);
+}
+
+/* Cards of one row are of one height. */
+html[data-look^='clean'] .settings-theme-card {
+  height: 100%;
+}
+
+/* It has a frame in the other looks; without one its fill makes it a button. */
+html[data-look^='clean'] .project-icon-none[aria-pressed='false'] {
+  background: var(--control-bg) !important;
+}
+
+html[data-look^='clean'] .import-candidate:has(> label > :checked) {
+  background: var(--bg-selected-subtle) !important;
+}
+
+/* Diff: it fills the window, so it is a page and has a page's surface. Each file
+   is a quiet heading over its lines, tinted only where they changed. */
+html[data-look^='clean'] .dialog-panel:has(> .diff-viewer) {
+  --island-bg: var(--task-panel-bg);
+}
+
+html[data-look^='clean'] :is(.diff-file, .diff-file-body) {
+  background: none !important;
+}
+
+html[data-look^='clean'] .diff-file-header {
+  background: var(--bg-input) !important;
+}
+
+html[data-look^='clean'] .diff-task-notes {
+  box-shadow: none;
+}
+
+html[data-look^='clean'] .diff-note {
+  border: 0 !important;
+  border-radius: var(--radius-md) !important;
+  background: var(--bg-input) !important;
+}
+
+html[data-look^='clean'] .review-sidebar-list {
+  background: none !important;
+}
+
+html[data-look^='clean'] .review-sidebar-list > * {
+  padding-inline: 14px !important;
+}
+
+/* The files beside a diff start where its title does. */
+html[data-look^='clean'] .diff-viewer-sidebar-row {
+  padding-inline: 20px !important;
+}
+
+html[data-look^='clean'] .diff-viewer-sidebar .diff-task-notes {
+  padding-inline: 12px !important;
+}
+
+html[data-look^='clean'] .diff-viewer-sidebar .changed-files-scroll ~ div {
+  padding-left: 20px !important;
+}
+
+html[data-look^='clean'] .review-comments-toggle {
+  border-color: transparent !important;
+  color: var(--warning) !important;
+}
+
+html[data-look^='clean'] .review-comments-toggle[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--warning) 12%, transparent) !important;
+}
+
+/* The new task form is a page of its own, not a box on one. */
+html[data-look^='clean'] .new-task-appearing {
+  --island-bg: var(--task-panel-bg);
+}
+
+html[data-look^='clean'] .new-task-panel-form [data-nav-field='footer'] .btn-secondary:not(:hover) {
+  background: transparent !important;
+}
+
+html[data-look^='clean'] .btn-secondary:has(> .new-task-cloud-label) {
+  margin-left: -15px;
+}
+
 /* Keep reduced-motion overrides last so class-based rules win by source order. */
 @media (prefers-reduced-motion: reduce) {
-  .task-brief-chevron,
   .projects-collapser {
     transition: none;
   }
 
-  .feature-hint {
+  .feature-hint,
+  .resource-analysis-controls .inline-spinner {
     animation: none;
   }
 
@@ -6448,8 +8708,15 @@ button.tour-save-state:not(:disabled):hover {
     animation: none;
   }
 
+  /* Appears at once, still after its delay so a slipped finger does not flash it.
+     The fill keeps animating: it is the countdown, not decoration. */
+  .hold-to-quit {
+    animation-duration: 0s;
+  }
+
   /* The hollow ring alone still says "working"; only the rotation goes. */
   .status-glyph-spinner,
+  .status-glyph-shell,
   .status-glyph-ci::before {
     animation: none;
   }

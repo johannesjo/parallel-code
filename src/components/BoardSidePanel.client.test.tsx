@@ -120,7 +120,7 @@ function deferViewTransitions(): (() => void)[] {
   const pending: (() => void)[] = [];
   const start = vi.fn((update: () => void) => {
     pending.push(update);
-    return { ready: Promise.resolve(), finished: Promise.resolve() };
+    return { ready: Promise.resolve(), finished: Promise.resolve(), skipTransition: vi.fn() };
   });
   Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
   return pending;
@@ -135,7 +135,7 @@ function addCard(id: string): HTMLButtonElement | null {
   return card.querySelector('button');
 }
 
-it('closes the side panel only when the view transition runs its update', () => {
+it('closes the side panel at once, without a view transition', () => {
   const pending = deferViewTransitions();
   const button = addCard('pr');
   setStore('activeTaskId', 'pr');
@@ -143,9 +143,7 @@ it('closes the side panel only when the view transition runs its update', () => 
   setStore('boardPeek', true);
   try {
     closeSidePanel();
-    // The old layout is captured first, so nothing has changed yet.
-    expect(store.boardPeek).toBe(true);
-    pending.forEach((update) => update());
+    expect(pending).toHaveLength(0);
     expect(store.boardPeek).toBe(false);
     expect(document.activeElement).toBe(button);
   } finally {
@@ -164,8 +162,11 @@ it('returns focus to the card of a task opened while the close was pending', () 
     // A second card click whose update has not run yet, then Escape.
     withViewTransition(() => setStore('activeTaskId', 'b'));
     closeSidePanel();
-    pending.forEach((update) => update());
     expect(document.activeElement).toBe(b);
+    // The browser's own late call of the switch changes nothing.
+    pending.forEach((update) => update());
+    expect(store.activeTaskId).toBe('b');
+    expect(store.boardPeek).toBe(false);
   } finally {
     Reflect.deleteProperty(document, 'startViewTransition');
   }

@@ -9,7 +9,7 @@
 .investigation button,
 .investigation select {
   color: var(--fg);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 4px 9px;
@@ -465,7 +465,8 @@
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .investigation-current-work .investigation-work-dot {
+  /* As specific as the active pulse, which a plainer selector would lose to. */
+  .investigation-current-work[data-active='true'] .investigation-work-dot {
     animation: none;
   }
 }
@@ -602,7 +603,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--fg);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   font: inherit;
   font-size: 13px;
   line-height: 1.5;
@@ -693,7 +694,7 @@
   padding: 4px 6px;
   font: inherit;
   color: var(--fg);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }

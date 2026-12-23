@@ -4,7 +4,7 @@ import { registerFocusFn, unregisterFocusFn } from '../store/focus';
 import { theme } from '../lib/theme';
 import { mod } from '../lib/platform';
 import { PlusLargeIcon } from './icons';
-import { withViewTransition } from '../lib/viewTransition';
+import { withViewTransitionOffBoard } from '../store/project-pages';
 
 /** Quiet ghost surface: a faint fill instead of a dashed wireframe border, so
  *  the add column reads as part of the strip rather than a placeholder. The
@@ -54,11 +54,11 @@ export function NewTaskPlaceholder() {
         role="button"
         tabIndex={0}
         aria-label="New task"
-        onClick={() => withViewTransition(() => toggleNewTaskPanel(true))}
+        onClick={() => withViewTransitionOffBoard(() => toggleNewTaskPanel(true))}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            withViewTransition(() => toggleNewTaskPanel(true));
+            withViewTransitionOffBoard(() => toggleNewTaskPanel(true));
           }
         }}
         style={{ ...ghostStyle, flex: '1' }}

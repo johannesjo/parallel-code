@@ -1,17 +1,12 @@
+import type { JSX } from 'solid-js';
 import { ModelMenu } from './ModelMenu';
 import { ASK_CODE_CLAUDE_MODELS } from '../../electron/shared/ask-code-models';
 import { reasoningEffortLabel } from '../../electron/shared/chat-messages';
 import { codexModels, loadCodexModels } from '../lib/codex-models';
 import { effortInArgs, modelInArgs } from '../lib/agent-args';
-import { effortChoices } from './AgentModelMenu';
+import { effortChoices } from '../lib/ask-code-model';
 import { theme } from '../lib/theme';
 import type { AgentDef } from '../ipc/types';
-
-/** Claude Code and Codex take a model and reasoning level; other agents keep their own args. */
-export function modelProvider(agent: AgentDef): 'claude' | 'codex' | undefined {
-  const name = agent.command.split('/').pop();
-  return name === 'claude' || name === 'codex' ? name : undefined;
-}
 
 /**
  * Model and reasoning level for a new task. Empty means "Default": no flag is
@@ -23,6 +18,9 @@ export function NewTaskModelPicker(props: {
   model: string;
   effort: string;
   onChange: (model: string, effort: string) => void;
+  disabled?: boolean;
+  /** Overrides the trigger's placement, such as its auto left margin. */
+  style?: JSX.CSSProperties;
 }) {
   const models = () =>
     props.provider === 'claude'
@@ -35,11 +33,16 @@ export function NewTaskModelPicker(props: {
   const efforts = (model: string) => effortChoices(props.provider, model);
   const defaultLabel = (configured: string) => (configured ? `Default (${configured})` : 'Default');
   // Names only what is set: the chosen value, else what the agent's own args set.
-  const modelText = () =>
-    models().find((choice) => choice.value === props.model)?.label ||
-    props.model ||
-    modelInArgs(props.agent.args) ||
-    'Default model';
+  const modelText = () => {
+    // One asked for in Project chat is named here before any menu opens and loads the names.
+    if (props.provider === 'codex' && props.model) loadCodexModels();
+    return (
+      models().find((choice) => choice.value === props.model)?.label ||
+      props.model ||
+      modelInArgs(props.agent.args) ||
+      'Default model'
+    );
+  };
   const effortText = () => {
     const effort = props.effort || effortInArgs(props.agent.args);
     return effort ? ` · ${reasoningEffortLabel(effort)}` : '';
@@ -74,6 +77,7 @@ export function NewTaskModelPicker(props: {
         onSelect: (effort) => props.onChange(props.model, effort),
       }}
       onOpen={loadCodexModels}
+      disabled={props.disabled}
       // Matches the prompt's From GitHub button: a routine action stays quiet.
       style={{
         'margin-left': 'auto',
@@ -86,6 +90,7 @@ export function NewTaskModelPicker(props: {
         color: theme.fgMuted,
         'font-size': '12px',
         cursor: 'pointer',
+        ...props.style,
       }}
     />
   );

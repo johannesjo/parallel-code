@@ -1,0 +1,241 @@
+/* The Settings dialog: a list of pages beside the open page. Every setting is a
+   row with its text on the left and its control on the right. */
+.settings-body {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 16px;
+  min-height: 0;
+}
+.settings-body > [role='tablist'] {
+  width: 168px;
+  /* Scrolls in a window too short for all pages, with room for focus rings. */
+  overflow-y: auto;
+  margin-left: -4px;
+  padding: 4px;
+}
+.settings-page {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  /* Its width stays the same on pages too short to scroll. */
+  scrollbar-gutter: stable;
+  /* Into the panel's padding, so the scrollbar sits at its edge, with room on
+     the other sides for focus rings. */
+  margin-right: -16px;
+  padding: 4px 12px 4px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.settings-section-head h3 {
+  margin: 0;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+}
+.settings-note {
+  margin: 0;
+  color: var(--fg-subtle);
+  font-size: 12px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.settings-note:empty {
+  display: none;
+}
+
+.settings-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  /* Keeps a hovered row inside the rounded corners. */
+  overflow: hidden;
+}
+/* No agents found, say: no box around nothing. */
+.settings-group:empty {
+  display: none;
+}
+/* Also on a form inside a group, whose rows continue the group's. */
+.settings-rows {
+  display: flex;
+  flex-direction: column;
+}
+.settings-rows > * + * {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  padding: 10px 14px;
+}
+label.settings-row {
+  flex-wrap: nowrap;
+  cursor: pointer;
+}
+label.settings-row:not([data-disabled]):hover {
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
+}
+.settings-row[data-stacked] {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+.settings-row[data-disabled] {
+  opacity: 0.6;
+  cursor: default;
+}
+.settings-row .toggle-group {
+  font-size: 13px;
+}
+.settings-row .toggle-group button {
+  height: 28px;
+  padding: 0 12px;
+}
+.settings-row > input[type='checkbox'] {
+  flex-shrink: 0;
+  margin: 0;
+}
+/* Below this basis the control moves to a line of its own. */
+.settings-row-text {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.settings-row[data-stacked] > .settings-row-text {
+  flex-basis: auto;
+}
+.settings-row-label {
+  align-self: flex-start;
+  color: var(--fg);
+  font-size: 14px;
+}
+/* The error lies over the hidden description, so it takes no space of its own. */
+.settings-row-note {
+  display: grid;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.settings-row-note > * {
+  grid-area: 1 / 1;
+}
+.settings-row-description {
+  color: var(--fg-subtle);
+  text-wrap: pretty;
+}
+.settings-row-note > :not(:empty) {
+  margin-top: 2px;
+}
+.settings-row-description[data-replaced] {
+  visibility: hidden;
+}
+.settings-row-error {
+  color: var(--error);
+}
+
+.settings-select {
+  max-width: 100%;
+}
+.settings-text {
+  width: 270px;
+  max-width: 100%;
+}
+.settings-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+fieldset.settings-controls {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.settings-button {
+  flex-shrink: 0;
+  justify-content: center;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--control-bg);
+  color: var(--fg);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.settings-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.settings-button-labels {
+  display: grid;
+  justify-items: center;
+}
+.settings-button-labels > * {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.settings-button-labels > [data-hidden] {
+  visibility: hidden;
+}
+.settings-tag {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg);
+  font-size: 13px;
+  cursor: pointer;
+}
+.settings-value {
+  width: 40px;
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  text-align: right;
+}
+.settings-progress {
+  width: 160px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: var(--control-bg);
+}
+.settings-progress > div {
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform var(--motion-enter) var(--ease-out);
+}
+
+/* Too narrow for two columns: the pages wrap above the open one. */
+@media (max-width: 720px) {
+  .settings-body {
+    flex-direction: column;
+    gap: 14px;
+  }
+  .settings-body > [role='tablist'] {
+    width: auto;
+    overflow-y: visible;
+    flex-flow: row wrap;
+  }
+}

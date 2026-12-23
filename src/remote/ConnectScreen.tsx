@@ -12,7 +12,7 @@ export function ConnectScreen(props: ConnectScreenProps) {
     e.preventDefault();
     const result = applyConnectionString(input());
     if (result === 'invalid') {
-      setError('Paste the full connection link from Connect Phone on your computer.');
+      setError('Paste the full connection link from Connect phone on your computer.');
       return;
     }
     setError('');
@@ -31,7 +31,7 @@ export function ConnectScreen(props: ConnectScreenProps) {
         <div>
           <h1>Your agents, within reach</h1>
           <p>
-            Open <strong>Connect Phone</strong> in Parallel Code on your computer and scan its QR
+            Open <strong>Connect phone</strong> in Parallel Code on your computer and scan its QR
             code with your phone’s camera.
           </p>
         </div>

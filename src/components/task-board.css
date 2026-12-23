@@ -181,7 +181,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+  box-shadow: var(--shadow-float, 0 8px 24px rgb(0 0 0 / 22%));
   font-size: 12px;
 }
 /* Grows with the idea up to a few lines, then scrolls. */
@@ -336,13 +336,18 @@ html[data-look^='islands-'] .task-board {
   overflow: hidden;
 }
 /* Beside the side panel the board keeps room for a lane (the panel gives way
-   first), and lanes it cuts off fade out rather than end at a hard edge. */
+   first), stacks its lanes sooner (below), and lanes it cuts off fade out
+   rather than end at a hard edge. */
 .task-board:has(+ .task-workspace.board-side-panel),
 .plan-board-shell:has(+ .task-workspace.board-side-panel) {
   min-width: 320px;
+  --beside-task: 1;
 }
-.task-board:has(+ .task-workspace.board-side-panel) .task-board-lanes {
-  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+/* Only lanes side by side get cut off; a stacked board (below) has none. */
+@container task-board (width > 800px) {
+  .task-board:has(+ .task-workspace.board-side-panel) .task-board-lanes {
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  }
 }
 .task-board-empty {
   position: absolute;
@@ -457,8 +462,10 @@ html[data-look^='islands-'] .task-board {
 }
 
 /* Too narrow for lanes side by side: stack them in one scrolling column.
+   Beside an open task the task matters more, so lanes stay side by side only
+   while about 3⅓ fit: 20px padding + 3 × (212px lane + 20px gap) + 71px ≈ 800px.
    task-board-keys reads this flex-direction to step arrows across lanes. */
-@container task-board (max-width: 550px) {
+@container task-board (max-width: 550px) or ((max-width: 800px) and style(--beside-task: 1)) {
   .task-board-lanes {
     flex-direction: column;
     mask-image: none;
@@ -542,11 +549,28 @@ html[data-look^='islands-'] .task-board {
 /* Names the coordinator above its subtasks when it sits in another lane. */
 .task-board-family {
   margin: 4px 0 -2px 2px;
-  overflow: hidden;
   font-size: 12px;
   color: var(--fg-muted);
+}
+/* Clickable, but stays a quiet label; hover alone says it opens the coordinator. */
+/* The button clips the name, not the row, so its focus ring stays visible. */
+.task-board-family button {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
   white-space: nowrap;
   text-overflow: ellipsis;
+  cursor: pointer;
+}
+.task-board-family button:hover {
+  color: var(--fg);
+  text-decoration: underline;
 }
 /* A closing task fades while its teardown runs; the card stays put. */
 .task-board-card.closing {
@@ -631,19 +655,29 @@ html[data-look^='islands-'] .task-board {
   height: 11px;
   border-radius: 1.5px;
 }
-/* The agent gives way first: the project and the age say more. */
+/* The agent gives way first: the project and the age say more. It starts from
+   no width and takes what they leave, so the project's name is only cut when it
+   does not fit by itself. */
 .task-board-agent {
-  flex-shrink: 100;
+  container: board-agent / inline-size;
+  flex: 1 1 0;
   min-width: 0;
+}
+.task-board-agent > span {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Narrow cards, such as beside the side panel, drop the agent's name instead
-   of cutting it to a letter. The query measures the content box, inside the padding. */
-@container (max-width: 200px) {
-  .task-board-agent {
-    display: none;
+/* Left with room for only a few letters, as on narrow cards beside the side
+   panel, the agent's name goes instead: "Co…" could be Codex or Copilot. */
+@container board-agent (max-width: 47px) {
+  .task-board-agent > span {
+    visibility: hidden;
   }
+}
+/* Reads on from the agent's name and is cut with it. */
+.task-board-scheduled {
+  margin-left: 4px;
 }
 .task-board-age {
   flex-shrink: 0;
@@ -674,6 +708,17 @@ html[data-look^='islands-'] .task-board {
   font: 11px/16px var(--font-mono, monospace);
   color: var(--fg-muted);
 }
+/* The agent's question keeps its line breaks. A long dialog is cut at the top,
+   since its last line asks the question; the peek shows it whole. */
+.task-board-activity.question {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: auto;
+  max-height: 96px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .task-board-activity.branch {
   color: var(--fg-subtle, var(--fg-muted));
 }
@@ -682,10 +727,14 @@ html[data-look^='islands-'] .task-board {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 16px;
+  min-height: 16px;
   margin: 0;
   padding-left: 17px;
   min-width: 0;
+}
+/* Badges stay on a wrapped question's first line. */
+.task-board-line:has(> .question) {
+  align-items: flex-start;
 }
 .task-board-line > .task-board-activity {
   flex: 1;
@@ -740,6 +789,54 @@ html[data-look^='islands-'] .task-board {
 .task-board-status-text {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Running CI: the dots build up ("", ".", "..", "...") and restart. Each dot
+   keeps its width while hidden, so the label never shifts. */
+.task-board-dots > span {
+  animation: 1.6s steps(1, end) infinite;
+}
+.task-board-dots > span:nth-child(1) {
+  animation-name: board-dot-1;
+}
+.task-board-dots > span:nth-child(2) {
+  animation-name: board-dot-2;
+}
+.task-board-dots > span:nth-child(3) {
+  animation-name: board-dot-3;
+}
+@keyframes board-dot-1 {
+  0% {
+    opacity: 0;
+  }
+  25%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes board-dot-2 {
+  0% {
+    opacity: 0;
+  }
+  50%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes board-dot-3 {
+  0% {
+    opacity: 0;
+  }
+  75%,
+  100% {
+    opacity: 1;
+  }
+}
+/* Matches the per-dot rules' specificity and follows them, so it wins: all
+   three dots stay visible, a plain "CI running...". */
+@media (prefers-reduced-motion: reduce) {
+  .task-board-dots > span:nth-child(n) {
+    animation: none;
+  }
 }
 .task-board-status.warning {
   color: var(--warning);
@@ -801,6 +898,10 @@ html[data-look^='islands-'] .task-board {
 .task-board-ask-label {
   font-weight: 500;
   color: var(--warning);
+}
+.task-board-ask.pr-head-mismatch {
+  flex-wrap: wrap;
+  row-gap: 2px;
 }
 .state-error .task-board-ask-label,
 .close-failed .task-board-ask-label {
@@ -871,7 +972,7 @@ html[data-look^='islands-'] .task-board {
   padding: 9px 20px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg);
   font: inherit;
   font-size: 14px;
@@ -920,6 +1021,58 @@ main.board-panel-left > .plan-board-shell {
   right: -3px;
 }
 
+/* A task Project chat opened sits right of the project page or Plan, after
+   the page in the row whatever their order in the document. A little
+   narrower by default, so a wide window keeps the chat beside the page. */
+.task-workspace.project-thread {
+  order: 1;
+  flex-basis: clamp(400px, 30%, 600px);
+}
+main:has(> .task-workspace.project-thread) > .project-page-split {
+  min-width: 320px;
+}
+/* In the project page's place, the task gets about half the room by default. */
+.task-workspace.project-thread.replaces-page {
+  flex-basis: clamp(440px, 50%, 900px);
+}
+/* Back to the Threads list: a plain line above the task, quiet until hovered. */
+.project-thread-back {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.project-thread-back button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.project-thread-back button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+/* Too narrow for both beside the sidebar: the task covers the page until it
+   is closed. */
+@media (max-width: 1000px) {
+  main:has(> .task-workspace.project-thread) > :is(.project-page-split, .plan-board-shell) {
+    display: none;
+  }
+  .task-workspace.project-thread {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .task-workspace.project-thread > .board-side-panel-handle {
+    display: none;
+  }
+}
+
 /* View changes run as view transitions (src/lib/viewTransition.ts). The board
    and the task workspace each get a snapshot; snapshots keep their size and
    crop rather than stretch, so terminals never look squashed. */
@@ -933,6 +1086,12 @@ main.board-panel-left > .plan-board-shell {
 }
 .task-workspace {
   view-transition-name: task-workspace;
+}
+/* A focused document reads as a large dialog: the sidebar steps aside
+   (App.tsx) and a dimmed frame surrounds the document. */
+.task-workspace.document-focus {
+  padding: 20px 28px;
+  background: var(--scrim, rgba(0, 0, 0, 0.45));
 }
 ::view-transition-group(*),
 ::view-transition-old(*),
@@ -959,68 +1118,16 @@ main.board-panel-left > .plan-board-shell {
 ::view-transition-new(task-workspace) {
   animation: none;
 }
-/* A view that comes or goes fades; the workspace also slides from the right
-   edge, where the side panel lives. */
-/* The board arrives as the workspace leaves, so it waits until the workspace
-   has mostly faded rather than show both at once; leaving, it goes quickly.
-   Delay plus fade ends with the workspace's 140ms exit, so returning to the
-   board never outlasts leaving the task. */
-::view-transition-new(task-board):only-child {
-  animation: view-fade-in 100ms 40ms var(--ease-out) backwards;
-}
+/* A view that comes or goes fades. Opening and closing the board and its
+   side panel skip transitions (withoutViewTransition), so the board only ever
+   leaves under one, quickly, as a task expands into focus; the workspace only
+   ever arrives, sliding in from the right edge as a page closes. */
 ::view-transition-old(task-board):only-child {
   opacity: 1;
   animation: view-fade-out 90ms var(--ease-out) forwards;
 }
 ::view-transition-new(task-workspace):only-child {
   animation: board-side-panel-in 220ms var(--ease-out);
-}
-::view-transition-old(task-workspace):only-child {
-  opacity: 1;
-  animation: board-side-panel-out 140ms var(--ease-out) forwards;
-}
-/* The side panel instead pushes in from the window edge while the board's box
-   narrows, on the group's curve and duration, so the panel's left edge tracks
-   the board's right edge rather than fading in beside a gap; closing mirrors it. */
-.task-workspace.board-side-panel {
-  view-transition-class: board-side-panel;
-}
-::view-transition-new(task-workspace.board-side-panel):only-child {
-  animation: board-side-panel-push-in 220ms var(--ease-out);
-}
-::view-transition-old(task-workspace.board-side-panel):only-child {
-  animation: board-side-panel-push-out 220ms var(--ease-out) forwards;
-}
-/* On the left the panel emerges from the sidebar's edge rather than sliding
-   over the sidebar, so it is clipped to its own box. */
-.task-workspace.board-side-panel.panel-left {
-  view-transition-class: board-side-panel panel-left;
-}
-::view-transition-image-pair(task-workspace.panel-left) {
-  overflow: hidden;
-}
-::view-transition-new(task-workspace.panel-left):only-child {
-  animation-name: board-side-panel-push-in-left;
-}
-::view-transition-old(task-workspace.panel-left):only-child {
-  animation-name: board-side-panel-push-out-left;
-}
-/* Switching the side panel to another task: only the task beneath the bar
-   changes, so it alone gets a snapshot. The old task vanishes at once, since a
-   cross-fade shows two tasks' lines on top of each other, and the new one
-   rises in quickly. */
-:root:active-view-transition-type(task-switch) .board-side-panel .tiling-layout-shell {
-  view-transition-name: board-side-panel-task;
-}
-::view-transition-old(board-side-panel-task) {
-  animation: none;
-  opacity: 0;
-}
-::view-transition-new(board-side-panel-task) {
-  height: 100%;
-  object-fit: none;
-  object-position: left top;
-  animation: board-task-switch-in 140ms var(--ease-out);
 }
 /* Tiles and focus: the shown task gets its own snapshot whose box grows from
    its tile to the whole workspace, or shrinks back, while its neighbours
@@ -1082,17 +1189,6 @@ main.board-panel-left > .plan-board-shell {
     transform: scale(0.985);
   }
 }
-@keyframes board-task-switch-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-@keyframes view-fade-in {
-  from {
-    opacity: 0;
-  }
-}
 @keyframes view-fade-out {
   to {
     opacity: 0;
@@ -1104,61 +1200,15 @@ main.board-panel-left > .plan-board-shell {
     transform: translateX(32px);
   }
 }
-@keyframes board-side-panel-out {
-  to {
-    opacity: 0;
-    transform: translateX(32px);
-  }
-}
-@keyframes board-side-panel-push-in {
-  from {
-    transform: translateX(100%);
-  }
-}
-@keyframes board-side-panel-push-out {
-  to {
-    transform: translateX(100%);
-  }
-}
-@keyframes board-side-panel-push-in-left {
-  from {
-    transform: translateX(-100%);
-  }
-}
-@keyframes board-side-panel-push-out-left {
-  to {
-    transform: translateX(-100%);
-  }
-}
 .board-side-panel .tiling-layout-shell {
   height: auto;
   min-height: 0;
 }
-/* A pill straddling the edge facing the board, centred on it and above the
-   resize handle it overlaps, so it reads as a tab of the boundary. */
+/* Straddles the edge facing the board, centred on it and above the resize
+   handle it overlaps, so it reads as a tab of the boundary. The pill itself
+   is `.edge-tab` in styles.css. */
 .board-side-panel-close {
-  position: absolute;
-  top: 50%;
   left: -8px;
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 44px;
-  padding: 0;
-  translate: 0 -50%;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
-  color: var(--fg-muted);
-  cursor: pointer;
-}
-.board-side-panel-close:hover {
-  border-color: var(--fg-muted);
-  background: var(--bg-hover);
-  color: var(--fg);
 }
 /* Ordered after the panel, the board would otherwise paint over the half of
    the tab that sticks out, and take its clicks. */
@@ -1168,4 +1218,41 @@ main.board-panel-left > .plan-board-shell {
 .task-workspace.board-side-panel.panel-left > .board-side-panel-close {
   left: auto;
   right: -8px;
+}
+
+/* Answers read off the agent's dialog. The first choice, the dialog's own
+   default, is marked by full-strength text; the rest stay muted. */
+.task-board-answers {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.task-board-answers .task-board-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: 0;
+  padding: 0 8px;
+  color: var(--fg-muted);
+  font-weight: 400;
+}
+.task-board-answers .task-board-act.primary {
+  color: var(--fg);
+  font-weight: 500;
+}
+/* Pressed: the choices fade while the agent redraws, so a click visibly took. */
+.task-board-answers .task-board-act:disabled {
+  opacity: 0.5;
+  cursor: default;
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+.task-board-answer-n {
+  font: 10px var(--font-mono);
+  color: var(--fg-subtle);
+}
+.task-board-answer-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }

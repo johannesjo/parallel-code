@@ -1,6 +1,7 @@
 import { For, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import type { BlockChange, BlockRange, DocumentBlock } from './markdown-blocks';
+import { placeMarkerAnchor } from './marker-place';
 
 /** A whole HTML page ready to show: its body markup with blocks marked, and its CSS. */
 export interface PageRender {
@@ -13,14 +14,12 @@ interface PageBlocksProps {
   blocks: DocumentBlock[];
   /** Scope root of the page's CSS; the viewer's stylesheet targets it. */
   pageKey: string;
-  selectable?: boolean;
   selected: BlockRange | null;
   changes?: BlockChange[];
   scope?: BlockRange | null;
   blockMarker?: (index: number) => JSX.Element;
   /** Which blocks have a marker; only those get an anchor. */
   hasMarker?: (index: number) => boolean;
-  onSelectSection: (index: number, e: MouseEvent) => void;
 }
 
 /** Where a block's marker is rendered: a hook appended inside the block. */
@@ -36,10 +35,10 @@ function inRange(range: BlockRange | null | undefined, index: number): boolean {
 /**
  * Renders a page's markup as one piece so its own layout and stylesheet hold,
  * and works on the blocks marked inside it by hand: marks are classes on the
- * page's elements, § buttons are appended to headings, and annotation markers
+ * page's elements and annotation markers
  * go into anchors appended inside their block. Every one of those is out of
  * the page's flow, so nothing the app adds moves the page's own elements. The
- * hover toolbar is the viewer's, floating over the window, since a page's
+ * passage toolbar is the viewer's, floating over the window, since a page's
  * elements may clip their overflow.
  */
 export function PageBlocks(props: PageBlocksProps) {
@@ -67,23 +66,6 @@ export function PageBlocks(props: PageBlocksProps) {
     }),
   );
 
-  createEffect(() => {
-    if (!props.html || !props.selectable) return;
-    for (const block of props.blocks) {
-      if (block.headingLevel === undefined) continue;
-      const el = blockElement(block.index);
-      if (!el || el.querySelector(':scope > .docws-section-btn')) continue;
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'docws-section-btn';
-      button.title = 'Select this section';
-      button.setAttribute('aria-label', `Select section ${block.headingText ?? ''}`);
-      button.textContent = '§';
-      button.onclick = (e) => props.onSelectSection(block.index, e);
-      el.append(button);
-    }
-  });
-
   // Which blocks carry a marker. The notes themselves change far more often
   // than this set, and rebuilding the anchors on every edit would tear down
   // the popover being edited; the markers inside the anchors update on their own.
@@ -104,6 +86,7 @@ export function PageBlocks(props: PageBlocksProps) {
       return;
     }
     const created: MarkerAnchor[] = [];
+    const anchorOf = new Map<Element, HTMLDivElement>();
     for (const index of indices) {
       const el = blockElement(index);
       if (!el) continue;
@@ -111,15 +94,36 @@ export function PageBlocks(props: PageBlocksProps) {
       anchor.className = 'docws-marker-anchor';
       el.append(anchor);
       created.push({ index, el: anchor });
+      anchorOf.set(el, anchor);
     }
     setAnchors(created);
-    onCleanup(() => created.forEach((a) => a.el.remove()));
+    // A block that changes size has rewrapped its lines, so its text may end
+    // somewhere else; the first report comes once the block is laid out.
+    const observer = new ResizeObserver((entries) => {
+      for (const { target } of entries) {
+        const anchor = anchorOf.get(target);
+        if (anchor) placeMarkerAnchor(target, anchor);
+      }
+    });
+    anchorOf.forEach((_, el) => observer.observe(el));
+    onCleanup(() => {
+      observer.disconnect();
+      created.forEach((a) => a.el.remove());
+    });
   });
 
   return (
     <>
-      {/* eslint-disable-next-line solid/no-innerhtml -- page markup is DOMPurify-sanitized HTML from a local file */}
-      <div class="docws-page-body" data-page={props.pageKey} ref={setBody} innerHTML={props.html} />
+      {/* The page's CSS reaches the body but never this frame around it. */}
+      <div class="docws-page-frame">
+        <div
+          class="docws-page-body"
+          data-page={props.pageKey}
+          ref={setBody}
+          // eslint-disable-next-line solid/no-innerhtml -- page markup is DOMPurify-sanitized HTML from a local file
+          innerHTML={props.html}
+        />
+      </div>
       <For each={anchors()}>
         {(anchor) => <Portal mount={anchor.el}>{props.blockMarker?.(anchor.index)}</Portal>}
       </For>

@@ -21,15 +21,19 @@ interface PhoneClient {
     suspend fun pair(pin: String, remember: Boolean)
     suspend fun fetchProjects(): List<MobileProject>
     suspend fun fetchAgentChoices(): List<MobileAgentChoice>
-    suspend fun createTask(projectId: String, name: String, prompt: String, agentId: String? = null, model: String? = null): String
+    suspend fun createTask(projectId: String, name: String, prompt: String, agentId: String? = null, model: String? = null, effort: String? = null): String
     suspend fun fetchNotes(taskId: String): String
     suspend fun saveNotes(taskId: String, notes: String)
     suspend fun fetchDiff(taskId: String): TaskDiff
+    suspend fun fetchTaskFile(taskId: String, path: String): TaskFile
+    suspend fun fetchTaskImage(taskId: String, path: String): ByteArray
     suspend fun fetchUsage(): List<ProviderUsage>
     suspend fun fetchMergeReadiness(taskId: String): MergeReadiness
     suspend fun mergeTask(taskId: String, squash: Boolean, cleanup: Boolean)
     suspend fun fetchFixCiPrompt(taskId: String): String?
     suspend fun sendFixCiPrompt(taskId: String, prompt: String)
+    suspend fun fetchCloudHandoff(taskId: String): CloudHandoff
+    suspend fun startCloudHandoff(taskId: String, prompt: String, push: Boolean)
     suspend fun closeTask(taskId: String, force: Boolean): List<String>
     fun getTerminalBuffer(agentId: String): TerminalBuffer
     fun releaseTerminal(agentId: String)

@@ -3,6 +3,7 @@ import type { AgentChatState } from '../shared/agent-chat-types.js';
 import {
   findAgentChat,
   getAgentChat,
+  getChatProcessRoots,
   listTaskChats,
   onAgentChatsChanged,
   releaseChat,
@@ -11,7 +12,10 @@ import {
   stopAllAgentChats,
 } from './sessions.js';
 
-const mocks = vi.hoisted(() => ({ spawn: vi.fn(), start: vi.fn(async () => {}) }));
+const mocks = vi.hoisted(() => ({
+  spawn: vi.fn((): { pid?: number; once?: () => void } => ({ pid: undefined })),
+  start: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
+}));
 vi.mock('node:child_process', async (original) => ({
   ...(await original<typeof import('node:child_process')>()),
   spawn: mocks.spawn,
@@ -20,8 +24,8 @@ vi.mock('../ipc/codex-chat.js', () => ({
   CodexChat: class {
     state: AgentChatState = { status: 'starting', items: [], requests: [] };
     observers = new Set<(state: AgentChatState) => void>();
-    async start() {
-      await mocks.start();
+    async start(...args: unknown[]) {
+      await mocks.start(...args);
       this.state.status = 'ready';
     }
     subscribe() {}
@@ -50,6 +54,15 @@ const opts = {
 afterEach(() => {
   stopAllAgentChats();
   vi.clearAllMocks();
+});
+
+it('starts Codex with the task’s extra folders', async () => {
+  await startAgentChat({ ...opts, threadId: 'saved', extraFolders: ['/code/api'] }, () => {});
+  expect(mocks.start).toHaveBeenCalledExactlyOnceWith('/worktree', 'saved', undefined, {
+    model: undefined,
+    effort: undefined,
+    extraFolders: ['/code/api'],
+  });
 });
 
 it('shares startup, passes canvas configuration, and releases it on handoff', async () => {
@@ -155,6 +168,23 @@ it('releases credentials on an unexpected process exit', async () => {
   );
   getAgentChat('agent').stop();
   expect(dispose).toHaveBeenCalledOnce();
+});
+
+it('reports a running task chat’s process so the resource panel can attribute its tree', async () => {
+  mocks.spawn.mockReturnValueOnce({ pid: 4242, once: () => {} });
+  await startAgentChat({ ...opts, taskId: 'task' }, () => {});
+  expect(getChatProcessRoots()).toEqual([
+    { agentId: 'agent', taskId: 'task', isShell: false, pid: 4242 },
+  ]);
+  // An ended process's pid can be reused by an unrelated program.
+  getAgentChat('agent').stop();
+  expect(getChatProcessRoots()).toEqual([]);
+});
+
+it('leaves a chat without a task out of the process roots', async () => {
+  mocks.spawn.mockReturnValueOnce({ pid: 4242, once: () => {} });
+  await startAgentChat(opts, () => {});
+  expect(getChatProcessRoots()).toEqual([]);
 });
 
 it('lists task chats, keeps one that crashed as exited, and reports each change', async () => {

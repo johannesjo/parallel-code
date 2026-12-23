@@ -2,6 +2,7 @@ import {
   getReadyLabel,
   getTaskActivityTooltip,
   isTaskTerminalAsking,
+  isTaskTerminalBusy,
   type TaskAttentionState,
   type TaskDotStatus,
 } from '../store/taskStatus';
@@ -21,6 +22,7 @@ const REVIEW_COLOR = theme.review;
  *  motion means working, a filled badge needs you, an outline is at rest. */
 type StatusGlyph =
   | 'spinner'
+  | 'shell'
   | 'question'
   | 'error'
   | 'review'
@@ -94,8 +96,11 @@ export function getDotTooltip(
   if (attention === 'error') return 'Error — an agent exited or its turn failed';
   // Without this, a review-flagged task whose agent is still active falls
   // through to the dot-status map and reads "Busy" under a purple dot.
-  if (attention === 'review') return 'Ready for review';
-  if (attention === 'ready') return readyLabel();
+  if (attention === 'review' || attention === 'ready') {
+    const label = attention === 'review' ? 'Ready for review' : readyLabel();
+    // Both outrank a busy terminal; name it so it doesn't go unseen.
+    return taskId && isTaskTerminalBusy(taskId) ? `${label} · terminal busy` : label;
+  }
   if (status === 'ready') return readyLabel();
   return {
     busy: 'Busy — agent recently active',
@@ -116,9 +121,11 @@ export function getStatusGlyph(
   // that agent is often the one fixing CI, and the CI glyph returns when it stops.
   if (ci === 'failed') return 'ci_failed';
   if (ci === 'running') return 'ci_running';
+  // A plain terminal gets its own CLI-style glyph so it never reads as an agent working.
+  if (attention === 'shell_busy') return 'shell';
   // Review outranks activity in the attention state, so a busy task under
   // review shows the review ring rather than a spinner in its colour.
-  if (attention === 'shell_busy' || (status === 'busy' && !attention)) return 'spinner';
+  if (status === 'busy' && !attention) return 'spinner';
   // Same precedence as the colour: a resting attention state beats the dot status.
   const resting = attention === 'review' || attention === 'ready' ? attention : status;
   if (resting === 'review') return 'review';
@@ -138,13 +145,24 @@ export function StatusDot(props: {
   /** A running check to show instead, as a review-coloured spinner; the host
    *  decides when it outranks the task's own state. */
   checking?: string;
+  /** Names the state when the host's states differ from a task's, as a document's do. */
+  label?: string;
 }) {
   const size = () => props.size ?? 'sm';
   const ci = () => (props.taskId ? getCiGlyphState(taskLeadWatchId(props.taskId)) : undefined);
-  const glyph = (): StatusGlyph =>
-    props.checking ? 'spinner' : getStatusGlyph(props.status, props.attention, ci()?.state);
+  const glyph = (): StatusGlyph => {
+    if (props.checking) return 'spinner';
+    const resting = getStatusGlyph(props.status, props.attention, ci()?.state);
+    // A terminal still running under Ready or Review shows its glyph in their
+    // colour, so the task reads as finished and the terminal as busy.
+    const shell =
+      (resting === 'ready' || resting === 'review') &&
+      props.taskId &&
+      isTaskTerminalBusy(props.taskId);
+    return shell ? 'shell' : resting;
+  };
   const tooltip = () =>
-    props.checking || getDotTooltip(props.status, props.attention, props.taskId);
+    props.checking || props.label || getDotTooltip(props.status, props.attention, props.taskId);
   const color = () => {
     if (props.checking) return REVIEW_COLOR;
     if (glyph() === 'ci_failed') return theme.error;
@@ -193,6 +211,8 @@ export function StatusDot(props: {
           class="status-glyph-spinner"
           style={{ width: `${SPINNERS[size()]}px`, height: `${SPINNERS[size()]}px` }}
         />
+      ) : glyph() === 'shell' ? (
+        <span class="status-glyph-shell" style={{ height: `${SPINNERS[size()]}px` }} />
       ) : glyph() === 'question' ? (
         badge('?', getDotShadow(props.attention))
       ) : glyph() === 'error' ? (

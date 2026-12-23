@@ -1,8 +1,10 @@
 import { createEffect, createRoot, createSignal, untrack } from 'solid-js';
-import { createStore } from 'solid-js/store';
-import { isAgentChat } from './agent-chat';
+import { isClaudeCommand } from '../lib/claude-cloud';
+import { createStore, reconcile } from 'solid-js/store';
+import { isAgentChat, isChatWorking } from './agent-chat';
 import { isAgentSuspended } from './agent-suspend';
 import { invoke } from '../lib/ipc';
+import { isWindowVisible } from '../lib/windowVisibility';
 import { IPC } from '../../electron/ipc/channels';
 import { store, setStore } from './core';
 import type { WorktreeStatus } from '../ipc/types';
@@ -16,6 +18,7 @@ import {
 } from '../lib/branch-divergence';
 import { warn as logWarn, info as logInfo, errMessage } from '../lib/log';
 import { adoptTaskBranch } from './task-branch';
+import { forgetCloudTerminal, noteCloudTerminalOutput } from './cloud-session-links';
 import { forgetPrintedPrLink, notePrintedPrLink } from './printed-pr-links';
 import { getTaskKeptWarmAt, isKeepWarmPingInFlight, isKeepWarmTurnAt } from './keep-warm-flight';
 import {
@@ -26,7 +29,9 @@ import {
   noteAgentPromptSent,
   type AgentHookStatus,
 } from './agentHookStatus';
-import { getPrChecks, isPrReadyToMerge } from './pr-checks-state';
+import { getPrChecks, prBoardStatus, type PrBoardStatusKind } from './pr-checks-state';
+import { isLandedTaskState } from './landing';
+import { projectChatDecision } from './project-chat-decision';
 import { taskLeadWatchId } from './task-prs';
 import {
   AGENT_UPDATE_MENU_PATTERN,
@@ -64,23 +69,33 @@ const TRUST_EXCLUSION_KEYWORDS =
 // hooks, so Enter would quit the agent — leave those dialogs for the user.
 // "noexit" covers TUI-garbled text where the space between words is lost.
 const DECLINE_OPTION = /^(?:\d+\.\s*)?(?:no\b|noexit|don'?t|exit|quit|cancel|deny)/i;
+const ACCEPT_OPTION = /^(?:\d+\.\s*)?(?:yes|(?:i\s*)?trust|allow|accept|proceed)/i;
+const OPTION_CURSOR = /[❯›]|●(?=\s*\d+\.)/;
 
 /** `wait` means no option is focused yet (partial frame), so Enter's target is unknown. */
 type TrustDialogVerdict = 'accept' | 'wait' | 'decline';
 
 function trustDialogVerdict(tail: string): TrustDialogVerdict {
+  if (!looksLikeTrustDialog(tail)) return 'wait';
   const visible = stripAnsi(tail);
   if (TRUST_EXCLUSION_KEYWORDS.test(visible)) return 'decline';
   // Gemini CLI marks the selected radio option with ●. Copilot also prints ● as
   // an output bullet, so only a ● before a numbered option counts as a cursor.
   const focused = visible
-    .split(/[❯›]|●(?=\s*\d+\.)/)
+    .split(OPTION_CURSOR)
     .slice(1)
     .map((line) => (line.split(/\r?\n/, 1)[0] ?? '').trim());
   // Check older frames too: a redraw focusing "Yes" can land in the same
   // analysis window as the frame that focused "No, exit".
   if (focused.some((text) => DECLINE_OPTION.test(text))) return 'decline';
-  return focused.at(-1) ? 'accept' : 'wait';
+
+  // Claude moves back up to overwrite a dialog. A line erase at the very
+  // end may be the first half of that redraw, split across PTY writes.
+  const frame = tail.slice(Math.max(0, findLastFrameStart(tail)));
+  // eslint-disable-next-line no-control-regex
+  const current = frame.split(/\x1b\[\d*A|\x1b\[[012]?K\s*$/).at(-1) ?? '';
+  if (!looksLikeTrustDialog(current) || !OPTION_CURSOR.test(stripAnsi(current))) return 'wait';
+  return ACCEPT_OPTION.test(focused.at(-1) ?? '') ? 'accept' : 'wait';
 }
 
 /** True when a detected trust dialog must not be accepted automatically. */
@@ -109,10 +124,15 @@ interface AgentTrackingState {
   /** Set once a trust dialog was blocked; cleared when no dialog is in the tail. */
   autoTrustBlocked?: boolean;
   lastDataAt?: number;
+  /** Last meaningful output, excluding cursor/focus housekeeping. */
+  lastContentAt?: number;
   lastIdleResetAt?: number;
   idleTimer?: ReturnType<typeof setTimeout>;
   idleConfirmPending?: boolean;
   outputTailBuffer: string;
+  /** Output since the last question check, to tell a redrawn question from one
+   *  that only lingers in the tail because the TUI repaints changed rows only. */
+  outputSinceQuestionCheck?: string;
   decoder: TextDecoder;
   lastAnalysisAt?: number;
   pendingAnalysis?: ReturnType<typeof setTimeout>;
@@ -123,6 +143,7 @@ interface AgentTrackingState {
 const agentStates = new Map<string, AgentTrackingState>();
 // Tooltips must update even when output leaves the agent's activity unchanged.
 const [lastOutputAt, setLastOutputAt] = createStore<Record<string, number | undefined>>({});
+const [lastPromptAt, setLastPromptAt] = createStore<Record<string, number | undefined>>({});
 
 function getAgentState(agentId: string): AgentTrackingState {
   let state = agentStates.get(agentId);
@@ -187,7 +208,7 @@ function clearAutoTrustState(agentId: string): void {
 
 export type TaskDotStatus = 'busy' | 'waiting' | 'ready' | 'review';
 /** `active` means an agent is working. `shell_busy` means only a plain terminal
- *  is producing output — informational, and never counted as needing attention. */
+ *  is busy — informational, and never counted as needing attention. */
 export type TaskAttentionState =
   | 'idle'
   | 'active'
@@ -224,6 +245,21 @@ function looksLikeBareAgentPrompt(line: string): boolean {
 
 function looksLikeBareShellPrompt(line: string): boolean {
   return /(?:^|\s)[$%#]\s*$/.test(line.trimEnd());
+}
+
+/** Prompts only a shell draws. They need not put a space before `$`/`#`, and
+ *  PowerShell uses `>`. `❯`/`›` are excluded: agents run in a shell draw them too. */
+function looksLikeShellOnlyPrompt(line: string): boolean {
+  const trimmed = line.trim();
+  return (
+    looksLikeBareShellPrompt(trimmed) ||
+    /^(?:\S+@\S+:[^\r\n]*|\[[^\r\n]+\])[$%#]$/.test(trimmed) ||
+    /^PS [^\r\n]+>$/.test(trimmed)
+  );
+}
+
+function looksLikeShellPrompt(line: string): boolean {
+  return /[❯›]\s*$/.test(line.trim()) || looksLikeShellOnlyPrompt(line);
 }
 
 // --- Agent ready event callbacks ---
@@ -322,9 +358,9 @@ function findLastFrameStart(rawTail: string): number {
 /** Patterns indicating the terminal is asking a question — do NOT auto-send.
  *  Includes both normal-text and TUI-garbled variants (no spaces between words
  *  after ANSI cursor-positioning sequences are stripped). */
+const YES_NO_PROMPT = /\[y\/n\]\s*$/i;
 const QUESTION_PATTERNS: RegExp[] = [
-  /\[Y\/n\]\s*$/i,
-  /\[y\/N\]\s*$/i,
+  YES_NO_PROMPT,
   /\(y(?:es)?\/n(?:o)?\)\s*$/i,
   /\btrust\b.*\?/i,
   /\bupdate\b.*\?/i,
@@ -337,6 +373,9 @@ const QUESTION_PATTERNS: RegExp[] = [
   /Are you sure/i,
   // TUI-garbled: words concatenated after ANSI strip ("Itrustthisfolder").
   /trust.*folder/i,
+  // Claude Code 2.1.353 and later, in a Git worktree: "Trustthisrepository?".
+  // Not in TRUST_PATTERNS: the user decides this one, also with auto-trust on.
+  /trust\s*this\s*repository/i,
   // Copilot CLI header: "Confirm folder trust" (normal and TUI-garbled "Confirmfoldertrust").
   /confirm.*folder.*trust/i,
 ];
@@ -395,6 +434,19 @@ export function looksLikeQuestion(tail: string): boolean {
   const analysisTail = clearIdx >= 0 ? tail.slice(clearIdx) : tail;
 
   const visible = stripAnsi(analysisTail);
+  // An explicit confirmation at the end of the output can follow an older idle composer.
+  // Codex also inserts transcript text inside a scrolling region above its composer.
+  // Resume checking for confirmations once that region has been reset.
+  if (YES_NO_PROMPT.test(visible)) {
+    // eslint-disable-next-line no-control-regex
+    const afterRegionStart = analysisTail.split(/\x1b\[\d*;\d+r/).at(-1) ?? '';
+    if (afterRegionStart === analysisTail) return true;
+    const reset = afterRegionStart.lastIndexOf('\x1b[r');
+    if (reset >= 0 && YES_NO_PROMPT.test(stripAnsi(afterRegionStart.slice(reset + 3)))) return true;
+    // A long reply can push the composer outside the ordinary readiness probe.
+    const beforeRegion = analysisTail.slice(0, analysisTail.length - afterRegionStart.length);
+    if (hasBarePromptLine(stripAnsi(beforeRegion))) return false;
+  }
   // Codex's update menu has no "?" (#336). Codex draws it with cursor moves,
   // so read it in rows; it is a question only until a prompt is drawn below it.
   const rows = stripAnsi(cursorRowsToLines(analysisTail));
@@ -466,6 +518,11 @@ export function looksLikeQuestion(tail: string): boolean {
   // a menu the whole tail still decides.
   const questionLine = lines.findLast(isQuestionLine);
   if (questionLine === undefined) return false;
+  // Cursor-drawn screens collapse into one line once stripped, so a pattern
+  // could join two rows: Codex's "Update available!" and its footer's
+  // "? for shortcuts" read as one question. A real question fits on a row, or
+  // wraps onto the next one.
+  if (!rows.split('\n').some(isQuestionLine) && !wrapsOntoNextRow(analysisTail)) return false;
   const afterQuestion = visible.slice(visible.lastIndexOf(questionLine));
   const scope = SELECTION_CURSOR_LINE.test(afterQuestion) ? afterQuestion : visible;
   if (scope === afterQuestion && PROMPT_AFTER_MENU.test(afterQuestion)) return false;
@@ -499,13 +556,36 @@ export function looksLikeQuestion(tail: string): boolean {
   return true;
 }
 
+/** True when a question starts on one screen row and ends on the row below it.
+ *  Rows come from cursor positioning, so only rows drawn as neighbours on screen
+ *  join; a partial repaint skips unchanged rows between the ones it draws. */
+function wrapsOntoNextRow(tail: string): boolean {
+  // eslint-disable-next-line no-control-regex -- CUP/HVP: ESC [ row ; col H|f
+  const parts = tail.split(/\x1b\[(\d*)(?:;\d*)?[Hf]/);
+  // split() puts each captured row number before the text drawn there; Codex
+  // draws a row word by word, so pieces drawn in a row on the same row merge.
+  const drawn: { row: number; text: string }[] = [];
+  for (let i = 1; i < parts.length; i += 2) {
+    const row = Number(parts[i] || 1);
+    const text = stripAnsi(parts[i + 1] ?? '');
+    const last = drawn.at(-1);
+    if (last?.row === row) last.text += ` ${text}`;
+    else drawn.push({ row, text });
+  }
+  return drawn.some((run, i) => {
+    const next = drawn[i + 1];
+    if (next?.row !== run.row + 1) return false;
+    const end = run.text.split(/\r?\n/).at(-1) ?? '';
+    return isQuestionLine(`${end} ${next.text.split(/\r?\n/)[0] ?? ''}`);
+  });
+}
+
 function isQuestionLine(line: string): boolean {
   const trimmed = line.trimEnd();
   return trimmed.length > 0 && QUESTION_PATTERNS.some((re) => re.test(trimmed));
 }
 
 function isAutoHandledTrustQuestion(tail: string): boolean {
-  if (!looksLikeTrustDialog(tail)) return false;
   if (blocksAutoTrust(tail)) return false;
   const visible = stripAnsi(tail); // full visible — see looksLikeQuestion for rationale
   const lines = visible.split(/\r?\n/).filter((l) => l.trim().length > 0);
@@ -555,8 +635,10 @@ function looksLikeTrustDialog(tail: string): boolean {
 }
 
 // --- Agent question tracking ---
-// Reactive set of agent IDs that currently have a question/dialog in their terminal.
-const [questionAgents, setQuestionAgents] = createSignal<Set<string>>(new Set());
+// When the output containing each terminal question was last observed. Keep
+// this reactive even when the question stays present: new output can establish
+// a hookless question after a hook superseded its previous terminal evidence.
+const [questionAgents, setQuestionAgents] = createSignal<ReadonlyMap<string, number>>(new Map());
 
 /** True when the agent's terminal is showing a question or confirmation dialog. */
 export function isAgentAskingQuestion(agentId: string): boolean {
@@ -577,12 +659,20 @@ const questionSinceByAgent = new Map<string, number>();
 
 function updateQuestionState(agentId: string, hasQuestion: boolean): void {
   const asking = untrack(questionAgents);
-  if (hasQuestion === asking.has(agentId)) return;
+  const state = agentStates.get(agentId);
+  const unseen = state?.outputSinceQuestionCheck ?? '';
+  if (state) state.outputSinceQuestionCheck = '';
+  // Codex repaints only changed rows, so an answered dialog stays in the tail
+  // under later output. Only output that draws the question again re-confirms
+  // it; otherwise a newer hook or program status ("done") would never win.
+  const lingers = asking.has(agentId) && !terminalAsks(agentId, unseen, state?.taskId);
+  const observedAt = (lingers ? asking.get(agentId) : state?.lastContentAt) ?? 0;
+  if (hasQuestion ? asking.get(agentId) === observedAt : !asking.has(agentId)) return;
 
-  const next = new Set(asking);
+  const next = new Map(asking);
   if (hasQuestion) {
-    next.add(agentId);
-    questionSinceByAgent.set(agentId, Date.now());
+    next.set(agentId, observedAt);
+    if (!asking.has(agentId)) questionSinceByAgent.set(agentId, Date.now());
   } else {
     next.delete(agentId);
     questionSinceByAgent.delete(agentId);
@@ -628,23 +718,32 @@ export function getTaskOpenQuestions(taskId: string): TaskOpenQuestion[] {
   return questions.sort((a, b) => b.since - a.since);
 }
 
-function agentQuestionSince(agentId: string, asking: ReadonlySet<string>): number | undefined {
+function agentQuestionSince(
+  agentId: string,
+  asking: ReadonlyMap<string, number>,
+): number | undefined {
   const agent = store.agents[agentId];
   if (agent && isAgentChat(store.tasks[agent.taskId], agentId))
     return agent.chatState?.requests.at(-1)?.since;
   const hook = getAgentHookStatus(agentId);
   if (hook?.state === 'waiting') return hook.since;
-  if ((hook && isHookWorking(agentId, hook, activeAgents())) || !asking.has(agentId))
-    return undefined;
-  // The asking set and the onset map are separate structures kept in step by
+  if ((hook && isHookWorking(agentId, hook)) || !asking.has(agentId)) return undefined;
+  // A newer hook supersedes old terminal evidence, including when the terminal
+  // unmounted or its throttled analysis ran after the hook arrived.
+  if (hook && (asking.get(agentId) ?? 0) < hook.updatedAt) return undefined;
+  // The observation and onset maps are separate structures kept in step by
   // `updateQuestionState`, their sole writer. This is the one place they meet,
   // so it is the one place that has to tolerate them drifting apart.
   return questionSinceByAgent.get(agentId);
 }
 
 // --- Agent activity tracking ---
-// Reactive set of agent IDs considered "active" (updated on coarser schedule).
-const [activeAgents, setActiveAgents] = createSignal<Set<string>>(new Set());
+// Agent IDs considered "active" (updated on coarser schedule). Keyed per agent so
+// one agent starting or going idle re-runs only its own task's status reads; a
+// shared Set re-ran every task's status per agent, which hung starts with many tasks.
+const [activeAgents, setActiveAgents] = createStore<Record<string, true | undefined>>({});
+// Sampled from the live PTYs, independently of output and pane visibility.
+const [busyShells, setBusyShells] = createStore<Record<string, boolean | undefined>>({});
 
 // How long after the last data event before transitioning back to idle.
 // AI agents routinely go silent for 10-30s during normal work (thinking,
@@ -678,27 +777,18 @@ const ACTIVE_ANALYSIS_INTERVAL_MS = 200;
 const BACKGROUND_ANALYSIS_INTERVAL_MS = 1_200;
 
 function addToActive(agentId: string): void {
-  setActiveAgents((s) => {
-    if (s.has(agentId)) return s;
-    const next = new Set(s);
-    next.add(agentId);
-    return next;
-  });
+  setActiveAgents(agentId, true);
 }
 
 function removeFromActive(agentId: string): void {
-  setActiveAgents((s) => {
-    if (!s.has(agentId)) return s;
-    const next = new Set(s);
-    next.delete(agentId);
-    return next;
-  });
+  setActiveAgents(agentId, undefined);
 }
 
 function resetIdleTimer(agentId: string, timeoutMs = IDLE_TIMEOUT_MS): void {
   const state = getAgentState(agentId);
   state.lastIdleResetAt = Date.now();
   state.idleConfirmPending = timeoutMs < IDLE_TIMEOUT_MS;
+  setLastPromptAt(agentId, state.idleConfirmPending ? state.lastIdleResetAt : undefined);
   if (state.idleTimer !== undefined) clearTimeout(state.idleTimer);
   state.idleTimer = setTimeout(() => {
     removeFromActive(agentId);
@@ -783,9 +873,6 @@ function tryAutoTrust(agentId: string, rawTail: string): boolean {
   if (isAutoTrustPending(agentId)) {
     return false;
   }
-  if (!looksLikeTrustDialog(rawTail)) {
-    return false;
-  }
   const state = getAgentState(agentId);
   if (blocksAutoTrustFor(state, rawTail)) {
     return false;
@@ -797,7 +884,13 @@ function tryAutoTrust(agentId: string, rawTail: string): boolean {
     // The dialog may have been redrawn during the delay (e.g. focus moved to
     // "No, exit"); Enter must only confirm what is focused now.
     const tail = state.outputTailBuffer;
-    if (!looksLikeTrustDialog(tail) || blocksAutoTrustFor(state, tail)) return;
+    if (
+      (!store.autoTrustFolders && !isAutoTrustForced(agentId)) ||
+      blocksAutoTrustFor(state, tail)
+    ) {
+      updateQuestionState(agentId, terminalAsks(agentId, tail, state.taskId));
+      return;
+    }
     // Clear stale trust-dialog content (including ❯ selection cursor) so
     // chunkContainsAgentPrompt only fires on the agent's real prompt.
     state.outputTailBuffer = '';
@@ -858,7 +951,7 @@ function terminalAsks(agentId: string, tail: string, taskId: string | undefined)
     .findLast((line) => line.trim() !== '');
   if (lastLine === undefined) return false;
   // A prompt can carry question-like words: a branch `update-deps` and git's `?`.
-  const atPrompt = /[❯›]\s*$/.test(lastLine) || looksLikeBareShellPrompt(lastLine);
+  const atPrompt = looksLikeShellPrompt(lastLine);
   return !atPrompt && isQuestionLine(lastLine);
 }
 
@@ -878,7 +971,7 @@ function analyzeAgentOutput(agentId: string): void {
   // Also force this for coordinator sub-tasks with skipPermissions — they run
   // autonomously and trust dialogs must never block them regardless of the setting.
   if (hasQuestion && (store.autoTrustFolders || isAutoTrustForced(agentId))) {
-    if (looksLikeTrustDialog(rawTail) && !blocksAutoTrustFor(state, rawTail)) {
+    if (!blocksAutoTrustFor(state, rawTail)) {
       // Auto-trust may not have fired yet if this is the first analysis for
       // an active task that just became visible — trigger it now.
       tryAutoTrust(agentId, rawTail);
@@ -908,15 +1001,21 @@ export function markAgentOutput(agentId: string, data: Uint8Array, taskId?: stri
   state.lastDataAt = now;
 
   const text = state.decoder.decode(data, { stream: true });
+  const hasContent = !!normalizeForComparison(text);
+  if (hasContent) state.lastContentAt = now;
   updateBracketedPasteMode(state, state.outputTailBuffer.slice(-16) + text);
   const combined = state.outputTailBuffer + text;
   state.outputTailBuffer =
     combined.length > TAIL_BUFFER_MAX
       ? combined.slice(combined.length - TAIL_BUFFER_MAX)
       : combined;
+  state.outputSinceQuestionCheck = ((state.outputSinceQuestionCheck ?? '') + text).slice(
+    -TAIL_BUFFER_MAX,
+  );
   if (state.taskId) {
     notePrintedPrLink(agentId, state.taskId, { tail: state.outputTailBuffer, chunk: text });
   }
+  noteCloudTerminalOutput(agentId, { tail: state.outputTailBuffer, chunk: text });
 
   // Expensive analysis (regex, ANSI strip) now runs for all task agents, with a
   // slower cadence for background tasks so off-screen attention still updates.
@@ -946,12 +1045,13 @@ export function markAgentOutput(agentId: string, data: Uint8Array, taskId?: stri
 
   // Focus, cursor and mode updates are terminal housekeeping, not agent work.
   // Keep tracking their raw bytes above, but do not change or extend activity.
-  if (!normalizeForComparison(text)) return;
+  if (!hasContent) return;
   // The tooltip shows seconds; writing per chunk re-runs it many times a second.
   if (now - (lastOutputAt[agentId] ?? 0) >= 1_000) setLastOutputAt(agentId, now);
 
   const latestOutput = stripAnsi(text.slice(Math.max(0, findLastFrameStart(text))));
   const frame = stripAnsi(combined.slice(Math.max(0, findLastFrameStart(combined))));
+  const shell = isShellTerminal(agentId, state.taskId);
   const shortcutsFooter = CODEX_SHORTCUTS_FOOTER_PATTERN.test(latestOutput.trim());
   // The composer and footer may arrive in separate PTY chunks. In that case
   // keep startup/working indicators from the same frame in the readiness check.
@@ -978,7 +1078,10 @@ export function markAgentOutput(agentId: string, data: Uint8Array, taskId?: stri
   // known footer, never arbitrary output that followed an earlier prompt.
   if (CODEX_STATUS_FOOTER_PATTERN.test(lines.at(-1) ?? '')) lines.pop();
   const lastLine = lines.at(-1) ?? '';
-  if (canBeIdle && (looksLikePrompt(lastLine) || codexComposer)) {
+  // A finished command can print agent status phrases ("Working (1s)"). They
+  // must not outweigh a prompt that only a shell draws.
+  const shellPrompt = shell && looksLikeShellOnlyPrompt(lastLine);
+  if ((canBeIdle && (looksLikePrompt(lastLine) || codexComposer)) || shellPrompt) {
     // Prompt detected — agent is idle. Remove from active set immediately.
     //
     // NOTE: do NOT cancel pendingAnalysis here.  TUI agents (Copilot CLI,
@@ -1006,6 +1109,9 @@ export function markAgentOutput(agentId: string, data: Uint8Array, taskId?: stri
       clearTimeout(state.idleTimer);
       state.idleTimer = undefined;
     }
+    // Only an agent composer can supersede its working hook. Tools can print
+    // shell prompts and quoted confirmations as ordinary output.
+    setLastPromptAt(agentId, looksLikeBareAgentPrompt(lastLine) || codexComposer ? now : undefined);
     removeFromActive(agentId);
     return;
   }
@@ -1013,18 +1119,14 @@ export function markAgentOutput(agentId: string, data: Uint8Array, taskId?: stri
   // Plain shells aren't agent composers — a Vim "-- INSERT --" status line or
   // a Starship "❯" prompt can match AGENT_READY_TAIL_PATTERNS without the
   // shell being between turns, so they keep the normal 15s idle timeout.
-  if (
-    readiness.ready &&
-    !isShellTerminal(agentId, taskId) &&
-    !WORKING_CANCEL_HINT_PATTERN.test(composerOutput)
-  ) {
+  if (readiness.ready && !shell && !WORKING_CANCEL_HINT_PATTERN.test(composerOutput)) {
     addToActive(agentId);
     resetIdleTimer(agentId, PROMPT_IDLE_CONFIRM_MS);
     return;
   }
 
   // Non-prompt output — agent is producing real work.
-  if (activeAgents().has(agentId)) {
+  if (activeAgents[agentId]) {
     const lastReset = state.lastIdleResetAt ?? 0;
     // A pending prompt confirmation must not survive real work.
     if (now - lastReset < THROTTLE_MS && !state.idleConfirmPending) return;
@@ -1051,9 +1153,11 @@ export function getAgentOutputTail(agentId: string): string {
  *  wins over output heuristics, as in the task status. */
 export function isAgentIdle(agentId: string): boolean {
   const agent = store.agents[agentId];
+  // Background work holds the agent busy, as the hook gate does for a terminal. The
+  // chat composer reads the chat status itself, so the user can still send meanwhile.
   if (agent && isAgentChat(store.tasks[agent.taskId], agentId))
-    return agent.chatState?.status === 'ready';
-  return !isAgentWorking(agentId, activeAgents());
+    return agent.chatState?.status === 'ready' && !agent.chatState.backgroundTasks;
+  return !busyShells[agentId] && !isAgentWorking(agentId);
 }
 
 /** Lightweight busy marker for input the app just submitted — adds to active
@@ -1069,13 +1173,16 @@ export function markAgentBusy(agentId: string): void {
  *  Past output must not make that silence read as Claude idling at its prompt (see
  *  `isHookWorking`); the first output after a remount dates it again. */
 export function forgetAgentOutput(agentId: string): void {
+  setLastPromptAt(agentId, undefined);
   setLastOutputAt(agentId, undefined);
 }
 
 /** Clean up timers when an agent exits. */
 export function clearAgentActivity(agentId: string): void {
-  setLastOutputAt(agentId, undefined);
+  setBusyShells(agentId, undefined);
+  forgetAgentOutput(agentId);
   forgetPrintedPrLink(agentId);
+  forgetCloudTerminal(agentId);
   const state = agentStates.get(agentId);
   if (state) {
     clearAutoTrustState(agentId);
@@ -1103,13 +1210,45 @@ function isTaskReady(taskId: string): boolean {
   );
 }
 
+/** Only the task's own open PR can be compared with its worktree in Finish. */
+export function worktreeDiffersFromPr(taskId: string): boolean {
+  const task = store.tasks[taskId];
+  if (
+    task?.gitIsolation !== 'worktree' ||
+    task.closingStatus ||
+    isLandedTaskState(task.landingState)
+  )
+    return false;
+  const pr = getPrChecks(taskId);
+  const git = store.taskGitStatus[taskId];
+  return Boolean(
+    pr?.headSha &&
+    pr.headRefName === task.branchName &&
+    !pr.merged &&
+    git?.current_branch === task.branchName &&
+    git.head_sha &&
+    git.head_sha !== pr.headSha &&
+    isTaskGitStatusFresh(taskId),
+  );
+}
+
+/** The PR status shown on task cards, accounting for the task's local commits. */
+export function taskPrBoardStatus(
+  taskId: string,
+  watchId: string,
+): { kind: PrBoardStatusKind; label: string; headMismatch?: boolean } | null {
+  const status = prBoardStatus(getPrChecks(watchId));
+  if (status?.kind === 'ready' && watchId === taskId && worktreeDiffersFromPr(taskId))
+    return { kind: 'blocked', label: 'Local branch differs from PR', headMismatch: true };
+  return status;
+}
+
 /** `ready` only knows nothing failed, so name what the PR checks actually say:
  *  pending CI is not ready to merge, green CI only once GitHub would take the
  *  merge, and without a PR there is nothing to vouch for. */
 export function getReadyLabel(taskId: string): string {
-  const checks = getPrChecks(taskLeadWatchId(taskId));
-  if (isPrReadyToMerge(checks)) return 'Ready to merge';
-  if (checks?.overall === 'pending') return 'CI running';
+  const status = taskPrBoardStatus(taskId, taskLeadWatchId(taskId));
+  if (status?.kind === 'ready' || status?.kind === 'running') return status.label;
   return 'Ready';
 }
 
@@ -1139,67 +1278,51 @@ function hasTaskAgentError(taskId: string): boolean {
  *  however much the screen looks like one. Only once the turn has ended do the
  *  heuristics get a say — login and trust prompts arrive with no hook at all. */
 export function isAgentBlockedOnInput(agentId: string): boolean {
-  const agent = store.agents[agentId];
-  if (agent && isAgentChat(store.tasks[agent.taskId], agentId))
-    return !!agent.chatState?.requests.length;
-  const hook = getAgentHookStatus(agentId);
-  if (hook?.state === 'waiting') return true;
-  if (hook && isHookWorking(agentId, hook, activeAgents())) return false;
-  return isAgentAskingQuestion(agentId);
+  return agentQuestionSince(agentId, questionAgents()) !== undefined;
 }
 
 /** Hooks run for Claude only when its command is `claude` (main's `isClaudeCommand`). */
 export function isClaudeAgent(agentId: string): boolean {
-  return store.agents?.[agentId]?.def?.command?.split(/[\\/]/).pop() === 'claude';
+  return isClaudeCommand(store.agents?.[agentId]?.def?.command ?? '');
 }
 
-/** Whether a hook's `working` claim still stands. A lost `Stop` would hold it
- *  until the stale timer, so once Claude printed output in this turn and then
- *  dropped out of the active set (its prompt plus 2 s of silence; it repaints
- *  about every 0.1 s mid-turn), the turn is over. Background work leaves the
- *  lead silent at its prompt on purpose; without output since the turn began
- *  (no terminal mounted, just reattached) silence proves nothing; and only
- *  Claude's repaint cadence was measured. Further output restores the claim.
- *  `lastOutputAt` trails output by under a second, which Claude's turns outlast. */
-function isHookWorking(
-  agentId: string,
-  hook: AgentHookStatus,
-  active: ReadonlySet<string>,
-): boolean {
+/** Claude can lose its Stop hook. A quiet prompt or dialog observed after its
+ *  latest foreground work report can then establish that it is waiting. */
+function isHookWorking(agentId: string, hook: AgentHookStatus): boolean {
   if (hook.state !== 'working') return false;
-  if (hook.background || active.has(agentId) || !isClaudeAgent(agentId)) return true;
-  // Read last: it changes once a second while output streams, and the agent is active then.
-  const outputAt = lastOutputAt[agentId];
-  return outputAt === undefined || outputAt <= hook.since;
+  if (hook.background || activeAgents[agentId] || !isClaudeAgent(agentId)) return true;
+  if (lastOutputAt[agentId] === undefined) return true;
+  const inputAt = Math.max(lastPromptAt[agentId] ?? 0, questionAgents().get(agentId) ?? 0);
+  return inputAt <= hook.updatedAt;
 }
 
 /** For readers of a hook's `working` state: whether that claim still stands (see `isHookWorking`). */
 export function isAgentHookWorking(agentId: string): boolean {
   const hook = getAgentHookStatus(agentId);
-  return !!hook && isHookWorking(agentId, hook, activeAgents());
+  return !!hook && isHookWorking(agentId, hook);
 }
 
 /** Same precedence for activity: output still streaming after `Stop` is the
  *  agent redrawing its prompt, not work, and must not hold the task busy. */
-function isAgentWorking(agentId: string, active: ReadonlySet<string>): boolean {
+function isAgentWorking(agentId: string): boolean {
   const agent = store.agents[agentId];
   if (agent && isAgentChat(store.tasks[agent.taskId], agentId))
-    return agent.chatState?.status === 'working' || agent.chatState?.status === 'starting';
+    return isChatWorking(agent.chatState);
   const hook = getAgentHookStatus(agentId);
-  return hook ? isHookWorking(agentId, hook, active) : active.has(agentId);
+  return hook ? isHookWorking(agentId, hook) : !!activeAgents[agentId];
 }
 
 /** A keep-warm ping's turn is no work of the user's: task status, the Board,
  *  notifications and briefs all read the task as still idle. Its agent alone
  *  shows the turn, so nothing else is typed into it meanwhile. */
-function isAgentVisiblyWorking(agentId: string, active: ReadonlySet<string>): boolean {
-  return isAgentWorking(agentId, active) && !isKeepWarmPingInFlight(agentId);
+function isAgentVisiblyWorking(agentId: string): boolean {
+  return isAgentWorking(agentId) && !isKeepWarmPingInFlight(agentId);
 }
 
 /** Between turns with nothing asked of the user, by the same hook-first
  *  precedence as the task status rather than the raw output heuristics. */
 export function isAgentSettled(agentId: string): boolean {
-  return !isAgentWorking(agentId, activeAgents()) && !isAgentBlockedOnInput(agentId);
+  return !isAgentWorking(agentId) && !isAgentBlockedOnInput(agentId);
 }
 
 function hasRunningAgentActivity(taskId: string, predicate: (id: string) => boolean): boolean {
@@ -1210,6 +1333,12 @@ function hasRunningAgentActivity(taskId: string, predicate: (id: string) => bool
     const agent = store.agents[id];
     return (agent?.status === 'running' || isAgentChat(task, id)) && predicate(id);
   });
+}
+
+/** After-turn work waits for every live agent, including one paused at a question. */
+export function areTaskAgentsSettled(taskId: string): boolean {
+  // eslint-disable-next-line solid/reactivity -- the predicate runs synchronously in the caller's reactive scope
+  return !hasRunningAgentActivity(taskId, (id) => !isAgentSettled(id));
 }
 
 function hasShellActivity(taskId: string, predicate: (id: string) => boolean): boolean {
@@ -1232,9 +1361,7 @@ export function isTaskTerminalAsking(taskId: string): boolean {
 
 /** Working agents can coexist with a question or review in another pane. */
 export function isTaskWorking(taskId: string): boolean {
-  const active = activeAgents();
-  // eslint-disable-next-line solid/reactivity -- runs synchronously here, so the caller tracks its reads
-  return hasRunningAgentActivity(taskId, (id) => isAgentVisiblyWorking(id, active));
+  return hasRunningAgentActivity(taskId, isAgentVisiblyWorking);
 }
 
 export function getTaskAttentionState(taskId: string): TaskAttentionState {
@@ -1246,7 +1373,8 @@ export function getTaskAttentionState(taskId: string): TaskAttentionState {
   if (task.needsReview) return 'review';
 
   const hasQuestion = hasRunningTaskActivity(taskId, isAgentBlockedOnInput);
-  if (hasQuestion) return 'needs_input';
+  // Project chat flagged a decision it asked in its reply text.
+  if (hasQuestion || projectChatDecision(taskId)) return 'needs_input';
 
   if (isTaskWorking(taskId)) return 'active';
 
@@ -1255,9 +1383,23 @@ export function getTaskAttentionState(taskId: string): TaskAttentionState {
   // A plain terminal producing output is not agent work, so it reports itself
   // separately and ranks below `ready` — otherwise a dev server or watcher
   // masks a task that is actually finished for as long as it keeps printing.
-  const active = activeAgents(); // reactive read
-  if (hasShellActivity(taskId, (id) => active.has(id))) return 'shell_busy';
-  return 'idle';
+  return hasBusyShell(taskId) ? 'shell_busy' : 'idle';
+}
+
+function hasBusyShell(taskId: string): boolean {
+  return (
+    store.tasks[taskId]?.shellAgentIds.some((id) => activeAgents[id] || busyShells[id]) ?? false
+  );
+}
+
+/** A plain terminal is busy. Ready and review outrank it in the
+ *  attention state, yet a finished task can still have a dev server running,
+ *  so this reports it under them too. Questions, errors and working agents
+ *  outside review keep the say. */
+export function isTaskTerminalBusy(taskId: string): boolean {
+  const attention = getTaskAttentionState(taskId);
+  if (attention === 'shell_busy') return true;
+  return (attention === 'ready' || attention === 'review') && hasBusyShell(taskId);
 }
 
 /** Attention is an aggregate; name the pane supplying its activity evidence. */
@@ -1273,20 +1415,28 @@ function taskActivityEvidence(taskId: string): string {
   const task = store.tasks[taskId];
   if (!task) return 'Activity evidence unavailable';
   const ids = task.agentIds;
-  const active = activeAgents();
   const agentId =
     ids.find(isAgentBlockedOnInput) ??
-    ids.find((id) => isAgentWorking(id, active)) ??
+    ids.find((id) => isAgentWorking(id)) ??
     ids.find((id) => getAgentHookStatus(id)) ??
     ids[0];
   if (!agentId) return 'Activity evidence unavailable';
+  // A chat sends no hook reports and has no terminal output; its own state is the evidence.
+  if (isAgentChat(task, agentId)) {
+    const activity = isAgentBlockedOnInput(agentId)
+      ? 'Waiting for input'
+      : isAgentWorking(agentId)
+        ? 'Working'
+        : 'Idle';
+    return `${getAgentActivitySubject(agentId)} · ${activity} · Activity from the chat`;
+  }
   const hook = getAgentHookStatus(agentId);
   // A terminal question after a finished hook turn belongs to terminal evidence,
   // and so does a working claim the terminal shows has gone quiet.
   const terminalDecides =
     hook?.state === 'done'
       ? isAgentBlockedOnInput(agentId)
-      : hook?.state === 'working' && !isHookWorking(agentId, hook, active);
+      : hook?.state === 'working' && !isHookWorking(agentId, hook);
   if (hook && !terminalDecides) {
     return formatAgentHookTooltip({ ...hook, agentId });
   }
@@ -1294,7 +1444,7 @@ function taskActivityEvidence(taskId: string): string {
   if (outputAt !== undefined) {
     const activity = isAgentBlockedOnInput(agentId)
       ? 'Waiting for input'
-      : isAgentWorking(agentId, active)
+      : isAgentWorking(agentId)
         ? 'Recent terminal activity'
         : 'No ongoing activity detected';
     return `${getAgentActivitySubject(agentId)} · ${activity} · Activity inferred from terminal output · observed ${new Date(outputAt).toLocaleString()}`;
@@ -1316,11 +1466,9 @@ export function getTaskDotStatus(taskId: string): TaskDotStatus {
   const task = store.tasks[taskId];
   if (!task) return 'waiting';
 
-  const active = activeAgents(); // reactive read
   // Shell panes are deliberately excluded: `busy` reads as "the agent is doing
   // something", which a terminal running a dev server is not.
-  // eslint-disable-next-line solid/reactivity -- runs synchronously here, so the caller tracks its reads
-  if (hasRunningAgentActivity(taskId, (id) => isAgentVisiblyWorking(id, active))) return 'busy';
+  if (hasRunningAgentActivity(taskId, isAgentVisiblyWorking)) return 'busy';
 
   if (task.needsReview) return 'review';
 
@@ -1338,6 +1486,16 @@ const gitStatusStaleTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** Whether the task's git status is fresh enough to tell `ready` from `idle`. */
 export function isTaskGitStatusKnown(taskId: string): boolean {
   return isGitStatusUsable(store.taskGitStatus[taskId]);
+}
+
+/** Whether the last git status read still describes the worktree, even while a
+ *  re-read runs: refreshes start on every agent spawn and exit, and a verdict that
+ *  drops out for each would make the board jump. A placeholder (never read) fails. */
+export function isTaskGitStatusFresh(taskId: string): boolean {
+  const git = store.taskGitStatus[taskId];
+  return Boolean(
+    git && !git.error && !git.stale && Date.now() - git.refreshedAt <= GIT_STATUS_STALE_MS,
+  );
 }
 
 function isGitStatusUsable(git: TaskGitStatusSnapshot | undefined): git is TaskGitStatusSnapshot {
@@ -1464,6 +1622,14 @@ async function refreshTaskGitStatus(
     if (!store.tasks[taskId] || !isCurrentGitRefresh(taskId, version)) return;
     const refreshedAt = Date.now();
     const next: TaskGitStatusSnapshot = {
+      // Optional keys the merge below would otherwise keep from an older snapshot.
+      // An unreadable worktree or a failed line count leaves them out.
+      has_commits_ahead: undefined,
+      head_sha: undefined,
+      lines_added: undefined,
+      lines_removed: undefined,
+      remote: undefined,
+      remote_divergence: undefined,
       ...status,
       refreshedAt,
       // Solid's setStore MERGES objects at a path instead of replacing them,
@@ -1519,7 +1685,8 @@ async function refreshTaskGitStatus(
 let isRefreshingAll = false;
 let refreshAllStartedAt = 0;
 
-/** Refresh git status for inactive tasks (active task is handled by its own 5s timer).
+/** Refresh git status for inactive tasks (active task is handled by its own 5s timer,
+ *  except while the window is hidden and that timer pauses).
  *  Limits concurrency to avoid spawning too many parallel git processes. */
 export async function refreshAllTaskGitStatus(): Promise<void> {
   if (isRefreshingAll && Date.now() - refreshAllStartedAt < 60_000) return;
@@ -1528,9 +1695,11 @@ export async function refreshAllTaskGitStatus(): Promise<void> {
   try {
     const taskIds = store.taskOrder;
     const currentTaskId = store.activeTaskId;
+    const windowVisible = isWindowVisible();
     const toRefresh = taskIds.filter((taskId) => {
       // Active task is covered by the faster refreshActiveTaskGitStatus timer
-      if (taskId === currentTaskId) return false;
+      // — while it runs. Hidden, the sweep keeps it from going stale.
+      if (taskId === currentTaskId && windowVisible) return false;
       if (!store.tasks[taskId]) return false;
       // Only agent work makes a snapshot moot. A busy shell (dev server) or a
       // prompt redraw must not freeze it until it goes stale and drops `ready`.
@@ -1548,10 +1717,11 @@ export async function refreshAllTaskGitStatus(): Promise<void> {
   }
 }
 
-/** Refresh git status for the currently active task only. */
+/** Refresh git status for the currently active task only. A 5s cadence is for
+ *  a watched UI; while the window is hidden the slower sweep covers it. */
 async function refreshActiveTaskGitStatus(): Promise<void> {
   const taskId = store.activeTaskId;
-  if (!taskId) return;
+  if (!taskId || !isWindowVisible()) return;
   await refreshTaskGitStatus(taskId);
 }
 
@@ -1565,6 +1735,24 @@ let activeTaskTimer: ReturnType<typeof setInterval> | null = null;
 let stopTurnEndRefresh: (() => void) | null = null;
 let lastPollingTaskCount = 0;
 
+// Agents restored on start go idle within moments of each other, each in its
+// own update, so turn-end refreshes queue for a few slots, as the sweep batches.
+const TURN_END_SLOTS = 4;
+const turnEndQueue: string[] = [];
+let turnEndInFlight = 0;
+
+function drainTurnEndQueue(): void {
+  while (turnEndInFlight < TURN_END_SLOTS) {
+    const taskId = turnEndQueue.shift();
+    if (taskId === undefined) return;
+    turnEndInFlight++;
+    void refreshTaskGitStatus(taskId).finally(() => {
+      turnEndInFlight--;
+      drainTurnEndQueue();
+    });
+  }
+}
+
 /** Agents commit at the end of a turn, so refresh then: otherwise a finished
  *  task shows `idle` until the next background sweep, up to two minutes away. */
 function watchTurnEnds(): () => void {
@@ -1573,11 +1761,18 @@ function watchTurnEnds(): () => void {
     createEffect(() => {
       const next = new Set(store.taskOrder.filter((taskId) => isTaskWorking(taskId)));
       untrack(() => {
-        for (const taskId of working) if (!next.has(taskId)) void refreshTaskGitStatus(taskId);
+        for (const taskId of working) {
+          // A queued refresh reads the task when it runs, so one serves.
+          if (!next.has(taskId) && !turnEndQueue.includes(taskId)) turnEndQueue.push(taskId);
+        }
+        drainTurnEndQueue();
       });
       working = next;
     });
-    return dispose;
+    return () => {
+      turnEndQueue.length = 0;
+      dispose();
+    };
   });
 }
 
@@ -1588,14 +1783,34 @@ function computeAllTasksInterval(): number {
 
 export function startTaskStatusPolling(): void {
   if (allTasksTimer || activeTaskTimer) return;
-  // Active task polls every 5s for responsive UI
-  activeTaskTimer = setInterval(refreshActiveTaskGitStatus, 5_000);
+  // One sample for all terminals, including tasks whose panes are off screen.
+  let samplingShells = false;
+  const refresh = async () => {
+    void refreshActiveTaskGitStatus();
+    if (
+      samplingShells ||
+      !store.taskOrder.some((id) => store.tasks[id]?.shellAgentIds.length || store.terminals[id])
+    )
+      return;
+    samplingShells = true;
+    const timer = activeTaskTimer;
+    try {
+      const ids = await invoke<string[]>(IPC.ListBusyShellIds);
+      if (timer === activeTaskTimer)
+        setBusyShells(reconcile(Object.fromEntries(ids.map((id) => [id, true]))));
+    } catch (error) {
+      logWarn('tasks.shell', 'Could not sample terminal activity', { error });
+    } finally {
+      samplingShells = false;
+    }
+  };
+  activeTaskTimer = setInterval(refresh, 5_000);
   // Scale interval: 30s base + 5s per additional task beyond 3
   lastPollingTaskCount = store.taskOrder.length;
   allTasksTimer = setInterval(refreshAllTaskGitStatus, computeAllTasksInterval());
   stopTurnEndRefresh = watchTurnEnds();
   // Run once immediately
-  refreshActiveTaskGitStatus();
+  refresh();
   refreshAllTaskGitStatus();
 }
 
@@ -1618,6 +1833,7 @@ export function stopTaskStatusPolling(): void {
     clearInterval(activeTaskTimer);
     activeTaskTimer = null;
   }
+  setBusyShells(reconcile({}));
   stopTurnEndRefresh?.();
   stopTurnEndRefresh = null;
   lastPollingTaskCount = 0;

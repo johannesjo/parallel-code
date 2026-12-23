@@ -1,11 +1,9 @@
 /** Resolves what a task needs to check out an existing pull request. */
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { errMessage, warn as logWarn } from '../log.js';
 import { validateBranchName } from '../mcp/validation.js';
 import { asRecord, asString, parsePrRef, runGhJson, type PrRef } from './gh.js';
+import { exec } from '../ipc/git-exec.js';
 
-const exec = promisify(execFile);
 const GIT_TIMEOUT_MS = 60_000;
 
 export interface PrCheckout {
@@ -110,6 +108,19 @@ export async function localBranchExists(projectRoot: string, branch: string): Pr
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether any remote had `branch` at the last fetch. `branch` must not contain
+ * glob characters; generated task branch names never do.
+ */
+export async function remoteBranchExists(projectRoot: string, branch: string): Promise<boolean> {
+  const { stdout } = await exec(
+    'git',
+    ['for-each-ref', '--count=1', '--format=%(refname)', `refs/remotes/*/${branch}`],
+    { cwd: projectRoot },
+  );
+  return stdout.trim().length > 0;
 }
 
 function safeBranchName(name: string | undefined): string | null {

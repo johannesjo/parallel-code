@@ -10,6 +10,8 @@ import {
   openDocumentFile,
   openDocumentWorkspace,
   previousDocumentPath,
+  returnDocumentPrompt,
+  setCommentMessage,
 } from './store';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -20,6 +22,7 @@ vi.mock('../lib/ipc', () => ({
   },
 }));
 vi.mock('../lib/shell', () => ({ openInEditor: vi.fn(), revealItemInDir: vi.fn() }));
+vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
 
 const disposers: Array<() => void> = [];
 
@@ -100,6 +103,50 @@ describe('document trail', () => {
 
     await openWorkspace();
     expect(previousDocumentPath()).toBeNull();
+  });
+
+  it('keeps an unsent comment note with its document across links', async () => {
+    await openWorkspace();
+    setCommentMessage('Check the dates');
+
+    await openDocumentFile('notes/invoice.md');
+    expect(documentStore.commentMessage).toBe('');
+    setCommentMessage('Who signed it?');
+
+    await goBackDocument();
+    expect(documentStore.commentMessage).toBe('Check the dates');
+    expect(documentStore.selection).toBeNull();
+
+    await openDocumentFile('notes/invoice.md');
+    expect(documentStore.commentMessage).toBe('Who signed it?');
+  });
+
+  it('lets unsent text go with the workspace', async () => {
+    await openWorkspace();
+    setCommentMessage('Check the dates');
+    await openDocumentFile('notes/invoice.md');
+    closeDocumentWorkspace();
+
+    await openDocumentWorkspace('docs');
+    await openDocumentFile('notes.md');
+
+    expect(documentStore.commentMessage).toBe('');
+  });
+
+  it('returns a withdrawn note first, and the unsent one it displaces next', async () => {
+    await openWorkspace();
+    setCommentMessage('Typed, never sent');
+    await openDocumentFile('notes/invoice.md');
+    returnDocumentPrompt('docs', 'notes.md', 'Withdrawn');
+
+    await goBackDocument();
+    expect(documentStore.commentMessage).toBe('Withdrawn');
+    setCommentMessage('');
+
+    await openDocumentFile('notes/invoice.md');
+    await goBackDocument();
+    expect(documentStore.commentMessage).toBe('Typed, never sent');
+    setCommentMessage('');
   });
 
   it('offers a Back button in the header once a link has been followed', async () => {

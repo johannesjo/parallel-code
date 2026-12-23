@@ -34,12 +34,17 @@ const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 /**
  * Reads the board through one descriptor that refuses symlinks and does not
  * block on a FIFO, checking type and size on that same descriptor, so nothing
- * swapped in between a check and the read is ever read. Null when absent.
- * Text that is not valid UTF-8 is refused: saving it back would replace bytes.
+ * swapped in between a check and the read is ever read. Windows has no flag
+ * that refuses a link, so the descriptor must also be the very file lstat
+ * found. Null when absent. Text that is not valid UTF-8 is refused: saving it
+ * back would replace bytes.
  */
 function readBoardFile(target: string): string | null {
+  let entry: fs.Stats;
   let fd: number;
   try {
+    entry = fs.lstatSync(target);
+    if (!entry.isFile()) throw new Error(`${KANBAN_FILE} is not a regular file`);
     fd = fs.openSync(
       target,
       fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
@@ -52,7 +57,8 @@ function readBoardFile(target: string): string | null {
   }
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) throw new Error(`${KANBAN_FILE} is not a regular file`);
+    if (!stat.isFile() || stat.dev !== entry.dev || stat.ino !== entry.ino)
+      throw new Error(`${KANBAN_FILE} is not a regular file`);
     if (stat.size > KANBAN_MAX_BYTES) throw new Error(`${KANBAN_FILE} is too large (max 1 MB)`);
     const buffer = Buffer.alloc(KANBAN_MAX_BYTES + 1);
     let length = 0;

@@ -246,7 +246,7 @@ export function ChangeTourButton(props: {
                 color: theme.fg,
                 border: `1px solid ${theme.border}`,
                 'border-radius': 'var(--radius-sm)',
-                'box-shadow': '0 4px 16px rgba(0, 0, 0, 0.3)',
+                'box-shadow': 'var(--shadow-float, 0 4px 16px rgba(0, 0, 0, 0.3))',
                 'font-size': sf(13),
                 'line-height': '1.5',
               }}

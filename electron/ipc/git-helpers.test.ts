@@ -5,7 +5,12 @@ import path from 'path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { changedFilesFromMaps, countReadableTextLines, ensureSymlinkExcludes } from './git.js';
+import {
+  changedFilesFromMaps,
+  countReadableTextLines,
+  detectRepoGitPaths,
+  ensureSymlinkExcludes,
+} from './git.js';
 import { appendGitInfoExcludeBlock, resolveGitInfoExcludePath } from './git-exclude.js';
 
 const tempDirs: string[] = [];
@@ -131,6 +136,15 @@ describe('countReadableTextLines', () => {
     await expect(countReadableTextLines(file)).resolves.toBe(7);
   });
 
+  it('counts a binary file as zero lines, as git numstat does', async () => {
+    const file = path.join(tempDir(), 'image.png');
+    // PNG signature (contains \r\n, \n and NUL bytes) followed by more newlines.
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    fs.writeFileSync(file, Buffer.concat([png, Buffer.from('a\nb\nc\n')]));
+
+    await expect(countReadableTextLines(file)).resolves.toBe(0);
+  });
+
   it('returns zero for unreadable files', async () => {
     await expect(countReadableTextLines(path.join(tempDir(), 'missing.txt'))).resolves.toBe(0);
   });
@@ -160,6 +174,20 @@ describe('git exclude helpers', () => {
       expect(git(worktreePath, ['status', '--short', '--untracked-files=all'])).not.toContain(
         'probe',
       );
+    }));
+
+  it('resolves a linked worktree to its main repo root and shared exclude file', () =>
+    withoutInheritedGitContext(() => {
+      const root = initRepository();
+      const worktreePath = path.join(tempDir(), 'task');
+      git(root, ['worktree', 'add', '-b', 'task', worktreePath]);
+      const realRoot = fs.realpathSync(root);
+
+      expect(detectRepoGitPaths(worktreePath)).toEqual({
+        repoRoot: realRoot,
+        excludePath: path.join(realRoot, '.git', 'info', 'exclude'),
+      });
+      expect(detectRepoGitPaths(tempDir())).toBeNull();
     }));
 
   it('appends an idempotent block with newline padding', () =>

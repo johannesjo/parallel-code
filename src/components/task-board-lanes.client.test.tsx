@@ -1,8 +1,12 @@
 import { reconcile } from 'solid-js/store';
 import { afterEach, expect, it, vi } from 'vitest';
-import { setStore } from '../store/core';
+import { legacyRatingValues } from '../lib/confidence-card';
+import type { TaskConfidence } from '../lib/task-confidence';
+import { setStore, store } from '../store/core';
 import {
   extraPrWatchId,
+  forgetTaskPrsDetected,
+  markTaskPrsDetected,
   removePrChecks,
   setPrChecks,
   setTaskExtraPrs,
@@ -10,7 +14,7 @@ import {
 } from '../store/pr-checks-state';
 import { awaitsOpenPr } from '../store/task-prs';
 import type { Task } from '../store/types';
-import { boardLaneOf } from './task-board-lanes';
+import { boardLaneOf, subtaskWaitLabel } from './task-board-lanes';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));
 
@@ -42,6 +46,7 @@ afterEach(() => {
   removePrChecks('task-1');
   removePrChecks(extraPrWatchId('task-1', extraUrl));
   setStore('tasks', reconcile({}));
+  forgetTaskPrsDetected();
 });
 
 it('puts a task whose only PR is in a nested repository in pull request', () => {
@@ -59,6 +64,21 @@ it('keeps a task in pull request while another PR is open after its own merged',
   setTaskExtraPrs('task-1', [{ url: extraUrl, repo: 'lib' }]);
   setPrChecks(extraPrWatchId('task-1', extraUrl), checks({ overall: 'failure', failing: 1 }));
   expect(boardLaneOf(withPr)).toBe('needs');
+});
+
+it('keeps a closing task in its lane until it leaves', () => {
+  // Ready for review: Needs you. Closing stops its agents, which alone would make it idle.
+  const done = { ...task, signalDoneReceived: true };
+  setStore('tasks', reconcile({ 'task-1': done }));
+  expect(boardLaneOf(done)).toBe('needs');
+  const closing = { ...done, signalDoneReceived: false, closingStatus: 'closing' as const };
+  setStore('tasks', reconcile({ 'task-1': closing }));
+  expect(boardLaneOf(closing)).toBe('needs');
+  // A close that failed and was retried starts from where the task is now.
+  const reopened = { ...closing, closingStatus: undefined };
+  setStore('tasks', reconcile({ 'task-1': reopened }));
+  expect(boardLaneOf(reopened)).toBe('stopped');
+  expect(boardLaneOf({ ...reopened, closingStatus: 'removing' })).toBe('stopped');
 });
 
 it('routes a signalled-done subtask with a PR by its CI, not straight to Needs you', () => {
@@ -111,7 +131,7 @@ it('keeps a subtask whose landing needs review in Needs you despite running CI',
 });
 
 it('moves finished work the app review vouches for to Ready to merge, until the code changes', () => {
-  const confidence: NonNullable<Task['confidence']> = {
+  const confidence: TaskConfidence = {
     scores: [{ label: 'Confidence', score: 90, why: 'Tested.' }],
     findings: [],
     publishedAt: 100,
@@ -119,7 +139,7 @@ it('moves finished work the app review vouches for to Ready to merge, until the 
     origin: 'review',
     headSha: 'a'.repeat(40),
   };
-  const reviewed: Task = { ...task, confidence };
+  const reviewed: Task = { ...task, cards: { confidence: legacyRatingValues(confidence) } };
   setStore('tasks', reconcile({ 'task-1': reviewed }));
   setStore('taskGitStatus', 'task-1', {
     has_committed_changes: true,
@@ -137,7 +157,7 @@ it('moves finished work the app review vouches for to Ready to merge, until the 
   // A rating the agent published about itself does not vouch for the work.
   const selfRated: Task = {
     ...reviewed,
-    confidence: { ...confidence, origin: undefined },
+    cards: { confidence: legacyRatingValues({ ...confidence, origin: undefined }) },
   };
   setStore('tasks', reconcile({ 'task-1': selfRated }));
   expect(boardLaneOf(selfRated)).toBe('stopped');
@@ -154,4 +174,114 @@ it('moves finished work the app review vouches for to Ready to merge, until the 
     setStore('tasks', reconcile({ 'task-1': subtask }));
     expect(boardLaneOf(subtask)).not.toBe('ready');
   }
+});
+
+it('moves a merged task to Done, and back to Stopped while something is left', () => {
+  const merged: Task = {
+    ...task,
+    prUrl: 'https://github.com/acme/app/pull/12',
+    // A branch to probe: its PRs in other repositories are unknown until the probe ran.
+    worktreePath: '/tmp/task-1',
+    branchName: 'task/x',
+  };
+  setStore('tasks', reconcile({ 'task-1': merged }));
+  setStore('taskGitStatus', 'task-1', {
+    has_committed_changes: true,
+    has_uncommitted_changes: false,
+    current_branch: 'task/x',
+    base_branch: 'main',
+    head_sha: 'a'.repeat(40),
+    refreshedAt: Date.now(),
+  });
+  setPrChecks('task-1', checks({ overall: 'pending' }));
+  expect(boardLaneOf(merged)).toBe('pr');
+
+  setPrChecks('task-1', checks({ overall: 'none', merged: true, headSha: 'a'.repeat(40) }));
+  // A PR in another repository may still turn up until the branch probe listed them all.
+  expect(boardLaneOf(merged)).toBe('pr');
+  // Even with loose ends: they only count as settled once every PR is known merged.
+  setStore('tasks', 'task-1', 'finishItems', { items: ['Update the changelog'], publishedAt: 1 });
+  expect(boardLaneOf(store.tasks['task-1'] as Task)).toBe('pr');
+  setStore('tasks', 'task-1', 'finishItems', undefined);
+  markTaskPrsDetected('task-1');
+  expect(boardLaneOf(merged)).toBe('done');
+
+  // A re-read on agent spawn or exit keeps the verdict instead of making the card jump.
+  setStore('taskGitStatus', 'task-1', 'refreshing', true);
+  expect(boardLaneOf(merged)).toBe('done');
+  setStore('taskGitStatus', 'task-1', 'refreshing', false);
+
+  // A commit after the merge would be thrown away with the task.
+  setStore('taskGitStatus', 'task-1', 'head_sha', 'b'.repeat(40));
+  expect(boardLaneOf(merged)).toBe('stopped');
+  setStore('taskGitStatus', 'task-1', 'head_sha', 'a'.repeat(40));
+
+  const withLooseEnds: Task = {
+    ...merged,
+    finishItems: { items: ['Update the changelog'], publishedAt: 1 },
+  };
+  setStore('tasks', reconcile({ 'task-1': withLooseEnds }));
+  // Recorded loose ends were settled by merging, done or skipped.
+  expect(boardLaneOf(withLooseEnds)).toBe('done');
+});
+
+it('keeps a merged task in pull request until git status says what is left', () => {
+  const merged: Task = { ...task, prUrl: 'https://github.com/acme/app/pull/12' };
+  setStore('tasks', reconcile({ 'task-1': merged }));
+  markTaskPrsDetected('task-1');
+  setPrChecks('task-1', checks({ overall: 'none', merged: true, headSha: 'a'.repeat(40) }));
+  expect(boardLaneOf(merged)).toBe('pr');
+});
+
+it('keeps a coordinator in Working while a subtask works, back to Stopped after', () => {
+  const coordinator = { ...task, id: 'coord', coordinatorMode: true } as Task;
+  const child = { ...task, id: 'child', coordinatedBy: 'coord' } as Task;
+  setStore('tasks', reconcile({ coord: coordinator, child }));
+  expect(boardLaneOf(store.tasks.coord)).toBe('stopped');
+  expect(subtaskWaitLabel(store.tasks.coord)).toBe('');
+
+  setStore('tasks', 'child', 'reviewStatus', { state: 'running', startedAt: 1 });
+  expect(boardLaneOf(store.tasks.coord)).toBe('working');
+  expect(subtaskWaitLabel(store.tasks.coord)).toBe('Waiting on 1 subtask');
+
+  // A subtask being closed no longer works for its coordinator.
+  setStore('tasks', 'child', 'closingStatus', 'closing');
+  expect(boardLaneOf(store.tasks.coord)).toBe('stopped');
+});
+
+it('keeps a coordinator whose own agent needs you in Needs you, subtasks working or not', () => {
+  const coordinator = { ...task, id: 'coord', needsReview: true } as Task;
+  const child = {
+    ...task,
+    id: 'child',
+    coordinatedBy: 'coord',
+    reviewStatus: { state: 'running', startedAt: 1 },
+  } as Task;
+  setStore('tasks', reconcile({ coord: coordinator, child }));
+  expect(boardLaneOf(store.tasks.coord)).toBe('needs');
+  expect(subtaskWaitLabel(store.tasks.coord)).toBe('');
+});
+
+it('counts a subtask whose own subtask works, and names several in the plural', () => {
+  const coordinator = { ...task, id: 'coord' } as Task;
+  const child = { ...task, id: 'child', coordinatedBy: 'coord' } as Task;
+  const grandchild = {
+    ...task,
+    id: 'grandchild',
+    coordinatedBy: 'child',
+    reviewStatus: { state: 'running', startedAt: 1 },
+  } as Task;
+  setStore('tasks', reconcile({ coord: coordinator, child, grandchild }));
+  expect(subtaskWaitLabel(store.tasks.coord)).toBe('Waiting on 1 subtask');
+
+  const sibling = { ...grandchild, id: 'sibling', coordinatedBy: 'coord' } as Task;
+  setStore('tasks', 'sibling', sibling);
+  expect(subtaskWaitLabel(store.tasks.coord)).toBe('Waiting on 2 subtasks');
+});
+
+it('survives tasks that coordinate each other', () => {
+  const a = { ...task, id: 'a', coordinatedBy: 'b' } as Task;
+  const b = { ...task, id: 'b', coordinatedBy: 'a' } as Task;
+  setStore('tasks', reconcile({ a, b }));
+  expect(boardLaneOf(store.tasks.a)).toBe('stopped');
 });

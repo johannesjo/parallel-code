@@ -299,8 +299,8 @@
   color: var(--note-color);
   font-size: 9px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.08em);
+  text-transform: var(--label-case, uppercase);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -429,8 +429,8 @@
   font-size: 9px;
   line-height: 1;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.08em);
+  text-transform: var(--label-case, uppercase);
   display: flex;
   gap: 6px;
   align-items: center;
@@ -542,9 +542,12 @@
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
+  /* As specific as the pulses they stop, which a plainer selector would lose to. */
   .investigation-working-label[data-working],
   .investigation-working-label i,
-  .investigation-graph-wrap .investigation-node {
+  .investigation-graph-wrap .investigation-node,
+  .investigation-node-shell[data-fresh='true'] .investigation-node,
+  .investigation-node-shell[data-emphasis='working'] .investigation-node {
     animation: none;
   }
   .investigation-graph-wrap .investigation-node,
@@ -622,7 +625,7 @@
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 50%;
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg);
   cursor: pointer;
   font: 16px var(--font-ui);

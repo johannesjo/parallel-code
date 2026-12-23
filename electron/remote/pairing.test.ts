@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import http from 'http';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import { createHash } from 'crypto';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -52,7 +53,15 @@ let generatePin: () => { pin: string; expiresAt: number };
 const createTaskFromMobile = vi.fn(async () => ({ taskId: 'task-123' }));
 const getProjects = vi.fn(async () => [{ id: 'proj-1', name: 'Repo One' }]);
 const agentChoices = [
-  { id: 'claude', name: 'Claude', isDefault: true, models: [{ id: 'opus', label: 'opus' }] },
+  {
+    id: 'claude',
+    name: 'Claude',
+    isDefault: true,
+    models: [{ id: 'opus', label: 'opus', efforts: ['low', 'high'] }],
+    efforts: ['low', 'high'],
+    configuredModel: '',
+    configuredEffort: '',
+  },
 ];
 const getAgentChoices = vi.fn(async () => agentChoices);
 
@@ -327,6 +336,41 @@ describe('paired-mobile routes', () => {
     });
   });
 
+  it('refuses a task whose body finished uploading after its phone was forgotten', async () => {
+    await stop();
+    const srv = await startServer();
+    const paired = await pair();
+    const body = JSON.stringify({ projectId: 'proj-1', name: 'Fix bug', prompt: 'Investigate' });
+    const request = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: '/api/mobile/tasks',
+      agent: false,
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${paired}`,
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+        Expect: '100-continue',
+      },
+    });
+    const response = new Promise<number>((resolve, reject) => {
+      request.on('error', reject);
+      request.on('response', (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode ?? 0));
+      });
+    });
+    const acceptedHeaders = new Promise<void>((resolve) => request.once('continue', resolve));
+    request.flushHeaders();
+    await acceptedHeaders;
+    request.write(body.slice(0, -1));
+    srv.forgetRememberedDevices();
+    request.end(body.slice(-1));
+    expect(await response).toBe(401);
+    expect(createTaskFromMobile).not.toHaveBeenCalled();
+  });
+
   it('paired token can list agents and their models', async () => {
     const paired = await pair();
     const res = await req('GET', '/api/mobile/agents', paired);
@@ -342,6 +386,7 @@ describe('paired-mobile routes', () => {
       prompt: 'Investigate the crash',
       agentId: 'claude',
       model: 'opus',
+      effort: 'high',
     });
     expect(res.status).toBe(201);
     expect(createTaskFromMobile).toHaveBeenCalledWith({
@@ -350,6 +395,7 @@ describe('paired-mobile routes', () => {
       prompt: 'Investigate the crash',
       agentId: 'claude',
       model: 'opus',
+      effort: 'high',
     });
   });
 
@@ -359,7 +405,10 @@ describe('paired-mobile routes', () => {
     { model: '--dangerously-skip-permissions' },
     { model: 'opus extra' },
     { model: 7 },
-  ])('rejects an invalid agent or model choice: %o', async (choice) => {
+    { effort: '--model=opus' },
+    { effort: 'high extra' },
+    { effort: 3 },
+  ])('rejects an invalid agent, model or reasoning choice: %o', async (choice) => {
     const paired = await pair();
     const res = await req('POST', '/api/mobile/tasks', paired, {
       projectId: 'proj-1',
@@ -409,5 +458,96 @@ describe('toFriendlyListenError', () => {
   it('passes other errors through unchanged', () => {
     const other = Object.assign(new Error('boom'), { code: 'EACCES' }) as NodeJS.ErrnoException;
     expect(toFriendlyListenError(other, 7777)).toBe(other);
+  });
+});
+
+describe('paired phone list', () => {
+  const file = () => join(credentialsDir, 'phones.json');
+
+  it('revokes one phone and keeps the others paired, now and after a restart', async () => {
+    await stop();
+    const srv = await startServer();
+    const kept = await pair(true);
+    const revoked = await pair(true);
+    const sessionOnly = await pair();
+    const listed = srv.listPairedDevices();
+    expect(listed).toHaveLength(3);
+    expect(srv.revokePairedDevice(listed[1].id)).toBe(true);
+    expect((await req('GET', '/api/mobile/projects', revoked)).status).toBe(401);
+    expect((await req('GET', '/api/mobile/projects', kept)).status).toBe(200);
+    expect((await req('GET', '/api/mobile/projects', sessionOnly)).status).toBe(200);
+    expect(srv.listPairedDevices().map((d) => d.id)).toEqual([listed[0].id, listed[2].id]);
+    expect(srv.revokePairedDevice(listed[1].id)).toBe(false);
+    await stop();
+    await startServer();
+    expect((await req('GET', '/api/mobile/projects', revoked)).status).toBe(401);
+    expect((await req('GET', '/api/mobile/projects', kept)).status).toBe(200);
+  });
+
+  it('also ends the revoked phone’s view-only access through the QR link', async () => {
+    await stop();
+    const srv = await startServer();
+    const kept = await pair();
+    await pair();
+    const qrToken = srv.mobileToken;
+    srv.revokePairedDevice(srv.listPairedDevices()[1].id);
+    // A refused paired token falls back to the QR token on the phone; that must not keep it watching.
+    expect((await req('GET', '/api/agents', qrToken)).status).toBe(401);
+    expect(srv.mobileToken).not.toBe(qrToken);
+    expect((await req('GET', '/api/agents', srv.mobileToken)).status).toBe(200);
+    expect((await req('GET', '/api/mobile/projects', kept)).status).toBe(200);
+  });
+
+  it('refuses a revoked phone after restart even when the file cannot be rewritten', async () => {
+    await stop();
+    const srv = await startServer();
+    const revoked = await pair(true);
+    await pair(true);
+    failAtomicWrite.value = true;
+    try {
+      srv.revokePairedDevice(srv.listPairedDevices()[0].id);
+    } finally {
+      failAtomicWrite.value = false;
+    }
+    await stop();
+    await startServer();
+    expect((await req('GET', '/api/mobile/projects', revoked)).status).toBe(401);
+  });
+
+  it('lists name, pairing date and persistence without credentials', async () => {
+    await stop();
+    const srv = await startServer();
+    const before = Date.now();
+    const token = await pair(true);
+    const [device] = srv.listPairedDevices();
+    expect(device).toMatchObject({ remembered: true, connected: false });
+    expect(device.name).toEqual(expect.any(String));
+    expect(device.pairedAt).toBeGreaterThanOrEqual(before);
+    const json = JSON.stringify(srv.listPairedDevices());
+    expect(json).not.toContain(token);
+    expect(json).not.toContain(
+      (JSON.parse(readFileSync(file(), 'utf8')) as { hash: string }[])[0].hash,
+    );
+    await stop();
+    const restarted = await startServer();
+    expect(restarted.listPairedDevices()).toEqual([
+      expect.objectContaining({ name: device.name, pairedAt: device.pairedAt, remembered: true }),
+    ]);
+  });
+
+  it('loads a remembered-phones file written before phones had names', async () => {
+    await stop();
+    const token = 'legacy-paired-token';
+    writeFileSync(file(), JSON.stringify([createHash('sha256').update(token).digest('hex')]));
+    const srv = await startServer();
+    expect((await req('GET', '/api/mobile/projects', token)).status).toBe(200);
+    expect(srv.listPairedDevices()).toEqual([
+      expect.objectContaining({ name: null, pairedAt: null, remembered: true }),
+    ]);
+    // Pairing another phone rewrites the file; the old phone must survive that.
+    await pair(true);
+    await stop();
+    await startServer();
+    expect((await req('GET', '/api/mobile/projects', token)).status).toBe(200);
   });
 });

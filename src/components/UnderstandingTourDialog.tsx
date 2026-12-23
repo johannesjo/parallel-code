@@ -7,19 +7,20 @@ import {
   CloseIcon,
   GitGraphIcon,
   ListIcon,
-  MentionIcon,
-  PencilIcon,
   RedoIcon,
   SyncIcon,
 } from './icons';
 import { createHeightTransition } from './understanding/create-height-transition';
 import { TourAskBar } from './understanding/TourAskBar';
 import { TourCard } from './understanding/TourCard';
-import { TourCopyButton } from './understanding/TourCopyButton';
+import { TourActionsMenu } from './understanding/TourActionsMenu';
+import { openTourRef } from './understanding/open-ref';
 import { TourDeeper, questionLabel } from './understanding/TourDeeper';
+import { TourFocusToggle } from './understanding/TourFocusToggle';
 import { TourIconButton } from './understanding/TourIconButton';
 import { TourNotes } from './understanding/TourNotes';
 import { TourOutline } from './understanding/TourOutline';
+import { TourPlayButton, isPlayKey, pauseToType } from './understanding/TourPlayButton';
 import { TourProgress } from './understanding/TourProgress';
 import { TourReworkBar } from './understanding/TourReworkBar';
 import { TourSaveState } from './understanding/TourSaveState';
@@ -33,11 +34,12 @@ import { belowNodeId, findNode, questionPoint, rootIndexOf } from '../lib/tour-t
 import type { TourNode } from '../lib/tour-tree';
 import type { UnderstandingTourController } from '../lib/create-understanding-tour';
 import type { TourRef } from '../lib/understanding-tour';
-import { errMessage, warn as logWarn } from '../lib/log';
-import { openFileInEditor } from '../lib/shell';
+import type { ChangesLink } from './file-link-menu';
 import { isTypingTarget } from '../lib/tour-keys';
 import { prefersMotion } from '../lib/reducedMotion';
 import { store } from '../store/store';
+import { VoiceLineView } from '../documents/tour/TourVoice';
+import { createTourNarrator } from '../voice/create-tour-narrator';
 
 /** The panel is only a layout box here: the card inside it is the one surface. */
 const PANEL_STYLE = {
@@ -59,7 +61,7 @@ const MAP_PANEL_STYLE = {
 
 /** Reading one card is the whole task, so the rest of the app goes dark. */
 const OVERLAY_STYLE = {
-  background: 'rgba(0,0,0,0.78)',
+  background: 'var(--scrim, rgba(0,0,0,0.78))',
   'backdrop-filter': 'blur(6px) saturate(1.1)',
 } as const;
 
@@ -85,6 +87,15 @@ export function UnderstandingTourDialog(props: {
   onReference?: (reference: string) => void;
   /** Shows a saved tour's file on the canvas; absent where there is no canvas. */
   onOpenFile?: (path: string) => void;
+  /** Sends refs to changed files to the task's diff; absent where there is no diff. */
+  changes?: ChangesLink;
+  /** Plays the tour on the text or diff it explains instead; absent where it has neither. */
+  focusView?: { stage: string; open: () => void };
+  /**
+   * A reader's instructions would replace the rules a tour that also plays on
+   * its text is written by, which anchor each card there.
+   */
+  noRework?: boolean;
 }) {
   const headingId = createUniqueId();
   /** The action the reader is most likely to press next; see the focus effect. */
@@ -112,6 +123,27 @@ export function UnderstandingTourDialog(props: {
   let notesSubject = '';
   /** The finished tour on screen, when there is one to copy or rework. */
   const shownTour = () => (props.tour.loading() ? null : tour());
+  // A tour the reader writes is in their own words, and there every key is writing.
+  const voiced = () => store.voiceToursEnabled && !props.tour.thinking();
+  const voice = createTourNarrator(
+    {
+      shown: node,
+      isOnStop: () =>
+        props.open &&
+        !props.tour.loading() &&
+        Boolean(node()) &&
+        !overview() &&
+        !props.tour.pendingQuestion(),
+      // On to the next of the tour's own cards, not into the answers under this one.
+      advance: () => {
+        const next = rootIndexOf(roots(), props.tour.currentId()) + 1;
+        if (next >= roots().length) return false;
+        controller().navigate(next);
+        return true;
+      },
+    },
+    voiced,
+  );
   let dialogRef: HTMLDivElement | undefined;
   const thinking = createThinkingControls({
     tour: () => props.tour,
@@ -236,10 +268,7 @@ export function UnderstandingTourDialog(props: {
   }
 
   function openRef(ref: TourRef): void {
-    const at = { line: ref.line, editorCommand: store.editorCommand.trim() };
-    void openFileInEditor(props.worktreePath, ref.filePath, at).catch((error) =>
-      logWarn('understandingTour', 'Could not open reference', { error: errMessage(error) }),
-    );
+    openTourRef(ref, { changes: props.changes, worktreePath: props.worktreePath });
   }
 
   /** Digs into one point, or opens the answer it already has. */
@@ -363,8 +392,14 @@ export function UnderstandingTourDialog(props: {
       ? thinkingKey(event)
       : event.key === 'Enter'
         ? focusAsk(event.target)
-        : move(event.key);
+        : playKey(event) || move(event.key);
     if (handled) event.preventDefault();
+  }
+
+  function playKey(event: KeyboardEvent): boolean {
+    if (!voiced() || !isPlayKey(event)) return false;
+    voice.toggle();
+    return true;
   }
 
   /**
@@ -603,7 +638,12 @@ export function UnderstandingTourDialog(props: {
       overlayStyle={OVERLAY_STYLE}
       labelledBy={headingId}
     >
-      <div ref={dialogRef} class="understanding-dialog" data-map={thinking.map() ? '' : undefined}>
+      <div
+        ref={dialogRef}
+        class="understanding-dialog"
+        data-map={thinking.map() ? '' : undefined}
+        onFocusIn={(event) => pauseToType(event, voice)}
+      >
         <div class="understanding-main">
           {/* No visible header: the card carries every word the reader needs. The
               heading exists so the dialog still has an accessible name. */}
@@ -635,7 +675,9 @@ export function UnderstandingTourDialog(props: {
               >
                 <ListIcon size={14} />
               </TourIconButton>
-              <TourCopyButton markdown={markdown} />
+              <Show when={voiced()}>
+                <TourPlayButton voice={voice} />
+              </Show>
               <TourSaveState
                 savedPath={props.tour.savedPath()}
                 saving={props.tour.saving()}
@@ -643,17 +685,6 @@ export function UnderstandingTourDialog(props: {
                 onSave={() => void controller().save()}
                 onOpen={props.onOpenFile}
               />
-              <Show when={props.onReference}>
-                <TourIconButton
-                  label="Reference in chat"
-                  tooltip="Reference this card in the agent chat"
-                  onClick={reference}
-                >
-                  <MentionIcon size={14} />
-                </TourIconButton>
-              </Show>
-              {/* A tour reopened from its file is that file's record; a new
-                  tour of its subject starts from the subject's Take Tour. */}
               <Show when={props.tour.thinking()}>
                 <TourIconButton
                   label={thinking.map() ? 'Show cards' : 'Show mind map'}
@@ -668,18 +699,36 @@ export function UnderstandingTourDialog(props: {
                   <GitGraphIcon size={14} />
                 </TourIconButton>
               </Show>
-              <Show when={!props.tour.fromFile() && !props.tour.thinking()}>
-                <TourIconButton
-                  label="Rework tour"
-                  tooltip="Rework tour with your own instructions"
-                  onClick={() => setReworking((open) => !open)}
-                >
-                  <PencilIcon size={14} />
-                </TourIconButton>
-              </Show>
+            </Show>
+            <Show when={props.focusView}>
+              {(view) => (
+                <TourFocusToggle focus={false} onToggle={view().open} stage={view().stage} />
+              )}
+            </Show>
+            <Show when={shownTour()}>
+              <TourActionsMenu
+                markdown={markdown}
+                onSave={
+                  props.tour.savedPath() || props.tour.saving()
+                    ? undefined
+                    : () => void controller().save()
+                }
+                onReference={props.onReference ? reference : undefined}
+                // A tour reopened from its file is that file's record; a new
+                // tour of its subject starts from the subject's Take tour.
+                onRework={
+                  props.tour.fromFile() || props.tour.thinking() || props.noRework
+                    ? undefined
+                    : () => setReworking((open) => !open)
+                }
+              />
             </Show>
             {closeButton()}
           </div>
+
+          <Show when={voiced() && shownTour()}>
+            <VoiceLineView voice={voice} />
+          </Show>
 
           <Show when={reworking() && shownTour() && !props.tour.fromFile()}>
             <TourReworkBar onSubmit={rework} onCancel={() => setReworking(false)} />

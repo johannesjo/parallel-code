@@ -16,6 +16,7 @@ import { planChecks, reusableVerifyRun } from '../lib/check-plan';
 import type { VerificationRun } from '../ipc/types';
 import { setStore, store } from './core';
 import { getTaskChecks, isCheckSuiteBusy, putCheck } from './check-suite-state';
+import { runsInDocker } from './docker-task';
 import { isLandedTaskState } from './landing';
 import { saveState } from './persistence';
 import { getProject } from './projects';
@@ -103,7 +104,7 @@ export interface VerificationRunOptions {
 async function invokeRun(
   task: Task,
   pending: VerificationRun,
-  channel: Channel<string>,
+  channels: { output: Channel<string>; start: Channel<string> },
   options: VerificationRunOptions,
 ): Promise<VerificationRun> {
   try {
@@ -114,13 +115,15 @@ async function invokeRun(
       branchName: task.branchName,
       ...(options.expectedHeadSha ? { expectedHeadSha: options.expectedHeadSha } : {}),
       ...(options.background ? { lowPriority: true } : {}),
-      onOutput: channel,
+      onOutput: channels.output,
+      onStart: channels.start,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return { ...pending, status: 'error', finishedAt: new Date().toISOString(), message };
   } finally {
-    channel.dispose();
+    channels.output.dispose();
+    channels.start.dispose();
   }
 }
 
@@ -142,13 +145,18 @@ export async function runTaskVerification(
 
   const pending = pendingVerificationRun(command);
   setLiveOutput(taskId, '');
-  setRun(taskId, pending);
-  const channel = new Channel<string>();
-  channel.onmessage = (chunk) => {
+  // Queued until the runner reports a slot; the age counts from that start.
+  setRun(taskId, { ...pending, queued: true });
+  const start = new Channel<string>();
+  start.onmessage = (startedAt) => {
+    if (isCurrent()) setRun(taskId, { ...pending, startedAt });
+  };
+  const output = new Channel<string>();
+  output.onmessage = (chunk) => {
     if (isCurrent()) appendLiveOutput(taskId, chunk);
   };
 
-  const run = await invokeRun(task, pending, channel, options);
+  const run = await invokeRun(task, pending, { output, start }, options);
   if (!isCurrent()) return run;
   setBackgroundGenerations(taskId, undefined);
   clearLiveOutput(taskId);
@@ -176,7 +184,7 @@ export function backgroundVerifyEnabled(taskId: string): boolean {
     project?.verifyCommand &&
     project.verifyAutoRun !== false &&
     task.gitIsolation === 'worktree' &&
-    !task.dockerMode &&
+    !runsInDocker(task) &&
     !isLandedTaskState(task.landingState),
   );
 }
@@ -221,7 +229,7 @@ export async function runBackgroundVerify(
   }
   const plan = planChecks({
     checks: [check],
-    dockerMode: Boolean(current.dockerMode),
+    dockerMode: runsInDocker(current),
     dirty: scan.dirty,
     truncated: scan.truncated,
     flags: scan.flags,

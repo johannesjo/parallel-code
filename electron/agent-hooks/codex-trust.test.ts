@@ -60,6 +60,10 @@ describe.skipIf(process.platform === 'win32')('createCodexHookArgs', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-trust-'));
     codex = path.join(dir, 'codex');
     fs.writeFileSync(codex, FAKE_CODEX, { mode: 0o755 });
+    // Node takes an extensionless script's module type from the nearest
+    // package.json; one with "type": "module" above the temp dir would make
+    // the CommonJS stand-in fail on `require`.
+    set('package.json', '{"type":"commonjs"}');
     set('version', '0.167.0');
     set('mode', 'ok');
   });

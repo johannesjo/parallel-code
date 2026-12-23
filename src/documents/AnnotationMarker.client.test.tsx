@@ -5,12 +5,17 @@ import { AnnotationMarker } from './AnnotationMarker';
 import type { DocumentAnnotation, DocumentAnnotationKind } from './types';
 import { dismissPinnedBubbles, focusAnnotation, resetWorkspaceUi } from './workspace-ui';
 
+// The numbers come from the panel's list; this file fixes them to test the mark itself.
+const { numbers } = vi.hoisted(() => ({ numbers: new Map<string, number>() }));
+vi.mock('./comment-list', () => ({ commentNumber: (id: string) => numbers.get(id) }));
+
 const disposers: Array<() => void> = [];
 
 afterEach(() => {
   while (disposers.length > 0) disposers.pop()?.();
   document.body.replaceChildren();
   resetWorkspaceUi();
+  numbers.clear();
   vi.restoreAllMocks();
 });
 
@@ -37,9 +42,7 @@ function annotation(id: string, text: string, kind: DocumentAnnotationKind): Doc
 function mount(annotations: DocumentAnnotation[]): HTMLDivElement {
   const host = document.createElement('div');
   document.body.append(host);
-  disposers.push(
-    render(() => <AnnotationMarker annotations={annotations} onMakeTask={() => {}} />, host),
-  );
+  disposers.push(render(() => <AnnotationMarker annotations={annotations} />, host));
   return host;
 }
 
@@ -53,7 +56,6 @@ describe('AnnotationMarker', () => {
         () => (
           <AnnotationMarker
             annotations={[annotation('a', 'Keep this note', 'note')]}
-            onMakeTask={() => {}}
             floatingUiVisible={visible()}
           />
         ),
@@ -71,40 +73,50 @@ describe('AnnotationMarker', () => {
     expect(pop?.textContent).toContain('Keep this note');
   });
 
-  it('names the notes and questions it holds', () => {
-    const host = mount([
-      annotation('a', 'A thought', 'note'),
-      annotation('b', 'A doubt', 'question'),
-    ]);
+  it('shows the number of its comment, and names it for a screen reader', () => {
+    numbers.set('a', 3);
+    const host = mount([annotation('a', 'A thought', 'note')]);
 
     const button = host.querySelector<HTMLButtonElement>('.docws-marker-btn');
 
-    expect(button?.getAttribute('aria-label')).toBe('1 comment and 1 question on this passage');
-    expect(button?.textContent).toContain('2');
+    expect(button?.getAttribute('aria-label')).toBe('Comment 3 on this passage');
+    expect(button?.textContent).toBe('3');
+    expect(button?.querySelector('svg')).toBeNull();
   });
 
-  it('spins while a question waits on its agent', () => {
+  it('lists every number of a block that holds several comments', () => {
+    numbers.set('a', 2);
+    numbers.set('b', 3);
+    numbers.set('c', 4);
+    numbers.set('d', 5);
+    const host = mount(['a', 'b', 'c', 'd'].map((id) => annotation(id, `Thought ${id}`, 'note')));
+
+    const button = host.querySelector<HTMLButtonElement>('.docws-marker-btn');
+
+    expect(button?.textContent).toBe('2 3 4 +1');
+    expect(button?.getAttribute('aria-label')).toBe('Comments 2, 3, 4 and 5 on this passage');
+  });
+
+  it('spins while a legacy question waits on its agent', () => {
     const host = mount([
       { ...annotation('b', 'A doubt', 'question'), answerStatus: 'pending' as const },
     ]);
 
     expect(host.querySelector('.docws-marker-btn .inline-spinner')).not.toBeNull();
-    expect(host.querySelector('.docws-marker-btn svg')).toBeNull();
     expect(host.querySelector('.docws-marker-btn')?.getAttribute('aria-label')).toBe(
-      '1 question on this passage, waiting for an answer',
+      'Comment on this passage, waiting for an answer',
     );
   });
 
-  it('goes back to the glyph once the answer is in, and never spins for a note', () => {
+  it('never spins for a comment or an answered question', () => {
+    numbers.set('a', 1);
+    numbers.set('b', 2);
     const answered = mount([
       { ...annotation('b', 'A doubt', 'question'), answerStatus: 'answered' as const },
     ]);
     const note = mount([annotation('a', 'A thought', 'note')]);
 
-    for (const host of [answered, note]) {
-      expect(host.querySelector('.inline-spinner')).toBeNull();
-      expect(host.querySelector('.docws-marker-btn svg')).not.toBeNull();
-    }
+    for (const host of [answered, note]) expect(host.querySelector('.inline-spinner')).toBeNull();
   });
 
   it('keeps the notes out of the prose, floating over the window', () => {
@@ -137,6 +149,100 @@ describe('AnnotationMarker', () => {
     pop?.dispatchEvent(new MouseEvent('mouseleave'));
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(pop?.classList.contains('is-open')).toBe(false);
+  });
+
+  it('shuts the note it came from at once, with no fade, when the pointer enters another', () => {
+    const first = mount([annotation('a', 'A thought', 'note')]);
+    const second = mount([annotation('b', 'Another', 'note')]);
+    const [firstPop, secondPop] = document.querySelectorAll<HTMLElement>('.docws-marker-pop');
+
+    first.querySelector('.docws-marker')?.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(firstPop?.classList.contains('is-open')).toBe(true);
+
+    first.querySelector('.docws-marker')?.dispatchEvent(new MouseEvent('mouseleave'));
+    second.querySelector('.docws-marker')?.dispatchEvent(new MouseEvent('mouseenter'));
+
+    expect(firstPop?.classList.contains('is-open')).toBe(false);
+    expect(firstPop?.classList.contains('is-replaced')).toBe(true);
+    expect(secondPop?.classList.contains('is-open')).toBe(true);
+    expect(secondPop?.classList.contains('is-replaced')).toBe(false);
+  });
+
+  it('fades as usual once the pointer has left the other symbol, or it is gone', () => {
+    const first = mount([annotation('a', 'A thought', 'note')]);
+    const second = mount([annotation('b', 'Another', 'note')]);
+    const [firstPop] = document.querySelectorAll<HTMLElement>('.docws-marker-pop');
+    const secondMarker = second.querySelector('.docws-marker');
+
+    secondMarker?.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(firstPop?.classList.contains('is-replaced')).toBe(true);
+    secondMarker?.dispatchEvent(new MouseEvent('mouseleave'));
+    expect(firstPop?.classList.contains('is-replaced')).toBe(false);
+
+    // Its last note deleted under the pointer: no mouseleave comes.
+    secondMarker?.dispatchEvent(new MouseEvent('mouseenter'));
+    disposers.pop()?.();
+    expect(firstPop?.classList.contains('is-replaced')).toBe(false);
+    expect(first.querySelector('.docws-marker')).not.toBeNull();
+  });
+
+  it('keeps the note it came from shut when the pointer leaves the other symbol within the hold', () => {
+    const first = mount([annotation('a', 'A thought', 'note')]);
+    const second = mount([annotation('b', 'Another', 'note')]);
+    const [firstPop] = document.querySelectorAll<HTMLElement>('.docws-marker-pop');
+    const firstMarker = first.querySelector('.docws-marker');
+    const secondMarker = second.querySelector('.docws-marker');
+    // Quicker than the hover hold: the first symbol's timer is still running.
+    const passOverSecond = () => {
+      firstMarker?.dispatchEvent(new MouseEvent('mouseleave'));
+      secondMarker?.dispatchEvent(new MouseEvent('mouseenter'));
+      secondMarker?.dispatchEvent(new MouseEvent('mouseleave'));
+    };
+
+    firstMarker?.dispatchEvent(new MouseEvent('mouseenter'));
+    passOverSecond();
+    expect(firstPop?.classList.contains('is-open')).toBe(false);
+
+    firstMarker?.dispatchEvent(new MouseEvent('mouseenter'));
+    first.querySelector<HTMLButtonElement>('.docws-marker-btn')?.click();
+    passOverSecond();
+    expect(firstPop?.classList.contains('is-open')).toBe(false);
+  });
+
+  it('lets a pinned note give way to the one the pointer enters, unless typing in it', () => {
+    const first = mount([annotation('a', 'A thought', 'note')]);
+    const second = mount([annotation('b', 'Another', 'note')]);
+    const [firstPop] = document.querySelectorAll<HTMLElement>('.docws-marker-pop');
+    const pin = first.querySelector<HTMLButtonElement>('.docws-marker-btn');
+    const enterSecond = () => {
+      second.querySelector('.docws-marker')?.dispatchEvent(new MouseEvent('mouseleave'));
+      second.querySelector('.docws-marker')?.dispatchEvent(new MouseEvent('mouseenter'));
+    };
+
+    pin?.click();
+    enterSecond();
+    expect(firstPop?.classList.contains('is-open')).toBe(false);
+    expect(pin?.getAttribute('aria-expanded')).toBe('false');
+
+    // Focus on one of its buttons is no reason to keep two notes up.
+    first.querySelector('.docws-marker')?.dispatchEvent(new MouseEvent('mouseenter'));
+    pin?.click();
+    firstPop?.querySelector<HTMLButtonElement>('[aria-label="Edit comment"]')?.focus();
+    enterSecond();
+    expect(firstPop?.classList.contains('is-open')).toBe(false);
+
+    // Editing a comment in it must not be cut off by the pointer passing over a symbol.
+    first.querySelector('.docws-marker')?.dispatchEvent(new MouseEvent('mouseenter'));
+    pin?.click();
+    firstPop?.querySelector<HTMLButtonElement>('[aria-label="Edit comment"]')?.click();
+    firstPop?.querySelector<HTMLTextAreaElement>('textarea')?.focus();
+    enterSecond();
+    expect(firstPop?.classList.contains('is-open')).toBe(true);
+
+    // The edit lives in the document store, past this test's markers.
+    [...(firstPop?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+      .find((b) => b.textContent === 'Cancel')
+      ?.click();
   });
 
   it('shortens the time in the popover but keeps the exact stamp reachable', () => {

@@ -1,5 +1,11 @@
 import headless from '@xterm/headless';
 import serializeAddon from '@xterm/addon-serialize';
+import {
+  PROGRAM_STATUS_OSC,
+  PROGRAM_STATUS_QUERY_REPLY,
+  parseProgramStatus,
+  type ProgramStatusReport,
+} from '../agent-hooks/program-status.js';
 
 const { Terminal } = headless;
 const { SerializeAddon } = serializeAddon;
@@ -41,11 +47,15 @@ export interface TerminalQueryResponder {
   snapshot(options?: {
     parsedSoFar?: boolean;
   }): { text: string; bracketedPaste: boolean; alternateScreen: boolean } | null;
+  /** Inspect the screen after output already received, before any later redraw. */
+  readScreenAfterOutput(inspect: (screen: string) => void): void;
   /**
    * The screen and history as ANSI text that redraws them, once everything fed
    * so far is parsed. Null once disposed.
    */
   serialize(): Promise<string | null>;
+  /** A submitted command can stay silent on a fresh line or in a full-screen program. */
+  hasCommandScreen(): boolean;
   resize(cols: number, rows: number): void;
   /** Change how many lines are kept above the viewport; lowering it drops the oldest. */
   setScrollback(lines: number): void;
@@ -70,6 +80,9 @@ export function createTerminalQueryResponder(opts: {
   rows: number;
   reply: (data: string) => void;
   scrollback?: number;
+  /** Takes the program's OSC 7501 status reports; without it they are ignored
+   *  and the feature query goes unanswered, so programs see no support. */
+  programStatus?: (report: ProgramStatusReport) => void;
 }): TerminalQueryResponder {
   const term = new Terminal({
     cols: Math.max(1, opts.cols),
@@ -99,8 +112,21 @@ export function createTerminalQueryResponder(opts: {
   );
   term.parser.registerEscHandler({ final: 'c' }, () => {
     sgrReports = false;
+    // A full reset (RIS) removes every status record, as the spec requires.
+    if (muted === 0) opts.programStatus?.({ state: 'clear', id: '' });
     return false;
   });
+  const { programStatus } = opts;
+  if (programStatus) {
+    // Replayed scrollback is display only: its reports are stale and get no answer.
+    term.parser.registerOscHandler(PROGRAM_STATUS_OSC, (data) => {
+      if (disposed || muted > 0) return true;
+      const report = parseProgramStatus(data);
+      if (report === 'query') opts.reply(PROGRAM_STATUS_QUERY_REPLY);
+      else if (report) programStatus(report);
+      return true;
+    });
+  }
 
   term.onData((data) => {
     if (disposed || muted > 0 || !CURSOR_POSITION_REPORT.test(data)) return;
@@ -137,6 +163,23 @@ export function createTerminalQueryResponder(opts: {
         bracketedPaste: term.modes.bracketedPasteMode,
         alternateScreen: buffer.type === 'alternate',
       };
+    },
+    readScreenAfterOutput(inspect) {
+      if (disposed) return;
+      const read = () => {
+        const screen = this.snapshot({ parsedSoFar: true });
+        if (screen) inspect(screen.text);
+      };
+      if (pendingWrites === 0) read();
+      else term.write(new Uint8Array(0), read);
+    },
+    hasCommandScreen() {
+      const buffer = term.buffer.active;
+      return (
+        buffer.type === 'alternate' ||
+        (buffer.cursorX === 0 &&
+          buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true) === '')
+      );
     },
     serialize() {
       if (disposed) return Promise.resolve(null);

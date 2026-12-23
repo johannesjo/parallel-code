@@ -10,6 +10,19 @@ import type { Task } from '../store/types';
 import type { VerificationRun } from '../ipc/types';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));
+// Stands in for a running agent turn, which the real store derives from live agent output.
+const turn = vi.hoisted(() => ({ setWorking: (_working: boolean) => {} }));
+vi.mock('../store/store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../store/store')>();
+  const { createSignal } = await import('solid-js');
+  const [working, setWorking] = createSignal(false);
+  turn.setWorking = setWorking;
+  return {
+    ...actual,
+    getTaskAttentionState: (taskId: string) =>
+      working() ? 'active' : actual.getTaskAttentionState(taskId),
+  };
+});
 
 const task: Task = {
   id: 'one',
@@ -37,6 +50,7 @@ beforeEach(() => {
   setStore('tasks', reconcile({ one: { ...task } }));
   setStore('taskOrder', ['one']);
   setCanFinish(true);
+  turn.setWorking(false);
   onFinish.mockClear();
   container = document.createElement('div');
   document.body.append(container);
@@ -76,6 +90,18 @@ it('marks a failing verify run as a chip that still opens Finish', () => {
   expect(signal?.style.height).not.toBe('');
   signal?.click();
   expect(onFinish).toHaveBeenCalledOnce();
+});
+
+// The branch row must not shift on every agent turn: the summary keeps its place.
+it('hides the check summary in place while the agent works', () => {
+  setStore('tasks', 'one', 'verificationRun', verifyRun({}));
+  const signal = container.querySelector<HTMLButtonElement>('button.task-check-signal');
+  expect(signal?.style.visibility).toBe('visible');
+  turn.setWorking(true);
+  expect(container.querySelector('button.task-check-signal')).toBe(signal);
+  expect(signal?.style.visibility).toBe('hidden');
+  turn.setWorking(false);
+  expect(signal?.style.visibility).toBe('visible');
 });
 
 it('keeps the check summary as plain text once the task cannot be finished', () => {
@@ -165,4 +191,23 @@ it('marks a merged task reviewed from its neutral badge', () => {
   const reviewed = badge('Reviewed');
   expect(reviewed?.tagName).toBe('SPAN');
   expect(isTinted(reviewed)).toBe(false);
+});
+
+it('labels a task Project chat follows, plainly, saying how it came to', () => {
+  const label = () =>
+    [...container.querySelectorAll('.task-header-badges--routine span')].find(
+      (el) => el.textContent === 'Project chat',
+    );
+  expect(label()).toBeUndefined();
+  setStore('tasks', 'one', 'createdByTaskId', 'kanban-agent-project');
+  expect(label()?.getAttribute('title')).toBe(
+    'Project chat started this task and follows up on it',
+  );
+  setStore('tasks', 'one', { createdByTaskId: undefined, handedToTaskId: 'kanban-agent-project' });
+  expect(label()?.getAttribute('title')).toBe(
+    'You handed this task to Project chat, which follows up on it',
+  );
+  // Another project's agent follows nothing here.
+  setStore('tasks', 'one', 'handedToTaskId', 'kanban-agent-elsewhere');
+  expect(label()).toBeUndefined();
 });

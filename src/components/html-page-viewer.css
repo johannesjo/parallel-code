@@ -1,0 +1,82 @@
+.html-page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  box-sizing: border-box;
+  font-size: 13px;
+}
+
+.html-page-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+
+.html-page-header > svg {
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+
+.html-page-title {
+  min-width: 0;
+  margin: 0 4px 0 2px;
+  overflow: hidden;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.html-page-note {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.html-page .icon-btn {
+  box-sizing: border-box;
+  min-width: 32px;
+  min-height: 32px;
+}
+
+.html-page-frame {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  /* What a browser shows behind a page that sets no background. */
+  background: #fff;
+}
+
+.html-page-error {
+  margin: 0;
+  color: var(--fg-muted);
+}
+
+/* Dressed like the icon buttons beside it, with a label: a routine action, no fill. */
+.html-page-edit {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+}

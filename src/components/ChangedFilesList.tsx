@@ -1,4 +1,13 @@
-import { createSignal, createMemo, createEffect, onCleanup, batch, Index, Show } from 'solid-js';
+import {
+  createSignal,
+  createMemo,
+  createEffect,
+  onCleanup,
+  batch,
+  untrack,
+  Index,
+  Show,
+} from 'solid-js';
 import { invoke } from '../lib/ipc';
 import { isWindowVisible } from '../lib/windowVisibility';
 import { IPC } from '../../electron/ipc/channels';
@@ -7,7 +16,7 @@ import { sf } from '../lib/fontScale';
 import { getStatusColor } from '../lib/status-colors';
 import { openFileInEditor } from '../lib/shell';
 import { isMarkdownPath } from '../lib/canvas-tabs';
-import { buildFileTree, flattenVisibleTree } from '../lib/file-tree';
+import { buildFileTree, flattenVisibleTree, type FlatTreeRow } from '../lib/file-tree';
 import { ExternalLinkIcon, PanelRightIcon, QuestionAltIcon } from './icons';
 import {
   buildCoverageComparison,
@@ -24,13 +33,23 @@ import {
 } from './CommitNavBar';
 import type { UnderstandingTourState } from '../lib/create-understanding-tour';
 import { TourHint } from './understanding/TourHint';
+import { isBinaryPath } from '../lib/file-kind';
+import { changedFileMenuItems } from './changed-file-menu';
+import { createCardMenu } from './board/card-menu';
+import { createMarkdownViewer } from './MarkdownViewerDialog';
+import { createImageViewer } from './ImageViewer';
+import { imageDestinationForTask } from './send-image-to-agent';
 import type { ChangedFile, CoverageFileSummary, CoverageSummary, NestedRepo } from '../ipc/types';
 
 interface ChangedFilesListProps {
   worktreePath: string;
+  /** The task whose agent an image opened from a row's menu can be sent to. */
+  taskId?: string;
   /** Fixed inventory when viewing a tour's captured diff. */
   filesOverride?: ChangedFile[];
   isActive?: boolean;
+  /** Out of sight: reads no git and keeps its files until shown again. */
+  hidden?: boolean;
   panelFocused?: boolean;
   onFileClick?: (file: ChangedFile) => void;
   /** Optional path to visually mark as the active/open diff target. */
@@ -51,6 +70,11 @@ interface ChangedFilesListProps {
   branchName?: string | null;
   /** Base branch for diff comparison (e.g. 'main', 'develop'). Undefined = auto-detect. */
   baseBranch?: string;
+  /**
+   * Newest commit of the task. A change refetches the list, because only the
+   * active task polls and work committed in another visible task would stay unseen.
+   */
+  headCommit?: string;
   /** Reports coverage changes when task or base coverage data refreshes. */
   onCoverageComparisonChange?: (comparison: CoverageComparison | null) => void;
   /** Reports the listed files whenever the list refreshes. */
@@ -99,15 +123,17 @@ function sameChangedFiles(left: ChangedFile[] | null, right: ChangedFile[] | nul
   });
 }
 
-function sameCoverageSummary(left: CoverageSummary | null, right: CoverageSummary | null): boolean {
-  return (
-    left === right ||
-    (left !== null &&
-      right !== null &&
-      left.format === right.format &&
-      left.reportPath === right.reportPath &&
-      left.generatedAt === right.generatedAt)
-  );
+async function pollCoverage(
+  repoRoot: string,
+  reportPath: string | undefined,
+  previous: CoverageSummary | null,
+): Promise<CoverageSummary | null> {
+  const result = await invoke<CoverageSummary | null | 'unchanged'>(IPC.GetCoverageSummary, {
+    repoRoot,
+    reportPath,
+    knownRevision: previous?.revision,
+  }).catch(() => null);
+  return result === 'unchanged' ? previous : result;
 }
 
 export function coverageFooterLabel(
@@ -255,7 +281,7 @@ export function FileCoverageBadge(props: {
               'flex-shrink': '0',
               padding: '1px 5px',
               'border-radius': '999px',
-              border: `1px solid color-mix(in srgb, ${coverageBadge.color} 30%, transparent)`,
+              border: `1px solid var(--tint-border, color-mix(in srgb, ${coverageBadge.color} 30%, transparent))`,
               background: `color-mix(in srgb, ${coverageBadge.color} 12%, transparent)`,
             }}
           >
@@ -273,7 +299,7 @@ export function FileCoverageBadge(props: {
               'flex-shrink': '0',
               padding: '1px 5px',
               'border-radius': '999px',
-              border: `1px solid color-mix(in srgb, ${coverageColor(coverageSummary.lines.pct)} 30%, transparent)`,
+              border: `1px solid var(--tint-border, color-mix(in srgb, ${coverageColor(coverageSummary.lines.pct)} 30%, transparent))`,
               background: `color-mix(in srgb, ${coverageColor(coverageSummary.lines.pct)} 12%, transparent)`,
             }}
           >
@@ -298,7 +324,7 @@ export function FileCoverageBadge(props: {
             'flex-shrink': '0',
             padding: '1px 5px',
             'border-radius': '999px',
-            border: `1px solid color-mix(in srgb, ${theme.error} 30%, transparent)`,
+            border: `1px solid var(--tint-border, color-mix(in srgb, ${theme.error} 30%, transparent))`,
             background: `color-mix(in srgb, ${theme.error} 10%, transparent)`,
           }}
         >
@@ -673,6 +699,13 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
     if (e.altKey) return;
     const idx = selectedIndex();
 
+    // The keyboard's menu key and Shift+F10 open the selected row's right-click menu.
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      e.preventDefault();
+      rowRefs[idx]?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+      return;
+    }
+
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setSelectedIndex((i) => Math.min(rows.length - 1, i + 1));
@@ -723,9 +756,9 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
   // Falls back to branch-based diff when worktree path doesn't exist.
   // When selectedCommit is a hash, fetches files for that single commit (no polling).
   // When selectedCommit is the uncommitted sentinel, fetches HEAD-to-working-tree changes.
-  // Always runs an initial fetch on mount/input change so non-active tasks have
-  // populated data — CommitNavBar buttons stopPropagation, so navigating there
-  // wouldn't otherwise activate the task and trigger a fetch. Polling at 5s
+  // Runs an initial fetch on mount/input change once shown, so visible non-active
+  // tasks have populated data — CommitNavBar buttons stopPropagation, so navigating
+  // there wouldn't otherwise activate the task and trigger a fetch. Polling at 5s
   // (matching git status) is still gated on isActive to avoid running git
   // pipelines for every off-screen task.
   createEffect(() => {
@@ -747,11 +780,13 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
       setCanOpenFilesInEditor(false);
       return;
     }
+    if (props.hidden) return;
     const path = props.worktreePath;
     const projectRoot = props.projectRoot;
     const branchName = props.branchName;
     const baseBranch = props.baseBranch;
     const selection = props.selectedCommit;
+    void props.headCommit;
     const singleCommitHash = isCommitHashSelection(selection) ? selection : null;
     const uncommittedOnly = isUncommittedSelection(selection);
     const comparisonEnabled = hasCoverageArtifact() || hasBaseCoverageArtifact();
@@ -947,16 +982,14 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
       return;
     }
     if (!props.isActive) return;
+    const reportPath = props.coverageReportPath;
     let cancelled = false;
     let inFlight = false;
     async function refresh() {
       if (inFlight) return;
       inFlight = true;
       try {
-        const taskResult = await invoke<CoverageSummary | null>(IPC.GetCoverageSummary, {
-          repoRoot,
-          reportPath: props.coverageReportPath,
-        }).catch(() => null);
+        const taskResult = await pollCoverage(repoRoot, reportPath, untrack(coverage));
         let baseResult: CoverageSummary | null = null;
         let baseHeadResult: string | null = null;
         let taskHeadResult: string | null = null;
@@ -976,20 +1009,13 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
             : null;
           if (baseWorktree) {
             baseHeadResult = baseWorktree.headCommittedAt;
-            baseResult = await invoke<CoverageSummary | null>(IPC.GetCoverageSummary, {
-              repoRoot: baseWorktree.path,
-              reportPath: props.coverageReportPath,
-            }).catch(() => null);
+            baseResult = await pollCoverage(baseWorktree.path, reportPath, untrack(baseCoverage));
           }
         }
         if (!cancelled) {
           batch(() => {
-            setCoverage((current) =>
-              sameCoverageSummary(current, taskResult) ? current : taskResult,
-            );
-            setBaseCoverage((current) =>
-              sameCoverageSummary(current, baseResult) ? current : baseResult,
-            );
+            setCoverage(taskResult);
+            setBaseCoverage(baseResult);
             setBaseHeadAt(baseHeadResult);
             setTaskHeadAt(taskHeadResult);
             setBaseBranchName(resolvedBaseBranch ?? undefined);
@@ -1014,6 +1040,35 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
   const totalRemoved = createMemo(() => files().reduce((s, f) => s + f.lines_removed, 0));
   createEffect(() => props.onTotalsChange?.({ added: totalAdded(), removed: totalRemoved() }));
 
+  const [menuRow, setMenuRow] = createSignal<FlatTreeRow>();
+  const markdownViewer = createMarkdownViewer(() => props.taskId);
+  const imageViewer = createImageViewer();
+  const rowMenu = createCardMenu({
+    label: () => menuRow()?.node.path ?? '',
+    items: () => {
+      const row = menuRow();
+      if (!row) return [];
+      const file = row.node.file;
+      const onFileClick = props.onFileClick;
+      const onMarkdown = props.onOpenMarkdownClick;
+      return changedFileMenuItems({
+        worktreePath: props.worktreePath,
+        taskId: props.taskId,
+        path: row.node.path,
+        isDir: row.isDir,
+        status: file?.status,
+        onDisk: canOpenFilesInEditor() && !!props.worktreePath,
+        openDiff: file && onFileClick ? () => onFileClick(file) : undefined,
+        openDialog: markdownViewer.show,
+        openInSidePanel: file && onMarkdown ? () => onMarkdown(file) : undefined,
+        openImage: (path) => {
+          const taskId = props.taskId;
+          imageViewer.show(path, taskId ? imageDestinationForTask(taskId) : undefined);
+        },
+      });
+    },
+  });
+
   return (
     <div
       ref={props.ref}
@@ -1032,7 +1087,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
         'user-select': 'none',
       }}
     >
-      <div style={{ flex: '1', overflow: 'auto', padding: '4px 0' }}>
+      <div class="changed-files-scroll" style={{ flex: '1', overflow: 'auto', padding: '4px 0' }}>
         <Index each={visibleRows()}>
           {(row, i) => (
             <div
@@ -1053,7 +1108,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
                   selectedIndex() === i
                     ? theme.bgHover
                     : row().node.file && row().node.path === props.activeFilePath
-                      ? `color-mix(in srgb, ${theme.accent} 16%, transparent)`
+                      ? `var(--control-on-bg, color-mix(in srgb, ${theme.accent} 16%, transparent))`
                       : 'transparent',
               }}
               onClick={() => {
@@ -1064,6 +1119,11 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
                 } else if (r.node.file) {
                   props.onFileClick?.(r.node.file);
                 }
+              }}
+              onContextMenu={(e) => {
+                setSelectedIndex(i);
+                setMenuRow(row());
+                rowMenu.onContextMenu(e);
               }}
             >
               <Show when={showCommitState() && row().node.hasUncommitted}>
@@ -1194,7 +1254,13 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
                       onOpenInEditorClick={props.onOpenInEditorClick}
                     />
                   </Show>
-                  <Show when={!!props.onUnderstandClick && row().node.file?.status !== 'D'}>
+                  <Show
+                    when={
+                      !!props.onUnderstandClick &&
+                      row().node.file?.status !== 'D' &&
+                      !isBinaryPath(row().node.file?.path ?? row().node.path)
+                    }
+                  >
                     <UnderstandFileButton
                       filePath={row().node.file?.path ?? row().node.path}
                       understanding={props.understanding}
@@ -1225,6 +1291,9 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
             </div>
           )}
         </Index>
+        <rowMenu.Menu />
+        {markdownViewer.view()}
+        {imageViewer.view()}
       </div>
       {/* Without totals, a bare "no report" glyph would fill a whole row. */}
       <Show

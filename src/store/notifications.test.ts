@@ -232,6 +232,27 @@ describe('staged notification store logic', () => {
     expect(mockTasks['task-1'].stagedNotification?.userEdited).toBe(false);
   });
 
+  it('drops the held count when an unrelated batch replaces the held draft', () => {
+    setTask('task-1');
+    const stage = (batchId: string, notificationIds: string[]) =>
+      stageHandler({
+        coordinatorTaskId: 'task-1',
+        batchId,
+        notificationIds,
+        text: `notification ${batchId}`,
+        autoFireAt: 1000,
+      });
+    stage('original', ['n1', 'n2']);
+    setStagedNotificationUserEdited('task-1');
+    stage('restaged', ['n1', 'n2', 'n3']);
+    expect(mockTasks['task-1'].stagedNotification?.hiddenCompletionCount).toBe(1);
+
+    stage('unrelated', ['n9']);
+
+    expect(mockTasks['task-1'].stagedNotification?.text).toBe('notification unrelated');
+    expect(mockTasks['task-1'].stagedNotification?.hiddenCompletionCount).toBeUndefined();
+  });
+
   it('clears the staged notification', () => {
     setTask('task-1');
 

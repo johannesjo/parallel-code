@@ -1,9 +1,14 @@
 import type { AgentDef } from '../ipc/types';
 import type { Task } from '../store/types';
-import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
+import {
+  missingSkipArgs,
+  resolveSkipPermissionsArgs,
+  stripPermissionBypassArgs,
+} from '../../electron/shared/skip-permissions';
 import { newSessionArgs, resumeSessionArgs } from '../../electron/shared/session-resume';
 import { isHiddenAgentTaskId } from '../documents/task-id';
 import { stripAnsi } from '../../electron/shared/prompt-detect';
+import { extraFolderArgs } from './extra-folders';
 
 function isCodexCommand(command: string): boolean {
   return command.split('/').pop()?.includes('codex') === true;
@@ -107,29 +112,33 @@ type AgentLaunchTask = Pick<Task, 'skipPermissions' | 'mcpConfigPath' | 'mcpLaun
     Pick<
       Task,
       | 'id'
+      | 'coordinatedBy'
+      | 'extraFolders'
       | 'agentIds'
       | 'codexChatThreadId'
       | 'codexChatHandoff'
       | 'claudeChatSessionId'
-      | 'teleportSessionId'
+      | 'teleport'
     >
   >;
 
-/** `--teleport <id>` for the first fresh launch of a task created from a Claude
- *  web session link. The pane has no PC-assigned session id then (see
- *  initTaskInStore), so a later resume falls back to `--continue`, which in a
- *  fresh worktree is the teleported conversation; a fresh restart mints an id
- *  and starts a new session instead of teleporting twice. */
+/** `--teleport [id]` for the first fresh launch of a task created from a Claude
+ *  web session link, or from the sessions list (no id: the CLI's picker). The
+ *  pane has no PC-assigned session id then (see initTaskInStore), so a later
+ *  resume falls back to `--continue`, which in a fresh worktree is the
+ *  teleported conversation; a fresh restart mints an id and starts a new
+ *  session instead of teleporting twice. */
 function teleportArgs(
   agentDef: AgentDef,
   task: AgentLaunchTask,
   launch: { resumed: boolean; agentId?: string; sessionId?: string },
 ): string[] | null {
-  const id = task.teleportSessionId;
-  if (!id || launch.resumed || launch.sessionId) return null;
+  const teleport = task.teleport;
+  if (!teleport || launch.resumed || launch.sessionId) return null;
   if (launch.agentId !== task.agentIds?.[0]) return null;
   if (agentDef.command.split('/').pop() !== 'claude') return null;
-  return ['--teleport', id, ...agentDef.args];
+  const id = teleport.sessionId ? [teleport.sessionId] : [];
+  return ['--teleport', ...id, ...agentDef.args];
 }
 
 function positionalAgentArgs(
@@ -179,6 +188,22 @@ function positionalAgentArgs(
   return args;
 }
 
+/** The def a task launches with: a sub-task's configured args lose the permission
+ *  bypass flags its coordinator did not propagate. Checked at launch because editing
+ *  a custom agent writes its args back to the defs of existing sub-tasks. Flags the
+ *  user typed into the pane (`extra_args`) stay. */
+function launchDef(agentDef: AgentDef, task: AgentLaunchTask): AgentDef {
+  if (!task.coordinatedBy || task.skipPermissions) return agentDef;
+  const strip = (args: string[]) =>
+    stripPermissionBypassArgs(agentDef.command, args, agentDef.skip_permissions_args);
+  return {
+    ...agentDef,
+    args: strip(agentDef.args),
+    // A def restored from an older profile can lack them.
+    resume_args: strip(agentDef.resume_args ?? []),
+  };
+}
+
 /**
  * Full argument list for a task's agent launch.
  *
@@ -188,12 +213,13 @@ function positionalAgentArgs(
  * only where "latest" is ambiguous: a separate chat or a hidden agent.
  */
 export function buildTaskAgentArgs(
-  agentDef: AgentDef,
+  configuredDef: AgentDef,
   task: AgentLaunchTask,
   resumed: boolean,
   agentId?: string,
   sessionId?: string,
 ): string[] {
+  const agentDef = launchDef(configuredDef, task);
   let args =
     teleportArgs(agentDef, task, { resumed, agentId, sessionId }) ??
     explicitSessionArgs(agentDef, resumed, sessionId) ??
@@ -215,14 +241,22 @@ export function buildTaskAgentArgs(
         : []),
     ];
   }
+  const paneFlags = agentDef.extra_args ?? [];
+  // A model typed for the pane wins. Claude takes the last one; Codex refuses to start with two.
+  if (isCodexCommand(agentDef.command) && modelInArgs(paneFlags)) {
+    args = args.filter((_, index) => !isModelArg(args, index));
+  }
+  const ownArgs = [...args, ...paneFlags];
   return [
-    ...args,
-    ...(agentDef.extra_args ?? []),
+    ...ownArgs,
+    ...extraFolderArgs(agentDef.command, task.extraFolders),
     // Resolved, not read straight off the def: a def restored from an older
     // profile or synthesised from a bare command carries no skip args, and
     // reading the field directly downgrades an explicit opt-in to a launch
     // that prompts on every tool call.
-    ...(task.skipPermissions ? resolveSkipPermissionsArgs(agentDef) : []),
+    ...(task.skipPermissions
+      ? missingSkipArgs(agentDef.command, ownArgs, resolveSkipPermissionsArgs(agentDef))
+      : []),
     ...(task.mcpLaunchArgs ?? legacyMcpConfigArgs(agentDef.command, task.mcpConfigPath)),
   ];
 }
@@ -252,6 +286,12 @@ export function isEffortArg(args: readonly string[], index: number): boolean {
     (isConfig(arg) && isEffortKey(args[index + 1])) ||
     (isConfig(prev) && isEffortKey(arg))
   );
+}
+
+/** Claude Code and Codex take a model and reasoning level; other agents keep their own args. */
+export function modelProvider(agent: AgentDef): 'claude' | 'codex' | undefined {
+  const name = agent.command.split('/').pop();
+  return name === 'claude' || name === 'codex' ? name : undefined;
 }
 
 /** The model a launch's own args set, if any; the last flag wins, as in the CLIs. */

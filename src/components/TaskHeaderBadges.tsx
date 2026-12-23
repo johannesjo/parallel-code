@@ -1,4 +1,4 @@
-import { Show } from 'solid-js';
+import { Show, type JSX } from 'solid-js';
 import {
   store,
   getTaskDotStatus,
@@ -13,9 +13,12 @@ import { getTaskDockerBadgeLabel } from '../lib/docker';
 import type { Task } from '../store/types';
 import {
   getTaskSnoozedUntil,
+  getTaskSnoozedUntilTaskId,
   isTaskBackgrounded,
   isTaskSnoozedUntilCi,
 } from '../store/background-tasks';
+import { waitedTaskName } from '../store/snooze-until-task';
+import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 
 const tinted = (color: string) => ({ ...badgeStyle(color), ...rowChipBox });
 const neutral = { ...neutralBadgeStyle, ...rowChipBox };
@@ -54,19 +57,25 @@ function landingBadge(task: Task) {
 
 /**
  * Items that need attention: open check flags, review, failed landings. They
- * lead the branch row so a narrow column cuts them last.
+ * follow the branch row's free space (see `TaskBranchInfoBar`'s `attention`).
  */
 export function TaskAttentionBadges(props: {
   task: Task;
   /** Opens Finish, where flags are accepted and checks rerun; absent when the task cannot finish. */
   onFinish?: () => void;
 }) {
-  // Hidden while the agent works: the result is about to change anyway. A busy
-  // shell (dev server, watcher) is not agent work and must not hide a failure.
-  const checkSignal = () => {
+  // Hidden while the agent works: the result is about to change anyway. It keeps
+  // its place, so the branch row does not shift on every turn. A busy shell (dev
+  // server, watcher) is not agent work and must not hide a failure.
+  const signalHidden = () => {
     const attention = getTaskAttentionState(props.task.id);
-    if (attention === 'active' || (!attention && getTaskDotStatus(props.task.id) === 'busy'))
-      return undefined;
+    return attention === 'active' || (!attention && getTaskDotStatus(props.task.id) === 'busy');
+  };
+  const signalBadgeStyle = (signal: CheckSignal): JSX.CSSProperties => ({
+    ...signalStyle(signal),
+    visibility: signalHidden() ? 'hidden' : 'visible',
+  });
+  const checkSignal = () => {
     const git = store.taskGitStatus[props.task.id];
     return taskCheckSignal({
       verificationRun: props.task.verificationRun,
@@ -88,7 +97,7 @@ export function TaskAttentionBadges(props: {
           <Show
             when={props.onFinish}
             fallback={
-              <span style={signalStyle(signal())} title={signal().title}>
+              <span style={signalBadgeStyle(signal())} title={signal().title}>
                 {signal().label}
               </span>
             }
@@ -97,7 +106,7 @@ export function TaskAttentionBadges(props: {
               <button
                 type="button"
                 class="task-check-signal"
-                style={signalStyle(signal())}
+                style={signalBadgeStyle(signal())}
                 title={`${signal().title}\n\nOpen Finish to review.`}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -129,6 +138,7 @@ export function TaskAttentionBadges(props: {
 /** Routine facts about the task. They close the branch row and are the first to be cut. */
 export function TaskRoutineBadges(props: { task: Task }) {
   const snoozedUntil = () => getTaskSnoozedUntil(props.task.id);
+  const waitedTaskId = () => getTaskSnoozedUntilTaskId(props.task.id);
   const neutralLanding = () => {
     const badge = landingBadge(props.task);
     return badge && !badge.color ? badge : null;
@@ -147,13 +157,27 @@ export function TaskRoutineBadges(props: { task: Task }) {
       <Show when={props.task.externalWorktree}>
         <span style={neutral}>Imported</span>
       </Show>
+      <Show when={coordinatorFollows(kanbanAgentTaskId(props.task.projectId), props.task)}>
+        <span
+          style={neutral}
+          title={
+            props.task.createdByTaskId === kanbanAgentTaskId(props.task.projectId)
+              ? 'Project chat started this task and follows up on it'
+              : 'You handed this task to Project chat, which follows up on it'
+          }
+        >
+          Project chat
+        </span>
+      </Show>
       <Show when={isTaskBackgrounded(props.task.id)}>
         <span style={neutral}>
           {isTaskSnoozedUntilCi(props.task.id)
             ? 'Snoozed until CI finishes'
-            : snoozedUntil() === undefined
-              ? 'Snoozed until new activity'
-              : `Snoozed until ${new Date(snoozedUntil() ?? 0).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`}
+            : waitedTaskId()
+              ? `Snoozed until ${waitedTaskName(waitedTaskId() ?? '')} is done`
+              : snoozedUntil() === undefined
+                ? 'Snoozed until new activity'
+                : `Snoozed until ${new Date(snoozedUntil() ?? 0).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`}
         </span>
       </Show>
       <Show when={neutralLanding()}>

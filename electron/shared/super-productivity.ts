@@ -19,6 +19,10 @@ export interface SpTaskDetail extends SpTaskSummary {
   notes: string;
   /** Link to the issue the task was imported from (GitHub, Jira, …), if any. */
   issueUrl?: string;
+  /** What tells a block apart; left out when empty or false. */
+  tagIds?: string[];
+  hasSubTasks?: boolean;
+  hasIssue?: boolean;
 }
 
 export interface SpProject {
@@ -48,12 +52,29 @@ export type SpFailureReason =
   | Exclude<SpConnectionState, 'connected'>
   | 'not_found'
   | 'invalid_request'
+  /** The installed Super Productivity is too old for this request. */
+  | 'unsupported'
   | 'error';
 
 /** Longest title sent to Super Productivity; longer task names are shortened. */
 export const SP_MAX_TITLE_LENGTH = 500;
 /** Most task ids one refresh asks about (one GET each, a few at a time). */
 export const SP_MAX_BATCH_IDS = 50;
+
+/** How long focus must rest on a task before it counts — tabbing through
+ *  tasks must not leave a trail of new Super Productivity tasks. Also the
+ *  default minimum focus time. */
+export const SP_FOCUS_SETTLE_MS = 1_500;
+/** The minimum focus times one can pick: how long a task must have had focus,
+ *  added up across visits, before it is added to Super Productivity. */
+export const SP_MIN_FOCUS_CHOICES_MS: readonly number[] = [
+  SP_FOCUS_SETTLE_MS,
+  30_000,
+  60_000,
+  120_000,
+  300_000,
+  600_000,
+];
 
 /** The title Parallel Code sends for a task name — also what title sync compares. */
 export function toSpTitle(name: string): string {
@@ -206,14 +227,17 @@ export function shouldLeaveSpToday(
  * not for a time of day. A project's group task goes first whatever its day,
  * because Super Productivity lists a tracked subtask in Today as a row of its
  * own unless its parent is there. A task put back after being set aside goes
- * only when nobody planned it otherwise meanwhile (`onlyIfUnplanned`).
+ * only when nobody planned it otherwise meanwhile (`onlyIfUnplanned`), and a
+ * block the user planned stays on a later day they moved it to (`unlessLater`).
  */
 export function shouldPlanSpForToday(
   task: { isDone?: unknown; dueDay?: unknown; dueWithTime?: unknown },
   todayStr: string,
   onlyIfUnplanned = false,
+  unlessLater = false,
 ): boolean {
   if (task.isDone === true || typeof task.dueWithTime === 'number') return false;
+  if (unlessLater && typeof task.dueDay === 'string' && task.dueDay > todayStr) return false;
   if (onlyIfUnplanned) return typeof task.dueDay !== 'string' || task.dueDay === '';
   return task.dueDay !== todayStr;
 }
@@ -232,7 +256,7 @@ export function spTodayStr(status: unknown, now: Date): string {
 
 /** Title of the task a project's tasks are grouped under. */
 export function toSpGroupTitle(projectName: string): string {
-  return toSpTitle(`Parallel Code · ${projectName.trim()}`);
+  return toSpTitle(projectName.trim());
 }
 
 // ---------------------------------------------------------------------------
@@ -250,7 +274,7 @@ export function isValidSpId(value: unknown): value is string {
 /**
  * The only link Parallel Code accepts: `parallelcode://new-task?spTaskId=<id>`.
  * It carries an opaque id and nothing else — the task's content is fetched
- * from Super Productivity, and the link only pre-fills the New Task panel —
+ * from Super Productivity, and the link only pre-fills the New task panel —
  * so a web page that fires it can at most open a form for the user's own task.
  */
 export function parseParallelCodeUrl(url: string): { action: 'new-task'; spTaskId: string } | null {
@@ -274,7 +298,7 @@ export function parseParallelCodeUrl(url: string): { action: 'new-task'; spTaskI
   return isValidSpId(spTaskId) ? { action: 'new-task', spTaskId } : null;
 }
 
-/** The New Task prompt for a task sent from Super Productivity. */
+/** The New task prompt for a task sent from Super Productivity. */
 export function buildPromptFromSpTask(
   task: Pick<SpTaskDetail, 'title' | 'notes' | 'issueUrl'>,
 ): string {

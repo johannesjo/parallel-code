@@ -14,7 +14,7 @@ function mountMenu() {
   }
   document.body.append(menu);
   const close = vi.fn();
-  menu.addEventListener('keydown', (e) => handleMenuKeyDown(e, close));
+  menu.addEventListener('keydown', (e) => handleMenuKeyDown(e, menu, close));
   const press = (key: string) =>
     document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
   return { menu, close, press };
@@ -31,6 +31,17 @@ describe('handleMenuKeyDown', () => {
     press('End');
     expect(document.activeElement?.textContent).toBe('three');
     press('Home');
+    expect(document.activeElement?.textContent).toBe('one');
+  });
+
+  it('starts from the first or last item when focus is on the menu itself', () => {
+    const { menu, press } = mountMenu();
+    menu.tabIndex = -1;
+    menu.focus();
+    press('ArrowUp');
+    expect(document.activeElement?.textContent).toBe('three');
+    menu.focus();
+    press('ArrowDown');
     expect(document.activeElement?.textContent).toBe('one');
   });
 

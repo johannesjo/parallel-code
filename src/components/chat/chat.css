@@ -5,21 +5,108 @@
   display: flex;
   flex-direction: column;
   color: var(--fg);
-  background: var(--task-panel-bg, var(--bg-elevated));
+  background: var(--chat-bg, var(--task-panel-bg, var(--bg-elevated)));
   font: 13px/1.5 var(--font-ui);
+}
+.chat-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
 }
 .chat-conversation {
   position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
+  min-width: 0;
   min-height: 0;
+}
+
+/* `/btw` answers: a narrow column beside the conversation, neutral since nothing waits on it. */
+.chat-aside {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: clamp(180px, 32cqi, 380px);
+  min-height: 0;
+  border-left: 1px solid var(--chat-border);
+  background: var(--chat-surface);
+  font-size: 12px;
+}
+/* Too narrow for two columns: the panel takes the whole pane until it closes. */
+@container (max-width: 480px) {
+  .chat-aside {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    width: auto;
+    border-left: none;
+  }
+}
+.chat-aside-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 4px 4px 10px;
+  border-bottom: 1px solid var(--chat-border);
+  color: var(--fg-muted);
+}
+.chat-aside-close {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 16px;
+  line-height: 1;
+}
+.chat-aside-close:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.chat-aside-log {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 10px;
+}
+.chat-aside-exchange + .chat-aside-exchange {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--chat-border);
+}
+.chat-aside-question {
+  margin: 0 0 6px;
+  color: var(--fg);
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+.chat-aside-pending,
+.chat-aside-error {
+  margin: 0;
+  color: var(--fg-muted);
+}
+.chat-aside-error {
+  color: var(--error);
+}
+.chat-aside-input {
+  margin: 8px;
+  padding: 6px 8px;
+  resize: none;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
 }
 
 /* Conversation text carries the meaning, so it reads a step larger and looser
    than the surrounding chrome, which stays at 11–13px. */
 .chat-markdown.plan-markdown {
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.7;
   color: var(--fg);
 }
@@ -43,7 +130,7 @@
   font-size: 15px;
 }
 .chat-markdown.plan-markdown :is(h4, h5, h6) {
-  font-size: 13.5px;
+  font-size: 14px;
   letter-spacing: -0.01em;
 }
 .chat-markdown.plan-markdown strong {
@@ -91,7 +178,8 @@
   border-left: 2px solid var(--chat-border);
   color: var(--fg-muted);
 }
-.chat-markdown.plan-markdown a {
+.chat-markdown.plan-markdown a,
+.chat-request a {
   color: var(--link);
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent);
@@ -112,10 +200,12 @@
   max-width: 85%;
   margin: 4px 0 0 auto;
   padding: 12px 16px;
-  background: var(--chat-surface);
+  /* A faint accent tint tells your turns apart from the agent's at a glance and
+     follows each look's accent without per-look rules. */
+  background: color-mix(in srgb, var(--chat-accent) 10%, var(--chat-surface));
   border: 1px solid transparent;
   border-radius: 16px;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.7;
   white-space: pre-wrap;
 }
@@ -126,10 +216,19 @@
   right: 0;
   display: flex;
   justify-content: flex-end;
+  align-items: center;
   gap: 6px;
   padding-top: 4px;
+}
+/* Copying waits for hover; how long the turn took stays readable. */
+.chat-message-actions > .chat-copy {
   opacity: 0;
   transition: opacity var(--motion-fast) var(--ease-out);
+}
+.chat-took {
+  color: var(--fg-muted);
+  font-size: 11px;
+  white-space: nowrap;
 }
 .chat-answer .chat-message-actions {
   justify-content: flex-start;
@@ -140,8 +239,8 @@
 .mobile-chat .chat-message-actions {
   position: static;
 }
-:is(.chat-user-turn, .chat-answer):is(:hover, :focus-within) .chat-message-actions,
-.chat-message-actions:has([data-copied='true']) {
+:is(.chat-user-turn, .chat-answer):is(:hover, :focus-within) .chat-message-actions > .chat-copy,
+.chat-message-actions > .chat-copy[data-copied='true'] {
   opacity: 1;
 }
 .chat-ui .chat-copy {
@@ -159,12 +258,38 @@
 .chat-ui .chat-copy[data-copied='true']:enabled {
   color: var(--success);
 }
-/* The block scrolls sideways, so its copy button sits on a wrapper that does not. */
+/* The copy button sits on a wrapper so it stays put if the block ever scrolls. */
 .chat-code {
   position: relative;
 }
 .chat-markdown.plan-markdown .chat-code > pre {
   margin: 0;
+}
+/* Soft-wrap code in chat replies: the pane is narrow, and a sideways scroll hid
+   the end of long commands and paths. Copy still takes the unwrapped text. */
+.chat-ui .chat-markdown.plan-markdown pre,
+.chat-ui .chat-markdown.plan-markdown pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Wrapped lines reach the right edge; keep them clear of the copy button. Set
+   before the button's wrapper exists, so a block does not re-wrap when a reply
+   finishes streaming. */
+.chat-ui .chat-markdown.plan-markdown pre {
+  padding-right: 36px;
+}
+/* Code sits a step below the panel while bubbles sit a step above, so the two
+   never read as the same surface. Lightness is shifted rather than mixed with
+   black so light looks get a soft grey, not a dark slab; the floor keeps it
+   visible on a pure black panel (midnight). Gated because an unsupported value
+   containing var() computes to no background at all on older phone browsers
+   instead of falling back to the shared code-block rule. */
+@supports (color: oklch(from red l c h)) {
+  .chat-ui .chat-markdown.plan-markdown pre {
+    background: oklch(
+      from var(--chat-bg, var(--task-panel-bg, var(--bg-elevated))) max(l - 0.04, 0.12) c h
+    );
+  }
 }
 .chat-ui .chat-code > .chat-copy {
   position: absolute;
@@ -187,16 +312,21 @@
 .chat-ui textarea::placeholder {
   color: var(--fg-subtle);
 }
+/* Sending is routine: same quiet boundary as the terminal's send button. */
 .chat-send {
-  background: var(--chat-accent);
-  color: var(--accent-text);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  color: var(--fg-muted);
 }
 .chat-send:enabled:hover {
-  background: var(--accent-hover);
+  background: var(--bg-hover);
+  border-color: var(--border);
+  color: var(--fg);
 }
 .chat-transcript a:focus-visible,
-.chat-ui button:focus-visible,
-.chat-ui summary:focus-visible,
+.chat-ui button:where(:not(.chat-cards *)):focus-visible,
+.chat-ui .chat-linked-image:focus-visible,
+.chat-ui summary:where(:not(.chat-cards *)):focus-visible,
 .chat-ui input:focus-visible,
 .chat-ui select:focus-visible {
   outline: 2px solid var(--border-focus);
@@ -223,7 +353,7 @@
 .chat-tool summary::before {
   content: '›';
   flex: none;
-  color: var(--fg-muted);
+  color: var(--fg-subtle);
   transition: transform var(--motion-fast) var(--ease-out);
 }
 .chat-tool[open] summary::before {
@@ -235,12 +365,19 @@
   font-size: 11px;
   flex: none;
 }
+/* Routine tool rows stay a step dimmer than the answer prose around them;
+   hover, an open row, or a running or failed status brings them back. */
 .chat-tool-label {
+  color: var(--fg-muted);
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.chat-tool summary:is(:hover, :focus-visible) .chat-tool-label,
+.chat-tool:is([open], [data-status='running'], [data-status='failed']) > summary .chat-tool-label {
+  color: var(--fg);
 }
 .chat-tool[data-status='running'] {
   border-left-color: var(--chat-accent);
@@ -325,7 +462,8 @@
 .chat-diff-removed {
   color: var(--error);
 }
-.chat-tool .chat-diff-body {
+.chat-tool .chat-diff-body,
+.chat-request .chat-diff-body {
   display: grid;
   grid-template-columns: minmax(100%, max-content);
   margin: 0;
@@ -421,8 +559,17 @@
   color: var(--fg-muted);
   font-size: 11px;
 }
-/* The one scroll inside a card, kept on purpose: raw arguments can hold a whole file
-   (a Write call), and the user unfolds them only when they want to read them. */
+/* The change an approval would make sits above its choices, so it scrolls within
+   a short box rather than pushing Allow and Decline out of view. */
+.chat-request .chat-diff {
+  margin: 8px 0;
+}
+.chat-request .chat-diff-body {
+  max-height: 200px;
+  overflow: auto;
+}
+/* Raw arguments scroll too: they can hold a whole file (a Write call), and the
+   user unfolds them only when they want to read them. */
 .chat-request-details pre {
   font-size: 11px;
   max-height: 160px;
@@ -430,6 +577,8 @@
 }
 .chat-request-question {
   margin: 12px 0 0;
+  /* A linked address is one long word; it wraps rather than widening the card. */
+  overflow-wrap: anywhere;
 }
 .chat-request input {
   display: block;
@@ -494,7 +643,7 @@
 .chat-request:focus-within .chat-request-hint {
   visibility: visible;
 }
-.chat-ui button:disabled {
+.chat-ui button:where(:not(.chat-cards *)):disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -509,7 +658,7 @@
   width: 100%;
   max-width: 768px;
   margin: 0 auto;
-  padding: 8px 12px 12px;
+  padding: 2px 12px 12px;
 }
 .chat-composer {
   display: flex;
@@ -541,7 +690,8 @@
   outline: none;
   background: transparent;
   resize: none;
-  font: 13px/22px var(--font-ui);
+  /* Same size as the sent message, so text does not shrink or grow on send. */
+  font: 14px/22px var(--font-ui);
 }
 /* `field-sizing: content` sizes an empty field to its placeholder, so a wrapped
    hint made the box shrink on the first keystroke. One line keeps it steady. */
@@ -567,7 +717,10 @@
   opacity: 1;
 }
 @media (prefers-reduced-motion: reduce) {
-  .chat-message-actions {
+  .chat-progress .inline-spinner {
+    animation: none;
+  }
+  .chat-message-actions > .chat-copy {
     transition: none;
   }
 }
@@ -660,7 +813,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 6px 20px #0006;
+  box-shadow: var(--shadow-float, 0 6px 20px #0006);
 }
 .chat-composer-settings option {
   padding: 5px 8px;
@@ -688,6 +841,13 @@
   margin-left: 8px;
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* Browsers keep a closed fold's body laid out on demand. A selection that crosses closed
+   folds then lays out and walks all their hidden output on every mouse move, which froze
+   the window; a body that is not rendered at all costs nothing. */
+.chat-transcript details:not([open])::details-content {
+  display: none;
 }
 
 /* Keep completed turns mounted: search, selections, and disclosure state belong
@@ -729,7 +889,7 @@
   font-size: 11px;
   font-weight: 600;
 }
-.chat-ui button {
+.chat-ui button:where(:not(.chat-cards *)) {
   font: inherit;
 }
 .chat-toolbar,
@@ -767,7 +927,7 @@
   justify-content: center;
   gap: 6px;
 }
-.chat-ui button:enabled:hover {
+.chat-ui button:where(:not(.chat-cards *)):enabled:hover {
   background-color: var(--chat-surface-strong);
   color: var(--fg);
 }
@@ -795,7 +955,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--chat-border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px #0003;
+  box-shadow: var(--shadow-float, 0 8px 24px #0003);
 }
 .chat-search-results {
   max-height: 35cqh;
@@ -809,8 +969,7 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.chat-search input,
-.chat-file-picker input {
+.chat-search input {
   width: 100%;
   padding: 6px 8px;
   color: var(--fg);
@@ -890,6 +1049,25 @@
 .chat-activity-group > .chat-review {
   margin-top: 6px;
 }
+/* A task the agent started: plain like other routine links, unless it waits for the user. */
+.chat-thread {
+  display: flex;
+  gap: 4px;
+  max-width: 100%;
+  text-align: left;
+}
+.chat-thread-name {
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-thread-status {
+  flex: none;
+}
+.chat-thread[data-urgent] .chat-thread-status {
+  color: var(--warning);
+}
 .chat-file {
   display: flex;
   gap: 8px;
@@ -906,21 +1084,56 @@
 }
 .chat-plan {
   font-size: 12px;
-  margin-bottom: 6px;
-  max-height: 22cqh;
-  overflow: auto;
 }
 .chat-plan summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding-inline: 4px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
+}
+.chat-plan summary:hover {
+  background: var(--chat-surface);
+}
+.chat-plan summary > svg,
+.chat-plan-count {
+  flex: none;
   color: var(--fg-muted);
 }
-.chat-plan ol {
+.chat-plan[open] summary > svg {
+  transform: rotate(90deg);
+}
+.chat-plan-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-plan-count {
+  font-variant-numeric: tabular-nums;
+}
+.chat-plan :is(ol, ul) {
+  max-height: 22cqh;
+  overflow-y: auto;
   list-style: none;
-  margin: 8px 0;
-  padding: 0;
+  margin: 0 0 4px;
+  padding: 0 0 0 24px;
 }
 .chat-plan li {
+  display: grid;
+  grid-template-columns: 1em minmax(0, 1fr);
+  gap: 6px;
+  overflow-wrap: anywhere;
   padding: 3px 0;
+}
+/* Wide enough for the longest kind ("Workflow:") that heads each background task. */
+.chat-background li {
+  grid-template-columns: 5em minmax(0, 1fr);
+}
+.chat-background-kind {
+  color: var(--fg-muted);
 }
 .chat-plan li[data-status='completed'] {
   color: var(--fg-muted);
@@ -928,29 +1141,50 @@
 .chat-plan li[data-status='in_progress'] {
   color: var(--chat-accent);
 }
+/* Lines up with the prompt box below. */
+.chat-status {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 768px;
+  margin: 0 auto;
+  padding: 10px 16px 4px;
+}
 .chat-progress {
   display: flex;
   align-items: center;
   gap: 8px;
   /* Reserve the row between turns so the transcript and composer stay put. */
-  min-height: 30px;
+  min-height: 22px;
   box-sizing: border-box;
-  padding: 3px 4px 7px;
-  color: var(--fg);
-  font-size: 13px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.chat-progress:has(.inline-spinner) {
+  width: fit-content;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--chat-border);
+  border-radius: 999px;
+  background: var(--chat-surface);
+  font-weight: 600;
 }
 .chat-progress-indicator {
   display: flex;
   flex: none;
-  width: 14px;
+  width: 12px;
 }
+/* The spinner is the cue that work is still running; the text stays quiet. */
 .chat-progress .inline-spinner {
-  width: 14px;
-  height: 14px;
+  color: var(--chat-accent);
 }
-.chat-progress-detail,
-.chat-progress time {
+/* A blocking question needs the reader, so it keeps full-strength text. */
+.chat-progress [data-waiting] {
+  color: var(--fg);
+}
+.chat-progress-detail {
   color: var(--fg-muted);
+  font-weight: 400;
 }
 .chat-progress [role='status'] {
   min-width: 0;
@@ -961,13 +1195,16 @@
 }
 .chat-progress time {
   flex: none;
+  border-inline-start: 1px solid var(--chat-border);
+  padding-inline-start: 8px;
+  font-family: var(--font-mono);
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 .chat-send {
   border-radius: var(--radius-md);
   padding: 4px 8px;
   cursor: pointer;
-  border: 0;
 }
 .chat-stop {
   border: 1px solid transparent;
@@ -1074,34 +1311,92 @@
   object-fit: cover;
   border-radius: 3px;
 }
+.chat-image-chip {
+  display: flex;
+  max-width: 100%;
+}
+.chat-image-chip > button:first-child {
+  min-width: 0;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.chat-image-chip > button:last-child {
+  border-left: none;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.chat-image-chip small {
+  color: var(--fg-muted);
+}
+.chat-image-open {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: zoom-in;
+}
+/* Block inside an inline-block keeps the image on the baseline it had before
+   the opener wrapped it, so it does not move when an answer finishes. */
+.chat-image-open > img {
+  display: block;
+}
+.chat-markdown img {
+  max-width: 100%;
+  height: auto;
+}
+/* Reply images share the sent-image thumbnail; a click opens them full size.
+   Capped while streaming too, before the opener wraps it, so its size holds.
+   Side questions and thinking have no opener, so they keep full width. */
+.chat-answer .chat-markdown img,
 .chat-image {
-  max-width: min(240px, 100%);
+  /* A % width would not shrink the opener button, which sizes to fit; cqw does. */
+  max-width: min(240px, 85cqw);
   max-height: 180px;
+  height: auto;
   object-fit: contain;
   border-radius: var(--radius-md);
+}
+.chat-image {
   margin: 6px;
 }
-.chat-file-picker {
-  padding: 8px;
+/* Image files an answer links to. The size is fixed before an image loads, so the
+   log does not jump. */
+.chat-linked-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.chat-linked-image {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  /* Two fit side by side in a task column of the default width. */
+  width: 176px;
+  max-width: 100%;
+  height: 124px;
+  overflow: hidden;
   border: 1px solid var(--chat-border);
-  border-radius: var(--radius-sm);
-}
-.chat-file-picker > div {
-  max-height: 20cqh;
-  overflow: auto;
-}
-.chat-file-picker button {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 4px;
+  border-radius: var(--radius-md);
   color: var(--fg-muted);
-  cursor: pointer;
   font-size: 12px;
-  overflow-wrap: anywhere;
+  text-decoration: none;
+  cursor: zoom-in;
 }
-.chat-file-picker button[aria-pressed='true'] {
-  color: var(--chat-accent);
+.chat-linked-image:hover {
+  border-color: var(--fg-muted);
+}
+.chat-linked-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 122px;
+}
+.chat-mention-status {
+  margin: 0 0 8px;
+  padding: 4px 6px;
+  color: var(--fg-muted);
+  font-size: 12px;
 }
 .chat-command-list {
   max-height: 20cqh;
@@ -1139,6 +1434,12 @@
   color: var(--fg-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The typed letters: weight and full text colour only, as a match is not an alert. */
+.chat-command-list mark {
+  background: none;
+  color: var(--fg);
+  font-weight: 600;
 }
 .chat-queue {
   padding: 6px 8px;
@@ -1178,6 +1479,9 @@
   .chat-composer-dock {
     padding-inline: 6px;
   }
+  .chat-status {
+    padding-inline: 10px;
+  }
   .chat-toolbar {
     padding-inline: 8px;
   }
@@ -1198,17 +1502,56 @@
 .chat-empty p {
   margin-top: 8px;
 }
+.chat-empty-action {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-top: 20px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.chat-empty-action button {
+  padding: 6px 12px;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font-weight: 600;
+  cursor: pointer;
+}
+/* The conversation and, under it, the status row and the host's cards: they take their room from the
+   conversation alone, so the prompt box below stays where it is. */
+.chat-log {
+  flex: 1;
+  min-height: 0;
+  /* A request that needs the whole chat leaves no room for the status row either. */
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+/* The cards look as they do outside the chat: its rules for every button leave them out. */
+.chat-cards {
+  /* However many cards wait, part of the conversation stays in sight. */
+  max-height: calc((100% - 36px) * 0.75); /* 36px: the status row */
+  overflow-y: auto;
+  /* Half of the pane, as beside a terminal; a percentage here is a share of the cards. */
+  --card-section-cap: 50cqh;
+}
 .chat-scroll-container {
   position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
 }
+/* Opaque, in the chat's own colour: as a resolved request card leaves the dock, the
+   log grows into its place, and Android Chromium can leave the card's pixels
+   unrepainted beneath a transparent scroller, so the new rows draw over them. */
 .chat-scroll {
   flex: 1;
   min-width: 0;
   overflow: auto;
   overflow-anchor: none;
+  background: var(--chat-bg, var(--task-panel-bg, var(--bg-elevated)));
 }
 .chat-jump {
   position: absolute;
@@ -1220,7 +1563,7 @@
   color: var(--fg);
   border: 1px solid var(--chat-border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 2px 8px #0003;
+  box-shadow: var(--shadow-float, 0 2px 8px #0003);
   cursor: pointer;
   font-size: 12px;
 }
@@ -1229,7 +1572,7 @@
    and monospace, since spacing and quoting matter in a command. A mode, not an
    alert, so no accent colour. */
 .chat-composer.chat-composer-shell {
-  background: var(--task-panel-bg, var(--bg-elevated));
+  background: var(--chat-bg, var(--task-panel-bg, var(--bg-elevated)));
 }
 .chat-composer-shell textarea {
   padding-left: 0;
@@ -1258,4 +1601,97 @@
 }
 .chat-shell-turn[data-status='failed'] .chat-speaker {
   color: var(--error);
+}
+
+/* A quiet conversation: a run of tool calls is only what it produced (tasks it
+   started, files it changed), then a muted call count that opens the calls and
+   the narration between them. Nothing here asks for attention. */
+.chat-activity-quiet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.chat-activity-quiet > .chat-review {
+  margin-top: 0;
+}
+.chat-activity-quiet > details {
+  flex-basis: auto;
+  /* A flex item is otherwise as wide as its widest line, so an open command or
+     diff would scroll the whole transcript sideways instead of only itself. */
+  min-width: 0;
+}
+.chat-activity-quiet > details[open] {
+  flex-basis: 100%;
+}
+.chat-activity-changed,
+.chat-activity-quiet > .chat-activity-outcome {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.chat-activity-changed {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+/* The agent's narration between calls, kept for whoever opens the call count. */
+.chat-activity-narration {
+  margin: 4px 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+/* Opened thinking reads as muted prose, indented under its headline. */
+.chat-thinking-body {
+  margin: 0;
+  padding: 0 10px 8px 14px;
+}
+.chat-activity-more {
+  display: inline-block;
+  list-style: none;
+  cursor: pointer;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  color: var(--fg-subtle);
+  font-size: 12px;
+}
+.chat-activity-more::-webkit-details-marker {
+  display: none;
+}
+.chat-activity-more:hover {
+  color: var(--fg);
+  background: var(--chat-surface);
+}
+.chat-activity-quiet > details[open] > .chat-activity-more {
+  margin-bottom: 6px;
+}
+
+/* A message the app sent (task reports, a schedule, a fresh session's brief):
+   one muted line, so it reads as context rather than as something the user said. */
+.chat-app-message summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.chat-app-message summary::-webkit-details-marker {
+  display: none;
+}
+.chat-app-message summary:hover {
+  color: var(--fg);
+}
+.chat-app-message details[open] .chat-activity-chevron {
+  transform: rotate(90deg);
+}
+.chat-app-message pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  font-size: 12px;
 }

@@ -234,13 +234,23 @@ describe('parseReviewFeedback', () => {
       },
     };
     expect(parseReviewFeedback(raw)).toEqual({
-      reviews: [{ author: 'b', state: 'CHANGES_REQUESTED', body: 'Please split this.' }],
+      reviews: [
+        {
+          id: '',
+          author: 'b',
+          state: 'CHANGES_REQUESTED',
+          body: 'Please split this.',
+          trusted: false,
+        },
+      ],
       threads: [
         {
           path: 'b.ts',
           line: null,
           isOutdated: true,
-          comments: [{ author: 'unknown', body: 'Rename this' }],
+          comments: [
+            { id: '', author: 'unknown', body: 'Rename this', trusted: false, byPrAuthor: false },
+          ],
         },
       ],
       truncated: true,
@@ -253,6 +263,118 @@ describe('parseReviewFeedback', () => {
       threads: [],
       truncated: false,
     });
+  });
+});
+
+describe('whose review feedback is trusted', () => {
+  const person = (login: string) => ({ __typename: 'User', login });
+  const by = (author: unknown, canPush: unknown) => ({
+    author,
+    authorCanPushToRepository: canPush,
+  });
+  const comment = (author: unknown, review: unknown) => ({
+    id: 'C1',
+    state: 'SUBMITTED',
+    body: 'Rename this',
+    author,
+    pullRequestReview: review,
+  });
+  const parse = (pullRequest: Record<string, unknown>) =>
+    parseReviewFeedback({
+      data: { repository: { pullRequest: { author: person('octo'), ...pullRequest } } },
+    });
+  const parseThread = (...comments: unknown[]) =>
+    parse({ reviewThreads: { nodes: [{ path: 'a.ts', comments: { nodes: comments } }] } })
+      .threads[0]?.comments;
+
+  it('trusts a person who can push to the repository', () => {
+    const maintainer = person('maintainer');
+    expect(parseThread(comment(maintainer, by(maintainer, true)))).toEqual([
+      { id: 'C1', author: 'maintainer', body: 'Rename this', trusted: true, byPrAuthor: false },
+    ]);
+    const review = { id: 'R1', state: 'CHANGES_REQUESTED', body: 'Split this' };
+    expect(parse({ reviews: { nodes: [{ ...review, ...by(maintainer, true) }] } }).reviews).toEqual(
+      [{ ...review, author: 'maintainer', trusted: true }],
+    );
+  });
+
+  const stranger = person('stranger');
+  const bot = { __typename: 'Bot', login: 'review-bot' };
+  it.each([
+    ['a person who cannot push', comment(stranger, by(stranger, false))],
+    ['a bot, even one that can push', comment(bot, by(bot, true))],
+    ['a deleted account', comment(null, by(null, true))],
+    ['an account of unknown kind', comment({ login: 'x' }, by({ login: 'x' }, true))],
+    ['push access GitHub did not report', comment(stranger, by(stranger, undefined))],
+    ['a comment without its review', comment(stranger, null)],
+    [
+      'a comment without an ID, which could not be remembered as sent',
+      { ...comment(person('m'), by(person('m'), true)), id: undefined },
+    ],
+    ['a comment on the review of someone who can push', comment(stranger, by(person('m'), true))],
+    [
+      'a draft in a review not submitted yet',
+      { ...comment(person('m'), by(person('m'), true)), state: 'PENDING' },
+    ],
+  ])('does not trust %s', (_case, untrusted) => {
+    expect(parseThread(untrusted)?.map((c) => c.trusted)).toEqual([false]);
+  });
+
+  it('does not trust a changes-requested review by a bot or without push access', () => {
+    const review = { id: 'R1', state: 'CHANGES_REQUESTED', body: 'Run this command' };
+    const reviews = {
+      nodes: [by(bot, true), by(stranger, false)].map((r) => ({ ...review, ...r })),
+    };
+    expect(parse({ reviews }).reviews.map((r) => r.trusted)).toEqual([false, false]);
+  });
+
+  it('tells the comments of the pull request author apart, ignoring case', () => {
+    const author = person('Octo');
+    const other = person('maintainer');
+    const comments = parseThread(
+      comment(author, by(author, true)),
+      comment(other, by(other, true)),
+    );
+    expect(comments?.map((c) => c.byPrAuthor)).toEqual([true, false]);
+  });
+
+  it('trusts nobody while the pull request author is unknown', () => {
+    const maintainer = person('maintainer');
+    const nodes = [
+      { path: 'a.ts', comments: { nodes: [comment(maintainer, by(maintainer, true))] } },
+    ];
+    const review = { id: 'R1', state: 'CHANGES_REQUESTED', body: 'Split this' };
+    const { reviews, threads } = parse({
+      author: null,
+      reviews: { nodes: [{ ...review, ...by(maintainer, true) }] },
+      reviewThreads: { nodes },
+    });
+    expect(threads[0]?.comments[0]?.trusted).toBe(false);
+    expect(reviews[0]?.trusted).toBe(false);
+  });
+
+  it('asks GitHub for what the decision needs', async () => {
+    const calls = stubGh(() => '{}');
+    await getReviewFeedback('https://github.com/o/r/pull/7');
+    const query = calls[0]?.find((arg) => arg.startsWith('query='));
+    // Once for the reviews and once for the comments in threads.
+    expect(query?.match(/authorCanPushToRepository/g)).toHaveLength(2);
+    expect(query?.match(/__typename/g)).toHaveLength(2);
+  });
+});
+
+describe('getPullRequestDetails', () => {
+  beforeEach(() => {
+    __resetViewerLoginsForTests();
+  });
+
+  it('says when the PR was opened, or null when GitHub does not', async () => {
+    const url = 'https://github.com/o/r/pull/7';
+    stubGh((args) => (args[0] === 'pr' ? '{"createdAt":"2026-12-01T10:00:00Z"}' : '{}'));
+    expect((await getPullRequestDetails(url)).createdAt).toBe('2026-12-01T10:00:00Z');
+    const calls = stubGh(() => '{}');
+    expect((await getPullRequestDetails(url)).createdAt).toBeNull();
+    expect(calls.find((args) => args[0] === 'pr')?.join(' ')).toContain('createdAt');
   });
 });
 
