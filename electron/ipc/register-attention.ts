@@ -6,16 +6,22 @@ import { assertInt, assertString } from './validate.js';
 
 const MAX_LINES = 12;
 const MAX_LINE_CHARS = 2000;
+/** A choice's detail is many rows joined, up to a screen of them. */
+const MAX_DETAIL_CHARS = 20_000;
 
 function screenOf(agentId: string, parsedSoFar = false): () => string | null {
   return () => getAgentPromptSnapshot(agentId, { parsedSoFar })?.text ?? null;
 }
 
-function assertLines(value: unknown, name: string): asserts value is string[] {
+function assertLines(
+  value: unknown,
+  name: string,
+  maxChars = MAX_LINE_CHARS,
+): asserts value is string[] {
   if (
     !Array.isArray(value) ||
     value.length > MAX_LINES ||
-    !value.every((line) => typeof line === 'string' && line.length <= MAX_LINE_CHARS)
+    !value.every((line) => typeof line === 'string' && line.length <= maxChars)
   )
     throw new Error(`${name} must be a short list of strings`);
 }
@@ -51,6 +57,7 @@ export function registerAttentionHandlers(
     assertInt(args.n, 'n');
     assertLines(args.body, 'body');
     assertLines(args.labels, 'labels');
+    assertLines(args.details, 'details', MAX_DETAIL_CHARS);
     // A peer prompt mid-paste or a coordinator write would take the key as text.
     if (getAgentInputBlocker(args.agentId) === 'busy' || isAutomationWriteInFlight(args.taskId))
       return false;
@@ -59,7 +66,7 @@ export function registerAttentionHandlers(
       screen: screenOf(args.agentId),
       write: (data) => writeToAgent(args.agentId, data),
       n: args.n,
-      seen: { body: args.body, labels: args.labels },
+      seen: { body: args.body, labels: args.labels, details: args.details },
     });
   });
   ipcMain.handle(IPC.SetAttentionBadge, (_e, args) => {

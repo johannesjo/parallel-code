@@ -517,4 +517,45 @@ describe('samePromptMenu', () => {
     expect(samePromptMenu(a, seenPromptMenu(codex))).toBe(false);
     expect(samePromptMenu(a, seenPromptMenu(otherCommand))).toBe(false);
   });
+
+  /** Two reads of a dialog, the second with `to` in place of `from`. */
+  const sameAfter = (dialog: string, from: string, to: string) => {
+    const seen = parsePromptMenu(dialog);
+    const now = parsePromptMenu(dialog.replace(from, to));
+    if (!seen || !now || !dialog.includes(from)) throw new Error('fixtures must parse');
+    return samePromptMenu(now, seenPromptMenu(seen));
+  };
+  const LASTING = [
+    '─'.repeat(60),
+    ' Do you want to proceed?',
+    ' ❯ 1. Yes',
+    "   2. Yes, and don't ask again for npm test commands in",
+    '      /home/me/shop',
+    '   3. No',
+  ].join('\n');
+
+  it("tells dialogs apart that differ only in one option's detail", () => {
+    expect(sameAfter(LASTING, '/home/me/shop', '/home/me')).toBe(false);
+    expect(sameAfter(LASTING, '      /home/me/shop\n', '')).toBe(false);
+    // The same text below another option permits something else.
+    const moved = LASTING.replace('      /home/me/shop\n', '') + '\n      /home/me/shop';
+    expect(sameAfter(LASTING, LASTING, moved)).toBe(false);
+  });
+
+  it('takes a detail that a resize only wrapped anew for the same', () => {
+    const question = [
+      '─'.repeat(40),
+      ' Which cache?',
+      ' ❯ 1. Redis',
+      '      Shared between servers, kept in /var/lib/redis',
+      '   2. Type something.',
+      '─'.repeat(40),
+      '   3. Chat about this',
+    ].join('\n');
+    expect(sameAfter(question, 'between servers', 'between\n      servers')).toBe(true);
+    // A word longer than the row is broken inside.
+    expect(sameAfter(question, '/var/lib/redis', '/var/li\n      b/redis')).toBe(true);
+    // The rule between two options is as wide as the terminal.
+    expect(sameAfter(question, '─\n   3.', '─────\n   3.')).toBe(true);
+  });
 });

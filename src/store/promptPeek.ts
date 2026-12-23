@@ -2,7 +2,6 @@ import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
 import {
   ESC,
-  samePromptMenu,
   seenPromptMenu,
   type AgentPromptPeek,
   type PromptMenu,
@@ -95,12 +94,12 @@ export async function pickPromptOption(
   return sent;
 }
 
-async function waitForDialogToLeave(agentId: string, menu: PromptMenu): Promise<boolean> {
+/** Whether the screen is free of dialogs in time: another one would take the reply's Enter as a pick. */
+async function waitForDialogToLeave(agentId: string): Promise<boolean> {
   const deadline = Date.now() + LEAVE_TIMEOUT_MS;
   while (Date.now() < deadline) {
     await sleep(LEAVE_POLL_MS);
-    const now = (await fetchPromptPeek(agentId))?.menu;
-    if (!now || !samePromptMenu(now, seenPromptMenu(menu))) return true;
+    if (!(await fetchPromptPeek(agentId))?.menu) return true;
   }
   return false;
 }
@@ -127,8 +126,8 @@ export async function replyToPrompt(opts: {
       throw new Error('The question changed. Look again before replying.');
     // Escape closes the dialog; until it has, typed digits would pick its options.
     if (typed.key === ESC) {
-      if (!(await waitForDialogToLeave(target.agentId, menu)))
-        throw new Error('The agent did not close its dialog. Open the task to reply.');
+      if (!(await waitForDialogToLeave(target.agentId)))
+        throw new Error('The agent still shows a dialog. Open the task to reply.');
     } else await sleep(TYPED_FIELD_DELAY_MS);
   }
   await sendPrompt(target.taskId, target.agentId, opts.text);

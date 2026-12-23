@@ -21,7 +21,7 @@ export function peekAgentPrompt(screen: ScreenReader): AgentPromptPeek | null {
 
 /**
  * Picks option `n` only when the screen still shows the dialog the user saw,
- * the same question and choices. Otherwise the key could land in the agent's
+ * the same question and choices, details included. Otherwise the key could land in the agent's
  * input box, or answer a dialog the user never read. Returns whether it was sent.
  */
 export function answerAgentPrompt(opts: {
