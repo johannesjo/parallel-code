@@ -4072,7 +4072,8 @@ html:is(
 .app-notice {
   position: fixed;
   inset: auto 24px 24px;
-  z-index: var(--z-overlay);
+  /* Over the image viewer too, or a failure in it would pass unseen. */
+  z-index: calc(var(--z-top) + 100);
   display: flex;
   gap: 8px;
   box-sizing: border-box;
@@ -5589,7 +5590,7 @@ html[data-look='islands-light'] .window-title-icon {
   position: fixed;
   bottom: 24px;
   left: 50%;
-  z-index: calc(var(--z-overlay) + 100);
+  z-index: calc(var(--z-top) + 200);
   display: flex;
   flex-direction: column;
   gap: 8px;
