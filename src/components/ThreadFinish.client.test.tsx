@@ -6,8 +6,15 @@ import { setFinishRuntime } from '../store/finish-request-state';
 import type { Project, Task } from '../store/types';
 import { ProjectThreads } from './ProjectThreads';
 
-const mocks = vi.hoisted(() => ({ mergeFinishRequest: vi.fn(), openThread: vi.fn() }));
-vi.mock('./finish-request-merge', () => ({ mergeFinishRequest: mocks.mergeFinishRequest }));
+const mocks = vi.hoisted(() => ({
+  mergeFinishRequest: vi.fn(),
+  cancelFinishMerge: vi.fn(),
+  openThread: vi.fn(),
+}));
+vi.mock('./finish-request-merge', () => ({
+  mergeFinishRequest: mocks.mergeFinishRequest,
+  cancelFinishMerge: mocks.cancelFinishMerge,
+}));
 vi.mock('../store/agent-threads', async (original) => ({
   ...(await original<typeof import('../store/agent-threads')>()),
   openThread: mocks.openThread,
@@ -138,6 +145,20 @@ it('says on the row why a merge stopped', async () => {
   expect(row('Retry')?.querySelector('[role="alert"]')?.textContent).toContain(
     'The pre-commit hook rejected it.',
   );
+});
+
+it('stops a merge that runs from its row, until it has landed', async () => {
+  const git = { has_committed_changes: true, refreshedAt: Date.now() };
+  setStore('taskGitStatus', 'Retry', git as never);
+  setFinishRuntime('Retry', { merging: true });
+  await settle();
+  expect(steps('Retry')).toEqual(['Merging…: Retry', 'Cancel: Retry']);
+  press(row('Retry')?.querySelector('.thread-finish-cancel'));
+  expect(mocks.cancelFinishMerge.mock.calls).toEqual([['Retry']]);
+  // Its worktree is being removed.
+  setStore('tasks', 'Retry', { finishRequest: undefined, closingStatus: 'closing' });
+  await settle();
+  expect(steps('Retry')).toEqual([]);
 });
 
 it('offers no merge while the agent works or a question is open', async () => {

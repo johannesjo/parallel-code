@@ -167,7 +167,8 @@ without opening one task after another.
 - **Ready for review** has the task's own finish step: **Merge**, **Merge when
   ready** while checks run, or **Open Finish** when something needs your
   decision. A finished task that left only uncommitted changes has it too, under
-  **Idle**. A merge that stops says why on the row. Only you merge.
+  **Idle**. A merge that stops says why on the row, and **Cancel** stops one that
+  runs on your computer. Only you merge.
 - Working and idle tasks take one line. Checks show only when they failed.
 - **New** marks what changed while you were away from Project chat; point at it
   to read what. It stays until you open the task or the task moves on while you

@@ -6,6 +6,7 @@ import { Show } from 'solid-js';
 import { hasFinished } from '../store/finished-tasks';
 import { isLandedTaskState } from '../store/landing';
 import { isWorking, type ThreadUpdate } from '../store/project-catch-up';
+import { CANCEL_MERGE_TITLE } from './finish-request-action';
 import { createFinishStep } from './finish-step';
 import { FinishNote } from './FinishRequestCard';
 import { subtaskWaitLabel } from './task-board-lanes';
@@ -13,7 +14,8 @@ import { subtaskWaitLabel } from './task-board-lanes';
 /** Whether landing the task is up to the user now, rather than to its agent, subtasks or PR. */
 function isFinishable(update: ThreadUpdate, asked: boolean): boolean {
   const { task, group, done } = update;
-  if (done || isLandedTaskState(task.landingState)) return false;
+  // Once its merge has landed, the task closes, which can take a while.
+  if (done || task.closingStatus || isLandedTaskState(task.landingState)) return false;
   // A working agent is still changing what would be merged.
   if (isWorking(update)) return false;
   // A question comes first, unless it only ends the message of finished work.
@@ -53,6 +55,18 @@ export function ThreadFinish(props: { update: ThreadUpdate }) {
                 </Show>
                 {status()}
               </small>
+            </Show>
+            {/* At the end of the line, so nothing moves as it comes and goes. */}
+            <Show when={action.cancellable()}>
+              <button
+                type="button"
+                class="thread-finish-cancel"
+                aria-label={`Cancel: ${props.update.task.name}`}
+                title={CANCEL_MERGE_TITLE}
+                onClick={() => action.cancel()}
+              >
+                Cancel
+              </button>
             </Show>
           </div>
           <FinishNote action={action} />

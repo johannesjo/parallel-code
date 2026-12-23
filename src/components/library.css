@@ -732,6 +732,9 @@
   min-width: 12em;
   color: var(--fg);
 }
+.thread-finish-cancel {
+  margin-left: auto;
+}
 .thread-finish-status {
   min-width: 0;
   overflow: hidden;
