@@ -10,6 +10,7 @@ import {
   store,
 } from '../store/store';
 import type { SpProject } from '../../electron/shared/super-productivity';
+import { errMessage } from '../lib/log';
 import { theme } from '../lib/theme';
 import type { Project } from '../store/types';
 import { ImportWorktreesDialog } from './ImportWorktreesDialog';
@@ -137,7 +138,7 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
       if (syncPolicy) await updateProjectCoordination(projectId, peerConsent);
       props.onClose();
     } catch (error) {
-      setSaveError(String(error));
+      setSaveError(errMessage(error));
     } finally {
       setSaving(false);
     }

@@ -261,9 +261,7 @@ describe('ScrollingDiffView images', () => {
   });
 
   it('says why an image cannot be shown', async () => {
-    vi.mocked(invoke).mockRejectedValue(
-      new Error("Error invoking remote method 'read_image_file': Error: Image too large to view"),
-    );
+    vi.mocked(invoke).mockRejectedValue(new Error('Image too large to view'));
     const host = mount([image('big.png', 'M')], null);
     await flush();
     expect(host.textContent).toContain('Could not show image: Image too large to view');

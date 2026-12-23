@@ -38,10 +38,10 @@ export type BaseSync = 'rebase' | 'merge';
 /** Asked for while the user edits the title, so it stays quiet rather than moving the buttons. */
 export const EMPTY_TITLE_NOTE = 'Add a commit title.';
 
-/** What git or a commit hook said, without Electron's and Node's preambles. */
+/** What git or a commit hook said, without Node's preamble. */
 const gitMessage = (err: unknown) =>
   errMessage(err)
-    .replace(/^Error invoking remote method '[^']+': (?:Error: )?(?:Command failed: .*\n)?/, '')
+    .replace(/^Command failed: .*\n/, '')
     .trim();
 
 /** Git facts and form state behind the merge option of the finish dialog. */

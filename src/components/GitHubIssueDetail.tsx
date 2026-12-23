@@ -11,7 +11,7 @@ import {
 } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
 import type { GitHubIssueActivityPage, GitHubIssueChange } from '../ipc/types';
-import { ipcErrMessage } from '../lib/ipc-error';
+import { errMessage } from '../lib/log';
 import { invoke } from '../lib/ipc';
 import { sameGitHubIssue } from '../lib/github-url';
 import { store } from '../store/core';
@@ -117,15 +117,13 @@ export function GitHubIssueDetail(props: {
       reloadActivity();
       props.onChanged();
     } catch (err) {
-      setError(`Could not update issue: ${ipcErrMessage(err)}`);
+      setError(`Could not update issue: ${errMessage(err)}`);
     } finally {
       setBusy(false);
     }
   }
   function external(url: string) {
-    void invoke(IPC.ShellOpenExternal, { url }).catch((err: unknown) =>
-      setError(ipcErrMessage(err)),
-    );
+    void invoke(IPC.ShellOpenExternal, { url }).catch((err: unknown) => setError(errMessage(err)));
   }
   function refresh() {
     void refetch();
@@ -138,7 +136,7 @@ export function GitHubIssueDetail(props: {
       </Show>
       <Show when={issue.error}>
         <p role="alert" class="github-issues-error">
-          {ipcErrMessage(issue.error)} <GitHubLogInButton message={ipcErrMessage(issue.error)} />{' '}
+          {errMessage(issue.error)} <GitHubLogInButton message={errMessage(issue.error)} />{' '}
           <button onClick={refresh}>Retry</button>
         </p>
       </Show>
@@ -291,8 +289,8 @@ export function GitHubIssueDetail(props: {
             <h3>Activity</h3>
             <Show when={activity.error}>
               <p role="alert" class="github-issues-error">
-                {ipcErrMessage(activity.error)}{' '}
-                <GitHubLogInButton message={ipcErrMessage(activity.error)} />{' '}
+                {errMessage(activity.error)}{' '}
+                <GitHubLogInButton message={errMessage(activity.error)} />{' '}
                 <button onClick={() => setRevision((v) => v + 1)}>Retry activity</button>
               </p>
             </Show>

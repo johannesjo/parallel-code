@@ -55,6 +55,7 @@ When committing, use conventional commit messages, such as `fix(terminal): resto
 - Named channels originate in `electron/ipc/channel-manifest.json`; `electron/ipc/channels.ts` exports the manifest and its type.
 - When adding a named channel, update the manifest and the inline allowlist in `electron/preload.cjs`, plus the handler and frontend call site as needed. The sandboxed preload cannot require the local JSON manifest.
 - Desktop frontend helpers are in `src/lib/ipc.ts`; handlers are registered in `electron/ipc/register.ts` and subsystem registration modules such as `electron/documents/register.ts`.
+- Show a failed call to the user with `errMessage(err)` from `src/lib/log.ts`. `invoke` already drops what Electron puts before the reason; `String(err)` adds "Error: " to it.
 - Dynamic `channel:<uuid>` streams are managed by `Channel<T>` and are separate from manifest entries.
 - Run `npm run test:unit -- electron/preload-allowlist.test.ts` after changing named channels or the preload allowlist.
 

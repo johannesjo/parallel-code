@@ -127,11 +127,7 @@ it('opens the page as a document, with document workspaces on', async () => {
 });
 
 it('says why a page could not be shown', async () => {
-  mocks.invoke.mockRejectedValue(
-    new Error(
-      "Error invoking remote method 'open_html_page': Error: Only HTML files can be viewed",
-    ),
-  );
+  mocks.invoke.mockRejectedValue(new Error('Only HTML files can be viewed'));
   viewHtmlPage('/work/app/recap.html');
   await vi.waitFor(() =>
     expect(document.querySelector('[role="alert"]')?.textContent).toBe(

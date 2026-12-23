@@ -101,11 +101,7 @@ describe('createPrInOneClick', () => {
   });
 
   it("offers to log in to gh in the task's terminals, also when the login expired", async () => {
-    vi.mocked(createPullRequestForTask).mockRejectedValueOnce(
-      new Error(
-        `Error invoking remote method 'create_pull_request': Error: ${GH_LOGGED_OUT_MESSAGE}`,
-      ),
-    );
+    vi.mocked(createPullRequestForTask).mockRejectedValueOnce(new Error(GH_LOGGED_OUT_MESSAGE));
     await createPrInOneClick('t1');
     expect(lastNotice()).toBe(`Could not create the pull request: ${GH_LOGGED_OUT_MESSAGE}`);
     expect(lastNoticeAction()?.label).toBe('Log in');

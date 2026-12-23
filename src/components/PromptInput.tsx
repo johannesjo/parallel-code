@@ -1069,11 +1069,7 @@ export function PromptInput(props: PromptInputProps) {
         return;
       }
       // The text stays in the field for a retry; without a notice the agent just looks like it ignored the prompt.
-      const reason = errMessage(e).replace(
-        /^Error invoking remote method '[^']+': (?:Error: )?/,
-        '',
-      );
-      showNotification(`Couldn't send prompt: ${reason}`, { tone: 'error' });
+      showNotification(`Couldn't send prompt: ${errMessage(e)}`, { tone: 'error' });
     } finally {
       setSending(false);
     }

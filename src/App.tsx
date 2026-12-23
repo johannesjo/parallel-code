@@ -626,7 +626,7 @@ function App() {
           })
           .catch((err) => {
             console.warn(`[MCP] Failed to restore MCP server for coordinator task ${taskId}:`, err);
-            markTaskMcpError(taskId, String(err));
+            markTaskMcpError(taskId, log.errMessage(err));
           }),
       );
     }
@@ -690,7 +690,7 @@ function App() {
           })
           .catch((err) => {
             console.warn(`[MCP] Failed to hydrate coordinated task ${taskId}:`, err);
-            markTaskMcpError(task.id, String(err));
+            markTaskMcpError(task.id, log.errMessage(err));
           }),
       );
     }

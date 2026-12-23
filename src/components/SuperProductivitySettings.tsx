@@ -18,13 +18,6 @@ import {
 } from '../../electron/shared/super-productivity';
 import { CloseIcon, PlugIcon, SyncIcon } from './icons';
 
-/** IPC errors arrive as "Error invoking remote method '…': Error: <message>". */
-function readableError(err: unknown): string {
-  return errMessage(err)
-    .replace(/^Error invoking remote method '[^']*': /, '')
-    .replace(/^Error: /, '');
-}
-
 const STATUS_TEXT: Record<SpConnectionState, string> = {
   not_configured: 'Not connected',
   connected: 'Connected',
@@ -71,7 +64,7 @@ export function SuperProductivitySettings() {
     try {
       await action();
     } catch (err) {
-      setError(readableError(err));
+      setError(errMessage(err));
     } finally {
       setBusy(false);
     }

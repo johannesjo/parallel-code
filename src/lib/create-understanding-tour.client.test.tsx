@@ -924,7 +924,7 @@ describe('createUnderstandingTour', () => {
     ) => {
       if (channel !== IPC.SaveTourFile) return Promise.resolve(undefined);
       if (args?.expected !== undefined && args.expected !== onDisk)
-        return Promise.reject(new Error(`Error invoking remote method: ${TOUR_FILE_CHANGED}`));
+        return Promise.reject(new Error(TOUR_FILE_CHANGED));
       onDisk = args?.content ?? '';
       return Promise.resolve(args?.path);
     }) as typeof invoke);

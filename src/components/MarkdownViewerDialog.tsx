@@ -43,7 +43,7 @@ export function createMarkdownViewer(taskId?: () => string | undefined): Markdow
     }
     invoke<string>(IPC.ReadFileText, { filePath: path })
       .then((text) => showContent(path, text))
-      .catch((err) => showContent(path, `**Error loading file:** ${String(err)}`));
+      .catch((err) => showContent(path, `**Error loading file:** ${errMessage(err)}`));
   }
 
   return {

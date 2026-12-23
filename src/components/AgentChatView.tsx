@@ -249,7 +249,7 @@ export function AgentChatView(props: {
         }
       }
     } catch (error) {
-      if (!disposed) setConnectError(String(error));
+      if (!disposed) setConnectError(errMessage(error));
     } finally {
       setConnecting(undefined);
     }
@@ -338,7 +338,7 @@ export function AgentChatView(props: {
       setStore('tasks', props.task.id, 'chatPermissionMode', mode);
       void saveState();
     } catch (error) {
-      setActionError(String(error));
+      setActionError(errMessage(error));
       throw error;
     }
   }
@@ -440,7 +440,7 @@ export function AgentChatView(props: {
       const opened = () => {
         if (request === fileOpenRequest) setActionError('');
       };
-      const failed = (error: unknown) => setActionError(String(error));
+      const failed = (error: unknown) => setActionError(errMessage(error));
       const relative = relativePath(terminalLinkFilePath(path)).replace(/^\.\//, '');
       const line = terminalLinkLine(path);
       const editorCommand = store.editorCommand.trim();

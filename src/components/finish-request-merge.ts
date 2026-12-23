@@ -25,7 +25,6 @@ import type { Task } from '../store/types';
 import { closeIfMergedClean } from './close-after-pr-merge';
 import { prMergeBlocker } from './pr-actions';
 
-const IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+': (?:Error: )?/;
 // Worded by `mergeFailure` in electron/ipc/git-merge.ts and by `prMergeBlocker`.
 const CONFLICT_ERRORS = /stopped on conflicts|has conflicts with its base branch/;
 
@@ -182,7 +181,7 @@ export async function mergeFinishRequest(
     if (outcome === 'merged') return;
     note = 'GitHub accepted the merge but has not merged it yet.';
   } catch (error) {
-    const message = errMessage(error).replace(IPC_ERROR_PREFIX, '');
+    const message = errMessage(error);
     failed = true;
     conflicts = CONFLICT_ERRORS.test(message);
     target = error instanceof TargetChangesError ? error.target : undefined;

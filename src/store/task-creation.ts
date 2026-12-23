@@ -58,12 +58,8 @@ export async function createTaskInBackground(job: BackgroundTaskCreation): Promi
     const keep = !!(job.draft.prefill.prompt.trim() || job.draft.prefill.name?.trim());
     if (keep) failedDrafts.push(job.draft);
     // The hint goes first: git's output can run past what the toast shows.
-    const reason = errMessage(err).replace(
-      /^Error invoking remote method '[^']+': (?:Error: )?/,
-      '',
-    );
     showNotification(
-      `Could not create "${job.name}"${keep ? ' (open New task to retry)' : ''}: ${reason}`,
+      `Could not create "${job.name}"${keep ? ' (open New task to retry)' : ''}: ${errMessage(err)}`,
       { tone: 'error' },
     );
     return;

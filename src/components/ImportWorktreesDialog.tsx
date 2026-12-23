@@ -12,6 +12,7 @@ import { Dialog } from './Dialog';
 import { DialogFooter } from './DialogFooter';
 import { AgentSelector } from './AgentSelector';
 import { invoke } from '../lib/ipc';
+import { errMessage } from '../lib/log';
 import { IPC } from '../../electron/ipc/channels';
 import { createImportedTask, getProjectPath, loadAgents, store } from '../store/store';
 import { dialogButtonStyle, theme } from '../lib/theme';
@@ -126,7 +127,7 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
       setCandidates(nextCandidates);
       setSelectedPaths(new Set(nextCandidates.map((candidate) => candidate.path)));
     } catch (err) {
-      if (current()) setError(String(err));
+      if (current()) setError(errMessage(err));
     } finally {
       if (current()) setLoading(false);
     }
@@ -200,7 +201,7 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
       }
       props.onClose();
     } catch (err) {
-      setError(String(err));
+      setError(errMessage(err));
     } finally {
       setImporting(false);
     }

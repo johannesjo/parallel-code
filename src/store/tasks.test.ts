@@ -132,7 +132,10 @@ vi.mock('./completion', () => ({
   recordMergedLines: vi.fn(),
   recordTaskMerged: vi.fn(),
 }));
-vi.mock('../lib/log', () => ({ warn: vi.fn() }));
+vi.mock('../lib/log', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/log')>()),
+  warn: vi.fn(),
+}));
 vi.mock('../lib/clean-task-name', () => ({ cleanTaskName: vi.fn() }));
 vi.mock('./sidebar-order', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./sidebar-order')>();

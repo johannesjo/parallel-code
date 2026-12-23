@@ -64,14 +64,6 @@ it('keeps a failure up for ten seconds, or for as long as asked', () => {
   expect(store.notification).toBe('Push failed');
 });
 
-it('leaves out what Electron puts before an error from the main process', () => {
-  const error = new Error("Error invoking remote method 'open_in_editor': Error: No such editor");
-  fail(`Editor failed: ${error.message}`);
-  expect(store.notification).toBe('Editor failed: No such editor');
-  fail(String(error));
-  expect(store.notification).toBe('No such editor');
-});
-
 describe('while someone is on the notice', () => {
   it('stops its clock, and lets it run on afterwards', () => {
     showNotification('Saved');

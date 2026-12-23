@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createSignal, on, onCleanup } from 'solid-js';
 import { getDeepActiveElement } from '../../lib/dom-focus';
+import { errMessage } from '../../lib/log';
 import type {
   ChatDecision,
   ChatQuestion,
@@ -239,7 +240,7 @@ export function RequestCard(
       )
         props.onResolved();
     } catch (error) {
-      setError(String(error));
+      setError(errMessage(error));
     } finally {
       setPending(false);
     }

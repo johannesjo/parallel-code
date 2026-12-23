@@ -74,11 +74,7 @@ function mount(): ImageViewer {
 }
 
 it('says why an image could not be shown, without the IPC wrapper', async () => {
-  mocks.invoke.mockRejectedValue(
-    new Error(
-      "Error invoking remote method 'read_image_file': Error: Image too large to view (max 25 MB)",
-    ),
-  );
+  mocks.invoke.mockRejectedValue(new Error('Image too large to view (max 25 MB)'));
   mount().show('/repo/huge.png');
   await vi.waitFor(() =>
     expect(document.querySelector('[role="alert"]')?.textContent).toBe(

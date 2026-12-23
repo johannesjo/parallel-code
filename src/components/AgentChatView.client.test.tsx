@@ -1379,7 +1379,7 @@ describe('Codex chat view', () => {
     it('shows a failed file open in a ready chat without Reconnect', async () => {
       await renderReadyChat();
       await failToOpenFile();
-      expect(alertText()).toBe('Error: File not found');
+      expect(alertText()).toBe('File not found');
     });
 
     it.each([
@@ -1397,9 +1397,9 @@ describe('Codex chat view', () => {
       await renderReadyChat();
       mocks.revealItemInDir.mockRejectedValueOnce(new Error('No such folder'));
       mocks.chatProps?.onOpenFile?.('/elsewhere/gone.csv');
-      await vi.waitFor(() => expect(alertText()).toBe('Error: No such folder'));
+      await vi.waitFor(() => expect(alertText()).toBe('No such folder'));
       mocks.channel?.onmessage?.(state({ status: 'closed' }));
-      expect(alertText()).toContain('Error: No such folderDisconnected.Reconnect');
+      expect(alertText()).toContain('No such folderDisconnected.Reconnect');
     });
 
     it('keeps the newer error when an earlier file opens late', async () => {
@@ -1412,7 +1412,7 @@ describe('Codex chat view', () => {
       await failToOpenFile();
       finishFirst();
       await first;
-      expect(alertText()).toBe('Error: File not found');
+      expect(alertText()).toBe('File not found');
     });
 
     it('says that a file is still to be created by an edit waiting for approval', async () => {
@@ -1462,7 +1462,7 @@ describe('Codex chat view', () => {
       // One that removes lines expects its file, so a missing one is a plain failure.
       exists = false;
       await failToOpenFile();
-      expect(alertText()).toBe('Error: File not found');
+      expect(alertText()).toBe('File not found');
     });
 
     it('shows a rejected permission mode without Reconnect', async () => {
@@ -1470,14 +1470,14 @@ describe('Codex chat view', () => {
       await renderReadyChat();
       mocks.invoke.mockRejectedValueOnce(new Error('Mode refused'));
       await expect(mocks.chatProps?.onPermissionMode?.('auto')).rejects.toThrow('Mode refused');
-      expect(alertText()).toBe('Error: Mode refused');
+      expect(alertText()).toBe('Mode refused');
     });
 
     it('offers Reconnect and the sign-in hint after a failed connection', async () => {
       failStart();
       await renderReadyChat();
       expect(alertText()).toBe(
-        'Error: Not signed inReconnectIf sign-in is needed, use Codex’s login flow in Terminal, then reconnect.',
+        'Not signed inReconnectIf sign-in is needed, use Codex’s login flow in Terminal, then reconnect.',
       );
     });
 

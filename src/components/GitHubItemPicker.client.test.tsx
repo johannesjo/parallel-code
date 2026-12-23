@@ -8,8 +8,7 @@ import { GitHubItemPicker } from './GitHubItemPicker';
 vi.mock('../store/github', () => ({ listGitHubWorkItems: vi.fn() }));
 vi.mock('../store/github-login', () => ({ logInToGitHub: vi.fn() }));
 
-const failure = (reason: string) =>
-  new Error(`Error invoking remote method 'list_github_work_items': Error: ${reason}`);
+const failure = (reason: string) => new Error(reason);
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const alertText = () => document.querySelector('[role="alert"]')?.textContent ?? '';
 const button = (name: string) =>

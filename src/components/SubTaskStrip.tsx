@@ -299,7 +299,7 @@ export function SubTaskStrip(props: SubTaskStripProps) {
                             void Promise.all(
                               task.agentIds.map((agentId) => invoke(IPC.KillAgent, { agentId })),
                             ).catch((error: unknown) =>
-                              showNotification(String(error), { tone: 'error' }),
+                              showNotification(errMessage(error), { tone: 'error' }),
                             );
                           }}
                         >

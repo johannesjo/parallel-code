@@ -25,6 +25,7 @@ import {
   MIN_INDEPENDENT_TASKS_PER_CREATOR,
 } from '../../lib/coordinator-limits';
 import { DEFAULT_DOCKER_IMAGE, PROJECT_DOCKERFILE_RELATIVE_PATH } from '../../lib/docker';
+import { errMessage } from '../../lib/log';
 import {
   SettingsCard,
   SettingsCheckboxRow,
@@ -42,7 +43,7 @@ export function AgentSettings() {
     try {
       await setMcpOrchestrationEnabled(enabled);
     } catch (error) {
-      setMcpSettingError(`Could not change agent orchestration: ${String(error)}`);
+      setMcpSettingError(`Could not change agent orchestration: ${errMessage(error)}`);
     } finally {
       setSavingMcpSetting(false);
     }
@@ -57,7 +58,7 @@ export function AgentSettings() {
     try {
       await setAllowCrossProjectReads(enabled);
     } catch (error) {
-      setCrossProjectError(`Could not change cross-project reads: ${String(error)}`);
+      setCrossProjectError(`Could not change cross-project reads: ${errMessage(error)}`);
     } finally {
       setSavingCrossProject(false);
     }

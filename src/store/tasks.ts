@@ -326,12 +326,7 @@ async function writeToAgentWhenReady(
       return;
     } catch (err) {
       if (stopOnQuestion) {
-        const message = errMessage(err);
-        if (
-          message === AGENT_INPUT_WAITING_MESSAGE ||
-          message ===
-            `Error invoking remote method '${IPC.WriteToAgent}': Error: ${AGENT_INPUT_WAITING_MESSAGE}`
-        )
+        if (errMessage(err) === AGENT_INPUT_WAITING_MESSAGE)
           throw new AgentInputWaitingError(AGENT_INPUT_WAITING_MESSAGE, { cause: err });
       }
       lastErr = err;
@@ -739,7 +734,7 @@ export async function closeTask(taskId: string): Promise<void> {
     // Backend cleanup failed — show error, allow retry
     console.error('Failed to close task:', err);
     setStore('tasks', taskId, 'closingStatus', 'error');
-    setStore('tasks', taskId, 'closingError', String(err));
+    setStore('tasks', taskId, 'closingError', errMessage(err));
   }
 }
 
@@ -2103,7 +2098,7 @@ export function retryTaskMcpStartup(taskId: string): Promise<void> {
       .then((result) => {
         applyTaskMcpLaunchResult(taskId, result);
       })
-      .catch((err: unknown) => markTaskMcpError(taskId, String(err)));
+      .catch((err: unknown) => markTaskMcpError(taskId, errMessage(err)));
   }
 
   if (task.coordinatedBy) {
@@ -2149,12 +2144,12 @@ export function retryTaskMcpStartup(taskId: string): Promise<void> {
       .then((result) => {
         applyTaskMcpLaunchResult(taskId, result);
       })
-      .catch((err: unknown) => markTaskMcpError(taskId, String(err)));
+      .catch((err: unknown) => markTaskMcpError(taskId, errMessage(err)));
   }
   const agent = task.agentIds[0] ? store.agents[task.agentIds[0]]?.def : undefined;
   return registerTaskAuthority(task, agent)
     .then(() => markTaskMcpReady(taskId))
-    .catch((error: unknown) => markTaskMcpError(taskId, String(error)));
+    .catch((error: unknown) => markTaskMcpError(taskId, errMessage(error)));
 }
 
 export function setTaskControl(taskId: string, who: 'coordinator' | 'human'): void {

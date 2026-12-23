@@ -23,7 +23,7 @@ import { GITHUB_BATCH_LIMIT, browseGitHubIssues, openGitHubIssues } from '../sto
 import { shownGitHubList } from '../store/github-lists';
 import type { GitHubIssueSummary } from '../ipc/types';
 import type { Project } from '../store/types';
-import { ipcErrMessage } from '../lib/ipc-error';
+import { errMessage } from '../lib/log';
 import './github-issues.css';
 
 // Side by side, the minimums (issue split 490 + agent 280 + handle 6) need 776px,
@@ -201,7 +201,7 @@ function IssueBrowser(props: {
       })
       .catch((err: unknown) => {
         if (disposed || id !== requestId) return;
-        setError(ipcErrMessage(err));
+        setError(errMessage(err));
         setLoading(false);
       });
   });

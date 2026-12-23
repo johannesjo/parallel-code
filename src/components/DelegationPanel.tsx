@@ -4,6 +4,7 @@ import { canResumeSessionId } from '../../electron/shared/session-resume';
 import type { PeerMessage } from '../../electron/shared/delegation-types';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
+import { errMessage } from '../lib/log';
 import { theme } from '../lib/theme';
 import {
   clampCoordinatorConcurrentTasks,
@@ -109,7 +110,7 @@ export function DelegationPanel(props: {
     attempts().length > 0;
   createEffect(() => {
     const taskId = props.task.id;
-    void refreshDelegationState(taskId).catch((err: unknown) => setError(String(err)));
+    void refreshDelegationState(taskId).catch((err: unknown) => setError(errMessage(err)));
   });
   async function act(operation: () => Promise<unknown>) {
     if (busy()) return;
@@ -119,7 +120,7 @@ export function DelegationPanel(props: {
       await operation();
       await refreshDelegationState(props.task.id);
     } catch (err) {
-      setError(String(err));
+      setError(errMessage(err));
     } finally {
       setBusy(false);
     }

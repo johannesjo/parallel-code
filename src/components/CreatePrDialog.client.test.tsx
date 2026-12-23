@@ -288,11 +288,7 @@ describe('CreatePrDialog', () => {
   });
 
   it('offers to log in when the login turns out to have expired', async () => {
-    vi.mocked(createPullRequestForTask).mockRejectedValueOnce(
-      new Error(
-        `Error invoking remote method 'create_pull_request': Error: ${GH_LOGGED_OUT_MESSAGE}`,
-      ),
-    );
+    vi.mocked(createPullRequestForTask).mockRejectedValueOnce(new Error(GH_LOGGED_OUT_MESSAGE));
     await mount();
     type(bodyField(), 'Why and what');
     confirmButton()?.click();

@@ -10,7 +10,6 @@ import type { PrDraft } from '../../electron/shared/pr-draft';
 import type { BranchPrDetectionResult, CommitInfo, MergeStatus } from '../ipc/types';
 import { Channel, invoke } from '../lib/ipc';
 import { parseGitHubUrl } from '../lib/github-url';
-import { ipcErrMessage } from '../lib/ipc-error';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { store } from '../store/core';
 import { createPullRequestForTask, linkPullRequestToTask } from '../store/github';
@@ -54,7 +53,7 @@ export async function createPrInOneClick(taskId: string): Promise<void> {
   try {
     await run(task);
   } catch (err) {
-    const reason = ipcErrMessage(err);
+    const reason = errMessage(err);
     showNotification(`Could not create the pull request: ${reason}`, {
       tone: 'error',
       action: saysGhLoggedOut(reason)

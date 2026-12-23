@@ -398,9 +398,7 @@ describe('PromptInput remember that…', () => {
 
 describe('PromptInput failed send', () => {
   it('tells the user the send failed and keeps their text to retry', async () => {
-    vi.mocked(sendPrompt).mockRejectedValueOnce(
-      new Error("Error invoking remote method 'write_to_agent': Error: Agent not found"),
-    );
+    vi.mocked(sendPrompt).mockRejectedValueOnce(new Error('Agent not found'));
     storeMock.tasks = { 'task-1': { id: 'task-1', agentIds: ['agent-1'], promptDraft: 'send me' } };
     const textarea = mount('task-1');
 

@@ -4,7 +4,6 @@ import { GH_LOGGED_OUT_MESSAGE, saysGhLoggedOut } from '../../electron/shared/gh
 import type { PrDraft } from '../../electron/shared/pr-draft';
 import type { BranchPrDetectionResult, CommitInfo, RemoteBranchState } from '../ipc/types';
 import { invoke } from '../lib/ipc';
-import { ipcErrMessage } from '../lib/ipc-error';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { createPullRequestForTask, linkPullRequestToTask } from '../store/github';
 import { readPrTemplate } from '../store/pr-draft';
@@ -168,7 +167,7 @@ export function createPrState(props: CreatePrStateProps) {
       });
       props.onCreated({ ...pr, draft: isDraft });
     } catch (err) {
-      const reason = ipcErrMessage(err);
+      const reason = errMessage(err);
       // An expired login shows only now; said where the way to log in is.
       if (saysGhLoggedOut(reason)) setGhUnavailable(GH_LOGGED_OUT_MESSAGE);
       else setError(reason);

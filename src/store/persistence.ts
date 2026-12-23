@@ -1152,9 +1152,12 @@ export async function loadState(): Promise<void> {
       enabled: raw.mcpOrchestrationEnabled !== false,
     });
   } catch (error) {
-    showNotification(`Could not restore MCP settings. Restart the app to retry: ${String(error)}`, {
-      tone: 'error',
-    });
+    showNotification(
+      `Could not restore MCP settings. Restart the app to retry: ${errMessage(error)}`,
+      {
+        tone: 'error',
+      },
+    );
     throw error;
   }
   // Off in the main process until acknowledged, so a failure only keeps cross-project reads off.
@@ -1228,7 +1231,7 @@ export async function loadState(): Promise<void> {
         ),
       });
     } catch (error) {
-      authorityErrors.set(task.id, String(error));
+      authorityErrors.set(task.id, errMessage(error));
     }
   }
 

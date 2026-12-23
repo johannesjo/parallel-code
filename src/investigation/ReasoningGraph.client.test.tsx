@@ -322,9 +322,7 @@ describe('editing', () => {
     const onCommit = vi.fn(
       async (base: Snapshot, operations: Parameters<typeof applyMapOperations>[1]) => {
         if (base.revision < agentUpdate.revision)
-          throw new Error(
-            "Error invoking remote method 'commit': The graph has changed. Read it again.",
-          );
+          throw new Error('The graph has changed. Read it again.');
         return applyMapOperations(base, operations);
       },
     );

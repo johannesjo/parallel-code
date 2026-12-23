@@ -1020,7 +1020,7 @@ describe('FinishDialog base sync', () => {
       if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 1 };
       if (channel === IPC.RebaseTask)
         throw new Error(
-          "Error invoking remote method 'rebase_task': Error: Rebase stopped on conflicts in src/a.ts and was undone; the branch is unchanged.",
+          'Rebase stopped on conflicts in src/a.ts and was undone; the branch is unchanged.',
         );
       return { current_branch: 'task/parent', has_committed_changes: true };
     });
@@ -1039,7 +1039,6 @@ describe('FinishDialog base sync', () => {
     expect(text).toContain(
       'Rebase stopped on conflicts in src/a.ts and was undone; the branch is unchanged.',
     );
-    expect(text).not.toContain('Error invoking remote method');
     // Replaying commit by commit can conflict where a single merge does not.
     expect(text).toContain('Merge main into the branch instead, or rebase with AI.');
     button('Rebase with AI')?.click();
@@ -1396,8 +1395,7 @@ describe('FinishDialog with uncommitted work', () => {
       commit: () => {
         if (refused)
           throw new Error(
-            "Error invoking remote method 'commit_all': Error: Command failed: git commit --message=x\n" +
-              'src/a.ts\n  1:5  error  unused\n',
+            'Command failed: git commit --message=x\n' + 'src/a.ts\n  1:5  error  unused\n',
           );
       },
     });
@@ -1421,9 +1419,7 @@ describe('FinishDialog with uncommitted work', () => {
       commit: () => {
         if (files.length > 2) return;
         files.push({ path: 'late.ts', status: '?' });
-        throw new Error(
-          "Error invoking remote method 'commit_all': Error: New files appeared since they were shown: late.ts",
-        );
+        throw new Error('New files appeared since they were shown: late.ts');
       },
     });
     mount();

@@ -15,6 +15,7 @@ import { containSelection } from './contain-selection';
 import { enableCopyOnSelect } from './copy-on-select';
 import { ChatFilesContext, linkedFile } from './chat-markdown';
 import type { ChatFiles } from '../../lib/chat-file-lookup';
+import { errMessage } from '../../lib/log';
 import { focusRequestCard, writtenAnswer, type RespondToRequest } from './RequestCard';
 import type { LinkedImageSource } from './LinkedImages';
 import { Transcript, type ChatEmptyState } from './Transcript';
@@ -223,7 +224,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
       chat.onOpenFile(file);
     } catch (error) {
       event.preventDefault();
-      composer.setError(String(error));
+      composer.setError(errMessage(error));
     }
   }
   function offerCardsPlace(place: HTMLElement) {

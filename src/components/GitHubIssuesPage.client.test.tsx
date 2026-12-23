@@ -251,11 +251,7 @@ describe('GitHub issue workflow', () => {
     expect(document.body.textContent).not.toContain('Fix broken save');
   });
   it('shows the gh error without the IPC wrapper', async () => {
-    vi.mocked(browseGitHubIssues).mockRejectedValue(
-      new Error(
-        "Error invoking remote method 'browse_github_issues': Error: GitHub CLI timed out.",
-      ),
-    );
+    vi.mocked(browseGitHubIssues).mockRejectedValue(new Error('GitHub CLI timed out.'));
     mount();
     await flush();
     expect(host.querySelector('[role="alert"] span')?.textContent).toBe('GitHub CLI timed out.');
@@ -263,9 +259,7 @@ describe('GitHub issue workflow', () => {
   });
 
   it('offers to log in beside Retry when gh is logged out', async () => {
-    const loggedOut = new Error(
-      `Error invoking remote method 'browse_github_issues': Error: ${GH_LOGGED_OUT_MESSAGE}`,
-    );
+    const loggedOut = new Error(GH_LOGGED_OUT_MESSAGE);
     vi.mocked(browseGitHubIssues).mockRejectedValueOnce(loggedOut).mockResolvedValueOnce(page);
     mount();
     await flush();
@@ -280,10 +274,9 @@ describe('GitHub issue workflow', () => {
   });
 
   it('offers to log in where an open issue cannot be read or changed', async () => {
-    const loggedOut = (channel: string) =>
-      new Error(`Error invoking remote method '${channel}': Error: ${GH_LOGGED_OUT_MESSAGE}`);
-    vi.mocked(readGitHubIssueActivity).mockRejectedValue(loggedOut('read_github_issue_activity'));
-    vi.mocked(updateGitHubIssue).mockRejectedValue(loggedOut('update_github_issue'));
+    const loggedOut = new Error(GH_LOGGED_OUT_MESSAGE);
+    vi.mocked(readGitHubIssueActivity).mockRejectedValue(loggedOut);
+    vi.mocked(updateGitHubIssue).mockRejectedValue(loggedOut);
     mount();
     await flush();
     selectIssue();

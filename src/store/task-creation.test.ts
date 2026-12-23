@@ -127,13 +127,10 @@ it('does not offer an empty failed draft again', async () => {
   expect(store.newTaskPrefillPrompt).toBeNull();
 });
 
-it('leads a kept draft failure with the retry hint, without the IPC prefix', async () => {
+it('leads a kept draft failure with the retry hint', async () => {
   await createTaskInBackground({
     name: 'Task 4',
-    create: () =>
-      Promise.reject(
-        new Error("Error invoking remote method 'create_task': Error: git worktree add failed"),
-      ),
+    create: () => Promise.reject(new Error('git worktree add failed')),
     onCreated: vi.fn(),
     draft: { prefill: { prompt: 'Fix it', projectId: 'project' }, dropUrl: null },
   });

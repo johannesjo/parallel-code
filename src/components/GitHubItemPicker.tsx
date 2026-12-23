@@ -1,6 +1,6 @@
 import { For, Show, createResource, createSignal, onCleanup } from 'solid-js';
 import { listGitHubWorkItems } from '../store/github';
-import { ipcErrMessage } from '../lib/ipc-error';
+import { errMessage } from '../lib/log';
 import { theme, bannerStyle, linkButtonStyle } from '../lib/theme';
 import type { GitHubWorkItem } from '../ipc/types';
 import { GitHubLogInButton } from './GitHubLogInButton';
@@ -72,8 +72,8 @@ export function GitHubItemPicker(props: GitHubItemPickerProps) {
       <Show when={items.error}>
         {(err) => (
           <div role="alert" style={{ ...bannerStyle(theme.error), 'font-size': '12px' }}>
-            {ipcErrMessage(err())}{' '}
-            <GitHubLogInButton message={ipcErrMessage(err())} style={errorAction} />{' '}
+            {errMessage(err())}{' '}
+            <GitHubLogInButton message={errMessage(err())} style={errorAction} />{' '}
             {/* Says itself that it loads: a line of its own would move the form around it. */}
             <button type="button" style={errorAction} onClick={() => void refetch()}>
               {items.loading ? 'Loading…' : 'Retry'}

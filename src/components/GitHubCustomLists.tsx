@@ -1,6 +1,5 @@
 import { For, Show, createMemo, createSignal, createUniqueId, onCleanup } from 'solid-js';
 import type { GitHubCustomList } from '../../electron/shared/github-list';
-import { ipcErrMessage } from '../lib/ipc-error';
 import { errMessage } from '../lib/log';
 import { ConfirmDialog } from './ConfirmDialog';
 import { GitHubLogInButton } from './GitHubLogInButton';
@@ -124,7 +123,7 @@ export function GitHubListView(props: {
       if (!disposed && !startGitHubTriageTask(props.projectId, items))
         setError('Finish or dismiss your task draft first.');
     } catch (err) {
-      if (!disposed) setError(`Could not read group items: ${ipcErrMessage(err)}`);
+      if (!disposed) setError(`Could not read group items: ${errMessage(err)}`);
     } finally {
       if (!disposed) setBusy(false);
     }
