@@ -180,6 +180,22 @@ it.each([
   expect(fs.existsSync(teardown)).toBe(false);
 });
 
+it('is done with a squashed task once what kept it is gone', async () => {
+  write(worktree, 'more.js', 'let b;\n');
+  git(worktree, 'add', '-A');
+  git(worktree, 'commit', '-qm', 'More work');
+  write(worktree, 'late.txt', 'late\n');
+  expect(await finish({ squash: true })).toEqual({ kept: expect.stringContaining('(late.txt)') });
+  const merged = git(root, 'rev-parse', 'main');
+  fs.rmSync(path.join(worktree, 'late.txt'));
+  // The base has all of it by now, so there is nothing for Git to commit.
+  expect(await finish({ squash: true })).toEqual({});
+  expect(git(root, 'rev-parse', 'main')).toBe(merged);
+  expect(git(root, 'status', '--porcelain')).toBe('');
+  expect(fs.existsSync(path.join(root, '.git', 'SQUASH_MSG'))).toBe(false);
+  expect(fs.existsSync(worktree)).toBe(false);
+});
+
 it.skipIf(process.platform === 'win32')(
   'removes what only the teardown script left, but not what was committed during it',
   async () => {

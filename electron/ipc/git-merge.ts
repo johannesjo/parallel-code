@@ -668,6 +668,13 @@ async function mergeError(
   return mergeFailure(operation, conflicts, e, sources);
 }
 
+/** Whether the base has every change of `commit`, as after an earlier merge of the same task. */
+async function baseHasAllOf({ root, base }: UnfinishedMerge, commit: string): Promise<boolean> {
+  const { stdout } = await exec('git', ['rev-parse', `${base}^{tree}`], { cwd: root });
+  const merged = await mergeTrees(root, base, commit);
+  return merged.kind === 'clean' && merged.tree === stdout.trim();
+}
+
 /** Lands the task as one commit. */
 async function landSquashed(landing: Landing, message: string | null): Promise<Landed> {
   const { merge, env, step, notes } = landing;
@@ -690,8 +697,11 @@ async function landSquashed(landing: Landing, message: string | null): Promise<L
     await runGit(['commit', `--message=${msg}`], { cwd: root, env, ...step });
   } catch (e) {
     const { landed } = await settle(merge, notes, e);
-    if (!landed) throw mergeFailure('Commit', [], e);
-    return { mergedHead, stopped: stoppedLate(e) };
+    const stopped = stoppedLate(e);
+    // Git makes no commit without a change.
+    if (!landed && (stopped || !(await baseHasAllOf(merge, mergedHead))))
+      throw mergeFailure('Commit', [], e);
+    return { mergedHead, stopped };
   }
   return { mergedHead };
 }

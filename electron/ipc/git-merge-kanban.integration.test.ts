@@ -57,10 +57,20 @@ it('merges with unstaged board edits and keeps them', async () => {
 
 it('keeps board edits when a squash merge fails and is reset', async () => {
   const root = repo();
-  // Nothing new on the branch: the squash commit fails and the merge resets hard.
+  run(root, ['checkout', 'task/a']);
+  fs.writeFileSync(path.join(root, 'feature.txt'), 'work\n');
+  run(root, ['add', '.']);
+  run(root, ['commit', '-m', 'work']);
+  run(root, ['checkout', 'main']);
   fs.writeFileSync(path.join(root, 'KANBAN.md'), LOCAL);
-  await expect(mergeTask(root, 'task/a', true, 'Squash', false, 'main')).rejects.toThrow();
+  // It cannot be signed: the squash commit fails and the merge resets hard.
+  run(root, ['config', 'commit.gpgSign', 'true']);
+  run(root, ['config', 'gpg.format', 'openpgp']);
+  run(root, ['config', 'gpg.program', path.join(root, 'no-such-program')]);
+  const merging = mergeTask(root, 'task/a', true, 'Squash', false, 'main');
+  await expect(merging).rejects.toThrow('Commit failed');
   expect(board(root)).toBe(LOCAL);
+  expect(fs.existsSync(path.join(root, 'feature.txt'))).toBe(false);
 });
 
 // A board where the app moved card A (local, unstaged) while the task branch
