@@ -145,8 +145,13 @@ describe('startFreshProjectChat', () => {
     expect(mocks.save).toHaveBeenCalled();
   });
 
-  it('lists its proposals still waiting in the brief, not the ones answered', () => {
-    const proposal = (id: string, status: 'pending' | 'dismissed', title: string) => ({
+  it('lists what it asked for that has not started in the brief, not what was answered', () => {
+    const proposal = (
+      id: string,
+      status: 'pending' | 'dismissed',
+      title: string,
+      queuedAt?: number,
+    ) => ({
       id,
       title,
       tldr: '',
@@ -154,17 +159,23 @@ describe('startFreshProjectChat', () => {
       createdAt: 1,
       status,
       requestId: `r-${id}`,
+      ...(queuedAt !== undefined && { queuedAt }),
     });
     setup({
       taskSuggestions: [
         proposal('suggestion_00000001', 'pending', 'Fix auth'),
         proposal('suggestion_00000002', 'dismissed', 'Drop the cache'),
+        proposal('suggestion_00000003', 'pending', 'Signup form', 9),
+        proposal('suggestion_00000004', 'pending', 'Retry logic', 5),
       ],
     });
     expect(startFreshProjectChat('proj')).toBeNull();
     const brief = store.tasks[CHAT]?.initialPrompt ?? '';
-    expect(brief).toContain('Do not propose them again');
-    expect(brief).toContain('- “Fix auth”.');
+    const [proposed, queued] = brief.split('Tasks that wait in line');
+    expect(proposed).toContain('Do not propose them again');
+    expect(proposed).toContain('- “Fix auth”.');
+    expect(queued).toContain('- “Retry logic”.\n- “Signup form”.');
+    expect(queued).not.toContain('Fix auth');
     expect(brief).not.toContain('Drop the cache');
   });
 

@@ -161,6 +161,7 @@ const CONTROL_CHARS = /[\x00-\x1f\x7f-\x9f]/g;
 
 interface TerminalViewProps {
   onSendSelection?: (text: string, recipientAgentId?: string) => void;
+  onNewTaskFromSelection?: (text: string) => void;
   onSecondOpinion?: () => void;
   handoffRecipients?: { id: string; label: string }[];
   taskId: string;
@@ -284,14 +285,15 @@ export function TerminalView(props: TerminalViewProps) {
       props.onEditAsDocument && hoveredPath && isEditableDocumentPath(hoveredPath)
         ? hoveredPath
         : undefined;
-    if (!props.onSendSelection && !props.onSecondOpinion && !documentPath && !props.paneActions)
-      return;
+    const text = cleanCopiedTerminalText(term?.getSelection() ?? '');
+    const selectionAction = props.onSendSelection || (text && props.onNewTaskFromSelection);
+    if (!selectionAction && !props.onSecondOpinion && !documentPath && !props.paneActions) return;
     event.preventDefault();
     event.stopPropagation();
     setSelectionMenu({
       x: event.clientX,
       y: event.clientY,
-      text: cleanCopiedTerminalText(term?.getSelection() ?? ''),
+      text,
       documentPath,
     });
   }
@@ -1619,6 +1621,7 @@ export function TerminalView(props: TerminalViewProps) {
             {...selection}
             recipients={props.handoffRecipients ?? []}
             onSend={props.onSendSelection}
+            onNewTaskFromSelection={props.onNewTaskFromSelection}
             onOpinion={selection.actions ? undefined : props.onSecondOpinion}
             paneActions={selection.actions ? undefined : props.paneActions}
             onDoubleClick={selection.linkRange && selectLinkInstead(selection.linkRange)}

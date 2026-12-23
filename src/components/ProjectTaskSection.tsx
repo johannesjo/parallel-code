@@ -104,7 +104,7 @@ export function ProjectTaskSection(props: ProjectTaskSectionProps) {
 
       <ProjectCheckbox
         label="Close a task when it is merged"
-        description="Off: a merged task stays open until you close it. A local merge closes it only when closing also deletes the branch."
+        description="Off: a merged task stays open until you close it. A local merge closes it only when closing also deletes the branch. A task Project chat started also closes once it is merged on GitHub, if nothing is left in it."
         checked={form().closeTaskOnMerge()}
         onChange={(checked) => form().setCloseTaskOnMerge(checked)}
       />

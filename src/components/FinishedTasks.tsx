@@ -4,10 +4,9 @@
 
 import './TaskSuggestionCards.css';
 import './project-chat.css';
-import { createMemo, createSignal, For, onCleanup, Show, untrack, type Accessor } from 'solid-js';
+import { createMemo, For, onCleanup, Show, untrack } from 'solid-js';
 import { openThread } from '../store/agent-threads';
 import { store } from '../store/core';
-import { finishedTasks } from '../store/finished-tasks';
 import { setPendingAction } from '../store/focus';
 import { hasOwnPrs, taskLeadPr } from '../store/task-prs';
 import { taskPrBoardStatus } from '../store/taskStatus';
@@ -18,27 +17,7 @@ import { FinishNote } from './FinishRequestCard';
 import { StableLabel } from './StableLabel';
 import { boardCheck, boardTaskState } from './task-board-lanes';
 import { stateLabel } from './board/task-state';
-
-export interface FinishedRows {
-  /** The tasks that wait for the user now. */
-  listed: Accessor<Task[]>;
-  /** The rows shown, which stand still while held. */
-  rows: Accessor<Task[]>;
-  hold: (on: boolean) => void;
-}
-
-/**
- * The list and its rows. Under the pointer the rows stand still, so a task that lands or
- * finishes just then never puts another task's Merge in the click's way.
- */
-export function createFinishedRows(projectId: string): FinishedRows {
-  const [held, setHeld] = createSignal(false);
-  const listed = createMemo(() => finishedTasks(projectId), [], {
-    equals: (a, b) => a.length === b.length && a.every((task, i) => task === b[i]),
-  });
-  const rows = createMemo<Task[]>((shown) => (held() ? shown : listed()), []);
-  return { listed, rows, hold: setHeld };
-}
+import type { HeldRows } from './held-rows';
 
 /** Whether Finish has something to do for the task: changes, or a pull request of its own. */
 function canFinish(task: Task): boolean {
@@ -164,7 +143,8 @@ function FinishedRow(props: { task: Task; waits: boolean; onHide: () => void }) 
   );
 }
 
-export function FinishedTasks(props: { list: FinishedRows }) {
+/** `list`: the tasks that wait for the user now (`finishedTasks`). */
+export function FinishedTasks(props: { list: HeldRows<Task> }) {
   // Removing the list from under the pointer, as hiding its last row does, fires no leave.
   onCleanup(() => props.list.hold(false));
   function hide(task: Task): void {

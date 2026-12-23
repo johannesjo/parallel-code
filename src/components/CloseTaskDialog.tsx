@@ -1,6 +1,7 @@
 import { For, Show, createResource } from 'solid-js';
 import { armSpCompletion, closeTask, getProject, getCoordinatorCloseWarning } from '../store/store';
 import { store } from '../store/core';
+import { armLibraryOutcome } from '../store/library';
 import { boardSidePanelOpen } from '../store/project-pages';
 import { readCloseLosses } from '../store/task-close-losses';
 import { closeSidePanel } from './BoardSidePanel';
@@ -26,11 +27,16 @@ export function shouldDisableCloseTaskConfirm(
  * Closes the task without asking; callers have already confirmed or checked it is safe.
  * With a `mergedHead` it stays open if it turns out to hold more than that commit.
  */
-export function closeTaskNow(taskId: string, kind: 'merged' | 'closed', mergedHead?: string): void {
+export function closeTaskNow(
+  taskId: string,
+  kind: 'merged' | 'closed',
+  mergedHead?: string,
+): Promise<void> {
   // The board's side panel goes at once; the card shows the teardown.
   if (boardSidePanelOpen() && store.activeTaskId === taskId) closeSidePanel();
   armSpCompletion(taskId, { kind });
-  void closeTask(taskId, { mergedHead });
+  if (kind === 'merged') armLibraryOutcome(taskId, 'merged');
+  return closeTask(taskId, { mergedHead });
 }
 
 export function CloseTaskDialog(props: CloseTaskDialogProps) {
@@ -173,7 +179,7 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
       danger={deletesWorktree()}
       onConfirm={() => {
         props.onDone();
-        closeTaskNow(props.task.id, 'closed');
+        void closeTaskNow(props.task.id, 'closed');
       }}
       onCancel={() => props.onDone()}
     />

@@ -167,6 +167,7 @@ vi.mock('./superProductivity', () => ({
 }));
 vi.mock('./library', () => ({
   armLibraryOutcome: vi.fn(),
+  disarmLibraryOutcome: vi.fn(),
   fireLibrarySnapshot: vi.fn(),
 }));
 
@@ -191,6 +192,7 @@ import {
   collapseTask,
   uncollapseTask,
   closeTask,
+  keepTaskAfterMerge,
   mergeTask,
   pushTask,
   sendPrompt,
@@ -233,7 +235,7 @@ import {
   fireSpCompletion,
   onTaskRenamed,
 } from './superProductivity';
-import { armLibraryOutcome, fireLibrarySnapshot } from './library';
+import { armLibraryOutcome, disarmLibraryOutcome, fireLibrarySnapshot } from './library';
 import { memoryForFirstPrompt } from './memory';
 import { updateTaskBranch } from './task-branch';
 import { getCoordinatorChildren } from './sidebar-order';
@@ -1831,6 +1833,17 @@ describe('createTask worktree setup', () => {
     expect(mockTasks[id].shellAgentIds).toEqual([]);
   });
 
+  it('lets its caller record the task before both are saved', async () => {
+    vi.mocked(getProject).mockReturnValue({ id: 'proj-1', path: '/repo' } as never);
+    const onAdded = vi.fn((taskId: string) => {
+      expect(mockTasks[taskId]).toBeDefined();
+      expect(saveState).not.toHaveBeenCalled();
+    });
+    await create('worktree', { onAdded });
+    expect(onAdded).toHaveBeenCalledExactlyOnceWith('task-s');
+    expect(saveState).toHaveBeenCalled();
+  });
+
   it('sends copied entries separately from symlinks', async () => {
     vi.mocked(getProject).mockReturnValue({ id: 'proj-1', path: '/repo' } as never);
     await create('worktree', { symlinkDirs: ['node_modules'], copyDirs: ['.env'] });
@@ -3207,7 +3220,9 @@ describe('Super Productivity completion wiring', () => {
     expect(mockInvoke).not.toHaveBeenCalledWith(IPC.KillAgent, expect.anything());
     expect(mockInvoke).not.toHaveBeenCalledWith(IPC.StopPlanWatcher, expect.anything());
     expect(mockTasks['task-1'].closingStatus).toBeUndefined();
+    // Nor does it count as merged once it is closed for another reason.
     expect(disarmSpCompletion).toHaveBeenCalledWith('task-1');
+    expect(disarmLibraryOutcome).toHaveBeenCalledWith('task-1');
     expect(fireSpCompletion).not.toHaveBeenCalled();
     expect(showNotification).toHaveBeenCalledWith(
       'Merged “Add forecast”. The task stays open. It has a.js.',
@@ -3777,6 +3792,16 @@ describe('mergeTask / pushTask preconditions', () => {
     mockInvoke.mockRejectedValueOnce(new Error('rejected'));
     await expect(pushTask('task-1', channel)).rejects.toThrow('rejected');
     expect(mockRefreshBranchFacts).not.toHaveBeenCalled();
+  });
+});
+
+describe('keepTaskAfterMerge', () => {
+  it('marks the task, and only one that is still there', () => {
+    const task = { agentIds: [], shellAgentIds: [] };
+    mockTasks = { 'task-1': task };
+    keepTaskAfterMerge('task-1');
+    keepTaskAfterMerge('task-2');
+    expect(mockTasks).toEqual({ 'task-1': { ...task, keptAfterMerge: true } });
   });
 });
 

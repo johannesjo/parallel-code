@@ -7,6 +7,8 @@ export interface PrChecksState {
   reviewDecision?: PrChecksUpdatePayload['reviewDecision'];
   /** The PR was merged on GitHub; the main process no longer watches it. */
   merged?: boolean;
+  /** When GitHub merged it. */
+  mergedAt?: string;
   mergeable?: PrChecksUpdatePayload['mergeable'];
   /** GitHub's mergeStateStatus; undefined until a watcher reports one. */
   mergeStateStatus?: string;

@@ -14,6 +14,7 @@ import type {
 import type { FileDiff } from '../lib/unified-diff-parser';
 import { ReviewProvider, useReview, type ReviewContextValue } from './ReviewProvider';
 import { ReviewCommentsButton } from './ReviewSidebarPanel';
+import { hasUnsentReviewComments } from './unsent-review-comments';
 
 vi.mock('../store/tasks', () => ({
   sendPrompt: vi.fn(),
@@ -115,6 +116,30 @@ async function flushAsyncWork(): Promise<void> {
 }
 
 describe('ReviewProvider client lifecycle', () => {
+  it('says its task has unsent comments, whether its viewer is open or not', async () => {
+    const { review, setOpen } = mountReview();
+    review.completeDiffLoad('diff-a', renderedDiff());
+    expect(hasUnsentReviewComments('task-a')).toBe(false);
+
+    review.addAnnotation({
+      id: 'annotation-1',
+      filePath: 'src/app.ts',
+      startLine: 10,
+      endLine: 10,
+      selectedText: 'runAsync();',
+      comment: 'Handle this promise.',
+    });
+    expect(hasUnsentReviewComments('task-a')).toBe(true);
+    expect(hasUnsentReviewComments('task-b')).toBe(false);
+
+    setOpen(false);
+    await flushAsyncWork();
+    expect(hasUnsentReviewComments('task-a')).toBe(true);
+
+    disposers.pop()?.();
+    expect(hasUnsentReviewComments('task-a')).toBe(false);
+  });
+
   it('keeps durable comments on same-diff reopen and clears transient interaction state', async () => {
     const loadFindings = vi.fn(async () => [finding('finding-1')]);
     const { review, setOpen } = mountReview({ loadFindings });

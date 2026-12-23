@@ -143,21 +143,27 @@ interface CreatedIndependentTask {
   relation: 'independent';
 }
 
-/** Project chat's create_task held as a card for the user to start. */
+/** Project chat's create_task that did not start: a card for the user, or a place in line. */
 type ProposedTask = TaskProposalResult & { relation: 'independent'; message: string };
 
-/** `clickOnly` says why the user's word in chat does not start a waiting proposal, if so. */
-function proposedTask(result: TaskProposalResult, clickOnly?: string): ProposedTask {
+/** `elsewhere`: in another project, where only the user starts a proposal, by its card. */
+function proposedTask(result: TaskProposalResult, elsewhere: boolean): ProposedTask {
   const messages: Record<TaskProposalResult['status'], string> = {
     awaiting_approval: `Not started: it waits as a proposal card, with the model and effort in this result or else the agent’s own. ${
-      clickOnly
-        ? `Only the user starts it, on that card, because ${clickOnly}.`
+      elsewhere
+        ? 'Only the user starts it, on that card, because it is in another project.'
         : 'The user starts it there, or tells you to: then call create_task again with its exact name and a new requestId, and leave prompt out.'
     } Until then do not do its work yourself, and create it again only to change its model or effort, with propose: true. list_created_tasks shows it until they answer, and as a task once started.`,
+    queued:
+      'Not started yet: as many tasks as you may keep open already are. It waits in line and starts by itself once one of them closes. Do not do its work yourself. Create it again, under its exact name, only to change it: with propose: true for another model or effort, or with the whole new prompt when the user changes what it should do. Only the user starts it sooner or takes it out of the line, above your prompt box. list_created_tasks shows it as queued until then, and as a task once started.',
     started: 'It was started as a task; list_created_tasks shows it.',
     dismissed: 'The user dismissed this proposal. Do not create it again unless they ask.',
   };
-  return { ...result, relation: 'independent', message: messages[result.status] };
+  const replaced =
+    'replacedPrompt' in result
+      ? ' Your prompt replaced the one it waited with, in replacedPrompt: if that was other work, create that again under another name.'
+      : '';
+  return { ...result, relation: 'independent', message: messages[result.status] + replaced };
 }
 
 /** A failed or timed-out teardown script still removes the worktree; the warning says so. */
@@ -301,6 +307,7 @@ export class DelegationService {
   private readonly openIndependent = new Map<string, string | undefined>();
   // Independent tasks are neither supervised nor counted against the child limit, so a
   // looping agent could otherwise start worktrees without end. Set in Settings > Orchestration.
+  // The renderer keeps Project chat to it, whose further tasks wait in line there.
   private maxIndependentPerCreator = DEFAULT_INDEPENDENT_TASKS_PER_CREATOR;
   /** launchId → its request key and recheck, live while the renderer builds the worktree. */
   private readonly independentLaunches = new Map<string, { key: string; recheck: () => void }>();
@@ -734,7 +741,8 @@ export class DelegationService {
   /**
    * A top-level task the creator neither supervises nor integrates; the user reviews it.
    * Project chat's may wait as a proposal instead: here for what holds whoever asked for
-   * it, and in the renderer when it was not the user.
+   * it, and in the renderer when it was not the user. The renderer also keeps Project chat
+   * to the limit of open tasks: one past it waits in line, where any other agent is refused.
    */
   private createIndependent(
     creatorTaskId: string,
@@ -811,24 +819,18 @@ export class DelegationService {
     const confirms =
       isProjectChat &&
       this.policies.get(this.requireTask(creatorTaskId).projectId)?.confirmTasks !== false;
-    const open = this.openCreatedBy(creatorTaskId);
-    const full = open >= this.maxIndependentPerCreator;
-    // Why it takes the user's own click, even for a task they asked for in chat. The card
-    // names the other project, so starting it there confirms that too; the session-wide
+    // A request proposed once stays a proposal, even after the user turns confirming off. A
+    // task in another project takes the user's own click, even one they asked for in chat:
+    // the card names that project, so starting it there confirms that too; the session-wide
     // dialog below is for agents that start tasks directly, and shows the prompt.
-    const clickOnly = target
-      ? 'it is in another project'
-      : confirms && full
-        ? `${open} tasks you created are still open, the most you may keep open`
-        : undefined;
-    // A request proposed once stays a proposal, even after the user turns confirming off.
     if (
       this.proposalRequests.has(key) ||
       params.propose ||
-      (clickOnly && (confirms || prompt === undefined))
+      (target && (confirms || prompt === undefined))
     )
-      return this.propose(key, payload, { action: 'propose', ...request, requestId }, clickOnly);
-    if (full)
+      return this.propose(key, payload, { action: 'propose', ...request, requestId });
+    const open = this.openCreatedBy(creatorTaskId);
+    if (!isProjectChat && open >= this.maxIndependentPerCreator)
       throw new DelegationError(
         `Independent task limit reached: ${open} independent tasks created by this task are still open, and each task may keep ${this.maxIndependentPerCreator} open. Close or merge one of them in the sidebar, or raise the limit in Settings > Orchestration`,
       );
@@ -855,9 +857,9 @@ export class DelegationService {
       .then(() => this.options.createIndependent({ ...request, requestId, launchId }))
       .then((created): CreatedIndependentTask | ProposedTask => {
         if (!('taskId' in created)) {
-          // It waits on a card: a new one, for a task the user did not ask for, or one from
-          // before a restart or another request, whose answer stands. A retry asks where
-          // the card stands, as for any proposal.
+          // It waits: on a new card, for a task the user did not ask for, on one from before
+          // a restart or another request, whose answer stands, or in line for a free place. A
+          // retry asks where it stands, as for any proposal.
           this.openIndependent.delete(key);
           this.independentRequests.delete(key);
           this.proposalRequests.set(key, payload);
@@ -867,7 +869,7 @@ export class DelegationService {
           } catch (error) {
             throw new DelegationError(error instanceof Error ? error.message : String(error));
           }
-          return proposedTask(result, clickOnly);
+          return proposedTask(result, target !== undefined);
         }
         const { taskId } = created;
         // A task closed before its launch resolved never comes back to free the slot.
@@ -878,6 +880,8 @@ export class DelegationService {
       })
       .catch((error: unknown) => {
         this.openIndependent.delete(key);
+        // Nothing started: the agent may ask again, with what was wrong put right.
+        this.independentRequests.delete(key);
         throw error;
       })
       .finally(() => this.independentLaunches.delete(launchId));
@@ -956,14 +960,13 @@ export class DelegationService {
   }
 
   /**
-   * Leaves the request as a proposal card for the user, or answers where its card stands.
-   * No cap: nothing starts until the user does, and the cards themselves are limited.
+   * Leaves the request as a proposal card for the user, or answers where it stands: its
+   * card, or its place in line. No cap: this starts nothing, and what waits is limited.
    */
   private async propose(
     key: string,
     payload: string,
     request: Extract<TaskProposalRequest, { action: 'propose' }>,
-    clickOnly?: string,
   ): Promise<ProposedTask> {
     const previous = this.proposalRequests.get(key);
     if (previous !== undefined && previous !== payload)
@@ -978,7 +981,7 @@ export class DelegationService {
       if (previous === undefined) this.proposalRequests.delete(key);
       throw new DelegationError(error instanceof Error ? error.message : String(error));
     }
-    return proposedTask(result, clickOnly);
+    return proposedTask(result, request.projectId !== undefined);
   }
 
   /**
@@ -1004,7 +1007,7 @@ export class DelegationService {
   /**
    * The coordinator's view of the tasks it follows, from app state; it keeps none of its own.
    * With peer access the project's other open tasks come next, so it can spot overlap with
-   * work it does not follow. Its proposals still waiting for the user come last.
+   * work it does not follow. What it asked for that has not started comes last.
    */
   private async listCreatedTasks(caller: SessionCaller): Promise<unknown[]> {
     const coordinator = this.requireTask(caller.taskId);
@@ -1059,10 +1062,7 @@ export class DelegationService {
           .map((s) => ({ agentId: s.agentId, sessionInstanceId: s.sessionInstanceId })),
       };
     });
-    return [
-      ...tasks,
-      ...proposals.map((proposal) => ({ ...proposal, state: 'awaiting_approval' })),
-    ];
+    return [...tasks, ...proposals];
   }
 
   /** Which other open tasks merging a task the coordinator follows would newly break. */
@@ -2047,8 +2047,7 @@ export class DelegationService {
         if (!launch) throw new DelegationError('Task creation was canceled', 403);
         launch.recheck();
         // The task about to start is this launch's. Recorded before it registers, so the
-        // cap counts it once in between, and a task the user starts meanwhile from one of
-        // Project chat's proposals never takes the launch's place.
+        // cap counts it once in between.
         if (request.taskId !== undefined) {
           const taskId = id(request.taskId, 'taskId');
           if (this.openIndependent.has(launch.key) && !this.openIndependent.get(launch.key))

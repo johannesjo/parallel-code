@@ -443,8 +443,10 @@ it('tells only Project chat that its create_task may wait for the user, start fr
     selectTools(taskId, '', false, { profile: 'page', canCreate: true, peers }).find(
       (t) => t.name === 'create_task',
     );
-  expect(tool('kanban-agent-p1', true)?.description).toContain('awaiting_approval');
-  expect(tool('gh-agent-p1', false)?.description).not.toContain('awaiting_approval');
+  for (const status of ['awaiting_approval', 'queued']) {
+    expect(tool('kanban-agent-p1', true)?.description).toContain(status);
+    expect(tool('gh-agent-p1', false)?.description).not.toContain(status);
+  }
   expect(tool('gh-agent-p1', false)?.description).toContain('The result reports only its taskId.');
   for (const [property, type] of [
     ['card', 'string'],

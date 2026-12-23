@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { batch } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
@@ -24,6 +25,7 @@ import {
   getTaskViewportVisibility,
   setPanelUserSize,
 } from '../store/ui';
+import type { Task } from '../store/types';
 import { TilingLayout } from './TilingLayout';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
@@ -246,6 +248,97 @@ it('recomputes which tiles are on screen when the project order changes', async 
   } finally {
     rect.mockRestore();
   }
+});
+
+describe('tiles that come and go', () => {
+  let strip: HTMLElement;
+  let stripWidth: number;
+  let rect: { mockRestore: () => void };
+  const painted = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  const place = (id: string) =>
+    container.querySelector(`[data-task-id="${id}"]`)?.getBoundingClientRect().left;
+  const addTask = (id: string) =>
+    setStore('tasks', id, {
+      id,
+      name: id,
+      projectId: 'project',
+      branchName: id,
+      worktreePath: `/repo/${id}`,
+      gitIsolation: 'worktree',
+      agentIds: [],
+      shellAgentIds: [],
+      notes: '',
+      lastPrompt: '',
+    });
+  /** A task that starts by itself: it joins the strip without becoming the active one. */
+  const start = (id: string, order: string[]) =>
+    batch(() => {
+      addTask(id);
+      setStore('taskOrder', order);
+    });
+  /** The end of closing a task. */
+  const close = (id: string) =>
+    batch(() => {
+      setStore('tasks', id, undefined as unknown as Task);
+      setStore('taskOrder', (order) => order.filter((other) => other !== id));
+    });
+
+  // 100px tiles: 'a' and 'b' are off to the left, 'c' is on screen, 'd' off to the right.
+  beforeEach(async () => {
+    stripWidth = 100;
+    for (const id of ['a', 'b', 'c', 'd']) addTask(id);
+    setStore('taskOrder', ['a', 'b', 'c', 'd']);
+    const found = container.querySelector<HTMLElement>('[data-tiling-strip]');
+    assert(found);
+    strip = found;
+    rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const index = [...container.querySelectorAll('[data-task-id]')].indexOf(this);
+      return index < 0
+        ? DOMRect.fromRect({ x: 0, y: 0, width: stripWidth, height: 100 })
+        : DOMRect.fromRect({ x: index * 100 - strip.scrollLeft, y: 0, width: 100, height: 100 });
+    });
+    strip.scrollLeft = 200;
+    strip.dispatchEvent(new Event('scroll'));
+    await painted();
+    expect(getTaskViewportVisibility('b')).toBe('offscreen-left');
+    expect(getTaskViewportVisibility('c')).toBe('visible');
+    expect(getTaskViewportVisibility('d')).toBe('offscreen-right');
+  });
+
+  afterEach(() => rect.mockRestore());
+
+  it('leave the one on screen in place when they close off screen', () => {
+    close('a');
+    expect(place('c')).toBe(0);
+    close('d');
+    expect(place('c')).toBe(0);
+  });
+
+  it('leave the one on screen in place when they start before or after it', () => {
+    start('new', ['a', 'b', 'new', 'c', 'd']);
+    expect(place('c')).toBe(0);
+    start('newer', ['a', 'b', 'new', 'c', 'newer', 'd']);
+    expect(place('c')).toBe(0);
+  });
+
+  it('leave the active one in place when several are on screen', async () => {
+    setStore('activeTaskId', 'd');
+    await painted();
+    stripWidth = 200;
+    strip.scrollLeft = 200;
+    strip.dispatchEvent(new Event('scroll'));
+    await painted();
+    expect(getTaskViewportVisibility('d')).toBe('visible');
+    start('new', ['a', 'b', 'c', 'new', 'd']);
+    expect(place('d')).toBe(100);
+  });
+
+  it('give their place on screen to the next when they close', () => {
+    close('c');
+    expect(place('d')).toBe(0);
+  });
 });
 
 it('hides a snoozed tile from the strip but keeps it mounted until it returns', async () => {

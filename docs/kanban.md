@@ -232,18 +232,15 @@ see the tasks first.
 **Confirm tasks you didn't ask for**, in the chat's **⋯** menu, is ticked by
 default: a task Project chat creates after a task report or a scheduled prompt
 waits as a card above its prompt box instead, and Project chat is told that it
-waits for you. Untick it to let those start on their own too. Two kinds of tasks
-wait even if you asked for them:
-
-- One in another project. With the setting unticked, a dialog asks you instead.
-- One past the number of tasks Project chat may keep open (Settings → Orchestration).
-  With the setting unticked, it is refused.
+waits for you. Untick it to let those start on their own too. A task in another
+project waits even if you asked for it; with the setting unticked, a dialog asks
+you instead.
 
 Each card shows the task's name, the opening of its prompt and, on request, the
 whole prompt:
 
 - **Start task** creates it as Project chat would have. Or tell Project chat to
-  start it; the two kinds above take your click.
+  start it; one in another project takes your click.
 - **Edit first** opens the New task form with it, to change the prompt, agent,
   model or branch; Project chat still follows the task you create from it.
 - **Dismiss** drops it. **Start all**, shown once several wait, starts them one
@@ -256,6 +253,24 @@ still starts, unlinked, and a notice says so.
 Project chat hears which ones you started or dismissed, and its task list shows
 the cards still waiting. A task that already waits never gets a second card, even
 after you turn the tick off. At most eight cards wait at a time.
+
+### Tasks in line
+
+Project chat keeps at most 12 tasks open; Settings → Orchestration changes the number
+(**Open independent tasks per task**). What it creates past that waits in line
+and starts by itself, in order, as open tasks close, also after a restart. So
+you can go on asking: up to 50 tasks wait.
+
+**Tasks in line (N)**, above the prompt box, opens the list:
+
+- **Start now** starts a task at once, past the limit, and **Dismiss** takes it
+  out of the line. Project chat hears of a dismissed one.
+- A task that could not start stays in the list with the reason while the others
+  go on, and a notice tells you. **Try again** puts it back in line.
+- Project chat sees the line in its task list, so it doesn't create those tasks
+  a second time. To change one, tell Project chat.
+- The line stands still, and says so, while **Allow agents to orchestrate tasks**
+  is off. **Start now** still works.
 
 ### Sending while Project chat works
 
@@ -326,6 +341,34 @@ restart.
 - The rows stand still while the pointer is over them, so a task that finishes
   just then never puts another **Merge** under your click. The number in the
   heading is always current.
+
+### Merged tasks close by themselves
+
+Once the pull request of a task Project chat started is merged on GitHub, the
+task closes by itself a minute or two later. A notice names it, **History** on
+the project page keeps it as merged, and the next task in line can start. It
+stays open, and keeps its place, as long as something in it could be missed:
+
+- Its worktree has uncommitted changes, holds a commit that isn't in the merged
+  pull request, or contains another Git repository with work of its own. The app
+  then looks again every 15 minutes.
+- The merged pull request has a commit its worktree lacks, as after **Update
+  branch** on GitHub.
+- You have it on screen, on the computer or a phone, or it is the agent of a
+  document.
+- An agent, a terminal, a review or its verify command still runs in it, or its
+  agent failed or waits for you.
+- It has notes, a mind map, a reasoning graph, a cloud session or a suggested task
+  you haven't answered, or another task builds on its branch.
+- It holds something you haven't sent: a prompt, a message or picture in its
+  chat, or comments on its changes.
+- It got a prompt or its agent asked a question after the merge.
+- It is snoozed or minimized, or you stopped Project chat's messages to it.
+- You merged it with **Close task after merge** unticked.
+
+Tasks you started yourself stay open until you close them, also those you handed
+to Project chat. To keep all merged tasks open, untick **Close a task when it is
+merged** in the project's settings (**Tasks**).
 
 ### Task reports and what waits
 
@@ -512,9 +555,9 @@ goes ahead without a note and a notice says why.
 
 The app then ends the session, even mid-turn, and starts a new one. Its first
 prompt is a brief from the app: a pointer to `KANBAN.md`, the open tasks it
-follows with their lane, state and pull request, the tasks and schedules it
-proposed that still wait for you, the task reports it had not seen, which leave
-the tray and the outbox, and the handover note. The note is quoted as the
+follows with their lane, state and pull request, the tasks in line, the tasks and
+schedules it proposed that still wait for you, the task reports it had not seen,
+which leave the tray and the outbox, and the handover note. The note is quoted as the
 previous session's own account, cleaned like task reports and capped at 1,500
 characters; the brief says to keep to the instructions it records and to ask
 before acting on the rest, and suggests "remember that …" for rules meant to

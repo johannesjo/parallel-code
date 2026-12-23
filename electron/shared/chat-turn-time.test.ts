@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatItem } from './agent-chat-types.js';
-import { markHistoryTurns, markTurnTook } from './chat-turn-time.js';
+import { lastWrittenAt, markHistoryTurns, markTurnTook } from './chat-turn-time.js';
 
 const user = (id: string, at?: number): ChatItem => ({ id, kind: 'user', text: id, at });
 const answer = (id: string, at?: number): ChatItem => ({ id, kind: 'assistant', text: id, at });
@@ -10,6 +10,19 @@ const tool = (id: string, at?: number): ChatItem => ({
   text: '',
   at,
   activity: { type: 'tool', label: id, status: 'completed' },
+});
+
+describe('lastWrittenAt', () => {
+  it('is the time of the last message or command, whatever the agent did after it', () => {
+    const command: ChatItem = { id: 'ls', kind: 'shell', text: 'ls', at: 3_000 };
+    expect(lastWrittenAt([user('ask', 1_000), answer('done', 2_000)])).toBe(1_000);
+    expect(lastWrittenAt([user('ask', 1_000), command, tool('read', 4_000)])).toBe(3_000);
+  });
+
+  it('is 0 while no message has a time', () => {
+    expect(lastWrittenAt([])).toBe(0);
+    expect(lastWrittenAt([user('ask'), answer('done', 2_000)])).toBe(0);
+  });
 });
 
 describe('markTurnTook', () => {

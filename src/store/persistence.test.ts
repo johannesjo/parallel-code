@@ -1023,6 +1023,30 @@ describe('completion report persistence', () => {
     }
   });
 
+  it('keeps that the user wants a merged task to stay, for active and collapsed tasks', async () => {
+    const kept = { ...persistedTask(agentDef()), keptAfterMerge: true };
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        taskOrder: ['task-1'],
+        collapsedTaskOrder: ['task-2'],
+        tasks: { 'task-1': kept, 'task-2': { ...kept, id: 'task-2', collapsed: true } },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    expect(store.tasks['task-1'].keptAfterMerge).toBe(true);
+    expect(store.tasks['task-2'].keptAfterMerge).toBe(true);
+    await saveState();
+    const savedCall = [...mockInvoke.mock.calls]
+      .reverse()
+      .find(([channel]) => channel === IPC.SaveAppState);
+    const saved = JSON.parse(savedCall?.[1].json);
+    expect(saved.tasks['task-1'].keptAfterMerge).toBe(true);
+    expect(saved.tasks['task-2'].keptAfterMerge).toBe(true);
+  });
+
   it('keeps the model a Project chat card starts with across a restart', async () => {
     const chat = 'kanban-agent-project-1';
     const proposal = {
