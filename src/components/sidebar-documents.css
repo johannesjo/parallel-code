@@ -23,9 +23,11 @@
   color: var(--fg-muted);
 }
 
-/* A routine action: plain text that only gains emphasis on hover. */
+/* A routine action: plain text that only gains emphasis on hover. The margin
+   takes back the room its 24px hit area needs. */
 .sidebar-documents-pick {
-  padding: 1px 6px;
+  margin: -3px 0;
+  padding: 4px 6px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -48,7 +50,6 @@
 .sidebar-documents-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
   max-height: 160px;
   margin: 0;
   padding: 0;
@@ -123,7 +124,8 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  padding: 4px;
+  margin-left: -2px;
+  padding: 5px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;

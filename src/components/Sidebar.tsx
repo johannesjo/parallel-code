@@ -704,6 +704,7 @@ export function Sidebar() {
           }}
         >
           <div
+            class="sidebar-projects-header"
             style={{
               display: 'flex',
               'align-items': 'center',

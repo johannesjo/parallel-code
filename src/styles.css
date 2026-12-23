@@ -3376,6 +3376,22 @@ textarea::placeholder {
   padding: 0 2px 2px;
 }
 
+/* 24px square, a comfortable hit area, without a taller line or less room for
+   text. They reach over the focus ring beside them, which must stay sharp. */
+:is(.sidebar-projects-header, .sidebar-attention-tray-header) .icon-btn {
+  width: 24px;
+  height: 24px;
+  backdrop-filter: none;
+}
+
+.sidebar-projects-header .icon-btn {
+  margin: -1px;
+}
+
+.sidebar-attention-tray-header .icon-btn {
+  margin: -4px -5px -4px 0;
+}
+
 .sidebar-attention-row {
   border: none;
 }
@@ -3465,10 +3481,12 @@ textarea::placeholder {
   color: var(--fg);
 }
 
-/* Inside the control: the lists these sit in would cut off a ring around it. */
+/* Inside the control: the lists and the box these sit in would cut off a ring
+   around it. */
 .projects-toggle:focus-visible,
 .project-row:focus-visible,
-.task-item[role='button']:focus-visible {
+.task-item[role='button']:focus-visible,
+.sidebar-attention-tray-header .icon-btn:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;
 }
