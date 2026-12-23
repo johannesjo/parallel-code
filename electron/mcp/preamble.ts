@@ -339,6 +339,8 @@ export async function buildNormalizedPreambleFileDiff(
       const { stdout } = await exec('git', [
         'diff',
         '--no-index',
+        // A checkout can have CRLF where the commit has LF, as on Windows.
+        '--ignore-cr-at-eol',
         '-U3',
         ...plainPatchArgs(),
         tmpBase,

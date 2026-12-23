@@ -263,24 +263,32 @@ describe('subtask diffs after rebasing onto upstream', () => {
     expect((await getWorktreeStatus(child, 'parent')).has_committed_changes).toBe(true);
   });
 
-  it('does not take the rules the app gives a sub-task for uncommitted work', async () => {
-    const { child } = fixture();
-    const rules = join(child, 'AGENTS.md');
-    const uncommitted = async () =>
-      (await getWorktreeStatus(child, 'parent', true)).has_uncommitted_changes;
-    const inject = () =>
-      injectSubTaskPreamble({ worktreePath: child, agentCommand: 'codex', queue: new Map() });
-    // In a file of its own.
-    await inject();
-    expect(await uncommitted()).toBe(false);
-    // At the end of the project's.
-    commitFile(child, 'AGENTS.md', 'project\n');
-    await inject();
-    git(child, 'add', '-A');
-    expect(await uncommitted()).toBe(false);
-    writeFileSync(rules, `changed ${readFileSync(rules, 'utf8')}`);
-    expect(await uncommitted()).toBe(true);
-  });
+  // Git for Windows checks files out with CRLF, unless told otherwise.
+  it.each([
+    ['LF', '\n', 'false'],
+    ['CRLF', '\r\n', 'true'],
+  ])(
+    'does not take the rules the app gives a sub-task for uncommitted work (%s)',
+    async (_, eol, autocrlf) => {
+      const { root, child } = fixture();
+      git(root, 'config', 'core.autocrlf', autocrlf);
+      const rules = join(child, 'AGENTS.md');
+      const uncommitted = async () =>
+        (await getWorktreeStatus(child, 'parent', true)).has_uncommitted_changes;
+      const inject = () =>
+        injectSubTaskPreamble({ worktreePath: child, agentCommand: 'codex', queue: new Map() });
+      // In a file of its own.
+      await inject();
+      expect(await uncommitted()).toBe(false);
+      // At the end of the project's.
+      commitFile(child, 'AGENTS.md', `project${eol}`);
+      await inject();
+      git(child, 'add', '-A');
+      expect(await uncommitted()).toBe(false);
+      writeFileSync(rules, `changed ${readFileSync(rules, 'utf8')}`);
+      expect(await uncommitted()).toBe(true);
+    },
+  );
 
   it('shares a cold diff-base lookup across concurrent Finish reads', async () => {
     const { child } = fixture();
