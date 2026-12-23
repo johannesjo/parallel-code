@@ -66,6 +66,8 @@ beforeEach(() => {
 afterEach(() => {
   dispose();
   container.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
@@ -163,4 +165,83 @@ it('keeps the plain Answer button while no dialog can be read', async () => {
   );
   expect(answerButtons()).toEqual([]);
   expect(container.querySelector('.task-board-act')?.textContent).toBe('Answer');
+});
+
+/** happy-dom lays nothing out: the card's text area is 96px tall, its text `height`. */
+function layOut(size: { height: number; width: number }): void {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => size.height);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => 96);
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => size.width);
+}
+
+function renderAgain(): void {
+  dispose();
+  dispose = render(() => <TaskBoardCard task={store.tasks.one} lane="needs" />, container);
+}
+
+const questionShown = () =>
+  vi.waitFor(() => expect(container.querySelector('.task-board-activity.question')).toBeTruthy());
+
+it('offers no choice and takes no number key while the dialog is clipped', async () => {
+  layOut({ height: 112, width: 200 });
+  renderAgain();
+  await questionShown();
+  expect(answerButtons()).toEqual([]);
+  const title = container.querySelector<HTMLButtonElement>('.task-board-title');
+  title?.focus();
+  title?.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
+  expect(answerCalls()).toEqual([]);
+  // Answer opens the whole dialog, on its choices rather than the reply box.
+  const answer = container.querySelector<HTMLButtonElement>('.task-board-act');
+  expect(answer?.textContent).toBe('Answer');
+  answer?.click();
+  expect(openPromptPeek).toHaveBeenCalledWith('one', answer, false);
+});
+
+it('offers the choices of a dialog that just fits', async () => {
+  layOut({ height: 96, width: 200 });
+  renderAgain();
+  await vi.waitFor(() => expect(answerButtons()).toHaveLength(3));
+});
+
+it('withdraws the choices when a longer dialog replaces a short one', async () => {
+  const size = { height: 48, width: 200 };
+  layOut(size);
+  renderAgain();
+  await vi.waitFor(() => expect(answerButtons()).toHaveLength(3));
+  size.height = 112;
+  const longer = parsePromptMenu(SCREEN.replace('npm test', 'npm test && ./deploy.sh'));
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.PeekAgentPrompt ? structuredClone({ menu: longer, tail: [] }) : undefined,
+  );
+  await vi.waitFor(() => expect(container.textContent).toContain('deploy.sh'), 3000);
+  expect(answerButtons()).toEqual([]);
+});
+
+it('follows the card width, without flipping back for a scrollbar', async () => {
+  let resized = () => {};
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const size = { height: 96, width: 200 };
+  layOut(size);
+  renderAgain();
+  await vi.waitFor(() => expect(answerButtons()).toHaveLength(3));
+  Object.assign(size, { height: 112, width: 190 });
+  resized();
+  expect(answerButtons()).toEqual([]);
+  // Fewer buttons can drop the board's scrollbar, which widens the card a little.
+  Object.assign(size, { height: 96, width: 200 });
+  resized();
+  expect(answerButtons()).toEqual([]);
+  size.width = 260;
+  resized();
+  expect(answerButtons()).toHaveLength(3);
 });

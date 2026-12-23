@@ -1,4 +1,4 @@
-import { For, Show } from 'solid-js';
+import { For, Show, createSignal } from 'solid-js';
 import { closeDocumentWorkspace, openDocumentWorkspace } from '../documents/store';
 import { docWorkLabel } from '../documents/doc-status';
 import { documentTaskFor } from '../documents/document-task';
@@ -121,6 +121,7 @@ function DocBoardCard(props: { project: Project }) {
   // The document has no agent of its own: the question is its task's.
   const agentTaskId = () => documentTaskFor(props.project)?.id ?? '';
   const answers = createCardQuestion(agentTaskId, asking);
+  const [whole, setWhole] = createSignal(false);
   let cardEl: HTMLLIElement | undefined;
   const menu = createCardMenu({
     label: () => `Document ${props.project.name}`,
@@ -160,11 +161,16 @@ function DocBoardCard(props: { project: Project }) {
       <Show when={answers()}>
         {(a) => (
           <>
-            <TaskLine text={questionText(a().menu)} classList={{ question: true }} />
+            <TaskLine
+              text={questionText(a().menu)}
+              classList={{ question: true }}
+              onQuestionFit={setWhole}
+            />
             <CardAnswers
               target={a().target}
               menu={a().menu}
-              onReply={(anchor) => openPromptPeek(agentTaskId(), anchor, true)}
+              whole={whole()}
+              onPeek={(anchor, reply) => openPromptPeek(agentTaskId(), anchor, reply)}
             />
           </>
         )}

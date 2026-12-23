@@ -1,8 +1,9 @@
-import { createSignal, For } from 'solid-js';
+import { createSignal, For, Show } from 'solid-js';
 import type { PromptMenu, PromptMenuOption } from '../../../electron/shared/prompt-menu';
 import { warn as logWarn } from '../../lib/log';
 import { createPromptPeek, pickPromptOption } from '../../store/promptPeek';
 import { getTaskOpenQuestion } from '../../store/taskStatus';
+import { AskRow } from './TaskStatus';
 
 /** The agent's open dialog and where to send a choice, as CardAnswers takes them. */
 export interface CardQuestion {
@@ -27,7 +28,7 @@ export function createCardQuestion(
   };
 }
 
-/** A number key on a focused card presses that answer, the way the dialog takes it. */
+/** A number key on a focused card presses that answer, if the card offers it, the way the dialog takes it. */
 export function pressAnswerKey(event: KeyboardEvent, card: HTMLElement | undefined): void {
   if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
   if (!/^[1-9]$/.test(event.key) || event.target instanceof HTMLInputElement) return;
@@ -51,12 +52,15 @@ export function answerLabel(option: PromptMenuOption): string {
 /**
  * The agent's choices on a Needs-you card. A choice is typed into the agent
  * only if the same dialog is still on screen; options that need a typed answer
- * open the peek instead.
+ * open the peek instead. Unless the card shows the dialog `whole`, it offers only
+ * Answer, for the peek: nobody should approve a command they saw part of.
  */
 export function CardAnswers(props: {
   target: { taskId: string; agentId: string };
   menu: PromptMenu;
-  onReply: (anchor: HTMLElement) => void;
+  whole: boolean;
+  /** Opens the peek beside `anchor`; `reply` puts the keyboard in its reply box. */
+  onPeek: (anchor: HTMLElement, reply: boolean) => void;
 }) {
   // One answer per dialog read: until the agent redraws, a second press would
   // still match and its key would land in whatever comes next.
@@ -65,7 +69,7 @@ export function CardAnswers(props: {
   // A dialog that changed in the meantime takes no key; the next read redraws the buttons.
   const pick = (option: PromptMenuOption, button: HTMLElement) => {
     if (done()) return;
-    if (option.typed) return props.onReply(button);
+    if (option.typed) return props.onPeek(button, true);
     const menu = props.menu;
     setAnswered(menu);
     pickPromptOption(props.target, menu, option).then(
@@ -77,26 +81,37 @@ export function CardAnswers(props: {
     );
   };
   return (
-    <div class="task-board-ask task-board-answers">
-      <For each={props.menu.options}>
-        {(option, i) => (
-          <button
-            type="button"
-            class="task-board-act"
-            classList={{ primary: i() === 0 }}
-            data-answer={option.n}
-            title={[option.label, option.detail].filter(Boolean).join('\n')}
-            aria-keyshortcuts={String(option.n)}
-            disabled={done()}
-            onClick={(event) => pick(option, event.currentTarget)}
-          >
-            <span class="task-board-answer-n" aria-hidden="true">
-              {option.n}
-            </span>
-            <span class="task-board-answer-label">{answerLabel(option)}</span>
-          </button>
-        )}
-      </For>
-    </div>
+    <Show
+      when={props.whole}
+      fallback={
+        <AskRow
+          label="Not all shown"
+          action="Answer"
+          onAct={(button) => props.onPeek(button, false)}
+        />
+      }
+    >
+      <div class="task-board-ask task-board-answers">
+        <For each={props.menu.options}>
+          {(option, i) => (
+            <button
+              type="button"
+              class="task-board-act"
+              classList={{ primary: i() === 0 }}
+              data-answer={option.n}
+              title={[option.label, option.detail].filter(Boolean).join('\n')}
+              aria-keyshortcuts={String(option.n)}
+              disabled={done()}
+              onClick={(event) => pick(option, event.currentTarget)}
+            >
+              <span class="task-board-answer-n" aria-hidden="true">
+                {option.n}
+              </span>
+              <span class="task-board-answer-label">{answerLabel(option)}</span>
+            </button>
+          )}
+        </For>
+      </div>
+    </Show>
   );
 }

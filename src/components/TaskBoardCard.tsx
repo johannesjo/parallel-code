@@ -1,4 +1,4 @@
-import { Show, createMemo, onCleanup } from 'solid-js';
+import { Show, createMemo, createSignal, onCleanup } from 'solid-js';
 import { formatRelativeAge } from '../lib/relativeAge';
 import { isTaskBackgrounded } from '../store/background-tasks';
 import { store } from '../store/core';
@@ -184,6 +184,7 @@ export function TaskBoardCard(props: { task: Task; lane: BoardLaneId }) {
     () => props.task.id,
     () => !!ask() && state() === 'needs_input',
   );
+  const [whole, setWhole] = createSignal(false);
   const onCardKeyDown = (event: KeyboardEvent) => {
     if (answers()) pressAnswerKey(event, cardEl);
   };
@@ -269,6 +270,7 @@ export function TaskBoardCard(props: { task: Task; lane: BoardLaneId }) {
         }}
         prUrl={taskLinkedPrUrl(props.task)}
         issueUrl={props.task.githubUrl}
+        onQuestionFit={setWhole}
       />
       <Show when={taskLeadPr(props.task)}>
         {(pr) => <TaskPr taskId={props.task.id} watchId={pr().watchId} onFinish={openFinish} />}
@@ -320,7 +322,8 @@ export function TaskBoardCard(props: { task: Task; lane: BoardLaneId }) {
           <CardAnswers
             target={a().target}
             menu={a().menu}
-            onReply={(anchor) => openPromptPeek(props.task.id, anchor, true)}
+            whole={whole()}
+            onPeek={(anchor, reply) => openPromptPeek(props.task.id, anchor, reply)}
           />
         )}
       </Show>

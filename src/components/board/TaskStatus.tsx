@@ -11,6 +11,7 @@ import { BabysitButton } from '../BabysitButton';
 import { CheckIcon, GitMergeIcon, GitPullRequestIcon, IssueOpenedIcon } from '../icons';
 import { StatusDot } from '../StatusDot';
 import { openTask, type CardTaskState } from './task-state';
+import { createTextFit } from './create-text-fit';
 
 /** The button label for a task that waits on you, by its state. */
 export const ASK_ACTION: Partial<Record<CardTaskState, string>> = {
@@ -161,7 +162,16 @@ export function TaskLine(props: {
   classList: Record<string, boolean>;
   prUrl?: string;
   issueUrl?: string;
+  /** Told whether an agent's question shows whole, whenever that may have changed. */
+  onQuestionFit?: (fits: boolean) => void;
 }) {
+  let line!: HTMLParagraphElement;
+  let content!: HTMLSpanElement;
+  createTextFit(
+    () => (props.classList.question ? props.text : undefined),
+    () => ({ box: line, content }),
+    (fits) => props.onQuestionFit?.(fits),
+  );
   const issue = () => {
     const parsed = props.issueUrl ? parseGitHubIssueUrl(props.issueUrl) : null;
     return parsed?.kind === 'issue' ? parsed : null;
@@ -171,8 +181,8 @@ export function TaskLine(props: {
   return (
     <div class="task-board-line">
       {/* Always rendered so a task starting or stopping never changes the card's height. */}
-      <p class="task-board-activity" classList={props.classList} title={props.text}>
-        {props.text || ' '}
+      <p ref={line} class="task-board-activity" classList={props.classList} title={props.text}>
+        <span ref={content}>{props.text || ' '}</span>
       </p>
       <Show when={issue() || props.prUrl}>
         <span class="task-board-links">
@@ -192,14 +202,18 @@ export function TaskLine(props: {
 export function AskRow(props: {
   label: string;
   action: string;
-  onAct: () => void;
+  onAct: (button: HTMLElement) => void;
   /** A routine next step rather than something waiting on you: the label stays plain. */
   quiet?: boolean;
 }) {
   return (
     <div class="task-board-ask" classList={{ quiet: props.quiet }}>
       <span class="task-board-ask-label">{props.label}</span>
-      <button type="button" class="task-board-act" onClick={() => props.onAct()}>
+      <button
+        type="button"
+        class="task-board-act"
+        onClick={(event) => props.onAct(event.currentTarget)}
+      >
         {props.action}
       </button>
     </div>

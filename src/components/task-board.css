@@ -752,7 +752,8 @@ html[data-look^='islands-'] .task-board {
   color: var(--fg-muted);
 }
 /* The agent's question keeps its line breaks. A long dialog is cut at the top,
-   since its last line asks the question; the peek shows it whole. */
+   since its last line asks the question; the card then offers no choices, only
+   the peek, which shows it whole (create-text-fit.ts measures the cut). */
 .task-board-activity.question {
   display: flex;
   flex-direction: column;
