@@ -56,6 +56,7 @@ export function InlineInput(props: InlineInputProps) {
   return (
     <div
       ref={rootRef}
+      class="diff-note"
       onMouseUp={(e) => e.stopPropagation()}
       style={{
         margin: '4px 40px 4px 80px',
@@ -84,8 +85,10 @@ export function InlineInput(props: InlineInputProps) {
           classList={{ 'text-btn': mode() !== 'review' }}
           onClick={() => setMode('review')}
           style={{
-            background: mode() === 'review' ? theme.warning : 'transparent',
-            color: mode() === 'review' ? theme.accentText : theme.fgMuted,
+            background:
+              mode() === 'review' ? `var(--control-on-bg, ${theme.warning})` : 'transparent',
+            color:
+              mode() === 'review' ? `var(--control-on-fg, ${theme.accentText})` : theme.fgMuted,
             border: 'none',
             'font-size': sf(11),
             padding: '2px 8px',
@@ -98,8 +101,8 @@ export function InlineInput(props: InlineInputProps) {
           classList={{ 'text-btn': mode() !== 'ask' }}
           onClick={() => setMode('ask')}
           style={{
-            background: mode() === 'ask' ? theme.accent : 'transparent',
-            color: mode() === 'ask' ? theme.accentText : theme.fgMuted,
+            background: mode() === 'ask' ? `var(--control-on-bg, ${theme.accent})` : 'transparent',
+            color: mode() === 'ask' ? `var(--control-on-fg, ${theme.accentText})` : theme.fgMuted,
             border: 'none',
             'font-size': sf(11),
             padding: '2px 8px',

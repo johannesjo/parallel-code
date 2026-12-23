@@ -61,7 +61,7 @@ const MAP_PANEL_STYLE = {
 
 /** Reading one card is the whole task, so the rest of the app goes dark. */
 const OVERLAY_STYLE = {
-  background: 'rgba(0,0,0,0.78)',
+  background: 'var(--scrim, rgba(0,0,0,0.78))',
   'backdrop-filter': 'blur(6px) saturate(1.1)',
 } as const;
 

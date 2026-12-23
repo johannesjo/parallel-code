@@ -64,7 +64,10 @@ export function AppearanceSettings(props: { fonts: string[] }) {
                   padding: '6px',
                   'border-radius': 'var(--radius-sm)',
                   border: 'none',
-                  background: store.appearanceMode === mode ? theme.bgElevated : 'transparent',
+                  background:
+                    store.appearanceMode === mode
+                      ? `var(--control-on-bg, ${theme.bgElevated})`
+                      : 'transparent',
                   color: store.appearanceMode === mode ? theme.fg : theme.fgMuted,
                   cursor: 'pointer',
                   'font-size': '13px',

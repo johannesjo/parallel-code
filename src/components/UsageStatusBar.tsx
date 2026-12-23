@@ -188,7 +188,7 @@ function UsagePopover(props: {
             background: theme.bgElevated,
             border: `1px solid ${theme.border}`,
             'border-radius': 'var(--radius-sm)',
-            'box-shadow': '0 4px 16px rgba(0, 0, 0, 0.3)',
+            'box-shadow': 'var(--shadow-float, 0 4px 16px rgba(0, 0, 0, 0.3))',
             padding: '8px 10px',
             'font-family': "'JetBrains Mono', monospace",
             'font-size': sf(11),
@@ -202,8 +202,8 @@ function UsagePopover(props: {
             style={{
               color: theme.fgSubtle,
               'font-weight': '600',
-              'text-transform': 'uppercase',
-              'letter-spacing': '0.05em',
+              'text-transform': 'var(--label-case, uppercase)',
+              'letter-spacing': 'var(--label-tracking, 0.05em)',
               'font-size': sf(11),
             }}
           >
@@ -289,8 +289,8 @@ function ProviderUsage(props: { provider: UsageProvider }) {
         <span
           style={{
             color: theme.fgSubtle,
-            'text-transform': 'uppercase',
-            'letter-spacing': '0.05em',
+            'text-transform': 'var(--label-case, uppercase)',
+            'letter-spacing': 'var(--label-tracking, 0.05em)',
           }}
         >
           {PROVIDER_LABELS[props.provider]}
@@ -318,6 +318,7 @@ function ProviderUsage(props: { provider: UsageProvider }) {
 export function UsageStatusBar() {
   return (
     <div
+      class="status-bar"
       style={{
         height: '24px',
         'min-height': '24px',

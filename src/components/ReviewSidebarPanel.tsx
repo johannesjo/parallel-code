@@ -38,7 +38,7 @@ export function ReviewCommentsButton() {
   return (
     <Show when={hasReviewSidebarState(state())}>
       <button
-        class="btn-with-icon"
+        class="btn-with-icon review-comments-toggle"
         onClick={() => review.setSidebarOpen(!review.sidebarOpen())}
         style={{
           background: review.sidebarOpen() ? theme.warning : 'transparent',
@@ -92,7 +92,7 @@ export function ReviewSidebarPanel() {
 
   return (
     <Show when={review.sidebarOpen() && hasReviewSidebarState(state())}>
-      <div style={{ display: 'flex', 'flex-direction': 'column' }}>
+      <div class="review-sidebar" style={{ display: 'flex', 'flex-direction': 'column' }}>
         <Show when={review.submitError()}>
           <div
             style={{

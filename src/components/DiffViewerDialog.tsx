@@ -398,8 +398,8 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
             style={{
               'font-size': sf(12),
               color: theme.fgMuted,
-              'text-transform': 'uppercase',
-              'letter-spacing': '0.06em',
+              'text-transform': 'var(--label-case, uppercase)',
+              'letter-spacing': 'var(--label-tracking, 0.06em)',
               'flex-shrink': '0',
             }}
           >
@@ -550,13 +550,14 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
             />
           </Show>
           <div
+            class="diff-viewer-sidebar-row"
             style={{
               padding: '8px 10px',
               'font-size': sf(11),
               'font-weight': '600',
               color: theme.fgMuted,
-              'text-transform': 'uppercase',
-              'letter-spacing': '0.05em',
+              'text-transform': 'var(--label-case, uppercase)',
+              'letter-spacing': 'var(--label-tracking, 0.05em)',
               'border-bottom': `1px solid ${theme.border}`,
               'flex-shrink': '0',
               display: 'flex',
@@ -569,6 +570,7 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
           </div>
           <Show when={tourOpen()}>
             <div
+              class="diff-viewer-sidebar-row"
               style={{
                 padding: '8px 10px',
                 'flex-shrink': '0',

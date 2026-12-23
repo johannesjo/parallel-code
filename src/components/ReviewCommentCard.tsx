@@ -44,6 +44,7 @@ export function ReviewCommentCard(props: ReviewCommentCardProps) {
 
   return (
     <div
+      class="diff-note"
       style={{
         margin: '4px 40px 4px 80px',
         'max-width': '560px',

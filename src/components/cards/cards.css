@@ -79,7 +79,7 @@
     color: var(--fg);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+    box-shadow: var(--shadow-float, 0 4px 16px rgba(0, 0, 0, 0.3));
     white-space: nowrap;
     opacity: 0;
     pointer-events: none;
@@ -172,8 +172,8 @@
 
 .slot-label {
   font-size: 10px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.06em);
+  text-transform: var(--label-case, uppercase);
   color: var(--fg-muted);
 }
 .slot-placeholder {
@@ -494,7 +494,7 @@ li[data-state='warn'] .slot-mark {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-float, 0 8px 24px rgba(0, 0, 0, 0.35));
 }
 
 /* The split view's cards pane: flat on the column's background like Notes and
@@ -561,8 +561,8 @@ li[data-state='warn'] .slot-mark {
 .card-line-label {
   flex-shrink: 0;
   font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.06em);
+  text-transform: var(--label-case, uppercase);
   color: var(--fg-muted);
 }
 .card-line-text {
@@ -671,7 +671,7 @@ button.pin-group:hover .pin:not([data-warn]) b {
   border: 1px solid var(--island-border);
   border-radius: var(--radius-md);
   background: var(--island-bg);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-float, 0 4px 24px rgba(0, 0, 0, 0.4));
   color: var(--fg);
   font-size: 13px;
   line-height: 1.45;

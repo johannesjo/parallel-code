@@ -1193,5 +1193,5 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
 const COMPACT_MENU = {
   'border-radius': 'var(--radius-sm)',
   padding: '4px 0',
-  'box-shadow': '0 4px 12px rgba(0,0,0,0.3)',
+  'box-shadow': 'var(--shadow-float, 0 4px 12px rgba(0,0,0,0.3))',
 } as const;

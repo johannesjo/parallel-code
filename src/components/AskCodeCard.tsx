@@ -95,6 +95,7 @@ export function AskCodeCard(props: AskCodeCardProps) {
 
   return (
     <div
+      class="diff-note"
       style={{
         margin: '4px 40px 4px 80px',
         border: `1px solid ${theme.border}`,

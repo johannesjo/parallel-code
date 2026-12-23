@@ -299,8 +299,8 @@
   color: var(--note-color);
   font-size: 9px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.08em);
+  text-transform: var(--label-case, uppercase);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -429,8 +429,8 @@
   font-size: 9px;
   line-height: 1;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.08em);
+  text-transform: var(--label-case, uppercase);
   display: flex;
   gap: 6px;
   align-items: center;

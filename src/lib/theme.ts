@@ -274,7 +274,7 @@ export function bannerStyle(color: string): Record<string, string> {
     background: `color-mix(in srgb, ${color} 8%, transparent)`,
     padding: '8px 12px',
     'border-radius': 'var(--radius-md)',
-    border: `1px solid color-mix(in srgb, ${color} 20%, transparent)`,
+    border: `1px solid var(--tint-border, color-mix(in srgb, ${color} 20%, transparent))`,
   };
 }
 
@@ -309,6 +309,6 @@ export function dialogButtonStyle(primary: boolean, disabled = false): Record<st
 export const sectionLabelStyle: Record<string, string> = {
   'font-size': '12px',
   color: 'var(--fg-muted)',
-  'text-transform': 'uppercase',
-  'letter-spacing': '0.05em',
+  'text-transform': 'var(--label-case, uppercase)',
+  'letter-spacing': 'var(--label-tracking, 0.05em)',
 };

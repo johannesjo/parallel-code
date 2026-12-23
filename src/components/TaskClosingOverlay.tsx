@@ -16,7 +16,7 @@ export function TaskClosingOverlay(props: TaskClosingOverlayProps) {
           position: 'absolute',
           inset: '0',
           'z-index': '50',
-          background: 'rgba(0, 0, 0, 0.6)',
+          background: 'var(--scrim, rgba(0, 0, 0, 0.6))',
           display: 'flex',
           'flex-direction': 'column',
           'align-items': 'center',

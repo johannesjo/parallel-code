@@ -438,7 +438,7 @@ body.font-smoothing {
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-float, 0 4px 16px rgba(0, 0, 0, 0.3));
   font-family: var(--font-ui);
   font-size: 12px;
   font-weight: 400;
@@ -3897,7 +3897,7 @@ html:is(
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-float, 0 12px 30px rgba(0, 0, 0, 0.4));
   padding: 4px;
 }
 
@@ -5279,7 +5279,7 @@ html[data-look='islands-light'] .window-title-icon {
   position: fixed;
   inset: 0;
   z-index: var(--z-overlay);
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--scrim, rgba(0, 0, 0, 0.55));
 }
 
 .task-cycle {
@@ -5292,7 +5292,7 @@ html[data-look='islands-light'] .window-title-icon {
   border: 1px solid var(--island-border);
   border-radius: var(--radius-lg);
   background: var(--island-bg);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-float, 0 4px 24px rgba(0, 0, 0, 0.4));
 }
 
 /* Shown to teach the key, so it reads as a plain hint, not a control. */
@@ -5342,7 +5342,7 @@ html[data-look='islands-light'] .window-title-icon {
   border: 1px solid var(--island-border);
   border-radius: var(--radius-md);
   background: var(--island-bg);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-float, 0 4px 24px rgba(0, 0, 0, 0.4));
   color: var(--fg);
   font-size: 13px;
   line-height: 1.45;
@@ -5395,7 +5395,7 @@ html[data-look='islands-light'] .window-title-icon {
   border: 1px solid var(--island-border);
   border-radius: var(--radius-md);
   background: var(--island-bg);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-float, 0 4px 24px rgba(0, 0, 0, 0.4));
   color: var(--fg);
   font-size: 14px;
   text-align: center;
@@ -5535,8 +5535,8 @@ html[data-look='islands-light'] .window-title-icon {
   font-size: 0.75em;
   color: var(--fg-subtle);
   margin-bottom: 0.3em;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.05em);
 }
 .plan-markdown input[type='checkbox'] {
   margin-right: 0.4em;
@@ -5671,8 +5671,8 @@ html[data-look='islands-light'] .window-title-icon {
   font-weight: 600;
   color: var(--fg-muted);
   font-size: 0.85em;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.03em);
 }
 .plan-markdown-dialog tr:hover {
   background: color-mix(in srgb, var(--fg) 2%, transparent);
@@ -5810,8 +5810,8 @@ html[data-look='islands-light'] .window-title-icon {
   font-size: 10px;
   font-weight: 600;
   line-height: 1.4;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.08em);
+  text-transform: var(--label-case, uppercase);
   color: var(--fg-subtle);
 }
 
@@ -6403,7 +6403,7 @@ span.tour-outline-twisty[data-open] {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--fg) 4%, var(--bg-elevated));
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-float, 0 24px 64px rgba(0, 0, 0, 0.45));
 }
 
 /* States with no card to read: keep the few words they need in the middle. */
@@ -6420,8 +6420,8 @@ span.tour-outline-twisty[data-open] {
   font-family: var(--font-ui);
   font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  letter-spacing: var(--label-tracking, 0.12em);
+  text-transform: var(--label-case, uppercase);
 }
 
 /* The headline states the claim; the content underneath supports it. */
@@ -7056,7 +7056,7 @@ button.tour-save-state:not(:disabled):hover {
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-float, 0 4px 16px rgba(0, 0, 0, 0.3));
   font-size: 12px;
   line-height: 1.45;
   pointer-events: none;

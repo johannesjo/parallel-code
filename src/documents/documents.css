@@ -548,8 +548,8 @@
   font-size: 11px;
   font-weight: 600;
   color: var(--fg-subtle);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.05em);
 }
 
 .docws-empty {
@@ -1503,8 +1503,8 @@
 
 .docws-agent-chip .docws-main-badge {
   font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.05em);
   color: var(--accent);
   font-weight: 600;
 }
@@ -1626,8 +1626,8 @@
 .docws-badge {
   display: inline-block;
   font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.05em);
   padding: 1px 6px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
@@ -1927,8 +1927,8 @@
 
 .docws-rationale .docws-rationale-label {
   font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.05em);
   color: var(--fg-subtle);
   margin-top: 4px;
 }
