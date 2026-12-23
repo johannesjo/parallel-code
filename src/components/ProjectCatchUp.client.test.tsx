@@ -291,6 +291,63 @@ it('labels stale, skipped and agent-reported checks and shows verify only once',
   expect(text()).not.toContain('private log');
 });
 
+it('leaves out configured checks that never ran and keeps those that did', () => {
+  show(false);
+  setStore('projects', 0, {
+    verifyCommand: 'npm test',
+    evidenceChecks: [
+      { id: 'lint', name: 'Lint', kind: 'custom', command: 'npm run lint', run: 'auto' },
+      { id: 'e2e', name: 'Browser', kind: 'e2e', command: 'npm run e2e:new', run: 'auto' },
+    ],
+  });
+  setStore('tasks', ['Docs', 'Cache'], 'needsReview', true);
+  setStore('tasks', 'Cache', {
+    verificationRun: { ...pass, status: 'failed', exitCode: 1 },
+    evidence: {
+      id: 'suite',
+      assembling: false,
+      scan: { headSha: 'abc', baseSha: 'base', dirty: false, files: [], flags: [] },
+      checks: [{ ...pass, command: 'npm run e2e', checkId: 'e2e', name: 'Browser', kind: 'e2e' }],
+      skipped: [],
+    },
+  });
+  show(true);
+  expect(text()).toMatch(/Failed.*Cache.*npm test failed.*Browser passed/);
+  // Its command was edited since, so the pass above is not for what is configured now.
+  expect(text()).toContain('Browser changed since its last run');
+  expect(text()).toMatch(/Docs · No app checks recorded/);
+  expect(text()).not.toMatch(/not run|Lint/);
+});
+
+it('keeps every line of a command that waits for approval as written', () => {
+  show(false);
+  setStore('agents', 'Dates', 'chatState', 'requests', [
+    { kind: 'approval', id: 'ok', since: 1, text: 'cat notes.md \\\n> out.txt' },
+  ]);
+  show(true);
+  expect(text()).toContain('Approval requested · cat notes.md \\ > out.txt');
+});
+
+it.each([
+  [
+    'reply',
+    '**Results**\n\n| Suite | Result |\n| --- | :---: |\n| Unit | passed |',
+    'Dates · Results Suite · Result Unit · passed · No app checks recorded',
+  ],
+  [
+    'question',
+    'Compared both.\n\n| Zone | Risk |\n| --- | --- |\n| UTC | low |\nUse **UTC**?',
+    'Dates · Zone · Risk UTC · low Use UTC? · No app checks recorded',
+  ],
+])('shows a table in a %s as readable text', (_kind, reply, expected) => {
+  show(false);
+  setStore('agents', 'Dates', 'chatState', 'items', [
+    { id: 'one', kind: 'assistant', text: reply },
+  ]);
+  show(true);
+  expect(text()).toContain(expected);
+});
+
 it('suggests a starting point for a conflict, qualifies uncertainty, and forgets obsolete links', async () => {
   vi.mocked(invoke).mockResolvedValue({
     status: 'ok',

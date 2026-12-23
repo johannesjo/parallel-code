@@ -1,6 +1,8 @@
 // Code spans come first in the alternation, so markup inside them stays as written.
+// Code, strong and links may wrap onto the next line. A single `*` may not: on two
+// lines it is more often two file patterns than emphasis.
 const INLINE =
-  /(`+)(.+?)\1|\*\*(.+?)\*\*|__(.+?)__|\[([^\]]+)\]\([^)\s]*\)|\*([^*\s](?:[^*]*[^*\s])?)\*/g;
+  /(`+)([^]+?)\1|\*\*([^]+?)\*\*|__([^]+?)__|\[([^\]]+)\]\([^)\s]*\)|\*([^*\s](?:[^*\n]*[^*\s])?)\*/g;
 const BLOCK_MARKER = /^(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/;
 
 /**
@@ -10,12 +12,14 @@ const BLOCK_MARKER = /^(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/;
  * are far more often part of a name than emphasis.
  */
 export function plainMarkdownLine(line: string): string {
-  return line
-    .replace(BLOCK_MARKER, '')
-    .replace(INLINE, (match, _ticks, code, strong, under, link, em) => {
-      const inner: unknown = code ?? strong ?? under ?? link ?? em;
-      return typeof inner === 'string' ? inner.trim() || match : match;
-    });
+  return plainInline(line.replace(BLOCK_MARKER, ''));
+}
+
+function plainInline(text: string): string {
+  return text.replace(INLINE, (match, _ticks, code, strong, under, link, em) => {
+    const inner: unknown = code ?? strong ?? under ?? link ?? em;
+    return typeof inner === 'string' ? inner.trim() || match : match;
+  });
 }
 
 // A table's header rule, and a row between its outer pipes. The rule also drops a
@@ -24,20 +28,22 @@ const TABLE_RULE = /^\s*\|?[\s:|-]*-[\s:|-]*$/;
 const TABLE_ROW = /^\s*\|(.*)\|\s*$/;
 
 /**
- * A Markdown passage as one line of plain text, for a one-line preview: each
- * line as `plainMarkdownLine` reads it, a table's cells kept apart by a dot.
+ * A Markdown passage as one line of plain text, for a one-line preview: the
+ * markup `plainMarkdownLine` drops, a table's cells kept apart by a dot.
  */
 export function plainMarkdownText(text: string): string {
-  return text
+  const joined = text
     .split('\n')
     .filter((line) => !TABLE_RULE.test(line))
     .map((line) => {
       const cells = TABLE_ROW.exec(line)?.[1]?.split('|') ?? [line];
       return cells
-        .map((cell) => plainMarkdownLine(cell.trim()))
+        .map((cell) => cell.trim().replace(BLOCK_MARKER, ''))
         .filter(Boolean)
-        .join(' · ');
+        .join('\n· ');
     })
     .filter(Boolean)
-    .join(' ');
+    .join('\n');
+  // Before the lines become one, so markup is read across a break only where it may wrap.
+  return plainInline(joined).replace(/\n/g, ' ');
 }
