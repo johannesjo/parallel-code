@@ -183,8 +183,17 @@ it('marks changed threads on their rows instead of a recap beside Threads', () =
     setStore('projects', 0, 'projectChatThreadTaskId', 'Cache');
     setStore('projects', 0, 'projectChatThreadTaskId', undefined);
     expect(marked()).toEqual(['Dates']);
+    // A look at another window is not reading it either, nor is leaving the project.
     focus(false);
     focus(true);
+    expect(marked()).toEqual(['Dates']);
+    focus(false);
+    show(false);
+    show(true);
+    focus(true);
+    expect(marked()).toEqual(['Dates']);
+    // It moves on while the user is here, so what the mark was about is over.
+    setStore('tasks', 'Dates', 'needsReview', false);
     expect(marked()).toEqual([]);
   } finally {
     close();

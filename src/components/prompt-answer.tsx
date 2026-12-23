@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from 'solid-js';
+import { createSignal, For, Show, untrack } from 'solid-js';
 import type {
   AgentPromptPeek,
   PromptMenu,
@@ -7,22 +7,17 @@ import type {
 import { errMessage } from '../lib/log';
 import { pickPromptOption, replyToPrompt } from '../store/promptPeek';
 import { answerLabel } from './board/CardAnswers';
+import type { Draft } from './thread-reply-drafts';
 import './prompt-peek.css';
 
 // The same dialog still on screen after this has not taken the answer, or asks again.
 const REARM_MS = 3000;
 
-/** A reply being typed. */
-export interface Draft {
-  text: () => string;
-  setText: (text: string) => void;
-}
-
 interface PromptAnswerOptions {
   target: { taskId: string; agentId: string };
   /** The agent's screen as last read; empty when there is none to answer. */
   peek: () => AgentPromptPeek | null | undefined;
-  /** Held by the caller, so a half-typed reply can outlive this view of it. */
+  /** Held by the caller, so a reply half typed or on its way can outlive this view of it. */
   draft: Draft;
   /** For a choice that asks for typing. */
   focusReply?: () => void;
@@ -31,16 +26,18 @@ interface PromptAnswerOptions {
 
 /** Answers what a terminal agent asks, from its dialog's choices or with typed text. */
 export function createPromptAnswer(opts: PromptAnswerOptions) {
-  const { text, setText } = opts.draft;
-  const [error, setError] = createSignal('');
+  const { text, setText, busy, setBusy, error, setError } = opts.draft;
+  // What went wrong before says something here only about a reply that is still unsent.
+  if (!untrack(() => busy() || text().trim())) setError('');
   const [answered, setAnswered] = createSignal<PromptMenu | null>(null);
   const menu = () => opts.peek()?.menu ?? null;
+  /** Its top is out of view, so what a choice would approve cannot be read here. */
+  const cut = () => !!menu()?.cut;
   // One action at a time: a second key before the agent redraws would still match.
-  let busy = false;
   const run = async (action: () => Promise<boolean>) => {
     const shown = menu();
-    if (busy) return;
-    busy = true;
+    if (busy()) return;
+    setBusy(true);
     setError('');
     try {
       if (!(await action())) return void setError('The question changed. Look again.');
@@ -50,28 +47,44 @@ export function createPromptAnswer(opts: PromptAnswerOptions) {
     } catch (err) {
       setError(errMessage(err));
     } finally {
-      busy = false;
+      setBusy(false);
     }
   };
   const pick = (option: PromptMenuOption) => {
     const shown = menu();
     if (option.typed) opts.focusReply?.();
-    else if (shown) void run(() => pickPromptOption(opts.target, shown, option));
+    else if (shown && !shown.cut) void run(() => pickPromptOption(opts.target, shown, option));
   };
   const send = () => {
     const reply = text();
     if (!reply.trim()) return;
     void run(async () => {
       await replyToPrompt({ target: opts.target, menu: menu(), text: reply });
-      setText('');
+      // More may have been typed while it was on its way.
+      if (text() === reply) setText('');
       return true;
     });
   };
-  const choices = () => menu()?.options.filter((o) => !o.typed) ?? [];
+  const choices = () => (cut() ? [] : (menu()?.options.filter((o) => !o.typed) ?? []));
   const canReply = () => !!opts.peek() && (!menu() || !!menu()?.options.some((o) => o.typed));
   /** The dialog on screen has its answer; it goes once the agent redraws. */
   const done = () => answered() !== null && answered() === menu();
-  return { menu, choices, canReply, error, pick, send, done };
+  return { menu, cut, choices, canReply, error, pick, send, done };
+}
+
+/** The question as the agent's screen shows it. */
+export function PromptText(props: { peek: AgentPromptPeek | null | undefined }) {
+  const menu = () => props.peek?.menu;
+  return (
+    <>
+      <pre class="prompt-peek-text" classList={{ 'thread-screen': !menu() }}>
+        {(menu()?.body ?? props.peek?.tail ?? []).join('\n')}
+      </pre>
+      <Show when={menu()?.cut}>
+        <p class="prompt-peek-note">Only the end is shown. Open the task to answer.</p>
+      </Show>
+    </>
+  );
 }
 
 /** A dialog's choices, with the number that picks each where a key press does. */
@@ -124,7 +137,7 @@ export function ReplyBox(props: { draft: Draft; label?: string; onSend: () => vo
       <button
         type="button"
         class="prompt-peek-send"
-        disabled={!text().trim()}
+        disabled={props.draft.busy() || !text().trim()}
         onClick={() => props.onSend()}
       >
         Send

@@ -3,6 +3,7 @@
 
 import './TaskSuggestionCards.css';
 import { Show } from 'solid-js';
+import { hasFinished } from '../store/finished-tasks';
 import { isLandedTaskState } from '../store/landing';
 import { isWorking, type ThreadUpdate } from '../store/project-catch-up';
 import { createFinishStep } from './finish-step';
@@ -15,7 +16,8 @@ function isFinishable(update: ThreadUpdate, asked: boolean): boolean {
   if (done || isLandedTaskState(task.landingState)) return false;
   // A question comes first; a working agent is still changing what would be merged.
   if (group === 'Decisions' || isWorking(update)) return false;
-  return asked || (group === 'Ready for review' && !subtaskWaitLabel(task));
+  // One that only left uncommitted changes is not up for review, but finished all the same.
+  return asked || hasFinished(task) || (group === 'Ready for review' && !subtaskWaitLabel(task));
 }
 
 export function ThreadFinish(props: { update: ThreadUpdate }) {

@@ -14,7 +14,7 @@ import { store } from '../store/core';
 import { threadGroups, createProjectCatchUp, type ThreadUpdate } from '../store/project-catch-up';
 import { projectThreadId } from '../store/project-thread-view';
 import { taskPrUrl } from '../store/task-prs';
-import { setThreadNews } from '../store/thread-news';
+import { setThreadNews, threadNews } from '../store/thread-news';
 import type { Task } from '../store/types';
 import { checkMergeImpact, mergeImpactCandidates } from './merge-impact';
 
@@ -33,25 +33,35 @@ function TaskLink(props: { task: Task }) {
 /** Marks the changed threads' rows on the project page, until the user has opened them. */
 function createThreadNews(
   projectId: string,
-  updates: Accessor<ThreadUpdate[]>,
+  { rows, updates }: Pick<ReturnType<typeof createProjectCatchUp>, 'rows' | 'updates'>,
   focused: Accessor<boolean>,
 ) {
   const [opened, setOpened] = createSignal<ReadonlySet<string>>(new Set());
+  // From visits before this one, about threads the user has not opened since.
+  const [earlier, setEarlier] = createSignal(untrack(() => [...threadNews(projectId).values()]));
+  /** Whether the thread is still where the mark says it got to. */
+  const holds = (mark: ThreadUpdate) =>
+    rows().some((read) => {
+      const { group, marker } = read();
+      return (
+        marker.id === mark.marker.id && group === mark.group && marker.event === mark.marker.event
+      );
+    });
+  // The newest last, which is the one that counts for its thread.
+  const news = createMemo(() =>
+    [...earlier().filter(holds), ...updates()].filter(
+      (row) => !row.ownChat && !opened().has(row.task.id),
+    ),
+  );
   createEffect(
     on([focused, projectThreadId], ([here, thread], before) => {
-      if (!here) return;
+      if (!here) return void (before?.[0] && setEarlier(untrack(news)));
       // A new visit brings its own news, except about the thread it returns to.
       const seen = before?.[0] ? untrack(opened) : [];
       setOpened(new Set(thread ? [...seen, thread] : seen));
     }),
   );
-  createEffect(() => {
-    setThreadNews(
-      projectId,
-      updates().filter((row) => !row.ownChat && !opened().has(row.task.id)),
-    );
-  });
-  onCleanup(() => setThreadNews(projectId, []));
+  createEffect(() => setThreadNews(projectId, news()));
 }
 
 /**
@@ -65,8 +75,9 @@ export function ProjectCatchUp(props: {
 }) {
   const projectId = untrack(() => props.projectId);
   const focused = () => props.focused;
-  const { reviewThreads, updates } = createProjectCatchUp(projectId, focused);
-  createThreadNews(projectId, updates, focused);
+  const catchUp = createProjectCatchUp(projectId, focused);
+  const { reviewThreads, updates } = catchUp;
+  createThreadNews(projectId, catchUp, focused);
   return (
     <Show when={!props.besideThreads && updates().length}>
       <details class="project-catch-up" open>

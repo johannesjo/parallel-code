@@ -149,18 +149,22 @@ you handed to it, once, grouped by what it needs. You answer and merge here
 without opening one task after another.
 
 - **Decisions** shows each question or approval in full: the whole message, or
-  the command or change to approve, with the choices the agent gave. Nothing is
-  approved that isn't shown. What you type in the reply field goes to that
-  task's agent, not to Project chat. If the app can't read a terminal agent's
-  question, the row says so; open the task to answer.
+  the command or change to approve, with the choices the agent gave. A long
+  change shows its first lines and a button for the rest. If a terminal is too
+  small for the whole question, the row shows its end and no choices: open the
+  task to answer, as you do for a question the app can't read or one from a
+  task's shell. What you type in the reply field goes to that task's agent, not
+  to Project chat, and stays there if you look elsewhere before sending.
 - For half a second after the list moved by itself, answers and merges ignore the
   mouse, so a row that arrives just then never takes your click.
 - **Ready for review** has the task's own finish step: **Merge**, **Merge when
   ready** while checks run, or **Open Finish** when something needs your
-  decision. A merge that stops says why on the row. Only you merge.
+  decision. A finished task that left only uncommitted changes has it too, under
+  **Idle**. A merge that stops says why on the row. Only you merge.
 - Working and idle tasks take one line. Checks show only when they failed.
-- **New** marks what changed since your last visit to Project chat; point at it
-  to read what. It goes once you open the task.
+- **New** marks what changed while you were away from Project chat; point at it
+  to read what. It stays until you open the task or the task moves on while you
+  are here.
 - Click a task's name to open it with its full chat beside Project chat.
   **← Threads** above it leads back, and **Next question** opens the next task
   that waits for an answer.

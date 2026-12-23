@@ -7,7 +7,8 @@ import { computeAttentionEntries, jumpToWaitingTask } from '../store/sidebar-att
 import { getTaskOpenQuestion } from '../store/taskStatus';
 import { createPopover } from './create-popover';
 import { askingPanel } from './board/task-state';
-import { createPromptAnswer, PromptChoices, ReplyBox } from './prompt-answer';
+import { createPromptAnswer, PromptChoices, PromptText, ReplyBox } from './prompt-answer';
+import { createDraft } from './thread-reply-drafts';
 
 interface PeekTarget {
   taskId: string;
@@ -138,9 +139,8 @@ export function PeekBody(props: {
   // The parent is keyed on the target, so this body never sees another one.
   const target = untrack(() => props.target);
   const peek = createPromptPeek(() => target.agentId);
-  const [text, setText] = createSignal('');
-  const draft = { text, setText };
-  const { menu, choices, canReply, error, pick, send } = createPromptAnswer({
+  const draft = createDraft();
+  const { menu, cut, choices, canReply, error, pick, send } = createPromptAnswer({
     target,
     peek,
     draft,
@@ -158,8 +158,9 @@ export function PeekBody(props: {
         if (!props.autoFocus) return;
         queueMicrotask(() => {
           const reply = body?.querySelector<HTMLElement>('textarea');
-          const first = body?.querySelector<HTMLElement>('button');
-          ((target.reply && reply) || first || reply || body)?.focus();
+          const first = body?.querySelector<HTMLElement>('.prompt-peek-choices button');
+          // A dialog that is cut leads to its task: O has to work, not land in the reply.
+          ((target.reply && reply) || first || (!cut() && reply) || body)?.focus();
         });
       },
     ),
@@ -183,7 +184,7 @@ export function PeekBody(props: {
     <div ref={body} class="prompt-peek-body" tabIndex={-1} onKeyDown={onKeyDown}>
       <p class="prompt-peek-head">{store.tasks[target.taskId]?.name}</p>
       <Show when={peek()} fallback={<p class="prompt-peek-note">Reading…</p>}>
-        <pre class="prompt-peek-text">{(menu()?.body ?? peek()?.tail ?? []).join('\n')}</pre>
+        <PromptText peek={peek()} />
       </Show>
       <Show when={choices().length > 0}>
         <PromptChoices options={choices()} numbers onPick={pick} />

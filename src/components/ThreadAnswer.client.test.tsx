@@ -20,6 +20,7 @@ vi.mock('../store/tasks', async (importOriginal) => ({
 
 const PUBLISH = parsePromptMenu(
   [
+    '─'.repeat(60),
     ' Bash command',
     '   npm publish --tag next',
     ' Do you want to proceed?',
@@ -166,6 +167,17 @@ it('shows the whole command an agent wants to run, and allows it from the row', 
   expect(store.projects[0]?.projectChatThreadTaskId).toBeUndefined();
 });
 
+it('approves nothing when the start of the dialog is out of view, but takes a reply', async () => {
+  // The same dialog on a screen too short for it: its top edge has scrolled off.
+  const menu = PUBLISH && { ...PUBLISH, cut: true };
+  screens['Release-agent'] = { menu, tail: [] };
+  terminalAsks('Release');
+  await settle();
+  expect(button('Release', 'Yes')).toBeUndefined();
+  expect(row('Release')?.textContent).toContain('Only the end is shown. Open the task to answer.');
+  expect(reply('Release')).not.toBeNull();
+});
+
 it('leaves the rows of tasks that wait for nothing as they are', () => {
   expect(row('Docs')?.querySelectorAll('button')).toHaveLength(1);
   expect(reply('Docs')).toBeNull();
@@ -211,6 +223,86 @@ it('keeps a half-typed reply while the list is away', async () => {
   show(true);
   await settle();
   expect(reply('Release')?.value).toBe('the next');
+});
+
+it('keeps what is typed while a reply is on its way, and sends that reply once', async () => {
+  screens['Release-agent'] = { menu: null, tail: ['Which tag should I use?'] };
+  terminalAsks('Release');
+  await settle();
+  let arrive = () => {};
+  vi.mocked(sendPrompt).mockReturnValueOnce(new Promise((resolve) => (arrive = resolve)));
+  type(reply('Release'), 'next');
+  enter(reply('Release'));
+  await flush();
+  // The list goes and comes back, as it does on a change of tab.
+  show(false);
+  show(true);
+  await settle();
+  expect(button('Release', 'Send')?.disabled).toBe(true);
+  enter(reply('Release'));
+  type(reply('Release'), 'next, not latest');
+  arrive();
+  await flush();
+  expect(sendPrompt).toHaveBeenCalledExactlyOnceWith('Release', 'Release-agent', 'next');
+  expect(reply('Release')?.value).toBe('next, not latest');
+});
+
+it('still says that a reply failed when the list comes back', async () => {
+  screens['Release-agent'] = { menu: null, tail: ['Which tag should I use?'] };
+  terminalAsks('Release');
+  await settle();
+  vi.mocked(sendPrompt).mockRejectedValueOnce(new Error('The agent is not running'));
+  type(reply('Release'), 'next');
+  enter(reply('Release'));
+  await flush();
+  show(false);
+  show(true);
+  await settle();
+  expect(row('Release')?.querySelector('[role="alert"]')?.textContent).toBe(
+    'The agent is not running',
+  );
+  expect(reply('Release')?.value).toBe('next');
+  type(reply('Release'), '');
+});
+
+it('offers no reply to a question from the shell of a task', async () => {
+  setStore('tasks', 'Release', 'shellAgentIds', ['Release-shell']);
+  setStore('agents', 'Release-shell', { ...agent('Release'), id: 'Release-shell' });
+  screens['Release-shell'] = { menu: null, tail: ['Overwrite? [y/N]'] };
+  applyAgentHookEvent({
+    agentId: 'Release-shell',
+    taskId: 'Release',
+    state: 'waiting',
+    event: 'PermissionRequest',
+    prompt: 'permission',
+    detail: 'Overwrite?',
+    at: Date.now(),
+  });
+  await settle();
+  expect(row('Release')?.textContent).toContain('Overwrite?');
+  expect(reply('Release')).toBeNull();
+  clearAgentHookStatus('Release-shell');
+});
+
+it('keeps what is typed into a request while the list is away, and only for that request', async () => {
+  const note = () => row('Docs')?.querySelector<HTMLInputElement>('.chat-request-instead');
+  setStore('tasks', 'Docs', 'mainAgentView', 'chat');
+  setStore('agents', 'Docs-agent', 'chatState', 'requests', [APPROVAL]);
+  await settle();
+  const field = note();
+  if (!field) throw new Error('no note field');
+  field.value = 'Run the unit tests only';
+  field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  show(false);
+  show(true);
+  await settle();
+  expect(note()?.value).toBe('Run the unit tests only');
+  // The next request takes nothing over, also when the agent uses the same id again.
+  setStore('agents', 'Docs-agent', 'chatState', 'requests', []);
+  await settle();
+  setStore('agents', 'Docs-agent', 'chatState', 'requests', [APPROVAL]);
+  await settle();
+  expect(note()?.value).toBe('');
 });
 
 it('ignores a click aimed at what was there before the rows moved', async () => {

@@ -107,6 +107,16 @@ it('opens Finish for reviewed work whose agent did not ask to finish', async () 
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
 });
 
+it('opens Finish for a finished task that only left uncommitted changes', async () => {
+  setStore('taskGitStatus', 'Docs', { has_uncommitted_changes: true, refreshedAt: AT } as never);
+  await settle();
+  // Changes alone say nothing: its agent may not have started on them.
+  expect(steps('Docs')).toEqual([]);
+  setStore('tasks', 'Docs', 'finishedTurn', { at: AT });
+  await settle();
+  expect(steps('Docs')).toEqual(['Open Finish: Docs']);
+});
+
 it('does not merge on a click aimed at what the row offered before', async () => {
   setStore('projects', 0, 'verifyCommand', 'npm test');
   await settle();

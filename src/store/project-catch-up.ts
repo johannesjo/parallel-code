@@ -219,7 +219,9 @@ function threadUpdate(task: Task, ownChat: boolean) {
       detail = 'Approval requested · ' + detail;
       verbatim = true;
     }
-    if (ask && !ownChat) answer = { agentId: ask.agentId, approval: verbatim };
+    // Not a shell's question: a reply would run there as a command.
+    if (ask && !ownChat && task.agentIds.includes(ask.agentId))
+      answer = { agentId: ask.agentId, approval: verbatim };
     // A resumed native session can replay the same approval with a fresh id and time.
     const asking = request
       ? [request.details, request.questions, task.promptHistory?.at(-1)?.sentAt]
@@ -461,5 +463,5 @@ export function createProjectCatchUp(projectId: string, focused: Accessor<boolea
       const row = read();
       return row.ownChat || row.done ? [] : [row.task];
     });
-  return { reviewThreads, updates };
+  return { reviewThreads, rows, updates };
 }

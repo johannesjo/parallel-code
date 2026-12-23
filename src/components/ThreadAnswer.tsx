@@ -6,7 +6,7 @@ import { isAgentChat } from '../store/agent-chat';
 import type { ThreadUpdate } from '../store/project-catch-up';
 import { createPromptPeek } from '../store/promptPeek';
 import { ChatRequests } from './chat/ChatRequests';
-import { createPromptAnswer, PromptChoices, ReplyBox } from './prompt-answer';
+import { createPromptAnswer, PromptChoices, PromptText, ReplyBox } from './prompt-answer';
 import { replyDraft } from './thread-reply-drafts';
 
 interface Target {
@@ -41,9 +41,7 @@ function ScreenAnswer(props: { target: Target; name: string; detail: string; wat
           </p>
         }
       >
-        <pre class="prompt-peek-text" classList={{ 'thread-screen': !answer.menu() }}>
-          {(answer.menu()?.body ?? peek()?.tail ?? []).join('\n')}
-        </pre>
+        <PromptText peek={peek()} />
         <PromptChoices options={answer.choices()} disabled={answer.done()} onPick={answer.pick} />
         <Show when={answer.canReply()}>
           <ReplyBox draft={draft} label={`Reply to ${props.name}`} onSend={answer.send} />
