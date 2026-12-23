@@ -282,9 +282,10 @@ it('names new files of which the index has only the name, as git cannot stash th
 // Windows has no room for such long paths.
 it.skipIf(process.platform === 'win32')('merges with any number of new files', async () => {
   const { root, worktree } = repo();
-  const folder = path.join(root, ...Array.from({ length: 8 }, () => 'x'.repeat(200)));
+  // More than a megabyte of names, although macOS takes no path of more than 1,024 characters.
+  const folder = path.join(root, ...Array.from({ length: 4 }, () => 'x'.repeat(200)));
   fs.mkdirSync(folder, { recursive: true });
-  for (let i = 0; i < 700; i++) fs.writeFileSync(path.join(folder, `${i}.txt`), '');
+  for (let i = 0; i < 1400; i++) fs.writeFileSync(path.join(folder, `${i}.txt`), '');
   const { target_uncommitted: uncommitted } = await checkMergeStatus(worktree, 'main', root);
   expect(uncommitted?.overlap).toEqual([]);
 
