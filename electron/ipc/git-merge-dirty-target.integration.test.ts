@@ -268,6 +268,27 @@ it('returns a detached checkout to its commit with its changes', async () => {
   expectDirtyKept(root);
 });
 
+it.each([false, true])('merges into another name for a branch (squash: %s)', async (squash) => {
+  const { root, worktree } = repo();
+  run(root, ['branch', '-m', 'main', 'trunk']);
+  run(root, ['symbolic-ref', 'refs/heads/main', 'refs/heads/trunk']);
+  run(root, ['checkout', '-q', '-b', 'dev']);
+  await mergeTask(root, 'task/a', squash, 'Squashed', false, 'main', worktree);
+  expect(run(root, ['show', 'trunk:feature.txt'])).toBe('work\n');
+  expect(run(root, ['branch', '--show-current']).trim()).toBe('dev');
+});
+
+it('refuses a base that is not a branch here, where no branch would have the merge', async () => {
+  const { root, worktree } = repo();
+  run(root, ['update-ref', 'refs/remotes/origin/main', 'main']);
+  dirty(root);
+  await expect(
+    mergeTask(root, 'task/a', false, null, true, 'origin/main', worktree, undefined, true),
+  ).rejects.toThrow(/^Nothing was merged: there is no local branch origin\/main\.$/);
+  expectDirtyKept(root);
+  expect(run(root, ['branch', '--show-current']).trim()).toBe('main');
+});
+
 it('says what a cleanup would lose, back on the branch the changes belong to', async () => {
   const { root, worktree } = repo();
   run(root, ['checkout', '-b', 'other']);

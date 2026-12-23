@@ -1768,6 +1768,11 @@ describe('mergeTask (mergeWorktreePath)', () => {
       )
         return cb(null, 'sha\n', '');
       if (cmd === 'rev-parse' && args[1] === '--verify') return cb(new Error('no ref'), '', '');
+      // The checkout is on the base, which a merge asks together with the commits it is about
+      if (cmd === 'rev-parse' && args[1] === '--symbolic-full-name')
+        return cb(null, 'refs/heads/main\n', '');
+      if (cmd === 'rev-parse' && args.includes('--symbolic-full-name'))
+        return cb(null, 'head\ntask\nrefs/heads/main\n', '');
       // No remote HEAD
       if (cmd === 'symbolic-ref') return cb(new Error('no remote'), '', '');
       // merge-base for diff-base detection

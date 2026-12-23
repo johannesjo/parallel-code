@@ -370,6 +370,30 @@ describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanw
     expect(snapshot(repo)).toEqual(before);
   });
 
+  it.each<[string, (repo: TestRepo) => Promise<unknown>, Shape, string, 'root' | 'worktree']>([
+    ['before it begins', merge, 'rebase', 'post-checkout', 'worktree'],
+    ['during a merge', merge, 'merge commit', 'commit-msg', 'root'],
+    ['during a squash', squash, 'rebase', 'pre-commit', 'root'],
+  ])('fails when the checkout is on another branch by then: %s', async (...args) => {
+    const [, start, shape, hook, where] = args;
+    const repo = createRepo(base, shape);
+    const { root } = repo;
+    const before = snapshot(repo);
+    hangingHook(repo, hook, { in: repo[where] });
+    const running = start(repo).catch((err: unknown) => err as Error);
+    await hookRuns(repo);
+    git(root, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', '-b', 'hotfix');
+    releaseHook(repo);
+    const ended = await running;
+    expect(ended).toBeInstanceOf(Error);
+    // Git does not go on with a merge then, and says so itself.
+    if (hook !== 'commit-msg')
+      expect((ended as Error).message).toMatch(/is on hotfix(, not on main| by now)\./);
+    const after = snapshot(repo);
+    expect(after.main).toBe(before.main);
+    expect(after.rest).toEqual(before.rest);
+  });
+
   it.each([false, true])(
     'puts a file back when edits to it conflict (rerere %s)',
     async (learns) => {

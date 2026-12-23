@@ -65,6 +65,11 @@ function describeTarget([first, commit]: readonly string[]): string {
   return commit ? `commit ${commit.slice(0, 7)}` : first;
 }
 
+/** What a checkout is on, in words. */
+export async function describeHead(cwd: string): Promise<string> {
+  return describeTarget((await checkoutArgsForHead(cwd)) ?? ['HEAD']);
+}
+
 /** The revision that `git checkout` goes to with these arguments. */
 function revisionOf([first, commit]: readonly string[]): string {
   return commit ?? `refs/heads/${first}`;
@@ -167,7 +172,7 @@ export async function beginUpdate(
   hold: HoldCheckout,
 ): Promise<{ update: UnfinishedMerge; notes: string[] }> {
   const notes = await finishEarlier(worktree, hold);
-  const branch = describeTarget((await checkoutArgsForHead(worktree)) ?? ['HEAD']);
+  const branch = await describeHead(worktree);
   const repo = await detectRepoLockKey(worktree);
   return { update: newMerge({ kind: 'update', root: worktree, repo, branch, base }), notes };
 }

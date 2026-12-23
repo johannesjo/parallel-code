@@ -23,13 +23,21 @@ import {
 } from './git-exec.js';
 import { hasChangesOf, mergeTrees, resolveCommit } from './git-merge-tree.js';
 import { gitOperation } from './git-operations.js';
-import { gitDirFiles, gitNames, leftAutostash, PLAIN_CONFLICTS, unstashLeft } from './git-undo.js';
+import {
+  fullRef,
+  gitDirFiles,
+  gitNames,
+  leftAutostash,
+  PLAIN_CONFLICTS,
+  unstashLeft,
+} from './git-undo.js';
 import { fileList } from '../shared/file-list.js';
 import { boardIsFile, isUnstagedKanbanLine } from './merge-board.js';
 import {
   beginMerge,
   beginUpdate,
   checkoutArgsForHead,
+  describeHead,
   moveCheckout,
   putBack,
   setAside,
@@ -631,7 +639,10 @@ async function settle(
   return { landed: await settleProgress(merge, notes, { conflicted }), conflicts };
 }
 
-/** Notes the merge as begun. Resolves to the task's commit it takes in. */
+/**
+ * Notes the merge as begun. Resolves to the task's commit it takes in. Git would merge that into
+ * whatever is checked out, which someone may have changed while a hook ran.
+ */
 async function beginLanding({ merge, projectRoot }: Landing, subject?: string): Promise<string> {
   // Read just before the merge, so that whatever the branch gains later counts as left out.
   const { stdout } = await exec('git', ['rev-parse', '--verify', `refs/heads/${merge.branch}`], {
@@ -639,7 +650,29 @@ async function beginLanding({ merge, projectRoot }: Landing, subject?: string): 
   });
   const taskHead = stdout.trim();
   await noteProgress(merge, 'merge', merge.root, taskHead, { subject });
+  const { root, base, progress } = merge;
+  const baseRef = await fullRef(root, `refs/heads/${base}`).catch(() => undefined);
+  if (!baseRef) throw new Error(`Nothing was merged: there is no local branch ${base}.`);
+  if (progress?.ref !== baseRef)
+    throw new Error(
+      `Nothing was merged: ${root} is on ${await describeHead(root)}, not on ${base}.`,
+    );
   return taskHead;
+}
+
+/**
+ * Checks that git, which says it is done, has merged into the base and not into a branch that
+ * someone has switched to while it ran a hook.
+ */
+async function requireLanded(merge: UnfinishedMerge): Promise<void> {
+  const { branch, base, progress } = merge;
+  if (!progress) return;
+  const { cwd, ref, head, other } = progress;
+  if ((await resolveCommit(cwd, ref)) !== head || (await isAncestor(cwd, other, head))) return;
+  throw new Error(
+    `“${branch}” is not in ${base}: Git has merged it in ${cwd}, which is on ` +
+      `${await describeHead(cwd)} by now.`,
+  );
 }
 
 /**
@@ -706,6 +739,7 @@ async function landSquashed(landing: Landing, message: string | null): Promise<L
       throw failureOf(e, `Commit failed: ${failedOutput(e) || gitErrorText(e)}`);
     return { mergedHead, stopped };
   }
+  await requireLanded(merge);
   return { mergedHead };
 }
 
@@ -748,6 +782,7 @@ async function landCommits(landing: Landing): Promise<Landed> {
     if (!landed) throw await mergeError(merge, 'Merge', conflicts, e);
     return { mergedHead, stopped: stoppedLate(e) };
   }
+  await requireLanded(merge);
   return { mergedHead };
 }
 
