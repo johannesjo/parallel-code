@@ -12,7 +12,14 @@ import {
   Show,
 } from 'solid-js';
 import type { JSX } from 'solid-js';
-import { BotIcon, ChevronDownAltIcon, ClockIcon, FolderIcon, PlusLargeIcon } from './icons';
+import {
+  BotIcon,
+  ChevronDownAltIcon,
+  ClockIcon,
+  FolderIcon,
+  KebabIcon,
+  PlusLargeIcon,
+} from './icons';
 import { createTaskContextMenu } from './task-context-menu';
 import { errMessage } from '../lib/log';
 import {
@@ -781,68 +788,79 @@ export function Sidebar() {
                 <For each={codeProjects()}>
                   {(project) => (
                     <div
-                      role="button"
-                      tabIndex={0}
-                      id={projectRowId(project.id)}
-                      class="project-row"
-                      data-project-id={project.id}
-                      aria-haspopup={isProjectMissing(project.id) ? 'menu' : undefined}
-                      onClick={(e) => openProjectRow(project, e)}
+                      class="project-row-item"
                       onContextMenu={(e) => {
                         e.preventDefault();
                         openProjectMenu(project, e);
                       }}
-                      onKeyDown={(e) => {
-                        if (e.key !== 'Enter' && e.key !== ' ') return;
-                        e.preventDefault();
-                        ignoreHeldKey();
-                        openProjectRow(project);
-                      }}
-                      title={
-                        isProjectMissing(project.id)
-                          ? `Folder not found: ${abbreviateHomePath(project.path)}`
-                          : abbreviateHomePath(project.path)
-                      }
-                      style={{
-                        display: 'flex',
-                        'align-items': 'center',
-                        gap: '8px',
-                        padding: '3px 4px',
-                        'border-radius': 'var(--radius-sm)',
-                        'font-size': sf(12),
-                        cursor: 'pointer',
-                        border:
-                          store.sidebarFocused && store.sidebarFocusedProjectId === project.id
-                            ? `1.5px solid var(--border-focus)`
-                            : '1.5px solid transparent',
-                        'flex-shrink': '0',
-                      }}
                     >
-                      <ProjectSwatch color={project.color} icon={project.icon} size={8} />
-                      <span
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        id={projectRowId(project.id)}
+                        class="project-row"
+                        data-project-id={project.id}
+                        aria-haspopup={isProjectMissing(project.id) ? 'menu' : undefined}
+                        onClick={(e) => openProjectRow(project, e)}
+                        onKeyDown={(e) => {
+                          if (e.key !== 'Enter' && e.key !== ' ') return;
+                          e.preventDefault();
+                          ignoreHeldKey();
+                          openProjectRow(project);
+                        }}
+                        title={
+                          isProjectMissing(project.id)
+                            ? `Folder not found: ${abbreviateHomePath(project.path)}`
+                            : abbreviateHomePath(project.path)
+                        }
                         style={{
-                          flex: '1',
-                          'min-width': '0',
-                          color: theme.fg,
-                          'font-weight': '500',
-                          'white-space': 'nowrap',
-                          overflow: 'hidden',
-                          'text-overflow': 'ellipsis',
+                          display: 'flex',
+                          'align-items': 'center',
+                          gap: '8px',
+                          padding: '3px 4px',
+                          'border-radius': 'var(--radius-sm)',
+                          'font-size': sf(12),
+                          cursor: 'pointer',
+                          border:
+                            store.sidebarFocused && store.sidebarFocusedProjectId === project.id
+                              ? `1.5px solid var(--border-focus)`
+                              : '1.5px solid transparent',
                         }}
                       >
-                        {project.name}
-                      </span>
-                      <Show when={isProjectMissing(project.id)}>
+                        <ProjectSwatch color={project.color} icon={project.icon} size={8} />
                         <span
                           style={{
-                            color: theme.warning,
-                            'font-size': sf(11),
-                            'flex-shrink': '0',
+                            flex: '1',
+                            'min-width': '0',
+                            color: theme.fg,
+                            'font-weight': '500',
+                            'white-space': 'nowrap',
+                            overflow: 'hidden',
+                            'text-overflow': 'ellipsis',
                           }}
                         >
-                          Folder not found
+                          {project.name}
                         </span>
-                      </Show>
+                        <Show when={isProjectMissing(project.id)}>
+                          <span
+                            style={{
+                              color: theme.warning,
+                              'font-size': sf(11),
+                              'flex-shrink': '0',
+                            }}
+                          >
+                            Folder not found
+                          </span>
+                        </Show>
+                      </div>
+                      {/* Beside the row, not inside it: a button cannot hold another one. */}
+                      <IconButton
+                        icon={<KebabIcon size={14} />}
+                        onClick={(e) => openProjectMenu(project, e)}
+                        title={`${project.name} · Project actions`}
+                        size="sm"
+                        menuOpen={projectMenu()?.project.id === project.id}
+                      />
                     </div>
                   )}
                 </For>

@@ -1,8 +1,8 @@
 # Project plan
 
 Each code project can have a plan: a Kanban board of planned work, opened
-from the checklist icon on the project's row in the sidebar (next to the
-GitHub icon). It is separate from the Board view of running Parallel Code
+with **Plan** in the project's menu (the ⋯ button on its row in the sidebar, or
+right-click). It is separate from the Board view of running Parallel Code
 tasks, which uses a lanes icon. The plan is a plain Markdown file,
 `KANBAN.md`, in the project root: edit it in the app, in any editor, or let an
 agent write it. The plan follows changes on disk within a couple of seconds.

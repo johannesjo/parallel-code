@@ -3378,7 +3378,7 @@ textarea::placeholder {
 
 /* 24px square, a comfortable hit area, without a taller line or less room for
    text. They reach over the focus ring beside them, which must stay sharp. */
-:is(.sidebar-projects-header, .sidebar-attention-tray-header) .icon-btn {
+:is(.sidebar-projects-header, .project-row-item, .sidebar-attention-tray-header) .icon-btn {
   width: 24px;
   height: 24px;
   backdrop-filter: none;
@@ -3485,6 +3485,7 @@ textarea::placeholder {
    around it. */
 .projects-toggle:focus-visible,
 .project-row:focus-visible,
+.project-row-item .icon-btn:focus-visible,
 .task-item[role='button']:focus-visible,
 .sidebar-attention-tray-header .icon-btn:focus-visible {
   outline: 2px solid var(--border-focus);
@@ -3492,11 +3493,41 @@ textarea::placeholder {
 }
 
 .project-row {
+  min-height: 24px;
   transition: background-color var(--motion-fast) var(--ease-out);
 }
 
-.project-row:hover {
+.project-row-item:hover .project-row {
   background: var(--bg-hover);
+}
+
+/* The menu button lies over the end of its row, so a name has the whole width
+   until the pointer or the keyboard gets here, and nothing moves when it does. */
+.project-row-item {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.project-row-item .icon-btn {
+  position: absolute;
+  top: calc(50% - 12px);
+  right: 0;
+  opacity: 0;
+}
+
+.project-row-item .icon-btn:not(:hover, :focus-visible) {
+  border-color: transparent !important;
+}
+
+.project-row-item:is(:hover, :has(:focus-visible), :has([aria-expanded='true'])) .icon-btn {
+  opacity: 1;
+}
+
+/* The end of a long name fades out under the button. */
+.project-row-item:is(:hover, :has(:focus-visible), :has([aria-expanded='true']))
+  .project-row
+  > :last-child {
+  mask-image: linear-gradient(to left, transparent 18px, #000 30px);
 }
 
 /* Persistent pane headings share a baseline without hiding any content. */
