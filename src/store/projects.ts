@@ -563,6 +563,12 @@ export function isPlannableProject(projectId: string | null): boolean {
   return !!project && !isDocumentProject(project) && !isProjectMissing(project.id);
 }
 
+/** The one project that can have a plan; null while there are several to choose from. */
+export function onlyPlannableProjectId(): string | null {
+  const plannable = store.projects.filter((p) => isPlannableProject(p.id));
+  return plannable.length === 1 ? plannable[0].id : null;
+}
+
 /**
  * What the main process enforces for a project's agents. A push replaces the
  * whole policy there, so every push sends all of it.

@@ -3,7 +3,7 @@ import { isGitHubProject, openGitHubIssues } from './github';
 import { planViewProjectId } from './kanban';
 import { showNotification } from './notification';
 import { projectPageOpen } from './project-pages';
-import { isPlannableProject } from './projects';
+import { isPlannableProject, onlyPlannableProjectId } from './projects';
 
 /** Why there are no GitHub issues to open: nothing names a project. */
 const NO_GITHUB_ISSUES_TARGET = 'Select a project or task to see its GitHub issues';
@@ -16,16 +16,16 @@ export function selectedGitHubProjectId(): string | null {
 
 /**
  * The project whose GitHub issues the shortcut opens: the selected one (see
- * selectedGitHubProjectId), else the active task's. A keystroke has no menu to
- * pick from, so the active task stands in; the board button offers a menu
- * instead. Null without any of them.
+ * selectedGitHubProjectId), else the active task's, else the only one there is.
+ * A keystroke has no menu to pick from, so the active task stands in; the board
+ * button offers a menu instead. Null without any of them.
  */
 function githubIssuesTargetProjectId(): string | null {
   const selected = selectedGitHubProjectId();
   if (selected) return selected;
   const id = store.activeTaskId;
   const taskProject = id ? store.tasks[id]?.projectId : undefined;
-  return taskProject && isPlannableProject(taskProject) ? taskProject : null;
+  return taskProject && isPlannableProject(taskProject) ? taskProject : onlyPlannableProjectId();
 }
 
 /** Closes the GitHub issues page, or opens it for the project in context. */

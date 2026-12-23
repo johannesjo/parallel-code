@@ -19,7 +19,7 @@ import { openKanban, planViewProjectId } from './kanban';
 import { errMessage } from '../lib/log';
 import { showNotification, type NotificationAction } from './notification';
 import { boardShown, boardSidePanelOpen, closeBoardSidePanel } from './project-pages';
-import { delegationPolicy, isPlannableProject } from './projects';
+import { delegationPolicy, isPlannableProject, onlyPlannableProjectId } from './projects';
 
 export function projectChatSettings(projectId: string): ProjectChatSettings {
   return store.projects.find((p) => p.id === projectId)?.projectChat ?? {};
@@ -161,8 +161,8 @@ export const openProjectChatAction = (projectId: string): NotificationAction => 
 
 /**
  * The project the shortcut opens Project chat for: the project page or plan on
- * screen, the selected project, else the active task's. The plan stays set
- * under the project page, so the page comes first.
+ * screen, the selected project, the active task's, else the only one there is.
+ * The plan stays set under the project page, so the page comes first.
  */
 function projectChatTargetProjectId(): string | null {
   if (isPlannableProject(store.libraryProjectId)) return store.libraryProjectId;
@@ -171,7 +171,7 @@ function projectChatTargetProjectId(): string | null {
   if (selected) return selected;
   const id = store.activeTaskId;
   const taskProject = id ? store.tasks[id]?.projectId : undefined;
-  return taskProject && isPlannableProject(taskProject) ? taskProject : null;
+  return taskProject && isPlannableProject(taskProject) ? taskProject : onlyPlannableProjectId();
 }
 
 /**

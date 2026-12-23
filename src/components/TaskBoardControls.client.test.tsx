@@ -50,6 +50,7 @@ function planToggle(host: HTMLElement): HTMLButtonElement {
 beforeEach(() => {
   setStore({
     projects: [{ id: 'p1', name: 'weather-app', color: '#abc', path: '/w' }],
+    missingProjectIds: {},
     taskProjectFilter: null,
     kanbanProjectId: null,
     githubIssuesProjectId: null,
@@ -311,8 +312,13 @@ describe('toggleGitHubIssues', () => {
     expect(store.githubIssuesProjectId).toBeNull();
   });
 
-  it('stays closed without a project or task', () => {
+  it('stays closed without a project or task, unless there is one project only', () => {
+    setStore('projects', 1, { id: 'p2', name: 'api', color: '#def', path: '/github-repo' });
     toggleGitHubIssues();
     expect(store.githubIssuesProjectId).toBeNull();
+    // A project that is no longer on disk is none to choose from.
+    setStore('missingProjectIds', { p1: true });
+    toggleGitHubIssues();
+    expect(store.githubIssuesProjectId).toBe('p2');
   });
 });

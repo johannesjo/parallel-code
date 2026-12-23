@@ -37,12 +37,12 @@ vi.mock('./navigation', async () => {
 });
 vi.mock('./projects', async () => {
   const { store } = await import('./core');
+  const codeProjects = () =>
+    (store.projects as { id: string; documents?: boolean }[]).filter((p) => !p.documents);
   return {
-    codeProjects: () => (store.projects as { documents?: boolean }[]).filter((p) => !p.documents),
-    isPlannableProject: (id: string | null) =>
-      (store.projects as { id: string; documents?: boolean }[]).some(
-        (p) => p.id === id && !p.documents,
-      ),
+    codeProjects,
+    isPlannableProject: (id: string | null) => codeProjects().some((p) => p.id === id),
+    onlyPlannableProjectId: () => (codeProjects().length === 1 ? codeProjects()[0].id : null),
   };
 });
 vi.mock('./notification', () => ({ showNotification: vi.fn() }));
@@ -215,5 +215,12 @@ describe('toggleProjectChat', () => {
     toggleProjectChat();
     expect(store.kanbanProjectId).toBeNull();
     expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('Select a project'));
+  });
+
+  it('opens the only project without asking for one', () => {
+    setStore('projects', [project('docs', { documents: true }), project('p2')] as never);
+    toggleProjectChat();
+    expect(store.kanbanProjectId).toBe('p2');
+    expect(showNotification).not.toHaveBeenCalled();
   });
 });
