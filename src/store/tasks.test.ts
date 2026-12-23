@@ -184,6 +184,7 @@ import {
   collapseTask,
   uncollapseTask,
   closeTask,
+  keepTaskAfterMerge,
   mergeTask,
   pushTask,
   sendPrompt,
@@ -3535,6 +3536,16 @@ describe('mergeTask / pushTask preconditions', () => {
     mockInvoke.mockRejectedValueOnce(new Error('rejected'));
     await expect(pushTask('task-1', channel)).rejects.toThrow('rejected');
     expect(mockRefreshBranchFacts).not.toHaveBeenCalled();
+  });
+});
+
+describe('keepTaskAfterMerge', () => {
+  it('marks the task, and only one that is still there', () => {
+    const task = { agentIds: [], shellAgentIds: [] };
+    mockTasks = { 'task-1': task };
+    keepTaskAfterMerge('task-1');
+    keepTaskAfterMerge('task-2');
+    expect(mockTasks).toEqual({ 'task-1': { ...task, keptAfterMerge: true } });
   });
 });
 

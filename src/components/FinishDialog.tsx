@@ -39,6 +39,7 @@ import { markFeatureHintSeen } from '../store/onboarding';
 import { acceptProposals } from '../store/memory';
 import { showNotification } from '../store/notification';
 import { store } from '../store/core';
+import { keepTaskAfterMerge } from '../store/tasks';
 import { canCaptureScreens, taskScreens } from '../store/task-screens';
 import { bannerStyle, linkButtonStyle, sectionLabelStyle, theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
@@ -333,6 +334,7 @@ export function FinishDialog(props: FinishDialogProps) {
     const mergedHead = pr.pr()?.headRefOid;
     const outcome = await pr.merge();
     if (outcome === 'failed') return;
+    if (!closeAfterPrMerge()) keepTaskAfterMerge(props.task.id);
     if (outcome === 'queued') {
       const waiting = remembered.ids.length
         ? " The ticked memory entries wait on the project's Memory tab."

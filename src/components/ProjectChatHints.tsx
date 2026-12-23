@@ -10,7 +10,7 @@ import {
   startedFromProjectChatCard,
 } from '../store/project-chat';
 import { isAgentSuspended } from '../store/agent-suspend';
-import { taskProposals } from '../store/task-proposals';
+import { waitingTasks } from '../store/task-queue';
 import { isTaskSuggestionInHand } from '../store/task-suggestions';
 import { sendStagedReports } from '../store/project-chat-reports';
 import { store } from '../store/core';
@@ -99,14 +99,12 @@ export function KeepRunningHint(props: { projectId: string }) {
 }
 
 /**
- * Whether the user is starting one of Project chat's cards now. The card is
- * marked started only after its task exists, so a task appearing meanwhile is
- * the user's, not one Project chat started on its own.
+ * Whether the user is starting one of Project chat's cards now, or one in its
+ * line has its turn. It is marked started only after its task exists, so a task
+ * appearing meanwhile is that one, not one Project chat started on its own.
  */
 function cardInHand(projectId: string): boolean {
-  return taskProposals(kanbanAgentTaskId(projectId)).some((card) =>
-    isTaskSuggestionInHand(card.id),
-  );
+  return waitingTasks(kanbanAgentTaskId(projectId)).some((card) => isTaskSuggestionInHand(card.id));
 }
 
 /** Whether the user's own message is what Project chat acts on, so a task it starts now is theirs. */

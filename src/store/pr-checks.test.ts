@@ -162,6 +162,7 @@ describe('startPrChecksSubscription updates', () => {
     expect(getPrChecks('task-1')).toMatchObject({
       overall: 'none',
       merged: true,
+      mergedAt: merge.mergedAt,
       headRefName: 'task/feature',
     });
     // The board compares the merged head with the worktree's HEAD.

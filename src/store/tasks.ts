@@ -1026,6 +1026,11 @@ export function hideFinishedTurn(taskId: string): void {
     setStore('tasks', taskId, 'finishedTurn', { hidden: true });
 }
 
+/** The user merges the task and wants it to stay: it does not close by itself later. */
+export function keepTaskAfterMerge(taskId: string): void {
+  if (store.tasks[taskId]) setStore('tasks', taskId, 'keptAfterMerge', true);
+}
+
 export async function sendPrompt(
   taskId: string,
   agentId: string,

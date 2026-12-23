@@ -1,10 +1,12 @@
-// Tasks Project chat proposes: where the user did not ask for the task, or asked
-// only for ideas, its create_task leaves a card above its prompt box instead of
-// starting one. The user starts it there, edits it first, dismisses it or tells
-// Project chat to start it. A proposal is a task suggestion on Project chat's own
-// task (see `task-suggestions.ts`) marked by the create_task request id, so a
-// repeated request finds the same card. A task started from one is created as
-// Project chat would have created it, and Project chat hears what the user did.
+// The tasks Project chat asks for that do not start at once. Where the user did not ask
+// for the task, or asked only for ideas, its create_task leaves a proposal: a card above
+// its prompt box, which the user starts there, edits first, dismisses or tells Project
+// chat to start. Where they did, but as many tasks as it may keep open already are, the
+// task waits in line and starts as a place frees up (`task-queue.ts`). Both are task
+// suggestions on Project chat's own task (see `task-suggestions.ts`) marked by the
+// create_task request id, so a repeated request finds the same one. A task started from
+// one is created as Project chat would have created it, and Project chat hears what the
+// user did with its proposal.
 
 import { quotableText } from '../../electron/shared/memory';
 import { isKanbanAgentTaskId } from '../../electron/shared/project-page-agents';
@@ -13,6 +15,7 @@ import type {
   TaskProposalRequest,
   TaskProposalResult,
   WaitingTaskProposal,
+  WaitingTaskStatus,
 } from '../../electron/shared/delegation-types';
 import {
   line,
@@ -22,6 +25,7 @@ import {
 } from '../../electron/shared/task-suggestion';
 import { isUsersMessage } from '../lib/project-chat-app-messages';
 import { projectChatSettingOn } from '../lib/project-chat';
+import { promptHistoryOf } from '../lib/prompt-history';
 import { PROJECT_CHAT_OUTBOX_LIMITS } from '../lib/project-chat-outbox';
 import { PROJECT_SETUP_HEAD } from '../lib/project-setup';
 import { boardShowsProposals } from './board-chat';
@@ -34,6 +38,15 @@ import { isPlannableProject } from './projects';
 import { reportToProjectChat } from './project-chat-reports';
 import { newTaskAgentDef } from './project-chat-models';
 import { newTaskGitDefaults } from './task-git-defaults';
+import {
+  clearQueueFailures,
+  endOfQueue,
+  holdPlace,
+  queuedTasks,
+  queueFailure,
+  takePlace,
+  waitingTasks,
+} from './task-queue';
 import {
   dismissTaskSuggestion,
   holdTaskSuggestion,
@@ -58,18 +71,14 @@ function suggestionOf(taskId: string, suggestionId: string): TaskSuggestion | un
 
 /** Project chat's proposals still waiting for the user, oldest first. */
 export function taskProposals(creatorTaskId: string): TaskSuggestion[] {
-  return (
-    ownTask(creatorTaskId)?.taskSuggestions?.filter(
-      (s) => s.status === 'pending' && s.requestId !== undefined,
-    ) ?? []
-  );
+  return waitingTasks(creatorTaskId).filter((s) => s.queuedAt === undefined);
 }
 
 function resultOf(creator: Task, proposal: TaskSuggestion): TaskProposalResult {
   if (proposal.status === 'pending') {
     const { model, effort } = suggestionModel(proposal, newTaskAgentDef(creator));
     return {
-      status: 'awaiting_approval',
+      status: proposal.queuedAt === undefined ? 'awaiting_approval' : 'queued',
       proposalId: proposal.id,
       ...(model && { model }),
       ...(effort && { effort }),
@@ -86,29 +95,38 @@ function resultOf(creator: Task, proposal: TaskSuggestion): TaskProposalResult {
 
 type ProposedWork = Omit<Extract<TaskProposalRequest, { action: 'propose' }>, 'action'>;
 
-/** The card a request made itself, whatever became of it: its id again is a retry. */
+/** The card or place in line a request made itself, whatever became of it: its id again is a retry. */
 function ownCard(creator: Task, request: ProposedWork): TaskSuggestion | undefined {
   return creator.taskSuggestions?.find((s) => s.requestId === request.requestId);
 }
 
-/** The cards still waiting under the name a request gives its task, in the same project. */
+/** The tasks still waiting under the name a request gives its task, in the same project. */
 function cardsNamed(creator: Task, request: ProposedWork): TaskSuggestion[] {
   const name = line(request.name, 'name', TASK_SUGGESTION_LIMITS.title).toLowerCase();
   const projectId = request.projectId === creator.projectId ? undefined : request.projectId;
-  return taskProposals(creator.id).filter(
+  return waitingTasks(creator.id).filter(
     (s) => s.title.toLowerCase() === name && s.projectId === projectId,
   );
 }
 
-/** The one card still waiting under the request's name; none when several share it. */
+/** The one task still waiting under the request's name; none when several share it. */
 function cardNamed(creator: Task, request: ProposedWork): TaskSuggestion | undefined {
   const named = cardsNamed(creator, request);
   return named.length === 1 ? named[0] : undefined;
 }
 
 /**
- * The card a request already has: its own, or the one still waiting for the same task.
- * Without a prompt, a request means the card waiting under its name.
+ * Whether the user's latest message can mean this task: it waited when they wrote it. One
+ * that the same message asked for is another task, even under the same name.
+ */
+function waitedBefore(creator: Task, task: TaskSuggestion): boolean {
+  const sentAt = promptHistoryOf(creator).at(-1)?.sentAt;
+  return !sentAt || task.createdAt < sentAt;
+}
+
+/**
+ * Where a request already waits: its own card or place in line, or the one still waiting for
+ * the same task. Without a prompt, a request means the task waiting under its name.
  */
 function cardFor(creator: Task, request: ProposedWork): TaskSuggestion | undefined {
   const own = ownCard(creator, request);
@@ -119,10 +137,10 @@ function cardFor(creator: Task, request: ProposedWork): TaskSuggestion | undefin
 }
 
 /**
- * Answers a request from its card. The card's own request id, its latest, is a retry, which
- * must not undo what the user picked since. Under another id the task is asked for again, as
- * in "do this one with a smaller model": the card takes the model named, and keeps showing
- * what was left out.
+ * Answers a request from its card, or from its place in line. The card's own request id, its
+ * latest, is a retry, which must not undo what the user picked since. Under another id the
+ * task is asked for again, as in "do this one with a smaller model": the card takes the model
+ * named, and keeps showing what was left out.
  */
 async function answerFromCard(
   creator: Task,
@@ -134,12 +152,14 @@ async function answerFromCard(
   const modelChoice = await requestedModelChoice(agent, request, suggestionModel(card, agent));
   if (modelChoice && isTaskSuggestionInHand(card.id))
     throw new Error(
-      'The user is starting or editing this proposal right now, so its model can no longer change.',
+      'This task is being started or edited right now, so its model can no longer change.',
     );
   setStore('tasks', creator.id, 'taskSuggestions', (s) => s.id === card.id, {
     requestId: request.requestId,
     ...(modelChoice && { modelChoice }),
   });
+  // Asked for again, a task in line that could not start takes its turn again.
+  clearQueueFailures([card.id]);
   return resultOf(creator, suggestionOf(creator.id, card.id) ?? card);
 }
 
@@ -150,15 +170,15 @@ function projectChatTask(taskId: string): Task {
 }
 
 /** Refuses a plan card the board does not have before anything starts, so the agent can name it again. */
-export async function assertPlanCard(projectId: string, title: string): Promise<void> {
+async function assertPlanCard(projectId: string, title: string): Promise<void> {
   if (!(await hasKanbanCard(projectId, title)))
     throw new Error(
       `No card titled “${title}” on KANBAN.md; pass a card's exact title, or no card.`,
     );
 }
 
-/** The prompt of a task to create; one without a prompt only names a card, and none waits. */
-export function newTaskPrompt({ name, prompt }: Pick<ProposedWork, 'name' | 'prompt'>): string {
+/** The prompt of a task to create; one without a prompt only names a waiting task, and none waits. */
+function newTaskPrompt({ name, prompt }: Pick<ProposedWork, 'name' | 'prompt'>): string {
   if (prompt === undefined)
     throw new Error(
       `No single proposal named “${name}” waits. Use its exact name from list_created_tasks, or pass prompt to create a new task.`,
@@ -181,32 +201,87 @@ function waitsForUser(creator: Task): boolean {
 }
 
 /**
- * Answers Project chat's create_task where a card decides: with the task started from the
- * card the user's own message asked for, or with where the card stands that waits for them.
- * Undefined when no card is involved and the task is to be created.
+ * Answers Project chat's create_task. What the user did not ask for waits on a card for them.
+ * The rest starts now or, while no place is free, joins the line. A task that already waits is
+ * not created again: the user's own message starts its card.
  *
- * A request's own card, kept with Project chat's task, outlives the main process's memory
- * of the request; answered ones stay as long as the newest answered suggestions do.
+ * What a request left waiting, kept with Project chat's task, outlives the main process's
+ * memory of the request; answered ones stay as long as the newest answered suggestions do.
  */
-export async function answerFromProposals(
+export async function createForProjectChat(
   request: ProposedWork,
   launchGuard: (taskId: string) => Promise<void>,
-): Promise<IndependentTaskResult | undefined> {
+): Promise<IndependentTaskResult> {
   const creator = projectChatTask(request.creatorTaskId);
   const own = ownCard(creator, request);
   if (own) return { proposal: resultOf(creator, own) };
   if (isUsersMessage(creator.lastPrompt)) {
-    const card = cardFor(creator, request) ?? cardNamed(creator, request);
-    return card && { taskId: await startAsked(creator, card, request, launchGuard) };
+    const named = cardNamed(creator, request);
+    const card =
+      cardFor(creator, request) ?? (named && waitedBefore(creator, named) ? named : undefined);
+    if (card) return startAsked(creator, card, request, launchGuard);
+  } else if (waitsForUser(creator) || cardFor(creator, request)) {
+    return { proposal: await propose(request) };
   }
-  if (!waitsForUser(creator) && !cardFor(creator, request)) return undefined;
-  return { proposal: await propose(request) };
+  return createAsked(creator, request, launchGuard);
 }
 
+/** Creates a task that may start without the user, or lines it up while no place is free. */
+async function createAsked(
+  creator: Task,
+  request: ProposedWork,
+  launchGuard: (taskId: string) => Promise<void>,
+): Promise<IndependentTaskResult> {
+  const { name, card, projectId } = request;
+  const prompt = newTaskPrompt(request);
+  // Taken before anything is awaited: Project chat often asks for several tasks at once.
+  const release = takePlace(creator.id);
+  if (!release) return { proposal: await addWaiting(creator, request, 'queued') };
+  try {
+    if (card !== undefined) await assertPlanCard(creator.projectId, card);
+    const model = await requestedModelChoice(newTaskAgentDef(creator), request);
+    const task = {
+      name,
+      prompt,
+      ...(card !== undefined && { card }),
+      ...(projectId !== undefined && { projectId }),
+      ...(model && { model }),
+    };
+    return { taskId: await createTaskForAgent(creator, task, launchGuard) };
+  } finally {
+    release();
+  }
+}
+
+/** Leaves a card for the user, or answers where the task already waits. */
 async function propose(request: ProposedWork): Promise<TaskProposalResult> {
   const creator = projectChatTask(request.creatorTaskId);
   const card = cardFor(creator, request);
-  if (card) return answerFromCard(creator, card, request);
+  return card
+    ? answerFromCard(creator, card, request)
+    : addWaiting(creator, request, 'awaiting_approval');
+}
+
+/** Refuses a task too many: cards would bury the chat, and an agent in a loop fills the line. */
+function assertRoom(creatorTaskId: string, waitsFor: WaitingTaskStatus): void {
+  const cards = taskProposals(creatorTaskId).length;
+  if (waitsFor === 'awaiting_approval' && cards >= TASK_SUGGESTION_LIMITS.pending)
+    throw new Error(
+      `${cards} proposals already wait for the user. Wait until they start or dismiss some before proposing more.`,
+    );
+  const queued = queuedTasks(creatorTaskId).length;
+  if (waitsFor === 'queued' && queued >= TASK_SUGGESTION_LIMITS.queued)
+    throw new Error(
+      `${queued} tasks already wait in line for a free place. Wait until some have started before creating more.`,
+    );
+}
+
+/** Keeps a task that does not start now with Project chat's task: on a card, or in line. */
+async function addWaiting(
+  creator: Task,
+  request: ProposedWork,
+  waitsFor: WaitingTaskStatus,
+): Promise<TaskProposalResult> {
   const input = parseTaskProposalInput({ ...request, prompt: newTaskPrompt(request) });
   // Checked now, as starting it will, so the agent hears at once that it cannot start there.
   const { id: projectId, name: projectName } = projectForTask(creator, request.projectId);
@@ -214,48 +289,56 @@ async function propose(request: ProposedWork): Promise<TaskProposalResult> {
   // Checked now, as a task started directly would be.
   if (input.card !== undefined) await assertPlanCard(creator.projectId, input.card);
   const modelChoice = await requestedModelChoice(newTaskAgentDef(creator), request);
-  // The same task may have been proposed while the board or the models were read.
-  const proposed = cardFor(creator, request);
-  if (proposed) return answerFromCard(creator, proposed, request);
-  const waiting = taskProposals(creator.id);
-  if (waiting.length >= TASK_SUGGESTION_LIMITS.pending)
-    throw new Error(
-      `${waiting.length} proposals already wait for the user. Wait until they start or dismiss some before proposing more.`,
-    );
-  const proposal: TaskSuggestion = {
+  // The same task may have been asked for while the board or the models were read.
+  const waiting = cardFor(creator, request);
+  if (waiting) return answerFromCard(creator, waiting, request);
+  assertRoom(creator.id, waitsFor);
+  const task: TaskSuggestion = {
     id: newTaskSuggestionId(),
     ...input,
     createdAt: Date.now(),
     status: 'pending',
     requestId: request.requestId,
+    ...(waitsFor === 'queued' && { queuedAt: endOfQueue(creator.id) }),
     ...(elsewhere && { projectId: elsewhere }),
     ...(modelChoice && { modelChoice }),
   };
-  setStore('tasks', creator.id, 'taskSuggestions', (list) => [...(list ?? []), proposal]);
-  // Off screen, the card would wait unseen; the Board shows it in its Proposed lane.
-  const chatProjectId = creator.projectId;
-  if (!projectChatOnScreen(chatProjectId) && !boardShowsProposals(chatProjectId)) {
-    const count = waiting.length + 1;
-    showNotification(
-      count === 1
-        ? `Project chat proposes “${input.title}”${elsewhere ? ` in project “${projectName}”` : ''}`
-        : `Project chat proposes ${count} tasks`,
-      { action: { label: 'Open Project chat', run: () => openProjectChat(chatProjectId) } },
+  setStore('tasks', creator.id, 'taskSuggestions', (list) => [...(list ?? []), task]);
+  if (waitsFor === 'awaiting_approval')
+    announceProposal(
+      creator,
+      elsewhere ? `“${input.title}” in project “${projectName}”` : `“${input.title}”`,
     );
-  }
-  return resultOf(creator, proposal);
+  return resultOf(creator, task);
 }
 
-/** Answers the main process for Project chat: leaves a proposal, or lists those waiting. */
+/** Off screen, a card would wait unseen; the Board shows it in its Proposed lane. */
+function announceProposal(creator: Task, what: string): void {
+  const { id, projectId } = creator;
+  if (projectChatOnScreen(projectId) || boardShowsProposals(projectId)) return;
+  const count = taskProposals(id).length;
+  showNotification(`Project chat proposes ${count === 1 ? what : `${count} tasks`}`, {
+    action: { label: 'Open Project chat', run: () => openProjectChat(projectId) },
+  });
+}
+
+/** Answers the main process for Project chat: leaves a proposal, or lists what has not started. */
 export async function answerTaskProposalRequest(
   request: TaskProposalRequest,
 ): Promise<TaskProposalResult | WaitingTaskProposal[]> {
-  if (request.action === 'list')
-    return taskProposals(request.creatorTaskId).map((p) => {
-      const project = p.projectId && store.projects.find((x) => x.id === p.projectId)?.name;
-      return { proposalId: p.id, name: p.title, ...(project && { project }) };
-    });
-  return propose(request);
+  if (request.action !== 'list') return propose(request);
+  const { creatorTaskId } = request;
+  return [...taskProposals(creatorTaskId), ...queuedTasks(creatorTaskId)].map((task) => {
+    const project = task.projectId && store.projects.find((x) => x.id === task.projectId)?.name;
+    const failure = queueFailure(task.id);
+    return {
+      proposalId: task.id,
+      name: task.title,
+      state: task.queuedAt === undefined ? 'awaiting_approval' : 'queued',
+      ...(project && { project }),
+      ...(failure && { startError: quotableText(failure, TASK_SUGGESTION_LIMITS.reason) }),
+    };
+  });
 }
 
 /** The project a task the creator asks for starts in: its own, or another that can take it. */
@@ -410,45 +493,20 @@ function createProposed(
   );
 }
 
-async function startHeld(creator: Task, proposal: TaskSuggestion): Promise<string> {
-  const { id } = proposal;
-  const taskId = await createProposed(creator, proposal);
-  markSuggestionStarted(creator.id, id, taskId);
-  return taskId;
-}
-
-/**
- * Starts the proposal the user told Project chat to start, as its card shows it except for
- * what the request changes. Project chat has the task as its answer, so no report follows.
- */
-async function startAsked(
+/** Builds a task from a held proposal, or one in line, and records it as started. */
+async function startHeld(
   creator: Task,
   proposal: TaskSuggestion,
-  request: ProposedWork,
-  launchGuard: (taskId: string) => Promise<void>,
+  launchGuard?: (taskId: string) => Promise<void>,
 ): Promise<string> {
-  const { id } = proposal;
-  if (isTaskSuggestionInHand(id))
-    throw new Error(
-      'This proposal is already being started or edited; list_created_tasks shows what becomes of it.',
-    );
-  const { prompt, card } = request;
-  const release = holdTaskSuggestion(id);
+  const { id, queuedAt } = proposal;
+  // Whoever starts it, and also past the limit: the line counts it while it is built.
+  const release = holdPlace(creator.id);
   try {
-    if (card !== undefined && card !== proposal.card) await assertPlanCard(creator.projectId, card);
-    const agent = newTaskAgentDef(creator);
-    const model = await requestedModelChoice(agent, request, suggestionModel(proposal, agent));
-    const taskId = await createProposed(
-      creator,
-      proposal,
-      {
-        ...(prompt !== undefined && { prompt }),
-        ...(card !== undefined && { card }),
-        ...(model && { model }),
-      },
-      launchGuard,
-    );
-    markTaskSuggestionStarted(creator.id, id, taskId);
+    const taskId = await createProposed(creator, proposal, {}, launchGuard);
+    // Project chat was told that a task in line starts: a report would only cost it a turn.
+    if (queuedAt === undefined) markSuggestionStarted(creator.id, id, taskId);
+    else markTaskSuggestionStarted(creator.id, id, taskId);
     return taskId;
   } finally {
     release();
@@ -456,21 +514,89 @@ async function startAsked(
 }
 
 /**
- * Starts a proposal as Project chat would have started the task, with the model
- * and reasoning level its card shows; resolves to its id.
+ * Starts the task the user told Project chat to start, as its card shows it except for what
+ * the request changes. Project chat has the task as its answer, so no report follows. While
+ * no place is free the card joins the line instead, and one in line keeps its turn: only the
+ * user's click goes past the limit and the tasks before it.
+ */
+async function startAsked(
+  creator: Task,
+  proposal: TaskSuggestion,
+  request: ProposedWork,
+  launchGuard: (taskId: string) => Promise<void>,
+): Promise<IndependentTaskResult> {
+  const { id } = proposal;
+  if (isTaskSuggestionInHand(id))
+    throw new Error(
+      'This task is already being started or edited; list_created_tasks shows what becomes of it.',
+    );
+  const { prompt, card } = request;
+  const releasePlace = takePlace(creator.id);
+  const release = holdTaskSuggestion(id);
+  try {
+    if (card !== undefined && card !== proposal.card) await assertPlanCard(creator.projectId, card);
+    const agent = newTaskAgentDef(creator);
+    const model = await requestedModelChoice(agent, request, suggestionModel(proposal, agent));
+    const changed = {
+      ...(prompt !== undefined && { prompt }),
+      ...(card !== undefined && { card }),
+    };
+    if (!releasePlace) {
+      lineUp(creator, proposal, {
+        ...changed,
+        requestId: request.requestId,
+        ...(model && { modelChoice: model }),
+      });
+      return { proposal: resultOf(creator, suggestionOf(creator.id, id) ?? proposal) };
+    }
+    const taskId = await createProposed(
+      creator,
+      proposal,
+      { ...changed, ...(model && { model }) },
+      launchGuard,
+    );
+    markTaskSuggestionStarted(creator.id, id, taskId);
+    return { taskId };
+  } finally {
+    release();
+    releasePlace?.();
+  }
+}
+
+/** Puts a waiting task in line with what a request changes, unless it has a place there. */
+function lineUp(
+  creator: Task,
+  { id, title, prompt, card, queuedAt }: TaskSuggestion,
+  changed: Pick<Partial<TaskSuggestion>, 'prompt' | 'card' | 'requestId' | 'modelChoice'>,
+): void {
+  if (queuedAt === undefined) assertRoom(creator.id, 'queued');
+  setStore('tasks', creator.id, 'taskSuggestions', (s) => s.id === id, {
+    ...changed,
+    // Its summary is the opening of its prompt.
+    ...parseTaskProposalInput({ name: title, prompt, card, ...changed }),
+    queuedAt: queuedAt ?? endOfQueue(creator.id),
+  });
+  // As above: asked for again, it takes its turn again.
+  clearQueueFailures([id]);
+}
+
+/**
+ * Starts a proposal, or a task in line, as Project chat would have started it, with the
+ * model and reasoning level its card shows; resolves to its id.
  */
 export async function startTaskProposal(
   creatorTaskId: string,
   proposalId: string,
+  launchGuard?: (taskId: string) => Promise<void>,
 ): Promise<string> {
   const creator = ownTask(creatorTaskId);
-  const proposal = taskProposals(creatorTaskId).find((p) => p.id === proposalId);
+  const proposal = waitingTasks(creatorTaskId).find((p) => p.id === proposalId);
   if (!creator || !proposal) throw new Error('This proposal is no longer available.');
   if (isTaskSuggestionInHand(proposalId))
     throw new Error('This proposal is already being started or edited.');
   const release = holdTaskSuggestion(proposalId);
   try {
-    return await startHeld(creator, proposal);
+    return await startHeld(creator, proposal, launchGuard);
   } finally {
     release();
   }
@@ -510,10 +636,10 @@ export async function startAllTaskProposals(
   return { started, failed };
 }
 
-/** Dismisses a proposal; Project chat hears of it. */
+/** Dismisses a proposal, or takes a task out of the line; Project chat hears of it. */
 export function dismissTaskProposal(creatorTaskId: string, proposalId: string): void {
   const creator = ownTask(creatorTaskId);
-  const proposal = taskProposals(creatorTaskId).find((p) => p.id === proposalId);
+  const proposal = waitingTasks(creatorTaskId).find((p) => p.id === proposalId);
   if (!creator || !proposal) return;
   const title = proposal.title;
   if (dismissTaskSuggestion(creatorTaskId, proposalId))

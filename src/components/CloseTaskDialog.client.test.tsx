@@ -3,11 +3,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { setStore } from '../store/core';
+import { armLibraryOutcome } from '../store/library';
 import { boardSidePanelOpen } from '../store/project-pages';
 import { closeTask } from '../store/store';
 import { sendPrompt } from '../store/tasks';
 import type { Agent, Task } from '../store/types';
-import { CloseTaskDialog } from './CloseTaskDialog';
+import { CloseTaskDialog, closeTaskNow } from './CloseTaskDialog';
 import { closeRetroPrompt } from './RetroButton';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => ({})) }));
@@ -15,6 +16,10 @@ vi.mock('../store/store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/store')>()),
   armSpCompletion: vi.fn(),
   closeTask: vi.fn(),
+}));
+vi.mock('../store/library', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../store/library')>()),
+  armLibraryOutcome: vi.fn(),
 }));
 vi.mock('../store/tasks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/tasks')>()),
@@ -86,6 +91,13 @@ it('leaves the side panel open when another task is closed', () => {
   confirmClose();
   expect(closeTask).toHaveBeenCalledWith('shown');
   expect(boardSidePanelOpen()).toBe(true);
+});
+
+it('has the Library record a merged task as merged', () => {
+  void closeTaskNow('shown', 'closed');
+  expect(armLibraryOutcome).not.toHaveBeenCalled();
+  void closeTaskNow('shown', 'merged');
+  expect(armLibraryOutcome).toHaveBeenCalledExactlyOnceWith('shown', 'merged');
 });
 
 it('shows why the coordinator suggested closing the task', () => {

@@ -22,14 +22,11 @@ import { importWorktreeForAgent } from './agent-import-worktree';
 import { newTaskGitDefaults } from './task-git-defaults';
 import { changeTaskSuggestions } from './task-suggestions';
 import {
-  answerFromProposals,
   answerTaskProposalRequest,
-  assertPlanCard,
+  createForProjectChat,
   createTaskForAgent,
-  newTaskPrompt,
 } from './task-proposals';
 import { projectChatMergeImpact } from './project-chat-merge-impact';
-import { newTaskAgentDef } from './project-chat-models';
 import { sendToProjectChatFromPhone } from './project-chat-send';
 import { offerVisualization } from './visualization-offers';
 import { requestFinish } from './finish-requests';
@@ -62,12 +59,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { isKanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
 import { reviewerWithModel } from '../lib/agent-handoff';
-import {
-  agentEffortChoices,
-  agentModelChoices,
-  codexModelList,
-  requestedModelChoice,
-} from '../lib/agent-model-choices';
+import { agentEffortChoices, agentModelChoices, codexModelList } from '../lib/agent-model-choices';
 import { effortInArgs, modelInArgs, modelProvider } from '../lib/agent-args';
 import type { AgentDef, MergeStatus, MergeTargetChanges, WorktreeStatus } from '../ipc/types';
 import type { Task } from './types';
@@ -256,7 +248,7 @@ async function handleCreateTask(req: CreateTaskRequest): Promise<void> {
 
 /**
  * A top-level task an agent asked for: the creator's agent and sandbox, no parent, in the
- * creator's project or another the user allowed.
+ * creator's project or another the user allowed. Project chat's may wait instead.
  */
 async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): Promise<void> {
   try {
@@ -271,25 +263,15 @@ async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): P
         taskId,
       });
     };
-    const answer = isKanbanAgentTaskId(creator.id)
-      ? await answerFromProposals(proposedWork({ ...req }), launchGuard)
-      : undefined;
-    if (answer) {
-      reply(req.reqId, true, answer);
+    if (isKanbanAgentTaskId(creator.id)) {
+      reply(req.reqId, true, await createForProjectChat(proposedWork({ ...req }), launchGuard));
       return;
     }
-    const prompt = newTaskPrompt(req);
-    if (typeof req.card === 'string') await assertPlanCard(creator.projectId, req.card);
-    const model = await requestedModelChoice(newTaskAgentDef(creator), req);
+    const { name, prompt, projectId } = req;
+    if (typeof prompt !== 'string') throw new Error('prompt must be a string');
     const taskId = await createTaskForAgent(
       creator,
-      {
-        name: req.name,
-        prompt,
-        ...(typeof req.card === 'string' && { card: req.card }),
-        ...(typeof req.projectId === 'string' && { projectId: req.projectId }),
-        ...(model && { model }),
-      },
+      { name, prompt, ...(typeof projectId === 'string' && { projectId }) },
       launchGuard,
     );
     reply(req.reqId, true, { taskId });

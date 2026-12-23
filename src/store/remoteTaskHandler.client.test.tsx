@@ -425,6 +425,9 @@ it('starts Project chat’s task from a plan card only when the board has the ca
     status: 'running',
     exitCode: null,
   });
+  const chat = 'kanban-agent-project';
+  const lastPrompt = 'Start the login card';
+  setStore('tasks', chat, { ...task, id: chat, taskSuggestions: [], lastPrompt });
   let board = '# Kanban\n\n## Backlog\n\n- Login flow\n\n## In progress\n\n## Done\n';
   vi.mocked(invoke).mockImplementation(async (channel: string, args?: unknown) => {
     if (channel === IPC.GetGitignoredDirs) return [];
@@ -436,10 +439,11 @@ it('starts Project chat’s task from a plan card only when the board has the ca
   });
 
   const missing = await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
-    creatorTaskId: 'task',
+    creatorTaskId: chat,
     name: 'Signup',
     prompt: 'Build signup',
     card: 'Signup flow',
+    requestId: 'r1',
     launchId: 'launch-1',
   });
   expect(missing).toMatchObject({ ok: false, error: expect.stringContaining('No card titled') });
@@ -447,10 +451,11 @@ it('starts Project chat’s task from a plan card only when the board has the ca
 
   vi.mocked(invoke).mockClear();
   const reply = await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
-    creatorTaskId: 'task',
+    creatorTaskId: chat,
     name: 'Login',
     prompt: 'Fix the login flow',
     card: 'Login flow',
+    requestId: 'r2',
     launchId: 'launch-2',
   });
   expect(reply).toMatchObject({ ok: true, data: { taskId: 'from-card' } });

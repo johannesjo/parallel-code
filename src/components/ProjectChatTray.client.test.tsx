@@ -591,7 +591,10 @@ it('does not offer approving first for a task the user started from a leftover c
   expect(host.querySelector('section')).toBeNull();
 });
 
-it('does not offer approving first for a task appearing while the user starts a card', () => {
+it.each([
+  ['the user starts a card', undefined],
+  ['one in line has its turn', 2],
+])('does not offer approving first for a task appearing while %s', (_case, queuedAt) => {
   setStore('projects', 0, {
     projectChatOutbox: undefined,
     projectChatReports: undefined,
@@ -610,6 +613,7 @@ it('does not offer approving first for a task appearing while the user starts a 
         createdAt: 1,
         status: 'pending',
         requestId: 'request-b',
+        queuedAt,
       },
     ],
   } as unknown as Task);

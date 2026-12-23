@@ -160,6 +160,7 @@ export function structuralSnapshot(): string {
           branchAdoptedFrom: t.branchAdoptedFrom,
           branchOfferDismissed: t.branchOfferDismissed,
           externalWorktree: t.externalWorktree,
+          keptAfterMerge: t.keptAfterMerge,
           savedInitialPrompt: t.savedInitialPrompt,
           collapsed: t.collapsed,
           snoozedUntil: t.snoozedUntil,

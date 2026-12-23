@@ -34,9 +34,12 @@ import {
   projectChatQueue,
   sendOwnMessagesOn,
 } from '../store/project-chat-send';
+import { finishedTasks } from '../store/finished-tasks';
 import { scheduleProposals } from '../store/schedule-proposals';
 import { taskProposals } from '../store/task-proposals';
-import { createFinishedRows, FinishedTasks } from './FinishedTasks';
+import { queuedTasks } from '../store/task-queue';
+import { FinishedTasks } from './FinishedTasks';
+import { createHeldRows } from './held-rows';
 import { createProjectMemory } from './MemoryPanel';
 import {
   AutoSendHint,
@@ -47,6 +50,7 @@ import {
 } from './ProjectChatHints';
 import { MemoryProposalCards, MemoryReadError, memoryProposals } from './ProjectMemoryCards';
 import { ScheduleProposalCards } from './ProjectScheduleCards';
+import { QueuedTasks } from './QueuedTasks';
 import { TaskProposalCards } from './TaskSuggestionCards';
 
 function ReportList(props: { chatTaskId: string; reports: TaskReport[] }) {
@@ -176,7 +180,8 @@ export function ProjectChatTray(props: { projectId: string }) {
     if (failure) return `Not sent, trying again: ${failure}`;
     return 'Waiting until Project chat is idle and its prompt box is empty';
   }
-  const finished = createFinishedRows(untrack(() => props.projectId));
+  const finished = createHeldRows(() => finishedTasks(props.projectId));
+  const queue = createHeldRows(() => queuedTasks(chatTaskId()));
   const startedTask = createConfirmHintTask(untrack(() => props.projectId));
   const memory = createProjectMemory(() => store.projects.find((p) => p.id === props.projectId));
   return (
@@ -188,6 +193,7 @@ export function ProjectChatTray(props: { projectId: string }) {
         memory.view.error ||
         memoryProposals(memory).length > 0 ||
         scheduleProposals(props.projectId).length > 0 ||
+        queue.rows().length > 0 ||
         staged() ||
         outbox().length > 0 ||
         startedTask()
@@ -226,6 +232,9 @@ export function ProjectChatTray(props: { projectId: string }) {
         <TaskProposalCards creatorTaskId={chatTaskId()} />
         <MemoryProposalCards projectId={props.projectId} memory={memory} from="tasks" />
         <ScheduleProposalCards projectId={props.projectId} />
+        <Show when={queue.rows().length > 0}>
+          <QueuedTasks creatorTaskId={chatTaskId()} list={queue} />
+        </Show>
         <Show when={staged()}>
           {(batch) => (
             <details

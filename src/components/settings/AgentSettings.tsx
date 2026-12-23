@@ -214,7 +214,8 @@ export function AgentSettings() {
           </label>
           <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
             How many independent tasks one agent may keep open at once. Closing or merging one frees
-            a slot. Guards against an agent starting worktrees in a loop. Default:{' '}
+            a slot. Further tasks from Project chat wait in line for one; any other agent is
+            refused. Guards against an agent starting worktrees in a loop. Default:{' '}
             {DEFAULT_INDEPENDENT_TASKS_PER_CREATOR}.
           </span>
         </SettingsCard>

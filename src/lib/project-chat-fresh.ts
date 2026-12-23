@@ -20,11 +20,11 @@ const STATES: Record<CreatedTaskDetail['state'], string> = {
 /** A task it follows, and whether the user handed it over rather than it starting the task. */
 export type BriefTask = CreatedTaskDetail & { handedOver?: boolean };
 
-/** A task it proposed that waits for the user to start or dismiss. */
+/** A task it asked for that has not started: a proposal, or one in line for a free place. */
 export interface BriefProposal {
   title: string;
   card?: string;
-  /** Another project's name, for a task proposed to start there. */
+  /** Another project's name, for a task that starts there. */
   project?: string;
 }
 
@@ -103,12 +103,15 @@ export const FRESH_BRIEF_HEAD = 'The user started this Project chat session fres
 
 /**
  * The brief: what the session is, where the board is, the tasks it follows,
- * its proposals still waiting for the user, the reports the old session
- * had not seen, and the old session's handover note. The memory block follows it, as it follows any first prompt.
+ * its proposals still waiting for the user, its tasks in line for a free place,
+ * the reports the old session had not seen, and the old session's handover
+ * note. The memory block follows it, as it follows any first prompt.
  */
 export function freshProjectChatBrief(input: {
   tasks: readonly BriefTask[];
   proposals: readonly BriefProposal[];
+  /** The tasks in line, the next one first. */
+  queued: readonly BriefProposal[];
   schedules: readonly BriefSchedule[];
   reports: readonly TaskReport[];
   /** How the reports let Project chat act, from the project's settings. */
@@ -135,6 +138,12 @@ export function freshProjectChatBrief(input: {
       '',
       'Tasks you proposed that still wait for the user to start or dismiss. Do not propose them again; list_created_tasks shows them until the user answers.',
       ...input.proposals.map(proposalLine),
+    );
+  if (input.queued.length)
+    lines.push(
+      '',
+      'Tasks that wait in line and start by themselves, in this order, as open ones close. Do not create them again; list_created_tasks shows them until they start.',
+      ...input.queued.map(proposalLine),
     );
   if (input.schedules.length)
     lines.push(

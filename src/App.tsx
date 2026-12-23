@@ -15,7 +15,6 @@ import {
   closeSidePanel,
 } from './components/BoardSidePanel';
 import {
-  boardCoversWorkspace,
   boardShown,
   boardSidePanelOpen,
   closeBoard,
@@ -26,7 +25,12 @@ import {
 } from './store/project-pages';
 import { boardChatHasFocus, boardChatOpen, closeBoardChat } from './store/board-chat';
 import { closeProjectThread, syncThreadWithActive } from './store/project-thread';
-import { projectThreadId, threadBeside, threadReplacesPage } from './store/project-thread-view';
+import {
+  projectThreadId,
+  threadBeside,
+  threadReplacesPage,
+  workspaceCovered,
+} from './store/project-thread-view';
 import '@xterm/xterm/css/xterm.css';
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/500.css';
@@ -188,6 +192,8 @@ import { restartApp, startUpdateSubscription } from './store/updates';
 import { isStaleBuildError } from './lib/stale-build';
 import { startRemoteTaskHandlers } from './store/remoteTaskHandler';
 import { startScheduleRunner } from './store/schedules';
+import { startTaskQueueRunner } from './store/task-queue-runner';
+import { startMergedTaskCloser } from './components/close-merged-tasks';
 import { startRemoteStatusSync } from './store/remoteStatusSync';
 import { startAgentHookStatusListener } from './store/agentHookStatus';
 import { startAgentBackgroundWorkListener } from './store/agent-background-work';
@@ -722,6 +728,8 @@ function App() {
     const stopAutoBabysitWatcher = startAutoBabysitWatcher();
     const stopUpdateSubscription = startUpdateSubscription();
     const stopRemoteTaskHandlers = startRemoteTaskHandlers();
+    const stopTaskQueueRunner = startTaskQueueRunner();
+    const stopMergedTaskCloser = startMergedTaskCloser();
     const stopRemoteStatusSync = startRemoteStatusSync();
     const stopScheduleRunner = startScheduleRunner();
 
@@ -1004,6 +1012,8 @@ function App() {
       stopAutoBabysitWatcher();
       stopUpdateSubscription();
       stopRemoteTaskHandlers();
+      stopTaskQueueRunner();
+      stopMergedTaskCloser();
       stopRemoteStatusSync();
       stopScheduleRunner();
       stopAgentHookStatusListener();
@@ -1205,12 +1215,7 @@ function App() {
               switchOutOfDocumentFocus();
             }}
             style={{
-              display:
-                !threadBeside() &&
-                !vizSidePanelOpen() &&
-                (projectPageOpen() || boardCoversWorkspace())
-                  ? 'none'
-                  : undefined,
+              display: workspaceCovered() ? 'none' : undefined,
               'flex-basis': sidePanel() ? boardSidePanelBasis() : undefined,
             }}
           >
