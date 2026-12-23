@@ -43,6 +43,7 @@ import {
   restoreFiles,
   restoreLeftBehind,
   stashFiles,
+  treesInConflict,
   unstash,
 } from './git-undo.js';
 import { hideAgain } from './hidden-edits.js';
@@ -265,7 +266,9 @@ async function editedFiles(
   { tree, versions }: Known,
 ): Promise<string[]> {
   const names = changed.map(({ file }) => file);
-  const unlike = await filesUnlike(cwd, [...versions, tree], names);
+  // Git may have taken a file to where the other side has renamed its folder to.
+  const moved = tree ? [] : await treesInConflict(cwd);
+  const unlike = await filesUnlike(cwd, [...versions, ...moved, tree], names);
   if (!tree) return unlike;
   const inConflict = new Set(changed.filter((c) => c.unmerged).map(({ file }) => file));
   const unsure = unlike.filter((file) => inConflict.has(file));

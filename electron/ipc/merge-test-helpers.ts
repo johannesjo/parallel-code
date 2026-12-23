@@ -44,6 +44,8 @@ export type Shape =
   | 'rebase'
   | 'merge commit'
   | 'conflict'
+  /** The task renamed a folder that the base added a file to. */
+  | 'folder conflict'
   /** Each side changed a file that the other renamed. */
   | 'renames'
   /** Each side changed a file that the other deleted. */
@@ -79,6 +81,10 @@ export function createRepo(base: string, shape: Shape = 'fast-forward'): TestRep
   // Git can merge these, next to the one that conflicts.
   if (shape === 'conflict')
     for (const file of ['both.txt', 'moved.txt']) write(root, file, lines());
+  if (shape === 'folder conflict') {
+    fs.mkdirSync(path.join(root, 'docs'));
+    for (const file of ['a.txt', 'b.txt']) write(root, `docs/${file}`, `${file}\n${lines()}`);
+  }
   git(root, 'add', '.');
   git(root, 'commit', '-qm', 'initial');
   if (shape === 'behind') {
@@ -104,6 +110,7 @@ export function createRepo(base: string, shape: Shape = 'fast-forward'): TestRep
     write(worktree, 'both.txt', lines(5));
     git(worktree, 'mv', 'moved.txt', 'new-moved.txt');
   }
+  if (shape === 'folder conflict') git(worktree, 'mv', 'docs', 'pages');
   git(worktree, 'add', '.');
   git(worktree, 'commit', '-qm', 'work');
   if (shape === 'behind') {
@@ -114,6 +121,7 @@ export function createRepo(base: string, shape: Shape = 'fast-forward'): TestRep
       write(root, 'README.md', 'hello from the base\n');
       for (const file of ['both.txt', 'moved.txt']) write(root, file, lines(25));
     }
+    if (shape === 'folder conflict') write(root, 'docs/new.txt', 'new\n');
     changePair(root, ['two.txt', 'one.txt']);
     git(root, 'add', '.');
     git(root, 'commit', '-qm', 'base moved on');

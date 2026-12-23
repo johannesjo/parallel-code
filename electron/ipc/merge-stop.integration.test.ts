@@ -346,16 +346,25 @@ describeOnPosix('a conflict', () => {
     ['rebasing', (repo) => rebaseTask(repo.worktree, 'main')],
   ];
 
-  it.each(actions)('leaves nothing with a Git that is too old to tell: %s', async (_, start) => {
-    const repo = createRepo(base, 'conflict');
-    const before = snapshot(repo);
-    useOldGit(repo);
-    const { message } = (await start(repo).catch((err: unknown) => err)) as Error;
-    process.env.PATH = PATH;
-    expect(message).toContain('stopped on conflicts in README.md');
-    expect(message).not.toContain('meanwhile');
-    expect(snapshot(repo)).toEqual(before);
-  });
+  it.each(
+    actions.flatMap(([action, start]) => [
+      ['conflict' as const, 'README.md', action, start] as const,
+      // Git has put it where the task has the folder now.
+      ['folder conflict' as const, 'pages/new.txt', action, start] as const,
+    ]),
+  )(
+    'leaves nothing with a Git that is too old to tell: %s in %s, %s',
+    async (shape, file, _action, start) => {
+      const repo = createRepo(base, shape);
+      const before = snapshot(repo);
+      useOldGit(repo);
+      const { message } = (await start(repo).catch((err: unknown) => err)) as Error;
+      process.env.PATH = PATH;
+      expect(message).toContain(`stopped on conflicts in ${file}`);
+      expect(message).not.toContain('meanwhile');
+      expect(snapshot(repo)).toEqual(before);
+    },
+  );
 
   it.each(actions)('leaves nothing where Git knows how to resolve it: %s', async (_, start) => {
     const repo = createRepo(base, 'conflict');

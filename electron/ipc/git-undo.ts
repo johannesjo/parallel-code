@@ -189,6 +189,21 @@ export async function filesUnlike(
   });
 }
 
+/** Our versions and the others of the files in conflict that the index has, as two trees. */
+export async function treesInConflict(cwd: string): Promise<string[]> {
+  const entries = await gitNames(cwd, ['ls-files', '--unmerged', '-z']);
+  if (entries.length === 0) return [];
+  const treeOf = (stage: string) =>
+    withOwnIndex(async (env) => {
+      const own = entries.filter((entry) => entry.split('\t', 1)[0].endsWith(` ${stage}`));
+      const input = own.map((entry) => `${entry.replace(/ \d\t/, ' 0\t')}\0`).join('');
+      await runGit(['update-index', '-z', '--index-info'], { cwd, env, input });
+      const { stdout } = await exec('git', ['write-tree'], { cwd, env });
+      return stdout.trim();
+    });
+  return Promise.all(['2', '3'].map(treeOf));
+}
+
 /** Whether both are files with the same bytes, or links to the same. */
 async function areSame(file: string, other: string): Promise<boolean> {
   const links = [file, other].map((name) => fs.promises.readlink(name).catch(() => undefined));
