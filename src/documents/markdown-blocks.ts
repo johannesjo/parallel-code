@@ -1,7 +1,7 @@
 import { Marked, type Token, type Tokens } from 'marked';
 import { highlightLines } from '../lib/shiki-highlighter';
 import { sanitizeUntrustedMarkdown } from '../lib/sanitize';
-import { tableScrollRenderer } from '../lib/marked-table';
+import { proseRenderer } from '../lib/marked-prose';
 
 /**
  * A top-level markdown block with its source line range. Blocks are the unit
@@ -109,7 +109,7 @@ export async function renderMarkdownBlocks(
   let codeIndex = 0;
   marked.use({
     renderer: {
-      ...tableScrollRenderer,
+      ...proseRenderer,
       code(token: Tokens.Code): string {
         if (token.lang === 'mermaid') {
           return `<div class="mermaid-block" data-mermaid="${escapeAttr(token.text ?? '')}">${escapeHtml(token.text ?? '')}</div>`;

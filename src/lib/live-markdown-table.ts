@@ -24,7 +24,7 @@ import { Decoration, type DecorationSet, EditorView, keymap, WidgetType } from '
 import { cellEnd } from './live-markdown-table-cells';
 import { sanitizeUntrustedMarkdown } from './sanitize';
 
-// The widget builds the `.md-table-scroll` box itself (see marked-table.ts),
+// The widget builds the `.md-table-scroll` box itself (see marked-prose.ts),
 // so the plain renderer is enough here.
 const tableMarked = new Marked();
 
