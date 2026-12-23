@@ -14,6 +14,8 @@ import {
 import type { MarkupShape } from '../../lib/image-markup';
 import { errMessage } from '../../lib/log';
 import { markupFor, notesText, renderMarkup } from '../../lib/marked-image';
+import type { OwnMessage } from '../../lib/project-chat-outbox';
+import { shellCommand } from '../../lib/shell-command';
 import { sideQuestion } from './SideQuestions';
 
 /** A queue the host keeps for the agent, as the desktop does for Project chat. */
@@ -23,6 +25,27 @@ export interface HostQueue {
   add: (text: string, images: ChatImage[]) => Promise<'sending' | 'waiting'>;
   /** What waits there and why; empty when nothing does. */
   waiting: string;
+}
+
+/** A queue the app keeps and saves, as for Project chat on the desktop. It takes every
+ *  message, whatever the agent is doing, and sends what waits by itself. */
+export interface SavedQueue {
+  /** What waits, oldest first. */
+  messages: OwnMessage[];
+  /** What is on its way to the agent, as one message, until the log has it. */
+  sending?: PendingMessage;
+  /** Everything that waits, but for what is paused, goes in one turn. */
+  together: boolean;
+  /** An error in the chat holds all of it until the user sends something or sends it on. */
+  stuck: boolean;
+  /** Why the last try did not get through, while another is due. */
+  failure: string;
+  /** Takes a message or a `!` command, or throws when it has no room. Used instead of `onSend`. */
+  add: (text: string, images: ChatImage[]) => void;
+  remove: (id: string) => void;
+  /** The user stopped the agent: what waits stays until `sendOn`. */
+  hold: () => void;
+  sendOn: () => void;
 }
 
 export interface ComposerInput {
@@ -35,6 +58,8 @@ export interface ComposerInput {
   onSend: (text: string, images: ChatImage[]) => Promise<void>;
   /** Set where messages wait with the host rather than in this composer. */
   hostQueue?: HostQueue;
+  /** Set where the app saves what waits; this composer then keeps no queue of its own. */
+  savedQueue?: SavedQueue;
   /** Runs a `!` command; without it, a message starting with `!` goes to the agent. */
   onShell?: (command: string) => Promise<void>;
   /** Asks a `/btw` question beside the conversation; without it, `/btw` goes to the agent. */
@@ -46,12 +71,6 @@ export interface ComposerInput {
 
 const MAX_MESSAGE = 100_000;
 const TOO_LONG = 'Enter a message of at most 100,000 characters.';
-
-/** The command in a `!` draft, as the terminal reads it: the rest of the text after the bang. */
-export function shellCommand(text: string): string | undefined {
-  const trimmed = text.trim();
-  return trimmed.startsWith('!') ? trimmed.slice(1).trim() : undefined;
-}
 
 /**
  * The composer's state machine: attachments, the follow-up queue, and the
@@ -67,7 +86,7 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
     setQueue,
     queuePaused,
     setQueuePaused,
-    sending,
+    sending: transmitting,
     setSending,
     sentFromTurn,
     setSentFromTurn,
@@ -82,13 +101,18 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
   const [readingImages, setReadingImages] = createSignal(false);
   const [stopping, setStopping] = createSignal(false);
   const [error, setError] = createSignal('');
+  const sending = () => transmitting() || !!props.savedQueue?.sending;
   // A phone can acknowledge a send before publishing the next turn's frame.
   // Remember which ready turn we used so another message waits for a fresh one.
   const turnTaken = () =>
     props.state.status === 'working' ||
     (props.state.status === 'ready' && (sending() || sentFromTurn() === props.state.startedAt));
   // With a host's queue, this one only keeps the order while a message is on its way there.
-  const willQueue = () => (props.hostQueue ? sending() : turnTaken());
+  const willQueue = () => {
+    if (props.savedQueue)
+      return turnTaken() || props.state.status !== 'ready' || props.state.requests.length > 0;
+    return props.hostQueue ? sending() : turnTaken();
+  };
   const canTransmit = () =>
     !willQueue() &&
     !stopping() &&
@@ -203,8 +227,24 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
   const canSubmit = () =>
     !props.disabled &&
     !readingImages() &&
-    !stopping() &&
-    (!!props.hostQueue || props.state.status === 'working' || props.state.status === 'ready');
+    (!!props.savedQueue ||
+      (!stopping() &&
+        (!!props.hostQueue || props.state.status === 'working' || props.state.status === 'ready')));
+
+  /** Leaves the draft with the app's queue; keeps it, and says why, when that has no room. */
+  function saveDraft(saved: SavedQueue, draft: string): boolean {
+    const { attached, referenced, message } = outgoing(draft);
+    props.onSubmit?.();
+    try {
+      saved.add(message, attached);
+    } catch (err) {
+      setError(errMessage(err));
+      return false;
+    }
+    setError('');
+    clearSent(draft, attached, referenced);
+    return true;
+  }
 
   async function send(text = props.draft) {
     if (!canSubmit()) return;
@@ -224,6 +264,10 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
       return;
     if (message.length > MAX_MESSAGE) {
       setError(TOO_LONG);
+      return;
+    }
+    if (props.savedQueue) {
+      saveDraft(props.savedQueue, text);
       return;
     }
     props.onSubmit?.();
@@ -276,7 +320,7 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
   // A memo: the view scrolls to the latest message whenever this changes, and the
   // item count it reads changes on every streamed frame.
   const pendingMessage = createMemo(() => {
-    const sent = pending();
+    const sent = props.savedQueue ? props.savedQueue.sending : pending();
     return sent && userCount() <= sent.after ? sent : undefined;
   });
 
@@ -311,7 +355,11 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
       setError(TOO_LONG);
       return;
     }
-    if (interruptAndSend) props.onSubmit?.();
+    const saved = props.savedQueue;
+    // The app's queue hears of it first: it sends what waits as soon as the turn ends.
+    if (!interruptAndSend) saved?.hold();
+    else if (!saved) props.onSubmit?.();
+    else if (!saveDraft(saved, draft)) return;
     batch(() => {
       setStopping(true);
       pauseQueue();
@@ -319,7 +367,7 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
     });
     try {
       await props.onStop();
-      if (disposed || !interruptAndSend) return;
+      if (disposed || !interruptAndSend || saved) return;
       batch(() => {
         setQueue((entries) => [{ text: message, images: attached }, ...entries]);
         clearSent(draft, attached, referenced);
@@ -409,6 +457,7 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
     dequeue,
     retryQueue,
     editQueued,
+    reuse,
     readingImages,
     sending,
     canSubmit,

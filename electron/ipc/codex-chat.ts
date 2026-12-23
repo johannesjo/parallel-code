@@ -334,10 +334,14 @@ export class CodexChat {
       if (endedAt) markTurnTook(this.state.items, endedAt);
     }
     this.interruptActivities();
-    this.state.status = 'ready';
     this.publish();
     await this.loadModels();
     await this.loadSkills();
+    // It may have stopped, or started a turn, meanwhile.
+    if (this.state.status !== 'starting') return;
+    // Only now: a message that waited for this goes at once, and may start with a skill.
+    this.state.status = 'ready';
+    this.publish();
   }
 
   private async loadSkills(): Promise<void> {

@@ -189,10 +189,10 @@ function readPresets(ts) {
 
 /**
  * The desktop's terminal themes, in the order `getTerminalTheme` checks them:
- * any light preset, then Obsidian, Noir and Islands Dark. Every other dark preset
+ * any light preset, then Obsidian, Noir, Islands Dark and Hearth Dark. Every other dark preset
  * falls through to xterm's own defaults, which the phone has no equivalent of, so
  * those looks reuse [TERMINAL_NOIR] (a muted dark set) rather than xterm's
- * saturated defaults. Read from src/lib/theme.ts so the four named sets match.
+ * saturated defaults. Read from src/lib/theme.ts so the named sets match.
  */
 const TERMINAL_THEMES = [
   { id: 'light', label: 'Light', theme: 'LIGHT_TERMINAL_THEME', forTone: 'light' },
@@ -202,6 +202,12 @@ const TERMINAL_THEMES = [
     id: 'islands-dark',
     label: 'Islands Dark',
     theme: 'ISLANDS_DARK_TERMINAL_THEME',
+    forTone: 'dark',
+  },
+  {
+    id: 'hearth-dark',
+    label: 'Hearth Dark',
+    theme: 'HEARTH_DARK_TERMINAL_THEME',
     forTone: 'dark',
   },
 ];
@@ -250,7 +256,7 @@ function readTerminalThemes(ts) {
 
 /**
  * Which terminal theme a preset uses, following `getTerminalTheme`: light presets
- * share one set, then the three dark looks that have their own, and everything
+ * share one set, then the dark looks that have their own, and everything
  * else falls back to Noir.
  */
 function terminalThemeIdFor(preset, byId) {

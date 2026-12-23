@@ -10,8 +10,10 @@ import { batch } from 'solid-js';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { store, setStore } from './core';
+import { isKanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { restartAgent } from './agents';
 import { agentChatProvider } from './agent-chat';
+import { projectChatQueue } from './project-chat-send';
 import type { Task } from './types';
 
 export type MainAgentView = 'chat' | 'terminal';
@@ -143,6 +145,10 @@ export async function switchMainAgentView(
 ): Promise<void> {
   const task = store.tasks[taskId];
   if (!task) return;
+  const queue =
+    mode === 'terminal' && isKanbanAgentTaskId(taskId) ? projectChatQueue(task.projectId) : null;
+  // The terminal does not know of an error in the chat, so what it paused has to say so itself.
+  const pausedByError = queue?.stuck;
   const provider = agentChatProvider(agentId);
   const commit =
     provider === 'codex'
@@ -154,6 +160,7 @@ export async function switchMainAgentView(
   // these writes afterwards would resurrect state the close just cleared.
   if (!store.tasks[taskId] || !store.agents[agentId]) return;
   batch(() => {
+    if (pausedByError) queue?.hold();
     commit();
     setStore('tasks', taskId, 'mainAgentView', mode);
   });

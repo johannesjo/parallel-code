@@ -216,7 +216,8 @@
 }
 /* On white the mix would only grey the menu; the edge and a softer shadow lift it. */
 html[data-look='obsidian-light'] .terminal-selection-menu,
-html[data-look='islands-light'] .terminal-selection-menu {
+html[data-look='islands-light'] .terminal-selection-menu,
+html[data-look='hearth-light'] .terminal-selection-menu {
   background: var(--bg-elevated);
   box-shadow:
     0 0 0 1px rgba(0, 0, 0, 0.06),
@@ -225,7 +226,9 @@ html[data-look='islands-light'] .terminal-selection-menu {
 html[data-look='obsidian-light'] .terminal-selection-menu button:not(:disabled):hover,
 html[data-look='obsidian-light'] .terminal-selection-menu button:focus-visible,
 html[data-look='islands-light'] .terminal-selection-menu button:not(:disabled):hover,
-html[data-look='islands-light'] .terminal-selection-menu button:focus-visible {
+html[data-look='islands-light'] .terminal-selection-menu button:focus-visible,
+html[data-look='hearth-light'] .terminal-selection-menu button:not(:disabled):hover,
+html[data-look='hearth-light'] .terminal-selection-menu button:focus-visible {
   background: var(--bg-hover);
 }
 .terminal-selection-menu:focus {

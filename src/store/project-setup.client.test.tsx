@@ -42,9 +42,11 @@ describe('setUpProject', () => {
       0,
       'projectChatOutbox',
       Array.from({ length: PROJECT_CHAT_OUTBOX_LIMITS.items }, (_, i) => ({
-        id: `m${i}`,
-        kind: 'phone' as const,
-        text: 'Hi',
+        id: `s${i}`,
+        kind: 'schedule' as const,
+        scheduleId: 'sched_00000001',
+        name: 'Triage',
+        text: 'Triage.',
         createdAt: '2026-12-08T10:00:00.000Z',
       })),
     );

@@ -1162,7 +1162,7 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
           <small
             class="kanban-chat-waiting"
             style={{ visibility: chatWaiting() ? 'visible' : 'hidden' }}
-            title="Task reports, scheduled prompts or phone messages waiting above Project chat's prompt box"
+            title="Task reports, scheduled prompts or your own messages waiting above Project chat's prompt box"
           >
             {chatWaiting()} waiting
           </small>

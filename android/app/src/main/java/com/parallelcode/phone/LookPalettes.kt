@@ -100,7 +100,7 @@ private val TerminalLight =
                 -16428882,
                 -8236833,
                 -14975869,
-                -9537663,
+                -9800835,
                 -11050902,
                 -6025690,
                 -15040713,
@@ -187,6 +187,31 @@ private val TerminalIslandsDark =
             ),
     )
 
+private val TerminalHearthDark =
+    TerminalTheme(
+        id = "hearth-dark",
+        foreground = -1317670,
+        ansi =
+            listOf(
+                -12963028,
+                -1144173,
+                -6439030,
+                -1720996,
+                -7097130,
+                -3562024,
+                -7551816,
+                -3555663,
+                -5661298,
+                -677970,
+                -4861020,
+                -1060730,
+                -5256732,
+                -2441243,
+                -5646644,
+                -593430,
+            ),
+    )
+
 /** Every terminal theme, by id. */
 val ALL_TERMINAL_THEMES: Map<String, TerminalTheme> =
     listOf(
@@ -194,6 +219,7 @@ val ALL_TERMINAL_THEMES: Map<String, TerminalTheme> =
         TerminalObsidian,
         TerminalNoir,
         TerminalIslandsDark,
+        TerminalHearthDark,
     ).associateBy { it.id }
 
 private val ParallelCode =
@@ -433,6 +459,86 @@ private val IslandsLight =
         radiusMd = 8.dp,
         radiusLg = 12.dp,
         radiusIsland = 12.dp,
+        terminalThemeId = "light",
+    )
+
+private val HearthDark =
+    LookPalette(
+        id = "hearth-dark",
+        label = "Hearth Dark",
+        description = "Warm umber surfaces, copper accent, and a soft rounded composer",
+        dark = true,
+        bg = Color(0xFF1A1613),
+        bgElevated = Color(0xFF2E2924),
+        bgInput = Color(0xFF2A2520),
+        bgHover = Color(0xFF38322B),
+        bgSelected = Color(0xFF43372D),
+        border = Color(0xFF423A32),
+        borderSubtle = Color(0xFF332D27),
+        borderFocus = Color(0xFFD6976B),
+        fg = Color(0xFFF1EBE3),
+        fgMuted = Color(0xFFC9BEB1),
+        fgSubtle = Color(0xFFA99D8E),
+        accent = Color(0xFFD6976B),
+        accentHover = Color(0xFFE4AE87),
+        accentText = Color(0xFF20150C),
+        link = Color(0xFFE4AE87),
+        success = Color(0xFF9DBF8A),
+        error = Color(0xFFEE8A93),
+        warning = Color(0xFFE5BD5C),
+        review = Color(0xFFC0A8E2),
+        info = Color(0xFF93B4D6),
+        islandBg = Color(0xFF211D19),
+        islandBorder = Color(0xFF3A332C),
+        containerBg = Color(0xFF211D19),
+        panelBg = Color(0xFF211D19),
+        diffAddBg = Color(0x219DBF8A),
+        diffRemoveBg = Color(0x21EE8A93),
+        radiusXs = 5.dp,
+        radiusSm = 8.dp,
+        radiusMd = 10.dp,
+        radiusLg = 14.dp,
+        radiusIsland = 14.dp,
+        terminalThemeId = "hearth-dark",
+    )
+
+private val HearthLight =
+    LookPalette(
+        id = "hearth-light",
+        label = "Hearth Light",
+        description = "Hearth on oat-toned paper with a deep copper accent",
+        dark = false,
+        bg = Color(0xFFF0E9DF),
+        bgElevated = Color(0xFFFFFFFF),
+        bgInput = Color(0xFFF6F1E9),
+        bgHover = Color(0xFFEBE2D5),
+        bgSelected = Color(0xFFE6D5C2),
+        border = Color(0xFFDBD0C1),
+        borderSubtle = Color(0xFFE9E0D4),
+        borderFocus = Color(0xFF8F4F24),
+        fg = Color(0xFF2B2520),
+        fgMuted = Color(0xFF5E5349),
+        fgSubtle = Color(0xFF675C4F),
+        accent = Color(0xFF8F4F24),
+        accentHover = Color(0xFF773F1A),
+        accentText = Color(0xFFFFFFFF),
+        link = Color(0xFF8F4F24),
+        success = Color(0xFF336839),
+        error = Color(0xFFA92840),
+        warning = Color(0xFF775500),
+        review = Color(0xFF6448A6),
+        info = Color(0xFF2D5D85),
+        islandBg = Color(0xFFFCF9F5),
+        islandBorder = Color(0xFFDBD0C1),
+        containerBg = Color(0xFFFCF9F5),
+        panelBg = Color(0xFFFCF9F5),
+        diffAddBg = Color(0x21336839),
+        diffRemoveBg = Color(0x1AA92840),
+        radiusXs = 5.dp,
+        radiusSm = 8.dp,
+        radiusMd = 10.dp,
+        radiusLg = 14.dp,
+        radiusIsland = 14.dp,
         terminalThemeId = "light",
     )
 
@@ -845,6 +951,8 @@ val ALL_LOOK_PALETTES: List<LookPalette> =
         ObsidianLight,
         IslandsDark,
         IslandsLight,
+        HearthDark,
+        HearthLight,
         Minimal,
         Graphite,
         Midnight,

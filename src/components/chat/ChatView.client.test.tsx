@@ -4,8 +4,10 @@ import { createStore, reconcile } from 'solid-js/store';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ChatView, type ChatProps } from './ChatView';
 import { appendComposerImages, composerMemoryFor } from './composer-memory';
+import type { SavedQueue } from './composer-state';
 import type { AgentChatState, ChatItem } from '../../../electron/shared/agent-chat-types';
 import { mod } from '../../lib/platform';
+import type { OwnMessage } from '../../lib/project-chat-outbox';
 import { highlightLines } from '../../lib/shiki-highlighter';
 
 let container: HTMLDivElement;
@@ -769,6 +771,199 @@ describe('messages the host queues for the agent', () => {
     expect(props.onStop).toHaveBeenCalledOnce();
     await say('Do this instead');
     expect(handed()).toEqual(['Do this instead']);
+  });
+});
+
+describe('messages the app saves until the agent takes them', () => {
+  const add = vi.fn<SavedQueue['add']>();
+  const actions = { add, remove: vi.fn(), hold: vi.fn(), sendOn: vi.fn() };
+  const typed = (text: string, more: Partial<OwnMessage> = {}) =>
+    ({ id: text, kind: 'typed', text, createdAt: '', ...more }) as OwnMessage;
+  const saved = (messages: OwnMessage[] = [], more: Partial<SavedQueue> = {}) =>
+    update({
+      savedQueue: { messages, together: true, stuck: false, failure: '', ...actions, ...more },
+    });
+  const status = (next: AgentChatState['status'], more: Partial<AgentChatState> = {}) =>
+    update({ state: { ...props.state, status: next, ...more } });
+  const say = async (text: string) => {
+    await update({ draft: text });
+    await act(() => enter());
+  };
+  const copy = () => container.querySelector('.chat-user-sending')?.textContent ?? '';
+  /** The lines above the prompt box: a heading for each group, and its messages. */
+  const lines = () =>
+    Array.from(container.querySelectorAll('.chat-queue > div'), (line) =>
+      (line.querySelector('span') ?? line).textContent?.trim(),
+    );
+  beforeEach(() => saved());
+
+  it('hands it every message, whatever the agent is doing, and never sends one itself', async () => {
+    for (const next of ['ready', 'working', 'closed', 'starting'] as const) {
+      await status(next);
+      await say(`Idea while ${next}`);
+      expect(add).toHaveBeenLastCalledWith(`Idea while ${next}`, []);
+      expect(composer().value).toBe('');
+    }
+    await update({ onShell: vi.fn(async () => {}) });
+    await say('!npm test');
+    expect(add).toHaveBeenLastCalledWith('!npm test', []);
+    expect(props.onShell).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('keeps the draft and its images, and says why, when it has no room', async () => {
+    await drop([screenshot()]);
+    add.mockImplementationOnce(() => {
+      throw new Error('100 messages already wait for Project chat.');
+    });
+    await act(() => enter());
+    expect(composer().value).toBe('Keep my draft');
+    expect(container.querySelector('.chat-image-chip')?.textContent).toContain('screen.png');
+    expect(container.querySelector('.chat-error')?.textContent).toBe(
+      '100 messages already wait for Project chat.',
+    );
+    await act(() => enter());
+    expect(add).toHaveBeenLastCalledWith('Keep my draft', [
+      expect.objectContaining({ name: 'screen.png' }),
+    ]);
+    expect(composer().value).toBe('');
+    expect(container.querySelector('.chat-image-chip')).toBeNull();
+    expect(container.querySelector('.chat-error')).toBeNull();
+  });
+
+  it('says when they go: together or one by one, and what waits for the user', async () => {
+    await status('working');
+    await saved([typed('Dark mode'), typed('Fix the login', { kind: 'phone' })]);
+    expect(lines()).toEqual([
+      'Sends together when the agent finishes · 2',
+      'Dark mode',
+      'From your phone: Fix the login',
+    ]);
+    expect(container.querySelector('.chat-queue')?.textContent).not.toContain('Send queued');
+    await saved([typed('Dark mode')]);
+    expect(lines()[0]).toBe('Sends when the agent finishes · 1');
+    await saved([typed('!npm test'), typed('Dark mode')], { together: false });
+    expect(lines()[0]).toBe('Sends when the agent finishes · 2');
+    await status('closed');
+    expect(lines()[0]).toBe('Sends when the agent is ready · 2');
+
+    await saved([typed('First', { held: true }), typed('Second')]);
+    expect(lines()).toEqual([
+      'Sends when the agent is ready · 1',
+      'Second',
+      'Queue paused · 1',
+      'First',
+    ]);
+    await act(() => button('Send queued message').click());
+    expect(actions.sendOn).toHaveBeenCalledOnce();
+
+    // An error holds every one of them.
+    await saved([typed('First', { held: true }), typed('Second')], { stuck: true });
+    expect(lines()).toEqual(['Queue paused · 2', 'First', 'Second']);
+    // Beside the heading, where a long list does not scroll it out of sight.
+    const sendOn = button('Send queued messages');
+    expect(sendOn.parentElement?.textContent).toContain('Queue paused · 2');
+    await act(() => sendOn.click());
+    expect(actions.sendOn).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives one back to edit with its images, and removes one', async () => {
+    const shot = { name: 'shot.png', mediaType: 'image/png' as const, data: 'TUFSSw==' };
+    await update({ draft: '' });
+    await saved([typed('Look', { images: [shot] })]);
+    await act(() => button('Edit').click());
+    expect(composer().value).toBe('Look');
+    expect(container.querySelector('.chat-image-chip')?.textContent).toContain('shot.png');
+    expect(actions.remove).toHaveBeenCalledExactlyOnceWith('Look');
+
+    // The draft it would replace stays, and so does the message.
+    vi.stubGlobal(
+      'confirm',
+      vi.fn(() => false),
+    );
+    await saved([typed('Other')]);
+    await act(() => button('Edit').click());
+    expect(composer().value).toBe('Look');
+    expect(actions.remove).toHaveBeenCalledOnce();
+    await act(() => button('Remove queued message').click());
+    expect(actions.remove).toHaveBeenLastCalledWith('Other');
+  });
+
+  it('shows a turn on its way in the log until the agent has it', async () => {
+    const sending = { text: 'Dark mode\n\nBigger icons', images: [], after: 1 };
+    await saved([], { sending });
+    expect(copy()).toContain('Bigger icons');
+    await say('Another');
+    expect(button('Queue message')).toBeTruthy();
+    await status('working', {
+      items: [...props.state.items, { id: 'new', kind: 'user', text: sending.text }],
+    });
+    expect(copy()).toBe('');
+  });
+
+  it('holds what waits before it stops the agent, and nothing to interrupt with a message', async () => {
+    const order: string[] = [];
+    const note = (name: string) => () => void order.push(name);
+    actions.hold.mockImplementation(note('hold'));
+    add.mockImplementation(note('add'));
+    await status('working');
+    await update({ onStop: vi.fn(async () => void order.push('stop')) });
+    await act(() => button('Interrupt and send now').click());
+    expect(order).toEqual(['add', 'stop']);
+    expect(add).toHaveBeenCalledExactlyOnceWith('Keep my draft', []);
+    expect(composer().value).toBe('');
+    await act(() => button('Stop response').click());
+    expect(order).toEqual(['add', 'stop', 'hold', 'stop']);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does not stop the agent for a message it could not keep', async () => {
+    add.mockImplementationOnce(() => {
+      throw new Error('Full');
+    });
+    await status('working');
+    await act(() => button('Interrupt and send now').click());
+    expect(props.onStop).not.toHaveBeenCalled();
+    expect(composer().value).toBe('Keep my draft');
+  });
+
+  it('takes another while the agent stops', async () => {
+    let stopped = () => {};
+    await status('working');
+    await update({ onStop: () => new Promise<void>((resolve) => (stopped = resolve)) });
+    await act(() => button('Stop response').click());
+    await say('Do this instead');
+    expect(add).toHaveBeenLastCalledWith('Do this instead', []);
+    await act(() => stopped());
+  });
+
+  it('says why a turn did not go while it is tried again', async () => {
+    await saved([typed('First')], { failure: 'Connection lost' });
+    expect(container.querySelector('.chat-error')?.textContent).toBe(
+      'Not sent, trying again: Connection lost',
+    );
+    await saved([typed('First')]);
+    expect(container.querySelector('.chat-error')).toBeNull();
+  });
+
+  it('counts only what is not handed over yet as unsent input', async () => {
+    dispose?.();
+    const busy = vi.fn();
+    await update({ onComposerBusy: busy });
+    mount();
+    await saved([typed('First')], { sending: { text: 'Second', images: [], after: 1 } });
+    expect(busy.mock.lastCall?.[0]).toBe(false);
+    await drop([screenshot()]);
+    expect(busy.mock.lastCall?.[0]).toBe(true);
+  });
+
+  it('brings the reader to the latest message for one they send, not for one that waited', async () => {
+    const top = await scrolledBackMidTurn();
+    await saved([typed('First')]);
+    await saved([], { sending: { text: 'First', images: [], after: 1 } });
+    expect(top()).toBe(100);
+    await say('Second');
+    expect(top()).toBe(700);
   });
 });
 

@@ -8,13 +8,14 @@
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { colord } from 'colord';
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { checkThemeContrast } from './custom-theme';
 import type { CssVar } from './custom-theme';
 import { CSS_VARS } from './custom-theme';
 import { LOOK_PRESETS } from './look';
 import { highlightLines } from './shiki-highlighter';
 import { diffTextColor } from './status-colors';
+import { getTerminalTheme, resetTerminalThemeCacheForTest } from './theme';
 
 const CSS_VAR_SET = new Set<string>(CSS_VARS);
 const VAR_RE = /^\s*(--[\w-]+)\s*:\s*(.+?)\s*;?\s*$/;
@@ -318,4 +319,60 @@ describe('code colours', () => {
       expect(faint).toEqual([]);
     },
   );
+});
+
+/** Hearth promises AA for accent and status text too, on every resting surface. */
+describe('Hearth contrast', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetTerminalThemeCacheForTest();
+  });
+
+  const color = (look: string, name: CssVar): string => {
+    const value = themes[look]?.[name];
+    if (!value || !colord(value).isValid()) throw new Error(`${look} has no plain ${name}`);
+    return value;
+  };
+
+  const TEXT: CssVar[] = [
+    '--accent',
+    '--link',
+    '--success',
+    '--error',
+    '--warning',
+    '--review',
+    '--info',
+  ];
+  const SURFACES: CssVar[] = ['--bg', '--island-bg', '--bg-elevated', '--bg-input'];
+
+  it.each(['hearth-dark', 'hearth-light'])('%s keeps accent and status text readable', (look) => {
+    for (const text of TEXT) {
+      for (const surface of SURFACES) {
+        const ratio = colord(color(look, text)).contrast(color(look, surface));
+        expect(ratio, `${text} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it('keeps Hearth Dark terminal text readable and distinct from its accent', () => {
+    const panel = color('hearth-dark', '--task-panel-bg');
+    vi.stubGlobal('document', { documentElement: { dataset: {} }, getElementById: () => null });
+    vi.stubGlobal('getComputedStyle', () => ({
+      getPropertyValue: (name: string) => (name === '--task-panel-bg' ? panel : ''),
+    }));
+
+    const hearth = getTerminalTheme('hearth-dark');
+    if (!('brightBlack' in hearth)) throw new Error('Hearth Dark terminal palette is missing');
+    expect(hearth).toMatchObject({ background: panel, cursor: color('hearth-dark', '--accent') });
+    // Fills rather than text: TUIs paint these behind other colors.
+    const fills = ['background', 'cursorAccent', 'selectionBackground', 'black'];
+    for (const [name, value] of Object.entries(hearth)) {
+      if (fills.includes(name)) continue;
+      expect(colord(value).contrast(panel), name).toBeGreaterThanOrEqual(4.5);
+    }
+    // Errors and warnings must not be mistaken for the copper focus accent.
+    const accentHue = colord(hearth.cursor).hue();
+    expect(colord(hearth.yellow).hue() - accentHue).toBeGreaterThan(15);
+    expect((accentHue - colord(hearth.red).hue() + 360) % 360).toBeGreaterThan(20);
+  });
 });
