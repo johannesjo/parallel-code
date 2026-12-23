@@ -7,7 +7,7 @@ import type {
 import { errMessage } from '../lib/log';
 import { getAgentHookStatus } from '../store/agentHookStatus';
 import { pickPromptOption, replyToPrompt } from '../store/promptPeek';
-import { answerLabel } from './board/CardAnswers';
+import { AnswerText } from './board/CardAnswers';
 import type { Draft } from './thread-reply-drafts';
 import './prompt-peek.css';
 
@@ -83,13 +83,30 @@ export function createPromptAnswer(opts: PromptAnswerOptions) {
 }
 
 /** The question as the agent's screen shows it. */
-export function PromptText(props: { peek: AgentPromptPeek | null | undefined; note: string }) {
+export function PromptText(props: {
+  peek: AgentPromptPeek | null | undefined;
+  note: string;
+  /** Where the text scrolls, for a caller that limits its height. */
+  ref?: (box: HTMLElement) => void;
+  /** Laid over the text's last visible line while its end has yet to be scrolled to. */
+  more?: string;
+}) {
   const menu = () => props.peek?.menu;
   return (
     <>
-      <pre class="prompt-peek-text" classList={{ 'thread-screen': !menu() }}>
-        {(menu()?.body ?? props.peek?.tail ?? []).join('\n')}
-      </pre>
+      <div class="prompt-peek-screen">
+        <pre
+          ref={(box) => props.ref?.(box)}
+          class="prompt-peek-text"
+          classList={{ 'thread-screen': !menu() }}
+          tabIndex={props.ref ? 0 : undefined}
+        >
+          {(menu()?.body ?? props.peek?.tail ?? []).join('\n')}
+        </pre>
+        <Show when={props.more}>
+          <p class="prompt-peek-more">{props.more}</p>
+        </Show>
+      </div>
       <Show when={props.note}>
         <p class="prompt-peek-note">{props.note}</p>
       </Show>
@@ -109,16 +126,11 @@ export function PromptChoices(props: {
       <For each={props.options}>
         {(option) => (
           <li>
-            <button
-              type="button"
-              title={option.detail}
-              disabled={props.disabled}
-              onClick={() => props.onPick(option)}
-            >
+            <button type="button" disabled={props.disabled} onClick={() => props.onPick(option)}>
               <Show when={props.numbers}>
                 <kbd>{option.n}</kbd>
               </Show>
-              {answerLabel(option)}
+              <AnswerText option={option} />
             </button>
           </li>
         )}

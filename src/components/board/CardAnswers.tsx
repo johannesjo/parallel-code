@@ -52,6 +52,27 @@ export function answerLabel(option: PromptMenuOption): string {
   return /^no\b/i.test(option.label) ? 'No…' : 'Reply…';
 }
 
+/** A choice that permits something, in the words agents use for it. */
+const GRANTS = /^(?:yes|allow|always|approve|accept|proceed|(?:i )?trust|use this|don['’]t ask)\b/i;
+
+/**
+ * A choice in full. The rows below its label can hold the rest of a wrapped one,
+ * such as the folder a lasting permission covers, so they show beside it. `brief`
+ * leaves them out where they can only describe an option of a plain question.
+ */
+export function AnswerText(props: { option: PromptMenuOption; brief?: boolean }) {
+  const detail = () => {
+    const { typed, label, detail } = props.option;
+    return typed || (props.brief && !GRANTS.test(label)) ? undefined : detail;
+  };
+  return (
+    <span class="answer-text">
+      {answerLabel(props.option)}
+      <Show when={detail()}>{(text) => <span class="answer-detail"> {text()}</span>}</Show>
+    </span>
+  );
+}
+
 /**
  * The agent's choices on a Needs-you card. A choice is typed into the agent
  * only if the same dialog is still on screen; options that need a typed answer
@@ -110,7 +131,7 @@ export function CardAnswers(props: {
               <span class="task-board-answer-n" aria-hidden="true">
                 {option.n}
               </span>
-              <span class="task-board-answer-label">{answerLabel(option)}</span>
+              <AnswerText option={option} brief />
             </button>
           )}
         </For>

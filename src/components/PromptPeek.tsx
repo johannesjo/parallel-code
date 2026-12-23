@@ -6,6 +6,7 @@ import { createPromptPeek } from '../store/promptPeek';
 import { computeAttentionEntries, jumpToWaitingTask } from '../store/sidebar-attention';
 import { getTaskOpenQuestion } from '../store/taskStatus';
 import { createPopover } from './create-popover';
+import { createReadToEnd } from './create-read-to-end';
 import { askingPanel } from './board/task-state';
 import { createPromptAnswer, PromptChoices, PromptText, ReplyBox } from './prompt-answer';
 import { createDraft } from './thread-reply-drafts';
@@ -58,18 +59,20 @@ function anchorFor(taskId: string, previous: HTMLElement): HTMLElement {
 
 // Beside the anchor's card (or the anchor itself, like a sidebar row), on the side
 // with room, kept inside the window: beside a card's button it would cover the cards below.
-function placement(anchor: HTMLElement): { left: string; top: string } {
+// The stylesheet moves it up from `--peek-top` when it would reach past the window.
+function placement(anchor: HTMLElement): Record<'left' | 'top' | '--peek-top', string> {
   const rect = (anchor.closest<HTMLElement>('[data-board-card]') ?? anchor).getBoundingClientRect();
   const right = rect.right + GAP;
   const left =
     right + PANEL_WIDTH <= window.innerWidth ? right : Math.max(GAP, rect.left - GAP - PANEL_WIDTH);
   const top = Math.min(Math.max(GAP, rect.top), Math.max(GAP, window.innerHeight - 320));
-  return { left: `${left}px`, top: `${top}px` };
+  return { left: `${left}px`, top: `${top}px`, '--peek-top': `${top}px` };
 }
 
 /**
  * The agent's full question beside its card or sidebar row, answerable without
- * opening the task: a number picks a choice, the reply box sends a typed answer,
+ * opening the task: a number picks a choice once the question's end was in view,
+ * the reply box sends a typed answer,
  * Tab moves to the next waiting question, O opens this one and Esc closes.
  */
 export function PromptPeek() {
@@ -136,6 +139,7 @@ export function PeekBody(props: {
   autoFocus?: boolean;
 }) {
   let body: HTMLDivElement | undefined;
+  let text: HTMLElement | undefined;
   // The parent is keyed on the target, so this body never sees another one.
   const target = untrack(() => props.target);
   const peek = createPromptPeek(() => target.agentId);
@@ -147,6 +151,16 @@ export function PeekBody(props: {
     focusReply: () => body?.querySelector<HTMLElement>('textarea')?.focus(),
     onAnswered: () => props.onDone(true),
   });
+  const readToEnd = createReadToEnd(
+    () => menu() ?? !!peek(),
+    () => text,
+  );
+  /** Nobody should approve a command whose end they have not had in view. */
+  const held = () => choices().length > 0 && !readToEnd();
+  const more = () => {
+    if (!peek() || readToEnd()) return '';
+    return held() ? 'More below. Scroll to the end to answer.' : 'More below';
+  };
   // Focus lands once the first read shows what there is to focus.
   createEffect(
     on(
@@ -159,7 +173,10 @@ export function PeekBody(props: {
         queueMicrotask(() => {
           const reply = body?.querySelector<HTMLElement>('textarea');
           const first = body?.querySelector<HTMLElement>('.prompt-peek-choices button');
-          ((target.reply && reply) || first || reply || body)?.focus();
+          // On the text while the choices wait for it, so the arrow keys scroll it.
+          if (target.reply && reply) return reply.focus();
+          // In a small window the choices can be below the fold: the text shows first.
+          ((held() ? text : first) || reply || body)?.focus({ preventScroll: true });
         });
       },
     ),
@@ -172,7 +189,8 @@ export function PeekBody(props: {
     if (event.target instanceof HTMLTextAreaElement) return;
     if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
     const option = menu()?.options.find((o) => String(o.n) === event.key);
-    if (option) pick(option);
+    if (option && (option.typed || !held())) pick(option);
+    else if (option) text?.focus();
     // Shift+Tab stays the browser's, so focus can still move back inside the popup.
     else if (event.key === 'Tab' && !event.shiftKey) props.onNext();
     else if (event.key.toLowerCase() === 'o') openTask();
@@ -183,10 +201,10 @@ export function PeekBody(props: {
     <div ref={body} class="prompt-peek-body" tabIndex={-1} onKeyDown={onKeyDown}>
       <p class="prompt-peek-head">{store.tasks[target.taskId]?.name}</p>
       <Show when={peek()} fallback={<p class="prompt-peek-note">Reading…</p>}>
-        <PromptText peek={peek()} note={note()} />
+        <PromptText peek={peek()} note={note()} ref={(box) => (text = box)} more={more()} />
       </Show>
       <Show when={choices().length > 0}>
-        <PromptChoices options={choices()} numbers onPick={pick} />
+        <PromptChoices options={choices()} numbers disabled={held()} onPick={pick} />
       </Show>
       <Show when={canReply()}>
         <ReplyBox draft={draft} onSend={send} />

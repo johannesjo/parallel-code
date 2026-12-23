@@ -699,10 +699,6 @@
 .thread-answer .prompt-peek-choices:empty {
   display: none;
 }
-/* Shown whole, however long: nothing is approved here that has to be scrolled to first. */
-.thread-answer .prompt-peek-text {
-  max-height: none;
-}
 /* An agent's live screen changes while the user aims below it, so it always takes the
    twelve rows it can have. Laid out from the bottom, where the question is. */
 .thread-answer .thread-screen {

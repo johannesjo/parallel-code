@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
@@ -255,4 +257,80 @@ it('follows the card width, without flipping back for a scrollbar', async () => 
   size.width = 260;
   resized();
   expect(answerButtons()).toHaveLength(3);
+});
+
+it('shows all of a long choice on the card, wrapped rather than cut', async () => {
+  const sheet = document.createElement('style');
+  // Only the rules for answers: happy-dom cannot resolve the variables of the whole sheet.
+  sheet.textContent = ['task-board.css', 'prompt-peek.css']
+    .flatMap((file) => {
+      const css = readFileSync(resolve(__dirname, file), 'utf8').replace(/\/\*[^]*?\*\//g, '');
+      return css.match(/[^{}]*answer[^{}]*\{[^{}]*\}/g) ?? [];
+    })
+    .join('\n');
+  document.head.append(sheet);
+  try {
+    // The agent's terminal wrapped it, which leaves its end on a row of its own.
+    const wrapped = parsePromptMenu(
+      SCREEN.replace('npm test commands', 'npm test commands in\n      /home/me/projects/shop'),
+    );
+    vi.mocked(invoke).mockImplementation(async (channel) =>
+      channel === IPC.PeekAgentPrompt ? structuredClone({ menu: wrapped, tail: [] }) : undefined,
+    );
+    renderAgain();
+    await vi.waitFor(() => expect(answerButtons()).toHaveLength(3));
+    expect(answerButtons()[1]).toBe(
+      "2Yes, and don't ask again for npm test commands in /home/me/projects/shop",
+    );
+    const button = container.querySelector<HTMLElement>('[data-answer="2"]');
+    const label = button?.querySelector<HTMLElement>('.answer-text');
+    if (!button || !label) throw new Error('no label');
+    expect(getComputedStyle(button).height).toBe('auto');
+    expect(getComputedStyle(label).overflowWrap).toBe('anywhere');
+    expect(getComputedStyle(label).whiteSpace).not.toBe('nowrap');
+    expect(getComputedStyle(label).textOverflow).not.toBe('ellipsis');
+  } finally {
+    sheet.remove();
+  }
+});
+
+it("leaves an ordinary option's description to its tooltip, so the card stays short", async () => {
+  const question = parsePromptMenu(
+    [
+      '─'.repeat(40),
+      ' Which cache?',
+      ' ❯ 1. Redis',
+      '      Shared between servers',
+      '   2. Memory',
+      '      Lost on restart',
+    ].join('\n'),
+  );
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.PeekAgentPrompt ? structuredClone({ menu: question, tail: [] }) : undefined,
+  );
+  renderAgain();
+  await vi.waitFor(() => expect(answerButtons()).toEqual(['1Redis', '2Memory']));
+  expect(container.querySelector<HTMLElement>('[data-answer="1"]')?.title).toBe(
+    'Redis\nShared between servers',
+  );
+});
+
+it.each([
+  'Trust parent folder',
+  'Always allow in',
+  'Accept edits in',
+  'Proceed in',
+  'Use this and all future MCP servers in',
+  "Don't ask again for npm test commands in",
+])('shows the wrapped rest of "%s", which permits something too', async (label) => {
+  const wrapped = parsePromptMenu(
+    ['─'.repeat(40), ' Go on?', ` ❯ 1. ${label}`, '      /home/me/projects', '   2. Exit'].join(
+      '\n',
+    ),
+  );
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.PeekAgentPrompt ? structuredClone({ menu: wrapped, tail: [] }) : undefined,
+  );
+  renderAgain();
+  await vi.waitFor(() => expect(answerButtons()).toEqual([`1${label} /home/me/projects`, '2Exit']));
 });

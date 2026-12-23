@@ -1274,14 +1274,18 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
   flex-wrap: wrap;
   gap: 6px;
 }
+/* As tall as its text: a long choice wraps, since what it permits must be readable. */
 .task-board-answers .task-board-act {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 5px;
+  height: auto;
   min-width: 0;
   max-width: 100%;
   margin-left: 0;
-  padding: 0 8px;
+  padding: 3px 8px;
+  line-height: 18px;
+  text-align: left;
   color: var(--fg-muted);
   font-weight: 400;
 }
@@ -1298,9 +1302,4 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
 .task-board-answer-n {
   font: 10px var(--font-mono);
   color: var(--fg-subtle);
-}
-.task-board-answer-label {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
