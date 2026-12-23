@@ -93,6 +93,17 @@ it("shows the agent's question and its choices instead of the branch and Answer"
   expect(container.textContent).not.toContain('Answer');
 });
 
+it('shows its plain Answer when the start of the dialog is out of view', async () => {
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.PeekAgentPrompt ? { menu: { ...menu, cut: true }, tail: [] } : undefined,
+  );
+  dispose();
+  dispose = render(() => <TaskBoardCard task={store.tasks.one} lane="needs" />, container);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(answerButtons()).toEqual([]);
+  expect(container.textContent).toContain('Answer');
+});
+
 it('answers with the choice clicked, naming the dialog it was read from', async () => {
   await vi.waitFor(() => expect(answerButtons()).toHaveLength(3));
   container.querySelector<HTMLButtonElement>('[data-answer="2"]')?.click();

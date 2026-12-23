@@ -23,6 +23,7 @@ vi.mock('../store/taskStatus', async (importOriginal) => ({
 
 const menu = parsePromptMenu(
   [
+    '─'.repeat(60),
     ' Bash command',
     '',
     '   npm test',

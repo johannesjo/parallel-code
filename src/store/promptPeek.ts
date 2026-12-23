@@ -32,10 +32,11 @@ export function fetchPromptPeek(agentId: string): Promise<AgentPromptPeek | null
  * What the agent's screen asks, kept fresh while `agentId` names an agent:
  * undefined until the first read, null when the agent has no terminal mirror.
  * The hook that marks an agent waiting can fire before its dialog is drawn,
- * so one read is not enough.
+ * so one read is not enough. While nobody is `watching`, it keeps the last read.
  */
 export function createPromptPeek(
   agentId: () => string | undefined,
+  watching: () => boolean = () => true,
 ): () => AgentPromptPeek | null | undefined {
   // Each read is a new object; an unchanged dialog must not rebuild the buttons,
   // which would drop focus and clicks and re-arm a choice already answered.
@@ -48,9 +49,12 @@ export function createPromptPeek(
   // reset the read, or every unrelated update blanks the card until the next poll.
   const currentId = createMemo(agentId);
   createEffect(() => {
-    const id = currentId();
+    currentId();
     setPeek(undefined);
-    if (!id) return;
+  });
+  createEffect(() => {
+    const id = currentId();
+    if (!id || !watching()) return;
     let alive = true;
     const read = () =>
       fetchPromptPeek(id).then(

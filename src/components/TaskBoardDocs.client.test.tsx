@@ -262,9 +262,14 @@ const docAnswers = (name: string) =>
 
 it("answers the document agent's question from its card", async () => {
   const menu = parsePromptMenu(
-    [' Edit file', '', ' Do you want to make this edit to spec.md?', ' ❯ 1. Yes', '   2. No'].join(
-      '\n',
-    ),
+    [
+      '─'.repeat(60),
+      ' Edit file',
+      '',
+      ' Do you want to make this edit to spec.md?',
+      ' ❯ 1. Yes',
+      '   2. No',
+    ].join('\n'),
   );
   vi.mocked(invoke).mockImplementation(async (channel) => {
     if (channel === IPC.PeekAgentPrompt) return structuredClone({ menu, tail: [] });

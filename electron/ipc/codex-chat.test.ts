@@ -1121,6 +1121,8 @@ describe('Codex chat app-server protocol', () => {
       action: 'MCP parallel-code',
       text: expect.stringContaining('create_task'),
       details: expect.stringContaining('"name": "x"'),
+      // The message names the tool, not what it is called with.
+      partial: true,
     });
     h.chat.respond(80, { decision: 'accept' });
     expect(h.messages[h.messages.length - 1]).toEqual({

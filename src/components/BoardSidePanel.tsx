@@ -1,11 +1,13 @@
-import { Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import { withoutViewTransition } from '../lib/viewTransition';
+import { openThread } from '../store/agent-threads';
 import { store } from '../store/core';
 import { closeBoardSidePanel } from '../store/project-pages';
-import { threadBeside, threadReplacesPage } from '../store/project-thread-view';
+import { projectThreadId, threadBeside, threadReplacesPage } from '../store/project-thread-view';
 import { closeProjectThread } from '../store/project-thread';
 import { setLibraryView } from '../store/library-page';
 import { deletePanelUserSize, getPanelUserSize, setPanelUserSize } from '../store/ui';
+import { createWaitingThreads } from '../store/waiting-threads';
 import { focusBoardCard } from './task-board-keys';
 import { ArrowLeftIcon, ChevronRightSmallIcon } from './icons';
 
@@ -177,9 +179,12 @@ export function BoardSidePanelHandle() {
 
 /**
  * Above a task open in the project page's place: back to the Threads list it
- * came from. Routine, so plain text that firms up on hover.
+ * came from, and on to the next thread that asks something. Routine, so plain
+ * text that firms up on hover.
  */
 export function ProjectThreadBack() {
+  const { questionsAfter } = createWaitingThreads(() => store.libraryProjectId);
+  const questions = createMemo(() => questionsAfter(projectThreadId()));
   return (
     <div class="project-thread-back">
       <button
@@ -193,6 +198,18 @@ export function ProjectThreadBack() {
       >
         <ArrowLeftIcon /> Threads
       </button>
+      <Show when={questions()[0]}>
+        {(next) => (
+          <button
+            type="button"
+            class="project-thread-next"
+            title={`Open ${store.tasks[next()]?.name ?? 'the next task'}, which waits for your answer`}
+            onClick={() => openThread(next())}
+          >
+            Next question · {questions().length} left
+          </button>
+        )}
+      </Show>
     </div>
   );
 }

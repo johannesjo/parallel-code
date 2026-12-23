@@ -95,9 +95,10 @@ Plan opens with **Project chat** beside the board: the project's own agent, a
 separate hidden session (not the GitHub page's) in the project checkout. It
 edits `KANBAN.md` directly, and the plan highlights the cards that changed; it
 can also start tasks and follow up on the ones it started. A code project's
-page (Overview, History, Schedules, Memory) shows the same chat on its left,
-always open, or below it in a narrow window. Opening Plan or the project page
-starts its CLI but sends nothing.
+page (Threads, Context, History, Schedules, Memory) shows the same chat on its
+left, always open. In a narrow window the chat is the first of the page's tabs
+instead, and the **Threads** tab says how many tasks need you. Opening Plan or
+the project page starts its CLI but sends nothing.
 
 - The **Project chat** toggle in Plan's heading opens or closes it, and the
   project remembers a close. A task or new-task draft shown beside the board
@@ -141,13 +142,46 @@ starts its CLI but sends nothing.
   the tasks it follows would newly break, with the Finish dialog's check. No
   conflicting files does not mean a safe merge, and only you merge.
 
+### Threads
+
+The project page opens on **Threads**: every open task Project chat started or
+you handed to it, once, grouped by what it needs. You answer and merge here
+without opening one task after another.
+
+- **Decisions** shows each question with the text that leads up to it, and each
+  approval with the command or change to approve and the choices the agent gave.
+  A long message shows its end, and a long change its first lines with a button
+  for the rest. The row takes no answer when it can't show what you would
+  approve: part of an agent's dialog is not on its screen, or the question
+  follows code too long for the row. Open the task to answer then, as you do for
+  a question from a task's shell or an approval that the agent reports but the
+  app can't read. An agent other than Claude Code or Codex may not report its
+  approvals, so read the screen on its row before you type.
+- What you type in the reply field goes to that task's agent, not to Project
+  chat, and stays there if you look elsewhere before sending. Finished work that
+  ends in a question can be merged from the same row.
+- For half a second after the list moved by itself, answers and merges ignore the
+  mouse, so a row that arrives just then never takes your click.
+- **Ready for review** has the task's own finish step: **Merge**, **Merge when
+  ready** while checks run, or **Open Finish** when something needs your
+  decision. A finished task that left only uncommitted changes has it too, under
+  **Idle**. A merge that stops says why on the row. Only you merge.
+- Working and idle tasks take one line. Checks show only when they failed.
+- **New** marks what changed while you were away from Project chat; point at it
+  to read what. It stays until you open the task or the task moves on while you
+  are here.
+- Click a task's name to open it with its full chat beside Project chat.
+  **← Threads** above it leads back, and **Next question** opens the next task
+  that waits for an answer.
+
 ### While you were away
 
-When you return to Project chat on desktop, **While you were away** appears
-above the conversation if something changed. The first visit sets a starting
-point for that project. Leaving the chat or switching away from the app
-pauses it, even if Project chat keeps running. The app remembers your visit
-across restarts.
+On Plan, where no Threads list stands beside the chat, **While you were away**
+appears above the conversation when you return to Project chat and something
+changed. The project page marks the same changes **New** on their rows. The
+first visit sets a starting point for that project. Leaving the chat or
+switching away from the app pauses it, even if Project chat keeps running. The
+app remembers your visit across restarts.
 
 - **Decisions** shows questions and approvals, including choices Project chat
   flags. **Failed** separates agent and check failures from **Ready for review**.
@@ -320,7 +354,8 @@ CLI lists.
 
 ### Merging finished tasks
 
-**Finished tasks**, above the prompt box, lists each task Project chat follows
+On the project page you merge from the [Threads](#threads) list. On Plan and the
+Board, **Finished tasks** above the prompt box lists each task Project chat follows
 as soon as it finishes a turn, the newest first, so you can merge without opening
 one task after another. The list doesn't wait for Project chat, and it survives a
 restart.
@@ -368,7 +403,7 @@ stays open, and keeps its place, as long as something in it could be missed:
 - It has notes, a mind map, a reasoning graph, a cloud session or a suggested task
   you haven't answered, or another task builds on its branch.
 - It holds something you haven't sent: a prompt, a message or picture in its
-  chat, or comments on its changes.
+  chat, a reply on its row in Threads, or comments on its changes.
 - It got a prompt or its agent asked a question after the merge.
 - It is snoozed or minimized, or you stopped Project chat's messages to it.
 - You merged it with **Close task after merge** unticked.
@@ -389,8 +424,10 @@ lane, what happened, its pull request, the first sentence of its completion
 report and how many loose ends it recorded. A task that is working again by
 then is left out.
 
-- Expand **Task reports** in the tray or outbox to see each update. Click an
-  underlined report to open its task without sending or discarding the batch.
+- What goes to Project chat by itself is one quiet line above its prompt box, such
+  as "3 task updates go to Project chat by themselves". **View** lists each update,
+  says when it goes, and offers to send, edit or drop it. Click an underlined
+  report to open its task without sending or discarding the batch.
   Reports stay readable after a task closes or you take it back.
 - **Send task reports automatically**, in the chat's **⋯** menu, is ticked by
   default: batches go to Project chat on their own. Routine reports, such as a
@@ -417,9 +454,9 @@ then is left out.
   so does a turn that ended in an error, such as a reached usage limit, until
   you send a message, here or from your phone. Terminals wait for output first.
   What [you sent and still waits](#sending-while-project-chat-works) goes first.
-  Routine reports waiting for automatic delivery start collapsed. Until ready,
-  what the app sends waits in an outbox, listed above the prompt box with
-  **Discard**, and goes out oldest first, one per turn. Task reports and a
+  Until ready, what the app sends waits in an outbox behind the same quiet line,
+  with **Discard**, and goes out oldest first, one per turn. When it needs you to
+  go on, such as an answer or a restart, a box says so instead. Task reports and a
   project setup also wait while Project chat has flagged a decision, until your
   own message goes out.
   Plan's heading shows how many things wait beside the **Project chat** toggle.

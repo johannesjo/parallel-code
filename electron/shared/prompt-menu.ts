@@ -24,6 +24,12 @@ export interface PromptMenu {
   /** The dialog's text above the choices, borders removed; blank rows collapsed. */
   body: string[];
   options: PromptMenuOption[];
+  /**
+   * Part of the dialog is not on the screen: its top, so `body` is only its last rows,
+   * or lines the agent left out itself. A choice must not be offered then: what it
+   * approves may be in the part that is missing.
+   */
+  cut?: true;
 }
 
 /** What an agent's screen asks right now, for the board's peek. */
@@ -35,15 +41,29 @@ export interface AgentPromptPeek {
 }
 
 export const ESC = '\x1b';
-const MAX_BODY_LINES = 12;
+const CUT_BODY_LINES = 12;
 // Gemini marks the selected radio option with ●; elsewhere ● is an output bullet,
 // so it only counts before a number.
 const OPTION_LINE = /^(?:[❯›●]\s*)?(\d+)\.\s+(.+)$/;
 const CURSOR_OPTION = /^[❯›●]\s*\d+\.\s/;
 /** An input prompt back below the choices means they are history, already answered. */
 const INPUT_PROMPT = /^[❯›](?!\s*\d+\.)/;
-/** A dialog's top edge or separator: nothing above it belongs to the dialog. */
-const RULE_LINE = /^[─━═╭╮┌┐╰╯└┘\-\s]+$/;
+/** Claude's top edge. From the first column, where nothing inside the dialog starts. */
+const TOP_RULE = /^[─━═]{3,}\s*$/;
+const BOX_TOP = /^\s*[╭┌][─━]+[╮┐]\s*$/;
+const IN_BOX = /^\s*[│┃|]/;
+/** What agents write in place of lines they leave out: `[… 34 lines]`, `... 48 hidden`, `… +12 lines`. */
+const LEFT_OUT = /(?:…|\.\.\.)\s*(?:first |last |\+)?\d+ (?:lines?|hidden)\b/;
+/**
+ * Codex draws no edge: its dialogs start with a heading. An approval has its cursor in the
+ * first column and a form has it further in, so that a command with a line such as
+ * `Question 1/2` is not taken to start there.
+ */
+const CODEX_CURSOR = /^(\s*)›/;
+const CODEX_APPROVAL =
+  /^\s*(?:Would you like to (?:run|make|grant|send)\b|Do you want to approve\b|Implement this plan\?)/;
+const CODEX_FORM =
+  /^\s*(?:(?:Field|Question) \d+\/\d+(?: \(.*unanswered\).*)?\s*$|Submit with unanswered questions\?)/;
 const KEY_HINT = /\s*\((esc|[a-z])\)$/i;
 const TYPED_OPTION = /\bwhat to do differently\b|\btype something\b/i;
 
@@ -74,18 +94,25 @@ function toOption(raw: RawOption, letterKeys: boolean): PromptMenuOption {
   return { n: raw.n, label, key, typed: TYPED_OPTION.test(label), ...(detail ? { detail } : {}) };
 }
 
-/** The rows above the first choice that belong to the dialog. */
-function dialogBody(rows: string[], firstOption: number): string[] {
-  const body: string[] = [];
-  for (let i = firstOption - 1; i >= 0 && body.length < MAX_BODY_LINES; i--) {
-    const row = rows[i] ?? '';
-    if (row && RULE_LINE.test(row)) break;
-    // One blank row keeps paragraphs apart; more say nothing.
-    if (!row && !body[0]) continue;
-    body.unshift(row);
+/** The dialog's first row, or -1 when its top is not on the screen. */
+function dialogStart(lines: string[], firstOption: number, cursorRow: number): number {
+  const above = lines.slice(0, firstOption);
+  const codex = CODEX_CURSOR.exec(lines[cursorRow] ?? '');
+  if (codex) {
+    const heading = codex[1] ? CODEX_FORM : CODEX_APPROVAL;
+    // The topmost one, so a command that contains such a line hides nothing above it.
+    return above.findIndex((line) => heading.test(line));
   }
-  while (body[0] === '') body.shift();
-  return body;
+  const edge = IN_BOX.test(lines[firstOption] ?? '') ? BOX_TOP : TOP_RULE;
+  for (let i = above.length - 1; i >= 0; i--) if (edge.test(above[i] ?? '')) return i + 1;
+  return -1;
+}
+
+/** The dialog's text without blank rows at its ends; one keeps paragraphs apart, more say nothing. */
+function tidy(rows: string[]): string[] {
+  const text = rows.filter((row, i) => row || rows[i - 1]);
+  if (!text[text.length - 1]) text.pop();
+  return text;
 }
 
 /**
@@ -94,7 +121,8 @@ function dialogBody(rows: string[], firstOption: number): string[] {
  * Option text wrapped onto following rows is joined back up.
  */
 export function parsePromptMenu(screen: string): PromptMenu | null {
-  const rows = screen.split(/\r?\n/).map(unbox);
+  const lines = screen.split(/\r?\n/);
+  const rows = lines.map(unbox);
   // Older lib target: no findLastIndex.
   let cursorRow = -1;
   rows.forEach((row, i) => {
@@ -127,9 +155,14 @@ export function parsePromptMenu(screen: string): PromptMenu | null {
   }
   if (options[0]?.n !== 1) return null;
   const letterKeys = options.every((o) => KEY_HINT.test(o.text));
+  const start = dialogStart(lines, first, cursorRow);
+  const body = tidy(rows.slice(Math.max(start, 0), first));
+  // Joined, since the note wraps in a narrow terminal.
+  const cut = start < 0 || LEFT_OUT.test(body.join(' '));
   return {
-    body: dialogBody(rows, first),
+    body: start < 0 ? tidy(body.slice(-CUT_BODY_LINES)) : body,
     options: options.map((o) => toOption(o, letterKeys)),
+    ...(cut && { cut }),
   };
 }
 

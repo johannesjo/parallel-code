@@ -434,6 +434,28 @@ describe('lifetime', () => {
     expect(parentOf('c')).toBe(group.id);
   });
 
+  describe('after switching from grouping by project', () => {
+    const projectTitle = () => store.projects[0].name;
+
+    it("renames the project's group once it takes unplanned work", async () => {
+      const group = spTask('group', { title: projectTitle() });
+      setStore('projects', 0, 'superProductivityGroupTaskId', 'group');
+      addTask('a');
+      await focus('a');
+      expect(parentOf('a')).toBe('group');
+      expect(group.title).toBe(`Unplanned: ${projectTitle()}`);
+    });
+
+    it('keeps a name the user gave the group', async () => {
+      const group = spTask('group', { title: 'My own name' });
+      setStore('projects', 0, 'superProductivityGroupTaskId', 'group');
+      addTask('a');
+      await focus('a');
+      expect(parentOf('a')).toBe('group');
+      expect(group.title).toBe('My own name');
+    });
+  });
+
   it('starts a new Unplanned task when the last one was finished on an earlier day', async () => {
     spTask('old', { isDone: true, doneOn: NOW.getTime() - 86_400_000 });
     setStore('projects', 0, 'superProductivityGroupTaskId', 'old');

@@ -23,10 +23,12 @@ import { stripAnsi } from '../shared/prompt-detect.js';
 import { readContextUsage } from '../shared/agent-chat-types.js';
 import { parseTodoWriteInput } from '../shared/agent-plan.js';
 import {
+  callDetails,
   declinedNote,
   declineWithNote,
   describePermissionUpdates,
   describeToolCall,
+  leavesOutArguments,
   localCommandOutput,
   shellTurn,
   taskNotifications,
@@ -981,6 +983,20 @@ export class ClaudeChat implements AgentChat {
       const suggestions =
         options.suppressAlwaysAllowRule === true ? undefined : options.suggestions;
       this.permissions.set(id, { input, suggestions, finish });
+      // The CLI writes this prompt for its own UI; only describe the call ourselves
+      // when it sent none. Its text may carry ANSI escapes, which say nothing here
+      // and can garble the sentence the user is deciding on.
+      const text = stripAnsi(
+        [
+          options.title || describeToolCall(tool, input),
+          options.description,
+          options.decisionReason,
+          options.blockedPath,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      );
+      const diffs = proposedDiffs(tool, input);
       this.state.requests.push({
         id,
         since: Date.now(),
@@ -992,21 +1008,11 @@ export class ClaudeChat implements AgentChat {
         canAlwaysAllow: !questions && !!suggestions?.length,
         alwaysAllowNote: suggestions?.length ? describePermissionUpdates(suggestions) : undefined,
         action: options.displayName,
-        // The CLI writes this prompt for its own UI; only describe the call ourselves
-        // when it sent none. Its text may carry ANSI escapes, which say nothing here
-        // and can garble the sentence the user is deciding on.
-        text: stripAnsi(
-          [
-            options.title || describeToolCall(tool, input),
-            options.description,
-            options.decisionReason,
-            options.blockedPath,
-          ]
-            .filter(Boolean)
-            .join('\n'),
-        ),
-        details: `${tool}\n${JSON.stringify(input, null, 2)}`,
-        diffs: proposedDiffs(tool, input),
+        text,
+        details: callDetails(tool, input),
+        partial:
+          (!questions && leavesOutArguments(tool, input, { text, diff: !!diffs })) || undefined,
+        diffs,
         // A sub-agent's calls are not in the transcript; the call that started it is.
         callId: this.subagentCalls.get(options.toolUseID) ?? options.toolUseID,
       });

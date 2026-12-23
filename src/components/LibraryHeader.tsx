@@ -1,19 +1,32 @@
 import { For, createMemo } from 'solid-js';
 import { abbreviateHomePath } from '../lib/path';
-import { libraryView, openLibrary, setLibraryView, type LibraryView } from '../store/library-page';
+import {
+  chatIsTab,
+  chatTabShown,
+  libraryView,
+  openLibrary,
+  setLibraryView,
+  showChatTab,
+  type LibraryView,
+} from '../store/library-page';
 import { isPlannableProject } from '../store/projects';
 import type { Project } from '../store/types';
+import { createWaitingThreads, needYouLabel } from '../store/waiting-threads';
 import { ArrowLeftIcon } from './icons';
 import { ProjectSwatch } from './ProjectSwatch';
+
+/** A view of the page or, in a narrow window, the Project chat that has no room beside it. */
+type HeaderTab = LibraryView | 'chat';
 
 /**
  * A project with Project chat opens on its threads, the tasks the chat beside
  * the page follows, and calls the overview Context. Memory comes last: its note
  * arrives after the memory is read, and a note that appears there moves no other tab.
  */
-function projectViews(projectId: string): { view: LibraryView; label: string }[] {
+function projectViews(projectId: string): { view: HeaderTab; label: string }[] {
   const chat = isPlannableProject(projectId);
   return [
+    ...(chat && chatIsTab() ? [{ view: 'chat' as const, label: 'Project chat' }] : []),
     ...(chat ? [{ view: 'threads' as const, label: 'Threads' }] : []),
     { view: 'overview', label: chat ? 'Context' : 'Overview' },
     { view: 'tasks', label: 'History' },
@@ -39,13 +52,17 @@ export function LibraryHeader(props: {
   memoryNote?: string;
 }) {
   const viewList = createMemo(() => projectViews(props.project.id));
-  const current = () => shownLibraryView(props.project.id);
+  const current = (): HeaderTab => (chatTabShown() ? 'chat' : shownLibraryView(props.project.id));
+  const show = (view: HeaderTab) => (view === 'chat' ? showChatTab() : setLibraryView(view));
+  // Beside the chat there is room for the list itself; as a tab it can be out of sight.
+  const { needYou } = createWaitingThreads(() => (chatIsTab() ? props.project.id : null));
   // Missed runs wait here until the user runs or dismisses them.
   const missedNote = () => {
     const missed = props.project.schedules?.filter((s) => s.missedAt).length ?? 0;
     return missed ? `${missed} missed` : undefined;
   };
-  const note = (view: LibraryView) => {
+  const note = (view: HeaderTab) => {
+    if (view === 'threads') return needYou() ? needYouLabel(needYou()) : undefined;
     if (view === 'memory') return props.memoryNote;
     return view === 'schedules' ? missedNote() : undefined;
   };
@@ -63,7 +80,7 @@ export function LibraryHeader(props: {
     const target = next === undefined ? undefined : views[next];
     if (!target) return;
     event.preventDefault();
-    setLibraryView(target.view);
+    show(target.view);
     document.getElementById(`library-tab-${target.view}`)?.focus();
   };
   return (
@@ -94,9 +111,9 @@ export function LibraryHeader(props: {
               role="tab"
               id={`library-tab-${item.view}`}
               aria-selected={current() === item.view}
-              aria-controls="library-view"
+              aria-controls={item.view === 'chat' ? undefined : 'library-view'}
               tabIndex={current() === item.view ? 0 : -1}
-              onClick={() => setLibraryView(item.view)}
+              onClick={() => show(item.view)}
             >
               {item.label}
               {note(item.view) ? <small> · {note(item.view)}</small> : null}

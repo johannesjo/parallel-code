@@ -13,7 +13,8 @@ export interface CardQuestion {
 
 /**
  * The asking agent's dialog on `taskId`, read off its screen while `watch`
- * holds; undefined while nothing is read, so the card shows its plain Answer.
+ * holds; undefined while nothing is read or part of it is not shown, so the card
+ * shows its plain Answer.
  */
 export function createCardQuestion(
   taskId: () => string,
@@ -24,7 +25,9 @@ export function createCardQuestion(
   return () => {
     const agentId = question()?.agentId;
     const menu = peek()?.menu;
-    return agentId && menu ? { target: { taskId: taskId(), agentId }, menu } : undefined;
+    return agentId && menu && !menu.cut
+      ? { target: { taskId: taskId(), agentId }, menu }
+      : undefined;
   };
 }
 

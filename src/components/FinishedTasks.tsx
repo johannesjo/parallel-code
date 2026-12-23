@@ -7,25 +7,15 @@ import './project-chat.css';
 import { createMemo, For, onCleanup, Show, untrack } from 'solid-js';
 import { openThread } from '../store/agent-threads';
 import { store } from '../store/core';
-import { setPendingAction } from '../store/focus';
 import { hasOwnPrs, taskLeadPr } from '../store/task-prs';
 import { taskPrBoardStatus } from '../store/taskStatus';
 import { hideFinishedTurn } from '../store/tasks';
 import type { Task } from '../store/types';
-import { createFinishAction } from './finish-request-action';
+import { createFinishStep } from './finish-step';
 import { FinishNote } from './FinishRequestCard';
 import { boardCheck, boardTaskState } from './task-board-lanes';
 import { stateLabel } from './board/task-state';
 import type { HeldRows } from './held-rows';
-
-/** Whether Finish has something to do for the task: changes, or a pull request of its own. */
-function canFinish(task: Task): boolean {
-  const git = store.taskGitStatus[task.id];
-  return (
-    task.gitIsolation === 'worktree' &&
-    (hasOwnPrs(task) || !!git?.has_committed_changes || !!git?.has_uncommitted_changes)
-  );
-}
 
 /** Where a task stands whose agent did not ask to finish. */
 function restingStatus(task: Task): string {
@@ -43,26 +33,16 @@ function restingStatus(task: Task): string {
 function FinishedRow(props: { task: Task; waits: boolean; onHide: () => void }) {
   // A row belongs to one task, which its merge may remove from the store.
   const id = untrack(() => props.task.id);
-  const openFinish = () => {
-    // The dialog opens in the task's panel.
-    openThread(id);
-    setPendingAction({ type: 'finish', taskId: id });
-  };
-  const action = createFinishAction(() => props.task, openFinish);
-  const run = async () => {
-    if (!action.request()) return openFinish();
-    await action.run();
-    // A merged pull request whose task could not close asks about it in the task's panel.
-    if (store.pendingAction?.taskId === id) openThread(id);
-  };
+  const step = createFinishStep(() => props.task);
+  const { action } = step;
   // What the row said while the task still waited, for a row that only keeps its place.
   const last = createMemo<{ merging: boolean; step: string; busy: boolean }>(
     (before) =>
       props.waits
         ? {
             merging: action.runtime().merging === true,
-            step: action.request() ? action.label() : canFinish(props.task) ? 'Open Finish' : '',
-            busy: action.request() !== undefined && !action.enabled(),
+            step: step.label(),
+            busy: step.busy(),
           }
         : before,
     { merging: false, step: '', busy: false },
@@ -113,15 +93,15 @@ function FinishedRow(props: { task: Task; waits: boolean; onHide: () => void }) 
       <FinishNote action={action} />
       <div class="task-suggestion-actions">
         <Show when={last().step}>
-          {(step) => (
+          {(label) => (
             <button
               type="button"
               class="task-suggestion-start finish-request-primary"
-              aria-label={`${step()}: ${props.task.name}`}
+              aria-label={`${label()}: ${props.task.name}`}
               disabled={!props.waits || last().busy}
-              onClick={() => void run()}
+              onClick={() => void step.run()}
             >
-              {step()}
+              {label()}
             </button>
           )}
         </Show>
