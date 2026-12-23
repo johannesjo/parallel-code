@@ -212,6 +212,37 @@ describe('Sidebar task list by keyboard', () => {
     expect(document.activeElement).toBe(groupToggle());
   });
 
+  // The next keys would act on the current task, or ask to close it.
+  it.each(['one', 'website'])(
+    'keeps the ring on %s while a question about it is up',
+    async (name) => {
+      // Without a worktree, closing asks git nothing.
+      for (const id of ['one', 'two', 'two-a', 'three']) {
+        setStore('tasks', id, 'gitIsolation', 'none');
+      }
+      const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+      list().focus();
+      press('ArrowUp');
+      if (name === 'website') press('ArrowUp');
+      const id = list().getAttribute('aria-activedescendant');
+      document
+        .getElementById(id ?? '')
+        ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      items()
+        .find((item) => /^(Close|Remove project…)$/.test(item.textContent ?? ''))
+        ?.click();
+      await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull();
+      expect(list().getAttribute('aria-activedescendant')).toBe(id);
+
+      press('Escape');
+      await vi.waitFor(() => expect(document.activeElement).toBe(list()));
+      await Promise.resolve();
+      expect(list().getAttribute('aria-activedescendant')).toBe(id);
+    },
+  );
+
   it('is no stop for Tab while it has no row to put the ring on', () => {
     expect(list().tabIndex).toBe(0);
     setProjectTasksCollapsed('web', true);
@@ -279,11 +310,13 @@ describe.each([
     expect(menu()).toBe('Website actions');
   });
 
-  it('drops the ring on a press beside every control, not when the window loses focus', () => {
+  it('drops the ring on a press beside every control, not when the window loses focus', async () => {
     list().dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    await Promise.resolve();
     expect(ringed()).toBe('two-a');
 
     list().blur();
+    await Promise.resolve();
     expect(ringed()).toBeNull();
   });
 

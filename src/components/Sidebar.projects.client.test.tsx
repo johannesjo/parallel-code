@@ -20,8 +20,7 @@ vi.mock('../lib/ipc', () => ({
 
 let host: HTMLDivElement;
 let dispose: () => void;
-const row = (id: string) =>
-  host.querySelector<HTMLElement>(`.project-row[data-project-id="${id}"]`);
+const row = (id: string) => host.querySelector<HTMLElement>(`#sidebar-project-${id}`);
 const menuButton = (name: string) =>
   host.querySelector<HTMLElement>(`button[aria-label="${name} · Project actions"]`);
 /** A document's row under Documents, found by its file name. */

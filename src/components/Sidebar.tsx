@@ -21,6 +21,7 @@ import {
   PlusLargeIcon,
 } from './icons';
 import { createTaskContextMenu } from './task-context-menu';
+import { topDialog } from '../lib/dialog-stack';
 import { errMessage } from '../lib/log';
 import {
   store,
@@ -568,10 +569,9 @@ export function Sidebar() {
     const projectId = store.sidebarFocusedProjectId;
     if (!projectId) return;
     requestAnimationFrame(() => {
-      const el = document.querySelector<HTMLElement>(
-        `[data-project-id="${CSS.escape(projectId)}"]`,
-      );
-      el?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      document
+        .getElementById(projectRowId(projectId))
+        ?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
     });
   });
 
@@ -583,7 +583,7 @@ export function Sidebar() {
 
   /** Opens at the pointer, or below the row when the keyboard opened it. */
   function openProjectMenu(project: Project, event?: MouseEvent): void {
-    const row = document.querySelector(`.project-row[data-project-id="${project.id}"]`);
+    const row = document.getElementById(projectRowId(project.id));
     setProjectMenu({ project, at: menuPointFor(event, row) });
   }
 
@@ -802,7 +802,6 @@ export function Sidebar() {
                         tabIndex={0}
                         id={projectRowId(project.id)}
                         class="project-row"
-                        data-project-id={project.id}
                         aria-haspopup={isProjectMissing(project.id) ? 'menu' : undefined}
                         onClick={(e) => openProjectRow(project, e)}
                         onKeyDown={(e) => {
@@ -946,8 +945,13 @@ export function Sidebar() {
           // Without a row there is nothing to put the ring on.
           tabIndex={computeSidebarTaskOrder().length > 0 ? 0 : -1}
           onFocusOut={(e) => {
-            // A press beside every control; a window losing focus keeps its active element.
-            if (!e.relatedTarget && document.activeElement !== taskListRef) clearSidebarRow();
+            // Solid also calls this for a dialog that a row opened.
+            if (e.target !== e.currentTarget || e.relatedTarget) return;
+            // A press beside every control, or a question about the row, which keeps its ring:
+            // the dialog is only opening now. A window losing focus keeps its active element.
+            queueMicrotask(() => {
+              if (document.activeElement === document.body && !topDialog()) clearSidebarRow();
+            });
           }}
           onContextMenu={(e) => {
             // The menu key asks the list, which has the keyboard; the row with the ring answers.
