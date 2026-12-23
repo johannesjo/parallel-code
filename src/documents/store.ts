@@ -58,7 +58,6 @@ import {
   boardToReturnTo,
   closeProjectPages,
   documentFocused,
-  openBoardSidePanel,
   setBoardBeforeFocus,
   type CoveredBoard,
 } from '../store/project-pages';
@@ -455,7 +454,8 @@ let viewBeforeDocument: WorkspaceViewState | null = null;
 /** Runs as the workspace shows `projectId`, before its content loads, so it never shows as a tile first. */
 function showFullPage(projectId: string, before: WorkspaceViewState | null): void {
   // Focus mode shows an open new-task draft instead; the document stays a tile
-  // rather than closing a draft the user is writing.
+  // rather than closing a draft the user is writing. (Going back to an open document
+  // from the board has already set the draft aside.)
   if (!before || store.showNewTaskPanel) return;
   const taskId = documentAgentTaskId(projectId);
   if (!before.focus || before.board) viewBeforeDocument = before;
@@ -486,8 +486,7 @@ function restoreViewBeforeDocument(documentShown: boolean): void {
     ? !!docStore.projectId && besideBoard === documentAgentTaskId(docStore.projectId)
     : !!besideBoard && !!(store.tasks[besideBoard] || store.terminals[besideBoard]);
   if (besideBoard && shown) {
-    openBoardSidePanel();
-    setActiveTask(besideBoard, { keepBoard: true });
+    setActiveTask(besideBoard);
   }
 }
 

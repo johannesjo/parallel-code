@@ -254,7 +254,7 @@ function moveTaskToBack(
     if (store.activeTaskId && block.includes(store.activeTaskId)) {
       // As on close: the neighbour is not what the user put beside the page.
       closeVizSidePanel();
-      if (neighbor && !besidePage) setActiveTask(neighbor);
+      if (neighbor && !besidePage) setActiveTask(neighbor, { behindBoard: true });
       else selectBehindPage(neighbor ?? null);
     }
   });
@@ -355,7 +355,7 @@ export function startBackgroundTaskWatcher(): () => void {
         const foreground = store.taskOrder.find(
           (id) => !isTaskBackgrounded(id) && matchesTaskProjectFilter(id),
         );
-        if (foreground) setActiveTask(foreground);
+        if (foreground) setActiveTask(foreground, { behindBoard: true });
         else {
           setStore('activeTaskId', null);
           setStore('activeAgentId', null);

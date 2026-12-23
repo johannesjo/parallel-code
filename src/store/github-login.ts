@@ -3,8 +3,7 @@ import { openBesideBoard } from './board-side-panel';
 import { store } from './core';
 import { runsInDocker } from './docker-task';
 import { setTaskFocusedPanel, shellPanelId } from './focused-panel';
-import { setActiveTask, toggleNewTaskPanel } from './navigation';
-import { setOpenDraftAside } from './task-creation';
+import { putDraftAside, setActiveTask } from './navigation';
 import { spawnShellForTask } from './tasks';
 import { createTerminal } from './terminals';
 import { uncover } from './uncover';
@@ -28,10 +27,7 @@ export function logInToGitHub(taskId?: string): void {
   if (store.boardView) openBesideBoard(open);
   else {
     // Focus mode shows a draft in place of the terminal, so it steps aside as beside the board.
-    if (store.focusMode && store.showNewTaskPanel) {
-      setOpenDraftAside();
-      toggleNewTaskPanel(false);
-    }
+    if (store.focusMode) putDraftAside();
     open();
   }
   // Last: a dialog of the task just shown was hidden with it until now.
