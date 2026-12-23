@@ -162,6 +162,26 @@ describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanw
     expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
     expect(snapshot(repo).rest).toEqual(before.rest);
   });
+
+  it.each<[string, (repo: TestRepo) => Promise<unknown>]>([
+    ['an update', rebaseOnBase],
+    ['a merge', merge],
+  ])('keeps the commits an agent makes during the rebase of %s', async (_what, start) => {
+    const repo = createRepo(base, 'rebase');
+    const before = snapshot(repo);
+    hangingHook(repo, 'post-checkout', { in: repo.worktree });
+    const { message } = (await cancelWhileHanging(repo, start(repo), () => {
+      write(repo.worktree, 'new.txt', EDIT);
+      git(repo.worktree, 'add', 'new.txt');
+      git(repo.worktree, 'commit', '-qm', 'Agent');
+    })) as Error;
+    const [, name = ''] = / are on the branch “(.+)”\.$/.exec(message) ?? [];
+    expect(message).toContain(
+      `Commits made meanwhile in ${repo.worktree} are on the branch “${name}”.`,
+    );
+    expect(git(repo.root, 'log', '-1', '--format=%s', name)).toBe('Agent');
+    expect(snapshot(repo)).toEqual(before);
+  });
 });
 
 it('returns to the branch, not to a tag with its name', async () => {

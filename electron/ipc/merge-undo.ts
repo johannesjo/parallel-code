@@ -17,9 +17,11 @@ import {
   filesUnlike,
   gitDirFile,
   gitDirFiles,
+  hasOwnCommits,
   headRef,
   isRebasing,
   isStaged,
+  keepHead,
   pseudoRef,
   REBASE_DIR,
   restoreFiles,
@@ -191,8 +193,8 @@ async function takeOut(
 /**
  * Undoes a rebase that has left its branch. Git drops every change to a tracked
  * file then, so someone's edits go to a stash first, and those to files that the
- * rebase does not change come back from it. After a crash they may be the
- * conflict someone is resolving, so then the rebase stays.
+ * rebase does not change come back from it. Commits they made go to a branch.
+ * After a crash someone may be at resolving a conflict, so then the rebase stays.
  */
 async function takeBack(
   merge: UnfinishedMerge,
@@ -215,10 +217,18 @@ async function takeBack(
     trees,
     changed.map(({ file }) => file),
   );
-  if (edited.length > 0 && crashed)
+  const committed = await hasOwnCommits(cwd);
+  if (crashed && (edited.length > 0 || committed))
     return add(
-      `The rebase of “${merge.branch}” onto ${merge.base} is unfinished in ${cwd}; \`git rebase --abort\` there undoes it.`,
+      `The rebase of “${merge.branch}” onto ${merge.base} is unfinished in ${cwd}. ` +
+        'There, `git rebase --continue` goes on with it, and `git rebase --abort` undoes it' +
+        `${committed ? ', along with the commits made since' : ''}.`,
     );
+  if (committed) {
+    const name = `unfinished-rebase-${merge.startedAt.replace(/\D/g, '')}`;
+    await keepHead(cwd, name);
+    add(`Commits made meanwhile in ${cwd} are on the branch “${name}”.`);
+  }
   const save = async (files: string[]) =>
     files.length > 0 ? saveEdits(merge, progress, files) : undefined;
   add((await save(edited.filter((file) => written.has(file))))?.note);

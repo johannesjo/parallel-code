@@ -366,6 +366,27 @@ export async function isRebasing(cwd: string): Promise<boolean> {
   return (await gitDirFiles(cwd, [`${REBASE_DIR}/head-name`])).length > 0;
 }
 
+/** What git calls its own steps of a rebase in the reflog; it continues one only for someone. */
+const REBASE_STEP = /^rebase(?: -i)?(?: \((?!continue\))\w+\))?: /;
+
+/**
+ * Whether someone has committed since the rebase that `isRebasing` began, or
+ * has gone on with it: no branch has those commits yet.
+ */
+export async function hasOwnCommits(cwd: string): Promise<boolean> {
+  const args = ['log', '--walk-reflogs', '--no-show-signature', '--format=%gs', 'HEAD', '--'];
+  const { stdout } = await exec('git', args, { cwd, maxBuffer: MAX_BUFFER });
+  const steps = stdout.split('\n');
+  const start = steps.findIndex((step) => /^rebase(?: -i)? \(start\): /.test(step));
+  // Without a reflog there is no telling.
+  return start > 0 && steps.slice(0, start).some((step) => !REBASE_STEP.test(step));
+}
+
+/** Makes a branch of what the checkout is on. */
+export async function keepHead(cwd: string, branch: string): Promise<void> {
+  await quietGit(cwd, ['branch', '--no-track', branch, 'HEAD']);
+}
+
 /**
  * Has git return to the branch from a rebase that `isRebasing`, which drops
  * every change to a tracked file, and puts back what it had set aside.

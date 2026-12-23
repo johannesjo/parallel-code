@@ -576,12 +576,31 @@ describeOnPosix.concurrent('someone went on working before the next start', () =
     expect(board(other)).toBe('# Board\n\n- [ ] Someone else’s, edited\n');
   });
 
+  const unfinished = (undoes: string) =>
+    `The rebase of “${BRANCH}” onto main is unfinished in <worktree>. ` +
+    `There, \`git rebase --continue\` goes on with it, and \`git rebase --abort\` undoes ${undoes}.`;
+
+  it('leaves a rebase alone in which they have committed', async () => {
+    const repo = createRepo(base, 'rebase');
+    hangingHook(repo, 'post-checkout', { in: repo.worktree });
+    await crashWithGit(repo, 'rebase');
+    removeHook(repo, 'post-checkout');
+    write(repo.worktree, 'new.txt', 'new\n');
+    git(repo.worktree, 'add', 'new.txt');
+    git(repo.worktree, 'commit', '-qm', 'theirs');
+    const [outcome] = await restart(repo);
+    expect(outcome.replace(repo.worktree, '<worktree>')).toBe(
+      `“${BRANCH}” was not updated from main. ${unfinished('it, along with the commits made since')}`,
+    );
+    expect(git(repo.worktree, 'log', '-1', '--format=%s')).toBe('theirs');
+    git(repo.worktree, 'rebase', '--continue');
+    expect(git(repo.root, 'show', `${BRANCH}:new.txt`)).toBe('new');
+    expect(git(repo.root, 'show', `${BRANCH}:feature.txt`)).toBe('work');
+    expect(read(path.join(repo.worktree, 'plan.txt'))).toBe('edited by the agent\n');
+  });
+
   it.each<[Action, string, string]>([
-    [
-      'rebase',
-      'reset -q',
-      `The rebase of “${BRANCH}” onto main is unfinished in <worktree>; \`git rebase --abort\` there undoes it.`,
-    ],
+    ['rebase', 'reset -q', unfinished('it')],
     [
       'merge-base',
       'reset -q',
