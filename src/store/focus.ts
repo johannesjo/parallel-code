@@ -10,7 +10,14 @@ import { codeProjects } from './projects';
 import { isTaskBackgrounded } from './background-tasks';
 import { uncollapseTask } from './tasks';
 import { isTaskCanvasVisible } from '../lib/canvas-tabs';
-import { boardShown, boardSidePanelOpen, sidebarShown, towardBoard } from './project-pages';
+import {
+  boardCoversWorkspace,
+  boardShown,
+  boardSidePanelOpen,
+  projectPageOpen,
+  sidebarShown,
+  towardBoard,
+} from './project-pages';
 import type { PendingAction, SettingsTab } from './types';
 import { getTaskShellLayout } from './shell-layout';
 import { hasShellToolbar } from './shell-toolbar';
@@ -242,6 +249,24 @@ export function unfocusSidebar(): void {
 export function clearSidebarRow(): void {
   setStore('sidebarFocusedProjectId', null);
   setStore('sidebarFocusedTaskId', null);
+}
+
+/**
+ * For a sidebar that goes away: gives up its claim on the keyboard, which would pull the
+ * keyboard back in as soon as it shows again. A keyboard that is in it goes on to the active
+ * task or the board.
+ */
+export function leaveSidebar(sidebar: Element): void {
+  const hasKeyboard = store.sidebarFocused || sidebar.contains(document.activeElement);
+  unfocusSidebar();
+  if (!hasKeyboard) return;
+  // Its elements let go of the keyboard as they go. Whatever has it by then keeps it.
+  queueMicrotask(() => {
+    if (document.activeElement !== document.body || projectPageOpen()) return;
+    const id = store.activeTaskId;
+    if (boardCoversWorkspace()) triggerFocus('task-board');
+    else if (id) setTaskFocusedPanel(id, getTaskFocusedPanel(id));
+  });
 }
 
 export function focusPlaceholder(button?: 'add-task' | 'add-terminal'): void {

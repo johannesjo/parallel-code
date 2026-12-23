@@ -128,6 +128,7 @@ export {
   isPanelFocusedPrefix,
   focusSidebar,
   unfocusSidebar,
+  leaveSidebar,
   clearSidebarRow,
   unfocusPlaceholder,
   focusBoardSidePanel,

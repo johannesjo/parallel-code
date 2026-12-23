@@ -2,7 +2,6 @@
 import { createRoot } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setStore, store } from './core';
-import { registerFocusFn, unregisterFocusFn } from './focused-panel';
 import { followWindowWidth } from './narrow-window';
 import { sidebarOpen, sidebarShown } from './project-pages';
 import { resizeWindow } from './test-helpers';
@@ -82,54 +81,5 @@ describe('the sidebar in a narrow window', () => {
     setStore('sidebarInNarrowWindow', true);
     resizeWindow({ width: NARROW });
     expect(sidebarShown()).toBe(true);
-  });
-});
-
-describe('the keyboard when the sidebar hides by itself', () => {
-  const focused: string[] = [];
-  const keys = ['t1:notes', 'task-board'];
-
-  beforeEach(() => {
-    focused.length = 0;
-    for (const key of keys) registerFocusFn(key, () => focused.push(key));
-  });
-
-  afterEach(() => {
-    for (const key of keys) unregisterFocusFn(key);
-  });
-
-  it('goes on to the active task', async () => {
-    setStore('sidebarFocused', true);
-    resizeWindow({ width: NARROW });
-    await Promise.resolve();
-    expect(store.sidebarFocused).toBe(false);
-    expect(focused).toEqual(['t1:notes']);
-  });
-
-  it('goes on to the board', async () => {
-    setStore({ boardView: true, sidebarFocused: true });
-    resizeWindow({ width: NARROW });
-    await Promise.resolve();
-    expect(focused).toEqual(['task-board']);
-  });
-
-  // A click on a task in the sidebar leaves the sidebar's claim while the task takes the keyboard.
-  it('stays in a field that has it, also when the sidebar comes back', async () => {
-    const field = document.body.appendChild(document.createElement('textarea'));
-    field.focus();
-    setStore('sidebarFocused', true);
-    resizeWindow({ width: NARROW });
-    await Promise.resolve();
-    expect(store.sidebarFocused).toBe(false);
-    expect(focused).toEqual([]);
-    expect(document.activeElement).toBe(field);
-  });
-
-  it('stays in a sidebar the user opened in the narrow window', () => {
-    resizeWindow({ width: NARROW });
-    toggleSidebar();
-    setStore('sidebarFocused', true);
-    resizeWindow({ width: WIDE });
-    expect(store.sidebarFocused).toBe(true);
   });
 });

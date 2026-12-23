@@ -35,6 +35,7 @@ import {
   unregisterFocusFn,
   focusSidebar,
   unfocusSidebar,
+  leaveSidebar,
   clearSidebarRow,
   navigateRow,
   setTaskFocusedPanel,
@@ -494,7 +495,7 @@ export function Sidebar() {
     onCleanup(() => {
       unregisterFocusFn('sidebar');
       document.removeEventListener('focusin', followKeyboard);
-      unfocusSidebar();
+      leaveSidebar(sidebarRef);
     });
   });
 

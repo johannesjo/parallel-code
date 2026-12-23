@@ -1,8 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Show } from 'solid-js';
 import { render } from 'solid-js/web';
 import { reconcile } from 'solid-js/store';
 import { setStore, store } from '../store/core';
-import { activateTaskFromPointer, focusSidebar, setProjectTasksCollapsed } from '../store/store';
+import { followWindowWidth } from '../store/narrow-window';
+import { sidebarShown } from '../store/project-pages';
+import {
+  activateTaskFromPointer,
+  focusSidebar,
+  registerFocusFn,
+  setProjectTasksCollapsed,
+  toggleSidebar,
+  unregisterFocusFn,
+} from '../store/store';
+import { resizeWindow } from '../store/test-helpers';
 import type { Task } from '../store/types';
 import { Sidebar } from './Sidebar';
 
@@ -259,5 +270,71 @@ describe.each([
     dispose?.();
     dispose = undefined;
     expect(store.sidebarFocused).toBe(false);
+  });
+});
+
+describe('the keyboard in a sidebar that hides', () => {
+  const taken: string[] = [];
+  const targets = ['two:notes', 'task-board'];
+  const narrow = () => resizeWindow({ width: 1000 });
+  const settled = () => new Promise((done) => setTimeout(done));
+
+  beforeEach(() => {
+    dispose?.();
+    taken.length = 0;
+    for (const key of targets) registerFocusFn(key, () => taken.push(key));
+    setStore('focusedPanel', { two: 'notes' });
+    dispose = render(() => {
+      followWindowWidth();
+      return (
+        <Show when={sidebarShown()}>
+          <Sidebar />
+        </Show>
+      );
+    }, host);
+  });
+
+  afterEach(() => {
+    for (const key of targets) unregisterFocusFn(key);
+    resizeWindow({ width: 1400 });
+    setStore({ sidebarVisible: true, boardView: false });
+  });
+
+  it.each([
+    ['by itself in a narrow window', narrow],
+    ['by the user', toggleSidebar],
+  ])('goes on to the current task: %s', async (_how, hide) => {
+    list().focus();
+    hide();
+    await settled();
+    expect(document.querySelector('.sidebar-panel')).toBeNull();
+    expect(store.sidebarFocused).toBe(false);
+    expect(taken).toEqual(['two:notes']);
+  });
+
+  it('goes on to the board that covers the tasks', async () => {
+    setStore('boardView', true);
+    groupToggle().focus();
+    narrow();
+    await settled();
+    expect(taken).toEqual(['task-board']);
+  });
+
+  it('stays in a field that has it, also when the sidebar comes back', async () => {
+    outside.focus();
+    // A click on a task leaves the sidebar's claim while the task takes the keyboard.
+    setStore('sidebarFocused', true);
+    outside.focus();
+    narrow();
+    resizeWindow({ width: 1400 });
+    await settled();
+    expect(taken).toEqual([]);
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it('is left alone when it was not in the sidebar', async () => {
+    toggleSidebar();
+    await settled();
+    expect(taken).toEqual([]);
   });
 });
