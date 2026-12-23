@@ -3,18 +3,19 @@ import type { TaskSuggestion } from '../../electron/shared/task-suggestion';
 import { setStore, store } from './core';
 import {
   clearQueueFailures,
-  endOfQueue,
   holdPlace,
+  holdQueue,
   nextQueuedTask,
   openTaskCount,
   queuedTasks,
   queueMoves,
   setQueueFailure,
   takePlace,
+  takeTurn,
   waitingTasks,
 } from './task-queue';
 import { holdTaskSuggestion } from './task-suggestions';
-import type { Task } from './types';
+import type { Project, Task } from './types';
 
 const CHAT = 'kanban-agent-p1';
 
@@ -39,6 +40,7 @@ beforeEach(() => {
   for (const id of Object.keys(store.tasks)) setStore('tasks', id, undefined as unknown as Task);
   setStore('mcpOrchestrationEnabled', true);
   setStore('maxIndependentTasksPerCreator', 2);
+  setStore('projects', [{ id: 'p1', path: '/repo' } as Project]);
   add(CHAT);
 });
 
@@ -60,10 +62,16 @@ describe('the line', () => {
 
   it('ends after its last task, also where that one is from the future', () => {
     const before = Date.now();
-    expect(endOfQueue(CHAT)).toBeGreaterThanOrEqual(before);
+    expect(takeTurn(CHAT)).toBeGreaterThanOrEqual(before);
     const ahead = Date.now() + 60_000;
     setStore('tasks', CHAT, 'taskSuggestions', [suggestion('a', { queuedAt: ahead })]);
-    expect(endOfQueue(CHAT)).toBe(ahead + 1);
+    expect(takeTurn(CHAT)).toBe(ahead + 1);
+  });
+
+  it('gives each task a turn of its own, also while the one before has not joined yet', () => {
+    const turns = [takeTurn(CHAT), takeTurn(CHAT), takeTurn(CHAT)];
+    expect(new Set(turns).size).toBe(3);
+    expect(turns).toEqual([...turns].sort((a, b) => a - b));
   });
 });
 
@@ -133,5 +141,16 @@ describe('whose turn it is', () => {
     expect(queueMoves(CHAT)).toBe(true);
     expect(nextQueuedTask(CHAT)?.title).toBe('a');
     expect(queueMoves('kanban-agent-gone')).toBe(false);
+  });
+
+  it('is nobody’s while its project is being removed, nor once it is gone', () => {
+    const release = holdQueue(CHAT);
+    expect(nextQueuedTask(CHAT)).toBeUndefined();
+    release();
+    expect(nextQueuedTask(CHAT)?.title).toBe('a');
+    // Project chat goes a moment after its project.
+    setStore('projects', []);
+    expect(queueMoves(CHAT)).toBe(false);
+    expect(nextQueuedTask(CHAT)).toBeUndefined();
   });
 });

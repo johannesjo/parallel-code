@@ -91,6 +91,10 @@ beforeEach(() => {
     def: { id: 'claude', name: 'Claude Code', command: 'claude', args: [] },
   } as never);
   setStore('showSettingsDialog', false);
+  mocks.createTask.mockImplementation(async ({ onAdded }) => {
+    onAdded?.('t2');
+    return 't2';
+  });
   host = document.createElement('div');
   document.body.append(host);
 });
@@ -129,8 +133,19 @@ it('lists the tasks in line, the next one first, closed and with the reason they
   expect(store).toMatchObject({ showSettingsDialog: true, settingsTabRequest: 'orchestration' });
 });
 
+it('says why it stands still while Project chat may start nothing', () => {
+  waiting(queued('a', 1));
+  show();
+  setStore('mcpOrchestrationEnabled', false);
+  expect(summary()).toBe('Tasks in line (1), on hold while agents may not orchestrate tasks');
+  setStore('mcpOrchestrationEnabled', true);
+  setStore('tasks', CHAT, 'delegationPaused', true);
+  expect(summary()).toBe('Tasks in line (1), on hold while Project chat is paused');
+  setStore('tasks', CHAT, 'delegationPaused', undefined);
+  expect(summary()).toBe('Tasks in line (1), started as open ones close');
+});
+
 it('starts one on a click, and takes one out of the line', async () => {
-  mocks.createTask.mockResolvedValue('t2');
   waiting(queued('a', 1), queued('b', 2));
   show();
   button('Start now: b').click();
@@ -148,7 +163,6 @@ it('starts one on a click, and takes one out of the line', async () => {
 });
 
 it('keeps the rows still under the pointer while the line moves on', async () => {
-  mocks.createTask.mockResolvedValue('t2');
   waiting(queued('a', 1), queued('b', 2));
   show();
   const list = line()?.querySelector('ul');

@@ -40,11 +40,11 @@ import { newTaskAgentDef } from './project-chat-models';
 import { newTaskGitDefaults } from './task-git-defaults';
 import {
   clearQueueFailures,
-  endOfQueue,
   holdPlace,
   queuedTasks,
   queueFailure,
   takePlace,
+  takeTurn,
   waitingTasks,
 } from './task-queue';
 import {
@@ -55,7 +55,7 @@ import {
   newTaskSuggestionId,
   suggestionModel,
 } from './task-suggestions';
-import { createTask } from './tasks';
+import { createTask, type CreateTaskOptions } from './tasks';
 import { reviewerWithModel, withoutBypassArgs } from '../lib/agent-handoff';
 import { requestedModelChoice } from '../lib/agent-model-choices';
 import type { ModelChoice } from '../../electron/shared/ask-code-models';
@@ -247,7 +247,7 @@ async function createAsked(
       ...(projectId !== undefined && { projectId }),
       ...(model && { model }),
     };
-    return { taskId: await createTaskForAgent(creator, task, launchGuard) };
+    return { taskId: await createTaskForAgent(creator, task, { launchGuard }) };
   } finally {
     release();
   }
@@ -286,6 +286,8 @@ async function addWaiting(
   // Checked now, as starting it will, so the agent hears at once that it cannot start there.
   const { id: projectId, name: projectName } = projectForTask(creator, request.projectId);
   const elsewhere = projectId !== creator.projectId ? projectId : undefined;
+  // Taken before anything is awaited, so tasks asked for at once keep their order.
+  const queuedAt = waitsFor === 'queued' ? takeTurn(creator.id) : undefined;
   // Checked now, as a task started directly would be.
   if (input.card !== undefined) await assertPlanCard(creator.projectId, input.card);
   const modelChoice = await requestedModelChoice(newTaskAgentDef(creator), request);
@@ -299,7 +301,7 @@ async function addWaiting(
     createdAt: Date.now(),
     status: 'pending',
     requestId: request.requestId,
-    ...(waitsFor === 'queued' && { queuedAt: endOfQueue(creator.id) }),
+    ...(queuedAt !== undefined && { queuedAt }),
     ...(elsewhere && { projectId: elsewhere }),
     ...(modelChoice && { modelChoice }),
   };
@@ -357,6 +359,9 @@ function projectForTask(creator: Task, projectId = creator.projectId): Project {
   return project;
 }
 
+/** What `createTask` runs on the way for a task an agent asked for. */
+type CreationSteps = Pick<CreateTaskOptions, 'launchGuard' | 'onAdded'>;
+
 /**
  * Creates a task an agent asked for as the New task dialog would, in the
  * creator's project, or another the user allowed, with the creator's agent and
@@ -377,7 +382,7 @@ export async function createTaskForAgent(
     /** Asked for through Project chat or picked on a proposal card; else the agent's own. */
     model?: ModelChoice;
   },
-  launchGuard?: (taskId: string) => Promise<void>,
+  steps: CreationSteps = {},
 ): Promise<string> {
   const project = projectForTask(creator, request.projectId);
   const agentDef = newTaskAgentDef(creator);
@@ -407,7 +412,7 @@ export async function createTaskForAgent(
     // Saved with the task: the creator's open-task cap and the project
     // coordinator's follow-ups both survive a restart through it.
     createdByTaskId: creator.id,
-    ...(launchGuard && { launchGuard }),
+    ...steps,
   });
   void linkTaskToIssueReference(taskId, project.path, request.prompt);
   if (request.card !== undefined)
@@ -475,8 +480,8 @@ export function proposalCreatorFor(
 function createProposed(
   creator: Task,
   proposal: TaskSuggestion,
-  changed: { prompt?: string; card?: string; model?: ModelChoice } = {},
-  launchGuard?: (taskId: string) => Promise<void>,
+  changed: { prompt?: string; card?: string; model?: ModelChoice },
+  steps: CreationSteps,
 ): Promise<string> {
   const { title, prompt, card, projectId } = proposal;
   return createTaskForAgent(
@@ -489,7 +494,7 @@ function createProposed(
       ...(projectId !== undefined && { projectId }),
       ...changed,
     },
-    launchGuard,
+    steps,
   );
 }
 
@@ -503,11 +508,12 @@ async function startHeld(
   // Whoever starts it, and also past the limit: the line counts it while it is built.
   const release = holdPlace(creator.id);
   try {
-    const taskId = await createProposed(creator, proposal, {}, launchGuard);
-    // Project chat was told that a task in line starts: a report would only cost it a turn.
-    if (queuedAt === undefined) markSuggestionStarted(creator.id, id, taskId);
-    else markTaskSuggestionStarted(creator.id, id, taskId);
-    return taskId;
+    const onAdded = (taskId: string) => {
+      // Project chat was told that a task in line starts: a report would only cost it a turn.
+      if (queuedAt === undefined) markSuggestionStarted(creator.id, id, taskId);
+      else markTaskSuggestionStarted(creator.id, id, taskId);
+    };
+    return await createProposed(creator, proposal, {}, { launchGuard, onAdded });
   } finally {
     release();
   }
@@ -525,13 +531,15 @@ async function startAsked(
   request: ProposedWork,
   launchGuard: (taskId: string) => Promise<void>,
 ): Promise<IndependentTaskResult> {
-  const { id } = proposal;
+  // Read now: joining the line changes the entry itself.
+  const { id, queuedAt, prompt: waitedWith } = proposal;
   if (isTaskSuggestionInHand(id))
     throw new Error(
       'This task is already being started or edited; list_created_tasks shows what becomes of it.',
     );
   const { prompt, card } = request;
   const releasePlace = takePlace(creator.id);
+  const turn = releasePlace ? undefined : (queuedAt ?? takeTurn(creator.id));
   const release = holdTaskSuggestion(id);
   try {
     if (card !== undefined && card !== proposal.card) await assertPlanCard(creator.projectId, card);
@@ -541,21 +549,25 @@ async function startAsked(
       ...(prompt !== undefined && { prompt }),
       ...(card !== undefined && { card }),
     };
-    if (!releasePlace) {
-      lineUp(creator, proposal, {
+    if (turn !== undefined) {
+      lineUp(creator, proposal, turn, {
         ...changed,
         requestId: request.requestId,
         ...(model && { modelChoice: model }),
       });
-      return { proposal: resultOf(creator, suggestionOf(creator.id, id) ?? proposal) };
+      const now = suggestionOf(creator.id, id) ?? proposal;
+      // In line for the user already, it may have been other work under the same name.
+      const replaced = queuedAt !== undefined && now.prompt !== waitedWith;
+      return {
+        proposal: { ...resultOf(creator, now), ...(replaced && { replacedPrompt: waitedWith }) },
+      };
     }
     const taskId = await createProposed(
       creator,
       proposal,
       { ...changed, ...(model && { model }) },
-      launchGuard,
+      { launchGuard, onAdded: (added) => void markTaskSuggestionStarted(creator.id, id, added) },
     );
-    markTaskSuggestionStarted(creator.id, id, taskId);
     return { taskId };
   } finally {
     release();
@@ -563,10 +575,11 @@ async function startAsked(
   }
 }
 
-/** Puts a waiting task in line with what a request changes, unless it has a place there. */
+/** Puts a waiting task in line, or keeps it there, with what a request changes. */
 function lineUp(
   creator: Task,
   { id, title, prompt, card, queuedAt }: TaskSuggestion,
+  turn: number,
   changed: Pick<Partial<TaskSuggestion>, 'prompt' | 'card' | 'requestId' | 'modelChoice'>,
 ): void {
   if (queuedAt === undefined) assertRoom(creator.id, 'queued');
@@ -574,7 +587,7 @@ function lineUp(
     ...changed,
     // Its summary is the opening of its prompt.
     ...parseTaskProposalInput({ name: title, prompt, card, ...changed }),
-    queuedAt: queuedAt ?? endOfQueue(creator.id),
+    queuedAt: turn,
   });
   // As above: asked for again, it takes its turn again.
   clearQueueFailures([id]);

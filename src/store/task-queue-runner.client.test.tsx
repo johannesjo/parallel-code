@@ -95,7 +95,7 @@ beforeEach(() => {
     } as unknown as Agent,
   });
   mockCreateTask.mockImplementation(
-    ({ name, createdByTaskId, launchGuard }) =>
+    ({ name, createdByTaskId, launchGuard, onAdded }) =>
       new Promise<string>((resolve, reject) => {
         const end = async (settle: () => void) => {
           builds = builds.filter((build) => build.name !== name);
@@ -109,7 +109,10 @@ beforeEach(() => {
               () => undefined,
               (error: unknown) => error,
             );
-            if (!refused) open(name, createdByTaskId);
+            if (!refused) {
+              open(name, createdByTaskId);
+              onAdded?.(name);
+            }
             await end(() => (refused ? reject(refused) : resolve(name)));
           },
           fail: (reason) => end(() => reject(new Error(reason))),

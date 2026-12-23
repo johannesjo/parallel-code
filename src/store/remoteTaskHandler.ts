@@ -274,7 +274,7 @@ async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): P
     const taskId = await createTaskForAgent(
       creator,
       { name, prompt, ...(typeof projectId === 'string' && { projectId }) },
-      launchGuard,
+      { launchGuard },
     );
     reply(req.reqId, true, { taskId });
   } catch (err) {

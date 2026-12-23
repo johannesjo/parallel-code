@@ -185,7 +185,7 @@ export function parseTaskProposalResult(value: unknown): TaskProposalResult {
     value && typeof value === 'object' && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : {};
-  const { status, proposalId, taskId, model, effort } = raw;
+  const { status, proposalId, taskId, model, effort, replacedPrompt } = raw;
   if (!isTaskSuggestionId(proposalId)) throw new Error('The app returned no proposal.');
   if (status === 'dismissed') return { status, proposalId };
   if (status === 'awaiting_approval' || status === 'queued')
@@ -194,6 +194,7 @@ export function parseTaskProposalResult(value: unknown): TaskProposalResult {
       proposalId,
       ...(isChatModelId(model) && { model }),
       ...(isChatModelId(effort) && { effort }),
+      ...(typeof replacedPrompt === 'string' && { replacedPrompt }),
     };
   if (status === 'started')
     return {

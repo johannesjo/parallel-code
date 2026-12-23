@@ -155,11 +155,15 @@ function proposedTask(result: TaskProposalResult, elsewhere: boolean): ProposedT
         : 'The user starts it there, or tells you to: then call create_task again with its exact name and a new requestId, and leave prompt out.'
     } Until then do not do its work yourself, and create it again only to change its model or effort, with propose: true. list_created_tasks shows it until they answer, and as a task once started.`,
     queued:
-      'Not started yet: as many tasks as you may keep open already are. It waits in line and starts by itself once one of them closes. Do not do its work yourself, and create it again only to change its model or effort, with propose: true. Only the user starts it sooner or takes it out of the line, above your prompt box. list_created_tasks shows it as queued until then, and as a task once started.',
+      'Not started yet: as many tasks as you may keep open already are. It waits in line and starts by itself once one of them closes. Do not do its work yourself. Create it again, under its exact name, only to change it: with propose: true for another model or effort, or with the whole new prompt when the user changes what it should do. Only the user starts it sooner or takes it out of the line, above your prompt box. list_created_tasks shows it as queued until then, and as a task once started.',
     started: 'It was started as a task; list_created_tasks shows it.',
     dismissed: 'The user dismissed this proposal. Do not create it again unless they ask.',
   };
-  return { ...result, relation: 'independent', message: messages[result.status] };
+  const replaced =
+    'replacedPrompt' in result
+      ? ' Your prompt replaced the one it waited with, in replacedPrompt: if that was other work, create that again under another name.'
+      : '';
+  return { ...result, relation: 'independent', message: messages[result.status] + replaced };
 }
 
 /** A failed or timed-out teardown script still removes the worktree; the warning says so. */
@@ -876,6 +880,8 @@ export class DelegationService {
       })
       .catch((error: unknown) => {
         this.openIndependent.delete(key);
+        // Nothing started: the agent may ask again, with what was wrong put right.
+        this.independentRequests.delete(key);
         throw error;
       })
       .finally(() => this.independentLaunches.delete(launchId));

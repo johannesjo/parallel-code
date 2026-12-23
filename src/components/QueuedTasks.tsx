@@ -9,7 +9,7 @@ import { countLabel } from '../lib/plural';
 import { store } from '../store/core';
 import { openSettingsTab } from '../store/focus';
 import { dismissTaskProposal, startTaskProposal } from '../store/task-proposals';
-import { clearQueueFailures, queueFailure } from '../store/task-queue';
+import { clearQueueFailures, queueFailure, queueMoves } from '../store/task-queue';
 import { isTaskSuggestionInHand, isTaskSuggestionStarting } from '../store/task-suggestions';
 import type { HeldRows } from './held-rows';
 import { announceStart } from './TaskSuggestionCards';
@@ -81,6 +81,12 @@ function QueuedRow(props: {
 /** `list`: the tasks in line, the next one first (`queuedTasks`). */
 export function QueuedTasks(props: { creatorTaskId: string; list: HeldRows<TaskSuggestion> }) {
   const failed = () => props.list.listed().filter((task) => queueFailure(task.id));
+  const standing = () => {
+    if (queueMoves(props.creatorTaskId)) return 'started as open ones close';
+    return store.mcpOrchestrationEnabled
+      ? 'on hold while Project chat is paused'
+      : 'on hold while agents may not orchestrate tasks';
+  };
   // Removing the list from under the pointer, as dismissing its last row does, fires no leave.
   onCleanup(() => props.list.hold(false));
   function dismiss(task: TaskSuggestion): void {
@@ -97,7 +103,7 @@ export function QueuedTasks(props: { creatorTaskId: string; list: HeldRows<TaskS
     >
       <summary>
         Tasks in line ({props.list.listed().length}),{' '}
-        <Show when={failed().length > 0} fallback="started as open ones close">
+        <Show when={failed().length > 0} fallback={standing()}>
           <span class="finish-request-conflict">{failed().length} could not start</span>
         </Show>
       </summary>

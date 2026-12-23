@@ -33,6 +33,7 @@ vi.mock('./project-chat', () => ({
 }));
 
 import { store, setStore } from './core';
+import type { CreateTaskOptions } from './tasks';
 import type { Agent, Project, Task } from './types';
 import {
   answerTaskProposalRequest,
@@ -67,6 +68,14 @@ const REPORT = taskReportsText([
   { key: 'task:a', taskId: 'a', name: 'A', lane: 'In progress', event: 'turn-done', at: 'x' },
 ]);
 
+/** `createTask` where all goes well: it adds the task and says so. */
+const creates =
+  (id: string) =>
+  async ({ onAdded }: Partial<CreateTaskOptions>) => {
+    onAdded?.(id);
+    return id;
+  };
+
 /** Takes a task out of the store, as closing it does. */
 function closed(taskId: string): void {
   setStore('tasks', taskId, undefined as unknown as Task);
@@ -92,7 +101,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   chat.onScreen = true;
   chat.confirmTasks = undefined;
-  mockCreateTask.mockResolvedValue('t2');
+  mockCreateTask.mockImplementation(creates('t2'));
   mockHasCard.mockResolvedValue(true);
   mockLinkCard.mockResolvedValue(undefined);
   setStore('showNewTaskPanel', false);
@@ -485,10 +494,11 @@ describe('lining up', () => {
     setStore('maxIndependentTasksPerCreator', 2);
     setStore('tasks', CHAT, 'lastPrompt', USERS);
     let made = 0;
-    mockCreateTask.mockImplementation(async ({ createdByTaskId }: Partial<Task>) => {
+    mockCreateTask.mockImplementation((options: CreateTaskOptions) => {
       const id = `new-${made++}`;
+      const { createdByTaskId } = options;
       setStore('tasks', id, { id, projectId: 'p1', createdByTaskId, agentIds: [] } as never);
-      return id;
+      return creates(id)(options);
     });
   });
 
@@ -502,6 +512,27 @@ describe('lining up', () => {
     chat.onScreen = false;
     await create('e');
     expect(mockNotify).not.toHaveBeenCalled();
+  });
+
+  it('keeps the order they were asked for in, also where one takes longer to check', async () => {
+    fill(2);
+    const { proposalId } = await propose('r1', 'card');
+    const lookups: (() => void)[] = [];
+    mockHasCard.mockImplementation(
+      () => new Promise((resolve) => lookups.push(() => resolve(true))),
+    );
+    const asked = [
+      create('a', { card: 'A card' }),
+      create('b'),
+      create('card', { requestId: 'r2', prompt: undefined, card: 'Its card' }),
+      create('c'),
+    ];
+    await Promise.all([asked[1], asked[3]]);
+    expect(titles(queuedTasks(CHAT))).toEqual(['b', 'c']);
+    for (const found of lookups.reverse()) found();
+    await Promise.all(asked);
+    expect(titles(queuedTasks(CHAT))).toEqual(['a', 'b', 'card', 'c']);
+    expect(queuedTasks(CHAT)[2].id).toBe(proposalId);
   });
 
   it('puts a new task behind those in line, also once a place is free', async () => {
@@ -616,8 +647,43 @@ describe('lining up', () => {
     expect(prompts()).toEqual(['The login tests.', 'The billing tests.']);
     dismissTaskProposal(CHAT, queuedTasks(CHAT)[1].id);
     sent(Date.now() + 1000);
-    await create('Fix tests', { requestId: 'r3', prompt: 'The login tests, and lint.' });
+    const again = (requestId: string, prompt?: string) =>
+      create('Fix tests', { requestId, prompt });
+    // It has no other way to change a waiting task, but may have meant another one.
+    await expect(again('r3', 'The login tests, and lint.')).resolves.toMatchObject({
+      proposal: { status: 'queued', replacedPrompt: 'The login tests.' },
+    });
     expect(prompts()).toEqual(['The login tests, and lint.']);
+    for (const same of [undefined, 'The login tests, and lint.'])
+      expect(await again(`r-${same}`, same)).not.toHaveProperty('proposal.replacedPrompt');
+  });
+
+  it('records a start before anything saves the new task, so a crash starts none twice', async () => {
+    fill(2);
+    await create('a');
+    await create('b');
+    const { proposalId } = await propose('r1', 'card');
+    const [a, b] = queuedTasks(CHAT);
+    // The app saves right after it added a task, and again only some time later.
+    const saved: unknown[] = [];
+    mockCreateTask.mockImplementation(async ({ name, onAdded }) => {
+      onAdded?.(`new-${name}`);
+      saved.push(store.tasks[CHAT].taskSuggestions?.find((s) => s.title === name)?.startedTaskId);
+      return `new-${name}`;
+    });
+    await startTaskProposal(CHAT, a.id);
+    await startTaskProposal(CHAT, proposalId);
+    setQueueFailure(b.id, 'No space left');
+    closed('open-0');
+    await expect(create('b', { requestId: 'again', prompt: undefined })).resolves.toEqual({
+      taskId: 'new-b',
+    });
+    expect(saved).toEqual(['new-a', 'new-card', 'new-b']);
+    // Project chat hears once of the card the user started.
+    expect(mockReport).toHaveBeenCalledExactlyOnceWith(
+      'p1',
+      expect.objectContaining({ event: 'started', name: 'card', taskId: 'new-card' }),
+    );
   });
 
   it('lines up what may start unasked, but never what waits for the user', async () => {
@@ -757,17 +823,18 @@ describe('answering', () => {
     const a = (await propose('r1', 'First')).proposalId;
     const b = (await propose('r2', 'Second')).proposalId;
     const c = (await propose('r3', 'Third')).proposalId;
-    let finish: ((id: string) => void) | undefined;
-    mockCreateTask.mockImplementationOnce(
-      () => new Promise<string>((resolve) => (finish = resolve)),
-    );
+    let finish: (() => void) | undefined;
+    mockCreateTask.mockImplementationOnce(async (options) => {
+      await new Promise<void>((resolve) => (finish = resolve));
+      return creates('t1')(options);
+    });
     mockCreateTask.mockRejectedValueOnce(new Error('Worktree failed'));
-    mockCreateTask.mockResolvedValueOnce('t3');
+    mockCreateTask.mockImplementationOnce(creates('t3'));
     const all = startAllTaskProposals(CHAT);
     await vi.waitFor(() => expect(finish).toBeDefined());
     expect([a, b, c].every(isTaskSuggestionInHand)).toBe(true);
     expect(mockCreateTask).toHaveBeenCalledTimes(1);
-    finish?.('t1');
+    finish?.();
     await expect(all).resolves.toEqual({
       started: ['t1', 't3'],
       failed: [{ title: 'Second', error: 'Worktree failed' }],

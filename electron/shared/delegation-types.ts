@@ -136,8 +136,15 @@ export type WaitingTaskStatus = 'awaiting_approval' | 'queued';
 
 /** Where a proposal stands. Once started or dismissed, that is final. */
 export type TaskProposalResult =
-  /** With the model and effort it starts with; absent for the agent's own. */
-  | { status: WaitingTaskStatus; proposalId: string; model?: string; effort?: string }
+  | {
+      status: WaitingTaskStatus;
+      proposalId: string;
+      /** The model and effort it starts with; absent for the agent's own. */
+      model?: string;
+      effort?: string;
+      /** What it was to do before this request: another task's work, perhaps, under its name. */
+      replacedPrompt?: string;
+    }
   | { status: 'started'; proposalId: string; taskId?: string }
   | { status: 'dismissed'; proposalId: string };
 

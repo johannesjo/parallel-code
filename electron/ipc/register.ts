@@ -2543,6 +2543,7 @@ If you allow it, this agent session can start more tasks in that project until t
     return {
       enabled: true,
       connectedClients: server.connectedClients(),
+      shownAgentIds: server.shownAgentIds(),
       pairedPhones: server.listPairedDevices(),
       url: server.url,
       wifiUrl: server.wifiUrl,

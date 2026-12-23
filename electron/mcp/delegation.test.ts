@@ -3438,6 +3438,35 @@ describe('project coordinator', () => {
       await expect(create(session('lead'), 'r1')).rejects.toThrow('Independent task limit reached');
     });
 
+    it('says when a request replaced what a task in line was to do', async () => {
+      const lead = await coordinator();
+      createIndependent.mockResolvedValueOnce({
+        proposal: { status: 'queued', proposalId, replacedPrompt: 'Fix the logout flow' },
+      });
+      await expect(create(lead, 'r1')).resolves.toEqual({
+        status: 'queued',
+        proposalId,
+        relation: 'independent',
+        replacedPrompt: 'Fix the logout flow',
+        message: expect.stringMatching(/starts by itself.*replacedPrompt.*another name/),
+      });
+    });
+
+    it('takes a request again that failed, also with what was wrong about it changed', async () => {
+      const lead = await coordinator();
+      createIndependent.mockRejectedValueOnce(new Error('No card titled “Auht” on KANBAN.md'));
+      await expect(create(lead, 'r1', undefined, { card: 'Auht' })).rejects.toThrow('No card');
+      createIndependent.mockResolvedValueOnce({ taskId: 'new' });
+      await expect(create(lead, 'r1', undefined, { card: 'Auth' })).resolves.toMatchObject({
+        taskId: 'new',
+      });
+      // Started, it stays that task.
+      await expect(create(lead, 'r1', undefined, { card: 'Auth' })).resolves.toMatchObject({
+        taskId: 'new',
+      });
+      expect(createIndependent).toHaveBeenCalledTimes(2);
+    });
+
     it('proposes Project chat’s task in another project as a card, without the dialog', async () => {
       const lead = await coordinator();
       confirmTasks(true);

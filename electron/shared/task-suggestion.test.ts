@@ -213,6 +213,9 @@ describe('Project chat proposals', () => {
     expect(parseTaskProposalResult({ ...waiting, model: 'two words', effort: 7 })).toEqual(waiting);
     const queued = { status: 'queued', proposalId, model: 'haiku' };
     expect(parseTaskProposalResult(queued)).toEqual(queued);
+    const replaced = { ...queued, replacedPrompt: 'Fix the\nlogin flow.' };
+    expect(parseTaskProposalResult(replaced)).toEqual(replaced);
+    expect(parseTaskProposalResult({ ...queued, replacedPrompt: 7 })).toEqual(queued);
     expect(parseTaskProposalResult({ status: 'started', proposalId, taskId: 'task-1' })).toEqual({
       status: 'started',
       proposalId,

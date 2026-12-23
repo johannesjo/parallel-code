@@ -32,9 +32,18 @@ export function queuedTasks(creatorTaskId: string): TaskSuggestion[] {
     .sort((a, b) => (a.queuedAt ?? 0) - (b.queuedAt ?? 0));
 }
 
-/** When a task joins the line now: after every other, also where the clock went back. */
-export function endOfQueue(creatorTaskId: string): number {
-  return Math.max(Date.now(), (queuedTasks(creatorTaskId).at(-1)?.queuedAt ?? 0) + 1);
+// Runtime-only: the last turn taken, by creator. Its task may still be checked before it joins.
+const lastTurns = new Map<string, number>();
+
+/** A turn in line for a task about to join: after every other, also where the clock went back. */
+export function takeTurn(creatorTaskId: string): number {
+  const last = Math.max(
+    queuedTasks(creatorTaskId).at(-1)?.queuedAt ?? 0,
+    lastTurns.get(creatorTaskId) ?? 0,
+  );
+  const turn = Math.max(Date.now(), last + 1);
+  lastTurns.set(creatorTaskId, turn);
+  return turn;
 }
 
 // Runtime-only: places taken by tasks still being built, by creator. The store does not have
@@ -94,6 +103,15 @@ export function takePlace(creatorTaskId: string): (() => void) | undefined {
   return holdPlace(creatorTaskId);
 }
 
+// Runtime-only: the Project chats whose project is being removed.
+const [held, setHeld] = createSignal<ReadonlySet<string>>(new Set());
+
+/** Keeps the line from starting anything until the returned function is called. */
+export function holdQueue(creatorTaskId: string): () => void {
+  setHeld((prev) => new Set(prev).add(creatorTaskId));
+  return () => setHeld((prev) => new Set([...prev].filter((id) => id !== creatorTaskId)));
+}
+
 /** Whether Project chat may start tasks at all, as the main process checks for its requests. */
 export function queueMoves(creatorTaskId: string): boolean {
   const creator = creatorTask(creatorTaskId);
@@ -101,7 +119,10 @@ export function queueMoves(creatorTaskId: string): boolean {
     !!creator &&
     !creator.closingStatus &&
     !creator.delegationPaused &&
-    store.mcpOrchestrationEnabled !== false
+    store.mcpOrchestrationEnabled !== false &&
+    !held().has(creatorTaskId) &&
+    // Project chat itself goes only after its project.
+    store.projects.some((project) => project.id === creator.projectId)
   );
 }
 

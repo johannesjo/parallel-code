@@ -1787,6 +1787,17 @@ describe('createTask worktree setup', () => {
     expect(mockTasks[id].shellAgentIds).toEqual([]);
   });
 
+  it('lets its caller record the task before both are saved', async () => {
+    vi.mocked(getProject).mockReturnValue({ id: 'proj-1', path: '/repo' } as never);
+    const onAdded = vi.fn((taskId: string) => {
+      expect(mockTasks[taskId]).toBeDefined();
+      expect(saveState).not.toHaveBeenCalled();
+    });
+    await create('worktree', { onAdded });
+    expect(onAdded).toHaveBeenCalledExactlyOnceWith('task-s');
+    expect(saveState).toHaveBeenCalled();
+  });
+
   it('sends copied entries separately from symlinks', async () => {
     vi.mocked(getProject).mockReturnValue({ id: 'proj-1', path: '/repo' } as never);
     await create('worktree', { symlinkDirs: ['node_modules'], copyDirs: ['.env'] });
