@@ -138,14 +138,15 @@ class LookPalettesTest {
         assertEquals(Color(0xFFC1B0E8), obsidian.review)
     }
 
+    /** Pinned like Obsidian; its status colors are dark enough to read as text on paper. */
     @Test
-    fun obsidianLightKeepsItsShippedColors() {
+    fun obsidianLightKeepsItsColors() {
         val light = LookPresets.byId("obsidian-light")
         assertEquals(Color(0xFFF4F4F2), light.bg)
         assertEquals(Color(0xFF1F1F1F), light.fg)
         assertEquals(Color(0xFF8A6433), light.accent)
-        assertEquals(Color(0xFF2F7D4F), light.success)
-        assertEquals(Color(0xFFAD4E00), light.warning)
+        assertEquals(Color(0xFF287749), light.success)
+        assertEquals(Color(0xFFA84B00), light.warning)
     }
 
     /** Obsidian is the square-edged look; the others keep their own radii. */
