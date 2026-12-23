@@ -59,6 +59,24 @@ describe('DialogFooter', () => {
     );
   });
 
+  it('shows the action only beside a blocking note', () => {
+    const [blocks, setBlocks] = createSignal(false);
+    const host = mount(() => (
+      <DialogFooter
+        note="Resolve the conflicts first."
+        noteBlocks={blocks()}
+        noteAction={<button type="button">Fix</button>}
+      >
+        <button type="button">Merge</button>
+      </DialogFooter>
+    ));
+    const labels = () => [...host.querySelectorAll('button')].map((b) => b.textContent);
+    expect(labels()).toEqual(['Merge']);
+
+    setBlocks(true);
+    expect(labels()).toEqual(['Fix', 'Merge']);
+  });
+
   it('keeps the blocker row once the blocker clears, so the buttons stay put', () => {
     const [note, setNote] = createSignal('Push the branch first.');
     const host = mount(() => (
