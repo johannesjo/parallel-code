@@ -4929,12 +4929,29 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
   border: 1px solid var(--border);
   background: color-mix(in srgb, var(--bg-input) 72%, transparent);
   border-radius: var(--radius-md);
-  padding: 12px;
+  padding: 10px 12px;
   cursor: pointer;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+}
+
+.settings-theme-preview {
+  flex-shrink: 0;
+  width: 40px;
+  height: 28px;
+  margin-top: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+}
+
+.settings-theme-text {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 5px;
-  width: 100%;
 }
 
 /* Keyboard focus on the card or its action shows the action, as hovering does:
