@@ -303,7 +303,7 @@ async function stopLeftBehind({ id }: UnfinishedMerge): Promise<void> {
       : ['ps', ['-A', '-ww', '-o', 'pgid=', '-o', 'args=']];
   try {
     const { stdout } = await exec(command, args, { maxBuffer: MAX_BUFFER, windowsHide: true });
-    for (const line of stdout.split('\n')) {
+    for (const line of stdout.split(/\r?\n/)) {
       const [, process, shown] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
       if (process && shown.includes(operationSetting(id))) await stopProcessGroup(Number(process));
     }
