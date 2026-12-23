@@ -1123,8 +1123,7 @@ html[data-look='parallel-code'] .settings-theme-desc {
 
 /* Let task names and the focused workspace lead, with quieter utility controls.
    A greyed one stays as quiet under the pointer, since it does nothing there. */
-html[data-look='parallel-code']
-  .icon-btn:not(.sidebar-create-btn):is(:not(:hover), :disabled):not(:focus-visible) {
+html[data-look='parallel-code'] .icon-btn:is(:not(:hover), :disabled):not(:focus-visible) {
   border-color: transparent !important;
 }
 
@@ -1248,18 +1247,8 @@ html[data-look='noir'] {
   background: none;
 }
 
-html[data-look='noir'] .sidebar-panel {
-  padding: 12px 14px 16px !important;
-  gap: 20px !important;
-}
-
-html[data-look='noir']
-  .icon-btn:not(.sidebar-create-btn):is(:not(:hover), :disabled):not(:focus-visible) {
+html[data-look='noir'] .icon-btn:is(:not(:hover), :disabled):not(:focus-visible) {
   border-color: transparent !important;
-}
-
-html[data-look='noir'] .sidebar-create-btn {
-  padding: 9px 12px !important;
 }
 
 html[data-look='noir'] .task-item {
@@ -1445,19 +1434,9 @@ html[data-look^='obsidian'] .sidebar-shell {
   padding: 0 4px 8px;
 }
 
-html[data-look^='obsidian'] .sidebar-panel {
-  padding: 8px 12px 18px !important;
-  gap: 20px !important;
-}
-
 /* Quiet utility controls let the primary action and task names lead. */
-html[data-look^='obsidian'] .icon-btn:not(.sidebar-create-btn):is(:not(:hover), :disabled) {
+html[data-look^='obsidian'] .icon-btn:is(:not(:hover), :disabled) {
   border-color: transparent !important;
-}
-
-html[data-look^='obsidian'] .sidebar-create-btn {
-  padding: 9px 12px !important;
-  box-shadow: none;
 }
 
 html[data-look^='obsidian'] .task-item[aria-current='true'] {
@@ -1972,9 +1951,11 @@ html[data-look^='islands-'] .sidebar-shell {
   box-sizing: border-box;
 }
 
-html[data-look^='islands-'] .sidebar-panel {
-  padding: 14px !important;
-  gap: 14px !important;
+html[data-look^='islands-'] .sidebar-rail {
+  margin: 0 3px 6px 6px;
+}
+
+html[data-look^='islands-'] :is(.sidebar-panel, .sidebar-rail) {
   background: var(--island-bg);
   border: 1px solid var(--island-border);
   border-radius: var(--island-radius);
@@ -2681,8 +2662,7 @@ html[data-look^='hearth-'] {
   background: none;
 }
 
-html[data-look^='hearth-']
-  .icon-btn:not(.sidebar-create-btn):is(:not(:hover), :disabled):not(:focus-visible) {
+html[data-look^='hearth-'] .icon-btn:is(:not(:hover), :disabled):not(:focus-visible) {
   border-color: transparent !important;
 }
 
@@ -3469,9 +3449,8 @@ textarea::placeholder {
 }
 
 /* Selecting a task must not hide that it also needs you: keep the attention
-   tint that the inline style would otherwise have provided. Rows in the tray
-   say so in amber words, which a stronger tint would make harder to read. */
-.task-item[aria-current='true']:not(.sidebar-attention-row):is(
+   tint that the inline style would otherwise have provided. */
+.task-item[aria-current='true']:is(
     [data-attention='needs_input'],
     [data-attention='error'],
     [data-attention='review']
@@ -3507,115 +3486,19 @@ textarea::placeholder {
   opacity: 0.6;
 }
 
-/* Title line of a task row: glyph, name, badges. A wrapped two-line name must
-   not drag the glyph to the middle of the block, so everything beside the name
-   is pinned to the first line. */
-.task-item-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-}
-
-/* One-line-tall boxes (matching .task-item-name's line-height) so the dot,
-   spinner and coordinator icon centre on the first line instead of hugging its
-   top edge. The SVG scales inside its taller box, staying visually centred. */
-.task-item-head > .status-glyph,
-.task-item-head > svg {
-  height: 1.35em;
-}
-
-/* Task names wrap to two lines rather than being cut mid-word — at sidebar
-   widths, similar names are otherwise indistinguishable. */
+/* One line each, so every row is the same height and the list scans as names; the full name
+   is in the row's tooltip. */
 .task-item-name {
-  flex: 1 1 auto;
+  flex: 1;
   min-width: 0;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
   overflow: hidden;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.35;
-}
-
-/* The task list keeps each name to one line, so every row is the same height
-   and the list scans as names; the full name is in the row's tooltip. The
-   attention tray still wraps: its few rows are there to be read. */
-.task-item:not(.sidebar-attention-row) .task-item-name {
-  display: block;
-  white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-.sidebar-attention-tray {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex-shrink: 0;
-  max-height: 32vh;
-  overflow-y: auto;
-  padding: 6px;
-  border: 1px solid color-mix(in srgb, var(--warning) 32%, transparent);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--warning) 7%, transparent);
-}
-
-.sidebar-attention-tray-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 0 2px 2px;
-}
-
-/* 24px square, a comfortable hit area, without a taller line or less room for
-   text. They reach over the focus ring beside them, which must stay sharp. */
-:is(.sidebar-projects-header, .project-row-item, .sidebar-attention-tray-header) .icon-btn {
-  width: 24px;
-  height: 24px;
-  backdrop-filter: none;
-}
-
-.sidebar-projects-header .icon-btn {
-  margin: -1px;
-}
-
-.sidebar-attention-tray-header .icon-btn {
-  margin: -4px -5px -4px 0;
-}
-
-.sidebar-attention-row {
-  border: none;
-}
-
-/* The tint of the tray, and of a hovered or selected row, takes contrast from
-   the small text beside and below the name, so that text steps up with it. */
-.sidebar-attention-row > :not(.task-item-head) {
-  --fg-subtle: color-mix(in srgb, var(--fg) 20%, var(--fg-muted));
-}
-
-.task-item:is(:hover, [aria-current='true']) .task-item-head > :not(.status-glyph),
-.sidebar-attention-row:is(:hover, [aria-current='true']) > :not(.task-item-head) {
-  --fg-subtle: color-mix(in srgb, var(--fg) 85%, transparent);
-}
-
-.sidebar-attention-row + .sidebar-attention-row {
-  border-top: 1px solid color-mix(in srgb, var(--warning) 16%, transparent);
-}
-
-.sidebar-offscreen-attention-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  padding: 1px 5px;
-  border-radius: var(--radius-pill);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.4;
   white-space: nowrap;
-  flex-shrink: 0;
+}
+
+/* A hovered or selected row takes contrast from the small text beside the name. */
+.task-item:is(:hover, [aria-current='true']) > :not(.status-glyph) {
+  --fg-subtle: color-mix(in srgb, var(--fg) 85%, transparent);
 }
 
 .icon-btn {
@@ -3657,70 +3540,6 @@ textarea::placeholder {
    the shared focus ring. */
 .menu-row:hover:not(:disabled) {
   background: var(--bg-hover) !important;
-}
-
-/* Projects-section header toggle (collapsed/expanded). Subtle hover so the
-   whole row reads as clickable, plus a focus ring matching other sidebar
-   controls. */
-.projects-toggle {
-  border-radius: var(--radius-xs);
-  transition:
-    background-color var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out);
-}
-
-.projects-toggle:hover {
-  background: var(--bg-hover);
-  color: var(--fg);
-}
-
-/* Inside the control: the lists and the box these sit in would cut off a ring
-   around it. */
-.projects-toggle:focus-visible,
-.project-row:focus-visible,
-.project-row-item .icon-btn:focus-visible,
-.task-item[role='button']:focus-visible,
-.sidebar-attention-tray-header .icon-btn:focus-visible {
-  outline: 2px solid var(--border-focus);
-  outline-offset: -2px;
-}
-
-.project-row {
-  min-height: 24px;
-  transition: background-color var(--motion-fast) var(--ease-out);
-}
-
-.project-row-item:hover .project-row {
-  background: var(--bg-hover);
-}
-
-/* The menu button lies over the end of its row, so a name has the whole width
-   until the pointer or the keyboard gets here, and nothing moves when it does. */
-.project-row-item {
-  position: relative;
-  flex-shrink: 0;
-}
-
-.project-row-item .icon-btn {
-  position: absolute;
-  top: calc(50% - 12px);
-  right: 0;
-  opacity: 0;
-}
-
-.project-row-item .icon-btn:not(:hover, :focus-visible) {
-  border-color: transparent !important;
-}
-
-.project-row-item:is(:hover, :has(:focus-visible), :has([aria-expanded='true'])) .icon-btn {
-  opacity: 1;
-}
-
-/* The end of a long name fades out under the button. */
-.project-row-item:is(:hover, :has(:focus-visible), :has([aria-expanded='true']))
-  .project-row
-  > :last-child {
-  mask-image: linear-gradient(to left, transparent 18px, #000 30px);
 }
 
 /* Persistent pane headings share a baseline without hiding any content. */
@@ -3797,35 +3616,6 @@ textarea::placeholder {
 .task-notes-body textarea::placeholder,
 .diff-task-notes::placeholder {
   color: var(--fg-muted);
-}
-
-/* CSS-only collapse animation. The grid-rows trick lets the row collapse from
-   1fr → 0fr without measuring the children. The intermediate `.projects-clip`
-   provides the `overflow: hidden` clip without stealing scroll from the inner
-   list (which needs its own overflow-y: auto). On a short window the sidebar
-   section shrinks below the list's max-height; `min-height: 0` here and the
-   flex column on the clip pass that squeeze down so the list scrolls instead
-   of spilling over the controls below it. */
-.projects-collapser {
-  display: grid;
-  grid-template-rows: 1fr;
-  min-height: 0;
-  opacity: 1;
-  transition:
-    grid-template-rows var(--motion-enter) var(--ease-out),
-    opacity var(--motion-fast) var(--ease-out);
-}
-
-.projects-collapser.is-collapsed {
-  grid-template-rows: 0fr;
-  opacity: 0;
-}
-
-.projects-clip {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
 }
 
 /* Hosts the tiling strip beside the sidebar. Must stay in this eager stylesheet:
@@ -3982,7 +3772,6 @@ html:is(
 }
 
 /* Routine actions share a quiet boundary across presets and inline-styled dialogs. */
-.sidebar-create-btn,
 .prompt-send-btn:not(:disabled) {
   background: transparent !important;
   border: 1px solid var(--border-subtle) !important;
@@ -3999,7 +3788,6 @@ html:is(
 
 .btn-primary:hover:not(:disabled, [aria-disabled='true']),
 .btn-secondary:hover:not(:disabled, [aria-disabled='true']),
-.sidebar-create-btn:hover:not(:disabled),
 .prompt-send-btn:hover:not(:disabled) {
   background: var(--bg-hover) !important;
   border-color: var(--border) !important;
@@ -6373,121 +6161,6 @@ html[data-look='islands-light'] .window-title-icon {
   -webkit-app-region: no-drag;
 }
 
-/* Workspace actions lead; activity is a separate, quieter summary. */
-.sidebar-footer {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  min-width: 0;
-  gap: 12px;
-  font-family: var(--font-ui);
-  font-size: 12px;
-  color: var(--fg-muted);
-}
-
-.sidebar-footer-heading {
-  margin: 0 6px 6px;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: var(--label-tracking, 0.08em);
-  text-transform: var(--label-case, uppercase);
-  color: var(--fg-subtle);
-}
-
-.sidebar-footer-progress {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 6px 0;
-  border-top: 1px solid var(--border-subtle);
-  font-variant-numeric: tabular-nums;
-}
-
-.sidebar-footer-stat {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
-
-.sidebar-footer-stat strong {
-  color: var(--fg);
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.2;
-}
-
-.sidebar-footer-connection {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  padding: 0 6px;
-  font-size: 11px;
-}
-
-.sidebar-footer-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.sidebar-footer-action {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: 28px;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--fg);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.sidebar-footer-action:hover {
-  background: var(--bg-hover);
-}
-
-.sidebar-footer-action svg {
-  flex-shrink: 0;
-  color: var(--fg-subtle);
-}
-
-.sidebar-footer-connected-dot {
-  flex-shrink: 0;
-  width: 5px;
-  height: 5px;
-  margin-left: auto;
-  border-radius: 50%;
-  background: var(--success);
-}
-
-.sidebar-footer-shortcuts {
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-
-.sidebar-footer-action-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.sidebar-footer-shortcuts kbd {
-  color: var(--fg-subtle);
-  font: inherit;
-  font-size: 10px;
-  white-space: nowrap;
-}
-
 /* Understanding tour */
 
 /* The tour is one card on a dark room: the dialog panel is transparent and
@@ -8133,8 +7806,9 @@ html[data-look^='clean'] .focus-mode-task-indicator.active {
 html[data-look^='clean']
   :is(
     .focus-mode-task-indicator:not(.active),
-    .project-row,
-    .sidebar-create-btn,
+    .project-row-item:not([data-current='true']),
+    .sidebar-new-task,
+    .sidebar-fold,
     .sidebar-footer-action,
     .task-item:not([aria-current='true'])
   ):hover,
@@ -8142,58 +7816,6 @@ html[data-look^='clean']
   .agent-view-switch
   button[aria-pressed='false'][aria-disabled='false']:hover {
   background: var(--bg-input) !important;
-}
-
-/* Sidebar: space sets the sections apart, and headings, marks and names each
-   keep one left edge. */
-html[data-look^='clean'] .sidebar-panel {
-  padding: 8px 12px 16px !important;
-  gap: 20px !important;
-}
-
-html[data-look^='clean'] .sidebar-divider {
-  display: none !important;
-}
-
-html[data-look^='clean']
-  :is(
-    .projects-toggle[aria-controls='sidebar-projects-list'],
-    .task-project-filter-label,
-    .sidebar-documents-heading,
-    .sidebar-footer-heading
-  ) {
-  color: var(--fg-muted) !important;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-html[data-look^='clean'] .projects-toggle[aria-controls='sidebar-projects-list'] {
-  flex-direction: row-reverse;
-  justify-content: flex-end !important;
-  padding-left: 6px !important;
-}
-
-html[data-look^='clean'] .sidebar-panel .task-project-filter {
-  padding-left: 8px;
-}
-
-html[data-look^='clean'] :is(.sidebar-footer-heading, .sidebar-documents-header) {
-  margin-left: 8px;
-}
-
-html[data-look^='clean'] .project-row {
-  gap: 9px !important;
-  padding-left: 10px !important;
-}
-
-html[data-look^='clean'] .sidebar-create-btn {
-  justify-content: flex-start !important;
-  padding: 7px 8px !important;
-  color: var(--fg) !important;
-}
-
-html[data-look^='clean'] .sidebar-footer-action {
-  padding-inline: 8px;
 }
 
 html[data-look^='clean'] .task-project-filter-trigger.is-filtered {
@@ -8210,36 +7832,9 @@ html[data-look^='clean'] .task-item[aria-current='true']:hover {
   background: var(--bg-selected) !important;
 }
 
-/* Needs you: one tint, a step stronger under the task on screen and under the
-   pointer. */
+/* Needs you: one tint, no frame. */
 html[data-look^='clean'] .sidebar-attention-tray {
   border-color: transparent;
-}
-
-html[data-look^='clean'] .sidebar-attention-row + .sidebar-attention-row {
-  border-top-color: transparent;
-}
-
-html[data-look^='clean']
-  .sidebar-attention-tray
-  .sidebar-attention-row:is([aria-current='true'], :hover) {
-  background: color-mix(in srgb, var(--warning) 12%, transparent) !important;
-}
-
-/* The quietest grey is too weak on a tint. */
-html[data-look^='clean'] .sidebar-attention-row {
-  --fg-subtle: var(--fg-muted);
-}
-
-/* The chevron of a task group waits in the margin; a folded group keeps it. */
-html[data-look^='clean'] .projects-toggle[aria-controls^='sidebar-project-tasks-'] {
-  padding-left: 0 !important;
-}
-
-html[data-look^='clean']
-  .projects-toggle[aria-expanded='true']:not(:hover, :focus-visible)
-  > svg:first-child {
-  opacity: 0;
 }
 
 /* Columns: one hairline tells neighbouring tasks apart, nothing else frames
@@ -8357,6 +7952,12 @@ html[data-look^='clean'] .shell-toolbar-panel {
 
 html[data-look^='clean'] .shell-terminals-row > .shell-terminal-container {
   padding-left: 12px;
+}
+
+html[data-look^='clean'] .sidebar-rail {
+  position: relative;
+  z-index: 1;
+  border-right: 1px solid var(--hairline);
 }
 
 /* The sidebar has the same edge beside every page. Beside tasks it covers the
@@ -9081,7 +8682,6 @@ html[data-look^='clean'] .btn-secondary:has(> .new-task-cloud-label) {
 
 /* Keep reduced-motion overrides last so class-based rules win by source order. */
 @media (prefers-reduced-motion: reduce) {
-  .projects-collapser,
   .project-select::picker-icon,
   .project-select > svg {
     transition: none;

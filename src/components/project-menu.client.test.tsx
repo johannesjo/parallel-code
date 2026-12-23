@@ -29,6 +29,7 @@ it('offers the project page, a new task, the project views, its folder, settings
   expect(labels(code)).toEqual([
     'Project page',
     'New task',
+    'Show only Code',
     '—',
     'Plan',
     'Project chat',

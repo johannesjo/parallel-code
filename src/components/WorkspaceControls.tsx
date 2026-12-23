@@ -140,7 +140,7 @@ export function WorkspaceControls() {
           <ChevronLeftAltIcon style={{ transform: sidebarOpen() ? undefined : 'rotate(180deg)' }} />
         }
         onClick={() => toggleSidebar()}
-        title={`${sidebarOpen() ? 'Collapse' : 'Show'} sidebar (${mod}+B)`}
+        title={`${sidebarOpen() ? 'Narrow' : 'Widen'} the sidebar (${mod}+B)`}
       />
       <IconButton
         icon={<GearIcon />}

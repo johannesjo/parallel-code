@@ -25,7 +25,6 @@ type MockStore = {
   focusedPanel: Record<string, string>;
   panelUserSize: Record<string, number>;
   projects: Array<{ id: string; tasksCollapsed?: boolean }>;
-  projectsCollapsed: boolean;
   sidebarFocusedProjectId: string | null;
   sidebarFocusedTaskId: string | null;
   terminalScreenReaderMode: boolean;
@@ -98,7 +97,6 @@ import {
   deletePanelUserSize,
   setArchivedChildrenShown,
   setProjectTasksCollapsed,
-  setProjectsCollapsed,
   setTerminalScreenReaderMode,
   setTilesEnabled,
   focusCoversView,
@@ -124,7 +122,6 @@ beforeEach(() => {
     focusedPanel: {},
     panelUserSize: {},
     projects: [{ id: 'project-1' }, { id: 'project-2' }],
-    projectsCollapsed: false,
     sidebarFocusedProjectId: null,
     sidebarFocusedTaskId: null,
     terminalScreenReaderMode: false,
@@ -506,40 +503,8 @@ describe('panelUserSize', () => {
   });
 });
 
-describe('setProjectsCollapsed', () => {
-  it('clears sidebarFocusedProjectId when collapsing', () => {
-    mockStore.projectsCollapsed = false;
-    mockStore.sidebarFocusedProjectId = 'project-1';
-
-    setProjectsCollapsed(true);
-
-    expect(mockStore.projectsCollapsed).toBe(true);
-    expect(mockStore.sidebarFocusedProjectId).toBeNull();
-  });
-
-  it('leaves sidebarFocusedProjectId untouched when expanding', () => {
-    mockStore.projectsCollapsed = true;
-    mockStore.sidebarFocusedProjectId = null;
-
-    setProjectsCollapsed(false);
-
-    expect(mockStore.projectsCollapsed).toBe(false);
-    expect(mockStore.sidebarFocusedProjectId).toBeNull();
-  });
-
-  it('is a no-op for focus when collapsing with no project highlighted', () => {
-    mockStore.projectsCollapsed = false;
-    mockStore.sidebarFocusedProjectId = null;
-
-    setProjectsCollapsed(true);
-
-    expect(mockStore.projectsCollapsed).toBe(true);
-    expect(mockStore.sidebarFocusedProjectId).toBeNull();
-  });
-});
-
 describe('setProjectTasksCollapsed', () => {
-  it('collapses only the requested project task group and clears hidden task focus', () => {
+  it('folds only the requested project and moves the ring from its tasks to its row', () => {
     mockStore.sidebarFocusedTaskId = 'task-1';
 
     setProjectTasksCollapsed('project-1', true);
@@ -549,6 +514,7 @@ describe('setProjectTasksCollapsed', () => {
       { id: 'project-2' },
     ]);
     expect(mockStore.sidebarFocusedTaskId).toBeNull();
+    expect(mockStore.sidebarFocusedProjectId).toBe('project-1');
   });
 
   it('preserves focus when expanding a project task group', () => {

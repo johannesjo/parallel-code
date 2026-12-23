@@ -2558,20 +2558,20 @@ describe('auto-start remote access persistence', () => {
 
 describe('projects section collapsed persistence', () => {
   it('defaults to expanded when not in saved state', async () => {
-    setStore('projectsCollapsed', true);
+    setStore('documentsCollapsed', true);
     mockInvoke.mockResolvedValueOnce(basePayload());
 
     await loadState();
 
-    expect(store.projectsCollapsed).toBe(false);
+    expect(store.documentsCollapsed).toBe(false);
   });
 
-  it('restores projectsCollapsed=true from saved state', async () => {
-    mockInvoke.mockResolvedValueOnce(basePayload({ projectsCollapsed: true }));
+  it('restores documentsCollapsed=true from saved state', async () => {
+    mockInvoke.mockResolvedValueOnce(basePayload({ documentsCollapsed: true }));
 
     await loadState();
 
-    expect(store.projectsCollapsed).toBe(true);
+    expect(store.documentsCollapsed).toBe(true);
   });
 
   it.each([
@@ -2579,23 +2579,23 @@ describe('projects section collapsed persistence', () => {
     ['number', 1],
     ['null', null],
     ['object', { collapsed: true }],
-  ])('ignores a non-boolean projectsCollapsed value (%s)', async (_label, value) => {
-    setStore('projectsCollapsed', true);
-    mockInvoke.mockResolvedValueOnce(basePayload({ projectsCollapsed: value }));
+  ])('ignores a non-boolean documentsCollapsed value (%s)', async (_label, value) => {
+    setStore('documentsCollapsed', true);
+    mockInvoke.mockResolvedValueOnce(basePayload({ documentsCollapsed: value }));
 
     await loadState();
 
-    expect(store.projectsCollapsed).toBe(false);
+    expect(store.documentsCollapsed).toBe(false);
   });
 
   it('persists the collapsed flag through saveState', async () => {
-    setStore('projectsCollapsed', true);
+    setStore('documentsCollapsed', true);
     mockInvoke.mockResolvedValueOnce(undefined);
 
     await saveState();
 
     const saved = JSON.parse(mockInvoke.mock.calls[0][1].json);
-    expect(saved.projectsCollapsed).toBe(true);
+    expect(saved.documentsCollapsed).toBe(true);
   });
 });
 

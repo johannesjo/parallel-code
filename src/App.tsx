@@ -61,6 +61,7 @@ import { choice } from './lib/dialog';
 import { CLOSE_DIALOG_BUTTONS, resolveCloseChoice } from './lib/close-decision';
 import { resolvePanelCloseTarget } from './store/close-target';
 import { Sidebar } from './components/Sidebar';
+import { SidebarRail } from './components/SidebarRail';
 import { TilingLayout } from './components/TilingLayout';
 import { AppNotice } from './components/AppNotice';
 import { HelpDialog } from './components/HelpDialog';
@@ -1188,7 +1189,14 @@ function App() {
             'viz-side-open': vizSidePanelOpen(),
           }}
         >
-          <Show when={sidebarShown()}>
+          <Show
+            when={sidebarShown()}
+            fallback={
+              <Show when={!documentFocused()}>
+                <SidebarRail />
+              </Show>
+            }
+          >
             <Sidebar />
           </Show>
           <Show when={boardShown()}>

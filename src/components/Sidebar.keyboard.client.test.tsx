@@ -50,13 +50,14 @@ function find<T extends HTMLElement>(selector: string): T {
   if (!element) throw new Error(`No ${selector}`);
   return element;
 }
-const list = () => find('[role="group"][aria-label="Tasks"]');
-const groupToggle = () => find('[role="group"] .projects-toggle');
-/** The task whose row has the ring, as a screen reader and the eye get it. */
+const list = () => find('[role="group"][aria-label="Projects and tasks"]');
+const groupToggle = () => find('[role="group"] button.project-fold');
+/** The task or project whose row has the ring, as a screen reader and the eye get it. */
 const ringed = () => {
-  const row = document.querySelector('[data-kbd-focused="true"]');
+  const ring = document.querySelector('[data-kbd-focused="true"]');
+  const row = ring?.id ? ring : (ring?.querySelector('.project-row') ?? null);
   expect(list().getAttribute('aria-activedescendant')).toBe(row?.id ?? null);
-  return row?.querySelector('.task-item-name')?.textContent ?? null;
+  return row?.querySelector('.task-item-name, .project-row-name')?.textContent ?? null;
 };
 
 function press(key: string, init: KeyboardEventInit = {}): KeyboardEvent {
@@ -86,7 +87,6 @@ beforeEach(() => {
   });
   setStore('taskOrder', ['one', 'two', 'two-a', 'three']);
   setStore('activeTaskId', 'two');
-  setStore('projectsCollapsed', true);
   host = document.createElement('div');
   outside = document.createElement('button');
   document.body.append(host, outside);
@@ -103,10 +103,9 @@ afterEach(() => {
   setStore('taskOrder', []);
   setStore('collapsedTaskOrder', []);
   setStore('activeTaskId', null);
-  setStore('projectsCollapsed', false);
 });
 
-describe('Sidebar task list by keyboard', () => {
+describe('Sidebar tree by keyboard', () => {
   it('shows the ring on the current task when Tab reaches the list, and moves it with the arrows', () => {
     list().focus();
     expect(ringed()).toBe('two');
@@ -119,7 +118,36 @@ describe('Sidebar task list by keyboard', () => {
     press('ArrowUp');
     press('ArrowUp');
     expect(ringed()).toBe('one');
+    press('ArrowUp');
+    expect(ringed()).toBe('Website');
     expect(store.activeTaskId).toBe('two');
+  });
+
+  it('folds and opens the project with the left and right arrows', () => {
+    const shown = () => document.querySelectorAll('.task-item').length;
+    list().focus();
+    expect(press('ArrowLeft').defaultPrevented).toBe(true);
+    expect(ringed()).toBe('Website');
+    press('ArrowLeft');
+    expect(shown()).toBe(0);
+    expect(press('ArrowLeft').defaultPrevented).toBe(false);
+
+    press('ArrowRight');
+    expect(shown()).toBe(4);
+    expect(ringed()).toBe('Website');
+    press('ArrowRight');
+    expect(ringed()).toBe('one');
+    expect(press('ArrowRight').defaultPrevented).toBe(false);
+  });
+
+  it('folds a project from its own row too, which Tab reaches', () => {
+    find('.project-row').focus();
+    press('ArrowLeft');
+    expect(store.projects[0].tasksCollapsed).toBe(true);
+    expect(document.activeElement).toBe(find('.project-row'));
+    press('ArrowRight');
+    expect(store.projects[0].tasksCollapsed).toBe(false);
+    expect(press('ArrowLeft', { altKey: true }).defaultPrevented).toBe(false);
   });
 
   it.each(['Enter', ' '])('opens the task with the ring on %j', (key) => {
@@ -140,6 +168,7 @@ describe('Sidebar task list by keyboard', () => {
     setStore('tasks', 'three', 'collapsed', true);
     setStore('taskOrder', ['one', 'two', 'two-a']);
     setStore('collapsedTaskOrder', ['three']);
+    setStore('projects', 0, 'restingTasksShown', true);
     onTestFinished(initShortcuts());
     const pressed = vi.fn();
     outside.addEventListener('keydown', pressed);
@@ -247,8 +276,9 @@ describe('Sidebar task list by keyboard', () => {
   );
 
   it('is no stop for Tab while it has no row to put the ring on', () => {
-    expect(list().tabIndex).toBe(0);
     setProjectTasksCollapsed('web', true);
+    expect(list().tabIndex).toBe(0);
+    setStore({ projects: [], taskOrder: [] });
     expect(list().tabIndex).toBe(-1);
   });
 });
@@ -256,7 +286,7 @@ describe('Sidebar task list by keyboard', () => {
 describe.each([
   ['Tab', () => list().focus()],
   ['the pane shortcut', focusSidebar],
-])('Sidebar task list reached by %s', (_way, arrive) => {
+])('Sidebar tree reached by %s', (_way, arrive) => {
   beforeEach(() => {
     arrive();
     press('ArrowDown');
@@ -307,7 +337,6 @@ describe.each([
     expect(menu()).toBeUndefined();
     expect(ringed()).toBe('two-a');
 
-    setStore('projectsCollapsed', false);
     for (const _above of ['two', 'one', 'Website']) press('ArrowUp');
     ask(-1);
     expect(menu()).toBe('Website actions');
@@ -383,7 +412,7 @@ describe('the keyboard in a sidebar that hides', () => {
       toggleSidebar();
       await settled();
       expect(document.querySelector('.sidebar-panel')).toBeNull();
-      expect(document.activeElement?.getAttribute('aria-label')).toContain('Show sidebar');
+      expect(document.activeElement?.getAttribute('aria-label')).toContain('Widen the sidebar');
       expect(taken).toEqual([]);
     } finally {
       disposeControls();
@@ -439,7 +468,10 @@ describe('opening a task while the board is open', () => {
     active: store.activeTaskId,
   });
 
-  beforeEach(() => setStore({ boardView: true, boardPeek: false }));
+  beforeEach(() => {
+    setStore({ boardView: true, boardPeek: false });
+    setStore('projects', 0, 'restingTasksShown', true);
+  });
   afterEach(() =>
     setStore({
       boardView: false,

@@ -223,8 +223,8 @@ describe('waits and byUrgency', () => {
     expect([review, problem, question].sort(byUrgency).map((t) => t.id)).toEqual(['q', 'p', 'r']);
   });
 
-  it('puts the newest question first', () => {
-    expect([question, newer].sort(byUrgency).map((t) => t.id)).toEqual(['n', 'q']);
+  it('puts the longest wait first', () => {
+    expect([newer, question].sort(byUrgency).map((t) => t.id)).toEqual(['q', 'n']);
   });
 });
 

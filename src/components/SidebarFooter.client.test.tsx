@@ -37,7 +37,7 @@ function mountWithMergesToday(count: number): void {
   setStore('completedTaskCount', count);
   const host = document.createElement('div');
   document.body.append(host);
-  disposers.push(render(() => <SidebarFooter onConnectPhone={() => {}} />, host));
+  disposers.push(render(() => <SidebarFooter />, host));
   // The tip waits a moment once it could show.
   vi.advanceTimersByTime(650);
 }
@@ -48,23 +48,28 @@ const starTip = () =>
   );
 const button = (label: string) =>
   [...document.querySelectorAll('button')].find((b) => b.textContent === label);
+const named = (label: string) =>
+  document.querySelector<HTMLElement>(`button[aria-label="${label}"]`);
 
 describe('SidebarFooter entries', () => {
   afterEach(() => setStore('remoteAccess', { enabled: false, connectedClients: 0 }));
 
-  it.each([
-    ['no phone', false, null],
-    ['a connected phone', true, 'Connect phone: connected'],
-  ])('are announced by the words they show, with %s', (_state, connected, phoneLabel) => {
-    setStore('showSidebarTips', true);
-    setStore('remoteAccess', { enabled: connected, connectedClients: connected ? 1 : 0 });
-    mountWithMergesToday(0);
+  const names = () =>
+    [...document.querySelectorAll('.sidebar-footer-row button')].map((entry) =>
+      entry.getAttribute('aria-label'),
+    );
 
-    const entries = [...document.querySelectorAll('.sidebar-footer-action')];
-    expect(entries.map((entry) => entry.textContent)).toContain('Connect phone');
-    for (const entry of entries)
-      expect(entry.getAttribute('aria-label') ?? entry.textContent).toContain(entry.textContent);
-    expect(entries[0].getAttribute('aria-label')).toBe(phoneLabel);
+  it('are icons that name themselves, and what was merged today', () => {
+    mountWithMergesToday(2);
+    expect(names()).toEqual(['Connect phone', 'Thinking', 'Help']);
+    expect(document.querySelector('.sidebar-footer-stat')?.textContent).toBe('2 merged today');
+  });
+
+  it('say that a phone is connected', () => {
+    setStore('remoteAccess', { enabled: true, connectedClients: 1 });
+    mountWithMergesToday(0);
+    expect(names()[0]).toBe('Connect phone: connected');
+    expect(document.querySelector('.sidebar-footer-stat')).toBeNull();
   });
 });
 
@@ -95,16 +100,27 @@ describe('SidebarFooter star request', () => {
   });
 });
 
-describe('SidebarFooter contribute entry', () => {
-  it('opens the contribute dialog, with or without sidebar tips', () => {
-    setStore('showSidebarTips', false);
+describe('SidebarFooter help', () => {
+  const choose = (label: string) => {
+    named('Help')?.click();
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent?.includes(label))
+      ?.click();
+  };
+
+  it('opens the contribute dialog', () => {
     mountWithMergesToday(0);
-
-    button('Contribute')?.click();
-
+    choose('Contribute');
     expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(
       'Contribute to Parallel Code',
     );
+  });
+
+  it('opens the keyboard shortcuts', () => {
+    mountWithMergesToday(0);
+    choose('Keyboard shortcuts');
+    expect(store.showHelpDialog).toBe(true);
+    setStore('showHelpDialog', false);
   });
 });
 
@@ -113,7 +129,7 @@ it('marks Thinking with an icon of its own, not the light bulb of an idea', () =
   const host = document.createElement('div');
   disposers.push(render(() => <IdeaIcon />, host));
   expect(host.innerHTML).toContain('<path');
-  expect(button('Thinking')?.querySelector('svg')?.innerHTML).not.toBe(
+  expect(named('Thinking')?.querySelector('svg')?.innerHTML).not.toBe(
     host.querySelector('svg')?.innerHTML,
   );
 });
