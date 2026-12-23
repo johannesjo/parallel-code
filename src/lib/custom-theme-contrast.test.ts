@@ -14,6 +14,7 @@ import type { CssVar } from './custom-theme';
 import { CSS_VARS } from './custom-theme';
 import { LOOK_PRESETS } from './look';
 import { highlightLines } from './shiki-highlighter';
+import { diffTextColor } from './status-colors';
 
 const CSS_VAR_SET = new Set<string>(CSS_VARS);
 const VAR_RE = /^\s*(--[\w-]+)\s*:\s*(.+?)\s*;?\s*$/;
@@ -274,7 +275,7 @@ describe('code colours', () => {
   it.each(Object.entries(themes))('%s — readable on diff lines', async (look, vars) => {
     const colors = lightLooks.includes(look) ? lightColors : await codeColors();
     // The backgrounds ScrollingDiffView draws lines on.
-    const plain = over(vars['--fg'] ?? '', vars['--bg-elevated'] ?? '', 0.06);
+    const plain = vars['--bg-elevated'] ?? '';
     const lines = {
       plain,
       added: over(vars['--diff-add-bg'] ?? '', plain),
@@ -289,4 +290,32 @@ describe('code colours', () => {
     );
     expect(faint).toEqual([]);
   });
+
+  it.each(Object.entries(themes))(
+    '%s — readable numbers, signs and counts in a diff',
+    (_, vars) => {
+      const share = Number(/(\d+)%/.exec(diffTextColor(''))?.[1]) / 100;
+      const text = (name: CssVar) => over(vars[name] ?? '', vars['--fg'] ?? '', share);
+      const plain = vars['--bg-elevated'] ?? '';
+      const header = over(plain, '#ffffff', 0.96);
+      const added = over(vars['--diff-add-bg'] ?? '', plain);
+      const removed = over(vars['--diff-remove-bg'] ?? '', plain);
+      const pairs: [string, string, string][] = [
+        ...[plain, added, removed].map((line): [string, string, string] => [
+          'line number',
+          text('--fg-subtle'),
+          line,
+        ]),
+        ['+ sign', text('--success'), added],
+        ['− sign', text('--error'), removed],
+        ['added', text('--success'), header],
+        ['removed', text('--error'), header],
+        ['modified', text('--warning'), header],
+      ];
+      const faint = pairs
+        .map(([label, color, background]) => [label, colord(color).contrast(background)] as const)
+        .filter(([, ratio]) => ratio < 4.5);
+      expect(faint).toEqual([]);
+    },
+  );
 });

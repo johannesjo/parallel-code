@@ -2,7 +2,7 @@ import { For, Show, createSignal, createEffect, onMount, onCleanup, untrack, on 
 import type { JSX } from 'solid-js';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
-import { getStatusColor } from '../lib/status-colors';
+import { diffTextColor, getStatusColor } from '../lib/status-colors';
 import { openFileInEditor } from '../lib/shell';
 import { highlightLines, detectLang } from '../lib/shiki-highlighter';
 import { highlightSearchInHtml } from '../lib/diff-search-highlight';
@@ -68,8 +68,8 @@ const INDICATOR: Record<DiffLine['type'], string> = {
 };
 
 function indicatorColor(type: DiffLine['type']): string {
-  if (type === 'add') return theme.success;
-  if (type === 'remove') return theme.error;
+  if (type === 'add') return diffTextColor(theme.success);
+  if (type === 'remove') return diffTextColor(theme.error);
   return theme.fgSubtle;
 }
 
@@ -172,7 +172,7 @@ function DiffLineView(props: {
       <span
         style={{
           'text-align': 'right',
-          color: theme.fgSubtle,
+          color: diffTextColor(theme.fgSubtle),
           'font-size': sf(12),
           'user-select': 'none',
           padding: '0 4px',
@@ -185,7 +185,7 @@ function DiffLineView(props: {
       <span
         style={{
           'text-align': 'right',
-          color: theme.fgSubtle,
+          color: diffTextColor(theme.fgSubtle),
           'font-size': sf(12),
           'user-select': 'none',
           padding: '0 4px',
@@ -575,18 +575,12 @@ function FileSection(props: {
           ▾
         </button>
 
-        {/* Status badge */}
+        {/* Status */}
         <span
           style={{
             'font-size': sf(12),
             'font-weight': '600',
-            padding: '2px 8px',
-            'border-radius': 'var(--radius-xs)',
-            color: getStatusColor(props.file.status),
-            background:
-              props.file.status === 'M'
-                ? 'color-mix(in srgb, var(--fg) 6%, transparent)'
-                : `color-mix(in srgb, ${getStatusColor(props.file.status)} 15%, transparent)`,
+            color: diffTextColor(getStatusColor(props.file.status)),
           }}
         >
           {STATUS_LABELS[props.file.status] ?? props.file.status}
@@ -627,7 +621,7 @@ function FileSection(props: {
         <span
           style={{
             'font-size': sf(12),
-            color: theme.success,
+            color: diffTextColor(theme.success),
             'font-family': "'JetBrains Mono', monospace",
           }}
         >
@@ -636,7 +630,7 @@ function FileSection(props: {
         <span
           style={{
             'font-size': sf(12),
-            color: theme.error,
+            color: diffTextColor(theme.error),
             'font-family': "'JetBrains Mono', monospace",
           }}
         >
@@ -689,12 +683,7 @@ function FileSection(props: {
         </Show>
 
         <Show when={!props.file.binary}>
-          <div
-            style={{
-              'padding-bottom': '8px',
-              background: 'color-mix(in srgb, var(--fg) 6%, transparent)',
-            }}
-          >
+          <div style={{ 'padding-bottom': '8px' }}>
             <Show when={props.file.hunks.length > 0 && props.file.status === 'M'}>
               <ContextGapView
                 allowContextExpansion={props.allowContextExpansion}

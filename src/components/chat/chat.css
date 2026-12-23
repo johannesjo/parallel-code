@@ -463,11 +463,14 @@
   font-family: var(--font-mono);
   font-size: 11px;
 }
-.chat-diff-added {
-  color: color-mix(in srgb, var(--success) 85%, var(--fg));
+/* Some text colour in the small text of a diff: tinted lines take contrast from it. */
+.chat-diff-added,
+.chat-diff-line[data-kind='add'] .chat-diff-text::before {
+  color: color-mix(in srgb, var(--success) 70%, var(--fg));
 }
-.chat-diff-removed {
-  color: color-mix(in srgb, var(--error) 85%, var(--fg));
+.chat-diff-removed,
+.chat-diff-line[data-kind='del'] .chat-diff-text::before {
+  color: color-mix(in srgb, var(--error) 70%, var(--fg));
 }
 .chat-tool .chat-diff-body,
 .chat-request .chat-diff-body {
@@ -497,8 +500,7 @@
   width: 5ch;
   padding-right: 1ch;
   text-align: right;
-  color: var(--fg-muted);
-  opacity: 0.7;
+  color: color-mix(in srgb, var(--fg-subtle) 70%, var(--fg));
   user-select: none;
 }
 .chat-diff-text {
@@ -512,11 +514,9 @@
 }
 .chat-diff-line[data-kind='add'] .chat-diff-text::before {
   content: '+';
-  color: var(--success);
 }
 .chat-diff-line[data-kind='del'] .chat-diff-text::before {
   content: '−';
-  color: var(--error);
 }
 .chat-tool summary .chat-diff-stat {
   margin-left: auto;
