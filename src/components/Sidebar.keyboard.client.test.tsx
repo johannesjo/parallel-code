@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Show } from 'solid-js';
 import { render } from 'solid-js/web';
 import { reconcile } from 'solid-js/store';
+import { initShortcuts } from '../lib/shortcuts';
 import { setStore, store } from '../store/core';
 import { followWindowWidth } from '../store/narrow-window';
 import { sidebarShown } from '../store/project-pages';
@@ -138,6 +139,7 @@ describe('Sidebar task list by keyboard', () => {
     setStore('tasks', 'three', 'collapsed', true);
     setStore('taskOrder', ['one', 'two', 'two-a']);
     setStore('collapsedTaskOrder', ['three']);
+    onTestFinished(initShortcuts());
     const pressed = vi.fn();
     outside.addEventListener('keydown', pressed);
     focusRow();

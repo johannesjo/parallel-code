@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initShortcuts, registerShortcut } from './shortcuts';
 
 it("keeps shortcuts working past a background task's hidden dialog", () => {
@@ -62,27 +62,38 @@ it('leaves Escape to the open list of a select, and to nothing behind it', () =>
   }
 });
 
-it('presses a button once for a held Enter, and leaves it to text areas', () => {
-  const stop = initShortcuts();
-  const [button, field] = [document.createElement('button'), document.createElement('textarea')];
-  document.body.append(button, field);
-  const enter = (target: Element, repeat: boolean) => {
-    const event = new KeyboardEvent('keydown', {
-      key: 'Enter',
-      repeat,
-      bubbles: true,
-      cancelable: true,
-    });
+describe('A key held down', () => {
+  const press = (target: Element, key: string, repeat = false) => {
+    const event = new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true });
     target.dispatchEvent(event);
     return event.defaultPrevented;
   };
-  try {
-    expect(enter(button, false)).toBe(false);
-    expect(enter(button, true)).toBe(true);
-    expect(enter(field, true)).toBe(false);
-  } finally {
-    button.remove();
-    field.remove();
+  const [button, field] = [document.createElement('button'), document.createElement('textarea')];
+  let stop: () => void;
+  beforeEach(() => {
+    stop = initShortcuts();
+    document.body.append(button, field);
+  });
+  afterEach(() => {
     stop();
-  }
+    document.body.replaceChildren();
+  });
+
+  it('presses a button once, and goes on in a text area', () => {
+    expect(press(button, 'Enter')).toBe(false);
+    expect(press(button, 'Enter', true)).toBe(true);
+    press(field, 'Enter');
+    expect(press(field, 'Enter', true)).toBe(false);
+  });
+
+  it.each(['Enter', ' '])('does nothing with %j to what its press gave the keyboard', (key) => {
+    const answered = vi.fn();
+    field.addEventListener('keydown', answered);
+    // Say a task in the palette, whose terminal waits for an answer to its agent.
+    press(button, key);
+    expect(press(field, key, true)).toBe(true);
+    expect(answered).not.toHaveBeenCalled();
+    press(field, key);
+    expect(answered).toHaveBeenCalledOnce();
+  });
 });

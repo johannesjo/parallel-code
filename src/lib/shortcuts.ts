@@ -140,13 +140,24 @@ function leaveToOpenList(e: KeyboardEvent): void {
   if (e.key === 'Escape' && e.composedPath()[0] instanceof HTMLOptionElement) e.stopPropagation();
 }
 
-/** Held down, Enter would press a control again and again, also one that got the focus only
- *  meanwhile, such as Cancel in a dialog that Enter just opened. One press is one press, as with
- *  Space. In text areas, holding Enter still adds lines. */
+/** What the Enter or Space held down now was pressed on. */
+let pressedOn: EventTarget | undefined;
+
+/** One press of Enter or Space is one press, however long it is held. What it opens may take the
+ *  keyboard, and the repeats must not act there: submit a form, or answer an agent in its
+ *  terminal. Nor may Enter press the same control again; Space does not. In a text area, holding
+ *  a key still adds lines or spaces. */
 function pressOnce(e: KeyboardEvent): void {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
   const target = e.composedPath()[0];
-  if (e.key !== 'Enter' || !e.repeat || !(target instanceof Element)) return;
-  if (target.matches('button, input, a, summary')) e.preventDefault();
+  if (!e.repeat) {
+    pressedOn = target;
+  } else if (target !== pressedOn) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  } else if (e.key === 'Enter' && target instanceof Element) {
+    if (target.matches('button, input, a, summary')) e.preventDefault();
+  }
 }
 
 export function initShortcuts(): () => void {

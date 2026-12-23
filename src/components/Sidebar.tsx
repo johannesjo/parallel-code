@@ -102,20 +102,6 @@ const DENSE_SIDEBAR_LIST_THRESHOLD = 4;
 const taskRowId = (taskId: string) => `sidebar-task-${taskId}`;
 const projectRowId = (projectId: string) => `sidebar-project-${projectId}`;
 
-/** What a key opens here takes the keyboard. While it is still held down, its repeats
- *  must not go on to answer what an agent asks there. */
-function ignoreHeldKey(): void {
-  const held = new AbortController();
-  const onKey = (e: KeyboardEvent) => {
-    if (!e.repeat) return held.abort();
-    e.preventDefault();
-    e.stopPropagation();
-  };
-  const opts = { capture: true, signal: held.signal };
-  window.addEventListener('keydown', onKey, opts);
-  window.addEventListener('keyup', onKey, opts);
-}
-
 function getAttentionColor(attention: TaskAttentionState): string | null {
   if (attention === 'needs_input') return theme.warning;
   if (attention === 'error') return theme.error;
@@ -807,7 +793,6 @@ export function Sidebar() {
                         onKeyDown={(e) => {
                           if (e.key !== 'Enter' && e.key !== ' ') return;
                           e.preventDefault();
-                          ignoreHeldKey();
                           openProjectRow(project);
                         }}
                         title={
@@ -975,7 +960,6 @@ export function Sidebar() {
               else focusSidebar();
             } else if (store.sidebarFocused && (e.key === 'Enter' || e.key === ' ')) {
               e.preventDefault();
-              ignoreHeldKey();
               const focusedProjectId = store.sidebarFocusedProjectId;
               if (focusedProjectId) {
                 const project = store.projects.find((p) => p.id === focusedProjectId);
@@ -1291,7 +1275,6 @@ function CollapsedTaskEntry(props: { taskId: string; indented?: boolean; coordin
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                ignoreHeldKey();
                 if (props.coordinatorId) {
                   uncollapseTask(props.coordinatorId);
                   setActiveTask(props.taskId);
