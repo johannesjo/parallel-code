@@ -10,6 +10,7 @@ import { exec, gitErrorSentence, gitErrorText, MAX_BUFFER } from './git-exec.js'
 import {
   BRIEFLY,
   hasChangesOf,
+  haveSameFiles,
   mergeCommits,
   type MergeTreeResult,
   NEEDS_NEWER_GIT,
@@ -120,7 +121,10 @@ async function hasLanded(progress: GitProgress): Promise<boolean> {
 /** Someone may have committed before the squash, but not as often as in what they pulled later. */
 const SQUASH_IS_AMONG = 20;
 
-/** Whether a commit after `head` is the task's squash: it says so, or has all of its changes. */
+/**
+ * Whether a commit after `head` is the task's squash: it says so and is not empty, or it has all
+ * of the task's changes.
+ */
 async function hasSquash(
   { cwd, head, other, subject }: GitProgress,
   now: string,
@@ -135,7 +139,9 @@ async function hasSquash(
     .filter(Boolean)
     .slice(0, SQUASH_IS_AMONG)
     .map((commit) => commit.split('\n'));
-  if (subject && commits.some(([, says]) => says === subject)) return true;
+  for (const [commit, says] of commits)
+    if (subject && says === subject && !(await haveSameFiles(cwd, `${commit}~1`, commit)))
+      return true;
   for (const [commit] of commits) {
     const isIn = await hasChangesOf(cwd, commit, other, BRIEFLY);
     // Unknown counts as not merged: otherwise the task would go. Git before 2.38 never knows.

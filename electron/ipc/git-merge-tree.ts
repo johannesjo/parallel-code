@@ -59,6 +59,13 @@ export async function resolveCommit(cwd: string, ref: string): Promise<string | 
   }
 }
 
+/** Whether two commits have the very same files. */
+export async function haveSameFiles(cwd: string, one: string, other: string): Promise<boolean> {
+  const { stdout } = await exec('git', ['rev-parse', `${one}^{tree}`, `${other}^{tree}`], { cwd });
+  const [ofOne, ofOther] = stdout.split('\n');
+  return ofOne === ofOther;
+}
+
 /**
  * Merges two commits in memory. Both are resolved to commit ids first, so a
  * missing ref reads as "unknown" with its name rather than as git's usage

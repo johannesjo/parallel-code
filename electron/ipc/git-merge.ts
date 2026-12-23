@@ -21,7 +21,7 @@ import {
   runGit,
   spawnGit,
 } from './git-exec.js';
-import { hasChangesOf, mergeTrees, resolveCommit } from './git-merge-tree.js';
+import { hasChangesOf, haveSameFiles, mergeTrees, resolveCommit } from './git-merge-tree.js';
 import { gitOperation } from './git-operations.js';
 import {
   cutOff,
@@ -730,6 +730,21 @@ async function requireLanded(merge: UnfinishedMerge): Promise<void> {
 }
 
 /**
+ * Checks that the squash git has just committed is not empty. Git looks for something to commit
+ * before it runs its hooks, and someone may take that out of the index while they run.
+ */
+async function requireChanges({ base, progress }: UnfinishedMerge): Promise<void> {
+  if (!progress) return;
+  const { cwd, ref, head } = progress;
+  const now = await resolveCommit(cwd, ref);
+  if (now === null || now === head || !(await haveSameFiles(cwd, head, now))) return;
+  throw new Error(
+    `the commit that Git made in ${base} is empty. While a hook ran, something took the changes ` +
+      `out of ${cwd} again, such as \`git stash\`.`,
+  );
+}
+
+/**
  * Merges `theirs` into what `root` has checked out. Without git's own merge
  * where a Docker agent can write, as that stashes first (see sandboxed-git-ops.ts).
  */
@@ -784,6 +799,7 @@ async function landSquashed(landing: Landing, message: string | null): Promise<L
   }
   try {
     await runGit(['commit', `--message=${msg}`], { cwd: root, env, ...step });
+    await requireChanges(merge);
   } catch (e) {
     const { landed } = await settle(merge, notes, e);
     const stopped = stoppedLate(e);

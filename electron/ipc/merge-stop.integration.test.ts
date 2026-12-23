@@ -543,6 +543,45 @@ describeOnPosix('someone commits to the base during a squash', () => {
   });
 });
 
+describeOnPosix.concurrent('someone takes a squash out of the checkout before its commit', () => {
+  /** Does so once git has seen that there is something to commit. It then makes an empty commit. */
+  function takenOutBy({ root }: TestRepo, command: string): void {
+    script(path.join(root, '.git', 'hooks'), 'pre-commit', [
+      `[ "$(pwd -P)" = "${root}" ] || exit 0`,
+      command,
+    ]);
+  }
+
+  it.each([
+    ['git reset -q --hard', ''],
+    // It leaves the files.
+    ['git reset -q', ''],
+    ['git stash push -qm theirs', 'stash@{0}: On main: theirs'],
+  ])('does not count the empty commit as the merge: %s', async (command, stashes) => {
+    const repo = createRepo(base, 'rebase');
+    const { branch, rest } = snapshot(repo);
+    takenOutBy(repo, command);
+    const { message } = (await merge(repo, true, true).catch((err: unknown) => err)) as Error;
+    expect(message).toBe(
+      'Commit failed: the commit that Git made in main is empty. While a hook ran, something ' +
+        `took the changes out of ${repo.root} again, such as \`git stash\`.`,
+    );
+    expect(git(repo.root, 'log', '-2', '--format=%s', 'main')).toBe('Squashed\nbase moved on');
+    expect(git(repo.root, 'diff', '--name-only', 'main~1', 'main')).toBe('');
+    const now = snapshot(repo);
+    expect({ branch: now.branch, rest: now.rest }).toEqual({ branch, rest: { ...rest, stashes } });
+  });
+
+  it('does not count it when it is cancelled after that either', async () => {
+    const repo = createRepo(base, 'rebase');
+    takenOutBy(repo, 'git stash push -q');
+    hangingHook(repo, 'post-commit', { in: repo.root });
+    expect(await cancelInHook(repo, merge(repo, true, true))).toEqual(new Error(MERGE_CANCELLED));
+    expect(git(repo.root, 'log', '-1', '--format=%s', 'main')).toBe('Squashed');
+    expect(git(repo.root, 'diff', '--name-only', 'main~1', 'main')).toBe('');
+  });
+});
+
 describeOnPosix('other merges of the repository', () => {
   it('waits for a merge that hangs, until one of the two is cancelled', async () => {
     const repo = createRepo(base);
