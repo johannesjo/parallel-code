@@ -1040,8 +1040,29 @@ function App() {
   return (
     <ErrorBoundary
       fallback={(err, reset) => {
-        const stale = isStaleBuildError(err);
-        const noState = stateError() !== undefined;
+        const crash = isStaleBuildError(err)
+          ? {
+              title: 'Parallel Code was updated',
+              color: theme.fg,
+              text: 'A newer version was installed while the app was running. Restart to load it.',
+              action: 'Restart',
+              act: restartApp,
+            }
+          : stateError() !== undefined
+            ? {
+                title: 'Your projects and tasks could not be opened',
+                color: theme.error,
+                text: `Nothing was changed. ${log.errMessage(err)}`,
+                action: 'Reload',
+                act: () => location.reload(),
+              }
+            : {
+                title: 'Something went wrong',
+                color: theme.error,
+                text: String(err),
+                action: 'Reload',
+                act: reset,
+              };
         return (
           <div
             style={{
@@ -1061,14 +1082,10 @@ function App() {
               style={{
                 'font-size': '19px',
                 'font-weight': '600',
-                color: stale ? theme.fg : theme.error,
+                color: crash.color,
               }}
             >
-              {stale
-                ? 'Parallel Code was updated'
-                : noState
-                  ? 'Your projects and tasks could not be opened'
-                  : 'Something went wrong'}
+              {crash.title}
             </div>
             <div
               style={{
@@ -1078,15 +1095,11 @@ function App() {
                 'word-break': 'break-word',
               }}
             >
-              {stale
-                ? 'A newer version was installed while the app was running. Restart to load it.'
-                : noState
-                  ? `Nothing was changed. ${log.errMessage(err)}`
-                  : String(err)}
+              {crash.text}
             </div>
             <button
               class="btn-with-icon"
-              onClick={() => (stale ? restartApp() : noState ? location.reload() : reset())}
+              onClick={() => crash.act()}
               style={{
                 background: theme.bgElevated,
                 border: `1px solid ${theme.border}`,
@@ -1098,7 +1111,7 @@ function App() {
               }}
             >
               <SyncIcon size={14} />
-              {stale ? 'Restart' : 'Reload'}
+              {crash.action}
             </button>
           </div>
         );
