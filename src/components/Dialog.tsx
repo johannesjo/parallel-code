@@ -131,11 +131,13 @@ export function Dialog(props: DialogProps) {
       on(
         view,
         () => {
-          const takeBack = () => {
-            if (isTopmost(dialogId)) takeKeyboard();
-          };
-          const frame = requestAnimationFrame(takeBack);
           const done = new AbortController();
+          // Not at once: this change of view may be closing the dialog.
+          const takeBack = () =>
+            queueMicrotask(() => {
+              if (!done.signal.aborted && isTopmost(dialogId)) takeKeyboard();
+            });
+          const frame = requestAnimationFrame(takeBack);
           const until = { capture: true, signal: done.signal };
           document.addEventListener('focusin', takeBack, until);
           document.addEventListener('pointerdown', () => done.abort(), until);
@@ -231,7 +233,11 @@ export function Dialog(props: DialogProps) {
           // A drag between the panel and the backdrop, either way, clicks the
           // backdrop too (their common ancestor); only a press that began and
           // ended there closes.
-          onMouseDown={(e) => (pressedBackdrop = e.target === e.currentTarget)}
+          onMouseDown={(e) => {
+            pressedBackdrop = e.target === e.currentTarget;
+            // The dialog will stay, so typing can go on in the field that has the keyboard.
+            if (pressedBackdrop && holdsWork()) e.preventDefault();
+          }}
           onMouseUp={(e) => {
             if (e.target !== e.currentTarget) pressedBackdrop = false;
           }}

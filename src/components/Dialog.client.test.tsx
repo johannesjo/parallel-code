@@ -1,5 +1,5 @@
 import type { JSX } from 'solid-js';
-import { Show, batch, createSignal } from 'solid-js';
+import { Show, batch, createSignal, onMount } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -110,14 +110,14 @@ describe('Dialog focus trap', () => {
 });
 
 describe('Dialog backdrop', () => {
-  function mountOne() {
+  function mountOne(closeOnBackdrop?: boolean) {
     const onClose = vi.fn();
     const host = document.createElement('div');
     document.body.append(host);
     disposers.push(
       render(
         () => (
-          <Dialog open={true} onClose={onClose}>
+          <Dialog open={true} onClose={onClose} closeOnBackdrop={closeOnBackdrop}>
             <input aria-label="field" />
           </Dialog>
         ),
@@ -160,6 +160,16 @@ describe('Dialog backdrop', () => {
     press(overlay, 'click');
 
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('takes the keyboard from no field in a dialog that stays, only from one that closes', () => {
+    const takesKeyboard = (overlay: HTMLElement) =>
+      overlay.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+
+    expect(takesKeyboard(mountOne(false).overlay)).toBe(false);
+    disposers.splice(0).forEach((dispose) => dispose());
+    // Losing it, a field reports the change it holds before it goes.
+    expect(takesKeyboard(mountOne().overlay)).toBe(true);
   });
 });
 
@@ -298,11 +308,52 @@ describe('Dialog that fills the window', () => {
     expect(document.activeElement).toBe(viewer);
     // Later as well: the board takes it once its cards have settled.
     card.focus();
+    await Promise.resolve();
     expect(document.activeElement).toBe(viewer);
     // From then on the user moves it, as into a menu the viewer opens.
     viewer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     card.focus();
+    await Promise.resolve();
     expect(document.activeElement).toBe(card);
+  });
+
+  it('leaves the keyboard to the view it closes for', async () => {
+    const [view, setView] = createSignal('tiles');
+    const [open, setOpen] = createSignal(false);
+    const card = document.createElement('button');
+    const host = document.createElement('div');
+    document.body.append(card, host);
+    const Board = () => {
+      onMount(() => card.focus());
+      return null;
+    };
+    disposers.push(
+      render(
+        () => (
+          <ShownViewContext.Provider value={view}>
+            <Dialog open={open()} fullWindow onClose={() => setOpen(false)}>
+              Changes
+            </Dialog>
+            <Show when={view() === 'board'}>
+              <Board />
+            </Show>
+          </ShownViewContext.Provider>
+        ),
+        host,
+      ),
+    );
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    // Which of the dialog's effects hears of the new view first changes from time to time.
+    for (let round = 0; round < 6; round++) {
+      setOpen(true);
+      await frame();
+      setView('board');
+      await frame();
+      expect(panels()).toEqual([]);
+      expect(document.activeElement, `round ${round}`).toBe(card);
+      setView('tiles');
+      card.blur();
+    }
   });
 
   it('closes for what the title bar leads to, even back to its own view, but not for the window buttons', () => {
