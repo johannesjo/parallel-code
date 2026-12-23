@@ -28,6 +28,8 @@ class LookPalettesTest {
                 "obsidian-light",
                 "islands-dark",
                 "islands-light",
+                "hearth-dark",
+                "hearth-light",
                 "minimal",
                 "graphite",
                 "midnight",
@@ -57,14 +59,14 @@ class LookPalettesTest {
         }
     }
 
-    /** Two light looks exist; the rest are dark, matching the desktop's tones. */
+    /** Three light looks exist; the rest are dark, matching the desktop's tones. */
     @Test
     fun splitsPresetsByTone() {
         assertEquals(
-            listOf("obsidian-light", "islands-light"),
+            listOf("obsidian-light", "islands-light", "hearth-light"),
             LookPresets.light.map { it.id },
         )
-        assertEquals(LookPresets.all.size - 2, LookPresets.dark.size)
+        assertEquals(LookPresets.all.size - 3, LookPresets.dark.size)
         assertFalse(LookPresets.dark.any { !it.dark })
         assertTrue(LookPresets.light.none { it.dark })
     }

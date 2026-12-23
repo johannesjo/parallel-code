@@ -26,9 +26,9 @@ describe('presetsForTone', () => {
     expect(new Set(all.map((p) => p.id)).size).toBe(LOOK_PRESETS.length);
   });
 
-  it('offers Obsidian Light first, then Islands Light', () => {
+  it('offers Obsidian Light first, then Islands Light and Hearth Light', () => {
     const light = presetsForTone('light');
-    expect(light.map((p) => p.id)).toEqual(['obsidian-light', 'islands-light']);
+    expect(light.map((p) => p.id)).toEqual(['obsidian-light', 'islands-light', 'hearth-light']);
   });
 });
 

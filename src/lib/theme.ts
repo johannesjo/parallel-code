@@ -154,6 +154,31 @@ const NOIR_TERMINAL_THEME = {
   brightWhite: '#f2f2f7',
 } as const;
 
+// Hearth's warm neutrals carried into ANSI. Red leans pink and yellow leans gold,
+// so neither reads as the copper cursor and focus accent between them.
+const HEARTH_DARK_TERMINAL_THEME = {
+  foreground: '#ebe4da',
+  cursor: '#d6976b',
+  cursorAccent: '#211d19',
+  selectionBackground: '#4a3b2f',
+  black: '#3a332c',
+  red: '#ee8a93',
+  green: '#9dbf8a',
+  yellow: '#e5bd5c',
+  blue: '#93b4d6',
+  magenta: '#c9a5d8',
+  cyan: '#8cc4b8',
+  white: '#c9beb1',
+  brightBlack: '#a99d8e',
+  brightRed: '#f5a7ae',
+  brightGreen: '#b5d3a4',
+  brightYellow: '#efd086',
+  brightBlue: '#afc9e4',
+  brightMagenta: '#dabfe5',
+  brightCyan: '#a9d6cc',
+  brightWhite: '#f6f1ea',
+} as const;
+
 /**
  * Returns an xterm-compatible theme object for the given preset.
  * For light-background presets we override xterm's defaults (white text,
@@ -194,6 +219,9 @@ function buildTerminalTheme(preset: LookPreset, background: string) {
   }
   if (preset === 'islands-dark') {
     return { background, ...ISLANDS_DARK_TERMINAL_THEME };
+  }
+  if (preset === 'hearth-dark') {
+    return { background, ...HEARTH_DARK_TERMINAL_THEME };
   }
   return { background };
 }
