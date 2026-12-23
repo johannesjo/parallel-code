@@ -223,6 +223,20 @@ export async function stashNamed(cwd: string, message: string): Promise<string |
   return (await listedStash(cwd, { message }))?.sha;
 }
 
+/**
+ * The commit of the changes git has set aside for an operation (`--autostash`)
+ * and then had to leave on the list. It names them all alike, and those of
+ * another worktree are there too, so `head` is what the operation began on.
+ */
+export async function leftAutostash(cwd: string, head: string): Promise<string | undefined> {
+  const { stdout } = await exec('git', ['stash', 'list', '--format=%H%x00%P%x00%gs'], { cwd });
+  for (const line of stdout.split('\n')) {
+    const [sha, parents = '', subject] = line.split('\0');
+    if (subject === 'autostash' && parents.startsWith(head)) return sha;
+  }
+  return undefined;
+}
+
 /** As `git stash store`, which may not run in a worktree a Docker agent can write. */
 async function listStash(cwd: string, sha: string, message: string): Promise<void> {
   await quietGit(cwd, ['update-ref', '--create-reflog', '-m', message, 'refs/stash', sha]);
@@ -258,17 +272,35 @@ export async function stashFiles(
   return sha;
 }
 
-/** Applies a stash; `staged` stages again what was. */
+/**
+ * Applies a stash; `staged` stages again what was. Where its changes conflict with what is
+ * committed there now, none of them stay.
+ */
 async function applyStash(cwd: string, sha: string, staged: boolean): Promise<void> {
   const [base, index] = [`${sha}^1`, `${sha}^2`];
   const files = [...(await filesIn(cwd, [base, sha])), ...(await filesIn(cwd, [base, index]))];
   // Some or all of it may be there already, if the app or git was killed at this once. Git writes
   // over no file that has changes.
   await restoreLeftBehind(cwd, [sha, index, base], files);
+  const before = await changedFiles(cwd);
   // Git would unstage them first, and then fail.
-  if (staged && (await changedFiles(cwd)).some(({ state }) => isStaged(state)))
+  if (staged && before.some(({ state }) => isStaged(state)))
     throw new Error('other changes are staged there');
-  await quietGit(cwd, ['stash', 'apply', ...(staged ? ['--index'] : []), sha]);
+  try {
+    await quietGit(cwd, ['stash', 'apply', ...(staged ? ['--index'] : []), sha]);
+  } catch (err) {
+    const theirs = new Set(before.map(({ file }) => file));
+    const conflicts = (await changedFiles(cwd)).filter((c) => c.unmerged && !theirs.has(c.file));
+    if (conflicts.length > 0) {
+      // Git may have given some of them names of their own.
+      const written = [...files, ...conflicts.map(({ file }) => file)];
+      await restoreFiles(
+        cwd,
+        written.filter((file) => !theirs.has(file)),
+      );
+    }
+    throw err;
+  }
 }
 
 /**

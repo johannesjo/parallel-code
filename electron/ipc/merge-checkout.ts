@@ -31,6 +31,7 @@ import {
   stashNamed,
   unstash,
 } from './git-undo.js';
+import { parseWorktreeList } from './git-worktree.js';
 import { KANBAN_FILE } from './kanban.js';
 import { putBoardBack, setBoardAside, takeBoard } from './merge-board.js';
 import {
@@ -44,6 +45,7 @@ import {
 } from './merge-journal.js';
 import { notUndone, settleProgress } from './merge-undo.js';
 import type { HoldCheckout } from './repo-lock.js';
+import { realOrResolved } from './sandboxed-worktrees.js';
 
 // --- Branch ---
 
@@ -236,29 +238,25 @@ export async function putBack(
   merge: UnfinishedMerge,
   { stay = false, ...step }: GitStep & { hooks?: boolean; stay?: boolean } = {},
 ): Promise<string[]> {
-  const { root, returnTo, stash, stashId } = merge;
+  const { root, base, returnTo, stash, stashId } = merge;
   const notes: (string | undefined)[] = [];
-  let elsewhere = false;
-  if (returnTo) {
-    if (!stay && !(await isAt(root, returnTo)))
-      await switchFor(merge, returnTo, step)
-        // Stopped, wherever that was: without hooks there is nothing left to wait for.
-        .catch(() => switchFor(merge, returnTo, { hooks: false }))
-        .catch((err: unknown) =>
-          notes.push(
-            `${root} could not be switched back to ${describeTarget(returnTo)}: ${gitErrorText(err)}.`,
-          ),
-        );
-    elsewhere = !(await isAt(root, returnTo));
-  }
+  if (returnTo && !stay && !(await isAt(root, returnTo)))
+    await switchFor(merge, returnTo, step)
+      // Stopped, wherever that was: without hooks there is nothing left to wait for.
+      .catch(() => switchFor(merge, returnTo, { hooks: false }))
+      .catch((err: unknown) =>
+        notes.push(
+          `${root} could not be switched back to ${describeTarget(returnTo)}: ${gitErrorText(err)}.`,
+        ),
+      );
   if (stash) {
     const changes = { sha: stashId, message: stash };
     const onApplied = () => tryToNote(merge, { stashId: undefined });
     notes.push(
-      // On another commit than they were made on, they would land on the wrong branch.
-      await (elsewhere
-        ? leaveStashed(root, changes)
-        : unstash(root, changes, { staged: true, onApplied })),
+      // Someone may have switched the checkout, and there they would land on the wrong branch.
+      await ((await isAt(root, returnTo ?? [base]))
+        ? unstash(root, changes, { staged: true, onApplied })
+        : leaveStashed(root, changes)),
     );
   }
   let boardLeft = false;
@@ -321,17 +319,24 @@ function hasEdits(cwd: string): Promise<boolean> {
   );
 }
 
+/** Whether git still knows of a worktree, although its folder may be missing. */
+async function isListed(repo: string, worktree: string): Promise<boolean> {
+  const { stdout } = await exec('git', ['worktree', 'list', '--porcelain'], { cwd: repo });
+  const target = realOrResolved(worktree);
+  return parseWorktreeList(stdout).some((entry) => realOrResolved(entry.path) === target);
+}
+
 /**
  * Puts back what a merge left when the app stopped in the middle of it, and
  * says what became of it. Null when there is nothing to say, or when its folder
- * is missing: a project may be on a drive that is not connected, so its record
- * waits for the next start. The caller holds the repository's lock.
+ * is missing: it may be on a drive that is not connected, so its record waits
+ * for the next start. The caller holds the repository's lock.
  */
 async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise<string | null> {
   const { kind, root, repo, branch, base, returnTo, stash, board, progress } = merge;
   if (!fs.existsSync(root)) {
-    // Its project is there, so the worktree has been removed.
-    if (fs.existsSync(repo)) settleMerge(merge);
+    const isRemoved = fs.existsSync(repo) && !(await isListed(repo, root).catch(() => true));
+    if (isRemoved) settleMerge(merge);
     return null;
   }
   try {
@@ -342,6 +347,8 @@ async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise
       `as Git does not work there: ${gitErrorText(err)}`
     );
   }
+  // An update that comes first holds the task's worktree only.
+  await hold(root);
   if (merge.ended) return (await putBack(merge)).join(' ') || null;
   if (progress) await hold(progress.cwd);
   const notes: string[] = [];

@@ -21,7 +21,7 @@ import {
 } from './git-exec.js';
 import { hasChangesOf, mergeTrees, resolveCommit } from './git-merge-tree.js';
 import { gitOperation } from './git-operations.js';
-import { gitDirFiles, gitNames } from './git-undo.js';
+import { gitDirFiles, gitNames, leftAutostash, unstash } from './git-undo.js';
 import { fileList } from '../shared/file-list.js';
 import { boardIsFile, isUnstagedKanbanLine } from './merge-board.js';
 import {
@@ -904,6 +904,11 @@ async function bringInBase(
   await noteProgress(merge, operation, worktreePath, mainBranch, {
     prepares: merge.kind === 'merge',
   });
+  const autostash = async () =>
+    !sandboxed && merge.progress
+      ? leftAutostash(worktreePath, merge.progress.head).catch(() => undefined)
+      : undefined;
+  const before = await autostash();
   const bringIn = sandboxed ? bringInWithoutStash : bringInWithStash;
   try {
     await bringIn(worktreePath, mainBranch, operation, step);
@@ -912,6 +917,11 @@ async function bringInBase(
     if (!landed) return { conflicts, error };
     if (stoppedLate(error)?.reason === 'timed out') notes.push(LATE_HOOK_STOPPED);
   }
+  // Git ends well all the same when it could not put back what it had set aside, for example
+  // because an agent has changed one of the files again.
+  const left = await autostash();
+  const note = left && left !== before && (await unstash(worktreePath, { sha: left }));
+  if (note && !notes.includes(note)) notes.push(note);
   invalidateDiffBaseCache();
   return null;
 }

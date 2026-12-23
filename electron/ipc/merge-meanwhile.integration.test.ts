@@ -182,6 +182,56 @@ describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanw
     expect(git(repo.root, 'log', '-1', '--format=%s', name)).toBe('Agent');
     expect(snapshot(repo)).toEqual(before);
   });
+
+  it('puts a file back to what is committed when edits to it conflict', async () => {
+    const repo = createRepo(base, 'merge commit');
+    git(repo.root, 'reset', '-q', '--', 'notes.txt');
+    hangingHook(repo, 'post-merge', { in: repo.root });
+    const running = merge(repo);
+    await hookRuns(repo);
+    // The main checkout is on main meanwhile, so an agent can have dev.
+    const other = path.join(repo.state, 'dev');
+    git(repo.root, 'worktree', 'add', '-q', other, 'dev');
+    write(other, 'notes.txt', EDIT);
+    git(other, 'commit', '-qam', 'Agent');
+    git(repo.root, 'worktree', 'remove', other);
+    releaseHook(repo);
+    const { warning = '' } = (await running) as { warning?: string };
+    expect(warning).toContain('could not be put back; they are saved in the stash');
+    expect(git(repo.root, 'show', 'stash@{0}:notes.txt')).toBe('staged, then edited');
+    expect(read(path.join(repo.root, 'notes.txt'))).toBe(EDIT);
+    expect(git(repo.root, 'status', '--porcelain')).toBe(' M KANBAN.md\n?? scratch.txt');
+  });
+
+  it('says so when git has put edits on the stash list without a word', async () => {
+    const repo = createRepo(base, 'rebase');
+    write(repo.worktree, 'notes.txt', 'notes of the agent\n');
+    hangingHook(repo, 'pre-merge-commit', { in: repo.worktree });
+    const running = mergeBase(repo);
+    await hookRuns(repo);
+    write(repo.worktree, 'plan.txt', EDIT);
+    releaseHook(repo);
+    expect(await running).toBe(
+      `Your uncommitted changes in ${repo.worktree} could not be put back; they are saved in the stash “autostash”.`,
+    );
+    expect(git(repo.root, 'show', 'stash@{0}:notes.txt')).toBe('notes of the agent');
+    expect(read(path.join(repo.worktree, 'plan.txt'))).toBe(EDIT);
+  });
+
+  it('leaves what git has put on the stash list for another worktree', async () => {
+    const repo = createRepo(base, 'rebase');
+    const status = () => git(repo.worktree, 'status', '--porcelain');
+    const before = status();
+    hangingHook(repo, 'pre-merge-commit', { in: repo.worktree });
+    const running = mergeBase(repo);
+    await hookRuns(repo);
+    const theirs = git(repo.root, 'stash', 'create');
+    git(repo.root, 'stash', 'store', '-m', 'autostash', theirs);
+    releaseHook(repo);
+    expect(await running).toBeUndefined();
+    expect(status()).toBe(before);
+    expect(git(repo.root, 'rev-parse', 'stash@{0}')).toBe(theirs);
+  });
 });
 
 it('returns to the branch, not to a tag with its name', async () => {

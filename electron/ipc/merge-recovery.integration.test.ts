@@ -8,6 +8,7 @@ import { buildSync } from 'esbuild';
 import fs from 'fs';
 import path from 'path';
 import { operationSetting } from './git-exec.js';
+import { rebaseTask } from './git.js';
 import { recoverMerges } from './merge-checkout.js';
 import { newMerge, noteMerge } from './merge-journal.js';
 import { noteProgress } from './merge-undo.js';
@@ -599,6 +600,23 @@ describeOnPosix.concurrent('someone went on working before the next start', () =
     expect(read(path.join(repo.worktree, 'plan.txt'))).toBe('edited by the agent\n');
   });
 
+  it('does not put edits to the base on the branch they switched to', async () => {
+    const repo = createRepo(base, 'merge commit');
+    git(repo.root, 'reset', '-q', '--hard');
+    git(repo.root, 'checkout', '-q', 'main');
+    write(repo.root, 'notes.txt', 'edited on main\n');
+    hangingHook(repo, 'pre-merge-commit', { in: repo.root });
+    await crashWithGit(repo, 'merge');
+    removeHook(repo, 'pre-merge-commit');
+    git(repo.root, 'reset', '-q', '--hard');
+    git(repo.root, 'checkout', '-q', 'dev');
+    expect((await restart(repo))[0]).toContain(
+      'could not be put back; they are saved in the stash',
+    );
+    expect(git(repo.root, 'status', '--porcelain')).toBe('?? scratch.txt');
+    expect(git(repo.root, 'show', 'stash@{0}:notes.txt')).toBe('edited on main');
+  });
+
   it.each<[Action, string, string]>([
     ['rebase', 'reset -q', unfinished('it')],
     [
@@ -657,6 +675,24 @@ describeOnPosix.concurrent('someone went on working before the next start', () =
     expect(expectPutBack(repo, action, before)).toBe(false);
   });
 
+  it('waits for a worktree on a drive that is not connected', async () => {
+    const repo = createRepo(base, 'rebase');
+    const drive = path.join(repo.state, 'drive');
+    fs.mkdirSync(drive);
+    git(repo.root, 'worktree', 'move', repo.worktree, path.join(drive, 'a'));
+    const moved = { ...repo, worktree: path.join(drive, 'a') };
+    const before = snapshot(moved);
+    hangingHook(moved, 'post-checkout', { in: moved.worktree });
+    await crashWithGit(moved, 'rebase');
+    removeHook(moved, 'post-checkout');
+    fs.renameSync(drive, `${drive}-away`);
+    expect((await run(moved, 'recover').ended).result).toEqual([]);
+    expect(fs.existsSync(journal(moved))).toBe(true);
+    fs.renameSync(`${drive}-away`, drive);
+    expect(await restart(moved)).toEqual([report(moved, 'rebase', false)]);
+    expect(expectPutBack(moved, 'rebase', before)).toBe(false);
+  });
+
   it('forgets an update whose worktree they have removed', async () => {
     const repo = createRepo(base, 'rebase');
     hangingHook(repo, 'post-checkout', { in: repo.worktree });
@@ -713,5 +749,39 @@ it.skipIf(process.platform === 'win32')(
     expect(await recovering).toEqual([`“${BRANCH}” was not merged into main.`]);
     await editing;
     expect(edit).toHaveBeenCalledOnce();
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'keeps edits out of the main checkout while an update puts an earlier merge back there',
+  async () => {
+    const repo = createRepo(base, 'rebase');
+    const before = snapshot(repo);
+    const merge = newMerge({
+      kind: 'merge',
+      root: repo.root,
+      repo: path.join(repo.root, '.git'),
+      branch: BRANCH,
+      base: 'main',
+    });
+    await noteProgress(merge, 'rebase', repo.worktree, 'main', { prepares: true });
+    git(repo.root, 'stash', 'push', '-q', '-m', 'set aside');
+    noteMerge(merge, { returnTo: ['dev'], stash: 'set aside' });
+    hangingFilter(repo, 'notes.txt', repo.root);
+
+    const updating = rebaseTask(repo.worktree, 'main');
+    const pid = await hookRuns(repo);
+    const edit = vi.fn();
+    const editing = withCheckoutLock(repo.root, edit);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(edit).not.toHaveBeenCalled();
+    process.kill(pid);
+    expect(await updating).toBe(
+      `“${BRANCH}” was not merged into main. ` +
+        `Your branch and uncommitted changes in ${repo.root} are back in place.`,
+    );
+    await editing;
+    expect(edit).toHaveBeenCalledOnce();
+    expect(snapshot(repo).rest).toEqual(before.rest);
   },
 );
