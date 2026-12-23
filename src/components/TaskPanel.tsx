@@ -1608,7 +1608,7 @@ function TaskPanelBody(props: TaskPanelProps) {
       </Show>
       <EditProjectDialog
         project={editingProject()}
-        focusChecks={editingChecks()}
+        openOn={editingChecks() ? 'verification' : undefined}
         onClose={() => {
           setEditingProjectId(null);
           setEditingChecks(false);

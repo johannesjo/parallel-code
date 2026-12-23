@@ -17,6 +17,10 @@ import {
 import { taskProjectFilter } from '../store/task-project-filter';
 import type { Project, SettingsTab, Task } from '../store/types';
 import { openTask } from './board/task-state';
+import {
+  closeProjectChatSettings,
+  projectChatSettingsOpen,
+} from '../store/project-chat-settings-dialog';
 import { openBeside } from './board/TaskStatus';
 import type { MenuAction, MoreMenuItem } from './chat/MoreMenu';
 import { CloudHandoffDialog } from './CloudHandoffDialog';
@@ -203,8 +207,8 @@ export function paletteEntries(task: Task | undefined): SwitcherItem[] {
 }
 
 /**
- * The dialogs of palette entries. Hosted by the app: the rows and the sidebar
- * that host them for their menus need not be on screen.
+ * The dialogs of palette entries, and Project chat's settings. Hosted by the app: the rows,
+ * the sidebar and the menus that open them need not stay on screen.
  */
 export function PaletteDialogs() {
   return (
@@ -220,6 +224,11 @@ export function PaletteDialogs() {
         )}
       </Show>
       <EditProjectDialog project={editingProject()} onClose={() => setEditingProject(null)} />
+      <EditProjectDialog
+        project={store.projects.find((p) => p.id === projectChatSettingsOpen()) ?? null}
+        openOn="chat"
+        onClose={closeProjectChatSettings}
+      />
       <RemoveProjectConfirm projectId={removingId()} onDone={() => setRemovingId(null)} />
       <ConnectPhoneModal open={connectingPhone()} onClose={() => setConnectingPhone(false)} />
     </>

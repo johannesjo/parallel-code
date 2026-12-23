@@ -123,9 +123,12 @@ the project page starts its CLI but sends nothing.
   card at the prompt box to accept, change or dismiss; an agent without the
   app's tools puts its proposals in the reply. Its tasks always wait as cards,
   whatever you ticked, until the next message to Project chat.
-- **Project brief** in the same menu opens the project's goals, standing
-  instructions and open decisions. Edit them in **Memory**. **Models and
-  reasoning…** sets the chat and strategist models for the next session.
+- **Project chat settings…** in the same menu opens the **Project chat** tab of
+  the project's settings: what Project chat may do without asking you, whether
+  it keeps running and sends itself task reports, and its chat and strategist
+  models. Changes there apply at once; the models from its next session.
+- The project's goals, standing instructions and open decisions are on the
+  project page's **Context** tab. Edit them in **Memory**.
 - What the project's agents suggest to remember appears at the prompt box,
   each with its full text and what it would replace. **Save** adds it to the
   project memory, **Edit** opens it in **Memory** to change first, and
@@ -266,11 +269,11 @@ message, typed here or on a paired phone, runs in the background, in a worktree
 from the main branch, and Project chat follows it. Ask for ideas or proposals to
 see the tasks first.
 
-**Confirm tasks you didn't ask for**, in the chat's **⋯** menu, is ticked by
+**Start tasks you didn't ask for**, in Project chat's settings, is off by
 default: a task Project chat creates after a task report or a scheduled prompt
 waits as a card above its prompt box instead, and Project chat is told that it
-waits for you. Untick it to let those start on their own too. A task in another
-project waits even if you asked for it; with the setting unticked, a dialog asks
+waits for you. Tick it to let those start on their own too. A task in another
+project waits even if you asked for it; with the setting ticked, a dialog asks
 you instead.
 
 Each card shows the task's name, the opening of its prompt and, on request, the
@@ -289,7 +292,7 @@ still starts, unlinked, and a notice says so.
 
 Project chat hears which ones you started or dismissed, and its task list shows
 the cards still waiting. A task that already waits never gets a second card, even
-after you turn the tick off. At most eight cards wait at a time.
+after you tick the setting. At most eight cards wait at a time.
 
 ### Tasks in line
 
@@ -337,7 +340,7 @@ among them, in the order you sent them.
 ### Asking for a model
 
 A task Project chat starts runs with the model its agent is set up with, not
-with the one **Models and reasoning…** sets for the chat itself. To use another,
+with the one Project chat's settings give the chat itself. To use another,
 say so in the chat, as in "do this one with a smaller model", or name the model
 and reasoning level:
 
@@ -429,7 +432,7 @@ then is left out.
   says when it goes, and offers to send, edit or drop it. Click an underlined
   report to open its task without sending or discarding the batch.
   Reports stay readable after a task closes or you take it back.
-- **Send task reports automatically**, in the chat's **⋯** menu, is ticked by
+- **Send task reports automatically**, in Project chat's settings, is ticked by
   default: batches go to Project chat on their own. Routine reports, such as a
   finished turn without a question, wait in the tray until a report that needs a
   decision goes (a question, finished work, an error, an exit, a Finish request
@@ -482,7 +485,7 @@ task has moved past. The app reads the reply from chat mode or from the agent's
 lifecycle hooks, as Claude Code reports it; a terminal agent without them is
 reported without its question.
 
-**Answer routine questions from tasks**, in the chat's **⋯** menu, is off by
+**Answer routine questions from tasks**, in Project chat's settings, is off by
 default: Project chat puts the question to you and does not answer it itself.
 With it ticked, Project chat may answer it with a message to the task, when the
 task's assignment, its card on the plan or the project memory settles the
@@ -508,8 +511,8 @@ when the session may write to its folder and uses OpenAI's own service: a second
 model reads each request and allows or refuses it. Your Codex settings can say
 otherwise in both cases.
 
-**Let Codex work unattended**, in the chat's **⋯** menu while Project chat runs
-on Codex, is off by default. Ticked, the review answers instead of you from
+**Let Codex work unattended**, in Project chat's settings while it runs on Codex,
+is off by default. Ticked, the review answers instead of you from
 version 0.124 on. The sandbox itself stays as it is.
 
 - It covers Project chat from your next message, or in its terminal view from
@@ -536,8 +539,8 @@ version 0.124 on. The sandbox itself stays as it is.
 When a task Project chat created opens a pull request, **Babysit** (the eye
 button beside a pull request) turns on by itself. Until the merge it sends the
 task's agent what the pull request needs: failing checks, merge conflicts and
-review feedback. Untick **Babysit its pull requests**, in the chat's **⋯**
-menu, to turn this off for the project. **Babysit new pull requests
+review feedback. Untick **Babysit its pull requests**, in Project
+chat's settings, to turn this off for the project. **Babysit new pull requests
 automatically** (Settings → Tasks, off by default) does the same for all other
 tasks and doesn't change this choice.
 
@@ -605,7 +608,7 @@ Babysit posts nothing on GitHub, resolves no threads and never merges.
 
 ### Keeping Project chat running
 
-**Keep Project chat running**, in the chat's **⋯** menu, is ticked by default.
+**Keep Project chat running**, in Project chat's settings, is ticked by default.
 It applies once Project chat has been opened in the project, so the app does
 not start a session for every project at launch. From then on, the project's
 Project chat starts with the app and stays mounted off screen while Plan does

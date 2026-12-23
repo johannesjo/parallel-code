@@ -16,13 +16,7 @@
 
 .project-chat-models {
   display: grid;
-  gap: 12px;
-  padding: 20px;
-}
-.project-chat-models > span {
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--fg-muted);
+  gap: 8px;
 }
 .project-chat-models > button {
   display: flex;

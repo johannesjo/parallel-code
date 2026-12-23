@@ -630,80 +630,18 @@ describe('KanbanPage', () => {
     );
   });
 
-  it('turns automatic task reports on and off from that menu', async () => {
-    await mount();
-    const tick = async () => {
-      button('Project chat menu').click();
-      await settle();
-      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
-        (el) =>
-          el.querySelector('.chat-menu-label')?.textContent === 'Send task reports automatically',
-      );
-      if (!item) throw new Error('No automatic reports item');
-      return item;
-    };
-    const on = await tick();
-    expect(on.getAttribute('aria-checked')).toBe('true');
-    on.click();
-    await settle();
-    expect(store.projects[0]?.projectChat).toEqual({ autoSendReports: false });
-    const off = await tick();
-    expect(off.getAttribute('aria-checked')).toBe('false');
-    off.click();
-    await settle();
-    expect((store.projects[0] as { projectChat?: unknown }).projectChat).toBeUndefined();
-  });
-
-  it('keeps Project chat running from that menu', async () => {
+  it('keeps that menu to what you do with Project chat, and its settings', async () => {
     await mount();
     button('Project chat menu').click();
     await settle();
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
-      (el) => el.querySelector('.chat-menu-label')?.textContent === 'Keep Project chat running',
-    );
-    if (!item) throw new Error('No keep running item');
-    expect(item.getAttribute('aria-checked')).toBe('true');
-    item.click();
-    await settle();
-    expect(store.projects[0]?.projectChat).toEqual({ keepRunning: false });
-  });
-
-  async function clickConfirmTasks(checked: 'true' | 'false') {
-    button('Project chat menu').click();
-    await settle();
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
-      (el) =>
-        el.querySelector('.chat-menu-label')?.textContent === 'Confirm tasks you didn’t ask for',
-    );
-    if (!item) throw new Error('No confirm tasks item');
-    expect(item.getAttribute('aria-checked')).toBe(checked);
-    item.click();
-    await settle();
-  }
-
-  it('stops confirming Project chat’s tasks, on by default, only once the main process does', async () => {
-    await mount();
-    vi.mocked(invoke).mockRejectedValueOnce(new Error('Main process unavailable'));
-    await clickConfirmTasks('true');
-    expect(store.projects[0]).not.toHaveProperty('projectChat.confirmTasks');
-    expect(showNotification).toHaveBeenCalledWith(
-      'Could not change confirming tasks: Main process unavailable',
-      { tone: 'error' },
-    );
-
-    await clickConfirmTasks('true');
-    expect(invoke).toHaveBeenLastCalledWith('delegation_request', {
-      action: 'projectPolicy',
-      policy: expect.objectContaining({ projectId: store.projects[0]?.id, confirmTasks: false }),
-    });
-    expect(store.projects[0]).toMatchObject({ projectChat: { confirmTasks: false } });
-
-    await clickConfirmTasks('false');
-    expect(invoke).toHaveBeenLastCalledWith('delegation_request', {
-      action: 'projectPolicy',
-      policy: expect.objectContaining({ confirmTasks: true }),
-    });
-    expect(store.projects[0]).not.toHaveProperty('projectChat.confirmTasks');
+    expect(
+      [...document.querySelectorAll('.chat-menu [role^="menuitem"]')].map((el) => el.textContent),
+    ).toEqual([
+      'Plan a goal…',
+      'Set up this project',
+      'Fresh Project chat…',
+      'Project chat settings…',
+    ]);
   });
 
   async function freshProjectChat() {
