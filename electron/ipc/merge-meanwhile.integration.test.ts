@@ -171,6 +171,132 @@ describe.skipIf(process.platform === 'win32').concurrent('someone edits files me
     expect(snapshot(repo)).toEqual(before);
   });
 
+  it.each<[string, (repo: TestRepo) => Promise<unknown>]>([
+    ['an update', rebaseOnBase],
+    ['a merge', merge],
+  ])('saves edits that an agent took from a stash during %s', async (_what, start) => {
+    const repo = createRepo(base, 'rebase');
+    const { worktree } = repo;
+    const before = snapshot(repo);
+    hangingHook(repo, 'prepare-commit-msg', { in: worktree });
+    const { message } = (await cancelWhileHanging(repo, start(repo), () => {
+      // The commit adds this file, so git stages it again when it takes it from the stash.
+      write(worktree, 'feature.txt', EDIT);
+      git(worktree, 'stash', 'push', '-q');
+      git(worktree, 'stash', 'pop', '-q');
+    })) as Error;
+    expect(git(worktree, 'stash', 'list', '--format=%gs')).toContain(
+      savedIn(message, 'feature.txt', worktree) ?? 'no word of it',
+    );
+    expect(`${git(worktree, 'show', 'stash@{0}:feature.txt')}\n`).toBe(EDIT);
+    git(worktree, 'stash', 'drop', '-q');
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it.each<[string, (repo: TestRepo) => Promise<unknown>, 'root' | 'worktree']>([
+    ['merging', merge, 'root'],
+    ['squashing', squash, 'root'],
+    ['merging the base in', mergeBase, 'worktree'],
+    ['rebasing', rebaseOnBase, 'worktree'],
+  ])('saves edits to a file that is in conflict by then: %s', async (_when, start, where) => {
+    const repo = createRepo(base, 'conflict');
+    const before = snapshot(repo);
+    const dir = repo[where];
+    const file = path.join(dir, 'README.md');
+    // Git writes the files by name, and this one after that in conflict.
+    hangingFilter(
+      repo,
+      where === 'root' || start === rebaseOnBase ? 'feature.txt' : 'base.txt',
+      dir,
+    );
+    const outcome = start(repo).catch((err: unknown) => err);
+    await hookRuns(repo);
+    const conflict = read(file) ?? '';
+    expect(conflict).toContain('<<<<<<<');
+    fs.appendFileSync(file, EDIT);
+    releaseHook(repo);
+    const { message } = (await outcome) as Error;
+    expect(message).toContain('stopped on conflicts in README.md');
+    expect(savedIn(message, 'README.md', dir)).toBeDefined();
+    expect(`${git(dir, 'show', 'stash@{0}:README.md')}\n`).toBe(conflict + EDIT);
+    git(dir, 'stash', 'drop', '-q');
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it('keeps edits from while a rebase is undone', async () => {
+    const repo = createRepo(base, 'conflict');
+    const { worktree } = repo;
+    // As it checks out the base, as it stops on the conflict, and as the app takes that back.
+    hangingFilter(repo, 'README.md', worktree, 3);
+    const outcome = rebaseOnBase(repo).catch((err: unknown) => err);
+    await hookRuns(repo);
+    write(worktree, 'notes.txt', EDIT);
+    releaseHook(repo);
+    const { message } = (await outcome) as Error;
+    expect(message).toContain('stopped on conflicts in README.md');
+    expect(message).not.toContain('meanwhile');
+    expect(read(path.join(worktree, 'notes.txt'))).toBe(EDIT);
+    expect(git(worktree, 'stash', 'list')).toBe('');
+  });
+
+  /** Puts a folder in place of a file, with `inside.txt` in it. */
+  const putFolder = (folder: string) => {
+    fs.rmSync(folder);
+    fs.mkdirSync(folder);
+    write(folder, 'inside.txt', EDIT);
+  };
+
+  it('leaves a folder in place of a file whose edits are set aside', async () => {
+    const repo = createRepo(base);
+    const folder = path.join(repo.root, 'notes.txt');
+    hangingHook(repo, 'post-merge', { in: repo.root });
+    const running = merge(repo);
+    await hookRuns(repo);
+    putFolder(folder);
+    releaseHook(repo);
+    expect(await running).toMatchObject({
+      warning: expect.stringContaining('could not be put back; they are saved in the stash'),
+    });
+    expect(read(path.join(folder, 'inside.txt'))).toBe(EDIT);
+    expect(git(repo.root, 'show', 'stash@{0}:notes.txt')).toBe('staged, then edited');
+  });
+
+  it('saves a folder in place of a file that git wrote', async () => {
+    const repo = createRepo(base, 'merge commit');
+    const before = snapshot(repo);
+    hangingHook(repo, 'pre-merge-commit', { in: repo.root });
+    const { message } = (await cancelWhileHanging(repo, merge(repo), () =>
+      putFolder(path.join(repo.root, 'README.md')),
+    )) as Error;
+    removeHook(repo, 'pre-merge-commit');
+    expect(savedIn(message, 'README.md/inside.txt', repo.root)).toBeDefined();
+    expect(`${git(repo.root, 'show', 'stash@{0}:README.md/inside.txt')}\n`).toBe(EDIT);
+    git(repo.root, 'stash', 'drop', '-q');
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it('leaves a folder in place of a file while git still writes others', async () => {
+    const repo = createRepo(base, 'merge commit');
+    const before = snapshot(repo);
+    const folder = path.join(repo.root, 'README.md');
+    hangingFilter(repo, 'feature.txt', repo.root);
+    await cancelWhileHanging(repo, merge(repo), () => putFolder(folder));
+    expect(read(path.join(folder, 'inside.txt'))).toBe(EDIT);
+    fs.rmSync(folder, { recursive: true });
+    git(repo.root, 'checkout', '-q', 'HEAD', '--', 'README.md');
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it('puts a folder in place of a file back after a rebase', async () => {
+    const repo = createRepo(base, 'rebase');
+    const folder = path.join(repo.worktree, 'notes.txt');
+    hangingHook(repo, 'post-checkout', { in: repo.worktree });
+    const ended = await cancelWhileHanging(repo, rebaseOnBase(repo), () => putFolder(folder));
+    expect(ended).toEqual(new Error(UPDATE_CANCELLED));
+    expect(read(path.join(folder, 'inside.txt'))).toBe(EDIT);
+    expect(git(repo.worktree, 'stash', 'list')).toBe('');
+  });
+
   it('saves what a hook formatted before it refused', async () => {
     const repo = createRepo(base, 'rebase');
     const before = snapshot(repo);
@@ -223,25 +349,56 @@ describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanw
     expect(snapshot(repo)).toEqual(before);
   });
 
-  it('puts a file back to what is committed when edits to it conflict', async () => {
-    const repo = createRepo(base, 'merge commit');
-    git(repo.root, 'reset', '-q', '--', 'notes.txt');
-    hangingHook(repo, 'post-merge', { in: repo.root });
-    const running = merge(repo);
+  it.each<[string, (repo: TestRepo) => Promise<unknown>]>([
+    ['an update', rebaseOnBase],
+    ['a merge', merge],
+  ])('keeps a commit from before the rebase of %s left the branch', async (_what, start) => {
+    const repo = createRepo(base, 'rebase');
+    const { worktree } = repo;
+    const before = snapshot(repo);
+    hangingHook(repo, 'pre-rebase', { in: worktree });
+    const running = start(repo).catch((err: unknown) => err as Error);
     await hookRuns(repo);
-    // The main checkout is on main meanwhile, so an agent can have dev.
-    const other = path.join(repo.state, 'dev');
-    git(repo.root, 'worktree', 'add', '-q', other, 'dev');
-    write(other, 'notes.txt', EDIT);
-    git(other, 'commit', '-qam', 'Agent');
-    git(repo.root, 'worktree', 'remove', other);
+    write(worktree, 'new.txt', EDIT);
+    git(worktree, 'add', 'new.txt');
+    git(worktree, 'commit', '-qm', 'Agent');
     releaseHook(repo);
-    const { warning = '' } = (await running) as { warning?: string };
-    expect(warning).toContain('could not be put back; they are saved in the stash');
-    expect(git(repo.root, 'show', 'stash@{0}:notes.txt')).toBe('staged, then edited');
-    expect(read(path.join(repo.root, 'notes.txt'))).toBe(EDIT);
-    expect(git(repo.root, 'status', '--porcelain')).toBe(' M KANBAN.md\n?? scratch.txt');
+    const { message } = (await running) as Error;
+    const [, name = ''] = / are on the branch “(.+)”\.$/.exec(message) ?? [];
+    expect(message).toContain(`Commits made meanwhile in ${worktree} are on the branch “${name}”.`);
+    expect(git(repo.root, 'log', '-1', '--format=%s', name)).toBe('Agent');
+    expect(snapshot(repo)).toEqual(before);
   });
+
+  it.each([false, true])(
+    'puts a file back when edits to it conflict (rerere %s)',
+    async (learns) => {
+      const repo = createRepo(base, 'merge commit');
+      git(repo.root, 'config', 'rerere.enabled', String(learns));
+      git(repo.root, 'reset', '-q', '--', 'notes.txt');
+      hangingHook(repo, 'post-merge', { in: repo.root });
+      const running = merge(repo);
+      await hookRuns(repo);
+      // The main checkout is on main meanwhile, so an agent can have dev.
+      const other = path.join(repo.state, 'dev');
+      git(repo.root, 'worktree', 'add', '-q', other, 'dev');
+      write(other, 'notes.txt', EDIT);
+      git(other, 'commit', '-qam', 'Agent');
+      git(repo.root, 'worktree', 'remove', other);
+      releaseHook(repo);
+      const { warning = '' } = (await running) as { warning?: string };
+      expect(warning).toContain('could not be put back; they are saved in the stash');
+      expect(git(repo.root, 'show', 'stash@{0}:notes.txt')).toBe('staged, then edited');
+      expect(read(path.join(repo.root, 'notes.txt'))).toBe(EDIT);
+      expect(git(repo.root, 'status', '--porcelain')).toBe(' M KANBAN.md\n?? scratch.txt');
+
+      // Git may take the next commit for how to resolve it, which would hide the edits.
+      removeHook(repo, 'post-merge');
+      git(repo.root, 'commit', '-q', '--allow-empty', '-m', 'go on');
+      expect(() => git(repo.root, 'stash', 'pop')).toThrow();
+      expect(read(path.join(repo.root, 'notes.txt'))).toContain('staged, then edited');
+    },
+  );
 
   it('says so when git has put edits on the stash list without a word', async () => {
     const repo = createRepo(base, 'rebase');
@@ -258,15 +415,76 @@ describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanw
     expect(read(path.join(repo.worktree, 'plan.txt'))).toBe(EDIT);
   });
 
-  it('leaves what git has put on the stash list for another worktree', async () => {
+  it.each<[string, (repo: TestRepo) => Promise<unknown>, string]>([
+    ['a rebase', rebaseOnBase, 'post-commit'],
+    ['a merge', mergeBase, 'post-merge'],
+  ])('leaves no conflict in a file that an agent commits during %s', async (_how, start, hook) => {
+    const repo = createRepo(base, 'rebase');
+    const { worktree } = repo;
+    write(worktree, 'notes.txt', 'notes of the agent\n');
+    hangingHook(repo, hook, { in: worktree });
+    const running = start(repo);
+    await hookRuns(repo);
+    write(worktree, 'plan.txt', EDIT);
+    git(worktree, '-c', 'core.hooksPath=/dev/null', 'commit', '-qam', 'Agent');
+    releaseHook(repo);
+    expect(await running).toBe(
+      `Your uncommitted changes in ${worktree} could not be put back; they are saved in the stash “autostash”.`,
+    );
+    expect(read(path.join(worktree, 'plan.txt'))).toBe(EDIT);
+    expect(git(worktree, 'status', '--porcelain')).toBe('?? draft.txt');
+    expect(git(worktree, 'show', 'stash@{0}:plan.txt')).toBe('edited by the agent');
+    expect(git(worktree, 'show', 'stash@{0}:notes.txt')).toBe('notes of the agent');
+  });
+
+  it('keeps what an agent has staged when edits conflict with that', async () => {
+    const repo = createRepo(base, 'rebase');
+    const { worktree } = repo;
+    hangingHook(repo, 'post-merge', { in: worktree });
+    const running = mergeBase(repo);
+    await hookRuns(repo);
+    write(worktree, 'plan.txt', EDIT);
+    git(worktree, 'add', 'plan.txt');
+    releaseHook(repo);
+    expect(await running).toContain('they are saved in the stash “autostash”');
+    expect(read(path.join(worktree, 'plan.txt'))).toBe(EDIT);
+    expect(git(worktree, 'ls-files', '--unmerged')).toBe('');
+    expect(git(worktree, 'show', 'stash@{0}:plan.txt')).toBe('edited by the agent');
+  });
+
+  it('says so when an update fails and git has put edits on the stash list', async () => {
+    const repo = createRepo(base, 'rebase');
+    const { worktree } = repo;
+    hangingHook(repo, 'pre-rebase', { in: worktree });
+    const running = rebaseOnBase(repo).catch((err: unknown) => err as Error);
+    await hookRuns(repo);
+    // Git cannot switch to the base over this one, nor put its stash back over the other.
+    for (const file of ['base.txt', 'plan.txt']) write(worktree, file, EDIT);
+    releaseHook(repo);
+    const { message } = (await running) as Error;
+    expect(message).toMatch(/^Rebase failed: /);
+    expect(message).toContain('could not be put back; they are saved in the stash “autostash”.');
+    expect(git(worktree, 'show', 'stash@{0}:plan.txt')).toBe('edited by the agent');
+    for (const file of ['base.txt', 'plan.txt']) expect(read(path.join(worktree, file))).toBe(EDIT);
+  });
+
+  it.each([
+    ['the main checkout', undefined],
+    ['a task that began at the same commit', 'task/b'],
+  ])('leaves what git has put on the stash list for %s', async (_whose, branch) => {
     const repo = createRepo(base, 'rebase');
     const status = () => git(repo.worktree, 'status', '--porcelain');
     const before = status();
+    const other = branch ? path.join(repo.root, '.worktrees', branch) : repo.root;
+    if (branch) {
+      git(repo.root, 'worktree', 'add', '-q', '-b', branch, other, BRANCH);
+      write(other, 'plan.txt', 'edited by another agent\n');
+    }
     hangingHook(repo, 'pre-merge-commit', { in: repo.worktree });
     const running = mergeBase(repo);
     await hookRuns(repo);
-    const theirs = git(repo.root, 'stash', 'create');
-    git(repo.root, 'stash', 'store', '-m', 'autostash', theirs);
+    const theirs = git(other, 'stash', 'create', 'autostash');
+    git(other, 'stash', 'store', '-m', 'autostash', theirs);
     releaseHook(repo);
     expect(await running).toBeUndefined();
     expect(status()).toBe(before);

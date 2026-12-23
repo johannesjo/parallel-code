@@ -8,7 +8,13 @@ import path from 'path';
 import { warn as logWarn } from '../log.js';
 import { fileList } from '../shared/file-list.js';
 import { exec, gitErrorText, MAX_BUFFER } from './git-exec.js';
-import { hasChangesOf, mergeCommits, resolveCommit } from './git-merge-tree.js';
+import {
+  hasChangesOf,
+  mergeCommits,
+  type MergeTreeResult,
+  NEEDS_NEWER_GIT,
+  resolveCommit,
+} from './git-merge-tree.js';
 import {
   abortRebase,
   autostashOf,
@@ -17,13 +23,14 @@ import {
   endOperation,
   filesIn,
   filesUnlike,
+  filesWrittenFrom,
   gitDirFile,
   gitDirFiles,
   hasOwnCommits,
   headRef,
   isRebasing,
   isStaged,
-  keepHead,
+  keepCommit,
   pseudoRef,
   REBASE_DIR,
   restoreFiles,
@@ -31,7 +38,7 @@ import {
   unstash,
 } from './git-undo.js';
 import { type GitProgress, noteMerge, type UnfinishedMerge } from './merge-journal.js';
-import { isAncestor } from './sandboxed-git-ops.js';
+import { isAncestor, replayOnto } from './sandboxed-git-ops.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
 /** For merges in memory, as the user waits for them: without one, more is saved than has to be. */
@@ -115,31 +122,33 @@ async function hasSquash(
 }
 
 /** Whether what git left in the checkout is of what was noted. Someone may have begun something else there. */
-async function isLeftOf({ kind, cwd, ref, other }: GitProgress): Promise<boolean> {
+async function isLeftOf({ kind, cwd, ref, head, other }: GitProgress): Promise<boolean> {
   if (kind === 'rebase' && !sandboxedWorktreeOf(cwd)) {
     const onto = await gitDirFile(cwd, `${REBASE_DIR}/onto`);
     return onto === other || (!onto && (await gitDirFiles(cwd, [REBASE_DIR])).length > 0);
   }
   const merging = await gitDirFile(cwd, 'MERGE_HEAD');
-  return (await headRef(cwd)) === ref && (!merging || merging === other);
+  if (merging && merging !== other) return false;
+  // It is also of that on a branch that someone has made of the same commit.
+  return (await headRef(cwd)) === ref || (await resolveCommit(cwd, 'HEAD')) === head;
 }
 
-/** The files git makes of the checkout, conflicts included, as a tree. */
-async function treeToWrite(
+/** Merges in memory what git merges in the checkout. */
+async function mergeAgain(
   { kind, branch, base }: UnfinishedMerge,
   progress: GitProgress,
-): Promise<string | undefined> {
+): Promise<MergeTreeResult> {
   const { cwd, head, other } = progress;
   // A rebase starts from the base's files.
-  if (progress.kind === 'rebase' && !sandboxedWorktreeOf(cwd)) return other;
+  if (progress.kind === 'rebase' && !sandboxedWorktreeOf(cwd))
+    return { kind: 'clean', tree: other };
   const name = kind === 'merge' ? branch : base;
   // Git marks conflicts with the names it was given.
   const named = !sandboxedWorktreeOf(cwd) && (await resolveCommit(cwd, name)) === other;
-  const merged = await mergeCommits(cwd, head, other, {
+  return mergeCommits(cwd, head, other, {
     ...(named && { names: ['HEAD', name] as const }),
     ...LIMIT,
   });
-  return merged.kind === 'unknown' ? undefined : merged.tree;
 }
 
 /** The commit that a rebase is replaying. */
@@ -148,17 +157,17 @@ async function commitToReplay(cwd: string): Promise<string | undefined> {
   return /^(?:pick|fixup|squash) (?:-[cC] )?([0-9a-f]{40,})\b/.exec(last)?.[1];
 }
 
-/** The files git makes of the checkout for that commit, as a tree. */
-async function treeToReplay(cwd: string, picked: string): Promise<string | undefined> {
-  const head = await resolveCommit(cwd, 'HEAD');
-  if (!head) return undefined;
-  const merged = await mergeCommits(cwd, head, picked, { base: `${picked}^`, ...LIMIT });
-  return merged.kind === 'unknown' ? undefined : merged.tree;
+/** Replays that commit in memory, as git does in the checkout. */
+function replayAgain(cwd: string, picked: string): Promise<MergeTreeResult> {
+  return replayOnto(cwd, { id: picked, parent: `${picked}^` }, 'HEAD^{tree}', LIMIT).catch(
+    // The first commit of all has no parent, for example.
+    (err: unknown) => ({ kind: 'unknown', reason: gitErrorText(err) }),
+  );
 }
 
 /**
- * The files that git has written, conflicts included, as a tree: since 2.34 it notes that. The
- * note may be older, and its tree gone, so it counts if what is staged is all in it.
+ * What git notes to have written last, as a tree, which it does since 2.34. The note may be older,
+ * and its tree gone, so it counts if what is staged is all in it.
  */
 async function treeNoted(cwd: string, all: readonly ChangedFile[]): Promise<string | undefined> {
   const tree = await pseudoRef(cwd, 'AUTO_MERGE');
@@ -167,6 +176,24 @@ async function treeNoted(cwd: string, all: readonly ChangedFile[]): Promise<stri
   const unlike = await filesIn(cwd, ['--cached', tree]).catch(() => undefined);
   const isIn = ({ unmerged, file }: ChangedFile) => unmerged || !unlike?.includes(file);
   return unlike && staged.every(isIn) ? tree : undefined;
+}
+
+/**
+ * The files that git has written, conflicts included, as a tree. Its note is only sure to be of
+ * them in a conflict. Otherwise that may be of someone's edits: git also notes what it takes from a
+ * stash, for them or where it has refused to merge. Before 2.38, when it could not merge in memory
+ * either, it did not do that yet.
+ */
+async function treeWritten(
+  cwd: string,
+  all: readonly ChangedFile[],
+  again: () => Promise<MergeTreeResult>,
+): Promise<string | undefined> {
+  const noted = await treeNoted(cwd, all);
+  if (noted && all.some(({ unmerged }) => unmerged)) return noted;
+  const merged = await again();
+  if (merged.kind !== 'unknown') return merged.tree;
+  return merged.reason === NEEDS_NEWER_GIT ? noted : undefined;
 }
 
 /** How git ended, unless someone stopped it. */
@@ -194,6 +221,29 @@ function hasConflictMarkers(file: string): boolean {
 const isJustWritten = (cwd: string, { file, unmerged, state }: ChangedFile) =>
   unmerged ? hasConflictMarkers(path.join(cwd, file)) : state[1] === '.';
 
+/** What a file may be like without being someone's work. */
+interface Known {
+  /** What git has made of both sides, as `treeWritten` has it. */
+  tree: string | undefined;
+  /** Other commits and trees that have a version of it. */
+  versions: readonly (string | undefined)[];
+}
+
+/** Those of the changed files that are someone's work. */
+async function editedFiles(
+  cwd: string,
+  changed: readonly ChangedFile[],
+  { tree, versions }: Known,
+): Promise<string[]> {
+  const names = changed.map(({ file }) => file);
+  const unlike = await filesUnlike(cwd, [...versions, tree], names);
+  if (!tree) return unlike;
+  const inConflict = new Set(changed.filter((c) => c.unmerged).map(({ file }) => file));
+  const unsure = unlike.filter((file) => inConflict.has(file));
+  const written = new Set(await filesWrittenFrom(cwd, tree, unsure));
+  return unlike.filter((file) => !written.has(file));
+}
+
 /** Saves someone's edits to `files` in a stash. */
 async function saveEdits(
   { branch, startedAt }: UnfinishedMerge,
@@ -215,26 +265,23 @@ async function takeOut(
 ): Promise<void> {
   const { kind, cwd, ref, head, other, autostash } = progress;
   const all = await changedFiles(cwd);
-  const noted = await treeNoted(cwd, all);
-  // Without a conflict, the note may be of edits that git put back when it refused.
-  const isCertain = noted && all.some(({ unmerged }) => unmerged);
-  const tree = isCertain ? noted : ((await treeToWrite(merge, progress)) ?? noted);
+  const tree = await treeWritten(cwd, all, () => mergeAgain(merge, progress));
   const differ = new Set(await filesIn(cwd, tree ? [head, tree] : [`${head}...${other}`]));
   const changed = all.filter((c) => c.unmerged || differ.has(c.file));
-  const edited = await filesUnlike(
+  const edited = await editedFiles(
     cwd,
-    [head, other, tree, autostash],
-    changed
-      .filter((c) => !c.submodule && !(conflicted && !tree && isJustWritten(cwd, c)))
-      .map(({ file }) => file),
+    changed.filter((c) => !c.submodule && !(conflicted && !tree && isJustWritten(cwd, c))),
+    { tree, versions: [head, other, autostash] },
   );
   // The index comes last. Until then git may not have come to a file, so the edits stay in it.
   const isWritten = changed.some(({ state }) => isStaged(state));
   if (edited.length > 0 && isWritten) add((await saveEdits(merge, progress, edited)).note);
   const theirs = new Set(isWritten ? [] : edited);
+  // Edits may also be to what is in a folder that has taken the place of a file.
+  const written = [...changed.map(({ file }) => file), ...edited];
   await restoreFiles(
     cwd,
-    changed.map(({ file }) => file).filter((file) => !theirs.has(file)),
+    written.filter((file) => !theirs.has(file)),
   );
   add(await endOperation(cwd, kind, ref));
 }
@@ -251,21 +298,22 @@ async function takeBack(
   add: (note: string | undefined) => void,
   { crashed, conflicted }: Ended,
 ): Promise<void> {
-  const { cwd, head, other, autostash } = progress;
+  const { cwd, ref, head, other, autostash } = progress;
   const all = await changedFiles(cwd);
   const picked = await commitToReplay(cwd);
-  const tree = (await treeNoted(cwd, all)) ?? (picked && (await treeToReplay(cwd, picked)));
+  const tree = picked && (await treeWritten(cwd, all, () => replayAgain(cwd, picked)));
   const range = tree ? ['HEAD', tree] : picked && [`${picked}^`, picked];
   // The first commit of all has none before it.
   const replayed = range ? await filesIn(cwd, range).catch(() => []) : [];
   const written = new Set([...(await filesIn(cwd, [other, head])), ...replayed]);
-  const changed = all.filter(
-    ({ state, file, submodule }) => !submodule && (state !== '??' || written.has(file)),
-  );
-  const edited = await filesUnlike(
-    cwd,
-    ['HEAD', head, other, tree, autostash],
-    changed.filter((c) => !(conflicted && !tree && isJustWritten(cwd, c))).map(({ file }) => file),
+  const editedAmong = (changed: readonly ChangedFile[]) =>
+    editedFiles(
+      cwd,
+      changed.filter((c) => !c.submodule && (c.state !== '??' || written.has(c.file))),
+      { tree, versions: ['HEAD', head, other, picked, autostash] },
+    );
+  const edited = await editedAmong(
+    all.filter((c) => !(conflicted && !tree && isJustWritten(cwd, c))),
   );
   const committed = await hasOwnCommits(cwd);
   if (crashed && (edited.length > 0 || committed))
@@ -274,17 +322,25 @@ async function takeBack(
         'There, `git rebase --continue` goes on with it, and `git rebase --abort` undoes it' +
         `${committed ? ', along with the commits made since' : ''}.`,
     );
-  if (committed) {
-    const name = `unfinished-rebase-${merge.startedAt.replace(/\D/g, '')}`;
-    await keepHead(cwd, name);
+  const keep = async (commit: string, prefix: string) => {
+    const name = `${prefix}-rebase-${merge.startedAt.replace(/\D/g, '')}`;
+    await keepCommit(cwd, commit, name);
     add(`Commits made meanwhile in ${cwd} are on the branch “${name}”.`);
-  }
+  };
+  // Someone may also have committed when git had begun but was still on the branch, which goes
+  // back to where it was before that.
+  const returnsTo = (await gitDirFile(cwd, `${REBASE_DIR}/orig-head`)) ?? head;
+  const last = ref === 'HEAD' ? null : await resolveCommit(cwd, ref);
+  if (last && last !== returnsTo) await keep(last, 'before');
+  if (committed) await keep('HEAD', 'unfinished');
   const save = async (files: string[]) =>
     files.length > 0 ? saveEdits(merge, progress, files) : undefined;
   add((await save(edited.filter((file) => written.has(file))))?.note);
-  const others = await save(edited.filter((file) => !written.has(file)));
   // Git does not abort over a file that it wrote but does not know of yet.
   await restoreFiles(cwd, [...written]);
+  // All that is left is someone's. A filter may have taken its time by now, so it is looked for
+  // last thing.
+  const others = await save(await editedAmong(await changedFiles(cwd)));
   try {
     add(await abortRebase(cwd));
   } finally {

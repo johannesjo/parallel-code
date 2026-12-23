@@ -327,6 +327,28 @@ describeOnPosix('a conflict', () => {
     expect(snapshot(repo)).toEqual(before);
   });
 
+  it.each(actions)('leaves nothing of a file stored in another form: %s', async (_, start) => {
+    const repo = createRepo(base, 'rebase');
+    const { root, worktree, state } = repo;
+    // As Git LFS has it, which stores one with conflict markers as yet another file.
+    git(root, 'config', 'filter.capitals.clean', 'tr a-z A-Z');
+    git(root, 'config', 'filter.capitals.smudge', 'tr A-Z a-z');
+    fs.appendFileSync(path.join(root, '.git', 'info', 'attributes'), 'art.txt filter=capitals\n');
+    const onBase = path.join(state, 'base');
+    git(root, 'worktree', 'add', '-q', onBase, 'main');
+    for (const dir of [onBase, worktree]) {
+      write(dir, 'art.txt', dir === onBase ? 'art of the base\n' : 'art of the task\n');
+      git(dir, 'add', 'art.txt');
+      git(dir, 'commit', '-qm', 'art');
+    }
+    git(root, 'worktree', 'remove', onBase);
+    const before = snapshot(repo);
+    const { message } = (await start(repo).catch((err: unknown) => err)) as Error;
+    expect(message).toContain('stopped on conflicts in art.txt');
+    expect(message).not.toContain('meanwhile');
+    expect(snapshot(repo)).toEqual(before);
+  });
+
   it.each([
     ['the Git that is installed', () => undefined],
     ['one that is too old to tell', useOldGit],

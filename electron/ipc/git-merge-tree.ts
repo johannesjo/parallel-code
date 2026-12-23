@@ -13,6 +13,8 @@ const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 /** Untranslated messages; nothing else in the output is parsed as text. */
 const gitEnv = () => ({ ...process.env, LC_ALL: 'C' });
 const MAX_OUTPUT = 16 * 1024 * 1024;
+/** Why a merge is "unknown" where git cannot merge in memory at all. */
+export const NEEDS_NEWER_GIT = 'this needs Git 2.38 or later';
 
 /**
  * Parses `merge-tree --write-tree --name-only -z` output: the tree's id, then
@@ -35,7 +37,7 @@ function failureReason(err: unknown): string {
   const { code, stderr } = err as { code?: unknown; stderr?: unknown };
   const first = typeof stderr === 'string' ? stderr.trim().split('\n')[0] : '';
   // Git before 2.38 has only the three-tree merge-tree, so it prints its usage.
-  if (first.startsWith('usage: git merge-tree <base-tree>')) return 'this needs Git 2.38 or later';
+  if (first.startsWith('usage: git merge-tree <base-tree>')) return NEEDS_NEWER_GIT;
   if (first) return first;
   if (code === 'ENOENT') return 'git was not found';
   if (typeof code === 'number') return `git exited with code ${code}`;
@@ -77,7 +79,7 @@ export async function mergeTrees(
 }
 
 /** Limits a merge in memory: git runs the repository's merge drivers for it, and one may hang. */
-interface MergeStep extends GitStep {
+export interface MergeStep extends GitStep {
   timeoutMs?: number;
 }
 
@@ -92,20 +94,16 @@ export async function mergeCommits(
   theirsId: string,
   {
     names = [oursId, theirsId],
-    base,
     ...step
   }: {
     /** Mark the conflicts in the tree, and have to name the same commits. */
     names?: readonly [string, string];
-    /** The commit to merge from instead of the one both have in common; needs Git 2.40. */
-    base?: string;
   } & MergeStep = {},
 ): Promise<MergeTreeResult> {
   for (const id of [oursId, theirsId]) {
     if (!OID.test(id)) return { kind: 'unknown', reason: `${id} is not a commit id` };
   }
-  const from = base ? [`--merge-base=${base}`] : [];
-  const args = ['merge-tree', '--write-tree', '--name-only', '-z', ...from, ...names];
+  const args = ['merge-tree', '--write-tree', '--name-only', '-z', ...names];
   try {
     const { stdout } = await runGit(args, {
       cwd,

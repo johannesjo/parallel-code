@@ -236,7 +236,7 @@ export function hangingHook(repo: TestRepo, name: string, options: HookOptions =
 /**
  * Has git hang the `nth` time it writes `file` to the checkout `where`: with the
  * files before it done, that one away, and its lock held. `clean` is for when it
- * reads the file to add it.
+ * reads the file to add it. Goes on after `releaseHook`.
  */
 export function hangingFilter(
   repo: TestRepo,
@@ -246,6 +246,7 @@ export function hangingFilter(
   kind: 'smudge' | 'clean' = 'smudge',
 ): void {
   const { root, state } = repo;
+  write(state, 'hang', '');
   const script = path.join(state, 'filter');
   const lines = [
     '#!/bin/sh',
@@ -253,7 +254,7 @@ export function hangingFilter(
     `  echo run >> "${state}/runs"`,
     `  if [ "$(wc -l < "${state}/runs")" -eq ${nth} ]; then`,
     `    echo $$ > "${state}/pid"`,
-    '    while :; do sleep 0.05; done',
+    `    while [ -e "${state}/hang" ]; do sleep 0.05; done`,
     '  fi',
     'fi',
     'exec cat',

@@ -23,7 +23,7 @@ import {
 } from './git-exec.js';
 import { hasChangesOf, mergeTrees, resolveCommit } from './git-merge-tree.js';
 import { gitOperation } from './git-operations.js';
-import { gitDirFiles, gitNames, leftAutostash, unstash } from './git-undo.js';
+import { gitDirFiles, gitNames, leftAutostash, PLAIN_CONFLICTS, unstashLeft } from './git-undo.js';
 import { fileList } from '../shared/file-list.js';
 import { boardIsFile, isUnstagedKanbanLine } from './merge-board.js';
 import {
@@ -643,12 +643,6 @@ async function beginLanding({ merge, projectRoot }: Landing, subject?: string): 
 }
 
 /**
- * For a merge or rebase that is undone when it conflicts. A resolution that git remembers never
- * lets it go on, but would hide what is in conflict.
- */
-const PLAIN_CONFLICTS = ['-c', 'rerere.enabled=false'];
-
-/**
  * Merges `theirs` into what `root` has checked out. Without git's own merge
  * where a Docker agent can write, as that stashes first (see sandboxed-git-ops.ts).
  */
@@ -942,24 +936,31 @@ async function bringBaseIn(
   await noteProgress(merge, operation, worktreePath, mainBranch, {
     prepares: merge.kind === 'merge',
   });
+  const { head, ref } = merge.progress ?? {};
   const autostash = async () =>
-    !sandboxed && merge.progress
-      ? leftAutostash(worktreePath, merge.progress.head).catch(() => undefined)
+    !sandboxed && head && ref
+      ? leftAutostash(worktreePath, head, ref).catch(() => undefined)
       : undefined;
   const before = await autostash();
+  // Git does not say so when it could not put back what it had set aside, for example because an
+  // agent has changed one of the files again.
+  const putBackLeft = async () => {
+    const left = await autostash();
+    const note = left && left !== before && (await unstashLeft(worktreePath, left));
+    if (note && !notes.includes(note)) notes.push(note);
+  };
   const bringIn = sandboxed ? bringInWithoutStash : bringInWithStash;
   try {
     await bringIn(worktreePath, mainBranch, operation, step);
   } catch (error) {
     const { landed, conflicts } = await settle(merge, notes, error);
-    if (!landed) return { conflicts, error };
+    if (!landed) {
+      await putBackLeft();
+      return { conflicts, error };
+    }
     if (stoppedLate(error)?.reason === 'timed out') notes.push(LATE_HOOK_STOPPED);
   }
-  // Git ends well all the same when it could not put back what it had set aside, for example
-  // because an agent has changed one of the files again.
-  const left = await autostash();
-  const note = left && left !== before && (await unstash(worktreePath, { sha: left }));
-  if (note && !notes.includes(note)) notes.push(note);
+  await putBackLeft();
   invalidateDiffBaseCache();
   return null;
 }

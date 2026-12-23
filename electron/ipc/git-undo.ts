@@ -12,9 +12,15 @@ import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 /** Paths per git call, well inside Windows' command-line limit. */
 const PATHS_PER_CALL = 100;
 
+/**
+ * For what is undone when it conflicts. A resolution that git remembers never lets it go on, but
+ * would hide what is in conflict, and git would take the next commit there for how to resolve it.
+ */
+export const PLAIN_CONFLICTS: readonly string[] = ['-c', 'rerere.enabled=false'];
+
 /** Without the repository's hooks: one of them may be why there is something to undo. */
 const quietGit = (cwd: string, args: readonly string[], env?: NodeJS.ProcessEnv) =>
-  runGit([...NO_HOOKS, ...args], { cwd, env });
+  runGit([...NO_HOOKS, ...PLAIN_CONFLICTS, ...args], { cwd, env });
 
 /** The NUL-separated names a git command prints. */
 export async function gitNames(cwd: string, args: string[]): Promise<string[]> {
@@ -33,6 +39,8 @@ export interface ChangedFile {
   file: string;
   /** In conflict, which may leave the file itself as it was. */
   unmerged: boolean;
+  /** It is, and was there before that. */
+  hasOurs: boolean;
   /** A merge or a switch changes its commit in the index, and leaves its files alone. */
   submodule: boolean;
 }
@@ -42,15 +50,22 @@ export const isStaged = (state: string) => !'.?!'.includes(state[0]);
 
 /** An entry of `git status --porcelain=v2 -z`, which has a `.` for no change. */
 function parseChange(entry: string): ChangedFile {
-  const [kind, state, submodule] = entry.split(' ', 3);
+  const fields = entry.split(' ');
+  const [kind, state, submodule] = fields;
   if (kind === '?' || kind === '!')
-    return { state: kind + kind, file: entry.slice(2), unmerged: false, submodule: false };
+    return {
+      ...{ state: kind + kind, file: entry.slice(2) },
+      ...{ unmerged: false, hasOurs: false, submodule: false },
+    };
   const unmerged = kind === 'u';
-  const file = entry
-    .split(' ')
-    .slice(unmerged ? 10 : 8)
-    .join(' ');
-  return { state, file, unmerged, submodule: submodule.startsWith('S') };
+  return {
+    state,
+    file: fields.slice(unmerged ? 10 : 8).join(' '),
+    unmerged,
+    // The mode of our side is zero where there is none.
+    hasOurs: unmerged && Number(fields[4]) !== 0,
+    submodule: submodule.startsWith('S'),
+  };
 }
 
 /** The files that are not as committed, untracked ones included, but not what is inside submodules. */
@@ -71,11 +86,14 @@ export async function changedFiles(
   return entries.map(parseChange);
 }
 
-/** The branch a checkout is on, as a full ref; `HEAD` when it is on none, as during a rebase. */
-export async function headRef(cwd: string): Promise<string> {
-  const { stdout } = await exec('git', ['rev-parse', '--symbolic-full-name', 'HEAD'], { cwd });
+/** The full name of a ref. For a branch that is another name for one, that is the other's. */
+export async function fullRef(cwd: string, ref: string): Promise<string> {
+  const { stdout } = await exec('git', ['rev-parse', '--symbolic-full-name', ref], { cwd });
   return stdout.trim();
 }
+
+/** The branch a checkout is on, as a full ref; `HEAD` when it is on none, as during a rebase. */
+export const headRef = (cwd: string) => fullRef(cwd, 'HEAD');
 
 /** Those of the named files that exist in a checkout's git dir. */
 export async function gitDirFiles(cwd: string, names: string[]): Promise<string[]> {
@@ -103,11 +121,23 @@ async function inGroups(
     await run(files.slice(i, i + PATHS_PER_CALL));
 }
 
-/** Calls `work` with the environment for an index of its own, so that git's stays as it is. */
-async function withOwnIndex<T>(work: (env: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
+/** Runs a git command on `files`, however many. */
+function gitOn(cwd: string, args: readonly string[], files: readonly string[]): Promise<void> {
+  return inGroups(files, async (paths) => {
+    await quietGit(cwd, ['--literal-pathspecs', ...args, '--', ...paths]);
+  });
+}
+
+/**
+ * Calls `work` with the environment for an index of its own, so that git's stays as it is, and with
+ * the folder that is in, which goes afterwards.
+ */
+async function withOwnIndex<T>(
+  work: (env: NodeJS.ProcessEnv, dir: string) => Promise<T>,
+): Promise<T> {
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'merge-index-'));
   try {
-    return await work({ ...process.env, GIT_INDEX_FILE: path.join(dir, 'index') });
+    return await work({ ...process.env, GIT_INDEX_FILE: path.join(dir, 'index') }, dir);
   } finally {
     await fs.promises.rm(dir, { recursive: true, force: true });
   }
@@ -143,36 +173,82 @@ export async function filesUnlike(
   });
 }
 
+/** Whether both are files, with the same bytes. */
+async function areSame(file: string, other: string): Promise<boolean> {
+  try {
+    const [one, two] = await Promise.all([file, other].map((name) => fs.promises.readFile(name)));
+    return one.equals(two);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Those of `files` that are byte for byte as git writes them from `tree`. `filesUnlike` compares
+ * what git would store, which for a file with conflict markers is something else if a filter such
+ * as Git LFS stores files in another form.
+ */
+export async function filesWrittenFrom(
+  cwd: string,
+  tree: string,
+  files: readonly string[],
+): Promise<string[]> {
+  if (files.length === 0) return [];
+  return withOwnIndex(async (env, dir) => {
+    const copies = path.join(dir, 'files');
+    await quietGit(cwd, ['read-tree', tree], env);
+    await inGroups(files, async (paths) => {
+      const args = ['checkout-index', '-q', `--prefix=${copies.split(path.sep).join('/')}/`];
+      await quietGit(cwd, [...args, '--', ...paths], env).catch((err: unknown) =>
+        logWarn('git', 'could not write files again', { cwd, err: gitErrorText(err) }),
+      );
+    });
+    const written: string[] = [];
+    for (const file of files)
+      if (await areSame(path.join(cwd, file), path.join(copies, file))) written.push(file);
+    return written;
+  });
+}
+
 /** Whether a name is not UTF-8. Git does not find a file by what is left of such a name here. */
 const isGarbled = (file: string) => file.includes('\uFFFD');
 
-/** Puts those of `files` back to HEAD that have changed, in the checkout or its index. */
+/** Whether there is a folder with files in it, which git deletes to write a file of that name. */
+function isUsedFolder(folder: string): boolean {
+  try {
+    if (!fs.lstatSync(folder).isDirectory()) return false;
+    return fs
+      .readdirSync(folder, { recursive: true, withFileTypes: true })
+      .some((entry) => !entry.isDirectory());
+  } catch {
+    // There is nothing.
+    return false;
+  }
+}
+
+/**
+ * Puts those of `files` back to HEAD that have changed, in the checkout or its index. Where someone
+ * has put a folder in place of one, that stays.
+ */
 export async function restoreFiles(cwd: string, files: readonly string[]): Promise<void> {
   if (files.length === 0) return;
   const wanted = new Set(files);
   const all = await changedFiles(cwd);
   const changed = all.filter(({ file }) => wanted.has(file));
-  const submodules = new Set(changed.filter((c) => c.submodule).map(({ file }) => file));
-  await inGroups([...new Set(changed.map(({ file }) => file))], async (paths) => {
-    const git = (args: readonly string[], of: readonly string[]) =>
-      of.length > 0 && quietGit(cwd, ['--literal-pathspecs', ...args, '--', ...of]);
-    const committed = new Set(
-      await gitNames(cwd, ['ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', ...paths]),
-    );
-    const isFile = (file: string) => !submodules.has(file);
-    await git(
-      ['reset', '-q'],
-      paths.filter((file) => !isFile(file) || !committed.has(file)),
-    );
-    await git(
-      ['clean', '-fq'],
-      paths.filter((file) => isFile(file) && !committed.has(file)),
-    );
-    await git(
-      ['checkout', '-q', 'HEAD'],
-      paths.filter((file) => isFile(file) && committed.has(file)),
-    );
+  const names = [...new Set(changed.map(({ file }) => file))];
+  const committed = new Set<string>();
+  await inGroups(names, async (paths) => {
+    const args = ['ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', ...paths];
+    for (const file of await gitNames(cwd, args)) committed.add(file);
   });
+  const submodules = new Set(changed.filter((c) => c.submodule).map(({ file }) => file));
+  const existing = names.filter((file) => !submodules.has(file) && committed.has(file));
+  const added = names.filter((file) => !submodules.has(file) && !committed.has(file));
+  await gitOn(cwd, ['reset', '-q'], [...submodules, ...added]);
+  await gitOn(cwd, ['clean', '-fq'], added);
+  // What git has made of a file is empty by now, if that is a folder.
+  const free = existing.filter((file) => !isUsedFolder(path.join(cwd, file)));
+  await gitOn(cwd, ['checkout', '-q', 'HEAD'], free);
   // This needs no names, but would also drop what someone else has staged.
   const others = all.filter(({ file }) => !wanted.has(file));
   if (changed.some(({ file }) => isGarbled(file)) && others.every(({ state }) => !isStaged(state)))
@@ -226,15 +302,30 @@ export async function stashNamed(cwd: string, message: string): Promise<string |
 /**
  * The commit of the changes git has set aside for an operation (`--autostash`)
  * and then had to leave on the list. It names them all alike, and those of
- * another worktree are there too, so `head` is what the operation began on.
+ * another worktree are there too, so `head` and `ref` are what the operation
+ * began on.
  */
-export async function leftAutostash(cwd: string, head: string): Promise<string | undefined> {
-  const { stdout } = await exec('git', ['stash', 'list', '--format=%H%x00%P%x00%gs'], { cwd });
+export async function leftAutostash(
+  cwd: string,
+  head: string,
+  ref: string,
+): Promise<string | undefined> {
+  const branch = ref === 'HEAD' ? '(no branch)' : ref.replace(/^refs\/heads\//, '');
+  // Git before 2.36 names only what comes after the last slash.
+  const said = [branch, path.posix.basename(branch)].map((name) => `On ${name}: autostash`);
+  const args = ['stash', 'list', '--format=%H%x00%P%x00%gs%x00%s'];
+  const { stdout } = await exec('git', args, { cwd });
   for (const line of stdout.split('\n')) {
-    const [sha, parents = '', subject] = line.split('\0');
-    if (subject === 'autostash' && parents.startsWith(head)) return sha;
+    const [sha, parents = '', subject, message] = line.split('\0');
+    if (subject === 'autostash' && parents.startsWith(head) && said.includes(message)) return sha;
   }
   return undefined;
+}
+
+/** The files that a stash changes, staged or not. */
+async function filesOfStash(cwd: string, sha: string): Promise<string[]> {
+  const base = `${sha}^1`;
+  return [...(await filesIn(cwd, [base, sha])), ...(await filesIn(cwd, [base, `${sha}^2`]))];
 }
 
 /** As `git stash store`, which may not run in a worktree a Docker agent can write. */
@@ -273,15 +364,26 @@ export async function stashFiles(
 }
 
 /**
- * Applies a stash; `staged` stages again what was. Where its changes conflict with what is
- * committed there now, none of them stay.
+ * Ends conflicts for what was there before. That is not always what is committed: git also applies
+ * a stash to a file with staged changes, which are kept but no longer staged then.
+ */
+async function keepOurs(cwd: string, conflicts: readonly ChangedFile[]): Promise<void> {
+  const ours = conflicts.filter((c) => c.hasOurs && !c.submodule).map(({ file }) => file);
+  await gitOn(cwd, ['checkout', '-q', '--ours'], ours);
+  await gitOn(cwd, ['reset', '-q'], ours);
+  const others = conflicts.map(({ file }) => file).filter((file) => !ours.includes(file));
+  await restoreFiles(cwd, others);
+}
+
+/**
+ * Applies a stash; `staged` stages again what was. Where its changes conflict with what is there
+ * now, none of them stay.
  */
 async function applyStash(cwd: string, sha: string, staged: boolean): Promise<void> {
-  const [base, index] = [`${sha}^1`, `${sha}^2`];
-  const files = [...(await filesIn(cwd, [base, sha])), ...(await filesIn(cwd, [base, index]))];
+  const files = await filesOfStash(cwd, sha);
   // Some or all of it may be there already, if the app or git was killed at this once. Git writes
   // over no file that has changes.
-  await restoreLeftBehind(cwd, [sha, index, base], files);
+  await restoreLeftBehind(cwd, [sha, `${sha}^2`, `${sha}^1`], files);
   const before = await changedFiles(cwd);
   // Git would unstage them first, and then fail.
   if (staged && before.some(({ state }) => isStaged(state)))
@@ -289,14 +391,14 @@ async function applyStash(cwd: string, sha: string, staged: boolean): Promise<vo
   try {
     await quietGit(cwd, ['stash', 'apply', ...(staged ? ['--index'] : []), sha]);
   } catch (err) {
-    const theirs = new Set(before.map(({ file }) => file));
-    const conflicts = (await changedFiles(cwd)).filter((c) => c.unmerged && !theirs.has(c.file));
-    if (conflicts.length > 0) {
-      // Git may have given some of them names of their own.
-      const written = [...files, ...conflicts.map(({ file }) => file)];
+    const conflicts = (await changedFiles(cwd)).filter((c) => c.unmerged);
+    // Git does not begin where there are any.
+    if (conflicts.length > 0 && !before.some((c) => c.unmerged)) {
+      await keepOurs(cwd, conflicts);
+      const theirs = new Set(before.map(({ file }) => file));
       await restoreFiles(
         cwd,
-        written.filter((file) => !theirs.has(file)),
+        files.filter((file) => !theirs.has(file)),
       );
     }
     throw err;
@@ -363,6 +465,22 @@ export async function unstash(
   return undefined;
 }
 
+/**
+ * `unstash` for changes that git has just failed to put back itself. Where they conflict, it leaves
+ * files with conflict markers, which the next commit would take along.
+ */
+export async function unstashLeft(cwd: string, sha: string): Promise<string | undefined> {
+  try {
+    const files = await filesOfStash(cwd, sha);
+    const conflicts = (await changedFiles(cwd)).filter((c) => c.unmerged);
+    // Otherwise they are someone's, and git has not begun.
+    if (conflicts.some(({ file }) => files.includes(file))) await keepOurs(cwd, conflicts);
+  } catch (err) {
+    logWarn('git', 'could not end the conflicts with a stash', { cwd, err: gitErrorText(err) });
+  }
+  return unstash(cwd, { sha });
+}
+
 // --- Merges and rebases ---
 
 /** Where git keeps a rebase that is not done; `bringInBase` sees to it that it is this one. */
@@ -414,9 +532,9 @@ export async function hasOwnCommits(cwd: string): Promise<boolean> {
   return start > 0 && steps.slice(0, start).some((step) => !REBASE_STEP.test(step));
 }
 
-/** Makes a branch of what the checkout is on. */
-export async function keepHead(cwd: string, branch: string): Promise<void> {
-  await quietGit(cwd, ['branch', '--no-track', branch, 'HEAD']);
+/** Makes a branch of a commit that no branch would have otherwise. */
+export async function keepCommit(cwd: string, commit: string, branch: string): Promise<void> {
+  await quietGit(cwd, ['branch', '--no-track', branch, commit]);
 }
 
 /**

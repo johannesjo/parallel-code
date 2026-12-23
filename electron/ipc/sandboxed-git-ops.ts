@@ -8,7 +8,12 @@ import { isUtf8 } from 'buffer';
 import { errMessage, warn as logWarn } from '../log.js';
 import { keepsCommitTimes } from './commit-times.js';
 import { exec, type GitStep, runGit } from './git-exec.js';
-import { mergeCommits, resolveCommit } from './git-merge-tree.js';
+import {
+  mergeCommits,
+  type MergeStep,
+  type MergeTreeResult,
+  resolveCommit,
+} from './git-merge-tree.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
 const MAX_OUTPUT = 16 * 1024 * 1024;
@@ -318,7 +323,7 @@ async function treeOf(cwd: string, commit: string): Promise<string> {
   return stdout.trim();
 }
 
-/** Writes the commit `replayTree` merges from, which nothing keeps: any identity will do. */
+/** Writes the commit `replayOnto` merges from, which nothing keeps: any identity will do. */
 const SCRATCH_IDENTITY = {
   GIT_AUTHOR_NAME: 'Parallel Code',
   GIT_AUTHOR_EMAIL: 'rebase@parallel-code.invalid',
@@ -329,24 +334,33 @@ const SCRATCH_IDENTITY = {
 };
 
 /**
- * The files of `commit` replayed onto `tipTree` as a cherry-pick replays them,
- * merged with the commit's parent as the base. Conflicts throw
- * `MergeConflictsError`.
+ * Replays the commit `id` onto the files of `tipTree` in memory, as a
+ * cherry-pick replays it: merged with the commit's parent as the base.
  */
+export async function replayOnto(
+  cwd: string,
+  { id, parent }: { id: string; parent: string },
+  tipTree: string,
+  step: MergeStep,
+): Promise<MergeTreeResult> {
+  // merge-tree finds the merge base itself, and takes one only since Git 2.40.
+  // A commit of the tip's files on the commit's parent makes that parent the base.
+  const ours = await commitTree(cwd, tipTree, [parent], 'rebase\n', {
+    sign: false,
+    env: SCRATCH_IDENTITY,
+    ...step,
+  });
+  return mergeCommits(cwd, ours, id, step);
+}
+
+/** The files `replayOnto` makes. Conflicts throw `MergeConflictsError`. */
 async function replayTree(
   cwd: string,
   commit: Replayed,
   tipTree: string,
   step: GitStep,
 ): Promise<string> {
-  // merge-tree finds the merge base itself. A commit of the tip's files on
-  // the commit's parent makes that parent the base.
-  const ours = await commitTree(cwd, tipTree, [commit.parent], 'rebase\n', {
-    sign: false,
-    env: SCRATCH_IDENTITY,
-    ...step,
-  });
-  const merged = await mergeCommits(cwd, ours, commit.id, step);
+  const merged = await replayOnto(cwd, commit, tipTree, step);
   if (merged.kind === 'conflicts') throw new MergeConflictsError(merged.files);
   if (merged.kind === 'unknown') throw new Error(`git merge-tree failed: ${merged.reason}`);
   return merged.tree;
