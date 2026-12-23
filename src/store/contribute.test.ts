@@ -15,7 +15,11 @@ const repositories: Record<string, string> = {
 beforeEach(() => {
   vi.mocked(resolveGitHubRepository).mockImplementation(async (root) => {
     const repository = repositories[root];
-    if (!repository) throw new Error('not a github.com repository');
+    if (!repository) {
+      throw new Error(
+        "Error invoking remote method 'resolve_github_repository': Error: not a github.com repository",
+      );
+    }
     return repository;
   });
 });

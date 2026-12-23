@@ -1,8 +1,9 @@
 /** Renderer side of the GitHub integration: issue/PR lookups and PR actions for tasks. */
 import { createSignal } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
+import { saysGhLoggedOut } from '../../electron/shared/gh-login';
 import { invoke } from '../lib/ipc';
-import { warn as logWarn } from '../lib/log';
+import { errMessage, warn as logWarn } from '../lib/log';
 import {
   buildFailedChecksPrompt,
   buildReviewFeedbackPrompt,
@@ -158,8 +159,8 @@ export function resolveGitHubRepository(projectRoot: string): Promise<string> {
   return invoke<string>(IPC.ResolveGitHubRepository, { projectRoot });
 }
 
-// A failed check may be passing trouble (offline, gh logged out), so it is
-// asked again once this old, on the next read.
+// A failed check may be passing trouble (offline), so it is asked again once
+// this old, on the next read.
 const RECHECK_FAILED_MS = 60_000;
 // shortcut: a success is kept until restart, as a project's remote seldom
 // changes and each check runs gh — invalidate per project if remotes get edited in the app.
@@ -174,7 +175,8 @@ function recordRepositoryCheck(projectRoot: string, result: true | number): void
 
 /**
  * Whether the folder is a github.com repository, as gh answers; undefined
- * while it is asked.
+ * while it is asked. True as well while gh is logged out and cannot tell: the
+ * GitHub page then says so and offers the login.
  */
 export function isGitHubProject(projectRoot: string): boolean | undefined {
   const known = repositoryChecks()[projectRoot];
@@ -185,7 +187,8 @@ export function isGitHubProject(projectRoot: string): boolean | undefined {
   // A failure is an answer too: no gh, no remote, offline, or not github.com.
   void resolveGitHubRepository(projectRoot).then(
     () => recordRepositoryCheck(projectRoot, true),
-    () => recordRepositoryCheck(projectRoot, Date.now()),
+    (err: unknown) =>
+      recordRepositoryCheck(projectRoot, saysGhLoggedOut(errMessage(err)) || Date.now()),
   );
   return known === undefined ? undefined : false;
 }

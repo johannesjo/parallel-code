@@ -70,21 +70,23 @@ export function Dialog(props: DialogProps) {
     () => panelRef,
   );
 
+  // Closes for something else to be seen, as on a click beside it, unless it holds work.
+  const giveWay = () => {
+    if (props.closeOnBackdrop !== false) props.onClose();
+  };
+
   // Register / unregister with the global dialog stack so only the
   // topmost panel claims aria-modal.
   createEffect(() => {
     if (!props.open) return;
-    pushDialog(dialogId, hidden, props.fullWindow);
+    pushDialog(dialogId, hidden, props.fullWindow, giveWay);
     onCleanup(() => popDialog(dialogId));
   });
 
   // A view the user goes to from the title bar would stay hidden behind this one,
   // yet its fields take the keyboard, and so would what the board's controls there
-  // open. So this one closes, as on a click beside it, unless it holds work.
+  // open.
   const view = useContext(ShownViewContext);
-  const giveWay = () => {
-    if (props.closeOnBackdrop !== false) props.onClose();
-  };
   createEffect(() => {
     if (!props.fullWindow || !shown()) return;
     createEffect(on(view, giveWay, { defer: true }));

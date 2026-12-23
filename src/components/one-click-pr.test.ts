@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import type { BranchPrDetectionResult, CommitInfo } from '../ipc/types';
 import { setStore } from '../store/core';
+import { GH_LOGGED_OUT_MESSAGE } from '../../electron/shared/gh-login';
 import { createPullRequestForTask, linkPullRequestToTask } from '../store/github';
+import { logInToGitHub } from '../store/github-login';
 import { showNotification } from '../store/notification';
 import { agentPrDraft, startPrDraft, takeAgentPrDraft } from '../store/pr-draft';
 import { pushTask } from '../store/store';
@@ -30,6 +32,7 @@ vi.mock('../store/github', () => ({
   })),
   linkPullRequestToTask: vi.fn(),
 }));
+vi.mock('../store/github-login', () => ({ logInToGitHub: vi.fn() }));
 vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
 vi.mock('../store/pr-draft', () => ({
   readPrTemplate: vi.fn(async () => undefined),
@@ -49,6 +52,7 @@ function drafts(result: Promise<{ title: string; body: string }>) {
   vi.mocked(startPrDraft).mockReturnValue({ result, cancel: cancelDraft });
 }
 const lastNotice = () => vi.mocked(showNotification).mock.calls.at(-1)?.[0];
+const lastNoticeAction = () => vi.mocked(showNotification).mock.calls.at(-1)?.[1]?.action;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -96,6 +100,19 @@ describe('createPrInOneClick', () => {
     expect(lastNotice()).toMatch(/^Could not create the pull request: GitHub CLI is not logged in/);
   });
 
+  it("offers to log in to gh in the task's terminals, also when the login expired", async () => {
+    vi.mocked(createPullRequestForTask).mockRejectedValueOnce(
+      new Error(
+        `Error invoking remote method 'create_pull_request': Error: ${GH_LOGGED_OUT_MESSAGE}`,
+      ),
+    );
+    await createPrInOneClick('t1');
+    expect(lastNotice()).toBe(`Could not create the pull request: ${GH_LOGGED_OUT_MESSAGE}`);
+    expect(lastNoticeAction()?.label).toBe('Log in');
+    lastNoticeAction()?.run();
+    expect(logInToGitHub).toHaveBeenCalledWith('t1');
+  });
+
   it('does not push a branch without commits beyond its base', async () => {
     commits = [];
     await createPrInOneClick('t1');
@@ -120,6 +137,7 @@ describe('createPrInOneClick', () => {
     await createPrInOneClick('t1');
     expect(createPullRequestForTask).not.toHaveBeenCalled();
     expect(lastNotice()).toBe('Could not create the pull request: rejected: non-fast-forward');
+    expect(lastNoticeAction()).toBeUndefined();
     expect(oneClickPrStep('t1')).toBeUndefined();
   });
 

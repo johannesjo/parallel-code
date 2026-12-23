@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   _resetForTests,
+  closeShownDialogs,
   isTopmost,
   isUnderFullWindow,
   popDialog,
@@ -88,6 +89,34 @@ describe('dialog-stack', () => {
     backgrounded = false;
     popDialog('viewer');
     expect(isUnderFullWindow('finish')).toBe(false);
+  });
+
+  it('closes the shown dialogs from the top, and each one only once', () => {
+    const closed: string[] = [];
+    const closes = (id: string, ...ids: string[]) => {
+      const giveWay = () => {
+        closed.push(id);
+        ids.forEach(popDialog);
+      };
+      return giveWay;
+    };
+    pushDialog('settings', () => false, false, closes('settings', 'settings'));
+    // Finish takes the form opened from it along when it closes.
+    pushDialog('form', () => false, false, closes('form', 'form'));
+    pushDialog('finish', () => false, false, closes('finish', 'finish', 'form'));
+    pushDialog('another task', () => true, false, closes('another task', 'another task'));
+    closeShownDialogs();
+    expect(closed).toEqual(['finish', 'settings']);
+    expect(topDialog()).toBe(null);
+  });
+
+  it('leaves a dialog open that cannot close by itself', () => {
+    const giveWay = vi.fn();
+    pushDialog('saving', () => false, false, giveWay);
+    pushDialog('plain');
+    closeShownDialogs();
+    expect(giveWay).toHaveBeenCalledOnce();
+    expect(topDialog()).toBe('plain');
   });
 
   it('topDialog is null when empty', () => {

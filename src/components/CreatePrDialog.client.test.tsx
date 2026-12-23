@@ -1,8 +1,9 @@
-import type { JSX } from 'solid-js';
+import { createSignal, type JSX } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CreatePrDialog } from './CreatePrDialog';
 import { createPullRequestForTask, linkPullRequestToTask } from '../store/github';
+import { logInToGitHub } from '../store/github-login';
 import {
   agentDraftBlocker,
   publishAgentPrDraft,
@@ -12,6 +13,7 @@ import {
 } from '../store/pr-draft';
 import { setStore } from '../store/core';
 import { IPC } from '../../electron/ipc/channels';
+import { GH_LOGGED_OUT_MESSAGE } from '../../electron/shared/gh-login';
 import type { BranchPrDetectionResult, CommitInfo } from '../ipc/types';
 import type { PushRun } from './push-run';
 import type { Task } from '../store/types';
@@ -29,6 +31,7 @@ vi.mock('../store/github', () => ({
   })),
   linkPullRequestToTask: vi.fn(),
 }));
+vi.mock('../store/github-login', () => ({ logInToGitHub: vi.fn() }));
 // The agent's published drafts stay real; only what reaches out of the dialog is mocked.
 vi.mock('../store/pr-draft', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/pr-draft')>()),
@@ -42,7 +45,7 @@ vi.mock('./ConfirmDialog', () => ({
     message: JSX.Element;
     confirmLabel: string;
     confirmDisabled?: boolean;
-    footerNote?: string;
+    footerNote?: JSX.Element;
     footerNoteBlocks?: boolean;
     onConfirm: () => void;
   }) => (
@@ -77,8 +80,16 @@ const footerNoteBlocks = () =>
   document.querySelector('[data-testid="footer-note"]')?.getAttribute('data-blocks');
 const titleInput = () => document.querySelector<HTMLInputElement>('input[type="text"]');
 const bodyField = () => document.querySelector<HTMLTextAreaElement>('textarea');
-const button = (text: string) =>
-  [...document.querySelectorAll('button')].find((candidate) => candidate.textContent === text);
+const button = (text: string, within: string = 'body') =>
+  [...document.querySelectorAll<HTMLButtonElement>(`${within} button`)].find(
+    (candidate) => candidate.textContent === text,
+  );
+const noteButton = (text: string) => button(text, '[data-testid="footer-note"]');
+function type(field: HTMLInputElement | HTMLTextAreaElement | null, value: string): void {
+  if (!field) throw new Error('no such field');
+  field.value = value;
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+}
 
 const task: Task = {
   id: 'parent',
@@ -111,10 +122,11 @@ async function mount(
 ) {
   const push = options.push ?? pushRun();
   const onCreated = vi.fn();
+  const [open, setOpen] = createSignal(true);
   dispose = render(
     () => (
       <CreatePrDialog
-        open
+        open={open()}
         task={options.task ?? task}
         base="main"
         remote={options.remote ?? 'pushed'}
@@ -128,7 +140,7 @@ async function mount(
     document.body,
   );
   await flush();
-  return { push, onCreated };
+  return { push, onCreated, setOpen };
 }
 
 describe('CreatePrDialog', () => {
@@ -180,10 +192,7 @@ describe('CreatePrDialog', () => {
   it('keeps the description when GitHub refuses the PR', async () => {
     vi.mocked(createPullRequestForTask).mockRejectedValueOnce(new Error('base branch not found'));
     await mount();
-    const body = bodyField();
-    if (!body) throw new Error('no description field');
-    body.value = 'Why and what';
-    body.dispatchEvent(new Event('input', { bubbles: true }));
+    type(bodyField(), 'Why and what');
 
     confirmButton()?.click();
     await flush();
@@ -213,8 +222,71 @@ describe('CreatePrDialog', () => {
     expect(confirmButton()?.disabled).toBe(true);
     expect(footerNote()).toContain('gh auth login');
     expect(footerNoteBlocks()).toBe('true');
-    // Reopening after logging in starts over, so a draft now would be lost.
+    // A draft is a paid model run, so it waits until a pull request can be made.
     expect(button('Draft description')?.disabled).toBe(true);
+  });
+
+  it("offers to log in in the task's terminals, and asks gh again on Retry", async () => {
+    detection = { url: null, unavailable: 'auth' };
+    await mount();
+    expect(footerNote()).toContain(GH_LOGGED_OUT_MESSAGE);
+    noteButton('Log in')?.click();
+    expect(logInToGitHub).toHaveBeenCalledWith('parent');
+
+    // Still logged out: the note stays where it is while gh is asked.
+    noteButton('Retry')?.click();
+    expect(noteButton('Checking…')).toBeDefined();
+    expect(confirmButton()?.disabled).toBe(true);
+    await flush();
+    expect(noteButton('Log in')).toBeDefined();
+    expect(noteButton('Retry')).toBeDefined();
+
+    detection = { url: null };
+    noteButton('Retry')?.click();
+    await flush();
+    expect(footerNote()).toBe('');
+    expect(confirmButton()?.disabled).toBe(false);
+  });
+
+  it('keeps what was written while the dialog is closed to log in', async () => {
+    detection = { url: null, unavailable: 'auth' };
+    const { setOpen } = await mount();
+    type(bodyField(), 'Why and what');
+    setOpen(false);
+    detection = { url: null };
+    setOpen(true);
+    await flush();
+    expect(bodyField()?.value).toBe('Why and what');
+    expect(confirmButton()?.disabled).toBe(false);
+
+    // Nothing to come back for this time, so it starts over.
+    setOpen(false);
+    setOpen(true);
+    await flush();
+    expect(bodyField()?.value).toBe('');
+  });
+
+  it('offers to log in when the login turns out to have expired', async () => {
+    vi.mocked(createPullRequestForTask).mockRejectedValueOnce(
+      new Error(
+        `Error invoking remote method 'create_pull_request': Error: ${GH_LOGGED_OUT_MESSAGE}`,
+      ),
+    );
+    await mount();
+    type(bodyField(), 'Why and what');
+    confirmButton()?.click();
+    await flush();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(footerNote()).toContain(GH_LOGGED_OUT_MESSAGE);
+    expect(noteButton('Log in')).toBeDefined();
+    expect(bodyField()?.value).toBe('Why and what');
+  });
+
+  it('offers no login while gh is not installed', async () => {
+    detection = { url: null, unavailable: 'missing' };
+    await mount();
+    expect(footerNote()).toContain('was not found');
+    expect(noteButton('Log in')).toBeUndefined();
   });
 
   it('blocks creating on a branch without commits', async () => {
@@ -246,15 +318,12 @@ describe('CreatePrDialog', () => {
       cancel: vi.fn(),
     });
     await mount();
-    const title = titleInput();
-    if (!title) throw new Error('no title field');
-    title.value = 'My title';
-    title.dispatchEvent(new Event('input', { bubbles: true }));
+    type(titleInput(), 'My title');
 
     button('Draft description')?.click();
     await flush();
 
-    expect(title.value).toBe('My title');
+    expect(titleInput()?.value).toBe('My title');
     expect(bodyField()?.value).toBe('Drafted body');
     expect(button('Draft again')).toBeDefined();
   });

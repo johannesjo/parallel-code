@@ -27,7 +27,7 @@ interface ConfirmDialogProps {
   /** Above the default layer, for a confirmation opened from another dialog such as Settings. */
   zIndex?: number;
   /** Short text at the start of the footer, e.g. why the confirm button is disabled. */
-  footerNote?: string;
+  footerNote?: JSX.Element;
   /** The footer note names what to fix before confirming, so it stands out. */
   footerNoteBlocks?: boolean;
   /** Further buttons between Cancel and the confirm button, e.g. an alternative action. */

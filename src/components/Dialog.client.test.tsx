@@ -2,7 +2,7 @@ import type { JSX } from 'solid-js';
 import { batch, createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DialogsHiddenContext, ShownViewContext } from '../lib/dialog-stack';
+import { DialogsHiddenContext, ShownViewContext, closeShownDialogs } from '../lib/dialog-stack';
 import { Dialog } from './Dialog';
 
 const disposers: (() => void)[] = [];
@@ -279,6 +279,36 @@ describe('Dialog that fills the window', () => {
     ]);
     setSettings(false);
     expect(layers()).toEqual([['Image', '3000']]);
+  });
+});
+
+describe('Dialog in front of something the user has to see', () => {
+  it('closes, unless that would throw work away', () => {
+    const onClose = vi.fn();
+    const onCloseWithWork = vi.fn();
+    const host = document.createElement('div');
+    document.body.append(host);
+    disposers.push(
+      render(
+        () => (
+          <>
+            <Dialog open={true} onClose={onClose}>
+              Pull request
+            </Dialog>
+            <Dialog open={true} closeOnBackdrop={false} onClose={onCloseWithWork}>
+              Drawing
+            </Dialog>
+            <Dialog open={false} onClose={onCloseWithWork}>
+              Closed
+            </Dialog>
+          </>
+        ),
+        host,
+      ),
+    );
+    closeShownDialogs();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onCloseWithWork).not.toHaveBeenCalled();
   });
 });
 

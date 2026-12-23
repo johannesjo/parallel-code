@@ -1,8 +1,9 @@
 import { For, Show, createResource, createSignal, onCleanup } from 'solid-js';
 import { listGitHubWorkItems } from '../store/github';
-import { errMessage } from '../lib/log';
-import { theme, bannerStyle } from '../lib/theme';
+import { ipcErrMessage } from '../lib/ipc-error';
+import { theme, bannerStyle, linkButtonStyle } from '../lib/theme';
 import type { GitHubWorkItem } from '../ipc/types';
+import { GitHubLogInButton } from './GitHubLogInButton';
 
 const SEARCH_DEBOUNCE_MS = 400;
 
@@ -22,10 +23,12 @@ export function GitHubItemPicker(props: GitHubItemPickerProps) {
   let debounce: number | undefined;
   onCleanup(() => clearTimeout(debounce));
 
-  const [items] = createResource(
+  const [items, { refetch }] = createResource(
     () => ({ root: props.projectRoot, q: search() }),
     ({ root, q }) => listGitHubWorkItems(root, q || undefined),
   );
+
+  const errorAction = { ...linkButtonStyle, color: 'inherit', 'margin-right': '8px' };
 
   return (
     <div
@@ -69,12 +72,16 @@ export function GitHubItemPicker(props: GitHubItemPickerProps) {
       <Show when={items.error}>
         {(err) => (
           <div role="alert" style={{ ...bannerStyle(theme.error), 'font-size': '12px' }}>
-            {/* Electron wraps IPC errors in its own prefix; the cause is what helps. */}
-            {errMessage(err()).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')}
+            {ipcErrMessage(err())}{' '}
+            <GitHubLogInButton message={ipcErrMessage(err())} style={errorAction} />{' '}
+            {/* Says itself that it loads: a line of its own would move the form around it. */}
+            <button type="button" style={errorAction} onClick={() => void refetch()}>
+              {items.loading ? 'Loading…' : 'Retry'}
+            </button>
           </div>
         )}
       </Show>
-      <Show when={items.loading}>
+      <Show when={items.loading && !items.error}>
         <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>Loading from GitHub…</span>
       </Show>
       <Show when={!items.loading && !items.error && items()?.length === 0}>

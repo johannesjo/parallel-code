@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JSX } from 'solid-js';
 import { render } from 'solid-js/web';
 import { reconcile } from 'solid-js/store';
+import { GH_LOGGED_OUT_MESSAGE } from '../../electron/shared/gh-login';
 import { GitHubIssuesPage } from './GitHubIssuesPage';
 import { setStore, store } from '../store/core';
 import {
@@ -15,6 +16,7 @@ import {
   updateGitHubIssue,
 } from '../store/github';
 import { ensureProjectAgentTask, prefillGitHubAgentPrompt } from '../store/github-agent';
+import { logInToGitHub } from '../store/github-login';
 import { triggerFocus } from '../store/focused-panel';
 import { publishGitHubList, showGitHubList } from '../store/github-lists';
 import type { GitHubIssueSummary, GitHubIssuePage } from '../ipc/types';
@@ -46,6 +48,7 @@ vi.mock('../store/tasks', () => ({
   setTaskPromptDraftActive: vi.fn(),
 }));
 vi.mock('../store/focused-panel', () => ({ setTaskFocusedPanel: vi.fn(), triggerFocus: vi.fn() }));
+vi.mock('../store/github-login', () => ({ logInToGitHub: vi.fn() }));
 const agentState = vi.hoisted(() => ({ loaded: true, failed: false, installed: true }));
 vi.mock('../store/github-agent', () => ({
   ensureProjectAgentTask: vi.fn(() => null),
@@ -250,14 +253,48 @@ describe('GitHub issue workflow', () => {
   it('shows the gh error without the IPC wrapper', async () => {
     vi.mocked(browseGitHubIssues).mockRejectedValue(
       new Error(
-        "Error invoking remote method 'browse_github_issues': Error: GitHub CLI is not logged in.",
+        "Error invoking remote method 'browse_github_issues': Error: GitHub CLI timed out.",
       ),
     );
     mount();
     await flush();
-    expect(host.querySelector('[role="alert"] span')?.textContent).toBe(
-      'GitHub CLI is not logged in.',
+    expect(host.querySelector('[role="alert"] span')?.textContent).toBe('GitHub CLI timed out.');
+    expect(() => button('Log in')).toThrow();
+  });
+
+  it('offers to log in beside Retry when gh is logged out', async () => {
+    const loggedOut = new Error(
+      `Error invoking remote method 'browse_github_issues': Error: ${GH_LOGGED_OUT_MESSAGE}`,
     );
+    vi.mocked(browseGitHubIssues).mockRejectedValueOnce(loggedOut).mockResolvedValueOnce(page);
+    mount();
+    await flush();
+    expect(host.querySelector('[role="alert"] span')?.textContent).toBe(GH_LOGGED_OUT_MESSAGE);
+    button('Log in').click();
+    expect(logInToGitHub).toHaveBeenCalledOnce();
+
+    button('Retry').click();
+    await flush();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(document.body.textContent).toContain('Fix broken save');
+  });
+
+  it('offers to log in where an open issue cannot be read or changed', async () => {
+    const loggedOut = (channel: string) =>
+      new Error(`Error invoking remote method '${channel}': Error: ${GH_LOGGED_OUT_MESSAGE}`);
+    vi.mocked(readGitHubIssueActivity).mockRejectedValue(loggedOut('read_github_issue_activity'));
+    vi.mocked(updateGitHubIssue).mockRejectedValue(loggedOut('update_github_issue'));
+    mount();
+    await flush();
+    selectIssue();
+    await flush();
+    button('Close issue').click();
+    await flush();
+    const alerts = [...host.querySelectorAll('[role="alert"]')].map((one) => one.textContent);
+    expect(alerts).toEqual([
+      `Could not update issue: ${GH_LOGGED_OUT_MESSAGE} Log in`,
+      `${GH_LOGGED_OUT_MESSAGE} Log in Retry activity`,
+    ]);
   });
 
   it('keeps failed metadata edits available for retry', async () => {

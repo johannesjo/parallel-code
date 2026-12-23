@@ -25,17 +25,20 @@ interface StackEntry {
   id: string;
   hidden: () => boolean;
   fullWindow: boolean;
+  giveWay?: () => void;
 }
 
 const [stack, setStack] = createSignal<readonly StackEntry[]>([]);
 const never = () => false;
 
+/** `giveWay` closes the dialog for something the user has to see behind it. */
 export function pushDialog(
   id: string,
   hidden: () => boolean = never,
   fullWindow: boolean = false,
+  giveWay?: () => void,
 ): void {
-  setStack((s) => (s.some((e) => e.id === id) ? s : [...s, { id, hidden, fullWindow }]));
+  setStack((s) => (s.some((e) => e.id === id) ? s : [...s, { id, hidden, fullWindow, giveWay }]));
 }
 
 export function popDialog(id: string): void {
@@ -66,6 +69,14 @@ export function isUnderFullWindow(id: string): boolean {
   const s = stack();
   const at = s.findIndex((e) => e.id === id);
   return at >= 0 && s.slice(at + 1).some((e) => e.fullWindow && !e.hidden());
+}
+
+/** Closes the dialogs on screen, topmost first; those of tasks in the background stay. */
+export function closeShownDialogs(): void {
+  for (const dialog of [...stack()].reverse()) {
+    // One that closed may have taken others with it.
+    if (stack().includes(dialog) && !dialog.hidden()) dialog.giveWay?.();
+  }
 }
 
 /** For tests: empty the stack. Not exported to consumers under normal use. */

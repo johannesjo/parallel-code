@@ -1,5 +1,6 @@
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GH_LOGGED_OUT_MESSAGE } from '../../electron/shared/gh-login';
 import { setStore, store } from '../store/core';
 import { toggleGitHubIssues } from '../store/github-issues-target';
 import { openKanban } from '../store/kanban';
@@ -14,6 +15,7 @@ const resolveRepository = vi.hoisted(() =>
     if (args.projectRoot === '/github-repo') return 'acme/api';
     // Kept for one test, as answers are cached for the whole file.
     if (args.projectRoot === '/unasked-repo') return 'acme/docs';
+    if (args.projectRoot === '/logged-out') throw new Error(GH_LOGGED_OUT_MESSAGE);
     // Fails once, as when offline, then answers.
     if (args.projectRoot === '/flaky' && flakyCalls++ > 0) return 'acme/web';
     throw new Error('not a github.com repository');
@@ -210,6 +212,17 @@ describe('TaskBoardControls', () => {
     await settle();
     expect(githubButton(host).disabled).toBe(false);
     now.mockRestore();
+  });
+
+  it('opens the page while gh is logged out, as it offers the login', async () => {
+    setStore('projects', 1, { id: 'p2', name: 'web', color: '#def', path: '/logged-out' });
+    const host = mount();
+    setTaskProjectFilter('p2');
+    await settle();
+    expect(githubButton(host).disabled).toBe(false);
+    expect(githubButton(host).title).toBe('GitHub issues in web');
+    toggleGitHubIssues();
+    expect(store.githubIssuesProjectId).toBe('p2');
   });
 
   it('shows the project filter only while the sidebar, which has its own, is hidden', () => {

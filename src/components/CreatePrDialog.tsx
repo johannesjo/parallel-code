@@ -1,11 +1,13 @@
-import { Show, createUniqueId } from 'solid-js';
+import { Show, createMemo, createUniqueId } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
+import { saysGhLoggedOut } from '../../electron/shared/gh-login';
 import { parseGitHubUrl } from '../lib/github-url';
 import { invoke } from '../lib/ipc';
 import { bannerStyle, linkButtonStyle, theme } from '../lib/theme';
 import { ConfirmDialog } from './ConfirmDialog';
 import { messageFieldStyle } from './MergeSection';
 import { createPrState, type CreatePrStateProps } from './create-pr-state';
+import { GitHubLogInButton } from './GitHubLogInButton';
 import { GitPullRequestIcon, UploadIcon } from './icons';
 import { PrDraftButton } from './PrDraftButton';
 
@@ -16,6 +18,12 @@ interface CreatePrDialogProps extends CreatePrStateProps {
 }
 
 const fieldLabel = { 'font-size': '12px', color: theme.fgMuted } as const;
+const noteAction = {
+  ...linkButtonStyle,
+  color: 'inherit',
+  'font-size': 'inherit',
+  'margin-right': '8px',
+};
 function prNumber(url: string): string {
   return String(parseGitHubUrl(url)?.number ?? '');
 }
@@ -30,11 +38,23 @@ export function CreatePrDialog(props: CreatePrDialogProps) {
   const bodyLabelId = createUniqueId();
   const busy = () => !!s.stage();
   const existing = () => s.existingUrl();
+  // A memo, so the footer gets the same buttons each time it reads the note.
+  const loggedOutNote = createMemo(() =>
+    saysGhLoggedOut(s.unavailable()) ? (
+      <span>
+        {s.unavailable()}{' '}
+        <GitHubLogInButton message={s.unavailable()} taskId={props.task.id} style={noteAction} />{' '}
+        <button type="button" style={noteAction} onClick={() => s.checkGh()}>
+          {s.checkingGh() ? 'Checking…' : 'Retry'}
+        </button>
+      </span>
+    ) : undefined,
+  );
   const footerNote = () => {
     const branch = props.task.branchName;
     if (s.stage() === 'push') return `Pushing ${branch}… Closing keeps it running.`;
     if (s.stage() === 'create') return 'Creating pull request… Closing keeps it running.';
-    if (s.unavailable()) return s.unavailable();
+    if (s.unavailable()) return loggedOutNote() ?? s.unavailable();
     if (existing()) return undefined;
     if (props.remote === 'unpushed') return `${branch} is not on GitHub yet; it is pushed first.`;
     if (props.remote === 'differs') return 'Pushes your latest commits first.';
@@ -102,7 +122,7 @@ export function CreatePrDialog(props: CreatePrDialogProps) {
                 drafting={s.drafting}
                 hasBody={!!s.body().trim()}
                 hasAgent={!!props.task.agentIds[0]}
-                // Reopening the dialog starts over, so a draft made now would be lost.
+                // A draft is a paid model run, so it waits until a pull request can be made.
                 disabled={busy() || !!existing() || !!s.unavailable()}
               />
             </div>

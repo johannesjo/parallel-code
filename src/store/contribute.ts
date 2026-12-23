@@ -1,5 +1,5 @@
 /** Contributing to Parallel Code itself, through its own issue browser and task flow. */
-import { errMessage } from '../lib/log';
+import { ipcErrMessage } from '../lib/ipc-error';
 import { resolveGitHubRepository } from './github';
 import type { Project } from './types';
 
@@ -31,6 +31,6 @@ export async function findParallelCodeProject(projects: Project[]): Promise<Chec
   const allFailed = lookups.every((r) => r.status === 'rejected');
   return {
     project: null,
-    lookupError: allFailed && first?.status === 'rejected' ? errMessage(first.reason) : null,
+    lookupError: allFailed && first?.status === 'rejected' ? ipcErrMessage(first.reason) : null,
   };
 }

@@ -1,10 +1,12 @@
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { setPendingShellCommand } from '../lib/bookmarks';
 import { setStore } from '../store/core';
 import { clearAgentActivity, isAgentIdle } from '../store/taskStatus';
 import { TerminalPanel } from './TerminalPanel';
 
 type ViewProps = {
+  initialCommand?: string;
   onData?: (data: Uint8Array) => void;
   onExit?: (info: {
     exit_code: number | null;
@@ -58,6 +60,23 @@ it('counts its output as activity, so the board can show it running', () => {
   expect(isAgentIdle('shell')).toBe(true);
   viewProps.at(-1)?.onData?.(new TextEncoder().encode('Compiling...\r\n'));
   expect(isAgentIdle('shell')).toBe(false);
+});
+
+it('runs the command it was opened with, only in the shell it was opened for', () => {
+  expect(viewProps.at(-1)?.initialCommand).toBeUndefined();
+  setPendingShellCommand('login-shell', 'gh auth login');
+  const terminal = { id: 'login', name: 'GitHub login', agentId: 'login-shell' };
+  const open = () => render(() => <TerminalPanel terminal={terminal} isActive />, container);
+
+  const close = open();
+  // Read more than once by the terminal, so it must not be used up by the first read.
+  expect(viewProps.at(-1)?.initialCommand).toBe('gh auth login');
+  expect(viewProps.at(-1)?.initialCommand).toBe('gh auth login');
+  close();
+
+  // Mounted again, it shows the shell that is still there.
+  open()();
+  expect(viewProps.at(-1)?.initialCommand).toBeUndefined();
 });
 
 it('stops counting as running once its shell exits', () => {
