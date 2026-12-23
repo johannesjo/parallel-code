@@ -28,6 +28,7 @@ import {
   stageFailedChecksPrompt,
 } from '../store/github';
 import { logInToGitHub } from '../store/github-login';
+import { GH_LOGGED_OUT_MESSAGE } from '../../electron/shared/gh-login';
 import { IPC } from '../../electron/ipc/channels';
 import type { ChangeTourController } from '../lib/create-change-tour';
 import { DialogHoldsContext } from '../lib/dialog-stack';
@@ -2497,6 +2498,15 @@ describe('FinishDialog with an open PR', () => {
     expect(confirmButton()?.textContent).toBe('Merge into local main');
     confirmButton()?.click();
     expect(mergeTask).toHaveBeenCalled();
+  });
+
+  it('offers the GitHub login when that is why the PR cannot be loaded', async () => {
+    vi.mocked(getPullRequestDetails).mockRejectedValueOnce(new Error(GH_LOGGED_OUT_MESSAGE));
+    mount({ task: task({ prUrl: PR_URL }) });
+    await flush();
+    await flush();
+    button('Log in')?.click();
+    expect(logInToGitHub).toHaveBeenCalledWith('parent');
   });
 
   it('stages a Fix CI prompt and closes so it can be reviewed', async () => {

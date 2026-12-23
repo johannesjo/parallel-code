@@ -1,5 +1,5 @@
 import { For, Show, type JSX } from 'solid-js';
-import { GH_LOGGED_OUT_MESSAGE } from '../../electron/shared/gh-login';
+import { GH_LOGGED_OUT_MESSAGE, saysGhLoggedOut } from '../../electron/shared/gh-login';
 import { errMessage } from '../lib/log';
 import { countLabel } from '../lib/plural';
 import { bannerStyle, dialogButtonStyle, linkButtonStyle, theme } from '../lib/theme';
@@ -196,8 +196,15 @@ const rowStyle: JSX.CSSProperties = {
  * would stay open with its review bypassed. One on another branch does, since
  * Push cannot update it. Renders nothing without a PR.
  */
-export function PrMergeRoute(props: { pr: FinishPr; disabled: boolean }) {
+export function PrMergeRoute(props: { taskId: string; pr: FinishPr; disabled: boolean }) {
   const disabled = () => props.disabled || !!props.pr.busy();
+  const logIn = (message: string) => (
+    <GitHubLogInButton
+      message={message}
+      taskId={props.taskId}
+      style={{ ...linkButtonStyle, 'font-size': 'inherit' }}
+    />
+  );
   const backToPr = () => (
     <button
       type="button"
@@ -284,6 +291,10 @@ export function PrMergeRoute(props: { pr: FinishPr; disabled: boolean }) {
           {(err) => (
             <p role="status" style={mutedText}>
               Could not load the pull request ({errMessage(err())}).{' '}
+              <Show when={saysGhLoggedOut(errMessage(err()))}>
+                {logIn(errMessage(err()))}
+                {' · '}
+              </Show>
               <button
                 type="button"
                 style={linkButtonStyle}
@@ -311,7 +322,7 @@ export function PrMergeRoute(props: { pr: FinishPr; disabled: boolean }) {
       </Show>
       <Show when={props.pr.error()}>
         <div role="alert" style={{ ...bannerStyle(theme.error), 'margin-top': '8px' }}>
-          {props.pr.error()}
+          {props.pr.error()} {logIn(props.pr.error())}
         </div>
       </Show>
     </div>

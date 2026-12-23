@@ -600,7 +600,7 @@ export function FinishDialog(props: FinishDialogProps) {
                     </button>
                   </p>
                 </Show>
-                <PrMergeRoute pr={pr} disabled={branchBusy()} />
+                <PrMergeRoute taskId={props.task.id} pr={pr} disabled={branchBusy()} />
               </FinishPrSection>
             </Show>
             <Show when={!landed()}>

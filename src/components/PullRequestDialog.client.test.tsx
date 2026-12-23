@@ -1,5 +1,6 @@
 import { render } from 'solid-js/web';
 import { afterEach, expect, it, vi } from 'vitest';
+import { GH_LOGGED_OUT_MESSAGE } from '../../electron/shared/gh-login';
 import { PullRequestDialog } from './PullRequestDialog';
 import {
   getPullRequestDetails,
@@ -7,6 +8,7 @@ import {
   mergePullRequestForTask,
   stageFailedChecksPrompt,
 } from '../store/github';
+import { logInToGitHub } from '../store/github-login';
 import { showNotification } from '../store/notification';
 import type { PullRequestDetails } from '../ipc/types';
 import type { Task } from '../store/types';
@@ -20,6 +22,7 @@ vi.mock('../store/github', () => ({
 }));
 vi.mock('../store/store', () => ({ getPrChecks: () => undefined }));
 vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
+vi.mock('../store/github-login', () => ({ logInToGitHub: vi.fn() }));
 
 const task: Task = {
   id: 'task-1',
@@ -71,6 +74,17 @@ function button(label: string): HTMLButtonElement {
   if (!found) throw new Error(`no button ${label}`);
   return found;
 }
+
+it('offers the GitHub login when that is why it cannot load', async () => {
+  vi.mocked(getPullRequestDetails).mockRejectedValue(new Error(GH_LOGGED_OUT_MESSAGE));
+  dispose = render(
+    () => <PullRequestDialog open task={task} prUrl={prUrl} onClose={vi.fn()} />,
+    document.body,
+  );
+  await vi.waitFor(() => expect(document.body.textContent).toContain(GH_LOGGED_OUT_MESSAGE));
+  button('Log in').click();
+  expect(logInToGitHub).toHaveBeenCalledWith('task-1');
+});
 
 it('merges with the repository default method after confirmation', async () => {
   await renderDialog(openPr);
