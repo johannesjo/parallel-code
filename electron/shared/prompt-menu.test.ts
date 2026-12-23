@@ -193,6 +193,158 @@ describe('parsePromptMenu', () => {
     ]);
   });
 
+  // A dialog in a terminal too narrow for its choices: they wrap to the label's column.
+  const codexApproval = (...choices: string[]) =>
+    parsePromptMenu(
+      [
+        '  Would you like to run the following command?',
+        '  $ npm test',
+        ...choices,
+        '',
+        '  Press enter to confirm or esc to cancel',
+      ].join('\n'),
+    )?.options;
+
+  it('reads the key hints of choices that wrap, the last one included', () => {
+    expect(
+      codexApproval(
+        '› 1. Yes, proceed (y)',
+        "  2. Yes, and don't ask again for",
+        '     this command (p)',
+        '  3. No, and tell Codex what to',
+        '     do differently (esc)',
+      ),
+    ).toEqual([
+      { n: 1, label: 'Yes, proceed', key: 'y', typed: false },
+      {
+        n: 2,
+        label: "Yes, and don't ask again for",
+        detail: 'this command',
+        key: 'p',
+        typed: false,
+      },
+      {
+        n: 3,
+        label: 'No, and tell Codex what to',
+        detail: 'do differently',
+        key: '\x1b',
+        typed: true,
+      },
+    ]);
+  });
+
+  it('reads a wrapped (esc) and typed choice that is not the last, in any dialog', () => {
+    const claude = [
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes',
+      '   2. No, and tell',
+      '      Claude what to do',
+      '      differently (esc)',
+      '   3. Never',
+    ].join('\n');
+    expect(parsePromptMenu(claude)?.options[1]).toEqual({
+      n: 2,
+      label: 'No, and tell',
+      detail: 'Claude what to do differently',
+      key: '\x1b',
+      typed: true,
+    });
+  });
+
+  it('leaves no empty text when the hint wraps alone', () => {
+    expect(codexApproval('› 1. Yes, proceed', '     (y)', '  2. No', '     (esc)')).toEqual([
+      { n: 1, label: 'Yes, proceed', key: 'y', typed: false },
+      { n: 2, label: 'No', key: '\x1b', typed: false },
+    ]);
+  });
+
+  it('takes the hint at the end of a wrapped choice, not brackets where it wraps', () => {
+    expect(
+      codexApproval('› 1. Yes, use plan (b)', '     from now on (p)', '  2. No (n)')?.[0],
+    ).toEqual({ n: 1, label: 'Yes, use plan (b)', detail: 'from now on', key: 'p', typed: false });
+  });
+
+  it('takes no key and no typed answer from descriptions', () => {
+    const question = [
+      ' How should the dialog close?',
+      ' ❯ 1. Button',
+      '      As in the first plan (a)',
+      '   2. Keyboard',
+      '      Closes on Escape (esc)',
+      '   3. Input',
+      '      Users type something (c)',
+      '',
+      ' Esc to cancel',
+    ].join('\n');
+    expect(parsePromptMenu(question)?.options).toEqual([
+      { n: 1, label: 'Button', detail: 'As in the first plan (a)', key: '1', typed: false },
+      { n: 2, label: 'Keyboard', detail: 'Closes on Escape (esc)', key: '2', typed: false },
+      { n: 3, label: 'Input', detail: 'Users type something (c)', key: '3', typed: false },
+    ]);
+  });
+
+  it('takes no key and no typed answer from the description of a choice that starts with No', () => {
+    const described = (label: string, description: string, ...more: string[]) => {
+      const rows = [' Pick one', ' ❯ 1. Yes', '      Adds it', `   2. ${label}`];
+      const menu = parsePromptMenu([...rows, `      ${description}`, ...more].join('\n'));
+      return menu?.options[1];
+    };
+    const plain = (label: string, detail: string) => ({
+      n: 2,
+      label,
+      detail,
+      key: '2',
+      typed: false,
+    });
+    const escape = 'Close only on the Escape key (Esc)';
+    expect(described('No', escape, '   3. Later')).toEqual(plain('No', escape));
+    const palette = 'Users type something in the palette';
+    expect(described('No', palette, '   3. Later')).toEqual(plain('No', palette));
+    // Claude ends its own questions with this choice; those have descriptions.
+    expect(described('No, keep it', escape, '   3. Type something.')).toEqual(
+      plain('No, keep it', escape),
+    );
+  });
+
+  it("takes no key from a description in Codex's forms", () => {
+    const form = ['  Question 1/1', '  › 1. Yes', '    2. No, thanks', '       Leaves it (esc)'];
+    expect(parsePromptMenu(form.join('\n'))?.options[1]).toEqual({
+      n: 2,
+      label: 'No, thanks',
+      detail: 'Leaves it (esc)',
+      key: '2',
+      typed: false,
+    });
+  });
+
+  it('does not take the rows under the choices for the text of the last one', () => {
+    const rows = [' Proceed?', ' ❯ 1. Yes', '   2. No', ' Press n to decline (esc)'];
+    expect(parsePromptMenu(rows.join('\n'))?.options[1]).toEqual({
+      n: 2,
+      label: 'No',
+      key: '2',
+      typed: false,
+    });
+  });
+
+  it('reads a wrapped last choice inside a box', () => {
+    const boxed = [
+      '╭──────────────────────╮',
+      '│ Apply this change?   │',
+      '│ ● 1. Allow once      │',
+      '│   2. No, suggest     │',
+      '│      changes (esc)   │',
+      '╰──────────────────────╯',
+    ].join('\n');
+    expect(parsePromptMenu(boxed)?.options[1]).toEqual({
+      n: 2,
+      label: 'No, suggest',
+      detail: 'changes',
+      key: '\x1b',
+      typed: false,
+    });
+  });
+
   it("accepts Gemini's radio cursor before a number", () => {
     const gemini = ['Allow execution?', '● 1. Yes, allow once', '  2. No'].join('\n');
     expect(parsePromptMenu(gemini)?.options.map((o) => o.label)).toEqual(['Yes, allow once', 'No']);

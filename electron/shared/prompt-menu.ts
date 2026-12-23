@@ -67,6 +67,10 @@ const CODEX_APPROVAL =
 const CODEX_FORM =
   /^\s*(?:(?:Field|Question) \d+\/\d+(?: \(.*unanswered\).*)?\s*$|Submit with unanswered questions\?)/;
 const KEY_HINT = /\s*\((esc|[a-z])\)$/i;
+/** How agents word a decline that goes on, so it can wrap. A bare "No" is whole: below it is a description. */
+const DECLINE = /^no,/i;
+/** The choice Claude adds to its questions, whose other choices have descriptions. */
+const OWN_ANSWER = /^type something\b/i;
 const TYPED_OPTION = /\bwhat to do differently\b|\btype something\b/i;
 
 /** The row without a surrounding box border (`│ … │`) and outer spaces. */
@@ -83,17 +87,48 @@ interface RawOption {
   detail: string[];
 }
 
+type WrapRule = (raw: RawOption) => boolean;
+
 /**
- * `letterKeys`: every choice names a letter key, as Codex's do. Otherwise a
+ * Tells whether the rows below an option are its own text, wrapped. Otherwise they may be
+ * a description, which looks the same but must name no key. Codex's approvals have none, nor
+ * do the declines of other permission dialogs; the choices of a question or a form do.
+ */
+function wrapRule(options: RawOption[], cursorLine: string): WrapRule {
+  const codex = CODEX_CURSOR.exec(cursorLine);
+  if (codex) return () => !codex[1];
+  if (options.some((o) => OWN_ANSWER.test(o.text))) return () => false;
+  return (raw) => DECLINE.test(raw.text);
+}
+
+/** The option with its key hint, if any, taken out of its text. */
+function takeHint(raw: RawOption, isWrapped: WrapRule): { raw: RawOption; hint?: string } {
+  const end = isWrapped(raw) ? raw.detail.join(' ') : '';
+  const wrapped = KEY_HINT.exec(end)?.[1];
+  if (wrapped) {
+    const rest = end.replace(KEY_HINT, '');
+    return { raw: { ...raw, detail: rest ? [rest] : [] }, hint: wrapped.toLowerCase() };
+  }
+  const hint = KEY_HINT.exec(raw.text)?.[1]?.toLowerCase();
+  return hint ? { raw: { ...raw, text: raw.text.replace(KEY_HINT, '') }, hint } : { raw };
+}
+
+/**
+ * A letter is a key only when every choice names one, as Codex's do. Otherwise a
  * bracketed letter is part of the label ("Use plan (b)"); only (esc) is a key.
  */
-function toOption(raw: RawOption, letterKeys: boolean): PromptMenuOption {
-  const hint = KEY_HINT.exec(raw.text)?.[1]?.toLowerCase();
-  const isKey = hint === 'esc' || (hint !== undefined && letterKeys);
-  const label = isKey ? raw.text.replace(KEY_HINT, '').trim() : raw.text.trim();
-  const key = !isKey ? String(raw.n) : hint === 'esc' ? ESC : (hint ?? '');
-  const detail = raw.detail.join(' ');
-  return { n: raw.n, label, key, typed: TYPED_OPTION.test(label), ...(detail ? { detail } : {}) };
+function toOptions(raws: RawOption[], isWrapped: WrapRule): PromptMenuOption[] {
+  const taken = raws.map((raw) => takeHint(raw, isWrapped));
+  const letterKeys = taken.every(({ hint }) => hint);
+  return taken.map(({ raw, hint }, i) => {
+    const isKey = hint !== undefined && (hint === 'esc' || letterKeys);
+    const { n, text, detail: rows } = isKey ? raw : (raws[i] ?? raw);
+    const label = text.trim();
+    const detail = rows.join(' ');
+    const key = !isKey ? String(n) : hint === 'esc' ? ESC : hint;
+    const typed = TYPED_OPTION.test(isWrapped(raw) ? `${label} ${detail}` : label);
+    return { n, label, key, typed, ...(detail ? { detail } : {}) };
+  });
 }
 
 /** The dialog's first row, or -1 when its top is not on the screen. */
@@ -173,14 +208,13 @@ export function parsePromptMenu(screen: string): PromptMenu | null {
   }
   if (options[0]?.n !== 1) return null;
   options[options.length - 1]?.detail.push(...lastOptionRest(lines, last));
-  const letterKeys = options.every((o) => KEY_HINT.test(o.text));
   const start = dialogStart(lines, first, cursorRow);
   const body = tidy(rows.slice(Math.max(start, 0), first));
   // Joined, since the note wraps in a narrow terminal.
   const cut = start < 0 || LEFT_OUT.test(body.join(' '));
   return {
     body: start < 0 ? tidy(body.slice(-CUT_BODY_LINES)) : body,
-    options: options.map((o) => toOption(o, letterKeys)),
+    options: toOptions(options, wrapRule(options, lines[cursorRow] ?? '')),
     ...(cut && { cut }),
   };
 }
