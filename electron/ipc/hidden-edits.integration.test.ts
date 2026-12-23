@@ -1,6 +1,6 @@
 // Integration test against real git: another git has the index locked at the very moment the app
 // flags files with edits that it was told not to look for, or takes that back; see hidden-edits.ts.
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { mergeBaseIntoTask, mergeTask } from './git.js';
@@ -17,6 +17,7 @@ import {
   removeHook,
   tempFolder,
   type TestRepo,
+  withGitPaths,
   withoutChanges,
   write,
 } from './merge-test-helpers.js';
@@ -28,6 +29,10 @@ let journal: string;
 beforeAll(() => {
   base = tempFolder('hidden-edits-it-');
   journal = path.join(base, 'merge-journal.json');
+});
+beforeEach(() => {
+  // A test that failed may have left something in it.
+  fs.rmSync(journal, { force: true });
   reopenMerges(journal);
 });
 afterAll(() => {
@@ -83,11 +88,11 @@ describe('an index that stays locked as a merge ends', () => {
     mergeTask(root, branch, false, null, false, 'main', worktree);
   /** What the user is told of the files in `dir`, but for the path that git gives of the lock. */
   function expectNote(said: string, dir: string): void {
-    expect(said.replace(/'[^'\n]*index\.lock'/g, '<lock>')).toContain(
-      `Git may still skip settings.txt in ${dir}, where you have edits that it was told not to ` +
-        'look for: Unable to create <lock>: File exists. Parallel Code tries to end that again ' +
-        'at the next merge there or at its next start; `git update-index --no-skip-worktree ' +
-        '<file>` ends it, too.',
+    expect(withGitPaths(said).replace(/'[^'\n]*index\.lock'/g, '<lock>')).toContain(
+      `Git may still skip settings.txt in ${withGitPaths(dir)}, where you have edits that it was ` +
+        'told not to look for: Unable to create <lock>: File exists. Parallel Code tries to end ' +
+        'that again at the next merge there or at its next start; `git update-index ' +
+        '--no-skip-worktree <file>` ends it, too.',
     );
   }
 
