@@ -52,23 +52,18 @@ export function answerLabel(option: PromptMenuOption): string {
   return /^no\b/i.test(option.label) ? 'No…' : 'Reply…';
 }
 
-/** A choice that permits something, in the words agents use for it. */
-const GRANTS = /^(?:yes|allow|always|approve|accept|proceed|(?:i )?trust|use this|don['’]t ask)\b/i;
-
 /**
- * A choice in full. The rows below its label can hold the rest of a wrapped one,
- * such as the folder a lasting permission covers, so they show beside it. `brief`
- * leaves them out where they can only describe an option of a plain question.
+ * A choice in full. The rows below its label are its description or the rest of a
+ * wrapped one, such as the folder a lasting permission covers. The parser cannot tell
+ * which, so they always show: nobody should approve more than they can read.
  */
-export function AnswerText(props: { option: PromptMenuOption; brief?: boolean }) {
-  const detail = () => {
-    const { typed, label, detail } = props.option;
-    return typed || (props.brief && !GRANTS.test(label)) ? undefined : detail;
-  };
+export function AnswerText(props: { option: PromptMenuOption }) {
   return (
     <span class="answer-text">
       {answerLabel(props.option)}
-      <Show when={detail()}>{(text) => <span class="answer-detail"> {text()}</span>}</Show>
+      <Show when={!props.option.typed && props.option.detail}>
+        {(text) => <span class="answer-detail"> {text()}</span>}
+      </Show>
     </span>
   );
 }
@@ -131,7 +126,7 @@ export function CardAnswers(props: {
               <span class="task-board-answer-n" aria-hidden="true">
                 {option.n}
               </span>
-              <AnswerText option={option} brief />
+              <AnswerText option={option} />
             </button>
           )}
         </For>

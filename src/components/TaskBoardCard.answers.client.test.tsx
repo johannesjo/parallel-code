@@ -294,7 +294,7 @@ it('shows all of a long choice on the card, wrapped rather than cut', async () =
   }
 });
 
-it("leaves an ordinary option's description to its tooltip, so the card stays short", async () => {
+it('shows the description of an ordinary option, not only its label', async () => {
   const question = parsePromptMenu(
     [
       '─'.repeat(40),
@@ -303,34 +303,45 @@ it("leaves an ordinary option's description to its tooltip, so the card stays sh
       '      Shared between servers',
       '   2. Memory',
       '      Lost on restart',
+      '   3. Type something',
+      '      Describe another cache',
+      '   4. None',
     ].join('\n'),
   );
   vi.mocked(invoke).mockImplementation(async (channel) =>
     channel === IPC.PeekAgentPrompt ? structuredClone({ menu: question, tail: [] }) : undefined,
   );
   renderAgain();
-  await vi.waitFor(() => expect(answerButtons()).toEqual(['1Redis', '2Memory']));
-  expect(container.querySelector<HTMLElement>('[data-answer="1"]')?.title).toBe(
-    'Redis\nShared between servers',
+  await vi.waitFor(() =>
+    expect(answerButtons()).toEqual([
+      '1Redis Shared between servers',
+      '2Memory Lost on restart',
+      '3Reply…',
+      '4None',
+    ]),
   );
+  const details = [...container.querySelectorAll('[data-answer] .answer-detail')];
+  expect(details.map((el) => el.textContent?.trim())).toEqual([
+    'Shared between servers',
+    'Lost on restart',
+  ]);
 });
 
-it.each([
-  'Trust parent folder',
-  'Always allow in',
-  'Accept edits in',
-  'Proceed in',
-  'Use this and all future MCP servers in',
-  "Don't ask again for npm test commands in",
-])('shows the wrapped rest of "%s", which permits something too', async (label) => {
+it('shows the wrapped rest of a permission, however it is worded', async () => {
   const wrapped = parsePromptMenu(
-    ['─'.repeat(40), ' Go on?', ` ❯ 1. ${label}`, '      /home/me/projects', '   2. Exit'].join(
-      '\n',
-    ),
+    [
+      '─'.repeat(40),
+      ' Go on?',
+      ' ❯ 1. Run it and remember this for',
+      '      /home/me/projects',
+      '   2. Exit',
+    ].join('\n'),
   );
   vi.mocked(invoke).mockImplementation(async (channel) =>
     channel === IPC.PeekAgentPrompt ? structuredClone({ menu: wrapped, tail: [] }) : undefined,
   );
   renderAgain();
-  await vi.waitFor(() => expect(answerButtons()).toEqual([`1${label} /home/me/projects`, '2Exit']));
+  await vi.waitFor(() =>
+    expect(answerButtons()).toEqual(['1Run it and remember this for /home/me/projects', '2Exit']),
+  );
 });

@@ -334,6 +334,26 @@ it('shows the wrapped rest of a choice, not only its first row', async () => {
   );
 });
 
+it("shows a choice's description set apart from its label", async () => {
+  const menu = parsePromptMenu(
+    [
+      '─'.repeat(60),
+      ' Which cache?',
+      ' ❯ 1. Redis',
+      '      Shared between servers',
+      '   2. Memory',
+    ].join('\n'),
+  );
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.PeekAgentPrompt ? structuredClone({ menu, tail: [] }) : true,
+  );
+  await openOn('a');
+  expect(firstChoice()?.textContent).toBe('1Redis Shared between servers');
+  expect(firstChoice()?.querySelector('.answer-detail')?.textContent?.trim()).toBe(
+    'Shared between servers',
+  );
+});
+
 it('keeps its scroll position while a screen without a dialog changes', async () => {
   layOutText({ height: 500 });
   let reads = 0;

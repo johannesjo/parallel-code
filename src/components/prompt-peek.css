@@ -99,7 +99,11 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* On a line of its own, which reads well both as a description and as the label's next row. */
 .answer-detail {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
   color: var(--fg-muted);
 }
 .prompt-peek-choices {
@@ -113,7 +117,7 @@
 .prompt-peek-choices button {
   width: 100%;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
   padding: 5px 8px;
   text-align: left;

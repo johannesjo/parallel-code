@@ -1272,6 +1272,7 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
    default, is marked by full-strength text; the rest stay muted. */
 .task-board-answers {
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: 6px;
 }
 /* As tall as its text: a long choice wraps, since what it permits must be readable. */
