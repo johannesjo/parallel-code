@@ -4,7 +4,9 @@
  * with its own stylesheet so the phone UI, which lacks the desktop styles,
  * gets it too.
  */
+import { createEffect, createRoot } from 'solid-js';
 import { isTopmost, popDialog, pushDialog } from './dialog-stack';
+import { createFocusTrap } from './focus-trap';
 import './lightbox.css';
 
 const LIGHTBOX_ID = 'lightbox';
@@ -34,7 +36,9 @@ export function openLightbox(content: Element, label: string, returnFocusTo?: HT
   body.append(content);
   overlay.append(close, body);
 
+  let stopWatching: (() => void) | undefined;
   function dismiss() {
+    stopWatching?.();
     overlay.remove();
     window.removeEventListener('keydown', onKey, true);
     document.removeEventListener('click', onOutsideClick, true);
@@ -64,6 +68,17 @@ export function openLightbox(content: Element, label: string, returnFocusTo?: HT
   pushDialog(LIGHTBOX_ID, undefined, true);
   document.body.append(overlay);
   close.focus();
+  createRoot((dispose) => {
+    stopWatching = dispose;
+    createFocusTrap(
+      () => true,
+      () => overlay,
+    );
+    // A dialog that its shortcut opens would lie behind it.
+    createEffect(() => {
+      if (!isTopmost(LIGHTBOX_ID)) dismiss();
+    });
+  });
 }
 
 /** Shows the image at `src` as large as the window allows, never upscaled. */
