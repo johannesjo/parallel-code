@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import { produce, reconcile } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
 import { kanbanAgentTaskId } from '../documents/task-id';
 import type { PrReviewThread } from '../ipc/types';
+import { applyAgentHookEvent, clearAgentHookStatus } from '../store/agentHookStatus';
 import { setStore, store } from '../store/core';
-import { libraryView, openLibrary, setLibraryView } from '../store/library-page';
+import { libraryView, openLibrary, setChatIsTab, setLibraryView } from '../store/library-page';
 import {
   checksFromUpdate,
   extraPrWatchId,
@@ -41,6 +42,28 @@ function task(id: string, name: string, extra: Partial<Task> = {}): Task {
     gitIsolation: 'worktree',
     createdByTaskId: chat,
     ...extra,
+  };
+}
+
+function runningAgent(taskId: string): Agent {
+  return {
+    id: `${taskId}-agent`,
+    taskId,
+    status: 'running',
+    resumed: false,
+    exitCode: null,
+    signal: null,
+    generation: 1,
+    lastOutput: [],
+    def: {
+      id: 'claude',
+      name: 'Claude',
+      command: 'claude',
+      args: [],
+      resume_args: [],
+      skip_permissions_args: [],
+      description: '',
+    },
   };
 }
 
@@ -140,6 +163,55 @@ it('goes back to the Threads list from a task open in its place', async () => {
   expect(libraryView()).toBe('threads');
   disposeBack();
   back.remove();
+});
+
+it('counts the threads that wait for the user where Threads is one tab of a narrow page', async () => {
+  await settle();
+  const tab = () => host.querySelector('#library-tab-threads')?.textContent;
+  setStore('tasks', 'idle', 'needsReview', true);
+  expect(tab()).toBe('Threads');
+  setChatIsTab(true);
+  onTestFinished(() => void setChatIsTab(false));
+  expect(tab()).toBe('Threads · 2 need you');
+  setStore('tasks', 'idle', 'needsReview', false);
+  setStore('tasks', 'review', 'needsReview', false);
+  expect(tab()).toBe('Threads');
+});
+
+it('leads from an open thread to the next one with a question, and round to the first', async () => {
+  const asks = (taskId: string) =>
+    applyAgentHookEvent({
+      agentId: `${taskId}-agent`,
+      taskId,
+      state: 'waiting',
+      event: 'PermissionRequest',
+      prompt: 'permission',
+      detail: 'Bash: npm test',
+      at: Date.now(),
+    });
+  for (const id of ['idle', 'review', 'handed']) {
+    setStore('agents', `${id}-agent`, runningAgent(id));
+    setStore('tasks', id, 'agentIds', [`${id}-agent`]);
+  }
+  setStore('projects', 0, 'projectChatThreadTaskId', 'review');
+  const back = document.createElement('div');
+  document.body.append(back);
+  const disposeBack = render(() => <ProjectThreadBack />, back);
+  const next = () => back.querySelector<HTMLButtonElement>('.project-thread-next');
+  try {
+    expect(next()).toBeNull();
+    // The open thread's own question is the one on screen, so it is not counted.
+    for (const id of ['idle', 'review', 'handed']) asks(id);
+    expect(next()?.textContent).toBe('Next question · 2 left');
+    next()?.click();
+    expect(store.projects[0]?.projectChatThreadTaskId).toBe('handed');
+    next()?.click();
+    expect(store.projects[0]?.projectChatThreadTaskId).toBe('idle');
+  } finally {
+    disposeBack();
+    back.remove();
+    for (const id of ['idle', 'review', 'handed']) clearAgentHookStatus(`${id}-agent`);
+  }
 });
 
 const rowOf = (name: string) =>

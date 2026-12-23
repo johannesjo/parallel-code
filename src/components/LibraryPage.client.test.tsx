@@ -4,7 +4,8 @@ import { produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
 import type { LibraryIndexEntry, LibraryItem } from '../../electron/shared/library';
 import { setStore, store } from '../store/core';
-import { bumpLibraryRevision } from '../store/library-page';
+import { bumpLibraryRevision, setLibraryView } from '../store/library-page';
+import { openProjectChat, projectChatOnScreen } from '../store/project-chat';
 import { LibraryPage } from './LibraryPage';
 
 const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
@@ -85,6 +86,7 @@ afterEach(() => {
   dispose();
   host.remove();
   setStore('libraryProjectId', null);
+  setLibraryView('tasks');
   vi.unstubAllGlobals();
 });
 
@@ -100,7 +102,7 @@ it("shows Project chat to the left of a code project's page", () => {
   expect(page && chat?.compareDocumentPosition(page)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
-it('moves Project chat below the page in a narrow window, keeping the same pane', () => {
+it('makes Project chat a tab of the page in a narrow window, keeping the same pane', () => {
   // The panel inside observes its own size too; only the split's observer matters.
   const observers = new Map<Element, ResizeObserverCallback>();
   vi.stubGlobal(
@@ -121,14 +123,39 @@ it('moves Project chat below the page in a narrow window, keeping the same pane'
   const narrow = (width: number) =>
     resized?.([{ contentRect: { width } } as ResizeObserverEntry], {} as ResizeObserver);
   expect(resized).toBeDefined();
+  const tabs = () => [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
+  const labels = () => tabs().map((tab) => tab.textContent);
+  const selected = () => host.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+  const chatShown = () => split?.classList.contains('chat-shown');
+  narrow(1000);
+  expect(labels()[0]).toBe('Threads');
+
   narrow(600);
-  expect(host.querySelector('.project-page-split.stacked')).not.toBeNull();
-  // Below the page, so the page's header stays at the top of the window.
+  expect(labels().slice(0, 3)).toEqual(['Project chat', 'Threads', 'Context']);
+  // The page's own view stays in front until the user picks the chat.
+  expect(selected()).toBe('History');
+  expect(chatShown()).toBe(false);
+  expect(projectChatOnScreen('proj')).toBe(false);
+  // After the page, so the page's header stays at the top of the window.
   const page = host.querySelector('.library-page');
   expect(page && chatPane()?.compareDocumentPosition(page)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+
+  tabs()[0]?.click();
+  expect(selected()).toBe('Project chat');
+  expect(chatShown()).toBe(true);
+  expect(projectChatOnScreen('proj')).toBe(true);
+  // A link to another view leaves the chat.
+  setLibraryView('threads');
+  expect(selected()).toBe('Threads');
+  expect(chatShown()).toBe(false);
+  // The shortcut that focuses the chat brings it to the front first.
+  openProjectChat('proj');
+  expect(chatShown()).toBe(true);
   expect(chatPane()).toBe(pane);
+
   narrow(1000);
-  expect(host.querySelector('.project-page-split.stacked')).toBeNull();
+  expect(labels()[0]).toBe('Threads');
+  expect(chatShown()).toBe(false);
   // The same element: the chat's terminal is not remounted by the move.
   expect(chatPane()).toBe(pane);
 });

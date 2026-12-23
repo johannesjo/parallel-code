@@ -473,6 +473,7 @@ function startedByChat(): void {
     name: 'Fix login',
     projectId: 'proj',
     agentIds: [],
+    shellAgentIds: [],
     createdByTaskId: 'kanban-agent-proj',
   } as unknown as Task);
 }
@@ -663,12 +664,45 @@ it('opens a followed task from staged and queued reports without sending or disc
   expect(store.projects[0]?.projectChatOutbox?.map((item) => item.kind)).toEqual(['schedule']);
 });
 
-it('folds only routine reports waiting for automatic delivery', () => {
+const quiet = () => host.querySelector<HTMLDetailsElement>('.project-chat-quiet');
+const card = (label: string) => host.querySelector(`.task-suggestion[aria-label="${label}"]`);
+
+it('keeps what goes to Project chat by itself on one quiet line, with the actions behind View', () => {
   setStore('projects', 0, 'projectChatReports', 'reports', (reports) => reports.slice(1));
   dispose = render(() => <ProjectChatTray projectId="proj" />, host);
-  expect(host.querySelector('details')?.open).toBe(false);
+  // A routine report, and a scheduled prompt that waits for the turn to end.
+  expect(quiet()?.querySelector('summary')?.textContent).toBe(
+    '2 updates go to Project chat by themselvesView',
+  );
+  expect(quiet()?.open).toBe(false);
+  expect(card('Task reports')).toBeNull();
+  expect(card('Waiting for Project chat')).toBeNull();
+  button('Discard Scheduled: Triage').click();
+  expect(quiet()?.querySelector('summary')?.textContent).toBe(
+    '1 task update goes to Project chat by itselfView',
+  );
+  button('Send').click();
+  expect(store.projects[0]?.projectChatReports).toBeUndefined();
+  expect(store.projects[0]?.projectChatOutbox?.map((item) => item.kind)).toEqual(['reports']);
+});
+
+it('opens the full box once task reports wait for the user', () => {
+  setStore('projects', 0, 'projectChatReports', 'reports', (reports) => reports.slice(1));
   setStore('projects', 0, 'projectChat', { autoSendReports: false });
-  expect(host.querySelector('details')?.open).toBe(true);
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  expect((card('Task reports') as HTMLDetailsElement | null)?.open).toBe(true);
+  expect(card('Task reports')?.textContent).toContain('Task reports (1), not sent yet');
+});
+
+it('lists finished tasks only where no Threads list beside the chat does', () => {
+  startedByChat();
+  setStore('taskOrder', ['task-1']);
+  setStore('tasks', 'task-1', 'finishedTurn', { at: 1, result: 'Done.' });
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  expect(host.querySelector('.finished-tasks')).not.toBeNull();
+  dispose();
+  dispose = render(() => <ProjectChatTray projectId="proj" besideThreads />, host);
+  expect(host.querySelector('.finished-tasks')).toBeNull();
 });
 
 it('says staged reports are not sent without Send task reports automatically', () => {
@@ -692,7 +726,7 @@ it('shows staged reports for the user to send, and what waits for Project chat',
     'Task reports (2), sent within 10 minutes, or sooner with a report that needs a decision',
   );
   expect(host.textContent).toContain('“Fix login” is waiting for an answer');
-  expect(host.querySelector('details')?.open).toBe(true);
+  expect((card('Task reports') as HTMLDetailsElement | null)?.open).toBe(true);
   expect(host.textContent).toContain('Scheduled: Triage');
   button('Send').click();
   // Into the outbox, behind the scheduled prompt that waited first.

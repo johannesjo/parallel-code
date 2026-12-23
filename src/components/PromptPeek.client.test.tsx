@@ -40,6 +40,7 @@ vi.mock('../store/sidebar-attention', async (importOriginal) => ({
 
 const MENU = parsePromptMenu(
   [
+    '─'.repeat(60),
     ' Bash command',
     '   rm -rf dist && npm run build',
     ' Do you want to proceed?',
@@ -124,6 +125,21 @@ it('answers with a number key and closes', async () => {
     IPC.AnswerAgentPrompt,
     expect.objectContaining({ agentId: 'a-agent', n: 1 }),
   );
+});
+
+it('takes no choice while the start of the dialog is out of view', async () => {
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.PeekAgentPrompt ? { menu: { ...MENU, cut: true }, tail: [] } : true,
+  );
+  await openOn('a');
+  await vi.waitFor(() => expect(peek()?.contains(document.activeElement)).toBe(true));
+  expect(peek()?.querySelector('.prompt-peek-choices')).toBeNull();
+  expect(peek()?.textContent).toContain('Part of it is not shown. Open the task to answer.');
+  peek()
+    ?.querySelector('.prompt-peek-body')
+    ?.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.AnswerAgentPrompt, expect.anything());
 });
 
 it('moves to the next waiting task with Tab', async () => {

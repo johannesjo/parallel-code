@@ -6,6 +6,7 @@ import {
   outboxItemText,
   PROJECT_CHAT_OUTBOX_LIMITS,
   replyExcerpt,
+  questionPassage,
   replyQuestion,
   restoreProjectChatOutbox,
   restoreStagedReports,
@@ -151,6 +152,43 @@ describe('replyQuestion', () => {
     expect(question.length).toBeLessThanOrEqual(PROJECT_CHAT_OUTBOX_LIMITS.summary);
     expect(question.startsWith('…')).toBe(true);
     expect(question.endsWith(' which provider should I use?')).toBe(true);
+  });
+});
+
+describe('questionPassage', () => {
+  it('keeps the options above the question, in lines and with their numbers', () => {
+    expect(
+      questionPassage('## Store\n\nTwo ways:\n\n1. `sqlite`\n2. **Postgres**\n\nWhich one?', 600),
+    ).toEqual({ text: 'Store\n\nTwo ways:\n\n1. sqlite\n2. Postgres\n\nWhich one?' });
+  });
+
+  it('shows code as written, and leaves out a block that does not fit as a whole', () => {
+    const code = '# clear\n\n  rm -r __pycache__';
+    const reply = `Next step:\n\n\`\`\`sh\n${code}\n\`\`\`\n\nRun it?`;
+    expect(questionPassage(reply, 600)).toEqual({ text: `Next step:\n\n${code}\n\nRun it?` });
+    // Whoever answers has to know that it is code they do not see.
+    expect(questionPassage(reply, 30)).toEqual({ text: '…\n\nRun it?', codeLeftOut: true });
+    // Not for code further up, above text that was left out as well.
+    const later = `\`\`\`sh\n${code}\n\`\`\`\n\n${'It works now. '.repeat(9)}\n\nCommit it?`;
+    expect(questionPassage(later, 60)).toEqual({ text: '…\n\nCommit it?' });
+  });
+
+  it('leaves out whole paragraphs from the start, and says so', () => {
+    const report = 'I read the store and its tests. '.repeat(4).trim();
+    expect(questionPassage(`${report}\n\nA or B:\n- A\n- B\n\nWhich one?`, 40)).toEqual({
+      text: '…\n\nA or B:\n- A\n- B\n\nWhich one?',
+    });
+  });
+
+  it('keeps the end of a question longer than the room', () => {
+    const passage = questionPassage(`Done.\n\n${'word '.repeat(200)}which one?`, 60).text;
+    expect(passage.length).toBeLessThanOrEqual(60);
+    expect(passage.startsWith('…')).toBe(true);
+    expect(passage.endsWith(' which one?')).toBe(true);
+  });
+
+  it('is empty when the reply does not end in a question', () => {
+    expect(questionPassage('Which one? I picked Postgres.', 600)).toEqual({ text: '' });
   });
 });
 

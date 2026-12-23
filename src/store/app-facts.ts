@@ -13,7 +13,7 @@ import { taskGoal } from '../lib/task-plan';
 import { errMessage, warn as logWarn } from '../lib/log';
 import type { CommitInfo, MergeStatus } from '../ipc/types';
 import { linkItems, resolveLinkedFile } from '../lib/linked-files';
-import { turnAgentReplies } from './agent-message';
+import { turnAgentReply } from './agent-message';
 import { chatWorkingSince, leadChatState } from './agent-chat';
 import { getAgentHookStatus } from './agentHookStatus';
 import { storeCardRun } from './card-values';
@@ -106,7 +106,7 @@ export async function collectTaskLinks(taskId: string): Promise<void> {
   );
   if (!cards.length) return;
   const root = task.worktreePath;
-  const found = linkItems(turnAgentReplies(task).join('\n'), root);
+  const found = linkItems((turnAgentReply(task)?.texts ?? []).join('\n'), root);
   // A card with nothing collected stays hidden, so an empty run isn't stored.
   if (!found.length) return;
   const at = Date.now();
