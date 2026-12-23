@@ -1205,13 +1205,14 @@ function TaskPanelBody(props: TaskPanelProps) {
 
   // The split-right column's sole absorber: shells when open, else the changed
   // files (or notes without git) — skipping user-collapsed sections, since a
-  // collapsed cell must never hold the flex role. If every section is
-  // collapsed nothing can absorb: naming a non-child id leaves every cell
+  // collapsed cell must never hold the flex role. Notes reduced to its action
+  // bar cannot absorb either: it would stretch a blank cell above the toolbar.
+  // If nothing can absorb: naming a non-child id leaves every cell
   // content-sized instead of the last-child default stretching the toolbar.
   const splitRightAbsorberId = (): string => {
     if (props.task.shellAgentIds.length > 0 && !shellCollapsed()) return 'shell-section';
     if (!isGitUnavailable() && !changedFilesCollapsed()) return 'changed-files';
-    if (!notesCollapsed()) return 'notes';
+    if (!notesCollapsed() && !notesEditorClosed()) return 'notes';
     return 'none';
   };
 
