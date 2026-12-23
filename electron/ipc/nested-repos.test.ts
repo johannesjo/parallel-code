@@ -209,6 +209,28 @@ describe('nested repositories', () => {
     ]);
   });
 
+  it('counts a commit made on no branch, also when a tag or a fetch names it', async () => {
+    const { parent } = workspace();
+    const origin = join(parent, '..', 'api-checkout');
+    git(origin, 'switch', '-q', '--detach');
+    git(origin, 'commit', '-q', '--allow-empty', '-m', '1.0.0');
+    // On no branch there either.
+    git(origin, 'tag', 'v1.0.0');
+    for (const [name, ...command] of [
+      ['fetched', 'fetch', '-q', '.', 'HEAD'],
+      ['tagged', 'tag', 'v1.0.1'],
+    ]) {
+      const clone = join(parent, name);
+      git(parent, 'clone', '-q', pathToFileURL(origin).href, clone);
+      identify(clone);
+      git(clone, 'switch', '-q', '--detach', 'v1.0.0');
+      expect(await nestedWork(parent)).not.toContainEqual([name, 1, '']);
+      commitFile(clone, 'fix.ts', 'fix\n');
+      git(clone, ...command);
+      expect(await nestedWork(parent)).toContainEqual([name, 1, '']);
+    }
+  });
+
   it('counts the same whatever the settings fetch', async () => {
     const { parent } = workspace();
     const web = join(parent, 'web');

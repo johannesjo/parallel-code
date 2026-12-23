@@ -178,11 +178,25 @@ async function countLocalCommits(repoPath: string, ownGitDir: boolean): Promise<
     Number(await askRepo(repoPath, 'rev-list', '--count', ...revisions, '--'));
   // Names after this are skipped where they are no commit.
   const ifThere = '--ignore-missing';
+  const list = async (...args: string[]) =>
+    (await askRepo(repoPath, ...args, '--')).split('\n').filter(Boolean);
   // With a HEAD that is on no branch. Of all refs it is what remains, and unlike when it is
-  // named, git does not mind that there is none before the first commit. A build tool that needs
-  // one commit of a dependency fetches just that, which only FETCH_HEAD then says.
-  const known = ['--not', '--branches', '--remotes', '--tags', ifThere, 'FETCH_HEAD'];
-  const onNoBranch = () => count('--single-worktree', '--exclude=refs/*', '--all', ...known);
+  // named, git does not mind that there is none before the first commit.
+  const head = ['rev-list', '--single-worktree', '--exclude=refs/*', '--all', '--not'];
+  const making = '--grep-reflog=^(commit|cherry-pick|revert|am|rebase)';
+  const onNoBranch = async () => {
+    const commits = await list(...head, '--branches', '--remotes');
+    if (commits.length === 0) return 0;
+    const [unnamed, made] = await Promise.all([
+      // A tag can be all that says where a commit came from. A build tool that needs one commit
+      // of a dependency fetches just that, which only FETCH_HEAD then says.
+      list(...head, '--branches', '--remotes', '--tags', ifThere, 'FETCH_HEAD'),
+      // Either can name one that was made here, too.
+      list('log', '--walk-reflogs', '--extended-regexp', making, '--format=%H', 'HEAD'),
+    ]);
+    const local = new Set([...unnamed, ...made]);
+    return commits.filter((commit) => local.has(commit)).length;
+  };
   if (!ownGitDir) return onNoBranch();
 
   // Those of this repository, as settings for all of them can name some too.
