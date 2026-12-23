@@ -271,8 +271,6 @@ export function CardsSettings() {
         message={`Remove "${removing()?.name ?? ''}"? The values it shows on your tasks are deleted with it.`}
         confirmLabel="Remove"
         danger
-        // Also asked from the editor (1200), so it sits above it.
-        zIndex={1300}
         onConfirm={() => {
           const card = removing();
           setRemoving(undefined);

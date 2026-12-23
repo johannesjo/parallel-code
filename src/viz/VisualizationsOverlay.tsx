@@ -36,9 +36,6 @@ import { closeVizAnswer } from './answer-state';
 import { VizAnswerPanel } from './VizAnswerPanel';
 import { VizFrame } from './VizFrame';
 
-/** Above this view, which is itself a full-window layer (--z-overlay). */
-const DIALOG_LAYER = 2100;
-
 interface VisualizationsOverlayProps {
   onClose: () => void;
 }
@@ -232,7 +229,6 @@ export function VisualizationsOverlay(props: VisualizationsOverlayProps) {
             <div ref={stage} class="viz-stage">
               <VizFrame
                 page={page()}
-                dialogLayer={DIALOG_LAYER}
                 // Escape in the page closes an open answer panel, then the task
                 // beside the page, before the view.
                 onClose={() => closeVizAnswer() || closeVizSidePanel() || props.onClose()}
@@ -258,7 +254,6 @@ export function VisualizationsOverlay(props: VisualizationsOverlayProps) {
       </Show>
       <ConfirmDialog
         open={removing()}
-        zIndex={DIALOG_LAYER}
         title={`Remove “${page().name}”?`}
         message="The visualization is removed from the app. The file it was imported from stays where it is."
         confirmLabel="Remove"

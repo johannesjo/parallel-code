@@ -162,7 +162,6 @@ export function CustomThemeDialog(props: CustomThemeDialogProps) {
       onClose={() => !saving() && props.onClose()}
       closeOnBackdrop={css() === openedWith}
       width="560px"
-      zIndex={1200}
       labelledBy={titleId}
       panelStyle={{ 'max-width': 'calc(100vw - 32px)', padding: '24px', gap: '16px' }}
     >

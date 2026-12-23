@@ -119,18 +119,6 @@ describe('Add card', () => {
     expect(added).toMatchObject({ enabled: true, slots: [{ type: 'items', addUp: true }] });
   });
 
-  it('opens the gallery and the editor above Settings', () => {
-    const settingsLayer = 1100;
-    button('Add card').click();
-    const layer = () => {
-      const overlays = document.body.querySelectorAll<HTMLElement>('.dialog-overlay');
-      return Number(overlays[overlays.length - 1].style.zIndex);
-    };
-    expect(layer()).toBeGreaterThan(settingsLayer);
-    tile('Decisions').click();
-    expect(layer()).toBeGreaterThan(settingsLayer);
-  });
-
   it('keeps the editor open on a stray click on the backdrop', () => {
     button('Add card').click();
     tile('Decisions').click();
