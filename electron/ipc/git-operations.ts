@@ -70,8 +70,11 @@ export function gitOperationsRunning(): boolean {
   return operations.size > 0;
 }
 
+/** Git needs a moment to end, and then what it was doing has to be undone. */
+const STOP_LIMIT_MS = 10_000;
+
 /** Stops them all and waits until each has undone its work, for `limitMs` at most. */
-export async function stopGitOperations(limitMs: number): Promise<void> {
+export async function stopGitOperations(limitMs = STOP_LIMIT_MS): Promise<void> {
   const all = [...operations];
   for (const { controller } of all) controller.abort();
   let limit: ReturnType<typeof setTimeout> | undefined;

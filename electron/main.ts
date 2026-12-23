@@ -390,8 +390,6 @@ app.on('before-quit', (event) => {
   mainWindow.close();
 });
 
-/** Git needs a moment to end, and then what it was doing has to be undone. */
-const QUIT_GIT_LIMIT_MS = 10_000;
 let gitStopped = false;
 
 // Runs only on a quit that got through the check above, so it cannot destroy
@@ -402,7 +400,7 @@ app.on('will-quit', (event) => {
   if (gitOperationsRunning() && !gitStopped) {
     event.preventDefault();
     gitStopped = true;
-    void stopGitOperations(QUIT_GIT_LIMIT_MS).finally(() => app.quit());
+    void stopGitOperations().finally(() => app.quit());
     return;
   }
   taskCpuLimit.dispose();

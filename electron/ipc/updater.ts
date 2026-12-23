@@ -11,6 +11,7 @@ import { app, type BrowserWindow } from 'electron';
 import electronUpdater from 'electron-updater';
 import type { UpdateInfo, ProgressInfo, AppUpdater } from 'electron-updater';
 import { IPC } from './channels.js';
+import { stopGitOperations } from './git-operations.js';
 import type { UpdatePhase, UpdateStatus } from './shared-types.js';
 import { debug, info, warn, error as logError, errMessage } from '../log.js';
 
@@ -162,8 +163,11 @@ export async function downloadUpdate(): Promise<UpdateStatus> {
 }
 
 /** Relaunch onto a downloaded update. No-op unless an update is downloaded. */
-export function quitAndInstallUpdate(): void {
+export async function quitAndInstallUpdate(): Promise<void> {
   if (status.phase !== 'downloaded') return;
+  // Now rather than while quitting: an AppImage starts the new version before this one quits, and
+  // that one gives up when it finds this one still here, undoing a merge.
+  await stopGitOperations();
   try {
     getAutoUpdater().quitAndInstall();
   } catch (err) {
