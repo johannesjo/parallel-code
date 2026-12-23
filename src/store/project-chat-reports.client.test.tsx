@@ -51,12 +51,14 @@ function task(id: string, fields: Partial<Task> = {}): Task {
 }
 
 const staged = () => store.projects[0]?.projectChatReports;
-/** As many phone messages as the outbox keeps. */
+/** As many of the app's own items as the outbox keeps. */
 const fullOutbox = (): ProjectChatOutboxItem[] =>
   Array.from({ length: PROJECT_CHAT_OUTBOX_LIMITS.items }, (_, i) => ({
-    id: `phone-${i}`,
-    kind: 'phone' as const,
-    text: `Message ${i}`,
+    id: `schedule-${i}`,
+    kind: 'schedule' as const,
+    scheduleId: 'sched_00000001',
+    name: `Check ${i}`,
+    text: 'Check.',
     createdAt: '2026-12-08T10:00:00.000Z',
   }));
 const outbox = () => store.projects[0]?.projectChatOutbox ?? [];
@@ -462,7 +464,7 @@ describe('the watcher', () => {
     setCardStates('owned', 'error');
     await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
     expect(staged()?.reports.map((r) => r.event)).toEqual(['failed']);
-    expect(outbox().every((item) => item.kind === 'phone')).toBe(true);
+    expect(outbox().every((item) => item.kind === 'schedule')).toBe(true);
   });
 });
 

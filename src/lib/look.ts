@@ -16,6 +16,8 @@ export type LookPreset =
   | 'catppuccin-mocha'
   | 'islands-dark'
   | 'islands-light'
+  | 'hearth-dark'
+  | 'hearth-light'
   | 'workbench';
 
 export type AppearanceMode = 'light' | 'dark' | 'system';
@@ -74,6 +76,18 @@ export const LOOK_PRESETS: LookPresetOption[] = [
     id: 'islands-light',
     label: 'Islands Light',
     description: 'JetBrains-inspired light panels on a soft tinted frame',
+    tone: 'light',
+  },
+  {
+    id: 'hearth-dark',
+    label: 'Hearth Dark',
+    description: 'Warm umber surfaces, copper accent, and a soft rounded composer',
+    tone: 'dark',
+  },
+  {
+    id: 'hearth-light',
+    label: 'Hearth Light',
+    description: 'Hearth on oat-toned paper with a deep copper accent',
     tone: 'light',
   },
   {

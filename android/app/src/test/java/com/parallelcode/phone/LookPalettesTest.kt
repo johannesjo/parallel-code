@@ -30,6 +30,8 @@ class LookPalettesTest {
                 "clean-light",
                 "islands-dark",
                 "islands-light",
+                "hearth-dark",
+                "hearth-light",
                 "minimal",
                 "graphite",
                 "midnight",
@@ -59,14 +61,14 @@ class LookPalettesTest {
         }
     }
 
-    /** Three light looks exist; the rest are dark, matching the desktop's tones. */
+    /** Four light looks exist; the rest are dark, matching the desktop's tones. */
     @Test
     fun splitsPresetsByTone() {
         assertEquals(
-            listOf("obsidian-light", "clean-light", "islands-light"),
+            listOf("obsidian-light", "clean-light", "islands-light", "hearth-light"),
             LookPresets.light.map { it.id },
         )
-        assertEquals(LookPresets.all.size - 3, LookPresets.dark.size)
+        assertEquals(LookPresets.all.size - 4, LookPresets.dark.size)
         assertFalse(LookPresets.dark.any { !it.dark })
         assertTrue(LookPresets.light.none { it.dark })
     }
@@ -362,7 +364,7 @@ private fun paletteArgb(color: Color): Int =
 
     /**
      * Terminals follow the look, as on the desktop: light presets share one ANSI
-     * set, the four dark looks that have their own keep them, and the rest fall
+     * set, the dark looks that have their own keep them, and the rest fall
      * back to the muted dark set.
      */
     @Test

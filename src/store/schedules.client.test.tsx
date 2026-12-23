@@ -579,9 +579,11 @@ describe('Project chat runs', () => {
   it('skips a run, rather than dropping a message, while the outbox is full', async () => {
     setup([toChat()]);
     const waiting = Array.from({ length: PROJECT_CHAT_OUTBOX_LIMITS.items }, (_, i) => ({
-      id: `phone-${i}`,
-      kind: 'phone' as const,
-      text: `Message ${i}`,
+      id: `other-${i}`,
+      kind: 'schedule' as const,
+      scheduleId: `sched_other_${i}`,
+      name: `Other ${i}`,
+      text: 'Check.',
       createdAt: at(8).toISOString(),
     }));
     setStore('projects', 0, 'projectChatOutbox', waiting);

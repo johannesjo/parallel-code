@@ -2,12 +2,21 @@ import './TaskSuggestionCards.css';
 import './project-chat.css';
 import { For, Show, createMemo, onCleanup, untrack } from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
+import { taskUsesAgentChat } from '../store/agent-chat';
+import { isAgentSuspended } from '../store/agent-suspend';
 import { agentThreads, openThread } from '../store/agent-threads';
 import { store } from '../store/core';
 import { triggerFocus } from '../store/focused-panel';
 import { projectChatDecision } from '../store/project-chat-decision';
 import { setPrefillPrompt } from '../store/tasks';
-import { outboxItemLabel, taskReportLabel, type TaskReport } from '../lib/project-chat-outbox';
+import {
+  isOwnMessage,
+  outboxItemLabel,
+  taskReportLabel,
+  type ProjectChatOutboxItem,
+  type TaskReport,
+} from '../lib/project-chat-outbox';
+import { fitsTerminal } from '../lib/project-chat-own-messages';
 import {
   autoSends,
   dismissStagedReports,
@@ -20,7 +29,10 @@ import {
   discardFromOutbox,
   markProjectChatRendered,
   outboxWaitsForDecision,
+  ownMessagesHeld,
   projectChatOutbox,
+  projectChatQueue,
+  sendOwnMessagesOn,
 } from '../store/project-chat-send';
 import { scheduleProposals } from '../store/schedule-proposals';
 import { taskProposals } from '../store/task-proposals';
@@ -67,6 +79,55 @@ function ReportList(props: { chatTaskId: string; reports: TaskReport[] }) {
   );
 }
 
+/** An item that waits in the outbox, with what the user can do about it. */
+function OutboxItem(props: { projectId: string; item: ProjectChatOutboxItem }) {
+  const label = () => outboxItemLabel(props.item);
+  // The user's own messages are listed here only where no chat shows them.
+  const own = () => (isOwnMessage(props.item) ? props.item : undefined);
+  const needsChat = () => {
+    const message = own();
+    return !!message && !fitsTerminal(message);
+  };
+  const inTerminal = () => !taskUsesAgentChat(store.tasks[kanbanAgentTaskId(props.projectId)]);
+  return (
+    <li class="project-chat-tray-item">
+      <Show
+        when={props.item.kind === 'reports' && props.item.reports}
+        fallback={
+          <span>
+            {label()}
+            {needsChat() && inTerminal() ? ' (needs the Chat view)' : ''}
+          </span>
+        }
+      >
+        {(reports) => (
+          <details>
+            <summary>{label()}</summary>
+            <ReportList chatTaskId={kanbanAgentTaskId(props.projectId)} reports={reports()} />
+          </details>
+        )}
+      </Show>
+      <Show when={own()?.held && !needsChat()}>
+        <button
+          type="button"
+          aria-label={`Send ${label()}`}
+          title="Project chat was stopped or restarted while this waited. Send it once it is idle."
+          onClick={() => sendOwnMessagesOn(props.projectId, props.item.id)}
+        >
+          Send
+        </button>
+      </Show>
+      <button
+        type="button"
+        aria-label={`Discard ${label()}`}
+        onClick={() => discardFromOutbox(props.projectId, props.item.id)}
+      >
+        Discard
+      </button>
+    </li>
+  );
+}
+
 /**
  * Suggestions, staged reports and pending deliveries beside the composer.
  * Mounted with the chat or terminal, so the outbox knows when to check readiness.
@@ -96,7 +157,25 @@ export function ProjectChatTray(props: { projectId: string }) {
     queueMicrotask(() => triggerFocus(`${taskId}:prompt`));
   }
   const staged = () => stagedTaskReports(props.projectId);
-  const outbox = () => projectChatOutbox(props.projectId);
+  /** The chat's message box lists what the user wrote; a terminal's has no place for it. */
+  const chatListsOwn = () => {
+    const task = store.tasks[chatTaskId()];
+    return taskUsesAgentChat(task) && !isAgentSuspended(store.agents[task.agentIds[0]]);
+  };
+  const outbox = () => {
+    const items = projectChatOutbox(props.projectId);
+    return chatListsOwn() ? items.filter((item) => !isOwnMessage(item)) : items;
+  };
+  function outboxWaitsFor(): string {
+    if (outboxWaitsForStart(props.projectId)) return 'Waiting until Project chat runs again';
+    if (ownMessagesHeld(props.projectId))
+      return 'Waiting until you send or remove your paused messages';
+    if (outboxWaitsForDecision(props.projectId))
+      return 'Waiting until you answer Project chat’s question';
+    const failure = !chatListsOwn() && projectChatQueue(props.projectId).failure;
+    if (failure) return `Not sent, trying again: ${failure}`;
+    return 'Waiting until Project chat is idle and its prompt box is empty';
+  }
   const finished = createFinishedRows(untrack(() => props.projectId));
   const startedTask = createConfirmHintTask(untrack(() => props.projectId));
   const memory = createProjectMemory(() => store.projects.find((p) => p.id === props.projectId));
@@ -192,39 +271,12 @@ export function ProjectChatTray(props: { projectId: string }) {
         <Show when={outbox().length > 0}>
           <article class="task-suggestion" aria-label="Waiting for Project chat">
             <div class="task-suggestion-label project-chat-tray-head">
-              <span>
-                {outboxWaitsForStart(props.projectId)
-                  ? 'Waiting until Project chat runs again'
-                  : outboxWaitsForDecision(props.projectId)
-                    ? 'Waiting until you answer Project chat’s question'
-                    : 'Waiting until Project chat is idle and its prompt box is empty'}
-              </span>
+              <span>{outboxWaitsFor()}</span>
               <KeepRunningHint projectId={props.projectId} />
             </div>
             <ul class="project-chat-tray-list">
               <For each={outbox()}>
-                {(item) => (
-                  <li class="project-chat-tray-item">
-                    <Show
-                      when={item.kind === 'reports' && item.reports}
-                      fallback={<span>{outboxItemLabel(item)}</span>}
-                    >
-                      {(reports) => (
-                        <details>
-                          <summary>{outboxItemLabel(item)}</summary>
-                          <ReportList chatTaskId={chatTaskId()} reports={reports()} />
-                        </details>
-                      )}
-                    </Show>
-                    <button
-                      type="button"
-                      aria-label={`Discard ${outboxItemLabel(item)}`}
-                      onClick={() => discardFromOutbox(props.projectId, item.id)}
-                    >
-                      Discard
-                    </button>
-                  </li>
-                )}
+                {(item) => <OutboxItem projectId={props.projectId} item={item} />}
               </For>
             </ul>
           </article>

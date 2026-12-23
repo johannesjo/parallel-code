@@ -88,6 +88,22 @@ describe('addToOutbox', () => {
     const full = [reports('r0', [report('a')]), ...outbox.slice(1)];
     expect(add(full, reports('r1', [report('b')]))).toHaveLength(PROJECT_CHAT_OUTBOX_LIMITS.items);
   });
+
+  it('counts the user’s messages and the app’s items apart', () => {
+    const own = (id: string): ProjectChatOutboxItem => ({
+      id,
+      kind: 'typed',
+      text: 'Hi',
+      createdAt: AT,
+    });
+    let outbox: ProjectChatOutboxItem[] = [];
+    for (let i = 0; i < PROJECT_CHAT_OUTBOX_LIMITS.messages; i++)
+      outbox = add(outbox, own(`m${i}`));
+    expect(addToOutbox(outbox, own('late'))).toBeNull();
+    expect(addToOutbox(outbox, { ...scheduled, kind: 'schedule' })).toHaveLength(
+      PROJECT_CHAT_OUTBOX_LIMITS.messages + 1,
+    );
+  });
 });
 
 describe('replyExcerpt', () => {
@@ -311,6 +327,9 @@ describe('texts', () => {
     expect(outboxItemLabel({ ...phone, text: 'word '.repeat(30) })).toMatch(
       /^From your phone: (word ){11}word…$/,
     );
+    expect(outboxItemLabel({ ...phone, kind: 'typed' })).toBe(
+      'How far is the login fix? And the docs?',
+    );
   });
 
   it('labels each event for the user', () => {
@@ -351,6 +370,27 @@ describe('restoring', () => {
     expect(restored?.[3]).toEqual({ id: 'p1', kind: 'setup', createdAt: AT });
     expect(restoreProjectChatOutbox([])).toBeUndefined();
     expect(restoreProjectChatOutbox('nope')).toBeUndefined();
+  });
+
+  it('keeps what the user typed whole, with its images and whether they stopped it', () => {
+    const image = { name: 'shot.png', mediaType: 'image/png', data: 'TUFSSw==' };
+    const typed = (id: string, more: object = {}) => ({
+      id,
+      kind: 'typed',
+      text: 'Fix\nthis',
+      createdAt: AT,
+      ...more,
+    });
+    const saved = [
+      typed('m1', { text: 'x'.repeat(PROJECT_CHAT_OUTBOX_LIMITS.typed) }),
+      typed('m2', { images: [image], held: true }),
+      { id: 'm3', kind: 'phone', text: 'Hi', held: true, createdAt: AT },
+      typed('m4'),
+    ];
+    expect(restoreProjectChatOutbox(saved)).toEqual(saved);
+    expect(
+      restoreProjectChatOutbox([typed('m5', { images: [{ data: '<svg>' }] })]),
+    ).toBeUndefined();
   });
 
   it('cleans names and summaries and keeps https pull request links only', () => {
