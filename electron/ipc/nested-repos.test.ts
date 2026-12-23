@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   findNestedRepos,
   findNestedWork,
@@ -91,12 +92,18 @@ describe('nested repositories', () => {
     expect((await findNestedRepos(parent)).map((repo) => repo.name)).toEqual(['api', 'web']);
   });
 
-  /** What `findNestedWork` found: a repository's folder, its commits, the paths of its files. */
+  /** What `findNestedWork` found: a repository's folder, its commits, the paths of its files, and
+   *  what is stashed there, if anything. */
   const nestedWork = async (worktree: string) =>
     (await findNestedWork(worktree)).map(({ path, work }) => [
       path,
       ...(work ? [work.commits, work.files.map((file) => file.path).join()] : [null]),
+      ...(work?.stashes ? [`${work.stashes} stashed`] : []),
     ]);
+  const identify = (repo: string) => {
+    git(repo, 'config', 'user.email', 'test@example.test');
+    git(repo, 'config', 'user.name', 'Test');
+  };
 
   it('finds what a repository inside the worktree alone holds, at any depth', async () => {
     const { parent } = workspace();
@@ -123,8 +130,7 @@ describe('nested repositories', () => {
     const web = join(parent, 'web');
     const clone = join(parent, 'clone');
     git(parent, 'clone', '-q', web, clone);
-    git(clone, 'config', 'user.email', 'test@example.test');
-    git(clone, 'config', 'user.name', 'Test');
+    identify(clone);
     initRepo(join(parent, 'empty'));
     const tree = join(parent, 'tree');
     git(join(parent, '..', 'api-checkout'), 'worktree', 'add', '-q', '-b', 'other', tree);
@@ -134,14 +140,73 @@ describe('nested repositories', () => {
     writeFileSync(join(tree, 'new.ts'), 'new\n');
     expect((await nestedWork(parent))[0]).toEqual(['tree', 0, 'new.ts']);
 
-    // Stashed work is no commit to push, but those on any branch or on none are.
+    // Stashed work is no commit to push; those on any branch or on none are.
     git(clone, 'switch', '-q', '-c', 'feature');
     commitFile(clone, 'feature.ts', 'feature\n');
     git(clone, 'switch', '-q', '--detach', 'main');
     commitFile(clone, 'loose.ts', 'loose\n');
     writeFileSync(join(clone, 'loose.ts'), 'edited\n');
     git(clone, 'stash', '-q');
-    expect((await nestedWork(parent))[0]).toEqual(['clone', 2, '']);
+    expect((await nestedWork(parent))[0]).toEqual(['clone', 2, '', '1 stashed']);
+  });
+
+  it('finds work before the first commit, and where git does not look by itself', async () => {
+    const { parent } = workspace();
+    const staged = join(parent, 'staged');
+    initRepo(staged);
+    writeFileSync(join(staged, 'index.ts'), 'index\n');
+    git(staged, 'add', '-A');
+    // Both in an ignored folder: a repository of its own, and a checkout of one elsewhere that
+    // is on no branch.
+    writeFileSync(join(parent, '.git', 'info', 'exclude'), 'tmp/\n');
+    const lib = join(parent, 'tmp', 'lib');
+    initRepo(lib);
+    commitFile(lib, 'lib.ts', 'lib\n');
+    const tree = join(parent, 'tmp', 'tree');
+    git(join(parent, '..', 'api-checkout'), 'worktree', 'add', '-q', '--detach', tree);
+    commitFile(tree, 'tree.ts', 'tree\n');
+    expect(await nestedWork(parent)).toEqual([
+      ['staged', 0, 'index.ts'],
+      ['tmp/lib', 1, ''],
+      ['tmp/tree', 1, ''],
+      ['web', 1, 'draft.ts'],
+    ]);
+  });
+
+  it('counts a commit that was tagged here, not one that came with a tag', async () => {
+    const { parent } = workspace();
+    const release = ['commit', '-q', '--allow-empty', '-m', '1.0.1'];
+    // Made here, as `npm version` does, and never pushed.
+    const web = join(parent, 'web');
+    git(web, ...release);
+    git(web, 'tag', 'v1.0.1');
+
+    // Its release is on no branch, as with a tool that tags what it built.
+    const origin = join(parent, '..', 'origin');
+    initRepo(origin);
+    commitFile(origin, 'a.ts', 'a\n');
+    git(origin, 'switch', '-q', '--detach');
+    git(origin, ...release);
+    git(origin, 'tag', 'v1.0.1');
+    git(origin, 'switch', '-q', 'main');
+    const url = pathToFileURL(origin).href;
+    git(parent, 'clone', '-q', '--depth', '1', '--branch', 'v1.0.1', url, 'atTag');
+    git(parent, 'clone', '-q', url, 'full');
+    git(join(parent, 'full'), 'switch', '-q', '--detach', 'v1.0.1');
+    expect(await nestedWork(parent)).toEqual([['web', 2, 'draft.ts']]);
+
+    for (const clone of ['atTag', 'full'].map((name) => join(parent, name))) {
+      identify(clone);
+      git(clone, 'switch', '-q', '-c', 'fix');
+      git(clone, ...release);
+      git(clone, 'tag', 'v1.0.2');
+    }
+    expect(await nestedWork(parent)).toEqual([
+      ['atTag', 1, ''],
+      // On a branch of this clone, its tag no longer says that it came from elsewhere.
+      ['full', 2, ''],
+      ['web', 2, 'draft.ts'],
+    ]);
   });
 
   it('runs no git in a repository a Docker agent could have made', async () => {
@@ -165,6 +230,8 @@ describe('nested repositories', () => {
       (await getWorktreeStatus(parent, 'main', true)).has_uncommitted_changes;
     git(parent, 'checkout', '-q', '--', 'readme.md');
     initRepo(join(parent, 'apps', 'new'));
+    // Git quotes such a name.
+    initRepo(join(parent, 'apps', 'café'));
     symlinkSync(join(parent, 'web'), join(parent, 'linked'));
     expect(git(parent, 'status', '--porcelain')).toContain('?? apps/');
     expect(await changed()).toBe(false);

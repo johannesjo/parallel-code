@@ -279,9 +279,9 @@ export interface NestedRepo {
 export interface NestedWork {
   /** Its folder in the worktree. */
   path: string;
-  /** How many of its commits no remote has, and its uncommitted files; null when git could not
-   *  tell, or may not run there. */
-  work: { commits: number; files: ChangedFile[] } | null;
+  /** How many of its commits no remote has, how many stashes it holds, and its uncommitted files;
+   *  null when git could not tell, or may not run there. */
+  work: { commits: number; stashes: number; files: ChangedFile[] } | null;
 }
 
 export interface FileDiffResult {

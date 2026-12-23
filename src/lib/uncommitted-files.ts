@@ -32,13 +32,16 @@ export async function readNestedWork(worktreePath: string): Promise<string[]> {
   }
   return found.map(({ path, work }) => {
     if (!work) return `Could not check the repository ${path} for work that would be lost.`;
-    const { commits, files } = work;
+    const { commits, stashes, files } = work;
     const held = [
       ...(commits
         ? [`${commits} commit${commits === 1 ? ' that is' : 's that are'} on no remote`]
         : []),
+      ...(stashes ? [`${stashes} stash${stashes === 1 ? '' : 'es'}`] : []),
       ...(files.length ? [uncommittedLabel(summarizeUncommitted(files))] : []),
     ];
-    return `The repository ${path} in this worktree has ${held.join(' and ')}.`;
+    const last = held.pop();
+    const all = held.length ? `${held.join(', ')} and ${last}` : last;
+    return `The repository ${path} in this worktree has ${all}.`;
   });
 }

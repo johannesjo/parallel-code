@@ -161,15 +161,17 @@ describe('readCloseLosses', () => {
       files: [file('api/server.ts'), file('web/draft.ts'), file('libs/sync/', '?'), file('own.ts')],
       nested: [{ name: 'api', linked: true }, { name: 'web' }],
       nestedWork: [
-        { path: 'libs/sync', work: { commits: 1, files: [] } },
-        { path: 'web', work: { commits: 2, files: [file('draft.ts')] } },
+        { path: 'libs/sync', work: { commits: 1, stashes: 0, files: [] } },
+        { path: 'web', work: { commits: 2, stashes: 1, files: [file('draft.ts')] } },
+        { path: 'wip', work: { commits: 0, stashes: 2, files: [] } },
         { path: 'zoo', work: null },
       ],
     });
     expect(await readCloseLosses(task)).toEqual([
       '1 uncommitted changed file (own.ts) will be permanently lost.',
       'The repository libs/sync in this worktree has 1 commit that is on no remote.',
-      'The repository web in this worktree has 2 commits that are on no remote and 1 uncommitted changed file (draft.ts).',
+      'The repository web in this worktree has 2 commits that are on no remote, 1 stash and 1 uncommitted changed file (draft.ts).',
+      'The repository wip in this worktree has 2 stashes.',
       'Could not check the repository zoo for work that would be lost.',
     ]);
     worktree({ nestedWork: new Error('no') });

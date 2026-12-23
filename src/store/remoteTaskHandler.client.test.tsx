@@ -1146,7 +1146,7 @@ it('names what closing would lose, as the desktop dialog does', async () => {
     {
       [IPC.GetUncommittedChangedFiles]: [{ path: 'src/a.ts', status: 'M' }],
       [IPC.GetBranchCommits]: [{ hash: 'a1' }, { hash: 'b2' }],
-      [IPC.GetNestedWork]: [{ path: 'web', work: { commits: 1, files: [] } }],
+      [IPC.GetNestedWork]: [{ path: 'web', work: { commits: 1, stashes: 0, files: [] } }],
     },
   );
 

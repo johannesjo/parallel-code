@@ -8,7 +8,7 @@ import {
   getUncommittedFileDiffs,
 } from './git.js';
 import type { ChangedFile, FileDiffResult, NestedRepo, NestedWork } from './shared-types.js';
-import { exec, MAX_BUFFER } from './git-exec.js';
+import { exec } from './git-exec.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
 /** Caps the git calls a panel refresh can trigger in a folder full of clones. */
@@ -84,20 +84,26 @@ async function describeNestedRepo(worktreePath: string, name: string): Promise<N
  * upgrade path: compare them with the commit the base pins.
  */
 export async function findNestedWork(worktreePath: string): Promise<NestedWork[]> {
-  const list = (args: string[], maxBuffer = MAX_BUFFER) =>
-    exec('git', ['ls-files', '-z', ...args], { cwd: worktreePath, maxBuffer });
+  const list = async (kind: '--others' | '--stage') => {
+    // Every file of the project, or every one it does not track, which has no limit.
+    const options = { cwd: worktreePath, maxBuffer: Infinity };
+    return (await exec('git', ['ls-files', '-z', kind], options)).stdout.split('\0');
+  };
   const [topLevel, untracked, index] = await Promise.all([
-    // An ignored folder is in neither list below.
+    // Git lists a repository it cannot read by its files.
     fs.promises.readdir(worktreePath),
-    list(['--others', '--exclude-standard']),
-    // Names every file of the project, which has no limit.
-    list(['--stage'], Infinity),
+    // Ignored ones too, as they go as well. Others are listed as their folder.
+    list('--others'),
+    list('--stage'),
   ]);
-  const names = (out: string, entry: RegExp) =>
-    Array.from(out.matchAll(entry), (match) => match[1]);
-  const tracked = names(index.stdout, /(?:^|\0)160000 [^\t]*\t([^\0]+)/g);
-  // Git lists files, and an untracked repository as its folder.
-  const folders = new Set([...topLevel, ...names(untracked.stdout, /([^\0]+)\/\0/g), ...tracked]);
+  const tracked = index
+    .filter((entry) => entry.startsWith('160000 '))
+    .map((entry) => entry.slice(entry.indexOf('\t') + 1));
+  const folders = new Set([
+    ...topLevel,
+    ...untracked.filter((entry) => entry.endsWith('/')).map((entry) => entry.slice(0, -1)),
+    ...tracked,
+  ]);
   const stat = (at: string) => fs.promises.lstat(at).catch(() => undefined);
   const found: NestedWork[] = [];
   for (const repo of [...folders].sort()) {
@@ -106,35 +112,68 @@ export async function findNestedWork(worktreePath: string): Promise<NestedWork[]
     // A linked one lives elsewhere and stays.
     if (!gitDir || !(await stat(at))?.isDirectory()) continue;
     // A file leads to a git dir elsewhere: a submodule's, whose changes git lists as the
-    // worktree's own, or one that keeps the commits of this checkout.
-    const holdsCommits = gitDir.isDirectory();
-    if (!holdsCommits && tracked.includes(repo)) continue;
-    const work = await readNestedWork(at, holdsCommits);
-    if (!work || work.commits > 0 || work.files.length > 0) found.push({ path: repo, work });
+    // worktree's own, or one that keeps the branches of this checkout.
+    const ownGitDir = gitDir.isDirectory();
+    if (!ownGitDir && tracked.includes(repo)) continue;
+    const work = await readNestedWork(at, ownGitDir);
+    if (!work || work.commits > 0 || work.stashes > 0 || work.files.length > 0)
+      found.push({ path: repo, work });
   }
   return found;
 }
 
-async function readNestedWork(
-  repoPath: string,
-  holdsCommits: boolean,
-): Promise<NestedWork['work']> {
+async function readNestedWork(repoPath: string, ownGitDir: boolean): Promise<NestedWork['work']> {
   // A Docker agent could have made it, git dir and all, so git must not run there.
   if (sandboxedWorktreeOf(repoPath)) return null;
-  // A tag, such as the one a shallow clone was made of, is known elsewhere.
-  const unpushed = ['--exclude=refs/stash', '--all', '--not', '--remotes', '--tags'];
   try {
-    const [commits, files] = await Promise.all([
-      holdsCommits
-        ? exec('git', ['rev-list', '--count', ...unpushed], { cwd: repoPath })
-        : { stdout: '0' },
+    const [commits, stashes, files] = await Promise.all([
+      countLocalCommits(repoPath, ownGitDir),
+      // A checkout shares the stash of its repository, which stays.
+      ownGitDir ? countStashes(repoPath) : 0,
       getUncommittedChangedFiles(repoPath),
     ]);
-    return { commits: Number(commits.stdout), files };
+    return { commits, stashes, files };
   } catch (err) {
     console.warn(`Failed to read what the repository ${repoPath} holds:`, err);
     return null;
   }
+}
+
+/** Commits no other repository is known to have. */
+async function countLocalCommits(repoPath: string, ownGitDir: boolean): Promise<number> {
+  const count = async (...revisions: string[]) =>
+    Number(
+      (await exec('git', ['rev-list', '--count', ...revisions], { cwd: repoPath })).stdout.trim(),
+    );
+  // With a HEAD that is on no branch. Of all refs it is what remains, and unlike when it is
+  // named, git does not mind that there is none before the first commit.
+  const known = ['--not', '--branches', '--remotes', '--tags'];
+  const onNoBranch = () => count('--single-worktree', '--exclude=refs/*', '--all', ...known);
+  if (!ownGitDir) return onNoBranch();
+
+  const remotes = await exec(
+    'git',
+    ['config', '--get-regexp', String.raw`^remote\..*\.(url|fetch)$`],
+    { cwd: repoPath },
+  ).then(
+    ({ stdout }) => stdout,
+    // Git's answer when there is none.
+    () => '',
+  );
+  if (!remotes) return count('--exclude=refs/stash', '--all');
+  // The tag a clone was made of, where it has nothing else from its remote. Any other tag could
+  // be one that was made here, as a release is.
+  const clonedTags = Array.from(remotes.matchAll(/\+(refs\/tags\/[^:\s]+):/g), ([, tag]) => tag);
+  const [onBranches, loose] = await Promise.all([
+    count('--branches', '--not', '--remotes', ...clonedTags),
+    onNoBranch(),
+  ]);
+  return onBranches + loose;
+}
+
+async function countStashes(repoPath: string): Promise<number> {
+  const { stdout } = await exec('git', ['stash', 'list', '--format=%H'], { cwd: repoPath });
+  return stdout.split('\n').filter(Boolean).length;
 }
 
 function isInsideRepo(filePath: string, repo: NestedRepo): boolean {

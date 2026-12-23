@@ -220,6 +220,20 @@ describe('commitAll with the files a person saw', () => {
     expect(git(root, 'status', '--porcelain').trim()).toBe(`?? ${folder}/`);
   });
 
+  it('leaves a repository out that is staged already, but not a submodule', async () => {
+    const root = repo();
+    nestedRepo(join(root, 'sibling'));
+    nestedRepo(join(root, 'libs', 'deep'));
+    git(root, 'add', '-A');
+    // Set up where it is, it keeps its git dir, as a repository of its own does.
+    nestedRepo(join(root, 'module'));
+    git(root, 'submodule', 'add', '-q', 'https://e.test/module.git', './module');
+    const shown = ['seen.ts', '.gitmodules', 'module', 'libs/deep'];
+    await commitAll(root, 'handoff', shown);
+    expect(committed(root)).toEqual(['.gitmodules', 'app.ts', 'module', 'seen.ts']);
+    expect(git(root, 'status', '--porcelain').trim()).toBe('?? libs/\n?? sibling/');
+  });
+
   it.skipIf(process.platform === 'win32')(
     'commits a link below the top level like any file, also one to a repository',
     async () => {

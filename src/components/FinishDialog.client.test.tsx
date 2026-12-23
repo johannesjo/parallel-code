@@ -1624,7 +1624,7 @@ describe('FinishDialog with a repository inside the worktree', () => {
       if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 0 };
       if (channel === IPC.GetNestedWork) {
         await new Promise<void>((resolve) => (find = resolve));
-        return [{ path: 'web', work: { commits: 2, files: [] } }];
+        return [{ path: 'web', work: { commits: 2, stashes: 0, files: [] } }];
       }
       return {
         current_branch: 'task/parent',

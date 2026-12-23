@@ -4,6 +4,7 @@ import { debug as logDebug, errMessage, warn as logWarn } from '../log.js';
 import { exec, failedOutput, MAX_BUFFER, plainPatchArgs } from './git-exec.js';
 import { stageAll } from './sandboxed-git-ops.js';
 import { UNSEEN_FILES_ERROR } from '../shared/commit-errors.js';
+import { unquoteGitPath } from '../shared/git-quoted-path.js';
 import { originBranchState } from './git-origin-branch.js';
 import {
   detectDiffBase,
@@ -493,11 +494,17 @@ export async function getAllFileDiffs(
   return parts.join('\n');
 }
 
+/** What uncommitted changes are compared with: HEAD, or nothing before the first commit. */
+async function uncommittedBase(worktreePath: string): Promise<string> {
+  const head = await pinHead(worktreePath);
+  return head === 'HEAD' ? EMPTY_TREE : head;
+}
+
 export async function getUncommittedFileDiffs(
   worktreePath: string,
   pathPrefix = '',
 ): Promise<string> {
-  const headHash = await pinHead(worktreePath);
+  const base = await uncommittedBase(worktreePath);
 
   // Diff against HEAD captures only tracked uncommitted changes (working tree
   // vs HEAD), excluding committed work. NO_INDEX_REFRESH keeps it from taking
@@ -506,7 +513,7 @@ export async function getUncommittedFileDiffs(
   try {
     const { stdout } = await exec(
       'git',
-      [...NO_INDEX_REFRESH, 'diff', '-U3', ...plainPatchArgs(pathPrefix), headHash],
+      [...NO_INDEX_REFRESH, 'diff', '-U3', ...plainPatchArgs(pathPrefix), base],
       { cwd: worktreePath, maxBuffer: MAX_BUFFER },
     );
     combinedDiff = stdout;
@@ -520,12 +527,12 @@ export async function getUncommittedFileDiffs(
 }
 
 export async function getUncommittedChangedFiles(worktreePath: string): Promise<ChangedFile[]> {
-  const headHash = await pinHead(worktreePath);
+  const base = await uncommittedBase(worktreePath);
   let diffStr = '';
   try {
     const { stdout } = await exec(
       'git',
-      [...NO_INDEX_REFRESH, 'diff', '--raw', '--numstat', '-z', headHash],
+      [...NO_INDEX_REFRESH, 'diff', '--raw', '--numstat', '-z', base],
       {
         cwd: worktreePath,
         maxBuffer: MAX_BUFFER,
@@ -819,7 +826,8 @@ export async function getWorktreeStatus(
   // A repository inside the worktree is not a change of the task's: no commit here takes it.
   // Before a close, `findNestedWork` tells what such a one holds.
   const isNestedRepo = (line: string) =>
-    line.startsWith('? ') && isNestedRepoRoot(worktreePath, line.slice(2).replace(/\/$/, ''));
+    line.startsWith('? ') &&
+    isNestedRepoRoot(worktreePath, unquoteGitPath(line.slice(2)).replace(/\/$/, ''));
   const { currentBranch, headSha, hasUncommittedChanges } = parseStatusV2(
     forTaskClose
       ? statusOut
@@ -1009,6 +1017,7 @@ export async function commitAll(
     const shown = new Set(shownPaths);
     const refuse = (paths: string[]) =>
       new Error(`${UNSEEN_FILES_ERROR}: ${paths.slice(0, 5).join(', ')}`);
+    await unstageNestedRepos(worktreePath);
     // An untracked repository is listed as `dir/`.
     const untracked = (
       await gitPaths(worktreePath, ['ls-files', '-z', '--others', '--exclude-standard'])
@@ -1071,6 +1080,27 @@ function isNestedRepoRoot(worktreePath: string, gitPath: string): boolean {
   const at = path.join(worktreePath, gitPath);
   if (!fs.existsSync(path.join(at, '.git'))) return false;
   return !gitPath.includes('/') || !fs.lstatSync(at).isSymbolicLink();
+}
+
+/** Takes back the links to such repositories that an agent's `git add -A` staged. */
+async function unstageNestedRepos(worktreePath: string): Promise<void> {
+  const added = ['diff', '--cached', '--raw', '-z', '--no-renames', '--diff-filter=A'];
+  const raw = await gitPaths(worktreePath, added);
+  // `:<mode before> <mode> …`, each followed by its path.
+  const links = raw.filter((_, i) => raw[i - 1]?.startsWith(':000000 160000 '));
+  if (links.length === 0) return;
+  const pathKeys = String.raw`^submodule\..*\.path$`;
+  const submodules = await gitPaths(worktreePath, [
+    'config',
+    ...['--file', '.gitmodules', '-z', '--get-regexp', pathKeys],
+  ]).then(
+    (entries) => entries.map((entry) => entry.slice(entry.indexOf('\n') + 1)),
+    // Git's answer when there is none.
+    (): string[] => [],
+  );
+  const nested = links.filter((link) => !submodules.includes(link));
+  if (nested.length === 0) return;
+  await exec('git', ['--literal-pathspecs', 'reset', '-q', '--', ...nested], { cwd: worktreePath });
 }
 
 async function gitPaths(worktreePath: string, args: string[]): Promise<string[]> {
