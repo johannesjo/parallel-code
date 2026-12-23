@@ -74,7 +74,8 @@ export function FinishNote(props: { action: FinishAction }) {
 /**
  * The agent's `request_finish` for this task: Merge once its checks pass,
  * "Merge when ready" while they run, or the Finish dialog when something needs
- * a decision. Dismiss merges nothing; while a local merge runs, Cancel stops it.
+ * a decision, with "Merge anyway" beside it when only a check stands in the way.
+ * Dismiss merges nothing; while a local merge runs, Cancel stops it.
  */
 export function FinishRequestCard(props: { task: Task }) {
   const action = createFinishAction(
@@ -189,6 +190,16 @@ export function FinishRequestCard(props: { task: Task }) {
               >
                 {action.label()}
               </button>
+              <Show when={action.offersAnyway()}>
+                <button
+                  type="button"
+                  title="Merge now, although the checks have not passed on this commit"
+                  disabled={!action.mergesAnyway()}
+                  onClick={() => void action.merge()}
+                >
+                  {action.anywayLabel()}
+                </button>
+              </Show>
               {/* Gone once the agent's new commit turns the request stale. */}
               <Show
                 when={conflicted() && view()?.kind !== 'stale' && props.task.agentIds.length > 0}

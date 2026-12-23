@@ -22,7 +22,7 @@ vi.mock('../lib/ipc', () => ({
 
 import { loadState, resolveIncomingPanelUserSize, saveState } from './persistence';
 import { setStore, store } from './core';
-import { setAskCodeProvider, setInactiveColumnOpacity } from './ui';
+import { setAskCodeProvider, setInactiveColumnOpacity, setTilesEnabled } from './ui';
 import { codeProjects } from './projects';
 import { documentEntries } from '../documents/document-list';
 import { IPC } from '../../electron/ipc/channels';
@@ -4267,6 +4267,8 @@ describe('timed snooze persistence', () => {
 });
 
 describe('board layout persistence', () => {
+  afterEach(() => setStore({ tilesEnabled: true, tilesChosen: false, focusMode: false }));
+
   function stateWith(extra: Record<string, unknown>): string {
     return JSON.stringify({
       projects: [],
@@ -4290,6 +4292,51 @@ describe('board layout persistence', () => {
     await saveState();
     const saved = JSON.parse(mockInvoke.mock.calls.at(-1)?.[1].json);
     expect(saved.boardSidePanelLeft).toBe(true);
+  });
+
+  it('keeps tiles on for older state without saving that as a choice', async () => {
+    mockInvoke.mockResolvedValueOnce(stateWith({}));
+    await loadState();
+    expect(store.tilesEnabled).toBe(true);
+    expect(store.focusMode).toBe(false);
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const saved = JSON.parse(mockInvoke.mock.calls.at(-1)?.[1].json);
+    expect(saved).not.toHaveProperty('tilesEnabled');
+  });
+
+  it('starts in focus with tiles turned off, also without a task', async () => {
+    mockInvoke.mockResolvedValueOnce(stateWith({ tilesEnabled: false }));
+    await loadState();
+    expect(store.tilesEnabled).toBe(false);
+    expect(store.focusMode).toBe(true);
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const saved = JSON.parse(mockInvoke.mock.calls.at(-1)?.[1].json);
+    expect(saved.tilesEnabled).toBe(false);
+  });
+
+  it('saves the tiles setting once it is changed, off or back on', async () => {
+    for (const enabled of [false, true]) {
+      setTilesEnabled(enabled);
+      mockInvoke.mockResolvedValueOnce(undefined);
+      await saveState();
+      const saved = JSON.parse(mockInvoke.mock.calls.at(-1)?.[1].json);
+      expect(saved.tilesEnabled).toBe(enabled);
+    }
+  });
+
+  it('remembers tiles turned on by choice, for when they are off by default', async () => {
+    mockInvoke.mockResolvedValueOnce(stateWith({ tilesEnabled: true }));
+    await loadState();
+    expect(store.tilesEnabled).toBe(true);
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const saved = JSON.parse(mockInvoke.mock.calls.at(-1)?.[1].json);
+    expect(saved.tilesEnabled).toBe(true);
   });
 
   it('defaults the side panel side for older state', async () => {

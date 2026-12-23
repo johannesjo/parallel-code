@@ -13,6 +13,7 @@ import {
   setShowSidebarTips,
   setShowUsageAsUsed,
   setSidebarNeedsInputFirst,
+  setTilesEnabled,
 } from '../../store/store';
 import { CustomThemeDialog } from '../CustomThemeDialog';
 import { PlusIcon } from '../icons';
@@ -132,6 +133,13 @@ export function AppearanceSettings() {
       </SettingsSection>
       <SettingsSection title="Workspace">
         <SettingsGroup>
+          <SettingsCheckboxRow
+            label="Tiles view"
+            keywords="side by side columns layout focus board"
+            checked={store.tilesEnabled}
+            onChange={setTilesEnabled}
+            description="Shows open tasks side by side. When off, only Focus and Board remain, and leaving Focus opens the Board."
+          />
           <SettingsField
             label="Inactive column opacity"
             keywords="transparency"

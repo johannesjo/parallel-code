@@ -80,6 +80,8 @@ export interface FinishView {
   next?: string;
   /** Merging would stop on conflicts with the base until the branch takes it in. */
   conflicts?: boolean;
+  /** Only a missing or failed check blocks it: the merge itself would go through. */
+  overridable?: boolean;
 }
 
 /** Whether `c` is a later look than the first green one that still has all its checks. */
@@ -129,7 +131,15 @@ function describePr(facts: FinishFacts, pr: NonNullable<FinishFacts['pr']>): Fin
     return { kind: 'ready', text: 'No CI checks', needsClick: true };
   if (status?.kind === 'ready')
     return confirmGreen(facts, c, { kind: 'ready', text: 'All checks passed' });
-  if (status?.kind === 'failed') return { kind: 'failed', text: 'CI failed' };
+  if (status?.kind === 'failed') {
+    const view: FinishView = { kind: 'failed', text: 'CI failed' };
+    // UNSTABLE: only checks the repository does not require failed, so GitHub allows the merge.
+    // It also allows one a reviewer objects to, which failed CI must not hide.
+    const reviewed = !c.reviewDecision || c.reviewDecision === 'APPROVED';
+    return c.mergeStateStatus === 'UNSTABLE' && !c.isDraft && reviewed
+      ? { ...view, next: 'Open Finish to see why, or merge anyway.', overridable: true }
+      : view;
+  }
   // The regular PR watcher can pause while the window is hidden.
   if (status?.kind === 'running') return { kind: 'waiting', text: 'CI running', refresh: true };
   if (mergeStateUnknown(c))
@@ -147,11 +157,13 @@ const LOCAL: Record<FinishVerify, FinishView> = {
     kind: 'blocked',
     text: 'Verify failed on this commit',
     next: 'Open Finish to see why, or merge anyway.',
+    overridable: true,
   },
   'not-run': {
     kind: 'blocked',
     text: 'Verify has not run on this commit',
     next: 'Open Finish to run it, or merge anyway.',
+    overridable: true,
   },
 };
 
@@ -166,7 +178,11 @@ function conflictText({ base, files }: FinishConflicts): string {
 
 /** The card's state, most decisive fact first. */
 export function describeFinish(facts: FinishFacts): FinishView {
-  if (facts.merging) return { kind: 'merging', text: 'Merging…' };
+  if (facts.merging) {
+    // Kept while merging, so the card's "Merge anyway" does not go and move its neighbours.
+    const { overridable } = describeFinish({ ...facts, merging: false });
+    return { kind: 'merging', text: 'Merging…', ...(overridable && { overridable }) };
+  }
   if (facts.headSha && facts.headSha !== facts.request.headSha)
     return { kind: 'stale', text: 'New commits since the agent asked' };
   if (facts.otherOpenPrs > 0)

@@ -4053,6 +4053,18 @@ html:is(
   min-height: calc(13px * 1.4 + 10px);
 }
 
+.dialog-footer-blocker-row {
+  display: flex;
+  gap: 8px;
+}
+
+/* As tall as a one-line note, so the row keeps its height without it. */
+.dialog-footer-blocker-row > button {
+  flex-shrink: 0;
+  height: calc(13px * 1.4 + 10px);
+  padding-block: 0 !important;
+}
+
 .dialog-footer-blocker {
   display: inline-flex;
   align-items: flex-start;
@@ -4099,7 +4111,7 @@ html:is(
 }
 
 /* Beside a blocker an error would wrap around its box; it reads as its own line. */
-.dialog-footer-blocker + .dialog-footer-error:not(:empty) {
+.dialog-footer-blocker-row + .dialog-footer-error:not(:empty) {
   display: block;
   margin-top: 6px;
 }

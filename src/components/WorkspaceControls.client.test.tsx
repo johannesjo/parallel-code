@@ -26,6 +26,24 @@ it('offers to show the sidebar a narrow window hides', () => {
   }
 });
 
+it('offers tiles only while they are turned on', () => {
+  const host = document.body.appendChild(document.createElement('div'));
+  const dispose = render(() => <WorkspaceControls />, host);
+  const views = () =>
+    [...host.querySelectorAll('[aria-label="Workspace view"] button')].map(
+      (button) => button.getAttribute('aria-label')?.split(':')[0],
+    );
+  try {
+    expect(views()).toEqual(['Focus', 'Tiles', 'Board']);
+    setStore('tilesEnabled', false);
+    expect(views()).toEqual(['Focus', 'Board']);
+  } finally {
+    dispose();
+    host.remove();
+    setStore('tilesEnabled', true);
+  }
+});
+
 describe('WorkspaceControls visualizations button', () => {
   let host: HTMLDivElement;
   let dispose: () => void = () => undefined;

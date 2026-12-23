@@ -38,6 +38,11 @@ function boundedText(value: unknown, label: string, max: number): string {
   return text;
 }
 
+function optionalText(value: unknown, label: string, max: number): string | undefined {
+  assertOptionalString(value, label);
+  return value === undefined ? undefined : boundedText(value, label, max);
+}
+
 export function registerSuperProductivityHandlers(): void {
   const userDataDir = getUserDataDir();
   let token = readSpToken(userDataDir);
@@ -128,6 +133,11 @@ export function registerSuperProductivityHandlers(): void {
   ipcMain.handle(IPC.SuperProductivityOpenUnplanned, (_e, args: IpcArgs) =>
     client.openUnplanned({
       title: boundedText(args?.title, 'title', SP_MAX_TITLE_LENGTH),
+      projectGroupTitle: optionalText(
+        args?.projectGroupTitle,
+        'projectGroupTitle',
+        SP_MAX_TITLE_LENGTH,
+      ),
       projectId: optionalSpId(args?.projectId, 'projectId'),
       tagId: optionalSpId(args?.tagId, 'tagId'),
       knownId: optionalSpId(args?.knownId, 'knownId'),

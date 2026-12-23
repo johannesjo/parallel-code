@@ -473,7 +473,7 @@ it('leaves an approved merge to the user once Babysit gave up on the reviews', a
   confirmGreen();
   await vi.advanceTimersByTimeAsync(NEXT_LOOK_MS);
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
-  expect(status(showCard())).toBe('All checks passed · reviews open, so Merge needs your click');
+  expect(status(showCard())).toBe('All checks passed · reviews open, so Merge PR needs your click');
 });
 
 it('says that an approved merge waits for reviews, and still merges at once on a click', async () => {
@@ -484,6 +484,6 @@ it('says that an approved merge waits for reviews, and still merges at once on a
   expect(host.querySelector('.task-suggestion-label')?.textContent).toBe('Waiting to merge');
   expect(status(host)).toBe('All checks passed · waiting until review comments are settled');
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
-  [...host.querySelectorAll('button')].find((b) => b.textContent === 'Merge')?.click();
+  [...host.querySelectorAll('button')].find((b) => b.textContent === 'Merge PR')?.click();
   expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1']]);
 });

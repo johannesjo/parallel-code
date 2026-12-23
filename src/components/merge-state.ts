@@ -299,6 +299,8 @@ export function createMergeState(props: MergeStateProps) {
       prChecks: getPrChecks(props.task.id),
       coverage: coverageComparison(),
     });
+  const conflictBlocker = () =>
+    hasConflicts() ? `Resolve the conflicts with ${baseBranchName()} first.` : undefined;
   /** Why Merge is unavailable, in the order the notices above it explain. */
   const mergeBlocker = (): string | undefined => {
     if (wantMain() && !mainTarget()) return 'Finding the main branch…';
@@ -314,7 +316,8 @@ export function createMergeState(props: MergeStateProps) {
         ? 'Commit the changes to merge them.'
         : 'Could not confirm whether this branch has commits to merge.';
     }
-    if (hasConflicts()) return `Resolve the conflicts with ${baseBranchName()} first.`;
+    const conflicts = conflictBlocker();
+    if (conflicts) return conflicts;
     const target = targetUncommitted();
     if (target?.blocked === 'operation')
       return `Finish or abort the Git operation in progress in ${baseBranchName()} first.`;
@@ -540,6 +543,7 @@ export function createMergeState(props: MergeStateProps) {
     refetchAll,
     commitCount,
     hasConflicts,
+    conflictBlocker,
     alreadyLanded,
     nothingToMerge,
     targetUncommitted,

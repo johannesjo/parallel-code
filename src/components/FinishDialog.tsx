@@ -16,6 +16,8 @@ import { FinishMemoryProposals } from './FinishMemoryProposals';
 import { MergeReadinessPanel } from './MergeReadinessPanel';
 import { CreatePrEntry } from './CreatePrEntry';
 import { FinishPrSection, PrMergeRoute, PrSearchFailed } from './FinishPrSection';
+import { agentRunning, askAgentToRebase } from './ask-rebase';
+import { buttonStyle } from './MergeConflictBanner';
 import { CleanupOption, MergeBlockers, MergeChanges, MergeOptions } from './MergeSection';
 import { closeIfMergedClean } from './close-after-pr-merge';
 import { PushSection } from './PushSection';
@@ -48,7 +50,7 @@ import { isTourOutdated } from '../lib/finish-reports';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { parseGitHubUrl } from '../lib/github-url';
 import { refreshCodeFingerprint } from '../store/task-diff';
-import { AlertIcon, GitMergeIcon, SyncIcon, UploadIcon } from './icons';
+import { AlertIcon, GitMergeIcon, SparkleIcon, SyncIcon, UploadIcon } from './icons';
 import { StableLabel } from './StableLabel';
 
 export type FinishAction = 'merge' | 'push' | 'create-pr';
@@ -308,6 +310,11 @@ export function FinishDialog(props: FinishDialogProps) {
     // blocker return its kind if a wait ever reads otherwise.
     return Boolean(note && note !== DRAFT_NOTE && note !== EMPTY_TITLE_NOTE && !note.endsWith('…'));
   };
+  // Only beside the conflict note itself; other blockers can hide it while conflicts exist.
+  const canAskToResolve = () =>
+    !!merge.conflictBlocker() &&
+    footerNote() === merge.conflictBlocker() &&
+    agentRunning(props.task, merge);
   const pushDisabled = () => branchBusy() || creatingPr() || prMerging();
   /** Why Push does nothing right now; it stays in the footer so the Tab order never shifts. */
   const pushUnavailable = (): string | undefined => {
@@ -656,6 +663,21 @@ export function FinishDialog(props: FinishDialogProps) {
         confirmFocusable
         footerNote={footerNote()}
         footerNoteBlocks={footerNoteBlocks()}
+        footerNoteAction={
+          <Show when={canAskToResolve()}>
+            <button
+              type="button"
+              class="btn-with-icon"
+              disabled={branchBusy()}
+              title="Close the dialog and ask the agent to rebase and resolve the conflicts"
+              style={buttonStyle(true, branchBusy())}
+              onClick={() => void askAgentToRebase(props.task, merge, props.onClose)}
+            >
+              <SparkleIcon size={12} />
+              Rebase with AI
+            </button>
+          </Show>
+        }
         confirmLoading={merge.merging() || prMerging()}
         confirmLabel={confirmLabel()}
         // A second click on Cancel must not land on Push once the merge has ended.

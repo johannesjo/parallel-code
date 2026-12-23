@@ -353,5 +353,5 @@ it('never merges a pull request found only now, before the card waited for its c
   await mergeFinishRequest('t1');
   expect(mocks.mergePullRequestForTask).not.toHaveBeenCalled();
   expect(mocks.mergeTask).not.toHaveBeenCalled();
-  expect(finishRuntime('t1').note).toBe('PR #7 was opened since; Merge waits for its checks.');
+  expect(finishRuntime('t1').note).toBe('PR #7 was opened since; Merge PR waits for its checks.');
 });

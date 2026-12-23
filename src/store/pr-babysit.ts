@@ -48,7 +48,7 @@ const BABYSIT_TICK_MS = 5_000;
 // An agent starts a turn within a second or two of Enter; fixing CI takes far longer.
 const START_CHECK_MS = 10_000;
 // An agent's push usually shows within one 30s PR-checks tick, and any push by
-// the 5-minute settled refresh; idle past that with no push means it stopped,
+// the 2-minute settled refresh; idle past that with no push means it stopped,
 // often on a command it could not run.
 const STALL_MS = 6 * 60_000;
 // shortcut: reads the reviews again at this pace whether or not something was

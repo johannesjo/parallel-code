@@ -97,6 +97,24 @@ const emptyStateButtonStyle = (): JSX.CSSProperties => ({
   gap: '6px',
 });
 
+function WorkspaceMessage(props: { title: string; hint: string }) {
+  return (
+    <div style={{ 'text-align': 'center' }}>
+      <div
+        style={{
+          'font-size': '16px',
+          color: theme.fgMuted,
+          'font-weight': '500',
+          'margin-bottom': '6px',
+        }}
+      >
+        {props.title}
+      </div>
+      <div style={{ 'font-size': '13px', color: theme.fgSubtle }}>{props.hint}</div>
+    </div>
+  );
+}
+
 export function TilingLayout() {
   const documentTaskId = () =>
     store.activeDocumentProjectId ? documentAgentTaskId(store.activeDocumentProjectId) : null;
@@ -117,7 +135,7 @@ export function TilingLayout() {
     vizSidePanelOpen() ||
     boardSidePanelOpen() ||
     threadBeside() ||
-    (store.focusMode && hasPanels());
+    (store.focusMode && (hasPanels() || store.showNewTaskPanel));
   const shownId = () =>
     threadBeside()
       ? projectThreadId()
@@ -616,21 +634,10 @@ export function TilingLayout() {
               <Show
                 when={store.collapsedTaskOrder.length === 0 && !hasSnoozedTasks()}
                 fallback={
-                  <div style={{ 'text-align': 'center' }}>
-                    <div
-                      style={{
-                        'font-size': '16px',
-                        color: theme.fgMuted,
-                        'font-weight': '500',
-                        'margin-bottom': '6px',
-                      }}
-                    >
-                      {hasSnoozedTasks() ? 'All tasks are snoozed' : 'All tasks are collapsed'}
-                    </div>
-                    <div style={{ 'font-size': '13px', color: theme.fgSubtle }}>
-                      Click a task in the sidebar to restore it
-                    </div>
-                  </div>
+                  <WorkspaceMessage
+                    title={hasSnoozedTasks() ? 'All tasks are snoozed' : 'All tasks are collapsed'}
+                    hint="Click a task in the sidebar to restore it"
+                  />
                 }
               >
                 <Show
@@ -716,6 +723,18 @@ export function TilingLayout() {
                   </div>
                 </Show>
               </Show>
+            </div>
+          </Show>
+          {/* A snoozed task can return, or an agent start one, with nothing selected. */}
+          <Show when={focusMode() && hasPanels() && !shownId()}>
+            <div
+              class="empty-state"
+              style={{ flex: '1', display: 'grid', 'place-content': 'center', height: '100%' }}
+            >
+              <WorkspaceMessage
+                title="No task is open"
+                hint="Click a task in the sidebar to open it"
+              />
             </div>
           </Show>
           <For each={panelChildren()}>

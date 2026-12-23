@@ -84,12 +84,13 @@ function visibleTaskCount(): number {
   return store.taskOrder.filter((id) => !isHiddenAgentTaskId(id)).length;
 }
 
-/** Focus, tiles or board: three views of the same tasks, one pressed at a time. */
+/** Focus, tiles (unless turned off) or board: views of the same tasks, one pressed at a time. */
 function WorkspaceViewToggle() {
+  const views = () => VIEWS.filter((item) => item.view !== 'tiles' || store.tilesEnabled);
   let boardButton: HTMLButtonElement | undefined;
   return (
     <ToggleGroup label="Workspace view">
-      <For each={VIEWS}>
+      <For each={views()}>
         {(item) => (
           <ToggleButton
             ref={(el) => {

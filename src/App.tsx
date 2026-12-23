@@ -133,6 +133,7 @@ import {
   setPlanContent,
   setDockerAvailable,
   switchOutOfFocus,
+  focusCoversView,
   toggleBoardView,
   workspaceView,
   initMCPListeners,
@@ -190,6 +191,7 @@ import {
   initDocumentListeners,
   setDocumentComposerDraft,
   setDocumentSelection,
+  documentFocusEscapes,
   switchOutOfDocumentFocus,
   switchToFocus,
 } from './documents/store';
@@ -956,7 +958,7 @@ function App() {
             setDocumentComposerDraft(null);
             return;
           }
-          if (documentFocused()) switchOutOfDocumentFocus();
+          if (documentFocused() && documentFocusEscapes()) switchOutOfDocumentFocus();
           return;
         }
         if (store.showHelpDialog) {
@@ -993,7 +995,7 @@ function App() {
         // toggleTaskFocusMode ignores a standalone terminal as the active item.
         // The new-task draft and project pages cover the focused task; leave it for
         // when they close rather than flipping it unseen.
-        if (store.focusMode && !store.showNewTaskPanel && !projectPageOpen()) {
+        if (store.focusMode && focusCoversView() && !store.showNewTaskPanel && !projectPageOpen()) {
           switchOutOfFocus();
         }
       },
