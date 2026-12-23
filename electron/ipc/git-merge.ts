@@ -618,7 +618,7 @@ export function mergeTask(
         notes.push(...(await putBack(merge, { ...step, ended: cutOff(e) })));
         // The reason alone would leave the user unaware of what is not back in place.
         if (signal.aborted) throw new Error([MERGE_CANCELLED, ...notes].join(' '));
-        throw notes.length > 0 ? new Error([errMessage(e), ...notes].join(' ')) : e;
+        throw notes.length > 0 ? new Error(withNotes(errMessage(e), notes)) : e;
       }
       invalidateDiffBaseCache();
       const { stopped } = landed;
@@ -843,6 +843,10 @@ async function landCommits(landing: Landing): Promise<Landed> {
   return { mergedHead };
 }
 
+/** Why something failed, with what else there is to say. Git's own words end without a full stop. */
+const withNotes = (reason: string, notes: readonly string[]): string =>
+  [notes.length > 0 ? reason.trimEnd().replace(/\.?$/, '.') : reason, ...notes].join(' ');
+
 /** `e` in other words. That git was stopped still shows. */
 function failureOf(e: unknown, message: string): Error {
   return e instanceof GitStoppedError ? new GitStoppedError(e.reason, message) : new Error(message);
@@ -951,7 +955,7 @@ function syncWithBase(
     const reason = failed.conflicts.length
       ? `${label} stopped on conflicts in ${fileList(failed.conflicts)}${undone}; the branch is unchanged.${sources}`
       : `${label} failed: ${gitErrorText(failed.error)}`;
-    throw new Error([reason, ...notes].join(' '));
+    throw new Error(withNotes(reason, notes));
   });
 }
 

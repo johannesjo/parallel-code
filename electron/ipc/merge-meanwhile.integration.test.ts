@@ -304,7 +304,7 @@ describe.skipIf(process.platform === 'win32').concurrent('someone edits files me
     const lines = ['#!/bin/sh', 'echo formatted > feature.txt', 'echo not formatted >&2', 'exit 1'];
     fs.writeFileSync(hook, lines.join('\n'), { mode: 0o755 });
     const { message } = (await squash(repo).catch((err: unknown) => err)) as Error;
-    expect(message).toMatch(/^Commit failed: not formatted /);
+    expect(message).toMatch(/^Commit failed: not formatted\. Edits made meanwhile /);
     expect(git(repo.root, 'stash', 'list', '--format=%gs')).toBe(
       savedIn(message, 'feature.txt', repo.root),
     );
