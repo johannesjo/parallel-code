@@ -638,6 +638,12 @@ async function beginLanding({ merge, projectRoot }: Landing, subject?: string): 
 }
 
 /**
+ * For a merge or rebase that is undone when it conflicts. A resolution that git remembers never
+ * lets it go on, but would hide what is in conflict.
+ */
+const PLAIN_CONFLICTS = ['-c', 'rerere.enabled=false'];
+
+/**
  * Merges `theirs` into what `root` has checked out. Without git's own merge
  * where a Docker agent can write, as that stashes first (see sandboxed-git-ops.ts).
  */
@@ -649,7 +655,7 @@ async function mergeInto(
 ): Promise<void> {
   if (sandboxedWorktreeOf(root)) return mergeWithoutStash(root, theirs, mode, options);
   const args = ['merge', ...(mode === 'merge' ? [] : [`--${mode}`]), '--', theirs];
-  await runGit(args, { cwd: root, ...options });
+  await runGit([...PLAIN_CONFLICTS, ...args], { cwd: root, ...options });
 }
 
 /** Words the failure of a merge that is undone. */
@@ -938,7 +944,7 @@ async function bringInWithStash(
 ): Promise<void> {
   if (operation === 'merge') {
     const env = await taskCommitTimeEnv(worktreePath, 'HEAD', mainBranch);
-    const args = ['merge', '--no-edit', '--autostash', mainBranch];
+    const args = [...PLAIN_CONFLICTS, 'merge', '--no-edit', '--autostash', mainBranch];
     await runGit(args, { cwd: worktreePath, env, ...step });
     return;
   }
@@ -949,7 +955,7 @@ async function bringInWithStash(
   // --merge also where rebase.backend says otherwise: that ignores the option, and
   // git could not undo a rebase that was stopped while it applies the commits.
   const args = [
-    ...['rebase', '--merge', '--autostash'],
+    ...[...PLAIN_CONFLICTS, 'rebase', '--merge', '--autostash'],
     ...(keepTimes ? ['--committer-date-is-author-date'] : []),
     mainBranch,
   ];

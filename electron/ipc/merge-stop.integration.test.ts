@@ -307,6 +307,23 @@ describeOnPosix('a conflict', () => {
     expect(snapshot(repo)).toEqual(before);
   });
 
+  it.each(actions)('leaves nothing where Git knows how to resolve it: %s', async (_, start) => {
+    const repo = createRepo(base, 'conflict');
+    git(repo.root, 'config', 'rerere.enabled', 'true');
+    git(repo.root, 'config', 'rerere.autoUpdate', 'true');
+    const once = path.join(repo.state, 'once');
+    git(repo.root, 'worktree', 'add', '-q', '--detach', once, 'main');
+    expect(() => git(once, 'merge', BRANCH)).toThrow();
+    fs.writeFileSync(path.join(once, 'README.md'), 'hello from both\n');
+    git(once, 'commit', '-qam', 'resolved');
+    git(repo.root, 'worktree', 'remove', once);
+    const before = snapshot(repo);
+    const { message } = (await start(repo).catch((err: unknown) => err)) as Error;
+    expect(message).toContain('stopped on conflicts in README.md');
+    expect(message).not.toContain('meanwhile');
+    expect(snapshot(repo)).toEqual(before);
+  });
+
   it.each([
     ['the Git that is installed', () => undefined],
     ['one that is too old to tell', useOldGit],
