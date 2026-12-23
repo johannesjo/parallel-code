@@ -75,6 +75,20 @@ describe('commitAll with the files a person saw', () => {
     expect(git(root, 'log', '--format=%s', '-1').trim()).toBe('base');
   });
 
+  it('refuses to commit the conflict markers of an unfinished merge', async () => {
+    const root = repo();
+    git(root, 'commit', '-am', 'ours');
+    git(root, 'switch', '-c', 'theirs', 'HEAD~1');
+    writeFileSync(join(root, 'app.ts'), 'three\n');
+    git(root, 'commit', '-am', 'theirs');
+    expect(() => git(root, 'merge', 'main')).toThrow();
+    await expect(commitAll(root, 'handoff', ['app.ts', 'seen.ts'])).rejects.toThrow(
+      'Resolve the merge conflicts in app.ts first',
+    );
+    expect(git(root, 'log', '--format=%s', '-1').trim()).toBe('theirs');
+    expect(git(root, 'status', '--porcelain', '--', 'app.ts').trim()).toBe('UU app.ts');
+  });
+
   it('reads a repository shown as a folder as the folder staged', async () => {
     const root = repo();
     nestedRepo(join(root, 'libs', 'deep'));

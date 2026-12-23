@@ -454,6 +454,7 @@ export function FinishDialog(props: FinishDialogProps) {
             <MergeBlockers
               task={props.task}
               state={merge}
+              mode={pr.mode()}
               showBaseSync={showBaseSync()}
               open={finishShown()}
               onDone={() => props.onClose()}

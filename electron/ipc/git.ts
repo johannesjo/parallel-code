@@ -956,6 +956,10 @@ export async function commitAll(
   message: string,
   shownPaths?: readonly string[],
 ): Promise<void> {
+  // Git refuses to commit these, but staging would mark them resolved, conflict markers and all.
+  const conflicted = await gitPaths(worktreePath, ['diff', '--name-only', '--diff-filter=U', '-z']);
+  if (conflicted.length > 0)
+    throw new Error(`Resolve the merge conflicts in ${conflicted.slice(0, 5).join(', ')} first`);
   if (shownPaths) {
     // An untracked repository is listed as `dir/` but staged as `dir`.
     const shown = new Set(shownPaths.map((p) => p.replace(/\/$/, '')));

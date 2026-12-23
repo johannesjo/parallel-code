@@ -1,10 +1,12 @@
-import { createEffect, createResource, createSignal, untrack } from 'solid-js';
+import { batch, createEffect, createMemo, createResource, createSignal, untrack } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
+import { UNSEEN_FILES_ERROR } from '../../electron/shared/commit-errors';
 import { isAdoptableBranch } from '../lib/branch-divergence';
 import type { CoverageComparison } from '../lib/coverage-comparison';
 import { invoke } from '../lib/ipc';
-import { errMessage } from '../lib/log';
+import { errMessage, warn as logWarn } from '../lib/log';
 import { canSetAside } from '../lib/merge-target';
+import { readUncommittedFiles } from '../lib/uncommitted-files';
 import {
   backgroundVerifyEnabled,
   getPrChecks,
@@ -20,7 +22,8 @@ import {
 } from '../store/store';
 import type { Task } from '../store/types';
 import { advanceKanbanCard } from '../store/kanban';
-import type { CommitInfo, MergeStatus, WorktreeStatus } from '../ipc/types';
+import { showNotification } from '../store/notification';
+import type { ChangedFile, CommitInfo, MergeStatus, WorktreeStatus } from '../ipc/types';
 import { buildMergeReadiness } from './merge-readiness';
 import { buildSquashMessage, formatSquashMessage } from './squash-message';
 
@@ -34,6 +37,12 @@ export type BaseSync = 'rebase' | 'merge';
 
 /** Asked for while the user edits the title, so it stays quiet rather than moving the buttons. */
 export const EMPTY_TITLE_NOTE = 'Add a commit title.';
+
+/** What git or a commit hook said, without Electron's and Node's preambles. */
+const gitMessage = (err: unknown) =>
+  errMessage(err)
+    .replace(/^Error invoking remote method '[^']+': (?:Error: )?(?:Command failed: .*\n)?/, '')
+    .trim();
 
 /** Git facts and form state behind the merge option of the finish dialog. */
 export function createMergeState(props: MergeStateProps) {
@@ -49,6 +58,10 @@ export function createMergeState(props: MergeStateProps) {
   const [syncDone, setSyncDone] = createSignal<BaseSync | null>(null);
   // Which sync stopped on conflicts, for the banner to offer another route.
   const [syncConflict, setSyncConflict] = createSignal<BaseSync | null>(null);
+  const [committing, setCommitting] = createSignal(false);
+  const [commitError, setCommitError] = createSignal('');
+  /** How many files the last commit made here took. */
+  const [committed, setCommitted] = createSignal(0);
   const [coverageComparison, setCoverageComparison] = createSignal<CoverageComparison | null>(null);
   const requiresSeparateClose = () =>
     Boolean(props.task.delegationParent || props.task.coordinatorMode);
@@ -105,9 +118,19 @@ export function createMergeState(props: MergeStateProps) {
         projectRoot: src.projectRoot,
       }),
   );
+  const [uncommittedFiles, { refetch: refetchUncommitted, mutate: mutateUncommitted }] =
+    createResource(resourceSource, (src) =>
+      // A commit takes none from other repositories in the worktree. Without the names the
+      // warning still stands, so a failed read lists none.
+      readUncommittedFiles(src.path, () => true).catch((err: unknown) => {
+        logWarn('finish', 'Reading the uncommitted files failed', { err: errMessage(err) });
+        return [];
+      }),
+    );
   // Accessors then read undefined during the refetch instead of the previous
   // target's facts, which unguarded reads (blockers, banners) would show.
   const clearGitFacts = () => {
+    mutateUncommitted(undefined);
     mutateBranchLog(undefined);
     mutateBranchCommits(undefined);
     mutateMergeStatus(undefined);
@@ -141,12 +164,15 @@ export function createMergeState(props: MergeStateProps) {
       setMergeError(errMessage(err));
     }
   }
-  const refetchAll = () => {
-    refetchBranchLog();
-    refetchBranchCommits();
-    refetchMergeStatus();
-    refetchWorktreeStatus();
-  };
+  /** Resolves once the facts are in. */
+  const refetchAll = () =>
+    Promise.all([
+      refetchBranchLog(),
+      refetchBranchCommits(),
+      refetchMergeStatus(),
+      refetchWorktreeStatus(),
+      refetchUncommitted(),
+    ]);
 
   const commitCount = () => (branchLog() ?? '').split('\n').filter((line) => line.trim()).length;
   const hasConflicts = () => (mergeStatus()?.conflicting_files.length ?? 0) > 0;
@@ -170,6 +196,18 @@ export function createMergeState(props: MergeStateProps) {
   /** The task's uncommitted files the base changed too: they block bringing it in. */
   const uncommittedOverlap = () => mergeStatus()?.uncommitted_overlap ?? [];
   const hasCommittedChangesToMerge = () => worktreeStatus()?.has_committed_changes ?? false;
+  /**
+   * The task's uncommitted files, once both reads are in; empty when they could not be listed.
+   * Kept while a commit runs, so the warning gives way to the outcome in one step.
+   */
+  const uncommitted = createMemo<ChangedFile[] | undefined>((shown) => {
+    if (committing()) return shown;
+    return worktreeStatus()?.has_uncommitted_changes ? uncommittedFiles() : undefined;
+  });
+  /** Whether merging here also removes the worktree, with anything not committed in it. */
+  const removesWorktree = () => !requiresSeparateClose() && cleanupAfterMerge();
+  /** Git is rewriting the worktree, so nothing else may. */
+  const worktreeBusy = () => syncing() !== null || committing();
   const baseBranchName = () => targetBranch() ?? mergeStatus()?.base_branch ?? 'main';
   const selectedAgentId = () => {
     const selected = props.task.selectedAgentId;
@@ -240,7 +278,8 @@ export function createMergeState(props: MergeStateProps) {
     if (squash() && !squashTitle().trim()) return EMPTY_TITLE_NOTE;
     return undefined;
   };
-  const canMerge = () => !merging() && !mergeBlocker();
+  // A commit still running is said by its own button, so it adds no blocker to the footer.
+  const canMerge = () => !merging() && !committing() && !mergeBlocker();
 
   createEffect(() => {
     if (props.open) {
@@ -255,6 +294,8 @@ export function createMergeState(props: MergeStateProps) {
       setSyncError('');
       setSyncDone(null);
       setSyncConflict(null);
+      setCommitError('');
+      setCommitted(0);
       setMerging(false);
       setSyncing(null);
       setCoverageComparison(null);
@@ -265,13 +306,25 @@ export function createMergeState(props: MergeStateProps) {
       // where source tracking alone misses (e.g. external rebase by AI
       // agent while dialog was closed).
       clearGitFacts();
-      refetchAll();
+      void refetchAll();
     }
   });
 
+  /** The branch moved without a turn ending; cards and checks about it would keep the old state. */
+  function followBranch(why: string): void {
+    const taskId = props.task.id;
+    void refreshBranchFacts(taskId);
+    // New commits outdate the checks; re-run where the project runs them on its own.
+    if (backgroundVerifyEnabled(taskId)) {
+      runBackgroundVerify(taskId, () => getTaskDotStatus(taskId) !== 'busy').catch((err) => {
+        console.error(`Verify after ${why} failed:`, err);
+      });
+    }
+  }
+
   /** Brings the base into the branch by rebase or by a merge commit. */
   async function syncWithBase(kind: BaseSync): Promise<void> {
-    if (syncing()) return;
+    if (worktreeBusy()) return;
     setSyncing(kind);
     setSyncError('');
     setSyncDone(null);
@@ -282,21 +335,11 @@ export function createMergeState(props: MergeStateProps) {
         baseBranch: targetBranch(),
       });
       setSyncDone(kind);
-      refetchAll();
-      // The branch moved without a turn ending; cards about it would keep the old state.
-      void refreshBranchFacts(props.task.id);
-      // New commits outdate the checks; re-run where the project runs them on its own.
-      if (backgroundVerifyEnabled(props.task.id)) {
-        const taskId = props.task.id;
-        runBackgroundVerify(taskId, () => getTaskDotStatus(taskId) !== 'busy').catch((err) => {
-          console.error('Verify after base sync failed:', err);
-        });
-      }
+      setCommitted(0);
+      void refetchAll();
+      followBranch('base sync');
     } catch (err) {
-      const message = errMessage(err).replace(
-        /^Error invoking remote method '[^']+': (?:Error: )?/,
-        '',
-      );
+      const message = gitMessage(err);
       setSyncError(message);
       // Worded by `syncWithBase` in electron/ipc/git.ts; other failures are not conflicts.
       if (message.includes('stopped on conflicts')) setSyncConflict(kind);
@@ -305,14 +348,53 @@ export function createMergeState(props: MergeStateProps) {
     }
   }
 
-  // Squash may be ticked before the commits load; prefill once they do, unless typed in.
+  /** Commits the files the dialog names. A failure, such as a hook's refusal, lands in `commitError`. */
+  async function commitUncommitted(message: string): Promise<void> {
+    const files = uncommitted() ?? [];
+    if (worktreeBusy() || merging() || !files.length) return;
+    // The last outcome stays up until this one is in, so nothing moves in between.
+    setCommitting(true);
+    let failure = '';
+    try {
+      await invoke(IPC.CommitAll, {
+        worktreePath: props.task.worktreePath,
+        message,
+        // Refuses new files that appeared since, instead of committing them unseen.
+        shownPaths: files.map((file) => file.path),
+      });
+      followBranch('commit');
+    } catch (err) {
+      failure = gitMessage(err) || 'Git gave no reason. A commit hook may have refused it.';
+      if (failure.startsWith(UNSEEN_FILES_ERROR)) failure += '. Commit again to include them.';
+    }
+    // Closed meanwhile, the dialog cannot say it.
+    if (failure && !props.open)
+      showNotification(`Commit failed for “${props.task.name}”. Open Finish to try again.`);
+    // After a failure too: the agent may have committed first, or added the files refused here.
+    await refetchAll();
+    batch(() => {
+      setCommitError(failure);
+      if (!failure) {
+        setCommitted(files.length);
+        setSyncDone(null);
+      }
+      setCommitting(false);
+    });
+  }
+
+  // Squash may be ticked before the commits load, or before a commit made here adds one;
+  // prefill once they are in, unless typed in.
+  let prefilled = '';
   createEffect(() => {
     const commits = branchCommits();
-    if (!squash() || !commits || untrack(squashTitle) || untrack(squashBody)) return;
+    if (!squash() || !commits) return;
+    const shown = untrack(() => formatSquashMessage({ title: squashTitle(), body: squashBody() }));
+    if (shown && shown !== prefilled) return;
     const message = buildSquashMessage(
       commits,
       untrack(() => props.task.name),
     );
+    prefilled = formatSquashMessage(message);
     setSquashTitle(message.title);
     setSquashBody(message.body);
   });
@@ -329,7 +411,7 @@ export function createMergeState(props: MergeStateProps) {
         message: squash()
           ? formatSquashMessage({ title: squashTitle(), body: squashBody() })
           : undefined,
-        cleanup: !requiresSeparateClose() && cleanupAfterMerge(),
+        cleanup: removesWorktree(),
         // The dialog warned about them; the backend refuses if the merge touches them.
         allowDirtyTarget: true,
         baseBranch: mainTarget(),
@@ -356,6 +438,7 @@ export function createMergeState(props: MergeStateProps) {
     nothingToMerge,
     targetUncommitted,
     uncommittedOverlap,
+    uncommitted,
     hasCommittedChangesToMerge,
     baseBranchName,
     targetBranch,
@@ -377,13 +460,18 @@ export function createMergeState(props: MergeStateProps) {
     setSquashTitle,
     squashBody,
     setSquashBody,
-    cleanupAfterMerge,
     setCleanupAfterMerge,
+    removesWorktree,
+    worktreeBusy,
     syncing,
     syncError,
     syncConflict,
     syncDone,
     syncWithBase,
+    committing,
+    commitError,
+    committed,
+    commitUncommitted,
     setCoverageComparison,
     merge,
   };
