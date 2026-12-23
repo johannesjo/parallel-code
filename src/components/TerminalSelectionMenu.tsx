@@ -1,7 +1,7 @@
 import { createSignal, For, onMount, Show, untrack } from 'solid-js';
 import type { JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
-import { CopyIcon, DocumentIcon, EyeIcon, SendIcon } from './icons';
+import { CopyIcon, DocumentIcon, EyeIcon, PlusIcon, SendIcon } from './icons';
 
 /** An entry of a clicked link's menu; the menu closes after `run`. */
 export interface TerminalLinkAction {
@@ -24,6 +24,8 @@ export function TerminalSelectionMenu(props: {
   recipients: { id: string; label: string }[];
   /** Absent when the terminal has no agent to hand text to, such as a task's shell. */
   onSend?: (text: string, recipientAgentId?: string) => void;
+  /** Starts a separate task from the selection, leaving this terminal's work alone. */
+  onNewTaskFromSelection?: (text: string) => void;
   onOpinion?: () => void;
   /** The Markdown or HTML path right-clicked, when there was one. */
   documentPath?: string;
@@ -161,6 +163,20 @@ export function TerminalSelectionMenu(props: {
               <EyeIcon size={14} />
               Ask another agent…
             </button>
+          </Show>
+          <Show when={props.onNewTaskFromSelection}>
+            {(startTask) => (
+              <button
+                role="menuitem"
+                onClick={() => {
+                  startTask()(props.text);
+                  props.onClose(false);
+                }}
+              >
+                <PlusIcon size={14} />
+                New task from selection…
+              </button>
+            )}
           </Show>
         </Show>
         <Show when={props.onOpinion}>

@@ -16,6 +16,7 @@ import { triggerAction } from '../store/focus';
 import { setTaskFocusedPanel } from '../store/focused-panel';
 import { borrowTaskTerminal, registerTaskTerminal } from '../lib/task-terminal-host';
 import { documentAgentTaskId } from '../documents/task-id';
+import type { Project } from '../store/types';
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn<(channel: unknown, args?: unknown) => Promise<unknown>>(async () => undefined),
@@ -825,6 +826,35 @@ it('offers second opinion through the terminal menu with one live agent', () => 
     onSecondOpinion?: () => void;
   };
   expect(props.onSecondOpinion).toBeTypeOf('function');
+});
+
+it('opens a task draft from a terminal selection in the current project', () => {
+  const previous = {
+    projects: store.projects,
+    showNewTaskPanel: store.showNewTaskPanel,
+    newTaskPrefillPrompt: store.newTaskPrefillPrompt,
+    newTaskDropUrl: store.newTaskDropUrl,
+  };
+  onTestFinished(() => setStore(previous));
+  const project: Project = { id: 'project', name: 'Project', path: '/project', color: '#526bff' };
+  setStore({
+    projects: [project],
+    showNewTaskPanel: false,
+    newTaskPrefillPrompt: null,
+    newTaskDropUrl: 'https://example.com/dropped',
+  });
+  mount();
+  const props = mocks.terminalMounts.mock.calls.at(-1)?.[0] as {
+    onNewTaskFromSelection?: (text: string) => void;
+  };
+  props.onNewTaskFromSelection?.('Investigate the regression separately');
+  expect(store.showNewTaskPanel).toBe(true);
+  expect(store.newTaskDropUrl).toBeNull();
+  expect(store.newTaskPrefillPrompt).toEqual({
+    prompt: 'Investigate the regression separately',
+    projectId: 'project',
+    name: '',
+  });
 });
 
 it('opens second opinion by action and preserves an open draft', () => {
