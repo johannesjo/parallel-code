@@ -49,6 +49,10 @@ function ChatRequests(props: { taskId: string; agentId: string; autoFocus: boole
               // Never by itself: a page could open the panel while the user types.
               autoFocus={props.autoFocus}
               onResolved={() => focusRequestCard(list?.querySelector('.chat-request'))}
+              // No message field here; the request's own takes the text.
+              onTyping={() =>
+                document.activeElement?.closest('.chat-request')?.querySelector('input')?.focus()
+              }
             />
           )}
         </For>

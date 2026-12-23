@@ -248,6 +248,7 @@ export function Composer(props: ComposerProps) {
                     respond={props.onRespond}
                     autoFocus={props.active && index() === 0}
                     onResolved={focusAfterAnswer}
+                    onTyping={props.focus}
                     onOpenFile={props.onOpenFile}
                     canOpenFile={props.canOpenFile}
                   />

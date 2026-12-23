@@ -92,6 +92,7 @@ beforeEach(() => {
             agentName="Claude"
             autoFocus={current()?.autoFocus ?? false}
             onResolved={onResolved}
+            onTyping={() => composer.focus()}
             {...files}
           />
         )}
@@ -463,6 +464,29 @@ describe('choosing with arrow keys and Enter', () => {
     expect(await press('Enter', { repeat: true })).toBe(false);
     expect(respond).not.toHaveBeenCalled();
     expect(button('Yes')?.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  // A click on a waiting task puts the keyboard on Allow once, not where the user may be typing.
+  it('moves text typed on a choice to the message field, so its Enter answers nothing', async () => {
+    for (const request of [approval(), question()]) {
+      await show(request);
+      expect(document.activeElement).toBeInstanceOf(HTMLButtonElement);
+      expect(await press('N', { shiftKey: true })).toBe(true);
+      expect(document.activeElement).toBe(composer);
+    }
+  });
+
+  it('leaves letters pressed with a modifier to the app', async () => {
+    await show(approval());
+    await press('k', { ctrlKey: true });
+    expect(focused()).toBe('Allow once');
+  });
+
+  it('does not approve with an Enter still held from opening the task', async () => {
+    await show(approval());
+    expect(await press('Enter', { repeat: true })).toBe(false);
+    // Pressed anew, it is the button's own.
+    expect(await press('Enter')).toBe(true);
   });
 
   it('keeps arrow keys for the caret in a typed answer', async () => {

@@ -153,6 +153,8 @@ export function RequestCard(
     /** The user is looking at this chat and this is the request they should answer first. */
     autoFocus: boolean;
     onResolved: () => void;
+    /** Moves the keyboard to the field that takes text typed while a button has it. */
+    onTyping: () => void;
   },
 ) {
   // Options and typed text are kept apart, so a click never writes into the text field.
@@ -287,6 +289,18 @@ export function RequestCard(
     event.preventDefault();
     return true;
   };
+  /** The card can take the keyboard while the user is about to write, or while the Enter that
+   *  opened its task is still held. The text goes on in a field, so the Enter that ends it
+   *  approves nothing, and a held Enter answers nothing. Returns whether it was either. */
+  const wasNotForCard = (event: KeyboardEvent): boolean => {
+    if (!(event.target instanceof HTMLButtonElement)) return false;
+    if (event.altKey || event.ctrlKey || event.metaKey) return false;
+    if (event.key === 'Enter' && event.repeat) event.preventDefault();
+    // The browser enters the character where the focus is once this handler is through.
+    else if (event.key.length === 1 && event.key !== ' ') props.onTyping();
+    else return false;
+    return true;
+  };
   /** Arrow keys walk the card's choices like a menu; text inputs keep them for the caret. */
   const moveFocus = (event: KeyboardEvent) => {
     const step = NEXT_KEYS.has(event.key) ? 1 : PREVIOUS_KEYS.has(event.key) ? -1 : 0;
@@ -317,7 +331,7 @@ export function RequestCard(
       aria-label={`${props.agentName} request`}
       ref={card}
       onKeyDown={(event) => {
-        if (!ignoreStraySpace(event)) moveFocus(event);
+        if (!wasNotForCard(event) && !ignoreStraySpace(event)) moveFocus(event);
       }}
       // A button clicks on Space's keyup, so that is swallowed as well.
       onKeyUp={ignoreStraySpace}

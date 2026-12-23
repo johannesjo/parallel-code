@@ -215,7 +215,7 @@ it('shows the task beside the page when the agent’s screen cannot be read', as
   expect(vizAnswer()).toBeNull();
 });
 
-it('answers a chat agent’s request card as its chat would', async () => {
+function waitInChat() {
   chat.agentIds = ['a-agent'];
   setStore('agents', 'a-agent', {
     id: 'a-agent',
@@ -223,6 +223,10 @@ it('answers a chat agent’s request card as its chat would', async () => {
     def: { id: 'claude-code', name: 'Claude Code', command: 'claude' },
     chatState: { status: 'running', items: [], requests: [REQUEST] },
   } as never);
+}
+
+it('answers a chat agent’s request card as its chat would', async () => {
+  waitInChat();
   openVizAnswer('a');
   now += 600;
   await vi.waitFor(() => expect(choice('Allow once')).toBeDefined());
@@ -237,6 +241,15 @@ it('answers a chat agent’s request card as its chat would', async () => {
       answers: {},
     }),
   );
+});
+
+it('takes text typed on a choice as what to do instead, so its Enter does not approve', async () => {
+  waitInChat();
+  openVizAnswer('a');
+  await vi.waitFor(() => expect(choice('Allow once')).toBeDefined());
+  choice('Allow once')?.focus();
+  document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true }));
+  expect(document.activeElement?.className).toBe('chat-request-instead');
 });
 
 it('closes once the question is answered elsewhere, and hands the keyboard back', async () => {
