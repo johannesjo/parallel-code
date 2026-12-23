@@ -107,7 +107,7 @@ vi.mock('@xterm/xterm', () => ({
     }
   },
 }));
-const wsMocks = vi.hoisted(() => ({ canControl: true }));
+const wsMocks = vi.hoisted(() => ({ canControl: true, viewOnly: false }));
 
 const READY_MERGE = {
   readiness: { overall: 'ready' as const, checks: [] },
@@ -120,6 +120,7 @@ vi.mock('./ws', () => ({
   agents: vi.fn<() => RemoteAgent[]>(),
   status: () => 'connected',
   canControl: () => wsMocks.canControl,
+  viewOnly: () => wsMocks.viewOnly,
   reconnect: vi.fn(),
   subscribeAgent: vi.fn(),
   unsubscribeAgent: vi.fn(),
@@ -156,6 +157,12 @@ vi.mock('./api', () => ({
 let host: HTMLDivElement;
 let dispose: () => void;
 const onNextTask = vi.fn();
+const onNeedsPairing = vi.fn();
+/** A phone that has not been paired: it may only watch. */
+function watchOnly() {
+  wsMocks.canControl = false;
+  wsMocks.viewOnly = true;
+}
 beforeEach(() => {
   vi.clearAllMocks();
   // clearAllMocks drops queued one-shot values too, but re-establish the
@@ -163,9 +170,10 @@ beforeEach(() => {
   vi.mocked(fetchNotes).mockResolvedValue('Notes from desktop');
   vi.mocked(fetchTaskDiff).mockResolvedValue({ diff: '', truncated: false });
   vi.mocked(fetchMergeReadiness).mockResolvedValue(READY_MERGE);
-  vi.mocked(mergeTask).mockResolvedValue({});
+  vi.mocked(mergeTask).mockResolvedValue({ kept: [] });
   vi.mocked(closeTask).mockResolvedValue({ warnings: [] });
   wsMocks.canControl = true;
+  wsMocks.viewOnly = false;
   vi.mocked(agents)
     .mockReset()
     .mockReturnValue([
@@ -203,7 +211,7 @@ function mount(agentId = 'a1', onBack: () => void = () => {}, startOnFinish?: Fi
         agentId={agentId}
         taskName="First task"
         onBack={onBack}
-        onNeedsPairing={() => {}}
+        onNeedsPairing={onNeedsPairing}
         onNextTask={onNextTask}
         takeStartOnFinish={() => startOnFinish}
       />
@@ -353,6 +361,36 @@ describe('phone reply composer', () => {
     mount();
     expect(composer().value).toBe('Do not lose this');
   });
+  it('leads a phone that may only watch to pairing, and keeps what it typed', () => {
+    watchOnly();
+    mount();
+    const enable = () =>
+      [...host.querySelectorAll<HTMLButtonElement>('.mobile-composer button')].find(
+        (button) => button.textContent === 'Enable replies',
+      );
+    // Live without a draft: there is nothing to type before replies are enabled.
+    expect(enable()?.disabled).toBe(false);
+    composer().value = 'For later';
+    composer().dispatchEvent(new Event('input', { bubbles: true }));
+    enable()?.click();
+    expect(onNeedsPairing).toHaveBeenCalledOnce();
+    expect(sendInput).not.toHaveBeenCalled();
+    dispose();
+    watchOnly();
+    mount();
+    expect(composer().value).toBe('For later');
+  });
+
+  it('keeps Send on a paired phone while it reconnects', () => {
+    wsMocks.canControl = false;
+    mount();
+    const labels = Array.from(
+      host.querySelectorAll('.mobile-composer-row button'),
+      (button) => button.textContent,
+    );
+    expect(labels).toEqual(['Send']);
+  });
+
   it('retains an empty notes draft instead of reloading the deleted text', async () => {
     mount();
     click('Notes');
@@ -864,16 +902,17 @@ describe('phone terminal viewport', () => {
   });
 
   it('hides merge and close for a view-only device', async () => {
-    wsMocks.canControl = false;
+    watchOnly();
     mount();
     await openTab('Diff');
     await openMergeDialog();
-    await vi.waitFor(() => expect(host.textContent).toContain('Pair this phone'));
+    await vi.waitFor(() => expect(host.textContent).toContain('Finish First task'));
     const labels = [...host.querySelectorAll('.mobile-dialog-actions button')].map(
       (b) => b.textContent,
     );
-    expect(labels).not.toContain('Merge');
-    expect(labels).not.toContain('Close task…');
+    expect(labels).toEqual(['Done', 'Enable replies']);
+    dialogButton('Enable replies').click();
+    expect(onNeedsPairing).toHaveBeenCalledOnce();
   });
 
   it('scrolls the desktop grid before history and shields gestures from xterm', () => {
@@ -1272,7 +1311,7 @@ describe('failed PR checks', () => {
   });
 
   it('shows the status but no Fix CI to a view-only phone', () => {
-    wsMocks.canControl = false;
+    watchOnly();
     mount();
     expect(host.textContent).toContain('CI failed');
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Fix CI')).toBe(

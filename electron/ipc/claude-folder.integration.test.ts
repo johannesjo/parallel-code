@@ -15,9 +15,9 @@ import { createWorktree, ensureClaudeSandboxFiles } from './git-worktree.js';
 import { getWorktreeStatus, mergeTask } from './git.js';
 import { ensurePlansDirectory } from './plans.js';
 import { deleteTask } from './tasks.js';
-import { worktreeWork } from './worktree-work.js';
+import { uncommittedWork } from './unmerged-work.js';
 
-const uncommittedWork = async (worktree: string) => (await worktreeWork(worktree)).files;
+const work = async (worktree: string) => (await uncommittedWork(worktree)).map(({ path }) => path);
 const LOCAL = '.claude/settings.local.json';
 const PERMISSIONS = '{\n  "permissions": {\n    "allow": ["Bash(ls:*)"]\n  }\n}\n';
 let root: string;
@@ -116,10 +116,10 @@ it.each<[string, () => Promise<string>]>([
   const worktree = await prepare();
   // Git does list the folder; it is the app that knows better.
   expect(git(worktree, 'status', '--porcelain', '--', '.claude')).not.toBe('');
-  expect(await uncommittedWork(worktree)).toEqual([]);
+  expect(await work(worktree)).toEqual([]);
   write(worktree, 'app.js', 'let a = 2;\n');
   git(worktree, 'commit', '-qm', 'Task work', 'app.js');
-  expect(await getWorktreeStatus(worktree, 'main', 'task/x')).toMatchObject({
+  expect(await getWorktreeStatus(worktree, 'main', true)).toMatchObject({
     has_uncommitted_changes: false,
   });
 
@@ -159,7 +159,7 @@ it('keeps what somebody wrote there', async () => {
   write(worktree, '.claude/settings.json', PERMISSIONS);
   write(worktree, 'notes.md', 'Mine\n');
   await ensureClaudeSandboxFiles(worktree, root);
-  expect((await uncommittedWork(worktree)).sort()).toEqual([
+  expect((await work(worktree)).sort()).toEqual([
     '.claude/commands/ship.md',
     '.claude/commands/test.md',
     '.claude/commands/überall.md',
@@ -179,7 +179,7 @@ it('keeps changes to tracked files there', async () => {
   write(worktree, LOCAL, JSON.stringify({ ...settings, model: 'opus' }));
   write(worktree, '.claude/plans/roadmap.md', '# Better roadmap\n');
   fs.rmSync(path.join(worktree, '.claude/commands/ship.md'));
-  expect((await uncommittedWork(worktree)).sort()).toEqual([
+  expect((await work(worktree)).sort()).toEqual([
     '.claude/commands/ship.md',
     '.claude/plans/roadmap.md',
     LOCAL,
@@ -188,7 +188,7 @@ it('keeps changes to tracked files there', async () => {
 
 it('compares nothing with itself in a checkout that is no worktree', async () => {
   write(root, '.claude/commands/ship.md', 'Ship it\n');
-  expect(await uncommittedWork(root)).toEqual(['.claude/commands/ship.md']);
+  expect(await work(root)).toEqual(['.claude/commands/ship.md']);
 });
 
 it.skipIf(process.platform === 'win32')(
@@ -199,11 +199,11 @@ it.skipIf(process.platform === 'win32')(
     const copy = path.join(worktree, '.claude/commands/ship.md');
     fs.rmSync(copy);
     fs.symlinkSync(path.join(root, '.claude/commands/ship.md'), copy);
-    expect(await uncommittedWork(worktree)).toEqual(['.claude/commands/ship.md']);
+    expect(await work(worktree)).toEqual(['.claude/commands/ship.md']);
 
     fs.rmSync(copy);
     execFileSync('mkfifo', [copy]);
     // Git lists no pipes, so there is nothing to judge, or to hang on.
-    expect(await uncommittedWork(worktree)).toEqual([]);
+    expect(await work(worktree)).toEqual([]);
   },
 );

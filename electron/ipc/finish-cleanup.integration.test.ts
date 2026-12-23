@@ -15,6 +15,7 @@ vi.mock('./pty.js', async (original) => ({
 import { injectSubTaskPreamble } from '../mcp/preamble.js';
 import { getWorktreeStatus, mergeTask } from './git.js';
 import { deleteTask } from './tasks.js';
+import type { MayGo } from './unmerged-work.js';
 
 const BRANCH = 'task/x';
 let root: string;
@@ -26,6 +27,7 @@ function git(cwd: string, ...args: string[]): string {
 const write = (cwd: string, name: string, text: string) =>
   fs.writeFileSync(path.join(cwd, name), text);
 const branches = () => git(root, 'branch', '--format=%(refname:short)').split('\n');
+const BRANCH_HAS_MORE = 'The branch has commits that are not in the merge.';
 
 beforeEach(() => {
   root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'finish-cleanup-it-')));
@@ -49,15 +51,19 @@ afterEach(() => {
 });
 
 /** Finish with "Delete branch and worktree after merge", as the desktop runs it. */
-async function finish(opts: { squash?: boolean; teardownScript?: string } = {}) {
+async function finish(opts: MayGo & { squash?: boolean; teardownScript?: string } = {}) {
+  const { squash = false, teardownScript, ...mayGo } = opts;
   const merge = await mergeTask(
     root,
     BRANCH,
-    opts.squash ?? false,
-    opts.squash ? 'Squashed' : null,
+    squash,
+    squash ? 'Squashed' : null,
     true,
     'main',
     worktree,
+    undefined,
+    undefined,
+    mayGo,
   );
   // The merge itself lands in every case.
   expect(git(root, 'show', 'main:app.js')).toBe('let a = 2;');
@@ -69,7 +75,8 @@ async function finish(opts: { squash?: boolean; teardownScript?: string } = {}) 
     projectRoot: root,
     worktreePath: worktree,
     mergedHead: merge.merged_head,
-    teardownScript: opts.teardownScript,
+    teardownScript,
+    ...mayGo,
   });
 }
 
@@ -99,19 +106,71 @@ it('keeps uncommitted changes, without stopping the agents', async () => {
   write(worktree, 'app.js', 'let a = 3;\n');
   write(worktree, 'my notes.md', 'half written\n');
   const { kept } = await finish();
-  expect(kept).toBe(
-    'The task stays open: its worktree has uncommitted changes that are not in the merge ' +
-      '(app.js, my notes.md). Commit them and finish it again, or close it to discard them.',
-  );
+  expect(kept).toEqual([
+    'The worktree has 2 uncommitted changed files (app.js, my notes.md), 1 of them new.',
+  ]);
   expect(stopAgents).not.toHaveBeenCalled();
   expect(git(worktree, 'status', '--porcelain')).toBe('M app.js\n?? "my notes.md"');
   expect(branches()).toEqual(['main', BRANCH]);
 });
 
+it('removes the changes the user was told about, but not one that came since', async () => {
+  write(worktree, 'app.js', 'let a = 3;\n');
+  write(worktree, 'my notes.md', 'half written\n');
+  const shown = { files: ['app.js', 'my notes.md', 'gone by now.md'], repositories: [] };
+  const late = path.join(worktree, 'late.md');
+  stopAgents.mockImplementationOnce(async () => write(worktree, 'late.md', 'late\n'));
+  expect((await finish({ shown })).kept).toEqual([
+    'The worktree has 3 uncommitted changed files (app.js, late.md, my notes.md), 2 of them new.',
+  ]);
+  expect(fs.existsSync(late)).toBe(true);
+
+  fs.rmSync(late);
+  expect(await finish({ shown })).toEqual({});
+  expect(fs.existsSync(worktree)).toBe(false);
+  expect(branches()).toEqual(['main']);
+});
+
+it('removes a repository inside the worktree only with the work the user was told of', async () => {
+  fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), 'tool/\n');
+  const tool = path.join(worktree, 'tool');
+  git(root, 'init', '-q', '-b', 'main', tool);
+  const commit = (message: string) =>
+    git(
+      tool,
+      ...['-c', 'user.name=t', '-c', 'user.email=t@t.local', '-c', 'commit.gpgsign=false'],
+      ...['commit', '-q', '--allow-empty', '-m', message],
+    );
+  commit('One');
+  const told = 'The repository tool in this worktree has 1 commit that is on no remote.';
+  expect(await finish()).toEqual({ kept: [told] });
+
+  const shown = { files: [], repositories: [told] };
+  stopAgents.mockImplementationOnce(async () => void commit('Two'));
+  expect(await finish({ shown })).toEqual({
+    kept: ['The repository tool in this worktree has 2 commits that are on no remote.'],
+  });
+  git(tool, 'update-ref', 'HEAD', 'HEAD~1');
+  expect(await finish({ shown })).toEqual({});
+  expect(fs.existsSync(worktree)).toBe(false);
+});
+
+it('lets a build change a dependency it cloned, where that may go', async () => {
+  fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), 'dependency/\n');
+  const dependency = path.join(worktree, 'dependency');
+  git(root, 'clone', '-q', root, dependency);
+  write(dependency, 'app.js', 'patched\n');
+  expect((await finish()).kept).toEqual([
+    'The repository dependency in this worktree has 1 uncommitted changed file (app.js).',
+  ]);
+  expect(await finish({ nestedChanges: true })).toEqual({});
+  expect(fs.existsSync(worktree)).toBe(false);
+});
+
 it('keeps untracked files a repository hides from git status', async () => {
   git(root, 'config', 'status.showUntrackedFiles', 'no');
   write(worktree, 'new.js', 'let b;\n');
-  expect((await finish()).kept).toContain('(new.js)');
+  expect((await finish()).kept).toEqual([expect.stringContaining('(new.js)')]);
   expect(fs.existsSync(path.join(worktree, 'new.js'))).toBe(true);
 });
 
@@ -120,10 +179,7 @@ it.each([{ squash: false }, { squash: true }])(
   async ({ squash }) => {
     commitAfterMerge();
     const { kept } = await finish({ squash });
-    expect(kept).toBe(
-      'The task stays open: its branch has commits that are not in the merge. ' +
-        'Finish it again to merge them, or close it to discard them.',
-    );
+    expect(kept).toEqual([BRANCH_HAS_MORE]);
     expect(stopAgents).not.toHaveBeenCalled();
     expect(git(root, 'log', '-1', '--format=%s', BRANCH)).toBe('Late work');
     expect(fs.existsSync(path.join(worktree, 'late.txt'))).toBe(true);
@@ -137,7 +193,7 @@ it.each([{ squash: false }, { squash: true }])(
 );
 
 it.each([
-  ['an edit', () => write(worktree, 'app.js', 'let a = 4;\n'), 'uncommitted changes'],
+  ['an edit', () => write(worktree, 'app.js', 'let a = 4;\n'), 'uncommitted changed file (app.js)'],
   [
     'a commit',
     () => {
@@ -145,7 +201,7 @@ it.each([
       git(worktree, 'add', '.');
       git(worktree, 'commit', '-qm', 'Late work');
     },
-    'its branch has commits',
+    BRANCH_HAS_MORE,
   ],
   [
     'a commit on no branch',
@@ -155,25 +211,24 @@ it.each([
       git(worktree, 'add', '.');
       git(worktree, 'commit', '-qm', 'Late work');
     },
-    'its branch has commits',
+    "not on the task's branch and has commits",
   ],
   // Unknown is not clean.
   [
     'an index Git cannot read',
     () => fs.writeFileSync(git(worktree, 'rev-parse', '--git-path', 'index'), 'broken'),
-    'could not be checked',
+    'Could not check the worktree',
   ],
   [
     'a folder that is no worktree any more',
     () => fs.rmSync(path.join(worktree, '.git')),
-    'could not be checked',
+    'Could not check the worktree',
   ],
 ])('keeps the task for %s an agent left while it was being stopped', async (_, act, reason) => {
   stopAgents.mockImplementation(async () => act());
   const teardown = path.join(root, 'torn-down');
   const { kept } = await finish({ teardownScript: `touch "${teardown}"` });
-  expect(kept).toMatch(/^The task stays open: /);
-  expect(kept).toContain(reason);
+  expect(kept).toEqual([expect.stringContaining(reason)]);
   expect(fs.existsSync(path.join(worktree, 'app.js'))).toBe(true);
   expect(branches()).toContain(BRANCH);
   // The project's teardown would take away what the task still needs.
@@ -198,7 +253,7 @@ it('is done with a squashed task once what kept it is gone', async () => {
   git(worktree, 'add', '-A');
   git(worktree, 'commit', '-qm', 'More work');
   write(worktree, 'late.txt', 'late\n');
-  expect(await finish({ squash: true })).toEqual({ kept: expect.stringContaining('(late.txt)') });
+  expect(await finish({ squash: true })).toEqual({ kept: [expect.stringContaining('(late.txt)')] });
   const merged = git(root, 'rev-parse', 'main');
   fs.rmSync(path.join(worktree, 'late.txt'));
   // The base has all of it by now, so there is nothing for Git to commit.
@@ -218,7 +273,7 @@ it.skipIf(process.platform === 'win32')(
     git(root, 'worktree', 'add', '-q', '-b', BRANCH, worktree);
     const commit = 'echo late > late.txt && git add late.txt && git commit -qm "Late work"';
     const result = await finish({ teardownScript: `${commit}\nexit 3` });
-    expect(result.kept).toContain('its branch has commits');
+    expect(result.kept).toEqual([BRANCH_HAS_MORE]);
     expect(result).toMatchObject({ teardownWarning: expect.stringContaining('code 3') });
     expect(git(root, 'log', '-1', '--format=%s', BRANCH)).toBe('Late work');
   },
@@ -231,7 +286,7 @@ it("does not take the app's own sub-task instructions for work", async () => {
     queue: new Map(),
   });
   expect(git(worktree, 'status', '--porcelain')).toContain('AGENTS.md');
-  const status = await getWorktreeStatus(worktree, 'main', BRANCH);
+  const status = await getWorktreeStatus(worktree, 'main', true);
   expect(status).toMatchObject({ has_uncommitted_changes: false, current_branch: BRANCH });
   expect(await finish()).toEqual({});
   expect(fs.existsSync(worktree)).toBe(false);
@@ -266,5 +321,7 @@ it.each([
   ],
 ])('says so before a close when the worktree %s', async (_, damage) => {
   damage();
-  expect(await getWorktreeStatus(worktree, 'main', BRANCH)).toMatchObject({ unreadable: true });
+  // The dialogs tell by these that nobody could look.
+  const unreadable = { current_branch: null, base_branch: null };
+  expect(await getWorktreeStatus(worktree, 'main', true)).toMatchObject(unreadable);
 });

@@ -377,7 +377,9 @@ describe('linking tasks to cards', () => {
     } as Task);
     await linkNewTaskToKanbanCard('t2', source, 'p1');
     expect(disk.text).toBe(BOARD);
-    expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('was not linked'));
+    expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('was not linked'), {
+      tone: 'error',
+    });
   });
 });
 

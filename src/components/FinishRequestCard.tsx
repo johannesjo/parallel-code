@@ -113,7 +113,7 @@ export function FinishRequestCard(props: { task: Task }) {
       await sendPrompt(props.task.id, agentId, prompt);
       showNotification(`Asked ${agentName()} to resolve the conflicts.`);
     } catch (err) {
-      showNotification(`Could not ask ${agentName()}: ${errMessage(err)}`);
+      showNotification(`Could not ask ${agentName()}: ${errMessage(err)}`, { tone: 'error' });
     } finally {
       setAsking(false);
     }

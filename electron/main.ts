@@ -13,7 +13,7 @@ import {
 import { buildMenuTemplate } from './menu-template.js';
 import { restoreWindow } from './window-restore.js';
 import { optInToHangStacks, watchWindowHealth } from './window-health.js';
-import { initialWindowBounds } from './window-bounds.js';
+import { initialWindowBounds, MIN_WINDOW_SIZE } from './window-bounds.js';
 import { windowChromeOptions } from './window-chrome.js';
 import path from 'path';
 import fs from 'fs';
@@ -190,6 +190,8 @@ function createWindow(savedState: string | null) {
   );
   mainWindow = new BrowserWindow({
     ...initial.bounds,
+    minWidth: MIN_WINDOW_SIZE.width,
+    minHeight: MIN_WINDOW_SIZE.height,
     icon: getIconPath(),
     ...windowChromeOptions(process.platform),
     resizable: true,

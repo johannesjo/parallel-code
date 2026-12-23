@@ -201,6 +201,10 @@ describe('TerminalView', () => {
     ]);
   });
 
+  it('asks xterm to lift text that is too faint on its background', () => {
+    expect(mountTerminal().options.minimumContrastRatio).toBe(4.5);
+  });
+
   it('releases step markers when scrollback truncates their lines', async () => {
     const onTranscriptMarksReady =
       vi.fn<NonNullable<ComponentProps<typeof TerminalView>['onTranscriptMarksReady']>>();

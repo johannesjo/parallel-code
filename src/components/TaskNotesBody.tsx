@@ -10,6 +10,7 @@ import {
 } from '../store/store';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
+import { windowIsShort } from '../lib/window-size';
 import { useFocusRegistration } from '../lib/focus-registration';
 import { ArrowDownIcon } from './icons';
 import { SUPPORT_PANE_MIN_HEIGHT } from '../lib/layout-sizes';
@@ -63,8 +64,9 @@ function hasTourFooter(task: Task): boolean {
  */
 export function notesMinHeight(task: Task): number {
   // Focus mode's taller floor is for the stacked row; in the split side column
-  // notes can be dragged down to the normal floor, focus mode or not.
-  const tall = store.focusMode && !store.taskSplitMode[task.id];
+  // notes can be dragged down to the normal floor, focus mode or not. A low
+  // window needs the room for the chat below.
+  const tall = store.focusMode && !store.taskSplitMode[task.id] && !windowIsShort();
   const editor = tall ? 240 : SUPPORT_PANE_MIN_HEIGHT;
   return editor + (hasTourFooter(task) ? TOUR_FOOTER_HEIGHT : 0);
 }

@@ -59,7 +59,7 @@ describe('refreshBranchFacts', () => {
     const status = cardTaskState(store.tasks.t1, 100).cards?.['remote-branch']?.values.status;
     expect(status).toEqual({
       type: 'status',
-      rows: [{ state: 'unknown', text: 'Not on origin yet' }],
+      rows: [{ state: 'info', text: 'Not on origin yet' }],
     });
   });
 
@@ -76,7 +76,7 @@ describe('refreshBranchFacts', () => {
     const status = cardTaskState(store.tasks.t1, 100).cards?.['remote-branch']?.values.status;
     expect(status).toEqual({
       type: 'status',
-      rows: [{ state: 'unknown', text: '3 commits not pushed' }],
+      rows: [{ state: 'info', text: '3 commits not pushed' }],
     });
   });
 

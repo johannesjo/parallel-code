@@ -1,9 +1,10 @@
 // Shell operations — wraps Electron shell IPC calls.
 
 import { IPC } from '../../electron/ipc/channels';
+import { invoke } from './ipc';
 
 export async function revealItemInDir(filePath: string): Promise<void> {
-  await window.electron.ipcRenderer.invoke(IPC.ShellReveal, { filePath });
+  await invoke(IPC.ShellReveal, { filePath });
 }
 
 /**
@@ -17,18 +18,15 @@ export async function openFileInEditor(
   filePath: string,
   at?: { line?: number; editorCommand?: string },
 ): Promise<void> {
-  const errorMessage = (await window.electron.ipcRenderer.invoke(IPC.ShellOpenFile, {
+  const errorMessage = await invoke<string>(IPC.ShellOpenFile, {
     worktreePath,
     filePath,
     line: at?.line,
     editorCommand: at?.editorCommand || undefined,
-  })) as string;
+  });
   if (errorMessage) throw new Error(errorMessage);
 }
 
 export async function openInEditor(editorCommand: string, worktreePath: string): Promise<void> {
-  await window.electron.ipcRenderer.invoke(IPC.ShellOpenInEditor, {
-    editorCommand,
-    worktreePath,
-  });
+  await invoke(IPC.ShellOpenInEditor, { editorCommand, worktreePath });
 }

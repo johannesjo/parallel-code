@@ -798,6 +798,7 @@ export interface PersistedState {
   terminals?: Record<string, PersistedTerminal>;
   activeTaskId: string | null;
   sidebarVisible: boolean;
+  sidebarInNarrowWindow?: boolean;
   panelUserSize?: Record<string, number>;
   /** Marks that panelUserSize has been migrated past v1-style flex-weight
    *  values. Absent = pre-v2 data, wipe task:* entries on load. */
@@ -839,6 +840,8 @@ export interface PersistedState {
   desktopNotificationsEnabled?: boolean;
   keepCommitTimes?: boolean;
   inactiveColumnOpacity?: number;
+  /** Set once a saved 60%, the former default, was raised; a user who picks 60% again keeps it. */
+  inactiveColumnOpacityRaised?: boolean;
   editorCommand?: string;
   dockerImage?: string;
   shareDockerAgentAuth?: boolean;
@@ -978,7 +981,11 @@ export interface AppStore {
   agentEnvFiles: Record<string, string>;
   showNewTaskPanel: boolean;
   newTaskPanelFocused: boolean;
+  /** The user's choice for a window wide enough for the sidebar. */
   sidebarVisible: boolean;
+  /** Their choice in a window too narrow for it, which hides it until they open it there.
+   *  Off again once the window is wide. */
+  sidebarInNarrowWindow: boolean;
   /** User-dragged sizes keyed by `${persistKey}:${childId}`. Presence of an
    *  entry means that panel is pinned; absence means it's content-sized or
    *  flex-absorbing. */
@@ -1002,8 +1009,9 @@ export interface AppStore {
   notification: string | null;
   /** The notice describes ongoing work (see showProgressNotification). */
   notificationBusy: boolean;
-  /** A success notice confirms finished work with a check, e.g. a merge. */
-  notificationTone: 'success' | null;
+  /** A success notice confirms finished work with a check, e.g. a merge; an error says
+   *  that something failed or got stuck. */
+  notificationTone: 'success' | 'error' | null;
   completedTaskDate: string;
   completedTaskCount: number;
   countedMergedPrs: string[];
@@ -1143,7 +1151,7 @@ export interface AppStore {
   superProductivityMinFocusMs: number;
   /** Ideas waiting in the board's Ideas lane, newest first. */
   taskIdeas: TaskIdea[];
-  /** The project the last idea went to; the add-idea dialog starts there. */
+  /** The project the last idea went to; the add-idea dialog starts there while no project is on screen. */
   lastIdeaProjectId: string | null;
   focusMode: boolean;
   /** The all-tasks board covers the workspace; focusMode is kept for when it closes. */

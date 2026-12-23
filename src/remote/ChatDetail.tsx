@@ -15,7 +15,7 @@ import { clearPairedToken } from './auth';
 import { projectChatDraftKey, readLocal, writeLocal } from './storage';
 import { TaskHeader } from './TaskHeader';
 import { TaskImageViewer } from './TaskImage';
-import { agents, canControl, sendChatAction, status, watchChat } from './ws';
+import { agents, canControl, sendChatAction, status, viewOnly, watchChat } from './ws';
 
 // The server caps a socket message at 64 KiB and drops the connection past it;
 // leave room for the rest of the envelope.
@@ -117,6 +117,16 @@ export function ChatDetail(props: {
       }
     : undefined;
 
+  const beforeFirstMessage = () => {
+    if (viewOnly())
+      return { title: 'No messages yet', text: 'Messages show here once the conversation starts.' };
+    if (projectId) return projectChatInvitation(agent()?.projectName ?? '');
+    return {
+      title: 'What would you like to work on?',
+      text: 'Describe a change or ask about the code.',
+    };
+  };
+
   return (
     <div class="mobile-screen">
       <TaskHeader
@@ -171,7 +181,6 @@ export function ChatDetail(props: {
                 writeLocal(draftKey, text);
               }}
               hostQueue={hostQueue}
-              empty={projectId ? projectChatInvitation(agent()?.projectName ?? '') : undefined}
               onSend={(text, images) => {
                 if (images.length) return Promise.reject(new Error(NO_IMAGES));
                 if (new TextEncoder().encode(JSON.stringify(text)).length > MAX_MESSAGE_BYTES)
@@ -182,9 +191,11 @@ export function ChatDetail(props: {
               }}
               onStop={() => act('interrupt')}
               onRespond={(request, reply) => act('respond', { requestId: request.id, ...reply })}
+              onEnableReplies={viewOnly() ? props.onNeedsPairing : undefined}
               onActions={() => {}}
               onOpenFile={openFile}
               canOpenFile={canOpenFile}
+              empty={beforeFirstMessage()}
             />
           )}
         </Show>

@@ -2,18 +2,27 @@
 // them after one never takes work with it.
 
 import fs from 'fs';
-import { fileList } from '../shared/file-list.js';
+import { filesWithOnlyPreamble } from '../mcp/preamble.js';
+import {
+  describeNestedWork,
+  summarizeUncommitted,
+  uncommittedLabel,
+} from '../shared/uncommitted-work.js';
+import { isClaudeLeftover } from './claude-folder.js';
 import { exec, gitErrorText } from './git-exec.js';
+import { findNestedWork, isNestedRepoRoot, listUncommitted } from './nested-work.js';
 import { isAncestor } from './sandboxed-git-ops.js';
-import { worktreeWork } from './worktree-work.js';
+import type { ChangedFile, NestedWork, ShownWork } from './shared-types.js';
 
-const IN_REPOSITORIES =
-  'The task stays open: repositories inside its worktree may hold work that is nowhere else';
+/** What may go with a merged task's worktree although it is not in the merge. */
+export interface MayGo {
+  /** What the user was told about when they chose to remove it. */
+  shown?: ShownWork;
+  /** Uncommitted changes in repositories inside it: a build can patch a dependency it cloned. */
+  nestedChanges?: boolean;
+}
 
-/** Whether a merged task has to stay for what else is in its worktree, given `unmergedWork`'s reason. */
-export const staysForRepositories = (kept: string): boolean => kept.startsWith(IN_REPOSITORIES);
-
-interface MergedTask {
+interface MergedTask extends MayGo {
   projectRoot: string;
   branchName: string;
   worktreePath: string;
@@ -34,53 +43,75 @@ async function commitOf(ref: string, cwd: string): Promise<string | undefined> {
 }
 
 /** Runs a check whose failure proves nothing, so that the task stays then too. */
-async function orUnreadable(check: () => Promise<string | undefined>): Promise<string | undefined> {
+async function orUnchecked(check: () => Promise<string[]>): Promise<string[]> {
   try {
     return await check();
   } catch (err) {
-    return (
-      'The task stays open: its worktree could not be checked for work that is not in the merge ' +
-      `(${gitErrorText(err)}).`
-    );
+    return [`Could not check the worktree for work that would be lost (${gitErrorText(err)}).`];
   }
 }
 
-async function commitsLeft(task: MergedTask): Promise<string | undefined> {
-  const heads = [await commitOf(`refs/heads/${task.branchName}`, task.projectRoot)];
-  // A detached HEAD's commits are on no branch at all.
-  if (fs.existsSync(task.worktreePath)) heads.push(await commitOf('HEAD', task.worktreePath));
-  for (const head of heads) {
-    if (head && !(await isAncestor(task.projectRoot, head, task.mergedHead)))
-      return (
-        'The task stays open: its branch has commits that are not in the merge. ' +
-        'Finish it again to merge them, or close it to discard them.'
-      );
-  }
-  return undefined;
-}
-
-/** `unmergedWork` for commits alone, once uncommitted files no longer count. */
-export function unmergedCommits(task: MergedTask): Promise<string | undefined> {
-  return orUnreadable(() => commitsLeft(task));
+async function commitsLeft(task: MergedTask): Promise<string[]> {
+  const isLeft = async (ref: string, cwd: string) => {
+    const commit = await commitOf(ref, cwd);
+    return !!commit && !(await isAncestor(task.projectRoot, commit, task.mergedHead));
+  };
+  if (await isLeft(`refs/heads/${task.branchName}`, task.projectRoot))
+    return ['The branch has commits that are not in the merge.'];
+  // Those of a detached HEAD are on no branch at all.
+  if (fs.existsSync(task.worktreePath) && (await isLeft('HEAD', task.worktreePath)))
+    return ["The worktree is not on the task's branch and has commits that are not in the merge."];
+  return [];
 }
 
 /**
- * Why a merged task has to stay: what deleting its worktree and branch would
- * lose, worded for the user. Undefined when the merge has everything.
+ * The uncommitted files in a worktree that are somebody's work. Not what the app itself writes
+ * there, nor a repository linked into it, which stays. Throws when git cannot read the worktree:
+ * that is not the same as finding none.
  */
-export function unmergedWork(task: MergedTask): Promise<string | undefined> {
-  return orUnreadable(async () => {
+export async function uncommittedWork(
+  worktreePath: string,
+): Promise<Pick<ChangedFile, 'path' | 'status'>[]> {
+  const files = await listUncommitted(worktreePath);
+  const rules = await filesWithOnlyPreamble(worktreePath);
+  const work: typeof files = [];
+  for (const file of files) {
+    const linked = file.status === '?' && isNestedRepoRoot(worktreePath, file.path);
+    if (!rules.has(file.path) && !linked && !(await isClaudeLeftover(file, worktreePath)))
+      work.push(file);
+  }
+  return work;
+}
+
+function nestedWorkLeft(found: NestedWork[], { shown, nestedChanges }: MayGo): string[] {
+  const left = nestedChanges
+    ? found.filter(({ work }) => !work || work.commits + work.stashes > 0)
+    : found;
+  return describeNestedWork(left).filter((what) => !shown?.repositories.includes(what));
+}
+
+/** `unmergedWork` for commits alone, once uncommitted files no longer count. */
+export function unmergedCommits(task: MergedTask): Promise<string[]> {
+  return orUnchecked(() => commitsLeft(task));
+}
+
+/**
+ * Why a merged task has to stay, a sentence each: what deleting its worktree and branch would
+ * lose beyond what may go. Empty when nothing would.
+ */
+export function unmergedWork(task: MergedTask): Promise<string[]> {
+  return orUnchecked(async () => {
+    const left: string[] = [];
     if (fs.existsSync(task.worktreePath)) {
       // Before the commits: work committed in between then still shows up as one of the two.
-      const { files, repos } = await worktreeWork(task.worktreePath);
-      if (files.length)
-        return (
-          `The task stays open: its worktree has uncommitted changes that are not in the merge ` +
-          `(${fileList(files)}). Commit them and finish it again, or close it to discard them.`
-        );
-      if (repos.length)
-        return `${IN_REPOSITORIES} (${fileList(repos)}). Push what you need from them, then close the task.`;
+      const [files, nested] = await Promise.all([
+        uncommittedWork(task.worktreePath),
+        findNestedWork(task.worktreePath),
+      ]);
+      if (files.some(({ path }) => !task.shown?.files.includes(path)))
+        left.push(`The worktree has ${uncommittedLabel(summarizeUncommitted(files))}.`);
+      left.push(...nestedWorkLeft(nested, task));
     }
-    return commitsLeft(task);
+    return [...left, ...(await commitsLeft(task))];
   });
 }

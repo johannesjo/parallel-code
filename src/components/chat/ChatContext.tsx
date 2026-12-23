@@ -1,6 +1,7 @@
 import { For, Show, batch, createSignal } from 'solid-js';
 import { validateChatImages, type ChatImage } from '../../../electron/shared/agent-chat-types';
 import type { MarkupShape } from '../../lib/image-markup';
+import { errMessage } from '../../lib/log';
 import { commentsOf, markupFor } from '../../lib/marked-image';
 import { MarkupDialog } from './MarkupDialog';
 
@@ -51,7 +52,7 @@ export function ChatContext(props: {
     props
       .onCommentImage(image, shapes)
       .then(closeComments)
-      .catch((err: unknown) => setCommentError(String(err)))
+      .catch((err: unknown) => setCommentError(errMessage(err)))
       .finally(() => setSavingComments(false));
   };
   return (

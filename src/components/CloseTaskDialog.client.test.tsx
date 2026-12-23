@@ -10,7 +10,7 @@ import type { Agent, Task } from '../store/types';
 import { CloseTaskDialog, closeTaskNow } from './CloseTaskDialog';
 import { closeRetroPrompt } from './RetroButton';
 
-vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => ({})) }));
+vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 vi.mock('../store/store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/store')>()),
   armSpCompletion: vi.fn(),
@@ -59,7 +59,15 @@ function confirmClose(): void {
   button('Close')?.click();
 }
 
+/** What git says of the worktree; nothing unless named. */
+function answerWith(answers: Record<string, unknown>) {
+  vi.mocked(invoke).mockImplementation(
+    async (channel: string) => answers[channel] ?? (channel === IPC.GetWorktreeStatus ? {} : []),
+  );
+}
+
 beforeEach(() => {
+  answerWith({});
   setStore('tasks', 'shown', task);
   setStore({ boardView: true, boardPeek: true, showNewTaskPanel: false });
 });
@@ -99,10 +107,13 @@ it('shows why the coordinator suggested closing the task', () => {
 });
 
 it('warns about a merge commit even when the change list is empty', async () => {
-  vi.mocked(invoke).mockResolvedValueOnce({
-    base_branch: 'feature',
-    has_commits_ahead: true,
-    has_committed_changes: false,
+  answerWith({
+    [IPC.GetWorktreeStatus]: {
+      current_branch: 'shown',
+      base_branch: 'feature',
+      has_commits_ahead: true,
+      has_committed_changes: false,
+    },
   });
   openDialog({ ...task, gitIsolation: 'worktree', baseBranch: 'feature' });
   await vi.waitFor(() =>
@@ -111,40 +122,63 @@ it('warns about a merge commit even when the change list is empty', async () => 
   expect(invoke).toHaveBeenCalledWith(IPC.GetWorktreeStatus, {
     worktreePath: task.worktreePath,
     baseBranch: 'feature',
-    closingBranch: 'shown',
+    forTaskClose: true,
+    taskBranch: 'shown',
   });
 });
 
-it('warns about everything the worktree would take with it', async () => {
-  vi.mocked(invoke).mockResolvedValueOnce({
-    base_branch: 'main',
-    has_uncommitted_changes: true,
-    nested_work: ['service'],
-    has_commits_ahead: true,
+it('names what would be lost before it lets you delete it', async () => {
+  answerWith({
+    [IPC.GetWorktreeStatus]: {
+      current_branch: 'shown',
+      base_branch: 'main',
+      has_uncommitted_changes: true,
+      has_commits_ahead: true,
+    },
+    [IPC.GetUncommittedChangedFiles]: [
+      { path: 'src/a.ts', status: 'M' },
+      { path: 'src/b.ts', status: '?' },
+    ],
+    [IPC.GetBranchCommits]: [{ hash: 'a1' }, { hash: 'b2' }],
   });
   openDialog({ ...task, gitIsolation: 'worktree' });
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Warning: '));
-  const text = document.body.textContent;
-  expect(text).toContain('Warning: There are uncommitted changes that will be permanently lost.');
-  expect(text).toContain(
-    'Warning: Repositories inside this worktree may hold work that is nowhere else: service.',
+  expect(button('Close and delete')?.disabled).toBe(true);
+  await vi.waitFor(() => expect(button('Close and delete')?.disabled).toBe(false));
+  expect(document.body.textContent).toContain(
+    'Warning: 2 uncommitted changed files (src/a.ts, src/b.ts), 1 of them new, will be permanently lost.',
   );
-  expect(text).toContain('Warning: This branch has commits outside the history of main.');
+  expect(document.body.textContent).toContain(
+    'Warning: This branch has 2 commits that are not in main.',
+  );
+});
+
+it.each<Partial<Task>>([
+  { gitIsolation: 'direct' },
+  { gitIsolation: 'none' },
+  { gitIsolation: 'worktree', externalWorktree: true },
+])('does not speak of deleting where nothing is deleted: %j', (kind) => {
+  openDialog({ ...task, ...kind });
+  expect(button('Close')?.disabled).toBe(false);
+  expect(button('Close and delete')).toBeUndefined();
 });
 
 it.each([
-  ['answers that it could not read it', () => Promise.resolve({ unreadable: true })],
-  ['fails', () => Promise.reject(new Error('git broke'))],
-])('does not take a worktree for clean when Git %s', async (_, answer) => {
-  vi.mocked(invoke).mockImplementationOnce(answer);
+  ['answers that it could not read it', { current_branch: null, base_branch: null }],
+  ['fails', undefined],
+])('does not take a worktree for clean when Git %s', async (_, status) => {
+  vi.mocked(invoke).mockImplementation(async (channel: string) => {
+    if (channel !== IPC.GetWorktreeStatus) return [];
+    if (!status) throw new Error('git broke');
+    return status;
+  });
   openDialog({ ...task, gitIsolation: 'worktree' });
   await vi.waitFor(() =>
     expect(document.body.textContent).toContain(
-      'Git could not check this worktree for uncommitted changes or unmerged commits.',
+      'Warning: Could not check the worktree for work that would be lost.',
     ),
   );
   // Still the user's call: a broken worktree could not be closed otherwise.
-  button('Delete')?.click();
+  button('Close and delete')?.click();
   expect(closeTask).toHaveBeenCalled();
 });
 

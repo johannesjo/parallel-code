@@ -25,10 +25,15 @@ export function createFocusTrap(
         (candidate) => candidate.checkVisibility?.({ visibilityProperty: true }) !== false,
       );
       if (els.length === 0) return;
-      const idx = els.indexOf(document.activeElement as HTMLElement);
+      // Counted rather than looked up: the focus can be on an element that is no
+      // tab stop itself, such as a line of a diff, and goes on from there.
+      const active = document.activeElement ?? document.body;
+      const before = els.filter(
+        (candidate) => candidate.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).length;
       const next = e.shiftKey
-        ? els[(idx <= 0 ? els.length : idx) - 1]
-        : els[(idx + 1) % els.length];
+        ? els[(before || els.length) - 1]
+        : els[(els[before] === active ? before + 1 : before) % els.length];
       next.focus();
     };
     document.addEventListener('keydown', handler);

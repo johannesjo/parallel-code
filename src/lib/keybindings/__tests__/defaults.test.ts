@@ -34,6 +34,7 @@ const APP_LAYER_IDS = [
   'app.toggle-help',
   'app.toggle-help-f1',
   'app.toggle-settings',
+  'app.recent-messages',
   'app.close-dialogs',
   'app.zoom-in',
   'app.zoom-out',
@@ -94,6 +95,12 @@ describe('DEFAULT_BINDINGS', () => {
     const ids = DEFAULT_BINDINGS.map((b) => b.id);
     const unique = new Set(ids);
     expect(ids.length).toBe(unique.size);
+  });
+
+  it('names what a shortcut does in plain words, with explanations in the note', () => {
+    for (const binding of DEFAULT_BINDINGS) {
+      expect(binding.description, binding.id).not.toMatch(/toggle|spawn|\(|;/i);
+    }
   });
 
   it('every app-layer binding has an action', () => {

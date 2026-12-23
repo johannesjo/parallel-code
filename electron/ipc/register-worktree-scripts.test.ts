@@ -127,11 +127,13 @@ it('only merges on MergeTask: agents, scripts and the worktree are left to Delet
     branchName: 'task/x',
     squash: false,
     cleanup: true,
+    shown: { files: ['notes.md'], repositories: [] },
   });
 
   expect(result).toEqual(merged);
-  // The merge is told of the cleanup, to say what it would lose.
+  // The merge is told of the cleanup, to say what it would lose beyond what the user agreed to.
   expect(merge.mock.calls[0]?.[4]).toBe(true);
+  expect(merge.mock.calls[0]?.[9]).toEqual({ shown: { files: ['notes.md'], repositories: [] } });
   expect(recorded).toHaveBeenCalledWith('/repo', 'task/x');
   expect(del).not.toHaveBeenCalled();
   expect(killAgent).not.toHaveBeenCalled();
@@ -159,8 +161,9 @@ describe('DeleteTask after a merge', () => {
 
   it('keeps the authority of a task that stays', async () => {
     const unregister = vi.spyOn(DelegationService.prototype, 'unregister').mockReturnValue();
-    vi.spyOn(tasks, 'deleteTask').mockResolvedValue({ kept: 'The task stays open.' });
-    await expect(request()).resolves.toEqual({ kept: 'The task stays open.' });
+    const kept = ['The branch has commits that are not in the merge.'];
+    vi.spyOn(tasks, 'deleteTask').mockResolvedValue({ kept });
+    await expect(request()).resolves.toEqual({ kept });
     expect(unregister).not.toHaveBeenCalled();
   });
 
@@ -171,8 +174,21 @@ describe('DeleteTask after a merge', () => {
     } as ReturnType<DelegationService['getTask']>);
     const close = vi.spyOn(DelegationService.prototype, 'closeParent');
     const del = vi.spyOn(tasks, 'deleteTask');
-    await expect(request()).resolves.toEqual({ kept: expect.stringContaining('sub-tasks') });
+    await expect(request()).resolves.toEqual({ kept: [expect.stringContaining('sub-tasks')] });
     expect(close).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it('takes along what the user was told about, and nothing it cannot read as that', async () => {
+    vi.spyOn(DelegationService.prototype, 'unregister').mockReturnValue();
+    const del = vi.spyOn(tasks, 'deleteTask').mockResolvedValue({});
+    const shown = { files: ['notes.md'], repositories: ['The repository tool has 1 stash.'] };
+    await request({ shown });
+    expect(del).toHaveBeenLastCalledWith(expect.objectContaining({ shown }));
+
+    del.mockClear();
+    for (const bad of [null, 'all', { files: ['a'] }, { files: [1], repositories: [] }])
+      await expect(request({ shown: bad })).rejects.toThrow('shown.');
     expect(del).not.toHaveBeenCalled();
   });
 

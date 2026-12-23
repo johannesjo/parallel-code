@@ -9,10 +9,11 @@ export function IntegrationSettings() {
         <SettingsGroup>
           <SettingsText
             label="Editor command"
+            keywords="ide vs code cursor zed"
             value={store.editorCommand}
             onInput={setEditorCommand}
             placeholder="e.g. code, cursor, zed, subl"
-            description="Opens a task's worktree folder when you click the path bar in the task."
+            description="Opens a task's folder when you click its branch name. Without a command, the folder opens in the file manager."
           />
         </SettingsGroup>
       </SettingsSection>

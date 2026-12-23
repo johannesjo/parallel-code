@@ -29,6 +29,11 @@
   gap: 24px;
 }
 
+/* Kept, but out of sight, while a search shows what it found on all pages. */
+.settings-page[hidden] {
+  display: none;
+}
+
 .settings-section {
   display: flex;
   flex-direction: column;
@@ -147,6 +152,13 @@ label.settings-row:not([data-disabled]):hover {
 }
 .settings-row-error {
   color: var(--error);
+}
+
+/* What a page offers as pictures rather than rows, such as the themes. */
+.settings-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .settings-select {

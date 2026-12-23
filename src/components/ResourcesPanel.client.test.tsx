@@ -341,6 +341,6 @@ describe('ResourcesPanel', () => {
     mockInvoke.mockImplementationOnce(() => Promise.reject(new Error('EPERM')));
     toggleButton(container).click();
     await flush();
-    expect(panel()?.textContent).toContain('Could not read processes: Error: EPERM');
+    expect(panel()?.textContent).toContain('Could not read processes: EPERM');
   });
 });

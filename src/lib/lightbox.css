@@ -2,7 +2,8 @@
    the phone UI, which defines only some of the desktop tokens. */
 .lightbox {
   position: fixed;
-  inset: 0;
+  /* The desktop's own title bar stays in reach. */
+  inset: var(--full-window-top, 0px) 0 0;
   z-index: var(--z-top, 3000);
   display: flex;
   align-items: center;

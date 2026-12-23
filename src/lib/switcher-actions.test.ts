@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_BINDINGS } from './keybindings/defaults';
+import { resolveAllBindings } from './keybindings/resolve';
 import type { KeyBinding } from './keybindings/types';
 import {
   ACTION_INFO,
@@ -10,6 +11,7 @@ import {
   switcherActions,
   type ActionContext,
 } from './switcher-actions';
+import { filterSwitcherItems } from './task-switcher';
 
 function binding(overrides: Partial<KeyBinding>): KeyBinding {
   return {
@@ -24,21 +26,33 @@ function binding(overrides: Partial<KeyBinding>): KeyBinding {
   };
 }
 
-const onTask: ActionContext = { activeName: 'Fix login', taskActive: true, documentOpen: false };
-const nothing: ActionContext = { activeName: null, taskActive: false, documentOpen: false };
+const onTask: ActionContext = {
+  activeName: 'Fix login',
+  taskActive: true,
+  canFinish: true,
+  canCreatePr: true,
+  documentOpen: false,
+};
+const nothing: ActionContext = {
+  activeName: null,
+  taskActive: false,
+  canFinish: false,
+  canCreatePr: false,
+  documentOpen: false,
+};
 
 describe('switcherActions', () => {
   it('lists each app action once, named by its first binding, with its shortcut', () => {
     const actions = switcherActions(
       [
-        binding({ action: 'toggleSidebar', description: 'Toggle sidebar' }),
+        binding({ action: 'toggleSidebar', description: 'Show or hide the sidebar' }),
         binding({ action: 'newTask', description: 'New task', unbound: true }),
-        binding({ action: 'newTask', description: 'New task (alternate shortcut)', key: 'n' }),
+        binding({ action: 'newTask', description: 'New task again', key: 'n' }),
       ],
       nothing,
     );
     expect(actions.map((a) => [a.id, a.name, a.shortcut])).toEqual([
-      ['toggleSidebar', 'Toggle sidebar', 'Ctrl + B'],
+      ['toggleSidebar', 'Show or hide the sidebar', 'Ctrl + B'],
       ['newTask', 'New task', 'Ctrl + N'],
     ]);
   });
@@ -46,6 +60,17 @@ describe('switcherActions', () => {
   it('keeps unbound actions runnable, without a shortcut', () => {
     const [action] = switcherActions([binding({ action: 'zoomIn', unbound: true })], nothing);
     expect(action?.shortcut).toBe('');
+  });
+
+  it('lists the recent messages, which have no key by default', () => {
+    const bindings = resolveAllBindings(DEFAULT_BINDINGS, { preset: 'default', userOverrides: {} });
+    expect(switcherActions(bindings, nothing)).toContainEqual(
+      expect.objectContaining({
+        id: 'showRecentMessages',
+        name: 'Show recent messages',
+        shortcut: '',
+      }),
+    );
   });
 
   it('leaves out terminal keys, Escape, the switcher itself, jump-to-N and focus-relative keys', () => {
@@ -76,6 +101,23 @@ describe('switcherActions', () => {
     expect(finish?.keywords).toContain('merge');
   });
 
+  it.each([
+    ['toggle sidebar', 'toggleSidebar'],
+    ['toggle focus mode', 'toggleFocusMode'],
+    ['side-by-side view', 'toggleFocusMode'],
+    ['toggle the board of running tasks', 'toggleBoardView'],
+    ['toggle github issues', 'toggleGitHubIssues'],
+    ['toggle project chat', 'toggleProjectChat'],
+    ['toggle help dialog', 'toggleHelp'],
+    ['toggle settings dialog', 'toggleSettings'],
+    ['spawn shell', 'spawnShell'],
+    ['create terminal', 'createTerminal'],
+  ])('still finds an action by its earlier name, "%s"', (query, action) => {
+    const actions = switcherActions(DEFAULT_BINDINGS, onTask);
+    const found = filterSwitcherItems(actions, query, { searchDetail: false });
+    expect(found.map((item) => item.id)).toEqual([action]);
+  });
+
   describe('context', () => {
     const bindings = [
       binding({ action: 'finishTask', description: 'Finish task' }),
@@ -96,12 +138,21 @@ describe('switcherActions', () => {
       ]);
     });
 
+    it('offers finishing and a pull request only while the task can still have them', () => {
+      const pr = [...bindings, binding({ action: 'createPullRequest', description: 'Create PR' })];
+      const ids = (context: ActionContext) => switcherActions(pr, context).map((a) => a.id);
+      expect(ids(onTask)).toEqual(expect.arrayContaining(['finishTask', 'createPullRequest']));
+      expect(ids({ ...onTask, canCreatePr: false })).not.toContain('createPullRequest');
+      const landed = ids({ ...onTask, canFinish: false, canCreatePr: false });
+      expect(landed).toEqual(['closeTask', 'sendPrompt', 'zoomIn']);
+    });
+
     it('hides actions that would do nothing with no active item', () => {
       expect(listed(nothing)).toEqual([['zoomIn', '']]);
     });
 
     it('keeps item actions but hides task-only ones for a terminal', () => {
-      const terminal = { activeName: 'Terminal 1', taskActive: false, documentOpen: false };
+      const terminal = { ...nothing, activeName: 'Terminal 1' };
       expect(listed(terminal)).toEqual([
         ['closeTask', 'Terminal 1'],
         ['zoomIn', ''],
@@ -109,7 +160,7 @@ describe('switcherActions', () => {
     });
 
     it('offers switching document and sending its prompt inside a document workspace', () => {
-      const document = { activeName: 'Notes', taskActive: false, documentOpen: true };
+      const document = { ...nothing, activeName: 'Notes', documentOpen: true };
       expect(listed(document).map(([id]) => id)).toEqual([
         'closeTask',
         'switchDocument',

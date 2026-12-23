@@ -228,6 +228,7 @@ export function CardsSettings() {
         <ul
           class="cards-list"
           aria-label="Cards"
+          data-setting="Your cards"
           onDragLeave={(e) => {
             // Out of the list, a drop lands nowhere, so no row stays marked.
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) drag.over(undefined);
@@ -245,11 +246,13 @@ export function CardsSettings() {
             )}
           </For>
         </ul>
-        <button type="button" class="btn-secondary cards-new" onClick={() => setPicking(true)}>
-          Add card
-        </button>
+        <div data-setting="Add card" data-setting-keywords="new">
+          <button type="button" class="btn-secondary cards-new" onClick={() => setPicking(true)}>
+            Add card
+          </button>
+        </div>
         <SettingsNote>
-          Drag to reorder. The popover and the card line use this order.
+          Drag to reorder. The line in the task header and the list it opens use this order.
           {store.showCards ? '' : ' Cards are hidden while Show cards is off.'}
         </SettingsNote>
       </SettingsSection>
@@ -281,8 +284,6 @@ export function CardsSettings() {
         message={`Remove "${removing()?.name ?? ''}"? The values it shows on your tasks are deleted with it.`}
         confirmLabel="Remove"
         danger
-        // Also asked from the editor (1200), so it sits above it.
-        zIndex={1300}
         onConfirm={() => {
           const card = removing();
           setRemoving(undefined);

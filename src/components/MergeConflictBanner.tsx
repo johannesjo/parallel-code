@@ -35,7 +35,7 @@ export function MergeConflictBanner(props: { task: Task; state: MergeState; onDo
   // Undefined when the overlap is unknown: then neither overlap line shows.
   const baseOverlap = () =>
     props.state.hasConflicts() ? undefined : props.state.mergeStatus()?.overlapping_files;
-  const blocked = () => props.state.syncing() !== null || overlap().length > 0;
+  const blocked = () => props.state.worktreeBusy() || overlap().length > 0;
   const blockedTitle = (action: string) =>
     overlap().length ? `Commit or stash your changes before you ${action}` : undefined;
   const agentRunning = () =>
@@ -72,8 +72,11 @@ export function MergeConflictBanner(props: { task: Task; state: MergeState; onDo
     }
   };
 
+  // Hidden while the status reloads after a sync, which outdates it. A commit does not.
+  const outdated = () => props.state.mergeStatus.loading && !props.state.committing();
+
   return (
-    <Show when={!props.state.mergeStatus.loading && props.state.mergeStatus()}>
+    <Show when={!outdated() && props.state.mergeStatus()}>
       {(status) => (
         <Show when={status().main_ahead_count > 0}>
           <Show
@@ -187,9 +190,10 @@ export function MergeConflictBanner(props: { task: Task; state: MergeState; onDo
                   <button
                     class="btn-with-icon"
                     type="button"
+                    disabled={props.state.worktreeBusy()}
                     onClick={() => void askAgent()}
                     title="Close the dialog and ask the agent to rebase"
-                    style={buttonStyle(agentSuggested())}
+                    style={buttonStyle(agentSuggested(), props.state.worktreeBusy())}
                   >
                     <SparkleIcon size={12} />
                     Rebase with AI

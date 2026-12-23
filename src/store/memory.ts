@@ -15,7 +15,7 @@ import { isHiddenAgentTaskId } from '../documents/task-id';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { setStore, store } from './core';
-import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
+import { showNotification } from './notification';
 import { syncProjectWorktreeSettings } from './projects';
 
 // Bumped whenever the main process reports a change, so open views reload.
@@ -176,21 +176,29 @@ export async function rememberFromPrompt(taskId: string, sent: string): Promise<
       showNotification('Already in project memory');
       return;
     }
+    const [undone, setUndone] = createSignal(false);
     showNotification(`Remembered as a ${note.kind}: ${entry.summary}`, {
       durationMs: REMEMBERED_NOTICE_MS,
-      action: { label: 'Undo', run: () => void forgetRemembered(project.id, entry.id) },
+      action: {
+        label: 'Undo',
+        run: () => void forgetRemembered(project.id, entry.id).then(setUndone),
+        available: () => !undone(),
+      },
     });
   } catch (err) {
-    showNotification(`Not remembered: ${errMessage(err)}`, { durationMs: NOTIFICATION_ERROR_MS });
+    showNotification(`Not remembered: ${errMessage(err)}`, { tone: 'error' });
   }
 }
 
-async function forgetRemembered(projectId: string, entryId: string): Promise<void> {
+/** True once the note is gone. */
+async function forgetRemembered(projectId: string, entryId: string): Promise<boolean> {
   try {
     await changeMemory(projectId, { action: 'remove', id: entryId });
     showNotification('Removed from project memory');
+    return true;
   } catch (err) {
-    showNotification(`Could not undo: ${errMessage(err)}`, { durationMs: NOTIFICATION_ERROR_MS });
+    showNotification(`Could not undo: ${errMessage(err)}`, { tone: 'error' });
+    return false;
   }
 }
 

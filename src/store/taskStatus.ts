@@ -1598,7 +1598,6 @@ async function refreshTaskGitStatus(
     const next: TaskGitStatusSnapshot = {
       // Optional keys the merge below would otherwise keep from an older snapshot.
       // An unreadable worktree or a failed line count leaves them out.
-      unreadable: undefined,
       has_commits_ahead: undefined,
       head_sha: undefined,
       lines_added: undefined,

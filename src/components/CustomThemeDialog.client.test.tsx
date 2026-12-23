@@ -1,6 +1,7 @@
 import { render } from 'solid-js/web';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CustomThemeDialog } from './CustomThemeDialog';
+import { clickBesideDialog, typeInto } from './dialog-test-helpers';
 import { saveCustomTheme } from '../store/store';
 
 vi.mock('../store/store', () => ({
@@ -55,4 +56,19 @@ it('prevents duplicate saves and restores editing after a failed save', async ()
   expect(
     document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Theme CSS"]')?.disabled,
   ).toBe(false);
+});
+
+it('is not closed by a click beside it once the CSS was changed', () => {
+  const onClose = vi.fn();
+  dispose = render(
+    () => <CustomThemeDialog open onClose={onClose} initialCss=":root { --bg: #000; }" />,
+    document.body,
+  );
+  const css = 'textarea[aria-label="Theme CSS"]';
+  typeInto(css, ':root { --bg: #111; }');
+  clickBesideDialog();
+  expect(onClose).not.toHaveBeenCalled();
+  typeInto(css, ':root { --bg: #000; }');
+  clickBesideDialog();
+  expect(onClose).toHaveBeenCalledOnce();
 });

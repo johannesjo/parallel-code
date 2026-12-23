@@ -188,7 +188,7 @@ function UsagePopover(props: {
             background: theme.bgElevated,
             border: `1px solid ${theme.border}`,
             'border-radius': 'var(--radius-sm)',
-            'box-shadow': 'var(--shadow-float, 0 4px 16px rgba(0, 0, 0, 0.3))',
+            'box-shadow': 'var(--shadow-menu)',
             padding: '8px 10px',
             'font-family': "'JetBrains Mono', monospace",
             'font-size': sf(11),

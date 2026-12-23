@@ -197,18 +197,18 @@ function branchRows(merge: NonNullable<TaskFacts['merge']>, uncommitted?: boolea
         ? { state: 'unknown', text: `Could not check for conflicts with ${merge.base}` }
         : { state: 'ok', text: `No conflicts with ${merge.base}` },
     merge.behind
-      ? { state: 'unknown', text: `Behind ${merge.base} by ${plural(merge.behind, 'commit')}` }
+      ? { state: 'info', text: `Behind ${merge.base} by ${plural(merge.behind, 'commit')}` }
       : { state: 'ok', text: `Up to date with ${merge.base}` },
   ];
-  if (uncommitted) rows.push({ state: 'unknown', text: 'Uncommitted changes' });
+  if (uncommitted) rows.push({ state: 'info', text: 'Uncommitted changes' });
   return rows;
 }
 
 const REMOTE_ROW: Record<RemoteBranchState, StatusRow> = {
   pushed: { state: 'ok', text: 'Origin has the latest commit' },
   // Only when the commits could not be counted.
-  differs: { state: 'unknown', text: 'Origin is at another commit' },
-  unpushed: { state: 'unknown', text: 'Not on origin yet' },
+  differs: { state: 'info', text: 'Origin is at another commit' },
+  unpushed: { state: 'info', text: 'Not on origin yet' },
 };
 
 /** One row per side that has commits the other lacks. */
@@ -220,7 +220,7 @@ function divergenceRows({ ahead, behind }: RemoteDivergence): StatusRow[] {
   return [
     ...(ahead ? [`${plural(ahead, 'commit')} not pushed`] : []),
     ...(behind ? [onOrigin] : []),
-  ].map((text): StatusRow => ({ state: 'unknown', text }));
+  ].map((text): StatusRow => ({ state: 'info', text }));
 }
 
 function remoteRows(merge: NonNullable<TaskFacts['merge']>, input: AppFactInput): StatusRow[] {
@@ -229,12 +229,12 @@ function remoteRows(merge: NonNullable<TaskFacts['merge']>, input: AppFactInput)
   const rows = remote === 'differs' && divergence ? divergenceRows(divergence) : [];
   if (!rows.length) rows.push(REMOTE_ROW[remote]);
   // No push carries these, so origin is not up to date with them either.
-  if (input.uncommitted) rows.push({ state: 'unknown', text: 'Uncommitted changes' });
+  if (input.uncommitted) rows.push({ state: 'info', text: 'Uncommitted changes' });
   // The app never fetches, so say how old origin's side is: the card's own age is only the read's.
   if (seenAt !== undefined) {
     const age = formatRelativeAge(seenAt, input.now);
     const value = age === 'just now' ? age : `${age} ago`;
-    rows.push({ state: 'unknown', text: 'Last fetch or push', value });
+    rows.push({ state: 'info', text: 'Last fetch or push', value });
   }
   return rows;
 }

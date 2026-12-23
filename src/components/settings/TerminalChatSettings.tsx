@@ -9,6 +9,7 @@ import {
   setTerminalScreenReaderMode,
   store,
 } from '../../store/store';
+import { shortcutHint } from '../../store/keybindings';
 import { SettingsCheckboxRow, SettingsGroup, SettingsNote, SettingsSection } from './settings-ui';
 
 export function TerminalChatSettings(props: { fonts: string[] }) {
@@ -49,36 +50,53 @@ export function TerminalChatSettings(props: { fonts: string[] }) {
           />
           <SettingsCheckboxRow
             label="Screen reader mode"
+            keywords="accessibility"
             checked={store.terminalScreenReaderMode}
             onChange={setTerminalScreenReaderMode}
             description="Exposes terminal output to assistive technologies. May slow the terminal down."
           />
         </SettingsGroup>
       </SettingsSection>
-      <SettingsSection title="Terminal font">
-        <div class="settings-font-grid">
-          <For each={props.fonts}>
-            {(font) => (
-              <button
-                type="button"
-                class={`settings-font-card${store.terminalFont === font ? ' active' : ''}`}
-                aria-pressed={store.terminalFont === font}
-                onClick={() => setTerminalFont(font)}
-              >
-                <span class="settings-font-name">{font}</span>
-                <span
-                  class="settings-font-preview"
-                  style={{ 'font-family': getTerminalFontFamily(font) }}
+      <SettingsSection
+        title="Terminal font"
+        description={
+          <>
+            To change the text size, zoom the app in{shortcutHint('app.zoom-in')} or out
+            {shortcutHint('app.zoom-out')}.
+          </>
+        }
+      >
+        <div
+          class="settings-choices"
+          data-setting="Terminal font"
+          data-setting-keywords="typeface bigger smaller"
+        >
+          <div role="group" aria-label="Terminal font" class="settings-font-grid">
+            <For each={props.fonts}>
+              {(font) => (
+                <button
+                  type="button"
+                  class={`settings-font-card${store.terminalFont === font ? ' active' : ''}`}
+                  aria-pressed={store.terminalFont === font}
+                  onClick={() => setTerminalFont(font)}
                 >
-                  AaBb 0Oo1Il →
-                </span>
-              </button>
-            )}
-          </For>
+                  <span class="settings-font-name">{font}</span>
+                  <span
+                    class="settings-font-preview"
+                    style={{ 'font-family': getTerminalFontFamily(font) }}
+                  >
+                    AaBb 0Oo1Il →
+                  </span>
+                </button>
+              )}
+            </For>
+          </div>
+          <Show when={LIGATURE_FONTS.has(store.terminalFont)}>
+            <SettingsNote>
+              The terminal shows this font without its ligatures (joined characters), to stay fast.
+            </SettingsNote>
+          </Show>
         </div>
-        <Show when={LIGATURE_FONTS.has(store.terminalFont)}>
-          <SettingsNote>This font has ligatures, which may slow the terminal down.</SettingsNote>
-        </Show>
       </SettingsSection>
     </>
   );

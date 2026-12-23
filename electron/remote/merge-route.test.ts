@@ -76,7 +76,7 @@ async function pair(): Promise<string> {
 
 beforeEach(() => {
   getMergeReadiness = vi.fn(async (_taskId: string) => READY);
-  mergeTaskFromMobile = vi.fn(async (_req) => ({}));
+  mergeTaskFromMobile = vi.fn(async (_req) => ({ kept: [] }));
 });
 
 afterEach(async () => {
@@ -224,6 +224,13 @@ describe('POST /api/mobile/tasks/:taskId/merge', () => {
     });
   });
 
+  it('says what kept the task open', async () => {
+    const kept = ['The worktree has 1 uncommitted changed file (a.ts).'];
+    mergeTaskFromMobile.mockResolvedValueOnce({ kept });
+    const res = await request('POST', MERGE_PATH, { token: await pair(), body: { cleanup: true } });
+    expect(res).toEqual({ status: 200, json: { ok: true, kept } });
+  });
+
   it('forwards explicit squash, cleanup and setAside', async () => {
     const res = await request('POST', MERGE_PATH, {
       token: await pair(),
@@ -236,12 +243,6 @@ describe('POST /api/mobile/tasks/:taskId/merge', () => {
       cleanup: true,
       setAside: true,
     });
-  });
-
-  it('tells the phone why a merged task is still open', async () => {
-    mergeTaskFromMobile.mockResolvedValueOnce({ kept: 'The task stays open.' });
-    const res = await request('POST', MERGE_PATH, { token: await pair(), body: { cleanup: true } });
-    expect(res).toMatchObject({ status: 200, json: { ok: true, kept: 'The task stays open.' } });
   });
 
   // Never coerce a truthy value into permission to merge.

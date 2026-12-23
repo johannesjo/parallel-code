@@ -26,6 +26,7 @@ import {
 } from '../store/github';
 import { addIssuesToBoard, issueBoardColumn, openKanban } from '../store/kanban';
 import { GitHubItemBadges } from './GitHubItemBadges';
+import { GitHubLogInButton } from './GitHubLogInButton';
 import { CheckIcon, ExternalLinkIcon, PencilIcon, PersonIcon, PlanIcon, PlayIcon } from './icons';
 import { renderChatMarkdown } from './chat/chat-markdown';
 
@@ -135,12 +136,13 @@ export function GitHubIssueDetail(props: {
       </Show>
       <Show when={issue.error}>
         <p role="alert" class="github-issues-error">
-          {errMessage(issue.error)} <button onClick={refresh}>Retry</button>
+          {errMessage(issue.error)} <GitHubLogInButton message={errMessage(issue.error)} />{' '}
+          <button onClick={refresh}>Retry</button>
         </p>
       </Show>
       <Show when={error()}>
         <p role="alert" class="github-issues-error">
-          {error()}
+          {error()} <GitHubLogInButton message={error()} />
         </p>
       </Show>
       <Show when={loadedIssue()}>
@@ -288,6 +290,7 @@ export function GitHubIssueDetail(props: {
             <Show when={activity.error}>
               <p role="alert" class="github-issues-error">
                 {errMessage(activity.error)}{' '}
+                <GitHubLogInButton message={errMessage(activity.error)} />{' '}
                 <button onClick={() => setRevision((v) => v + 1)}>Retry activity</button>
               </p>
             </Show>

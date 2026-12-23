@@ -193,7 +193,9 @@ import {
   getUncommittedChangedFilesWithNested,
   getUncommittedFileDiffsWithNested,
 } from './nested-repos.js';
+import { findNestedWork } from './nested-work.js';
 import { getExtraFolderChanges } from './extra-folder-changes.js';
+import type { ShownWork } from './shared-types.js';
 import { createPrTask, createTask, deleteTask } from './tasks.js';
 import { taskStartPoint } from './git-start-point.js';
 import { settleWorktreeIntents } from './worktree-intents.js';
@@ -488,6 +490,15 @@ function fullCommitArg(args: IpcArgs, label: string): string {
   assertString(hash, label);
   if (!/^[0-9a-f]{40,64}$/.test(hash)) throw new Error(`Invalid ${label}`);
   return hash;
+}
+
+/** What the user was told goes with a merged task's worktree. */
+function optionalShownWork({ shown }: IpcArgs): ShownWork | undefined {
+  if (shown === undefined) return undefined;
+  const { files, repositories }: Record<keyof ShownWork, unknown> = Object(shown);
+  assertStringArray(files, 'shown.files');
+  assertStringArray(repositories, 'shown.repositories');
+  return { files, repositories };
 }
 
 /** Anything the renderer did not name falls back to the Claude Code CLI. */
@@ -1234,6 +1245,7 @@ If you allow it, this agent session can start more tasks in that project until t
     const teardownScript = optionalWorktreeScript(args.teardownScript, 'teardownScript');
     const mergedHead =
       args.mergedHead === undefined ? undefined : fullCommitArg(args, 'mergedHead');
+    const shown = optionalShownWork(args);
     // A verify run still going would keep writing into the worktree being deleted.
     if (args.taskId) {
       consults.closeTask(args.taskId);
@@ -1244,8 +1256,7 @@ If you allow it, this agent session can start more tasks in that project until t
     const authority = args.taskId ? delegation.getTask(args.taskId) : undefined;
     if (authority?.delegationParent || authority?.coordinatorMode) {
       // It started children during the merge; only a close detaches them.
-      if (mergedHead)
-        return { kept: 'The task stays open: it has sub-tasks. Close it to detach them.' };
+      if (mergedHead) return { kept: ['It has sub-tasks. Close it to detach them.'] };
       return delegation.closeParent(authority.taskId, args.deleteBranch);
     }
     for (const agentId of args.agentIds) pendingSpawns.delete(agentId);
@@ -1259,6 +1270,7 @@ If you allow it, this agent session can start more tasks in that project until t
       teardownScript,
       teardownEnv: teardownScript ? projectAgentEnv(args.projectId) : undefined,
       mergedHead,
+      shown,
     });
     if (args.taskId && !result.kept) delegation.unregister(args.taskId);
     return result;
@@ -1313,9 +1325,12 @@ If you allow it, this agent session can start more tasks in that project until t
   });
   ipcMain.handle(IPC.GetWorktreeStatus, (_e, args) => {
     const worktreePath = worktreePathArg(args);
-    const closingBranch =
-      args.closingBranch && validateBranchName(args.closingBranch, 'closingBranch');
-    return getWorktreeStatus(worktreePath, optionalBaseBranch(args), closingBranch);
+    return getWorktreeStatus(
+      worktreePath,
+      optionalBaseBranch(args),
+      args.forTaskClose === true,
+      args.taskBranch ? validateBranchName(args.taskBranch, 'taskBranch') : undefined,
+    );
   });
   ipcMain.handle(IPC.CommitAll, (_e, args) => {
     const worktreePath = worktreePathArg(args);
@@ -1386,6 +1401,7 @@ If you allow it, this agent session can start more tasks in that project until t
       optionalWorktreePath(args),
       undefined,
       args.allowDirtyTarget ?? false,
+      { shown: optionalShownWork(args) },
     );
     // The merge already happened; failing to tell the parent must not report it as failed.
     await delegation
@@ -1426,6 +1442,9 @@ If you allow it, this agent session can start more tasks in that project until t
   });
   ipcMain.handle(IPC.GetNestedRepos, (_e, args) => {
     return findNestedRepos(worktreePathArg(args));
+  });
+  ipcMain.handle(IPC.GetNestedWork, (_e, args) => {
+    return findNestedWork(worktreePathArg(args));
   });
   ipcMain.handle(IPC.GetExtraFolderChanges, (_e, args) => {
     return getExtraFolderChanges(absolutePathArg(args, 'folder'));

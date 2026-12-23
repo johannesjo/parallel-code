@@ -175,7 +175,7 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
       return true;
     } catch (err) {
       batch(() => {
-        if (!disposed) setError(String(err));
+        if (!disposed) setError(errMessage(err));
         setQueuePaused(true);
         if (!host) setSentFromTurn(null);
         setSending(false);
@@ -374,7 +374,7 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
         setQueuePaused(false);
       });
     } catch (err) {
-      if (!disposed) setError(String(err));
+      if (!disposed) setError(errMessage(err));
     } finally {
       if (!disposed) setStopping(false);
     }
@@ -388,7 +388,7 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
       const added = await readChatImages(selected);
       if (!disposed) appendComposerImages(memory, added);
     } catch (err) {
-      if (!disposed) setError(String(err));
+      if (!disposed) setError(errMessage(err));
     } finally {
       if (!disposed) setReadingImages(false);
     }

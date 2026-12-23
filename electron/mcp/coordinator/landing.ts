@@ -23,8 +23,8 @@ import {
 } from './child-git.js';
 import { taskCommitTimeEnv } from '../../ipc/commit-times.js';
 import { exec, runGit } from '../../ipc/git-exec.js';
+import { findNestedWork } from '../../ipc/nested-work.js';
 import { stageAll } from '../../ipc/sandboxed-git-ops.js';
-import { staysForRepositories } from '../../ipc/unmerged-work.js';
 import type { CoordinatorNotifications } from './notifications.js';
 import type {
   ApiLandSelfResult,
@@ -44,8 +44,8 @@ export interface ChildMerge {
   mergedHead: string;
   /** What the user should know of the merge, such as a hook that was stopped. */
   warning?: string;
-  /** Why the child has to stay: it holds work that is not in the merge. */
-  kept?: string;
+  /** Why the child has to stay, a sentence each: it holds work that is not in the merge. */
+  kept?: string[];
 }
 
 /** A merged child was not cleaned up, as it holds work that is not in the merge. */
@@ -64,6 +64,28 @@ export interface LandingHost {
   /** Close a child after merge_task's cleanup option. */
   cleanupTask(taskId: string, merge: ChildMerge): Promise<void>;
   notifyRenderer(channel: string, data: unknown): void;
+}
+
+/**
+ * What deleting a worktree would lose in repositories inside it, and what to do about it. Only
+ * what is committed or stashed there counts: a build can patch a dependency it cloned.
+ */
+async function nestedWorkNote(worktreePath: string): Promise<string> {
+  const repos = await findNestedWork(worktreePath);
+  const named = (some: typeof repos) => some.map(({ path }) => path).join(', ');
+  const holding = repos.filter(({ work }) => work && work.commits + work.stashes > 0);
+  // Git must not look into one that a Docker agent could have made. A submodule belongs to the
+  // project, so the agent cannot just delete it: the merge says that nobody looked.
+  const unchecked = repos.filter(({ work, submodule }) => !work && !submodule);
+  const notes: string[] = [];
+  if (holding.length > 0)
+    notes.push(`Its worktree has commits or stashes in ${named(holding)}. Save them elsewhere.`);
+  if (unchecked.length > 0)
+    notes.push(
+      `Its worktree has repositories that could not be checked for commits: ${named(unchecked)}. ` +
+        'Save what you need from them elsewhere, and delete them.',
+    );
+  return notes.join(' ');
 }
 
 const GIT_LOCK_RETRY_DELAY_MS = 2_000;
@@ -295,6 +317,11 @@ export class CoordinatorLanding {
         `Task worktree has uncommitted changes: ${nonPreamblePaths.join(', ')}. Commit or discard them before calling land_self.`,
       );
     }
+    const nested = await nestedWorkNote(task.worktreePath);
+    if (nested)
+      throw new Error(
+        `The task cannot land yet, as that deletes its worktree. ${nested} Then call land_self again.`,
+      );
 
     if (dirtyPaths.length > 0) {
       // nonPreamblePaths check above guarantees every path here is a preamble artifact.
@@ -355,6 +382,8 @@ export class CoordinatorLanding {
         task.baseBranch,
         task.worktreePath,
         this.integrationWorktree(task),
+        undefined,
+        { nestedChanges: true },
       );
     };
     let result: Awaited<ReturnType<typeof runMerge>>;
@@ -382,17 +411,17 @@ export class CoordinatorLanding {
 
   /** The merge has landed, but the child holds more: it stays open, so that the rest can land too. */
   private escalateUnmergedWork(task: CoordinatedTask, merge: ChildMerge, kept: string): Error {
-    const reason = [`Merged into ${merge.mainBranch}.`, merge.warning, kept]
+    const reason = [`Merged into ${merge.mainBranch}.`, merge.warning, 'The task stays open.', kept]
       .filter(Boolean)
       .join(' ');
     this.escalateLanding(task, 'landing_escalated', reason);
     // Git is not run in what a Docker agent could have made, so that may never be settled here.
-    const next = staysForRepositories(kept)
-      ? 'If you committed in them, push that and call land_self again. Otherwise end your turn ' +
-        'and leave them as they are: the merge is done, and the user decides about the rest.'
-      : 'Commit what belongs to the task and remove the rest (files that a check creates belong ' +
-        'in .gitignore), then call land_self again.';
-    return new Error(`${reason} ${next}`);
+    return new Error(
+      `${reason} Commit what belongs to the task, push what you committed in other repositories, ` +
+        'remove the rest (files that a check creates belong in .gitignore), and call land_self ' +
+        'again. If none of it is yours, end your turn: the merge is done, and the user decides ' +
+        'about the rest.',
+    );
   }
 
   private async resolveLandedCommit(task: CoordinatedTask, targetBranch: string): Promise<string> {
@@ -469,7 +498,8 @@ export class CoordinatorLanding {
       throw err;
     }
     // Before anything is stopped: the child's agent can still commit the rest.
-    if (mergeResult.kept) throw this.escalateUnmergedWork(task, mergeResult, mergeResult.kept);
+    if (mergeResult.kept)
+      throw this.escalateUnmergedWork(task, mergeResult, mergeResult.kept.join(' '));
 
     let landedCommit: string;
     try {
@@ -597,14 +627,14 @@ export class CoordinatorLanding {
 
     if (opts?.cleanup) {
       try {
-        if (result.kept) throw new UnmergedWorkError(result.kept);
+        if (result.kept) throw new UnmergedWorkError(result.kept.join(' '));
         await this.host.cleanupTask(taskId, result);
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
-        // close_task would delete the work that is not in the merge.
         throw new Error(
           err instanceof UnmergedWorkError
-            ? `Merged into ${result.mainBranch}. ${reason}`
+            ? `Merged into ${result.mainBranch}, but the task was kept. ${reason} Save what is ` +
+                'needed elsewhere, then call close_task, which deletes the rest.'
             : `Merged into ${result.mainBranch}, but cleanup failed: ${reason}. Call close_task to retry the cleanup.`,
         );
       }

@@ -132,6 +132,7 @@ export function TaskSettings() {
           <KeepCommitTimesSetting />
           <SettingsCheckboxRow
             label="Babysit new pull requests automatically"
+            keywords="ci"
             checked={store.autoBabysit}
             onChange={setAutoBabysit}
             description="Sends failing checks, merge conflicts and review comments from people who can push to the repository to the task's agent, for each pull request you open from now on. You can turn it off on a single task. Tasks created by Project chat follow the choice in its menu instead."

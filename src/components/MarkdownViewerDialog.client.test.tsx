@@ -41,7 +41,7 @@ it('keeps the read-only pop-up when document workspaces are off', () => {
   expect(invoke).toHaveBeenCalledWith(IPC.ReadFileText, { filePath: '/work/app/docs/notes.md' });
 });
 
-it('fills the whole window when it opens', async () => {
+it('fills the window below the title bar when it opens', async () => {
   const dispose = render(() => {
     const viewer = createMarkdownViewer();
     viewer.show('/work/app/docs/notes.md');
@@ -50,8 +50,11 @@ it('fills the whole window when it opens', async () => {
   onTestFinished(dispose);
   await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
   const panel = document.querySelector<HTMLElement>('[role="dialog"]');
-  expect(panel?.style.width).toBe('100vw');
-  expect(panel?.style.height).toBe('100vh');
+  expect(panel?.closest<HTMLElement>('.dialog-overlay')?.style.top).toBe(
+    'var(--full-window-top, 0px)',
+  );
+  expect(panel?.style.width).toBe('100%');
+  expect(panel?.style.height).toBe('100%');
   expect(panel?.style.maxHeight).toBe('none');
   expect(panel?.style.maxWidth).toBe('none');
 });

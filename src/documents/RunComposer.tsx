@@ -323,7 +323,7 @@ export function RunComposer(props: RunComposerProps) {
       finish();
       setRailTab('history');
     } catch (err) {
-      showNotification(errMessage(err));
+      showNotification(errMessage(err), { tone: 'error' });
     }
   }
 

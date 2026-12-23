@@ -21,9 +21,6 @@ export interface ImageViewer {
   view: () => JSX.Element;
 }
 
-/** Electron wraps every IPC rejection in this; the reason after it is what users need. */
-export const REMOTE_ERROR_PREFIX = /^Error invoking remote method '[^']+': (?:Error: )?/;
-
 function imageDirectory(path: string) {
   const slash = path.lastIndexOf('/');
   const windowsPath = osPlatform === 'win32' || /^[a-z]:[\\/]/i.test(path);
@@ -71,7 +68,7 @@ export function createImageViewer(): ImageViewer {
       setShown({ status: 'ready', filePath, dataUrl });
     } catch (err) {
       if (current !== request) return;
-      const message = errMessage(err).replace(REMOTE_ERROR_PREFIX, '');
+      const message = errMessage(err);
       setShown({ status: 'error', filePath, message });
     }
     if (!listFolder || current !== request) return;
@@ -137,11 +134,12 @@ export function createImageViewer(): ImageViewer {
         // A lightbox over everything (--z-top), popovers and dialogs it opened from included.
         zIndex={3000}
         width="96vw"
+        fullWindow
         // A stroke that slips onto the backdrop must not throw the drawing away.
         closeOnBackdrop={drafts().size === 0 && !message().trim()}
         panelStyle={{
-          height: '92dvh',
-          'max-height': '92dvh',
+          height: '92%',
+          'max-height': '92%',
           'box-sizing': 'border-box',
           padding: '0',
           overflow: 'hidden',

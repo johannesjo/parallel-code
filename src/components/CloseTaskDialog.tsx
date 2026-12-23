@@ -1,16 +1,13 @@
 import { For, Show, createResource } from 'solid-js';
-import { closeWarnings } from '../lib/close-warnings';
-import { invoke } from '../lib/ipc';
-import { IPC } from '../../electron/ipc/channels';
 import { armSpCompletion, closeTask, getProject, getCoordinatorCloseWarning } from '../store/store';
 import { store } from '../store/core';
 import { boardSidePanelOpen } from '../store/project-pages';
+import { readCloseLosses } from '../store/task-close-losses';
 import { closeSidePanel } from './BoardSidePanel';
 import { ConfirmDialog } from './ConfirmDialog';
 import { RetroButton, closeRetroPrompt } from './RetroButton';
 import { theme, bannerStyle } from '../lib/theme';
 import type { Task } from '../store/types';
-import type { WorktreeStatus } from '../ipc/types';
 
 interface CloseTaskDialogProps {
   open: boolean;
@@ -20,9 +17,9 @@ interface CloseTaskDialogProps {
 
 export function shouldDisableCloseTaskConfirm(
   task: Pick<Task, 'gitIsolation' | 'externalWorktree'>,
-  worktreeStatusLoading: boolean,
+  lossesLoading: boolean,
 ): boolean {
-  return worktreeStatusLoading && task.gitIsolation === 'worktree' && !task.externalWorktree;
+  return lossesLoading && task.gitIsolation === 'worktree' && !task.externalWorktree;
 }
 
 /**
@@ -37,27 +34,13 @@ export function closeTaskNow(taskId: string, kind: 'merged' | 'closed', mergedHe
 }
 
 export function CloseTaskDialog(props: CloseTaskDialogProps) {
-  const [worktreeStatus] = createResource(
-    () =>
-      props.open && props.task.gitIsolation === 'worktree' && !props.task.externalWorktree
-        ? {
-            worktreePath: props.task.worktreePath,
-            baseBranch: props.task.baseBranch,
-            closingBranch: props.task.branchName,
-          }
-        : null,
-    (args) => invoke<WorktreeStatus>(IPC.GetWorktreeStatus, args),
-  );
-  const warnings = () => {
-    // Reading an errored resource throws; such a check says nothing.
-    if (worktreeStatus.error) return closeWarnings(undefined);
-    const status = worktreeStatus();
-    return status ? closeWarnings(status) : [];
-  };
-  const confirmWaitingForStatus = () =>
-    shouldDisableCloseTaskConfirm(props.task, worktreeStatus.loading);
   const deletesWorktree = () =>
     props.task.gitIsolation === 'worktree' && !props.task.externalWorktree;
+  const [losses] = createResource(
+    () => props.open && deletesWorktree() && props.task,
+    readCloseLosses,
+  );
+  const confirmWaitingForLosses = () => shouldDisableCloseTaskConfirm(props.task, losses.loading);
   const agentRunning = () => {
     const id = props.task.agentIds[0];
     return !!id && store.agents[id]?.status === 'running';
@@ -68,7 +51,8 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
       open={props.open}
       title="Close task"
       message={
-        <div>
+        // Paths and branch names have no spaces to break at; the dialog must not scroll sideways.
+        <div style={{ 'overflow-wrap': 'anywhere' }}>
           <Show when={getCoordinatorCloseWarning(props.task.id)}>
             {(warning) => (
               <div
@@ -101,7 +85,7 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
             </p>
           </Show>
           <Show when={props.task.gitIsolation === 'worktree'}>
-            <Show when={!props.task.externalWorktree && warnings().length > 0}>
+            <Show when={deletesWorktree() && losses()?.length}>
               <div
                 style={{
                   'margin-bottom': '12px',
@@ -110,8 +94,8 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
                   gap: '8px',
                 }}
               >
-                <For each={warnings()}>
-                  {(warning) => (
+                <For each={losses()}>
+                  {(loss) => (
                     <div
                       style={{
                         ...bannerStyle(theme.warning),
@@ -119,7 +103,7 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
                         'font-weight': '600',
                       }}
                     >
-                      Warning: {warning}
+                      Warning: {loss}
                     </div>
                   )}
                 </For>
@@ -181,14 +165,12 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
           </Show>
         </div>
       }
-      confirmLabel={
-        props.task.gitIsolation !== 'worktree' || props.task.externalWorktree ? 'Close' : 'Delete'
-      }
-      // Don't allow deleting before the dirty-worktree check resolves — the
+      confirmLabel={deletesWorktree() ? 'Close and delete' : 'Close'}
+      // Don't allow deleting before the check resolves — the
       // uncommitted/unmerged warnings above only render once it has.
-      confirmDisabled={confirmWaitingForStatus()}
-      confirmLoading={confirmWaitingForStatus()}
-      danger={props.task.gitIsolation === 'worktree' && !props.task.externalWorktree}
+      confirmDisabled={confirmWaitingForLosses()}
+      confirmLoading={confirmWaitingForLosses()}
+      danger={deletesWorktree()}
       onConfirm={() => {
         props.onDone();
         closeTaskNow(props.task.id, 'closed');

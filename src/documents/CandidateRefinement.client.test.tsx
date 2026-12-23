@@ -1,5 +1,7 @@
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Dialog } from '../components/Dialog';
+import { closeShownDialogs } from '../lib/dialog-stack';
 import { CandidateRefinement } from './CandidateRefinement';
 import { refineDocumentCandidate } from './store';
 import type { DocumentRunRecord } from './types';
@@ -106,5 +108,26 @@ describe('CandidateRefinement', () => {
     );
     expect(input.value).toBe('Keep this feedback');
     expect(host.querySelector<HTMLButtonElement>('.docws-btn-primary')?.disabled).toBe(false);
+  });
+
+  it('keeps the compare dialog open for another view while the form is open', () => {
+    const onClose = vi.fn();
+    const host = document.createElement('div');
+    document.body.append(host);
+    dispose = render(
+      () => (
+        <Dialog open fullWindow onClose={onClose}>
+          <CandidateRefinement run={run} candidate={run.candidates[0]} />
+        </Dialog>
+      ),
+      host,
+    );
+    const toggle = document.querySelector<HTMLButtonElement>('[aria-expanded]');
+    toggle?.click();
+    closeShownDialogs();
+    expect(onClose).not.toHaveBeenCalled();
+    toggle?.click();
+    closeShownDialogs();
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });

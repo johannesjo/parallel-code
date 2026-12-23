@@ -533,6 +533,16 @@ describe('verification runner', () => {
     });
     expect(clean).toMatchObject({ status: 'passed', headSha: head, dirty: false });
 
+    // No commit here takes a repository inside it, so it would stay dirty for good.
+    execFileSync('git', ['init', '-q', path.join(repo, 'apps', 'new')]);
+    const beside = await runner().start({
+      key: 't1',
+      taskId: 't1',
+      worktreePath: repo,
+      command: 'true',
+    });
+    expect(beside).toMatchObject({ status: 'passed', headSha: head, dirty: false });
+
     fs.writeFileSync(path.join(repo, 'new.txt'), 'x');
     const dirty = await runner().start({
       key: 't1',

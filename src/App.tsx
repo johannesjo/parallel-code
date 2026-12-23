@@ -51,7 +51,7 @@ import {
   on,
 } from 'solid-js';
 import { invoke } from './lib/ipc';
-import { NOTIFICATION_ERROR_MS, showNotification } from './store/notification';
+import { showNotification } from './store/notification';
 import { IPC } from '../electron/ipc/channels';
 import { appWindow } from './lib/window';
 import { startWindowVisibilityTracking } from './lib/windowVisibility';
@@ -60,6 +60,7 @@ import { CLOSE_DIALOG_BUTTONS, resolveCloseChoice } from './lib/close-decision';
 import { resolvePanelCloseTarget } from './store/close-target';
 import { Sidebar } from './components/Sidebar';
 import { TilingLayout } from './components/TilingLayout';
+import { AppNotice } from './components/AppNotice';
 import { HelpDialog } from './components/HelpDialog';
 import { HtmlPageViewer } from './components/HtmlPageViewer';
 import { CrashBoundary } from './components/CrashBoundary';
@@ -70,16 +71,24 @@ import {
   toggleIdeaDialog,
 } from './components/IdeaDialog';
 import { PromptPeek, closePromptPeek } from './components/PromptPeek';
+import {
+  RecentMessages,
+  closeRecentMessages,
+  showRecentMessages,
+} from './components/RecentMessages';
 import { syncAttentionBadge } from './lib/attention-badge';
 import { SnoozeUntilTaskDialog, closeSnoozeUntilTask } from './components/SnoozeUntilTaskDialog';
 import { TaskSwitcher } from './components/TaskSwitcher';
+import { PaletteDialogs, closePaletteDialogs, paletteEntries } from './components/palette-entries';
+import { canCreateTaskPr, canFinishTask } from './components/task-context-menu';
+import { TooltipLayer } from './components/TooltipLayer';
 import { SettingsDialog } from './components/SettingsDialog';
 import { WindowTitleBar } from './components/WindowTitleBar';
 import { MacTitleBar } from './components/MacTitleBar';
 import { UsageStatusBar } from './components/UsageStatusBar';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { CardChangeRequest } from './components/cards/CardChangeRequest';
-import { linkButtonStyle, theme } from './lib/theme';
+import { theme } from './lib/theme';
 import * as log from './lib/log';
 import {
   store,
@@ -107,8 +116,6 @@ import {
   sendActivePrompt,
   spawnShellForTask,
   closeShell,
-  clearNotification,
-  notificationAction,
   setWindowState,
   createTerminal,
   closeTerminal,
@@ -126,6 +133,7 @@ import {
   applyTaskMcpLaunchResult,
   markTaskMcpError,
   getProject,
+  placeLostKeyboard,
   triggerAction,
 } from './store/store';
 import { toggleGitHubIssues } from './store/github-issues-target';
@@ -137,6 +145,7 @@ import { isGitHubUrl } from './lib/github-url';
 import { isClaudeSessionUrl } from './lib/claude-session-url';
 import { withLinkScheme } from './lib/dropped-link';
 import { getDeepActiveElement } from './lib/dom-focus';
+import { onKeyboardLost } from './lib/focus-restore';
 import { HoldToQuit } from './components/HoldToQuit';
 import type { PersistedWindowState } from './store/types';
 import {
@@ -152,6 +161,7 @@ import {
   dismissMigrationBanner,
 } from './store/keybindings';
 import { switcherActions } from './lib/switcher-actions';
+import { followWindowWidth } from './store/narrow-window';
 import { openItemName } from './store/navigation';
 import { setupAutosave } from './store/autosave';
 import { closeVizSidePanel, toggleVisualizations, vizSidePanelOpen } from './store/visualizations';
@@ -204,7 +214,7 @@ import { startBackgroundChecks } from './store/background-checks';
 import { startPreviousTaskTracker } from './store/previous-task';
 import { startTaskVisitTracker } from './store/task-visits';
 import type { PlanContentMessage } from './store/canvas';
-import { CircleCheckIcon, GitHubMarkIcon, SyncIcon } from './components/icons';
+import { GitHubMarkIcon, SyncIcon } from './components/icons';
 
 const ThinkingSpace = lazy(() =>
   import('./components/thinking/ThinkingSpace').then((m) => ({ default: m.ThinkingSpace })),
@@ -295,13 +305,20 @@ function App() {
     !projectPageOpen() && store.tasks[id] !== undefined && !isHiddenAgentTaskId(id);
   // Filled in on mount; the switcher only runs actions after that.
   let actionHandlers: Record<string, (e: KeyboardEvent) => void> = {};
+  const paletteTask = () => {
+    const id = store.activeTaskId;
+    return id !== null && listedTask(id) ? store.tasks[id] : undefined;
+  };
   // The same actions the shortcuts reach right now, unbound ones included,
   // less those whose handler would do nothing without an active item.
   const paletteActions = createMemo(() => {
     const id = store.activeTaskId;
+    const task = paletteTask();
     return switcherActions(allBindings().filter(fitsScreen), {
       activeName: id && !projectPageOpen() ? openItemName(id) : null,
-      taskActive: id !== null && listedTask(id),
+      taskActive: task !== undefined,
+      canFinish: task !== undefined && canFinishTask(task),
+      canCreatePr: task !== undefined && canCreateTaskPr(task),
       documentOpen: store.activeDocumentProjectId !== null && isDocumentAgentTaskId(id),
     });
   });
@@ -433,6 +450,9 @@ function App() {
     applyAppearanceMode();
   });
 
+  followWindowWidth();
+  onKeyboardLost(placeLostKeyboard);
+
   // Sync theme to <html> so Portal content (dialogs, tooltips) inherits CSS variables.
   // data-look always holds the base preset so structural rules (islands, workbench, etc.)
   // continue to apply. data-custom-theme overlays color variables when a custom theme is active.
@@ -499,9 +519,7 @@ function App() {
           'error' in status &&
           typeof status.error === 'string'
         ) {
-          showNotification(`Task CPU limit turned off. ${status.error}`, {
-            durationMs: NOTIFICATION_ERROR_MS,
-          });
+          showNotification(`Task CPU limit turned off. ${status.error}`, { tone: 'error' });
         }
       }),
     );
@@ -626,7 +644,7 @@ function App() {
           })
           .catch((err) => {
             console.warn(`[MCP] Failed to restore MCP server for coordinator task ${taskId}:`, err);
-            markTaskMcpError(taskId, String(err));
+            markTaskMcpError(taskId, log.errMessage(err));
           }),
       );
     }
@@ -690,7 +708,7 @@ function App() {
           })
           .catch((err) => {
             console.warn(`[MCP] Failed to hydrate coordinated task ${taskId}:`, err);
-            markTaskMcpError(task.id, String(err));
+            markTaskMcpError(task.id, log.errMessage(err));
           }),
       );
     }
@@ -899,6 +917,7 @@ function App() {
       toggleHelp: () => toggleHelpDialog(),
       openTaskSwitcher: () => setTaskSwitcherOpen(true),
       toggleSettings: () => toggleSettingsDialog(),
+      showRecentMessages: () => showRecentMessages(),
       newThinkingTour: () => openThinkingSpace('new'),
       closeDialogs: () => {
         if (store.showVisualizations) {
@@ -1317,11 +1336,17 @@ function App() {
         >
           <HelpDialog open={store.showHelpDialog} onClose={() => toggleHelpDialog(false)} />
         </CrashBoundary>
+        <CrashBoundary name="Recent messages" place="dialog" onClose={closeRecentMessages}>
+          <RecentMessages />
+        </CrashBoundary>
         <CrashBoundary name="Task list" place="dialog" shows={cycle()} onClose={cancelCycle}>
           <TaskCycleList />
         </CrashBoundary>
         <CrashBoundary name="Snooze dialog" place="dialog" onClose={closeSnoozeUntilTask}>
           <SnoozeUntilTaskDialog />
+        </CrashBoundary>
+        <CrashBoundary name="Dialog" place="dialog" onClose={closePaletteDialogs}>
+          <PaletteDialogs />
         </CrashBoundary>
         <CrashBoundary
           name="Task switcher"
@@ -1335,6 +1360,7 @@ function App() {
             actions={paletteActions()}
             // A fresh event: no handler sees auto-repeat from a palette pick.
             onAction={(action) => actionHandlers[action]?.(new KeyboardEvent('keydown'))}
+            moreActions={() => paletteEntries(paletteTask())}
           />
         </CrashBoundary>
         <CrashBoundary
@@ -1377,58 +1403,12 @@ function App() {
         <Show when={isMac && closeHandlerReady()}>
           <HoldToQuit />
         </Show>
-        {/* The live region stays mounted: screen readers announce changes to
-            an existing region, not a region that appears with its text. */}
-        <div role="status" aria-live="polite">
-          <Show when={store.notification}>
-            <div
-              class="app-notice"
-              onClick={() => clearNotification()}
-              style={{
-                position: 'fixed',
-                bottom: '24px',
-                left: '50%',
-                transform: 'translateX(-50%)',
-                'border-radius': 'var(--radius-md)',
-                padding: '10px 20px',
-                color: theme.fg,
-                'font-size': '14px',
-                'z-index': 'var(--z-overlay)',
-                cursor: 'pointer',
-                display: 'flex',
-                'align-items': 'center',
-                gap: '8px',
-              }}
-            >
-              <Show when={store.notificationBusy}>
-                <span class="inline-spinner" aria-hidden="true" />
-              </Show>
-              <Show when={store.notificationTone === 'success'}>
-                <span class="app-notice-check" aria-hidden="true">
-                  <CircleCheckIcon size={16} />
-                </span>
-              </Show>
-              {store.notification}
-              <Show when={notificationAction()}>
-                {(action) => (
-                  <button
-                    type="button"
-                    style={{ ...linkButtonStyle, color: theme.fg, 'font-size': 'inherit' }}
-                    onClick={(e) => {
-                      // The notice dismisses on any click; clear it before running, so a notice the action shows stays up.
-                      e.stopPropagation();
-                      const { run } = action();
-                      clearNotification();
-                      run();
-                    }}
-                  >
-                    {action().label}
-                  </button>
-                )}
-              </Show>
-            </div>
-          </Show>
-        </div>
+        <CrashBoundary name="Notice" place="bar" shows={store.notification}>
+          <AppNotice onShowRecent={showRecentMessages} />
+        </CrashBoundary>
+        <CrashBoundary name="Tooltip" place="bar">
+          <TooltipLayer />
+        </CrashBoundary>
       </div>
     </ErrorBoundary>
   );

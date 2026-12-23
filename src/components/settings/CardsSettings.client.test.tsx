@@ -80,11 +80,10 @@ describe('Removing a card', () => {
     );
   });
 
-  it('opens above the editor it is asked from', () => {
+  it('opens in front of the editor it is asked from', () => {
     askToRemove();
-    const overlay = question()?.closest<HTMLElement>('.dialog-overlay');
-    // The editor sits at 1200 (CardEditor.tsx); below that the question would be hidden behind it.
-    expect(Number(overlay?.style.zIndex)).toBeGreaterThan(1200);
+    expect(document.querySelectorAll('[aria-modal="true"]')).toHaveLength(1);
+    expect(document.querySelector('[aria-modal="true"]')).toBe(question());
   });
 
   it('keeps the card, its values and the open editor on Cancel', () => {

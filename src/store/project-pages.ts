@@ -1,6 +1,8 @@
-import { batch } from 'solid-js';
+import { batch, createMemo, createRoot } from 'solid-js';
 import { isDocumentAgentTaskId } from '../documents/task-id';
+import { topDialog } from '../lib/dialog-stack';
 import { withViewTransition, withoutViewTransition } from '../lib/viewTransition';
+import { windowIsNarrow } from '../lib/window-size';
 import { store, setStore } from './core';
 import { vizSidePanelOpen } from './visualizations';
 
@@ -41,6 +43,22 @@ export function boardCoversWorkspace(): boolean {
 }
 
 /**
+ * Which view is on screen, as one value: it changes with every move to another
+ * task, page or view the title bar offers, and with nothing else.
+ */
+export function shownView(): string {
+  return JSON.stringify([
+    store.activeTaskId,
+    store.focusMode,
+    store.showNewTaskPanel,
+    store.boardView && store.kanbanProjectId,
+    store.githubIssuesProjectId,
+    store.libraryProjectId,
+    store.showVisualizations,
+  ]);
+}
+
+/**
  * Whether a document fills the window in focus mode: checking a document needs
  * full attention, so the sidebar steps aside and the document reads as a dialog.
  * Side panels and project pages keep their own layout.
@@ -57,9 +75,26 @@ export function documentFocused(): boolean {
   );
 }
 
+/**
+ * Whether the window is too narrow for the sidebar. One that gets narrow under a dialog counts
+ * once the dialog is closed: the sidebar may hold it, and would take what is typed in it along.
+ */
+export const sidebarLacksRoom = createRoot(() => {
+  const lacksRoom = createMemo<boolean>(
+    (lacked) => windowIsNarrow() && (lacked || topDialog() === null),
+    false,
+  );
+  return lacksRoom;
+});
+
+/** Whether the sidebar is switched on: a narrow window hides it until the user opens it there. */
+export function sidebarOpen(): boolean {
+  return sidebarLacksRoom() ? store.sidebarInNarrowWindow : store.sidebarVisible;
+}
+
 /** Whether the sidebar is on screen: a focused document hides it without changing the setting. */
 export function sidebarShown(): boolean {
-  return store.sidebarVisible && !documentFocused();
+  return sidebarOpen() && !documentFocused();
 }
 
 /** Opens the board's side panel; the task to show is whichever becomes active. */

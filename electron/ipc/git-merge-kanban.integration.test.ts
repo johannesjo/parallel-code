@@ -243,7 +243,9 @@ it('names the board after a clashing merge whose task has to stay', async () => 
   run(root, ['worktree', 'add', '-q', worktree, 'task/a']);
   fs.writeFileSync(path.join(worktree, 'unfinished.txt'), 'later\n');
   const result = await mergeTask(root, 'task/a', false, null, true, 'main', worktree);
-  expect(result.kept).toContain('(unfinished.txt)');
+  expect(result.kept).toEqual([
+    'The worktree has 1 uncommitted changed file (unfinished.txt), a new file.',
+  ]);
   expect(result.warning).toMatch(/KANBAN\.md/);
   expect(board(root)).toBe(A_MOVED);
 });

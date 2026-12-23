@@ -1051,6 +1051,25 @@ describe('collapseTask and reopen', () => {
     expect(mockAgents['agent-1']).toMatchObject({ resumed: true, attachExisting: false });
   });
 
+  it('moves sidebar focus to the current task when the focused one closes', () => {
+    const state = expectDefined(core.harness, 'mock store harness').state() as unknown as Record<
+      string,
+      unknown
+    >;
+    mockTasks['task-1'] = { id: 'task-1', agentIds: [], shellAgentIds: [] };
+    mockTasks['task-2'] = { id: 'task-2', agentIds: [], shellAgentIds: [] };
+    mockTaskOrder.push('task-1', 'task-2');
+    Object.assign(state, {
+      activeTaskId: 'task-2',
+      sidebarFocusedTaskId: 'task-2',
+      taskGitStatus: {},
+    });
+
+    forgetTask('task-2', []);
+
+    expect(state.sidebarFocusedTaskId).toBe('task-1');
+  });
+
   it('moves sidebar focus to the coordinator when it archives the focused child', async () => {
     const harness = expectDefined(core.harness, 'mock store harness');
     mockTasks['coordinator-1'] = { id: 'coordinator-1', agentIds: [], shellAgentIds: [] };
@@ -3070,7 +3089,7 @@ describe('Super Productivity completion wiring', () => {
     // The merge may fail or take long; a shell opened meanwhile goes with the task too.
     expect(mockTasks['task-1'].closingStatus).toBeUndefined();
     mockTasks['task-1'].shellAgentIds = ['shell-1'];
-    expect(await merging).toEqual({});
+    expect(await merging).toEqual([]);
     // Otherwise the stopped agents' signal exits show the card as failed.
     expect(statusAtRemoval).toEqual(['closing']);
     expect(removals()).toEqual([
@@ -3119,25 +3138,23 @@ describe('Super Productivity completion wiring', () => {
   });
 
   it.each([
-    ['the merge says so', { kept: 'It has a.js.' }, undefined, 0, 'It has a.js.'],
-    ['its removal says so', {}, async () => ({ kept: 'It has a.js.' }), 1, 'It has a.js.'],
+    ['the merge says so', { kept: ['Has a.js.', 'Has web.'] }, undefined, 0, 'Has a.js. Has web.'],
+    ['its removal says so', {}, async () => ({ kept: ['Has a.js.'] }), 1, 'Has a.js.'],
     [
       'its removal fails',
       {},
-      async () => {
-        throw new Error("Error invoking remote method 'delete_task': Error: No git");
-      },
+      () => Promise.reject(new Error('No git')),
       1,
-      'The task stays open: it could not be removed (No git).',
+      'It could not be removed (No git).',
     ],
-  ])('keeps a merged task open when %s', async (_, merge, removal, requested, kept) => {
+  ])('keeps a merged task open when %s', async (_, merge, removal, requested, reasons) => {
     mockTasks['task-1'] = { ...worktreeTask(), name: 'Add forecast' };
     answer(merge, removal);
-    expect(await mergeTask('task-1', { cleanup: true })).toEqual({ kept, note: kept });
+    expect((await mergeTask('task-1', { cleanup: true })).join(' ')).toBe(reasons);
     expect(removals()).toHaveLength(requested);
     expect(showNotification).toHaveBeenCalledExactlyOnceWith(
-      `Merged “Add forecast” into main · +1 −0. ${kept}`,
-      { durationMs: 10_000 },
+      `Merged “Add forecast” into main · +1 −0. The task stays open. ${reasons}`,
+      { tone: 'success', durationMs: 10_000 },
     );
     expect(mockTasks['task-1'].closingStatus).toBeUndefined();
     // It is not done yet, so nothing counts it as such.
@@ -3154,12 +3171,11 @@ describe('Super Productivity completion wiring', () => {
       teardownWarning: 'Teardown script exited with code 1.',
       removalWarning: 'The worktree could not be removed.',
     }));
-    const note =
-      'Changes kept. Teardown script exited with code 1. The worktree could not be removed.';
-    expect(await mergeTask('task-1', { cleanup: true })).toEqual({ note });
+    expect(await mergeTask('task-1', { cleanup: true })).toEqual([]);
     expect(showNotification).toHaveBeenCalledExactlyOnceWith(
-      `Merged “Add forecast” into main · +1 −0. ${note}`,
-      { durationMs: 10_000 },
+      'Merged “Add forecast” into main · +1 −0. Changes kept. ' +
+        'Teardown script exited with code 1. The worktree could not be removed.',
+      { tone: 'error', durationMs: 10_000 },
     );
     expect(fireSpCompletion).toHaveBeenCalledWith('task-1');
   });
@@ -3178,13 +3194,13 @@ describe('Super Productivity completion wiring', () => {
     expect(kills.map(([, args]) => args)).toEqual([{ agentId: 'agent-1' }, { agentId: 'shell-1' }]);
     expect(mockTasks['task-1']).toMatchObject({
       closingStatus: 'error',
-      closingError: 'Error: locked',
+      closingError: 'locked',
     });
   });
 
   it("closes a merged pull request's task only as far as that merge goes", async () => {
     mockTasks['task-1'] = { ...worktreeTask(), name: 'Add forecast', agentIds: ['agent-1'] };
-    answer({}, async () => ({ kept: 'The task stays open: a.js.' }));
+    answer({}, async () => ({ kept: ['It has a.js.'] }));
     await closeTask('task-1', { mergedHead: 'merged' });
     expect(removals()[0]?.[1]).toMatchObject({ mergedHead: 'merged', agentIds: ['agent-1'] });
     // Stopping them is part of the removal, which has to wait until they are gone.
@@ -3194,8 +3210,8 @@ describe('Super Productivity completion wiring', () => {
     expect(disarmSpCompletion).toHaveBeenCalledWith('task-1');
     expect(fireSpCompletion).not.toHaveBeenCalled();
     expect(showNotification).toHaveBeenCalledWith(
-      'Merged “Add forecast”. The task stays open: a.js.',
-      { durationMs: 10_000 },
+      'Merged “Add forecast”. The task stays open. It has a.js.',
+      { tone: 'success', durationMs: 10_000 },
     );
 
     answer({}, async () => ({}));
@@ -3234,7 +3250,28 @@ describe('Super Productivity completion wiring', () => {
     );
     expect(showNotification).toHaveBeenCalledWith(
       'Merged “Add forecast” into main · +10 −2. Changes kept.',
-      { durationMs: 10_000 },
+      { tone: 'error', durationMs: 10_000 },
+    );
+  });
+
+  it('has only the work the user was shown go with the task', async () => {
+    mockTasks['task-1'] = worktreeTask();
+    answer({}, async () => ({}));
+    const shown = { files: ['a.ts'], repositories: ['The repository web has 2 stashes.'] };
+    expect(await mergeTask('task-1', { cleanup: true, shown })).toEqual([]);
+    // Once before the agents are stopped and once after, as they may still be writing.
+    for (const channel of [IPC.MergeTask, IPC.DeleteTask])
+      expect(mockInvoke).toHaveBeenCalledWith(channel, expect.objectContaining({ shown }));
+  });
+
+  it('says all there is to know after a merge in one notice', async () => {
+    mockTasks['task-1'] = { ...worktreeTask(), name: 'Add forecast' };
+    answer({ warning: 'Changes kept.', kept: ['It has a.js.'] });
+    await mergeTask('task-1', { cleanup: true, note: 'Close by hand: #12.' });
+    expect(showNotification).toHaveBeenCalledExactlyOnceWith(
+      'Merged “Add forecast” into main · +1 −0. Close by hand: #12. The task stays open. ' +
+        'It has a.js. Changes kept.',
+      { tone: 'error', durationMs: 10_000 },
     );
   });
 

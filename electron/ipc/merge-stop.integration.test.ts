@@ -153,7 +153,10 @@ describeOnPosix.concurrent('cancelling a merge that has landed', () => {
     hangingHook(repo, hook, { in: repo.root });
     expect(await cancelInHook(repo, merge(repo, squash, true))).toMatchObject({
       merged_head: git(repo.root, 'rev-parse', BRANCH),
-      kept: 'The task stays open: the merge had landed when you cancelled.',
+      kept: [
+        'The merge had landed when you cancelled.',
+        expect.stringMatching(/^The worktree has .*plan\.txt/),
+      ],
     });
     expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
     expect(snapshot(repo).rest).toEqual(before.rest);
@@ -255,8 +258,8 @@ describeOnPosix('undoing that fails', () => {
     failing.on = '--quit';
     expect(await cancelWhileHanging(repo, merge(repo))).toMatchObject({
       warning:
-        `What Git left unfinished in ${repo.root} could not be undone: No space left on device. ` +
-        'The merge had landed when you cancelled.',
+        'The merge had landed when you cancelled. ' +
+        `What Git left unfinished in ${repo.root} could not be undone: No space left on device.`,
     });
     expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
   });
@@ -563,7 +566,7 @@ describeOnPosix('the time limit', () => {
       'A hook that runs afterwards did not finish in time and was stopped.',
     );
     // The edits in its worktree are what keeps the task, not the hook.
-    expect(landed.kept).toContain('plan.txt');
+    expect(landed.kept).toEqual([expect.stringMatching(/^The worktree has .*plan\.txt/)]);
     expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
     expect(snapshot(repo).rest).toEqual(before.rest);
   });

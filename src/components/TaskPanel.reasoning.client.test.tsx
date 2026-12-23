@@ -40,6 +40,7 @@ import {
 import { openThread } from '../store/agent-threads';
 import { setStore as setCoreStore } from '../store/core';
 import { answerVisualizationOffer, offerVisualization } from '../store/visualization-offers';
+import { NEEDS_USER_HOLD_MS } from '../lib/settled-flag';
 import { GIST_LABEL } from '../lib/understanding-tour';
 import type { Task } from '../store/types';
 import type { FinishDialog } from './FinishDialog';
@@ -1427,7 +1428,7 @@ function mountEmptyTask() {
   const container = document.createElement('div');
   document.body.append(container);
   dispose = render(() => <TaskPanel task={task} isActive />, container);
-  return { container, setTask };
+  return { container, task, setTask };
 }
 
 it('gives the focus support column height to changed files until a shell opens, preserving its panels', () => {
@@ -2146,4 +2147,24 @@ it.each([
   const shown = document.querySelector(field);
   expect(shown).not.toBeNull();
   expect(shown?.closest('[hidden]')).toBeNull();
+});
+
+it('marks the column of a task that needs the user, so that it is never dimmed', () => {
+  vi.useFakeTimers();
+  const { container, task } = mountEmptyTask();
+  const column = expectDefined(container.querySelector('.task-column'));
+  const marked = () => column.classList.contains('needs-user');
+  expect(marked()).toBe(false);
+
+  onTestFinished(() => setCoreStore('tasks', { task: undefined }));
+  setCoreStore('tasks', { task: { ...task } });
+  setCoreStore('tasks', 'task', 'needsReview', true);
+  expect(marked()).toBe(true);
+
+  // Calm for a moment only: it would flicker if it dimmed and brightened again.
+  setCoreStore('tasks', 'task', 'needsReview', false);
+  vi.advanceTimersByTime(NEEDS_USER_HOLD_MS - 1);
+  expect(marked()).toBe(true);
+  vi.advanceTimersByTime(1);
+  expect(marked()).toBe(false);
 });

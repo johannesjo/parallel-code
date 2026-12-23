@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { initialWindowBounds, type Rect } from './window-bounds.js';
+import { initialWindowBounds, MIN_WINDOW_SIZE, type Rect } from './window-bounds.js';
 
 const PRIMARY: Rect = { x: 0, y: 0, width: 1920, height: 1080 };
 const RIGHT: Rect = { x: 1920, y: 0, width: 2560, height: 1440 };
@@ -41,6 +41,16 @@ describe('initialWindowBounds', () => {
     expect(initialWindowBounds(state(saved), [PRIMARY]).bounds).toEqual({
       width: 1200,
       height: 800,
+    });
+  });
+
+  // Saved before the window had a minimum size.
+  it('raises a saved size below the minimum, keeping the position', () => {
+    const saved = { x: 200, y: 100, width: 420, height: 300, maximized: false };
+    expect(initialWindowBounds(state(saved), [PRIMARY]).bounds).toEqual({
+      x: 200,
+      y: 100,
+      ...MIN_WINDOW_SIZE,
     });
   });
 

@@ -4,7 +4,7 @@
  * executed.
  */
 import type { ChangeScan } from '../shared/checks.js';
-import { getDiffBaseSha } from './git.js';
+import { getDiffBaseSha, hasOwnChanges } from './git.js';
 import { analyzeDiff, type DiffFileInput } from './change-scan-rules.js';
 import { exec } from './git-exec.js';
 
@@ -16,14 +16,6 @@ const SAFE_DIFF = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '-M']
 async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await exec('git', args, { cwd, maxBuffer: MAX_BUFFER });
   return stdout;
-}
-
-async function isDirty(cwd: string): Promise<boolean> {
-  // A status failure (index.lock while the agent commits) counts as dirty, as in verify.ts.
-  return git(cwd, ['--no-optional-locks', 'status', '--porcelain']).then(
-    (out) => out.trim().length > 0,
-    () => true,
-  );
 }
 
 interface NameStatus {
@@ -54,7 +46,8 @@ export async function scanChange(worktreePath: string, baseBranch?: string): Pro
   const headSha = (await git(worktreePath, ['rev-parse', 'HEAD'])).trim();
   const [baseSha, dirty] = await Promise.all([
     getDiffBaseSha(worktreePath, baseBranch),
-    isDirty(worktreePath),
+    // A status failure (index.lock while the agent commits) counts as dirty, as in verify.ts.
+    hasOwnChanges(worktreePath).catch(() => true),
   ]);
   const nameStatus = await git(worktreePath, [
     ...SAFE_DIFF,

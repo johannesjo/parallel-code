@@ -7,10 +7,12 @@ import { unquoteGitPath } from '../shared/git-quoted-path.js';
 import fs from 'fs';
 import path from 'path';
 import type { Notify } from './notify.js';
+import { filesWithOnlyPreamble, withoutPreamble } from '../mcp/preamble.js';
 import { debug as logDebug, errMessage } from '../log.js';
 import { keepsCommitTimes, taskCommitTimeEnv } from './commit-times.js';
 import {
   exec,
+  failedOutput,
   gitErrorText,
   type GitStep,
   GitStoppedError,
@@ -51,7 +53,7 @@ import {
   invalidateDiffBaseCache,
 } from './git-diff-base.js';
 import { getBranchWorktreePath } from './git-worktree.js';
-import { unmergedWork } from './unmerged-work.js';
+import { type MayGo, unmergedWork } from './unmerged-work.js';
 import { utf8Text } from './utf8-text.js';
 import {
   baseUpstreamDivergence,
@@ -167,13 +169,13 @@ async function requireNoOperation(cwd: string): Promise<void> {
     );
 }
 
-/** Whether `git status --porcelain` lists unresolved conflicts, which git refuses to stash. */
-function hasUnresolvedConflicts(porcelain: string): boolean {
-  return /^(?:DD|AU|UD|UA|DU|AA|UU) /m.test(porcelain);
+/** Whether a checkout has unresolved conflicts, which git refuses to stash. */
+async function hasUnresolvedConflicts(cwd: string): Promise<boolean> {
+  return (await gitNames(cwd, ['ls-files', '-z', '--unmerged'])).length > 0;
 }
 
-function requireNoConflicts(cwd: string, porcelain: string): void {
-  if (hasUnresolvedConflicts(porcelain))
+async function requireNoConflicts(cwd: string): Promise<void> {
+  if (await hasUnresolvedConflicts(cwd))
     throw new Error(`${cwd} has unresolved conflicts. Resolve them first.`);
 }
 
@@ -303,15 +305,11 @@ async function mergeTargetChanges(
   try {
     const mergeRoot = (await getBranchWorktreePath(projectRoot, mainBranch))?.path ?? projectRoot;
     const { stdout: head } = await exec('git', ['rev-parse', 'HEAD'], { cwd: worktreePath });
-    const { files, overlap, porcelain } = await uncommittedOverlap(
-      mergeRoot,
-      mainBranch,
-      head.trim(),
-    );
+    const { files, overlap } = await uncommittedOverlap(mergeRoot, mainBranch, head.trim());
     const target = { path: mergeRoot, files, overlap };
     if (await operationInProgress(mergeRoot)) return { ...target, blocked: 'operation' };
     if (!files.length) return undefined;
-    if (hasUnresolvedConflicts(porcelain)) return { ...target, blocked: 'conflicts' };
+    if (await hasUnresolvedConflicts(mergeRoot)) return { ...target, blocked: 'conflicts' };
     return sandboxedWorktreeOf(mergeRoot) ? { ...target, blocked: 'docker' } : target;
   } catch (err) {
     // The merge checks again; a missing notice must not hide the rest of the status.
@@ -397,7 +395,11 @@ async function checkBaseStatus(worktreePath: string, baseBranch?: string): Promi
   }
 
   const uncommitted = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch)
-    .then((changes) => changes.overlap)
+    .then(async ({ overlap }) => {
+      // Out of the way for the update; see `bringInBase`.
+      const rules = await filesWithOnlyPreamble(worktreePath);
+      return overlap.filter((file) => !rules.has(file));
+    })
     .catch(() => []);
   return {
     main_ahead_count: mainAheadCount,
@@ -488,7 +490,7 @@ async function requireMergeable(
 ): Promise<{ files: string[]; porcelain: string }> {
   const local = await uncommittedOverlap(root, mainBranch, branchName);
   await requireNoOperation(root);
-  requireNoConflicts(root, local.porcelain);
+  await requireNoConflicts(root);
   if (local.files.length && !allowDirtyTarget)
     throw new Error(
       `${root} has uncommitted changes: ${fileList(local.files)}. ` +
@@ -512,13 +514,15 @@ export function mergeTask(
   branchName: string,
   squash: boolean,
   message: string | null,
-  /** The task's worktree and branch are to go next: `kept` then says what that would lose. */
+  /** The task's worktree and branch are to go next: `kept` then says what that would lose
+   *  beyond what `mayGo` allows. */
   cleanup: boolean,
   baseBranch?: string,
   worktreePath?: string,
   mergeWorktreePath?: string,
   /** Merge into a checkout with uncommitted changes by setting them aside. */
   allowDirtyTarget = false,
+  mayGo: MayGo = {},
 ): Promise<MergeResult> {
   // For imported/external worktrees, the caller passes the real path; for
   // managed ones we fall back to the conventional .worktrees/<branch> layout.
@@ -572,20 +576,17 @@ export function mergeTask(
       return landed.mergedHead;
     });
 
-    let kept = cleanup
-      ? await unmergedWork({ projectRoot, branchName, worktreePath: taskWorktree, mergedHead })
-      : undefined;
+    const task = { projectRoot, branchName, worktreePath: taskWorktree, mergedHead };
+    const kept = cleanup ? await unmergedWork({ ...task, ...mayGo }) : [];
     // Asked last: the task may go once this has answered.
-    if (signal.aborted) {
-      if (cleanup) kept = 'The task stays open: the merge had landed when you cancelled.';
-      else notes.push('The merge had landed when you cancelled.');
-    }
+    if (signal.aborted)
+      (cleanup ? kept : notes).unshift('The merge had landed when you cancelled.');
     return {
       main_branch: mainBranch,
       lines_added: linesAdded,
       lines_removed: linesRemoved,
       merged_head: mergedHead,
-      ...(kept && { kept }),
+      ...(kept.length > 0 && { kept }),
       ...(notes.length > 0 && { warning: notes.join(' ') }),
     };
   });
@@ -707,7 +708,8 @@ async function landSquashed(landing: Landing, message: string | null): Promise<L
     const stopped = stoppedLate(e);
     // Git makes no commit without a change.
     const nothingNew = !stopped && merge.progress && (await wasInAlready(merge.progress, step));
-    if (!landed && !nothingNew) throw mergeFailure('Commit', [], e);
+    if (!landed && !nothingNew)
+      throw failureOf(e, `Commit failed: ${failedOutput(e) || gitErrorText(e)}`);
     return { mergedHead, stopped };
   }
   return { mergedHead };
@@ -732,7 +734,7 @@ async function landCommits(landing: Landing): Promise<Landed> {
   let rebased =
     fs.existsSync(taskWorktree) &&
     !(await hasMergeCommits(taskWorktree, base)) &&
-    (await conflictedFiles(taskWorktree)).length === 0 &&
+    !(await hasUnresolvedConflicts(taskWorktree)) &&
     !(sandboxedWorktreeOf(taskWorktree) && (await hasTrackedChanges(taskWorktree)));
   if (rebased) {
     const failed = await bringInBase(merge, taskWorktree, 'rebase', step, notes);
@@ -755,12 +757,19 @@ async function landCommits(landing: Landing): Promise<Landed> {
   return { mergedHead };
 }
 
+/** `e` in other words. That git was stopped still shows. */
+function failureOf(e: unknown, message: string): Error {
+  return e instanceof GitStoppedError ? new GitStoppedError(e.reason, message) : new Error(message);
+}
+
 /** `sources` names the base commits behind the conflicts; see `conflictSourcesNote`. */
 function mergeFailure(operation: string, conflicts: string[], e: unknown, sources = ''): Error {
-  const message = conflicts.length
-    ? `${operation} stopped on conflicts in ${fileList(conflicts)}; nothing was merged.${sources}`
-    : `${operation} failed: ${gitErrorText(e)}`;
-  return e instanceof GitStoppedError ? new GitStoppedError(e.reason, message) : new Error(message);
+  return failureOf(
+    e,
+    conflicts.length
+      ? `${operation} stopped on conflicts in ${fileList(conflicts)}; nothing was merged.${sources}`
+      : `${operation} failed: ${gitErrorText(e)}`,
+  );
 }
 
 export function pushTask(
@@ -906,12 +915,24 @@ async function bringInBase(
   step: GitStep,
   notes: string[],
 ): Promise<{ conflicts: string[]; error: unknown } | null> {
+  // Git would refuse either, and undoing that would end or drop what is theirs.
+  await requireNoOperation(worktreePath);
+  await requireNoConflicts(worktreePath);
+  return withoutPreamble(worktreePath, () =>
+    bringBaseIn(merge, worktreePath, operation, step, notes),
+  );
+}
+
+async function bringBaseIn(
+  merge: UnfinishedMerge,
+  worktreePath: string,
+  operation: 'rebase' | 'merge',
+  step: GitStep,
+  notes: string[],
+): Promise<{ conflicts: string[]; error: unknown } | null> {
   const mainBranch = merge.base;
   const sandboxed = sandboxedWorktreeOf(worktreePath) !== null;
-  await requireNoOperation(worktreePath);
   const { overlap, porcelain } = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch);
-  // Git would refuse, and undoing that would drop them.
-  requireNoConflicts(worktreePath, porcelain);
   // Otherwise the autostash would come back with conflict markers in them.
   if (overlap.length)
     throw new Error(

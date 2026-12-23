@@ -1,5 +1,5 @@
 import { Show, createEffect, createSignal, createUniqueId, on } from 'solid-js';
-import { uncommittedLabel } from '../lib/claude-cloud';
+import { uncommittedLabel } from '../../electron/shared/uncommitted-work';
 import { errMessage } from '../lib/log';
 import {
   type CloudHandoffFacts,
@@ -135,6 +135,8 @@ export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
       title="Continue in cloud"
       titleIcon={<ClaudeIcon size={16} />}
       width="520px"
+      // Closing during the push means the session never starts.
+      closeOnBackdrop={!promptEdited() && !busy()}
       confirmLabel="Start cloud session"
       confirmLoading={busy()}
       confirmDisabled={!prompt().trim() || busy() || !facts()}

@@ -201,9 +201,7 @@ function IssueBrowser(props: {
       })
       .catch((err: unknown) => {
         if (disposed || id !== requestId) return;
-        setError(
-          errMessage(err).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''),
-        );
+        setError(errMessage(err));
         setLoading(false);
       });
   });

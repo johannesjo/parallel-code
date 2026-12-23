@@ -13,7 +13,7 @@ import {
   waitForWorktreeScripts,
 } from './worktree-scripts.js';
 import type { CreatePrTaskResult, DeleteTaskResult } from './shared-types.js';
-import { unmergedCommits, unmergedWork } from './unmerged-work.js';
+import { type MayGo, unmergedCommits, unmergedWork } from './unmerged-work.js';
 import { renderBranchName } from '../shared/branch-name.js';
 
 // Patterns without {id} repeat, e.g. two same-named tasks on one day.
@@ -120,7 +120,7 @@ export async function createPrTask(
   };
 }
 
-interface DeleteTaskOpts {
+interface DeleteTaskOpts extends MayGo {
   taskId?: string;
   agentIds: string[];
   branchName: string;
@@ -134,8 +134,8 @@ interface DeleteTaskOpts {
   /** The project's environment variables, for the teardown script. */
   teardownEnv?: Record<string, string>;
   /**
-   * The commit a merge took from the branch. Deletes only what that merge has:
-   * with more in the worktree or on the branch, both stay (`kept`).
+   * The commit a merge took from the branch. Deletes only what that merge has or
+   * what may go: with more in the worktree or on the branch, both stay (`kept`).
    */
   mergedHead?: string;
 }
@@ -201,15 +201,16 @@ async function deleteMergedTask(
   mergedHead: string,
 ): Promise<DeleteTaskResult> {
   const { taskId, projectRoot, branchName, deleteBranch, teardownScript } = opts;
-  const task = { projectRoot, branchName, worktreePath, mergedHead };
+  const { shown, nestedChanges } = opts;
+  const task = { projectRoot, branchName, worktreePath, mergedHead, shown, nestedChanges };
   await stopAgents(opts.agentIds);
   // Judged before the teardown script: what that leaves behind is nobody's work.
-  const kept = teardownScript && (await unmergedWork(task));
-  if (kept) return { kept };
+  const kept = teardownScript ? await unmergedWork(task) : [];
+  if (kept.length > 0) return { kept };
   const teardownWarning = await runTeardown(opts, worktreePath);
   const remove = async (): Promise<DeleteTaskResult> => {
     const left = await (teardownScript ? unmergedCommits(task) : unmergedWork(task));
-    if (left) return { kept: left, ...(teardownWarning && { teardownWarning }) };
+    if (left.length > 0) return { kept: left, ...(teardownWarning && { teardownWarning }) };
     if (taskId) stopPlanWatcher(taskId);
     // The merge has landed, so a failed removal is a warning.
     const removalWarning = await removeWorktree(

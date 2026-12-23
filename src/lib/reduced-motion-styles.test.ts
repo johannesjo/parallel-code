@@ -42,6 +42,7 @@ describe('main stylesheet reduced-motion styles', () => {
     expectRule(
       block,
       [
+        '.app-tooltip',
         '.dialog-overlay',
         '.dialog-overlay > form',
         '.dialog-overlay > .dialog-content',

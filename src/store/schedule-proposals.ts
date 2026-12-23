@@ -18,7 +18,7 @@ import {
 } from '../lib/schedules';
 import { store } from './core';
 import { showNotification } from './notification';
-import { openProjectChat, projectChatOnScreen } from './project-chat';
+import { openProjectChatAction, projectChatOnScreen } from './project-chat';
 import {
   projectSchedules,
   removeSchedule,
@@ -84,7 +84,7 @@ export function proposeSchedule(
   const schedule = saveProposedSchedule(projectId, { name, preset, prompt, target, agentId }, now);
   if (!projectChatOnScreen(projectId))
     showNotification(`Project chat proposes the schedule “${name}”`, {
-      action: { label: 'Open Project chat', run: () => openProjectChat(projectId) },
+      action: openProjectChatAction(projectId),
     });
   return { scheduleId: schedule.id, status: 'awaiting_approval' };
 }

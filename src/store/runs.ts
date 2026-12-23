@@ -1,5 +1,5 @@
 import { createStore } from 'solid-js/store';
-import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
+import { showNotification } from './notification';
 import { setupExitLabel } from './worktree-setup';
 
 /**
@@ -90,7 +90,7 @@ export function noteRunShellExit(
   if (state === 'failed') {
     showNotification(
       `“${run.name}” stopped unexpectedly in “${taskName}” (${setupExitLabel(exitCode, signal)}). Its terminal has the output.`,
-      { durationMs: NOTIFICATION_ERROR_MS },
+      { tone: 'error' },
     );
   }
 }

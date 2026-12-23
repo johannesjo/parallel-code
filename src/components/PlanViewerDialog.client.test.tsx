@@ -28,7 +28,47 @@ function selectText(text: Text): void {
   selection?.addRange(range);
 }
 
+function clickBeside(): void {
+  const overlay = document.querySelector('.dialog-overlay');
+  for (const type of ['mousedown', 'mouseup', 'click'])
+    overlay?.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+}
+
 describe('PlanViewerDialog inline review flow', () => {
+  it('stays open on a click beside it while it holds comments', async () => {
+    vi.spyOn(Range.prototype, 'getClientRects').mockReturnValue([] as unknown as DOMRectList);
+    const onClose = vi.fn();
+    const host = document.createElement('div');
+    document.body.append(host);
+    disposers.push(
+      render(
+        () => (
+          <PlanViewerDialog
+            open
+            onClose={onClose}
+            planContent={'# Plan\n\nFirst paragraph.'}
+            planFileName="plan.md"
+          />
+        ),
+        host,
+      ),
+    );
+    const paragraph = await waitForElement<HTMLParagraphElement>('.plan-markdown p');
+    selectText(paragraph.firstChild as Text);
+    paragraph.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    const input = await waitForElement<HTMLInputElement>('[data-plan-review-flow-slot] input');
+    input.value = 'Keep this behavior.';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    clickBeside();
+    expect(onClose).not.toHaveBeenCalled();
+
+    document.querySelector<HTMLElement>('[data-annotation-id] button[title="Dismiss"]')?.click();
+    clickBeside();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('keeps the inline slot connected when a selection becomes a comment', async () => {
     const rangeRects = vi
       .spyOn(Range.prototype, 'getClientRects')

@@ -65,8 +65,8 @@ describe('appFactValues', () => {
         type: 'status',
         rows: [
           { state: 'fail', text: 'Conflicts with main in 2 files', value: 'src/q.ts' },
-          { state: 'unknown', text: 'Behind main by 4 commits' },
-          { state: 'unknown', text: 'Uncommitted changes' },
+          { state: 'info', text: 'Behind main by 4 commits' },
+          { state: 'info', text: 'Uncommitted changes' },
         ],
       },
     });
@@ -195,8 +195,8 @@ describe('the remote-branch card', () => {
   });
 
   it('says when the branch was never pushed or origin is at another commit', () => {
-    expect(rows('unpushed')).toEqual([{ state: 'unknown', text: 'Not on origin yet' }]);
-    expect(rows('differs')).toEqual([{ state: 'unknown', text: 'Origin is at another commit' }]);
+    expect(rows('unpushed')).toEqual([{ state: 'info', text: 'Not on origin yet' }]);
+    expect(rows('differs')).toEqual([{ state: 'info', text: 'Origin is at another commit' }]);
   });
 
   it('counts the commits not pushed and the ones only origin has', () => {
@@ -207,18 +207,18 @@ describe('the remote-branch card', () => {
       const status = appFactValues('remote-branch', { ...base, facts })?.values.status;
       return status?.type === 'status' ? status.rows : undefined;
     };
-    expect(differing(2, 0)).toEqual([{ state: 'unknown', text: '2 commits not pushed' }]);
-    expect(differing(0, 1)).toEqual([{ state: 'unknown', text: 'Behind origin by 1 commit' }]);
+    expect(differing(2, 0)).toEqual([{ state: 'info', text: '2 commits not pushed' }]);
+    expect(differing(0, 1)).toEqual([{ state: 'info', text: 'Behind origin by 1 commit' }]);
     expect(differing(1, 3)).toEqual([
-      { state: 'unknown', text: '1 commit not pushed' },
-      { state: 'unknown', text: '3 commits only on origin' },
+      { state: 'info', text: '1 commit not pushed' },
+      { state: 'info', text: '3 commits only on origin' },
     ]);
   });
 
   it('adds uncommitted changes, which no push would carry', () => {
     expect(rows('pushed', true)).toEqual([
       { state: 'ok', text: 'Origin has the latest commit' },
-      { state: 'unknown', text: 'Uncommitted changes' },
+      { state: 'info', text: 'Uncommitted changes' },
     ]);
   });
 
@@ -228,7 +228,7 @@ describe('the remote-branch card', () => {
     const status = appFactValues('remote-branch', { ...base, facts, now })?.values.status;
     expect(status?.type === 'status' && status.rows).toEqual([
       { state: 'ok', text: 'Origin has the latest commit' },
-      { state: 'unknown', text: 'Last fetch or push', value: '3d ago' },
+      { state: 'info', text: 'Last fetch or push', value: '3d ago' },
     ]);
   });
 

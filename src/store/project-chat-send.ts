@@ -52,8 +52,6 @@ export type NewProjectChatItem = DistributiveOmit<ProjectChatOutboxItem, 'id' | 
 /** How long a project waits after a failed send before trying again. */
 export const PROJECT_CHAT_RETRY_MS = 10_000;
 const FLUSH_INTERVAL_MS = 1_000;
-/** What Electron puts before the main process's own words. */
-const REMOTE_ERROR_PREFIX = /^Error invoking remote method '[^']+': (?:Error: )?/;
 
 /** One value per project, which the interface can follow. */
 function perProject<T>() {
@@ -422,7 +420,7 @@ function deliver(
         if (status && status !== 'ready') return;
         failures.set(projectId, {
           retryAt: Date.now() + PROJECT_CHAT_RETRY_MS,
-          ...(own.length && { reason: errMessage(err).replace(REMOTE_ERROR_PREFIX, '') }),
+          ...(own.length && { reason: errMessage(err) }),
         });
       }),
   );

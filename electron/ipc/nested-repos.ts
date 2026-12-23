@@ -69,7 +69,8 @@ async function describeNestedRepo(worktreePath: string, name: string): Promise<N
     const { stdout: branch } = await exec('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
       cwd: path.join(worktreePath, name),
     });
-    return { name, branch: branch.trim() };
+    const linked = (await fs.promises.lstat(path.join(worktreePath, name))).isSymbolicLink();
+    return { name, branch: branch.trim(), ...(linked && { linked }) };
   } catch (err) {
     console.warn(`Skipping nested repository '${name}' in ${worktreePath}:`, err);
     return null;

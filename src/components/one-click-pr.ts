@@ -5,6 +5,7 @@
  */
 import { createSignal } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
+import { GH_LOGGED_OUT_MESSAGE, saysGhLoggedOut } from '../../electron/shared/gh-login';
 import type { PrDraft } from '../../electron/shared/pr-draft';
 import type { BranchPrDetectionResult, CommitInfo, MergeStatus } from '../ipc/types';
 import { Channel, invoke } from '../lib/ipc';
@@ -12,7 +13,8 @@ import { parseGitHubUrl } from '../lib/github-url';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { store } from '../store/core';
 import { createPullRequestForTask, linkPullRequestToTask } from '../store/github';
-import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { logInToGitHub } from '../store/github-login';
+import { showNotification } from '../store/notification';
 import { agentPrDraft, readPrTemplate, startPrDraft, takeAgentPrDraft } from '../store/pr-draft';
 import { getProjectPath, pushTask } from '../store/store';
 import type { Task } from '../store/types';
@@ -36,7 +38,7 @@ function setStep(taskId: string, step: OneClickPrStep | null): void {
 
 const UNAVAILABLE = {
   missing: 'GitHub CLI (gh) was not found. Install it to create pull requests from here.',
-  auth: 'GitHub CLI is not logged in. Run "gh auth login" in a terminal, then try again.',
+  auth: GH_LOGGED_OUT_MESSAGE,
 } as const;
 
 /**
@@ -51,8 +53,12 @@ export async function createPrInOneClick(taskId: string): Promise<void> {
   try {
     await run(task);
   } catch (err) {
-    showNotification(`Could not create the pull request: ${errMessage(err)}`, {
-      durationMs: NOTIFICATION_ERROR_MS,
+    const reason = errMessage(err);
+    showNotification(`Could not create the pull request: ${reason}`, {
+      tone: 'error',
+      action: saysGhLoggedOut(reason)
+        ? { label: 'Log in', run: () => logInToGitHub(taskId) }
+        : undefined,
     });
   } finally {
     setStep(taskId, null);

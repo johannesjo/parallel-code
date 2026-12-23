@@ -1,10 +1,27 @@
 import { taskProjectFilter } from '../store/task-project-filter';
 import { TaskProjectFilter } from './TaskProjectFilter';
 import { createProjectFilterTransition } from '../lib/projectFilterTransition';
-import { createSignal, createEffect, createMemo, onMount, onCleanup, For, Show } from 'solid-js';
+import {
+  createSignal,
+  createEffect,
+  createMemo,
+  onMount,
+  onCleanup,
+  untrack,
+  For,
+  Show,
+} from 'solid-js';
 import type { JSX } from 'solid-js';
-import { BotIcon, ChevronDownAltIcon, ClockIcon, FolderIcon, PlusLargeIcon } from './icons';
+import {
+  BotIcon,
+  ChevronDownAltIcon,
+  ClockIcon,
+  FolderIcon,
+  KebabIcon,
+  PlusLargeIcon,
+} from './icons';
 import { createTaskContextMenu } from './task-context-menu';
+import { topDialog } from '../lib/dialog-stack';
 import { errMessage } from '../lib/log';
 import {
   store,
@@ -19,6 +36,9 @@ import {
   unregisterFocusFn,
   focusSidebar,
   unfocusSidebar,
+  leaveSidebar,
+  clearSidebarRow,
+  navigateRow,
   setTaskFocusedPanel,
   getTaskFocusedPanel,
   getPanelUserSize,
@@ -34,6 +54,7 @@ import type { Project } from '../store/types';
 import type { TaskAttentionState } from '../store/store';
 import {
   computeSidebarDraggableTaskOrder,
+  computeSidebarTaskOrder,
   computeGroupedTasks,
   getCoordinatorChildren,
 } from '../store/sidebar-order';
@@ -65,6 +86,7 @@ import { getCiGlyphState } from '../store/pr-checks-state';
 import { taskLeadWatchId } from '../store/task-prs';
 
 const DRAG_THRESHOLD = 5;
+const TYPING_PAUSE_MS = 1000;
 const SIDEBAR_DEFAULT_WIDTH = 240;
 const SIDEBAR_MIN_WIDTH = 160;
 const SIDEBAR_MAX_WIDTH = 480;
@@ -77,6 +99,9 @@ const PROJECTS_LIST_DEFAULT_MAX_HEIGHT = '40vh';
 const PROJECTS_LIST_DENSE_MAX_HEIGHT = 'min(24vh, 180px)';
 const DENSE_SIDEBAR_LIST_THRESHOLD = 4;
 
+const taskRowId = (taskId: string) => `sidebar-task-${taskId}`;
+const projectRowId = (projectId: string) => `sidebar-project-${projectId}`;
+
 function getAttentionColor(attention: TaskAttentionState): string | null {
   if (attention === 'needs_input') return theme.warning;
   if (attention === 'error') return theme.error;
@@ -87,6 +112,7 @@ function getAttentionColor(attention: TaskAttentionState): string | null {
 interface OffscreenAttentionInfo {
   attention: TaskAttentionState;
   color: string;
+  arrow: string;
   label: string | null;
 }
 
@@ -109,11 +135,11 @@ function getOffscreenAttentionInfo(taskId: string): OffscreenAttentionInfo | nul
   }
   const color = getAttentionColor(attention) ?? theme.accent;
   const side = visibility === 'offscreen-left' ? 'left' : 'right';
-  const prefix = visibility === 'offscreen-left' ? '←' : '→';
+  const arrow = visibility === 'offscreen-left' ? '←' : '→';
   let label: string | null = null;
-  if (attention === 'needs_input') label = `${prefix} input (${side})`;
-  if (attention === 'error') label = `${prefix} error (${side})`;
-  return { attention, color, label };
+  if (attention === 'needs_input') label = `Needs input, off-screen to the ${side}`;
+  if (attention === 'error') label = `Error, off-screen to the ${side}`;
+  return { attention, color, arrow, label };
 }
 
 function createOffscreenAttentionState(taskId: () => string) {
@@ -122,6 +148,7 @@ function createOffscreenAttentionState(taskId: () => string) {
     hasAttention: () => info() !== null,
     attention: () => info()?.attention,
     color: () => info()?.color ?? theme.accent,
+    arrow: () => info()?.arrow,
     label: () => info()?.label ?? null,
   };
 }
@@ -292,8 +319,6 @@ export function TaskRowShell(props: {
   taskId: string;
   class: string;
   taskIndex?: number;
-  sidebarTaskId?: string;
-  role?: JSX.HTMLAttributes<HTMLDivElement>['role'];
   tabIndex?: number;
   title?: string;
   onClick: () => void;
@@ -320,8 +345,9 @@ export function TaskRowShell(props: {
 
   return (
     <div
+      id={taskRowId(props.taskId)}
       class={className()}
-      role={props.role}
+      role="button"
       tabIndex={props.tabIndex}
       aria-current={store.activeTaskId === props.taskId ? 'true' : undefined}
       data-attention={getTaskAttentionState(props.taskId)}
@@ -330,7 +356,6 @@ export function TaskRowShell(props: {
         store.sidebarFocused && store.sidebarFocusedTaskId === props.taskId ? 'true' : undefined
       }
       data-task-index={props.taskIndex}
-      data-sidebar-task-id={props.sidebarTaskId}
       title={props.title}
       onClick={() => props.onClick()}
       onKeyDown={(event) => props.onKeyDown?.(event)}
@@ -453,7 +478,12 @@ export function Sidebar() {
     }
 
     registerFocusFn('sidebar', () => taskListRef?.focus());
-    onCleanup(() => unregisterFocusFn('sidebar'));
+    document.addEventListener('focusin', followKeyboard);
+    onCleanup(() => {
+      unregisterFocusFn('sidebar');
+      document.removeEventListener('focusin', followKeyboard);
+      leaveSidebar(sidebarRef);
+    });
   });
 
   createEffect(() => {
@@ -461,6 +491,43 @@ export function Sidebar() {
       taskListRef?.focus();
     }
   });
+
+  /** Element id of the row with the ring. The DOM focus itself stays on the list. */
+  const focusedRowId = () => {
+    if (!store.sidebarFocused) return undefined;
+    if (store.sidebarFocusedProjectId) return projectRowId(store.sidebarFocusedProjectId);
+    return store.sidebarFocusedTaskId ? taskRowId(store.sidebarFocusedTaskId) : undefined;
+  };
+
+  let lastTypedAt = -Infinity;
+
+  /** A click leaves the keyboard on the list, so text meant for the task can end up here.
+   *  A space in it must not open the task: the rest would answer what the agent asks. */
+  function isTypedText(e: KeyboardEvent): boolean {
+    if (e.key.length !== 1) return false;
+    const typed = e.key !== ' ' || e.timeStamp - lastTypedAt < TYPING_PAUSE_MS;
+    if (typed) lastTypedAt = e.timeStamp;
+    return typed;
+  }
+
+  /** Keeps the ring where the keyboard is, however it got there: the pane shortcuts
+   *  mark a row in the store, while Tab and clicks only move the DOM focus. */
+  function followKeyboard(e: FocusEvent): void {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    // focus() also runs inside effects, which must not depend on what is read here.
+    untrack(() => {
+      if (target === taskListRef) {
+        // A press on the list's empty space gives it focus too, but marks no row.
+        if (!focusedRowId() && target.matches(':focus-visible')) focusSidebar();
+        return;
+      }
+      // A menu or dialog hands the keyboard back when it closes.
+      if (!store.sidebarFocused || target.closest('[role="menu"], [role="dialog"]')) return;
+      if (sidebarRef.contains(target)) clearSidebarRow();
+      else unfocusSidebar();
+    });
+  }
 
   // Scroll the active task into view when it changes
   createEffect(() => {
@@ -476,26 +543,21 @@ export function Sidebar() {
 
   createEffect(() => {
     const focusedId = store.sidebarFocusedTaskId;
-    if (!focusedId || !taskListRef) return;
-    const idx = taskIndexById().get(focusedId);
-    const el =
-      idx !== undefined
-        ? taskListRef.querySelector<HTMLElement>(`[data-task-index="${CSS.escape(String(idx))}"]`)
-        : taskListRef.querySelector<HTMLElement>(
-            `[data-sidebar-task-id="${CSS.escape(focusedId)}"]`,
-          );
-    if (!el) return;
-    el.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    // Read so that a row which moves is followed.
+    taskIndexById();
+    if (!focusedId) return;
+    document
+      .getElementById(taskRowId(focusedId))
+      ?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
   });
 
   createEffect(() => {
     const projectId = store.sidebarFocusedProjectId;
     if (!projectId) return;
     requestAnimationFrame(() => {
-      const el = document.querySelector<HTMLElement>(
-        `[data-project-id="${CSS.escape(projectId)}"]`,
-      );
-      el?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      document
+        .getElementById(projectRowId(projectId))
+        ?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
     });
   });
 
@@ -507,7 +569,7 @@ export function Sidebar() {
 
   /** Opens at the pointer, or below the row when the keyboard opened it. */
   function openProjectMenu(project: Project, event?: MouseEvent): void {
-    const row = document.querySelector(`.project-row[data-project-id="${project.id}"]`);
+    const row = document.getElementById(projectRowId(project.id));
     setProjectMenu({ project, at: menuPointFor(event, row) });
   }
 
@@ -531,7 +593,7 @@ export function Sidebar() {
       }
     } catch (err) {
       console.error('Failed to scan importable worktrees:', err);
-      showNotification(`Couldn't scan existing worktrees: ${errMessage(err)}`);
+      showNotification(`Couldn't scan existing worktrees: ${errMessage(err)}`, { tone: 'error' });
     }
   }
 
@@ -633,10 +695,12 @@ export function Sidebar() {
             'flex-direction': 'column',
             gap: '6px',
             flex: '0 1 auto',
-            'min-height': '0',
+            // Gives way first in a low window, but not below its first two rows.
+            'min-height': 'calc-size(min-content, min(size, 80px))',
           }}
         >
           <div
+            class="sidebar-projects-header"
             style={{
               display: 'flex',
               'align-items': 'center',
@@ -713,67 +777,77 @@ export function Sidebar() {
                 <For each={codeProjects()}>
                   {(project) => (
                     <div
-                      role="button"
-                      tabIndex={0}
-                      class="project-row"
-                      data-project-id={project.id}
-                      aria-haspopup={isProjectMissing(project.id) ? 'menu' : undefined}
-                      onClick={(e) => openProjectRow(project, e)}
+                      class="project-row-item"
                       onContextMenu={(e) => {
                         e.preventDefault();
                         openProjectMenu(project, e);
                       }}
-                      onKeyDown={(e) => {
-                        if (e.key !== 'Enter') return;
-                        // The task list's Enter handler would open it again for the focused id.
-                        e.stopPropagation();
-                        openProjectRow(project);
-                      }}
-                      title={
-                        isProjectMissing(project.id)
-                          ? `Folder not found: ${abbreviateHomePath(project.path)}`
-                          : abbreviateHomePath(project.path)
-                      }
-                      style={{
-                        display: 'flex',
-                        'align-items': 'center',
-                        gap: '8px',
-                        padding: '3px 4px',
-                        'border-radius': 'var(--radius-sm)',
-                        'font-size': sf(12),
-                        cursor: 'pointer',
-                        border:
-                          store.sidebarFocused && store.sidebarFocusedProjectId === project.id
-                            ? `1.5px solid var(--border-focus)`
-                            : '1.5px solid transparent',
-                        'flex-shrink': '0',
-                      }}
                     >
-                      <ProjectSwatch color={project.color} icon={project.icon} size={8} />
-                      <span
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        id={projectRowId(project.id)}
+                        class="project-row"
+                        aria-haspopup={isProjectMissing(project.id) ? 'menu' : undefined}
+                        onClick={(e) => openProjectRow(project, e)}
+                        onKeyDown={(e) => {
+                          if (e.key !== 'Enter' && e.key !== ' ') return;
+                          e.preventDefault();
+                          openProjectRow(project);
+                        }}
+                        title={
+                          isProjectMissing(project.id)
+                            ? `Folder not found: ${abbreviateHomePath(project.path)}`
+                            : abbreviateHomePath(project.path)
+                        }
                         style={{
-                          flex: '1',
-                          'min-width': '0',
-                          color: theme.fg,
-                          'font-weight': '500',
-                          'white-space': 'nowrap',
-                          overflow: 'hidden',
-                          'text-overflow': 'ellipsis',
+                          display: 'flex',
+                          'align-items': 'center',
+                          gap: '8px',
+                          padding: '3px 4px',
+                          'border-radius': 'var(--radius-sm)',
+                          'font-size': sf(12),
+                          cursor: 'pointer',
+                          border:
+                            store.sidebarFocused && store.sidebarFocusedProjectId === project.id
+                              ? `1.5px solid var(--border-focus)`
+                              : '1.5px solid transparent',
                         }}
                       >
-                        {project.name}
-                      </span>
-                      <Show when={isProjectMissing(project.id)}>
+                        <ProjectSwatch color={project.color} icon={project.icon} size={8} />
                         <span
                           style={{
-                            color: theme.warning,
-                            'font-size': sf(11),
-                            'flex-shrink': '0',
+                            flex: '1',
+                            'min-width': '0',
+                            color: theme.fg,
+                            'font-weight': '500',
+                            'white-space': 'nowrap',
+                            overflow: 'hidden',
+                            'text-overflow': 'ellipsis',
                           }}
                         >
-                          Folder not found
+                          {project.name}
                         </span>
-                      </Show>
+                        <Show when={isProjectMissing(project.id)}>
+                          <span
+                            style={{
+                              color: theme.warning,
+                              'font-size': sf(11),
+                              'flex-shrink': '0',
+                            }}
+                          >
+                            Folder not found
+                          </span>
+                        </Show>
+                      </div>
+                      {/* Beside the row, not inside it: a button cannot hold another one. */}
+                      <IconButton
+                        icon={<KebabIcon size={14} />}
+                        onClick={(e) => openProjectMenu(project, e)}
+                        title={`${project.name} · Project actions`}
+                        size="sm"
+                        menuOpen={projectMenu()?.project.id === project.id}
+                      />
                     </div>
                   )}
                 </For>
@@ -788,7 +862,10 @@ export function Sidebar() {
           </div>
         </div>
 
-        <div class="sidebar-divider" style={{ height: '1px', background: theme.border }} />
+        <div
+          class="sidebar-divider"
+          style={{ height: '1px', 'flex-shrink': '0', background: theme.border }}
+        />
 
         {/* New task / Add project button */}
         <Show
@@ -850,10 +927,41 @@ export function Sidebar() {
         {/* Tasks grouped by project */}
         <div
           ref={taskListRef}
-          tabIndex={0}
+          role="group"
+          aria-label="Tasks"
+          aria-activedescendant={focusedRowId()}
+          // Without a row there is nothing to put the ring on.
+          tabIndex={computeSidebarTaskOrder().length > 0 ? 0 : -1}
+          onFocusOut={(e) => {
+            // Solid also calls this for a dialog that a row opened.
+            if (e.target !== e.currentTarget || e.relatedTarget) return;
+            // A press beside every control, or a question about the row, which keeps its ring:
+            // the dialog is only opening now. A window losing focus keeps its active element.
+            queueMicrotask(() => {
+              if (document.activeElement === document.body && !topDialog()) clearSidebarRow();
+            });
+          }}
+          onContextMenu={(e) => {
+            // The menu key asks the list, which has the keyboard; the row with the ring answers.
+            // A press beside the rows comes here too, but with a mouse button.
+            if (e.target !== e.currentTarget || e.button >= 0) return;
+            const row = document.getElementById(focusedRowId() ?? '');
+            if (!row) return;
+            e.preventDefault();
+            const { left: clientX, bottom: clientY } = row.getBoundingClientRect();
+            const init = { bubbles: true, cancelable: true, clientX, clientY };
+            row.dispatchEvent(new MouseEvent('contextmenu', init));
+          }}
           onKeyDown={(e) => {
-            if (!store.sidebarFocused) return;
-            if (e.key === 'Enter') {
+            // Buttons in the list keep their keys, the pane shortcuts add a modifier.
+            if (e.target !== e.currentTarget) return;
+            if (e.altKey || e.ctrlKey || e.metaKey) return;
+            if (isTypedText(e) || e.shiftKey) return;
+            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+              e.preventDefault();
+              if (store.sidebarFocused) navigateRow(e.key === 'ArrowUp' ? 'up' : 'down');
+              else focusSidebar();
+            } else if (store.sidebarFocused && (e.key === 'Enter' || e.key === ' ')) {
               e.preventDefault();
               const focusedProjectId = store.sidebarFocusedProjectId;
               if (focusedProjectId) {
@@ -1157,10 +1265,8 @@ function CollapsedTaskEntry(props: { taskId: string; indented?: boolean; coordin
         <>
           <TaskRowShell
             taskId={props.taskId}
-            class={`task-item${isCoordinator() ? ' task-item-coordinator' : ''} task-item-appearing`}
-            role="button"
+            class={`task-item task-item-minimized${isCoordinator() ? ' task-item-coordinator' : ''} task-item-appearing`}
             tabIndex={0}
-            sidebarTaskId={props.taskId}
             onClick={() => {
               if (props.coordinatorId) {
                 uncollapseTask(props.coordinatorId);
@@ -1184,7 +1290,7 @@ function CollapsedTaskEntry(props: { taskId: string; indented?: boolean; coordin
             paddingLeft={props.indented ? '22px' : '10px'}
             fontSize={sf(12)}
             cursor="pointer"
-            opacity="0.6"
+            opacity="1"
             style={{
               background: 'transparent',
               color: theme.fgSubtle,
@@ -1305,6 +1411,10 @@ function TaskRow(props: TaskRowProps) {
               <Show when={offscreenAttention.label()}>
                 {(label) => (
                   <span
+                    // The words stay out of the row, which a narrow sidebar needs for the name.
+                    role="img"
+                    aria-label={label()}
+                    title={label()}
                     style={{
                       'font-size': sf(11),
                       color: offscreenAttention.color(),
@@ -1314,7 +1424,7 @@ function TaskRow(props: TaskRowProps) {
                       'flex-shrink': '0',
                     }}
                   >
-                    {label()}
+                    {offscreenAttention.arrow()}
                   </span>
                 )}
               </Show>

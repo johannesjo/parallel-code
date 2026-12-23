@@ -9,7 +9,7 @@ import { setStore, store } from '../store/core';
 import type { CanvasWrite } from '../components/TaskCanvasEditor';
 import { focusAnnotation, pointComment, setRailTab, workspaceUi } from './workspace-ui';
 import { leaveVersion, selectedVersion, toggleVersion } from './history-selection';
-import type { AnchorExcerpt, DocumentHistoryEntry } from './types';
+import type { AnchorExcerpt, DocumentHistoryEntry, DocumentRunRecord } from './types';
 import { DocumentWorkspacePanel } from './DocumentWorkspacePanel';
 import {
   closeDocumentWorkspace,
@@ -42,6 +42,30 @@ const CLAUDE: AgentDef = {
   resume_args: [],
   skip_permissions_args: [],
   description: '',
+};
+
+const candidate = (id: string) => ({
+  id,
+  label: id.toUpperCase(),
+  agentId: 'claude-code',
+  agentName: 'Claude Code',
+  isMain: false,
+  branch: `parallel-doc/${id}`,
+  worktreePath: `/tmp/${id}`,
+  status: 'done' as const,
+  commitSha: `${id}-commit`,
+  startedAt: '',
+});
+const RUN: DocumentRunRecord = {
+  version: 1,
+  id: 'run',
+  documentPath: 'notes.md',
+  createdAt: '',
+  instruction: 'Tighten it',
+  scope: { path: 'notes.md', wholeDocument: true, startLine: 1, endLine: 1, quote: '' },
+  baseSha: 'abc',
+  status: 'finished',
+  candidates: [candidate('a'), candidate('b')],
 };
 
 let dispose: (() => void) | undefined;
@@ -230,6 +254,28 @@ it('flushes edits before opening comparison or history', async () => {
   await vi.waitFor(() => expect(documentStore.view).toBe('history'));
   expect(files['notes.md']).toContain('Another edit');
   leaveVersion();
+});
+
+it('hides the comparison while another task is active, and brings it back as it was', async () => {
+  const original = vi.mocked(invoke).getMockImplementation();
+  vi.mocked(invoke).mockImplementation(async (channel, args) =>
+    channel === IPC.ListDocumentRuns ? [RUN] : original?.(channel, args),
+  );
+  await mount();
+  await vi.waitFor(() => expect(documentStore.runs.run).toBeDefined());
+  openDocumentCompare('run');
+  const compare = await vi.waitFor(() => {
+    const overlay = document.querySelector<HTMLElement>('.dialog-overlay');
+    if (!overlay) throw new Error('Not open yet');
+    return overlay;
+  });
+  expect(compare.hidden).toBe(false);
+  const own = store.activeTaskId;
+  setStore('activeTaskId', 'another');
+  expect(compare.hidden).toBe(true);
+  setStore('activeTaskId', own);
+  expect(compare.hidden).toBe(false);
+  expect(documentStore.compareRunId).toBe('run');
 });
 
 it('flushes edits before committing them, so the commit includes what is on screen', async () => {

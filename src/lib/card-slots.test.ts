@@ -103,6 +103,15 @@ describe('parseSlotValue', () => {
       items: [{ text: 'Risky', severity: 'info', turn: 3, at: 5000 }],
     });
   });
+
+  it('takes a plain fact as its own state, and drops a row without a known one', () => {
+    const slot: SlotDefinition = { id: 'branch', type: 'status', label: 'Branch' };
+    const fact = { state: 'info', text: 'Behind main by 2 commits' };
+    expect(parseSlotValue(slot, [fact, { state: 'fine', text: 'Lint' }])).toEqual({
+      type: 'status',
+      rows: [fact],
+    });
+  });
 });
 
 describe('empty lists', () => {

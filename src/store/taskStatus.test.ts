@@ -76,7 +76,7 @@ vi.mock('./pr-checks-state', async (importOriginal) => ({
 }));
 
 // Stub SolidJS reactive primitives — tests run outside a reactive root.
-vi.mock('solid-js', () => {
+vi.mock('solid-js', async (importOriginal) => {
   function createSignal<T>(initial: T): [() => T, (v: T | ((prev: T) => T)) => void] {
     let value = initial;
     const getter = () => value;
@@ -86,6 +86,7 @@ vi.mock('solid-js', () => {
     return [getter, setter];
   }
   return {
+    ...(await importOriginal<typeof import('solid-js')>()),
     createSignal,
     createEffect: vi.fn(),
     createRoot: vi.fn(),

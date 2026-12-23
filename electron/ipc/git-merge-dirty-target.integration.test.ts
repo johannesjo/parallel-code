@@ -284,7 +284,9 @@ it('says what a cleanup would lose, back on the branch the changes belong to', a
     undefined,
     true,
   );
-  expect(result.kept).toContain('(unfinished.txt)');
+  expect(result.kept).toEqual([
+    'The worktree has 1 uncommitted changed file (unfinished.txt), a new file.',
+  ]);
   expect(result.warning).toBeUndefined();
   expect(run(root, ['log', '-1', '--format=%s', 'main']).trim()).toBe('Squash');
   expect(run(root, ['symbolic-ref', '--short', 'HEAD']).trim()).toBe('other');

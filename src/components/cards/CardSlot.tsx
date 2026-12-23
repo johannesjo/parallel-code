@@ -16,6 +16,7 @@ import { createFlashOnChange } from './flash';
 /** A running row spins instead, as the card's head does while it runs. */
 const STATUS_MARK: Record<Exclude<StatusState, 'running'>, string> = {
   ok: '✓',
+  info: '·',
   warn: '!',
   fail: '✕',
   unknown: '?',

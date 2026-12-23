@@ -368,6 +368,18 @@ export function gitErrorText(e: unknown): string {
 }
 
 /**
+ * All that a failed command printed, without Node's "Command failed: …". A hook writes to
+ * stderr; `git commit` says on stdout that it found nothing to commit.
+ */
+export function failedOutput(err: unknown): string {
+  const { stderr, stdout } = err as { stderr?: unknown; stdout?: unknown };
+  return [stderr, stdout]
+    .map((out) => String(out ?? '').trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
  * Environment additions for a git command that may reach a remote: the app
  * has no terminal to answer a prompt in, so the command fails instead of
  * hanging or popping a credential dialog. SSH_ASKPASS_REQUIRE stops ssh

@@ -1,23 +1,24 @@
 # Project plan
 
-Each code project can have a plan: a Kanban board of planned work, opened
-from the checklist icon on the project's row in the sidebar (next to the
-GitHub icon). It is separate from the Board view of running Parallel Code
-tasks, which uses a lanes icon. The plan is a plain Markdown file,
-`KANBAN.md`, in the project root: edit it in the app, in any editor, or let an
-agent write it. The plan follows changes on disk within a couple of seconds.
+Each code project can have a plan: a Kanban board of planned work. Open it with
+**Plan** in the project's menu (the ⋯ button on its row in the sidebar, or
+right-click). On the Board, which shows the running Parallel Code tasks,
+**Plan** in the title bar does the same while the sidebar's task list is
+filtered to one project. The plan is a plain Markdown file, `KANBAN.md`, in the
+project root: edit it in the app, in any editor, or let an agent write it. The
+plan follows changes on disk within a couple of seconds.
 
 ## On the plan
 
 - The plan opens inside the Board view, in place of the running tasks, with the
-  same lanes, cards and keys. **Running tasks** in the title bar, or Esc, shows
-  the running tasks of this project only (it sets the sidebar's project
-  filter). While the running tasks are filtered to a project, the title bar
-  names it, with **×** to show all projects and **Plan** to come back. A card
-  is a plan item; the tasks started from it are listed on the card.
+  same lanes, cards and keys. **Plan** again, or Esc, shows the running tasks
+  of this project only: opening a plan sets the sidebar's project filter. The
+  **×** beside that filter shows all projects again. A card is a plan item; the
+  tasks started from it are listed on the card.
 - The title bar's filter searches the cards. **Needs you N** shows only cards
   whose task needs input or failed; it stays hidden while none do.
-- The ⋯ menu holds **Open file**, **Reload** and **Keyboard shortcuts** (`?`).
+- The ⋯ menu holds **Add from GitHub**, **Hide details**, **Open file**,
+  **Reload** and **Keyboard shortcuts** (`?`).
 - A task opened from a card shows in the board's side panel. The planning
   agent and that task take turns there.
 
@@ -103,7 +104,7 @@ starts its CLI but sends nothing.
 - The **Project chat** toggle in Plan's heading opens or closes it, and the
   project remembers a close. A task or new-task draft shown beside the board
   takes the chat's place while it is open; the chat comes back when it closes.
-- **Project chat** in a project's menu, or **Toggle Project chat**
+- **Project chat** in a project's menu, or **Show or hide Project chat**
   (⌘/Ctrl+Shift+Y), opens Plan with the chat and focuses its prompt box; on the
   project page, which already shows it, they only focus it, and on the
   running-tasks Board they open it in the Board's panel (see below). The

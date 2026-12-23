@@ -484,7 +484,7 @@ export function ConnectPhoneModal(props: ConnectPhoneModalProps) {
           On Android, the{' '}
           <a
             href={ANDROID_APP_GUIDE}
-            style={{ color: theme.accent }}
+            style={{ color: theme.link }}
             onClick={(e) => {
               e.preventDefault();
               void invoke(IPC.ShellOpenExternal, { url: ANDROID_APP_GUIDE });
@@ -628,7 +628,7 @@ export function ConnectPhoneModal(props: ConnectPhoneModalProps) {
                     'font-weight': '700',
                     'letter-spacing': '6px',
                     'font-family': 'monospace',
-                    color: theme.accent,
+                    color: theme.accentLabel,
                   }}
                 >
                   {pin()}

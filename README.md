@@ -65,7 +65,7 @@ That is the core loop. Everything else is optional and stays out of the way unti
 - **Review is built in** — a diff viewer with inline comments you send back to the agent, guided tours of the changes, and an optional second-opinion review by a separate model, so an agent never grades its own work.
 - **Every change isolated** — each task gets its own branch and worktree, and optionally its own Docker container.
 - **Free, open source, local** — MIT licensed, no account, no extra subscription. Parallel Code has no server of its own: your code goes only to the agent CLIs you run and to the models you choose in Settings.
-- **Keyboard-first** — every action has a shortcut.
+- **Keyboard-first** — every action has a shortcut or runs by name from the command palette.
 - **Check in from your phone** — scan a QR code to follow and answer your agents in any phone browser or the Android app, over Wi-Fi or Tailscale.
 
 ### Where it fits
@@ -130,7 +130,7 @@ Each feature is described in [docs/features.md](docs/features.md).
 - **Integrations** — PR CI status notifications, [Super Productivity](https://super-productivity.com) time tracking (an open-source to-do list and time tracker by the same developer), and a choice of model for code Q&A
 - **Customization** — Focus, Tiles and Board layouts, configurable shortcuts, custom agents, and 20 themes
 
-Every action has a keyboard shortcut. Press `Ctrl+/` or `F1` in the app to see them all, or read the [shortcut list](docs/features.md#keyboard-shortcuts).
+Nearly every action has a keyboard shortcut. Press `Ctrl+/` or `F1` in the app to see them all, or read the [shortcut list](docs/features.md#keyboard-shortcuts).
 
 ## Contributing
 

@@ -275,7 +275,10 @@ it('reports a failed open', async () => {
   mocks.invoke.mockRejectedValue(new Error('No app'));
   fileLinkMenu('/repo/wt/shot.png', undefined, context()).open?.();
   await vi.waitFor(() =>
-    expect(mocks.showNotification).toHaveBeenCalledWith('Could not open /repo/wt/shot.png: No app'),
+    expect(mocks.showNotification).toHaveBeenCalledWith(
+      'Could not open /repo/wt/shot.png: No app',
+      { tone: 'error' },
+    ),
   );
 });
 
@@ -309,7 +312,9 @@ it('reports why copying the Markdown failed', async () => {
   mocks.invoke.mockRejectedValue(new Error('ENOENT'));
   run(fileLinkMenu('/repo/wt/gone.md', undefined, context()), 'Copy Markdown');
   await vi.waitFor(() =>
-    expect(mocks.showNotification).toHaveBeenCalledWith('Could not copy the Markdown: ENOENT'),
+    expect(mocks.showNotification).toHaveBeenCalledWith('Could not copy the Markdown: ENOENT', {
+      tone: 'error',
+    }),
   );
   expect(write).not.toHaveBeenCalled();
 });
@@ -380,6 +385,7 @@ it('reports a default-app failure that main returns as a message', async () => {
   await vi.waitFor(() =>
     expect(mocks.showNotification).toHaveBeenCalledWith(
       'Could not open /repo/wt/shot.png: No application knows how to open this file',
+      { tone: 'error' },
     ),
   );
 });

@@ -71,8 +71,8 @@ it('shares a limit across native tasks and keeps the selected percentage when tu
   const { toggle, target, apply } = controls(host);
   expect(toggle.disabled).toBe(true);
   await vi.waitFor(() => expect(toggle.disabled).toBe(false));
-  expect(host.textContent).toContain('All native tasks share this percentage');
-  expect(host.textContent).toContain('fully detached before you enabled the limit');
+  expect(host.textContent).toContain('All tasks together get at most this share');
+  expect(host.textContent).toContain('left running before you turned this on');
   expect(toggle.checked).toBe(false);
   expect(target.value).toBe('50');
   expect(apply.disabled).toBe(true);
@@ -195,9 +195,9 @@ it('validates whole percentages and restores the previous values if IPC rejects'
 it('explains the approximate macOS target and what happens if access is denied', () => {
   platform.value = 'darwin';
   const text = mount().textContent;
-  expect(text).toContain('The macOS target is approximate.');
+  expect(text).toContain('On a Mac the limit is approximate');
   expect(text).toContain(
-    'Throttling turns off if a protected process prevents it from meeting the target.',
+    'it turns itself off when macOS does not let the app slow down one of the programs.',
   );
 });
 

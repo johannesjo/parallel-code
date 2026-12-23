@@ -102,6 +102,9 @@ export function createProjectSettingsForm() {
     };
   }
 
+  /** All of it, unfinished rows included, to tell whether anything changed. */
+  const content = () => [updates(), allowPeerAccess(), evidenceChecks(), agentEnv()];
+
   return {
     name,
     setName,
@@ -157,6 +160,7 @@ export function createProjectSettingsForm() {
     agentEnvError: () => envDraftsError(agentEnv()),
     load,
     updates,
+    content,
   };
 }
 

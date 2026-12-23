@@ -5,6 +5,7 @@ import {
   MAX_INDEPENDENT_TASKS_PER_CREATOR,
   MIN_INDEPENDENT_TASKS_PER_CREATOR,
 } from '../../lib/coordinator-limits';
+import { errMessage } from '../../lib/log';
 import {
   setAllowCrossProjectReads,
   setConsultEnabled,
@@ -32,7 +33,7 @@ function createBackendSwitch(failure: string, save: (enabled: boolean) => Promis
     try {
       await save(enabled);
     } catch (err) {
-      setError(`${failure}: ${String(err)}`);
+      setError(`${failure}: ${errMessage(err)}`);
     } finally {
       setSaving(false);
     }
@@ -56,6 +57,7 @@ export function OrchestrationSettings() {
         <SettingsGroup>
           <SettingsCheckboxRow
             label="Allow agents to orchestrate tasks"
+            keywords="mcp subtasks delegate coordinator"
             checked={store.mcpOrchestrationEnabled}
             disabled={orchestration.saving()}
             error={orchestration.error()}
@@ -65,6 +67,7 @@ export function OrchestrationSettings() {
           {/* Disabled rather than hidden, so the switch above doesn't move what follows. */}
           <SettingsCheckboxRow
             label="Propagate skip-permissions to sub-tasks"
+            keywords="subtasks"
             checked={store.defaultPropagateSkipPermissions}
             disabled={!store.mcpOrchestrationEnabled}
             onChange={setDefaultPropagateSkipPermissions}
@@ -72,6 +75,7 @@ export function OrchestrationSettings() {
           />
           <SettingsNumber
             label="Open independent tasks per task"
+            keywords="limit"
             value={store.maxIndependentTasksPerCreator}
             min={MIN_INDEPENDENT_TASKS_PER_CREATOR}
             max={MAX_INDEPENDENT_TASKS_PER_CREATOR}
@@ -80,6 +84,7 @@ export function OrchestrationSettings() {
           />
           <SettingsNumber
             label="Child update delay (seconds)"
+            keywords="subtasks"
             value={Math.round(store.coordinatorNotificationDelayMs / 1000)}
             min={5}
             max={300}

@@ -1,11 +1,13 @@
 import { render } from 'solid-js/web';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
+import { closeShownDialogs, isTopmost } from '../lib/dialog-stack';
 import { setStore, store } from '../store/core';
-import { openSettingsTab } from '../store/store';
+import { openSettingsTab, toggleHelpDialog, toggleSettingsDialog } from '../store/focus';
+import { refreshSpConnection } from '../store/superProductivity';
 import { HelpDialog } from './HelpDialog';
-import { SettingsDialog } from './SettingsDialog';
+import { SETTINGS_TABS, SettingsDialog } from './SettingsDialog';
 import * as codexModelsModule from '../lib/codex-models';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
@@ -42,18 +44,50 @@ function orchestrationCheckbox(): HTMLInputElement {
   return input;
 }
 
+function mount(onClose = () => {}): void {
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(() => <SettingsDialog open onClose={onClose} />, host);
+}
+
+function searchField(): HTMLInputElement {
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="Search settings"]');
+  if (!field) throw new Error('Missing search field');
+  return field;
+}
+
+const results = () => [...document.querySelectorAll<HTMLElement>('li[role="option"]')];
+
+/** Types into the search and returns what it offers, each as "label, place". */
+function search(query: string): string[] {
+  const field = searchField();
+  field.focus();
+  field.value = query;
+  field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  return results().map((row) => [...row.children].map((part) => part.textContent).join(', '));
+}
+
+function press(key: string, target: EventTarget | null = document.activeElement): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+  target?.dispatchEvent(event);
+  return event;
+}
+
+const shownPanel = () =>
+  [...document.querySelectorAll<HTMLElement>('[role="tabpanel"]')].find((panel) => !panel.hidden);
+const selectedTab = () => document.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+
 beforeEach(() => {
   vi.mocked(invoke).mockResolvedValue(undefined);
   setStore('mcpOrchestrationEnabled', true);
   setStore('preferUiMode', false);
-  const host = document.createElement('div');
-  document.body.append(host);
-  dispose = render(() => <SettingsDialog open onClose={() => {}} />, host);
+  mount();
 });
 
 afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
+  setStore({ showSettingsDialog: false, showHelpDialog: false });
   vi.clearAllMocks();
 });
 
@@ -190,38 +224,29 @@ it('keeps a typed number within its limits without rewriting it half typed', () 
   setStore('coordinatorNotificationDelayMs', 60_000);
 });
 
-it('makes way for the keyboard shortcuts, which return focus to where it was', async () => {
+it('opens the keyboard shortcuts in front, which return to the button', async () => {
   dispose?.();
-  setStore('showSettingsDialog', false);
-  const terminal = document.createElement('textarea');
   const host = document.createElement('div');
-  document.body.replaceChildren(terminal, host);
+  document.body.replaceChildren(host);
   dispose = render(
     () => (
       <>
-        <SettingsDialog
-          open={store.showSettingsDialog}
-          onClose={() => setStore('showSettingsDialog', false)}
-        />
         <HelpDialog open={store.showHelpDialog} onClose={() => setStore('showHelpDialog', false)} />
+        <SettingsDialog open onClose={vi.fn()} />
       </>
     ),
     host,
   );
-  terminal.focus();
-  setStore('showSettingsDialog', true);
-  await vi.waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('dialog'));
-
   const button = [...document.querySelectorAll('button')].find(
     (element) => element.textContent === 'Open shortcuts',
   );
   button?.focus();
   button?.click();
-  await vi.waitFor(() => expect(store.showHelpDialog).toBe(true));
-  expect(store.showSettingsDialog).toBe(false);
-  await vi.waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('dialog'));
-  setStore('showHelpDialog', false);
-  await vi.waitFor(() => expect(document.activeElement).toBe(terminal));
+  await vi.waitFor(() => expect(document.activeElement).not.toBe(button));
+  expect(isTopmost('help')).toBe(true);
+  press('Escape');
+  await vi.waitFor(() => expect(document.activeElement).toBe(button));
+  expect(store.showHelpDialog).toBe(false);
 });
 
 it('describes a field by the text below its label', () => {
@@ -378,4 +403,375 @@ it('opens a pre-filled bug report from the General tab', () => {
   );
   expect(url.searchParams.get('template')).toBe('bug_report.yml');
   expect(url.searchParams.get('agents')).toBe('Claude Code');
+});
+
+describe('search', () => {
+  it('finds settings on every tab by label, help text and everyday words', () => {
+    expect(search('notification')[0]).toBe('Desktop notifications, General · App');
+    expect(search('rebase')).toEqual([]);
+    expect(search('git log')).toEqual([
+      'Keep original commit times when merging, Tasks · Merging and pull requests',
+    ]);
+    expect(search('dark mode')[0]).toBe('Mode, Appearance · Theme');
+    expect(search('font size')).toEqual(['Terminal font, Terminal and chat']);
+    expect(search('islands light')).toEqual(['Theme, Appearance']);
+    const create = 'Create new, Appearance · Theme';
+    for (const words of ['create theme', 'new theme', 'import theme'])
+      expect(search(words), words).toEqual([create]);
+    expect(search('custom theme')).toEqual([create, 'Theme, Appearance']);
+    expect(search('new card')).toEqual(['Add card, Cards · Your cards']);
+    const orchestrate =
+      'Allow agents to orchestrate tasks, Orchestration · Tasks started by agents';
+    expect(search('coordinator')).toContain(orchestrate);
+    expect(search('subtasks')).toContain(orchestrate);
+    expect(search('markdown')).toEqual([
+      'Document workspaces, Experimental · Experimental features',
+    ]);
+  });
+
+  it('finds the settings of a section by what the section says about itself', () => {
+    setStore('availableAgents', [
+      { id: 'claude-code', name: 'Claude Code', available: true },
+    ] as typeof store.availableAgents);
+    expect(search('api key')).toEqual(['Claude Code, Agents · Agent environment']);
+    setStore('availableAgents', []);
+  });
+
+  it('puts settings named like the search first', () => {
+    const labels = search('tasks').map((row) => row.split(', ')[0].toLowerCase());
+    const named = labels.map((label) => /\btask/.test(label));
+    expect(named.indexOf(false)).toBeGreaterThan(0);
+    expect(named.lastIndexOf(true)).toBeLessThan(named.indexOf(false));
+  });
+
+  it('does not offer a setting that is not shown right now', () => {
+    expect(search('docker image')).toEqual([]);
+    setStore('dockerAvailable', true);
+    search('');
+    expect(search('docker image')).toEqual(['Default image, Agents · Docker isolation']);
+    setStore('dockerAvailable', false);
+  });
+
+  it('takes in a setting that shows up later, and stays on the one it was on', async () => {
+    const position = (label: string) =>
+      results().findIndex((row) => row.firstElementChild?.textContent === label);
+    const last = search('agents').at(-1)?.split(', ')[0] ?? '';
+    press('ArrowUp');
+    expect(position('Default image')).toBe(-1);
+    setStore('dockerAvailable', true);
+    await vi.waitFor(() => expect(position('Default image')).toBeGreaterThan(-1));
+    expect(position('Default image')).toBeLessThan(position(last));
+    expect(results()[position(last)].getAttribute('aria-selected')).toBe('true');
+    setStore('dockerAvailable', false);
+  });
+
+  it('says so when nothing matches', () => {
+    expect(search('no such thing')).toEqual([]);
+    expect(document.querySelector('[role="status"].task-switcher-empty')?.textContent?.trim()).toBe(
+      'No setting matches.',
+    );
+  });
+
+  it('goes to the setting chosen with the keyboard and points it out', () => {
+    const count = search('sidebar').length;
+    expect(count).toBeGreaterThan(2);
+    const active = () => results().findIndex((row) => row.getAttribute('aria-selected') === 'true');
+    expect(active()).toBe(0);
+    press('ArrowUp');
+    expect(active()).toBe(count - 1);
+    press('ArrowDown');
+    press('ArrowDown');
+    expect(active()).toBe(1);
+    expect(searchField().getAttribute('aria-activedescendant')).toBe(results()[1].id);
+    const label = results()[1].firstElementChild?.textContent;
+
+    press('Enter');
+    expect(searchField().value).toBe('');
+    expect(results()).toEqual([]);
+    expect(selectedTab()).toBe('Appearance');
+    const setting = document.activeElement?.closest<HTMLElement>('[data-setting]');
+    expect(setting?.dataset.setting).toBe(label);
+    expect(setting?.hasAttribute('data-flash')).toBe(true);
+    expect(shownPanel()?.contains(document.activeElement)).toBe(true);
+  });
+
+  it('goes to a clicked setting, on the choice it has now', () => {
+    search('theme');
+    results()[0].click();
+    expect(selectedTab()).toBe('Appearance');
+    expect(document.activeElement?.getAttribute('aria-pressed')).toBe('true');
+    expect(document.activeElement?.closest('[data-setting="Theme"]')).not.toBeNull();
+  });
+
+  it('shows the choice that takes the focus when the setting is taller than the page', () => {
+    let height = 0;
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.dataset.setting ? height : 60;
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500);
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const goToTheme = (settingHeight: number) => {
+      height = settingHeight;
+      search('islands light');
+      press('Enter');
+      expect(document.activeElement?.getAttribute('aria-pressed')).toBe('true');
+      expect(scroll).toHaveBeenLastCalledWith({ block: 'center' });
+      return scroll.mock.contexts.at(-1);
+    };
+    expect(goToTheme(900)).toBe(document.activeElement);
+    expect(goToTheme(200)).toBe(document.activeElement?.closest('[data-setting]'));
+    vi.restoreAllMocks();
+  });
+
+  it('puts the keyboard on a setting that is disabled right now', () => {
+    setStore('mcpOrchestrationEnabled', false);
+    search('propagate');
+    press('Enter');
+    expect((document.activeElement as HTMLElement).dataset.setting).toBe(
+      'Propagate skip-permissions to sub-tasks',
+    );
+  });
+
+  it('ends with Escape before that closes the dialog, back where it began', () => {
+    dispose?.();
+    const onClose = vi.fn();
+    mount(onClose);
+    selectTab('Agents');
+    const panel = shownPanel();
+    if (!panel) throw new Error('Missing panel');
+    panel.scrollTop = 300;
+    panel.dispatchEvent(new Event('scroll'));
+    for (const from of [searchField(), document.querySelector('[role="dialog"]')]) {
+      search('theme');
+      expect(selectedTab()).toBeUndefined();
+      expect(shownPanel()).toBeUndefined();
+      // As the browser does with an element it no longer displays.
+      panel.scrollTop = 0;
+      press('Escape', from);
+      expect(searchField().value).toBe('');
+      expect(selectedTab()).toBe('Agents');
+      // The very same one: what was typed but not saved in it is still there.
+      expect(shownPanel()).toBe(panel);
+      expect(panel.scrollTop).toBe(300);
+      expect(onClose).not.toHaveBeenCalled();
+    }
+    press('Escape', searchField());
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('starts with typing, unless a text field has the focus', () => {
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    dialog?.focus();
+    // Not prevented, so the browser puts the character into the field focused meanwhile.
+    expect(press('d').defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(searchField());
+
+    dialog?.focus();
+    expect(press('/').defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(searchField());
+
+    dialog?.focus();
+    press(' ');
+    press('PageDown');
+    expect(document.activeElement).toBe(dialog);
+
+    // A checkbox takes no letters, so it is no reason not to search.
+    document.querySelector<HTMLElement>('[role="tabpanel"] [type="checkbox"]')?.focus();
+    press('d');
+    expect(document.activeElement).toBe(searchField());
+
+    selectTab('Cards');
+    const select = document.querySelector<HTMLElement>('[role="tabpanel"] select');
+    select?.focus();
+    press('s');
+    expect(document.activeElement).toBe(select);
+  });
+
+  it('gives way to a tab that is clicked or asked for', () => {
+    search('theme');
+    selectTab('Cards');
+    expect(selectedTab()).toBe('Cards');
+    expect(searchField().value).toBe('');
+
+    search('theme');
+    setStore('settingsTabRequest', 'questions');
+    expect(selectedTab()).toBe('Q&A and tours');
+    expect(searchField().value).toBe('');
+  });
+});
+
+describe('with every setting that depends on another one shown', () => {
+  const conditions = {
+    dockerAvailable: true,
+    superProductivityGrouping: 'block',
+    superProductivityPickBlock: true,
+    modelTaskNames: true,
+    finishReview: true,
+    askCodeProvider: 'minimax',
+    voiceToursEnabled: true,
+  } as const;
+  let before: Partial<typeof store>;
+
+  beforeEach(async () => {
+    dispose?.();
+    document.body.replaceChildren();
+    before = Object.fromEntries(
+      Object.keys(conditions).map((key) => [key, store[key as keyof typeof store]]),
+    );
+    setStore(conditions);
+    vi.stubGlobal('electron', { ipcRenderer: { on: () => () => undefined } });
+    vi.mocked(invoke).mockImplementation(async (channel) => {
+      if (channel === IPC.GetTaskCpuLimit) return { enabled: false, percent: 50 };
+      if (channel === IPC.SuperProductivityGetState) return 'connected';
+      if (channel === IPC.SuperProductivityListTags)
+        return { ok: true, value: [{ id: 'bugfix', title: 'Bugfix' }] };
+      return undefined;
+    });
+    mount();
+  });
+
+  /** Super Productivity's tags arrive a moment after its settings are shown. */
+  const tagsShown = () =>
+    vi.waitFor(() => expect(document.body.textContent).toContain('Unplanned tag'));
+
+  afterEach(async () => {
+    setStore(before);
+    vi.unstubAllGlobals();
+    vi.mocked(invoke).mockResolvedValue('not_configured');
+    await refreshSpConnection();
+  });
+
+  /** What a screen reader calls a field: the words that label it. */
+  function nameOf(field: Element): string {
+    const labelledBy = field.getAttribute('aria-labelledby');
+    return (
+      (labelledBy
+        ? document.getElementById(labelledBy)?.textContent
+        : (field.getAttribute('aria-label') ??
+          (field.closest('label') ?? document.querySelector(`label[for="${field.id}"]`))
+            ?.textContent)
+      )?.trim() ?? ''
+    );
+  }
+
+  it('gives every field a name', async () => {
+    const names: Record<string, string[]> = {};
+    for (const { label } of SETTINGS_TABS) {
+      selectTab(label);
+      if (label === 'Integrations') await tagsShown();
+      const fields = document.querySelectorAll('[role="tabpanel"] :is(input, select, textarea)');
+      names[label] = [...fields].map(nameOf);
+      expect(names[label], label).not.toContain('');
+    }
+    expect(names.Appearance).toContain('Inactive column opacity');
+    // The label alone; the help text describes the field instead of naming it.
+    expect(names.General).toContain('Desktop notifications');
+    // The conditions above did their part: these four are easily lost.
+    expect(names.General).toContain('CPU target (%)');
+    expect(names.Integrations).toContain('Bugfix');
+    expect(names.Agents).toContain('Default image');
+    expect(names['Q&A and tours']).toContain('MiniMax API key');
+  });
+
+  // The search reads the page, so what no `data-setting` covers can never be found.
+  it('lets the search find every field, under a name that is shown', async () => {
+    search('model');
+    await tagsShown();
+    const inPanels = <E extends Element>(selector: string) => [
+      ...document.querySelectorAll<E>(`[role="tabpanel"] :is(${selector})`),
+    ];
+    const hidden = (field: Element) => !field.closest('[data-setting]');
+    expect(inPanels('input, select, textarea').filter(hidden).map(nameOf)).toEqual([]);
+    expect(
+      inPanels('button')
+        .filter(hidden)
+        .map((button) => button.textContent),
+    ).toEqual([]);
+
+    const settings = inPanels<HTMLElement>('[data-setting]');
+    expect(settings.length).toBeGreaterThan(50);
+    for (const setting of settings) {
+      const shown = (setting.closest('[data-settings-section]') ?? setting).textContent;
+      expect(shown).toContain(setting.dataset.setting);
+    }
+    expect(search('minimax key')).toEqual(['MiniMax API key, Q&A and tours · Code Q&A and tours']);
+    expect(search('category tags')).toEqual(['Category tags, Integrations · Super Productivity']);
+  });
+
+  it('finds a setting that is still loading as soon as it is there', async () => {
+    expect(search('category tags')).toEqual([]);
+    await vi.waitFor(() => expect(results()).toHaveLength(1));
+    expect(results()[0].textContent).toContain('Category tags');
+  });
+
+  it('names each group of choices and says which one is on', () => {
+    setStore('appearanceMode', 'system');
+    const chosen = () =>
+      Object.fromEntries(
+        [...document.querySelectorAll('[role="tabpanel"] [role="group"]')].map((group) => [
+          nameOf(group),
+          group.querySelectorAll('[aria-pressed="true"]').length,
+        ]),
+      );
+    selectTab('Appearance');
+    expect(chosen()).toEqual({
+      Mode: 1,
+      'Dark theme': 1,
+      'Light theme': 1,
+      'Usage meters show': 1,
+    });
+    selectTab('Terminal and chat');
+    expect(chosen()).toEqual({ 'Terminal font': 1 });
+    setStore('appearanceMode', 'dark');
+  });
+});
+
+it('closes with its shortcut in front, but not unseen under another dialog', () => {
+  dispose?.();
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => (
+      <>
+        <HelpDialog open={store.showHelpDialog} onClose={vi.fn()} />
+        <SettingsDialog open={store.showSettingsDialog} onClose={vi.fn()} />
+      </>
+    ),
+    host,
+  );
+  toggleSettingsDialog();
+  expect(store.showSettingsDialog).toBe(true);
+  toggleHelpDialog();
+  toggleSettingsDialog();
+  expect(store.showSettingsDialog).toBe(true);
+  toggleHelpDialog();
+  expect(store.showHelpDialog).toBe(false);
+  toggleSettingsDialog();
+  expect(store.showSettingsDialog).toBe(false);
+});
+
+it('stays for an access token that is not used yet', async () => {
+  dispose?.();
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.SuperProductivityGetState ? 'not_configured' : undefined,
+  );
+  const onClose = vi.fn();
+  mount(onClose);
+  selectTab('Integrations');
+  await refreshSpConnection();
+  const token = document.querySelector<HTMLInputElement>(
+    'input[aria-label="Super Productivity access token"]',
+  );
+  const enter = (value: string) => {
+    if (token) token.value = value;
+    token?.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  };
+  enter('secret');
+  closeShownDialogs();
+  expect(onClose).not.toHaveBeenCalled();
+  enter('');
+  closeShownDialogs();
+  expect(onClose).toHaveBeenCalledOnce();
 });

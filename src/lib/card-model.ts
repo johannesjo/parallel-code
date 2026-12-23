@@ -44,7 +44,7 @@ const SHAPES: Record<SlotType, string> = {
     '[{"text":string,"severity":"info"|"warn"|"block","file"?:string,"tag"?:string,"detail"?:string}] (at most 10)',
   checklist: '[{"text":string,"state":"done"|"current"|"todo"}] (at most 12)',
   status:
-    '[{"state":"ok"|"warn"|"fail"|"running"|"unknown","text":string,"value"?:string}] (at most 8)',
+    '[{"state":"ok"|"info"|"warn"|"fail"|"running"|"unknown","text":string,"value"?:string}] (at most 8)',
 };
 
 function clip(text: string, max: number): string {

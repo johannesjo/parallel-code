@@ -99,10 +99,10 @@ async function killAgentsAndDeleteWorktree(
     deleteBranch: true,
     projectRoot: task.projectRoot,
     worktreePath: task.worktreePath,
-    ...(merge && { mergedHead: merge.mergedHead }),
+    ...(merge && { mergedHead: merge.mergedHead, nestedChanges: true }),
     ...projectTeardownOptions(task.projectId),
   });
-  if (kept) throw new UnmergedWorkError(kept);
+  if (kept) throw new UnmergedWorkError(kept.join(' '));
   // The coordinator keeps a task whose removal failed, so that it can be retried.
   if (removalWarning) throw new Error(removalWarning);
   const warnings = [

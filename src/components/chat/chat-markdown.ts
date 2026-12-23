@@ -16,7 +16,7 @@ import {
 } from 'solid-js';
 import { isImagePath } from '../../../electron/shared/image-file';
 import { renderMarkdownWithHighlighting } from '../../lib/marked-shiki';
-import { tableScrollRenderer } from '../../lib/marked-table';
+import { proseRenderer } from '../../lib/marked-prose';
 import { sanitizeUntrustedMarkdown } from '../../lib/sanitize';
 import { warn, errMessage } from '../../lib/log';
 import type { ChatFiles } from '../../lib/chat-file-lookup';
@@ -244,7 +244,7 @@ function chatMarkdown(files?: ChatFiles): MarkedExtension {
   return { renderer: chatRenderer, extensions: [barePaths(files)] };
 }
 
-const plain = new Marked(chatMarkdown(), { renderer: tableScrollRenderer });
+const plain = new Marked(chatMarkdown(), { renderer: proseRenderer });
 // One parser per lookup (each message wraps the chat's), rather than one per streamed frame.
 const withFiles = new WeakMap<ChatFiles, Marked>();
 
@@ -252,7 +252,7 @@ function plainFor(files: ChatFiles | undefined): Marked {
   if (!files) return plain;
   let marked = withFiles.get(files);
   if (!marked) {
-    marked = new Marked(chatMarkdown(files), { renderer: tableScrollRenderer });
+    marked = new Marked(chatMarkdown(files), { renderer: proseRenderer });
     withFiles.set(files, marked);
   }
   return marked;

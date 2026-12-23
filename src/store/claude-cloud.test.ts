@@ -270,11 +270,7 @@ describe('committing for a handoff', () => {
   it('shows the new files when the commit finds one as it stages', async () => {
     invoke.mockImplementation((channel: string) =>
       channel === IPC.CommitAll
-        ? Promise.reject(
-            new Error(
-              "Error invoking remote method 'commit_all': Error: New files appeared since they were shown: late.txt",
-            ),
-          )
+        ? Promise.reject(new Error('New files appeared since they were shown: late.txt'))
         : Promise.resolve([{ path: 'a.ts', status: 'M' }]),
     );
     const refused = commitForCloudHandoff(setup({}), []);

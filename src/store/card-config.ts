@@ -27,7 +27,7 @@ import { errMessage } from '../lib/log';
 import { allProjectChecks } from './card-layout';
 import { addCard, moveCard, removeCard, saveCard } from './cards';
 import { store } from './core';
-import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
+import { showNotification } from './notification';
 import { publishTarget } from './task-diff';
 
 /** A change an agent asked for that the user has not answered yet. */
@@ -100,7 +100,7 @@ export function answerCardChange(cardId: string, apply: boolean): void {
     noteAnswer(change, { answer: 'applied' });
   } catch (error) {
     // The cards changed while it waited, e.g. the cap was reached.
-    showNotification(errMessage(error), { durationMs: NOTIFICATION_ERROR_MS });
+    showNotification(errMessage(error), { tone: 'error' });
     noteAnswer(change, { answer: 'not applied', reason: errMessage(error) });
   }
 }

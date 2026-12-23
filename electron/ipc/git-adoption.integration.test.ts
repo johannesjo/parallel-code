@@ -121,7 +121,7 @@ describe('branch adoption against real git', () => {
     fs.writeFileSync(path.join(worktreePath, 'new.txt'), 'new\n');
 
     expect((await getWorktreeStatus(worktreePath)).has_uncommitted_changes).toBe(false);
-    const status = await getWorktreeStatus(worktreePath, 'main', TASK_BRANCH);
+    const status = await getWorktreeStatus(worktreePath, 'main', true);
     expect(status.has_uncommitted_changes).toBe(true);
     expect(status.has_committed_changes).toBe(false);
   });
@@ -135,23 +135,21 @@ describe('branch adoption against real git', () => {
     run(worktreePath, ['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init']);
     run(worktreePath, ['config', 'submodule.module.ignore', 'dirty']);
     fs.writeFileSync(path.join(worktreePath, 'module', 'new.txt'), 'unfinished work');
-    expect(await getWorktreeStatus(worktreePath, 'main', TASK_BRANCH)).toMatchObject({
+    expect(await getWorktreeStatus(worktreePath, 'main', true)).toMatchObject({
       has_commits_ahead: false,
-      // Not a change that could be committed out here.
-      has_uncommitted_changes: false,
-      nested_work: ['module'],
+      has_uncommitted_changes: true,
     });
   });
 
   it('checks the full branch history before closing, including work saved in a merge', async () => {
     const { root, worktreePath } = makeRepo('merge-only');
-    const status = () => getWorktreeStatus(worktreePath, 'main', TASK_BRANCH);
+    const status = () => getWorktreeStatus(worktreePath, 'main', true);
     fs.writeFileSync(path.join(root, 'base.txt'), 'base work');
     run(root, ['add', 'base.txt']);
     run(root, ['commit', '-m', 'advance main']);
     expect((await status()).has_commits_ahead).toBe(false);
     expect(
-      (await getWorktreeStatus(worktreePath, 'missing-base', TASK_BRANCH)).has_commits_ahead,
+      (await getWorktreeStatus(worktreePath, 'missing-base', true)).has_commits_ahead,
     ).toBeUndefined();
 
     run(worktreePath, ['merge', '--no-ff', '--no-commit', 'main']);
@@ -166,23 +164,30 @@ describe('branch adoption against real git', () => {
     });
   });
 
-  it.each([
-    ['another branch', ['checkout', '-b', AGENT_BRANCH, 'main']],
-    ['no branch', ['checkout', '--detach', 'main']],
-  ])('counts the commits of the task’s own branch while the worktree is on %s', async (_, away) => {
-    const { worktreePath } = makeRepo('away');
-    const status = () => getWorktreeStatus(worktreePath, 'main', TASK_BRANCH);
-    run(worktreePath, away);
-    expect((await status()).has_commits_ahead).toBe(false);
+  // Closing deletes the task's branch whatever the worktree has checked out.
+  it('counts commits only the task branch has while the worktree is elsewhere', async () => {
+    const { worktreePath } = makeRepo('elsewhere');
+    const ownCommits = async () =>
+      (await getWorktreeStatus(worktreePath, 'main', true, TASK_BRANCH)).task_branch_commits;
+    for (const file of ['one', 'two', 'three']) {
+      fs.writeFileSync(path.join(worktreePath, file), `${file}\n`);
+      run(worktreePath, ['add', '.']);
+      run(worktreePath, ['commit', '-m', file]);
+    }
+    // On the branch, `has_commits_ahead` says it.
+    expect(await ownCommits()).toBeUndefined();
 
-    run(worktreePath, ['checkout', TASK_BRANCH]);
-    run(worktreePath, ['commit', '--allow-empty', '-m', 'task work']);
-    run(worktreePath, ['checkout', '-']);
-    expect(await status()).toMatchObject({ has_commits_ahead: true, has_committed_changes: false });
+    // As in a rebase that stopped at its first commit.
+    run(worktreePath, ['checkout', '--detach', 'main']);
+    expect(await ownCommits()).toBe(3);
 
-    // The task's branch may be gone, as when the agent renamed it.
+    // What another branch has too stays with that one.
+    run(worktreePath, ['checkout', '-b', AGENT_BRANCH, `${TASK_BRANCH}~1`]);
+    expect(await ownCommits()).toBe(1);
+    run(worktreePath, ['merge', '--ff-only', TASK_BRANCH]);
+    expect(await ownCommits()).toBe(0);
     run(worktreePath, ['branch', '-D', TASK_BRANCH]);
-    expect((await status()).has_commits_ahead).toBe(false);
+    expect(await ownCommits()).toBe(0);
   });
 
   it('getWorktreeStatus reports an unborn branch with no HEAD sha', async () => {
@@ -193,6 +198,23 @@ describe('branch adoption against real git', () => {
     expect(status.current_branch).toBe('main');
     expect(status.head_sha).toBeNull();
     expect(status.has_committed_changes).toBe(false);
+  });
+
+  it('getWorktreeStatus reports no branch and no base when git cannot read the worktree', async () => {
+    const { worktreePath } = makeRepo('unreadable');
+    fs.writeFileSync(path.join(worktreePath, 'work.txt'), 'uncommitted\n');
+    const link = path.join(worktreePath, '.git');
+    // Removed first: git hides this file on Windows, where Node cannot overwrite a hidden one.
+    fs.rmSync(link);
+    fs.writeFileSync(link, 'gitdir: /nowhere\n');
+
+    // The Close task dialog tells by these that it could not check for lost work.
+    const unreadable = { current_branch: null, base_branch: null };
+    expect(await getWorktreeStatus(worktreePath, 'main', true)).toMatchObject(unreadable);
+
+    // Without it, git would answer for the checkout around the worktree.
+    fs.rmSync(link);
+    expect(await getWorktreeStatus(worktreePath, 'main', true)).toMatchObject(unreadable);
   });
 
   it('getWorktreeStatus does not rewrite the index an agent may be locking', async () => {

@@ -181,7 +181,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-float, 0 8px 24px rgb(0 0 0 / 22%));
+  box-shadow: var(--shadow-menu);
   font-size: 12px;
 }
 /* Grows with the idea up to a few lines, then scrolls. */
@@ -316,6 +316,38 @@
 .task-board-controls .task-project-filter-trigger svg {
   margin-left: auto;
 }
+/* To the right, the open text filter would reach the window's own buttons. */
+@media (width < 1200px) {
+  .task-board-controls .task-board-search:focus {
+    right: 0;
+    left: auto;
+    width: min(240px, 100vw - 430px);
+    padding: 0 24px 0 10px;
+  }
+}
+/* Too narrow for the row to lie centred over the title bar: the labels fold,
+   and it takes the room between the controls on both sides. */
+@media (width < 820px) {
+  .window-titlebar:has(> .task-board-controls) > .window-drag-region {
+    min-width: max-content;
+  }
+  .window-titlebar > .task-board-controls {
+    position: static;
+    min-width: 0;
+    justify-content: flex-end;
+    padding: 0 4px;
+  }
+  .task-board-controls {
+    gap: 4px;
+  }
+  /* The filter's menu clears it as well. */
+  :is(.task-board-control-label, .task-board-controls .task-project-filter-clear) {
+    display: none;
+  }
+  .task-board-controls .task-project-filter {
+    min-width: 44px;
+  }
+}
 .task-board-lanes {
   position: relative;
   flex: 1;
@@ -336,11 +368,11 @@ html[data-look^='islands-'] .task-board {
   overflow: hidden;
 }
 /* Beside the side panel the board keeps room for a lane (the panel gives way
-   first), stacks its lanes sooner (below), and lanes it cuts off fade out
-   rather than end at a hard edge. */
+   first, down to its own 360px), stacks its lanes sooner (below), and lanes it
+   cuts off fade out rather than end at a hard edge. */
 .task-board:has(+ .task-workspace.board-side-panel),
 .plan-board-shell:has(+ .task-workspace.board-side-panel) {
-  min-width: 320px;
+  min-width: min(320px, 100vw - 360px);
   --beside-task: 1;
 }
 /* Only lanes side by side get cut off; a stacked board (below) has none. */
@@ -508,17 +540,28 @@ html[data-look^='islands-'] .task-board {
   padding: 10px 12px;
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--fg) 4.5%, transparent);
+  /* A tint takes contrast from the small text on it, so that text steps up with it. */
+  --step: 19%;
+  --stepped-muted: color-mix(in srgb, var(--fg) var(--step), var(--fg-muted));
+  --stepped-subtle: color-mix(in srgb, var(--fg) var(--step), var(--fg-subtle, var(--fg-muted)));
+}
+.task-board-card > * {
+  --fg-muted: var(--stepped-muted);
+  --fg-subtle: var(--stepped-subtle);
 }
 .task-board-card:hover {
   background: color-mix(in srgb, var(--fg) 7%, transparent);
+  --step: 24%;
 }
 /* The task beside the board. An accent tint, as state may use: several looks'
    --bg-selected-subtle is no lighter than the card's own fill. */
 .task-board-card.shown {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
+  --step: 32%;
 }
 .task-board-card.shown:hover {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
+  --step: 45%;
 }
 /* :focus, not :focus-visible: the board hands cards the keyboard itself, also
    after a click or an Alt+Arrow, which :focus-visible would leave unmarked. */
@@ -933,7 +976,7 @@ html[data-look^='islands-'] .task-board {
 .task-board-chip.task-pr-babysit[aria-pressed='true'] {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--accent);
+  color: var(--fg);
 }
 .task-board-chip.task-pr-babysit[aria-pressed='true']:hover {
   background: color-mix(in srgb, var(--accent) 22%, transparent);

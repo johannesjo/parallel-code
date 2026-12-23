@@ -44,7 +44,7 @@ describe('highlightLines', () => {
 
   it('highlights a fence written with an alias such as ts', async () => {
     const [line] = await highlightLines('const answer = 42;', 'ts');
-    expect(line).toMatch(/<span style="color:#[0-9A-Fa-f]{6}">const<\/span>/);
+    expect(line).toMatch(/<span style="color:var\(--code-\w+, #\w{6}\)">const<\/span>/);
   });
 
   it('leaves a language outside the supported set as plain escaped text', async () => {
@@ -64,13 +64,13 @@ describe('highlightLines', () => {
   it('keeps colouring the languages other grammars used to bring along', async () => {
     const [graphql] = await highlightLines('query { user { id } }', 'graphql');
     const [regex] = await highlightLines('^a+$', 'regex');
-    expect(graphql).toMatch(/<span style="color:#[0-9A-Fa-f]{6}">query<\/span>/);
-    expect(regex).toMatch(/<span style="color:#[0-9A-Fa-f]{6}">\^<\/span>/);
+    expect(graphql).toMatch(/<span style="color:var\(--code-\w+, #\w{6}\)">query<\/span>/);
+    expect(regex).toMatch(/<span style="color:var\(--code-\w+, #\w{6}\)">\^<\/span>/);
   });
 
   it('highlights code inside fences of a Markdown file', async () => {
     const lines = await highlightLines('# Setup\n\n```python\nimport os\n```', 'markdown');
-    expect(lines[3]).toMatch(/<span style="color:#[0-9A-Fa-f]{6}">import<\/span>/);
+    expect(lines[3]).toMatch(/<span style="color:var\(--code-\w+, #\w{6}\)">import<\/span>/);
   });
 
   it('tries a grammar again after a failed load', async () => {

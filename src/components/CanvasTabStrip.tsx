@@ -94,8 +94,9 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
         'border-bottom': `1px solid ${theme.border}`,
       }}
     >
+      {/* A list rather than ARIA tabs: a tab may not contain its close button. */}
       <div
-        role="tablist"
+        role="list"
         aria-label="Canvas tabs"
         class="canvas-tab-strip"
         style={{ flex: '1', 'min-width': '0', display: 'flex', 'overflow-x': 'auto' }}
@@ -106,60 +107,41 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
             const isActive = () => props.active === key;
             return (
               <div
-                role="tab"
+                role="listitem"
                 data-canvas-document-path={tab.kind === 'markdown' ? tab.path : undefined}
-                tabIndex={0}
-                aria-selected={isActive()}
-                title={
-                  tab.kind === 'markdown'
-                    ? tab.path
-                    : tab.kind === 'browser'
-                      ? 'Browser preview'
-                      : tabLabel(tab)
-                }
-                onClick={() => props.onActivate(key)}
-                onKeyDown={(e) => {
-                  // Keys on the close button inside the tab must not activate it.
-                  if (e.target !== e.currentTarget) return;
-                  if (e.key === 'Enter' || e.key === ' ') props.onActivate(key);
-                }}
                 style={{
                   display: 'flex',
                   'align-items': 'center',
-                  gap: '4px',
+                  'flex-shrink': '0',
                   'max-width': '160px',
-                  padding: '0 4px 0 8px',
                   'border-bottom': `2px solid ${isActive() ? theme.accent : 'transparent'}`,
                   color: isActive() ? theme.fg : theme.fgMuted,
-                  'font-size': sf(12),
-                  'font-family': 'var(--font-mono)',
-                  cursor: 'pointer',
-                  'white-space': 'nowrap',
                 }}
               >
-                <span style={{ overflow: 'hidden', 'text-overflow': 'ellipsis' }}>
-                  {tabLabel(tab)}
-                </span>
                 <button
                   type="button"
+                  class="canvas-tab"
+                  aria-current={isActive() ? 'true' : undefined}
+                  title={
+                    tab.kind === 'markdown'
+                      ? tab.path
+                      : tab.kind === 'browser'
+                        ? 'Browser preview'
+                        : tabLabel(tab)
+                  }
+                  onClick={() => props.onActivate(key)}
+                  style={{ 'font-size': sf(12) }}
+                >
+                  {tabLabel(tab)}
+                </button>
+                <button
+                  type="button"
+                  class="canvas-tab-close"
                   aria-label={`Close ${tabLabel(tab)}`}
                   title={props.dirty[key] ? 'Unsaved edits. Close this tab' : 'Close this tab'}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    props.onClose(key);
-                  }}
+                  onClick={() => props.onClose(key)}
                   style={{
-                    display: 'flex',
-                    'align-items': 'center',
-                    'justify-content': 'center',
-                    width: '16px',
-                    height: '16px',
-                    background: 'transparent',
-                    border: 'none',
-                    'border-radius': 'var(--radius-sm)',
                     color: props.dirty[key] ? theme.accent : 'inherit',
-                    cursor: 'pointer',
-                    padding: '0',
                     'font-size': sf(12),
                   }}
                 >

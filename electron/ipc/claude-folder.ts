@@ -3,21 +3,17 @@
 
 import fs from 'fs';
 import path from 'path';
-import { exec, MAX_BUFFER } from './git-exec.js';
+import { exec } from './git-exec.js';
 import { CLAUDE_SETTINGS_PLACEHOLDER } from './git-worktree.js';
 import { onlyPlansDirectorySet } from './plans.js';
 import { commonGitDirOf, realOrResolved } from './sandboxed-worktrees.js';
+import type { ChangedFile } from './shared-types.js';
 
 const FOLDER = '.claude/';
 const PLANS = '.claude/plans/';
 const SETTINGS = '.claude/settings.json';
 /** What Claude keeps for this one checkout, such as the permissions the user gave in it. */
 const LOCAL_SETTINGS = '.claude/settings.local.json';
-
-/** Whether a path `git status` lists is the `.claude` folder or something in it. */
-export function inClaudeFolder(listed: string): boolean {
-  return listed.startsWith(FOLDER);
-}
 
 /** A regular file's bytes, of `size` if given. Undefined for anything else an agent put there. */
 async function regularFile(file: string, size?: number): Promise<Buffer | undefined> {
@@ -52,11 +48,7 @@ async function sameAsOriginal(copy: string, original: string): Promise<boolean> 
 }
 
 /** Whether a new file in the folder is nothing the user would miss. */
-async function isLeftover(
-  relative: string,
-  worktreePath: string,
-  mainCheckout: string | undefined,
-): Promise<boolean> {
+async function isLeftover(relative: string, worktreePath: string): Promise<boolean> {
   // The Library keeps the newest plan of a closed task, which takes the place of older ones.
   if (relative.startsWith(PLANS) || relative === LOCAL_SETTINGS) return true;
   const file = path.join(worktreePath, relative);
@@ -64,6 +56,7 @@ async function isLeftover(
     const text = (await regularFile(file))?.toString('utf8');
     if (text === CLAUDE_SETTINGS_PLACEHOLDER) return true;
   }
+  const mainCheckout = mainCheckoutOf(worktreePath);
   return !!mainCheckout && sameAsOriginal(file, path.join(mainCheckout, relative));
 }
 
@@ -83,34 +76,15 @@ export function mainCheckoutOf(worktreePath: string): string | undefined {
 }
 
 /**
- * The uncommitted files in the worktree's `.claude` folder that are somebody's work: not plans,
- * not Claude's settings for this one checkout, and not what the app put there itself.
+ * Whether an uncommitted file is nobody's work: a plan in the worktree's `.claude` folder,
+ * Claude's settings for this one checkout, or what the app put there itself.
  */
-export async function claudeFolderWork(worktreePath: string): Promise<string[]> {
-  const { stdout } = await exec(
-    'git',
-    [
-      '--no-optional-locks',
-      'status',
-      '--porcelain',
-      '-z',
-      '--no-renames',
-      '--untracked-files=all',
-      '--ignore-submodules=none',
-      '--',
-      FOLDER,
-    ],
-    { cwd: worktreePath, maxBuffer: MAX_BUFFER },
-  );
-  const mainCheckout = mainCheckoutOf(worktreePath);
-  const work: string[] = [];
-  for (const entry of stdout.split('\0').filter(Boolean)) {
-    const relative = entry.slice(3);
-    const isNew = entry.startsWith('??') || entry.startsWith('A');
-    const leftover = isNew
-      ? await isLeftover(relative, worktreePath, mainCheckout)
-      : relative === LOCAL_SETTINGS && (await onlyAppChanged(worktreePath));
-    if (!leftover) work.push(relative);
-  }
-  return work;
+export async function isClaudeLeftover(
+  { path: relative, status }: Pick<ChangedFile, 'path' | 'status'>,
+  worktreePath: string,
+): Promise<boolean> {
+  if (!relative.startsWith(FOLDER)) return false;
+  return status === '?' || status === 'A'
+    ? isLeftover(relative, worktreePath)
+    : relative === LOCAL_SETTINGS && onlyAppChanged(worktreePath);
 }

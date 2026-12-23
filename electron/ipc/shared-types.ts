@@ -75,15 +75,13 @@ export interface CoverageSummary {
 }
 
 export interface WorktreeStatus {
-  /** Git could not read the worktree, so the other fields say nothing about it. */
-  unreadable?: true;
   /** Actual commits ahead of the requested base, including merges. Absent when unchecked or unreadable. */
   has_commits_ahead?: boolean;
+  /** Commits only the task's branch has, when asked for a task about to close whose worktree
+   *  is on another branch or on none. */
+  task_branch_commits?: number;
   has_committed_changes: boolean;
   has_uncommitted_changes: boolean;
-  /** Folders of repositories inside the worktree, such as submodules and clones, that may
-   *  hold work which is nowhere else. Absent when there are none or when unchecked. */
-  nested_work?: string[];
   current_branch: string | null;
   /** Resolved base branch (explicit or detected main); null when the worktree
    *  is unreadable. */
@@ -249,10 +247,10 @@ export interface DeleteTaskResult {
   /** Set when the project's teardown script did not pass; the worktree was removed anyway. */
   teardownWarning?: string;
   /**
-   * Why a merged task's worktree and branch are still there: they hold work the
-   * merge does not. Its agents were stopped to find out. Closing a task never sets it.
+   * Why a merged task's worktree and branch are still there, a sentence each: they hold
+   * work the merge does not. Its agents were stopped to find out. Closing a task never sets it.
    */
-  kept?: string;
+  kept?: string[];
   /** Why a merged task's worktree or branch could not be removed. Closing a task fails instead. */
   removalWarning?: string;
 }
@@ -263,10 +261,20 @@ export interface MergeResult {
   lines_removed: number;
   /** The task's commit that was merged; what its branch has beyond it is not in the merge. */
   merged_head: string;
-  /** Why the task's worktree and branch cannot go: they hold work the merge does not. */
-  kept?: string;
+  /** Why the task's worktree and branch cannot go, a sentence each: they hold work the merge
+   *  does not. */
+  kept?: string[];
   /** Set when the merge went through but something around it did not. */
   warning?: string;
+}
+
+/** Work in a task's worktree that a merge does not take, as the user was told of it when they
+ *  chose to remove the worktree. */
+export interface ShownWork {
+  /** Uncommitted files. */
+  files: string[];
+  /** What `describeNestedWork` says about repositories inside it. */
+  repositories: string[];
 }
 
 /**
@@ -284,6 +292,23 @@ export interface NestedRepo {
   name: string;
   /** Checked-out branch, or `HEAD` when detached. */
   branch: string;
+  /** Behind a symlink: it lives elsewhere and outlasts the worktree. */
+  linked?: boolean;
+}
+
+/** A repository inside a worktree with work that goes when the worktree is deleted. */
+export interface NestedWork {
+  /** Its folder in the worktree. */
+  path: string;
+  /** Its changes are listed as those of the repository around it, and not here. */
+  submodule?: boolean;
+  /** How many of its commits no remote has, how many stashes it holds, and its uncommitted files;
+   *  null when git could not tell, or may not run there. */
+  work: {
+    commits: number;
+    stashes: number;
+    files: Pick<ChangedFile, 'path' | 'status'>[];
+  } | null;
 }
 
 export interface FileDiffResult {

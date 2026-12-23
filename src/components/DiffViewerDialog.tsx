@@ -123,10 +123,11 @@ export function DiffViewerDialog(props: DiffViewerDialogProps) {
       <Dialog
         open={props.scrollToFile !== null}
         onClose={props.onClose}
-        width="100vw"
+        width="100%"
+        fullWindow
         labelledBy={titleId}
         panelStyle={{
-          height: '100vh',
+          height: '100%',
           'max-height': 'none',
           'max-width': 'none',
           'border-radius': '0',

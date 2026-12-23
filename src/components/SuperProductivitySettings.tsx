@@ -16,6 +16,7 @@ import {
   settingsFieldStyle,
 } from './settings/settings-ui';
 import { SpGroupingSettings } from './SpGroupingSettings';
+import { useDialogHold } from '../lib/dialog-stack';
 import { theme } from '../lib/theme';
 import { errMessage } from '../lib/log';
 import {
@@ -24,13 +25,6 @@ import {
   type SpConnectionState,
 } from '../../electron/shared/super-productivity';
 import { CloseIcon, PlugIcon, SyncIcon } from './icons';
-
-/** IPC errors arrive as "Error invoking remote method '…': Error: <message>". */
-function readableError(err: unknown): string {
-  return errMessage(err)
-    .replace(/^Error invoking remote method '[^']*': /, '')
-    .replace(/^Error: /, '');
-}
 
 const STATUS_TEXT: Record<SpConnectionState, string> = {
   not_configured: 'Not connected',
@@ -63,6 +57,7 @@ export function SuperProductivitySettings() {
   const [token, setToken] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
+  useDialogHold(() => token().trim() !== '');
 
   onMount(() => void refreshSpConnection());
 
@@ -73,7 +68,7 @@ export function SuperProductivitySettings() {
     try {
       await action();
     } catch (err) {
-      setError(readableError(err));
+      setError(errMessage(err));
     } finally {
       setBusy(false);
     }

@@ -6,9 +6,18 @@ import { setPendingAction } from '../store/focus';
 import { isLandedTaskState } from '../store/landing';
 import { uncollapseTask } from '../store/tasks';
 import type { Task } from '../store/types';
-import { ContextMenu, type MoreMenuItem } from './chat/MoreMenu';
+import { ContextMenu, menuSections, type MoreMenuItem } from './chat/MoreMenu';
 import { CloseTaskDialog } from './CloseTaskDialog';
-import { CloseIcon, ExternalLinkIcon, GitMergeIcon, GitPullRequestIcon, UndoIcon } from './icons';
+import {
+  ArrowRightThinIcon,
+  CloseIcon,
+  ExternalLinkIcon,
+  GitMergeIcon,
+  GitPullRequestIcon,
+  PanelRightIcon,
+  SparkleIcon,
+  UndoIcon,
+} from './icons';
 import { taskPrUrl } from './pr-actions';
 import { taskLinkedPrUrl } from '../store/task-prs';
 import { laterMenuItems } from './task-later-menu';
@@ -16,8 +25,8 @@ import { CloudHandoffDialog } from './CloudHandoffDialog';
 import { claudeAiActions } from './claude-ai-actions';
 import { confirm } from '../lib/dialog';
 import { errMessage } from '../lib/log';
-import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
-import { openProjectChat } from '../store/project-chat';
+import { showNotification } from '../store/notification';
+import { openProjectChatAction } from '../store/project-chat';
 import {
   handOverBlocker,
   handTaskToProjectChat,
@@ -34,14 +43,26 @@ interface TaskMenuActions {
   confirmCloudHandoff: () => void;
 }
 
-/** Ending actions: Finish opens the task with its dialog requested; Close confirms in place. */
-function endMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
-  const canFinish = task.gitIsolation === 'worktree' && !isLandedTaskState(task.landingState);
+/** Whether the task has a branch of its own left to finish. */
+export function canFinishTask(task: Task): boolean {
+  return (
+    task.gitIsolation === 'worktree' && !isLandedTaskState(task.landingState) && !task.closingStatus
+  );
+}
+
+export function canCreateTaskPr(task: Task): boolean {
+  return canFinishTask(task) && !taskPrUrl(task);
+}
+
+/** Finish and its pull request; both open the task with the dialog requested. */
+function finishMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
   // Finishing usually ends the task, so the menu pre-checks closing it. Where the Finish
   // dialog cannot (imported worktrees, coordinated tasks), it offers a plain Finish.
   const closeAfter = !task.externalWorktree && !task.delegationParent && !task.coordinatorMode;
   const finish = {
     label: closeAfter ? 'Finish and close' : 'Finish',
+    action: closeAfter ? undefined : 'finishTask',
+    keywords: 'merge push done complete land',
     title: closeAfter
       ? 'Opens Finish with deleting the branch and worktree after merge checked.'
       : undefined,
@@ -55,6 +76,8 @@ function endMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
   const prItem = (type: 'create-pr' | 'write-pr', label: string, title: string) => ({
     label,
     title,
+    action: type === 'create-pr' ? 'createPullRequest' : undefined,
+    keywords: 'pr github',
     icon: <GitPullRequestIcon size={14} />,
     run: () => {
       actions.open();
@@ -69,11 +92,7 @@ function endMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
     ),
     prItem('write-pr', 'Write pull request…', 'Write or edit the title and description first.'),
   ];
-  return [
-    ...(canFinish ? [finish] : []),
-    ...(canFinish && !taskPrUrl(task) ? createPr : []),
-    { label: 'Close', icon: <CloseIcon size={14} />, run: actions.confirmClose },
-  ];
+  return [...(canFinishTask(task) ? [finish] : []), ...(canCreateTaskPr(task) ? createPr : [])];
 }
 
 /** Hands the task over once the user agrees, asking first for one that skips permission prompts. */
@@ -89,20 +108,16 @@ async function handOver(task: Task): Promise<void> {
   try {
     await handTaskToProjectChat(task.id);
     showNotification('Project chat follows this task now.', {
-      action: { label: 'Open Project chat', run: () => openProjectChat(task.projectId) },
+      action: openProjectChatAction(task.projectId),
     });
   } catch (error) {
-    showNotification(`Could not hand the task over: ${errMessage(error)}`, {
-      durationMs: NOTIFICATION_ERROR_MS,
-    });
+    showNotification(`Could not hand the task over: ${errMessage(error)}`, { tone: 'error' });
   }
 }
 
 function takeBack(task: Task): void {
   takeTaskBack(task.id).catch((error: unknown) =>
-    showNotification(`Could not take the task back: ${errMessage(error)}`, {
-      durationMs: NOTIFICATION_ERROR_MS,
-    }),
+    showNotification(`Could not take the task back: ${errMessage(error)}`, { tone: 'error' }),
   );
 }
 
@@ -112,6 +127,7 @@ function projectChatMenuItems(task: Task): MoreMenuItem[] {
     return [
       {
         label: 'Take back from Project chat',
+        icon: <UndoIcon size={14} />,
         title: 'Project chat stops following this task; messages it queued for it are dropped.',
         run: () => takeBack(task),
       },
@@ -120,6 +136,7 @@ function projectChatMenuItems(task: Task): MoreMenuItem[] {
   return [
     {
       label: 'Hand to Project chat',
+      icon: <SparkleIcon size={14} />,
       title:
         'Project chat follows up on it as on the tasks it started: it gets reports on it and may send it prompts.',
       run: () => void handOver(task),
@@ -127,20 +144,44 @@ function projectChatMenuItems(task: Task): MoreMenuItem[] {
   ];
 }
 
-function taskMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
+/** Ways to open the task from where its menu was opened. */
+function openItems(actions: TaskMenuActions): MoreMenuItem[] {
   const otherSide = actions.openOnOtherSide;
-  // The PR the card links, which may be one in a nested repository.
-  const prUrl = taskLinkedPrUrl(task);
-  const opens: MoreMenuItem[] = [
-    { label: 'Open', run: actions.open },
+  return [
+    { label: 'Open', icon: <ArrowRightThinIcon size={14} />, run: actions.open },
     // Moving the panel lives here rather than on the panel, which rarely needs it.
     ...(otherSide
-      ? [{ label: `Open on the ${store.boardSidePanelLeft ? 'right' : 'left'}`, run: otherSide }]
+      ? [
+          {
+            label: `Open on the ${store.boardSidePanelLeft ? 'right' : 'left'}`,
+            icon: (
+              <PanelRightIcon
+                size={14}
+                style={{ transform: store.boardSidePanelLeft ? undefined : 'scaleX(-1)' }}
+              />
+            ),
+            run: otherSide,
+          },
+        ]
       : []),
+  ];
+}
+
+/** What a task's menu offers below `opens`; the command palette lists it for the task on screen. */
+export function taskMenuItems(
+  task: Task,
+  actions: TaskMenuActions,
+  opens: MoreMenuItem[] = [],
+): MoreMenuItem[] {
+  // The PR the card links, which may be one in a nested repository.
+  const prUrl = taskLinkedPrUrl(task);
+  const first: MoreMenuItem[] = [
+    ...opens,
     ...(prUrl
       ? [
           {
             label: 'Open PR in browser',
+            keywords: 'pull request github',
             icon: <ExternalLinkIcon size={14} />,
             run: () => void invoke(IPC.ShellOpenExternal, { url: prUrl }),
           },
@@ -148,7 +189,7 @@ function taskMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
       : []),
   ];
   // A closing task is on its way out; setting it aside would race the teardown.
-  if (task.closingStatus) return opens;
+  if (task.closingStatus) return first;
   // Snoozing a minimized task means nothing: its agents are already stopped.
   const setAside: MoreMenuItem[] = task.collapsed
     ? [
@@ -159,13 +200,27 @@ function taskMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
         },
       ]
     : laterMenuItems(task);
-  return [
-    ...opens,
-    ...claudeAiActions(task, actions, 'task').map((action) => ({ ...action, icon: action.icon() })),
-    ...projectChatMenuItems(task),
-    ...setAside,
-    ...endMenuItems(task, actions),
-  ];
+  return menuSections(
+    first,
+    [
+      ...claudeAiActions(task, actions, 'task').map((action) => ({
+        ...action,
+        icon: action.icon(),
+      })),
+      ...projectChatMenuItems(task),
+    ],
+    setAside,
+    finishMenuItems(task, actions),
+    // Apart from the rest: it leads to deleting the worktree.
+    [
+      {
+        label: 'Close',
+        action: 'closeTask',
+        icon: <CloseIcon size={14} />,
+        run: actions.confirmClose,
+      },
+    ],
+  );
 }
 
 const stop = (event: Event) => event.stopPropagation();
@@ -210,7 +265,7 @@ export function createTaskContextMenu(options: {
         <Show when={at()}>
           {(point) => (
             <ContextMenu
-              items={taskMenuItems(options.task(), actions)}
+              items={taskMenuItems(options.task(), actions, openItems(actions))}
               at={point()}
               label={`Task ${options.task().name}`}
               onClose={() => setAt(undefined)}

@@ -2216,18 +2216,19 @@ describe('Coordinator land_self', () => {
     const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
     const merged = { main_branch: 'main', lines_added: 3, lines_removed: 1 };
     vi.mocked(mergeTask)
-      .mockResolvedValueOnce({ ...merged, merged_head: 'first', kept: 'late.txt is not in it.' })
+      .mockResolvedValueOnce({ ...merged, merged_head: 'first', kept: ['It has late.txt.'] })
       .mockResolvedValueOnce({ ...merged, merged_head: 'second' });
 
+    const reason = 'Merged into main. The task stays open. It has late.txt.';
     await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
-      'Merged into main. late.txt is not in it. Commit what belongs to the task',
+      `${reason} Commit what belongs to the task`,
     );
 
     expect(mockKillAgent).not.toHaveBeenCalled();
     expect(vi.mocked(mockDeleteTask)).not.toHaveBeenCalled();
     expect(coordinator.getTask('task-1')).toMatchObject({
       landingState: 'landing_escalated',
-      landingReason: 'Merged into main. late.txt is not in it.',
+      landingReason: reason,
     });
 
     await coordinator.landSelf('task-1', { verification });
@@ -2238,20 +2239,17 @@ describe('Coordinator land_self', () => {
     expect(coordinator.getTask('task-1')).toBeUndefined();
   });
 
-  it('leaves what is in other repositories to the user', async () => {
-    const kept =
-      'The task stays open: repositories inside its worktree may hold work that is nowhere else ' +
-      '(vendor/lib). Push what you need from them, then close the task.';
+  it('says all that keeps a child, and has a build leave changes in what it cloned', async () => {
     vi.mocked(mergeTask).mockResolvedValueOnce({
       ...{ main_branch: 'main', lines_added: 3, lines_removed: 1, merged_head: 'first' },
-      kept,
+      kept: ['The submodule lib has 1 commit.', 'It has late.txt.'],
     });
 
-    const message = await coordinator.landSelf('task-1', { verification }).catch(String);
+    await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
+      'The task stays open. The submodule lib has 1 commit. It has late.txt. Commit what',
+    );
 
-    expect(message).toContain(`Merged into main. ${kept} If you committed in them, push that`);
-    expect(message).not.toContain('remove the rest');
-    expect(coordinator.getTask('task-1')?.landingReason).toBe(`Merged into main. ${kept}`);
+    expect(vi.mocked(mergeTask).mock.lastCall?.[9]).toEqual({ nestedChanges: true });
   });
 
   it('tells the parent that a child stopped when it gained work before that', async () => {
@@ -2259,11 +2257,11 @@ describe('Coordinator land_self', () => {
     const agentId = coordinator.getTask('task-1')?.agentId ?? '';
     vi.mocked(mockDeleteTask).mockImplementationOnce(async () => {
       getExitHandler()(agentId, { exitCode: 143 });
-      return { kept: 'Its branch has more commits.' };
+      return { kept: ['The branch has more commits.'] };
     });
 
     await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
-      'Merged into main. Its branch has more commits.',
+      'Merged into main. The task stays open. The branch has more commits.',
     );
 
     expect(coordinator.getTask('task-1')?.landingState).toBe('landing_escalated');
@@ -3290,13 +3288,14 @@ describe('Coordinator mergeTask active ownership guard', () => {
       lines_added: 1,
       lines_removed: 0,
       merged_head: 'sha',
-      kept: 'late.txt is not in it.',
+      kept: ['It has late.txt.'],
     });
     await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
     await coordinator.signalDone('task-1');
 
     await expect(coordinator.mergeTask('task-1', { cleanup: true })).rejects.toThrow(
-      'Merged into main. late.txt is not in it.',
+      'Merged into main, but the task was kept. It has late.txt. Save what is needed elsewhere, ' +
+        'then call close_task, which deletes the rest.',
     );
 
     expect(vi.mocked(mockDeleteTask)).not.toHaveBeenCalled();

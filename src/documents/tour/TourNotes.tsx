@@ -60,7 +60,7 @@ export function TourNotes(props: {
     try {
       await navigator.clipboard.writeText(props.tour.brief());
     } catch (cause) {
-      showNotification(`Could not copy the notes: ${errMessage(cause)}`);
+      showNotification(`Could not copy the notes: ${errMessage(cause)}`, { tone: 'error' });
       return;
     }
     setCopied(true);

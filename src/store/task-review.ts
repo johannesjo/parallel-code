@@ -195,6 +195,7 @@ export async function startTaskReview(
               return store.tasks[taskId]?.collapsed ? 'Resume and open review' : 'Open review';
             },
             run: () => openTaskReview(taskId),
+            available: () => canFinish(store.tasks[taskId]),
           },
         }),
     });
@@ -203,7 +204,7 @@ export async function startTaskReview(
     const message = errMessage(error);
     logWarn('taskReview', 'Review failed', { taskId, error: message });
     setReviewStatus(taskId, { state: 'failed', message });
-    showNotification(`The review of “${task.name}” failed: ${message}`);
+    showNotification(`The review of “${task.name}” failed: ${message}`, { tone: 'error' });
   } finally {
     stopWatching();
     if (inFlight.get(taskId) === cancel) inFlight.delete(taskId);

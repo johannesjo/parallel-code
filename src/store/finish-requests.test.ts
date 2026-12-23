@@ -209,10 +209,13 @@ describe('requestFinish refuses', () => {
     await expect(requestFinish('t1', {})).rejects.toThrow('finish items are still listed');
   });
 
-  it('when GitHub cannot say whether the branch has a pull request', async () => {
-    mocks.searchTaskPrs.mockResolvedValue('failed');
-    await expect(requestFinish('t1', {})).rejects.toThrow('could not be asked');
-  });
+  it.each(['failed', 'logged-out'])(
+    'when GitHub cannot say whether the branch has a pull request: %s',
+    async (search) => {
+      mocks.searchTaskPrs.mockResolvedValue(search);
+      await expect(requestFinish('t1', {})).rejects.toThrow('could not be asked');
+    },
+  );
 
   it('a task that closed while GitHub answered', async () => {
     mocks.searchTaskPrs.mockImplementation(async () => {

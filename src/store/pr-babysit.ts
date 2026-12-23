@@ -116,7 +116,7 @@ export async function startPrBabysit(taskId: string): Promise<boolean> {
   const refusals = await Promise.all(urls.map((url) => babysitRefusal(taskId, url)));
   const refusal = refusals.find((r) => r !== null);
   if (refusal) {
-    showNotification(refusal);
+    showNotification(refusal, { tone: 'error' });
     return false;
   }
   if (!store.tasks[taskId]) return false;
@@ -138,7 +138,7 @@ function giveUp(taskId: string, why: string): void {
   // Before stopping, since feedback counts as open only while Babysit is on.
   if (task && hasOpenFeedback(task)) setPrFollowUp(taskId, { gaveUpHeads: taskPrHeads(task) });
   stopPrBabysit(taskId);
-  showNotification(why);
+  showNotification(why, { tone: 'error' });
 }
 
 function setPrBabysit(taskId: string, next: PrBabysit | undefined): void {
@@ -274,6 +274,7 @@ async function warnUnlessStarted(taskId: string, agentId: string, what: string):
   if (readyAgentId(taskId) !== agentId) return;
   showNotification(
     `Babysit pasted ${what} into “${taskName(taskId)}”, but the agent did not start. Check its terminal; it may need Enter.`,
+    { tone: 'error' },
   );
 }
 
@@ -300,6 +301,7 @@ async function deliverFailures(taskId: string, headSha: string): Promise<void> {
     setPrBabysit(taskId, { ...babysit, lastSentSha: headSha, stalled: true });
     showNotification(
       'Babysit could not load a failing check to send. It is back with you until the next push.',
+      { tone: 'error' },
     );
     return;
   }
@@ -415,6 +417,7 @@ function trackStall(taskId: string, babysit: PrBabysit, idleSince: Map<string, n
   setPrBabysit(taskId, { ...babysit, stalled: true });
   showNotification(
     `Babysit is stuck on “${taskName(taskId)}”: the agent stopped and no fix was pushed. It may have hit a command it could not run.`,
+    { tone: 'error' },
   );
 }
 

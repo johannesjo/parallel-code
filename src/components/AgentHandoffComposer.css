@@ -73,6 +73,10 @@
   color: var(--fg-muted);
   font-size: 11px;
 }
+/* Muted text drops below 4.5:1 on some themes' selected tint (Classic). */
+.agent-handoff .handoff-choice.selected .handoff-choice-detail {
+  color: var(--fg);
+}
 /* One height whichever reviewer is picked, so switching never moves the message. */
 .agent-handoff .handoff-field-head {
   display: flex;

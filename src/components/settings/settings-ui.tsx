@@ -30,7 +30,7 @@ export function SettingsSection(props: {
 }) {
   const id = createUniqueId();
   return (
-    <section class="settings-section" aria-labelledby={id}>
+    <section class="settings-section" aria-labelledby={id} data-settings-section={props.title}>
       <div class="settings-section-head">
         <h3 id={id}>{props.title}</h3>
         {props.action}
@@ -51,9 +51,12 @@ export function SettingsNote(props: { children: JSX.Element }) {
   return <p class="settings-note">{props.children}</p>;
 }
 
+/** Every row is a setting the search finds, by its label and all the text it shows. */
 interface RowProps {
   label: string;
   description?: JSX.Element;
+  /** What people may search for that no text of the row says. */
+  keywords?: string;
   disabled?: boolean;
 }
 
@@ -103,7 +106,12 @@ function RowText(
 /** What a setting is on the left, its buttons or other controls on the right. */
 export function SettingsRow(props: RowProps & RowError & { children: JSX.Element }) {
   return (
-    <div class="settings-row" data-disabled={props.disabled ? '' : undefined}>
+    <div
+      class="settings-row"
+      data-setting={props.label}
+      data-setting-keywords={props.keywords}
+      data-disabled={props.disabled ? '' : undefined}
+    >
       <RowText label={props.label} description={props.description} error={props.error} />
       {props.children}
     </div>
@@ -123,6 +131,8 @@ export function SettingsField(
   return (
     <div
       class="settings-row"
+      data-setting={props.label}
+      data-setting-keywords={props.keywords}
       data-stacked={props.stacked ? '' : undefined}
       data-disabled={props.disabled ? '' : undefined}
     >
@@ -142,7 +152,12 @@ export function SettingsCheckboxRow(
 ) {
   const id = createUniqueId();
   return (
-    <label class="settings-row" data-disabled={props.disabled ? '' : undefined}>
+    <label
+      class="settings-row"
+      data-setting={props.label}
+      data-setting-keywords={props.keywords}
+      data-disabled={props.disabled ? '' : undefined}
+    >
       <RowText
         labelId={`${id}-label`}
         descriptionId={`${id}-description`}
@@ -191,7 +206,12 @@ export function SettingsSelect(
     if (props.options.length > 0 && select) select.value = props.value;
   });
   return (
-    <SettingsField label={props.label} description={props.description} disabled={props.disabled}>
+    <SettingsField
+      label={props.label}
+      description={props.description}
+      keywords={props.keywords}
+      disabled={props.disabled}
+    >
       {(id, descriptionId) => (
         <select
           ref={select}
@@ -220,7 +240,7 @@ export function SettingsChoice<T extends string>(
   },
 ) {
   return (
-    <SettingsRow label={props.label} description={props.description}>
+    <SettingsRow label={props.label} description={props.description} keywords={props.keywords}>
       <ToggleGroup label={props.label}>
         <For each={props.options}>
           {(option) => (
@@ -248,7 +268,12 @@ export function SettingsNumber(
   },
 ) {
   return (
-    <SettingsField label={props.label} description={props.description} disabled={props.disabled}>
+    <SettingsField
+      label={props.label}
+      description={props.description}
+      keywords={props.keywords}
+      disabled={props.disabled}
+    >
       {(id, descriptionId) => (
         <input
           id={id}
@@ -289,7 +314,12 @@ export function SettingsText(
   },
 ) {
   return (
-    <SettingsField label={props.label} description={props.description} disabled={props.disabled}>
+    <SettingsField
+      label={props.label}
+      description={props.description}
+      keywords={props.keywords}
+      disabled={props.disabled}
+    >
       {(id, descriptionId) => (
         <input
           id={id}

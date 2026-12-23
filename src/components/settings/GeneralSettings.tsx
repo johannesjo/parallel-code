@@ -20,7 +20,6 @@ import {
   setVerboseLogging,
   store,
   toggleHelpDialog,
-  toggleSettingsDialog,
   updateStatus,
 } from '../../store/store';
 import { SyncIcon } from '../icons';
@@ -102,14 +101,15 @@ function TaskCpuLimitSettings() {
     >
       <SettingsCheckboxRow
         label="Limit task CPU usage"
+        keywords="processor"
         checked={enabled()}
         disabled={disabled()}
         onChange={setEnabled}
         description={
-          'All native tasks share this percentage of the computer’s total CPU capacity.' +
+          'All tasks together get at most this share of the computer’s CPU. Docker tasks are not limited.' +
           (osPlatform === 'darwin'
-            ? ' The macOS target is approximate. Throttling turns off if a protected process prevents it from meeting the target. A process that detaches before the app detects it may run uncapped.'
-            : ' A process that fully detached before you enabled the limit may still run uncapped.')
+            ? ' On a Mac the limit is approximate, and it turns itself off when macOS does not let the app slow down one of the programs. A background program the app did not notice in time may use more.'
+            : ' A background program that an agent left running before you turned this on may still use more.')
         }
       />
       <SettingsRow
@@ -156,6 +156,7 @@ function UpdateRow() {
           ? `Parallel Code v${updateStatus().currentVersion}`
           : 'Parallel Code'
       }
+      keywords="upgrade release"
       error={
         updateStatus().phase === 'error' ? `Update check failed: ${updateStatus().error}` : null
       }
@@ -212,14 +213,6 @@ function openIssue(kind: IssueKind) {
   void invoke(IPC.ShellOpenExternal, { url });
 }
 
-function openShortcuts() {
-  // Settings lies above the shortcuts dialog, so it makes way.
-  toggleSettingsDialog(false);
-  // A frame later, once focus is back where it was before Settings: that is
-  // where the shortcuts dialog returns it.
-  requestAnimationFrame(() => toggleHelpDialog(true));
-}
-
 export function GeneralSettings() {
   onMount(() => void loadKeepAwake());
   return (
@@ -228,24 +221,27 @@ export function GeneralSettings() {
         <SettingsGroup>
           <SettingsCheckboxRow
             label="Desktop notifications"
+            keywords="alerts"
             checked={store.desktopNotificationsEnabled}
             onChange={setDesktopNotificationsEnabled}
             description="Show native notifications when tasks finish or need attention."
           />
           <SettingsCheckboxRow
             label="Resume agents on launch"
+            keywords="startup"
             checked={store.resumeAgentsOnLaunch}
             onChange={setResumeAgentsOnLaunch}
             description="Start the agent of every open task when the app opens. When off, agents wait until you click Resume, except in the task you last had open and in coordinator tasks with their sub-tasks."
           />
           <SettingsCheckboxRow
             label="Show feature tips"
+            keywords="hints"
             checked={store.featureHintsEnabled}
             onChange={setFeatureHintsEnabled}
             description="One-time tips when a feature first becomes useful, such as change tours. Turning this on shows every tip again."
           />
           <SettingsRow label="Keyboard shortcuts" description="See all shortcuts and change them.">
-            <SettingsButton onClick={openShortcuts}>Open shortcuts</SettingsButton>
+            <SettingsButton onClick={() => toggleHelpDialog(true)}>Open shortcuts</SettingsButton>
           </SettingsRow>
         </SettingsGroup>
       </SettingsSection>
@@ -276,6 +272,7 @@ export function GeneralSettings() {
         <SettingsGroup>
           <SettingsRow
             label="Feedback"
+            keywords="problem idea"
             description="Opens a GitHub issue with your app version, OS and agents filled in. Nothing is sent until you submit it."
           >
             <div class="settings-controls">

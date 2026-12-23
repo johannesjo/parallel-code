@@ -1,4 +1,5 @@
 import { createSignal, onMount } from 'solid-js';
+import { useDialogHold } from '../../lib/dialog-stack';
 import { CloseIcon, RedoIcon } from '../icons';
 import { TourIconButton } from './TourIconButton';
 
@@ -11,6 +12,7 @@ export function TourReworkBar(props: {
   onCancel: () => void;
 }) {
   const [text, setText] = createSignal('');
+  useDialogHold(() => text().trim() !== '');
   let input: HTMLInputElement | undefined;
   onMount(() => input?.focus());
 

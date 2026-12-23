@@ -165,7 +165,11 @@ it('holds an agent’s visualization for the user instead of adding it', async (
 it('holds an agent’s finish request for the user’s click, or says why it is refused', async () => {
   const scan = { headSha: 'abc1234def', dirty: false, files: [{ path: 'a.ts' }], flags: [] };
   vi.mocked(invoke).mockImplementation(async (channel) =>
-    channel === IPC.GetChangeScan ? scan : undefined,
+    channel === IPC.GetChangeScan
+      ? scan
+      : channel === IPC.GetWorktreeStatus
+        ? { has_uncommitted_changes: scan.dirty, head_sha: scan.headSha }
+        : undefined,
   );
   const replyTo = async (taskId: string) => {
     vi.mocked(invoke).mockClear();
@@ -1103,12 +1107,29 @@ async function closeRequest(force: boolean) {
   return reply?.[1] as { ok: boolean; data?: unknown; error?: string };
 }
 
+/** What git says of the task's worktree: `status` over a clean one, and what `lists` names. */
+function worktreeAnswers(status: object, lists: Record<string, unknown[]> = {}) {
+  const answers: Record<string, unknown> = {
+    [IPC.GetWorktreeStatus]: {
+      current_branch: store.tasks.task.branchName,
+      base_branch: 'main',
+      head_sha: 'head',
+      has_uncommitted_changes: false,
+      has_committed_changes: false,
+      has_commits_ahead: false,
+      ...status,
+    },
+    [IPC.GetUncommittedChangedFiles]: [],
+    [IPC.GetNestedRepos]: [],
+    [IPC.GetNestedWork]: [],
+    [IPC.GetBranchCommits]: [],
+    ...lists,
+  };
+  vi.mocked(invoke).mockImplementation(async (channel: string) => answers[channel]);
+}
+
 it('refuses to close a task with unsaved work unless forced', async () => {
-  vi.mocked(invoke).mockImplementation(async (channel: string) =>
-    channel === IPC.GetWorktreeStatus
-      ? { has_uncommitted_changes: true, has_committed_changes: false }
-      : undefined,
-  );
+  worktreeAnswers({ has_uncommitted_changes: true });
 
   const reply = await closeRequest(false);
 
@@ -1124,27 +1145,40 @@ it('refuses to close a task with unsaved work unless forced', async () => {
 });
 
 it('does not take a worktree it could not read for clean', async () => {
-  vi.mocked(invoke).mockImplementation(async (channel: string) =>
-    channel === IPC.GetWorktreeStatus
-      ? { unreadable: true, has_uncommitted_changes: false, has_committed_changes: false }
-      : undefined,
-  );
+  worktreeAnswers({ current_branch: null, base_branch: null, head_sha: null });
 
   expect(await closeRequest(false)).toMatchObject({
     data: {
       closed: false,
-      warnings: ['Git could not check this worktree for uncommitted changes or unmerged commits.'],
+      warnings: ['Could not check the worktree for work that would be lost.'],
     },
   });
   expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.DeleteTask, expect.anything());
 });
 
-it('closes a clean task without forcing', async () => {
-  vi.mocked(invoke).mockImplementation(async (channel: string) =>
-    channel === IPC.GetWorktreeStatus
-      ? { has_uncommitted_changes: false, has_committed_changes: false }
-      : undefined,
+it('names what closing would lose, as the desktop dialog does', async () => {
+  worktreeAnswers(
+    { has_uncommitted_changes: true, has_commits_ahead: true },
+    {
+      [IPC.GetUncommittedChangedFiles]: [{ path: 'src/a.ts', status: 'M' }],
+      [IPC.GetBranchCommits]: [{ hash: 'a1' }, { hash: 'b2' }],
+      [IPC.GetNestedWork]: [{ path: 'web', work: { commits: 1, stashes: 0, files: [] } }],
+    },
   );
+
+  expect(await closeRequest(false)).toMatchObject({
+    data: {
+      warnings: [
+        '1 uncommitted changed file (src/a.ts) will be permanently lost.',
+        'This branch has 2 commits that are not in main.',
+        'The repository web in this worktree has 1 commit that is on no remote.',
+      ],
+    },
+  });
+});
+
+it('closes a clean task without forcing', async () => {
+  worktreeAnswers({});
 
   const reply = await closeRequest(false);
 
@@ -1154,47 +1188,30 @@ it('closes a clean task without forcing', async () => {
 
 it('checks unmerged commits against the task’s own base branch', async () => {
   setStore('tasks', 'task', 'baseBranch', 'feature/parent');
-  vi.mocked(invoke).mockImplementation(async (channel: string) =>
-    channel === IPC.GetWorktreeStatus
-      ? {
-          has_uncommitted_changes: false,
-          // Commits since main, but none beyond the parent branch it started from.
-          has_committed_changes: true,
-          has_commits_ahead: false,
-          base_branch: 'feature/parent',
-        }
-      : undefined,
-  );
+  // Commits since main, but none beyond the parent branch it started from.
+  worktreeAnswers({ has_committed_changes: true, base_branch: 'feature/parent' });
 
   const reply = await closeRequest(false);
 
   expect(vi.mocked(invoke)).toHaveBeenCalledWith(IPC.GetWorktreeStatus, {
     worktreePath: '/tmp/task',
     baseBranch: 'feature/parent',
-    closingBranch: 'task/test',
+    forTaskClose: true,
+    taskBranch: store.tasks.task.branchName,
   });
   expect(reply).toMatchObject({ ok: true, data: { closed: true } });
 });
 
 it('checks the task branch the way the desktop Close task dialog does', async () => {
   setStore('tasks', 'task', 'baseBranch', 'develop');
-  vi.mocked(invoke).mockImplementation(async (channel: string) =>
-    channel === IPC.GetWorktreeStatus
-      ? {
-          has_uncommitted_changes: false,
-          // Only a merge commit: the diff base sees nothing, the branch history does.
-          has_committed_changes: false,
-          has_commits_ahead: true,
-          base_branch: 'develop',
-        }
-      : undefined,
-  );
+  // Only a merge commit: the diff base sees nothing, the branch history does.
+  worktreeAnswers({ has_commits_ahead: true, base_branch: 'develop' });
 
   const reply = await closeRequest(false);
 
   expect(vi.mocked(invoke)).toHaveBeenCalledWith(
     IPC.GetWorktreeStatus,
-    expect.objectContaining({ baseBranch: 'develop', closingBranch: 'task/test' }),
+    expect.objectContaining({ baseBranch: 'develop', forTaskClose: true }),
   );
   expect(reply).toMatchObject({
     ok: true,
@@ -1375,9 +1392,9 @@ it.each([
 );
 
 it.each([
-  [{ kept: 'The task stays open: a.js.' }, { kept: 'The task stays open: a.js.' }],
-  [{}, {}],
-])('tells the phone whether its merge left the task open: %j', async (merge, answer) => {
+  [{ kept: ['It has late.txt.'] }, ['It has late.txt.']],
+  [{}, []],
+])('tells the phone what kept a merged task open: %j', async (merge, kept) => {
   setStore('projects', [{ id: 'project', name: 'Project', path: '/tmp/project', color: '' }]);
   vi.mocked(invoke).mockImplementation(async (channel) =>
     channel === IPC.MergeTask ? { main_branch: 'main', merged_head: 'abc', ...merge } : undefined,
@@ -1386,8 +1403,8 @@ it.each([
     taskId: 'task',
     cleanup: true,
   });
-  expect(reply).toMatchObject({ ok: true });
-  expect(reply?.data).toEqual(answer);
+  expect(reply).toMatchObject({ ok: true, data: { kept } });
+  expect(store.tasks.task.closingStatus).toBe(kept.length ? undefined : 'removing');
 });
 
 /** Like `request`, for handlers that await IPC before replying. */

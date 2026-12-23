@@ -1,6 +1,7 @@
 import { createSignal, For } from 'solid-js';
 import { openDialog } from '../lib/dialog';
 import { extraFolderName, isSameOrInsideFolder, sanitizeExtraFolders } from '../lib/extra-folders';
+import { errMessage } from '../lib/log';
 import { theme } from '../lib/theme';
 import { CloseIcon, FolderIcon } from './icons';
 import { projectButtonStyle, projectHintStyle } from './ProjectDialogParts';
@@ -94,7 +95,7 @@ export function ProjectExtraFoldersField(props: ProjectExtraFoldersFieldProps) {
           type="button"
           onClick={() =>
             add().catch((err: unknown) =>
-              setError(`Could not open the folder picker: ${String(err)}`),
+              setError(`Could not open the folder picker: ${errMessage(err)}`),
             )
           }
           style={projectButtonStyle}
