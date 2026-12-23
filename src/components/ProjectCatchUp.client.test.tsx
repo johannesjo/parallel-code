@@ -24,6 +24,7 @@ vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), Channel: vi.fn(), fireAndForget:
 const chat = 'kanban-agent-web';
 const [shown, show] = createSignal(true);
 const [focused, focus] = createSignal(true);
+const [besideThreads, setBesideThreads] = createSignal(false);
 let dispose: () => void;
 let host: HTMLDivElement;
 const recap = () => host.querySelector('.project-catch-up');
@@ -114,7 +115,7 @@ beforeEach(() => {
   dispose = render(
     () => (
       <Show when={shown()}>
-        <ProjectCatchUp projectId="web" focused={focused()} />
+        <ProjectCatchUp projectId="web" focused={focused()} besideThreads={besideThreads()} />
       </Show>
     ),
     host,
@@ -156,6 +157,41 @@ it('starts quietly, remembers live changes, and only recaps new results for this
   expect(recap()).toBeNull();
 });
 
+it('marks changed threads on their rows instead of a recap beside Threads', () => {
+  setBesideThreads(true);
+  const threads = document.createElement('div');
+  const close = render(() => <ProjectThreads project={store.projects[0]} />, threads);
+  const marked = () =>
+    [...threads.querySelectorAll('.thread-item')].flatMap((li) =>
+      li.querySelector('.thread-new') ? [li.querySelector('.thread-name')?.textContent] : [],
+    );
+  try {
+    // Seen as it happens, so it is no news.
+    setStore('tasks', 'Docs', 'needsReview', true);
+    expect(marked()).toEqual([]);
+    focus(false);
+    setStore('tasks', 'Cache', { needsReview: true, verificationRun: pass });
+    setStore('tasks', 'Dates', 'needsReview', true);
+    focus(true);
+    expect(recap()).toBeNull();
+    expect(marked()).toEqual(['Dates', 'Cache']);
+    const mark = threads.querySelector('.thread-item:nth-child(3) .thread-new');
+    expect(mark?.getAttribute('title')).toBe(
+      'While you were away: npm test passed (commit unknown)',
+    );
+    // Opening a thread is reading its news; the other keeps its mark.
+    setStore('projects', 0, 'projectChatThreadTaskId', 'Cache');
+    setStore('projects', 0, 'projectChatThreadTaskId', undefined);
+    expect(marked()).toEqual(['Dates']);
+    focus(false);
+    focus(true);
+    expect(marked()).toEqual([]);
+  } finally {
+    close();
+    setBesideThreads(false);
+  }
+});
+
 it('separates questions, failures and review, opens a handed task and retires stale rows', () => {
   focus(false);
   setStore('tasks', 'Docs', { needsReview: true, verificationRun: pass });
@@ -172,7 +208,8 @@ it('separates questions, failures and review, opens a handed task and retires st
   expect(text()).toMatch(
     /Decisions.*Ship today\?.*Dates.*Edit timezone\?.*Failed.*Cache.*npm test failed.*Ready for review.*Docs.*npm test passed/,
   );
-  expect(text()).toContain('No app checks recorded');
+  // Only what ran: a check that did not is no news.
+  expect(text()).not.toMatch(/not run|No app checks|not reported/);
   expect(JSON.stringify(store.projects[0].projectChatVisit)).not.toMatch(
     /Ship today|private log|Edit timezone/,
   );
@@ -185,6 +222,35 @@ it('separates questions, failures and review, opens a handed task and retires st
   setStore('tasks', 'Docs', 'handedToTaskId', undefined);
   setStore('tasks', 'Cache', 'closingStatus', 'closing');
   expect(recap()).toBeNull();
+});
+
+it('names the checks that ran, not the ones that did not', () => {
+  show(false);
+  setStore('projects', 0, 'evidenceChecks', [
+    { id: 'lint', name: 'Lint', command: 'npm run lint', kind: 'static', run: 'auto' },
+  ]);
+  setStore('tasks', 'Docs', {
+    needsReview: true,
+    prUrl: 'https://github.com/acme/docs/pull/1',
+    verificationRun: pass,
+  });
+  show(true);
+  expect(recap()?.querySelector('.catch-up-row small')?.textContent).toBe(
+    ' · npm test passed (commit unknown)',
+  );
+});
+
+it('reads Markdown in a reply as plain text, across its line breaks', () => {
+  show(false);
+  setStore('agents', 'Dates', 'chatState', 'items', [
+    {
+      id: 'one',
+      kind: 'assistant',
+      text: '## Result\n\n- **Dates** now use `UTC`\n- See [the notes](https://x.test/n)',
+    },
+  ]);
+  show(true);
+  expect(text()).toContain('Dates · Result Dates now use UTC See the notes');
 });
 
 it('distinguishes an agent failure from a reply that asks a question and drops it on resume', () => {

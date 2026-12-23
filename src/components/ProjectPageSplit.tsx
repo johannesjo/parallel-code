@@ -1,4 +1,5 @@
-import { createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { chatIsTab, chatTabShown, setChatIsTab } from '../store/library-page';
 import { threadReplacesPage } from '../store/project-thread-view';
 import type { Project } from '../store/types';
 import type { AgentPaneState } from './GitHubAgentPane';
@@ -9,24 +10,25 @@ import { ResizablePanel, type PanelChild } from './ResizablePanel';
 const ALWAYS_OPEN: AgentPaneState = { open: () => true, setOpen: () => undefined };
 
 // Narrower than this, the page beside the chat's default width would be
-// cramped, and soon overflow; the chat moves below the page instead.
-const STACK_BELOW_PX = 780;
+// cramped, and soon overflow; the chat becomes one of the page's tabs instead.
+const TABS_BELOW_PX = 780;
 
 /**
- * The project page with its Project chat on the left. Side by side, the chat's column
- * shares Plan's saved width, so moving between the two pages leaves it where
- * it was. Stacked, its height is saved on its own, so it leaves that width be.
+ * The project page with its Project chat on the left, whose column shares Plan's saved
+ * width, so moving between the two pages leaves it where it was. In a narrow window the
+ * page's header stays on top and its tabs switch between the chat and the page's views.
  */
 export function ProjectPageSplit(props: { project: Project; page: () => JSX.Element }) {
   const [narrow, setNarrow] = createSignal(false);
   // With a task open in its place the page is hidden, and the chat is all that
-  // is left; stacking would only reorder the panels and drop the chat's divider.
-  const stacked = () => narrow() && !threadReplacesPage();
+  // is left; there is no header then whose tabs could bring it back.
+  createEffect(() => setChatIsTab(narrow() && !threadReplacesPage()));
+  onCleanup(() => setChatIsTab(false));
   let shell: HTMLDivElement | undefined;
   onMount(() => {
     if (!shell || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(([entry]) =>
-      setNarrow(entry.contentRect.width < STACK_BELOW_PX),
+      setNarrow(entry.contentRect.width < TABS_BELOW_PX),
     );
     observer.observe(shell);
     onCleanup(() => observer.disconnect());
@@ -50,17 +52,21 @@ export function ProjectPageSplit(props: { project: Project; page: () => JSX.Elem
     <div
       class="project-page-split"
       // A task open beside the chat takes the page's place: see project-chat.css.
-      classList={{ stacked: stacked(), 'thread-open': threadReplacesPage() }}
+      classList={{
+        tabbed: chatIsTab(),
+        'chat-shown': chatTabShown(),
+        'thread-open': threadReplacesPage(),
+      }}
       ref={shell}
     >
       {/* The same children, only reordered, so switching keeps the chat's terminal.
-          Stacked, the page comes first so its header stays at the top. */}
+          As tabs, the page comes first so its header stays at the top. */}
       <ResizablePanel
-        direction={stacked() ? 'vertical' : 'horizontal'}
-        persistKey={stacked() ? 'project-page-stacked' : 'kanban-agent'}
+        direction={chatIsTab() ? 'vertical' : 'horizontal'}
+        persistKey="kanban-agent"
         class="github-page"
         absorberIds={['page']}
-        children={stacked() ? [page, chat] : [chat, page]}
+        children={chatIsTab() ? [page, chat] : [chat, page]}
       />
     </div>
   );

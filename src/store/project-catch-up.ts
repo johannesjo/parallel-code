@@ -4,17 +4,17 @@ import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/pro
 import { cardTaskState } from '../components/board/task-state';
 import type { VerificationRun } from '../ipc/types';
 import { diffFingerprint } from '../lib/diff-excerpt';
-import { plainMarkdownLine } from '../lib/plain-markdown';
+import { plainMarkdownText } from '../lib/plain-markdown';
 import { replyExcerpt, replyQuestion } from '../lib/project-chat-outbox';
 import { isFailedRunStatus, isQueuedRun, isVerificationStale } from '../lib/verification-run';
-import { leadChatState } from './agent-chat';
-import { turnAgentReplies } from './agent-message';
+import { isAgentChat, leadChatState } from './agent-chat';
+import { turnAgentReply } from './agent-message';
 import { agentThreads } from './agent-threads';
 import { getAgentHookStatus, getTaskAgentHookStatus } from './agentHookStatus';
-import { getTaskChecks } from './check-suite-state';
 import { setStore, store } from './core';
 import { projectChatDecision } from './project-chat-decision';
 import { getPrChecks, type PrChecksState } from './pr-checks-state';
+import { isLandedTaskState } from './landing';
 import { gaveUpOnFeedback, isBabysitFixing, landingLine } from './pr-landing';
 import { taskPrs, taskPrsReady } from './task-prs';
 import { taskWrapUp } from './task-wrap-up';
@@ -66,6 +66,7 @@ function ciSummary(checks: PrChecksState): string {
   return parts.join(', ') || 'no results';
 }
 
+/** What ran on the task and how it ended. A check that did not run is no news. */
 function evidence(task: Task, head: string | undefined) {
   const runs = new Map<string, { name: string; run: VerificationRun }>();
   for (const run of task.evidence?.checks ?? []) runs.set(run.checkId, { name: run.name, run });
@@ -100,21 +101,11 @@ function evidence(task: Task, head: string | undefined) {
   for (const check of task.evidence?.skipped ?? []) {
     if (!runs.has(check.checkId)) lines.push(`${check.name} skipped`);
   }
-  for (const check of getTaskChecks(task.id)) {
-    if (
-      runs.get(check.id)?.run.command !== check.command &&
-      !task.evidence?.skipped.some((s) => s.checkId === check.id)
-    )
-      lines.push(`${check.name} not run`);
-  }
   const ci: Record<string, string> = {};
   let merged = false;
   for (const { watchId, repo } of taskPrs(task)) {
     const checks = getPrChecks(watchId);
-    if (!checks) {
-      lines.push('CI not reported');
-      continue;
-    }
+    if (!checks) continue;
     const watch = diffFingerprint(watchId);
     const prefix = repo ? repo + ' ' : '';
     // The watcher clears the check counts on merge, even after a green run.
@@ -141,7 +132,6 @@ function evidence(task: Task, head: string | undefined) {
     );
   }
   const reported = task.completion?.result?.verification?.checks ?? task.verification?.checks ?? [];
-  if (!lines.length && !failures.length) lines.push('No app checks recorded');
   const source = task.completion?.sourceCommit;
   const older = source && head && source !== head;
   for (const check of reported) {
@@ -155,6 +145,7 @@ function evidence(task: Task, head: string | undefined) {
   return {
     failed: failures.length > 0,
     done: merged && taskWrapUp(task).done,
+    failures: failures.join(' · '),
     text: [...failures, ...lines].join(' · '),
     ci: Object.keys(ci).length ? ci : undefined,
     key: fingerprint([
@@ -169,6 +160,31 @@ function evidence(task: Task, head: string | undefined) {
       reported,
     ]),
   };
+}
+
+/** The question an agent's reply ends in, as plain text; its paragraphs are read one by
+ *  one, since the last of them is the question. */
+function endingQuestion(reply: string, max: number): string {
+  return replyQuestion(
+    reply
+      .split(/\n\s*\n/)
+      .map(plainMarkdownText)
+      .join('\n\n'),
+    max,
+  );
+}
+
+/** The agent an answer goes to. */
+export interface AwaitedAnswer {
+  agentId: string;
+  /** What it asked, if only its reply ended in a question; else it waits on its screen or chat. */
+  question?: string;
+  approval?: boolean;
+}
+
+/** A terminal agent that exited takes no reply; a chat starts again with the next message. */
+function takesReply(task: Task, agentId: string): boolean {
+  return store.agents[agentId]?.status === 'running' || isAgentChat(task, agentId);
 }
 
 function threadUpdate(task: Task, ownChat: boolean) {
@@ -187,6 +203,9 @@ function threadUpdate(task: Task, ownChat: boolean) {
   let detail = '';
   // What moves the PR on, once nothing else says where the task belongs.
   let landing = '';
+  let answer: AwaitedAnswer | undefined;
+  // An approval names a command, which has to read exactly as it would run.
+  let verbatim = false;
   let event: string | undefined;
   if (flag || ask || state === 'needs_input') {
     group = 'Decisions';
@@ -196,8 +215,11 @@ function threadUpdate(task: Task, ownChat: boolean) {
       request?.text ||
       hook?.detail ||
       'Needs input';
-    if (request?.kind === 'approval' || hook?.prompt === 'permission')
+    if (request?.kind === 'approval' || hook?.prompt === 'permission') {
       detail = 'Approval requested · ' + detail;
+      verbatim = true;
+    }
+    if (ask && !ownChat) answer = { agentId: ask.agentId, approval: verbatim };
     // A resumed native session can replay the same approval with a fresh id and time.
     const asking = request
       ? [request.details, request.questions, task.promptHistory?.at(-1)?.sentAt]
@@ -216,12 +238,15 @@ function threadUpdate(task: Task, ownChat: boolean) {
     group = task.prBabysit ? 'Landing' : 'Working';
     if (!ownChat) event = 'working';
   } else {
-    const reply = !ownChat && turnAgentReplies(task)[0];
-    const question = reply && replyQuestion(reply, 140);
+    const said = ownChat ? undefined : turnAgentReply(task);
+    const reply = said?.texts[0];
+    const question = reply && endingQuestion(reply, 140);
     if (reply) event = fingerprint([reply, task.promptHistory?.at(-1)?.sentAt]);
-    if (question) {
+    if (said && reply && question) {
       group = 'Decisions';
       detail = question;
+      if (takesReply(task, said.agentId))
+        answer = { agentId: said.agentId, question: endingQuestion(reply, 600) };
     } else if (checks?.failed) {
       // The reply may predate the failure. Lead with the actual check instead.
       group = 'Failed';
@@ -265,9 +290,12 @@ function threadUpdate(task: Task, ownChat: boolean) {
     task,
     marker,
     group,
-    detail: plainMarkdownLine(replyExcerpt(detail, 140)),
+    detail: replyExcerpt(verbatim ? detail : plainMarkdownText(detail), 140),
     landing,
+    // The agent of a landed task takes no more input.
+    answer: isLandedTaskState(task.landingState) ? undefined : answer,
     checks: checks?.text,
+    failures: checks?.failures,
     done: checks?.done,
     ownChat,
   };
@@ -285,6 +313,10 @@ export function createThreadUpdates(tasks: Accessor<Task[]>, chatId?: string) {
         a.detail === b.detail &&
         a.landing === b.landing &&
         a.checks === b.checks &&
+        a.failures === b.failures &&
+        a.answer?.agentId === b.answer?.agentId &&
+        a.answer?.question === b.answer?.question &&
+        a.answer?.approval === b.answer?.approval &&
         JSON.stringify(a.marker) === JSON.stringify(b.marker),
     });
     return update;
@@ -292,7 +324,7 @@ export function createThreadUpdates(tasks: Accessor<Task[]>, chatId?: string) {
 }
 
 /** Whether the agent works, under Working or, with Babysit on, under Landing. */
-function isWorking(row: ThreadUpdate): boolean {
+export function isWorking(row: ThreadUpdate): boolean {
   return row.group === 'Working' || row.marker.event === 'working';
 }
 

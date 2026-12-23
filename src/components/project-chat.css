@@ -44,7 +44,7 @@
   color: var(--fg-muted);
 }
 
-/* The project page with its Project chat on the left, or the page above its chat in a narrow window. */
+/* The project page with its Project chat on the left or, in a narrow window, as one of its tabs. */
 .project-page-split {
   display: flex;
   flex: 1;
@@ -53,35 +53,29 @@
   height: 100%;
 }
 
-/* Stacked, the panel holds the chat at its full height, which in a short
-   window would push its prompt box out of view; it shrinks with the window
-   instead, down to its minimum. Overrides the panel's inline style.
-   shortcut: a stylesheet override — a shrink option on ResizablePanel if
-   another vertical split needs it. */
-.project-page-split.stacked .rp-cell:last-child {
-  flex-shrink: 1 !important;
-}
-
-/* Side by side, the chat sits on the left, so its divider is on its right
-   edge; stacked, it is divided from the page at its top instead. */
+/* The chat sits on the left, so its divider is on its right edge; as a tab it
+   needs none. */
 .project-page-split .github-agent {
   border-left: none;
 }
-.project-page-split:not(.stacked) .github-agent {
+.project-page-split:not(.tabbed) .github-agent {
   border-right: 1px solid var(--border);
 }
 
-.project-page-split.stacked .resize-handle-v {
-  position: relative;
+/* As tabs, one of the two takes the whole height under the page's header. The other
+   stays mounted, so the chat keeps its terminal and a view keeps its place. These
+   override the cells' inline sizes. */
+.project-page-split.tabbed > .github-page > .resize-handle,
+.project-page-split.tabbed:not(.chat-shown) > .github-page > .rp-cell:has(.github-agent),
+.project-page-split.chat-shown .library-page > :not(.library-heading) {
+  display: none;
 }
-
-.project-page-split.stacked .resize-handle-v::before {
-  content: '';
-  position: absolute;
-  inset: 50% 0 auto;
-  height: 1px;
-  background: var(--border);
-  pointer-events: none;
+.project-page-split.chat-shown > .github-page > .rp-cell:has(.library-page) {
+  flex: none !important;
+  min-height: 0 !important;
+}
+.project-page-split.chat-shown > .github-page > .rp-cell:has(.github-agent) {
+  flex: 1 1 0 !important;
 }
 
 /* Project chat kept running while Plan does not show it: mounted, so its
@@ -111,10 +105,37 @@
      percentage there sizes the column for every card, then shows half of
      them, leaving the rest as a gap under the prompt box. Doubled class so
      this wins over .task-suggestions, whose stylesheet may load later.
-     The chat body's height caps it too, or in Chat view the chat's own: stacked
-     under the project page in a narrow window, 30vh alone left the conversation
-     no room at all. */
+     The chat body's height caps it too, or in Chat view the chat's own: in a
+     pane much lower than the window, 30vh alone left the conversation no room
+     at all. */
   max-height: min(30vh, 33cqh);
+}
+
+/* What goes to Project chat by itself: one line at the weight of a hint, no card. */
+.project-chat-quiet {
+  padding: 2px 12px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.project-chat-tray .project-chat-quiet > summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  list-style: none;
+}
+.project-chat-quiet > summary::-webkit-details-marker {
+  display: none;
+}
+.project-chat-quiet-view {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.project-chat-quiet > summary:hover .project-chat-quiet-view {
+  color: var(--fg);
+}
+.project-chat-quiet-part {
+  padding: 6px 0;
 }
 
 .project-chat-memory-text {

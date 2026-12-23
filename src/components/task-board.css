@@ -1078,7 +1078,8 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
 .task-workspace.project-thread.replaces-page {
   flex-basis: clamp(440px, 50%, 900px);
 }
-/* Back to the Threads list: a plain line above the task, quiet until hovered. */
+/* Back to the Threads list and on to the next question: a plain line above the
+   task, quiet until hovered. */
 .project-thread-back {
   flex: none;
   display: flex;
@@ -1096,6 +1097,9 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
   border-color: transparent;
   color: var(--fg-muted);
   font-size: 12px;
+}
+.project-thread-back .project-thread-next {
+  margin-left: auto;
 }
 .project-thread-back button:hover:not(:disabled) {
   background: var(--bg-hover);

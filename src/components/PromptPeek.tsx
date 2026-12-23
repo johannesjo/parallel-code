@@ -1,15 +1,13 @@
-import { createEffect, createSignal, For, on, Show, untrack } from 'solid-js';
+import { createEffect, createSignal, on, Show, untrack } from 'solid-js';
 import { Portal } from 'solid-js/web';
-import type { PromptMenuOption } from '../../electron/shared/prompt-menu';
 import { isAgentChat } from '../store/agent-chat';
 import { store } from '../store/core';
-import { createPromptPeek, pickPromptOption, replyToPrompt } from '../store/promptPeek';
+import { createPromptPeek } from '../store/promptPeek';
 import { computeAttentionEntries, jumpToWaitingTask } from '../store/sidebar-attention';
 import { getTaskOpenQuestion } from '../store/taskStatus';
 import { createPopover } from './create-popover';
-import './prompt-peek.css';
-import { answerLabel } from './board/CardAnswers';
 import { askingPanel } from './board/task-state';
+import { createPromptAnswer, PromptChoices, ReplyBox } from './prompt-answer';
 
 interface PeekTarget {
   taskId: string;
@@ -140,11 +138,15 @@ export function PeekBody(props: {
   // The parent is keyed on the target, so this body never sees another one.
   const target = untrack(() => props.target);
   const peek = createPromptPeek(() => target.agentId);
-  const menu = () => peek()?.menu ?? null;
-  const choices = () => menu()?.options.filter((o) => !o.typed) ?? [];
-  const canReply = () => !!peek() && (!menu() || menu()?.options.some((o) => o.typed));
   const [text, setText] = createSignal('');
-  const [error, setError] = createSignal('');
+  const draft = { text, setText };
+  const { menu, choices, canReply, error, pick, send } = createPromptAnswer({
+    target,
+    peek,
+    draft,
+    focusReply: () => body?.querySelector<HTMLElement>('textarea')?.focus(),
+    onAnswered: () => props.onDone(true),
+  });
   // Focus lands once the first read shows what there is to focus.
   createEffect(
     on(
@@ -166,31 +168,6 @@ export function PeekBody(props: {
     props.onDone(false);
     props.onOpenTask();
   };
-  // One action at a time: a second key before the agent redraws would still match.
-  let busy = false;
-  const run = async (action: () => Promise<boolean>) => {
-    if (busy) return;
-    busy = true;
-    setError('');
-    try {
-      if ((await action()) === false) setError('The question changed. Look again.');
-      else props.onDone(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      busy = false;
-    }
-  };
-  const pick = (option: PromptMenuOption) => {
-    const shown = menu();
-    if (option.typed) body?.querySelector<HTMLElement>('textarea')?.focus();
-    else if (shown) void run(() => pickPromptOption(target, shown, option));
-  };
-  const send = () => {
-    const reply = text();
-    const shown = menu();
-    if (reply.trim()) void run(() => replyToPrompt({ target, menu: shown, text: reply }));
-  };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.target instanceof HTMLTextAreaElement) return;
     if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -209,21 +186,10 @@ export function PeekBody(props: {
         <pre class="prompt-peek-text">{(menu()?.body ?? peek()?.tail ?? []).join('\n')}</pre>
       </Show>
       <Show when={choices().length > 0}>
-        <ul class="prompt-peek-choices">
-          <For each={choices()}>
-            {(option) => (
-              <li>
-                <button type="button" title={option.detail} onClick={() => pick(option)}>
-                  <kbd>{option.n}</kbd>
-                  {answerLabel(option)}
-                </button>
-              </li>
-            )}
-          </For>
-        </ul>
+        <PromptChoices options={choices()} numbers onPick={pick} />
       </Show>
       <Show when={canReply()}>
-        <ReplyBox text={text()} setText={setText} onSend={send} />
+        <ReplyBox draft={draft} onSend={send} />
       </Show>
       <p class="prompt-peek-error" role="alert">
         {error()}
@@ -251,33 +217,5 @@ function PeekKeys() {
         <kbd>Esc</kbd> close
       </span>
     </p>
-  );
-}
-
-function ReplyBox(props: { text: string; setText: (v: string) => void; onSend: () => void }) {
-  return (
-    <div class="prompt-peek-reply">
-      <textarea
-        class="prompt-peek-input"
-        rows={2}
-        placeholder="Type a reply, Enter sends"
-        aria-label="Reply"
-        value={props.text}
-        onInput={(event) => props.setText(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
-          event.preventDefault();
-          props.onSend();
-        }}
-      />
-      <button
-        type="button"
-        class="prompt-peek-send"
-        disabled={!props.text.trim()}
-        onClick={() => props.onSend()}
-      >
-        Send
-      </button>
-    </div>
   );
 }
