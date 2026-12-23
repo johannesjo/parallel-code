@@ -174,17 +174,16 @@ function killedError(killedBy: NodeJS.Signals, stderr: string): GitStoppedError 
 
 /**
  * Stops a process group, or on Windows a process and what it started, and
- * resolves once none of it runs any more: to whether it had no chance to clean
- * up after itself.
+ * resolves once none of it runs any more.
  */
-export async function stopProcessGroup(pid: number): Promise<boolean> {
+export async function stopProcessGroup(pid: number): Promise<void> {
   if (process.platform === 'win32') {
     await new Promise<void>((resolve) => {
       spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
         .on('error', () => resolve())
         .on('close', () => resolve());
     });
-    return true;
+    return;
   }
   /** Whether the group still has a process to take the signal. */
   const signal = (name: NodeJS.Signals | 0): boolean => {
@@ -203,14 +202,13 @@ export async function stopProcessGroup(pid: number): Promise<boolean> {
     if (waited > KILL_GRACE_MS && !killed) killed = signal('SIGKILL');
     await new Promise((resolve) => setTimeout(resolve, GONE_POLL_MS));
   }
-  return killed;
 }
 
 /** Files git locks in a git dir: the index, its config, and refs that are not in a folder. */
 const LOCK = /^(?:index|config|packed-refs|[A-Z_]+)\.lock$/;
 
 /**
- * Locks a killed git may have left in a checkout and on `refs`, with what tells
+ * Locks a stopped git may have left in a checkout and on `refs`, with what tells
  * one from the next. Not those of another checkout: in the common git dir are
  * the main checkout's, where someone may be committing.
  */
@@ -220,6 +218,8 @@ async function locksIn(cwd: string, refs: readonly string[]): Promise<Map<string
   const names = (await fs.promises.readdir(gitDir)).filter((name) => LOCK.test(name));
   const files = [
     ...names.map((name) => path.join(gitDir, name)),
+    // All checkouts share this one.
+    path.join(commonDir, 'packed-refs.lock'),
     ...refs.map((ref) => path.join(commonDir, `${ref}.lock`)),
   ];
   const locks = new Map<string, number>();
@@ -234,10 +234,11 @@ async function locksIn(cwd: string, refs: readonly string[]): Promise<Map<string
 }
 
 /**
- * Removes the locks that a git started after `since` left when it was killed
- * outright, as Windows does, or in a power cut: they would keep every other git
- * from changing anything. One that is in use is gone, or a new one, by the time
- * this looks again.
+ * Removes the locks that a git started after `since` left: they would keep every
+ * other git from changing anything. It leaves them when it is killed outright, as
+ * Windows does, or in a power cut, and now and then when it is asked to end, just
+ * as it has made one. One that is in use is gone, or a new one, by the time this
+ * looks again.
  */
 export async function dropLeftLocks(
   cwd: string,
@@ -253,7 +254,8 @@ export async function dropLeftLocks(
     if (left.length === 0) return;
     await new Promise((resolve) => setTimeout(resolve, LOCK_HELD_MS));
     const now = await locksIn(cwd, named);
-    for (const [file, made] of left) if (now.get(file) === made) await fs.promises.rm(file);
+    for (const [file, made] of left)
+      if (now.get(file) === made) await fs.promises.rm(file, { force: true });
   } catch (err) {
     logWarn('git', 'could not remove locks left behind', { cwd, err: gitErrorText(err) });
   }
@@ -386,10 +388,8 @@ export function runGit(
       // Killed by something else, git may have removed its lock already.
       wasWriting = isKilled || isWritingFiles(cwd);
       void stopProcessGroup(child.pid)
-        .then(async (killed) => {
-          // Git removes its locks when it is asked to end, not when it is killed or crashes.
-          const asked = !killed && (child.signalCode === null || child.signalCode === 'SIGTERM');
-          if (!asked) await dropLeftLocks(cwd, startedAt);
+        .then(async () => {
+          await dropLeftLocks(cwd, startedAt);
           await dropDriverFiles(cwd, startedAt);
         })
         .then(() => settle(() => fail(why())));

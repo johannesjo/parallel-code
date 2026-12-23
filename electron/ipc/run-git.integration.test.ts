@@ -109,6 +109,21 @@ describeOnPosix.concurrent('runGit, when git does not end', () => {
     expect(isAlive(pid)).toBe(false);
   });
 
+  it('removes the locks it leaves, as it may when it has just made them', async () => {
+    const { root, worktree } = createRepo(base);
+    const locks = ['worktrees/a/index.lock', 'worktrees/a/ORIG_HEAD.lock', 'packed-refs.lock'].map(
+      (file) => path.join(root, '.git', file),
+    );
+    const cancel = new AbortController();
+    const script = `touch '${locks.join("' '")}'; ${hang(path.join(repo, 'locks'))}`;
+    const options = { cwd: worktree, signal: cancel.signal };
+    const stopped = runGit(shell(script), options).catch((err) => err);
+    await noted('locks');
+    cancel.abort();
+    expect(await stopped).toMatchObject({ reason: 'cancelled' });
+    expect(locks.filter((file) => fs.existsSync(file))).toEqual([]);
+  });
+
   it('stops it when it prints more than fits', async () => {
     const script = `echo $$ > loud; while :; do echo ${'x'.repeat(100)}; done`;
     await expect(runGit(shell(script), { cwd: repo, maxBuffer: 10_000 })).rejects.toThrow(
