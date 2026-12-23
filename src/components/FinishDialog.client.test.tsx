@@ -370,7 +370,7 @@ describe('FinishDialog merge', () => {
   it('stays held by a merge that still runs when it is opened again', async () => {
     let finish = () => {};
     vi.mocked(mergeTask).mockImplementationOnce(
-      () => new Promise<void>((resolve) => (finish = resolve)),
+      () => new Promise((resolve) => (finish = () => resolve([]))),
     );
     const [open, setOpen] = createSignal(true);
     mount({ open });
@@ -1626,10 +1626,12 @@ describe('FinishDialog with a repository inside the worktree', () => {
         await new Promise<void>((resolve) => (find = resolve));
         return [{ path: 'web', work: { commits: 2, stashes: 0, files: [] } }];
       }
+      if (channel === IPC.GetUncommittedChangedFiles) return [{ path: 'a.ts', status: 'M' }];
+      if (channel === IPC.GetNestedRepos) return [];
       return {
         current_branch: 'task/parent',
         has_committed_changes: true,
-        has_uncommitted_changes: false,
+        has_uncommitted_changes: true,
       };
     });
     mount();
@@ -1654,7 +1656,13 @@ describe('FinishDialog with a repository inside the worktree', () => {
     confirmButton()?.click();
     expect(mergeTask).toHaveBeenCalledWith(
       'parent',
-      expect.objectContaining({ cleanup: true, nestedWorkShown: true }),
+      expect.objectContaining({
+        cleanup: true,
+        shownLeftovers: [
+          'The worktree has 1 uncommitted changed file (a.ts).',
+          'The repository web in this worktree has 2 commits that are on no remote.',
+        ],
+      }),
     );
   });
 

@@ -170,7 +170,7 @@ beforeEach(() => {
   vi.mocked(fetchNotes).mockResolvedValue('Notes from desktop');
   vi.mocked(fetchTaskDiff).mockResolvedValue({ diff: '', truncated: false });
   vi.mocked(fetchMergeReadiness).mockResolvedValue(READY_MERGE);
-  vi.mocked(mergeTask).mockResolvedValue(undefined);
+  vi.mocked(mergeTask).mockResolvedValue({ kept: [] });
   vi.mocked(closeTask).mockResolvedValue({ warnings: [] });
   wsMocks.canControl = true;
   wsMocks.viewOnly = false;

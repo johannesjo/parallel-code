@@ -6,7 +6,11 @@ import type { CoverageComparison } from '../lib/coverage-comparison';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { canSetAside } from '../lib/merge-target';
-import { readNestedWork, readUncommittedFiles } from '../lib/uncommitted-files';
+import {
+  describeUncommitted,
+  readNestedWork,
+  readUncommittedFiles,
+} from '../lib/uncommitted-files';
 import {
   backgroundVerifyEnabled,
   getPrChecks,
@@ -434,7 +438,10 @@ export function createMergeState(props: MergeStateProps) {
           ? formatSquashMessage({ title: squashTitle(), body: squashBody() })
           : undefined,
         cleanup: removesWorktree(),
-        nestedWorkShown: true,
+        shownLeftovers: [
+          ...describeUncommitted(worktreeStatus(), uncommitted() ?? []),
+          ...(nestedWork() ?? []),
+        ],
         // The dialog warned about them; the backend refuses if the merge touches them.
         allowDirtyTarget: true,
         baseBranch: mainTarget(),

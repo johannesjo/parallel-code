@@ -1,5 +1,5 @@
 import { render } from 'solid-js/web';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { TaskActionsDialog } from './TaskActionsDialog';
 import {
   closeTask,
@@ -27,7 +27,7 @@ vi.mock('./api', () => ({
       deleteBranchOnClose: undefined,
     }),
   ),
-  mergeTask: vi.fn(() => Promise.resolve({ ok: true })),
+  mergeTask: vi.fn(() => Promise.resolve({ kept: [] })),
   closeTask: vi.fn(() => Promise.resolve({ warnings: [] })),
   ApiError: class ApiError extends Error {},
 }));
@@ -146,6 +146,38 @@ describe('TaskActionsDialog as Finish', () => {
       cleanup: false,
       setAside: false,
     });
+  });
+
+  it('names what kept the task open after the merge, and asks before closing it', async () => {
+    vi.mocked(closeTask).mockClear();
+    const work = 'The worktree has 1 uncommitted changed file (a.ts).';
+    vi.mocked(mergeTask).mockResolvedValue({ kept: [work] });
+    onTestFinished(() => void vi.mocked(mergeTask).mockResolvedValue({ kept: [] }));
+    const { host, done, button } = mount(true);
+    await vi.waitFor(() => expect(button('Merge')?.disabled).toBe(false));
+    button('Merge')?.click();
+    await vi.waitFor(() => expect(host.textContent).toContain(work));
+    expect(host.querySelector('.mobile-dialog-title')?.textContent).toBe('Close Demo?');
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      'Merged into main. The task is still open.',
+    );
+    expect(done).not.toHaveBeenCalled();
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
+    button('Close task')?.click();
+    await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
+    expect(closeTask).toHaveBeenCalledWith('task-1', true);
+  });
+
+  it('leaves a merged task open without offering the merge again', async () => {
+    vi.mocked(closeTask).mockClear();
+    vi.mocked(mergeTask).mockResolvedValueOnce({ kept: ['The worktree has uncommitted changes.'] });
+    const { done, button } = mount(true);
+    await vi.waitFor(() => expect(button('Merge')?.disabled).toBe(false));
+    button('Merge')?.click();
+    await vi.waitFor(() => expect(button('Keep open')).toBeDefined());
+    button('Keep open')?.click();
+    expect(done).toHaveBeenCalledOnce();
+    expect(closeTask).not.toHaveBeenCalled();
   });
 
   it('names edits that appeared where it merges, then merges past them on the next tap', async () => {

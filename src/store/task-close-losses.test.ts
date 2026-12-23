@@ -4,7 +4,7 @@ import { invoke } from '../lib/ipc';
 import type { NestedWork } from '../ipc/types';
 import { getPrChecks } from './pr-checks-state';
 import { getProject } from './projects';
-import { readCloseLosses } from './task-close-losses';
+import { readCloseLosses, readMergeLeftovers } from './task-close-losses';
 import type { Task } from './types';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
@@ -180,6 +180,13 @@ describe('readCloseLosses', () => {
     ]);
   });
 
+  it('says so when the worktree cannot be read, whatever else fails with it', async () => {
+    worktree({ status: { base_branch: null, head_sha: undefined }, nestedWork: new Error('no') });
+    expect(await readCloseLosses(task)).toEqual([
+      'Could not check the worktree for work that would be lost.',
+    ]);
+  });
+
   // As in a rebase that stopped: the task's branch is not checked out, and closing deletes it.
   it('counts commits only the task branch has while the worktree is elsewhere', async () => {
     const elsewhere = { ...ahead, current_branch: 'other', task_branch_commits: 3 };
@@ -240,4 +247,40 @@ describe('readCloseLosses', () => {
       expect(invoke).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('readMergeLeftovers', () => {
+  const files = [
+    { path: 'a.ts', status: 'M' },
+    { path: 'web/b.ts', status: '?' },
+  ];
+
+  it('names what a merge does not take along, and nothing else', async () => {
+    worktree({ status: ahead, commits: 3 });
+    expect(await readMergeLeftovers(task)).toEqual([]);
+    const work = { commits: 0, stashes: 0, files: [] };
+    worktree({
+      status: { ...dirty, ...ahead },
+      files,
+      nested: [{ name: 'web' }],
+      nestedWork: [{ path: 'web', work: { ...work, commits: 1 } }],
+    });
+    expect(await readMergeLeftovers(task)).toEqual([
+      'The worktree has 1 uncommitted changed file (a.ts).',
+      'The repository web in this worktree has 1 commit that is on no remote.',
+    ]);
+    worktree({ status: dirty, files: new Error('no') });
+    expect(await readMergeLeftovers(task)).toEqual(['The worktree has uncommitted changes.']);
+  });
+
+  it('takes a worktree for one with work when it cannot tell', async () => {
+    const unchecked = ['Could not check the worktree for work that would be lost.'];
+    worktree({ status: new Error('no') });
+    expect(await readMergeLeftovers(task)).toEqual(unchecked);
+    worktree({ status: { current_branch: null, base_branch: null, head_sha: undefined } });
+    expect(await readMergeLeftovers(task)).toEqual(unchecked);
+    // The merge takes the task's branch, so commits made here would go unmerged.
+    worktree({ status: { current_branch: null } });
+    expect(await readMergeLeftovers(task)).toEqual(["The worktree is not on this task's branch."]);
+  });
 });

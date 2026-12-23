@@ -4,6 +4,7 @@
 
 import type {
   RemoteCloudHandoff,
+  RemoteMergeResult,
   RemoteProjectChatSendResult,
   RemoteTaskImage,
 } from '../../electron/remote/protocol';
@@ -199,14 +200,14 @@ export function fetchMergeReadiness(taskId: string): Promise<MergeReadiness> {
 export function mergeTask(
   taskId: string,
   opts: { squash: boolean; cleanup: boolean; setAside: boolean },
-): Promise<void> {
+): Promise<RemoteMergeResult> {
   const token = getPairedToken();
   if (!token) throw new ApiError('Not paired', 401);
-  return request<{ ok: boolean }>(`/api/mobile/tasks/${encodeURIComponent(taskId)}/merge`, {
+  return request<RemoteMergeResult>(`/api/mobile/tasks/${encodeURIComponent(taskId)}/merge`, {
     method: 'POST',
     body: opts,
     token,
-  }).then(() => {});
+  });
 }
 
 /**

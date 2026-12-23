@@ -3,7 +3,11 @@ import type { CommitInfo, WorktreeStatus } from '../ipc/types';
 import { summarizeUncommitted, uncommittedLabel } from '../lib/claude-cloud';
 import { invoke } from '../lib/ipc';
 import { warn as logWarn } from '../lib/log';
-import { readNestedWork, readUncommittedFiles } from '../lib/uncommitted-files';
+import {
+  describeUncommitted,
+  readNestedWork,
+  readUncommittedFiles,
+} from '../lib/uncommitted-files';
 import { getPrChecks } from './pr-checks-state';
 import { getProject } from './projects';
 import type { Task } from './types';
@@ -83,9 +87,36 @@ export async function readCloseLosses(task: Task): Promise<string[]> {
     losses.push(
       `The branch ${branchName} has ${own} commit${own === 1 ? ' that is' : 's that are'} on no other branch.`,
     );
-  losses.push(...nestedWork);
-
-  // A worktree git cannot read has neither, so finding nothing proves nothing.
-  if (losses.length === 0 && status.base_branch === null && !status.head_sha) return [UNCHECKED];
-  return losses;
+  if (losses.length === 0 && isUnreadable(status)) return [UNCHECKED];
+  return [...losses, ...nestedWork];
 }
+
+/**
+ * Work in a task's worktree that a merge does not take along, a sentence each: it goes when the
+ * worktree is deleted afterwards.
+ */
+export async function readMergeLeftovers(
+  task: Pick<Task, 'worktreePath' | 'baseBranch' | 'branchName'>,
+): Promise<string[]> {
+  const { worktreePath, baseBranch } = task;
+  const [status, files, nestedWork] = await Promise.all([
+    readOr(
+      invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
+        worktreePath,
+        baseBranch,
+        forTaskClose: true,
+      }),
+      undefined,
+    ),
+    readOr(readUncommittedFiles(worktreePath), []),
+    readNestedWork(worktreePath),
+  ]);
+  if (!status || isUnreadable(status)) return [UNCHECKED];
+  // Commits made on another branch, or on none, are not in the merge either.
+  if (status.current_branch !== task.branchName)
+    return ["The worktree is not on this task's branch."];
+  return [...describeUncommitted(status, files), ...nestedWork];
+}
+
+/** A worktree git cannot read has neither, so finding nothing in it proves nothing. */
+const isUnreadable = (status: WorktreeStatus) => status.base_branch === null && !status.head_sha;

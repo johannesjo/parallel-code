@@ -183,10 +183,12 @@ describe('mergeFinishRequest locally', () => {
     setStore('tasks', 't1', 'finishRequest', { ...request(), closes: [12, 13] });
     await mergeFinishRequest('t1');
     expect(finishRuntime('t1')).toEqual({});
-    expect(mocks.showNotification).toHaveBeenCalledWith(
-      'Merged Thing. Close by hand: #12, #13',
-      expect.anything(),
+    // With the merge's own notice, as a second one would take its place.
+    expect(mocks.mergeTask).toHaveBeenCalledWith(
+      't1',
+      expect.objectContaining({ note: 'Close by hand: #12, #13.' }),
     );
+    expect(mocks.showNotification).not.toHaveBeenCalled();
   });
 
   it('merges nothing after a new commit, and says why on the card', async () => {

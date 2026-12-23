@@ -70,7 +70,6 @@ import { recordMergedLines, recordTaskMerged } from './completion';
 import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { cleanTaskName } from '../lib/clean-task-name';
-import { readNestedWork } from '../lib/uncommitted-files';
 import { prefersMotion } from '../lib/reducedMotion';
 import { releaseBoardSidePanel } from './project-pages';
 import { clearProjectChatDecision } from './project-chat-decision';
@@ -102,6 +101,7 @@ import { cleanPasteText } from '../lib/paste-text';
 import { forgetAgentPublication } from './reasoning-activity';
 import { armSpCompletion, fireSpCompletion, onTaskRenamed } from './superProductivity';
 import { armLibraryOutcome, fireLibrarySnapshot } from './library';
+import { readMergeLeftovers } from './task-close-losses';
 import { memoryForFirstPrompt } from './memory';
 
 export function createAgentRecord(args: {
@@ -810,41 +810,55 @@ export function forgetTask(taskId: string, agentIds: readonly string[]): void {
   );
 }
 
+/** The task, if it can merge now. Failures throw so the merge dialog can say why nothing
+ *  happened; a silent return reads as "Merge did nothing" to the user. */
+function mergeableTask(taskId: string): Task {
+  const task = store.tasks[taskId];
+  if (!task) throw new Error('Task no longer exists');
+  if (task.closingStatus === 'removing') throw new Error('Task is being closed');
+  if (task.gitIsolation !== 'worktree') throw new Error('Only worktree tasks can be merged');
+  return task;
+}
+
+/**
+ * Merges a task's branch and, with `cleanup`, closes the task. Work the cleanup would delete that
+ * nobody was shown keeps the task open instead: resolves to that work, a sentence each.
+ */
 export async function mergeTask(
   taskId: string,
   options?: {
     squash?: boolean;
     message?: string;
     cleanup?: boolean;
-    /** The user was shown the work in repositories inside the worktree. Unshown, it stops the
-     *  cleanup. */
-    nestedWorkShown?: boolean;
+    /** What the user was shown of the work the cleanup deletes, as `readMergeLeftovers` says it. */
+    shownLeftovers?: readonly string[];
     /** Set the base checkout's uncommitted changes aside instead of refusing. */
     allowDirtyTarget?: boolean;
     /** Merge here instead of the task's base, e.g. a sub-task into main rather than its parent. */
     baseBranch?: string;
+    /** A sentence for the notice that it merged. */
+    note?: string;
   },
-): Promise<void> {
-  // Precondition failures throw so the merge dialog can say why nothing
-  // happened; a silent return here reads as "Merge did nothing" to the user.
-  const task = store.tasks[taskId];
-  if (!task) throw new Error('Task no longer exists');
-  if (task.closingStatus === 'removing') throw new Error('Task is being closed');
-  if (task.gitIsolation !== 'worktree') throw new Error('Only worktree tasks can be merged');
-
+): Promise<string[]> {
+  const task = mergeableTask(taskId);
   const projectRoot = getProjectPath(task.projectId);
   if (!projectRoot)
     throw new Error('Project folder not found — use Relink in the project settings');
 
-  const agentIds = [...task.agentIds];
-  const shellAgentIds = [...task.shellAgentIds];
-  const branchName = task.branchName;
   // Imported worktrees are user-owned; never let cleanup delete them or their branch,
   // even if the caller (or a dialog toggle) requests it.
   const wantsCleanup = !task.externalWorktree && options?.cleanup === true;
-  const nestedWork =
-    wantsCleanup && !options?.nestedWorkShown ? await readNestedWork(task.worktreePath) : [];
-  const cleanup = wantsCleanup && nestedWork.length === 0;
+  // Read now, as a running agent may have written more since the user looked.
+  const kept = wantsCleanup
+    ? (await readMergeLeftovers(task)).filter((left) => !options?.shownLeftovers?.includes(left))
+    : [];
+  const cleanup = wantsCleanup && kept.length === 0;
+  // It may have closed meanwhile.
+  mergeableTask(taskId);
+
+  const agentIds = [...task.agentIds];
+  const shellAgentIds = [...task.shellAgentIds];
+  const branchName = task.branchName;
 
   // Merge branch into main. Cleanup is optional.
   // NOTE: agents are killed AFTER merge succeeds — killing them before would
@@ -879,16 +893,23 @@ export async function mergeTask(
   // and a saved one would keep offering Merge on a task that stays open.
   hideFinishedTurn(taskId);
   if (store.tasks[taskId]?.finishRequest) setStore('tasks', taskId, 'finishRequest', undefined);
-  const merged = [
-    `Merged “${task.name}” into ${mergeResult.main_branch} · +${mergeResult.lines_added} −${mergeResult.lines_removed}`,
-    ...(nestedWork.length ? [`The task stays open. ${nestedWork.join(' ')}`] : []),
-  ].join('. ');
-  if (mergeResult.warning) showNotification(`${merged}. ${mergeResult.warning}`, { tone: 'error' });
-  else
-    showNotification(merged, {
-      tone: 'success',
-      ...(nestedWork.length > 0 && { durationMs: NOTIFICATION_ERROR_MS }),
-    });
+  const { main_branch, lines_added, lines_removed, warning } = mergeResult;
+  const details = [
+    ...(options?.note ? [options.note] : []),
+    ...(kept.length ? ['The task stays open.', ...kept] : []),
+    ...(warning ? [warning] : []),
+  ];
+  // One notice for all of it, as the next one takes its place.
+  showNotification(
+    [
+      `Merged “${task.name}” into ${main_branch} · +${lines_added} −${lines_removed}`,
+      ...(details.length ? [details.join(' ')] : []),
+    ].join('. '),
+    {
+      tone: warning ? 'error' : 'success',
+      ...(details.length > 0 && { durationMs: NOTIFICATION_ERROR_MS }),
+    },
+  );
 
   if (cleanup) {
     recordMergedLines(mergeResult.lines_added, mergeResult.lines_removed);
@@ -922,6 +943,7 @@ export async function mergeTask(
     );
     removeTaskFromStore(taskId, [...agentIds, ...shellAgentIds]);
   }
+  return kept;
 }
 
 export async function pushTask(taskId: string, onOutput: Channel<string>): Promise<void> {

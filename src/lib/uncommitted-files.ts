@@ -1,5 +1,5 @@
 import { IPC } from '../../electron/ipc/channels';
-import type { ChangedFile, NestedRepo, NestedWork } from '../ipc/types';
+import type { ChangedFile, NestedRepo, NestedWork, WorktreeStatus } from '../ipc/types';
 import { summarizeUncommitted, uncommittedLabel } from './claude-cloud';
 import { invoke } from './ipc';
 import { warn as logWarn } from './log';
@@ -19,6 +19,17 @@ export async function readUncommittedFiles(worktreePath: string): Promise<Change
       !path.endsWith('/') &&
       !nested.some(({ name }) => path === name || path.startsWith(`${name}/`)),
   );
+}
+
+/** The uncommitted work in a worktree, as a sentence if there is any. `files` is empty when they
+ *  could not be listed. */
+export function describeUncommitted(
+  status: WorktreeStatus | undefined,
+  files: readonly ChangedFile[],
+): string[] {
+  if (!status?.has_uncommitted_changes) return [];
+  const work = files.length ? uncommittedLabel(summarizeUncommitted(files)) : 'uncommitted changes';
+  return [`The worktree has ${work}.`];
 }
 
 /** Work in repositories inside a worktree that goes when it is deleted, a sentence each. */

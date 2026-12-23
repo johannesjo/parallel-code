@@ -48,6 +48,7 @@ import {
   type RemoteAttentionState,
   type RemoteTaskContext,
   type RemoteCloseResult,
+  type RemoteMergeResult,
   type RemoteCloudHandoff,
   type RemoteMergeReadiness,
   type RemoteProjectChatMessage,
@@ -1401,7 +1402,7 @@ export function startRemoteServer(opts: {
     squash: boolean;
     cleanup: boolean;
     setAside: boolean;
-  }) => Promise<void>;
+  }) => Promise<RemoteMergeResult>;
   /** Persist a task's notes (renderer-backed). */
   setTaskNotes?: (taskId: string, notes: string) => Promise<void>;
   /** Close a task (renderer-backed); unless `force`, refuses when work would be lost. */
@@ -2345,7 +2346,7 @@ export function startRemoteServer(opts: {
               cleanup: body.cleanup === true,
               setAside: body.setAside === true,
             }).then(
-              () => jsonEnd(200, { ok: true }),
+              ({ kept }) => jsonEnd(200, { ok: true, kept }),
               (err: unknown) => jsonEnd(500, { error: String(err) }),
             );
           })

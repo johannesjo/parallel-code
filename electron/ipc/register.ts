@@ -117,6 +117,7 @@ import type {
   RemoteBoardLane,
   RemoteCiStatus,
   RemoteCloseResult,
+  RemoteMergeResult,
   RemoteCloudHandoff,
   RemoteMergeReadiness,
   RemoteProjectChatMessage,
@@ -2389,7 +2390,7 @@ If you allow it, this agent session can start more tasks in that project until t
       squash: boolean;
       cleanup: boolean;
       setAside: boolean;
-    }) => callRenderer<{ ok: boolean }>(IPC.Remote_MergeTaskRequest, req).then(() => {}),
+    }) => callRenderer<RemoteMergeResult>(IPC.Remote_MergeTaskRequest, req),
     getTaskAttention: (taskId: string): RemoteAttentionState => taskAttention.get(taskId) ?? 'idle',
     getTaskContext: (taskId: string) => taskContext.get(taskId),
     getCollapsedTaskIds: (): string[] => {

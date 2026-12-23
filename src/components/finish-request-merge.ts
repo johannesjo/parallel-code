@@ -16,7 +16,7 @@ import { clearFinishRequest, scanCommitted, setFinishAutoMerge } from '../store/
 import { setPendingAction } from '../store/focus';
 import { getPullRequestDetails, mergePullRequestForTask } from '../store/github';
 import { advanceKanbanCard } from '../store/kanban';
-import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { showNotification } from '../store/notification';
 import { searchTaskPrs } from '../store/pr-checks';
 import { cleansUpOnMerge, closesTaskOnMerge, getProjectPath } from '../store/projects';
 import { taskPrUrl } from '../store/task-prs';
@@ -71,20 +71,16 @@ async function mergeLocally(
   // Edits in the main checkout are never set aside unseen: the card names them first.
   if (target && !(setAside && canSetAside(target))) throw new TargetChangesError(target);
   // Read before merging: cleanup removes the task from the store.
-  const { id, name, projectId, branchName } = task;
+  const { id, projectId, branchName } = task;
   const closes = finishRequest(id)?.closes ?? [];
   await mergeTask(id, {
     cleanup: !closesSeparately(task) && cleansUpOnMerge(projectId),
     allowDirtyTarget: setAside,
+    // The card listing them goes with the merge, and no PR closes them.
+    ...(closes.length && { note: `Close by hand: ${closes.map((n) => `#${n}`).join(', ')}.` }),
   });
   endFinish(id);
   void advanceKanbanCard(projectId, branchName, 'done');
-  // The card listing them goes with the merge, and no PR closes them.
-  if (closes.length)
-    showNotification(`Merged ${name}. Close by hand: ${closes.map((n) => `#${n}`).join(', ')}`, {
-      tone: 'success',
-      durationMs: NOTIFICATION_ERROR_MS,
-    });
 }
 
 async function mergeThroughPr(

@@ -165,7 +165,11 @@ it('holds an agent’s visualization for the user instead of adding it', async (
 it('holds an agent’s finish request for the user’s click, or says why it is refused', async () => {
   const scan = { headSha: 'abc1234def', dirty: false, files: [{ path: 'a.ts' }], flags: [] };
   vi.mocked(invoke).mockImplementation(async (channel) =>
-    channel === IPC.GetChangeScan ? scan : undefined,
+    channel === IPC.GetChangeScan
+      ? scan
+      : channel === IPC.GetWorktreeStatus
+        ? { has_uncommitted_changes: scan.dirty, head_sha: scan.headSha }
+        : undefined,
   );
   const replyTo = async (taskId: string) => {
     vi.mocked(invoke).mockClear();
@@ -1374,6 +1378,27 @@ it.each([
     );
   },
 );
+
+it('tells the phone what kept a merged task open', async () => {
+  setStore('projects', [{ id: 'project', name: 'Project', path: '/tmp/project', color: '' }]);
+  const { branchName } = store.tasks.task;
+  vi.mocked(invoke).mockImplementation(async (channel) => {
+    if (channel === IPC.GetUncommittedChangedFiles) return [{ path: 'a.ts', status: 'M' }];
+    if (channel === IPC.GetNestedRepos || channel === IPC.GetNestedWork) return [];
+    if (channel === IPC.GetWorktreeStatus)
+      return { current_branch: branchName, head_sha: 'head', has_uncommitted_changes: true };
+    return { main_branch: 'main', lines_added: 1, lines_removed: 0 };
+  });
+  const reply = await settledRequest(IPC.Remote_MergeTaskRequest, {
+    taskId: 'task',
+    cleanup: true,
+  });
+  expect(reply).toMatchObject({
+    ok: true,
+    data: { kept: ['The worktree has 1 uncommitted changed file (a.ts).'] },
+  });
+  expect(store.tasks.task).toBeDefined();
+});
 
 /** Like `request`, for handlers that await IPC before replying. */
 async function settledRequest(channel: string, payload: Record<string, unknown>) {

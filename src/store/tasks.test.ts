@@ -55,7 +55,7 @@ const ipcHandlers = new Map<string, (data: unknown) => void>();
 
 vi.mock('../lib/ipc', () => ({ Channel: vi.fn(), invoke: mockInvoke }));
 vi.mock('./notification', () => ({ NOTIFICATION_ERROR_MS: 10_000, showNotification: vi.fn() }));
-vi.mock('../lib/uncommitted-files', () => ({ readNestedWork: vi.fn(async () => []) }));
+vi.mock('./task-close-losses', () => ({ readMergeLeftovers: vi.fn(async () => []) }));
 
 vi.mock('./core', async () => {
   const { createMockStoreHarness } = await import('./test-helpers');
@@ -216,7 +216,7 @@ import {
   stopRunInTask,
   closeShell,
 } from './tasks';
-import { readNestedWork } from '../lib/uncommitted-files';
+import { readMergeLeftovers } from './task-close-losses';
 import {
   consumePendingRunScript,
   forgetRunShells,
@@ -3053,37 +3053,73 @@ describe('Super Productivity completion wiring', () => {
     );
     expect(showNotification).toHaveBeenCalledWith(
       'Merged “Add forecast” into main · +10 −2. Changes kept.',
-      { tone: 'error' },
+      { tone: 'error', durationMs: 10_000 },
     );
   });
 
-  it('deletes no worktree with work in repositories inside it, unless the user was shown it', async () => {
-    const work = 'The repository web in this worktree has 2 commits that are on no remote.';
-    vi.mocked(readNestedWork).mockResolvedValue([work]);
-    onTestFinished(() => void vi.mocked(readNestedWork).mockResolvedValue([]));
+  it('deletes no worktree with work the user was not shown', async () => {
+    const [files, web] = [
+      'The worktree has 1 uncommitted changed file (a.ts).',
+      'The repository web in this worktree has 2 stashes.',
+    ];
+    const finds = (...left: string[]) => vi.mocked(readMergeLeftovers).mockResolvedValue(left);
+    onTestFinished(() => void finds());
     mockTasks['task-1'] = { ...worktreeTask(), name: 'Add forecast' };
+    const merged = { main_branch: 'main', lines_added: 10, lines_removed: 2 };
     mockInvoke.mockImplementation((channel: string) =>
-      Promise.resolve(
-        channel === IPC.MergeTask
-          ? { main_branch: 'main', lines_added: 10, lines_removed: 2 }
-          : undefined,
-      ),
+      Promise.resolve(channel === IPC.MergeTask ? merged : undefined),
     );
-    await mergeTask('task-1', { cleanup: true });
+    finds(files, web);
+    expect(await mergeTask('task-1', { cleanup: true })).toEqual([files, web]);
     expect(mockInvoke).toHaveBeenCalledWith(
       IPC.MergeTask,
       expect.objectContaining({ cleanup: false }),
     );
     expect(mockTasks['task-1'].closingStatus).toBeUndefined();
     expect(showNotification).toHaveBeenCalledWith(
-      `Merged “Add forecast” into main · +10 −2. The task stays open. ${work}`,
+      `Merged “Add forecast” into main · +10 −2. The task stays open. ${files} ${web}`,
       { tone: 'success', durationMs: 10_000 },
     );
 
-    await mergeTask('task-1', { cleanup: true, nestedWorkShown: true });
+    // One of them turned up after the dialog had read the worktree.
+    expect(await mergeTask('task-1', { cleanup: true, shownLeftovers: [web] })).toEqual([files]);
+    expect(mockInvoke).not.toHaveBeenCalledWith(
+      IPC.MergeTask,
+      expect.objectContaining({ cleanup: true }),
+    );
+    const shownLeftovers = [web, files];
+    expect(await mergeTask('task-1', { cleanup: true, shownLeftovers })).toEqual([]);
     expect(mockInvoke).toHaveBeenCalledWith(
       IPC.MergeTask,
       expect.objectContaining({ cleanup: true }),
+    );
+  });
+
+  it('merges no task that closed while its worktree was read', async () => {
+    mockTasks['task-1'] = worktreeTask();
+    vi.mocked(readMergeLeftovers).mockImplementationOnce(async () => {
+      delete mockTasks['task-1'];
+      return [];
+    });
+    await expect(mergeTask('task-1', { cleanup: true })).rejects.toThrow('Task no longer exists');
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.MergeTask, expect.anything());
+  });
+
+  it('says all there is to know after a merge in one notice', async () => {
+    const left = 'The worktree has uncommitted changes.';
+    vi.mocked(readMergeLeftovers).mockResolvedValueOnce([left]);
+    mockTasks['task-1'] = { ...worktreeTask(), name: 'Add forecast' };
+    mockInvoke.mockResolvedValue({
+      main_branch: 'main',
+      lines_added: 10,
+      lines_removed: 2,
+      warning: 'Changes kept.',
+    });
+    await mergeTask('task-1', { cleanup: true, note: 'Close by hand: #12.' });
+    expect(showNotification).toHaveBeenCalledOnce();
+    expect(showNotification).toHaveBeenCalledWith(
+      `Merged “Add forecast” into main · +10 −2. Close by hand: #12. The task stays open. ${left} Changes kept.`,
+      { tone: 'error', durationMs: 10_000 },
     );
   });
 
