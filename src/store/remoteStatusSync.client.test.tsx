@@ -361,6 +361,7 @@ it('describes each project’s Project chat for the phone, apart from the board'
     agentName: 'Claude',
     waiting: 1,
     waitReason: expect.stringContaining('Project chat is not open on your computer.'),
+    threads: { needYou: 0, others: 'Nothing needs you', groups: [] },
   });
   // Not on the board, so it has no lane.
   expect(contexts['kanban-agent-project'].lane).toBeUndefined();

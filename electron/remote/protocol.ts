@@ -51,6 +51,23 @@ export interface RemoteAgent {
   waiting?: number;
   /** Why they wait, in words for someone away from the computer. */
   waitReason?: string;
+  /** What the project's Project chat follows and proposes, as the desktop's Threads list. */
+  threads?: RemoteThreads;
+}
+
+export interface RemoteThread {
+  /** Set for a task, which the row leads to; proposals are decided on the computer. */
+  taskId?: string;
+  name: string;
+  line: string;
+}
+
+export interface RemoteThreads {
+  needYou: number;
+  /** What the desktop counts beside it, such as "2 to review · 3 working". */
+  others: string;
+  /** In the list's order, none of them empty. */
+  groups: { name: string; threads: RemoteThread[] }[];
 }
 
 /** The longest message a phone sends to Project chat, as its message box allows. */
@@ -217,6 +234,7 @@ export type RemoteTaskContext = Pick<
   pr?: RemoteTaskPr;
   waiting?: number;
   waitReason?: string;
+  threads?: RemoteThreads;
 };
 
 /** Conversation actions a paired phone may take on a running chat. */

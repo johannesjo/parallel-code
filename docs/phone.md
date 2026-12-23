@@ -22,9 +22,11 @@ While Project chat works or is not running, your messages wait on your computer,
 
 Where Project chat runs in the terminal view on the desktop, the phone shows its terminal instead, and the keys below the message box reach it, to answer what it asks. After you send there, the phone says whether Project chat got the message or why it waits.
 
+The line under the header counts what needs you, what is ready to review, what is proposed and what runs, as [on the desktop](kanban.md#threads). Tap it to unfold the whole list over the conversation. A task opens with a tap, and you answer it there. Start, change or dismiss proposals on your computer, or tell Project chat to start them. Notes proposed for the project memory show only on your computer.
+
 Project chat is listed while it is in use: a message went to it within the last day, a message waits for it, or it asks you something. When Project chat flags a decision it asked in its reply, it shows as **Needs input** with that question in place of its last line, until you send it a message or it starts a new turn.
 
-The Android app lists Project chat among the tasks and opens the same conversation. It does not show what waits, so it does not send a message that would have to wait: it says why and keeps your text.
+The Android app lists Project chat among the tasks and opens the same conversation. It shows neither that list nor what waits, so it does not send a message that would have to wait: it says why and keeps your text.
 
 ## Android app
 
