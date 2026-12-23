@@ -76,7 +76,9 @@ export interface LandingHost {
 
 /**
  * What deleting a worktree would lose in repositories inside it, and what to do about it. Only
- * what is committed or stashed there counts: a build can patch a dependency it cloned.
+ * what is committed or stashed there counts: a build can patch a dependency it cloned. The agent
+ * may do as told and read the same again: git notes no push of a branch that a clone with
+ * `--depth` or `--single-branch` does not follow. So the text also says when to stop.
  */
 async function nestedWorkNote(worktreePath: string): Promise<string> {
   const repos = await findNestedWork(worktreePath);
@@ -91,14 +93,15 @@ async function nestedWorkNote(worktreePath: string): Promise<string> {
       `Its worktree has commits or stashes in ${named(holding)} that are not pushed. If they are ` +
         'yours and you may push there, commit what is stashed, push the commits and call ' +
         'land_self again. If only you made a repository and nobody needs it, delete it instead. ' +
-        'Otherwise leave it as it is and end your turn: the user decides about it.',
+        'Otherwise, or if it is named here again after that, leave it as it is and end your ' +
+        'turn: the user decides about it.',
     );
   if (unchecked.length > 0)
     notes.push(
       `Its worktree has repositories that could not be checked for commits: ${named(unchecked)}. ` +
-        'Look into them: push what you committed there if you may, delete them if nobody else ' +
-        'has work in them, and call land_self again. If you are not sure about one, leave it as ' +
-        'it is and end your turn: the user decides about it.',
+        'Look into them: push what you committed there if you may, then delete them if nobody ' +
+        'else has work in them, and call land_self again. If you are not sure about one, or ' +
+        'cannot delete it, leave it as it is and end your turn: the user decides about it.',
     );
   return notes.join(' ');
 }

@@ -261,8 +261,10 @@ it('tells a sub-task how to land with work in a repository inside its worktree',
   const remote = join(root, '.git/remote.git');
   git(root, 'init', '-q', '--bare', remote);
   git(lib, 'push', '-q', remote, 'main');
-  // A push to a remote without a name leaves no trace.
-  await expect(land()).rejects.toThrow('tmp/lib');
+  // A push to a remote without a name leaves no trace, so the agent has to know when to stop.
+  await expect(land()).rejects.toThrow(
+    /tmp\/lib .* if it is named here again after that, leave it/,
+  );
   git(lib, 'remote', 'add', 'origin', remote);
   git(lib, 'push', '-q', 'origin', 'main');
   await land();
