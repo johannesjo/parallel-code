@@ -470,7 +470,7 @@ body.font-smoothing {
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--shadow-menu);
   font-family: var(--font-ui);
   font-size: 12px;
   line-height: 1.4;

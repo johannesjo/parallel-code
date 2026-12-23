@@ -70,7 +70,7 @@ export function TooltipLayer() {
     close();
     const { element } = tip;
     const title = titleOf(element);
-    if (!title || !element.checkVisibility()) return;
+    if (!title || !element.checkVisibility() || repeats(element, title)) return;
     // The pointer is on its options, which have titles of their own or none.
     if (element instanceof HTMLSelectElement && element.matches(':open')) return;
     current = tip;
@@ -282,6 +282,14 @@ function hitBox(element: HTMLElement): Box {
   const after = getComputedStyle(element, '::after');
   const stretched = after.position === 'absolute' && after.inset === '0px';
   return ((stretched && element.offsetParent) || element).getBoundingClientRect();
+}
+
+/** Whether the element already shows all that its title says: its text, with none of it cut off. */
+function repeats(element: HTMLElement, title: string): boolean {
+  if (element.innerText.trim() !== title) return false;
+  return ![element, ...element.querySelectorAll('*')].some(
+    (el) => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight,
+  );
 }
 
 /** Something to choose from a menu or a list. */

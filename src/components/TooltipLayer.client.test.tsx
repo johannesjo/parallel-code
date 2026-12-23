@@ -207,6 +207,24 @@ describe('for the pointer', () => {
     expect(shown()).toHaveLength(2000);
   });
 
+  it('says nothing that its element already shows, unless part of that is cut off', () => {
+    mount(() => (
+      <>
+        <button id="close" title="Close task">
+          <span>Close task</span>
+        </button>
+        <button id="name" title="Add a 5-day forecast view">
+          <span>Add a 5-day forecast view</span>
+        </button>
+      </>
+    ));
+    hover(find('#close'));
+    expect(shown()).toBeNull();
+    vi.spyOn(find('#name span'), 'scrollWidth', 'get').mockReturnValue(200);
+    hover(find('#name'));
+    expect(shown()).toBe('Add a 5-day forecast view');
+  });
+
   it('takes the inner of two titles, and none for an empty one', () => {
     mount(() => (
       <div id="row" title="Row">
