@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { dropLeftLocks, GitStoppedError, runGit } from './git-exec.js';
-import { git, isAlive, tempFolder, write } from './merge-test-helpers.js';
+import { createRepo, git, isAlive, tempFolder, write } from './merge-test-helpers.js';
 import { forgetSandboxedWorktree, markSandboxedCheckout } from './sandboxed-worktrees.js';
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -150,6 +150,20 @@ describe('dropLeftLocks', () => {
     await dropped;
     expect(locks()).toEqual(['ORIG_HEAD.lock', 'packed-refs.lock', 'refs/heads/other.lock']);
     for (const file of locks()) fs.rmSync(path.join(repo, '.git', file));
+  });
+
+  it('leaves the lock of a commit that runs, and those of another checkout', async () => {
+    const { root, worktree } = createRepo(base);
+    const index = path.join(root, '.git', 'index.lock');
+    // `git commit -a` holds it with an index in it while its hooks run.
+    fs.writeFileSync(index, 'DIRC');
+    await dropLeftLocks(root, Date.now());
+    expect(fs.existsSync(index)).toBe(true);
+    fs.writeFileSync(index, '');
+    await dropLeftLocks(worktree, Date.now());
+    expect(fs.existsSync(index)).toBe(true);
+    await dropLeftLocks(root, Date.now());
+    expect(fs.existsSync(index)).toBe(false);
   });
 
   it('follows no path to a ref where a Docker agent could write', async () => {

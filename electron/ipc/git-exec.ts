@@ -101,7 +101,7 @@ export const NO_HOOKS: readonly string[] = ['-c', `core.hooksPath=${os.devNull}`
 const GIT_TIMEOUT_MS = 10 * 60_000;
 const KILL_GRACE_MS = 3_000;
 const GONE_POLL_MS = 25;
-/** How long a git that runs may hold the index; one that commits all does so for as long as its hooks take. */
+/** How long a git that runs may hold a lock it has not written to yet. */
 const LOCK_HELD_MS = 1_000;
 /** How far file times may be behind the clock. */
 const FILE_TIME_SLACK_MS = 2_000;
@@ -136,16 +136,17 @@ function timedOutError(timeoutMs: number, stderr: string): GitStoppedError {
 
 /**
  * Stops a process group, or on Windows a process and what it started, and
- * resolves once none of it runs any more.
+ * resolves once none of it runs any more: to whether it had no chance to clean
+ * up after itself.
  */
-export async function stopProcessGroup(pid: number): Promise<void> {
+export async function stopProcessGroup(pid: number): Promise<boolean> {
   if (process.platform === 'win32') {
     await new Promise<void>((resolve) => {
       spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
         .on('error', () => resolve())
         .on('close', () => resolve());
     });
-    return;
+    return true;
   }
   /** Whether the group still has a process to take the signal. */
   const signal = (name: NodeJS.Signals | 0): boolean => {
@@ -160,27 +161,36 @@ export async function stopProcessGroup(pid: number): Promise<void> {
   let killed = false;
   while (signal(0)) {
     const waited = Date.now() - started;
-    if (waited > 2 * KILL_GRACE_MS) return; // Not even SIGKILL ends it, so waiting would not either.
+    if (waited > 2 * KILL_GRACE_MS) break; // Not even SIGKILL ends it, so waiting would not either.
     if (waited > KILL_GRACE_MS && !killed) killed = signal('SIGKILL');
     await new Promise((resolve) => setTimeout(resolve, GONE_POLL_MS));
   }
+  return killed;
 }
 
 /** Files git locks in a git dir: the index, its config, and refs that are not in a folder. */
 const LOCK = /^(?:index|config|packed-refs|[A-Z_]+)\.lock$/;
 
-/** Git's locks for a checkout and for `refs`, with what tells one from the next. */
+/**
+ * Locks a killed git may have left in a checkout and on `refs`, with what tells
+ * one from the next. Not those of another checkout: in the common git dir are
+ * the main checkout's, where someone may be committing.
+ */
 async function locksIn(cwd: string, refs: readonly string[]): Promise<Map<string, number>> {
   const { stdout } = await exec('git', ['rev-parse', '--git-dir', '--git-common-dir'], { cwd });
   const [gitDir, commonDir] = stdout.split('\n').map((dir) => path.resolve(cwd, dir));
-  const files = refs.map((ref) => path.join(commonDir, `${ref}.lock`));
-  for (const dir of new Set([gitDir, commonDir]))
-    for (const name of await fs.promises.readdir(dir))
-      if (LOCK.test(name)) files.push(path.join(dir, name));
+  const names = (await fs.promises.readdir(gitDir)).filter((name) => LOCK.test(name));
+  const files = [
+    ...names.map((name) => path.join(gitDir, name)),
+    ...refs.map((ref) => path.join(commonDir, `${ref}.lock`)),
+  ];
   const locks = new Map<string, number>();
   for (const file of files) {
     const stat = await fs.promises.lstat(file).catch(() => null);
-    if (stat) locks.set(file, stat.mtimeMs);
+    // `git commit -a` keeps the index it is about to commit in there, for as long as its hooks
+    // and the editor take. A merge or a switch writes it last.
+    const committing = stat && stat.size > 0 && path.basename(file) === 'index.lock';
+    if (stat && !committing) locks.set(file, stat.mtimeMs);
   }
   return locks;
 }
@@ -276,7 +286,10 @@ export function runGit(
       if (exited || stopping || child.pid === undefined) return;
       stopping = true;
       void stopProcessGroup(child.pid)
-        .then(() => dropLeftLocks(cwd, startedAt))
+        .then(async (killed) => {
+          // Git removes its locks when it is asked to end.
+          if (killed || child.signalCode === 'SIGKILL') await dropLeftLocks(cwd, startedAt);
+        })
         .then(() => settle(() => reject(why())));
     };
     const onAbort = () => stop(() => new GitStoppedError('cancelled'));
