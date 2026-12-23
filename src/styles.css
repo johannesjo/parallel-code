@@ -2622,6 +2622,12 @@ html[data-look^='hearth-']
   border-color: transparent !important;
 }
 
+/* The project colour is a 3px inline left border that every look repaints in
+   the neutral border colour; an even hairline keeps the rounded corners true. */
+html[data-look^='hearth-'] .task-column {
+  border-left-width: 1px !important;
+}
+
 html[data-look^='hearth-'] .task-title-actions {
   background: transparent;
 }
@@ -2647,12 +2653,20 @@ html[data-look^='hearth-'] .info-bar button:not(:hover):not(:focus-visible) {
   border-color: transparent !important;
 }
 
+/* Of several agents, the showing one keeps its outline, around its close button
+   too. A lone agent's tab has no close button and stays a quiet label. */
+html[data-look^='hearth-'] .info-bar .agent-tab[aria-pressed='true']:not(:last-child),
+html[data-look^='hearth-'] .info-bar .agent-tab[aria-pressed='true'] + button {
+  border-color: var(--accent) !important;
+}
+
 html[data-look^='hearth-'] .task-notes-body textarea {
   padding: 12px 36px 32px 14px !important;
   line-height: 1.65;
 }
 
-/* The composer is a card inside its pane, and the focus ring follows the card. */
+/* The composer is a card inside its pane, matching the chat composer's corners,
+   and the focus ring follows the card. */
 html[data-look^='hearth-'] .prompt-input-panel {
   padding: 8px !important;
 }
@@ -2660,17 +2674,21 @@ html[data-look^='hearth-'] .prompt-input-panel {
 html[data-look^='hearth-'] .prompt-input-panel > div {
   background: var(--bg-input);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
+}
+
+/* The card's margin takes height from the text, so its own padding is tighter. */
+html[data-look^='hearth-'] .prompt-textarea {
+  padding-block: 6px !important;
 }
 
 html[data-look^='hearth-']
   .prompt-input-panel:is(:focus-within, [data-panel-focused='true'])::after {
   inset: 8px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
 }
 
 html[data-look^='hearth-'] :is(.input-field, .project-select):focus {
-  border-color: var(--border-focus) !important;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 

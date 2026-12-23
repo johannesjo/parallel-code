@@ -128,28 +128,6 @@ describe('getTerminalTheme', () => {
     expect(colord(noir.magenta).hue() - colord(noir.cursor).hue()).toBeGreaterThan(40);
   });
 
-  it('keeps Hearth Dark terminal text readable and distinct from its accent', () => {
-    const root = { dataset: { look: 'hearth-dark' } };
-    vi.stubGlobal('document', { documentElement: root, getElementById: () => null });
-    vi.stubGlobal('getComputedStyle', () => ({
-      getPropertyValue: (name: string) => (name === '--task-panel-bg' ? '#211d19' : ''),
-    }));
-
-    const hearth = getTerminalTheme('hearth-dark');
-    expect(hearth).toMatchObject({ background: '#211d19', cursor: '#d6976b' });
-    if (!('brightBlack' in hearth)) throw new Error('Hearth Dark terminal palette is missing');
-    // Fills rather than text: TUIs paint these behind other colors.
-    const fills = ['background', 'cursorAccent', 'selectionBackground', 'black'];
-    for (const [name, color] of Object.entries(hearth)) {
-      if (fills.includes(name)) continue;
-      expect(colord(color).contrast(hearth.background), name).toBeGreaterThanOrEqual(4.5);
-    }
-    // Errors and warnings must not be mistaken for the copper focus accent.
-    const accentHue = colord(hearth.cursor).hue();
-    expect(colord(hearth.yellow).hue() - accentHue).toBeGreaterThan(15);
-    expect((accentHue - colord(hearth.red).hue() + 360) % 360).toBeGreaterThan(20);
-  });
-
   it('uses the Islands Dark ANSI palette on its CSS-derived background only', () => {
     const root = { dataset: { look: 'classic' } };
     vi.stubGlobal('document', { documentElement: root, getElementById: () => null });

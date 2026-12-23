@@ -67,7 +67,7 @@ export const LIGHT_TERMINAL_THEME = {
   blue: '#0550ae',
   magenta: '#8250df',
   cyan: '#1b7c83',
-  white: '#6e7781',
+  white: '#6a737d',
   brightBlack: '#57606a',
   brightRed: '#a40e26',
   brightGreen: '#1a7f37',
