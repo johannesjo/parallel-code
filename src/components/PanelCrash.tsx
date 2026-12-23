@@ -31,7 +31,9 @@ export function PanelCrash(props: PanelCrashProps) {
         display: 'flex',
         'flex-direction': props.row ? 'row' : 'column',
         'align-items': 'center',
-        'justify-content': 'center',
+        // A small pane scrolls to what does not fit, from the title on.
+        'justify-content': 'safe center',
+        overflow: props.row ? undefined : 'auto',
         gap: '12px',
         padding: props.row ? '4px 12px' : '24px',
         background: theme.islandBg,
