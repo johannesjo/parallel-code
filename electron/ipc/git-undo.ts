@@ -485,7 +485,7 @@ export async function leftAutostash(
 }
 
 /** The files that a stash changes, staged or not. */
-async function filesOfStash(cwd: string, sha: string): Promise<string[]> {
+export async function filesOfStash(cwd: string, sha: string): Promise<string[]> {
   const base = `${sha}^1`;
   return [...(await filesIn(cwd, [base, sha])), ...(await filesIn(cwd, [base, `${sha}^2`]))];
 }

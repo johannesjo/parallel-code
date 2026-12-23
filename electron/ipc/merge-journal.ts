@@ -19,7 +19,7 @@ export interface GitProgress {
   prepares: boolean;
   /** The first line of the message of the commit that a squash makes. */
   subject?: string;
-  /** The commit with the uncommitted changes git had set aside for it, while it is undone. */
+  /** The commit with the changes that git or the app has set aside for it, while it is undone. */
   autostash?: string;
   /** Files that a rebase may come to, but that git did not track before. It has not written those. */
   untracked?: string[];

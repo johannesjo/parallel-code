@@ -4,6 +4,7 @@
 
 import fs from 'fs';
 import { errMessage, warn as logWarn } from '../log.js';
+import { fileList } from '../shared/file-list.js';
 import { detectRepoLockKey } from './git-diff-base.js';
 import {
   dropDriverFiles,
@@ -24,9 +25,14 @@ import { gitOperation } from './git-operations.js';
 import {
   changedFiles,
   filesIn,
+  filesOfStash,
   gitDirFiles,
   headRef,
+  hiddenEdits,
   leaveStashed,
+  leftAutostash,
+  REBASE_DIR,
+  restoreFiles,
   restoreLeftBehind,
   stashNamed,
   unstash,
@@ -36,6 +42,7 @@ import { endSkip, skipFiles } from './hidden-edits.js';
 import { KANBAN_FILE } from './kanban.js';
 import { putBoardBack, setBoardAside, takeBoard } from './merge-board.js';
 import {
+  type GitProgress,
   isUnfinished,
   newMerge,
   noteMerge,
@@ -45,9 +52,10 @@ import {
   type UnfinishedMerge,
   unfinishedMergesIn,
 } from './merge-journal.js';
-import { notUndone, settleProgress } from './merge-undo.js';
+import { notUndone, saveEdits, settleProgress } from './merge-undo.js';
 import type { HoldCheckout } from './repo-lock.js';
-import { realOrResolved } from './sandboxed-worktrees.js';
+import { isAncestor } from './sandboxed-git-ops.js';
+import { realOrResolved, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
 // --- Branch ---
 
@@ -126,6 +134,76 @@ export async function switchTo(
     if (err instanceof GitStoppedError || !(await isAt(cwd, target))) throw err;
     // Git passes a post-checkout hook's failure off as its own, but it has switched by then.
     logWarn('git', 'post-checkout hook failed', { cwd, err: gitErrorText(err) });
+  }
+}
+
+/** `git checkout` arguments that go back to where a merge or rebase has begun. */
+const beganOn = ({ ref, head }: GitProgress): string[] =>
+  ref === 'HEAD' ? ['--detach', head] : [ref.replace(/^refs\/heads\//, '')];
+
+/**
+ * Whether git has ended a rebase itself but is on the base by then, as it does before 2.36 when a
+ * post-checkout hook fails.
+ */
+async function isLeftOnBase({ kind, cwd, ref, head, other }: GitProgress): Promise<boolean> {
+  if (kind !== 'rebase') return false;
+  if ((await gitDirFiles(cwd, [REBASE_DIR, 'MERGE_HEAD'])).length > 0) return false;
+  if ((await headRef(cwd)) !== 'HEAD' || (await resolveCommit(cwd, 'HEAD')) !== other) return false;
+  // On no branch before either, this may be where it was to go.
+  return ref !== 'HEAD' || !(await isAncestor(cwd, head, other));
+}
+
+/**
+ * Returns from the base to the branch if git has left the checkout there. Resolves to whether it
+ * has. Changes in the checkout are noted as set aside, for `settleProgress` to put back. They hold
+ * those that git had set aside itself, unless it has `left` them in a stash.
+ */
+export async function returnFromBase(
+  merge: UnfinishedMerge,
+  progress: GitProgress,
+  left: string | undefined,
+): Promise<boolean> {
+  if (!(await isLeftOnBase(progress))) return false;
+  const { cwd, head, other, untracked } = progress;
+  // With `core.ignoreStat`, git also hides what it has put back.
+  const hidden = await hiddenEdits(cwd);
+  if (hidden.length > 0) throw new Error(`it is on the base, with edits to ${fileList(hidden)}`);
+  const differ = new Set(await filesIn(cwd, [other, head]));
+  const changed = (await changedFiles(cwd)).filter(
+    ({ file, state, submodule }) =>
+      !submodule && (state !== '??' || (differ.has(file) && !untracked?.includes(file))),
+  );
+  const inConflict = changed.some(({ unmerged }) => unmerged);
+  const gits = new Set(left && inConflict ? await filesOfStash(cwd, left) : []);
+  const files = changed.map(({ file }) => file);
+  const edited = files.filter((file) => !gits.has(file));
+  if (edited.length > 0) {
+    const { sha } = await saveEdits(merge, progress, edited);
+    noteMerge(merge, { progress: { ...progress, autostash: sha } });
+  }
+  await restoreFiles(cwd, files);
+  await switchTo(cwd, beganOn(progress), { hooks: false });
+  return true;
+}
+
+/**
+ * Adds to `notes` what git has left where it ended by itself after the app had stopped. Someone
+ * may be at work on that by now, so it stays.
+ */
+async function noteLeftByGit(progress: GitProgress, base: string, notes: string[]): Promise<void> {
+  const { cwd, head, ref } = progress;
+  if (sandboxedWorktreeOf(cwd)) return;
+  try {
+    if (await isLeftOnBase(progress))
+      notes.push(
+        `Git left ${cwd} on the last commit of ${base}, on no branch. ` +
+          `There, \`git checkout ${beganOn(progress).join(' ')}\` returns to where it was.`,
+      );
+    const left = await leftAutostash(cwd, head, ref);
+    const note = left && (await leaveStashed(cwd, { sha: left }));
+    if (note && !notes.includes(note)) notes.push(note);
+  } catch (err) {
+    logWarn('git', 'could not see what git has left', { cwd, err: gitErrorText(err) });
   }
 }
 
@@ -374,6 +452,9 @@ async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise
     notes.push(notUndone(root, err));
   }
   const settled = await settleProgress(merge, notes, { crashed: true });
+  // Elsewhere, git has nothing to set aside.
+  if (progress && (kind === 'update' || progress.prepares))
+    await noteLeftByGit(progress, base, notes);
   const landed = settled && !progress?.prepares;
   let stay = false;
   if (returnTo && !(await isAt(root, returnTo))) {

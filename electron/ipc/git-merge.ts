@@ -44,6 +44,7 @@ import {
   describeHead,
   moveCheckout,
   putBack,
+  returnFromBase,
   setAside,
   switchToBase,
 } from './merge-checkout.js';
@@ -1032,15 +1033,18 @@ async function bringBaseIn(
   try {
     await bringIn(worktreePath, mainBranch, operation, step);
   } catch (error) {
+    const rebase = operation === 'rebase' && !sandboxed ? merge.progress : undefined;
+    const sayNotUndone = (err: unknown) => void notes.push(notUndone(worktreePath, err));
+    if (rebase && (await returnFromBase(merge, rebase, await leftStashed()).catch(sayNotUndone)))
+      // Before what someone has done meanwhile comes back, which may be in their way.
+      await putBackLeft();
     const { landed, conflicts } = await settle(merge, notes, error);
     if (!landed) {
-      if (merge.progress && operation === 'rebase' && !sandboxed) {
+      if (rebase) {
         // Changes to tracked files are in that stash, or in place again.
         const lines = porcelain.split('\n').filter(Boolean);
         const inPlace = (await leftStashed()) ? lines.filter((l) => l.startsWith('??')) : lines;
-        await takeOutBase(merge.progress, statusPaths(inPlace)).catch((err: unknown) =>
-          notes.push(notUndone(worktreePath, err)),
-        );
+        await takeOutBase(rebase, statusPaths(inPlace)).catch(sayNotUndone);
       }
       await putBackLeft();
       return { conflicts, error };
@@ -1072,7 +1076,7 @@ async function bringInWithStash(
   // --merge also where rebase.backend says otherwise: that ignores the option, and
   // git could not undo a rebase that was stopped while it applies the commits.
   const args = [
-    ...[...PLAIN_CONFLICTS, 'rebase', '--merge', '--autostash'],
+    ...[...PLAIN_CONFLICTS, '-c', 'advice.detachedHead=false', 'rebase', '--merge', '--autostash'],
     ...(keepTimes ? ['--committer-date-is-author-date'] : []),
     mainBranch,
   ];

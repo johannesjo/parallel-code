@@ -322,6 +322,76 @@ describe('rebaseTask', () => {
     await expectUndone(repo, update, 'smudge filter broken failed');
   });
 
+  /**
+   * Git before 2.36 takes the failure of a post-checkout hook for its own, when it is on the base
+   * already. The hook does here what that git does then, and ends a newer one. Before that,
+   * someone does `meanwhile` in the checkout.
+   */
+  function endOnBase(root: string, meanwhile = ':'): void {
+    const hook = `#!/bin/sh
+${meanwhile}
+echo 'refused by the hook' >&2
+dir=$(git rev-parse --git-path rebase-merge)
+stash=$(cat "$dir/autostash")
+git stash apply -q "$stash" >&2 || git stash store -m autostash "$stash"
+rm -r "$dir"
+kill -9 $PPID
+`;
+    writeFileSync(join(root, '.git/hooks/post-checkout'), hook, { mode: 0o755 });
+  }
+
+  it.skipIf(process.platform === 'win32').each([
+    ['has put back', false],
+    ['has left in a stash, as they conflict with the base', true],
+  ])('returns to the branch when git ends on the base, with changes it %s', async (_, conflict) => {
+    const { root, child } = fixture({ file: 'result.txt', content: 'task work\n' });
+    endOnBase(root);
+    hideSettings(child);
+    if (conflict) appendFileSync(join(child, 'result.txt'), 'and more\n');
+    writeFileSync(join(child, 'draft.txt'), 'staged\n');
+    git(child, 'add', 'draft.txt');
+    writeFileSync(join(child, 'scratch.txt'), 'untracked\n');
+    const state = () => [
+      git(child, 'status', '--porcelain', '--branch'),
+      git(child, 'rev-parse', 'HEAD'),
+      ...['result.txt', 'draft.txt'].map((file) => readFileSync(join(child, file), 'utf8')),
+      git(root, 'stash', 'list'),
+    ];
+    const before = state();
+
+    await expect(rebaseTask(child, 'main')).rejects.toThrow('refused by the hook');
+
+    expect(state()).toEqual(before);
+    expectHidden({ root, child });
+  });
+
+  it.skipIf(process.platform === 'win32').each([
+    { edited: 'settings.txt', changed: 'result.txt', comesBack: true },
+    { edited: 'base.txt', changed: 'result.txt', comesBack: false },
+    { edited: 'settings.txt', changed: 'settings.txt', comesBack: false },
+  ])(
+    'keeps what an agent does on the base to $edited, and earlier changes to $changed',
+    async ({ edited, changed, comesBack }) => {
+      const { root, child } = fixture({ file: 'result.txt', content: 'task work\n' });
+      endOnBase(root, `echo agent >> ${edited}`);
+      appendFileSync(join(child, changed), 'and more\n');
+
+      const failure = String(await rebaseTask(child, 'main').catch((err: unknown) => err));
+
+      expect(failure).toContain('refused by the hook');
+      expect(git(child, 'symbolic-ref', '--short', 'HEAD')).toBe('child');
+      expect(readFileSync(join(child, changed), 'utf8')).toContain('and more\n');
+      const saved = /are saved in the stash “(Parallel Code: unfinished rebase of [^”]+)”/;
+      const stash = saved.exec(failure)?.[1] ?? '';
+      expect(git(root, 'stash', 'list', '--format=%gs')).toBe(stash);
+      expect(stash === '').toBe(comesBack);
+      const kept = comesBack
+        ? readFileSync(join(child, edited), 'utf8')
+        : git(root, 'show', `stash@{0}:${edited}`);
+      expect(kept).toContain('agent');
+    },
+  );
+
   it.for([['rebase', rebaseTask] as const, ['merge', mergeBaseIntoTask] as const])(
     'takes out what a %s had written when it may not write a file',
     async ([, update], ctx) => {

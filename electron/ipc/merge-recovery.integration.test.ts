@@ -727,6 +727,25 @@ it('stops a git that has outlived the app', async () => {
   await ended;
 });
 
+it('says what git has left where it ended a rebase after the app had stopped', async () => {
+  const { root, worktree } = createRepo(base, 'rebase');
+  const fields = { root: worktree, repo: path.join(root, '.git'), branch: BRANCH, base: 'main' };
+  const merge = newMerge({ kind: 'update', ...fields });
+  await noteProgress(merge, 'rebase', worktree, 'main');
+  // As Git before 2.36 does when a post-checkout hook fails, and the changes conflict with main.
+  git(worktree, 'stash', 'store', '-m', 'autostash', git(worktree, 'stash', 'create', 'autostash'));
+  git(worktree, 'reset', '-q', '--hard');
+  git(worktree, 'checkout', '-q', '--detach', 'main');
+
+  expect(await recoverMerges([merge])).toEqual([
+    `“${BRANCH}” was not updated from main. ` +
+      `Git left ${worktree} on the last commit of main, on no branch. ` +
+      `There, \`git checkout ${BRANCH}\` returns to where it was. ` +
+      `Your uncommitted changes in ${worktree} could not be put back; ` +
+      'they are saved in the stash “autostash”.',
+  ]);
+});
+
 // The filter is a shell script.
 it.skipIf(process.platform === 'win32')(
   'keeps edits out of the worktree in which it undoes a rebase',

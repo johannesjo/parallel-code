@@ -267,7 +267,7 @@ async function editedFiles(
 }
 
 /** Saves someone's edits to `files` in a stash. */
-async function saveEdits(
+export async function saveEdits(
   { branch, startedAt }: UnfinishedMerge,
   { kind, cwd }: GitProgress,
   files: string[],
