@@ -516,6 +516,7 @@ it('changes project peer permission only after backend acknowledgment', async ()
       allowPeerAccess: true,
       confirmTasks: false,
       takesTasks: true,
+      projectRoot: '/repo',
     },
   });
   expect(store.projects[0].allowPeerAccess).toBe(true);
@@ -551,6 +552,8 @@ it("tells the main process a new project's name, with peer access off", () => {
       allowPeerAccess: false,
       confirmTasks: true,
       takesTasks: true,
+      // Where the project's own Dockerfile would be, for a task started from another project.
+      projectRoot: '/work/shop-repo',
     },
   });
   // A folder without Git has no worktree to give a task started from another project.

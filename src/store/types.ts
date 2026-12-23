@@ -863,6 +863,7 @@ export interface PersistedState {
   darkThemeCustomId?: string | null;
   mcpOrchestrationEnabled?: boolean;
   allowCrossProjectReads?: boolean;
+  allowCrossProjectTasks?: boolean;
   documentWorkspacesEnabled?: boolean;
   voiceToursEnabled?: boolean;
   voiceSpeed?: number;
@@ -1158,6 +1159,8 @@ export interface AppStore {
   mcpOrchestrationEnabled: boolean;
   /** Opt-in: top-level agents may read (never prompt) tasks in other projects, confirmed per session. */
   allowCrossProjectReads: boolean;
+  /** Opt-in: top-level agents may start tasks in other projects, confirmed per session. */
+  allowCrossProjectTasks: boolean;
   documentWorkspacesEnabled: boolean;
   /** Tours can be narrated aloud and, on the page, asked by voice. On unless turned off. */
   voiceToursEnabled: boolean;

@@ -405,6 +405,93 @@ it('starts an agent’s task in another project the user allowed', async () => {
   expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.CreateTask, expect.anything());
 });
 
+it('runs an agent’s task in another project in that project’s own Docker image once built', async () => {
+  setStore('projects', [
+    { id: 'project', name: 'Project', path: '/tmp/project', color: '', defaultBaseBranch: 'main' },
+    { id: 'other', name: 'Other', path: '/tmp/other', color: '', defaultBaseBranch: 'main' },
+  ]);
+  setStore('agents', 'agent', {
+    id: 'agent',
+    taskId: 'task',
+    def: {
+      id: 'claude',
+      name: 'Claude',
+      command: 'claude',
+      args: [],
+      resume_args: [],
+      skip_permissions_args: [],
+      description: '',
+    },
+    resumed: false,
+    status: 'running',
+    exitCode: null,
+  });
+  setStore('tasks', 'task', { dockerMode: true, dockerSource: 'custom', dockerImage: 'sandbox:1' });
+  const own = {
+    dockerfilePath: '/tmp/other/.parallel-code/Dockerfile',
+    imageTag: 'parallel-code-project:lib',
+    buildContext: '/tmp/other',
+  };
+  let built: boolean | Error = true;
+  const create = async (id: string, projectId?: string) => {
+    vi.mocked(invoke).mockClear();
+    vi.mocked(invoke).mockImplementation(async (channel: string, args?: unknown) => {
+      if (channel === IPC.GetGitignoredDirs) return [];
+      if (channel === IPC.CreateTask)
+        return { id, branch_name: `task/${id}`, worktree_path: `/tmp/${id}` };
+      if (channel === IPC.ResolveProjectDockerfile)
+        return (args as { projectRoot: string }).projectRoot === '/tmp/other' ? own : null;
+      if (channel === IPC.CheckDockerImageExists) {
+        if (built instanceof Error) throw built;
+        return built;
+      }
+      return undefined;
+    });
+    const reply = await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
+      creatorTaskId: 'task',
+      name: `Fix ${id}`,
+      prompt: 'Fix the bug over there',
+      ...(projectId && { projectId }),
+      launchId: `launch-${id}`,
+    });
+    expect(reply).toMatchObject({ ok: true, data: { taskId: id } });
+    return store.tasks[id];
+  };
+
+  // The check the New task panel runs: the image must match the Dockerfile as it is now.
+  expect(await create('built', 'other')).toMatchObject({
+    dockerMode: true,
+    dockerSource: 'project',
+    dockerImage: 'parallel-code-project:lib',
+  });
+  expect(vi.mocked(invoke)).toHaveBeenCalledWith(IPC.CheckDockerImageExists, {
+    image: 'parallel-code-project:lib',
+    dockerfilePath: '/tmp/other/.parallel-code/Dockerfile',
+  });
+
+  // Only the user builds images, so until then the task keeps the creator's.
+  const creators = { dockerMode: true, dockerSource: 'custom', dockerImage: 'sandbox:1' };
+  built = false;
+  expect(await create('unbuilt', 'other')).toMatchObject(creators);
+  built = new Error('docker is not running');
+  expect(await create('unknown', 'other')).toMatchObject(creators);
+
+  // Its own project never changes image, and a creator on the host stays on the host.
+  built = true;
+  expect(await create('nearby')).toMatchObject(creators);
+  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(
+    IPC.ResolveProjectDockerfile,
+    expect.anything(),
+  );
+  setStore('tasks', 'task', { dockerMode: false });
+  const onHost = await create('host', 'other');
+  expect(onHost?.dockerMode).toBeFalsy();
+  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(
+    IPC.ResolveProjectDockerfile,
+    expect.anything(),
+  );
+});
+
 it('starts Project chat’s task from a plan card only when the board has the card', async () => {
   setStore('projects', [
     { id: 'project', name: 'Project', path: '/tmp/project', color: '', defaultBaseBranch: 'main' },

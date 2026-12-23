@@ -15,6 +15,9 @@ import {
 } from './cross-project-reads.js';
 import {
   createCrossProjectCreates,
+  crossProjectPromptProblem,
+  crossProjectSandbox,
+  type CrossProjectCreateConfirmation,
   type CrossProjectCreateRequest,
 } from './cross-project-creates.js';
 import {
@@ -100,6 +103,8 @@ const CROSS_PROJECT_REFUSALS: Record<Exclude<CrossProjectReadAccess, 'allowed'>,
   denied:
     'The user denied this session access to project "{project}". Do not retry; ask the user if you need it.',
 };
+const CROSS_PROJECT_CREATES_OFF =
+  'Starting tasks in other projects is off. Only the user can turn on "Allow agents to start tasks in other projects" in Settings > Orchestration; tell the user what the task would be instead.';
 // Shown on a queued message, so a delivery that cannot happen yet says why.
 const WAITING_FOR_PROMPT: Record<AgentPromptReadinessReason, string | undefined> = {
   ready: undefined,
@@ -347,7 +352,11 @@ export class DelegationService {
       /** Asks the user; resolves true to allow. Agents never wait on it. */
       confirmCrossProjectRead: (request: CrossProjectReadRequest) => Promise<boolean>;
       /** Asks the user; resolves true to allow. The creating agent waits for it. */
-      confirmCrossProjectCreate: (request: CrossProjectCreateRequest) => Promise<boolean>;
+      confirmCrossProjectCreate: (request: CrossProjectCreateConfirmation) => Promise<boolean>;
+      /** The image a project's own Dockerfile builds and whether it is built; null without one. */
+      projectDockerImage: (
+        projectRoot: string,
+      ) => Promise<{ image: string; built: boolean } | null>;
       /** Asks the renderer for lane, state and PR of the tasks the coordinator lists. */
       createdTaskDetails?: (request: {
         coordinatorTaskId: string;
@@ -364,7 +373,13 @@ export class DelegationService {
   ) {
     this.orchestrationEnabled = options.orchestrationEnabled ?? true;
     this.crossProject = createCrossProjectReads(options.confirmCrossProjectRead);
-    this.crossProjectCreates = createCrossProjectCreates(options.confirmCrossProjectCreate);
+    this.crossProjectCreates = createCrossProjectCreates(async (request) => {
+      // Its turn among the dialogs may come after the user turned the setting off.
+      this.assertCrossProjectCreates();
+      // Looked up right before the dialog, so it names the image the task gets.
+      const sandbox = await this.crossProjectSandbox(request);
+      return options.confirmCrossProjectCreate({ ...request, sandbox });
+    });
   }
 
   /** Applies the saved per-creator cap; tasks already open past a lowered cap stay open. */
@@ -554,7 +569,8 @@ export class DelegationService {
       typeof policy.allowPeerAccess !== 'boolean' ||
       typeof policy.projectName !== 'string' ||
       (policy.confirmTasks !== undefined && typeof policy.confirmTasks !== 'boolean') ||
-      (policy.takesTasks !== undefined && typeof policy.takesTasks !== 'boolean')
+      (policy.takesTasks !== undefined && typeof policy.takesTasks !== 'boolean') ||
+      (policy.projectRoot !== undefined && typeof policy.projectRoot !== 'string')
     )
       throw new DelegationError('Invalid project policy');
     this.policies.set(policy.projectId, {
@@ -564,6 +580,7 @@ export class DelegationService {
       allowPeerAccess: policy.allowPeerAccess,
       confirmTasks: policy.confirmTasks !== false,
       takesTasks: policy.takesTasks !== false,
+      ...(policy.projectRoot !== undefined && { projectRoot: policy.projectRoot }),
     });
     this.closeUndeliverableMessages('Peer access disabled');
     this.options.persist();
@@ -822,11 +839,20 @@ export class DelegationService {
         ? `${open} tasks you created are still open, the most you may keep open`
         : undefined;
     // A request proposed once stays a proposal, even after the user turns confirming off.
-    if (
+    const proposes =
       this.proposalRequests.has(key) ||
-      params.propose ||
-      (clickOnly && (confirms || prompt === undefined))
-    )
+      params.propose === true ||
+      (clickOnly !== undefined && (confirms || prompt === undefined));
+    if (target && prompt !== undefined) {
+      // The dialog shows the whole prompt, so one it is about to show must fit it; a
+      // session the user already answered opens none.
+      const problem = crossProjectPromptProblem(
+        prompt,
+        !proposes && this.crossProjectCreates.asks(caller.sessionInstanceId, target.projectId),
+      );
+      if (problem) throw new DelegationError(problem);
+    }
+    if (proposes)
       return this.propose(key, payload, { action: 'propose', ...request, requestId }, clickOnly);
     if (full)
       throw new DelegationError(
@@ -841,6 +867,7 @@ export class DelegationService {
       recheck: () => {
         this.assertOrchestrationEnabled(epoch);
         this.creationGuard(creatorTaskId, caller, true);
+        if (target) this.assertCrossProjectCreates();
       },
     });
     this.openIndependent.set(key, undefined);
@@ -914,7 +941,9 @@ export class DelegationService {
     const projects = [...this.policies.values()].filter((p) => p.takesTasks || p.projectId === own);
     const named = projects.filter((p) => p.projectName.trim().toLowerCase() === wanted);
     // An agent naming its own project means it, whatever else shares the name.
-    if (named.some((p) => p.projectId === own)) return undefined;
+    if (named.some((p) => p.projectId === own) || value === own) return undefined;
+    // Off: no other project can be named, and the refusal does not say which exist.
+    this.assertCrossProjectCreates();
     // The dialog names the project, so two of the same name would be indistinguishable there.
     if (named.length > 1)
       throw new DelegationError(
@@ -941,6 +970,7 @@ export class DelegationService {
     const creator = this.requireTask(caller.taskId);
     const allowed = await this.crossProjectCreates.allowed({
       sessionInstanceId: caller.sessionInstanceId,
+      taskId: creator.taskId,
       taskName: creator.name,
       projectName: this.projectOf(creator).projectName,
       targetProjectId: target.projectId,
@@ -948,11 +978,28 @@ export class DelegationService {
       newTaskName: task.name,
       newTaskPrompt: task.prompt,
     });
+    // Turned off while the user decided: the answer no longer counts.
+    this.assertCrossProjectCreates();
     if (!allowed)
       throw new DelegationError(
         `The user denied starting tasks in project "${target.projectName}" from this session. Do not retry; ask the user to start it there instead.`,
         403,
       );
+  }
+
+  private assertCrossProjectCreates(): void {
+    if (!this.crossProjectCreates.enabled())
+      throw new DelegationError(CROSS_PROJECT_CREATES_OFF, 403);
+  }
+
+  /** The container the request's task gets, with the target project's own image when built. */
+  private async crossProjectSandbox(request: CrossProjectCreateRequest) {
+    const creator = this.tasks.get(request.taskId);
+    const root = this.policies.get(request.targetProjectId)?.projectRoot;
+    return crossProjectSandbox(
+      creator ?? {},
+      creator?.dockerMode && root ? await this.options.projectDockerImage(root) : null,
+    );
   }
 
   /**
@@ -1905,6 +1952,11 @@ export class DelegationService {
         if (typeof request.enabled !== 'boolean')
           throw new DelegationError('Invalid cross-project read setting');
         this.crossProject.setEnabled(request.enabled);
+        return { enabled: request.enabled };
+      case 'crossProjectTaskSetting':
+        if (typeof request.enabled !== 'boolean')
+          throw new DelegationError('Invalid cross-project task setting');
+        this.crossProjectCreates.setEnabled(request.enabled);
         return { enabled: request.enabled };
       case 'unregister': {
         const taskId = id(request.taskId);

@@ -7,6 +7,7 @@ import {
 } from '../../lib/coordinator-limits';
 import {
   setAllowCrossProjectReads,
+  setAllowCrossProjectTasks,
   setConsultEnabled,
   setCoordinatorNotificationDelayMs,
   setDefaultPropagateSkipPermissions,
@@ -49,6 +50,10 @@ export function OrchestrationSettings() {
   const crossProject = createBackendSwitch(
     'Could not change cross-project reads',
     setAllowCrossProjectReads,
+  );
+  const crossProjectTasks = createBackendSwitch(
+    'Could not change cross-project tasks',
+    setAllowCrossProjectTasks,
   );
   return (
     <>
@@ -104,6 +109,14 @@ export function OrchestrationSettings() {
             error={crossProject.error()}
             onChange={crossProject.change}
             description="Agents in top-level worktree tasks can see such tasks in your other projects. You are asked, once per project and agent session, before they read the output or diffs. They cannot prompt or change these tasks. Turning this off revokes every approval at once. Needs agent orchestration."
+          />
+          <SettingsCheckboxRow
+            label="Allow agents to start tasks in other projects"
+            checked={store.allowCrossProjectTasks}
+            disabled={!store.mcpOrchestrationEnabled || crossProjectTasks.saving()}
+            error={crossProjectTasks.error()}
+            onChange={crossProjectTasks.change}
+            description="Agents in top-level worktree tasks can start a task in another of your projects, for example to fix a bug in a library you also work on. You are asked, once per project and agent session, and shown the first task's whole prompt; Project chat proposes a card instead while it confirms tasks. The task uses the asking agent, starts with permission prompts on, and runs in Docker when that agent does, in the other project's own image once built. Turning this off revokes every approval at once. Needs agent orchestration."
           />
         </SettingsGroup>
         <SettingsNote>

@@ -22,6 +22,10 @@ import { DECISION_FLAG_LIMITS } from '../shared/project-chat-decision.js';
 import { SCHEDULE_PROPOSAL_LIMITS, SCHEDULE_WHEN_FORMS } from '../shared/schedule-proposal.js';
 import { TASK_SUGGESTION_LIMITS } from '../shared/task-suggestion.js';
 import { VISUALIZATION_LIMITS } from '../shared/visualization.js';
+import {
+  CROSS_PROJECT_PROMPT_MAX_CHARS,
+  CROSS_PROJECT_PROMPT_MAX_LINES,
+} from './cross-project-creates.js';
 import { MEMORY_KINDS, MEMORY_LIMITS } from '../shared/memory.js';
 import { LIBRARY_AGENT_LIMITS } from '../shared/library.js';
 /** Pure tool-list logic — extracted so it can be unit-tested without starting the MCP server. */
@@ -1005,6 +1009,12 @@ const ARCHIVE_TOOL: ToolDef = {
 const CROSS_PROJECT_HINT =
   "To start an independent task in another of the user's Parallel Code projects, pass project: its name. The user confirms in a dialog the call waits for, or on a proposal card; if the user denies, do not retry. An unknown name fails with the list of project names. Omit project for your own project; card applies only to your own project.";
 
+/** The rules for a task in another project; kept out of the tool description, which clients cut. */
+const CROSS_PROJECT_PARAM = {
+  type: 'string',
+  description: `relation 'independent' only: another of the user's Parallel Code projects, by name or id. Needs the user's setting "Allow agents to start tasks in other projects". The prompt must be plain visible text, without invisible or control characters. The dialog that asks the user shows the task's whole prompt, so until the user has answered for this session, keep it within ${CROSS_PROJECT_PROMPT_MAX_CHARS} characters and ${CROSS_PROJECT_PROMPT_MAX_LINES} lines. The task starts with permission prompts on, in Docker only if you run in it (then in that project's own image when built, else yours), from that project's main branch with no access to your worktree: put everything it needs, such as the reproduction, in prompt. Omit it for your own project.`,
+};
+
 const SUPERVISION_TOOLS: ToolDef[] = COORDINATOR_TOOLS.filter(
   (tool) => !['merge_task', 'close_task'].includes(tool.name),
 ).map((tool) => {
@@ -1019,7 +1029,7 @@ const SUPERVISION_TOOLS: ToolDef[] = COORDINATOR_TOOLS.filter(
           prompt: { type: 'string' },
           relation: { type: 'string', enum: ['child', 'independent'] },
           requestId: { type: 'string' },
-          project: { type: 'string' },
+          project: CROSS_PROJECT_PARAM,
           expectedBranch: { type: 'string' },
           expectedHeadSha: { type: 'string' },
           useLastCommit: { type: 'boolean', default: false },
@@ -1087,7 +1097,7 @@ const PAGE_CREATE_TASK_TOOL: ToolDef = {
       prompt: { type: 'string' },
       relation: { type: 'string', enum: ['independent'] },
       requestId: { type: 'string' },
-      project: { type: 'string' },
+      project: CROSS_PROJECT_PARAM,
     },
     required: ['name', 'prompt', 'relation', 'requestId'],
   },

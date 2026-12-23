@@ -6,6 +6,7 @@
 // repeated request finds the same card. A task started from one is created as
 // Project chat would have created it, and Project chat hears what the user did.
 
+import { IPC } from '../../electron/ipc/channels';
 import { quotableText } from '../../electron/shared/memory';
 import { isKanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import type {
@@ -20,6 +21,7 @@ import {
   TASK_SUGGESTION_LIMITS,
   type TaskSuggestion,
 } from '../../electron/shared/task-suggestion';
+import { invoke } from '../lib/ipc';
 import { isUsersMessage } from '../lib/project-chat-app-messages';
 import { projectChatSettingOn } from '../lib/project-chat';
 import { PROJECT_CHAT_OUTBOX_LIMITS } from '../lib/project-chat-outbox';
@@ -279,7 +281,9 @@ function projectForTask(creator: Task, projectId = creator.projectId): Project {
  * creator's project, or another the user allowed, with the creator's agent and
  * sandbox, but with permission prompts on unless the user let the creator hand
  * on skipped prompts and the task is in the creator's project; the creator
- * follows it. It stays in the background: the user is with its creator, or
+ * follows it. In another project, a creator in Docker hands on its container
+ * but not always its image: the task runs in that project's own image when it
+ * is built. It stays in the background: the user is with its creator, or
  * elsewhere. A task from a plan card is linked to it, as starting it from the
  * card would; a card gone meanwhile leaves the task unlinked, and the user is
  * told.
@@ -305,6 +309,10 @@ export async function createTaskForAgent(
   // a task there always starts with permission prompts on.
   const skipPermissions =
     project.id === creator.projectId && creator.propagateSkipPermissions === true;
+  const ownImage =
+    project.id !== creator.projectId && creator.dockerMode
+      ? await builtProjectImage(project)
+      : undefined;
   const taskId = await createTask({
     name: request.name,
     agentDef: reviewerWithModel(
@@ -318,8 +326,8 @@ export async function createTaskForAgent(
     initialPrompt: request.prompt,
     skipPermissions,
     dockerMode: creator.dockerMode,
-    dockerSource: creator.dockerSource,
-    dockerImage: creator.dockerImage,
+    dockerSource: ownImage !== undefined ? 'project' : creator.dockerSource,
+    dockerImage: ownImage ?? creator.dockerImage,
     activate: false,
     // Saved with the task: the creator's open-task cap and the project
     // coordinator's follow-ups both survive a restart through it.
@@ -334,6 +342,29 @@ export async function createTaskForAgent(
       project.id,
     );
   return taskId;
+}
+
+/**
+ * The image a project's own `.parallel-code/Dockerfile` builds, when it is built from that
+ * Dockerfile as it is now: the check the New task panel runs. Only the user builds images,
+ * so anything else, a failed check included, leaves the task in the creator's image.
+ */
+async function builtProjectImage(project: Project): Promise<string | undefined> {
+  try {
+    const own = await invoke<{ dockerfilePath: string; imageTag: string } | null>(
+      IPC.ResolveProjectDockerfile,
+      { projectRoot: project.path },
+    );
+    if (!own) return undefined;
+    const built = await invoke<boolean>(IPC.CheckDockerImageExists, {
+      image: own.imageTag,
+      dockerfilePath: own.dockerfilePath,
+    });
+    return built ? own.imageTag : undefined;
+  } catch (error) {
+    console.warn('Could not check the project Docker image:', error);
+    return undefined;
+  }
 }
 
 // Apart from the started task's own reports, so a turn ending right after does not replace it.

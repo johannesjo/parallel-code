@@ -71,6 +71,11 @@ export interface ProjectDelegationPolicy {
    * document projects and folders without Git, which have no worktree to give a task.
    */
   takesTasks?: boolean;
+  /**
+   * The project's folder, where its own `.parallel-code/Dockerfile` would be: a task an
+   * agent in Docker starts here from another project runs in that image when it is built.
+   */
+  projectRoot?: string;
 }
 
 export interface DelegationSnapshot {
@@ -218,6 +223,7 @@ export type DelegationRequest =
   | { action: 'projectRemoved'; projectId: string }
   | { action: 'orchestrationSetting'; enabled: boolean }
   | { action: 'crossProjectReadSetting'; enabled: boolean }
+  | { action: 'crossProjectTaskSetting'; enabled: boolean }
   | { action: 'pause'; taskId: string; paused: boolean }
   | { action: 'holdCoordinatorMessages'; taskId: string; held: boolean }
   /** Hands a top-level task to its project's Project chat; `to: null` takes it back. */
