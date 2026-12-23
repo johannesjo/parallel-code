@@ -223,10 +223,22 @@ export function parsePromptMenu(screen: string): PromptMenu | null {
 export interface PromptMenuSeen {
   body: readonly string[];
   labels: readonly string[];
+  /** Each option's detail as `unwrapped` leaves it, empty for one without. For comparing only. */
+  details: readonly string[];
 }
 
+/**
+ * A detail without what a resize alone changes: where its rows break, which may be inside
+ * a word, and the length of a rule drawn between two options.
+ */
+const unwrapped = (detail = '') => detail.replace(/[\s─━═]+/g, '');
+
 export function seenPromptMenu(menu: PromptMenu): PromptMenuSeen {
-  return { body: menu.body, labels: menu.options.map((option) => option.label) };
+  return {
+    body: menu.body,
+    labels: menu.options.map((option) => option.label),
+    details: menu.options.map((option) => unwrapped(option.detail)),
+  };
 }
 
 const sameLines = (a: readonly string[], b: readonly string[]) =>
@@ -234,8 +246,14 @@ const sameLines = (a: readonly string[], b: readonly string[]) =>
 
 /**
  * True when `menu` is the dialog the user saw. The question counts as well as
- * the choices: Claude asks about each command with the same three options.
+ * the choices: Claude asks about each command with the same three options. So does
+ * a choice's detail: it can name the folder that a lasting permission covers.
  */
 export function samePromptMenu(menu: PromptMenu, seen: PromptMenuSeen): boolean {
-  return sameLines(menu.body, seen.body) && sameLines(seenPromptMenu(menu).labels, seen.labels);
+  const now = seenPromptMenu(menu);
+  return (
+    sameLines(now.body, seen.body) &&
+    sameLines(now.labels, seen.labels) &&
+    sameLines(now.details, seen.details)
+  );
 }

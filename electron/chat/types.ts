@@ -26,6 +26,8 @@ export interface AgentChat {
   sideQuestion?(question: string, history: SideExchange[]): Promise<string>;
   /** Only agents whose CLI can change mode mid-session offer this. */
   setPermissionMode?(mode: ChatPermissionMode): Promise<void>;
+  /** Whether Codex's automatic review answers its requests in place of the user; Codex only. */
+  setAutoReview?(on: boolean): Promise<void>;
   /** `immediate` is for app shutdown: no process may outlive Electron waiting on a timer. */
   stop(immediate?: boolean): void;
   /**
@@ -54,6 +56,8 @@ export interface ChatStartOptions {
   extraArgs?: string[];
   /** The task's extra folders the agent may also edit. */
   extraFolders?: string[];
+  /** As `setAutoReview`; unset, the user's own Codex settings decide. Codex only. */
+  autoReview?: boolean;
   /** The model and reasoning level the session starts with; the CLI's own when unset. */
   model?: string;
   effort?: string;

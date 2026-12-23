@@ -10,8 +10,8 @@ import { isHiddenAgentTaskId } from '../documents/task-id';
 import { stripAnsi } from '../../electron/shared/prompt-detect';
 import { extraFolderArgs } from './extra-folders';
 
-function isCodexCommand(command: string): boolean {
-  return command.split('/').pop()?.includes('codex') === true;
+export function isCodexCommand(command: string | undefined): boolean {
+  return command?.split('/').pop()?.includes('codex') === true;
 }
 
 function isAntigravityCommand(command: string): boolean {
@@ -114,6 +114,7 @@ type AgentLaunchTask = Pick<Task, 'skipPermissions' | 'mcpConfigPath' | 'mcpLaun
       | 'id'
       | 'coordinatedBy'
       | 'extraFolders'
+      | 'codexAutoReview'
       | 'agentIds'
       | 'codexChatThreadId'
       | 'codexChatHandoff'
@@ -250,6 +251,10 @@ export function buildTaskAgentArgs(
   return [
     ...ownArgs,
     ...extraFolderArgs(agentDef.command, task.extraFolders),
+    // On resume too: a session keeps the reviewer it had.
+    ...(task.codexAutoReview !== undefined && isCodexCommand(agentDef.command)
+      ? ['-c', `approvals_reviewer="${task.codexAutoReview ? 'auto_review' : 'user'}"`]
+      : []),
     // Resolved, not read straight off the def: a def restored from an older
     // profile or synthesised from a bare command carries no skip args, and
     // reading the field directly downgrades an explicit opt-in to a launch

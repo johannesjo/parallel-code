@@ -8,6 +8,7 @@ import {
   onAgentChatsChanged,
   releaseChat,
   startAgentChat,
+  startedAgentChat,
   stopAgentChat,
   stopAllAgentChats,
 } from './sessions.js';
@@ -56,12 +57,14 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it('starts Codex with the task’s extra folders', async () => {
-  await startAgentChat({ ...opts, threadId: 'saved', extraFolders: ['/code/api'] }, () => {});
+it('starts Codex with the task’s extra folders and choice of reviewer', async () => {
+  const task = { threadId: 'saved', extraFolders: ['/code/api'], autoReview: true };
+  await startAgentChat({ ...opts, ...task }, () => {});
   expect(mocks.start).toHaveBeenCalledExactlyOnceWith('/worktree', 'saved', undefined, {
     model: undefined,
     effort: undefined,
     extraFolders: ['/code/api'],
+    autoReview: true,
   });
 });
 
@@ -88,6 +91,28 @@ it('shares startup, passes canvas configuration, and releases it on handoff', as
   expect(dispose).toHaveBeenCalledOnce();
   stopAgentChat('agent');
   expect(dispose).toHaveBeenCalledOnce();
+});
+
+it('finds a chat still being prepared once it has started, and none if that fails', async () => {
+  let prepared = () => {};
+  const prepare = () =>
+    new Promise<undefined>((resolve) => {
+      prepared = () => resolve(undefined);
+    });
+  const starting = startAgentChat(opts, () => {}, prepare);
+  const started = startedAgentChat('agent');
+  prepared();
+  await starting;
+  expect(await started).toBe(getAgentChat('agent'));
+  stopAgentChat('agent');
+  expect(await startedAgentChat('agent')).toBeUndefined();
+
+  const failing = startAgentChat(opts, () => {}, prepare);
+  const missing = startedAgentChat('agent');
+  mocks.start.mockRejectedValueOnce(new Error('No Codex'));
+  prepared();
+  await expect(failing).rejects.toThrow('No Codex');
+  expect(await missing).toBeUndefined();
 });
 
 it('cancels startup and revokes resources if the task closes during canvas setup', async () => {

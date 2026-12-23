@@ -3846,6 +3846,34 @@ it('keeps extra folders on projects and on open and collapsed tasks', async () =
   expect(saved.tasks[collapsed.id].extraFolders).toEqual(['/home/me/api']);
 });
 
+it('keeps on open and collapsed tasks who answers what Codex asks', async () => {
+  const saved = (id: string, extra: Record<string, unknown>) => ({
+    ...persistedTask(agentDef()),
+    id,
+    ...extra,
+  });
+  const tasks = {
+    open: saved('open', { codexAutoReview: true }),
+    collapsed: saved('collapsed', { codexAutoReview: false, collapsed: true }),
+    broken: saved('broken', { codexAutoReview: 'yes' }),
+  };
+  mockInvoke.mockResolvedValueOnce(
+    JSON.stringify({
+      projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: '' }],
+      taskOrder: ['open', 'broken'],
+      collapsedTaskOrder: ['collapsed'],
+      tasks,
+    }),
+  );
+  await loadState();
+  const reviewed = (list: Record<string, { codexAutoReview?: boolean }>) =>
+    Object.keys(tasks).map((id) => list[id].codexAutoReview);
+  expect(reviewed(store.tasks)).toEqual([true, false, undefined]);
+  await saveState();
+  const save = mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState);
+  expect(reviewed(JSON.parse(save?.[1].json).tasks)).toEqual([true, false, undefined]);
+});
+
 it('restores a child with a missing parent independently without losing its work', async () => {
   const child = {
     ...persistedTask(agentDef()),

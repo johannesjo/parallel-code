@@ -528,6 +528,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     keptAfterMerge: task.keptAfterMerge,
     skipPermissions: task.skipPermissions,
     extraFolders: task.extraFolders,
+    codexAutoReview: task.codexAutoReview,
     dockerMode: task.dockerMode,
     dockerSource: task.dockerSource,
     dockerImage: task.dockerImage,
@@ -1619,6 +1620,7 @@ export async function loadState(): Promise<void> {
           keptAfterMerge: pt.keptAfterMerge === true ? true : undefined,
           skipPermissions: pt.skipPermissions === true,
           extraFolders: sanitizeExtraFolders(pt.extraFolders),
+          codexAutoReview: typeof pt.codexAutoReview === 'boolean' ? pt.codexAutoReview : undefined,
           dockerMode: pt.dockerMode === true ? true : undefined,
           dockerSource:
             pt.dockerMode === true
@@ -1798,6 +1800,7 @@ export async function loadState(): Promise<void> {
           keptAfterMerge: pt.keptAfterMerge === true ? true : undefined,
           skipPermissions: pt.skipPermissions === true,
           extraFolders: sanitizeExtraFolders(pt.extraFolders),
+          codexAutoReview: typeof pt.codexAutoReview === 'boolean' ? pt.codexAutoReview : undefined,
           dockerMode: pt.dockerMode === true ? true : undefined,
           dockerSource:
             pt.dockerMode === true

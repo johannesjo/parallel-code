@@ -440,6 +440,10 @@ export interface Task {
   /** The project's extra folders this task's agents may also edit, copied
    *  when the task was created. Never set for a Docker task. */
   extraFolders?: string[];
+  /** Who answers what this task's Codex asks: its automatic review, or the user once that was
+   *  unticked (`false`); unset, the user's own Codex settings decide. Project chat's choice,
+   *  for itself and the tasks it starts; other agents ignore it. */
+  codexAutoReview?: boolean;
   dockerMode?: boolean;
   dockerSource?: DockerSource;
   dockerImage?: string;
@@ -655,6 +659,7 @@ export interface PersistedTask {
   skipPermissions?: boolean;
   /** Validated on load. */
   extraFolders?: string[];
+  codexAutoReview?: unknown;
   dockerMode?: boolean;
   dockerSource?: DockerSource;
   dockerImage?: string;

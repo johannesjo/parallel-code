@@ -228,6 +228,12 @@ export class CodexChat {
   private sequence = 0;
   private turnId?: string;
   private interruptRequested = false;
+  /** Whether Codex's automatic review answers its requests; unset, its own settings decide. */
+  private autoReview?: boolean;
+  /** The user stopped the running turn; one interrupted without that was ended by Codex. */
+  private stopAsked = false;
+  /** Why Codex's automatic review refused steps of the running turn, by item. */
+  private refusals = new Map<string, string>();
   private stopped = false;
   /** Ids of pending MCP elicitations, which take a different answer shape. */
   private elicitations = new Set<string | number>();
@@ -290,14 +296,22 @@ export class CodexChat {
     cwd: string,
     threadId?: string,
     skipPermissions = false,
-    launch: { model?: string; effort?: string; extraFolders?: string[] } = {},
+    launch: {
+      model?: string;
+      effort?: string;
+      extraFolders?: string[];
+      autoReview?: boolean;
+    } = {},
   ): Promise<void> {
     this.cwd = cwd;
+    this.autoReview = launch.autoReview;
     await this.rpc('initialize', {
       clientInfo: { name: 'parallel_code', title: 'Parallel Code', version: '2.0.0' },
       capabilities: { experimentalApi: true },
     });
     this.write({ method: 'initialized' });
+    if (this.autoReview !== undefined && !(await this.reviewerAllowed(this.autoReview)))
+      this.autoReview = undefined;
     const result = record(
       await this.rpc(threadId ? 'thread/resume' : 'thread/start', {
         ...(threadId ? { threadId } : { historyMode: 'legacy' }),
@@ -308,6 +322,7 @@ export class CodexChat {
               sandbox: skipPermissions ? 'danger-full-access' : 'workspace-write',
             }
           : {}),
+        ...this.reviewer(),
         // Codex's counterpart of `--add-dir`: workspace-write may edit every root, on top of
         // the user's own writable_roots, which a `config` override would replace. The list
         // replaces the thread's roots, so it repeats the worktree; left out, a resume keeps
@@ -441,10 +456,35 @@ export class CodexChat {
     this.publish();
   }
 
+  /** Applies from the next turn; a request already waiting stays with the user. */
+  async setAutoReview(on: boolean): Promise<void> {
+    if (!(await this.reviewerAllowed(on)))
+      throw new Error('Your organization’s Codex policy does not allow it.');
+    this.autoReview = on;
+  }
+
+  /**
+   * An organization's policy can rule a reviewer out. A conversation then starts with the one it
+   * allows, but a turn that asks for the other is refused, or in older versions let through.
+   */
+  private async reviewerAllowed(on: boolean): Promise<boolean> {
+    const read = this.rpc('configRequirements/read', {}).catch(() => undefined);
+    const allowed = record(record(await read).requirements).allowedApprovalsReviewers;
+    // Anything but the user is the automatic review, which older versions name otherwise.
+    return !Array.isArray(allowed) || allowed.some((name) => (name !== 'user') === on);
+  }
+
+  /** Codex keeps the last reviewer it was given, across a resume too, so both answers are sent. */
+  private reviewer(): RecordValue {
+    if (this.autoReview === undefined) return {};
+    return { approvalsReviewer: this.autoReview ? 'auto_review' : 'user' };
+  }
+
   send(text: string, images: ChatImage[] = []): Promise<void> {
     return this.startTurn('turn/start', {
       ...(this.state.model ? { model: this.state.model } : {}),
       ...(this.state.reasoningEffort ? { effort: this.state.reasoningEffort } : {}),
+      ...this.reviewer(),
       input: [
         { type: 'text', text },
         ...this.skillInput(text),
@@ -468,6 +508,8 @@ export class CodexChat {
       throw new Error('Wait for Codex to finish or stop the current response.');
     this.state.status = 'working';
     this.interruptRequested = false;
+    this.stopAsked = false;
+    this.refusals.clear();
     this.state.startedAt = Date.now();
     this.state.interrupted = false;
     this.state.plan = undefined;
@@ -503,6 +545,7 @@ export class CodexChat {
 
   async interrupt(): Promise<void> {
     if (this.state.status !== 'working') return;
+    this.stopAsked = true;
     if (!this.turnId) {
       this.interruptRequested = true;
       return;
@@ -682,6 +725,9 @@ export class CodexChat {
       // On Stop, Codex replaces the command's output with an abort notice.
       if (item.kind === 'shell' && item.activity?.status === 'interrupted')
         item.text = previous?.text || item.text;
+      const refusal = this.refusals.get(item.id);
+      if (item.activity?.status === 'declined' && refusal)
+        item.text ||= `Codex’s automatic review refused this: ${refusal}`;
       if (previous) this.state.items[index] = item;
       else this.state.items.push(item);
     }
@@ -793,6 +839,13 @@ export class CodexChat {
       return;
     } else if (method === 'item/started' || method === 'item/completed') {
       this.upsert(params.item, method === 'item/completed', Date.now());
+    } else if (method === 'item/autoApprovalReview/completed') {
+      // It comes just before its step ends. Codex calls its shape unstable, so it only explains.
+      const review = record(params.review);
+      const reason = string(review.rationale);
+      if (review.status !== 'approved' && reason)
+        this.refusals.set(string(params.targetItemId), reason);
+      return;
     } else if (
       method === 'item/agentMessage/delta' ||
       method === 'item/commandExecution/outputDelta'
@@ -856,6 +909,10 @@ export class CodexChat {
       this.elicitations.clear();
       const error = record(record(params.turn).error);
       if (error.message) this.state.error = string(error.message);
+      // Codex names no error when its review gives up on a turn, which leaves the work undone.
+      const refusal = [...this.refusals.values()].pop();
+      if (this.state.interrupted && !this.stopAsked && refusal)
+        this.state.error = `Codex’s automatic review ended this turn after refusing several steps. The last reason it gave: ${refusal}`;
     } else if (method === 'skills/changed') {
       void this.loadSkills();
       return;

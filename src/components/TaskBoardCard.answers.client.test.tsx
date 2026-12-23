@@ -122,6 +122,7 @@ it('answers with the choice clicked, naming the dialog it was read from', async 
           "Yes, and don't ask again for npm test commands",
           'No, and tell Claude what to do differently',
         ],
+        details: ['', '', ''],
       },
     ],
   ]);
