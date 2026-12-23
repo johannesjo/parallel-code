@@ -281,7 +281,7 @@ the document.
     **Walk through diagram** in its balloon explains the diagram one part at a time,
     and narration that was playing reads the walk card after card. Tours work on Markdown
     and HTML pages of 1,500 characters or more, are written by the provider under
-    Settings → _Ask about code_, and are kept while the document view stays open:
+    Settings → _Q&A and tours_, and are kept while the document view stays open:
     starting an ended tour again costs no new run, opening History or closing the
     workspace drops it. A tour ends when the editor, the composer or a review takes the
     document, or when the document itself changes; the next tour is then written from
@@ -291,7 +291,7 @@ the document.
     in a read-only view for the tour. **Improve the document** there puts the notes into
     the task's prompt. A plan is toured whatever its length.
     **Model** in **Tour options** picks what tours run on; it is the same choice as the
-    tour model menus elsewhere and Settings → _Ask about code_. **Reasoning** below it sets
+    tour model menus elsewhere and Settings → _Q&A and tours_. **Reasoning** below it sets
     how hard that model thinks. It is remembered per provider, applies wherever the model
     does, and is greyed out for a model without levels, such as MiniMax.
     **Check against the code** in **Tour options** has the next tour read the project's
@@ -324,7 +324,7 @@ the document.
     and what you mark meanwhile is not saved, so the kept notes are not written over.
     Once the document reads differently, its saved notes are no longer offered. A
     task's tour saves no notes.
-    With **Voice tours** on (Settings › AI assist; on by default), the balloon also has **Play**
+    With **Voice tours** on (Settings › Q&A and tours; on by default), the balloon also has **Play**
     (or press P): the guide reads each stop aloud, pauses, and moves on to the next.
     Hold V or the mic button beside the Ask field to ask out loud; the question goes
     about the picked passage when there is one, as a typed question does, and its

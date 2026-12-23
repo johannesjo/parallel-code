@@ -62,12 +62,12 @@ function setReviewStatus(taskId: string, status: Task['reviewStatus']): void {
   );
 }
 
-/** The model a task's reviews run on: its own pick, else the one in Settings › Review. */
+/** The model a task's reviews run on: its own pick, else the one in Settings › Tasks. */
 export function taskReviewModel(taskId: string): ReviewModelSettings {
   return store.tasks[taskId]?.reviewModel ?? store.reviewModel;
 }
 
-/** Picks the reviewer for one task; other tasks keep the Settings › Review choice. */
+/** Picks the reviewer for one task; other tasks keep the Settings › Tasks choice. */
 export function setTaskReviewModel(taskId: string, model: ReviewModelSettings): void {
   setStore(
     produce((s) => {

@@ -100,7 +100,7 @@ Configuration and state are kept in standard per-OS application directories — 
 - `state*.unreadable-<timestamp>` — only if Parallel Code once could not read its saved state. It sets such a file aside instead of overwriting it and never deletes it.
 - `keybindings.json` and `keybindings.json.bak` for custom keybindings.
 - `themes/` — custom theme CSS files.
-- `voice/` — the downloaded voice models, only if you downloaded them for voice tours. **Remove** in Settings › Experimental deletes them.
+- `voice/` — the downloaded voice models, only if you downloaded them for voice tours. **Remove** in Settings › Q&A and tours deletes them.
 - `arena-presets.json` and `arena-history.json` only if you used the Arena feature in an earlier version; nothing uses them any more.
 - `.updaterId` — the per-install UUID sent in the `x-user-staging-id` header on update checks (see Application updates).
 - Chromium's standard cache and storage directories (`Cache/`, `Code Cache/`, `GPUCache/`, `Local Storage/`, `IndexedDB/`, `Network/`, and similar) are also created inside the userData directory at first launch. Parallel Code's renderer does not use `localStorage`, `IndexedDB`, cookies, or service workers, so these directories hold only Chromium's own asset caches — not application state or user content.

@@ -185,7 +185,7 @@ describe('startTaskReview', () => {
       effort: 'high',
     });
     expect(taskConfidence(task())?.source).toBe('Review by gpt-5');
-    // Settings › Review is untouched; it stays the default for other tasks.
+    // Settings › Tasks is untouched; it stays the default for other tasks.
     expect(store.reviewModel).toEqual({ provider: 'claude', model: 'opus' });
   });
 

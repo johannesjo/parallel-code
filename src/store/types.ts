@@ -595,7 +595,7 @@ export interface Task {
   reviewStatus?: { state: 'running'; startedAt: number } | { state: 'failed'; message: string };
   /** Review risks the user set aside, keyed by review item id, with their reason. */
   reviewDismissed?: Record<string, ReviewDismissal>;
-  /** The reviewer picked for this task; unset uses Settings › Review. */
+  /** The reviewer picked for this task; unset uses Settings › Tasks. */
   reviewModel?: ReviewModelSettings;
   landingState?: LandingState;
   landingReason?: string;
@@ -945,7 +945,17 @@ export interface PairedPhone {
   connected: boolean;
 }
 
-export type SettingsTab = 'general' | 'appearance' | 'agents' | 'ai' | 'cards' | 'experimental';
+export type SettingsTab =
+  | 'general'
+  | 'appearance'
+  | 'terminal'
+  | 'agents'
+  | 'orchestration'
+  | 'tasks'
+  | 'cards'
+  | 'questions'
+  | 'integrations'
+  | 'experimental';
 
 export interface AppStore {
   projects: Project[];

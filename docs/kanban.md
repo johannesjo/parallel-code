@@ -235,7 +235,7 @@ waits for you. Untick it to let those start on their own too. Two kinds of tasks
 wait even if you asked for them:
 
 - One in another project. With the setting unticked, a dialog asks you instead.
-- One past the number of tasks Project chat may keep open (Settings → Agents).
+- One past the number of tasks Project chat may keep open (Settings → Orchestration).
   With the setting unticked, it is refused.
 
 Each card shows the task's name, the opening of its prompt and, on request, the
@@ -415,7 +415,7 @@ button beside a pull request) turns on by itself. Until the merge it sends the
 task's agent what the pull request needs: failing checks, merge conflicts and
 review feedback. Untick **Babysit its pull requests**, in the chat's **⋯**
 menu, to turn this off for the project. **Babysit new pull requests
-automatically** (Settings → Agents, off by default) does the same for all other
+automatically** (Settings → Tasks, off by default) does the same for all other
 tasks and doesn't change this choice.
 
 - Only pull requests you opened qualify. Each one turns Babysit on once, so

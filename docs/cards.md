@@ -262,7 +262,7 @@ So that all card configs can be worked on from an agent terminal, three more too
 
 ## Settings: Cards tab
 
-A new `'cards'` tab (`SettingsTab` in `src/store/types.ts`) between AI and Experimental in `SettingsDialog.tsx`. The AI tab's "Task names & briefs" section is now "Name tasks with a model"; Review and Ask about code stay there.
+The `'cards'` page (`SettingsTab` in `src/store/types.ts`) in `SettingsDialog.tsx`. The model that names tasks and the reviewer model are on the Tasks page, the one for code questions and tours under Q&A and tours.
 
 - **Show cards**: the master switch.
 - **Default AI model**: today's `briefModel` setting, moved here and renamed in the UI only. PR drafts keep reading it (`one-click-pr.ts`, `create-pr-drafting.ts`), and the settings key stays, so no migration. The tab shows the expected model calls per turn for the enabled cards.
