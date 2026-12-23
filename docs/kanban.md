@@ -148,13 +148,18 @@ The project page opens on **Threads**: every open task Project chat started or
 you handed to it, once, grouped by what it needs. You answer and merge here
 without opening one task after another.
 
-- **Decisions** shows each question or approval in full: the whole message, or
-  the command or change to approve, with the choices the agent gave. A long
-  change shows its first lines and a button for the rest. If a terminal is too
-  small for the whole question, the row shows its end and no choices: open the
-  task to answer, as you do for a question the app can't read or one from a
-  task's shell. What you type in the reply field goes to that task's agent, not
-  to Project chat, and stays there if you look elsewhere before sending.
+- **Decisions** shows each question with the text that leads up to it, and each
+  approval with the command or change to approve and the choices the agent gave.
+  A long message shows its end, and a long change its first lines with a button
+  for the rest. The row takes no answer when it can't show what you would
+  approve: part of an agent's dialog is not on its screen, or the question
+  follows code too long for the row. Open the task to answer then, as you do for
+  a question from a task's shell or an approval that the agent reports but the
+  app can't read. An agent other than Claude Code or Codex may not report its
+  approvals, so read the screen on its row before you type.
+- What you type in the reply field goes to that task's agent, not to Project
+  chat, and stays there if you look elsewhere before sending. Finished work that
+  ends in a question can be merged from the same row.
 - For half a second after the list moved by itself, answers and merges ignore the
   mouse, so a row that arrives just then never takes your click.
 - **Ready for review** has the task's own finish step: **Merge**, **Merge when
@@ -173,10 +178,10 @@ without opening one task after another.
 
 On Plan, where no Threads list stands beside the chat, **While you were away**
 appears above the conversation when you return to Project chat and something
-changed. The project page marks the same changes **New** on their rows. The first visit sets a starting
-point for that project. Leaving the chat or switching away from the app
-pauses it, even if Project chat keeps running. The app remembers your visit
-across restarts.
+changed. The project page marks the same changes **New** on their rows. The
+first visit sets a starting point for that project. Leaving the chat or
+switching away from the app pauses it, even if Project chat keeps running. The
+app remembers your visit across restarts.
 
 - **Decisions** shows questions and approvals, including choices Project chat
   flags. **Failed** separates agent and check failures from **Ready for review**.

@@ -12,7 +12,7 @@ export interface CardQuestion {
 
 /**
  * The asking agent's dialog on `taskId`, read off its screen while `watch`
- * holds; undefined while nothing is read or its start is out of view, so the card
+ * holds; undefined while nothing is read or part of it is not shown, so the card
  * shows its plain Answer.
  */
 export function createCardQuestion(

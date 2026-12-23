@@ -5,6 +5,7 @@ import type {
   PromptMenuOption,
 } from '../../electron/shared/prompt-menu';
 import { errMessage } from '../lib/log';
+import { getAgentHookStatus } from '../store/agentHookStatus';
 import { pickPromptOption, replyToPrompt } from '../store/promptPeek';
 import { answerLabel } from './board/CardAnswers';
 import type { Draft } from './thread-reply-drafts';
@@ -31,8 +32,11 @@ export function createPromptAnswer(opts: PromptAnswerOptions) {
   if (!untrack(() => busy() || text().trim())) setError('');
   const [answered, setAnswered] = createSignal<PromptMenu | null>(null);
   const menu = () => opts.peek()?.menu ?? null;
-  /** Its top is out of view, so what a choice would approve cannot be read here. */
+  /** Part of it is not shown, so what a choice would approve cannot be read here. */
   const cut = () => !!menu()?.cut;
+  /** An approval whose choices cannot be read: what is typed there could accept it. */
+  const unread = () =>
+    !!opts.peek() && !menu() && getAgentHookStatus(opts.target.agentId)?.prompt === 'permission';
   // One action at a time: a second key before the agent redraws would still match.
   const run = async (action: () => Promise<boolean>) => {
     const shown = menu();
@@ -66,22 +70,28 @@ export function createPromptAnswer(opts: PromptAnswerOptions) {
     });
   };
   const choices = () => (cut() ? [] : (menu()?.options.filter((o) => !o.typed) ?? []));
-  const canReply = () => !!opts.peek() && (!menu() || !!menu()?.options.some((o) => o.typed));
+  const canReply = () =>
+    !!opts.peek() && !cut() && !unread() && (!menu() || !!menu()?.options.some((o) => o.typed));
+  /** Why it takes no answer here. */
+  const note = () => {
+    if (cut()) return 'Part of it is not shown. Open the task to answer.';
+    return unread() ? 'Open the task to answer.' : '';
+  };
   /** The dialog on screen has its answer; it goes once the agent redraws. */
   const done = () => answered() !== null && answered() === menu();
-  return { menu, cut, choices, canReply, error, pick, send, done };
+  return { menu, choices, canReply, note, error, pick, send, done };
 }
 
 /** The question as the agent's screen shows it. */
-export function PromptText(props: { peek: AgentPromptPeek | null | undefined }) {
+export function PromptText(props: { peek: AgentPromptPeek | null | undefined; note: string }) {
   const menu = () => props.peek?.menu;
   return (
     <>
       <pre class="prompt-peek-text" classList={{ 'thread-screen': !menu() }}>
         {(menu()?.body ?? props.peek?.tail ?? []).join('\n')}
       </pre>
-      <Show when={menu()?.cut}>
-        <p class="prompt-peek-note">Only the end is shown. Open the task to answer.</p>
+      <Show when={props.note}>
+        <p class="prompt-peek-note">{props.note}</p>
       </Show>
     </>
   );

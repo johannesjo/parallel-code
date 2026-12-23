@@ -5,7 +5,7 @@ import { cardTaskState } from '../components/board/task-state';
 import type { VerificationRun } from '../ipc/types';
 import { diffFingerprint } from '../lib/diff-excerpt';
 import { plainMarkdownText } from '../lib/plain-markdown';
-import { replyExcerpt, replyQuestion } from '../lib/project-chat-outbox';
+import { questionPassage, replyExcerpt, replyQuestion } from '../lib/project-chat-outbox';
 import { isFailedRunStatus, isQueuedRun, isVerificationStale } from '../lib/verification-run';
 import { isAgentChat, leadChatState } from './agent-chat';
 import { turnAgentReply } from './agent-message';
@@ -178,6 +178,8 @@ export interface AwaitedAnswer {
   agentId: string;
   /** What it asked, if only its reply ended in a question; else it waits on its screen or chat. */
   question?: string;
+  /** The question follows code too long to show with it, so it is answered in the task. */
+  codeLeftOut?: boolean;
   approval?: boolean;
 }
 
@@ -248,11 +250,14 @@ function threadUpdate(task: Task, ownChat: boolean) {
     }
     if (said && reply && question) {
       group = 'Decisions';
-      if (takesReply(task, said.agentId))
+      if (takesReply(task, said.agentId)) {
+        const passage = questionPassage(reply, 600);
         answer = {
           agentId: said.agentId,
-          question: replyQuestion(reply, 600, plainMarkdownText),
+          question: passage.text,
+          codeLeftOut: passage.codeLeftOut,
         };
+      }
     } else if (checks?.failed) {
       // The reply may predate the failure. Lead with the actual check instead.
       group = 'Failed';
@@ -322,6 +327,7 @@ export function createThreadUpdates(tasks: Accessor<Task[]>, chatId?: string) {
         a.failures === b.failures &&
         a.answer?.agentId === b.answer?.agentId &&
         a.answer?.question === b.answer?.question &&
+        a.answer?.codeLeftOut === b.answer?.codeLeftOut &&
         a.answer?.approval === b.answer?.approval &&
         JSON.stringify(a.marker) === JSON.stringify(b.marker),
     });

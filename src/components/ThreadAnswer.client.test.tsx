@@ -71,15 +71,15 @@ function agent(taskId: string, chat: { items?: ChatItem[]; requests?: ChatReques
   };
 }
 
-/** The agent's terminal reports that it waits for a permission. */
-function terminalAsks(taskId: string, detail = 'Bash: npm publish'): void {
+/** The agent's terminal reports that it waits, for a permission or an answer. */
+function terminalAsks(taskId: string, prompt: 'permission' | 'question' = 'permission'): void {
   applyAgentHookEvent({
     agentId: `${taskId}-agent`,
     taskId,
     state: 'waiting',
     event: 'PermissionRequest',
-    prompt: 'permission',
-    detail,
+    prompt,
+    detail: 'Bash: npm publish',
     at: Date.now(),
   });
 }
@@ -167,15 +167,27 @@ it('shows the whole command an agent wants to run, and allows it from the row', 
   expect(store.projects[0]?.projectChatThreadTaskId).toBeUndefined();
 });
 
-it('approves nothing when the start of the dialog is out of view, but takes a reply', async () => {
+it('takes no answer when part of the dialog is not shown', async () => {
   // The same dialog on a screen too short for it: its top edge has scrolled off.
   const menu = PUBLISH && { ...PUBLISH, cut: true };
   screens['Release-agent'] = { menu, tail: [] };
   terminalAsks('Release');
   await settle();
   expect(button('Release', 'Yes')).toBeUndefined();
-  expect(row('Release')?.textContent).toContain('Only the end is shown. Open the task to answer.');
-  expect(reply('Release')).not.toBeNull();
+  expect(row('Release')?.textContent).toContain(
+    'Part of it is not shown. Open the task to answer.',
+  );
+  expect(reply('Release')).toBeNull();
+});
+
+it('takes no reply to an approval whose choices it cannot read', async () => {
+  // Typed there, the text could pick a choice, or Enter accept the one marked.
+  screens['Release-agent'] = { menu: null, tail: ['Allow npm publish?', '[Yes] No'] };
+  terminalAsks('Release');
+  await settle();
+  expect(row('Release')?.querySelector('pre')?.textContent).toContain('Allow npm publish?');
+  expect(row('Release')?.textContent).toContain('Open the task to answer.');
+  expect(reply('Release')).toBeNull();
 });
 
 it('leaves the rows of tasks that wait for nothing as they are', () => {
@@ -197,6 +209,39 @@ it('sends a reply to the agent whose turn ended in a question, not to Project ch
   expect(reply('Docs')?.value ?? '').toBe('');
 });
 
+it('shows what a question asks about, each option on its own line', async () => {
+  setStore('tasks', 'Docs', 'mainAgentView', 'chat');
+  setStore('agents', 'Docs-agent', 'chatState', 'items', [
+    {
+      id: '1',
+      kind: 'assistant',
+      text: 'The old page has two homes:\n\n1. **Keep** it\n2. Redirect it\n\nWhich one?',
+    },
+  ]);
+  await settle();
+  expect(row('Docs')?.querySelector('.thread-line')?.textContent).toBe(
+    'The old page has two homes:\n\n1. Keep it\n2. Redirect it\n\nWhich one?',
+  );
+});
+
+it('takes no reply to a question about code that is too long for the row', async () => {
+  const asks = async (lines: number) => {
+    const code = Array.from({ length: lines }, (_, i) => `rm "old/page-${i}.html"`).join('\n');
+    setStore('tasks', 'Docs', 'mainAgentView', 'chat');
+    setStore('agents', 'Docs-agent', 'chatState', 'items', [
+      { id: '1', kind: 'assistant', text: `\`\`\`sh\n${code}\n\`\`\`\n\nShall I run it?` },
+    ]);
+    await settle();
+  };
+  await asks(100);
+  expect(row('Docs')?.querySelector('.thread-line')?.textContent).toBe('…\n\nShall I run it?');
+  expect(row('Docs')?.textContent).toContain('Open the task to answer.');
+  expect(reply('Docs')).toBeNull();
+  await asks(3);
+  expect(row('Docs')?.textContent).toContain('rm "old/page-2.html"');
+  expect(reply('Docs')).not.toBeNull();
+});
+
 it("answers a chat agent's request on its row", async () => {
   setStore('tasks', 'Docs', 'mainAgentView', 'chat');
   setStore('agents', 'Docs-agent', 'chatState', 'requests', [APPROVAL]);
@@ -216,7 +261,7 @@ it("answers a chat agent's request on its row", async () => {
 
 it('keeps a half-typed reply while the list is away', async () => {
   screens['Release-agent'] = { menu: null, tail: ['Which tag should I use?'] };
-  terminalAsks('Release');
+  terminalAsks('Release', 'question');
   await settle();
   type(reply('Release'), 'the next');
   show(false);
@@ -227,7 +272,7 @@ it('keeps a half-typed reply while the list is away', async () => {
 
 it('keeps what is typed while a reply is on its way, and sends that reply once', async () => {
   screens['Release-agent'] = { menu: null, tail: ['Which tag should I use?'] };
-  terminalAsks('Release');
+  terminalAsks('Release', 'question');
   await settle();
   let arrive = () => {};
   vi.mocked(sendPrompt).mockReturnValueOnce(new Promise((resolve) => (arrive = resolve)));
@@ -249,7 +294,7 @@ it('keeps what is typed while a reply is on its way, and sends that reply once',
 
 it('still says that a reply failed when the list comes back', async () => {
   screens['Release-agent'] = { menu: null, tail: ['Which tag should I use?'] };
-  terminalAsks('Release');
+  terminalAsks('Release', 'question');
   await settle();
   vi.mocked(sendPrompt).mockRejectedValueOnce(new Error('The agent is not running'));
   type(reply('Release'), 'next');
@@ -359,7 +404,7 @@ it("moves the keyboard to the next waiting task's row, never onto its answer", a
 });
 
 it('leads to the task when its question cannot be read here', async () => {
-  terminalAsks('Release', 'Bash: npm publish');
+  terminalAsks('Release');
   await settle();
   expect(row('Release')?.textContent).toContain('Bash: npm publish');
   expect(row('Release')?.textContent).toContain('Open the task to answer.');

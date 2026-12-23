@@ -41,7 +41,7 @@ function ScreenAnswer(props: { target: Target; name: string; detail: string; wat
           </p>
         }
       >
-        <PromptText peek={peek()} />
+        <PromptText peek={peek()} note={answer.note()} />
         <PromptChoices options={answer.choices()} disabled={answer.done()} onPick={answer.pick} />
         <Show when={answer.canReply()}>
           <ReplyBox draft={draft} label={`Reply to ${props.name}`} onSend={answer.send} />
@@ -89,6 +89,11 @@ export function ThreadAnswer(props: { update: ThreadUpdate; watching: boolean })
                 />
               }
             >
+              <Match when={answer()?.codeLeftOut}>
+                <p class="prompt-peek-note">
+                  The code above this question is too long to show here. Open the task to answer.
+                </p>
+              </Match>
               <Match when={answer()?.question}>
                 <MessageAnswer target={target} name={task().name} />
               </Match>

@@ -14,8 +14,10 @@ import { subtaskWaitLabel } from './task-board-lanes';
 function isFinishable(update: ThreadUpdate, asked: boolean): boolean {
   const { task, group, done } = update;
   if (done || isLandedTaskState(task.landingState)) return false;
-  // A question comes first; a working agent is still changing what would be merged.
-  if (group === 'Decisions' || isWorking(update)) return false;
+  // A working agent is still changing what would be merged.
+  if (isWorking(update)) return false;
+  // A question comes first, unless it only ends the message of finished work.
+  if (group === 'Decisions') return hasFinished(task);
   // One that only left uncommitted changes is not up for review, but finished all the same.
   return asked || hasFinished(task) || (group === 'Ready for review' && !subtaskWaitLabel(task));
 }

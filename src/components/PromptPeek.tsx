@@ -140,7 +140,7 @@ export function PeekBody(props: {
   const target = untrack(() => props.target);
   const peek = createPromptPeek(() => target.agentId);
   const draft = createDraft();
-  const { menu, cut, choices, canReply, error, pick, send } = createPromptAnswer({
+  const { menu, choices, canReply, note, error, pick, send } = createPromptAnswer({
     target,
     peek,
     draft,
@@ -159,8 +159,7 @@ export function PeekBody(props: {
         queueMicrotask(() => {
           const reply = body?.querySelector<HTMLElement>('textarea');
           const first = body?.querySelector<HTMLElement>('.prompt-peek-choices button');
-          // A dialog that is cut leads to its task: O has to work, not land in the reply.
-          ((target.reply && reply) || first || (!cut() && reply) || body)?.focus();
+          ((target.reply && reply) || first || reply || body)?.focus();
         });
       },
     ),
@@ -184,7 +183,7 @@ export function PeekBody(props: {
     <div ref={body} class="prompt-peek-body" tabIndex={-1} onKeyDown={onKeyDown}>
       <p class="prompt-peek-head">{store.tasks[target.taskId]?.name}</p>
       <Show when={peek()} fallback={<p class="prompt-peek-note">Reading…</p>}>
-        <PromptText peek={peek()} />
+        <PromptText peek={peek()} note={note()} />
       </Show>
       <Show when={choices().length > 0}>
         <PromptChoices options={choices()} numbers onPick={pick} />

@@ -134,7 +134,7 @@ it('takes no choice while the start of the dialog is out of view', async () => {
   await openOn('a');
   await vi.waitFor(() => expect(peek()?.contains(document.activeElement)).toBe(true));
   expect(peek()?.querySelector('.prompt-peek-choices')).toBeNull();
-  expect(peek()?.textContent).toContain('Only the end is shown. Open the task to answer.');
+  expect(peek()?.textContent).toContain('Part of it is not shown. Open the task to answer.');
   peek()
     ?.querySelector('.prompt-peek-body')
     ?.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));

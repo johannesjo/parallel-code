@@ -165,3 +165,31 @@ it('offers no merge while the agent works or a question is open', async () => {
   await settle();
   expect(steps('Retry')).toEqual(['Merge: Retry']);
 });
+
+it('offers the merge beside the reply when finished work ends in a question', async () => {
+  setStore('tasks', 'Retry', {
+    agentIds: ['a1'],
+    mainAgentView: 'chat',
+    finishedTurn: { at: AT, asks: true },
+  });
+  setStore('agents', 'a1', {
+    id: 'a1',
+    taskId: 'Retry',
+    status: 'running',
+    lastOutput: [],
+    def: { id: 'codex', name: 'Codex', command: 'codex' },
+    chatState: {
+      status: 'ready',
+      items: [{ id: '1', kind: 'assistant', text: 'Done.\n\nShould I also update the docs?' }],
+      requests: [],
+    },
+  } as never);
+  await settle();
+  expect(row('Retry')?.querySelector('textarea')).not.toBeNull();
+  expect(steps('Retry')).toEqual(['Merge: Retry']);
+  setStore('agents', 'a1', 'chatState', 'requests', [
+    { id: 1, since: 1, kind: 'approval', text: 'npm run e2e' },
+  ]);
+  await settle();
+  expect(steps('Retry')).toEqual([]);
+});

@@ -163,7 +163,7 @@ function ThreadRow(props: {
   const line = createMemo(() => {
     const { group, detail, landing, failures, answer } = props.update;
     if (answer) {
-      // Shown whole here or in the answer below, never cut short.
+      // A question that ends a long message is shown with what leads up to it, not all of it.
       return answer.question ?? (answer.approval ? 'Approval requested' : 'Needs input');
     }
     if (group === 'Decisions') return detail;

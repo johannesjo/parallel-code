@@ -25,8 +25,9 @@ export interface PromptMenu {
   body: string[];
   options: PromptMenuOption[];
   /**
-   * The dialog's top is not on the screen, so `body` is only its last rows. A choice
-   * must not be offered then: what it approves may be in the part that is missing.
+   * Part of the dialog is not on the screen: its top, so `body` is only its last rows,
+   * or lines the agent left out itself. A choice must not be offered then: what it
+   * approves may be in the part that is missing.
    */
   cut?: true;
 }
@@ -51,10 +52,18 @@ const INPUT_PROMPT = /^[❯›](?!\s*\d+\.)/;
 const TOP_RULE = /^[─━═]{3,}\s*$/;
 const BOX_TOP = /^\s*[╭┌][─━]+[╮┐]\s*$/;
 const IN_BOX = /^\s*[│┃|]/;
-/** Codex draws no edge: its dialogs start with one of these, and only it uses this cursor. */
-const CODEX_CURSOR = /^\s*›/;
-const CODEX_HEADING =
+/** What agents write in place of lines they leave out: `[… 34 lines]`, `... 48 hidden`, `… +12 lines`. */
+const LEFT_OUT = /(?:…|\.\.\.)\s*(?:first |last |\+)?\d+ (?:lines?|hidden)\b/;
+/**
+ * Codex draws no edge: its dialogs start with a heading. An approval has its cursor in the
+ * first column and a form has it further in, so that a command with a line such as
+ * `Question 1/2` is not taken to start there.
+ */
+const CODEX_CURSOR = /^(\s*)›/;
+const CODEX_APPROVAL =
   /^\s*(?:Would you like to (?:run|make|grant|send)\b|Do you want to approve\b|Implement this plan\?)/;
+const CODEX_FORM =
+  /^\s*(?:(?:Field|Question) \d+\/\d+(?: \(.*unanswered\).*)?\s*$|Submit with unanswered questions\?)/;
 const KEY_HINT = /\s*\((esc|[a-z])\)$/i;
 const TYPED_OPTION = /\bwhat to do differently\b|\btype something\b/i;
 
@@ -88,9 +97,12 @@ function toOption(raw: RawOption, letterKeys: boolean): PromptMenuOption {
 /** The dialog's first row, or -1 when its top is not on the screen. */
 function dialogStart(lines: string[], firstOption: number, cursorRow: number): number {
   const above = lines.slice(0, firstOption);
-  // The topmost one, so a command that contains such a line hides nothing above it.
-  if (CODEX_CURSOR.test(lines[cursorRow] ?? ''))
-    return above.findIndex((line) => CODEX_HEADING.test(line));
+  const codex = CODEX_CURSOR.exec(lines[cursorRow] ?? '');
+  if (codex) {
+    const heading = codex[1] ? CODEX_FORM : CODEX_APPROVAL;
+    // The topmost one, so a command that contains such a line hides nothing above it.
+    return above.findIndex((line) => heading.test(line));
+  }
   const edge = IN_BOX.test(lines[firstOption] ?? '') ? BOX_TOP : TOP_RULE;
   for (let i = above.length - 1; i >= 0; i--) if (edge.test(above[i] ?? '')) return i + 1;
   return -1;
@@ -144,10 +156,11 @@ export function parsePromptMenu(screen: string): PromptMenu | null {
   if (options[0]?.n !== 1) return null;
   const letterKeys = options.every((o) => KEY_HINT.test(o.text));
   const start = dialogStart(lines, first, cursorRow);
-  const cut = start < 0;
-  const body = tidy(rows.slice(cut ? 0 : start, first));
+  const body = tidy(rows.slice(Math.max(start, 0), first));
+  // Joined, since the note wraps in a narrow terminal.
+  const cut = start < 0 || LEFT_OUT.test(body.join(' '));
   return {
-    body: cut ? tidy(body.slice(-CUT_BODY_LINES)) : body,
+    body: start < 0 ? tidy(body.slice(-CUT_BODY_LINES)) : body,
     options: options.map((o) => toOption(o, letterKeys)),
     ...(cut && { cut }),
   };
