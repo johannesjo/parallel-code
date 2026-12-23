@@ -1547,8 +1547,8 @@ html[data-look^='obsidian'] ::-webkit-scrollbar-thumb {
   border-radius: var(--radius-sm) !important;
 }
 
-/* The composer remains flush with its square workspace. */
-html[data-look^='obsidian'] .prompt-textarea {
+/* The composer remains flush with its square workspace, hidden lines with the diff around them. */
+html[data-look^='obsidian'] :is(.prompt-textarea, .diff-gap) {
   border-radius: 0 !important;
 }
 
