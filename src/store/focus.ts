@@ -30,7 +30,10 @@ import {
   getTaskFocusedPanel,
   isAiTerminalPanel,
   isShellPanel,
+  isShellToolbarPanel,
+  isTaskSectionCollapsed,
   setTaskFocusedPanel,
+  SHELL_TOOLBAR_PANEL_PREFIX,
   shellPanelId,
   shellPanelIndex,
   triggerFocus,
@@ -77,8 +80,6 @@ export function triggerAction(key: string): void {
 //    left, changed-files/notes/shell anchor the right, and AI panes are
 //    repeated down the left columns so left/right crossings stay consistent.
 
-const SHELL_TOOLBAR_PANEL_PREFIX = 'shell-toolbar:';
-
 /** The toolbar's buttons, none while the row is hidden. */
 function shellToolbarPanels(task: {
   id: string;
@@ -89,10 +90,6 @@ function shellToolbarPanels(task: {
   const bookmarkCount =
     store.projects.find((p) => p.id === task.projectId)?.terminalBookmarks?.length ?? 0;
   return Array.from({ length: 1 + bookmarkCount }, (_, i) => `${SHELL_TOOLBAR_PANEL_PREFIX}${i}`);
-}
-
-function isShellToolbarPanel(panel: string): boolean {
-  return panel.startsWith(SHELL_TOOLBAR_PANEL_PREFIX);
 }
 
 function edgeIndex(count: number, entryEdge: 'left' | 'right'): number {
@@ -106,8 +103,16 @@ function pickTargetTerminalFamilyPanel(
 ): string | null {
   if (isAiTerminalPanel(current)) return AI_TERMINAL_PANEL;
 
+  // A target with open shells can only take a `shell:N` landing while its
+  // shell section is expanded. While the section is user-collapsed the
+  // terminals are hidden but the toolbar stays visible and in the grid, so
+  // the shell family lands on the toolbar, exactly as for a target with no
+  // shells.
   if (isShellPanel(current)) {
-    if (targetTask.shellAgentIds.length > 0) {
+    if (
+      targetTask.shellAgentIds.length > 0 &&
+      !isTaskSectionCollapsed(targetTask.id, 'shell-section')
+    ) {
       return shellPanelId(edgeIndex(targetTask.shellAgentIds.length, entryEdge));
     }
 
@@ -156,12 +161,20 @@ function buildGrid(panelId: string): string[][] {
     : grid;
 }
 
-function buildMainGrid(panelId: string): string[][] {
+/** Exported for focus.test.ts grid invariants. */
+export function buildMainGrid(panelId: string): string[][] {
   const task = store.tasks[panelId];
   if (task) {
     const toolbarCols = shellToolbarPanels(task);
     const aiCols = aiTerminalPanels(task);
     if (isDocumentAgentTaskId(panelId)) return [aiCols, ['prompt']];
+
+    // Collapsed sections keep their header row on screen but are not keyboard
+    // targets: their cells and rows are omitted so the arrows never land on a
+    // header whose body cannot open.
+    const notesNavigable = !isTaskSectionCollapsed(panelId, 'notes');
+    const filesNavigable = !isTaskSectionCollapsed(panelId, 'changed-files');
+    const shellsNavigable = !isTaskSectionCollapsed(panelId, 'shell-section');
 
     if (store.taskSplitMode[panelId] && store.taskSideCollapsed) {
       return [['title'], aiCols, ...(isTaskPromptInputShown(task) ? [['prompt']] : [])];
@@ -169,8 +182,11 @@ function buildMainGrid(panelId: string): string[][] {
 
     if (store.taskSplitMode[panelId]) {
       const grid: string[][] = [['title']];
-      grid.push([...aiCols, 'changed-files']);
-      grid.push([...aiCols, 'notes']);
+      // The left column (AI terminals + prompt) is the keyboard spine of the
+      // split layout: keep its rows in the grid however the right column
+      // collapses, or the arrows strand on the AI terminal.
+      if (filesNavigable) grid.push([...aiCols, 'changed-files']);
+      if (notesNavigable) grid.push([...aiCols, 'notes']);
 
       // Pair the bottom-left (prompt or first AI pane if prompt hidden) with
       // whatever's at the bottom-right, so → from prompt jumps into the shell
@@ -178,22 +194,36 @@ function buildMainGrid(panelId: string): string[][] {
       // to the AI pane count so the right column keeps one column index.
       const leftBottom = isTaskPromptInputShown(task) ? 'prompt' : aiCols[0];
       const bottomCols = aiCols.map(() => leftBottom);
-      const rows = shellRows(panelId, task.shellAgentIds.length);
+      const rows = shellsNavigable ? shellRows(panelId, task.shellAgentIds.length) : [];
       if (rows.length > 0) {
         grid.push([...aiCols, ...toolbarCols]);
         rows.forEach((row, i) => {
           grid.push([...(i === rows.length - 1 ? bottomCols : aiCols), ...row]);
         });
       } else {
+        // No shell rows to ride along in (none, or the section is collapsed):
+        // the toolbar stays visible and interactive, so it still anchors the
+        // right column — once paired with the AI panes, once with the bottom
+        // left cell, or the spine would lose the AI terminal and strand.
+        grid.push([...aiCols, ...toolbarCols]);
         grid.push([...bottomCols, ...toolbarCols]);
       }
       return grid;
     }
 
     const grid: string[][] = [['title']];
-    grid.push(['notes', 'changed-files']);
+    const notesFilesRow = [
+      ...(notesNavigable ? ['notes'] : []),
+      ...(filesNavigable ? ['changed-files'] : []),
+    ];
+    if (notesFilesRow.length > 0) grid.push(notesFilesRow);
+    // The toolbar row is visible and interactive even while the shell section
+    // is collapsed (when shown at all), so it stays a keyboard target; only
+    // the shell terminal rows gate on the collapse.
     if (toolbarCols.length > 0) grid.push(toolbarCols);
-    grid.push(...shellRows(panelId, task.shellAgentIds.length));
+    if (shellsNavigable) {
+      grid.push(...shellRows(panelId, task.shellAgentIds.length));
+    }
     grid.push(aiCols);
     if (isTaskPromptInputShown(task)) {
       grid.push(['prompt']);
@@ -677,7 +707,9 @@ export function samePanelKindIn(targetId: string): string | null {
   if (isAiTerminalPanel(current)) return AI_TERMINAL_PANEL;
   if (isShellPanel(current)) {
     const shells = target.shellAgentIds.length;
-    return shells > 0 ? shellPanelId(Math.min(shellPanelIndex(current) ?? 0, shells - 1)) : null;
+    return shells > 0 && !isTaskSectionCollapsed(targetId, 'shell-section')
+      ? shellPanelId(Math.min(shellPanelIndex(current) ?? 0, shells - 1))
+      : null;
   }
   return findInGrid(buildGrid(targetId), current) !== null ? current : null;
 }

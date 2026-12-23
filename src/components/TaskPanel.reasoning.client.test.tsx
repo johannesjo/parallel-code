@@ -153,6 +153,8 @@ vi.mock('../store/store', async () => {
     isTaskPromptInputShown: (task?: { promptInputRevealed?: boolean }) =>
       store.showPromptInput || task?.promptInputRevealed === true,
     showCanvasContext: vi.fn(),
+    isTaskSectionCollapsed: () => false,
+    setTaskSectionCollapsed: vi.fn(),
   };
 });
 // Where a thread opens has its own tests; here only which task it was asked for.
