@@ -298,6 +298,7 @@ describe('Ideas', () => {
   });
 
   it('forgets a remembered project that no longer exists', () => {
+    setStore('projects', 1, { id: 'p2', name: 'Two', path: '/two', color: '#fff' });
     setStore('lastIdeaProjectId', 'gone');
     mount();
     button('Add idea')?.click();

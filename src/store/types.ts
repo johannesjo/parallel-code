@@ -1124,7 +1124,7 @@ export interface AppStore {
   superProductivityMinFocusMs: number;
   /** Ideas waiting in the board's Ideas lane, newest first. */
   taskIdeas: TaskIdea[];
-  /** The project the last idea went to; the add-idea dialog starts there. */
+  /** The project the last idea went to; the add-idea dialog starts there while no project is on screen. */
   lastIdeaProjectId: string | null;
   focusMode: boolean;
   /** The all-tasks board covers the workspace; focusMode is kept for when it closes. */
