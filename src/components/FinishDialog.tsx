@@ -604,7 +604,7 @@ export function FinishDialog(props: FinishDialogProps) {
               </FinishPrSection>
             </Show>
             <Show when={!landed()}>
-              <PrSearchFailed pr={pr} disabled={branchBusy()} />
+              <PrSearchFailed taskId={props.task.id} pr={pr} disabled={branchBusy()} />
             </Show>
             {/* Cleanup and squash mean nothing without commits; while that is unknown they stay, so nothing jumps. */}
             <Show

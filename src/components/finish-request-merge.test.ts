@@ -290,6 +290,16 @@ it('never merges locally past a pull request opened since the last probe', async
   expect(mocks.mergePullRequestForTask).not.toHaveBeenCalled();
 });
 
+it.each(['failed', 'logged-out'])(
+  'never merges locally while GitHub cannot say whether there is a pull request: %s',
+  async (search) => {
+    mocks.searchTaskPrs.mockResolvedValue(search);
+    await mergeFinishRequest('t1');
+    expect(mocks.mergeTask).not.toHaveBeenCalled();
+    expect(finishRuntime('t1').note).toContain('GitHub could not be asked');
+  },
+);
+
 it('never merges a pull request found only now, before the card waited for its checks', async () => {
   mocks.searchTaskPrs.mockImplementation(async () => {
     setStore('tasks', 't1', 'prUrl', PR_URL);

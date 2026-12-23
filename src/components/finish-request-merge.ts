@@ -124,7 +124,7 @@ async function mergeRequested(
   const knownPrUrl = taskPrUrl(task);
   // The main checkout is read alongside, so it adds nothing to the gap below.
   const [search, target] = await Promise.all([searchTaskPrs(task.id), targetChanges(task)]);
-  if (search === 'failed')
+  if (search !== 'done')
     throw new Error('GitHub could not be asked whether this branch has a pull request.');
   // After asking GitHub, so the gap before the merge is one local read.
   // shortcut: HEAD and a clean worktree are checked here, not inside the merge's worktree

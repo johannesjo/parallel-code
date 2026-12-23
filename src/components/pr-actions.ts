@@ -294,7 +294,7 @@ export function createFinishPr(props: FinishPrProps) {
   const localBlocker = (): string | undefined => {
     if (mode() !== 'local' || mergeLocally()) return undefined;
     if (prSearch() === 'checking') return 'Checking GitHub for a pull request…';
-    if (prSearch() === 'failed') return 'Could not check GitHub for a pull request.';
+    if (prSearch() !== 'done') return 'Could not check GitHub for a pull request.';
     return undefined;
   };
 

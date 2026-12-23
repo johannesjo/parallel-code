@@ -1,10 +1,12 @@
 import { For, Show, type JSX } from 'solid-js';
+import { GH_LOGGED_OUT_MESSAGE } from '../../electron/shared/gh-login';
 import { errMessage } from '../lib/log';
 import { countLabel } from '../lib/plural';
 import { bannerStyle, dialogButtonStyle, linkButtonStyle, theme } from '../lib/theme';
 import { getPrChecks, type PrChecksState } from '../store/store';
 import type { PrMergeMethod } from '../ipc/types';
 import type { Task } from '../store/types';
+import { GitHubLogInButton } from './GitHubLogInButton';
 import { CommentIcon, ToolsIcon } from './icons';
 import { PR_METHOD_LABELS, prIsBlocked, taskPrUrl, type FinishPr } from './pr-actions';
 
@@ -320,11 +322,20 @@ export function PrMergeRoute(props: { pr: FinishPr; disabled: boolean }) {
  * Shown when Finish could not ask GitHub whether the branch has a PR: merging
  * locally then might bypass one, so it takes an explicit choice.
  */
-export function PrSearchFailed(props: { pr: FinishPr; disabled: boolean }) {
+export function PrSearchFailed(props: { taskId: string; pr: FinishPr; disabled: boolean }) {
   return (
-    <Show when={props.pr.localBlocker() && props.pr.prSearch() === 'failed'}>
+    <Show when={props.pr.localBlocker() && props.pr.prSearch() !== 'checking'}>
       <p role="status" style={{ ...mutedText, 'font-size': '13px', margin: '20px 0 0' }}>
-        Could not check GitHub for a pull request on this branch.{' '}
+        Could not check GitHub for a pull request on this branch
+        <Show when={props.pr.prSearch() === 'logged-out'} fallback=". ">
+          : GitHub CLI is not logged in.{' '}
+          <GitHubLogInButton
+            message={GH_LOGGED_OUT_MESSAGE}
+            taskId={props.taskId}
+            style={linkButtonStyle}
+          />
+          {' · '}
+        </Show>
         <button
           type="button"
           style={linkButtonStyle}

@@ -27,6 +27,7 @@ import {
   refreshPrChecks,
   stageFailedChecksPrompt,
 } from '../store/github';
+import { logInToGitHub } from '../store/github-login';
 import { IPC } from '../../electron/ipc/channels';
 import type { ChangeTourController } from '../lib/create-change-tour';
 import { DialogHoldsContext } from '../lib/dialog-stack';
@@ -174,6 +175,7 @@ vi.mock('./MergeReadinessPanel', () => ({
 }));
 vi.mock('../store/tasks', () => ({ sendPrompt: vi.fn() }));
 vi.mock('./CloseTaskDialog', () => ({ closeTaskNow: vi.fn() }));
+vi.mock('../store/github-login', () => ({ logInToGitHub: vi.fn() }));
 vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
 vi.mock('../store/github', () => ({
   getPullRequestDetails: vi.fn(),
@@ -2607,6 +2609,25 @@ describe('FinishDialog without a known PR', () => {
     expect(confirmButton()?.disabled).toBe(false);
     confirmButton()?.click();
     expect(mergeTask).toHaveBeenCalled();
+  });
+
+  it('offers to log in when that is why the check failed', async () => {
+    mount();
+    await flush();
+    expect(button('Log in')).toBeUndefined();
+    dispose?.();
+    document.body.replaceChildren();
+
+    vi.mocked(searchTaskPrs).mockResolvedValueOnce('logged-out');
+    mount();
+    await flush();
+    expect(document.body.textContent).toContain(
+      'Could not check GitHub for a pull request on this branch: GitHub CLI is not logged in.',
+    );
+    expect(confirmButton()?.disabled).toBe(true);
+    expect(button('Retry')).toBeDefined();
+    button('Log in')?.click();
+    expect(logInToGitHub).toHaveBeenCalledWith('parent');
   });
 });
 

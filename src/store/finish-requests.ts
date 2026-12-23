@@ -85,7 +85,7 @@ export async function scanCommitted(task: Task): Promise<ChangeScan> {
  * unpushed PR would merge without the agent's last commits; both are refused.
  */
 async function checkPullRequest(task: Task, headSha: string): Promise<number | undefined> {
-  if ((await searchTaskPrs(task.id)) === 'failed')
+  if ((await searchTaskPrs(task.id)) !== 'done')
     throw new Error(
       'GitHub could not be asked whether this branch has a pull request. Try again in a minute.',
     );
