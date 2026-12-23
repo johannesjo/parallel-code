@@ -16,6 +16,10 @@ import {
 const mocks = vi.hoisted(() => ({
   spawn: vi.fn((): { pid?: number; once?: () => void } => ({ pid: undefined })),
   start: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
+  deprecatesConfigFlag: vi.fn(async (_command: string, _cwd: string) => false),
+}));
+vi.mock('../ipc/codex-cli-flags.js', () => ({
+  codexServerDeprecatesConfigFlag: mocks.deprecatesConfigFlag,
 }));
 vi.mock('node:child_process', async (original) => ({
   ...(await original<typeof import('node:child_process')>()),
@@ -90,6 +94,47 @@ it('shares startup, passes canvas configuration, and releases it on handoff', as
   await releaseChat('agent');
   expect(dispose).toHaveBeenCalledOnce();
   stopAgentChat('agent');
+  expect(dispose).toHaveBeenCalledOnce();
+});
+
+const mcpServers = { 'parallel-code': { command: 'node', args: ['server.cjs'], env: {} } };
+
+it.each([
+  ['on the command line', false, ['--config', 'canvas'], undefined],
+  ['with its conversation, once Codex deprecates the flag', true, [], mcpServers],
+])('gives a Codex chat the app’s tools %s', async (_, deprecated, configArgs, withConversation) => {
+  mocks.deprecatesConfigFlag.mockResolvedValueOnce(deprecated);
+  const resources = { args: ['--config', 'canvas'], mcpServers, dispose: () => {} };
+  const started = await startAgentChat(
+    opts,
+    () => {},
+    async () => resources,
+  );
+  expect(started).toEqual({ canvasTools: true });
+  expect(mocks.deprecatesConfigFlag).toHaveBeenCalledExactlyOnceWith('codex', '/worktree');
+  expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith(
+    'codex',
+    ['app-server', ...configArgs],
+    expect.anything(),
+  );
+  expect(mocks.start.mock.calls[0][3]).toMatchObject({ mcpServers: withConversation });
+});
+
+it('starts nothing if the task closes while Codex is asked about the flag', async () => {
+  let answer = (_deprecated: boolean) => {};
+  mocks.deprecatesConfigFlag.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  const dispose = vi.fn();
+  const starting = startAgentChat(
+    opts,
+    () => {},
+    async () => ({ args: [], mcpServers, dispose }),
+  );
+  const rejected = expect(starting).rejects.toThrow('cancelled');
+  await vi.waitFor(() => expect(mocks.deprecatesConfigFlag).toHaveBeenCalled());
+  stopAgentChat('agent');
+  answer(true);
+  await rejected;
+  expect(mocks.spawn).not.toHaveBeenCalled();
   expect(dispose).toHaveBeenCalledOnce();
 });
 

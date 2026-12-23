@@ -107,13 +107,13 @@ describe('Removing a card', () => {
 describe('Hiding a card until it has values', () => {
   const box = () =>
     [...document.body.querySelectorAll('label')]
-      .find((l) => l.textContent?.trim() === 'Hide until it has values')
+      .find((l) => l.textContent?.trim() === 'Only once it has values')
       ?.querySelector('input');
 
   it('is off by default and saved once ticked', () => {
     click('Edit Risks');
     const input = box();
-    if (!input) throw new Error('No "Hide until it has values" checkbox');
+    if (!input) throw new Error('No "Only once it has values" checkbox');
     expect(input.checked).toBe(false);
     input.click();
     click('Save');

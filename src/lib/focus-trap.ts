@@ -19,10 +19,13 @@ export function createFocusTrap(
       const el = container();
       if (!el) return;
       e.preventDefault();
-      // Reserved-space slots (hints, errors) hide with visibility, and focus()
-      // on a hidden element does nothing, which would stall Tab on it.
+      // Reserved-space slots (hints, errors) hide with visibility, and a drawing
+      // of something is inert. focus() on either does nothing, which would stall
+      // Tab on it.
       const els = Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-        (candidate) => candidate.checkVisibility?.({ visibilityProperty: true }) !== false,
+        (candidate) =>
+          candidate.checkVisibility?.({ visibilityProperty: true }) !== false &&
+          !candidate.closest('[inert]'),
       );
       if (els.length === 0) return;
       // Counted rather than looked up: the focus can be on an element that is no

@@ -31,7 +31,7 @@ interface CardLinksContext {
   /** Relative paths in card items are read from here: the task's worktree. */
   root?: string;
   openImage?: (filePath: string, files?: readonly string[]) => void;
-  /** Absent outside a task, such as the settings preview: links stay plain text there. */
+  /** Absent outside a task, such as in the card editor: links stay plain text there. */
   menu?: (target: CardLinkTarget, files?: readonly string[]) => LinkMenu;
   showMenu?: (event: MouseEvent, label: string, actions: MenuAction[]) => void;
 }

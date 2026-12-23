@@ -373,8 +373,10 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   proposal is ready. Cancelling kills the CLI's whole process group. OpenCode and Copilot
   expose an unrestricted shell in print mode and are not offered until they can be
   restricted. A model or reasoning level chosen in the composer goes to the CLI as
-  `claude --model … --effort …` or `codex --model … -c model_reasoning_effort=…`, is kept on the candidate in the run record, and lands in the
-  `Parallel-Model` and `Parallel-Effort` trailers of the proposal and integration commits.
+  `--model … --effort …` (Codex before 0.180.0 gets the level as `-c model_reasoning_effort=…`,
+  see [codex-config-flag.md](codex-config-flag.md)), is kept on the candidate in the run record,
+  and lands in the `Parallel-Model` and `Parallel-Effort` trailers of the proposal and
+  integration commits.
 - **The main session stays warm.** One agent owns the project's main session (choose it in
   the composer). Its worktree is persistent (`.worktrees/parallel-doc-main`) so the working
   directory, and with it the provider's prompt cache, never changes; each run resumes the

@@ -16,7 +16,9 @@ import { IPC } from '../ipc/channels.js';
 import { errMessage } from '../log.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { buildPtySpawnEnv, validateCommand } from '../ipc/pty.js';
+import { codexExecHasFlags } from '../ipc/codex-cli-flags.js';
 import { loadEnvFile } from '../ipc/env-file.js';
+import { sandboxedWorktreeOf } from '../ipc/sandboxed-worktrees.js';
 import {
   createWorktree,
   ensureWorktreeContainerExclude,
@@ -1037,6 +1039,7 @@ function spawnCandidate(
   spec: DocumentCandidateSpec,
   candidate: DocumentCandidateRecord,
   prompt: string,
+  codexHasFlags: boolean,
 ): void {
   const active = activeRuns.get(run.id);
   if (!active) return;
@@ -1051,6 +1054,7 @@ function spawnCandidate(
     newSessionId: randomUUID(),
     model: spec.model,
     effort: spec.effort,
+    codexHasFlags,
     dockerFolder,
   });
   const parser = createHeadlessParser(spec.agentId);
@@ -1239,7 +1243,11 @@ export async function dispatchDocumentRun(
       merge,
     };
 
-    const prepared: { spec: DocumentCandidateSpec; candidate: DocumentCandidateRecord }[] = [];
+    const prepared: {
+      spec: DocumentCandidateSpec;
+      candidate: DocumentCandidateRecord;
+      codexHasFlags: boolean;
+    }[] = [];
     try {
       for (const spec of specs) {
         const branch = candidateBranch(runId, spec.label);
@@ -1261,7 +1269,15 @@ export async function dispatchDocumentRun(
           startedAt: nowIso(),
         };
         run.candidates.push(candidate);
-        prepared.push({ spec, candidate });
+        // Asked here, while there is no run yet that could be cancelled in the meantime. Never
+        // where a Docker agent writes: Codex is refused there, and with a version manager the
+        // folder can choose what the command starts.
+        const codexHasFlags =
+          spec.agentId === 'codex' &&
+          !!spec.effort &&
+          !sandboxedWorktreeOf(projectRoot) &&
+          (await codexExecHasFlags(spec.command, worktreePath));
+        prepared.push({ spec, candidate, codexHasFlags });
         if (sourceContent !== undefined) {
           const target = path.join(worktreePath, documentPath);
           if (fs.realpathSync(target) !== path.join(fs.realpathSync(worktreePath), documentPath))
@@ -1279,7 +1295,7 @@ export async function dispatchDocumentRun(
     activeRuns.set(runId, { projectRoot, candidates: new Map(), spawning: true });
 
     try {
-      for (const { spec, candidate } of prepared) {
+      for (const { spec, candidate, codexHasFlags } of prepared) {
         let catchUpDiff: string | undefined;
         if (spec.sessionId && spec.sessionLastSha && spec.sessionLastSha !== baseSha) {
           catchUpDiff = await git(projectRoot, [
@@ -1300,7 +1316,7 @@ export async function dispatchDocumentRun(
           mergeInstruction: merge ? sourceRun?.instruction : undefined,
         });
         try {
-          spawnCandidate(win, projectRoot, run, spec, candidate, prompt);
+          spawnCandidate(win, projectRoot, run, spec, candidate, prompt, codexHasFlags);
         } catch (err) {
           candidate.status = 'failed';
           candidate.error = errMessage(err);

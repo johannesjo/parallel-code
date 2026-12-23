@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onCleanup, type JSX } from 'solid-js';
+import { For, Show, createMemo, createSignal, type JSX } from 'solid-js';
 import type {
   CardItem,
   ChecklistState,
@@ -10,7 +10,7 @@ import { isEmptyList, slotWarns } from '../../lib/card-display';
 import { fileLabel, urlLabel } from '../../lib/linked-files';
 import { CardImagePreview, CardLink, cardItemUrl, createFileMissing } from './CardLinks';
 import { ConfidenceScores } from './ConfidenceScores';
-import { errMessage, warn as logWarn } from '../../lib/log';
+import { CopyButton } from './CopyButton';
 import { createFlashOnChange } from './flash';
 
 /** A running row spins instead, as the card's head does while it runs. */
@@ -38,26 +38,11 @@ function Meter(props: { percent: number; tick?: number }) {
 }
 
 function TextBlock(props: { text: string }) {
-  const [copied, setCopied] = createSignal(false);
-  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(copiedTimer));
-  const copy = () => {
-    navigator.clipboard.writeText(props.text).then(
-      () => {
-        setCopied(true);
-        clearTimeout(copiedTimer);
-        copiedTimer = setTimeout(() => setCopied(false), 2000);
-      },
-      (error: unknown) => logWarn('cards', 'Copy failed', { error: errMessage(error) }),
-    );
-  };
   return (
     <>
       <pre class="slot-text">{props.text}</pre>
       <div>
-        <button type="button" class="cards-btn btn-secondary slot-copy" onClick={copy}>
-          {copied() ? 'Copied' : 'Copy'}
-        </button>
+        <CopyButton class="cards-btn btn-secondary" text={props.text} />
       </div>
     </>
   );

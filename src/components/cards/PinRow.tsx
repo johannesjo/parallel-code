@@ -42,8 +42,8 @@ function Pins(props: { group: PinGroup }) {
 }
 
 /**
- * Pin groups as the pin row draws them; the card editor's preview reuses it without `onOpen`,
- * since its buttons are drawn, not wired. With `onOpen`, each card's pins open that card.
+ * Pin groups as the pin row draws them; the card editor reuses it without `onOpen`,
+ * since no task is open there. With `onOpen`, each card's pins open that card.
  */
 export function PinGroups(props: {
   groups: PinGroup[];

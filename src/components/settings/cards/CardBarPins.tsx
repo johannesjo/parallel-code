@@ -8,9 +8,8 @@ interface CardBarPinsProps {
 }
 
 /**
- * What a card shows in the bar below the task title: its summary, single
- * values, or both. One set of checkboxes, the same in the card list and the
- * editor, so the bar is set in one way wherever it is set.
+ * What a card shows below the task title: its summary, single values, or both,
+ * set from the card list without opening the editor.
  */
 export function CardBarPins(props: CardBarPinsProps) {
   return (

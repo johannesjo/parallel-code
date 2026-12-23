@@ -73,7 +73,10 @@ export function hasCodexHookOverride(args: readonly string[]): boolean {
   });
 }
 
-/** Config overrides as Codex command-line arguments. */
+/**
+ * Config overrides as Codex command-line arguments. Codex calls `-c` deprecated, but
+ * nothing else suits its terminal UI yet: docs/codex-config-flag.md.
+ */
 export function codexConfigArgs(overrides: readonly string[]): string[] {
   return overrides.flatMap((override) => ['-c', override]);
 }

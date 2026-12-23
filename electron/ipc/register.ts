@@ -131,6 +131,7 @@ import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { getUserDataDir } from '../user-data-dir.js';
 import {
   canConfigureCanvasMcp,
+  prepareCanvasMcp,
   prepareCanvasMcpArgs,
   removeCanvasConfig,
 } from '../mcp/canvas-config.js';
@@ -701,7 +702,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
               server.unregisterCanvasAgent(canvasId);
             };
             const serverPath = hostMcpServerPath();
-            const launchArgs = prepareCanvasMcpArgs({
+            const { args: launchArgs, mcpServers } = prepareCanvasMcp({
               command,
               taskId,
               agentId: canvasId,
@@ -712,7 +713,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
               sessionCapabilities: capabilities,
               consultTools,
             });
-            return { args: launchArgs, dispose };
+            return { args: launchArgs, mcpServers, dispose };
           } catch (error) {
             dispose();
             console.warn('Canvas MCP unavailable; starting chat without canvas tools:', error);

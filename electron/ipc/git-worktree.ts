@@ -20,6 +20,7 @@ import {
   foreignOwnedRemovalError,
   reclaimOwnership,
 } from './worktree-cleanup.js';
+import { plainFs } from './plain-fs.js';
 import { removeFolder } from './remove-folder.js';
 import {
   ensureNodeModulesEntryLinks,
@@ -168,7 +169,7 @@ export function splitContentLines(content: string): string[] {
 /** True when something, even a dangling link, occupies `p`. */
 function lexists(p: string): boolean {
   try {
-    fs.lstatSync(p);
+    plainFs.lstatSync(p);
     return true;
   } catch {
     return false;
@@ -393,19 +394,19 @@ async function copyIntoWorktree(source: string, target: string, name: string): P
     // The entry itself may be a link (`.env -> ../shared/.env`); copied as a
     // link it would dangle in the worktree, so copy what it points at. Links
     // inside a copied directory stay links.
-    if ((await fs.promises.lstat(source)).isSymbolicLink())
-      from = await fs.promises.realpath(source);
+    if ((await plainFs.promises.lstat(source)).isSymbolicLink())
+      from = await plainFs.promises.realpath(source);
   } catch {
     return; // nothing to copy, or a dangling link
   }
   try {
-    await fs.promises.lstat(target);
+    await plainFs.promises.lstat(target);
     return; // tracked or already present: never overwrite the checkout
   } catch {
     // Target is free.
   }
   try {
-    await fs.promises.cp(from, target, {
+    await plainFs.promises.cp(from, target, {
       recursive: true,
       dereference: false,
       verbatimSymlinks: true,
@@ -508,7 +509,7 @@ async function seedClaudeSandboxFiles(
         if (lexists(dst)) continue;
         try {
           // Recursive copies can be large; never block Electron's main thread.
-          await fs.promises.cp(path.join(source, entry.name), dst, {
+          await plainFs.promises.cp(path.join(source, entry.name), dst, {
             recursive: true,
             dereference: true,
           });

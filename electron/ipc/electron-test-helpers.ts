@@ -42,5 +42,5 @@ export function printedInElectron(electron: string, code: string, dir: string): 
     logLevel: 'silent',
   });
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '' };
-  return execFileSync(electron, [bundle], { encoding: 'utf8', env });
+  return execFileSync(electron, [bundle], { encoding: 'utf8', env, timeout: 20_000 });
 }

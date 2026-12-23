@@ -10,8 +10,8 @@ import { CardLinkHost, type CardLinkPlaces } from './CardLinks';
 import { UpdateCardsButton, createNow } from './CardsPopover';
 import './cards.css';
 
-/** The pane's frame: its heading with the actions, then the cards. The card editor's preview draws the same one. */
-export function CardsPaneFrame(props: { actions: JSX.Element; children: JSX.Element }) {
+/** The pane's frame: its heading with the actions, then the cards. */
+function CardsPaneFrame(props: { actions: JSX.Element; children: JSX.Element }) {
   return (
     <section class="cards-pane" aria-label="Cards">
       {/* Headed like Notes and Changed files beside it; the actions sit in the heading, so they stay in reach while the cards scroll. */}

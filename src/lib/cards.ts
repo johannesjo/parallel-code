@@ -52,7 +52,7 @@ export interface CardDefinition {
   /** Stable, [a-z0-9-]. */
   id: string;
   name: string;
-  /** The user's own words; regenerates the layout when edited. */
+  /** The user's own words: a redraft starts from them, and an agent card's agent reads them. */
   description: string;
   /** Built-in: never deleted, its source stays the agent, and the app's reviewer fills it too. */
   builtIn?: 'confidence';

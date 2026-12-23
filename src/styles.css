@@ -7829,7 +7829,7 @@ html[data-look^='clean'] :is(hr, .cm-md-hr, .docws-options-sep):not(.docws-page 
 /* So does the frame around a picture or a preview: where one ends would be a
    guess without it. */
 html[data-look^='clean'] :is(.chat-linked-image, .screens-frame):not(:hover),
-html[data-look^='clean'] :is(.card-editor-live-views .cards-pane, .card-editor-live-surface),
+html[data-look^='clean'] :is(.card-editor-card, .card-editor-surface),
 html[data-look^='clean'] :is(.docws-bubble.is-detached, .docws-detached-section) {
   border-color: var(--hairline);
 }
