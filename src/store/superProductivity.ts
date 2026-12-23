@@ -429,8 +429,10 @@ async function openSpUnplanned(
   const project = store.projects.find((p) => p.id === projectId);
   if (!project) return { ok: false, reason: 'error' };
   const tag = store.superProductivityUnplannedTag;
+  const projectGroupTitle = toSpGroupTitle(project.name);
   const res = await callSp<string>(IPC.SuperProductivityOpenUnplanned, {
     title: toSpTitle(toSpUnplannedTitle(tag?.title, project.name)),
+    ...(projectGroupTitle ? { projectGroupTitle } : {}),
     ...(spProjectId ? { projectId: spProjectId } : {}),
     ...(tag ? { tagId: tag.id } : {}),
     ...(project.superProductivityGroupTaskId
