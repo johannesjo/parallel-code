@@ -316,6 +316,38 @@
 .task-board-controls .task-project-filter-trigger svg {
   margin-left: auto;
 }
+/* To the right, the open text filter would reach the window's own buttons. */
+@media (width < 1200px) {
+  .task-board-controls .task-board-search:focus {
+    right: 0;
+    left: auto;
+    width: min(240px, 100vw - 430px);
+    padding: 0 24px 0 10px;
+  }
+}
+/* Too narrow for the row to lie centred over the title bar: the labels fold,
+   and it takes the room between the controls on both sides. */
+@media (width < 820px) {
+  .window-titlebar:has(> .task-board-controls) > .window-drag-region {
+    min-width: max-content;
+  }
+  .window-titlebar > .task-board-controls {
+    position: static;
+    min-width: 0;
+    justify-content: flex-end;
+    padding: 0 4px;
+  }
+  .task-board-controls {
+    gap: 4px;
+  }
+  /* The filter's menu clears it as well. */
+  :is(.task-board-control-label, .task-board-controls .task-project-filter-clear) {
+    display: none;
+  }
+  .task-board-controls .task-project-filter {
+    min-width: 44px;
+  }
+}
 .task-board-lanes {
   position: relative;
   flex: 1;
@@ -336,11 +368,11 @@ html[data-look^='islands-'] .task-board {
   overflow: hidden;
 }
 /* Beside the side panel the board keeps room for a lane (the panel gives way
-   first), stacks its lanes sooner (below), and lanes it cuts off fade out
-   rather than end at a hard edge. */
+   first, down to its own 360px), stacks its lanes sooner (below), and lanes it
+   cuts off fade out rather than end at a hard edge. */
 .task-board:has(+ .task-workspace.board-side-panel),
 .plan-board-shell:has(+ .task-workspace.board-side-panel) {
-  min-width: 320px;
+  min-width: min(320px, 100vw - 360px);
   --beside-task: 1;
 }
 /* Only lanes side by side get cut off; a stacked board (below) has none. */

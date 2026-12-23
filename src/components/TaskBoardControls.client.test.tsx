@@ -218,6 +218,14 @@ describe('TaskBoardControls', () => {
     expect(host.querySelector('.task-project-filter')).not.toBeNull();
   });
 
+  // In a narrow window only the plus sign and the icon are left of the two labels.
+  it('names the buttons whose labels fold', () => {
+    setTaskProjectFilter('p1');
+    const host = mount();
+    expect(host.querySelector('.task-board-new')?.getAttribute('aria-label')).toBe('New task');
+    expect(planToggle(host).getAttribute('aria-label')).toBe('Plan');
+  });
+
   it('keeps a plan on the selected project, and shows the running tasks for all projects', () => {
     setStore('projects', 1, { id: 'p2', name: 'api', color: '#def', path: '/a' });
     openKanban('p1');

@@ -1,4 +1,5 @@
 import { mapArray, Show } from 'solid-js';
+import { mod } from '../lib/platform';
 import { withoutViewTransition } from '../lib/viewTransition';
 import { store } from '../store/core';
 import { isGitHubProject, openGitHubIssues } from '../store/github';
@@ -26,11 +27,12 @@ function PlanToggle() {
     <ToggleGroup label="Board page">
       <ToggleButton
         pressed={open()}
+        label="Plan"
         title={open() ? 'Back to the running tasks' : `Planned work in ${projectName()}`}
         onClick={() => withoutViewTransition(() => (open() ? openKanban(null) : openPlanView()))}
       >
         <PlanIcon size={14} />
-        Plan
+        <span class="task-board-control-label">Plan</span>
       </ToggleButton>
     </ToggleGroup>
   );
@@ -122,9 +124,11 @@ export function TaskBoardControls() {
         <button
           type="button"
           class="task-board-new"
+          aria-label="New task"
+          title={`New task (${mod}+N)`}
           onClick={() => withoutViewTransition(() => toggleNewTaskPanel(true))}
         >
-          + New task
+          +<span class="task-board-control-label"> New task</span>
         </button>
         {/* The Ideas lane lives on the running-tasks board, not the plan. */}
         <Show when={!store.kanbanProjectId}>
