@@ -7,6 +7,7 @@ import { isSoloTaskColumn } from './focused-panel';
 import { openKanban } from './kanban';
 import { activateTaskFromPointer, setActiveTask, setTaskProjectFilter } from './navigation';
 import { wasTaskOpened } from './opened-tasks';
+import { setProjectChatOpenOnPage } from './project-chat';
 import { closeProjectThread, syncThreadWithActive } from './project-thread';
 import { projectThreadId } from './project-thread-view';
 import { uncollapseTask } from './tasks';
@@ -28,10 +29,16 @@ const task = (id: string, projectId: string, extra: Partial<Task> = {}): Task =>
     ...extra,
   }) as Task;
 
+/** The project's Project chat, which its page shows once there is one. */
+const chat = (projectId: string): Task =>
+  task(`kanban-agent-${projectId}`, projectId, { createdByTaskId: undefined });
+
 beforeEach(() => {
   setStore({
     projects: [project('p1'), project('p2')],
     tasks: {
+      'kanban-agent-p1': chat('p1'),
+      'kanban-agent-p2': chat('p2'),
       a: task('a', 'p1'),
       b: task('b', 'p1'),
       mine: task('mine', 'p1', { createdByTaskId: undefined }),
@@ -110,10 +117,34 @@ it('closes for the shown project only', () => {
   expect(projectThreadId()).toBe('a');
 });
 
-it('leaves the page for a task Project chat does not follow', () => {
+// The project page lists every open task of the project, Plan only the chat's own.
+it('opens a task Project chat does not follow beside it on the project page, not on Plan', () => {
   openThread('mine');
-  expect(store.libraryProjectId).toBeNull();
+  expect(store.libraryProjectId).toBe('p1');
+  expect(projectThreadId()).toBe('mine');
+
+  closeProjectThread();
+  showPlan();
+  openThread('mine');
+  expect(projectThreadId()).toBeNull();
   expect(store.activeTaskId).toBe('mine');
+});
+
+it('leaves the project page for a task while Project chat is not open there', () => {
+  setStore('projects', 0, 'projectChat', { closedOnPage: true });
+  openThread('a');
+  expect(store.libraryProjectId).toBeNull();
+  expect(projectThreadId()).toBeNull();
+  expect(store.activeTaskId).toBe('a');
+});
+
+it('shows the page again, without the task, once Project chat closes', () => {
+  openThread('a');
+  setProjectChatOpenOnPage('p1', false);
+  expect(store.libraryProjectId).toBe('p1');
+  expect(projectThreadId()).toBeNull();
+  setProjectChatOpenOnPage('p1', true);
+  expect(projectThreadId()).toBeNull();
 });
 
 const showPage = () => setStore({ libraryProjectId: 'p1' });
@@ -210,6 +241,7 @@ it('makes a remembered thread the active task when it shows again', () => {
 });
 
 it('follows a move to another task it follows, and closes for one it does not', () => {
+  showPlan();
   openThread('a');
   setStore({ activeTaskId: 'b' });
   syncThreadWithActive(['a', 'b'], ['a', 'a']);

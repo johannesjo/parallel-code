@@ -48,7 +48,7 @@ function HostedProjectChat(props: { projectId: string; focused: boolean }) {
   const [placed, setPlaced] = createSignal<HTMLElement>();
   // Built once and moved, not a portal: Solid delivers a portal's events to
   // its owner, so Plan's own handlers, such as Escape, would miss them.
-  // The project page lists the chat's tasks in its Threads view beside it.
+  // The project page lists the chat's tasks in its Open tasks beside it.
   const besideThreads = (place: HTMLElement | undefined) => !!place?.closest('.project-page-split');
   const body = (
     <div class="project-chat-body">

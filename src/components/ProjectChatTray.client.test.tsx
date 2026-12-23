@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import { produce } from 'solid-js/store';
 import { setStore, store } from '../store/core';
+import { setProjectChatOpenOnPage } from '../store/project-chat';
 import {
   projectChatRendered,
   projectChatBlocker,
@@ -638,6 +639,7 @@ it('opens a followed task from staged and queued reports without sending or disc
   startedByChat();
   setStore('taskOrder', ['task-1']);
   setStore('libraryProjectId', 'proj');
+  setProjectChatOpenOnPage('proj', true);
   setStore('projects', 0, 'projectChatReports', 'reports', 0, 'taskId', 'task-1');
   dispose = render(() => <ProjectChatTray projectId="proj" />, host);
   const label = '“Fix login” is waiting for an answer';
