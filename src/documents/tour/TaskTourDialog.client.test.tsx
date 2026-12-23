@@ -227,7 +227,9 @@ describe('a document tour in a task', () => {
     host.request(SYNC);
     await finishRun('not json');
 
-    expect(notify.mock.calls[0][0]).toContain('Tour failed:');
+    expect(notify).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Tour failed:'), {
+      tone: 'error',
+    });
     expect(view()).toBeNull();
   });
 

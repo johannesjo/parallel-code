@@ -4,6 +4,7 @@ import {
   appendFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -21,10 +22,12 @@ import {
   getDiffBaseSha,
   getFileDiff,
   getFileDiffFromBranch,
+  getUncommittedChangedFiles,
   getWorktreeStatus,
   readDiffSource,
 } from './git.js';
 import { detectDiffBase, detectMainBranch, invalidateDiffBaseCache } from './git-diff-base.js';
+import { detectPreambleFiles, injectSubTaskPreamble } from '../mcp/preamble.js';
 
 // Pass-through spy: tests count spawned git commands without changing them.
 const gitSpawns = vi.hoisted(() => [] as string[][]);
@@ -260,6 +263,56 @@ describe('subtask diffs after rebasing onto upstream', () => {
     ).toEqual(['child.txt']);
     expect((await getWorktreeStatus(child, 'parent')).has_committed_changes).toBe(true);
   });
+
+  // Git for Windows checks files out with CRLF, unless told otherwise.
+  it.each([
+    ['LF', '\n', 'false'],
+    ['CRLF', '\r\n', 'true'],
+  ])(
+    'does not take the rules the app gives a sub-task for uncommitted work (%s)',
+    async (_, eol, autocrlf) => {
+      const { root, child } = fixture();
+      git(root, 'config', 'core.autocrlf', autocrlf);
+      const rules = join(child, 'AGENTS.md');
+      const uncommitted = async () => ({
+        any: (await getWorktreeStatus(child, 'parent', true)).has_uncommitted_changes,
+        files: (await getUncommittedChangedFiles(child)).map((file) => file.path),
+      });
+      const inject = () =>
+        injectSubTaskPreamble({ worktreePath: child, agentCommand: 'codex', queue: new Map() });
+      // In a file of its own.
+      await inject();
+      expect(await uncommitted()).toEqual({ any: false, files: [] });
+      // At the end of the project's.
+      commitFile(child, 'AGENTS.md', `project${eol}`);
+      await inject();
+      git(child, 'add', '-A');
+      expect(await uncommitted()).toEqual({ any: false, files: [] });
+      const text = readFileSync(rules, 'utf8');
+      const work = { any: true, files: ['AGENTS.md'] };
+      writeFileSync(rules, `changed ${text}`);
+      expect(await uncommitted()).toEqual(work);
+      // Nobody can tell where the rules end.
+      writeFileSync(rules, text.replace('</sub-task-mode>', 'more work'));
+      expect(await uncommitted()).toEqual(work);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'does not wait for a pipe in the place of an instruction file',
+    async () => {
+      const { child } = fixture();
+      writeFileSync(join(child, 'new.txt'), 'new\n');
+      execFileSync('mkfifo', [join(child, 'GEMINI.md')]);
+      mkdirSync(join(child, '.claude'));
+      execFileSync('mkfifo', [join(child, '.claude', 'settings.local.json')]);
+      expect((await getWorktreeStatus(child, 'parent', true)).has_uncommitted_changes).toBe(true);
+      expect((await getUncommittedChangedFiles(child)).map((file) => file.path)).toContain(
+        'new.txt',
+      );
+      expect(await detectPreambleFiles(child)).toEqual(new Set());
+    },
+  );
 
   it('shares a cold diff-base lookup across concurrent Finish reads', async () => {
     const { child } = fixture();

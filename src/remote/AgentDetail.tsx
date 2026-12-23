@@ -26,6 +26,7 @@ import {
   agents,
   status,
   canControl,
+  viewOnly,
 } from './ws';
 
 interface AgentDetailProps {
@@ -493,7 +494,7 @@ export function AgentDetail(props: AgentDetailProps) {
   async function handleSaveNotes() {
     const id = taskId();
     if (!id || notesSaving()) return;
-    if (!canControl()) {
+    if (viewOnly()) {
       props.onNeedsPairing();
       return;
     }
@@ -553,11 +554,12 @@ export function AgentDetail(props: AgentDetailProps) {
   }
 
   async function handleSend() {
-    if (sending() || !inputText().trim()) return;
-    if (!canControl()) {
+    if (sending()) return;
+    if (viewOnly()) {
       props.onNeedsPairing();
       return;
     }
+    if (!inputText().trim()) return;
     if (props.projectChat) return sendProjectChat(props.projectChat);
     const text = inputText();
     const data = messageForTerminal(text, term?.modes.bracketedPasteMode ?? false);
@@ -906,7 +908,9 @@ export function AgentDetail(props: AgentDetailProps) {
                   <button
                     class="mobile-button primary"
                     classList={{ 'mobile-success': sent() }}
-                    disabled={!inputText().trim() || sending() || status() !== 'connected'}
+                    disabled={
+                      (!viewOnly() && !inputText().trim()) || sending() || status() !== 'connected'
+                    }
                     // Keep focus in the field: a blur would close the keyboard and
                     // bring back the key row, moving Send before the tap lands.
                     onMouseDown={(e) => e.preventDefault()}
@@ -914,8 +918,8 @@ export function AgentDetail(props: AgentDetailProps) {
                   >
                     {sending()
                       ? 'Sending…'
-                      : !canControl()
-                        ? 'Authorize'
+                      : viewOnly()
+                        ? 'Enable replies'
                         : sent()
                           ? queued()
                             ? 'Queued'
@@ -972,10 +976,15 @@ export function AgentDetail(props: AgentDetailProps) {
           </span>
           <button
             class="mobile-button primary"
-            disabled={notesSaving() || notesLoading() || !notesDirty() || status() !== 'connected'}
+            disabled={
+              notesSaving() ||
+              notesLoading() ||
+              (!viewOnly() && !notesDirty()) ||
+              status() !== 'connected'
+            }
             onClick={() => void handleSaveNotes()}
           >
-            {notesSaving() ? 'Saving…' : canControl() ? 'Save notes' : 'Authorize'}
+            {notesSaving() ? 'Saving…' : viewOnly() ? 'Enable replies' : 'Save notes'}
           </button>
         </footer>
       </Show>
@@ -983,7 +992,7 @@ export function AgentDetail(props: AgentDetailProps) {
         <TaskActionsDialog
           taskId={taskId()}
           taskName={props.taskName}
-          canAct={canControl()}
+          canAct={!viewOnly()}
           onClose={() => setFinishStep()}
           onNeedsPairing={props.onNeedsPairing}
           startOnClose={finishStep() === 'close'}

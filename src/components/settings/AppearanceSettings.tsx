@@ -66,45 +66,55 @@ export function AppearanceSettings() {
       <SettingsSection
         title="Theme"
         action={
-          <SettingsButton onClick={() => openEditDialog(null)}>
-            <PlusIcon size={12} />
-            Create new
-          </SettingsButton>
+          <div data-setting="Create new" data-setting-keywords="custom own import">
+            <SettingsButton onClick={() => openEditDialog(null)}>
+              <PlusIcon size={12} />
+              Create new
+            </SettingsButton>
+          </div>
         }
       >
         <SettingsGroup>
           <SettingsChoice
             label="Mode"
+            keywords="night"
             value={store.appearanceMode}
             options={MODES}
             onChange={setAppearanceMode}
             description="System follows your computer and uses a theme for each."
           />
         </SettingsGroup>
-        <For each={slots()}>
-          {(slot) => (
-            <>
-              <Show when={store.appearanceMode === 'system'}>
-                <div style={{ ...sectionLabelStyle, 'margin-top': '8px' }}>
-                  {slot === 'dark' ? 'Dark theme' : 'Light theme'}
-                </div>
-              </Show>
-              <ThemeGrid
-                slot={slot}
-                onClonePreset={openCloneDialog}
-                onEditCustom={openEditDialog}
-              />
-            </>
-          )}
-        </For>
+        <div
+          class="settings-choices"
+          data-setting="Theme"
+          data-setting-keywords="dark light color colour scheme custom"
+        >
+          <For each={slots()}>
+            {(slot) => (
+              <>
+                <Show when={store.appearanceMode === 'system'}>
+                  <div style={{ ...sectionLabelStyle, 'margin-top': '8px' }}>
+                    {slot === 'dark' ? 'Dark theme' : 'Light theme'}
+                  </div>
+                </Show>
+                <ThemeGrid
+                  slot={slot}
+                  onClonePreset={openCloneDialog}
+                  onEditCustom={openEditDialog}
+                />
+              </>
+            )}
+          </For>
+        </div>
       </SettingsSection>
       <SettingsSection title="Sidebar">
         <SettingsGroup>
           <SettingsCheckboxRow
             label="Pin actions that need attention to the top"
+            keywords="needs you"
             checked={store.sidebarNeedsInputFirst}
             onChange={setSidebarNeedsInputFirst}
-            description="Questions, reviews and coordination failures appear directly under New task."
+            description="Questions, results to review and failed sub-tasks or merges appear directly under New task."
           />
           <SettingsCheckboxRow
             label="Show progress"
@@ -124,7 +134,8 @@ export function AppearanceSettings() {
         <SettingsGroup>
           <SettingsField
             label="Inactive column opacity"
-            description="Fades the tasks you are not working in. At 100% nothing is dimmed."
+            keywords="transparency"
+            description="Fades the tasks you are not working in, except those that need you. At 100% nothing is dimmed."
           >
             {(id, descriptionId) => (
               <div class="settings-controls">
@@ -157,12 +168,14 @@ export function AppearanceSettings() {
           />
           <SettingsCheckboxRow
             label="Font smoothing"
+            keywords="antialiasing"
             checked={store.fontSmoothing}
             onChange={setFontSmoothing}
-            description="Antialiasing and geometric text rendering."
+            description="Draws text with smoother, slightly thinner letters."
           />
           <SettingsChoice
             label="Usage meters show"
+            keywords="quota"
             value={store.showUsageAsUsed ? 'used' : 'left'}
             options={USAGE_METERS}
             onChange={(shown) => setShowUsageAsUsed(shown === 'used')}

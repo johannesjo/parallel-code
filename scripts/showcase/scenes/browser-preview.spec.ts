@@ -84,7 +84,7 @@ test('browser preview: point at the element, tell the agent what to fix', async 
       await showPageSnapshot(page, hovered);
       // The side cards fill from git once the task has loaded; the shot shows their edge.
       await expect(page.getByText('No conflicts with main')).toBeVisible({ timeout: 30_000 });
-      await expect(page.getByText(/^Diff size$/i)).toBeVisible();
+      await expect(page.getByRole('region', { name: 'Diff size' })).toBeVisible();
       await page.mouse.move(0, 0);
       await page.screenshot({ path: OUTPUT });
     } finally {

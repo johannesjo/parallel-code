@@ -49,7 +49,7 @@ export function slotShape(slot: SlotDefinition): string {
     stat: `{value: number, unit?: at most ${L.unit} characters}`,
     items: `at most ${items} of {text, severity?: "info" | "warn" | "block", file?, tag?: at most ${L.tag} characters, detail?: one line}`,
     checklist: `at most ${L.checklist} of {text, state: "done" | "current" | "todo"}`,
-    status: `at most ${L.status} of {state: "ok" | "warn" | "fail" | "running" | "unknown", text, value?}`,
+    status: `at most ${L.status} of {state: "ok" | "info" | "warn" | "fail" | "running" | "unknown", text, value?}`,
   };
   return shapes[slot.type];
 }

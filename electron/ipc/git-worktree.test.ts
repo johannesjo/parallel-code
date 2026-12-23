@@ -416,7 +416,8 @@ describe('createWorktree', () => {
       return result;
     });
     try {
-      await vi.waitFor(() => expect(copySpy).toHaveBeenCalled());
+      // Git makes the worktree first, which takes a busy Windows machine more than a second.
+      await vi.waitFor(() => expect(copySpy).toHaveBeenCalled(), { timeout: 10_000 });
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(finished).toBe(false);
     } finally {
@@ -432,7 +433,7 @@ describe('createWorktree', () => {
     expect(fs.readFileSync(path.join(target, 'settings.local.json'), 'utf8')).toBe('{}\n');
     expect(fs.existsSync(path.join(target, 'plans'))).toBe(false);
     expect(fs.existsSync(path.join(target, 'steps.json'))).toBe(false);
-  });
+  }, 20_000);
 
   it('git-excludes the worktree container so the project root stays clean', async () => {
     const root = initRepository();

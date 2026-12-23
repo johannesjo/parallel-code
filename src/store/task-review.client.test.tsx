@@ -77,6 +77,9 @@ describe('a review that finishes in the background', () => {
     expect(store.pendingAction).toEqual({ type: 'finish', taskId: 't1' });
     expect(takeUnseenReview('t1')).toBe(true);
     expect(takeUnseenReview('t1')).toBe(false);
+    expect(action?.available?.()).toBe(true);
+    setStore('tasks', 't1', undefined as unknown as Task);
+    expect(action?.available?.()).toBe(false);
   });
 
   it('counts a review watched as it finished as seen', async () => {

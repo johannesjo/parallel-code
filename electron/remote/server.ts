@@ -48,6 +48,7 @@ import {
   type RemoteAttentionState,
   type RemoteTaskContext,
   type RemoteCloseResult,
+  type RemoteMergeResult,
   type RemoteCloudHandoff,
   type RemoteMergeReadiness,
   type RemoteProjectChatMessage,
@@ -1401,7 +1402,7 @@ export function startRemoteServer(opts: {
     squash: boolean;
     cleanup: boolean;
     setAside: boolean;
-  }) => Promise<void>;
+  }) => Promise<RemoteMergeResult>;
   /** Persist a task's notes (renderer-backed). */
   setTaskNotes?: (taskId: string, notes: string) => Promise<void>;
   /** Close a task (renderer-backed); unless `force`, refuses when work would be lost. */
@@ -1978,7 +1979,10 @@ export function startRemoteServer(opts: {
                   'Could not remember this device. Try a new code or uncheck Keep this device authenticated.',
               });
             }
-            if (!outcome.ok) return jsonEnd(401, { error: 'invalid or expired code' });
+            if (!outcome.ok)
+              return jsonEnd(401, {
+                error: 'That code is wrong or has expired. Check Connect phone on your computer.',
+              });
             jsonEnd(201, { token: outcome.token });
           })
           .catch(() => jsonEnd(400, { error: 'bad request' }));
@@ -2342,7 +2346,7 @@ export function startRemoteServer(opts: {
               cleanup: body.cleanup === true,
               setAside: body.setAside === true,
             }).then(
-              () => jsonEnd(200, { ok: true }),
+              ({ kept }) => jsonEnd(200, { ok: true, kept }),
               (err: unknown) => jsonEnd(500, { error: String(err) }),
             );
           })
@@ -3035,6 +3039,12 @@ export function startRemoteServer(opts: {
               );
             }
           };
+          // Only a message has a draft; a key press comes without `submit`.
+          const unavailable = () =>
+            reply(
+              false,
+              `This agent is no longer available.${msg.submit ? ' Your draft has been kept.' : ''}`,
+            );
           if (pendingSubmissions.has(msg.agentId)) {
             reply(false, 'Another message is being submitted. Try again in a moment.');
             break;
@@ -3043,7 +3053,7 @@ export function startRemoteServer(opts: {
             try {
               writeToAgent(msg.agentId, msg.data);
             } catch {
-              reply(false, 'This agent is no longer available. Your draft has been kept.');
+              unavailable();
               return;
             }
             if (!msg.submit) {
@@ -3075,7 +3085,7 @@ export function startRemoteServer(opts: {
           try {
             writeToAgent(msg.agentId, msg.prefixKey);
           } catch {
-            reply(false, 'This agent is no longer available. Your draft has been kept.');
+            unavailable();
             break;
           }
           // Keep holding the agent across the gap: the prefix needs its own

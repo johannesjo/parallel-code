@@ -89,6 +89,7 @@ export function laterMenuItems(task: Task): MoreMenuItem[] {
       ? [
           {
             label: 'Restore to front',
+            keywords: 'later unsnooze',
             icon: <UndoIcon size={14} />,
             run: () => bringTaskToFront(task.id),
           },
@@ -98,6 +99,7 @@ export function laterMenuItems(task: Task): MoreMenuItem[] {
       ? [
           {
             label: 'Snooze until CI finishes',
+            keywords: 'later',
             icon: <CheckIcon size={14} />,
             title: 'Returns when the pull request checks pass or fail.',
             run: () => snoozeTaskUntilCi(task.id),
@@ -106,11 +108,13 @@ export function laterMenuItems(task: Task): MoreMenuItem[] {
       : []),
     {
       label: 'Snooze · keep running',
+      keywords: 'later background',
       icon: <PlayIcon size={14} />,
       children: keepRunningChoices(task.id, backgrounded),
     },
     {
       label: 'Snooze · stop agents',
+      keywords: 'later pause',
       icon: <StopIcon size={14} />,
       children: snoozeChoices(task.id, false),
       disabled: !stoppable,
@@ -120,6 +124,7 @@ export function laterMenuItems(task: Task): MoreMenuItem[] {
       ? [
           {
             label: 'Minimize (stop agents)',
+            keywords: 'later pause hide collapse',
             icon: minimizeIcon(),
             run: () => void collapseTask(task.id),
           },

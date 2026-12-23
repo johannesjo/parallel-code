@@ -2,6 +2,7 @@ import { For, Show, createMemo, createSignal, createUniqueId, onCleanup } from '
 import type { GitHubCustomList } from '../../electron/shared/github-list';
 import { errMessage } from '../lib/log';
 import { ConfirmDialog } from './ConfirmDialog';
+import { GitHubLogInButton } from './GitHubLogInButton';
 import { SparkleIcon, TrashIcon } from './icons';
 import { store } from '../store/core';
 import { GITHUB_BATCH_LIMIT, readGitHubIssue, startGitHubTriageTask } from '../store/github';
@@ -135,7 +136,9 @@ export function GitHubListView(props: {
         <p role="status">Loading list items…</p>
       </Show>
       <Show when={error()}>
-        <p role="alert">{error()}</p>
+        <p role="alert">
+          {error()} <GitHubLogInButton message={error()} />
+        </p>
       </Show>
       <Show when={!props.list.groups.length}>
         <p>This list has no groups.</p>

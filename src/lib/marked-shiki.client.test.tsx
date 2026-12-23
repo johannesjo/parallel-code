@@ -19,3 +19,14 @@ it('stays empty when the source empties while an earlier render is still running
     dispose();
   }
 });
+
+it('shows what is done in a task list, although form controls are dropped', async () => {
+  const html = await renderMarkdownWithHighlighting('- [x] Read the docs\n- [ ] Write **it**');
+  expect(html).not.toContain('<input');
+  const list = document.createElement('div');
+  list.innerHTML = html;
+  expect([...list.querySelectorAll('li')].map((item) => item.textContent)).toEqual([
+    '☑\uFE0E Read the docs',
+    '☐ Write it',
+  ]);
+});

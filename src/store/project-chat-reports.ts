@@ -33,7 +33,7 @@ import { latestAgentMessage } from './agent-message';
 import { isAgentSuspended } from './agent-suspend';
 import { setStore, store } from './core';
 import { triggerFocus } from './focused-panel';
-import { showNotification } from './notification';
+import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
 import { pullRequestsLane } from './pr-checks-state';
 import { projectChatSettingOn } from '../lib/project-chat';
 import { projectChatSettings } from './project-chat';
@@ -333,7 +333,9 @@ export function sendStagedReports(projectId: string): void {
   const staged = stagedTaskReports(projectId);
   if (!staged) return;
   if (sendToProjectChat(projectId, { kind: 'reports', reports: staged.reports }) === 'full') {
-    showNotification(`${PROJECT_CHAT_OUTBOX_FULL} Send these reports once some have gone.`);
+    showNotification(`${PROJECT_CHAT_OUTBOX_FULL} Send these reports once some have gone.`, {
+      durationMs: NOTIFICATION_ERROR_MS,
+    });
     return;
   }
   setStaged(projectId, undefined);

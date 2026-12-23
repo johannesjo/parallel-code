@@ -77,6 +77,8 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
   const [closing, setClosing] = createSignal(!!props.startOnClose && props.canAct);
   const [squash, setSquash] = createSignal(false);
   const [cleanup, setCleanup] = createSignal(false);
+  // Merged, but the desktop kept the task for work that closing it would delete.
+  const [merged, setMerged] = createSignal(false);
   // What the desktop says closing would lose; non-empty only after it refused.
   const [closeWarnings, setCloseWarnings] = createSignal<string[]>([]);
   const [closeForce, setCloseForce] = createSignal(false);
@@ -158,13 +160,19 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
     const options = { squash: squash(), cleanup: cleanup(), setAside: setsAside() };
     void run(async () => {
       try {
-        await mergeTaskRequest(id, options);
+        const { kept } = await mergeTaskRequest(id, options);
+        if (kept.length === 0) return true;
+        // On to closing it, which names that work and asks.
+        setMerged(true);
+        setCloseWarnings(kept);
+        setCloseForce(false);
+        setClosing(true);
+        return false;
       } catch (err) {
         // What stopped it may be new since the dialog opened, e.g. edits in the main checkout.
         void recheck();
         throw err;
       }
-      return true;
     });
   }
 
@@ -231,7 +239,7 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
 
           <Show
             when={props.canAct}
-            fallback={<p class="muted">Pair this phone to merge or close tasks.</p>}
+            fallback={<p class="muted">Enable replies to merge or close tasks from this phone.</p>}
           >
             <section class="mobile-finish-merge" aria-label="Merge options">
               <h3>Merge into {baseBranch()}</h3>
@@ -271,7 +279,14 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
             <button class="mobile-button" disabled={busy()} onClick={() => props.onClose()}>
               {props.canAct ? 'Cancel' : 'Done'}
             </button>
-            <Show when={props.canAct}>
+            <Show
+              when={props.canAct}
+              fallback={
+                <button class="mobile-button primary" onClick={() => props.onNeedsPairing()}>
+                  Enable replies
+                </button>
+              }
+            >
               <button class="mobile-button" disabled={busy()} onClick={startClose}>
                 Close task…
               </button>
@@ -301,6 +316,9 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
 
         <Show when={closing()}>
           <h2 class="mobile-dialog-title">Close {props.taskName}?</h2>
+          <Show when={merged()}>
+            <p role="status">Merged into {baseBranch()}. The task is still open.</p>
+          </Show>
           <p class="muted">{closeCopy()}</p>
           <Show when={error()}>
             <p class="mobile-error" role="alert">
@@ -324,16 +342,18 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
             </label>
           </Show>
           <div class="mobile-dialog-actions">
-            {/* Back to Finish; a failed close's error belongs to this step only. */}
+            {/* Back to Finish, unless that is done; a failed close's error belongs to this step
+                only. */}
             <button
               class="mobile-button"
               disabled={busy()}
               onClick={() => {
+                if (merged()) return props.onDone();
                 setError('');
                 setClosing(false);
               }}
             >
-              Cancel
+              {merged() ? 'Keep open' : 'Cancel'}
             </button>
             <button class="mobile-button primary" disabled={busy()} onClick={confirmClose}>
               {busy() ? 'Closing…' : 'Close task'}

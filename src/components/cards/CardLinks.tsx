@@ -45,7 +45,7 @@ export function cardItemUrl(text: string): string | undefined {
 
 function openUrl(url: string): void {
   invoke(IPC.ShellOpenExternal, { url }).catch((error: unknown) =>
-    showNotification(`Could not open ${url}: ${errMessage(error)}`),
+    showNotification(`Could not open ${url}: ${errMessage(error)}`, { tone: 'error' }),
   );
 }
 
@@ -53,7 +53,9 @@ function copyLink(url: string): void {
   navigator.clipboard
     .writeText(url)
     .then(() => showNotification('Link copied to clipboard'))
-    .catch((error: unknown) => showNotification(`Could not copy the link: ${errMessage(error)}`));
+    .catch((error: unknown) =>
+      showNotification(`Could not copy the link: ${errMessage(error)}`, { tone: 'error' }),
+    );
 }
 
 /** Runs `first`, then `action`: a link closes the popover it sits in as it opens. */

@@ -49,6 +49,7 @@
   "GetUncommittedChangedFiles": "get_uncommitted_changed_files",
   "GetUncommittedFileDiffs": "get_uncommitted_file_diffs",
   "GetNestedRepos": "get_nested_repos",
+  "GetNestedWork": "get_nested_work",
   "GetExtraFolderChanges": "get_extra_folder_changes",
   "GetCoverageSummary": "get_coverage_summary",
   "SaveAppState": "save_app_state",

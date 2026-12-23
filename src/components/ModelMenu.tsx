@@ -130,7 +130,6 @@ function ModelList(props: ModelMenuProps & { anchor?: HTMLElement; onClose: () =
       style={{
         width: `${MENU_WIDTH}px`,
         'border-radius': 'var(--radius-md)',
-        'box-shadow': 'var(--shadow-float, 0 6px 20px rgba(0, 0, 0, 0.35))',
         padding: '4px',
         display: 'flex',
         'flex-direction': 'column',

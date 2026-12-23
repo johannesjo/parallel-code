@@ -10,9 +10,11 @@ import {
 } from '../store/contribute';
 import { store } from '../store/core';
 import { openGitHubIssuesWithLabel } from '../store/github';
+import { linkButtonStyle } from '../lib/theme';
 import { pickAndAddProject } from '../store/projects';
 import { Dialog } from './Dialog';
 import { DialogCloseButton } from './DialogCloseButton';
+import { GitHubLogInButton } from './GitHubLogInButton';
 import { ExternalLinkIcon, PersonIcon, SparkleIcon } from './icons';
 import './contribute-dialog.css';
 
@@ -143,8 +145,8 @@ export function ContributeDialog(props: { open: boolean; onClose: () => void }) 
             <Show when={lookupError()}>
               {(error) => (
                 <p class="contribute-hint">
-                  GitHub CLI could not check your projects ({error()}), so the checkout may be one
-                  of them.
+                  GitHub CLI could not check your projects, so the checkout may be one of them.{' '}
+                  {error()} <GitHubLogInButton message={error()} style={linkButtonStyle} />
                 </p>
               )}
             </Show>

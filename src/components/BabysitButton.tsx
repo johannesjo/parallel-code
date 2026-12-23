@@ -40,7 +40,7 @@ export function BabysitButton(props: { taskId: string; class?: string }) {
         );
       }
     } catch (err) {
-      showNotification(`Could not start babysitting: ${errMessage(err)}`);
+      showNotification(`Could not start babysitting: ${errMessage(err)}`, { tone: 'error' });
     } finally {
       setBusy(false);
     }

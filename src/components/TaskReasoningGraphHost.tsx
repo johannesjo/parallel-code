@@ -117,7 +117,7 @@ export function TaskReasoningGraphHost(props: Props) {
     setRequest(undefined);
     const text = unsentMessage(dropped, message);
     setConnectionError(text);
-    if (dropped.kind !== 'activation') showNotification(text);
+    if (dropped.kind !== 'activation') showNotification(text, { tone: 'error' });
   }
   /** Activation and manual changes report their own failures; this catches what they leave. */
   function requestFailed(failed: QueuedRequest, error: unknown) {
@@ -127,7 +127,7 @@ export function TaskReasoningGraphHost(props: Props) {
       `Could not send ${REQUEST_LABELS[failed.kind]}: ${errMessage(error)}`,
     );
     setConnectionError(message);
-    showNotification(message);
+    showNotification(message, { tone: 'error' });
   }
   const stoppedMessage = (kind: QueuedRequest['kind']) =>
     kind === 'activation'
@@ -145,7 +145,7 @@ export function TaskReasoningGraphHost(props: Props) {
       if (!previous || !dropped || previous[0] !== current) return;
       const message = unsentMessage(dropped, stoppedMessage(dropped.kind));
       setConnectionError(message);
-      if (dropped.kind !== 'activation') showNotification(message);
+      if (dropped.kind !== 'activation') showNotification(message, { tone: 'error' });
     }),
   );
   // The workflow only shapes the activation prompt; a live connection survives the change.

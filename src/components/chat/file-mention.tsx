@@ -11,6 +11,7 @@ import {
   on,
   onCleanup,
 } from 'solid-js';
+import { errMessage } from '../../lib/log';
 import { rankPaths } from './fuzzy-match';
 import { Highlighted } from './Highlighted';
 
@@ -70,7 +71,7 @@ export function createFileMention(input: {
       input
         .listFiles()
         .then((files) => live && setAll(files))
-        .catch((err: unknown) => live && setError(String(err)))
+        .catch((err: unknown) => live && setError(errMessage(err)))
         .finally(() => live && setLoading(false));
     }),
   );

@@ -619,6 +619,7 @@ describe('Super Productivity sync', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(mockShowNotification).toHaveBeenCalledWith(
       'Could not mark “Task a” done in Super Productivity',
+      { tone: 'error' },
     );
   });
 

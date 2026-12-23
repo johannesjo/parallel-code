@@ -56,6 +56,7 @@ export function structuralSnapshot(): string {
     taskOrder: store.taskOrder,
     collapsedTaskOrder: store.collapsedTaskOrder,
     sidebarVisible: store.sidebarVisible,
+    sidebarInNarrowWindow: store.sidebarInNarrowWindow,
     globalScale: store.globalScale,
     completedTaskDate: store.completedTaskDate,
     completedTaskCount: store.completedTaskCount,

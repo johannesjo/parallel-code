@@ -340,7 +340,7 @@
   max-width: 100%;
 }
 .github-issue-markdown a {
-  color: var(--accent);
+  color: var(--link);
 }
 .github-issue-markdown table {
   border-collapse: collapse;
@@ -426,7 +426,7 @@
   border-color: transparent;
 }
 .github-triage-types button[aria-pressed='true'] {
-  color: var(--accent);
+  color: var(--control-on-fg, var(--link));
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }

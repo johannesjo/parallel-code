@@ -901,6 +901,54 @@ it('outdents with Shift+Tab only where possible and reorders siblings with Alt+S
   expect(childrenOf(state.document, 'root')).toEqual(['a', 'b', 'a1']);
 });
 
+it('lets Tab move on from an idea that Tab only landed on', () => {
+  const { state } = mount(twoBranches());
+  const tab = (from: Element, shiftKey = false) => {
+    const event = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      shiftKey,
+      bubbles: true,
+      cancelable: true,
+    });
+    from.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  // Moving focus is what the browser does with a Tab that nothing handled.
+  const tabInto = (id: string) => {
+    expect(tab(button('Undo'))).toBe(false);
+    idea(id).focus();
+    vi.advanceTimersByTime(0);
+  };
+  const count = state.document.records.length;
+
+  tabInto('a1');
+  expect(tab(idea('a1'))).toBe(false);
+  tabInto('a1');
+  key(idea('a1'), 'Shift', { shiftKey: true });
+  expect(tab(idea('a1'), true)).toBe(false);
+  expect(state.document.records).toHaveLength(count);
+  expect(record(state.document, 'a1').parent).toBe('a');
+
+  // Choosing the idea, here with a click, gives Tab back its meaning.
+  tabInto('a1');
+  idea('a1').click();
+  expect(tab(idea('a1'))).toBe(true);
+  expect(state.document.records).toHaveLength(count + 1);
+});
+
+it('adds a child with Tab after the arrow keys chose the idea', () => {
+  const { state } = mount(twoBranches());
+  const count = state.document.records.length;
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+  idea('root').focus();
+  vi.advanceTimersByTime(0);
+  key(idea('root'), 'ArrowRight');
+  const chosen = document.activeElement;
+  expect(chosen).not.toBe(idea('root'));
+  key(expectDefined(chosen), 'Tab');
+  expect(state.document.records).toHaveLength(count + 1);
+});
+
 it('zooms on plus and minus instead of starting a title, and clears errors on reselection', () => {
   const { state } = mount(twoBranches());
   const camera = () => container.querySelector('svg > g')?.getAttribute('transform') ?? '';

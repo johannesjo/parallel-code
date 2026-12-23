@@ -11,7 +11,7 @@ import {
   changeMemory,
   memoryInPrompts,
 } from '../store/memory';
-import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { showNotification } from '../store/notification';
 import { openProjectTab } from '../store/project-tab';
 import {
   fromProjectChat,
@@ -69,9 +69,7 @@ function MemoryProposalCard(props: {
       } else await changeMemory(props.projectId, { action: 'dismiss', id });
     } catch (error) {
       setBusy(false);
-      showNotification(`Project memory did not change: ${errMessage(error)}`, {
-        durationMs: NOTIFICATION_ERROR_MS,
-      });
+      showNotification(`Project memory did not change: ${errMessage(error)}`, { tone: 'error' });
     }
   }
 

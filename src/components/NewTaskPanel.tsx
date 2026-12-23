@@ -830,7 +830,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
         setDockerBuildError(result.error || 'Build failed');
       }
     } catch (err) {
-      setDockerBuildError(String(err));
+      setDockerBuildError(errMessage(err));
     } finally {
       setDockerBuilding(false);
       if (cleanup) cleanup();
@@ -1230,7 +1230,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
         toggleNewTaskPanel(false);
       });
     } catch (err) {
-      setError(String(err));
+      setError(errMessage(err));
     } finally {
       if (!closing) setLoading(false);
     }

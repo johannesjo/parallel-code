@@ -33,17 +33,17 @@ const taskName = (taskId: string) => store.tasks[taskId]?.name ?? 'A task';
 interface Message {
   title: string;
   body: string;
-  /** How long the toast stays; desktop notifications ignore it. */
-  durationMs?: number;
+  /** How the toast shows; desktop notifications ignore it. */
+  toast?: { tone: 'error' } | { durationMs: number };
 }
 
 /** A desktop notification when the window is in the background, else a toast. */
 function notify(taskId: string, message: Message, focused: boolean): void {
-  const { durationMs, ...shown } = message;
+  const { toast, ...shown } = message;
   if (store.desktopNotificationsEnabled && !focused) {
     fireAndForget(IPC.ShowNotification, { ...shown, taskIds: [taskId] });
-  } else if (durationMs) {
-    showNotification(shown.body, { durationMs });
+  } else if (toast) {
+    showNotification(shown.body, toast);
   } else {
     showNotification(shown.body);
   }
@@ -164,7 +164,7 @@ export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () 
     if (!request || conflictsNotifiedFor.get(taskId) === request.requestedAt) return;
     conflictsNotifiedFor.set(taskId, request.requestedAt);
     const body = `${taskName(taskId)}: ${view.text}`;
-    notify(taskId, { title: 'Merge conflicts', body }, windowFocused());
+    notify(taskId, { title: 'Merge conflicts', body, toast: { tone: 'error' } }, windowFocused());
   }
 
   /** `before` is undefined for a request that just arrived. */
@@ -198,14 +198,21 @@ export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () 
     // Read first: a local merge's cleanup removes the task.
     const name = taskName(taskId);
     await mergeFinishRequest(taskId, { unattended: true });
-    const note = finishRequest(taskId) && finishRuntime(taskId).note;
+    const { note, failed } = finishRuntime(taskId);
     const focused = windowFocused();
-    // Shown as long as errors are: it explains why nothing merged.
-    const stopped = { title: 'Automatic merge', body: `${name} — ${note}` };
-    if (note) return notify(taskId, { ...stopped, durationMs: NOTIFICATION_ERROR_MS }, focused);
+    const title = 'Automatic merge';
+    if (finishRequest(taskId) && note) {
+      const unmerged: Message = {
+        title,
+        body: `${name} — ${note}`,
+        // One that GitHub only queued stays as long: it explains why nothing merged yet.
+        toast: failed ? { tone: 'error' } : { durationMs: NOTIFICATION_ERROR_MS },
+      };
+      return notify(taskId, unmerged, focused);
+    }
     // In a focused window, the merge's own message already says so.
     if (!finishRequest(taskId) && !focused && store.desktopNotificationsEnabled)
-      notify(taskId, { title: 'Automatic merge', body: `Merged ${name}` }, focused);
+      notify(taskId, { title, body: `Merged ${name}` }, focused);
   }
 
   // finishView reads this clock, so the effect also runs when no reports arrive.

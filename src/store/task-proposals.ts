@@ -29,7 +29,7 @@ import { setStore, store } from './core';
 import { linkTaskToIssueReference } from './github-issue-link';
 import { hasKanbanCard, linkNewTaskToKanbanCard } from './kanban';
 import { showNotification } from './notification';
-import { openProjectChat, projectChatOnScreen, projectChatSettings } from './project-chat';
+import { openProjectChatAction, projectChatOnScreen, projectChatSettings } from './project-chat';
 import { isPlannableProject } from './projects';
 import { reportToProjectChat } from './project-chat-reports';
 import { newTaskAgentDef } from './project-chat-models';
@@ -240,7 +240,7 @@ async function propose(request: ProposedWork): Promise<TaskProposalResult> {
       count === 1
         ? `Project chat proposes “${input.title}”${elsewhere ? ` in project “${projectName}”` : ''}`
         : `Project chat proposes ${count} tasks`,
-      { action: { label: 'Open Project chat', run: () => openProjectChat(chatProjectId) } },
+      { action: openProjectChatAction(chatProjectId) },
     );
   }
   return resultOf(creator, proposal);

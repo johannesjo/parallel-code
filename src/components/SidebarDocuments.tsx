@@ -77,7 +77,7 @@ async function pickAndOpen(): Promise<void> {
   const picked = await openDialog({ documents: true });
   if (typeof picked !== 'string') return;
   await openQuickEdit(picked).catch((err: unknown) =>
-    showNotification(`Could not open ${picked}: ${errMessage(err)}`),
+    showNotification(`Could not open ${picked}: ${errMessage(err)}`, { tone: 'error' }),
   );
 }
 

@@ -1,6 +1,7 @@
 import { render } from 'solid-js/web';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { ImportWorktreesDialog } from './ImportWorktreesDialog';
+import { closeShownDialogs, popDialog, pushDialog } from '../lib/dialog-stack';
 import { createImportedTask } from '../store/store';
 import { listWorktreeSessions } from '../store/sessions';
 
@@ -250,6 +251,9 @@ it('stays locked while an import that sets the last-used agent runs', async () =
     if (worktree.path === '/repo/three') await new Promise<void>((done) => (finishFirst = done));
     return worktree.path;
   });
+  const closeProject = vi.fn(() => true);
+  pushDialog('project', undefined, false, closeProject);
+  onTestFinished(() => popDialog('project'));
   const onClose = vi.fn();
   dispose = render(
     () => (
@@ -274,6 +278,9 @@ it('stays locked while an import that sets the last-used agent runs', async () =
 
   expect(button('Clear').disabled).toBe(true);
   expect(document.body.textContent).toContain('2 of 2 selected');
+  // Nor does a notice's button close the project settings under it, and with them its error.
+  closeShownDialogs();
+  expect(closeProject).not.toHaveBeenCalled();
   finishFirst();
   await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   expect(vi.mocked(createImportedTask).mock.calls.map(([args]) => args.worktree.path)).toEqual([

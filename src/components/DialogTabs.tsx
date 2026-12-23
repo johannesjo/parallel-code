@@ -9,6 +9,8 @@ export interface DialogTab<T extends string> {
 interface DialogTabsProps<T extends string> {
   tabs: DialogTab<T>[];
   active: T;
+  /** False while the panel's place shows something of all tabs, such as what a search found. */
+  marked?: boolean;
   onChange: (id: T) => void;
   /** Prefix for tab and panel ids; panels use `${idPrefix}-panel-${id}`. */
   idPrefix: string;
@@ -53,7 +55,8 @@ export function DialogTabs<T extends string>(props: DialogTabsProps<T>) {
     >
       <For each={props.tabs}>
         {(tab) => {
-          const selected = () => props.active === tab.id;
+          const active = () => props.active === tab.id;
+          const selected = () => active() && props.marked !== false;
           return (
             <button
               class="text-btn dialog-tab"
@@ -62,7 +65,7 @@ export function DialogTabs<T extends string>(props: DialogTabsProps<T>) {
               id={dialogTabId(props.idPrefix, tab.id)}
               aria-selected={selected()}
               aria-controls={dialogTabPanelId(props.idPrefix, tab.id)}
-              tabIndex={selected() ? 0 : -1}
+              tabIndex={active() ? 0 : -1}
               onClick={() => props.onChange(tab.id)}
               onKeyDown={(e) => {
                 const next = tabForKey(e.key, tab.id);

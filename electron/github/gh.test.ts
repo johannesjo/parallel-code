@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { describe, expect, it } from 'vitest';
+import { GH_LOGGED_OUT_MESSAGE } from '../shared/gh-login.js';
 import { describeGhError, parsePrRef, runGh } from './gh.js';
 
 describe('runGh', () => {
@@ -56,9 +57,7 @@ describe('describeGhError', () => {
   it('explains missing auth when gh has no account at all', () => {
     const stderr =
       'To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n';
-    expect(describeGhError({ stderr, code: 4 })).toBe(
-      'GitHub CLI is not logged in. Run "gh auth login" in a terminal.',
-    );
+    expect(describeGhError({ stderr, code: 4 })).toBe(GH_LOGGED_OUT_MESSAGE);
   });
 
   it('does not read the unknown-host gh auth login hint as logged out', () => {

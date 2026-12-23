@@ -124,7 +124,7 @@ New IPC channels: `LibraryRecordSnapshot`, `LibraryList`, `LibraryRead`, `Librar
 
 ### As built
 
-- **The project page opens on an Overview**, a tab beside History, Memory and Schedules, as the one entry point to the project's features: open tasks grouped as the Board groups them, memory proposals waiting, each schedule's next or missed run, and the latest finished tasks, each leading to its own page; Plan and GitHub issues are one click away. A click on a project's sidebar row opens it; right-click (and a project whose folder is missing) still opens the menu. The page is titled with the project's name, and the Finished tasks tab is now called History.
+- **The project page opens on an Overview**, a tab beside History, Memory and Schedules, as the one entry point to the project's features: open tasks grouped as the Board groups them, memory proposals waiting, each schedule's next or missed run, and the latest finished tasks, each leading to its own page; Plan and GitHub issues are one click away. A click on a project's sidebar row opens it; right-click, the row's ⋯ button, or a click while its folder is missing opens the menu. The page is titled with the project's name, and the Finished tasks tab is now called History.
 - **One snapshot per task**: a close event that arrives while the task animates out records nothing more. A merge's armed outcome survives a project removal that ended up keeping the task.
 - **A Close if nothing changed whose close fails** forgets its "Nothing to report" outcome, so a later close records what actually happened.
 - **Over-long fields are cut, not fatal**: a branch name is cut like a prompt; a PR link too long to keep is left out, since a cut link leads nowhere.
@@ -503,7 +503,7 @@ One place: a **⋯** menu in Project chat's own header, beside its title. **Send
 
 - `Project.projectChat.closed` (stored only when true). Plan opens with Project chat unless the user closed it there; the toggle in Plan's heading is renamed **Project chat** and only opens or closes it. Planning a goal, which prefilled the planning prompt on every open, moves to **Plan a goal…** in the chat's menu and the empty board's **Create and plan with Project chat**.
 - The board's side panel (a task or a draft) still takes the chat's place while open, but that is not the user closing it: the chat comes back when the side panel closes. Only the toggle, the close button and the scrim record a close.
-- **Open Project chat** in the project menu opens Plan with the chat and focuses its prompt box; a new global shortcut (**Toggle Project chat**, ⌘/Ctrl+Shift+Y) does the same for the current project, and closes the chat when Plan already shows it.
+- **Open Project chat** in the project menu opens Plan with the chat and focuses its prompt box; a new global shortcut (**Show or hide Project chat**, ⌘/Ctrl+Shift+Y) does the same for the current project, and closes the chat when Plan already shows it.
 - Opening Plan therefore starts the planning agent's CLI when it is not running. Nothing is sent, so no turn is paid for; the comment in `createAgentPaneState` that forbade this changes with it.
 
 ### Step 2: Memory index, "remember that…", restoring entries

@@ -89,7 +89,9 @@ it('reports a prompt that could not be sent', async () => {
   vi.mocked(sendPrompt).mockRejectedValueOnce(new Error('gone'));
   mount().button?.click();
   await vi.waitFor(() =>
-    expect(showNotification).toHaveBeenCalledWith('Could not ask Claude Code to commit: gone'),
+    expect(showNotification).toHaveBeenCalledWith('Could not ask Claude Code to commit: gone', {
+      tone: 'error',
+    }),
   );
 });
 

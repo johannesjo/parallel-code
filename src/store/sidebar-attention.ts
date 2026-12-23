@@ -17,7 +17,7 @@ import { isThreadOf } from './agent-threads';
 import { uncollapseTask } from './tasks';
 import { awaitsOpenPr } from './task-prs';
 import { isPrBabysat } from './pr-babysit';
-import { getTaskOpenQuestions, isTaskWorking } from './taskStatus';
+import { getTaskAttentionState, getTaskOpenQuestions, isTaskWorking } from './taskStatus';
 import { getTaskChangesSinceVisit } from './task-visits';
 
 export interface AttentionEntry {
@@ -164,6 +164,12 @@ export function mostPressingAttention(taskId: string): TaskReason | undefined {
 /** The task has at least one entry in the Needs you tray. */
 export function hasTrayEntry(taskId: string): boolean {
   return taskAttentionEntries(taskId).length > 0;
+}
+
+/** The task waits for the user or has failed: it is in the Needs you tray, or an agent of its
+ *  own failed, which the tray leaves to the task's status. */
+export function taskNeedsUser(taskId: string): boolean {
+  return hasTrayEntry(taskId) || getTaskAttentionState(taskId) === 'error';
 }
 
 /** Independent unresolved reasons, including tasks in hidden projects or the background. */

@@ -26,6 +26,7 @@ export type {
   MergeStatus,
   MergeTargetChanges,
   NestedRepo,
+  NestedWork,
   PrCheckBucket,
   PrCheckRun,
   PrChecksOverall,

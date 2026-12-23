@@ -15,6 +15,29 @@ export function DiffStat(props: { added: number; removed: number }) {
   );
 }
 
+/** A file's path: a button where the file can be opened, plain text where it can't. */
+export function FilePath(props: {
+  path: string;
+  class: string;
+  onOpenFile?: (path: string) => void;
+  canOpenFile?: (path: string) => boolean;
+}) {
+  return (
+    <Show
+      when={props.onOpenFile && props.canOpenFile?.(props.path) !== false}
+      fallback={<span class={props.class}>{props.path}</span>}
+    >
+      <button
+        class={props.class}
+        title={`Open ${props.path}`}
+        onClick={() => props.onOpenFile?.(props.path)}
+      >
+        {props.path}
+      </button>
+    </Show>
+  );
+}
+
 /** One file's change, coloured by line, with a way to open the file or its full diff. */
 export function DiffView(props: {
   diff: ChatDiff;
@@ -31,14 +54,12 @@ export function DiffView(props: {
   return (
     <div class="chat-diff">
       <div class="chat-diff-header">
-        <button
+        <FilePath
           class="chat-diff-path"
-          onClick={() => props.onOpenFile?.(props.diff.path)}
-          disabled={!props.onOpenFile || props.canOpenFile?.(props.diff.path) === false}
-          title={`Open ${props.diff.path}`}
-        >
-          {props.diff.path}
-        </button>
+          path={props.diff.path}
+          onOpenFile={props.onOpenFile}
+          canOpenFile={props.canOpenFile}
+        />
         <DiffStat added={props.diff.added} removed={props.diff.removed} />
         <Show when={props.applied && props.onReview}>
           <button class="btn-with-icon" onClick={() => props.onReview?.(props.diff.path)}>
@@ -47,7 +68,13 @@ export function DiffView(props: {
           </button>
         </Show>
       </div>
-      <pre class="chat-diff-body" data-numbered={numbered()}>
+      <pre
+        class="chat-diff-body"
+        // Chromium lets a diff that scrolls take the focus; this is what is read out then.
+        role="group"
+        aria-label={`Changes to ${props.diff.path}`}
+        data-numbered={numbered()}
+      >
         <For each={shown()}>
           {(line) => (
             <span class="chat-diff-line" data-kind={line.kind}>

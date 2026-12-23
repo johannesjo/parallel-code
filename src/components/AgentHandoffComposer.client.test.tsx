@@ -6,6 +6,7 @@ import { delegationRequest, refreshDelegationState } from '../store/delegation';
 import type { Task, Agent } from '../store/types';
 import { addAgentToTask } from '../store/agents';
 import { AgentHandoffComposer } from './AgentHandoffComposer';
+import { clickBesideDialog } from './dialog-test-helpers';
 
 vi.mock('../store/agents', () => ({ addAgentToTask: vi.fn() }));
 const CODEX_MODELS = [
@@ -174,6 +175,17 @@ it('sends the shown text unchanged, with exact source and recipient identities',
       prompt: 'Is the retry loop bounded?',
     }),
   );
+});
+
+it('is not closed by a click beside it once the text was changed', async () => {
+  await mount();
+  const suggested = textarea().value;
+  type(`${suggested} Look at the tests first.`);
+  clickBesideDialog();
+  expect(close).not.toHaveBeenCalled();
+  type(suggested);
+  clickBesideDialog();
+  expect(close).toHaveBeenCalledOnce();
 });
 
 it('strips controls that could escape the paste', async () => {

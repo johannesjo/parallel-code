@@ -76,6 +76,7 @@ export async function createCanvasTask(
     else
       showNotification(
         'Task created. Its source task was closed, so the canvas link could not be saved.',
+        { tone: 'error' },
       );
     return taskId;
   } finally {

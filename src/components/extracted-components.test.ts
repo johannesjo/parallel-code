@@ -111,8 +111,6 @@ describe('extracted component helpers', () => {
         taskId: 'task-1',
         class: 'task-item',
         taskIndex: 2,
-        sidebarTaskId: 'task-1',
-        role: 'button',
         tabIndex: 0,
         title: 'Open task',
         onClick: vi.fn(),
@@ -126,7 +124,7 @@ describe('extracted component helpers', () => {
     expect(html).toContain('class="task-item"');
     expect(html).toContain('role="button"');
     expect(html).toContain('data-task-index="2"');
-    expect(html).toContain('data-sidebar-task-id="task-1"');
+    expect(html).toContain('id="sidebar-task-task-1"');
     expect(html).toContain('data-attention="idle"');
     expect(html).not.toContain('aria-current');
     expect(html).toContain('Task Alpha');

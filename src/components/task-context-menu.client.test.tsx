@@ -40,7 +40,7 @@ function setup(agent: Partial<Agent> & { command?: string }, task: Partial<Task>
   );
 }
 
-function openMenu(surface: 'task' | 'terminal' = 'task'): void {
+function openMenu(surface: 'task' | 'terminal' = 'task', openOnOtherSide?: () => void): void {
   const host = document.createElement('div');
   document.body.append(host);
   dispose = render(() => {
@@ -61,7 +61,11 @@ function openMenu(surface: 'task' | 'terminal' = 'task'): void {
         />
       );
     }
-    const menu = createTaskContextMenu({ task: () => store.tasks['t1'], open: vi.fn() });
+    const menu = createTaskContextMenu({
+      task: () => store.tasks['t1'],
+      open: vi.fn(),
+      openOnOtherSide,
+    });
     return (
       <div class="row" onContextMenu={(e) => menu.onContextMenu(e)}>
         <menu.Menu />
@@ -76,6 +80,12 @@ function openMenu(surface: 'task' | 'terminal' = 'task'): void {
 const item = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
     (el) => el.textContent?.trim() === label,
+  );
+
+/** The open menu from top to bottom, a divider as "—". */
+const rows = () =>
+  [...document.querySelectorAll('[role="menu"] > *')].map((el) =>
+    el.tagName === 'HR' ? '—' : el.textContent?.trim(),
   );
 
 afterEach(() => {
@@ -145,4 +155,44 @@ it('offers the status panel once Remote Control was sent in this session', () =>
   setup({ remoteControlGeneration: 1 });
   openMenu('terminal');
   expect(item('Remote Control status…')).toBeDefined();
+});
+
+it('separates its groups, with Close apart at the end', () => {
+  setStore('projects', [{ id: 'p1', name: 'api', path: '/api', color: '#888' }]);
+  setup({}, { projectId: 'p1', gitIsolation: 'worktree' });
+  openMenu();
+  expect(rows()).toEqual([
+    'Open',
+    '—',
+    'Continue in cloud…',
+    'Hand to Project chat',
+    '—',
+    'Snooze · keep running',
+    'Snooze · stop agents',
+    'Minimize (stop agents)',
+    '—',
+    'Finish and close',
+    'Create draft pull request',
+    'Write pull request…',
+    '—',
+    'Close',
+  ]);
+});
+
+it('leaves no divider behind for a group with nothing to offer', () => {
+  setStore('projects', []);
+  setup({ command: 'codex' }, { collapsed: true });
+  openMenu();
+  expect(rows()).toEqual(['Open', '—', 'Restore (start agents)', '—', 'Close']);
+});
+
+it('gives every entry an icon, so the labels line up', () => {
+  setStore('projects', [{ id: 'p1', name: 'api', path: '/api', color: '#888' }]);
+  setup({}, { projectId: 'p1', gitIsolation: 'worktree' });
+  openMenu('task', vi.fn());
+  expect(rows()).toContain('Open on the left');
+  const bare = [...document.querySelectorAll('[role="menuitem"]')].filter(
+    (el) => !el.querySelector('.chat-menu-icon svg'),
+  );
+  expect(bare.map((el) => el.textContent)).toEqual([]);
 });

@@ -39,7 +39,8 @@ export function buildFileTree(files: ChangedFile[]): FileTreeNode[] {
   const root: RawNode = { children: new Map() };
 
   for (const file of files) {
-    const parts = file.path.split('/');
+    // Git lists a repository inside the worktree as one entry that ends in a slash.
+    const parts = file.path.split(/\/(?!$)/);
     let current = root;
     for (let i = 0; i < parts.length - 1; i++) {
       let next = current.children.get(parts[i]);

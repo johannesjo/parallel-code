@@ -206,7 +206,9 @@ it('says when a new local request conflicts with its base, and never merges it',
   // An approved merge waits for the check instead of stopping on the conflict.
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
   await vi.waitFor(() =>
-    expect(mocks.showNotification).toHaveBeenCalledWith('Thing: Conflicts with main in a.ts'),
+    expect(mocks.showNotification).toHaveBeenCalledWith('Thing: Conflicts with main in a.ts', {
+      tone: 'error',
+    }),
   );
   expect(mocks.invoke).toHaveBeenCalledWith(IPC.CheckMergeStatus, {
     worktreePath: '/repo/.worktrees/task/t1',
@@ -324,19 +326,30 @@ it('asks GitHub again once the first green report of an approved pull request is
   expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', { unattended: true });
 });
 
-it('tells the user, who may have walked away, when an automatic merge stops', async () => {
-  mocks.mergeFinishRequest.mockImplementationOnce(async (taskId: string) =>
-    setFinishRuntime(taskId, { note: 'Automatic merge stopped: Merge conflict' }),
-  );
-  start(true, 'running');
-  setStore('tasks', 't1', 'verificationRun', verifyRun('passed'));
-  await vi.waitFor(() =>
-    expect(mocks.showNotification).toHaveBeenCalledWith(
-      'Thing — Automatic merge stopped: Merge conflict',
-      { durationMs: 10_000 },
-    ),
-  );
-});
+it.each([
+  {
+    ending: 'stops',
+    runtime: { note: 'Automatic merge stopped: Merge conflict', failed: true },
+    toast: { tone: 'error' },
+  },
+  {
+    ending: 'is only queued on GitHub',
+    runtime: { note: 'GitHub accepted the merge but has not merged it yet.' },
+    toast: { durationMs: 10_000 },
+  },
+])(
+  'tells the user, who may have walked away, when an automatic merge $ending',
+  async ({ runtime, toast }) => {
+    mocks.mergeFinishRequest.mockImplementationOnce(async (taskId: string) =>
+      setFinishRuntime(taskId, runtime),
+    );
+    start(true, 'running');
+    setStore('tasks', 't1', 'verificationRun', verifyRun('passed'));
+    await vi.waitFor(() =>
+      expect(mocks.showNotification).toHaveBeenCalledWith(`Thing — ${runtime.note}`, toast),
+    );
+  },
+);
 
 it('tells a user away from the window that the automatic merge went through', async () => {
   mocks.mergeFinishRequest.mockImplementationOnce(async () =>

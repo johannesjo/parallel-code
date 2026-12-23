@@ -8,6 +8,7 @@ import { existsSync } from 'fs';
 import { promisify } from 'util';
 import { sandboxedToolEnv } from '../ipc/sandboxed-worktrees.js';
 import type { PrMergeable } from '../ipc/shared-types.js';
+import { GH_LOGGED_OUT_MESSAGE } from '../shared/gh-login.js';
 
 const exec = promisify(execFile);
 
@@ -86,7 +87,7 @@ export function describeGhError(err: unknown): string {
   // Before the auth check: gh's unknown-host error also suggests `gh auth login`.
   if (isGhNoGitHubRemoteError(err)) return 'This project has no GitHub remote.';
   if (/not logged into|authentication required|gh auth login/i.test(stderr)) {
-    return 'GitHub CLI is not logged in. Run "gh auth login" in a terminal.';
+    return GH_LOGGED_OUT_MESSAGE;
   }
   // With several remotes and no default, gh refuses to guess the repository.
   if (/gh repo set-default/i.test(stderr)) {

@@ -1027,6 +1027,7 @@ function AgentTerminalPane(props: {
                       )
                         showNotification(
                           'Resume failed. Your existing conversation was not replaced; review the terminal error before retrying.',
+                          { tone: 'error' },
                         );
                       // Only a named session can be refused: the CLI's picker (no id)
                       // lists just the sessions of the repo it runs in.
@@ -1193,5 +1194,4 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
 const COMPACT_MENU = {
   'border-radius': 'var(--radius-sm)',
   padding: '4px 0',
-  'box-shadow': 'var(--shadow-float, 0 4px 12px rgba(0,0,0,0.3))',
 } as const;

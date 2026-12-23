@@ -131,6 +131,11 @@ export interface RemoteAgentChoice {
  */
 export type RemoteCloseResult = { closed: true } | { closed: false; warnings: string[] };
 
+/** A merge that went through. Work it would have deleted keeps the task open, a sentence each. */
+export interface RemoteMergeResult {
+  kept: string[];
+}
+
 /** A task's changes against its base branch, as a unified diff; `truncated` when cut short. */
 export interface RemoteTaskDiff {
   diff: string;

@@ -15,7 +15,7 @@ interface TaskDocTourOptions {
   taskName: () => string;
   worktreePath: () => string;
   /** Tells the user a tour was written, failed, or cannot be made. */
-  notify: (message: string) => void;
+  notify: (message: string, options?: { tone: 'error' }) => void;
 }
 
 /**
@@ -41,7 +41,7 @@ export function createTaskDocTour(options: TaskDocTourOptions) {
     kind: () => toured()?.kind ?? 'document',
     hooks: {
       onReady: (subject) => options.notify(`Tour ready: ${subject}`),
-      onError: (message) => options.notify(`Tour failed: ${message}`),
+      onError: (message) => options.notify(`Tour failed: ${message}`, { tone: 'error' }),
     },
   });
 

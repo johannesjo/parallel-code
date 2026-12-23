@@ -177,6 +177,7 @@ export function jumpToTask(index: number): void {
   if (store.sidebarFocused) {
     setStore('sidebarFocusedTaskId', id);
     setStore('sidebarFocusedProjectId', null);
+    triggerFocus('sidebar');
   }
 }
 

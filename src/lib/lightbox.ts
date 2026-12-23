@@ -4,7 +4,9 @@
  * with its own stylesheet so the phone UI, which lacks the desktop styles,
  * gets it too.
  */
+import { createEffect, createRoot } from 'solid-js';
 import { isTopmost, popDialog, pushDialog } from './dialog-stack';
+import { createFocusTrap } from './focus-trap';
 import './lightbox.css';
 
 const LIGHTBOX_ID = 'lightbox';
@@ -34,11 +36,21 @@ export function openLightbox(content: Element, label: string, returnFocusTo?: HT
   body.append(content);
   overlay.append(close, body);
 
+  let stopWatching: (() => void) | undefined;
   function dismiss() {
+    stopWatching?.();
     overlay.remove();
     window.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('click', onOutsideClick, true);
     popDialog(LIGHTBOX_ID);
     returnFocusTo?.focus();
+  }
+  // Outside it are the title bar and the app's notices. What a click opens there would be
+  // behind it; putting a notice away opens nothing.
+  function onOutsideClick(e: MouseEvent) {
+    if (!(e.target instanceof Element) || overlay.contains(e.target)) return;
+    if (e.target.closest('.app-notice') && !e.target.closest('.app-notice-body button')) return;
+    dismiss();
   }
   // Capture phase, so the dialog underneath does not take the same Escape.
   function onKey(e: KeyboardEvent) {
@@ -52,9 +64,21 @@ export function openLightbox(content: Element, label: string, returnFocusTo?: HT
     if (e.target === overlay || e.target === body) dismiss();
   });
   window.addEventListener('keydown', onKey, true);
-  pushDialog(LIGHTBOX_ID);
+  document.addEventListener('click', onOutsideClick, true);
+  pushDialog(LIGHTBOX_ID, undefined, true);
   document.body.append(overlay);
   close.focus();
+  createRoot((dispose) => {
+    stopWatching = dispose;
+    createFocusTrap(
+      () => true,
+      () => overlay,
+    );
+    // A dialog that its shortcut opens would lie behind it.
+    createEffect(() => {
+      if (!isTopmost(LIGHTBOX_ID)) dismiss();
+    });
+  });
 }
 
 /** Shows the image at `src` as large as the window allows, never upscaled. */

@@ -282,7 +282,7 @@ function ProjectItems(
     const file = documentFile();
     if (!file || !editorCommand()) return;
     openInEditor(editorCommand(), file).catch((err) =>
-      showNotification(`Editor failed: ${errMessage(err)}`),
+      showNotification(`Editor failed: ${errMessage(err)}`, { tone: 'error' }),
     );
   }
   return (
@@ -322,7 +322,7 @@ function ProjectItems(
         onClick={() => {
           props.close();
           revealItemInDir(folderTarget()).catch((err) =>
-            showNotification(`Could not open folder: ${errMessage(err)}`),
+            showNotification(`Could not open folder: ${errMessage(err)}`, { tone: 'error' }),
           );
         }}
       >

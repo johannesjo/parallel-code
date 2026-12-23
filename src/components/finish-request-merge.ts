@@ -16,7 +16,7 @@ import { clearFinishRequest, scanCommitted, setFinishAutoMerge } from '../store/
 import { setPendingAction } from '../store/focus';
 import { getPullRequestDetails, mergePullRequestForTask } from '../store/github';
 import { advanceKanbanCard } from '../store/kanban';
-import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { showNotification } from '../store/notification';
 import { searchTaskPrs } from '../store/pr-checks';
 import { cleansUpOnMerge, closesTaskOnMerge, getProjectPath } from '../store/projects';
 import { taskPrUrl } from '../store/task-prs';
@@ -25,7 +25,6 @@ import type { Task } from '../store/types';
 import { closeIfMergedClean } from './close-after-pr-merge';
 import { prMergeBlocker } from './pr-actions';
 
-const IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+': (?:Error: )?/;
 // Worded by `mergeFailure` in electron/ipc/git-merge.ts and by `prMergeBlocker`.
 const CONFLICT_ERRORS = /stopped on conflicts|has conflicts with its base branch/;
 
@@ -72,20 +71,16 @@ async function mergeLocally(
   // Edits in the main checkout are never set aside unseen: the card names them first.
   if (target && !(setAside && canSetAside(target))) throw new TargetChangesError(target);
   // Read before merging: cleanup removes the task from the store.
-  const { id, name, projectId, branchName } = task;
+  const { id, projectId, branchName } = task;
   const closes = finishRequest(id)?.closes ?? [];
   await mergeTask(id, {
     cleanup: !closesSeparately(task) && cleansUpOnMerge(projectId),
     allowDirtyTarget: setAside,
+    // The card listing them goes with the merge, and no PR closes them.
+    ...(closes.length && { note: `Close by hand: ${closes.map((n) => `#${n}`).join(', ')}.` }),
   });
   endFinish(id);
   void advanceKanbanCard(projectId, branchName, 'done');
-  // The card listing them goes with the merge, and no PR closes them.
-  if (closes.length)
-    showNotification(`Merged ${name}. Close by hand: ${closes.map((n) => `#${n}`).join(', ')}`, {
-      tone: 'success',
-      durationMs: NOTIFICATION_ERROR_MS,
-    });
 }
 
 async function mergeThroughPr(
@@ -124,13 +119,12 @@ async function mergeRequested(
   const knownPrUrl = taskPrUrl(task);
   // The main checkout is read alongside, so it adds nothing to the gap below.
   const [search, target] = await Promise.all([searchTaskPrs(task.id), targetChanges(task)]);
-  if (search === 'failed')
+  if (search !== 'done')
     throw new Error('GitHub could not be asked whether this branch has a pull request.');
   // After asking GitHub, so the gap before the merge is one local read.
-  // shortcut: HEAD and a clean worktree are checked here, not inside the merge's worktree
-  // lock, so a commit or edit made in that moment goes with a local merge, and its cleanup
-  // removes the edit. Upgrade path: pass the sha to the backend merge and check both under
-  // the lock.
+  // shortcut: HEAD is checked here, not inside the merge's worktree lock, so a commit made in
+  // that moment goes with a local merge. Upgrade path: pass the sha to the backend merge and
+  // check it under the lock. An edit made then keeps the task open (see mergeTask).
   const scan = await scanCommitted(task);
   if (scan.headSha !== options.headSha)
     throw new Error('The branch has new commits since the agent asked to finish.');
@@ -182,7 +176,7 @@ export async function mergeFinishRequest(
     if (outcome === 'merged') return;
     note = 'GitHub accepted the merge but has not merged it yet.';
   } catch (error) {
-    const message = errMessage(error).replace(IPC_ERROR_PREFIX, '');
+    const message = errMessage(error);
     failed = true;
     conflicts = CONFLICT_ERRORS.test(message);
     target = error instanceof TargetChangesError ? error.target : undefined;

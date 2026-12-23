@@ -191,7 +191,9 @@ it('says why a run ended without proposals when every agent failed', async () =>
   const failed = { ...candidate('b'), status: 'failed' as const, commitSha: null };
 
   finish({ ...run([{ ...failed, error: 'Codex is not logged in' }]), id: 'run-2' });
-  expect(showNotification).toHaveBeenLastCalledWith('Run failed: Codex is not logged in');
+  expect(showNotification).toHaveBeenLastCalledWith('Run failed: Codex is not logged in', {
+    tone: 'error',
+  });
   finish({ ...run([{ ...candidate('c'), commitSha: null, noChanges: true }]), id: 'run-3' });
   expect(showNotification).toHaveBeenLastCalledWith('Run finished without changes');
   finish({ ...run([failed, { ...candidate('d'), commitSha: null }]), id: 'run-4' });

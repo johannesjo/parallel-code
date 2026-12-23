@@ -20,8 +20,9 @@ vi.mock('../lib/ipc', () => ({
 
 let host: HTMLDivElement;
 let dispose: () => void;
-const row = (id: string) =>
-  host.querySelector<HTMLElement>(`.project-row[data-project-id="${id}"]`);
+const row = (id: string) => host.querySelector<HTMLElement>(`#sidebar-project-${id}`);
+const menuButton = (name: string) =>
+  host.querySelector<HTMLElement>(`button[aria-label="${name} · Project actions"]`);
 /** A document's row under Documents, found by its file name. */
 const docRow = (name: string) =>
   [...host.querySelectorAll<HTMLElement>('.sidebar-documents-open')].find(
@@ -69,6 +70,12 @@ it("opens a code project's page on its threads on click", () => {
   expect(row('web')?.getAttribute('aria-haspopup')).toBeNull();
 });
 
+it.each(['Enter', ' '])("opens a code project's page on %j", (key) => {
+  row('web')?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  expect(store.libraryProjectId).toBe('web');
+  expect(libraryView()).toBe('threads');
+});
+
 it('offers the menu instead when the project folder is missing', () => {
   row('gone')?.click();
   expect(store.libraryProjectId).toBeNull();
@@ -83,12 +90,21 @@ it("lists an older version's document project under Documents, not Projects", ()
   expect(store.libraryProjectId).toBeNull();
 });
 
-it("keeps a code project's full menu on right-click", () => {
-  row('web')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+it.each([
+  [
+    'right-click',
+    () =>
+      row('web')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })),
+  ],
+  ['its button', () => menuButton('Website')?.click()],
+])("opens a code project's full menu from %s", (_way, open) => {
+  expect(menuButton('Website')?.getAttribute('aria-expanded')).toBe('false');
+  open();
   const menu = document.querySelector('[role="menu"]')?.textContent ?? '';
   expect(menu).toContain('Project page');
   expect(menu).toContain('Settings');
   expect(menu).toContain('Remove project');
+  expect(menuButton('Website')?.getAttribute('aria-expanded')).toBe('true');
   expect(store.libraryProjectId).toBeNull();
 });
 

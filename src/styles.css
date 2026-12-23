@@ -2,6 +2,9 @@
 /* Fonts are bundled locally via @fontsource — see src/App.tsx for the imports. */
 
 :root {
+  /* The browser's own parts, such as checkboxes and number arrows. Light looks say so. */
+  color-scheme: dark;
+
   /* One UI face in every look; only Parallel Code sets headings apart.
      The Android app mirrors this in android/.../phone/Fonts.kt. */
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -31,20 +34,23 @@
 
   --fg: #d7e4f0;
   --fg-muted: #9bb0c3;
-  --fg-subtle: #7990a4;
+  --fg-subtle: #8ba1b4;
 
   --accent: #2ec8ff;
   --accent-hover: #59d7ff;
   --accent-text: #031018;
   --link: #73dfff;
+  /* Small text in the accent's color, for which the accent itself is too faint in
+     several looks. A look whose accent is no color sets its own. */
+  --accent-label: var(--link);
 
   --success: #2fd198;
-  --error: #ff5f73;
+  --error: #ff8593;
   --warning: #ffc569;
   /* Secondary semantic hues: "ready for review" and neutral-informational
      (steps, sub-task states). Kept off the accent so they stay distinguishable
      from "active". */
-  --review: #c084fc;
+  --review: #c997fc;
   --info: #60a5fa;
   --diff-add-bg: rgba(47, 209, 152, 0.1);
   --diff-remove-bg: rgba(255, 95, 115, 0.1);
@@ -68,6 +74,13 @@
   --shadow-pop:
     0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent),
     0 14px 36px color-mix(in srgb, var(--accent) 16%, transparent);
+  /* Under whatever floats over the app, such as menus, popovers and hints. Light
+     looks get a paler one: the same black looks like dirt on white. A look can
+     bring its own, as --shadow-float. */
+  --shadow-menu: var(
+    --shadow-float,
+    0 8px 24px light-dark(rgba(15, 23, 42, 0.16), rgba(0, 0, 0, 0.35))
+  );
 
   /* Corner radius scale. Every rounded control picks one of these so
      badges, buttons, cards and panels read as one family. */
@@ -112,6 +125,8 @@ body {
    their text. Fields stay selectable. */
 .sidebar-panel {
   user-select: none;
+  /* In a low window it scrolls as a whole, so the links at its foot stay in reach. */
+  overflow: hidden auto;
 }
 
 .sidebar-panel :is(input, textarea, [contenteditable='true']) {
@@ -122,6 +137,11 @@ body.font-smoothing {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: geometricPrecision;
+}
+
+/* The browser draws the button that empties a search field in bright blue on light looks. */
+::-webkit-search-cancel-button {
+  filter: grayscale(1);
 }
 
 /* Visible keyboard focus indicators for interactive controls. The selector
@@ -150,6 +170,13 @@ body.font-smoothing {
 ):focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
+}
+
+/* Rows as wide as the diff, which would cut off a ring around them. */
+.diff-gap:focus-visible,
+[data-line-type]:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
 
 /* Dialog.tsx focuses the panel itself on open so keys stop reaching the
@@ -440,13 +467,50 @@ body.font-smoothing {
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-float, 0 4px 16px rgba(0, 0, 0, 0.3));
+  box-shadow: var(--shadow-menu);
   font-family: var(--font-ui);
   font-size: 12px;
   font-weight: 400;
   line-height: 1.4;
   white-space: nowrap;
   pointer-events: none;
+}
+
+/* The tooltip for every `title`, see TooltipLayer.tsx, which also sets its place and width. */
+.app-tooltip {
+  inset: 0 auto auto 0;
+  display: -webkit-box;
+  box-sizing: border-box;
+  width: max-content;
+  margin: 0;
+  padding: 4px 8px;
+  /* At the text, or the first line that was cut would show in the padding. */
+  overflow: clip;
+  overflow-clip-margin: content-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 16;
+  background: var(--bg-elevated);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-menu);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  animation: fadeIn var(--motion-fast) var(--ease-out);
+}
+.app-tooltip.instant {
+  animation: none;
+}
+.app-tooltip kbd {
+  margin-left: 8px;
+  color: var(--fg-muted);
+  font: inherit;
+  white-space: nowrap;
 }
 
 /* Status text and badges in the branch bar: attention items hold their width
@@ -517,7 +581,7 @@ body.font-smoothing {
 
 .task-title-bar .task-title-actions .icon-btn[aria-pressed='true'] {
   background: var(--bg-selected-subtle) !important;
-  color: var(--accent) !important;
+  color: var(--control-on-fg, var(--link)) !important;
 }
 
 .task-title-bar[data-active='true'] {
@@ -716,7 +780,7 @@ body.font-smoothing {
 .task-pr-babysit[aria-pressed='true'] {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--accent);
+  color: var(--fg);
 }
 
 .task-pr-babysit[aria-pressed='true']:hover {
@@ -983,7 +1047,6 @@ body:has(
 
 /* Parallel Code website palette: parallelcode.app. */
 html[data-look='parallel-code'] {
-  color-scheme: dark;
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-display: 'Sora', var(--font-ui);
   --bg: #080c10;
@@ -1140,7 +1203,6 @@ html[data-look='parallel-code']
 /* Noir: a quiet frame, softly rounded workspaces, and a single focus accent.
    Keep geometry stable when controls appear so parallel tasks never shift. */
 html[data-look='noir'] {
-  color-scheme: dark;
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-display: var(--font-ui);
   --bg: #0c0c10;
@@ -1264,11 +1326,6 @@ html[data-look='noir'] .file-row {
   padding-bottom: 5px !important;
 }
 
-html[data-look='noir'] textarea::placeholder {
-  color: var(--fg-subtle);
-  opacity: 1;
-}
-
 html[data-look='noir'] .task-notes-body textarea::placeholder {
   color: var(--fg-muted);
 }
@@ -1291,7 +1348,6 @@ html[data-look='noir'] .settings-theme-card.active {
    Structural rules match both variants via [data-look^='obsidian'].
    Amber is the accent, so "needs you" (--warning) uses a distinct orange. */
 html[data-look='obsidian'] {
-  color-scheme: dark;
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-display: var(--font-ui);
   --bg: #171717;
@@ -1354,9 +1410,9 @@ html[data-look='obsidian-light'] {
   --accent-hover: #75532a;
   --accent-text: #ffffff;
   --link: #75532a;
-  --success: #2f7d4f;
+  --success: #287749;
   --error: #b3383f;
-  --warning: #ad4e00;
+  --warning: #a84b00;
   --review: #6d4fc2;
   --info: #5e5e5e;
   --diff-add-bg: rgba(47, 125, 79, 0.12);
@@ -1448,10 +1504,6 @@ html[data-look^='obsidian'] .prompt-textarea {
   box-shadow: none !important;
 }
 
-html[data-look^='obsidian'] textarea::placeholder {
-  color: var(--fg-subtle);
-}
-
 html[data-look^='obsidian'] .prompt-send-btn {
   border-radius: var(--radius-sm) !important;
 }
@@ -1500,8 +1552,8 @@ html[data-look^='obsidian'] ::-webkit-scrollbar-thumb {
   border-radius: var(--radius-sm) !important;
 }
 
-/* The composer remains flush with its square workspace. */
-html[data-look^='obsidian'] .prompt-textarea {
+/* The composer remains flush with its square workspace, hidden lines with the diff around them. */
+html[data-look^='obsidian'] :is(.prompt-textarea, .diff-gap) {
   border-radius: 0 !important;
 }
 
@@ -1543,7 +1595,7 @@ html[data-look='classic'] {
   --accent-text: #ffffff;
   --link: #6f8eff;
   --success: #0dbc79;
-  --error: #f75464;
+  --error: #f86372;
   --warning: #f2c55c;
   --island-bg: #242428;
   --island-border: #393b3f;
@@ -1577,7 +1629,7 @@ html[data-look='midnight'] {
   --border-focus: #2ec8ff;
   --fg: #d7e4f0;
   --fg-muted: #9bb0c3;
-  --fg-subtle: #7990a4;
+  --fg-subtle: #8ba1b4;
   --accent: #2ec8ff;
   --accent-hover: #59d7ff;
   --accent-text: #031018;
@@ -1605,7 +1657,7 @@ html[data-look='indigo'] {
   --border-focus: #7a78ff;
   --fg: #deddff;
   --fg-muted: #b1b2de;
-  --fg-subtle: #8286b6;
+  --fg-subtle: #8387b7;
   --accent: #7a78ff;
   --accent-hover: #938fff;
   --accent-text: #090a18;
@@ -1631,13 +1683,13 @@ html[data-look='ember'] {
   --border-focus: #ff944d;
   --fg: #f2ddd1;
   --fg-muted: #d5ab94;
-  --fg-subtle: #a47c69;
+  --fg-subtle: #b18975;
   --accent: #ff944d;
   --accent-hover: #ffac73;
   --accent-text: #201006;
   --link: #ffb47f;
   --success: #33c791;
-  --error: #ff6a7f;
+  --error: #ff6e81;
   --warning: #ffd27a;
   --island-bg: #1e1514;
   --island-border: #4e3831;
@@ -1663,7 +1715,7 @@ html[data-look='glacier'] {
   --accent-text: #041413;
   --link: #8cf2e8;
   --success: #4ed59f;
-  --error: #ff6f88;
+  --error: #ff8a9d;
   --warning: #ffd57d;
   --island-bg: #212b36;
   --island-border: #3b5363;
@@ -1693,7 +1745,7 @@ html[data-look='minimal'] {
   --accent-text: #090909;
   --link: #e6dec5;
   --success: #8aaa7a;
-  --error: #d05656;
+  --error: #da6a6a;
   --warning: #d4aa58;
   --island-bg: #1b1b18;
   --island-border: #2a2925;
@@ -1720,13 +1772,13 @@ html[data-look='zenburnesque'] {
   --border-focus: #cc9393;
   --fg: #dcdccc;
   --fg-muted: #a0a090;
-  --fg-subtle: #8b9a8b;
+  --fg-subtle: #92a092;
   --accent: #cc9393;
   --accent-hover: #d8a8a8;
   --accent-text: #1a0e0e;
   --link: #d8a8a8;
-  --success: #7f9f7f;
-  --error: #e37170;
+  --success: #92ad92;
+  --error: #e99290;
   --warning: #f0dfaf;
   --island-bg: #262523;
   --island-border: #484640;
@@ -1750,7 +1802,7 @@ html[data-look='catppuccin-mocha'] {
   --border-focus: #cba6f7;
   --fg: #cdd6f4;
   --fg-muted: #a6adc8;
-  --fg-subtle: #82879e;
+  --fg-subtle: #969bb0;
   --accent: #cba6f7;
   --accent-hover: #d6b8fa;
   --accent-text: #1e1e2e;
@@ -1780,7 +1832,6 @@ html[data-look='catppuccin-mocha'] .task-column.active {
    Frame uses a color→gray radial reminiscent of JetBrains' "Project Gradient".
    Accent and frame tint use Parallel Code's cyan instead of JetBrains blue. */
 html[data-look='islands-dark'] {
-  color-scheme: dark;
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-display: var(--font-ui);
   --bg: radial-gradient(circle at 0% 0%, #1f4652 0%, #29343a 8%, #26282c 18%);
@@ -1794,7 +1845,7 @@ html[data-look='islands-dark'] {
   --border-focus: #67d9ed;
   --fg: #bcbec4;
   --fg-muted: #9a9da4;
-  --fg-subtle: #81848b;
+  --fg-subtle: #85888e;
   --accent: #67d9ed;
   --accent-hover: #91e5f3;
   --accent-text: #080c10;
@@ -1809,10 +1860,28 @@ html[data-look='islands-dark'] {
   --task-panel-bg: #181a1d;
 }
 
+/* Code on the light looks; the dark colours are in src/lib/shiki-highlighter.ts. */
+html[data-look='obsidian-light'],
+html[data-look='islands-light'],
+html[data-look='hearth-light'],
+html[data-look='clean-light'] {
+  --code-text: #24292e;
+  --code-comment: #5a626c;
+  --code-keyword: #be1c35;
+  --code-function: #6f42c1;
+  --code-constant: #005cc5;
+  --code-string: #032f62;
+  --code-regexp: #032f62;
+  --code-variable: #a44402;
+  --code-tag: #037128;
+  --code-invalid: #b31d28;
+}
+
 /* Islands Light — the JetBrains-inspired Islands look on a light palette.
    Same structural rules as Islands Dark (matched via [data-look^='islands-']);
    only the color tokens differ. Frame uses a soft blue-tinted radial. */
 html[data-look='islands-light'] {
+  color-scheme: light;
   --bg: radial-gradient(circle at 0% 0%, #b3d4ff 0%, #cdd6e4 8%, #dfe1e5 18%);
   --bg-elevated: #ffffff;
   --bg-input: #f3f4f6;
@@ -1824,14 +1893,14 @@ html[data-look='islands-light'] {
   --border-focus: #2c6def;
   --fg: #1f2329;
   --fg-muted: #5e6066;
-  --fg-subtle: #70757e;
+  --fg-subtle: #6b7079;
   --accent: #2c6def;
   --accent-hover: #5a8dff;
   --accent-text: #ffffff;
-  --link: #2c6def;
-  --success: #369650;
-  --error: #d62b40;
-  --warning: #a98708;
+  --link: #2266ee;
+  --success: #0e7a36;
+  --error: #cd1f39;
+  --warning: #8f6105;
   --review: #7c3aed;
   --info: #1d6fd6;
   --diff-add-bg: rgba(54, 150, 80, 0.14);
@@ -1911,7 +1980,6 @@ html[data-look^='islands-'] .sidebar-panel {
   border-radius: var(--island-radius);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
   box-sizing: border-box;
-  overflow: hidden;
 }
 
 /* Islands: prompt textarea sits flush in its panel (matches the notes
@@ -2132,14 +2200,14 @@ html[data-look='workbench'] {
   --border-subtle: #1f1f1f;
   --border-focus: #0078d4;
   --fg: #cccccc;
-  --fg-muted: #969696;
-  --fg-subtle: #8d8d8d;
+  --fg-muted: #9d9d9d;
+  --fg-subtle: #999999;
   --accent: #0078d4;
   --accent-hover: #1e90e0;
   --accent-text: #ffffff;
   --link: #4daafc;
   --success: #89d185;
-  --error: #f14c4c;
+  --error: #f76c6c;
   --warning: #cca700;
   --island-bg: #252526;
   --island-border: #2b2b2b;
@@ -2491,12 +2559,6 @@ html:is([data-look^='islands-'], [data-look='workbench']) .prompt-needs-you {
   left: 8px;
 }
 
-/* The html prefix outranks the faint base placeholder further down. */
-html .prompt-textarea::placeholder {
-  color: var(--fg-subtle);
-  opacity: 1;
-}
-
 /* Without its own border, the textarea needs the panel-level focus ring back.
    The prompt fills the task's bottom corners, so the ring follows the
    task's curve just inside its 1px border. */
@@ -2721,6 +2783,11 @@ html[data-look^='hearth-'] .settings-theme-card.active {
 
 ::-webkit-scrollbar-thumb:hover {
   background: color-mix(in srgb, var(--fg-muted) 55%, transparent);
+}
+
+/* Browsers set form fields in fonts of their own. :where, so any rule wins over it. */
+:where(input, select, textarea) {
+  font-family: inherit;
 }
 
 button {
@@ -3369,8 +3436,11 @@ button {
   cursor: default;
 }
 
+/* The browser's own grey is the same in every look, and too dark for most. */
+input::placeholder,
 textarea::placeholder {
-  color: color-mix(in srgb, var(--fg-subtle) 65%, transparent);
+  color: var(--fg-subtle);
+  opacity: 1;
 }
 
 .task-item {
@@ -3399,8 +3469,9 @@ textarea::placeholder {
 }
 
 /* Selecting a task must not hide that it also needs you: keep the attention
-   tint that the inline style would otherwise have provided. */
-.task-item[aria-current='true']:is(
+   tint that the inline style would otherwise have provided. Rows in the tray
+   say so in amber words, which a stronger tint would make harder to read. */
+.task-item[aria-current='true']:not(.sidebar-attention-row):is(
     [data-attention='needs_input'],
     [data-attention='error'],
     [data-attention='review']
@@ -3429,6 +3500,11 @@ textarea::placeholder {
   )
   .task-item-name {
   color: var(--fg-subtle);
+}
+
+/* The quietest text already, so only the glyph of a minimized row is dimmed. */
+.task-item-minimized .status-glyph {
+  opacity: 0.6;
 }
 
 /* Title line of a task row: glyph, name, badges. A wrapped two-line name must
@@ -3493,8 +3569,35 @@ textarea::placeholder {
   padding: 0 2px 2px;
 }
 
+/* 24px square, a comfortable hit area, without a taller line or less room for
+   text. They reach over the focus ring beside them, which must stay sharp. */
+:is(.sidebar-projects-header, .project-row-item, .sidebar-attention-tray-header) .icon-btn {
+  width: 24px;
+  height: 24px;
+  backdrop-filter: none;
+}
+
+.sidebar-projects-header .icon-btn {
+  margin: -1px;
+}
+
+.sidebar-attention-tray-header .icon-btn {
+  margin: -4px -5px -4px 0;
+}
+
 .sidebar-attention-row {
   border: none;
+}
+
+/* The tint of the tray, and of a hovered or selected row, takes contrast from
+   the small text beside and below the name, so that text steps up with it. */
+.sidebar-attention-row > :not(.task-item-head) {
+  --fg-subtle: color-mix(in srgb, var(--fg) 20%, var(--fg-muted));
+}
+
+.task-item:is(:hover, [aria-current='true']) .task-item-head > :not(.status-glyph),
+.sidebar-attention-row:is(:hover, [aria-current='true']) > :not(.task-item-head) {
+  --fg-subtle: color-mix(in srgb, var(--fg) 85%, transparent);
 }
 
 .sidebar-attention-row + .sidebar-attention-row {
@@ -3536,8 +3639,8 @@ textarea::placeholder {
 }
 
 /* The shell of PopupMenu: a layer over the window that takes the press closing
-   the menu, and the menu floating on it. Padding, corners and shadow stay each
-   menu's own. */
+   the menu, and the menu floating on it. Padding and corners stay each menu's
+   own. */
 .popup-menu-layer {
   position: fixed;
   inset: 0;
@@ -3547,6 +3650,7 @@ textarea::placeholder {
   overflow-y: auto;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
+  box-shadow: var(--shadow-menu);
 }
 
 /* Rows in small pop-up menus light up under the pointer; keyboard focus gets
@@ -3570,17 +3674,53 @@ textarea::placeholder {
   color: var(--fg);
 }
 
-.projects-toggle:focus-visible {
+/* Inside the control: the lists and the box these sit in would cut off a ring
+   around it. */
+.projects-toggle:focus-visible,
+.project-row:focus-visible,
+.project-row-item .icon-btn:focus-visible,
+.task-item[role='button']:focus-visible,
+.sidebar-attention-tray-header .icon-btn:focus-visible {
   outline: 2px solid var(--border-focus);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 
 .project-row {
+  min-height: 24px;
   transition: background-color var(--motion-fast) var(--ease-out);
 }
 
-.project-row:hover {
+.project-row-item:hover .project-row {
   background: var(--bg-hover);
+}
+
+/* The menu button lies over the end of its row, so a name has the whole width
+   until the pointer or the keyboard gets here, and nothing moves when it does. */
+.project-row-item {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.project-row-item .icon-btn {
+  position: absolute;
+  top: calc(50% - 12px);
+  right: 0;
+  opacity: 0;
+}
+
+.project-row-item .icon-btn:not(:hover, :focus-visible) {
+  border-color: transparent !important;
+}
+
+.project-row-item:is(:hover, :has(:focus-visible), :has([aria-expanded='true'])) .icon-btn {
+  opacity: 1;
+}
+
+/* The end of a long name fades out under the button. */
+.project-row-item:is(:hover, :has(:focus-visible), :has([aria-expanded='true']))
+  .project-row
+  > :last-child {
+  mask-image: linear-gradient(to left, transparent 18px, #000 30px);
 }
 
 /* Persistent pane headings share a baseline without hiding any content. */
@@ -3598,7 +3738,8 @@ textarea::placeholder {
 }
 
 /* The file count never truncates. When the line totals don't fit beside it
-   they wrap onto a second line, which is clipped, so they drop out whole. */
+   they wrap onto a second line, which is clipped, so they drop out whole; in
+   the narrowest columns so does the word after the count. */
 .changed-files-summary {
   flex: 1;
   min-width: 0;
@@ -3608,6 +3749,35 @@ textarea::placeholder {
   height: 1lh;
   overflow: hidden;
   white-space: nowrap;
+}
+.changed-files-summary > :first-child {
+  white-space: normal;
+}
+
+/* 24px targets for the heading's 18px buttons, without making it taller. The icon-only
+   ones also reach sideways, to where no other button is. The insets count from inside
+   the buttons' 1px border. */
+.commit-tree-button,
+.commit-nav-compact button {
+  position: relative;
+}
+.commit-tree-button::before,
+.commit-nav-compact button::before {
+  content: '';
+  position: absolute;
+  inset: -4px -1px;
+}
+.commit-tree-button::before {
+  left: -7px;
+}
+.commit-nav-compact .commit-nav-previous::before {
+  inset: -4px -2px -4px -6px;
+}
+.commit-nav-compact .commit-nav-next {
+  margin-right: 3px;
+}
+.commit-nav-compact .commit-nav-next::before {
+  inset: -4px -6px -4px -2px;
 }
 
 /* The editor geometry must stay the same when the first character is entered. */
@@ -3962,7 +4132,8 @@ html:is(
 .dialog-footer .btn-danger {
   background: var(--error);
   border: none;
-  color: #fff;
+  /* The panel colour, not white: --error is a light tone in dark looks. */
+  color: var(--island-bg);
 }
 
 /* aria-disabled: still reachable by Tab, so a typed key sequence stays stable while a dialog loads. */
@@ -4066,7 +4237,7 @@ html:is(
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-float, 0 12px 30px rgba(0, 0, 0, 0.4));
+  box-shadow: var(--shadow-menu);
   padding: 4px;
 }
 
@@ -4168,8 +4339,7 @@ html:is(
   animation: taskItemAppear var(--motion-enter) var(--ease-out);
 }
 
-/* Notices rise in so a confirmation is noticed; `translate` leaves the inline
-   centring transform alone. */
+/* Notices rise in so a confirmation is noticed. */
 @keyframes noticeEnter {
   from {
     opacity: 0;
@@ -4181,12 +4351,79 @@ html:is(
    Mixing in the foreground raises it a step in every look, light or dark,
    without borrowing an accent colour reserved for urgency. */
 .app-notice {
+  position: fixed;
+  inset: auto 24px 24px;
+  /* Over the image viewer too, or a failure in it would pass unseen. */
+  z-index: calc(var(--z-top) + 100);
+  display: flex;
+  gap: 8px;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 10px 8px 10px 20px;
   border: 1px solid color-mix(in srgb, var(--fg) 28%, var(--island-bg));
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--fg) 12%, var(--island-bg));
   box-shadow:
     0 2px 6px rgba(0, 0, 0, 0.25),
     0 10px 32px rgba(0, 0, 0, 0.45);
+  color: var(--fg);
+  font-size: 14px;
+  line-height: 20px;
+  cursor: pointer;
   animation: noticeEnter var(--motion-enter) var(--ease-out);
+}
+
+/* Centred on the first line of the text, however many follow. */
+.app-notice > .inline-spinner {
+  margin-top: 4px;
+}
+
+.app-notice-check,
+.app-notice-error {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 20px;
+}
+
+/* Buttons sit beside a short text and below a long one. */
+.app-notice-body,
+.recent-messages-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  min-width: 0;
+}
+
+/* A command's whole output can arrive as one message; it scrolls rather than fill the window. */
+.app-notice-text {
+  max-height: min(240px, 40vh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.app-notice-close {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -2px 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.app-notice-close:hover {
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+  color: var(--fg);
 }
 
 /* A finished merge earns a brief success colour; the check settles as the notice lands. */
@@ -4197,9 +4434,71 @@ html:is(
 }
 
 .app-notice-check {
-  display: inline-flex;
   color: var(--success);
+}
+
+.app-notice > .app-notice-check {
   animation: noticeCheck var(--motion-enter) var(--ease-out);
+}
+
+.app-notice-error {
+  color: var(--error);
+}
+
+.recent-messages-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.recent-messages-header h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.recent-messages {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.recent-messages li {
+  display: flex;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Kept for messages without an icon too, so every text starts at the same place. */
+.recent-messages-icon {
+  display: flex;
+  flex: 0 0 16px;
+}
+
+.recent-messages-body {
+  flex: 1;
+}
+
+.recent-messages-body p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.recent-messages time {
+  flex-shrink: 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.recent-messages-empty {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 13px;
 }
 
 @keyframes taskRemove {
@@ -4258,6 +4557,11 @@ html:is(
   opacity: 1;
 }
 
+/* A task that waits for the user or failed is never dimmed, however much the rest is. */
+.task-column.needs-user {
+  opacity: 1;
+}
+
 .focusable-panel {
   position: relative;
 }
@@ -4267,7 +4571,7 @@ html:is(
    terminals stay at full strength: supporting information must remain
    readable while another pane has keyboard focus. */
 :is(.task-canvas-panel, .diff-task-notes) {
-  opacity: 0.8;
+  opacity: 0.9;
 }
 
 :is(.task-canvas-panel, .diff-task-notes):focus-within,
@@ -5044,15 +5348,6 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
   box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 3%, transparent);
 }
 
-.prompt-textarea::placeholder {
-  opacity: 0.35;
-  transition: opacity var(--motion-fast) var(--ease-out);
-}
-
-.prompt-textarea:focus::placeholder {
-  opacity: 0.6;
-}
-
 .prompt-send-btn {
   box-shadow: none;
 }
@@ -5076,12 +5371,30 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
   border: 1px solid var(--border);
   background: color-mix(in srgb, var(--bg-input) 72%, transparent);
   border-radius: var(--radius-md);
-  padding: 12px;
+  padding: 10px 12px;
   cursor: pointer;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+}
+
+.settings-theme-preview {
+  flex-shrink: 0;
+  width: 40px;
+  height: 28px;
+  margin-top: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+}
+
+.settings-theme-text {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 5px;
-  width: 100%;
 }
 
 /* Keyboard focus on the card or its action shows the action, as hovering does:
@@ -5175,6 +5488,14 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
 }
 
 /* Frameless window chrome */
+
+/* Where a view that fills the window starts: below this bar, so the window can
+   still be moved, minimised and closed. macOS has no such bar, and the
+   Visualizations view covers it. */
+:root:has(.window-titlebar):not(:has(.viz-overlay)) {
+  --full-window-top: 34px;
+}
+
 .window-titlebar {
   height: 34px;
   min-height: 34px;
@@ -5311,7 +5632,6 @@ html[data-look='islands-light'] .window-title-icon {
   font-size: 11px;
   line-height: 1;
   cursor: pointer;
-  opacity: 0.8;
   pointer-events: auto;
   /* Carve the pills out of the OS window-drag region. On Linux the titlebar's
      [data-tauri-drag-region] is a sibling the pills overlay (not an ancestor),
@@ -5321,8 +5641,17 @@ html[data-look='islands-light'] .window-title-icon {
   transition:
     background var(--motion-fast) var(--ease-out),
     color var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out),
-    opacity var(--motion-fast) var(--ease-out);
+    border-color var(--motion-fast) var(--ease-out);
+}
+
+/* Where the sidebar hides by itself, the other tasks' names give way first, down to
+   the status symbol, so that the current one stays readable. */
+@media (width < 1120px) {
+  .focus-mode-task-indicator:not(.active) {
+    flex-shrink: 1000;
+    min-width: 18px;
+    padding-inline: min(8px, 2%);
+  }
 }
 
 .focus-mode-task-indicator-name {
@@ -5333,13 +5662,11 @@ html[data-look='islands-light'] .window-title-icon {
 }
 
 .focus-mode-task-indicator:hover {
-  opacity: 1;
   color: var(--fg);
   background: var(--bg-hover);
 }
 
 .focus-mode-task-indicator.active {
-  opacity: 1;
   color: var(--fg);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
@@ -5396,6 +5723,11 @@ html[data-look='islands-light'] .window-title-icon {
 .task-switcher-empty {
   color: var(--fg-muted);
   font-size: 12px;
+}
+
+/* Muted text drops below 4.5:1 on some themes' selected tint (Classic). */
+.task-switcher-option[aria-selected='true'] .task-switcher-detail {
+  color: var(--fg);
 }
 
 .task-switcher-empty {
@@ -5461,7 +5793,7 @@ html[data-look='islands-light'] .window-title-icon {
   border: 1px solid var(--island-border);
   border-radius: var(--radius-lg);
   background: var(--island-bg);
-  box-shadow: var(--shadow-float, 0 4px 24px rgba(0, 0, 0, 0.4));
+  box-shadow: var(--shadow-menu);
 }
 
 /* Shown to teach the key, so it reads as a plain hint, not a control. */
@@ -5511,7 +5843,7 @@ html[data-look='islands-light'] .window-title-icon {
   border: 1px solid var(--island-border);
   border-radius: var(--radius-md);
   background: var(--island-bg);
-  box-shadow: var(--shadow-float, 0 4px 24px rgba(0, 0, 0, 0.4));
+  box-shadow: var(--shadow-menu);
   color: var(--fg);
   font-size: 13px;
   line-height: 1.45;
@@ -5521,7 +5853,7 @@ html[data-look='islands-light'] .window-title-icon {
 .keybinding-migration-notice-close {
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-label);
   cursor: pointer;
   font: inherit;
 }
@@ -5555,7 +5887,7 @@ html[data-look='islands-light'] .window-title-icon {
   position: fixed;
   bottom: 24px;
   left: 50%;
-  z-index: calc(var(--z-overlay) + 100);
+  z-index: calc(var(--z-top) + 200);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -5564,7 +5896,7 @@ html[data-look='islands-light'] .window-title-icon {
   border: 1px solid var(--island-border);
   border-radius: var(--radius-md);
   background: var(--island-bg);
-  box-shadow: var(--shadow-float, 0 4px 24px rgba(0, 0, 0, 0.4));
+  box-shadow: var(--shadow-menu);
   color: var(--fg);
   font-size: 14px;
   text-align: center;
@@ -5938,6 +6270,45 @@ html[data-look='islands-light'] .window-title-icon {
   scrollbar-width: none;
 }
 
+.canvas-tab,
+.canvas-tab-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.canvas-tab {
+  min-width: 0;
+  height: 100%;
+  padding: 0 2px 0 8px;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-tab-close {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+
+.canvas-tab-close:hover {
+  background: var(--bg-hover);
+}
+
+/* Inside, because the strip scrolls and would cut a ring around it. */
+.canvas-tab:focus-visible,
+.canvas-tab-close:focus-visible {
+  outline-offset: -2px;
+}
+
 .task-canvas-editor {
   color: var(--fg);
 }
@@ -6174,11 +6545,6 @@ html[data-look='islands-light'] .window-title-icon {
 /* Room in the bottom-right corner, so text never runs under the send button. */
 .tour-notes-input--sendable {
   padding-bottom: 28px;
-}
-
-.tour-notes-input::placeholder {
-  color: var(--fg-subtle);
-  opacity: 0.7;
 }
 
 .tour-notes-input:focus {
@@ -7115,11 +7481,6 @@ span.tour-outline-twisty[data-open] {
   font-size: 13px;
 }
 
-.understanding-ask-input::placeholder {
-  color: var(--fg-subtle);
-  opacity: 0.7;
-}
-
 .understanding-ask-input:focus {
   border-color: var(--border-focus);
   outline: none;
@@ -7225,7 +7586,7 @@ button.tour-save-state:not(:disabled):hover {
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-float, 0 4px 16px rgba(0, 0, 0, 0.3));
+  box-shadow: var(--shadow-menu);
   font-size: 12px;
   line-height: 1.45;
   pointer-events: none;
@@ -7345,6 +7706,7 @@ html[data-look^='clean'] {
   --control-on-bg: var(--bg-selected);
   --control-on-border: transparent;
   --control-on-fg: var(--fg);
+  --accent-label: var(--accent);
   --tint-border: transparent;
   --pane-focus-radius: 8px;
 }
@@ -7908,7 +8270,7 @@ html[data-look^='clean']
     .extra-folder-changes-list,
     .task-notes-body textarea,
     .prompt-textarea,
-    .canvas-tab-strip [role='tab'],
+    .canvas-tab,
     .status-bar,
     .diff-viewer-header :is(button, input, span),
     .docws-history-meta,
@@ -8285,12 +8647,13 @@ html[data-look^='clean'] .canvas-tab-strip {
   align-items: center;
 }
 
-html[data-look^='clean'] :is(.dialog-tabs, .canvas-tab-strip, .library-views) [role='tab'] {
+html[data-look^='clean'] :is(.dialog-tabs, .library-views) [role='tab'],
+html[data-look^='clean'] .canvas-tab-strip > * {
   border-color: transparent !important;
   border-radius: var(--radius-sm) !important;
 }
 
-html[data-look^='clean'] .canvas-tab-strip [role='tab'] {
+html[data-look^='clean'] .canvas-tab-strip > * {
   height: 24px;
 }
 
@@ -8307,9 +8670,8 @@ html[data-look^='clean'] .library-page .library-views {
   margin-bottom: 4px;
 }
 
-html[data-look^='clean']
-  :is(.dialog-tabs, .canvas-tab-strip, .library-views)
-  [role='tab'][aria-selected='true'] {
+html[data-look^='clean'] :is(.dialog-tabs, .library-views) [role='tab'][aria-selected='true'],
+html[data-look^='clean'] .canvas-tab-strip > :has(> [aria-current='true']) {
   background: var(--bg-selected-subtle) !important;
 }
 
@@ -8689,6 +9051,7 @@ html[data-look^='clean'] .btn-secondary:has(> .new-task-cloud-label) {
     animation: none;
   }
 
+  .app-tooltip,
   .dialog-overlay,
   .dialog-overlay > form,
   .dialog-overlay > .dialog-content,
@@ -8698,7 +9061,7 @@ html[data-look^='clean'] .btn-secondary:has(> .new-task-cloud-label) {
 
   .finish-followup-below > *,
   .app-notice,
-  .app-notice-check,
+  .app-notice > .app-notice-check,
   .task-appearing,
   .new-task-appearing,
   .task-item-appearing,

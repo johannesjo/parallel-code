@@ -5,6 +5,7 @@ import { TaskRowShell } from './Sidebar';
 import { store, setStore } from '../store/core';
 import { bringTaskToFront, isTaskBackgrounded } from '../store/background-tasks';
 import { invoke } from '../lib/ipc';
+import { IPC } from '../../electron/ipc/channels';
 import { removePrChecks, setPrChecks } from '../store/pr-checks-state';
 import type { Task } from '../store/types';
 
@@ -30,7 +31,9 @@ const onClick = vi.fn();
 const onListKeyDown = vi.fn();
 
 beforeEach(() => {
-  vi.mocked(invoke).mockResolvedValue(undefined);
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.GetNestedWork ? [] : undefined,
+  );
   onClick.mockClear();
   onListKeyDown.mockClear();
   bringTaskToFront('one');

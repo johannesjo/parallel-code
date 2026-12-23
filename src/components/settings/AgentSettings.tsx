@@ -57,6 +57,7 @@ export function AgentSettings() {
             />
             <SettingsCheckboxRow
               label="Share agent auth across Linux containers"
+              keywords="login"
               checked={store.shareDockerAgentAuth}
               onChange={setShareDockerAgentAuth}
               description="Keeps agent logins in a folder of yours on this computer, so you sign in once per agent instead of once per container."

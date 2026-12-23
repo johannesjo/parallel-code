@@ -1,9 +1,9 @@
 import { isTaskBackgrounded } from '../store/background-tasks';
 import { store, setStore } from '../store/core';
-import { boardShown, boardSidePanelOpen, towardBoard } from '../store/project-pages';
+import { boardShown, boardSidePanelOpen, sidebarShown, towardBoard } from '../store/project-pages';
 import { threadBeside } from '../store/project-thread-view';
 import {
-  focusBoardSidePanel,
+  focusDraftOrTask,
   focusSidebar,
   getTaskFocusedPanel,
   navigateColumn,
@@ -211,7 +211,7 @@ function stepSidePanel(direction: Direction): boolean {
 function navigateSidePanel(direction: Direction): void {
   if (moveWithinTask(direction) || stepSidePanel(direction)) return;
   if (direction === towardBoard()) focusBoardCard(store.activeTaskId);
-  else if (direction === 'left' && store.sidebarVisible) focusSidebar();
+  else if (direction === 'left' && sidebarShown()) focusSidebar();
 }
 
 /**
@@ -232,8 +232,8 @@ export function navigateBoard(direction: Direction): boolean {
   if (moveBoardFocus(direction)) return true;
   if (direction === 'up') focusBoardFilter();
   else if (boardSidePanelOpen() && direction === (store.boardSidePanelLeft ? 'left' : 'right')) {
-    focusBoardSidePanel();
-  } else if (direction === 'left' && store.sidebarVisible) focusSidebar();
+    focusDraftOrTask();
+  } else if (direction === 'left' && sidebarShown()) focusSidebar();
   return true;
 }
 

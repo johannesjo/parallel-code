@@ -103,6 +103,24 @@ export function GraphCanvas<N extends MapNode>(props: GraphProps<N>) {
     });
   });
   onCleanup(() => cardResize.disconnect());
+  // Tab moves through the page but also adds a note, so it adds one only from a
+  // note the user chose. From one that Tab itself landed on, it moves on;
+  // otherwise the keyboard could not get past the map.
+  let tabPress: KeyboardEvent | undefined;
+  let landedByTab: string | undefined;
+  const trackTab = (event: KeyboardEvent) => {
+    tabPress = event.key === 'Tab' ? event : undefined;
+    // The browser moves focus right after the key event, within the same task.
+    if (tabPress) setTimeout(() => (tabPress = undefined));
+  };
+  document.addEventListener('keydown', trackTab, true);
+  onCleanup(() => document.removeEventListener('keydown', trackTab, true));
+  const passesTab = (id: string, event: KeyboardEvent) => {
+    if (landedByTab !== id) return false;
+    if (event.key === 'Tab') return true;
+    if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) landedByTab = undefined;
+    return false;
+  };
   const records = createMemo(() => new Map(props.snapshot.records.map((r) => [r.id, r])));
   const visible = createMemo(() => visibleNodes(props.snapshot.records, props.collapsed));
   // Key by stable IDs: assessments change without remounting buttons or losing focus.
@@ -784,12 +802,14 @@ export function GraphCanvas<N extends MapNode>(props: GraphProps<N>) {
                           aria-expanded={props.nodeActions ? contextMenu()?.id === id : undefined}
                           tabIndex={props.onEdit && (props.selected || ids()[0]) !== id ? -1 : 0}
                           onClick={() => {
+                            landedByTab = undefined;
                             setHovered(undefined);
                             props.onSelect(id);
                           }}
                           onPointerEnter={(e) => showPreview(id, e.currentTarget)}
                           onPointerLeave={() => setHovered(undefined)}
                           onFocus={(e) => {
+                            landedByTab = tabPress && !tabPress.defaultPrevented ? id : undefined;
                             if (props.onEdit) props.onSelect(id);
                             showPreview(id, e.currentTarget);
                           }}
@@ -805,6 +825,7 @@ export function GraphCanvas<N extends MapNode>(props: GraphProps<N>) {
                               openContextMenu(id, bounds.left, bounds.bottom);
                               return;
                             }
+                            if (passesTab(id, e)) return;
                             props.onNodeKeyDown?.(id, e);
                             navigateNode(id, e);
                             zoomKey(e);

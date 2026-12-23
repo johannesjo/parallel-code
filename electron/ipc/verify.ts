@@ -5,6 +5,7 @@ import { existsSync } from 'fs';
 import { resolveUserShell } from '../user-shell.js';
 import { buildScriptInvocation } from './worktree-scripts.js';
 import { utf8Text } from './utf8-text.js';
+import { hasOwnChanges } from './git.js';
 import { exec } from './git-exec.js';
 import { stripAnsi } from '../shared/prompt-detect.js';
 import { HELD_RUN_MESSAGE, pendingVerificationRun } from '../shared/verification-run.js';
@@ -104,20 +105,17 @@ export function validateVerifyCommand(command: unknown): asserts command is stri
 }
 
 async function snapshotGitState(worktreePath: string): Promise<GitSnapshot> {
-  const git = (args: string[]): Promise<string | null> =>
-    exec('git', args, { cwd: worktreePath, maxBuffer: 8 * 1024 * 1024 }).then(
-      (result) => String(result.stdout).trim(),
-      () => null,
-    );
-  const [head, status] = await Promise.all([
-    git(['rev-parse', 'HEAD']),
-    git(['--no-optional-locks', 'status', '--porcelain']),
-  ]);
   // No HEAD means no checkout (gitIsolation 'none') or no git: the run still
   // happens, it just can't be pinned. A status failure on its own (index.lock
   // while the agent commits) keeps the pin and counts as dirty, not clean.
-  const headSha = head || null;
-  return { headSha, dirty: status === null ? headSha !== null : status.length > 0 };
+  const [headSha, dirty] = await Promise.all([
+    exec('git', ['rev-parse', 'HEAD'], { cwd: worktreePath }).then(
+      ({ stdout }) => stdout.trim() || null,
+      () => null,
+    ),
+    hasOwnChanges(worktreePath).catch(() => null),
+  ]);
+  return { headSha, dirty: dirty ?? headSha !== null };
 }
 
 function appendTail(tail: string, chunk: string): string {

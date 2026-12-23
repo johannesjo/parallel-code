@@ -115,7 +115,7 @@ export function CommitTreeView(props: CommitTreeViewProps) {
                 >
                   <span
                     style={{
-                      color: theme.accent,
+                      color: theme.accentLabel,
                       'font-weight': '600',
                       'font-family': "'JetBrains Mono', monospace",
                     }}

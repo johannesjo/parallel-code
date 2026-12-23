@@ -3,7 +3,8 @@ import { followPrefixedIds, markdownClasses, textOnlyStyle } from './sanitize';
 
 describe('textOnlyStyle', () => {
   it('keeps the colour spans code highlighting is made of', () => {
-    expect(textOnlyStyle('color:#F97583')).toBe('color:#F97583');
+    const style = 'color:var(--code-keyword, #ff959d)';
+    expect(textOnlyStyle(style)).toBe(style);
   });
 
   it('keeps text styling and drops everything that places or sizes markup', () => {

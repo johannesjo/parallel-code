@@ -175,7 +175,7 @@ function OverflowBadge(props: {
         'border-radius': 'var(--radius-sm)',
         background: theme.bgElevated,
         border: `1px solid ${theme.border}`,
-        color: theme.accent,
+        color: theme.accentLabel,
         'font-family': 'var(--font-ui)',
         'font-size': '11px',
         'font-weight': '600',

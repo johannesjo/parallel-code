@@ -10,9 +10,9 @@ import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { store } from './core';
 import { runsInDocker } from './docker-task';
-import { showNotification, NOTIFICATION_ERROR_MS } from './notification';
+import { showNotification, NOTIFICATION_ERROR_MS, type NotificationAction } from './notification';
 import { isLiveTask, noteCodeFingerprint, readTaskDiff } from './task-diff';
-import { openTaskReview } from './task-review';
+import { canFinish, openTaskReview } from './task-review';
 import type { Task } from './types';
 
 /** A finished capture, with when it ran and the diff it saw then. */
@@ -96,6 +96,13 @@ function watchTaskClosing(taskId: string): void {
   });
 }
 
+/** Opens the Finish dialog, which shows the screenshots. */
+const showAction = (taskId: string): NotificationAction => ({
+  label: 'Show',
+  run: () => openTaskReview(taskId),
+  available: () => canFinish(store.tasks[taskId]),
+});
+
 function finished(taskId: string, name: string, result: CapturedTaskScreens): void {
   // Before the status, which a watching Finish dialog reacts to at once.
   unseen.add(taskId);
@@ -105,7 +112,7 @@ function finished(taskId: string, name: string, result: CapturedTaskScreens): vo
     : `No screenshots of “${name}”: ${result.note ?? 'nothing was captured.'}`;
   showNotification(message, {
     durationMs: NOTIFICATION_ERROR_MS,
-    action: { label: 'Show', run: () => openTaskReview(taskId) },
+    action: showAction(taskId),
   });
 }
 
@@ -136,7 +143,7 @@ function asked(taskId: string, commands: ServeCommands): void {
   setScreens(taskId, { ...status, step: 'Waiting for you to start the app', commands });
   showNotification(`Screenshots of “${store.tasks[taskId]?.name}” wait for you to start the app.`, {
     durationMs: NOTIFICATION_ERROR_MS,
-    action: { label: 'Show', run: () => openTaskReview(taskId) },
+    action: showAction(taskId),
   });
 }
 

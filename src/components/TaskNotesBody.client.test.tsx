@@ -3,12 +3,14 @@ import { createStore } from 'solid-js/store';
 import { store } from '../store/store';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resizeWindow } from '../store/test-helpers';
 import type { Task } from '../store/types';
 import {
   createUnderstandingTour,
   type UnderstandingTourController,
 } from '../lib/create-understanding-tour';
-import { TaskNotesBody } from './TaskNotesBody';
+import { SUPPORT_PANE_MIN_HEIGHT } from '../lib/layout-sizes';
+import { notesMinHeight, TaskNotesBody } from './TaskNotesBody';
 import { tabTo } from './understanding/hint-test-helpers';
 
 const { setAskCodeProvider, setAskCodeModel, handoffBlocker } = vi.hoisted(() => ({
@@ -471,6 +473,18 @@ describe('TaskNotesBody notes', () => {
     setNotesTask('notes', '');
     expect(panel?.style.minHeight).toBe(height);
     expect(container.querySelector('textarea')).toBe(textarea);
+  });
+
+  it('gives up its tall floor in Focus in a window too low for it', () => {
+    store.focusMode = true;
+    try {
+      expect(notesMinHeight(plainTask)).toBe(240);
+      resizeWindow({ height: 859 });
+      expect(notesMinHeight(plainTask)).toBe(SUPPORT_PANE_MIN_HEIGHT);
+    } finally {
+      resizeWindow({ height: 900 });
+      store.focusMode = false;
+    }
   });
 
   it('drops the empty marker once the task has notes', () => {

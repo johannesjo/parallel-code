@@ -2,8 +2,9 @@ import './TaskSuggestionCards.css';
 import { Show } from 'solid-js';
 import { errMessage } from '../lib/log';
 import { store } from '../store/core';
-import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { showNotification } from '../store/notification';
 import type { Task } from '../store/types';
+import { uncover } from '../store/uncover';
 import {
   answerVisualizationOffer,
   offerReplaces,
@@ -29,12 +30,16 @@ export function VisualizationOfferCard(props: { task: Task }) {
       // A notice, not a line here: removing a line later would resize the terminal.
       showNotification(`Added “${name}” to Visualizations`, {
         tone: 'success',
-        action: { label: 'Open', run: () => toggleVisualizations(true) },
+        action: {
+          label: 'Open',
+          run: () => {
+            toggleVisualizations(true);
+            uncover('Visualizations');
+          },
+        },
       });
     } catch (error) {
-      showNotification(`Could not add “${name}”: ${errMessage(error)}`, {
-        durationMs: NOTIFICATION_ERROR_MS,
-      });
+      showNotification(`Could not add “${name}”: ${errMessage(error)}`, { tone: 'error' });
     }
   }
 

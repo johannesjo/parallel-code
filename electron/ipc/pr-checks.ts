@@ -132,6 +132,7 @@ export function startPrChecksWatcher(args: {
   babysit: boolean;
   branch: PrBranch | null;
 }): void {
+  resumeAfterLogin();
   if (disabled) return;
   if (!isPrUrl(args.prUrl)) return;
 
@@ -212,6 +213,7 @@ export function refreshPrChecksWatcher(taskId: string, pushed: boolean): void {
 /** A PR merged or reviewed in the browser is usually settled, so it would wait
  *  for the settled refresh; coming back to the app is when its new state matters. */
 function refreshOnFocus(): void {
+  resumeAfterLogin();
   if (disabled || tasks.size === 0) return;
   ensureInterval();
   const now = Date.now();
@@ -877,6 +879,14 @@ export function isGhAuthError(err: unknown): boolean {
   );
 }
 
+/** Polls again after "not logged in", where a login may have happened since: `gh auth login`
+ *  leads through the browser, and a new PR was made with gh. Another refusal pauses it again. */
+function resumeAfterLogin(): void {
+  if (disabledReason !== 'auth') return;
+  disabled = false;
+  disabledReason = null;
+}
+
 function handleGhError(err: unknown): void {
   if (disabled) return;
   const code = (err as NodeJS.ErrnoException)?.code;
@@ -890,7 +900,7 @@ function handleGhError(err: unknown): void {
   if (isGhAuthError(err)) {
     disabled = true;
     disabledReason = 'auth';
-    console.warn('[pr-checks] gh not authenticated — PR CI status disabled for this session');
+    console.warn('[pr-checks] gh not authenticated — PR CI status paused');
     clearTickInterval();
     return;
   }

@@ -1,7 +1,7 @@
 import { render } from 'solid-js/web';
 import { batch } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ChatView, type ChatProps } from './ChatView';
 import { appendComposerImages, composerMemoryFor } from './composer-memory';
 import type { SavedQueue } from './composer-state';
@@ -353,6 +353,25 @@ it('returns focus to the surviving composer after a streamed request disappears'
   await update({ state: { ...props.state, requests: [] } });
   await act(() => release());
   expect(document.activeElement).toBe(composer());
+});
+
+it('leaves the keyboard closed on a touch-only screen once a request is answered', async () => {
+  const touchOnly = '(hover: none) and (pointer: coarse)';
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === touchOnly }));
+  onTestFinished(() => void vi.unstubAllGlobals());
+  await update({
+    draft: '',
+    state: {
+      ...props.state,
+      status: 'working',
+      requests: [{ id: 'approval', kind: 'approval', text: 'Run tests?', since: 1 }],
+    },
+  });
+  button('Allow once').focus();
+  await act(() => button('Allow once').click());
+  await update({ state: { ...props.state, requests: [] } });
+  expect(respond).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(document.body);
 });
 
 it('lets the app hand the keyboard to a pending question', async () => {
@@ -1257,6 +1276,101 @@ it('opens failed activity and connects file actions to the existing review surfa
   expect(onOpenFile).toHaveBeenCalledWith('src/app.ts');
 });
 
+it('opens the file an approval names, and only files the host can open', async () => {
+  const onOpenFile = vi.fn();
+  await update({
+    onOpenFile,
+    canOpenFile: (path) => path.endsWith('.svg'),
+    state: {
+      ...props.state,
+      status: 'working',
+      items: [
+        {
+          id: 'read',
+          kind: 'tool',
+          text: '',
+          activity: {
+            type: 'tool',
+            label: 'Read',
+            files: ['src/app.ts', 'art/logo.svg'],
+            status: 'completed',
+          },
+        },
+      ],
+      requests: [
+        {
+          id: 1,
+          since: 1,
+          kind: 'approval',
+          text: 'Edit two files',
+          diffs: [
+            { path: 'src/dates.ts', diff: '+a', added: 1, removed: 0 },
+            { path: 'art/icon.svg', diff: '+b', added: 1, removed: 0 },
+          ],
+        },
+      ],
+    },
+  });
+  const names = Array.from(container.querySelectorAll('.chat-file-path, .chat-diff-path'));
+  expect(names.map((name) => [name.textContent, name.tagName])).toEqual([
+    ['src/app.ts', 'SPAN'],
+    ['art/logo.svg', 'BUTTON'],
+    ['src/dates.ts', 'SPAN'],
+    ['art/icon.svg', 'BUTTON'],
+  ]);
+  await act(() => button('art/icon.svg').click());
+  expect(onOpenFile.mock.calls).toEqual([['art/icon.svg']]);
+});
+
+it('lets a reader who may only watch read a request, not answer it', async () => {
+  const onEnableReplies = vi.fn();
+  await update({
+    onEnableReplies,
+    disabled: true,
+    state: {
+      ...props.state,
+      status: 'working',
+      modelsError: 'offline',
+      requests: [
+        {
+          id: 1,
+          since: 1,
+          kind: 'question',
+          text: 'Claude needs your input',
+          questions: [
+            {
+              id: 'cache',
+              question: 'Where should forecasts be cached?',
+              isSecret: false,
+              options: [
+                { label: 'IndexedDB', description: 'Survives restarts' },
+                { label: 'localStorage', description: '' },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const card = container.querySelector('.chat-request');
+  expect(card?.textContent).toContain('Where should forecasts be cached?');
+  expect(Array.from(card?.querySelectorAll('li') ?? [], (option) => option.textContent)).toEqual([
+    'IndexedDBSurvives restarts',
+    'localStorage',
+  ]);
+  expect(card?.querySelectorAll('input')).toHaveLength(0);
+  const buttons = card?.querySelectorAll('button') ?? [];
+  expect(Array.from(buttons, (each) => each.textContent)).toEqual(['Enable replies']);
+  // No key answers it, so there is no key to hint at and nothing to put the focus on.
+  expect(card?.querySelector('.chat-request-hint')).toBeNull();
+  expect(card?.contains(document.activeElement)).toBe(false);
+  await act(() => button('Enable replies').click());
+  expect(onEnableReplies).toHaveBeenCalledOnce();
+  expect(button('Stop response').disabled).toBe(true);
+  expect(button('Retry').disabled).toBe(true);
+  expect(respond).not.toHaveBeenCalled();
+});
+
 it('names no placeholder model before the session reports its own', async () => {
   await update({ state: { ...props.state, model: undefined, models: [] } });
   const select = container.querySelector<HTMLSelectElement>('[aria-label="Model"]');
@@ -1377,6 +1491,13 @@ it('does not submit while an IME composition is active', async () => {
   await update();
   await act(() => enter({ isComposing: true }));
   expect(send).not.toHaveBeenCalled();
+});
+
+it('does not submit for an Enter still held down from choosing something else', async () => {
+  await update();
+  await act(() => enter({ repeat: true }));
+  expect(send).not.toHaveBeenCalled();
+  expect(composer().value).toBe('Keep my draft');
 });
 
 it('allows file references to be removed and sends selected paths as visible context', async () => {

@@ -4,6 +4,7 @@ import {
   createEffect,
   createSignal,
   lazy,
+  on,
   onCleanup,
   onMount,
   type JSX,
@@ -24,7 +25,8 @@ import {
 } from '../store/store';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
-import { canvasTabKey, tabFromKey } from '../lib/canvas-tabs';
+import { canvasTabKey, isTaskCanvasVisible, tabFromKey } from '../lib/canvas-tabs';
+import { topDialog, useViewWanted } from '../lib/dialog-stack';
 import { isTourFilePath } from '../lib/tour-file';
 import { useFocusRegistration } from '../lib/focus-registration';
 import { openFileInEditor } from '../lib/shell';
@@ -88,10 +90,33 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
   const [confirmClose, setConfirmClose] = createSignal<string | null | false>(false);
   const [fullscreen, setFullscreen] = createSignal(false);
   // Fullscreen is a fixed, viewport-filling overlay, and this panel stays mounted per task.
-  // Left set, a background task's canvas would cover the task the user switched to, and its
-  // Escape handler is scoped to panelRef, so it no longer fires once focus has moved away.
+  // Left set, it would cover what the user goes to: another task or view, or a panel that
+  // takes the keyboard.
+  const leaveFullscreen = () => setFullscreen(false);
+  createEffect(on(() => props.isActive, leaveFullscreen, { defer: true }));
+  useViewWanted(fullscreen, leaveFullscreen);
+  createEffect(
+    on(
+      () => isPanelFocused(props.task.id, 'canvas'),
+      (focused) => {
+        if (!focused) leaveFullscreen();
+      },
+      { defer: true },
+    ),
+  );
+  // The panel's own handler hears Escape only while it has the keyboard, which a click on
+  // the title bar takes away.
   createEffect(() => {
-    if (!props.isActive) setFullscreen(false);
+    if (!fullscreen()) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || topDialog()) return;
+      // Handled: the same press does not also leave focus mode or close the board's panel.
+      e.preventDefault();
+      leaveFullscreen();
+      panelRef?.focus();
+    };
+    document.addEventListener('keydown', onKey);
+    onCleanup(() => document.removeEventListener('keydown', onKey));
   });
 
   /** Enters fullscreen from a control that unmounts itself in the act.
@@ -130,6 +155,12 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
     active();
     setPickerOpen(tabs().length === 0 && !!props.task.canvasOpen);
   });
+
+  function closePicker(): void {
+    setPickerOpen(false);
+    // Its field is gone, and the keyboard with it.
+    if (document.activeElement === document.body) panelRef?.focus();
+  }
 
   const setDirty = (key: string, dirty: boolean) =>
     setDirtyTabs((d) => (d[key] === dirty ? d : { ...d, [key]: dirty }));
@@ -233,7 +264,7 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
   function openDefaultEditor(path: string): void {
     setContextMenu(null);
     void openFileInEditor(props.task.worktreePath, path).catch((error) =>
-      showNotification(`Could not open ${path}: ${errMessage(error)}`),
+      showNotification(`Could not open ${path}: ${errMessage(error)}`, { tone: 'error' }),
     );
   }
 
@@ -256,17 +287,21 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
       data-testid="task-canvas"
       data-fullscreen={fullscreen() ? 'true' : 'false'}
       data-panel-focused={isPanelFocused(props.task.id, 'canvas') ? 'true' : 'false'}
-      onClick={() => setTaskFocusedPanel(props.task.id, 'canvas')}
+      onClick={() => {
+        // The click may have closed the last tab, and the canvas with it.
+        if (isTaskCanvasVisible(props.task)) setTaskFocusedPanel(props.task.id, 'canvas');
+      }}
       on:focusin={() => setTaskFocusedPanel(props.task.id, 'canvas')}
       on:keydown={handleEditorFocusKey}
       onContextMenu={openDocumentContextMenu}
       style={{
-        height: fullscreen() ? '100vh' : '100%',
-        width: fullscreen() ? '100vw' : undefined,
+        height: fullscreen() ? undefined : '100%',
         display: 'flex',
         'flex-direction': 'column',
         position: fullscreen() ? 'fixed' : 'relative',
         inset: fullscreen() ? '0' : undefined,
+        // Below the app's own title bar, as a full-window dialog is.
+        top: fullscreen() ? 'var(--full-window-top, 0px)' : undefined,
         'z-index': fullscreen() ? '1400' : undefined,
         'border-left': `1px solid ${theme.border}`,
         background: theme.taskPanelBg,
@@ -303,10 +338,10 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
             worktreePath={props.task.worktreePath}
             current={markdownTabs().map((t) => t.path)}
             onPick={(file) => {
-              setPickerOpen(false);
+              closePicker();
               openCanvasDocument(props.task.id, file);
             }}
-            onClose={() => setPickerOpen(false)}
+            onClose={closePicker}
           />
         </Show>
       </div>

@@ -24,7 +24,7 @@ function failPendingInputs(): void {
     clearTimeout(pending.timer);
     pending.reject(
       new Error(
-        'Connection interrupted. Your message may have reached the terminal. Check the output before retrying.',
+        'Connection interrupted. What you sent may have reached your computer. Check the task before retrying.',
       ),
     );
   }
@@ -48,10 +48,13 @@ function clearConnectionTimer(): void {
   if (connectionTimer) clearTimeout(connectionTimer);
   connectionTimer = null;
 }
-// Which credential the open socket authenticated with. The paired token
-// (minted by entering the desktop PIN) is preferred because it is the one
-// that may type into terminals; the QR-code token only watches.
-let authTokenKind: 'paired' | 'mobile' = 'mobile';
+// Which credential the last connection used. The paired token (minted by
+// entering the desktop PIN) is preferred because it is the one that may type
+// into terminals; the QR-code token only watches.
+const [authTokenKind, setAuthTokenKind] = createSignal<'paired' | 'mobile'>();
+/** This phone may only watch until it is paired. Unlike `canControl`, it says the same
+ *  while the connection is down. */
+const viewOnly = () => authTokenKind() === 'mobile';
 
 /** Pick the credential for the next socket: paired if this phone has one. */
 function selectAuthToken(): { token: string; kind: 'paired' | 'mobile' } | null {
@@ -61,7 +64,7 @@ function selectAuthToken(): { token: string; kind: 'paired' | 'mobile' } | null 
   return mobile ? { token: mobile, kind: 'mobile' } : null;
 }
 
-export { agents, status, needsConnection, canControl };
+export { agents, status, needsConnection, canControl, viewOnly };
 
 export function connect(): void {
   // Allow reconnect when existing socket is closing (not just null)
@@ -75,7 +78,7 @@ export function connect(): void {
 
   const auth = selectAuthToken();
   if (!auth) return;
-  authTokenKind = auth.kind;
+  setAuthTokenKind(auth.kind);
 
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const url = `${protocol}//${window.location.host}/ws`;
@@ -117,7 +120,7 @@ export function connect(): void {
       case 'agents':
         clearConnectionTimer();
         setStatus('connected');
-        setCanControl(authTokenKind === 'paired');
+        setCanControl(authTokenKind() === 'paired');
         setAgentState('list', reconcile(msg.list, { key: 'agentId' }));
         break;
 
@@ -127,7 +130,7 @@ export function connect(): void {
         clearTimeout(pending.timer);
         pendingInputs.delete(msg.requestId);
         if (msg.ok) pending.resolve();
-        else pending.reject(new Error(msg.error ?? 'Could not send. Your draft has been kept.'));
+        else pending.reject(new Error(msg.error ?? 'Could not send.'));
         break;
       }
 
@@ -173,7 +176,7 @@ export function connect(): void {
     // typing rights until it pairs again; a stale QR-code token means
     // reconnecting from scratch.
     if (code === 4001) {
-      if (authTokenKind === 'paired') {
+      if (authTokenKind() === 'paired') {
         clearPairedToken();
         if (reconnectTimer) clearTimeout(reconnectTimer);
         reconnectTimer = setTimeout(connect, 0);
@@ -242,13 +245,17 @@ export function sendInput(
 ): Promise<void> {
   if (data.length > 4096)
     return Promise.reject(new Error('This message is too long. Shorten it and try again.'));
-  return request({
-    type: 'input',
-    agentId,
-    data,
+  return request(
+    {
+      type: 'input',
+      agentId,
+      data,
+      submit,
+      ...(prefixKey ? { prefixKey } : {}),
+    },
+    // Without `submit` it is a key press, which has no draft.
     submit,
-    ...(prefixKey ? { prefixKey } : {}),
-  });
+  );
 }
 
 /** Run a conversation action on a desktop chat; needs a paired phone. */
@@ -257,23 +264,27 @@ export function sendChatAction(
   action: RemoteChatAction,
   params: Record<string, unknown> = {},
 ): Promise<void> {
-  return request({ type: 'chat-action', agentId, action, params });
+  return request({ type: 'chat-action', agentId, action, params }, action === 'send');
 }
 
-/** Send a message the server confirms with an input-result for its requestId. */
-function request(msg: Record<string, unknown>): Promise<void> {
+/**
+ * Send a message the server confirms with an input-result for its requestId.
+ * `hasDraft`: it carries what the user wrote, which its text box keeps on failure.
+ */
+function request(msg: Record<string, unknown>, hasDraft: boolean): Promise<void> {
+  const failure = (reason: string) =>
+    new Error(hasDraft ? `${reason} Your draft has been kept.` : reason);
+  if (viewOnly()) {
+    return Promise.reject(failure('This phone can only watch. Enable replies first.'));
+  }
   if (!canControl() || ws?.readyState !== WebSocket.OPEN) {
-    return Promise.reject(new Error('Reconnect before sending. Your draft has been kept.'));
+    return Promise.reject(failure('Not connected to your computer. Reconnect and try again.'));
   }
   const requestId = String(++nextInputId);
   return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingInputs.delete(requestId);
-      reject(
-        new Error(
-          'Delivery could not be confirmed. Check the output before retrying; your draft has been kept.',
-        ),
-      );
+      reject(failure('Delivery could not be confirmed. Check the task before retrying.'));
     }, 10000);
     pendingInputs.set(requestId, { resolve, reject, timer });
     try {
@@ -281,7 +292,7 @@ function request(msg: Record<string, unknown>): Promise<void> {
     } catch {
       clearTimeout(timer);
       pendingInputs.delete(requestId);
-      reject(new Error('Could not send. Your draft has been kept.'));
+      reject(failure('Could not send.'));
     }
   });
 }

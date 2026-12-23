@@ -45,6 +45,7 @@ import {
   sendPrompt,
   updateTaskNotes,
 } from './tasks';
+import { readCloseLosses } from './task-close-losses';
 import { armSpCompletion } from './superProductivity';
 import { cloudHandoffForMobile, startCloudHandoffFromMobile } from './claude-cloud';
 import { getVerifyCommand } from './verification';
@@ -78,6 +79,7 @@ import type {
 import type {
   RemoteAgentChoice,
   RemoteCloseResult,
+  RemoteMergeResult,
   RemoteTaskDiff,
 } from '../../electron/remote/protocol';
 
@@ -370,27 +372,10 @@ function handleGetNotes(req: GetNotesRequest): void {
   reply(req.reqId, true, { notes: store.tasks[req.taskId].notes ?? '' });
 }
 
-/** What closing would lose, worded like the desktop Close task dialog. */
+/** What the desktop Close task dialog warns about. */
 async function closeTaskWarnings(task: Task): Promise<string[]> {
-  const warnings: string[] = [];
   const coordinatorWarning = getCoordinatorCloseWarning(task.id);
-  if (coordinatorWarning) warnings.push(coordinatorWarning);
-  if (task.gitIsolation === 'worktree' && !task.externalWorktree) {
-    // The same check as the desktop dialog: untracked files a repo hides from `git status`
-    // and merge commits outside the diff base are lost too.
-    const status = await invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
-      worktreePath: task.worktreePath,
-      baseBranch: task.baseBranch,
-      forTaskClose: true,
-    });
-    if (status.has_uncommitted_changes)
-      warnings.push('There are uncommitted changes that will be permanently lost.');
-    if (status.has_commits_ahead ?? status.has_committed_changes)
-      warnings.push(
-        `This branch has commits outside the history of ${status.base_branch ?? 'its base branch'}.`,
-      );
-  }
-  return warnings;
+  return [...(coordinatorWarning ? [coordinatorWarning] : []), ...(await readCloseLosses(task))];
 }
 
 async function handleCloseTask(req: CloseTaskRequest): Promise<void> {
@@ -588,7 +573,7 @@ async function handleMergeTask(req: MergeTaskRequest): Promise<void> {
   // Read before merging: cleanup removes the task from the store.
   const { projectId, branchName } = store.tasks[req.taskId];
   try {
-    await mergeTask(req.taskId, {
+    const kept = await mergeTask(req.taskId, {
       squash: req.squash === true,
       // Cleanup is opt-in and defaults off: a phone tap should not delete a
       // worktree and branch the way the desktop checkbox explicitly allows.
@@ -597,7 +582,7 @@ async function handleMergeTask(req: MergeTaskRequest): Promise<void> {
       allowDirtyTarget: req.setAside === true,
     });
     void advanceKanbanCard(projectId, branchName, 'done');
-    reply(req.reqId, true, { ok: true });
+    reply(req.reqId, true, { kept } satisfies RemoteMergeResult);
   } catch (err) {
     reply(req.reqId, false, undefined, errMessage(err));
   }

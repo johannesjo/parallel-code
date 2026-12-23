@@ -5,9 +5,6 @@ import { errMessage } from '../lib/log';
 import { createRateLimit } from '../viz/action-gate';
 import { readPageHover, readPageSelection, type PageSelection } from './page-selection';
 
-/** Electron wraps every IPC rejection in this; the reason after it is what users need. */
-const REMOTE_ERROR_PREFIX = /^Error invoking remote method '[^']+': (?:Error: )?/;
-
 /**
  * Far above what the page's bridge sends (a selection report per 150ms and a hover
  * report per 50ms at most), and far below what stalls the app if a hostile page floods it.
@@ -56,7 +53,7 @@ export function SandboxedPage(props: SandboxedPageProps) {
       (pageUrl) => current && setLoaded({ status: 'ready', url: pageUrl }),
       (err: unknown) => {
         if (!current) return;
-        setLoaded({ status: 'error', message: errMessage(err).replace(REMOTE_ERROR_PREFIX, '') });
+        setLoaded({ status: 'error', message: errMessage(err) });
       },
     );
     const withinBudget = createRateLimit(MESSAGES_PER_SECOND, 1000);

@@ -29,12 +29,14 @@ const mocks = vi.hoisted(() => ({
   tail: vi.fn(() => '\u001b[32mChecked 4 issues.\u001b[0m\nNothing new.\n'),
   arm: vi.fn(),
   notify: vi.fn(),
+  nestedWork: vi.fn(),
 }));
 vi.mock('./notification', () => ({
   showNotification: mocks.notify,
   NOTIFICATION_ERROR_MS: 10_000,
 }));
 vi.mock('../lib/ipc', () => ({ invoke: mocks.invoke, Channel: vi.fn() }));
+vi.mock('../lib/uncommitted-files', () => ({ readNestedWork: mocks.nestedWork }));
 vi.mock('./tasks', () => ({ createTask: mocks.createTask, closeTask: mocks.closeTask }));
 vi.mock('./persistence', () => ({ saveState: mocks.saveState }));
 vi.mock('./agents', () => ({ agentsLoaded: mocks.agentsLoaded }));
@@ -121,12 +123,15 @@ beforeEach(() => {
   mocks.agentsLoaded.mockReturnValue(true);
   mocks.attention.mockReturnValue('idle');
   mocks.createTask.mockResolvedValue('new-task');
-  mocks.invoke.mockResolvedValue({
+  // Each run's worktree is named after its branch.
+  mocks.invoke.mockImplementation(async (_, { worktreePath }) => ({
     has_commits_ahead: false,
     has_committed_changes: false,
     has_uncommitted_changes: false,
     head_sha: 'abc1234',
-  });
+    current_branch: `task/${worktreePath.split('/').pop()}`,
+  }));
+  mocks.nestedWork.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -188,12 +193,15 @@ describe('runDueSchedules', () => {
     const [message, opts] = mocks.notify.mock.calls[0];
     expect(message).toMatch(/^“Nightly check” missed its run at /);
     expect(opts.action.label).toBe('Run now');
+    expect(opts.action.available()).toBe(true);
     // The next tick finds the same missed run and says nothing more.
     await runDueSchedules(at(9, 31));
     expect(mocks.notify).toHaveBeenCalledOnce();
     opts.action.run();
     await vi.waitFor(() => expect(mocks.createTask).toHaveBeenCalledOnce());
     expect(current()?.missedAt).toBeUndefined();
+    // Caught up, so the list of recent messages offers no second run.
+    expect(opts.action.available()).toBe(false);
   });
 
   it('names the day of a run missed on an earlier day', async () => {
@@ -386,6 +394,12 @@ describe('closeQuietRuns', () => {
       {},
       { has_commits_ahead: false, has_uncommitted_changes: false, head_sha: null },
     ],
+    // Its branch, which goes with the task, may have commits of its own.
+    [
+      'another branch checked out',
+      {},
+      { has_commits_ahead: false, has_uncommitted_changes: false, current_branch: null },
+    ],
     ['an unsent prompt', { promptDraft: 'Look at the failing test' }, undefined],
     ['typing in its terminal', { terminalInputPending: true }, undefined],
     [
@@ -423,8 +437,21 @@ describe('closeQuietRuns', () => {
   ] as const)('keeps a run with %s', async (label, fields, status) => {
     const id = `kept-${label.replace(/\W+/g, '-')}`;
     if (status)
-      mocks.invoke.mockResolvedValue({ has_committed_changes: false, head_sha: 'abc', ...status });
+      mocks.invoke.mockResolvedValue({
+        has_committed_changes: false,
+        head_sha: 'abc',
+        current_branch: `task/${id}`,
+        ...status,
+      });
     setup([schedule()], { [id]: runTask(id, fields as Partial<Task>) });
+    await closeQuietRuns();
+    await closeQuietRuns();
+    expect(mocks.closeTask).not.toHaveBeenCalled();
+  });
+
+  it('keeps a run with work in a repository inside its worktree', async () => {
+    mocks.nestedWork.mockResolvedValue(['The repository web in this worktree has 1 commit.']);
+    setup([schedule()], { nested: runTask('nested') });
     await closeQuietRuns();
     await closeQuietRuns();
     expect(mocks.closeTask).not.toHaveBeenCalled();

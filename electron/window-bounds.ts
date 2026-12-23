@@ -21,6 +21,9 @@ export interface InitialWindowBounds {
 }
 
 const DEFAULT_SIZE = { width: 1400, height: 900 };
+/** The smallest the window gets. Narrow enough to tile it to half of a 1280 px
+ *  wide screen beside a dock: a desktop refuses that for a larger minimum. */
+export const MIN_WINDOW_SIZE = { width: 600, height: 480 };
 // Matches the renderer's MIN_WINDOW_DIMENSION in src/App.tsx.
 const MIN_DIMENSION = 100;
 // How much of the window must overlap a display for it to count as reachable:
@@ -66,7 +69,10 @@ export function initialWindowBounds(
 ): InitialWindowBounds {
   const saved = parseSaved(rawState);
   if (!saved) return { bounds: { ...DEFAULT_SIZE }, maximized: false };
-  const { x, y, width, height, maximized } = saved;
-  const onScreen = workAreas.some((area) => overlapsEnough(saved, area));
+  const { x, y, maximized } = saved;
+  // Saved before the window had a minimum size.
+  const width = Math.max(saved.width, MIN_WINDOW_SIZE.width);
+  const height = Math.max(saved.height, MIN_WINDOW_SIZE.height);
+  const onScreen = workAreas.some((area) => overlapsEnough({ x, y, width, height }, area));
   return { bounds: onScreen ? { x, y, width, height } : { width, height }, maximized };
 }

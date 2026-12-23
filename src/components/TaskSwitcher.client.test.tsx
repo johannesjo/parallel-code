@@ -40,6 +40,12 @@ const actions = [
   { id: 'toggleSidebar', name: 'Toggle sidebar', detail: '', shortcut: 'Ctrl + B' },
   { id: 'zoomIn', name: 'Zoom in', detail: '', shortcut: '' },
 ];
+const more = ['Theme: Noir', 'Settings: Cards'].map((name) => ({
+  id: name,
+  name,
+  detail: '',
+  run: () => void ran.push(name),
+}));
 const names = () => options().map((o) => o.querySelector('.task-switcher-name')?.textContent);
 
 const input = () => document.querySelector<HTMLInputElement>('.task-switcher-input');
@@ -90,6 +96,7 @@ function mount(): void {
           ran.push(id);
           focusedOnRun = document.activeElement;
         }}
+        moreActions={() => more}
       />
     ),
     host,
@@ -215,6 +222,35 @@ it('lists the last-run actions first, also after a restart', async () => {
   mount();
   type('>');
   expect(names()).toEqual(['Zoom in', 'Finish task', 'Toggle sidebar']);
+});
+
+it('finds the further actions once something is typed, and runs them', async () => {
+  type('>');
+  expect(names()).toEqual(['Finish task', 'Toggle sidebar', 'Zoom in']);
+  type('noir');
+  expect(names()).toEqual(['Theme: Noir']);
+  press('Enter');
+  expect(open()).toBe(false);
+  await nextFrame();
+  expect(ran).toEqual(['Theme: Noir']);
+});
+
+it('lists a further action without typing once it was run, and forgets one that is gone', async () => {
+  localStorage.setItem(
+    'task-switcher:recent-actions',
+    JSON.stringify(['Theme: Deleted', 'zoomIn']),
+  );
+  dispose();
+  document.body.replaceChildren();
+  mount();
+  type('cards');
+  press('Enter');
+  await nextFrame();
+  dispose();
+  document.body.replaceChildren();
+  mount();
+  type('>');
+  expect(names()).toEqual(['Settings: Cards', 'Zoom in', 'Finish task', 'Toggle sidebar']);
 });
 
 it('runs an action once focus is back where the switcher was opened from', async () => {

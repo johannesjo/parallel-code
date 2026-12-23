@@ -29,6 +29,7 @@ import { startPreviousTaskTracker } from '../store/previous-task';
 import { retryCloseTask } from '../store/tasks';
 import { setTaskProjectFilter } from '../store/navigation';
 import type { AttentionEntry } from '../store/sidebar-attention';
+import { resizeWindow } from '../store/test-helpers';
 import type { Agent, Task } from '../store/types';
 import { BoardSidePanelClose } from './BoardSidePanel';
 import { FocusModeTaskIndicators } from './FocusModeTaskIndicators';
@@ -888,6 +889,18 @@ describe('keyboard', () => {
       expect(panel).toHaveBeenCalled();
       unregisterFocusFn('idle:ai-terminal', panel);
     });
+  });
+
+  it('stays on its first lane while a narrow window hides the sidebar', () => {
+    resizeWindow({ width: 1000 });
+    try {
+      card('review')?.focus();
+      expect(navigateBoard('left')).toBe(true);
+      expect(store.sidebarFocused).toBe(false);
+      expect(focusedId()).toBe('review');
+    } finally {
+      resizeWindow({ width: 1400 });
+    }
   });
 
   it("moves through the side panel task's panes, then on to the cards past their edge", () => {
