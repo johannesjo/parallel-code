@@ -335,12 +335,16 @@ export function RequestCard(
       }}
       // A button clicks on Space's keyup, so that is swallowed as well.
       onKeyUp={ignoreStraySpace}
-      onPointerDown={() => {
+      // Opening the file or unfolding the diff keeps the keyboard where it was, so Enter
+      // still answers. A Space is then meant for what was clicked, never for the choice.
+      onPointerDown={(event) => {
+        if (event.target.closest('.chat-diff button')) {
+          if (card) placedFocus.add(card);
+          return;
+        }
         userFocus();
         navigate();
       }}
-      // Opening the file or unfolding the diff keeps the keyboard where it was, so Enter
-      // still answers.
       onMouseDown={(event) => {
         if (event.target.closest('.chat-diff button')) event.preventDefault();
       }}

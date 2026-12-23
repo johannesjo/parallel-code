@@ -277,6 +277,26 @@ describe('approval card keyboard handling', () => {
     expect(space('keydown')).toBe(false);
   });
 
+  it('answers nothing with a Space after a click in the diff', async () => {
+    files = { onOpenFile: vi.fn(), canOpenFile: () => true };
+    const clickFileName = () => {
+      const name = container.querySelector('.chat-diff-path');
+      name?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      name?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    };
+    await show(edit());
+    expect(focused()).toBe('Allow once');
+    // The click leaves the keyboard on the choice; Space is for what was clicked, or to scroll.
+    clickFileName();
+    expect(space('keydown')).toBe(true);
+    expect(space('keyup')).toBe(true);
+    // So it is when the user had moved the keyboard to the choice before.
+    tabTo(button('Allow once'));
+    expect(space('keydown')).toBe(false);
+    clickFileName();
+    expect(space('keydown')).toBe(true);
+  });
+
   it('ignores a stray Space on a choice a closing dialog hands focus back to', async () => {
     // A dialog that hands focus back once it closes, as the app's dialogs do.
     const [open, setOpen] = createSignal(false);
