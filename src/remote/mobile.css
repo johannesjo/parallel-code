@@ -259,6 +259,7 @@ select:focus-visible {
   padding: 12px;
   font-size: 14px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .mobile-success {
   color: var(--success);

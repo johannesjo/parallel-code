@@ -73,7 +73,7 @@ describe('nested repositories', () => {
   it('finds untracked nested repos with their branch', async () => {
     const { parent } = workspace();
     expect(await findNestedRepos(parent)).toEqual([
-      { name: 'api', branch: 'feature/login' },
+      { name: 'api', branch: 'feature/login', linked: true },
       { name: 'web', branch: 'main' },
     ]);
   });
@@ -101,7 +101,9 @@ describe('nested repositories', () => {
     git(parent, 'add', 'sibling');
     git(parent, 'commit', '-m', 'link sibling');
 
-    expect(await findNestedRepos(parent)).toEqual([{ name: 'sibling', branch: 'main' }]);
+    expect(await findNestedRepos(parent)).toEqual([
+      { name: 'sibling', branch: 'main', linked: true },
+    ]);
     expect((await getChangedFilesWithNested(parent)).map((file) => file.path)).toEqual([
       'sibling/app.ts',
     ]);

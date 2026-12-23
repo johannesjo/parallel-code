@@ -268,6 +268,8 @@ export interface NestedRepo {
   name: string;
   /** Checked-out branch, or `HEAD` when detached. */
   branch: string;
+  /** Behind a symlink: it lives elsewhere and outlasts the worktree. */
+  linked?: boolean;
 }
 
 export interface FileDiffResult {

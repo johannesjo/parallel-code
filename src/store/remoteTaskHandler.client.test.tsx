@@ -1123,6 +1123,29 @@ it('refuses to close a task with unsaved work unless forced', async () => {
   expect(store.tasks.task.closingStatus).toBeUndefined();
 });
 
+it('names what closing would lose, as the desktop dialog does', async () => {
+  const answers: Record<string, unknown> = {
+    [IPC.GetWorktreeStatus]: {
+      base_branch: 'main',
+      has_uncommitted_changes: true,
+      has_commits_ahead: true,
+    },
+    [IPC.GetUncommittedChangedFiles]: [{ path: 'src/a.ts', status: 'M' }],
+    [IPC.GetNestedRepos]: [],
+    [IPC.GetBranchCommits]: [{ hash: 'a1' }, { hash: 'b2' }],
+  };
+  vi.mocked(invoke).mockImplementation(async (channel: string) => answers[channel]);
+
+  expect(await closeRequest(false)).toMatchObject({
+    data: {
+      warnings: [
+        '1 uncommitted changed file (src/a.ts) will be permanently lost.',
+        'This branch has 2 commits that are not in main.',
+      ],
+    },
+  });
+});
+
 it('closes a clean task without forcing', async () => {
   vi.mocked(invoke).mockImplementation(async (channel: string) =>
     channel === IPC.GetWorktreeStatus

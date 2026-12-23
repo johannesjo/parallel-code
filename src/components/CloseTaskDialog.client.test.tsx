@@ -1,5 +1,5 @@
 import { render } from 'solid-js/web';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { setStore } from '../store/core';
@@ -113,6 +113,43 @@ it('warns about a merge commit even when the change list is empty', async () => 
     baseBranch: 'feature',
     forTaskClose: true,
   });
+});
+
+it('names what would be lost before it lets you delete it', async () => {
+  const answers: Record<string, unknown> = {
+    [IPC.GetWorktreeStatus]: {
+      base_branch: 'main',
+      has_uncommitted_changes: true,
+      has_commits_ahead: true,
+    },
+    [IPC.GetUncommittedChangedFiles]: [
+      { path: 'src/a.ts', status: 'M' },
+      { path: 'src/b.ts', status: '?' },
+    ],
+    [IPC.GetNestedRepos]: [],
+    [IPC.GetBranchCommits]: [{ hash: 'a1' }, { hash: 'b2' }],
+  };
+  vi.mocked(invoke).mockImplementation(async (channel: string) => answers[channel]);
+  onTestFinished(() => void vi.mocked(invoke).mockImplementation(async () => ({})));
+  openDialog({ ...task, gitIsolation: 'worktree' });
+  expect(button('Close and delete')?.disabled).toBe(true);
+  await vi.waitFor(() => expect(button('Close and delete')?.disabled).toBe(false));
+  expect(document.body.textContent).toContain(
+    'Warning: 2 uncommitted changed files (src/a.ts, src/b.ts), 1 of them new, will be permanently lost.',
+  );
+  expect(document.body.textContent).toContain(
+    'Warning: This branch has 2 commits that are not in main.',
+  );
+});
+
+it.each<Partial<Task>>([
+  { gitIsolation: 'direct' },
+  { gitIsolation: 'none' },
+  { gitIsolation: 'worktree', externalWorktree: true },
+])('does not speak of deleting where nothing is deleted: %j', (kind) => {
+  openDialog({ ...task, ...kind });
+  expect(button('Close')?.disabled).toBe(false);
+  expect(button('Close and delete')).toBeUndefined();
 });
 
 it('offers no retro when the task has no running agent', () => {
