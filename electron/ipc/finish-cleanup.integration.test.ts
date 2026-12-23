@@ -180,6 +180,19 @@ it.each([
   expect(fs.existsSync(teardown)).toBe(false);
 });
 
+it('does not take a tag for the base when the commit of a squash fails', async () => {
+  write(worktree, 'more.js', 'let b;\n');
+  git(worktree, 'add', '-A');
+  git(worktree, 'commit', '-qm', 'More work');
+  // Git means the tag by that name, which has all of the task.
+  git(root, 'update-ref', 'refs/tags/main', BRANCH);
+  git(root, 'config', 'commit.gpgSign', 'true');
+  git(root, 'config', 'gpg.format', 'openpgp');
+  git(root, 'config', 'gpg.program', path.join(root, 'no-such-program'));
+  await expect(finish({ squash: true })).rejects.toThrow('Commit failed');
+  expect(fs.existsSync(path.join(worktree, 'more.js'))).toBe(true);
+});
+
 it('is done with a squashed task once what kept it is gone', async () => {
   write(worktree, 'more.js', 'let b;\n');
   git(worktree, 'add', '-A');

@@ -668,10 +668,10 @@ async function mergeError(
   return mergeFailure(operation, conflicts, e, sources);
 }
 
-/** Whether the base has every change of `commit`, as after an earlier merge of the same task. */
-async function baseHasAllOf({ root, base }: UnfinishedMerge, commit: string): Promise<boolean> {
-  const { stdout } = await exec('git', ['rev-parse', `${base}^{tree}`], { cwd: root });
-  const merged = await mergeTrees(root, base, commit);
+/** Whether what `root` has checked out has every change of `commit`, as after an earlier merge. */
+async function hasAllOf(root: string, commit: string): Promise<boolean> {
+  const { stdout } = await exec('git', ['rev-parse', 'HEAD^{tree}'], { cwd: root });
+  const merged = await mergeTrees(root, 'HEAD', commit);
   return merged.kind === 'clean' && merged.tree === stdout.trim();
 }
 
@@ -699,7 +699,7 @@ async function landSquashed(landing: Landing, message: string | null): Promise<L
     const { landed } = await settle(merge, notes, e);
     const stopped = stoppedLate(e);
     // Git makes no commit without a change.
-    if (!landed && (stopped || !(await baseHasAllOf(merge, mergedHead))))
+    if (!landed && (stopped || !(await hasAllOf(root, mergedHead))))
       throw mergeFailure('Commit', [], e);
     return { mergedHead, stopped };
   }
