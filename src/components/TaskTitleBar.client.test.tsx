@@ -342,6 +342,19 @@ it('exposes canvas and focus as named toggles', () => {
   expect(button('Exit focus mode')?.getAttribute('aria-pressed')).toBe('true');
 });
 
+it('returns to the board when the focus button is pressed again', () => {
+  setStore({ activeTaskId: 'one', boardView: true, boardPeek: true });
+  button('Focus on this task')?.click();
+  expect(store.focusMode).toBe(true);
+  expect(store.boardView).toBe(false);
+
+  button('Exit focus mode')?.click();
+  expect(store.focusMode).toBe(false);
+  expect(store.boardView).toBe(true);
+  expect(store.boardPeek).toBe(true);
+  setStore({ activeTaskId: null, boardView: false, boardPeek: false });
+});
+
 it('keeps plain actions free of toggle state', () => {
   for (const name of ['Later', 'Close task']) {
     const b = button(name);

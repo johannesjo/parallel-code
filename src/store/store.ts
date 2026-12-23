@@ -168,6 +168,7 @@ export {
   workspaceView,
   setWorkspaceView,
   switchWorkspaceView,
+  switchOutOfFocus,
   workspaceViewTransitionTypes,
   toggleBoardView,
   setTaskSplitMode,

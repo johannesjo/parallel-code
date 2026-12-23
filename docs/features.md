@@ -98,7 +98,7 @@ The bundled image still ships the `agy` binary, and `~/.gemini/antigravity-cli` 
 | `Ctrl+Shift+J`         | Switch task or run action (Linux)  |
 | `Cmd+K`                | Switch task or run action (macOS)  |
 | `Ctrl+B`               | Show or hide the sidebar           |
-| `Ctrl+Shift+F`         | Switch between one task and tiles  |
+| `Ctrl+Shift+F`         | Enter or leave focus mode          |
 | `Ctrl+Shift+G`         | Show or hide the board             |
 | `Ctrl+Shift+E`         | Show or hide GitHub issues         |
 | `Ctrl+Shift+Y`         | Show or hide Project chat          |

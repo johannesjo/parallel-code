@@ -112,11 +112,9 @@ import {
   validateProjectPaths,
   setPlanContent,
   setDockerAvailable,
-  switchWorkspaceView,
+  switchOutOfFocus,
   toggleBoardView,
   workspaceView,
-  workspaceViewTransitionTypes,
-  toggleFocusMode,
   initMCPListeners,
   markTaskMcpPending,
   applyTaskMcpLaunchResult,
@@ -160,7 +158,7 @@ import { applyAppearanceMode, markCustomThemesReady, loadCustomThemes } from './
 import { isMac } from './lib/platform';
 import { createCtrlWheelZoomHandler } from './lib/wheelZoom';
 import { redrawAllTerminals } from './lib/terminalFitManager';
-import { withViewTransition, withoutViewTransition } from './lib/viewTransition';
+import { withoutViewTransition } from './lib/viewTransition';
 import { isOnDocumentFrame } from './lib/document-frame';
 import { isDocumentAgentTaskId } from './documents/agent-task';
 import { isHiddenAgentTaskId } from './documents/task-id';
@@ -173,6 +171,7 @@ import {
   setDocumentComposerDraft,
   setDocumentSelection,
   switchOutOfDocumentFocus,
+  switchToFocus,
 } from './documents/store';
 import { startTransientQuickEdits } from './documents/transient-quick-edit';
 import {
@@ -886,7 +885,7 @@ function App() {
       newTask: () => withViewTransitionOffBoard(() => toggleNewTaskPanel(true)),
       addIdea: () => toggleIdeaDialog(),
       toggleSidebar: () => toggleSidebar(),
-      toggleFocusMode: () => switchWorkspaceView(workspaceView() === 'focus' ? 'tiles' : 'focus'),
+      toggleFocusMode: () => (workspaceView() === 'focus' ? switchOutOfFocus() : switchToFocus()),
       toggleBoardView: () => toggleBoardView(),
       toggleGitHubIssues: () => toggleGitHubIssues(),
       toggleProjectChat: () => toggleProjectChat(),
@@ -964,7 +963,7 @@ function App() {
         // The new-task draft and project pages cover the focused task; leave it for
         // when they close rather than flipping it unseen.
         if (store.focusMode && !store.showNewTaskPanel && !projectPageOpen()) {
-          withViewTransition(() => toggleFocusMode(false), workspaceViewTransitionTypes('tiles'));
+          switchOutOfFocus();
         }
       },
       zoomIn: () => adjustGlobalScale(1),

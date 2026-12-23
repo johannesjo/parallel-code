@@ -393,7 +393,7 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
     id: 'app.toggle-focus-mode',
     layer: 'app',
     category: 'App',
-    description: 'Switch between one task and tiles',
+    description: 'Enter or leave focus mode',
     platform: 'both',
     key: 'F',
     modifiers: { cmdOrCtrl: true, shift: true },

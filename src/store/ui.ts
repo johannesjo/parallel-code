@@ -6,11 +6,17 @@ import { setActiveTask } from './navigation';
 import { setTaskFocusedPanel, triggerFocus } from './focused-panel';
 import {
   closeBoard,
+  boardBeforeFocus,
+  boardToReturnTo,
   closeProjectPages,
+  openBoardSidePanel,
   projectPageOpen,
+  setBoardBeforeFocus,
   sidebarLacksRoom,
   sidebarOpen,
+  type CoveredBoard,
 } from './project-pages';
+import { taskProjectFilter } from './task-project-filter';
 import type { LookPreset, AppearanceMode } from '../lib/look';
 import { osIsDark } from '../lib/os-appearance';
 import type { CustomTheme } from '../lib/custom-theme';
@@ -430,6 +436,38 @@ export function openThinkingSpace(mode: 'list' | 'new' | null): void {
 
 export function toggleFocusMode(on?: boolean): void {
   setStore('focusMode', on ?? !store.focusMode);
+  if (!store.focusMode) setBoardBeforeFocus(null);
+}
+
+/** Where leaving focus mode goes: the board it was opened from, else tiles. */
+export function viewAfterFocus(): WorkspaceView {
+  return boardBeforeFocus() ? 'board' : 'tiles';
+}
+
+/** Shows the plan the board showed. It needs its project selected; the filter may have moved on meanwhile. */
+export function restorePlan(board: CoveredBoard): void {
+  if (board.planProjectId && board.planProjectId === taskProjectFilter())
+    setStore('kanbanProjectId', board.planProjectId);
+}
+
+/** Leaves focus mode for the view it was opened from. */
+export function leaveFocusMode(): void {
+  const board = boardBeforeFocus();
+  batch(() => {
+    closeProjectPages();
+    toggleFocusMode(false);
+    if (!board) return;
+    setStore('boardView', true);
+    restorePlan(board);
+    if (board.sidePanel && store.activeTaskId) openBoardSidePanel();
+  });
+}
+
+/** Leaves focus mode, at once to the board and as a view transition to tiles, as `switchWorkspaceView` does. */
+export function switchOutOfFocus(): void {
+  const next = viewAfterFocus();
+  if (next === 'board') withoutViewTransition(leaveFocusMode);
+  else withViewTransition(leaveFocusMode, workspaceViewTransitionTypes(next));
 }
 
 export function toggleTaskFocusMode(taskId: string | null = store.activeTaskId): void {
@@ -438,12 +476,15 @@ export function toggleTaskFocusMode(taskId: string | null = store.activeTaskId):
   if (!taskId || (!store.tasks[taskId] && !isDocument)) return;
   // From the board's side panel, or beside Project chat, the button expands the task into focus mode.
   const enteringFocusMode = !store.focusMode || store.boardView || projectPageOpen();
+  const board = boardToReturnTo();
   if (store.activeTaskId !== taskId) setActiveTask(taskId);
+  if (!enteringFocusMode) return leaveFocusMode();
   closeProjectPages();
   closeBoard();
-  toggleFocusMode(enteringFocusMode);
+  toggleFocusMode(true);
+  setBoardBeforeFocus(board);
   // An open draft is what focus mode shows; it keeps its own focus.
-  if (!enteringFocusMode || store.showNewTaskPanel) return;
+  if (store.showNewTaskPanel) return;
   const panel = store.focusedPanel[taskId] ?? 'ai-terminal';
   requestAnimationFrame(() => setTaskFocusedPanel(taskId, panel));
 }
@@ -469,6 +510,7 @@ export function workspaceViewTransitionTypes(next: WorkspaceView): string[] {
 
 /** Shows one of the three workspace views, closing any page that covers them. */
 export function setWorkspaceView(view: WorkspaceView): void {
+  const board = boardToReturnTo();
   batch(() => {
     closeProjectPages();
     if (view === 'board') {
@@ -476,8 +518,10 @@ export function setWorkspaceView(view: WorkspaceView): void {
       return;
     }
     closeBoard();
+    if (view === 'tiles') return toggleFocusMode(false);
     // Focus mode needs a task to show; without one this stays on tiles.
-    if ((view === 'focus') !== store.focusMode) toggleTaskFocusMode();
+    if (!store.focusMode) toggleTaskFocusMode();
+    if (store.focusMode) setBoardBeforeFocus(board);
   });
 }
 
