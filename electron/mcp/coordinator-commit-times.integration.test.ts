@@ -13,12 +13,16 @@ import { loadSandboxedWorktrees, markSandboxedWorktree } from '../ipc/sandboxed-
 import { CoordinatorLanding, type LandingHost } from './coordinator/landing.js';
 import type { CoordinatorNotifications } from './coordinator/notifications.js';
 import { injectSubTaskPreamble } from './preamble.js';
-import type { CoordinatedTask, CoordinatorState } from './types.js';
+import type { CoordinatedTask, CoordinatorState, LandSelfInput } from './types.js';
 
 const FIRST = '2026-03-02T09:15:00+01:00';
 const NEWEST = '2026-03-04T23:30:00-05:00';
 const MOVED = '2026-03-09T08:00:00+01:00';
 const EPOCH = 1;
+/** What a sub-task says that lands itself. */
+const PASSED: LandSelfInput = {
+  verification: { checks: [{ name: 'tests', command: 'npm test', result: 'passed' }] },
+};
 
 const directories: string[] = [];
 
@@ -119,7 +123,8 @@ afterEach(() => {
 });
 
 // A Docker sub-task's folder has its own way to rebase.
-const FOLDERS = process.platform === 'win32' ? ['normal'] : ['normal', 'sandboxed'];
+const noDocker = process.platform === 'win32';
+const FOLDERS = noDocker ? ['normal'] : ['normal', 'sandboxed'];
 
 it.each(FOLDERS)('dates uncommitted work by the newest commit (%s folder)', async (folder) => {
   const { root, child, landing } = fixture();
@@ -149,11 +154,7 @@ it('dates the commit that takes out its instructions by the newest commit', asyn
   commit(root, 'moved.txt', MOVED);
   const moved = git(root, 'rev-parse', 'main');
 
-  await landing.landSelfUnchecked(
-    'child-1',
-    { verification: { checks: [{ name: 'tests', command: 'npm test', result: 'passed' }] } },
-    EPOCH,
-  );
+  await landing.landSelfUnchecked('child-1', PASSED, EPOCH);
 
   expect(times(root, `${moved}..main`)).toEqual([
     `newest.txt|${NEWEST}|${NEWEST}`,
@@ -177,24 +178,24 @@ it('dates uncommitted work by the time of the merge when the sub-task has no com
   expect(applied).toBe(written);
 });
 
-it('deletes no worktree while a repository inside it has commits of its own', async () => {
-  const { root, child, cleanup, landing } = fixture();
-  commit(child, 'work.txt', FIRST);
-  // In a folder the project ignores, so the worktree counts as clean.
+/** A repository with a commit in the sub-task's worktree, in a folder the project ignores, so
+ *  that the worktree counts as clean. */
+function nestedRepo(root: string, child: string): string {
   appendFileSync(join(root, '.git/info/exclude'), '/tmp/\n');
   const lib = join(child, 'tmp/lib');
   git(root, 'init', '-q', '-b', 'main', lib);
   git(lib, 'config', 'user.email', 'test@example.test');
   git(lib, 'config', 'user.name', 'Test');
   commit(lib, 'lib.txt', FIRST);
-  const land = () =>
-    landing.landSelfUnchecked(
-      'child-1',
-      { verification: { checks: [{ name: 'tests', command: 'npm test', result: 'passed' }] } },
-      EPOCH,
-    );
+  return lib;
+}
 
-  await expect(land()).rejects.toThrow('tmp/lib');
+it('deletes no worktree while a repository inside it has commits of its own', async () => {
+  const { root, child, cleanup, landing } = fixture();
+  commit(child, 'work.txt', FIRST);
+  const lib = nestedRepo(root, child);
+
+  await expect(landing.landSelfUnchecked('child-1', PASSED, EPOCH)).rejects.toThrow('tmp/lib');
   expect(git(root, 'log', '-1', '--format=%s', 'main')).toBe('base.txt');
   await expect(landing.mergeTaskUnchecked('child-1', { cleanup: true }, EPOCH)).rejects.toThrow(
     /^Merged into main, but .* tmp\/lib/,
@@ -206,5 +207,24 @@ it('deletes no worktree while a repository inside it has commits of its own', as
   rmSync(join(lib, '.git'), { recursive: true });
   git(root, 'init', '-q', '-b', 'main', lib);
   await landing.mergeTaskUnchecked('child-1', { cleanup: true }, EPOCH);
+  expect(cleanup).toHaveBeenCalledOnce();
+});
+
+it.skipIf(noDocker)('has a Docker sub-task delete a repository nobody can check', async () => {
+  const { root, child, cleanup, landing } = fixture();
+  commit(child, 'work.txt', FIRST);
+  const lib = nestedRepo(root, child);
+  markSandboxedWorktree(child);
+  const land = () => landing.landSelfUnchecked('child-1', PASSED, EPOCH);
+
+  await expect(land()).rejects.toThrow(/could not be checked for commits: tmp\/lib\. .* delete/);
+  expect(git(root, 'log', '-1', '--format=%s', 'main')).toBe('base.txt');
+  await expect(landing.mergeTaskUnchecked('child-1', { cleanup: true }, EPOCH)).rejects.toThrow(
+    /^Merged into main, but .* tmp\/lib/,
+  );
+  expect(cleanup).not.toHaveBeenCalled();
+
+  rmSync(lib, { recursive: true });
+  await land();
   expect(cleanup).toHaveBeenCalledOnce();
 });

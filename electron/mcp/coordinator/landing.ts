@@ -56,16 +56,24 @@ export interface LandingHost {
 }
 
 /**
- * What deleting a worktree would lose that is committed or stashed in repositories inside it.
- * Their uncommitted files do not count: a build can patch a dependency it cloned.
+ * What deleting a worktree would lose in repositories inside it, and what to do about it. Only
+ * what is committed or stashed there counts: a build can patch a dependency it cloned.
  */
-async function nestedCommitsNote(worktreePath: string): Promise<string | undefined> {
-  const repos = (await findNestedWork(worktreePath))
-    .filter(({ work }) => work && work.commits + work.stashes > 0)
-    .map(({ path }) => path);
-  return repos.length > 0
-    ? `deleting its worktree would lose commits or stashes in ${repos.join(', ')}`
-    : undefined;
+async function nestedWorkNote(worktreePath: string): Promise<string> {
+  const repos = await findNestedWork(worktreePath);
+  const named = (some: typeof repos) => some.map(({ path }) => path).join(', ');
+  const holding = repos.filter(({ work }) => work && work.commits + work.stashes > 0);
+  // Git must not look into one that a Docker agent could have made.
+  const unchecked = repos.filter(({ work }) => !work);
+  const notes: string[] = [];
+  if (holding.length > 0)
+    notes.push(`Its worktree has commits or stashes in ${named(holding)}. Save them elsewhere.`);
+  if (unchecked.length > 0)
+    notes.push(
+      `Its worktree has repositories that could not be checked for commits: ${named(unchecked)}. ` +
+        'Save what you need from them elsewhere, and delete them.',
+    );
+  return notes.join(' ');
 }
 
 const GIT_LOCK_RETRY_DELAY_MS = 2_000;
@@ -297,10 +305,10 @@ export class CoordinatorLanding {
         `Task worktree has uncommitted changes: ${nonPreamblePaths.join(', ')}. Commit or discard them before calling land_self.`,
       );
     }
-    const nested = await nestedCommitsNote(task.worktreePath);
+    const nested = await nestedWorkNote(task.worktreePath);
     if (nested)
       throw new Error(
-        `The task cannot land yet: ${nested}. Save them elsewhere, then call land_self again.`,
+        `The task cannot land yet, as that deletes its worktree. ${nested} Then call land_self again.`,
       );
 
     if (dirtyPaths.length > 0) {
@@ -584,10 +592,10 @@ export class CoordinatorLanding {
     );
 
     if (opts?.cleanup) {
-      const nested = await nestedCommitsNote(task.worktreePath);
+      const nested = await nestedWorkNote(task.worktreePath);
       if (nested)
         throw new Error(
-          `Merged into ${result.mainBranch}, but the task was kept: ${nested}. Save them elsewhere, then call close_task.`,
+          `Merged into ${result.mainBranch}, but the task was kept. ${nested} Then call close_task.`,
         );
       try {
         await this.host.cleanupTask(taskId, {
