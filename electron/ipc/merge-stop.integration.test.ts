@@ -2,16 +2,21 @@
 // stopped, by the user or by the time limit. Whatever git had done by then,
 // both checkouts have to be as they were, or the merge has to have landed.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
 const limit = vi.hoisted(() => ({ ms: undefined as number | undefined }));
+/** Git fails where it is given this argument. */
+const failing = vi.hoisted(() => ({ on: undefined as string | undefined }));
 vi.mock('./git-exec.js', async (original) => {
   const actual = await original<typeof import('./git-exec.js')>();
   return {
     ...actual,
     runGit: (args: string[], options: Parameters<typeof actual.runGit>[1]) =>
-      actual.runGit(args, { ...options, timeoutMs: limit.ms ?? options.timeoutMs }),
+      failing.on && args.includes(failing.on)
+        ? Promise.reject(new Error('No space left on device'))
+        : actual.runGit(args, { ...options, timeoutMs: limit.ms ?? options.timeoutMs }),
   };
 });
 
@@ -104,6 +109,24 @@ describeOnPosix.concurrent('cancelling a merge before it has landed', () => {
     await merge(repo, squash);
     expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
     expect(snapshot(repo).rest).toEqual(before.rest);
+  });
+
+  // Other systems do not have such names, or change them.
+  it.skipIf(process.platform !== 'linux')('undoes files whose names are not UTF-8', async () => {
+    const repo = createRepo(base, 'merge commit');
+    const named = (dir: string, name: string) =>
+      Buffer.concat([Buffer.from(`${dir}/`), Buffer.from(name, 'latin1')]);
+    fs.writeFileSync(named(repo.worktree, 'Grüße.txt'), 'new\n');
+    git(repo.worktree, 'add', '.');
+    git(repo.worktree, 'commit', '-qm', 'a name in Latin-1');
+    const before = snapshot(repo);
+    hangingHook(repo, 'pre-merge-commit', { in: repo.root });
+    const running = cancelWhileHanging(repo, merge(repo), () => {
+      expect(fs.existsSync(named(repo.root, 'Grüße.txt'))).toBe(true);
+    });
+    expect(await running).toEqual(new Error(MERGE_CANCELLED));
+    expect(fs.existsSync(named(repo.root, 'Grüße.txt'))).toBe(false);
+    expect(snapshot(repo)).toEqual(before);
   });
 
   // It writes down too late what it would have to undo.
@@ -216,6 +239,108 @@ describeOnPosix.concurrent('hooks that fail', () => {
     expect(await merge(repo)).not.toHaveProperty('warning');
     expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
     expect(snapshot(repo).rest).toEqual(before.rest);
+  });
+});
+
+describeOnPosix('undoing that fails', () => {
+  afterEach(() => {
+    failing.on = undefined;
+  });
+
+  it('still counts a merge that is in', async () => {
+    const repo = createRepo(base);
+    hangingHook(repo, 'post-merge', { in: repo.root });
+    failing.on = '--quit';
+    expect(await cancelWhileHanging(repo, merge(repo))).toMatchObject({
+      warning:
+        `What Git left unfinished in ${repo.root} could not be undone: No space left on device. ` +
+        'The merge had landed when you cancelled.',
+    });
+    expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
+  });
+});
+
+// Not concurrent, as one of them changes PATH.
+describeOnPosix('someone commits to the base during a squash', () => {
+  const PATH = process.env.PATH;
+  afterEach(() => {
+    process.env.PATH = PATH;
+  });
+
+  const script = (dir: string, name: string, lines: string[]) => {
+    fs.writeFileSync(path.join(dir, name), ['#!/bin/sh', ...lines, ''].join('\n'), { mode: 0o755 });
+    return path.join(dir, name);
+  };
+  const COMMIT = [
+    'echo mine > mine.txt',
+    'git add mine.txt',
+    'git -c core.hooksPath=/dev/null commit -qm Mine -- mine.txt',
+  ];
+
+  /** Git before 2.38, which cannot merge in memory. */
+  function oldGit({ state }: TestRepo): void {
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    script(state, 'git', [
+      'case " $* " in *" --write-tree "*) echo "usage: git merge-tree" >&2; exit 129;; esac',
+      `exec "${real}" "$@"`,
+    ]);
+    process.env.PATH = `${state}:${PATH}`;
+  }
+
+  /** `git log` then says who signed a commit before it comes to the commit. */
+  function shownSignatures({ root, state }: TestRepo): void {
+    const gpg = script(state, 'gpg', [
+      'case " $* " in *" --verify "*) echo "gpg: Good signature from Test" >&2; exit 0;; esac',
+      'cat > /dev/null',
+      'echo "[GNUPG:] SIG_CREATED D" >&2',
+      "printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nZmFrZQ==\\n-----END PGP SIGNATURE-----\\n'",
+    ]);
+    git(root, 'config', 'gpg.format', 'openpgp');
+    git(root, 'config', 'gpg.program', gpg);
+    git(root, 'config', 'user.signingkey', 'test');
+    git(root, 'config', 'commit.gpgsign', 'true');
+    git(root, 'config', 'log.showSignature', 'true');
+  }
+
+  it.each<[string, (repo: TestRepo) => void]>([
+    ['as Git is here', () => {}],
+    ['a Git that is too old to tell', oldGit],
+    ['a log that shows signatures', shownSignatures],
+  ])('does not take their commit for the merge: %s', async (_which, setUp) => {
+    const repo = createRepo(base, 'rebase');
+    setUp(repo);
+    // The commit of the squash fails then, as its parent is no longer the last commit.
+    script(path.join(repo.root, '.git', 'hooks'), 'pre-commit', [
+      `[ "$(pwd -P)" = "${repo.root}" ] || exit 0`,
+      ...COMMIT,
+    ]);
+    await expect(merge(repo, true, true)).rejects.toThrow('Commit failed');
+    expect(git(repo.root, 'log', '-1', '--no-show-signature', '--format=%s', 'main')).toBe('Mine');
+    expect(git(repo.root, 'ls-tree', '--name-only', 'main', 'feature.txt')).toBe('');
+  });
+
+  it('finds the merge after their commit', async () => {
+    const repo = createRepo(base, 'rebase');
+    script(path.join(repo.root, '.git', 'hooks'), 'post-merge', [
+      `[ "$(pwd -P)" = "${repo.root}" ] || exit 0`,
+      ...COMMIT,
+    ]);
+    hangingHook(repo, 'post-commit', { in: repo.root });
+    expect(await cancelInHook(repo, merge(repo, true))).toMatchObject({
+      warning: 'The merge had landed when you cancelled.',
+    });
+    expect(git(repo.root, 'log', '-2', '--format=%s', 'main')).toBe('Squashed\nMine');
+  });
+
+  it('does not take the branch they switch to for the base', async () => {
+    const repo = createRepo(base, 'rebase');
+    git(repo.root, 'branch', 'copy', BRANCH);
+    script(path.join(repo.root, '.git', 'hooks'), 'pre-commit', [
+      `[ "$(pwd -P)" = "${repo.root}" ] || exit 0`,
+      'git -c core.hooksPath=/dev/null checkout -qf copy',
+    ]);
+    await expect(merge(repo, true, true)).rejects.toThrow('Commit failed');
+    expect(git(repo.root, 'ls-tree', '--name-only', 'main', 'feature.txt')).toBe('');
   });
 });
 

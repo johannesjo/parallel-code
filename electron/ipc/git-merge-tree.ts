@@ -130,3 +130,20 @@ export async function mergeCommits(
     return { kind: 'unknown', reason: failureReason(err) };
   }
 }
+
+/**
+ * Whether the commit `into` has every change of `commit` already, both given by
+ * id: merging that would leave its files as they are. Undefined when git cannot
+ * tell.
+ */
+export async function hasChangesOf(
+  cwd: string,
+  into: string,
+  commit: string,
+  step: MergeStep = {},
+): Promise<boolean | undefined> {
+  const merged = await mergeCommits(cwd, into, commit, step);
+  if (merged.kind !== 'clean') return merged.kind === 'unknown' ? undefined : false;
+  const { stdout } = await exec('git', ['rev-parse', `${into}^{tree}`], { cwd });
+  return merged.tree === stdout.trim();
+}

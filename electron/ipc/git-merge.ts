@@ -7,7 +7,7 @@ import { unquoteGitPath } from '../shared/git-quoted-path.js';
 import fs from 'fs';
 import path from 'path';
 import type { Notify } from './notify.js';
-import { debug as logDebug, errMessage, warn as logWarn } from '../log.js';
+import { debug as logDebug, errMessage } from '../log.js';
 import { keepsCommitTimes, taskCommitTimeEnv } from './commit-times.js';
 import {
   exec,
@@ -19,7 +19,7 @@ import {
   runGit,
   spawnGit,
 } from './git-exec.js';
-import { mergeTrees } from './git-merge-tree.js';
+import { hasChangesOf, mergeTrees, resolveCommit } from './git-merge-tree.js';
 import { gitOperation } from './git-operations.js';
 import { gitDirFiles, gitNames } from './git-undo.js';
 import { fileList } from '../shared/file-list.js';
@@ -33,7 +33,7 @@ import {
   setAside,
   switchToBase,
 } from './merge-checkout.js';
-import { settleMerge, type UnfinishedMerge } from './merge-journal.js';
+import { type GitProgress, settleMerge, type UnfinishedMerge } from './merge-journal.js';
 import { noteProgress, settleProgress } from './merge-undo.js';
 import {
   isAncestor,
@@ -618,17 +618,9 @@ async function settle(
   notes: string[],
   error: unknown,
 ): Promise<{ landed: boolean; conflicts: string[] }> {
-  const { kind, cwd } = merge.progress ?? { kind: 'merge', cwd: merge.root };
+  const cwd = merge.progress?.cwd ?? merge.root;
   const conflicts = error instanceof MergeConflictsError ? error.files : await conflictedFiles(cwd);
-  try {
-    return { landed: await settleProgress(merge, notes), conflicts };
-  } catch (err) {
-    logWarn('git', `could not undo a ${kind}`, { cwd, err: gitErrorText(err) });
-    notes.push(
-      `The ${kind} is still unfinished in ${cwd}: undoing it failed (${gitErrorText(err)}).`,
-    );
-    return { landed: false, conflicts };
-  }
+  return { landed: await settleProgress(merge, notes), conflicts };
 }
 
 /** Notes the merge as begun. Resolves to the task's commit it takes in. */
@@ -668,11 +660,13 @@ async function mergeError(
   return mergeFailure(operation, conflicts, e, sources);
 }
 
-/** Whether what `root` has checked out has every change of `commit`, as after an earlier merge. */
-async function hasAllOf(root: string, commit: string): Promise<boolean> {
-  const { stdout } = await exec('git', ['rev-parse', 'HEAD^{tree}'], { cwd: root });
-  const merged = await mergeTrees(root, 'HEAD', commit);
-  return merged.kind === 'clean' && merged.tree === stdout.trim();
+/**
+ * Whether the branch has every change of the commit to merge already, as after an earlier merge.
+ * It is asked for by its ref: a hook may have switched the checkout to another one.
+ */
+async function wasInAlready({ cwd, ref, other }: GitProgress, step: GitStep): Promise<boolean> {
+  const now = await resolveCommit(cwd, ref);
+  return now !== null && (await hasChangesOf(cwd, now, other, step)) === true;
 }
 
 /** Lands the task as one commit. */
@@ -699,8 +693,8 @@ async function landSquashed(landing: Landing, message: string | null): Promise<L
     const { landed } = await settle(merge, notes, e);
     const stopped = stoppedLate(e);
     // Git makes no commit without a change.
-    if (!landed && (stopped || !(await hasAllOf(root, mergedHead))))
-      throw mergeFailure('Commit', [], e);
+    const nothingNew = !stopped && merge.progress && (await wasInAlready(merge.progress, step));
+    if (!landed && !nothingNew) throw mergeFailure('Commit', [], e);
     return { mergedHead, stopped };
   }
   return { mergedHead };

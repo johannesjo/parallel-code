@@ -42,7 +42,7 @@ import {
   type UnfinishedMerge,
   unfinishedMergesIn,
 } from './merge-journal.js';
-import { settleProgress } from './merge-undo.js';
+import { notUndone, settleProgress } from './merge-undo.js';
 import type { HoldCheckout } from './repo-lock.js';
 
 // --- Branch ---
@@ -345,25 +345,23 @@ async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise
   if (merge.ended) return (await putBack(merge)).join(' ') || null;
   if (progress) await hold(progress.cwd);
   const notes: string[] = [];
-  let landed = false;
+  await stopLeftBehind(merge);
+  const refs = ['refs/stash', ...(progress ? [progress.ref] : [])];
+  const since = Date.parse(merge.startedAt);
+  for (const dir of new Set([root, progress?.cwd ?? root])) {
+    if (!fs.existsSync(dir)) continue;
+    await dropLeftLocks(dir, since, refs);
+    await dropDriverFiles(dir, since);
+  }
   try {
-    await stopLeftBehind(merge);
-    const refs = ['refs/stash', ...(progress ? [progress.ref] : [])];
-    const since = Date.parse(merge.startedAt);
-    for (const dir of new Set([root, progress?.cwd ?? root])) {
-      if (!fs.existsSync(dir)) continue;
-      await dropLeftLocks(dir, since, refs);
-      await dropDriverFiles(dir, since);
-    }
     // Later, git had got there, or someone has gone elsewhere since.
     if (returnTo && merge.switching && merge.switching === (await lastSwitch(root)))
       await undoMove(root, revisionOf((await isAt(root, [base])) ? returnTo : [base]));
-    landed = (await settleProgress(merge, notes, { crashed: true })) && !progress?.prepares;
   } catch (err) {
-    notes.push(
-      `What Git left unfinished in ${progress?.cwd ?? root} could not be undone: ${gitErrorText(err)}.`,
-    );
+    notes.push(notUndone(root, err));
   }
+  const settled = await settleProgress(merge, notes, { crashed: true });
+  const landed = settled && !progress?.prepares;
   let stay = false;
   if (returnTo && !(await isAt(root, returnTo))) {
     // Anywhere but on the base, someone has switched it since.

@@ -7,7 +7,7 @@ import fs from 'fs';
 import { warn as logWarn } from '../log.js';
 import { fileList } from '../shared/file-list.js';
 import { exec, gitErrorText, MAX_BUFFER } from './git-exec.js';
-import { mergeCommits, resolveCommit } from './git-merge-tree.js';
+import { hasChangesOf, mergeCommits, resolveCommit } from './git-merge-tree.js';
 import {
   abortRebase,
   autostashOf,
@@ -83,22 +83,31 @@ async function hasLanded(progress: GitProgress): Promise<boolean> {
   return kind === 'merge' && hasSquash(progress, now);
 }
 
-/** Whether the first commit after `head` is the task's squash: it says so, or has all of its changes. */
+/** Someone may have committed before the squash, but not as often as in what they pulled later. */
+const SQUASH_IS_AMONG = 20;
+
+/** Whether a commit after `head` is the task's squash: it says so, or has all of its changes. */
 async function hasSquash(
   { cwd, head, other, subject }: GitProgress,
   now: string,
 ): Promise<boolean> {
-  const args = ['log', '--first-parent', '--reverse', '-z', '--format=%H%n%T%n%B'];
-  const { stdout } = await exec('git', [...args, `${head}..${now}`, '--'], {
+  const args = ['log', '--no-show-signature', '--first-parent', '--reverse', '-z'];
+  const { stdout } = await exec('git', [...args, '--format=%H%n%B', `${head}..${now}`, '--'], {
     cwd,
     maxBuffer: MAX_BUFFER,
   });
-  const [first = '', tree, says] = stdout.split('\0', 1)[0].split('\n');
-  if (!first) return false;
-  if (subject && says === subject) return true;
-  const again = await mergeCommits(cwd, first, other);
-  // Git before 2.38 cannot tell.
-  return again.kind === 'unknown' || (again.kind === 'clean' && again.tree === tree);
+  const commits = stdout
+    .split('\0')
+    .filter(Boolean)
+    .slice(0, SQUASH_IS_AMONG)
+    .map((commit) => commit.split('\n'));
+  if (subject && commits.some(([, says]) => says === subject)) return true;
+  for (const [commit] of commits) {
+    const isIn = await hasChangesOf(cwd, commit, other, LIMIT);
+    // Unknown counts as not merged: otherwise the task would go. Git before 2.38 never knows.
+    if (isIn !== false) return isIn === true;
+  }
+  return false;
 }
 
 /** Whether what git left in the checkout is of what was noted. Someone may have begun something else there. */
@@ -223,10 +232,15 @@ async function takeBack(
   }
 }
 
+/** Words that a checkout is not as it was. */
+export const notUndone = (cwd: string, err: unknown) =>
+  `What Git left unfinished in ${cwd} could not be undone: ${gitErrorText(err)}.`;
+
 /**
  * Settles what was noted last: git was stopped, or refused to finish. Resolves
  * to whether it was done after all, having waited for a hook that runs
- * afterwards; if not, it is undone. Adds to `notes` what the user has to know.
+ * afterwards; if not, it is undone. Adds to `notes` what the user has to know,
+ * which a failure is part of: it never rejects.
  */
 export async function settleProgress(
   merge: UnfinishedMerge,
@@ -239,13 +253,19 @@ export async function settleProgress(
   const add = (note: string | undefined) => {
     if (note) notes.push(note);
   };
-  const landed = await hasLanded(progress);
-  // The app was at this already, and git may have made it a stash by then.
-  if (progress.autostash) add(await unstash(cwd, { sha: progress.autostash }));
-  if (!(await isLeftOf(progress))) return landed;
-  const noted = await noteAutostash(merge, progress);
-  if (landed) add(await endOperation(cwd, kind, ref));
-  else if (await isRebasing(cwd)) await takeBack(merge, noted, add, crashed);
-  else await takeOut(merge, noted, add);
+  let landed = false;
+  try {
+    landed = await hasLanded(progress);
+    // The app was at this already, and git may have made it a stash by then.
+    if (progress.autostash) add(await unstash(cwd, { sha: progress.autostash }));
+    if (!(await isLeftOf(progress))) return landed;
+    const noted = await noteAutostash(merge, progress);
+    if (landed) add(await endOperation(cwd, kind, ref));
+    else if (await isRebasing(cwd)) await takeBack(merge, noted, add, crashed);
+    else await takeOut(merge, noted, add);
+  } catch (err) {
+    logWarn('git', `could not undo a ${kind}`, { cwd, err: gitErrorText(err) });
+    add(notUndone(cwd, err));
+  }
   return landed;
 }

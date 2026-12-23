@@ -62,6 +62,8 @@ export function createRepo(base: string, shape: Shape = 'fast-forward'): TestRep
   git(root, 'config', 'user.name', 'Test');
   git(root, 'config', 'commit.gpgsign', 'false');
   git(root, 'config', 'core.autocrlf', 'false');
+  // Adds a line to what the app reads.
+  git(root, 'config', 'status.showStash', 'true');
   fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), '/.worktrees/\n');
   write(root, 'KANBAN.md', BOARD);
   write(root, 'README.md', 'hello\n');

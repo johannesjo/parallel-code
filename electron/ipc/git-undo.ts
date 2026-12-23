@@ -66,7 +66,9 @@ export async function changedFiles(
     ],
     env,
   );
-  return stdout.split('\0').filter(Boolean).map(parseChange);
+  // Headers come first where the user's settings ask for them, such as `status.showStash`.
+  const entries = stdout.split('\0').filter((entry) => entry && !entry.startsWith('#'));
+  return entries.map(parseChange);
 }
 
 /** The branch a checkout is on, as a full ref; `HEAD` when it is on none, as during a rebase. */
