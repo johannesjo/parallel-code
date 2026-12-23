@@ -24,7 +24,7 @@ function entryAt(target: string): 'missing' | 'file' | 'other' {
 /** The board's path inside the project's real root. Validates before touching the disk. */
 function boardPath(projectRoot: unknown): string {
   validatePath(projectRoot, 'projectRoot');
-  const root = fs.realpathSync(projectRoot as string);
+  const root = fs.realpathSync.native(projectRoot as string);
   if (!fs.statSync(root).isDirectory()) throw new Error('projectRoot must be a folder');
   return path.join(root, KANBAN_FILE);
 }

@@ -28,7 +28,7 @@ const write = (cwd: string, name: string, text: string) =>
 const branches = () => git(root, 'branch', '--format=%(refname:short)').split('\n');
 
 beforeEach(() => {
-  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'finish-cleanup-it-')));
+  root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'finish-cleanup-it-')));
   worktree = path.join(root, '.worktrees', 'task', 'x');
   git(root, 'init', '-q', '-b', 'main');
   git(root, 'config', 'user.email', 'test@test.local');

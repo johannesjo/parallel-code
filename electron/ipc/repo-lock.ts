@@ -3,7 +3,7 @@
 
 import path from 'path';
 import { detectRepoLockKey } from './git-diff-base.js';
-import { realpathOrNull } from './worktree-node-modules.js';
+import { realOrResolved } from './sandboxed-worktrees.js';
 
 /** For each lock in use, the end of what was asked for last. */
 const locks = new Map<string, Promise<void>>();
@@ -34,7 +34,7 @@ export async function allUnlocked(): Promise<void> {
   while (locks.size > 0) await Promise.all(locks.values());
 }
 
-const checkoutKey = (dir: string) => `checkout ${realpathOrNull(dir) ?? path.resolve(dir)}`;
+const checkoutKey = (dir: string) => `checkout ${realOrResolved(dir)}`;
 
 /**
  * Runs `fn`, which edits files in the checkout `dir`, while no operation changes

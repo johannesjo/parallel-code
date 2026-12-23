@@ -7,8 +7,7 @@ import { unquoteGitPath } from '../shared/git-quoted-path.js';
 import { ownDirtyPaths } from '../mcp/coordinator/child-git.js';
 import { claudeFolderWork, inClaudeFolder } from './claude-folder.js';
 import { exec } from './git-exec.js';
-import { safeRealpath } from './git-worktree.js';
-import { commonGitDirOf, sameOrInside } from './sandboxed-worktrees.js';
+import { commonGitDirOf, realOrResolved, sameOrInside } from './sandboxed-worktrees.js';
 
 export interface WorktreeWork {
   /** The uncommitted files, apart from what the app itself writes there. */
@@ -86,7 +85,7 @@ async function mayHoldWork(folder: string, worktreePath: string): Promise<boolea
     const commonDir = commonGitDirOf(folder);
     const worktreeGitDirs = path.join(commonGitDirOf(worktreePath), 'worktrees');
     const goes =
-      sameOrInside(commonDir, safeRealpath(worktreePath)) ||
+      sameOrInside(commonDir, realOrResolved(worktreePath)) ||
       sameOrInside(commonDir, worktreeGitDirs);
     // The worktree of a repository that stays only loses commits which are on no branch.
     const own = goes ? ['--branches', 'refs/stash', '--not'] : ['--not', '--branches'];

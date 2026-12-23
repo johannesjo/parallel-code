@@ -52,7 +52,7 @@ const lines = (changed = 0) =>
   Array.from({ length: 30 }, (_, i) => `line ${i}${i === changed ? ' changed' : ''}\n`).join('');
 
 export function createRepo(base: string, shape: Shape = 'fast-forward'): TestRepo {
-  const dir = fs.mkdtempSync(path.join(fs.realpathSync(base), 'repo-'));
+  const dir = fs.mkdtempSync(path.join(base, 'repo-'));
   const root = path.join(dir, 'project');
   const state = path.join(dir, 'state');
   fs.mkdirSync(root);
@@ -293,7 +293,7 @@ export async function cancelWhileHanging<T>(
   return ended;
 }
 
-/** A folder for the repositories of one test file. */
+/** A folder for the repositories of one test file, by the path that git reports it with. */
 export function tempFolder(name: string): string {
-  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), name)));
+  return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), name)));
 }

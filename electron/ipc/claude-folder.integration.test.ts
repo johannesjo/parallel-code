@@ -31,7 +31,7 @@ function write(cwd: string, name: string, text: string): void {
 }
 
 beforeEach(() => {
-  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'claude-folder-it-')));
+  root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'claude-folder-it-')));
   git(root, 'init', '-q', '-b', 'main');
   git(root, 'config', 'user.email', 'test@test.local');
   git(root, 'config', 'user.name', 'Test');

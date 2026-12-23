@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { errMessage, warn as logWarn } from '../log.js';
+import { realOrResolved } from './sandboxed-worktrees.js';
 
 /** A git command that may be halfway, and what tells afterwards how far it came. */
 export interface GitProgress {
@@ -204,8 +205,8 @@ export function isUnfinished(merge: UnfinishedMerge): boolean {
 
 /** Merges that could not put back everything they set aside in `folder` yet. */
 export function unfinishedMergesIn(folder: string): UnfinishedMerge[] {
-  const target = path.resolve(folder);
+  const target = realOrResolved(folder);
   return [...unfinished.values()].filter(({ root, progress }) =>
-    [root, progress?.cwd].some((dir) => dir !== undefined && path.resolve(dir) === target),
+    [root, progress?.cwd].some((dir) => dir !== undefined && realOrResolved(dir) === target),
   );
 }

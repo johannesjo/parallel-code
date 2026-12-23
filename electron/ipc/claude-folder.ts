@@ -4,9 +4,9 @@
 import fs from 'fs';
 import path from 'path';
 import { exec, MAX_BUFFER } from './git-exec.js';
-import { CLAUDE_SETTINGS_PLACEHOLDER, safeRealpath } from './git-worktree.js';
+import { CLAUDE_SETTINGS_PLACEHOLDER } from './git-worktree.js';
 import { onlyPlansDirectorySet } from './plans.js';
-import { commonGitDirOf } from './sandboxed-worktrees.js';
+import { commonGitDirOf, realOrResolved } from './sandboxed-worktrees.js';
 
 const FOLDER = '.claude/';
 const PLANS = '.claude/plans/';
@@ -79,7 +79,7 @@ function mainCheckoutOf(worktreePath: string): string | undefined {
   const commonDir = commonGitDirOf(worktreePath);
   if (path.basename(commonDir) !== '.git') return undefined;
   const root = path.dirname(commonDir);
-  return root === safeRealpath(worktreePath) ? undefined : root;
+  return root === realOrResolved(worktreePath) ? undefined : root;
 }
 
 /**

@@ -5,6 +5,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { pathToFileURL } from 'url';
 
 vi.mock('./pty.js', async (original) => ({
   ...(await original<typeof import('./pty.js')>()),
@@ -32,6 +33,7 @@ function git(cwd: string, ...args: string[]): string {
     stdio: 'pipe',
   }).trim();
 }
+const originUrl = () => pathToFileURL(origin).href;
 const write = (cwd: string, name: string, text: string) =>
   fs.writeFileSync(path.join(cwd, name), text);
 function commit(cwd: string, name: string): string {
@@ -41,13 +43,13 @@ function commit(cwd: string, name: string): string {
   return git(cwd, 'rev-parse', 'HEAD');
 }
 function clone(folder: string, ...options: string[]): string {
-  git(base, 'clone', '-q', ...options, `file://${origin}`, folder);
+  git(base, 'clone', '-q', ...options, originUrl(), folder);
   return folder;
 }
 const repos = async () => (await worktreeWork(worktree)).repos;
 
 beforeEach(() => {
-  base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'worktree-work-it-')));
+  base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'worktree-work-it-')));
   origin = path.join(base, 'lib.git');
   const lib = path.join(base, 'lib');
   git(base, 'init', '-q', '-b', 'main', lib);
@@ -182,7 +184,7 @@ it('looks into the worktrees Claude Code makes for its sub agents', async () => 
 describe('a submodule', () => {
   let lib: string;
   beforeEach(() => {
-    git(root, 'submodule', 'add', '-q', `file://${origin}`, 'vendor/lib');
+    git(root, 'submodule', 'add', '-q', originUrl(), 'vendor/lib');
     git(root, 'commit', '-qm', 'Use the library');
     startTask();
     lib = path.join(worktree, 'vendor', 'lib');
@@ -240,7 +242,7 @@ describe('a submodule', () => {
   it('may hold work in a submodule of its own', async () => {
     checkOut();
     git(lib, 'checkout', '-q', '-b', 'nested');
-    git(lib, 'submodule', 'add', '-q', `file://${origin}`, 'inner');
+    git(lib, 'submodule', 'add', '-q', originUrl(), 'inner');
     git(lib, 'commit', '-qm', 'Nest');
     const inner = path.join(lib, 'inner');
     git(inner, 'checkout', '-q', '-b', 'fix');

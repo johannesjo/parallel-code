@@ -201,7 +201,11 @@ export function sameOrInside(child: string, parent: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
-function realOrResolved(p: string): string {
+/**
+ * The path as the file system names it: without links, in the letter case it has there, and
+ * without Windows short names (`RUNNER~1`). As given where nothing is there.
+ */
+export function realOrResolved(p: string): string {
   const resolved = path.resolve(p);
   try {
     return fs.realpathSync.native(resolved);

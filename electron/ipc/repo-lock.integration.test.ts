@@ -12,6 +12,9 @@ import { checkoutBranch, commitAll, mergeTask } from './git.js';
 import { gitOperationsRunning, stopGitOperations } from './git-operations.js';
 import { withRepoLock } from './repo-lock.js';
 
+// Each case runs git dozens of times, on machines that may be busy.
+vi.setConfig({ testTimeout: 30_000 });
+
 const roots: string[] = [];
 
 afterEach(() => {
@@ -75,7 +78,7 @@ async function beginMerge(root: string, base = 'main'): Promise<{ outcome: Promi
     () => 'merged',
     (error: Error) => error.message,
   );
-  await vi.waitFor(() => expect(fs.existsSync(gitFile(root, 'held'))).toBe(true), 5000);
+  await vi.waitFor(() => expect(fs.existsSync(gitFile(root, 'held'))).toBe(true), 15_000);
   return { outcome };
 }
 
