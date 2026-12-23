@@ -10,7 +10,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkMergeStatus, mergeBaseIntoTask, rebaseTask } from './git.js';
+import { checkMergeStatus, mergeBaseIntoTask, mergeTask, rebaseTask } from './git.js';
+import { injectSubTaskPreamble, SUB_TASK_MODE_PREAMBLE } from '../mcp/preamble.js';
 
 const directories: string[] = [];
 function git(cwd: string, ...args: string[]): string {
@@ -157,6 +158,49 @@ describe('rebaseTask', () => {
 
     expect(git(child, 'rev-parse', 'HEAD')).toBe(before);
     expect(git(child, 'status', '--porcelain')).toBe('');
+  });
+});
+
+// The app writes them into AGENTS.md, where git would stop once the base changes that too.
+describe('the rules the app gives a sub-task', () => {
+  const inject = (worktreePath: string) =>
+    injectSubTaskPreamble({ worktreePath, agentCommand: 'codex', queue: new Map() });
+  const rulesFile = (child: string) => readFileSync(join(child, 'AGENTS.md'), 'utf8');
+
+  it.each([
+    ['a merge of the base', mergeBaseIntoTask],
+    ['a rebase', rebaseTask],
+    [
+      'a merge of the task',
+      (child: string) =>
+        mergeTask(join(child, '../..'), 'child', false, null, false, 'main', child),
+    ],
+  ])('do not stop %s, and stay', async (_, bringTogether) => {
+    const { root, child } = fixture({ file: 'result.txt', content: 'task work\n' });
+    commit(root, 'AGENTS.md', 'project\n');
+    await rebaseTask(child, 'main');
+    await inject(child);
+    // As an agent does that is about to commit.
+    git(child, 'add', '-A');
+    commit(root, 'AGENTS.md', 'project, changed\n');
+
+    const status = await checkMergeStatus(child, 'main');
+    expect(status.main_ahead_count).toBe(1);
+    expect(status.uncommitted_overlap).toBeUndefined();
+    await bringTogether(child, 'main');
+
+    expect(git(child, 'show', 'HEAD:AGENTS.md')).toBe('project, changed');
+    expect(rulesFile(child)).toBe(`project, changed\n\n\n${SUB_TASK_MODE_PREAMBLE}`);
+    expect(git(child, 'stash', 'list')).toBe('');
+  });
+
+  it('stay when an update stops on a conflict', async () => {
+    const { child } = fixture({ file: 'base.txt', content: 'task edit\n' });
+    await inject(child);
+    for (const update of [mergeBaseIntoTask, rebaseTask])
+      await expect(update(child, 'main')).rejects.toThrow('stopped on conflicts in base.txt');
+    expect(rulesFile(child)).toBe(SUB_TASK_MODE_PREAMBLE);
+    expect(git(child, 'status', '--porcelain')).toBe('?? AGENTS.md');
   });
 });
 

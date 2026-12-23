@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { writeFileSync, readFileSync, existsSync, unlinkSync } from 'fs';
+import { constants, writeFileSync, readFileSync, existsSync, unlinkSync } from 'fs';
 import { readFile as fsReadFile, unlink as fsUnlink, lstat as fsLstat } from 'fs/promises';
 import { atomicWriteFile } from './atomic.js';
 import { info as logInfo, warn as logWarn } from '../log.js';
@@ -61,20 +61,28 @@ function errorCode(err: unknown): string | undefined {
     : undefined;
 }
 
-/** True for symlinks. Rewriting one would replace the link with a regular file (a git
- *  typechange) and the target may live outside the worktree, e.g. in the main checkout. */
-async function isSymlink(filePath: string): Promise<boolean> {
+/**
+ * True for anything but a regular file. Rewriting a symlink would replace the link with one (a git
+ * typechange) and the target may live outside the worktree, e.g. in the main checkout. Reading a
+ * pipe, which an agent could leave there, never ends.
+ */
+async function isSpecialFile(filePath: string): Promise<boolean> {
   try {
-    return (await fsLstat(filePath)).isSymbolicLink();
+    return !(await fsLstat(filePath)).isFile();
   } catch (err) {
     if (errorCode(err) === 'ENOENT') return false;
     throw err;
   }
 }
 
-async function skipIfSymlink(filePath: string, action: string): Promise<boolean> {
-  if (!(await isSymlink(filePath))) return false;
-  logInfo('preamble', `Skipping symlinked instruction file (${action})`, { filePath });
+/** Refuses a link and does not wait on a pipe that took the file's place since `isSpecialFile`. */
+const READ_ONLY = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+async function skipIfSpecial(filePath: string, action: string): Promise<boolean> {
+  if (!(await isSpecialFile(filePath))) return false;
+  logInfo('preamble', `Skipping an instruction file that is no regular file (${action})`, {
+    filePath,
+  });
   return true;
 }
 
@@ -95,9 +103,11 @@ function hasPreambleBlock(content: string): boolean {
   return START_LINE.test(content);
 }
 
-function hasCompletePreambleBlock(content: string): boolean {
+/** The block from its start tag to its end tag, or null without both. */
+function completePreambleBlock(content: string): string | null {
   const start = START_LINE.exec(content);
-  return start !== null && END_LINE.test(content.slice(start.index));
+  const end = start && END_LINE.exec(content.slice(start.index));
+  return start && end ? content.slice(start.index, start.index + end.index + end[0].length) : null;
 }
 
 async function injectMarkdownPreamble(
@@ -108,18 +118,18 @@ async function injectMarkdownPreamble(
   let originalContent: string | null = null;
   let skipped = false;
   await queueFileMutation(queue, filePath, async () => {
-    if (await skipIfSymlink(filePath, 'inject')) {
+    if (await skipIfSpecial(filePath, 'inject')) {
       skipped = true;
       return;
     }
     try {
-      originalContent = await fsReadFile(filePath, RAW);
+      originalContent = await fsReadFile(filePath, { encoding: RAW, flag: READ_ONLY });
     } catch (err) {
       if (errorCode(err) !== 'ENOENT') throw err;
       originalContent = null;
     }
     // Idempotent: a complete block (e.g. from an interrupted earlier run) is kept as is.
-    if (originalContent !== null && hasCompletePreambleBlock(originalContent)) return;
+    if (originalContent !== null && completePreambleBlock(originalContent) !== null) return;
     const eol = originalContent?.includes('\r\n') ? '\r\n' : '\n';
     const block = eol === '\n' ? preamble : preamble.replace(/\n/g, eol);
     await atomicWriteFile(
@@ -231,8 +241,8 @@ export async function detectPreambleFiles(worktreePath: string): Promise<Set<str
     PREAMBLE_MD_FILES.map(async (filename) => {
       const filePath = join(worktreePath, filename);
       try {
-        if (await isSymlink(filePath)) return;
-        const content = await fsReadFile(filePath, 'utf8');
+        if (await isSpecialFile(filePath)) return;
+        const content = await fsReadFile(filePath, { encoding: 'utf8', flag: READ_ONLY });
         if (hasPreambleBlock(content)) result.add(filename);
       } catch (err) {
         if (errorCode(err) !== 'ENOENT')
@@ -241,8 +251,10 @@ export async function detectPreambleFiles(worktreePath: string): Promise<Set<str
     }),
   );
   const settingsRelPath = '.claude/settings.local.json';
+  const settingsPath = join(worktreePath, settingsRelPath);
   try {
-    const raw = await fsReadFile(join(worktreePath, settingsRelPath), 'utf8');
+    if (await isSpecialFile(settingsPath)) return result;
+    const raw = await fsReadFile(settingsPath, { encoding: 'utf8', flag: READ_ONLY });
     const s = JSON.parse(raw) as Record<string, unknown>;
     if (typeof s.systemPrompt === 'string' && hasPreambleBlock(s.systemPrompt)) {
       result.add(settingsRelPath);
@@ -253,14 +265,78 @@ export async function detectPreambleFiles(worktreePath: string): Promise<Set<str
   return result;
 }
 
-/** The files with a preamble block that differ from HEAD by nothing else. */
-export async function filesWithOnlyPreamble(worktreePath: string): Promise<Set<string>> {
-  const result = new Set<string>();
-  for (const filename of await detectPreambleFiles(worktreePath)) {
-    const ownDiff = await buildNormalizedPreambleFileDiff(filename, worktreePath, 'HEAD');
-    if (!ownDiff.trim()) result.add(filename);
+interface InjectedFile {
+  filename: string;
+  /** The text around the block (see RAW). */
+  own: string;
+  /** The file at HEAD, or null if it is not there. */
+  committed: string | null;
+  block: string;
+}
+
+/** The instruction files the app wrote its rules into, unless a commit took them in since. */
+async function injectedFiles(worktreePath: string): Promise<InjectedFile[]> {
+  const files: InjectedFile[] = [];
+  for (const filename of PREAMBLE_MD_FILES) {
+    const filePath = join(worktreePath, filename);
+    const content = await isSpecialFile(filePath)
+      .then((special) => (special ? '' : fsReadFile(filePath, { encoding: RAW, flag: READ_ONLY })))
+      // Absent, or one that nobody can read, which is then no file of the app's.
+      .catch(() => '');
+    const block = completePreambleBlock(content);
+    if (block === null) continue;
+    const committed = await exec('git', ['show', `HEAD:${filename}`], {
+      cwd: worktreePath,
+      encoding: 'buffer',
+      maxBuffer: Infinity,
+    }).then(
+      ({ stdout }) => stdout.toString(RAW),
+      () => null,
+    );
+    if (committed !== null && hasPreambleBlock(committed)) continue;
+    files.push({ filename, own: removePreambleBlock(content), committed, block });
   }
-  return result;
+  return files;
+}
+
+/** The files that differ from HEAD by nothing but the rules the app wrote there. */
+export async function filesWithOnlyPreamble(worktreePath: string): Promise<Set<string>> {
+  // A checkout can have CRLF where the commit has LF, as on Windows.
+  const plain = (text: string) => text.replace(/\r\n/g, '\n');
+  const files = await injectedFiles(worktreePath);
+  return new Set(
+    files
+      .filter(({ own, committed }) => plain(own) === plain(committed ?? ''))
+      .map(({ filename }) => filename),
+  );
+}
+
+/**
+ * Runs something with the rules the app wrote into instruction files out of the way: a commit
+ * would take them into the project, and git does not update a file that has them. They are back
+ * afterwards, as the agent goes on.
+ */
+export async function withoutPreamble<T>(worktreePath: string, run: () => Promise<T>): Promise<T> {
+  const files = await injectedFiles(worktreePath);
+  if (files.length === 0) return run();
+  try {
+    for (const { filename, own, committed } of files) {
+      const filePath = join(worktreePath, filename);
+      if (own.trim() || committed !== null) await atomicWriteFile(filePath, Buffer.from(own, RAW));
+      else await fsUnlink(filePath);
+    }
+    // An agent may have staged them.
+    const names = files.map(({ filename }) => filename);
+    await exec('git', ['reset', '-q', '--', ...names], { cwd: worktreePath });
+    return await run();
+  } finally {
+    for (const { filename, block } of files) {
+      const text = Buffer.from(block, RAW).toString('utf8').replace(/\r/g, '');
+      await injectMarkdownPreamble(new Map(), join(worktreePath, filename), text).catch((err) =>
+        logWarn('preamble', 'Could not put the rules back', { filename, err: String(err) }),
+      );
+    }
+  }
 }
 
 /** Split diff on unified-diff section boundaries and drop sections whose
@@ -386,10 +462,10 @@ export async function stripPreambleFromBranch(task: StripPreambleTask): Promise<
   await Promise.all(
     PREAMBLE_MD_FILES.map(async (filename) => {
       const filePath = join(task.worktreePath, filename);
-      if (await skipIfSymlink(filePath, 'strip')) return;
+      if (await skipIfSpecial(filePath, 'strip')) return;
       let content: string;
       try {
-        content = await fsReadFile(filePath, RAW);
+        content = await fsReadFile(filePath, { encoding: RAW, flag: READ_ONLY });
       } catch {
         return;
       }
@@ -408,10 +484,12 @@ export async function stripPreambleFromBranch(task: StripPreambleTask): Promise<
 /** Older versions wrote the rules into settings.local.json as `systemPrompt`. Clean
  *  those up, but never rewrite a file that does not parse: it is the user's. */
 async function stripLegacySettingsPrompt(settingsPath: string): Promise<void> {
-  if (await skipIfSymlink(settingsPath, 'strip')) return;
+  if (await skipIfSpecial(settingsPath, 'strip')) return;
   let settings: Record<string, unknown>;
   try {
-    const parsed: unknown = JSON.parse(await fsReadFile(settingsPath, 'utf8'));
+    const parsed: unknown = JSON.parse(
+      await fsReadFile(settingsPath, { encoding: 'utf8', flag: READ_ONLY }),
+    );
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return;
     settings = parsed as Record<string, unknown>;
   } catch {

@@ -114,6 +114,7 @@ vi.mock('child_process', () => ({
 }));
 
 vi.mock('fs', () => ({
+  constants: {},
   writeFileSync: mocks.mockWriteFileSync,
   readFileSync: mocks.mockReadFileSync,
   existsSync: mocks.mockExistsSync,

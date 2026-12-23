@@ -1,11 +1,19 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { commitAll } from './git.js';
+import { commitAll, getUncommittedChangedFiles } from './git.js';
 import { UNSEEN_FILES_ERROR } from '../shared/commit-errors.js';
-import { injectSubTaskPreamble } from '../mcp/preamble.js';
+import { injectSubTaskPreamble, SUB_TASK_MODE_PREAMBLE } from '../mcp/preamble.js';
 
 // A cloud handoff commits the worktree and pushes it: a file the user was not
 // shown must not be published with it.
@@ -221,27 +229,36 @@ describe('commitAll with the files a person saw', () => {
     expect(git(root, 'status', '--porcelain').trim()).toBe(`?? ${folder}/`);
   });
 
-  it('does not mind a new file that was staged and deleted again', async () => {
+  it('does not mind new files that were staged and are gone again', async () => {
     const root = repo();
+    mkdirSync(join(root, 'tmp'));
+    writeFileSync(join(root, 'tmp', 'a.ts'), 'a\n');
     writeFileSync(join(root, 'tmp.ts'), 'tmp\n');
     git(root, 'add', '-A');
     rmSync(join(root, 'tmp.ts'));
-    await commitAll(root, 'done', ['app.ts', 'seen.ts']);
-    expect(committed(root)).toEqual(['app.ts', 'seen.ts']);
+    rmSync(join(root, 'tmp'), { recursive: true });
+    writeFileSync(join(root, 'tmp'), 'now a file\n');
+    await commitAll(root, 'done', ['app.ts', 'seen.ts', 'tmp']);
+    expect(committed(root)).toEqual(['app.ts', 'seen.ts', 'tmp']);
   });
 
-  it('leaves out the rules the app gives a sub-task', async () => {
+  it('commits without the rules the app gives a sub-task, which it keeps', async () => {
     const root = repo();
     const inject = (agentCommand: string) =>
       injectSubTaskPreamble({ worktreePath: root, agentCommand, queue: new Map() });
+    writeFileSync(join(root, '.agent.md'), '');
+    git(root, 'add', '.agent.md');
+    git(root, 'commit', '-qm', 'an empty file');
     writeFileSync(join(root, 'AGENTS.md'), 'project\n');
-    await inject('codex');
-    await inject('gemini');
+    for (const agent of ['codex', 'gemini', 'copilot']) await inject(agent);
     git(root, 'add', '-A');
-    await commitAll(root, 'done', ['seen.ts', 'AGENTS.md'], true);
+    await commitAll(root, 'done', ['seen.ts', 'AGENTS.md']);
     expect(committed(root)).toEqual(['AGENTS.md', 'app.ts', 'seen.ts']);
     expect(git(root, 'show', 'HEAD:AGENTS.md')).toBe('project\n');
-    expect(git(root, 'status', '--porcelain')).toBe('');
+    expect(git(root, 'show', 'HEAD:.agent.md')).toBe('');
+    for (const file of ['AGENTS.md', 'GEMINI.md', '.agent.md'])
+      expect(readFileSync(join(root, file), 'utf8')).toContain(SUB_TASK_MODE_PREAMBLE);
+    expect(await getUncommittedChangedFiles(root)).toEqual([]);
   });
 
   it('leaves a repository out that is staged already, but not a submodule', async () => {
@@ -327,20 +344,25 @@ describe('commitAll with the files a person saw', () => {
   });
 
   // The fake git is a POSIX shell script.
-  it.skipIf(process.platform === 'win32')(
-    'unstages and refuses a file that appears while it stages',
-    async () => {
-      const root = repo();
-      fakeGit('if [ "$1" = add ]; then echo late > late.txt; fi');
+  it.skipIf(process.platform === 'win32').each([
+    ['new', false],
+    ['staged once and gone since', true],
+  ])('unstages and refuses a file that appears while it stages (%s)', async (_, stagedOnce) => {
+    const root = repo();
+    if (stagedOnce) {
+      writeFileSync(join(root, 'late.txt'), 'early\n');
+      git(root, 'add', 'late.txt');
+      rmSync(join(root, 'late.txt'));
+    }
+    fakeGit('if [ "$1" = add ]; then echo late > late.txt; fi');
 
-      await expect(commitAll(root, 'handoff', ['seen.ts'])).rejects.toThrow(
-        `${UNSEEN_FILES_ERROR}: late.txt`,
-      );
-      process.env.PATH = originalPath;
-      expect(git(root, 'status', '--porcelain', '--', 'late.txt').trim()).toBe('?? late.txt');
-      expect(git(root, 'log', '--format=%s', '-1').trim()).toBe('base');
-    },
-  );
+    await expect(commitAll(root, 'handoff', ['seen.ts'])).rejects.toThrow(
+      `${UNSEEN_FILES_ERROR}: late.txt`,
+    );
+    process.env.PATH = originalPath;
+    expect(git(root, 'status', '--porcelain', '--', 'late.txt').trim()).toBe('?? late.txt');
+    expect(git(root, 'log', '--format=%s', '-1').trim()).toBe('base');
+  });
   it.skipIf(process.platform === 'win32')(
     'refuses a file that appears while it stages, even when it cannot unstage it',
     async () => {

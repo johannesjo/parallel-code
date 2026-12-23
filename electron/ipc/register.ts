@@ -1312,7 +1312,7 @@ If you allow it, this agent session can start more tasks in that project until t
     const worktreePath = worktreePathArg(args);
     assertString(args.message, 'message');
     if (args.shownPaths !== undefined) assertStringArray(args.shownPaths, 'shownPaths');
-    return commitAll(worktreePath, args.message, args.shownPaths, args.ofSubTask === true);
+    return commitAll(worktreePath, args.message, args.shownPaths);
   });
   ipcMain.handle(IPC.DiscardUncommitted, (_e, args) => {
     return discardUncommitted(worktreePathArg(args));

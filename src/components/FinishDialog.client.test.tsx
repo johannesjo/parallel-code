@@ -1314,7 +1314,6 @@ describe('FinishDialog with uncommitted work', () => {
       worktreePath: '/repo/.worktrees/parent',
       message: 'feat: add the thing',
       shownPaths: ['src/new.ts', 'src/a.ts'],
-      ofSubTask: false,
     });
     expect(text()).toContain('Committing…');
     expect(messageField()?.readOnly).toBe(true);
@@ -1556,11 +1555,6 @@ describe('FinishDialog with uncommitted work', () => {
     expect(holdsText()).toBe(true);
 
     await submit();
-    // So that the commit leaves out the rules the app wrote for it.
-    expect(invoke).toHaveBeenCalledWith(
-      IPC.CommitAll,
-      expect.objectContaining({ ofSubTask: true }),
-    );
     const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     messageField()?.dispatchEvent(escape);
     expect(escape.defaultPrevented).toBe(true);

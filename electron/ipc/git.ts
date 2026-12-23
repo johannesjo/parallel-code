@@ -3,7 +3,7 @@ import path from 'path';
 import { debug as logDebug, errMessage, warn as logWarn } from '../log.js';
 import { exec, failedOutput, MAX_BUFFER, plainPatchArgs } from './git-exec.js';
 import { stageAll } from './sandboxed-git-ops.js';
-import { filesWithOnlyPreamble, stripPreambleFromBranch } from '../mcp/preamble.js';
+import { filesWithOnlyPreamble, withoutPreamble } from '../mcp/preamble.js';
 import { UNSEEN_FILES_ERROR } from '../shared/commit-errors.js';
 import { originBranchState } from './git-origin-branch.js';
 import {
@@ -526,6 +526,7 @@ export async function getUncommittedFileDiffs(
   return parts.join('\n');
 }
 
+/** The files a commit would take, so without one that only has the app's rules for a sub-task. */
 export async function getUncommittedChangedFiles(worktreePath: string): Promise<ChangedFile[]> {
   const base = await uncommittedBase(worktreePath);
   let diffStr = '';
@@ -555,7 +556,8 @@ export async function getUncommittedChangedFiles(worktreePath: string): Promise<
 
   files.push(...(await getUntrackedChangedFiles(worktreePath, seen)));
   files.sort((a, b) => a.path.localeCompare(b.path));
-  return files;
+  const rules = await filesWithOnlyPreamble(worktreePath);
+  return files.filter((file) => !rules.has(file.path));
 }
 
 export async function getAllFileDiffsFromBranch(
@@ -1009,15 +1011,14 @@ export async function listImportableWorktrees(projectRoot: string): Promise<Impo
  * person saw before a push publishes the commit, it adds no new file beyond
  * them, untracked or staged: it refuses before staging if one is there,
  * failing closed when git cannot list them, and unstages and refuses one that
- * appears while it stages. In the worktree of a sub-task, the rules the app
- * wrote there go first. Resolves to the paths the commit changes, a moved file
- * by both its names.
+ * appears while it stages. The rules the app gives a sub-task in a file stay
+ * out. Resolves to the paths the commit changes, a moved file by both its
+ * names.
  */
 export async function commitAll(
   worktreePath: string,
   message: string,
   shownPaths?: readonly string[],
-  ofSubTask = false,
 ): Promise<string[]> {
   // Git refuses to commit these, but staging would mark them resolved, conflict markers and all.
   const { marked, untouched } = await openConflicts(worktreePath);
@@ -1030,7 +1031,14 @@ export async function commitAll(
       `Resolve the merge conflicts in ${names([...marked, ...untouched])} first${keep}`,
     );
   }
-  if (ofSubTask) await stripPreambleFromBranch({ worktreePath });
+  return withoutPreamble(worktreePath, () => commitWorktree(worktreePath, message, shownPaths));
+}
+
+async function commitWorktree(
+  worktreePath: string,
+  message: string,
+  shownPaths?: readonly string[],
+): Promise<string[]> {
   if (shownPaths) {
     const shown = new Set(shownPaths);
     const refuse = (paths: string[]) =>
@@ -1041,12 +1049,11 @@ export async function commitAll(
       await gitPaths(worktreePath, ['ls-files', '-z', '--others', '--exclude-standard'])
     ).map((p) => p.replace(/\/$/, ''));
     const nested = untracked.filter((p) => isNestedRepoRoot(worktreePath, p));
-    const stagedBefore = await stagedAdditions(worktreePath);
     // Deleted since it was staged, a file was not in what is shown, and staging takes it out.
-    const isThere = (p: string) =>
-      fs.lstatSync(path.join(worktreePath, p), { throwIfNoEntry: false }) !== undefined;
+    const gone = new Set(await gitPaths(worktreePath, ['ls-files', '-z', '--deleted']));
+    const stagedBefore = (await stagedAdditions(worktreePath)).filter((p) => !gone.has(p));
     // A file staged already is checked too: an agent can `git add` one after the read.
-    const unseen = [...untracked, ...stagedBefore.filter(isThere)].filter(
+    const unseen = [...untracked, ...stagedBefore].filter(
       (p) => !shown.has(p) && !isNestedRepoRoot(worktreePath, p),
     );
     if (unseen.length > 0) throw refuse(unseen);

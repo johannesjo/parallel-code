@@ -10,6 +10,7 @@ import type { Notify } from './notify.js';
 import { KANBAN_FILE } from './kanban.js';
 import { duplicatesCards, mergeAppBoardEdits } from './kanban-board-merge.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
+import { filesWithOnlyPreamble, withoutPreamble } from '../mcp/preamble.js';
 import { debug as logDebug } from '../log.js';
 import { keepsCommitTimes, taskCommitTimeEnv } from './commit-times.js';
 import { exec, failedOutput, MAX_BUFFER, spawnGit } from './git-exec.js';
@@ -613,7 +614,11 @@ async function checkBaseStatus(worktreePath: string, baseBranch?: string): Promi
   }
 
   const uncommitted = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch)
-    .then((changes) => changes.overlap)
+    .then(async ({ overlap }) => {
+      // Out of the way for the update; see `syncWithBaseUnlocked`.
+      const rules = await filesWithOnlyPreamble(worktreePath);
+      return overlap.filter((file) => !rules.has(file));
+    })
     .catch(() => []);
   return {
     main_ahead_count: mainAheadCount,
@@ -1060,6 +1065,14 @@ async function syncWithBaseUnlocked(
   // Its own would fail on it, and the abort after that would end the one the agent has open.
   if (await operationInProgress(worktreePath))
     throw new Error('Finish or abort the Git operation in progress in the worktree first.');
+  return withoutPreamble(worktreePath, () => bringBaseIn(worktreePath, mainBranch, operation));
+}
+
+async function bringBaseIn(
+  worktreePath: string,
+  mainBranch: string,
+  operation: 'rebase' | 'merge',
+): Promise<{ conflicts: string[]; error: unknown } | null> {
   // Otherwise the autostash would come back with conflict markers in them.
   const { overlap, porcelain } = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch);
   if (overlap.length)
