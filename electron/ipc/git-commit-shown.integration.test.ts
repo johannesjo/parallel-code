@@ -120,11 +120,11 @@ describe('commitAll with the files a person saw', () => {
     git(root, 'switch', 'task');
     expect(() => git(root, 'merge', 'main')).toThrow();
 
-    const refusal = (files: string) =>
+    const refusal = (files: string, them: 'it' | 'them') =>
       `Resolve the merge conflicts in ${files} first. ` +
-      `To keep ${files} unchanged, stage with "git add"`;
+      `To keep ${files} unchanged, stage ${them} with "git add"`;
     await expect(commitAll(root, 'done')).rejects.toThrow(
-      refusal('app.lock, dropped.ts, kept.ts, logo.png'),
+      refusal('app.lock, dropped.ts, kept.ts, logo.png', 'them'),
     );
     expect(git(root, 'log', '--format=%s', '-1').trim()).toBe('task');
     expect(git(root, 'ls-files', '-u')).not.toBe('');
@@ -133,7 +133,7 @@ describe('commitAll with the files a person saw', () => {
     git(root, 'checkout', '--theirs', 'logo.png');
     write({ 'app.lock': 'both\n' });
     rmSync(join(root, 'dropped.ts'));
-    await expect(commitAll(root, 'done')).rejects.toThrow(refusal('kept.ts'));
+    await expect(commitAll(root, 'done')).rejects.toThrow(refusal('kept.ts', 'it'));
     // So does staging what git left.
     git(root, 'add', 'kept.ts');
     await commitAll(root, 'done');

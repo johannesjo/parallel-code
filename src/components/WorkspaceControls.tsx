@@ -8,8 +8,8 @@ import {
   workspaceView,
   type WorkspaceView,
 } from '../store/store';
-import { useFocusRegistration } from '../lib/focus-registration';
 import { mod } from '../lib/platform';
+import { useFocusRegistration } from '../lib/focus-registration';
 import { sidebarOpen } from '../store/project-pages';
 import { openVisualizationsStopped, toggleVisualizations } from '../store/visualizations';
 import { ChevronLeftAltIcon, GearIcon, OrbitIcon } from './icons';

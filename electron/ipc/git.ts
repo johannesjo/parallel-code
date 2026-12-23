@@ -961,7 +961,7 @@ export async function commitAll(
   if (marked.length + untouched.length > 0) {
     const names = (files: string[]) => files.slice(0, 5).join(', ');
     const keep = untouched.length
-      ? `. To keep ${names(untouched)} unchanged, stage with "git add"`
+      ? `. To keep ${names(untouched)} unchanged, stage ${untouched.length === 1 ? 'it' : 'them'} with "git add"`
       : '';
     throw new Error(
       `Resolve the merge conflicts in ${names([...marked, ...untouched])} first${keep}`,
