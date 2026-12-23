@@ -22,7 +22,12 @@ import { promisify } from 'util';
 import { debug as logDebug, warn as logWarn } from '../log.js';
 import { stripAnsi } from '../shared/prompt-detect.js';
 import { trackTaskChild } from '../task-resources/controller.js';
-import { sandboxedGitRun, sandboxedToolEnv, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
+import {
+  gitFileTarget,
+  sandboxedGitRun,
+  sandboxedToolEnv,
+  sandboxedWorktreeOf,
+} from './sandboxed-worktrees.js';
 import { utf8Text } from './utf8-text.js';
 
 const _exec = promisify(execFile);
@@ -274,8 +279,27 @@ export async function dropDriverFiles(cwd: string, since: number): Promise<void>
 }
 
 /**
- * The time that a file git was writing when it failed, or was stopped, cannot be older than;
- * `err` is what `runGit` rejected with.
+ * Whether a git may be writing files in the checkout `cwd`. It has the index locked for as long as
+ * that takes, and writes that last.
+ */
+function isWritingFiles(cwd: string): boolean {
+  try {
+    const dotGit = path.join(cwd, '.git');
+    const gitDir = fs.statSync(dotGit).isDirectory() ? dotGit : gitFileTarget(dotGit);
+    if (gitDir === null) return true;
+    return fs.statSync(path.join(gitDir, 'index.lock'), { throwIfNoEntry: false })?.size === 0;
+  } catch {
+    // It is not the top folder of one, so there is no telling.
+    return true;
+  }
+}
+
+/** What git says about a file that it could not write to the end. */
+const WRITTEN_IN_PART = 'unable to write file';
+
+/**
+ * The time that a file git was writing when it failed, or was stopped, cannot be older than, unless
+ * it was not writing any; `err` is what `runGit` rejected with.
  */
 export function writingSince(err: unknown): number | undefined {
   const { endedAt } = (err ?? {}) as { endedAt?: unknown };
@@ -342,6 +366,8 @@ export function runGit(
     let exited = false;
     let stopping = false;
     let endedAt: number | undefined;
+    /** Whether git may have been writing files by then. */
+    let wasWriting = false;
     let drain: ReturnType<typeof setTimeout> | undefined;
     const settle = (finish: () => void) => {
       clearTimeout(limit);
@@ -352,11 +378,13 @@ export function runGit(
         stream?.removeAllListeners('data').resume();
       finish();
     };
-    const fail = (error: Error) => reject(Object.assign(error, { endedAt }));
-    const stop = (why: () => Error) => {
+    const fail = (error: Error) => reject(Object.assign(error, wasWriting && { endedAt }));
+    const stop = (why: () => Error, isKilled = false) => {
       if (exited || stopping || child.pid === undefined) return;
       stopping = true;
       endedAt ??= Date.now();
+      // Killed by something else, git may have removed its lock already.
+      wasWriting = isKilled || isWritingFiles(cwd);
       void stopProcessGroup(child.pid)
         .then(async (killed) => {
           // Git removes its locks when it is asked to end, not when it is killed or crashes.
@@ -390,6 +418,7 @@ export function runGit(
         if (code === 0) return resolve({ stdout, stderr });
         // As `exec` rejects, for the callers that read these.
         const error = new Error(`Command failed: git ${args.join(' ')}\n${stderr}`);
+        wasWriting = stderr.includes(WRITTEN_IN_PART);
         fail(Object.assign(error, { code, signal: killedBy, stdout, stderr }));
       });
     };
@@ -399,7 +428,7 @@ export function runGit(
     child.on('exit', (code, killedBy) => {
       endedAt ??= Date.now();
       // What it ran goes on without it, unless it was the app that stopped both.
-      if (killedBy) stop(() => killedError(killedBy, stderr));
+      if (killedBy) stop(() => killedError(killedBy, stderr), true);
       exited = true;
       drain = setTimeout(() => finished(code, killedBy), EXIT_DRAIN_MS);
     });

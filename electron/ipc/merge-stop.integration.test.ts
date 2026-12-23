@@ -667,6 +667,27 @@ describeOnPosix.concurrent('git that is stopped halfway through a file', () => {
     fs.rmSync(file);
     expect(snapshot(repo)).toEqual(before);
   });
+
+  // It writes on to where that file was. An empty one is the beginning of any other.
+  it('leaves alone what a command has just begun to write while a hook runs', async () => {
+    const repo = createRepo(base, 'rebase');
+    hangingHook(repo, 'pre-rebase', { in: repo.worktree });
+    const merging = cancelWhileHanging(repo, merge(repo), () => {
+      write(repo.worktree, 'base.txt', '');
+      write(repo.worktree, 'README.md', '');
+    });
+    expect(await merging).toEqual(new Error(MERGE_CANCELLED));
+    expect(read(path.join(repo.worktree, 'base.txt'))).toBe('');
+    expect(read(path.join(repo.worktree, 'README.md'))).toBe('');
+  });
+
+  it('leaves alone what git refuses to write over', async () => {
+    const repo = createRepo(base, 'rebase');
+    const hook = path.join(repo.root, '.git', 'hooks', 'pre-rebase');
+    fs.writeFileSync(hook, '#!/bin/sh\n: > base.txt\n', { mode: 0o755 });
+    await expect(merge(repo)).rejects.toThrow('would be overwritten');
+    expect(read(path.join(repo.worktree, 'base.txt'))).toBe('');
+  });
 });
 
 // As the system does when memory runs out.

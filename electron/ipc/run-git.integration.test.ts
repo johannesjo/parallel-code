@@ -1,9 +1,16 @@
 // Integration test against real git. Its aliases stand in for what it can wait
 // for: they run a shell command, as a hook does.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import { dropDriverFiles, dropLeftLocks, GitStoppedError, runGit } from './git-exec.js';
+import {
+  dropDriverFiles,
+  dropLeftLocks,
+  GitStoppedError,
+  runGit,
+  writingSince,
+} from './git-exec.js';
 import { createRepo, git, isAlive, tempFolder, write } from './merge-test-helpers.js';
 import { forgetSandboxedWorktree, markSandboxedCheckout } from './sandboxed-worktrees.js';
 
@@ -118,6 +125,68 @@ describeOnPosix.concurrent('runGit, when git does not end', () => {
     const pid = await noted('job');
     expect(isAlive(pid)).toBe(true);
     process.kill(pid);
+  });
+});
+
+// Of what it was writing then, it may have left the beginning.
+describeOnPosix('whether git may have been writing files as it ended', () => {
+  const stoppedIn = async (cwd: string, file: string) => {
+    const cancel = new AbortController();
+    const options = { cwd, signal: cancel.signal };
+    const stopped = runGit(shell(hang(path.join(repo, file))), options).catch((err) => err);
+    await noted(file);
+    cancel.abort();
+    return writingSince(await stopped);
+  };
+
+  it('is told by its lock when it is stopped', async () => {
+    const { root, worktree } = createRepo(base);
+    for (const [cwd, gitDir] of [
+      [root, path.join(root, '.git')],
+      [worktree, path.join(root, '.git', 'worktrees', 'a')],
+    ]) {
+      const name = path.basename(gitDir);
+      // As while a hook runs.
+      expect(await stoppedIn(cwd, `hook-${name}`)).toBeUndefined();
+      write(gitDir, 'index.lock', '');
+      expect(await stoppedIn(cwd, `files-${name}`)).toBeLessThan(Date.now());
+      // Git writes the index once the files are done.
+      write(gitDir, 'index.lock', 'DIRC');
+      expect(await stoppedIn(cwd, `index-${name}`)).toBeUndefined();
+    }
+  });
+
+  it('is not known when something else kills it', async () => {
+    const killed = runGit(shell('kill -TERM $PPID; sleep 300'), { cwd: repo });
+    expect(writingSince(await killed.catch((err) => err))).toBeLessThan(Date.now());
+  });
+
+  it('is in what it says when it fails', async () => {
+    const { root } = createRepo(base);
+    git(root, 'stash', '-q');
+    git(root, 'checkout', '-q', '-b', 'large');
+    write(root, 'large.txt', 'some text\n'.repeat(10_000));
+    git(root, 'add', 'large.txt');
+    git(root, 'commit', '-qm', 'large');
+    git(root, 'checkout', '-q', 'dev');
+    write(root, 'large.txt', 'mine\n');
+    const merge = ['merge', '-q', '--ff-only', 'large'];
+    const refused = await runGit(merge, { cwd: root }).catch((err) => err);
+    expect(refused.message).toContain('would be overwritten by merge');
+    expect(writingSince(refused)).toBeUndefined();
+    fs.rmSync(path.join(root, 'large.txt'));
+
+    // As on a full disk: no file can get as large as that.
+    const found = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const lines = ['#!/bin/sh', "trap '' XFSZ", 'ulimit -f 8', `exec "${found}" "$@"`, ''];
+    const bin = path.join(base, 'bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'git'), lines.join('\n'), { mode: 0o755 });
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    const failed = await runGit(merge, { cwd: root, env }).catch((err) => err);
+    expect(failed.message).toContain('large.txt');
+    expect(fs.statSync(path.join(root, 'large.txt')).size).toBeLessThan(100_000);
+    expect(writingSince(failed)).toBeLessThan(Date.now());
   });
 });
 
