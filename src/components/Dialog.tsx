@@ -57,14 +57,17 @@ export function Dialog(props: DialogProps) {
   let panelRef: HTMLDivElement | undefined;
   const dialogId = createUniqueId();
   const hidden = useContext(DialogsHiddenContext);
-  const shown = () => props.open && !hidden();
+  // Kept apart from `props.open`, which can run anew with what the dialog shows: that is no
+  // opening, which would put it in front again.
+  const open = createMemo(() => props.open);
+  const shown = () => open() && !hidden();
 
   // Armed by a dialog opened in view, so focus saved and restored is this
   // task's. Hiding must not send focus back into the task being left; a dialog
   // closed in the background restores focus once its task returns. One opened
   // in the background skips it: on return, focus is still the other task's.
   const restore = createMemo<'off' | 'armed' | 'skip'>((was) => {
-    if (!props.open) return was === 'armed' && hidden() ? 'armed' : 'off';
+    if (!open()) return was === 'armed' && hidden() ? 'armed' : 'off';
     if (was !== 'off') return was;
     return hidden() ? 'skip' : 'armed';
   }, 'off');
@@ -81,7 +84,10 @@ export function Dialog(props: DialogProps) {
   const holdsWork = () => props.closeOnBackdrop === false || [...holds].some((held) => held());
   // Closes for something else to be seen, as on a click beside it, unless it holds work.
   const giveWay = () => {
-    if (holdsWork()) return false;
+    if (holdsWork()) {
+      keepKeyboard();
+      return false;
+    }
     props.onClose();
     return true;
   };
@@ -89,7 +95,7 @@ export function Dialog(props: DialogProps) {
   // Register / unregister with the global dialog stack so only the
   // topmost panel claims aria-modal.
   createEffect(() => {
-    if (!props.open) return;
+    if (!open()) return;
     pushDialog(dialogId, hidden, props.fullWindow, giveWay);
     onCleanup(() => popDialog(dialogId));
   });
@@ -122,34 +128,28 @@ export function Dialog(props: DialogProps) {
     onCleanup(() => cancelAnimationFrame(frame));
   });
 
-  // A view that changes behind an open dialog takes the keyboard, in its own time. What is
+  // What is opened behind a dialog that stays takes the keyboard, in its own time. What is
   // typed belongs to the dialog, so it takes the keyboard back until the user moves it.
+  let keeping: AbortController | undefined;
+  const keepKeyboard = () => {
+    keeping?.abort();
+    const done = (keeping = new AbortController());
+    // Not at once: what opened may be closing the dialog.
+    const takeBack = () =>
+      queueMicrotask(() => {
+        if (!done.signal.aborted && isTopmost(dialogId)) takeKeyboard();
+      });
+    requestAnimationFrame(takeBack);
+    const until = { capture: true, signal: done.signal };
+    document.addEventListener('focusin', takeBack, until);
+    document.addEventListener('pointerdown', () => done.abort(), until);
+    document.addEventListener('keydown', () => done.abort(), until);
+  };
   const view = useContext(ShownViewContext);
   createEffect(() => {
     if (!shown()) return;
-    createEffect(
-      on(
-        view,
-        () => {
-          const done = new AbortController();
-          // Not at once: this change of view may be closing the dialog.
-          const takeBack = () =>
-            queueMicrotask(() => {
-              if (!done.signal.aborted && isTopmost(dialogId)) takeKeyboard();
-            });
-          const frame = requestAnimationFrame(takeBack);
-          const until = { capture: true, signal: done.signal };
-          document.addEventListener('focusin', takeBack, until);
-          document.addEventListener('pointerdown', () => done.abort(), until);
-          document.addEventListener('keydown', () => done.abort(), until);
-          onCleanup(() => {
-            cancelAnimationFrame(frame);
-            done.abort();
-          });
-        },
-        { defer: true },
-      ),
-    );
+    createEffect(on(view, keepKeyboard, { defer: true }));
+    onCleanup(() => keeping?.abort());
   });
 
   // Escape closes only the topmost dialog.
@@ -175,7 +175,7 @@ export function Dialog(props: DialogProps) {
   // <select>, <input>, etc.  We use a native listener (not SolidJS delegation)
   // so we can check e.target reliably.
   createEffect(() => {
-    if (!props.open) return;
+    if (!open()) return;
     const el = panelRef;
     if (!el) return;
 
@@ -207,7 +207,7 @@ export function Dialog(props: DialogProps) {
 
   return (
     <Portal>
-      <Show when={props.open}>
+      <Show when={open()}>
         <div
           class="dialog-overlay"
           style={{

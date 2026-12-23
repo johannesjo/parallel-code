@@ -29,14 +29,15 @@ export function CompareDialog() {
     const id = runId();
     return id ? documentStore.runs[id] : undefined;
   };
+  // The run is replaced whenever anything about it is saved, such as a note.
+  const open = createMemo(() => !!run());
   const titleId = createUniqueId();
   let root: HTMLDivElement | undefined;
 
   // Focus moves into the dialog as it opens, the way the app's other dialogs
   // do, so the next Tab starts on the review and not wherever the click came from.
   createEffect(() => {
-    if (!run()) return;
-    requestAnimationFrame(() => root?.focus());
+    if (open()) requestAnimationFrame(() => root?.focus());
   });
 
   // Escape and a click beside the dialog close an open refine or merge form
@@ -47,7 +48,7 @@ export function CompareDialog() {
 
   return (
     <Dialog
-      open={!!run()}
+      open={open()}
       onClose={dismiss}
       width="100%"
       panelStyle={PANEL}

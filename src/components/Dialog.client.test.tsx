@@ -423,6 +423,33 @@ describe('Dialog that fills the window', () => {
     setSettings(false);
     expect(layers()).toEqual([['Image', '3000']]);
   });
+
+  it('stays behind the question it asks while what it shows is updated', () => {
+    const [run, setRun] = createSignal({ note: '' });
+    const [asking, setAsking] = createSignal(false);
+    const host = document.createElement('div');
+    document.body.append(host);
+    disposers.push(
+      render(
+        () => (
+          <>
+            <Dialog open={!!run()} fullWindow onClose={vi.fn()}>
+              Compare
+            </Dialog>
+            <Dialog open={asking()} onClose={vi.fn()}>
+              Reject all?
+            </Dialog>
+          </>
+        ),
+        host,
+      ),
+    );
+    const inFront = () => document.querySelector('[aria-modal="true"]')?.textContent;
+    setAsking(true);
+    expect(inFront()).toBe('Reject all?');
+    setRun({ note: 'Saved meanwhile' });
+    expect(inFront()).toBe('Reject all?');
+  });
 });
 
 describe('Dialog in front of something the user has to see', () => {
@@ -455,6 +482,26 @@ describe('Dialog in front of something the user has to see', () => {
     closeShownDialogs();
     // Not Finish either: the drawing was opened from it and would go with it.
     expect(closed).toEqual(['Pull request']);
+  });
+
+  it('keeps the keyboard when it stays, whatever was opened behind it', async () => {
+    const [terminal, host] = [document.createElement('textarea'), document.createElement('div')];
+    document.body.append(terminal, host);
+    disposers.push(
+      render(
+        () => (
+          <Dialog open closeOnBackdrop={false} onClose={vi.fn()}>
+            <input aria-label="Title" ref={(el) => onMount(() => el.focus())} />
+          </Dialog>
+        ),
+        host,
+      ),
+    );
+    expect(closeShownDialogs()).toBe(false);
+    // Once it has started, the terminal takes the keyboard.
+    terminal.focus();
+    await Promise.resolve();
+    expect(focusedLabel()).toBe('Title');
   });
 });
 
