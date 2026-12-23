@@ -1274,7 +1274,7 @@ function CollapsedTaskEntry(props: { taskId: string; indented?: boolean; coordin
         <>
           <TaskRowShell
             taskId={props.taskId}
-            class={`task-item${isCoordinator() ? ' task-item-coordinator' : ''} task-item-appearing`}
+            class={`task-item task-item-minimized${isCoordinator() ? ' task-item-coordinator' : ''} task-item-appearing`}
             tabIndex={0}
             onClick={() => {
               if (props.coordinatorId) {
@@ -1300,7 +1300,7 @@ function CollapsedTaskEntry(props: { taskId: string; indented?: boolean; coordin
             paddingLeft={props.indented ? '22px' : '10px'}
             fontSize={sf(12)}
             cursor="pointer"
-            opacity="0.6"
+            opacity="1"
             style={{
               background: 'transparent',
               color: theme.fgSubtle,

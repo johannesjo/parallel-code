@@ -441,7 +441,8 @@
   margin: -2px 0 -2px -4px;
   padding: 2px 4px;
   border-radius: var(--radius-sm);
-  color: var(--link);
+  /* Some text colour in it: the header's tint takes contrast from this small text. */
+  color: color-mix(in srgb, var(--link) 85%, var(--fg));
   cursor: pointer;
 }
 .chat-diff-header button:not(.chat-diff-path),
@@ -463,10 +464,10 @@
   font-size: 11px;
 }
 .chat-diff-added {
-  color: var(--success);
+  color: color-mix(in srgb, var(--success) 85%, var(--fg));
 }
 .chat-diff-removed {
-  color: var(--error);
+  color: color-mix(in srgb, var(--error) 85%, var(--fg));
 }
 .chat-tool .chat-diff-body,
 .chat-request .chat-diff-body {
