@@ -76,7 +76,7 @@ async function pair(): Promise<string> {
 
 beforeEach(() => {
   getMergeReadiness = vi.fn(async (_taskId: string) => READY);
-  mergeTaskFromMobile = vi.fn(async (_req) => {});
+  mergeTaskFromMobile = vi.fn(async (_req) => ({}));
 });
 
 afterEach(async () => {
@@ -236,6 +236,12 @@ describe('POST /api/mobile/tasks/:taskId/merge', () => {
       cleanup: true,
       setAside: true,
     });
+  });
+
+  it('tells the phone why a merged task is still open', async () => {
+    mergeTaskFromMobile.mockResolvedValueOnce({ kept: 'The task stays open.' });
+    const res = await request('POST', MERGE_PATH, { token: await pair(), body: { cleanup: true } });
+    expect(res).toMatchObject({ status: 200, json: { ok: true, kept: 'The task stays open.' } });
   });
 
   // Never coerce a truthy value into permission to merge.

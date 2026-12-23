@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { reconcile } from 'solid-js/store';
 import { bringTaskToFront, sendTaskToBack } from './background-tasks';
-import { setStore, store } from './core';
-import { setFinishRuntime } from './finish-request-state';
+import { setStore } from './core';
 import { finishedTasks } from './finished-tasks';
 import {
   forgetTaskPrsDetected,
@@ -81,7 +80,6 @@ beforeEach(() => {
 afterEach(() => {
   bringTaskToFront('t');
   clearAgentActivity('t-agent');
-  setFinishRuntime('t', {});
   removePrChecks('t');
   forgetTaskPrsDetected();
   setStore('taskGitStatus', reconcile({}));
@@ -184,11 +182,4 @@ it('waits for the subtasks of a task that has some', () => {
   markAgentBusy('sub-agent');
   expect(listed()).toEqual([]);
   clearAgentActivity('sub-agent');
-});
-
-it('keeps a task while its merge runs the project’s teardown, which marks it closing', () => {
-  show(followed('t', { ...REQUEST, closingStatus: 'closing' }));
-  setFinishRuntime('t', { merging: true });
-  expect(listed()).toEqual(['t']);
-  expect(store.tasks.t?.closingStatus).toBe('closing');
 });

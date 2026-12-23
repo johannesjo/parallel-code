@@ -7,7 +7,7 @@ import { boardSidePanelOpen } from '../store/project-pages';
 import { closeTask } from '../store/store';
 import { sendPrompt } from '../store/tasks';
 import type { Agent, Task } from '../store/types';
-import { CloseTaskDialog } from './CloseTaskDialog';
+import { CloseTaskDialog, closeTaskNow } from './CloseTaskDialog';
 import { closeRetroPrompt } from './RetroButton';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => ({})) }));
@@ -77,14 +77,14 @@ afterEach(() => {
 it('closes the board side panel at once when its task is closed', () => {
   setStore('activeTaskId', 'shown');
   confirmClose();
-  expect(closeTask).toHaveBeenCalledWith('shown');
+  expect(closeTask).toHaveBeenCalledWith('shown', { mergedHead: undefined });
   expect(boardSidePanelOpen()).toBe(false);
 });
 
 it('leaves the side panel open when another task is closed', () => {
   setStore('activeTaskId', 'other');
   confirmClose();
-  expect(closeTask).toHaveBeenCalledWith('shown');
+  expect(closeTask).toHaveBeenCalledWith('shown', { mergedHead: undefined });
   expect(boardSidePanelOpen()).toBe(true);
 });
 
@@ -113,6 +113,27 @@ it('warns about a merge commit even when the change list is empty', async () => 
     baseBranch: 'feature',
     forTaskClose: true,
   });
+});
+
+it.each([
+  ['answers that it could not read it', () => Promise.resolve({ unreadable: true })],
+  ['fails', () => Promise.reject(new Error('git broke'))],
+])('does not take a worktree for clean when Git %s', async (_, answer) => {
+  vi.mocked(invoke).mockImplementationOnce(answer);
+  openDialog({ ...task, gitIsolation: 'worktree' });
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain(
+      'Git could not check this worktree for uncommitted changes or unmerged commits.',
+    ),
+  );
+  // Still the user's call: a broken worktree could not be closed otherwise.
+  button('Delete')?.click();
+  expect(closeTask).toHaveBeenCalled();
+});
+
+it('closes a merged task only as far as its merge goes', () => {
+  closeTaskNow('shown', 'merged', 'abc');
+  expect(closeTask).toHaveBeenCalledWith('shown', { mergedHead: 'abc' });
 });
 
 it('offers no retro when the task has no running agent', () => {

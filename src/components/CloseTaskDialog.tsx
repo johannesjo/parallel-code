@@ -24,12 +24,15 @@ export function shouldDisableCloseTaskConfirm(
   return worktreeStatusLoading && task.gitIsolation === 'worktree' && !task.externalWorktree;
 }
 
-/** Closes the task without asking; callers have already confirmed or checked it is safe. */
-export function closeTaskNow(taskId: string, kind: 'merged' | 'closed'): void {
+/**
+ * Closes the task without asking; callers have already confirmed or checked it is safe.
+ * With a `mergedHead` it stays open if it turns out to hold more than that commit.
+ */
+export function closeTaskNow(taskId: string, kind: 'merged' | 'closed', mergedHead?: string): void {
   // The board's side panel goes at once; the card shows the teardown.
   if (boardSidePanelOpen() && store.activeTaskId === taskId) closeSidePanel();
   armSpCompletion(taskId, { kind });
-  void closeTask(taskId);
+  void closeTask(taskId, { mergedHead });
 }
 
 export function CloseTaskDialog(props: CloseTaskDialogProps) {
@@ -44,8 +47,10 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
         : null,
     (args) => invoke<WorktreeStatus>(IPC.GetWorktreeStatus, args),
   );
-  const hasCommitsToLose = () =>
-    worktreeStatus()?.has_commits_ahead ?? worktreeStatus()?.has_committed_changes;
+  // Reading an errored resource throws; such a check counts as unreadable instead.
+  const status = () => (worktreeStatus.error ? undefined : worktreeStatus());
+  const unreadable = () => Boolean(worktreeStatus.error) || status()?.unreadable === true;
+  const hasCommitsToLose = () => status()?.has_commits_ahead ?? status()?.has_committed_changes;
   const confirmWaitingForStatus = () =>
     shouldDisableCloseTaskConfirm(props.task, worktreeStatus.loading);
   const deletesWorktree = () =>
@@ -96,7 +101,7 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
             <Show
               when={
                 !props.task.externalWorktree &&
-                (worktreeStatus()?.has_uncommitted_changes || hasCommitsToLose())
+                (status()?.has_uncommitted_changes || hasCommitsToLose() || unreadable())
               }
             >
               <div
@@ -107,7 +112,19 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
                   gap: '8px',
                 }}
               >
-                <Show when={worktreeStatus()?.has_uncommitted_changes}>
+                <Show when={unreadable()}>
+                  <div
+                    style={{
+                      ...bannerStyle(theme.warning),
+                      'font-size': '13px',
+                      'font-weight': '600',
+                    }}
+                  >
+                    Warning: Git could not check this worktree for uncommitted changes or unmerged
+                    commits.
+                  </div>
+                </Show>
+                <Show when={status()?.has_uncommitted_changes}>
                   <div
                     style={{
                       ...bannerStyle(theme.warning),
@@ -127,7 +144,7 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
                     }}
                   >
                     Warning: This branch has commits outside the history of{' '}
-                    {worktreeStatus()?.base_branch ?? 'its base branch'}.
+                    {status()?.base_branch ?? 'its base branch'}.
                   </div>
                 </Show>
               </div>

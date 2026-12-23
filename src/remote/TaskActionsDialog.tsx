@@ -82,6 +82,8 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
   const [closeForce, setCloseForce] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal('');
+  // Why a merged task is still here, although it was to close with the merge.
+  const [kept, setKept] = createSignal('');
 
   const errorText = (err: unknown) => (err instanceof ApiError ? err.message : String(err));
 
@@ -133,12 +135,13 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
   /**
    * Run an action. An action returning `false` means "handled, but the task is
    * still here" (e.g. the desktop refused a close that would lose work), so the
-   * dialog stays open instead of navigating away.
+   * dialog stays open to say so instead of navigating away.
    */
   async function run(action: () => Promise<boolean | undefined>) {
     if (busy()) return;
     setBusy(true);
     setError('');
+    setKept('');
     try {
       if ((await action()) === false) return;
       setClosing(false);
@@ -158,13 +161,16 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
     const options = { squash: squash(), cleanup: cleanup(), setAside: setsAside() };
     void run(async () => {
       try {
-        await mergeTaskRequest(id, options);
+        const merged = await mergeTaskRequest(id, options);
+        if (!merged.kept) return true;
+        setKept(merged.kept);
       } catch (err) {
         // What stopped it may be new since the dialog opened, e.g. edits in the main checkout.
         void recheck();
         throw err;
       }
-      return true;
+      void recheck();
+      return false;
     });
   }
 
@@ -265,6 +271,9 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
             <p class="mobile-error" role="alert">
               {error()}
             </p>
+          </Show>
+          <Show when={kept()}>
+            <p role="status">Merged. {kept()}</p>
           </Show>
 
           <div class="mobile-dialog-actions mobile-finish-actions">

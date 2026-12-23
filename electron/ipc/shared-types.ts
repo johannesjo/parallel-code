@@ -75,6 +75,8 @@ export interface CoverageSummary {
 }
 
 export interface WorktreeStatus {
+  /** Git could not read the worktree, so the other fields say nothing about it. */
+  unreadable?: true;
   /** Actual commits ahead of the requested base, including merges. Absent when unchecked or unreadable. */
   has_commits_ahead?: boolean;
   has_committed_changes: boolean;
@@ -243,12 +245,23 @@ export interface RemoteDivergence {
 export interface DeleteTaskResult {
   /** Set when the project's teardown script did not pass; the worktree was removed anyway. */
   teardownWarning?: string;
+  /**
+   * Why a merged task's worktree and branch are still there: they hold work the
+   * merge does not. Its agents were stopped to find out. Closing a task never sets it.
+   */
+  kept?: string;
+  /** Why a merged task's worktree or branch could not be removed. Closing a task fails instead. */
+  removalWarning?: string;
 }
 
 export interface MergeResult {
   main_branch: string;
   lines_added: number;
   lines_removed: number;
+  /** The task's commit that was merged; what its branch has beyond it is not in the merge. */
+  merged_head: string;
+  /** Why the task's worktree and branch cannot go: they hold work the merge does not. */
+  kept?: string;
   /** Set when the merge went through but something around it did not. */
   warning?: string;
 }

@@ -78,6 +78,7 @@ import type {
 import type {
   RemoteAgentChoice,
   RemoteCloseResult,
+  RemoteMergeResult,
   RemoteTaskDiff,
 } from '../../electron/remote/protocol';
 
@@ -383,6 +384,10 @@ async function closeTaskWarnings(task: Task): Promise<string[]> {
       baseBranch: task.baseBranch,
       forTaskClose: true,
     });
+    if (status.unreadable)
+      warnings.push(
+        'Git could not check this worktree for uncommitted changes or unmerged commits.',
+      );
     if (status.has_uncommitted_changes)
       warnings.push('There are uncommitted changes that will be permanently lost.');
     if (status.has_commits_ahead ?? status.has_committed_changes)
@@ -588,7 +593,7 @@ async function handleMergeTask(req: MergeTaskRequest): Promise<void> {
   // Read before merging: cleanup removes the task from the store.
   const { projectId, branchName } = store.tasks[req.taskId];
   try {
-    await mergeTask(req.taskId, {
+    const { kept } = await mergeTask(req.taskId, {
       squash: req.squash === true,
       // Cleanup is opt-in and defaults off: a phone tap should not delete a
       // worktree and branch the way the desktop checkbox explicitly allows.
@@ -597,7 +602,7 @@ async function handleMergeTask(req: MergeTaskRequest): Promise<void> {
       allowDirtyTarget: req.setAside === true,
     });
     void advanceKanbanCard(projectId, branchName, 'done');
-    reply(req.reqId, true, { ok: true });
+    reply(req.reqId, true, { ...(kept && { kept }) } satisfies RemoteMergeResult);
   } catch (err) {
     reply(req.reqId, false, undefined, errMessage(err));
   }

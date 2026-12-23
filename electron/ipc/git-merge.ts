@@ -12,7 +12,7 @@ import { duplicatesCards, mergeAppBoardEdits } from './kanban-board-merge.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { debug as logDebug } from '../log.js';
 import { keepsCommitTimes, taskCommitTimeEnv } from './commit-times.js';
-import { exec, MAX_BUFFER, spawnGit } from './git-exec.js';
+import { exec, gitErrorText, MAX_BUFFER, spawnGit } from './git-exec.js';
 import { mergeTrees } from './git-merge-tree.js';
 import { fileList } from '../shared/file-list.js';
 import {
@@ -30,7 +30,8 @@ import {
   getCurrentBranchName,
   invalidateDiffBaseCache,
 } from './git-diff-base.js';
-import { getBranchWorktreePath, removeWorktree, withRepoLock } from './git-worktree.js';
+import { getBranchWorktreePath, withRepoLock } from './git-worktree.js';
+import { unmergedWork } from './unmerged-work.js';
 import { utf8Text } from './utf8-text.js';
 import {
   baseUpstreamDivergence,
@@ -275,13 +276,6 @@ async function uncommittedOverlap(
   );
   const changed = new Set(stdout.split('\0').filter(Boolean));
   return { files, overlap: files.filter((file) => changed.has(file)), porcelain };
-}
-
-/** Git's own explanation of a failed command, without Node's "Command failed: …" preamble. */
-function gitErrorText(e: unknown): string {
-  const stderr = typeof e === 'object' && e !== null ? (e as { stderr?: unknown }).stderr : null;
-  if (typeof stderr === 'string' && stderr.trim()) return stderr.trim();
-  return e instanceof Error ? e.message : String(e);
 }
 
 /**
@@ -690,6 +684,7 @@ export async function mergeTask(
   branchName: string,
   squash: boolean,
   message: string | null,
+  /** The task's worktree and branch are to go next: `kept` then says what that would lose. */
   cleanup: boolean,
   baseBranch?: string,
   worktreePath?: string,
@@ -785,6 +780,14 @@ export async function mergeTask(
       boardRestored = true;
       return restoreKanban();
     };
+    // Read just before the merge, so that whatever the branch gains later counts as left out.
+    const readTaskHead = async () =>
+      (
+        await exec('git', ['rev-parse', '--verify', `refs/heads/${branchName}`], {
+          cwd: projectRoot,
+        })
+      ).stdout.trim();
+    let mergedHead: string;
     let result: MergeResult;
     let warning: string | undefined;
     try {
@@ -816,6 +819,7 @@ export async function mergeTask(
         let squashed: string;
         try {
           await fastForwardBaseToTaskStart(mergeRoot, mainBranch, branchName);
+          mergedHead = await readTaskHead();
           if (sandboxedRoot) await mergeWithoutStash(mergeRoot, branchName, 'squash');
           else await exec('git', ['merge', '--squash', '--', branchName], { cwd: mergeRoot });
           squashed = await stagedTree(mergeRoot);
@@ -868,6 +872,7 @@ export async function mergeTask(
           }
         }
         try {
+          mergedHead = await readTaskHead();
           if (sandboxedRoot) {
             await mergeWithoutStash(
               mergeRoot,
@@ -895,22 +900,23 @@ export async function mergeTask(
 
       invalidateDiffBaseCache();
 
-      // The merge has landed: a failed cleanup leaves the worktree behind, it
-      // does not undo the merge, and the checkout still goes back below.
-      let cleanupWarning: string | undefined;
-      if (cleanup) {
-        try {
-          await removeWorktree(projectRoot, branchName, true, worktreePath);
-        } catch (e) {
-          console.warn('Worktree cleanup failed after merge:', e);
-          cleanupWarning = worktreeCleanupWarning(checkWorktreePath, branchName, e);
-        }
-      }
-
       await restoreBranch();
 
-      result = { main_branch: mainBranch, lines_added: linesAdded, lines_removed: linesRemoved };
-      warning = cleanupWarning;
+      const kept = cleanup
+        ? await unmergedWork({
+            projectRoot,
+            branchName,
+            worktreePath: checkWorktreePath,
+            mergedHead,
+          })
+        : undefined;
+      result = {
+        main_branch: mainBranch,
+        lines_added: linesAdded,
+        lines_removed: linesRemoved,
+        merged_head: mergedHead,
+        ...(kept && { kept }),
+      };
     } catch (e) {
       // The merge error alone would leave the user unaware their changes sit in a stash.
       const kept = [await putBack(), await putBoardBack()].filter(Boolean).join(' ');
@@ -920,7 +926,7 @@ export async function mergeTask(
       // After restoreBranch: the changes go back onto the commit they were made on.
       const localWarning = restored ? undefined : await putBack();
       const boardWarning = boardRestored ? undefined : await putBoardBack();
-      warning = [warning, localWarning, boardWarning].filter(Boolean).join(' ') || undefined;
+      warning = [localWarning, boardWarning].filter(Boolean).join(' ') || undefined;
     }
     return warning ? { ...result, warning } : result;
   });

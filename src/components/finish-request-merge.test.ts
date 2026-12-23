@@ -99,7 +99,7 @@ beforeEach(() => {
         : undefined,
   );
   mocks.searchTaskPrs.mockResolvedValue('done');
-  mocks.mergeTask.mockResolvedValue(undefined);
+  mocks.mergeTask.mockResolvedValue({});
   mocks.mergePullRequestForTask.mockResolvedValue(true);
   mocks.closeIfMergedClean.mockResolvedValue(true);
 });
@@ -185,7 +185,20 @@ describe('mergeFinishRequest locally', () => {
     expect(finishRuntime('t1')).toEqual({});
     expect(mocks.showNotification).toHaveBeenCalledWith(
       'Merged Thing. Close by hand: #12, #13',
-      expect.anything(),
+      expect.objectContaining({ tone: 'success' }),
+    );
+  });
+
+  it('repeats in that reminder why the task is still open', async () => {
+    mocks.mergeTask.mockResolvedValue({
+      kept: 'The task stays open.',
+      note: 'The task stays open.',
+    });
+    setStore('tasks', 't1', 'finishRequest', { ...request(), closes: [12] });
+    await mergeFinishRequest('t1');
+    expect(mocks.showNotification).toHaveBeenCalledWith(
+      'Merged Thing. Close by hand: #12. The task stays open.',
+      expect.not.objectContaining({ tone: 'success' }),
     );
   });
 

@@ -74,18 +74,21 @@ async function mergeLocally(
   // Read before merging: cleanup removes the task from the store.
   const { id, name, projectId, branchName } = task;
   const closes = finishRequest(id)?.closes ?? [];
-  await mergeTask(id, {
+  const { note } = await mergeTask(id, {
     cleanup: !closesSeparately(task) && cleansUpOnMerge(projectId),
     allowDirtyTarget: setAside,
   });
   endFinish(id);
   void advanceKanbanCard(projectId, branchName, 'done');
-  // The card listing them goes with the merge, and no PR closes them.
-  if (closes.length)
-    showNotification(`Merged ${name}. Close by hand: ${closes.map((n) => `#${n}`).join(', ')}`, {
-      tone: 'success',
+  // The card listing them goes with the merge, and no PR closes them. This replaces the
+  // merge's own notice, so it repeats what that one had to say.
+  if (closes.length) {
+    const byHand = `Merged ${name}. Close by hand: ${closes.map((n) => `#${n}`).join(', ')}`;
+    showNotification(note ? `${byHand}. ${note}` : byHand, {
+      ...(!note && { tone: 'success' }),
       durationMs: NOTIFICATION_ERROR_MS,
     });
+  }
 }
 
 async function mergeThroughPr(
@@ -128,9 +131,9 @@ async function mergeRequested(
     throw new Error('GitHub could not be asked whether this branch has a pull request.');
   // After asking GitHub, so the gap before the merge is one local read.
   // shortcut: HEAD and a clean worktree are checked here, not inside the merge's worktree
-  // lock, so a commit or edit made in that moment goes with a local merge, and its cleanup
-  // removes the edit. Upgrade path: pass the sha to the backend merge and check both under
-  // the lock.
+  // lock, so a commit made in that moment goes with a local merge; an edit does not, and
+  // then keeps the task open. Upgrade path: pass the sha to the backend merge and check it
+  // under the lock.
   const scan = await scanCommitted(task);
   if (scan.headSha !== options.headSha)
     throw new Error('The branch has new commits since the agent asked to finish.');

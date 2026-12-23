@@ -89,6 +89,13 @@ export function spawnGit(args: string[], options: SpawnOptions): ChildProcess {
 
 export const MAX_BUFFER = 10 * 1024 * 1024; // 10MB
 
+/** Git's own explanation of a failed command, without Node's "Command failed: …" preamble. */
+export function gitErrorText(e: unknown): string {
+  const stderr = typeof e === 'object' && e !== null ? (e as { stderr?: unknown }).stderr : null;
+  if (typeof stderr === 'string' && stderr.trim()) return stderr.trim();
+  return e instanceof Error ? e.message : String(e);
+}
+
 /**
  * Environment additions for a git command that may reach a remote: the app
  * has no terminal to answer a prompt in, so the command fails instead of

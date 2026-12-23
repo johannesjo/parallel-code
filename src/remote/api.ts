@@ -192,18 +192,21 @@ export function fetchMergeReadiness(taskId: string): Promise<MergeReadiness> {
   });
 }
 
-/** Merge a task. Requires a paired token: this runs real git. */
+/**
+ * Merge a task. Requires a paired token: this runs real git. `kept` in the answer
+ * says why the merged task is still open although `cleanup` was asked for.
+ */
 export function mergeTask(
   taskId: string,
   opts: { squash: boolean; cleanup: boolean; setAside: boolean },
-): Promise<void> {
+): Promise<{ kept?: string }> {
   const token = getPairedToken();
   if (!token) throw new ApiError('Not paired', 401);
-  return request<{ ok: boolean }>(`/api/mobile/tasks/${encodeURIComponent(taskId)}/merge`, {
+  return request<{ kept?: string }>(`/api/mobile/tasks/${encodeURIComponent(taskId)}/merge`, {
     method: 'POST',
     body: opts,
     token,
-  }).then(() => {});
+  });
 }
 
 /**

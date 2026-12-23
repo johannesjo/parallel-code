@@ -280,8 +280,8 @@ export function MergeOptions(props: Pick<MergeSectionProps, 'task' | 'state'>) {
       <div style={{ display: 'flex', 'flex-wrap': 'wrap', gap: '6px 20px' }}>
         <CleanupOption
           task={props.task}
-          checked={!props.state.requiresSeparateClose() && props.state.cleanupAfterMerge()}
-          disabled={props.state.requiresSeparateClose()}
+          checked={props.state.canCleanUp() && props.state.cleanupAfterMerge()}
+          disabled={!props.state.canCleanUp()}
           onChange={(checked) => props.state.setCleanupAfterMerge(checked)}
         >
           Delete branch and worktree after merge
@@ -315,6 +315,17 @@ export function MergeOptions(props: Pick<MergeSectionProps, 'task' | 'state'>) {
       <Show when={!props.task.externalWorktree && props.state.requiresSeparateClose()}>
         <p style={{ 'font-size': '12px', color: theme.fgMuted, margin: '6px 0 0' }}>
           Merge first, then close this task to detach its children safely.
+        </p>
+      </Show>
+      <Show
+        when={
+          !props.task.externalWorktree &&
+          !props.state.requiresSeparateClose() &&
+          !props.state.canCleanUp()
+        }
+      >
+        <p style={{ 'font-size': '12px', color: theme.fgMuted, margin: '6px 0 0' }}>
+          The task stays open after the merge, to keep its uncommitted changes.
         </p>
       </Show>
       <Show when={props.state.squash()}>

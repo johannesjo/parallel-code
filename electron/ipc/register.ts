@@ -101,7 +101,6 @@ import {
   optionalWorktreeScript,
   runWorktreeScript,
   validateWorktreeScript,
-  waitForWorktreeScripts,
 } from './worktree-scripts.js';
 import { scanChange } from './change-scan.js';
 import {
@@ -119,6 +118,7 @@ import type {
   RemoteCloseResult,
   RemoteCloudHandoff,
   RemoteMergeReadiness,
+  RemoteMergeResult,
   RemoteProjectChatMessage,
   RemoteProjectChatSendResult,
   RemoteTaskContext,
@@ -175,9 +175,6 @@ import {
   rebaseTask,
   resetBaseToUpstream,
   mergeBaseIntoTask,
-  worktreePathFor,
-  removeWorktreeLocked,
-  worktreeCleanupWarning,
   isGitRepo,
   getBranches,
   checkoutBranch,
@@ -482,6 +479,14 @@ function optionalWorktreePath(args: IpcArgs): string | undefined {
 function validateCommitHash(hash: unknown, label: string): void {
   if (typeof hash !== 'string') throw new Error(`${label} must be a string`);
   if (!/^[0-9a-f]{4,40}$/i.test(hash)) throw new Error(`${label} must be a valid hex commit hash`);
+}
+
+/** A complete commit id: an abbreviated one could name another commit later. */
+function fullCommitArg(args: IpcArgs, label: string): string {
+  const hash = args[label];
+  assertString(hash, label);
+  if (!/^[0-9a-f]{40,64}$/.test(hash)) throw new Error(`Invalid ${label}`);
+  return hash;
 }
 
 /** Anything the renderer did not name falls back to the Claude Code CLI. */
@@ -1226,6 +1231,8 @@ If you allow it, this agent session can start more tasks in that project until t
     assertOptionalString(args.taskId, 'taskId');
     // Validated before anything is killed or removed.
     const teardownScript = optionalWorktreeScript(args.teardownScript, 'teardownScript');
+    const mergedHead =
+      args.mergedHead === undefined ? undefined : fullCommitArg(args, 'mergedHead');
     // A verify run still going would keep writing into the worktree being deleted.
     if (args.taskId) {
       consults.closeTask(args.taskId);
@@ -1234,8 +1241,13 @@ If you allow it, this agent session can start more tasks in that project until t
       verificationRunner.cancelPrefix(cardRunKeyPrefix(args.taskId));
     }
     const authority = args.taskId ? delegation.getTask(args.taskId) : undefined;
-    if (authority?.delegationParent || authority?.coordinatorMode)
+    if (authority?.delegationParent || authority?.coordinatorMode) {
+      // It started children during the merge; only a close detaches them.
+      if (mergedHead)
+        return { kept: 'The task stays open: it has sub-tasks. Close it to detach them.' };
       return delegation.closeParent(authority.taskId, args.deleteBranch);
+    }
+    for (const agentId of args.agentIds) pendingSpawns.delete(agentId);
     const result = await deleteTask({
       taskId: args.taskId,
       agentIds: args.agentIds,
@@ -1245,8 +1257,9 @@ If you allow it, this agent session can start more tasks in that project until t
       worktreePath: optionalWorktreePath(args),
       teardownScript,
       teardownEnv: teardownScript ? projectAgentEnv(args.projectId) : undefined,
+      mergedHead,
     });
-    if (args.taskId) delegation.unregister(args.taskId);
+    if (args.taskId && !result.kept) delegation.unregister(args.taskId);
     return result;
   });
 
@@ -1356,68 +1369,21 @@ If you allow it, this agent session can start more tasks in that project until t
     assertOptionalString(args.message, 'message');
     assertOptionalBoolean(args.cleanup, 'cleanup');
     assertOptionalBoolean(args.allowDirtyTarget, 'allowDirtyTarget');
-    const teardownScript = optionalWorktreeScript(args.teardownScript, 'teardownScript');
-    if (args.agentIds !== undefined) assertStringArray(args.agentIds, 'agentIds');
-    assertOptionalString(args.projectId, 'projectId');
-    assertOptionalString(args.taskId, 'taskId');
-    await delegation.assertDirectMergeAllowed(projectRoot, branchName, args.cleanup ?? false);
-    const baseBranch = optionalBaseBranch(args);
-    const worktreePath = optionalWorktreePath(args);
+    // Removing the worktree is a request of its own (DeleteTask), sent once the merge
+    // has landed; asked for here, it is refused up front where it could not follow.
     const cleanup = args.cleanup ?? false;
-    // With a teardown script the merge keeps the worktree, the script runs
-    // outside the repo lock, and the worktree is removed afterwards, so a
-    // failed merge never tears anything down.
-    const deferCleanup = cleanup && teardownScript !== undefined;
-    const target = worktreePath ?? worktreePathFor(projectRoot, branchName);
-    // Without a teardown, the merge removes the worktree itself: let a suspend
-    // or resume script still running there end first (teardown queues behind it).
-    if (cleanup && !deferCleanup) await waitForWorktreeScripts(target);
-    let result = await mergeTask(
+    await delegation.assertDirectMergeAllowed(projectRoot, branchName, cleanup);
+    const result = await mergeTask(
       projectRoot,
       branchName,
       args.squash,
       args.message ?? null,
-      cleanup && !deferCleanup,
-      baseBranch,
-      worktreePath,
+      cleanup,
+      optionalBaseBranch(args),
+      optionalWorktreePath(args),
       undefined,
       args.allowDirtyTarget ?? false,
     );
-    if (deferCleanup && teardownScript) {
-      // The branch is merged and about to be deleted: stop the task's agents
-      // and shells first, so nothing commits work that `branch -D` would drop
-      // and teardown never races live processes.
-      for (const agentId of args.agentIds ?? []) {
-        try {
-          killAgent(agentId);
-        } catch {
-          /* already gone */
-        }
-      }
-      const teardown = await runWorktreeScript({
-        worktreePath: target,
-        projectRoot,
-        script: teardownScript,
-        taskId: args.taskId,
-        env: {
-          ...projectAgentEnv(args.projectId),
-          ...buildWorktreeScriptEnv({ projectRoot, worktreePath: target, branchName }),
-        },
-      });
-      // The merge has landed: a failed removal is a warning, like the script's.
-      const cleanupWarning = await removeWorktreeLocked(
-        projectRoot,
-        branchName,
-        true,
-        worktreePath,
-      ).then(
-        () => undefined,
-        (err: unknown) => worktreeCleanupWarning(target, branchName, err),
-      );
-      const teardownWarning = describeWorktreeScriptFailure('Teardown', teardown);
-      const warning = [result.warning, teardownWarning, cleanupWarning].filter(Boolean).join(' ');
-      if (warning) result = { ...result, warning };
-    }
     // The merge already happened; failing to tell the parent must not report it as failed.
     await delegation
       .recordDirectMerge(projectRoot, branchName)
@@ -1487,9 +1453,7 @@ If you allow it, this agent session can start more tasks in that project until t
   ipcMain.handle(IPC.ResetBaseToUpstream, (_e, args) => {
     const projectRoot = projectRootArg(args);
     const baseBranch = validateBranchName(args.baseBranch, 'baseBranch');
-    assertString(args.expectedHead, 'expectedHead');
-    if (!/^[0-9a-f]{40,64}$/.test(args.expectedHead)) throw new Error('Invalid expectedHead');
-    return resetBaseToUpstream(projectRoot, baseBranch, args.expectedHead);
+    return resetBaseToUpstream(projectRoot, baseBranch, fullCommitArg(args, 'expectedHead'));
   });
   ipcMain.handle(IPC.GetMainBranch, (_e, args) => {
     return getMainBranch(projectRootArg(args));
@@ -2380,7 +2344,7 @@ If you allow it, this agent session can start more tasks in that project until t
       squash: boolean;
       cleanup: boolean;
       setAside: boolean;
-    }) => callRenderer<{ ok: boolean }>(IPC.Remote_MergeTaskRequest, req).then(() => {}),
+    }) => callRenderer<RemoteMergeResult>(IPC.Remote_MergeTaskRequest, req),
     getTaskAttention: (taskId: string): RemoteAttentionState => taskAttention.get(taskId) ?? 'idle',
     getTaskContext: (taskId: string) => taskContext.get(taskId),
     getCollapsedTaskIds: (): string[] => {

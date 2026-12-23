@@ -1761,8 +1761,12 @@ describe('mergeTask (mergeWorktreePath)', () => {
       const [cmd] = args;
       // Repo lock key
       if (cmd === 'rev-parse' && args.includes('--git-common-dir')) return cb(null, '.git\n', '');
-      // localBranchExists('main') → true; all other --verify refs → false
-      if (cmd === 'rev-parse' && args[1] === '--verify' && args[2] === 'refs/heads/main')
+      // The base and the task's branch exist; all other --verify refs → false
+      if (
+        cmd === 'rev-parse' &&
+        args[1] === '--verify' &&
+        /^refs\/heads\/(main|feature\/test-branch)$/.test(args[2])
+      )
         return cb(null, 'sha\n', '');
       if (cmd === 'rev-parse' && args[1] === '--verify') return cb(new Error('no ref'), '', '');
       // No remote HEAD

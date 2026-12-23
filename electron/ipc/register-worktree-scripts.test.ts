@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -113,144 +113,75 @@ it('validates the teardown script before deleting anything', async () => {
   expect(del).not.toHaveBeenCalled();
 });
 
-it.skipIf(process.platform === 'win32')(
-  'merges first, then runs teardown, then removes the worktree',
-  async () => {
-    const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-merge-teardown-'));
-    tempDirs.push(projectRoot);
-    const worktreePath = path.join(projectRoot, '.worktrees', 'task', 'x');
-    const gitCmd = (args: string[]) =>
-      execFileSync('git', args, { cwd: projectRoot, stdio: 'ignore' });
-    gitCmd(['init', '--quiet', '--initial-branch=main']);
-    gitCmd(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-m', 'init']);
-    gitCmd(['worktree', 'add', '-b', 'task/x', worktreePath]);
-    vi.spyOn(DelegationService.prototype, 'assertDirectMergeAllowed').mockResolvedValue();
-    vi.spyOn(DelegationService.prototype, 'recordDirectMerge').mockResolvedValue();
-    const order: string[] = [];
-    const merge = vi.spyOn(git, 'mergeTask').mockImplementation(async () => {
-      order.push('merge');
-      return { main_branch: 'main', lines_added: 1, lines_removed: 0 };
-    });
-    killAgent.mockImplementation((id: string) => {
-      order.push(fs.existsSync(path.join(worktreePath, 'torn-down')) ? 'late-kill' : `kill:${id}`);
-    });
-    vi.spyOn(git, 'removeWorktreeLocked').mockImplementation(async () => {
-      order.push(fs.existsSync(path.join(worktreePath, 'torn-down')) ? 'remove-after' : 'remove');
-    });
+const HEAD = 'a'.repeat(40);
 
-    const result = await handlers.get(IPC.MergeTask)?.(undefined, {
-      projectRoot,
-      branchName: 'task/x',
-      worktreePath,
-      squash: false,
-      cleanup: true,
-      teardownScript: 'touch torn-down\nexit 4',
-      agentIds: ['agent-1', 'shell-1'],
-    });
-
-    // The merge itself never removes the worktree when a teardown must run first.
-    expect(merge.mock.calls[0]?.[4]).toBe(false);
-    // Agents stop after the merge lands and before teardown touches anything.
-    expect(order).toEqual(['merge', 'kill:agent-1', 'kill:shell-1', 'remove-after']);
-    expect(result).toMatchObject({ main_branch: 'main' });
-    expect((result as { warning?: string }).warning).toContain('exited with code 4');
-  },
-);
-
-it.skipIf(process.platform === 'win32')(
-  'reports a landed merge whose worktree removal fails after teardown',
-  async () => {
-    const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-merge-remove-'));
-    tempDirs.push(projectRoot);
-    const worktreePath = path.join(projectRoot, '.worktrees', 'task', 'x');
-    const gitCmd = (args: string[]) =>
-      execFileSync('git', args, { cwd: projectRoot, stdio: 'ignore' });
-    gitCmd(['init', '--quiet', '--initial-branch=main']);
-    gitCmd(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-m', 'init']);
-    gitCmd(['worktree', 'add', '-b', 'task/x', worktreePath]);
-    vi.spyOn(DelegationService.prototype, 'assertDirectMergeAllowed').mockResolvedValue();
-    const recorded = vi.spyOn(DelegationService.prototype, 'recordDirectMerge').mockResolvedValue();
-    vi.spyOn(git, 'mergeTask').mockResolvedValue({
-      main_branch: 'main',
-      lines_added: 1,
-      lines_removed: 0,
-    });
-    vi.spyOn(git, 'removeWorktreeLocked').mockRejectedValue(new Error('EBUSY: resource busy'));
-
-    const result = await handlers.get(IPC.MergeTask)?.(undefined, {
-      projectRoot,
-      branchName: 'task/x',
-      worktreePath,
-      squash: false,
-      cleanup: true,
-      teardownScript: 'true',
-    });
-
-    expect(result).toMatchObject({
-      main_branch: 'main',
-      warning: `The task's worktree ${worktreePath} and branch task/x could not be removed: EBUSY: resource busy`,
-    });
-    expect(recorded).toHaveBeenCalledWith(projectRoot, 'task/x');
-  },
-);
-
-it('keeps the merge-time cleanup path unchanged without a teardown script', async () => {
+it('only merges on MergeTask: agents, scripts and the worktree are left to DeleteTask', async () => {
   vi.spyOn(DelegationService.prototype, 'assertDirectMergeAllowed').mockResolvedValue();
-  vi.spyOn(DelegationService.prototype, 'recordDirectMerge').mockResolvedValue();
-  const merge = vi
-    .spyOn(git, 'mergeTask')
-    .mockResolvedValue({ main_branch: 'main', lines_added: 0, lines_removed: 0 });
-  const remove = vi.spyOn(git, 'removeWorktree');
+  const recorded = vi.spyOn(DelegationService.prototype, 'recordDirectMerge').mockResolvedValue();
+  const merged = { main_branch: 'main', lines_added: 1, lines_removed: 0, merged_head: HEAD };
+  const merge = vi.spyOn(git, 'mergeTask').mockResolvedValue(merged);
+  const del = vi.spyOn(tasks, 'deleteTask');
 
-  await handlers.get(IPC.MergeTask)?.(undefined, {
+  const result = await handlers.get(IPC.MergeTask)?.(undefined, {
     projectRoot: '/repo',
     branchName: 'task/x',
     squash: false,
     cleanup: true,
   });
 
+  expect(result).toEqual(merged);
+  // The merge is told of the cleanup, to say what it would lose.
   expect(merge.mock.calls[0]?.[4]).toBe(true);
-  expect(remove).not.toHaveBeenCalled();
+  expect(recorded).toHaveBeenCalledWith('/repo', 'task/x');
+  expect(del).not.toHaveBeenCalled();
+  expect(killAgent).not.toHaveBeenCalled();
 });
 
-it.skipIf(process.platform === 'win32')(
-  'lets a running suspend script end before a merge without teardown removes the worktree',
-  async () => {
-    const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-merge-suspend-'));
-    tempDirs.push(projectRoot);
-    const worktreePath = path.join(projectRoot, '.worktrees', 'task', 'x');
-    const gitCmd = (args: string[]) =>
-      execFileSync('git', args, { cwd: projectRoot, stdio: 'ignore' });
-    gitCmd(['init', '--quiet', '--initial-branch=main']);
-    gitCmd(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-m', 'init']);
-    gitCmd(['worktree', 'add', '-b', 'task/x', worktreePath]);
-    vi.spyOn(DelegationService.prototype, 'assertDirectMergeAllowed').mockResolvedValue();
-    vi.spyOn(DelegationService.prototype, 'recordDirectMerge').mockResolvedValue();
-    let suspendedAtMerge = false;
-    vi.spyOn(git, 'mergeTask').mockImplementation(async () => {
-      suspendedAtMerge = fs.existsSync(path.join(worktreePath, 'suspended'));
-      return { main_branch: 'main', lines_added: 0, lines_removed: 0 };
-    });
-
-    const suspend = handlers.get(IPC.RunWorktreeLifecycleScript)?.(undefined, {
-      kind: 'suspend',
-      projectRoot,
-      worktreePath,
+describe('DeleteTask after a merge', () => {
+  const request = (extra: Record<string, unknown> = {}) =>
+    handlers.get(IPC.DeleteTask)?.(undefined, {
+      taskId: 'task',
+      agentIds: ['agent-1', 'shell-1'],
+      projectRoot: '/repo',
       branchName: 'task/x',
-      script: 'sleep 0.3\ntouch suspended',
-    });
-    await handlers.get(IPC.MergeTask)?.(undefined, {
-      projectRoot,
-      branchName: 'task/x',
-      worktreePath,
-      squash: false,
-      cleanup: true,
-    });
+      deleteBranch: true,
+      mergedHead: HEAD,
+      ...extra,
+    }) as Promise<unknown>;
 
-    expect(await suspend).toEqual({});
-    expect(suspendedAtMerge).toBe(true);
-  },
-);
+  it('deletes only what the merge has, and forgets the task', async () => {
+    const unregister = vi.spyOn(DelegationService.prototype, 'unregister').mockReturnValue();
+    const del = vi.spyOn(tasks, 'deleteTask').mockResolvedValue({ removalWarning: 'Busy.' });
+    await expect(request()).resolves.toEqual({ removalWarning: 'Busy.' });
+    expect(del).toHaveBeenCalledWith(expect.objectContaining({ mergedHead: HEAD }));
+    expect(unregister).toHaveBeenCalledWith('task');
+  });
+
+  it('keeps the authority of a task that stays', async () => {
+    const unregister = vi.spyOn(DelegationService.prototype, 'unregister').mockReturnValue();
+    vi.spyOn(tasks, 'deleteTask').mockResolvedValue({ kept: 'The task stays open.' });
+    await expect(request()).resolves.toEqual({ kept: 'The task stays open.' });
+    expect(unregister).not.toHaveBeenCalled();
+  });
+
+  it('keeps a task that started sub-tasks while it merged', async () => {
+    vi.spyOn(DelegationService.prototype, 'getTask').mockReturnValue({
+      taskId: 'task',
+      delegationParent: true,
+    } as ReturnType<DelegationService['getTask']>);
+    const close = vi.spyOn(DelegationService.prototype, 'closeParent');
+    const del = vi.spyOn(tasks, 'deleteTask');
+    await expect(request()).resolves.toEqual({ kept: expect.stringContaining('sub-tasks') });
+    expect(close).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it.each(['', 'main', 'a'.repeat(12), 42])('refuses %j as the merged commit', async (bad) => {
+    const del = vi.spyOn(tasks, 'deleteTask');
+    await expect(request({ mergedHead: bad })).rejects.toThrow('mergedHead');
+    expect(del).not.toHaveBeenCalled();
+  });
+});
 
 it.skipIf(process.platform === 'win32')(
   'runs suspend and then resume in the worktree with the script variables and project env',

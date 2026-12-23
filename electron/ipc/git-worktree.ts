@@ -882,21 +882,6 @@ export async function removeWorktree(
   }
 }
 
-/**
- * `removeWorktree` under the repository's lock, for a removal that
- * runs after a merge has released it (a merge whose teardown script ran first).
- */
-export async function removeWorktreeLocked(
-  repoRoot: string,
-  branchName: string,
-  deleteBranch: boolean,
-  explicitWorktreePath?: string,
-): Promise<void> {
-  await withRepoLock(repoRoot, () =>
-    removeWorktree(repoRoot, branchName, deleteBranch, explicitWorktreePath),
-  );
-}
-
 export async function getSymlinkCandidates(projectRoot: string): Promise<GitIgnoredEntry[]> {
   try {
     const ignoreCase = await getCoreIgnoreCase(projectRoot);

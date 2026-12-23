@@ -14,6 +14,7 @@ import {
   oneWayDiffRange,
   pinHead,
 } from './git-diff-base.js';
+import { uncommittedWork } from './unmerged-work.js';
 import {
   parseWorktreeList,
   safeRealpath,
@@ -54,7 +55,6 @@ export {
   isValidSymlinkName,
   refreshWorktreeNodeModules,
   removeWorktree,
-  removeWorktreeLocked,
   worktreePathFor,
 } from './git-worktree.js';
 
@@ -738,6 +738,7 @@ export async function getFileDiff(
 }
 
 const UNREADABLE_WORKTREE_STATUS: WorktreeStatus = {
+  unreadable: true,
   has_committed_changes: false,
   has_uncommitted_changes: false,
   current_branch: null,
@@ -777,29 +778,29 @@ export async function getWorktreeStatus(
     return UNREADABLE_WORKTREE_STATUS;
   }
   let statusOut: string;
+  let uncommitted: string[] | undefined;
   try {
     // Polled every few seconds while agents run git in the same worktree:
     // skip status's opportunistic index refresh so it never takes index.lock
     // (agents would see "index.lock: File exists") or rewrites the index.
     // `--branch` also reports HEAD's branch and sha, saving two git spawns per
     // poll; `--no-ahead-behind` skips the upstream count this doesn't use.
-    ({ stdout: statusOut } = await exec(
+    const status = exec(
       'git',
-      [
-        '--no-optional-locks',
-        'status',
-        '--porcelain=v2',
-        '--branch',
-        '--no-ahead-behind',
-        ...(forTaskClose ? ['--untracked-files=normal', '--ignore-submodules=none'] : []),
-      ],
+      ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--no-ahead-behind'],
       { cwd: worktreePath, maxBuffer: MAX_BUFFER },
-    ));
+    );
+    // Closing deletes the worktree, so it asks for all the work in there.
+    const work = forTaskClose ? uncommittedWork(worktreePath) : undefined;
+    [{ stdout: statusOut }, uncommitted] = await Promise.all([status, work]);
   } catch {
-    // Worktree removed between existsSync and exec (race condition)
+    // Such as a worktree removed between existsSync and exec, or one whose `.git` file is gone.
     return UNREADABLE_WORKTREE_STATUS;
   }
-  const { currentBranch, headSha, hasUncommittedChanges } = parseStatusV2(statusOut);
+  const { currentBranch, headSha, ...changes } = parseStatusV2(statusOut);
+  const hasUncommittedChanges = uncommitted
+    ? uncommitted.length > 0
+    : changes.hasUncommittedChanges;
   // Started now so it overlaps the reads below instead of adding to the poll.
   const origin =
     currentBranch && headSha

@@ -131,6 +131,12 @@ export interface RemoteAgentChoice {
  */
 export type RemoteCloseResult = { closed: true } | { closed: false; warnings: string[] };
 
+/** The desktop's answer to a phone's merge once it landed. */
+export interface RemoteMergeResult {
+  /** Why the task is still open although `cleanup` was asked for: it holds unmerged work. */
+  kept?: string;
+}
+
 /** A task's changes against its base branch, as a unified diff; `truncated` when cut short. */
 export interface RemoteTaskDiff {
   diff: string;

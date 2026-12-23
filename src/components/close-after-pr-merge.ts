@@ -1,6 +1,7 @@
 import { IPC } from '../../electron/ipc/channels';
 import type { WorktreeStatus } from '../ipc/types';
 import { invoke } from '../lib/ipc';
+import { store } from '../store/core';
 import type { Task } from '../store/types';
 import { closeTaskNow } from './CloseTaskDialog';
 
@@ -22,13 +23,18 @@ export async function closeIfMergedClean(
     console.error('Worktree status before closing failed:', err);
     return undefined;
   });
+  const current = store.tasks[task.id];
   if (
     !mergedHead ||
     status?.current_branch !== task.branchName ||
     status.head_sha !== mergedHead ||
-    status.has_uncommitted_changes !== false
+    status.has_uncommitted_changes !== false ||
+    // It started sub-tasks meanwhile, which a close detaches.
+    current?.delegationParent ||
+    current?.coordinatorMode
   )
     return false;
-  closeTaskNow(task.id, 'merged');
+  // Checked once more when its agents have stopped: they may be writing right now.
+  closeTaskNow(task.id, 'merged', mergedHead);
   return true;
 }

@@ -150,6 +150,9 @@ export function createMergeState(props: MergeStateProps) {
 
   const commitCount = () => (branchLog() ?? '').split('\n').filter((line) => line.trim()).length;
   const hasConflicts = () => (mergeStatus()?.conflicting_files.length ?? 0) > 0;
+  /** Removing the task with the merge would delete the uncommitted changes the merge leaves out. */
+  const canCleanUp = () =>
+    !requiresSeparateClose() && worktreeStatus()?.has_uncommitted_changes !== true;
   /** The branch's commits are on the base already, e.g. cherry-picked there.
    *  The check ran on the worktree's HEAD, which says nothing about the task's
    *  own branch while another one is checked out. */
@@ -329,7 +332,7 @@ export function createMergeState(props: MergeStateProps) {
         message: squash()
           ? formatSquashMessage({ title: squashTitle(), body: squashBody() })
           : undefined,
-        cleanup: !requiresSeparateClose() && cleanupAfterMerge(),
+        cleanup: canCleanUp() && cleanupAfterMerge(),
         // The dialog warned about them; the backend refuses if the merge touches them.
         allowDirtyTarget: true,
         baseBranch: mainTarget(),
@@ -369,6 +372,7 @@ export function createMergeState(props: MergeStateProps) {
     canMerge,
     mergeBlocker,
     requiresSeparateClose,
+    canCleanUp,
     mergeError,
     merging,
     squash,

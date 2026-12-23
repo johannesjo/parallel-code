@@ -211,18 +211,19 @@ describe('branch adoption against real git', () => {
     expect(fs.existsSync(worktreePath)).toBe(true);
   });
 
-  it('merge after adoption: guard passes, work lands on main, cleanup runs', async () => {
+  it('merge after adoption: guard passes, work lands on main, cleanup may follow', async () => {
     const { root, worktreePath } = makeRepo('merge');
     agentSwitchesBranch(worktreePath);
 
     const result = await mergeTask(root, AGENT_BRANCH, false, null, true, 'main', worktreePath);
     expect(result.main_branch).toBe('main');
+    // Judged by the adopted branch: nothing of it is missing from the merge.
+    expect(result.kept).toBeUndefined();
+    expect(result.merged_head).toBe(run(root, ['rev-parse', AGENT_BRANCH]).trim());
 
     const log = run(root, ['log', 'main', '--oneline']);
     expect(log).toContain('agent fix');
     expect(fs.existsSync(path.join(root, 'fix.txt'))).toBe(true);
-    expect(fs.existsSync(worktreePath)).toBe(false);
-    expect(run(root, ['branch', '--list'])).not.toContain(AGENT_BRANCH);
   });
 
   it('merge WITHOUT adoption still refuses when the worktree is on another branch', async () => {

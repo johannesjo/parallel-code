@@ -354,6 +354,29 @@ describe('FinishDialog merge', () => {
     },
   );
 
+  it('keeps a task with uncommitted changes, and says so where its removal is offered', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 0 };
+      return {
+        current_branch: 'task/parent',
+        has_committed_changes: true,
+        has_uncommitted_changes: true,
+      };
+    });
+    mount();
+    await flush();
+    const cleanup = document.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(cleanup?.disabled).toBe(true);
+    expect(cleanup?.checked).toBe(false);
+    expect(document.body.textContent).toContain(
+      'The task stays open after the merge, to keep its uncommitted changes.',
+    );
+    confirmButton()?.click();
+    await flush();
+    expect(mergeTask).toHaveBeenCalledWith('parent', expect.objectContaining({ cleanup: false }));
+  });
+
   it('merges a child under review like any task and folds its completion report', async () => {
     mount({
       task: task({
@@ -1595,7 +1618,7 @@ describe('FinishDialog with an open PR', () => {
     confirmButton()?.click();
     await flush();
     expect(handlers.onClose).toHaveBeenCalled();
-    expect(closeTaskNow).toHaveBeenCalledWith('parent', 'merged');
+    expect(closeTaskNow).toHaveBeenCalledWith('parent', 'merged', 'local');
     expect(handlers.onCloseTask).not.toHaveBeenCalled();
   });
 
@@ -1607,7 +1630,7 @@ describe('FinishDialog with an open PR', () => {
     expect(closeAfterMergeCheckbox()?.checked).toBe(true);
     confirmButton()?.click();
     await flush();
-    expect(closeTaskNow).toHaveBeenCalledWith('parent', 'merged');
+    expect(closeTaskNow).toHaveBeenCalledWith('parent', 'merged', 'local');
   });
 
   it('leaves the task open by default where the project keeps merged tasks open', async () => {
@@ -1670,6 +1693,21 @@ describe('FinishDialog with an open PR', () => {
       expect(handlers.onCloseTask).toHaveBeenCalledOnce();
     },
   );
+
+  it('asks before closing a task that started a sub-task during the PR merge', async () => {
+    onTestFinished(() => setStore('tasks', 'parent', undefined as never));
+    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails());
+    vi.mocked(mergePullRequestForTask).mockImplementationOnce(async () => {
+      setStore('tasks', 'parent', task({ delegationParent: true }));
+      return true;
+    });
+    const handlers = mount({ task: task({ prUrl: PR_URL }) });
+    await flush();
+    confirmButton()?.click();
+    await flush();
+    expect(closeTaskNow).not.toHaveBeenCalled();
+    expect(handlers.onCloseTask).toHaveBeenCalledOnce();
+  });
 
   it('asks before closing a merged task with uncommitted changes', async () => {
     mockInvoke((channel) => {

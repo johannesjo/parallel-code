@@ -8,7 +8,6 @@ import { boardTaskState, subtaskWaitLabel } from '../components/task-board-lanes
 import { agentThreads } from './agent-threads';
 import { isTaskBackgrounded } from './background-tasks';
 import { store } from './core';
-import { finishRuntime } from './finish-request-state';
 import { isLandedTaskState } from './landing';
 import { landingLine } from './pr-landing';
 import { hasOwnPrs } from './task-prs';
@@ -20,9 +19,7 @@ const finishedAt = (task: Task) => task.finishedTurn?.at ?? 0;
 /** Whether the task's last turn left something for the user, who has not merged or hidden it. */
 function isListed(task: Task): boolean {
   const turn = task.finishedTurn;
-  if (!turn || turn.hidden || isTaskBackgrounded(task.id)) return false;
-  // A merge with a teardown script marks the task closing first, and undoes that if it fails.
-  if (task.closingStatus && !finishRuntime(task.id).merging) return false;
+  if (!turn || turn.hidden || task.closingStatus || isTaskBackgrounded(task.id)) return false;
   // Prompted since, also when the app closed before that turn ended.
   if ((task.promptHistory?.at(-1)?.sentAt ?? 0) > turn.at) return false;
   const state = boardTaskState(task);

@@ -268,13 +268,11 @@ it('returns a detached checkout to its commit with its changes', async () => {
   expectDirtyKept(root);
 });
 
-it('keeps a landed merge whose cleanup fails, back on the branch the changes belong to', async () => {
+it('says what a cleanup would lose, back on the branch the changes belong to', async () => {
   const { root, worktree } = repo();
   run(root, ['checkout', '-b', 'other']);
   dirty(root);
-  // A held ref lock makes deleting the merged branch fail after the merge.
-  const lock = path.join(root, '.git', 'refs', 'heads', 'task', 'a.lock');
-  fs.writeFileSync(lock, '');
+  fs.writeFileSync(path.join(worktree, 'unfinished.txt'), 'later\n');
   const result = await mergeTask(
     root,
     'task/a',
@@ -286,11 +284,9 @@ it('keeps a landed merge whose cleanup fails, back on the branch the changes bel
     undefined,
     true,
   );
-  expect(result.warning).toMatch(
-    /^The task's worktree .+ and branch task\/a could not be removed: /,
-  );
+  expect(result.kept).toContain('(unfinished.txt)');
+  expect(result.warning).toBeUndefined();
   expect(run(root, ['log', '-1', '--format=%s', 'main']).trim()).toBe('Squash');
   expect(run(root, ['symbolic-ref', '--short', 'HEAD']).trim()).toBe('other');
   expectDirtyKept(root);
-  fs.rmSync(lock);
 });

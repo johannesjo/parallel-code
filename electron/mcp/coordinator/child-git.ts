@@ -51,17 +51,23 @@ export async function currentBranch(worktreePath: string): Promise<string | null
   return branch === 'HEAD' ? null : branch;
 }
 
-export async function statusPaths(worktreePath: string): Promise<string[]> {
-  const result = await exec('git', ['--no-optional-locks', 'status', '--porcelain'], {
+export async function statusPaths(worktreePath: string, options: string[] = []): Promise<string[]> {
+  const result = await exec('git', ['--no-optional-locks', 'status', '--porcelain', ...options], {
     cwd: worktreePath,
   });
   return parsePorcelainPaths(execStdout(result));
 }
 
-/** Uncommitted paths holding the child's own work, not just the app's injected instructions. */
-export async function ownDirtyPaths(worktreePath: string): Promise<string[]> {
+/**
+ * Uncommitted paths holding the child's own work, not just the app's injected instructions.
+ * `options` go to `git status`.
+ */
+export async function ownDirtyPaths(
+  worktreePath: string,
+  options: string[] = [],
+): Promise<string[]> {
   const [paths, preambleFiles] = await Promise.all([
-    statusPaths(worktreePath),
+    statusPaths(worktreePath, options),
     detectPreambleFiles(worktreePath),
   ]);
   const own: string[] = [];

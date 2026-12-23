@@ -75,6 +75,10 @@ const { mockExecFileSync, mockExecFile, mockChildProcessSpawn, mockPtySpawn, moc
     return { mockExecFileSync, mockExecFile, mockChildProcessSpawn, mockPtySpawn, mockLogDebug };
   });
 
+const { mockChatRoots } = vi.hoisted(() => ({
+  mockChatRoots: vi.fn((): { agentId: string; pid: number }[] => []),
+}));
+
 vi.mock('child_process', async () => {
   const actual = await vi.importActual<typeof import('child_process')>('child_process');
   return {
@@ -92,6 +96,11 @@ vi.mock('node-pty', () => ({
 vi.mock('../log.js', () => ({
   debug: mockLogDebug,
   warn: vi.fn(),
+}));
+
+vi.mock('../chat/sessions.js', async (original) => ({
+  ...(await original<typeof import('../chat/sessions.js')>()),
+  getChatProcessRoots: mockChatRoots,
 }));
 
 import {
@@ -123,6 +132,7 @@ import {
   scrollAgent,
   spawnAgent,
   setAgentHookRuntime,
+  stopAgents,
   subscribeToAgent,
   subscribeToAgentRendered,
   validateCommand,
@@ -2438,6 +2448,83 @@ describe('killAgent — Docker container lifecycle', () => {
       (c) => c[0] === 'docker' && Array.isArray(c[1]) && (c[1] as string[])[0] === 'stop',
     );
     expect(stopCall).toBeUndefined();
+  });
+});
+
+describe('stopAgents', () => {
+  /** Whether stopping `ids` has finished, asked again after each step of a test. */
+  function stopping(...ids: string[]): () => Promise<boolean> {
+    let done = false;
+    void stopAgents(ids).then(() => (done = true));
+    return async () => {
+      await vi.advanceTimersByTimeAsync(100);
+      return done;
+    };
+  }
+  async function agentThatLingers(dockerMode = false) {
+    const agentId = nextAgentId();
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId, dockerMode }));
+    const proc = mockPtySpawn.mock.results.slice(-1)[0]?.value as ReturnType<typeof mockPtySpawn>;
+    proc.kill.mockImplementation(() => {});
+    return { agentId, proc, exit: () => proc.emitExit({ exitCode: 0, signal: 15 }) };
+  }
+
+  afterEach(() => vi.useRealTimers());
+
+  it('resolves once every agent has ended, not when it was told to', async () => {
+    const first = await agentThatLingers();
+    const second = await agentThatLingers();
+    vi.useFakeTimers();
+    const stopped = stopping(first.agentId, 'never-ran', second.agentId);
+    expect(first.proc.kill).toHaveBeenCalledOnce();
+    expect(second.proc.kill).toHaveBeenCalledOnce();
+    expect(await stopped()).toBe(false);
+    first.exit();
+    expect(await stopped()).toBe(false);
+    second.exit();
+    expect(await stopped()).toBe(true);
+  });
+
+  it("waits for a Docker agent's container, which outlasts its terminal", async () => {
+    const { agentId, exit } = await agentThatLingers(true);
+    let containerStopped: (() => void) | undefined;
+    mockExecFile.mockImplementationOnce((...args: unknown[]) => {
+      containerStopped = args[args.length - 1] as () => void;
+    });
+    vi.useFakeTimers();
+    const stopped = stopping(agentId);
+    exit();
+    expect(await stopped()).toBe(false);
+    containerStopped?.();
+    expect(await stopped()).toBe(true);
+  });
+
+  it('waits for the process of a chat', async () => {
+    const { spawn } = await vi.importActual<typeof import('child_process')>('child_process');
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)']);
+    const ended = new Promise((resolve) => child.once('exit', resolve));
+    mockChatRoots.mockReturnValueOnce([
+      { agentId: 'chat', pid: child.pid ?? 0 },
+      // Another task's chat goes on.
+      { agentId: 'other', pid: process.pid },
+    ]);
+    let done = false;
+    const stopped = stopAgents(['chat']).then(() => (done = true));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(done).toBe(false);
+    child.kill();
+    await ended;
+    await stopped;
+  });
+
+  it('gives up on an agent that will not end', async () => {
+    const { agentId } = await agentThatLingers();
+    vi.useFakeTimers();
+    const stopped = stopping(agentId);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(await stopped()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(await stopped()).toBe(true);
   });
 });
 

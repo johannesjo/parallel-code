@@ -27,7 +27,7 @@ vi.mock('./api', () => ({
       deleteBranchOnClose: undefined,
     }),
   ),
-  mergeTask: vi.fn(() => Promise.resolve({ ok: true })),
+  mergeTask: vi.fn((): Promise<{ kept?: string }> => Promise.resolve({})),
   closeTask: vi.fn(() => Promise.resolve({ warnings: [] })),
   ApiError: class ApiError extends Error {},
 }));
@@ -145,6 +145,24 @@ describe('TaskActionsDialog as Finish', () => {
       cleanup: false,
       setAside: false,
     });
+  });
+
+  it('stays to say why a merged task was not closed', async () => {
+    vi.mocked(mergeTask).mockResolvedValueOnce({ kept: 'The task stays open: a.js.' });
+    const { host, done, button } = mount(true);
+    await vi.waitFor(() => expect(button('Merge')?.disabled).toBe(false));
+    button('Merge')?.click();
+    await vi.waitFor(() =>
+      expect(host.querySelector('[role="status"]')?.textContent).toBe(
+        'Merged. The task stays open: a.js.',
+      ),
+    );
+    expect(done).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    // Gone with the next try.
+    await vi.waitFor(() => expect(button('Merge')?.disabled).toBe(false));
+    button('Merge')?.click();
+    await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
   });
 
   it('names edits that appeared where it merges, then merges past them on the next tap', async () => {

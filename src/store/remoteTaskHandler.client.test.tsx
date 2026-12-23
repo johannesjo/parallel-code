@@ -1123,6 +1123,22 @@ it('refuses to close a task with unsaved work unless forced', async () => {
   expect(store.tasks.task.closingStatus).toBeUndefined();
 });
 
+it('does not take a worktree it could not read for clean', async () => {
+  vi.mocked(invoke).mockImplementation(async (channel: string) =>
+    channel === IPC.GetWorktreeStatus
+      ? { unreadable: true, has_uncommitted_changes: false, has_committed_changes: false }
+      : undefined,
+  );
+
+  expect(await closeRequest(false)).toMatchObject({
+    data: {
+      closed: false,
+      warnings: ['Git could not check this worktree for uncommitted changes or unmerged commits.'],
+    },
+  });
+  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.DeleteTask, expect.anything());
+});
+
 it('closes a clean task without forcing', async () => {
   vi.mocked(invoke).mockImplementation(async (channel: string) =>
     channel === IPC.GetWorktreeStatus
@@ -1357,6 +1373,22 @@ it.each([
     );
   },
 );
+
+it.each([
+  [{ kept: 'The task stays open: a.js.' }, { kept: 'The task stays open: a.js.' }],
+  [{}, {}],
+])('tells the phone whether its merge left the task open: %j', async (merge, answer) => {
+  setStore('projects', [{ id: 'project', name: 'Project', path: '/tmp/project', color: '' }]);
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.MergeTask ? { main_branch: 'main', merged_head: 'abc', ...merge } : undefined,
+  );
+  const reply = await settledRequest(IPC.Remote_MergeTaskRequest, {
+    taskId: 'task',
+    cleanup: true,
+  });
+  expect(reply).toMatchObject({ ok: true });
+  expect(reply?.data).toEqual(answer);
+});
 
 /** Like `request`, for handlers that await IPC before replying. */
 async function settledRequest(channel: string, payload: Record<string, unknown>) {
