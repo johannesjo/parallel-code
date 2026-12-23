@@ -31,6 +31,7 @@
   "GetWorktreeStatus": "get_worktree_status",
   "CheckMergeStatus": "check_merge_status",
   "MergeTask": "merge_task",
+  "CancelMerge": "cancel_merge",
   "GetBranchLog": "get_branch_log",
   "PushTask": "push_task",
   "RebaseTask": "rebase_task",

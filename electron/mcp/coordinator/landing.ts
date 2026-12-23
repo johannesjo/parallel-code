@@ -22,7 +22,7 @@ import {
   PREAMBLE_ARTIFACT_PATHS,
 } from './child-git.js';
 import { taskCommitTimeEnv } from '../../ipc/commit-times.js';
-import { exec } from '../../ipc/git-exec.js';
+import { exec, runGit } from '../../ipc/git-exec.js';
 import { stageAll } from '../../ipc/sandboxed-git-ops.js';
 import type { CoordinatorNotifications } from './notifications.js';
 import type {
@@ -299,7 +299,7 @@ export class CoordinatorLanding {
       await stageAll(task.worktreePath, dirtyPaths);
       try {
         assertAllowed();
-        await exec('git', ['commit', '-m', 'Remove Parallel Code sub-task preamble'], {
+        await runGit(['commit', '-m', 'Remove Parallel Code sub-task preamble'], {
           cwd: task.worktreePath,
           env,
         });
@@ -533,7 +533,7 @@ export class CoordinatorLanding {
         this.host.assertOrchestrationEnabled(epoch);
         await stageAll(task.worktreePath);
         this.host.assertOrchestrationEnabled(epoch);
-        await exec('git', ['commit', '-m', 'WIP: auto-commit before merge'], {
+        await runGit(['commit', '-m', 'WIP: auto-commit before merge'], {
           cwd: task.worktreePath,
           env,
         });

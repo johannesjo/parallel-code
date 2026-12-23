@@ -1,0 +1,395 @@
+// Integration test against real git: a merge that waits for a hook can be
+// stopped, by the user or by the time limit. Whatever git had done by then,
+// both checkouts have to be as they were, or the merge has to have landed.
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import fs from 'fs';
+import path from 'path';
+
+const limit = vi.hoisted(() => ({ ms: undefined as number | undefined }));
+vi.mock('./git-exec.js', async (original) => {
+  const actual = await original<typeof import('./git-exec.js')>();
+  return {
+    ...actual,
+    runGit: (args: string[], options: Parameters<typeof actual.runGit>[1]) =>
+      actual.runGit(args, { ...options, timeoutMs: limit.ms ?? options.timeoutMs }),
+  };
+});
+
+import { MERGE_CANCELLED, UPDATE_CANCELLED } from '../shared/git-cancelled.js';
+import { commitAll, mergeBaseIntoTask, mergeTask, rebaseTask } from './git.js';
+import { cancelGitOperations, gitOperationsRunning, stopGitOperations } from './git-operations.js';
+import { openMergeJournal, unfinishedMergesIn } from './merge-journal.js';
+import {
+  BRANCH,
+  createRepo,
+  git,
+  hangingFilter,
+  hangingHook,
+  hookRuns,
+  isAlive,
+  releaseHook,
+  removeHook,
+  type Shape,
+  snapshot,
+  tempFolder,
+  type TestRepo,
+} from './merge-test-helpers.js';
+
+// Most of these wait for git to start a hook, on machines that may be busy.
+vi.setConfig({ testTimeout: 60_000 });
+
+// Hooks here are shell scripts, and Windows ends git without asking.
+const describeOnPosix = describe.skipIf(process.platform === 'win32');
+
+let base: string;
+beforeAll(() => {
+  base = tempFolder('merge-stop-it-');
+  openMergeJournal(path.join(base, 'merge-journal.json'));
+});
+afterAll(() => {
+  // Nothing that ended here is left for the next start to put back.
+  const left = fs.existsSync(path.join(base, 'merge-journal.json'));
+  fs.rmSync(base, { recursive: true, force: true });
+  expect(left).toBe(false);
+});
+
+const merge = ({ root, worktree }: TestRepo, squash = false, cleanup = false) =>
+  mergeTask(
+    root,
+    BRANCH,
+    squash,
+    squash ? 'Squashed' : null,
+    cleanup,
+    'main',
+    worktree,
+    undefined,
+    true,
+  );
+
+/** Cancels what runs once its hook does, and checks that the hook is gone after it. */
+async function cancelInHook<T>(repo: TestRepo, running: Promise<T>): Promise<T | Error> {
+  const outcome = running.catch((err: unknown) => err as Error);
+  const pid = await hookRuns(repo);
+  expect(cancelGitOperations(repo.worktree)).toBe(true);
+  const ended = await outcome;
+  expect(isAlive(pid)).toBe(false);
+  expect(unfinishedMergesIn(repo.root)).toEqual([]);
+  return ended;
+}
+
+describeOnPosix.concurrent('cancelling a merge before it has landed', () => {
+  it.each<[string, Shape, boolean, string, 'root' | 'worktree']>([
+    ['switching to the base', 'fast-forward', false, 'post-checkout', 'root'],
+    ['about to replay the task', 'rebase', false, 'pre-rebase', 'worktree'],
+    ['replaying the task', 'rebase', false, 'post-checkout', 'worktree'],
+    ['replayed the task', 'rebase', false, 'post-rewrite', 'worktree'],
+    ['about to commit the merge', 'merge commit', false, 'pre-merge-commit', 'root'],
+    ['wording the merge commit', 'merge commit', false, 'prepare-commit-msg', 'root'],
+    ['checking the message', 'merge commit', false, 'commit-msg', 'root'],
+    ['squashed the task', 'rebase', true, 'post-merge', 'root'],
+    ['about to commit the squash', 'rebase', true, 'pre-commit', 'root'],
+    ['wording the squash', 'rebase', true, 'prepare-commit-msg', 'root'],
+  ])('%s (%s, squash %s, %s)', async (_when, shape, squash, hook, where) => {
+    const repo = createRepo(base, shape);
+    const before = snapshot(repo);
+    hangingHook(repo, hook, { in: repo[where] });
+    expect(await cancelInHook(repo, merge(repo, squash))).toEqual(new Error(MERGE_CANCELLED));
+    const after = snapshot(repo);
+    if (hook === 'post-rewrite') {
+      // The task's branch is on the base by then, which leaves nothing to undo.
+      expect(git(repo.root, 'merge-base', 'main', BRANCH)).toBe(before.main);
+      after.branch = before.branch;
+    }
+    expect(after).toEqual(before);
+
+    removeHook(repo, hook);
+    await merge(repo, squash);
+    expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
+    expect(snapshot(repo).rest).toEqual(before.rest);
+  });
+
+  // It writes down too late what it would have to undo.
+  it('does not depend on git’s other way to rebase', async () => {
+    const repo = createRepo(base, 'rebase');
+    git(repo.root, 'config', 'rebase.backend', 'apply');
+    const before = snapshot(repo);
+    hangingHook(repo, 'post-checkout', { in: repo.worktree });
+    expect(await cancelInHook(repo, merge(repo))).toEqual(new Error(MERGE_CANCELLED));
+    expect(snapshot(repo)).toEqual(before);
+  });
+});
+
+describeOnPosix.concurrent('cancelling a merge that has landed', () => {
+  it.each<[string, Shape, boolean, string]>([
+    ['fast-forward', 'fast-forward', false, 'post-merge'],
+    ['merge commit', 'merge commit', false, 'post-merge'],
+    ['squash', 'rebase', true, 'post-commit'],
+  ])('keeps it and the task (%s)', async (_how, shape, squash, hook) => {
+    const repo = createRepo(base, shape);
+    const before = snapshot(repo);
+    hangingHook(repo, hook, { in: repo.root });
+    expect(await cancelInHook(repo, merge(repo, squash, true))).toMatchObject({
+      merged_head: git(repo.root, 'rev-parse', BRANCH),
+      kept: 'The task stays open: the merge had landed when you cancelled.',
+    });
+    expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
+    expect(snapshot(repo).rest).toEqual(before.rest);
+  });
+
+  it('returns to the branch of the user without the hook that hung', async () => {
+    const repo = createRepo(base);
+    const before = snapshot(repo);
+    // Runs once to switch to main, and hangs on the way back.
+    hangingHook(repo, 'post-checkout', { in: repo.root, after: 1 });
+    expect(await cancelInHook(repo, merge(repo))).toMatchObject({
+      warning: 'The merge had landed when you cancelled.',
+    });
+    expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
+    expect(snapshot(repo).rest).toEqual(before.rest);
+  });
+});
+
+describeOnPosix.concurrent('cancelling an update of the task’s branch from its base', () => {
+  it.each<[string, typeof rebaseTask, string]>([
+    ['rebase', rebaseTask, 'pre-rebase'],
+    ['rebase', rebaseTask, 'post-checkout'],
+    ['merge', mergeBaseIntoTask, 'pre-merge-commit'],
+    ['merge', mergeBaseIntoTask, 'commit-msg'],
+  ])('undoes a %s (%#)', async (_how, update, hook) => {
+    const repo = createRepo(base, 'rebase');
+    const before = snapshot(repo);
+    hangingHook(repo, hook, { in: repo.worktree });
+    expect(await cancelInHook(repo, update(repo.worktree, 'main'))).toEqual(
+      new Error(UPDATE_CANCELLED),
+    );
+    expect(snapshot(repo)).toEqual(before);
+    removeHook(repo, hook);
+    expect(await update(repo.worktree, 'main')).toBeUndefined();
+    expect(git(repo.root, 'merge-base', 'main', BRANCH)).toBe(before.main);
+    expect(snapshot(repo).rest).toEqual(before.rest);
+  });
+
+  it.each<[string, typeof rebaseTask, string]>([
+    ['rebase', rebaseTask, 'post-rewrite'],
+    ['merge', mergeBaseIntoTask, 'post-merge'],
+  ])('keeps a %s that is in, and puts back what git set aside', async (_how, update, hook) => {
+    const repo = createRepo(base, 'rebase');
+    const before = snapshot(repo);
+    hangingHook(repo, hook, { in: repo.worktree });
+    expect(await cancelInHook(repo, update(repo.worktree, 'main'))).toBeUndefined();
+    expect(git(repo.root, 'merge-base', 'main', BRANCH)).toBe(before.main);
+    expect(snapshot(repo).rest).toEqual(before.rest);
+  });
+});
+
+describeOnPosix.concurrent('hooks that fail', () => {
+  const failingHook = (repo: TestRepo, name: string, where: string) =>
+    fs.writeFileSync(
+      `${repo.root}/.git/hooks/${name}`,
+      `#!/bin/sh\n[ "$(pwd -P)" = "${where}" ] || exit 0\necho refused >&2\nexit 1\n`,
+      { mode: 0o755 },
+    );
+
+  it('puts the uncommitted edits back that git had set aside before a hook refused', async () => {
+    const repo = createRepo(base, 'rebase');
+    const before = snapshot(repo);
+    failingHook(repo, 'pre-rebase', repo.worktree);
+    await expect(rebaseTask(repo.worktree, 'main')).rejects.toThrow(/refused/);
+    expect(snapshot(repo)).toEqual(before);
+    await expect(merge(repo)).rejects.toThrow(/refused/);
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it('merges past a hook that fails after git has switched branches', async () => {
+    const repo = createRepo(base);
+    const before = snapshot(repo);
+    failingHook(repo, 'post-checkout', repo.root);
+    expect(await merge(repo)).not.toHaveProperty('warning');
+    expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
+    expect(snapshot(repo).rest).toEqual(before.rest);
+  });
+});
+
+describeOnPosix('other merges of the repository', () => {
+  it('waits for a merge that hangs, until one of the two is cancelled', async () => {
+    const repo = createRepo(base);
+    const second = `${repo.root}/.worktrees/task/b`;
+    git(repo.root, 'worktree', 'add', '-q', '-b', 'task/b', second, 'main');
+    fs.writeFileSync(`${second}/b.txt`, 'b\n');
+    git(second, 'add', '.');
+    git(second, 'commit', '-qm', 'b');
+    const before = snapshot(repo);
+    hangingHook(repo, 'post-checkout', { in: repo.root });
+    const mergeB = () =>
+      mergeTask(repo.root, 'task/b', false, null, false, 'main', second, undefined, true);
+    const running = merge(repo).catch((err: unknown) => err);
+    const pid = await hookRuns(repo);
+
+    // One that has not begun ends at once, and the one before it goes on.
+    const waiting = mergeB();
+    expect(cancelGitOperations(second)).toBe(true);
+    await expect(waiting).rejects.toThrow(MERGE_CANCELLED);
+    expect(isAlive(pid)).toBe(true);
+    expect(cancelGitOperations(second)).toBe(true);
+
+    const next = mergeB();
+    removeHook(repo, 'post-checkout');
+    expect(cancelGitOperations(repo.worktree)).toBe(true);
+    expect(await running).toEqual(new Error(MERGE_CANCELLED));
+    await next;
+    expect(git(repo.root, 'show', 'main:b.txt')).toBe('b');
+    expect(snapshot(repo).rest).toEqual(before.rest);
+    expect(gitOperationsRunning()).toBe(false);
+    expect(cancelGitOperations(second)).toBe(false);
+  });
+});
+
+// Between groups that are not concurrent, as every test shares what it mocks.
+describeOnPosix.concurrent('git that ends without cleaning up, as on Windows', () => {
+  beforeAll(() => {
+    const kill = process.kill.bind(process);
+    vi.spyOn(process, 'kill').mockImplementation((pid, signal) =>
+      kill(pid, signal === 'SIGTERM' ? 'SIGKILL' : signal),
+    );
+  });
+  afterAll(() => {
+    vi.restoreAllMocks();
+  });
+
+  const lockIn = (dir: string) =>
+    path.join(git(dir, 'rev-parse', '--absolute-git-dir'), 'index.lock');
+
+  it.each<[string, Shape, boolean, string, 'root' | 'worktree']>([
+    ['switching to the base', 'fast-forward', false, 'plan.txt', 'root'],
+    ['merging', 'fast-forward', false, 'feature.txt', 'root'],
+    ['squashing', 'delete conflict', true, 'one.txt', 'root'],
+    ['replaying the task', 'rebase', false, 'feature.txt', 'worktree'],
+  ])('undoes what it had written by then: %s', async (_when, shape, squash, file, where) => {
+    const repo = createRepo(base, shape);
+    const before = snapshot(repo);
+    hangingFilter(repo, file, repo[where]);
+    const lock = lockIn(repo[where]);
+    const running = cancelInHook(repo, merge(repo, squash));
+    await hookRuns(repo);
+    expect(fs.existsSync(lock)).toBe(true);
+    expect(await running).toEqual(new Error(MERGE_CANCELLED));
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it('keeps a landed merge whose edits were being put back', async () => {
+    const repo = createRepo(base);
+    const before = snapshot(repo);
+    hangingFilter(repo, 'plan.txt', repo.root, 2);
+    expect(await cancelInHook(repo, merge(repo))).toMatchObject({
+      warning: 'The merge had landed when you cancelled.',
+    });
+    expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
+    expect(snapshot(repo).rest).toEqual(before.rest);
+  });
+
+  it('leaves the lock of another git alone', async () => {
+    const repo = createRepo(base, 'fast-forward');
+    hangingHook(repo, 'post-checkout', { in: repo.root });
+    const running = merge(repo).catch((err: unknown) => err);
+    await hookRuns(repo);
+    // Git holds none while a hook runs that comes after the switch, so this is someone else's.
+    const lock = lockIn(repo.root);
+    fs.writeFileSync(lock, '');
+    const long = new Date(Date.now() - 60_000);
+    fs.utimesSync(lock, long, long);
+    expect(cancelGitOperations(repo.worktree)).toBe(true);
+    await running;
+    expect(fs.existsSync(lock)).toBe(true);
+    fs.rmSync(lock);
+  });
+});
+
+describeOnPosix('the time limit', () => {
+  afterEach(() => {
+    limit.ms = undefined;
+  });
+
+  it('ends a merge that hangs, and says what it waited for', async () => {
+    const repo = createRepo(base, 'rebase');
+    const before = snapshot(repo);
+    hangingHook(repo, 'pre-commit', { in: repo.root });
+    limit.ms = 1_500;
+    await expect(merge(repo, true)).rejects.toThrow(
+      'Commit failed: Git did not finish within 1.5 s and was stopped. A hook of this ' +
+        'repository, or commit signing, may be waiting for something. The last output was: ' +
+        'waiting for the lint server',
+    );
+    expect(isAlive(await hookRuns(repo))).toBe(false);
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it('counts a merge as landed whose last hook hangs', async () => {
+    const repo = createRepo(base);
+    const before = snapshot(repo);
+    hangingHook(repo, 'post-merge', { in: repo.root });
+    limit.ms = 1_500;
+    const landed = await merge(repo, false, true);
+    expect(landed.warning).toBe(
+      'A hook that runs afterwards did not finish in time and was stopped.',
+    );
+    // The edits in its worktree are what keeps the task, not the hook.
+    expect(landed.kept).toContain('plan.txt');
+    expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
+    expect(snapshot(repo).rest).toEqual(before.rest);
+  });
+});
+
+describeOnPosix('quitting the app', () => {
+  it('stops everything git does, and waits until it is undone', async () => {
+    const repo = createRepo(base);
+    const before = snapshot(repo);
+    hangingHook(repo, 'post-checkout', { in: repo.root });
+    const merging = merge(repo).catch((err: unknown) => err);
+    const pid = await hookRuns(repo);
+    const waiting = commitAll(repo.worktree, 'More work').catch((err: unknown) => err);
+    expect(gitOperationsRunning()).toBe(true);
+    await stopGitOperations(10_000);
+    expect(isAlive(pid)).toBe(false);
+    expect(gitOperationsRunning()).toBe(false);
+    expect(await merging).toEqual(new Error(MERGE_CANCELLED));
+    expect(await waiting).toMatchObject({ message: 'Cancelled.' });
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it('does not wait longer than it is told to', async () => {
+    const repo = createRepo(base);
+    // Ignores the first signal, as a hook that cleans up may.
+    hangingHook(repo, 'pre-commit', { in: repo.worktree, first: "trap '' TERM" });
+    const committing = commitAll(repo.worktree, 'More work').catch((err: unknown) => err);
+    await hookRuns(repo);
+    const started = Date.now();
+    await stopGitOperations(200);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(gitOperationsRunning()).toBe(true);
+    releaseHook(repo);
+    await committing;
+  });
+});
+
+describeOnPosix('Commit all', () => {
+  afterEach(() => {
+    limit.ms = undefined;
+  });
+
+  it('gives up on a hook that hangs, unless the commit is in by then', async () => {
+    const repo = createRepo(base);
+    const { branch } = snapshot(repo);
+    hangingHook(repo, 'pre-commit', { in: repo.worktree });
+    limit.ms = 1_500;
+    // Nothing but the time limit ends it: Cancel is for what the user sees running in Finish.
+    const committing = commitAll(repo.worktree, 'More work');
+    expect(cancelGitOperations(repo.worktree)).toBe(false);
+    await expect(committing).rejects.toThrow('waiting for the lint server');
+    expect(snapshot(repo).branch).toBe(branch);
+
+    removeHook(repo, 'pre-commit');
+    hangingHook(repo, 'post-commit', { in: repo.worktree });
+    await commitAll(repo.worktree, 'More work');
+    expect(git(repo.worktree, 'log', '-1', '--format=%s')).toBe('More work');
+  });
+});

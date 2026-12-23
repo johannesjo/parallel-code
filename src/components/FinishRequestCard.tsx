@@ -14,10 +14,16 @@ import { ago } from '../lib/readiness-line';
 import { keepTimesSentence } from '../lib/rebase-prompt';
 import { parseGitHubUrl } from '../lib/github-url';
 import { LinkBadge } from './board/TaskStatus';
-import { createFinishAction, finishAgentName, type FinishAction } from './finish-request-action';
+import {
+  CANCEL_MERGE_TITLE,
+  createFinishAction,
+  finishAgentName,
+  type FinishAction,
+} from './finish-request-action';
 import { AlertIcon } from './icons';
 import { oneClickPrStep } from './one-click-pr';
 import { openProjectFolder } from './open-folder';
+import { StableLabel } from './StableLabel';
 
 /** Asks the agent to clear the conflicts that stop the merge, then to ask again. */
 async function conflictPrompt(
@@ -68,7 +74,7 @@ export function FinishNote(props: { action: FinishAction }) {
 /**
  * The agent's `request_finish` for this task: Merge once its checks pass,
  * "Merge when ready" while they run, or the Finish dialog when something needs
- * a decision. Dismiss merges nothing.
+ * a decision. Dismiss merges nothing; while a local merge runs, Cancel stops it.
  */
 export function FinishRequestCard(props: { task: Task }) {
   const action = createFinishAction(
@@ -222,13 +228,17 @@ export function FinishRequestCard(props: { task: Task }) {
               <button
                 type="button"
                 class="task-suggestion-dismiss"
-                disabled={runtime().merging}
-                onClick={() => dismissFinishRequest(props.task.id)}
+                disabled={runtime().merging && !action.cancellable()}
+                title={action.cancellable() ? CANCEL_MERGE_TITLE : undefined}
+                onClick={() =>
+                  action.cancellable() ? action.cancel() : dismissFinishRequest(props.task.id)
+                }
               >
-                Dismiss
+                <StableLabel text={action.cancellable() ? 'Cancel' : 'Dismiss'} reserve="Dismiss" />
               </button>
-              {/* Last, so the buttons before it stay put when it goes. */}
-              <Show when={req().userApproved}>
+              {/* Last, so the buttons before it stay put when it goes. A merge that runs is
+                  past approving; Cancel stops it and takes the approval back. */}
+              <Show when={req().userApproved && !action.cancellable()}>
                 <button type="button" onClick={() => setFinishAutoMerge(props.task.id, false)}>
                   Cancel auto-merge
                 </button>

@@ -6,6 +6,7 @@
  */
 
 import { IPC } from '../../electron/ipc/channels';
+import { MERGE_CANCELLED } from '../../electron/shared/git-cancelled';
 import type { MergeStatus, MergeTargetChanges, PullRequestDetails } from '../ipc/types';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn } from '../lib/log';
@@ -19,6 +20,7 @@ import { advanceKanbanCard } from '../store/kanban';
 import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
 import { searchTaskPrs } from '../store/pr-checks';
 import { cleansUpOnMerge, closesTaskOnMerge, getProjectPath } from '../store/projects';
+import { cancelTaskGit } from '../store/task-git';
 import { taskPrUrl } from '../store/task-prs';
 import { hideFinishedTurn, mergeTask } from '../store/tasks';
 import type { Task } from '../store/types';
@@ -69,6 +71,7 @@ async function mergeLocally(
   target: MergeTargetChanges | undefined,
   setAside: boolean,
 ): Promise<void> {
+  if (finishRuntime(task.id).cancelling) throw new Error(MERGE_CANCELLED);
   // Edits in the main checkout are never set aside unseen: the card names them first.
   if (target && !(setAside && canSetAside(target))) throw new TargetChangesError(target);
   // Read before merging: cleanup removes the task from the store.
@@ -156,6 +159,15 @@ async function mergeRequested(
   return 'merged';
 }
 
+/** Stops the card's merge, which must be a local one: GitHub finishes one it was asked for. */
+export function cancelFinishMerge(taskId: string): void {
+  const current = finishRuntime(taskId);
+  if (!current.merging || current.cancelling) return;
+  setFinishRuntime(taskId, { ...current, cancelling: true });
+  // Does nothing before git is asked; `mergeLocally` then does not ask it.
+  void cancelTaskGit(taskId);
+}
+
 /**
  * The card's Merge, and the watcher's once the user approved in the chat or
  * on the card (`unattended`). A failure or a queued merge stays on the card as a note and
@@ -186,10 +198,10 @@ export async function mergeFinishRequest(
     note = 'GitHub accepted the merge but has not merged it yet.';
   } catch (error) {
     const message = errMessage(error).replace(IPC_ERROR_PREFIX, '');
-    failed = true;
+    failed = message !== MERGE_CANCELLED;
     conflicts = CONFLICT_ERRORS.test(message);
     target = error instanceof TargetChangesError ? error.target : undefined;
-    note = `${unattended ? 'Automatic merge stopped: ' : ''}${message}`;
+    note = `${unattended && failed ? 'Automatic merge stopped: ' : ''}${message}`;
   }
   // Approval first: ending `merging` re-runs the watcher at once, and with the
   // approval still standing it would start the merge again.

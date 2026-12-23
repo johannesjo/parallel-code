@@ -184,6 +184,8 @@ export function describeFinish(facts: FinishFacts): FinishView {
  */
 export interface FinishRuntime {
   merging?: boolean;
+  /** The user stopped it; a local merge that has not begun yet then does not. */
+  cancelling?: boolean;
   /** Identifies a repeat of the agent's local request, independent of later card clicks. */
   localRequestKey?: string;
   note?: string;

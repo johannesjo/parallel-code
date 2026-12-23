@@ -182,6 +182,7 @@ import {
   getCommitChangedFiles,
   getCommitDiffs,
 } from './git.js';
+import { cancelGitOperations } from './git-operations.js';
 import { commitTimesUnsupported, setKeepCommitTimes } from './commit-times.js';
 import { getMergeImpact } from './git-merge-impact.js';
 import {
@@ -1389,6 +1390,10 @@ If you allow it, this agent session can start more tasks in that project until t
       .recordDirectMerge(projectRoot, branchName)
       .catch((err: unknown) => logWarn('mcp', `Could not record merge: ${errMessage(err)}`));
     return result;
+  });
+  // Also stops an update of the task's branch from its base. False when neither has begun.
+  ipcMain.handle(IPC.CancelMerge, (_e, args) => {
+    return cancelGitOperations(worktreePathArg(args));
   });
   ipcMain.handle(IPC.GetBranchLog, (_e, args) => {
     const worktreePath = worktreePathArg(args);

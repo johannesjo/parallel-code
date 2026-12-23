@@ -109,9 +109,10 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('child_process', () => ({
-  execFile: mocks.mockExecFile,
-}));
+vi.mock('child_process', async () => {
+  const { spawnThrough } = await import('../ipc/git-exec-test-helpers.js');
+  return { execFile: mocks.mockExecFile, spawn: spawnThrough(mocks.mockExecFile) };
+});
 
 vi.mock('fs', () => ({
   writeFileSync: mocks.mockWriteFileSync,

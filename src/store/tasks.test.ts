@@ -218,6 +218,7 @@ import {
   stopRunInTask,
   closeShell,
 } from './tasks';
+import { taskGitWork } from './task-git';
 import {
   consumePendingRunScript,
   forgetRunShells,
@@ -3003,6 +3004,22 @@ describe('Super Productivity completion wiring', () => {
         },
       ],
     ]);
+  });
+
+  it('can be cancelled until the merge has answered, and not while the task goes', async () => {
+    mockTasks['task-1'] = { ...worktreeTask(), id: 'task-1' };
+    const work: unknown[] = [];
+    const noteWork = async () => void work.push([...taskGitWork('task-1')]);
+    answer({}, noteWork);
+    const merging = mergeTask('task-1', { cleanup: true });
+    await noteWork();
+    await merging;
+    expect(work).toEqual([['merge'], []]);
+
+    mockTasks['task-1'] = { ...worktreeTask(), id: 'task-1' };
+    mockInvoke.mockRejectedValue(new Error('conflict'));
+    await expect(mergeTask('task-1')).rejects.toThrow('conflict');
+    expect(taskGitWork('task-1')).toEqual([]);
   });
 
   it('leaves the task alone when the merge fails, or was to keep it', async () => {

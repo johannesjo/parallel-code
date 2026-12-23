@@ -44,6 +44,72 @@ describe('ConfirmDialog', () => {
     expect(confirmButton()?.querySelector('.inline-spinner')).not.toBeNull();
   });
 
+  it('keeps the room of its wider label while it loads', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const [loading, setLoading] = createSignal(false);
+    disposers.push(
+      render(
+        () => (
+          <ConfirmDialog
+            open={true}
+            title="Merge"
+            message="Merge the branch?"
+            confirmLabel={loading() ? 'Merging…' : 'Merge into main'}
+            confirmReserve="Merge into main"
+            confirmLoading={loading()}
+            onConfirm={vi.fn()}
+            onCancel={vi.fn()}
+          />
+        ),
+        host,
+      ),
+    );
+    const button = () => document.querySelector('.btn-primary');
+    const reserved = () => button()?.querySelector<HTMLElement>(':scope > .stable-label')?.dataset;
+
+    // Nothing to reserve yet, so a label too long for the button can end in an ellipsis.
+    expect([button()?.textContent, reserved()?.reserve]).toEqual(['Merge into main', undefined]);
+    setLoading(true);
+    expect([button()?.textContent, reserved()?.reserve]).toEqual(['Merging…', 'Merge into main']);
+  });
+
+  it('lets Escape leave without what Cancel does, where the two differ', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const onCancel = vi.fn();
+    const onDismiss = vi.fn();
+    const [differs, setDiffers] = createSignal(true);
+    disposers.push(
+      render(
+        () => (
+          <ConfirmDialog
+            open={true}
+            title="Merge"
+            message="Merge the branch?"
+            onConfirm={vi.fn()}
+            onCancel={onCancel}
+            onDismiss={differs() ? onDismiss : undefined}
+          />
+        ),
+        host,
+      ),
+    );
+    const escape = () =>
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+    escape();
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')?.click();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    setDiffers(false);
+    escape();
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps a not-yet-ready confirm in the Tab order without acting on it', () => {
     const host = document.createElement('div');
     document.body.append(host);

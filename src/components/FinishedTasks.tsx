@@ -13,8 +13,9 @@ import { hasOwnPrs, taskLeadPr } from '../store/task-prs';
 import { taskPrBoardStatus } from '../store/taskStatus';
 import { hideFinishedTurn } from '../store/tasks';
 import type { Task } from '../store/types';
-import { createFinishAction } from './finish-request-action';
+import { CANCEL_MERGE_TITLE, createFinishAction } from './finish-request-action';
 import { FinishNote } from './FinishRequestCard';
+import { StableLabel } from './StableLabel';
 import { boardCheck, boardTaskState } from './task-board-lanes';
 import { stateLabel } from './board/task-state';
 
@@ -149,12 +150,14 @@ function FinishedRow(props: { task: Task; waits: boolean; onHide: () => void }) 
         <button
           type="button"
           class="task-suggestion-dismiss"
-          aria-label={`Hide: ${props.task.name}`}
-          title="Take it off this list; the task stays open"
-          disabled={!props.waits || last().merging}
-          onClick={() => props.onHide()}
+          aria-label={`${action.cancellable() ? 'Cancel' : 'Hide'}: ${props.task.name}`}
+          title={
+            action.cancellable() ? CANCEL_MERGE_TITLE : 'Take it off this list; the task stays open'
+          }
+          disabled={!props.waits || (last().merging && !action.cancellable())}
+          onClick={() => (action.cancellable() ? action.cancel() : props.onHide())}
         >
-          Hide
+          <StableLabel text={action.cancellable() ? 'Cancel' : 'Hide'} reserve="Cancel" />
         </button>
       </div>
     </li>

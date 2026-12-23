@@ -13,10 +13,15 @@ import {
   type ChildProcess,
   type SpawnOptions,
 } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { fileURLToPath } from 'url';
 import { promisify } from 'util';
-import { debug as logDebug } from '../log.js';
-import { sandboxedGitRun, sandboxedToolEnv } from './sandboxed-worktrees.js';
+import { debug as logDebug, warn as logWarn } from '../log.js';
+import { stripAnsi } from '../shared/prompt-detect.js';
+import { sandboxedGitRun, sandboxedToolEnv, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
+import { utf8Text } from './utf8-text.js';
 
 const _exec = promisify(execFile);
 
@@ -88,6 +93,232 @@ export function spawnGit(args: string[], options: SpawnOptions): ChildProcess {
 }
 
 export const MAX_BUFFER = 10 * 1024 * 1024; // 10MB
+
+/** Options that keep git from running the repository's hooks. */
+export const NO_HOOKS: readonly string[] = ['-c', `core.hooksPath=${os.devNull}`];
+
+/** Longer than a commit hook should take, but one that hangs must not hold up a repository for good. */
+const GIT_TIMEOUT_MS = 10 * 60_000;
+const KILL_GRACE_MS = 3_000;
+const GONE_POLL_MS = 25;
+/** How long a git that runs may hold the index; one that commits all does so for as long as its hooks take. */
+const LOCK_HELD_MS = 1_000;
+/** How far file times may be behind the clock. */
+const FILE_TIME_SLACK_MS = 2_000;
+/** How long output may still arrive once git has exited. */
+const EXIT_DRAIN_MS = 500;
+/** Kept of stderr, which carries what a hook prints and is only read for the end of it. */
+const STDERR_TAIL_CHARS = 64 * 1024;
+
+/**
+ * Git was stopped before it finished: the user cancelled, or it took too long.
+ * Its name stays `Error`, which is what the renderer takes off an IPC error.
+ */
+export class GitStoppedError extends Error {
+  constructor(
+    readonly reason: 'cancelled' | 'timed out',
+    message = 'Cancelled.',
+  ) {
+    super(message);
+  }
+}
+
+function timedOutError(timeoutMs: number, stderr: string): GitStoppedError {
+  const limit =
+    timeoutMs >= 60_000 ? `${Math.round(timeoutMs / 60_000)} min` : `${timeoutMs / 1000} s`;
+  const last = stripAnsi(stderr).trim().split('\n').pop()?.trim().slice(-200);
+  return new GitStoppedError(
+    'timed out',
+    `Git did not finish within ${limit} and was stopped. A hook of this repository, or commit ` +
+      `signing, may be waiting for something.${last ? ` The last output was: ${last}` : ''}`,
+  );
+}
+
+/**
+ * Stops a process group, or on Windows a process and what it started, and
+ * resolves once none of it runs any more.
+ */
+export async function stopProcessGroup(pid: number): Promise<void> {
+  if (process.platform === 'win32') {
+    await new Promise<void>((resolve) => {
+      spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+        .on('error', () => resolve())
+        .on('close', () => resolve());
+    });
+    return;
+  }
+  /** Whether the group still has a process to take the signal. */
+  const signal = (name: NodeJS.Signals | 0): boolean => {
+    try {
+      return process.kill(-pid, name);
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'EPERM';
+    }
+  };
+  signal('SIGTERM');
+  const started = Date.now();
+  let killed = false;
+  while (signal(0)) {
+    const waited = Date.now() - started;
+    if (waited > 2 * KILL_GRACE_MS) return; // Not even SIGKILL ends it, so waiting would not either.
+    if (waited > KILL_GRACE_MS && !killed) killed = signal('SIGKILL');
+    await new Promise((resolve) => setTimeout(resolve, GONE_POLL_MS));
+  }
+}
+
+/** Files git locks in a git dir: the index, its config, and refs that are not in a folder. */
+const LOCK = /^(?:index|config|packed-refs|[A-Z_]+)\.lock$/;
+
+/** Git's locks for a checkout and for `refs`, with what tells one from the next. */
+async function locksIn(cwd: string, refs: readonly string[]): Promise<Map<string, number>> {
+  const { stdout } = await exec('git', ['rev-parse', '--git-dir', '--git-common-dir'], { cwd });
+  const [gitDir, commonDir] = stdout.split('\n').map((dir) => path.resolve(cwd, dir));
+  const files = refs.map((ref) => path.join(commonDir, `${ref}.lock`));
+  for (const dir of new Set([gitDir, commonDir]))
+    for (const name of await fs.promises.readdir(dir))
+      if (LOCK.test(name)) files.push(path.join(dir, name));
+  const locks = new Map<string, number>();
+  for (const file of files) {
+    const stat = await fs.promises.lstat(file).catch(() => null);
+    if (stat) locks.set(file, stat.mtimeMs);
+  }
+  return locks;
+}
+
+/**
+ * Removes the locks that a git started after `since` left when it was killed
+ * outright, as Windows does, or in a power cut: they would keep every other git
+ * from changing anything. One that is in use is gone, or a new one, by the time
+ * this looks again.
+ */
+export async function dropLeftLocks(
+  cwd: string,
+  since: number,
+  refs: readonly string[] = [],
+): Promise<void> {
+  // A Docker agent could have made a folder on the way to a ref a link to anywhere.
+  const named = sandboxedWorktreeOf(cwd) ? [] : refs;
+  try {
+    const left = [...(await locksIn(cwd, named))].filter(
+      ([, made]) => made >= since - FILE_TIME_SLACK_MS,
+    );
+    if (left.length === 0) return;
+    await new Promise((resolve) => setTimeout(resolve, LOCK_HELD_MS));
+    const now = await locksIn(cwd, named);
+    for (const [file, made] of left) if (now.get(file) === made) await fs.promises.rm(file);
+  } catch (err) {
+    logWarn('git', 'could not remove locks left behind', { cwd, err: gitErrorText(err) });
+  }
+}
+
+/** What lets the user stop a git command, and the app find it again after a crash. */
+export interface GitStep {
+  /** Stops the command, with any hook it runs. */
+  signal?: AbortSignal;
+  /** Shows in the command line of the process; see `stopLeftBehind` in merge-checkout.ts. */
+  operation?: string;
+}
+
+interface RunGitOptions extends GitStep {
+  cwd: string;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+  maxBuffer?: number;
+  /** Written to stdin, which is closed without it. */
+  input?: string | Buffer;
+}
+
+/** Names the operation a git process belongs to; git itself does not know the setting. */
+export const OPERATION_SETTING = 'parallel-code.operation';
+
+/**
+ * Runs git for a step that can wait for something outside it: a hook, a signing
+ * prompt, a filter. `exec` would wait forever, and its `timeout` stops only git:
+ * the hook goes on, and keeps the promise pending. Here git has a process group
+ * of its own, stopped as a whole when `signal` aborts or the time is up, and the
+ * promise settles once nothing in it runs. What a hook that finished left in the
+ * background is neither waited for nor stopped.
+ */
+export function runGit(
+  args: string[],
+  options: RunGitOptions,
+): Promise<{ stdout: string; stderr: string }> {
+  const { cwd, env, signal, operation, input } = options;
+  const { timeoutMs = GIT_TIMEOUT_MS, maxBuffer = MAX_BUFFER } = options;
+  if (signal?.aborted) return Promise.reject(new GitStoppedError('cancelled'));
+  const startedAt = Date.now();
+  return new Promise((resolve, reject) => {
+    const child = spawnGit(
+      [...(operation ? ['-c', `${OPERATION_SETTING}=${operation}`] : []), ...args],
+      {
+        cwd,
+        env,
+        stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32',
+        windowsHide: true,
+      },
+    );
+    let stdout = '';
+    let stderr = '';
+    let exited = false;
+    let stopping = false;
+    let drain: ReturnType<typeof setTimeout> | undefined;
+    const settle = (finish: () => void) => {
+      clearTimeout(limit);
+      clearTimeout(drain);
+      signal?.removeEventListener('abort', onAbort);
+      // Not closed: that would end what a hook left in the background at its next output.
+      for (const stream of [child.stdout, child.stderr])
+        stream?.removeAllListeners('data').resume();
+      finish();
+    };
+    const stop = (why: () => Error) => {
+      if (exited || stopping || child.pid === undefined) return;
+      stopping = true;
+      void stopProcessGroup(child.pid)
+        .then(() => dropLeftLocks(cwd, startedAt))
+        .then(() => settle(() => reject(why())));
+    };
+    const onAbort = () => stop(() => new GitStoppedError('cancelled'));
+    const limit = setTimeout(() => stop(() => timedOutError(timeoutMs, stderr)), timeoutMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    child.stdout?.on(
+      'data',
+      utf8Text((text) => {
+        stdout += text;
+        if (stdout.length > maxBuffer)
+          stop(() => new Error(`git ${args[0]} printed more than ${maxBuffer} characters`));
+      }),
+    );
+    child.stderr?.on(
+      'data',
+      utf8Text((text) => {
+        stderr = (stderr + text).slice(-STDERR_TAIL_CHARS);
+      }),
+    );
+    const finished = (code: number | null, killedBy: NodeJS.Signals | null) => {
+      if (stopping) return;
+      settle(() => {
+        if (code === 0) return resolve({ stdout, stderr });
+        // As `exec` rejects, for the callers that read these.
+        const error = new Error(`Command failed: git ${args.join(' ')}\n${stderr}`);
+        reject(Object.assign(error, { code, signal: killedBy, stdout, stderr }));
+      });
+    };
+    child.on('error', (err) => settle(() => reject(err)));
+    child.on('close', finished);
+    // `close` also waits for whoever still holds the pipes.
+    child.on('exit', (code, killedBy) => {
+      exited = true;
+      drain = setTimeout(() => finished(code, killedBy), EXIT_DRAIN_MS);
+    });
+    if (input !== undefined) {
+      // git can exit before reading; its exit then reports the failure.
+      child.stdin?.on('error', () => undefined);
+      child.stdin?.end(input);
+    }
+  });
+}
 
 /** Git's own explanation of a failed command, without Node's "Command failed: …" preamble. */
 export function gitErrorText(e: unknown): string {

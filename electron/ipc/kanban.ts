@@ -32,14 +32,13 @@ function boardPath(projectRoot: unknown): string {
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /**
- * Reads the board through one descriptor that refuses symlinks and does not
- * block on a FIFO, checking type and size on that same descriptor, so nothing
+ * Opens the board through one descriptor that refuses symlinks and does not
+ * block on a FIFO, checking its type on that same descriptor, so nothing
  * swapped in between a check and the read is ever read. Windows has no flag
  * that refuses a link, so the descriptor must also be the very file lstat
- * found. Null when absent. Text that is not valid UTF-8 is refused: saving it
- * back would replace bytes.
+ * found. Null when absent.
  */
-function readBoardFile(target: string): string | null {
+function openBoardFile(target: string): { fd: number; size: number } | null {
   let entry: fs.Stats;
   let fd: number;
   try {
@@ -55,34 +54,92 @@ function readBoardFile(target: string): string | null {
     if (code === 'ELOOP') throw new Error(`${KANBAN_FILE} is not a regular file`);
     throw error;
   }
+  const stat = fs.fstatSync(fd);
+  if (stat.isFile() && stat.dev === entry.dev && stat.ino === entry.ino)
+    return { fd, size: stat.size };
+  fs.closeSync(fd);
+  throw new Error(`${KANBAN_FILE} is not a regular file`);
+}
+
+/** Text that is not valid UTF-8 is refused: saving it back would replace bytes. */
+function boardText(bytes: Buffer): string {
+  if (bytes.length > KANBAN_MAX_BYTES) throw new Error(`${KANBAN_FILE} is too large (max 1 MB)`);
   try {
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.dev !== entry.dev || stat.ino !== entry.ino)
-      throw new Error(`${KANBAN_FILE} is not a regular file`);
-    if (stat.size > KANBAN_MAX_BYTES) throw new Error(`${KANBAN_FILE} is too large (max 1 MB)`);
+    return utf8.decode(bytes);
+  } catch {
+    throw new Error(`${KANBAN_FILE} is not valid UTF-8; fix the file's encoding to use the board`);
+  }
+}
+
+/** The board's text, checking its size as it is read: null when absent. */
+function readBoardFile(target: string): string | null {
+  const board = openBoardFile(target);
+  if (!board) return null;
+  try {
+    if (board.size > KANBAN_MAX_BYTES) throw new Error(`${KANBAN_FILE} is too large (max 1 MB)`);
     const buffer = Buffer.alloc(KANBAN_MAX_BYTES + 1);
     let length = 0;
     for (;;) {
-      const read = fs.readSync(fd, buffer, length, buffer.length - length, null);
+      const read = fs.readSync(board.fd, buffer, length, buffer.length - length, null);
       if (read === 0) break;
       length += read;
-      if (length > KANBAN_MAX_BYTES) throw new Error(`${KANBAN_FILE} is too large (max 1 MB)`);
+      if (length > KANBAN_MAX_BYTES) break;
     }
-    try {
-      return utf8.decode(buffer.subarray(0, length));
-    } catch {
-      throw new Error(
-        `${KANBAN_FILE} is not valid UTF-8; fix the file's encoding to use the board`,
-      );
-    }
+    return boardText(buffer.subarray(0, length));
   } finally {
-    fs.closeSync(fd);
+    fs.closeSync(board.fd);
   }
+}
+
+/** The board's bytes whatever its size or encoding, for a merge to set aside; null when absent. */
+export function readBoardBytes(target: string): Buffer | null {
+  const board = openBoardFile(target);
+  if (!board) return null;
+  try {
+    return fs.readFileSync(board.fd);
+  } finally {
+    fs.closeSync(board.fd);
+  }
+}
+
+/** A board taken over from its file. */
+interface HeldBoard {
+  /** Null while the project has none. */
+  bytes: Buffer | null;
+  /** Keeps an edit where a crash does not lose it. Refuses the edit when it throws. */
+  keep: (bytes: Buffer) => void;
+}
+
+/**
+ * Boards whose file belongs to git for now, by path: while a merge works in
+ * the checkout, the file holds whatever git puts there. Until the merge puts
+ * the board back, the app reads and edits it here, so that the plan does not
+ * change under the user and no edit is lost.
+ */
+const heldBoards = new Map<string, HeldBoard>();
+
+/** Takes the board in `root` over from its file, or `bytes` in its place. */
+export function holdBoard(
+  root: string,
+  keep: (bytes: Buffer) => void,
+  bytes?: Buffer,
+): Buffer | null {
+  const target = boardPath(root);
+  const board = bytes ?? readBoardBytes(target);
+  heldBoards.set(target, { bytes: board, keep });
+  return board;
+}
+
+/** Hands the board in `root` back to its file, which has to hold it by now. */
+export function releaseBoard(root: string): void {
+  heldBoards.delete(boardPath(root));
 }
 
 /** The board's Markdown, or null when the project has no board yet. */
 export function readKanbanBoard(projectRoot: unknown): string | null {
-  return readBoardFile(boardPath(projectRoot));
+  const target = boardPath(projectRoot);
+  const held = heldBoards.get(target);
+  return held ? held.bytes && boardText(held.bytes) : readBoardFile(target);
 }
 
 /**
@@ -100,6 +157,15 @@ export function writeKanbanBoard(projectRoot: unknown, content: unknown, expecte
     throw new Error(`The board is too large to save (max 1 MB)`);
   }
   const target = boardPath(projectRoot);
+  const held = heldBoards.get(target);
+  if (held) {
+    if ((held.bytes && boardText(held.bytes)) !== expected)
+      throw new Error(`${KANBAN_FILE} changed on disk; reload the board`);
+    const bytes = Buffer.from(content, 'utf8');
+    held.keep(bytes);
+    held.bytes = bytes;
+    return;
+  }
   const entry = entryAt(target);
   if (entry === 'other') throw new Error(`${KANBAN_FILE} is not a regular file`);
   if (expected === null) {

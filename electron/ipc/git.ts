@@ -1,7 +1,9 @@
 import fs from 'fs';
 import path from 'path';
 import { debug as logDebug, warn as logWarn } from '../log.js';
-import { exec, MAX_BUFFER, plainPatchArgs } from './git-exec.js';
+import { exec, GitStoppedError, MAX_BUFFER, plainPatchArgs, runGit } from './git-exec.js';
+import { resolveCommit } from './git-merge-tree.js';
+import { gitOperation } from './git-operations.js';
 import { stageAll } from './sandboxed-git-ops.js';
 import { UNSEEN_FILES_ERROR } from '../shared/commit-errors.js';
 import { originBranchState } from './git-origin-branch.js';
@@ -39,7 +41,6 @@ export {
   pushTask,
   rebaseTask,
   resetBaseToUpstream,
-  setAsideKanbanEdits,
   worktreeCleanupWarning,
 } from './git-merge.js';
 export {
@@ -265,8 +266,8 @@ export async function getCurrentBranch(projectRoot: string): Promise<string> {
 }
 
 export async function checkoutBranch(projectRoot: string, branchName: string): Promise<void> {
-  await withRepoLock(projectRoot, () =>
-    exec('git', ['checkout', branchName], { cwd: projectRoot }),
+  await gitOperation(projectRoot, null, (signal) =>
+    runGit(['checkout', branchName], { cwd: projectRoot, signal }),
   );
 }
 
@@ -960,12 +961,15 @@ export function commitAll(
   message: string,
   shownPaths?: readonly string[],
 ): Promise<void> {
-  return withRepoLock(worktreePath, () => commitAllUnlocked(worktreePath, message, shownPaths));
+  return gitOperation(worktreePath, null, (signal) =>
+    commitAllUnlocked(worktreePath, message, signal, shownPaths),
+  );
 }
 
 async function commitAllUnlocked(
   worktreePath: string,
   message: string,
+  signal: AbortSignal,
   shownPaths?: readonly string[],
 ): Promise<void> {
   if (shownPaths) {
@@ -1010,9 +1014,17 @@ async function commitAllUnlocked(
   } else {
     await stageAll(worktreePath);
   }
-  // Attached, a message such as `--sub` is not taken for an option by the rules
-  // for folders a Docker agent writes.
-  await exec('git', ['commit', `--message=${message}`], { cwd: worktreePath });
+  const head = await resolveCommit(worktreePath, 'HEAD');
+  try {
+    // Attached, a message such as `--sub` is not taken for an option by the rules
+    // for folders a Docker agent writes.
+    await runGit(['commit', `--message=${message}`], { cwd: worktreePath, signal });
+  } catch (err) {
+    // Stopped in a hook that runs after the commit, which is there then.
+    const committed =
+      err instanceof GitStoppedError && (await resolveCommit(worktreePath, 'HEAD')) !== head;
+    if (!committed) throw err;
+  }
 }
 
 /**
@@ -1045,7 +1057,7 @@ function stagedAdditions(worktreePath: string): Promise<string[]> {
 /** Discard all uncommitted changes in a worktree (keeps committed work). */
 export async function discardUncommitted(worktreePath: string): Promise<void> {
   await withRepoLock(worktreePath, async () => {
-    await exec('git', ['checkout', '.'], { cwd: worktreePath });
+    await runGit(['checkout', '.'], { cwd: worktreePath });
     await exec('git', ['clean', '-fd'], { cwd: worktreePath });
   });
 }

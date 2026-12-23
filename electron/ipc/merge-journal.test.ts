@@ -1,0 +1,106 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import {
+  isUnfinished,
+  newMerge,
+  noteMerge,
+  openMergeJournal,
+  settleMerge,
+  unfinishedMergesIn,
+} from './merge-journal.js';
+
+let dir: string;
+let file: string;
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-journal-'));
+  file = path.join(dir, 'data', 'merge-journal.json');
+});
+afterEach(() => {
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const root = path.resolve('/projects/app');
+const worktree = path.join(root, '.worktrees', 'task', 'a');
+const start = () => newMerge({ kind: 'merge', root, branch: 'task/a', base: 'main' });
+const progress = {
+  kind: 'rebase' as const,
+  cwd: worktree,
+  ref: 'refs/heads/task/a',
+  head: 'a'.repeat(40),
+  other: 'b'.repeat(40),
+  prepares: true,
+};
+const board = { bytes: Buffer.from('# Board\n').toString('base64'), base: '' };
+
+describe('merge journal', () => {
+  it('has a merge from its first note until it is settled', () => {
+    expect(openMergeJournal(file)).toEqual([]);
+    const merge = start();
+    expect(isUnfinished(merge)).toBe(false);
+    settleMerge(merge);
+    expect(fs.existsSync(file)).toBe(false);
+
+    noteMerge(merge, { stash: 'set aside', returnTo: ['dev'] });
+    noteMerge(merge, { board });
+    noteMerge(merge, { progress });
+    expect(isUnfinished(merge)).toBe(true);
+    // As the next start finds it.
+    expect(openMergeJournal(file)).toEqual([
+      { ...merge, stash: 'set aside', returnTo: ['dev'], board, progress },
+    ]);
+
+    settleMerge(merge);
+    expect(isUnfinished(merge)).toBe(false);
+    expect(fs.existsSync(file)).toBe(false);
+    expect(openMergeJournal(file)).toEqual([]);
+  });
+
+  it('keeps a board that is still to be put back, and nothing else of its merge', () => {
+    openMergeJournal(file);
+    const merge = start();
+    noteMerge(merge, { stash: 'set aside', returnTo: ['dev'], board, progress });
+    const { id, startedAt } = merge;
+    settleMerge(merge, true);
+    expect(openMergeJournal(file)).toEqual([
+      { id, startedAt, kind: 'merge', root, branch: 'task/a', base: 'main', board },
+    ]);
+  });
+
+  it('finds the merges that work in a folder', () => {
+    openMergeJournal(file);
+    const [merge, other] = [start(), newMerge({ ...start(), root: path.resolve('/elsewhere') })];
+    noteMerge(merge, { progress });
+    noteMerge(other, { board });
+    expect(unfinishedMergesIn(root)).toEqual([merge]);
+    expect(unfinishedMergesIn(`${worktree}${path.sep}`)).toEqual([merge]);
+    expect(unfinishedMergesIn(path.join(root, '.worktrees'))).toEqual([]);
+  });
+
+  it.each([
+    ['cut off', '{"version":1,"merges":[{"id":'],
+    ['something else', '{"version":1,"merges":[{"id":"x"}]}'],
+  ])('keeps a file it cannot read, as it may hold the only copy of a board (%s)', (_, text) => {
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, text);
+    expect(openMergeJournal(file)).toEqual([]);
+    noteMerge(start(), { board });
+    expect(fs.readFileSync(`${file}.unreadable`, 'utf8')).toBe(text);
+  });
+
+  it('refuses what it cannot write down', () => {
+    openMergeJournal(file);
+    const merge = start();
+    noteMerge(merge, { returnTo: ['dev'] });
+    fs.rmSync(file);
+    fs.mkdirSync(file); // Nothing can replace a folder.
+    expect(() => noteMerge(merge, { returnTo: ['main'], board })).toThrow(
+      'Parallel Code could not save what a crash would lose: ',
+    );
+    expect(merge).toMatchObject({ returnTo: ['dev'], board: undefined });
+    // Ending goes on: putting back again what is back already changes nothing.
+    fs.rmdirSync(file);
+    settleMerge(merge);
+  });
+});

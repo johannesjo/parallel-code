@@ -1,0 +1,501 @@
+// Integration test against real git: the app is killed in the middle of a merge,
+// at each step of it and while git waits for a hook. The next start has to put
+// everything back, whatever the merge had done by then.
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { execFileSync, spawn } from 'child_process';
+import { buildSync } from 'esbuild';
+import fs from 'fs';
+import path from 'path';
+import {
+  BRANCH,
+  createRepo,
+  EDITED_BOARD,
+  git,
+  hangingFilter,
+  hangingHook,
+  hookRuns,
+  isAlive,
+  releaseHook,
+  removeHook,
+  type Shape,
+  snapshot,
+  tempFolder,
+  type TestRepo,
+  withoutChanges,
+  write,
+} from './merge-test-helpers.js';
+
+// Each case runs git a hundred times or more, on machines that may be busy.
+vi.setConfig({ testTimeout: 120_000 });
+
+type Action = 'merge' | 'squash' | 'rebase' | 'merge-base' | 'recover';
+
+/** What someone adds to the board while the merge runs. */
+const CARD = '- [ ] Added during the merge\n';
+
+/** What the app does here: one action per process, which can be killed. */
+const APP = `
+  import fs from 'fs';
+  import { mergeBaseIntoTask, mergeTask, rebaseTask } from './git.js';
+  import { readKanbanBoard, writeKanbanBoard } from './kanban.js';
+  import { recoverMerges, reopenMerges } from './merge-checkout.js';
+  import { markSandboxedCheckout, markSandboxedWorktree } from './sandboxed-worktrees.js';
+
+  const [action, root, worktree, state] = process.argv.slice(2);
+  if (fs.existsSync(state + '/docker')) {
+    markSandboxedCheckout(root);
+    markSandboxedWorktree(worktree);
+  }
+  const interrupted = reopenMerges(state + '/merge-journal.json');
+  // Someone moves a card while the merge runs.
+  globalThis.editBoard = () => {
+    if (fs.existsSync(state + '/edited')) return;
+    const board = readKanbanBoard(root);
+    writeKanbanBoard(root, board + ${JSON.stringify(CARD)}, board);
+    fs.writeFileSync(state + '/edited', '');
+  };
+  const merge = (squash) =>
+    mergeTask(root, '${BRANCH}', squash, squash ? 'Squashed' : null, false, 'main', worktree, undefined, true);
+  const actions = {
+    merge: () => merge(false),
+    squash: () => merge(true),
+    rebase: () => rebaseTask(worktree, 'main'),
+    'merge-base': () => mergeBaseIntoTask(worktree, 'main'),
+    recover: () => recoverMerges(interrupted),
+  };
+  actions[action]().then(
+    (result) => console.log(JSON.stringify(result ?? null)),
+    (err) => {
+      console.error(err);
+      process.exitCode = 1;
+    },
+  );
+`;
+
+/**
+ * Loaded first: kills the process before the step CRASH_AT, by its number or by
+ * a part of its command; with 0, prints how many it took. A step changes a
+ * repository, the board or the journal.
+ */
+const CRASH = `
+  const fs = require('fs');
+  const { ChildProcess } = require('child_process');
+  const crashAt = JSON.parse(process.env.CRASH_AT);
+  let steps = 0;
+  const step = (command) => {
+    steps += 1;
+    if (typeof crashAt === 'string' ? command?.includes(crashAt) : steps === crashAt)
+      process.kill(process.pid, 'SIGKILL');
+  };
+  const CHANGES =
+    / (checkout|clean|commit|merge|read-tree|rebase|reset|symbolic-ref HEAD|stash (apply|drop|push))( |$)/;
+  const start = ChildProcess.prototype.spawn;
+  ChildProcess.prototype.spawn = function (options) {
+    const command = options.args.join(' ');
+    if (CHANGES.test(command)) step(command);
+    if (/ checkout main$/.test(command)) globalThis.editBoard();
+    return start.call(this, options);
+  };
+  for (const name of ['renameSync', 'rmSync']) {
+    const original = fs[name];
+    fs[name] = (...args) => {
+      step();
+      return original(...args);
+    };
+  }
+  if (crashAt === 0) process.on('exit', () => console.error('steps: ' + steps));
+`;
+
+let base: string;
+let app: string[];
+beforeAll(() => {
+  base = tempFolder('merge-recovery-it-');
+  const bundle = path.join(base, 'app.cjs');
+  buildSync({
+    stdin: { contents: APP, loader: 'js', resolveDir: __dirname },
+    outfile: bundle,
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    external: ['electron'],
+    logLevel: 'silent',
+  });
+  write(base, 'crash.cjs', CRASH);
+  app = ['-r', path.join(base, 'crash.cjs'), bundle];
+});
+afterAll(() => {
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+/** Runs the app until it is done, or `crashAt` or the caller kills it. */
+function run(repo: TestRepo, action: Action, crashAt: number | string | null = null) {
+  const child = spawn(process.execPath, [...app, action, repo.root, repo.worktree, repo.state], {
+    env: { ...process.env, CRASH_AT: JSON.stringify(crashAt) },
+  });
+  let out = '';
+  let err = '';
+  child.stdout.on('data', (chunk) => (out += chunk));
+  child.stderr.on('data', (chunk) => (err += chunk));
+  /** `result` is undefined when it was killed or failed; `err` then says why. */
+  const ended = new Promise<{ killed: boolean; result: unknown; err: string }>((resolve) =>
+    child.on('close', (code, signal) =>
+      resolve({
+        killed: signal === 'SIGKILL',
+        result: code === 0 ? JSON.parse(out) : undefined,
+        err,
+      }),
+    ),
+  );
+  return { child, ended };
+}
+
+const journal = (repo: TestRepo) => path.join(repo.state, 'merge-journal.json');
+
+/** Starts the app again, and returns what it reports. */
+async function restart(repo: TestRepo): Promise<string[]> {
+  const { result, err } = await run(repo, 'recover').ended;
+  expect(err).toBe('');
+  expect(fs.existsSync(journal(repo))).toBe(false);
+  return result as string[];
+}
+
+/** What the restarted app reports of a merge or update it could put everything back from. */
+const report = (repo: TestRepo, action: Action, done: boolean) =>
+  action === 'merge' || action === 'squash'
+    ? `“${BRANCH}” ${done ? 'had been' : 'was not'} merged into main. ` +
+      `Your branch and uncommitted changes in ${repo.root} are back in place.`
+    : `“${BRANCH}” ${done ? 'had been' : 'was not'} updated from main.`;
+
+/**
+ * Checks that what git was asked to do either is done or left no trace, and
+ * that nothing else changed. Resolves to which of the two it was.
+ */
+function expectPutBack(
+  repo: TestRepo,
+  action: Action,
+  before: ReturnType<typeof snapshot>,
+): boolean {
+  // Killed in the middle of an atomic write: its temp file stays, the target is whole.
+  for (const name of fs.readdirSync(repo.root))
+    if (name.startsWith('.parallel-code-atomic-')) fs.rmSync(path.join(repo.root, name));
+  const after = snapshot(repo);
+  const merges = action === 'merge' || action === 'squash';
+  const updated = after.branch !== before.branch;
+  // A rebase that is through stays, as after a merge that fails.
+  if (updated) expect(git(repo.root, 'merge-base', before.main, BRANCH)).toBe(before.main);
+  const landed = git(repo.root, 'ls-tree', '--name-only', 'main', 'feature.txt') !== '';
+  // Behind its upstream, the base may have caught up with that already, which prepares a squash.
+  if (!landed && after.main !== before.main)
+    expect(after.main).toBe(git(repo.root, 'rev-parse', 'refs/remotes/origin/main'));
+  if (!merges) expect(landed).toBe(false);
+  const files = { ...before.rest.root.files };
+  if (fs.existsSync(path.join(repo.state, 'edited'))) files['KANBAN.md'] += CARD;
+  expect(after.rest).toEqual({ ...before.rest, root: { ...before.rest.root, files } });
+  return merges ? landed : updated;
+}
+
+/** Calls `check` with each number from 1 to `count`, a few at a time. */
+async function each(count: number, check: (n: number) => Promise<void>): Promise<void> {
+  let next = 1;
+  const worker = async () => {
+    while (next <= count) await check(next++);
+  };
+  await Promise.all(Array.from({ length: 4 }, worker));
+}
+
+// Hooks here are shell scripts, and only POSIX has a signal to kill with.
+const describeOnPosix = describe.skipIf(process.platform === 'win32');
+
+describeOnPosix('killed at any step', () => {
+  it.each<[Action, Shape, 'Docker' | undefined]>([
+    ['merge', 'renames', undefined],
+    ['squash', 'behind', undefined],
+    ['rebase', 'conflict', undefined],
+    ['merge-base', 'delete conflict', undefined],
+    ['squash', 'behind', 'Docker'],
+    ['merge-base', 'merge commit', 'Docker'],
+  ])('of a %s (%s, %s)', async (action, shape, docker) => {
+    const create = () => {
+      const repo = createRepo(base, shape);
+      if (docker) {
+        write(repo.state, 'docker', '');
+        withoutChanges(repo);
+      }
+      return repo;
+    };
+    const { err } = await run(create(), action, 0).ended;
+    const steps = Number(/^steps: (\d+)$/m.exec(err)?.[1]);
+    expect(steps).toBeGreaterThan(3);
+    const done: number[] = [];
+    await each(steps, async (step) => {
+      const repo = create();
+      const before = snapshot(repo);
+      const again = 1 + (step % 5);
+      try {
+        expect((await run(repo, action, step).ended).killed).toBe(true);
+        // The next start may be killed as well, before it has put everything back.
+        const { killed, result } = await run(repo, 'recover', again).ended;
+        const outcomes = killed ? await restart(repo) : (result as string[]);
+        const isDone = expectPutBack(repo, action, before);
+        if (isDone) done.push(step);
+        const told = report(repo, action, isDone);
+        // Killed again, the first may have dealt with some of it already.
+        for (const outcome of outcomes) expect(outcome).toContain(told.split('. ')[0]);
+        if (outcomes.length > 0 && !killed) expect(outcomes).toEqual([told]);
+      } catch (cause) {
+        throw new Error(
+          `step ${step} of ${steps}, then ${again} of the recovery: ${String(cause)}`,
+        );
+      }
+    });
+    // No crash after the merge has landed takes it back.
+    done.sort((a, b) => a - b);
+    if (shape.includes('conflict')) expect(done).toEqual([]);
+    else expect(done.length).toBeGreaterThan(0);
+    expect(done).toEqual(Array.from(done, (_, i) => steps - done.length + 1 + i));
+  });
+});
+
+/** Kills the app while git waits for a hook. */
+async function crashInHook(repo: TestRepo, action: Action): Promise<number> {
+  const { child, ended } = run(repo, action);
+  const pid = await hookRuns(repo);
+  child.kill('SIGKILL');
+  expect((await ended).killed).toBe(true);
+  // Git outlives the app, and so does the hook it waits for.
+  expect(isAlive(pid)).toBe(true);
+  return pid;
+}
+
+describeOnPosix.concurrent('killed while git waits for a hook', () => {
+  it.each<[Action, Shape, string, 'root' | 'worktree', boolean]>([
+    ['merge', 'rebase', 'post-checkout', 'root', false],
+    ['merge', 'rebase', 'pre-rebase', 'worktree', false],
+    ['merge', 'rebase', 'post-checkout', 'worktree', false],
+    ['merge', 'merge commit', 'pre-merge-commit', 'root', false],
+    ['merge', 'merge commit', 'post-merge', 'root', true],
+    ['squash', 'rebase', 'post-merge', 'root', false],
+    ['squash', 'rebase', 'pre-commit', 'root', false],
+    ['squash', 'rebase', 'post-commit', 'root', true],
+    ['rebase', 'rebase', 'pre-rebase', 'worktree', false],
+    ['merge-base', 'rebase', 'commit-msg', 'worktree', false],
+    ['merge-base', 'rebase', 'post-merge', 'worktree', true],
+  ])('stops it and puts everything back (%s, %s, %s)', async (action, shape, hook, where, done) => {
+    const repo = createRepo(base, shape);
+    const before = snapshot(repo);
+    hangingHook(repo, hook, { in: repo[where] });
+    const pid = await crashInHook(repo, action);
+    expect(await restart(repo)).toEqual([report(repo, action, done)]);
+    expect(isAlive(pid)).toBe(false);
+    expect(expectPutBack(repo, action, before)).toBe(done);
+  });
+
+  it('knows of a merge git finished without the app', async () => {
+    const repo = createRepo(base, 'merge commit');
+    const before = snapshot(repo);
+    hangingHook(repo, 'pre-merge-commit', { in: repo.root });
+    await crashInHook(repo, 'merge');
+    releaseHook(repo);
+    await vi.waitFor(
+      () => expect(git(repo.root, 'rev-parse', 'main')).not.toBe(before.main),
+      5_000,
+    );
+    expect(await restart(repo)).toEqual([report(repo, 'merge', true)]);
+    expect(expectPutBack(repo, 'merge', before)).toBe(true);
+  });
+
+  it('saves what a hook had changed by then', async () => {
+    const repo = createRepo(base, 'merge commit');
+    const before = snapshot(repo);
+    hangingHook(repo, 'pre-merge-commit', {
+      in: repo.root,
+      first: 'echo formatted > feature.txt',
+    });
+    await crashInHook(repo, 'merge');
+    const [outcome] = await restart(repo);
+    const name = /saved in the stash “(.+)”/.exec(outcome)?.[1];
+    expect(name).toMatch(/^Parallel Code: unfinished merge of task\/a /);
+    expect(git(repo.root, 'show', 'stash@{0}:feature.txt')).toBe('formatted');
+    expect(git(repo.root, 'stash', 'list')).toContain(name);
+    git(repo.root, 'stash', 'drop', '-q');
+    expect(expectPutBack(repo, 'merge', before)).toBe(false);
+  });
+});
+
+/** The process group of `pid`. */
+const groupOf = (pid: number) =>
+  Number(execFileSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8' }));
+
+/** Kills git where it hangs, and the app with it: as in a power cut, and always on Windows. */
+async function crashWithGit(repo: TestRepo, action: Action): Promise<void> {
+  const { child, ended } = run(repo, action);
+  const group = groupOf(await hookRuns(repo));
+  expect(group).not.toBe(groupOf(process.pid));
+  child.kill('SIGKILL');
+  process.kill(-group, 'SIGKILL');
+  expect((await ended).killed).toBe(true);
+}
+
+describeOnPosix.concurrent('killed together with git, among the files it was writing', () => {
+  it.each<[string, Action, Shape, string, 'root' | 'worktree', number, boolean]>([
+    ['setting edits aside', 'merge', 'rebase', 'notes.txt', 'root', 1, false],
+    ['switching to the base', 'merge', 'rebase', 'plan.txt', 'root', 1, false],
+    ['merging', 'merge', 'merge commit', 'feature.txt', 'root', 1, false],
+    ['bringing the base up to date', 'squash', 'behind', 'upstream.txt', 'root', 1, false],
+    ['squashing', 'squash', 'delete conflict', 'one.txt', 'root', 1, false],
+    ['undoing a conflict', 'squash', 'delete conflict', 'two.txt', 'root', 1, false],
+    ['switching back', 'merge', 'merge commit', 'plan.txt', 'root', 2, true],
+    ['putting edits back', 'merge', 'merge commit', 'notes.txt', 'root', 2, true],
+    ['setting edits aside', 'rebase', 'rebase', 'plan.txt', 'worktree', 1, false],
+    ['switching to the base', 'rebase', 'rebase', 'base.txt', 'worktree', 1, false],
+    ['replaying a commit', 'rebase', 'renames', 'feature.txt', 'worktree', 1, false],
+    ['undoing a conflict', 'rebase', 'conflict', 'README.md', 'worktree', 3, false],
+    ['putting edits back', 'rebase', 'rebase', 'plan.txt', 'worktree', 2, true],
+    ['merging', 'merge-base', 'renames', 'base.txt', 'worktree', 1, false],
+    ['undoing a conflict', 'merge-base', 'conflict', 'README.md', 'worktree', 2, false],
+    ['putting edits back', 'merge-base', 'rebase', 'plan.txt', 'worktree', 2, true],
+  ])('%s (%s, %s)', async (_when, action, shape, file, where, nth, done) => {
+    const repo = createRepo(base, shape);
+    const before = snapshot(repo);
+    hangingFilter(repo, file, repo[where], nth);
+    await crashWithGit(repo, action);
+    const gitDir = git(repo[where], 'rev-parse', '--absolute-git-dir');
+    expect(fs.existsSync(path.join(gitDir, 'index.lock'))).toBe(true);
+    expect(await restart(repo)).toEqual([report(repo, action, done)]);
+    expect(expectPutBack(repo, action, before)).toBe(done);
+  });
+
+  it('as it began a rebase', async () => {
+    const repo = createRepo(base, 'rebase');
+    const before = snapshot(repo);
+    expect((await run(repo, 'rebase', 'rebase --merge').ended).killed).toBe(true);
+    fs.mkdirSync(path.join(git(repo.worktree, 'rev-parse', '--absolute-git-dir'), 'rebase-merge'));
+    expect(await restart(repo)).toEqual([report(repo, 'rebase', false)]);
+    expect(expectPutBack(repo, 'rebase', before)).toBe(false);
+  });
+
+  // Aborting the rebase then would drop the edits, which no stash holds any more.
+  it.each<[Shape, boolean]>([
+    ['rebase', true],
+    // Nothing to do, but with this setting git goes through all of it.
+    ['fast-forward', false],
+  ])('as it ended a rebase, with the edits back already (%s)', async (shape, done) => {
+    const repo = createRepo(base, shape);
+    git(repo.root, 'config', 'rebase.autosquash', 'true');
+    const before = snapshot(repo);
+    hangingFilter(repo, 'plan.txt', repo.worktree, 2);
+    await crashWithGit(repo, 'rebase');
+    const gitDir = git(repo.worktree, 'rev-parse', '--absolute-git-dir');
+    const autostash = path.join(gitDir, 'rebase-merge', 'autostash');
+    expect(fs.existsSync(path.join(gitDir, 'rebase-merge', 'head-name'))).toBe(true);
+    fs.rmSync(path.join(gitDir, 'index.lock'));
+    git(repo.worktree, 'stash', 'apply', '-q', fs.readFileSync(autostash, 'utf8').trim());
+    fs.rmSync(autostash);
+    expect(await restart(repo)).toEqual([report(repo, 'rebase', done)]);
+    expect(expectPutBack(repo, 'rebase', before)).toBe(done);
+  });
+});
+
+describeOnPosix.concurrent('someone went on working before the next start', () => {
+  /** A crash while the main checkout is on main, without the hook that led to it. */
+  async function crashed(): Promise<{ repo: TestRepo; before: ReturnType<typeof snapshot> }> {
+    const repo = createRepo(base, 'fast-forward');
+    const before = snapshot(repo);
+    hangingHook(repo, 'post-checkout', { in: repo.root });
+    const pid = await crashInHook(repo, 'merge');
+    removeHook(repo, 'post-checkout');
+    releaseHook(repo);
+    await vi.waitFor(() => expect(isAlive(pid)).toBe(false), 5_000);
+    expect(git(repo.root, 'symbolic-ref', '--short', 'HEAD')).toBe('main');
+    return { repo, before };
+  }
+  const stashed = (repo: TestRepo) => git(repo.root, 'stash', 'list', '--format=%gs');
+
+  it('leaves edits on the base branch, and says where the others are', async () => {
+    const { repo } = await crashed();
+    write(repo.root, 'plan.txt', 'edited on main\n');
+    const [outcome] = await restart(repo);
+    expect(outcome).toContain(
+      `${repo.root} is still on main, as it has uncommitted changes there now. Before the merge it was on dev.`,
+    );
+    expect(outcome).toContain('they are saved in the stash “Parallel Code: set aside to merge');
+    expect(git(repo.root, 'symbolic-ref', '--short', 'HEAD')).toBe('main');
+    expect(git(repo.root, 'show', ':plan.txt')).toBe('plan');
+    expect(fs.readFileSync(path.join(repo.root, 'plan.txt'), 'utf8')).toBe('edited on main\n');
+    expect(stashed(repo)).toContain('Parallel Code: set aside to merge task/a');
+    expect(git(repo.root, 'show', 'stash@{0}:notes.txt')).toBe('staged, then edited');
+  });
+
+  it('stays on a branch they switched to', async () => {
+    const { repo } = await crashed();
+    git(repo.root, 'checkout', '-q', '-b', 'other');
+    const [outcome] = await restart(repo);
+    expect(git(repo.root, 'symbolic-ref', '--short', 'HEAD')).toBe('other');
+    expect(outcome).not.toContain('is still on');
+    expect(stashed(repo)).toContain('Parallel Code: set aside to merge task/a');
+  });
+
+  it('puts the edits back where they had switched back themselves', async () => {
+    const { repo, before } = await crashed();
+    git(repo.root, 'checkout', '-q', 'dev');
+    expect(await restart(repo)).toEqual([report(repo, 'merge', false)]);
+    expect(expectPutBack(repo, 'merge', before)).toBe(false);
+  });
+
+  it('keeps both boards when its file was edited as well', async () => {
+    const { repo } = await crashed();
+    write(repo.root, 'KANBAN.md', '# Board\n\n- [ ] Someone else’s\n');
+    git(repo.root, 'commit', '-qam', 'their board');
+    write(repo.root, 'KANBAN.md', '# Board\n\n- [ ] Someone else’s, edited\n');
+    const [outcome] = await restart(repo);
+    const other = /that version is in (KANBAN .+\.md)/.exec(outcome)?.[1] ?? '';
+    const board = (file: string) => fs.readFileSync(path.join(repo.root, file), 'utf8');
+    expect(board('KANBAN.md')).toBe(`${EDITED_BOARD}${CARD}`);
+    expect(board(other)).toBe('# Board\n\n- [ ] Someone else’s, edited\n');
+  });
+
+  it.each<[Action, string, string]>([
+    [
+      'rebase',
+      'rebase --abort',
+      `The rebase of “${BRANCH}” onto main is unfinished in <worktree>; \`git rebase --abort\` there undoes it.`,
+    ],
+    [
+      'merge-base',
+      'reset --merge',
+      `What had changed in <worktree> by then is saved in the stash “Parallel Code: unfinished merge of ${BRANCH} (<time>)”.`,
+    ],
+  ])('keeps the conflict of a %s they are resolving', async (action, undo, told) => {
+    const repo = createRepo(base, 'conflict');
+    expect((await run(repo, action, undo).ended).killed).toBe(true);
+    const conflicted = path.join(repo.worktree, 'README.md');
+    expect(fs.readFileSync(conflicted, 'utf8')).toContain('<<<<<<<');
+    fs.writeFileSync(conflicted, 'resolved\n');
+    const [outcome] = await restart(repo);
+    expect(outcome.replace(repo.worktree, '<worktree>').replace(/\(\d{4}-.+?Z\)/, '(<time>)')).toBe(
+      `“${BRANCH}” was not updated from main. ${told}`,
+    );
+    const kept =
+      action === 'rebase'
+        ? fs.readFileSync(conflicted, 'utf8')
+        : `${git(repo.root, 'show', 'stash@{0}:README.md')}\n`;
+    expect(kept).toBe('resolved\n');
+    // The agent's own edits are back, or git still has them for when the rebase ends.
+    if (action === 'merge-base')
+      expect(fs.readFileSync(path.join(repo.worktree, 'plan.txt'), 'utf8')).toBe(
+        'edited by the agent\n',
+      );
+    else git(repo.worktree, 'rebase', '--abort');
+    expect(git(repo.worktree, 'status', '--porcelain')).toBe(' M plan.txt\n?? draft.txt');
+  });
+
+  it('waits for a project whose folder is missing', async () => {
+    const { repo, before } = await crashed();
+    fs.renameSync(repo.root, `${repo.root}-away`);
+    expect((await run(repo, 'recover').ended).result).toEqual([]);
+    expect(fs.existsSync(journal(repo))).toBe(true);
+    fs.renameSync(`${repo.root}-away`, repo.root);
+    expect(await restart(repo)).toEqual([report(repo, 'merge', false)]);
+    expect(expectPutBack(repo, 'merge', before)).toBe(false);
+  });
+});

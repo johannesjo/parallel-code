@@ -39,7 +39,8 @@ vi.mock('./close-after-pr-merge', () => ({ closeIfMergedClean: mocks.closeIfMerg
 
 const { setStore, store } = await import('../store/core');
 const { finishRequest, finishRuntime } = await import('../store/finish-request-state');
-const { mergeFinishRequest } = await import('./finish-request-merge');
+const { runTaskGit } = await import('../store/task-git');
+const { cancelFinishMerge, mergeFinishRequest } = await import('./finish-request-merge');
 
 const SHA = 'abc1234def5678';
 const PR_URL = 'https://github.com/acme/app/pull/7';
@@ -200,6 +201,47 @@ describe('mergeFinishRequest locally', () => {
       'Merged Thing. Close by hand: #12. The task stays open.',
       expect.not.objectContaining({ tone: 'success' }),
     );
+  });
+
+  it('merges nothing once cancelled, also when git was not asked yet', async () => {
+    let found = (_result: string) => {};
+    mocks.searchTaskPrs.mockReturnValue(new Promise((resolve) => (found = resolve)));
+    setStore('tasks', 't1', 'finishRequest', request(true));
+    const merging = mergeFinishRequest('t1', { unattended: true });
+    cancelFinishMerge('t1');
+    expect(finishRuntime('t1')).toMatchObject({ merging: true, cancelling: true });
+    found('done');
+    await merging;
+    expect(mocks.mergeTask).not.toHaveBeenCalled();
+    // Asked for, so no failure; and an approval that stood would merge it again at once.
+    expect(finishRuntime('t1')).toEqual({ note: 'Merge cancelled; nothing was merged.' });
+    expect(finishRequest('t1')?.userApproved).toBe(false);
+  });
+
+  it('stops git, and says so when more than the merge has to be told', async () => {
+    let fail = (_error: Error) => {};
+    mocks.mergeTask.mockImplementation(() =>
+      runTaskGit(
+        { id: 't1', worktreePath: '/repo/.worktrees/task/t1' },
+        'merge',
+        () => new Promise((_resolve, reject) => (fail = reject)),
+      ),
+    );
+    mocks.invoke.mockImplementation(async (channel: string) =>
+      channel === IPC.GetChangeScan
+        ? { headSha, dirty: false, files: [{ path: 'a.ts' }], flags: [] }
+        : channel === IPC.CancelMerge || undefined,
+    );
+    const merging = mergeFinishRequest('t1');
+    await vi.waitFor(() => expect(mocks.mergeTask).toHaveBeenCalled());
+    cancelFinishMerge('t1');
+    expect(mocks.invoke).toHaveBeenCalledWith(IPC.CancelMerge, {
+      worktreePath: '/repo/.worktrees/task/t1',
+    });
+    const left = 'Merge cancelled; nothing was merged. Your changes are in a stash.';
+    fail(new Error(`Error invoking remote method 'merge_task': Error: ${left}`));
+    await merging;
+    expect(finishRuntime('t1')).toEqual({ note: left, failed: true });
   });
 
   it('merges nothing after a new commit, and says why on the card', async () => {

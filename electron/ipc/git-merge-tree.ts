@@ -79,17 +79,19 @@ export async function mergeTrees(
 /**
  * Merges two commits, given by id, in memory. Exit code 1 with a parsable
  * tree means conflicts; any other failure, including git older than 2.38
- * without `--write-tree`, means "unknown".
+ * without `--write-tree`, means "unknown". Conflicts in that tree are marked
+ * with `names`, which have to name the same commits.
  */
 export async function mergeCommits(
   cwd: string,
   oursId: string,
   theirsId: string,
+  names: readonly [string, string] = [oursId, theirsId],
 ): Promise<MergeTreeResult> {
   for (const id of [oursId, theirsId]) {
     if (!OID.test(id)) return { kind: 'unknown', reason: `${id} is not a commit id` };
   }
-  const args = ['merge-tree', '--write-tree', '--name-only', '-z', oursId, theirsId];
+  const args = ['merge-tree', '--write-tree', '--name-only', '-z', ...names];
   try {
     const { stdout } = await exec('git', args, { cwd, env: GIT_ENV, maxBuffer: MAX_OUTPUT });
     const parsed = parseMergeTreeOutput(stdout);

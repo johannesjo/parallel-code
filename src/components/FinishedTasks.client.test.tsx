@@ -9,8 +9,15 @@ import { hideFinishedTurn } from '../store/tasks';
 import type { Task } from '../store/types';
 import { ProjectChatTray } from './ProjectChatTray';
 
-const mocks = vi.hoisted(() => ({ mergeFinishRequest: vi.fn(), openThread: vi.fn() }));
-vi.mock('./finish-request-merge', () => ({ mergeFinishRequest: mocks.mergeFinishRequest }));
+const mocks = vi.hoisted(() => ({
+  cancelFinishMerge: vi.fn(),
+  mergeFinishRequest: vi.fn(),
+  openThread: vi.fn(),
+}));
+vi.mock('./finish-request-merge', () => ({
+  cancelFinishMerge: mocks.cancelFinishMerge,
+  mergeFinishRequest: mocks.mergeFinishRequest,
+}));
 vi.mock('../store/agent-threads', async (original) => ({
   ...(await original<typeof import('../store/agent-threads')>()),
   openThread: mocks.openThread,
@@ -150,13 +157,35 @@ it('says why a merge stopped, in the task’s row', () => {
   );
 });
 
+it('stops a local merge from its row, but not one GitHub was asked for', () => {
+  add(finished('a', 'Retry logic'));
+  const hide = button('Hide: Retry logic');
+  setFinishRuntime('a', { merging: true });
+  expect(button('Cancel: Retry logic')).toBe(hide);
+  hide.click();
+  expect(mocks.cancelFinishMerge.mock.calls).toEqual([['a']]);
+  expect(names()).toEqual(['Retry logic']);
+  setFinishRuntime('a', { merging: true, cancelling: true });
+  expect(button('Cancelling…: Retry logic').disabled).toBe(true);
+  // Stopped: the row offers the merge again, and says that nothing was merged.
+  setFinishRuntime('a', { note: 'Merge cancelled; nothing was merged.' });
+  expect(status()).toContain('Not merged yet');
+  expect(rows()[0]?.querySelector('[role="status"]')?.textContent).toBe(
+    'Merge cancelled; nothing was merged.',
+  );
+  expect(button('Merge: Retry logic').disabled).toBe(false);
+
+  setStore('tasks', 'a', 'prUrl', 'https://github.com/acme/app/pull/7');
+  setFinishRuntime('a', { merging: true });
+  expect(button('Hide: Retry logic').disabled).toBe(true);
+});
+
 it('keeps rows where they are under the pointer, so no other Merge slides under a click', () => {
   add(finished('a', 'Retry logic'), finished('b', 'Tags', { finishedTurn: { at: AT + 1 } }));
   list()?.dispatchEvent(new Event('pointermove', { bubbles: true }));
   // Merged from its row: the merge runs, then the task goes.
   setFinishRuntime('b', { merging: true });
   expect(status(0)).toBe('Merging');
-  expect(button('Hide: Tags').disabled).toBe(true);
   hideFinishedTurn('b');
   setFinishRuntime('b', {});
   setStore('taskOrder', ['a']);

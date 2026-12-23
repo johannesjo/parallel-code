@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { promisify } from 'util';
 
-vi.mock('child_process', () => {
+vi.mock('child_process', async () => {
+  const { spawnThrough } = await import('./git-exec-test-helpers.js');
   const mockExecFile = vi.fn();
   // Handlers dispatch on the subcommand, so drop leading global options such as
   // `-c diff.autoRefreshIndex=false` and `--no-optional-locks`.
@@ -28,11 +29,9 @@ vi.mock('child_process', () => {
 
   return {
     execFile: mockExecFile,
-    spawn: vi.fn(() => ({
-      stdout: { on: vi.fn() },
-      stderr: { on: vi.fn() },
-      on: vi.fn(),
-    })),
+    spawn: spawnThrough((file, args, options, done) =>
+      mockExecFile(file, subcommandFirst(args), options, done),
+    ),
   };
 });
 

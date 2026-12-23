@@ -1,5 +1,6 @@
-import { createEffect, createResource, createSignal, untrack } from 'solid-js';
+import { createEffect, createResource, createSignal, on, onCleanup, untrack } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
+import { MERGE_CANCELLED, UPDATE_CANCELLED } from '../../electron/shared/git-cancelled';
 import { isAdoptableBranch } from '../lib/branch-divergence';
 import type { CoverageComparison } from '../lib/coverage-comparison';
 import { invoke } from '../lib/ipc';
@@ -20,6 +21,8 @@ import {
 } from '../store/store';
 import type { Task } from '../store/types';
 import { advanceKanbanCard } from '../store/kanban';
+import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { cancelTaskGit, runTaskGit, taskGitCancelling, taskGitWork } from '../store/task-git';
 import type { CommitInfo, MergeStatus, WorktreeStatus } from '../ipc/types';
 import { buildMergeReadiness } from './merge-readiness';
 import { buildSquashMessage, formatSquashMessage } from './squash-message';
@@ -32,23 +35,33 @@ interface MergeStateProps {
 
 export type BaseSync = 'rebase' | 'merge';
 
+/** Electron wraps every IPC rejection in this. */
+const IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+': (?:Error: )?/;
+
 /** Asked for while the user edits the title, so it stays quiet rather than moving the buttons. */
 export const EMPTY_TITLE_NOTE = 'Add a commit title.';
 
 /** Git facts and form state behind the merge option of the finish dialog. */
 export function createMergeState(props: MergeStateProps) {
   const [mergeError, setMergeError] = createSignal('');
-  const [merging, setMerging] = createSignal(false);
+  // Longer than git works on it: the task goes after its merge.
+  const [ownMerge, setOwnMerge] = createSignal(false);
+  /** What git does for the task, whoever asked for it: this dialog, its finish card or the phone. */
+  const gitWork = () => taskGitWork(props.task.id);
+  const merging = () => ownMerge() || gitWork().includes('merge');
   const [squash, setSquash] = createSignal(false);
   const [cleanupAfterMerge, setCleanupAfterMerge] = createSignal(false);
   const [squashTitle, setSquashTitle] = createSignal('');
   const [squashBody, setSquashBody] = createSignal('');
   // Rebase and merge-base share one slot: both rewrite the same worktree.
-  const [syncing, setSyncing] = createSignal<BaseSync | null>(null);
+  const syncing = (): BaseSync | null =>
+    gitWork().includes('rebase') ? 'rebase' : gitWork().includes('merge-base') ? 'merge' : null;
   const [syncError, setSyncError] = createSignal('');
   const [syncDone, setSyncDone] = createSignal<BaseSync | null>(null);
   // Which sync stopped on conflicts, for the banner to offer another route.
   const [syncConflict, setSyncConflict] = createSignal<BaseSync | null>(null);
+  // How the merge or sync ended that the user cancelled. As they asked for it, no error.
+  const [cancelled, setCancelled] = createSignal<string>();
   const [coverageComparison, setCoverageComparison] = createSignal<CoverageComparison | null>(null);
   const requiresSeparateClose = () =>
     Boolean(props.task.delegationParent || props.task.coordinatorMode);
@@ -118,10 +131,7 @@ export function createMergeState(props: MergeStateProps) {
     const request = ++targetRequest;
     setWantMain(on);
     // Outcomes shown so far were against the previous target.
-    setMergeError('');
-    setSyncError('');
-    setSyncDone(null);
-    setSyncConflict(null);
+    clearOutcomes();
     if (!on) {
       if (mainTarget() === undefined) return;
       clearGitFacts();
@@ -245,6 +255,29 @@ export function createMergeState(props: MergeStateProps) {
   };
   const canMerge = () => !merging() && !mergeBlocker();
 
+  function clearOutcomes(): void {
+    setMergeError('');
+    setSyncError('');
+    setSyncDone(null);
+    setSyncConflict(null);
+    setCancelled(undefined);
+  }
+
+  // What git works on is read in between two states, such as a rebase's detached HEAD.
+  let readMidway = false;
+  let ownRequests = 0;
+  createEffect(
+    on(
+      () => gitWork().length > 0,
+      (working, worked) => {
+        if (working || !worked || !props.open) return;
+        // A request of this dialog refetches where it changed something.
+        if (readMidway || ownRequests === 0) refetchAll();
+        readMidway = false;
+      },
+    ),
+  );
+
   createEffect(() => {
     if (props.open) {
       targetRequest++;
@@ -254,13 +287,9 @@ export function createMergeState(props: MergeStateProps) {
       setSquash(false);
       setSquashTitle('');
       setSquashBody('');
-      setMergeError('');
-      setSyncError('');
-      setSyncDone(null);
-      setSyncConflict(null);
-      setMerging(false);
-      setSyncing(null);
+      clearOutcomes();
       setCoverageComparison(null);
+      readMidway = untrack(() => gitWork().length > 0);
       // Drop the previous open's cached data so accessors return undefined
       // during refetch — otherwise unguarded reads (uncommitted-changes
       // warning, branch-mismatch banner) flash the stale snapshot until the
@@ -272,18 +301,30 @@ export function createMergeState(props: MergeStateProps) {
     }
   });
 
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+  });
+  /** Reports a failure in the dialog, or as a message once the user has left it. */
+  function report(show: (message: string) => void, what: string, message: string): void {
+    if (props.open && !disposed) show(message);
+    else showNotification(`${what}: ${message}`, { durationMs: NOTIFICATION_ERROR_MS });
+  }
+
   /** Brings the base into the branch by rebase or by a merge commit. */
   async function syncWithBase(kind: BaseSync): Promise<void> {
     if (syncing()) return;
-    setSyncing(kind);
-    setSyncError('');
-    setSyncDone(null);
-    setSyncConflict(null);
+    clearOutcomes();
+    ownRequests++;
+    const { id, name, worktreePath } = props.task;
+    const work = kind === 'merge' ? 'merge-base' : 'rebase';
+    const channel = kind === 'merge' ? IPC.MergeBaseIntoTask : IPC.RebaseTask;
+    const request = { worktreePath, baseBranch: targetBranch() };
     try {
-      await invoke(kind === 'merge' ? IPC.MergeBaseIntoTask : IPC.RebaseTask, {
-        worktreePath: props.task.worktreePath,
-        baseBranch: targetBranch(),
-      });
+      const note = await runTaskGit({ id, worktreePath }, work, () =>
+        invoke<string | undefined>(channel, request),
+      );
+      if (note) showNotification(`${name}: ${note}`, { durationMs: NOTIFICATION_ERROR_MS });
       setSyncDone(kind);
       refetchAll();
       // The branch moved without a turn ending; cards about it would keep the old state.
@@ -296,15 +337,16 @@ export function createMergeState(props: MergeStateProps) {
         });
       }
     } catch (err) {
-      const message = errMessage(err).replace(
-        /^Error invoking remote method '[^']+': (?:Error: )?/,
-        '',
-      );
-      setSyncError(message);
-      // Worded by `syncWithBase` in electron/ipc/git.ts; other failures are not conflicts.
+      const message = errMessage(err).replace(IPC_ERROR_PREFIX, '');
+      if (message === UPDATE_CANCELLED) {
+        setCancelled(message);
+        return;
+      }
+      report(setSyncError, `${name} was not updated`, message);
+      // Worded by `syncWithBase` in electron/ipc/git-merge.ts; other failures are not conflicts.
       if (message.includes('stopped on conflicts')) setSyncConflict(kind);
     } finally {
-      setSyncing(null);
+      ownRequests--;
     }
   }
 
@@ -323,9 +365,11 @@ export function createMergeState(props: MergeStateProps) {
   /** Resolves true when the merge went through; errors land in `mergeError`. */
   async function merge(): Promise<boolean> {
     setMergeError('');
-    setMerging(true);
+    setCancelled(undefined);
+    setOwnMerge(true);
+    ownRequests++;
     // Read before merging: cleanup removes the task from the store.
-    const { projectId, branchName } = props.task;
+    const { name, projectId, branchName } = props.task;
     try {
       await mergeTask(props.task.id, {
         squash: squash(),
@@ -340,10 +384,13 @@ export function createMergeState(props: MergeStateProps) {
       void advanceKanbanCard(projectId, branchName, 'done');
       return true;
     } catch (err) {
-      setMergeError(errMessage(err));
+      const message = errMessage(err).replace(IPC_ERROR_PREFIX, '');
+      if (message === MERGE_CANCELLED) setCancelled(message);
+      else report(setMergeError, `${name} was not merged`, message);
       return false;
     } finally {
-      setMerging(false);
+      ownRequests--;
+      setOwnMerge(false);
     }
   }
 
@@ -375,6 +422,11 @@ export function createMergeState(props: MergeStateProps) {
     canCleanUp,
     mergeError,
     merging,
+    /** Whether there is something `cancel` can stop: not while a merged task is removed. */
+    cancellable: () => gitWork().length > 0,
+    cancelling: () => taskGitCancelling(props.task.id),
+    cancel: () => void cancelTaskGit(props.task.id),
+    cancelled,
     squash,
     setSquash,
     squashTitle,

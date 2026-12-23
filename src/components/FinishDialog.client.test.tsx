@@ -7,6 +7,7 @@ import { FinishDialog } from './FinishDialog';
 import { invoke } from '../lib/ipc';
 import { setStore } from '../store/core';
 import { showNotification } from '../store/notification';
+import { runTaskGit } from '../store/task-git';
 import {
   closesTaskOnMerge,
   getPrChecks,
@@ -85,6 +86,7 @@ vi.mock('./ConfirmDialog', () => ({
     open: boolean;
     message: JSX.Element;
     confirmLabel: string;
+    confirmReserve?: string;
     confirmDisabled?: boolean;
     confirmFocusable?: boolean;
     extraActions?: JSX.Element;
@@ -92,10 +94,15 @@ vi.mock('./ConfirmDialog', () => ({
     footerNote?: string;
     footerNoteBlocks?: boolean;
     onConfirm: () => void;
+    onCancel: () => void;
+    onDismiss?: () => void;
   }) => (
     <div data-testid="finish" hidden={!props.open}>
       {props.message}
-      <span data-testid="finish-cancel">{props.cancelLabel}</span>
+      <span data-testid="finish-cancel" onClick={() => props.onCancel()}>
+        {props.cancelLabel}
+      </span>
+      <span data-testid="finish-escape" onClick={() => props.onDismiss?.()} />
       {props.extraActions}
       <span data-testid="footer-note" data-blocks={String(!!props.footerNoteBlocks)}>
         {props.footerNote}
@@ -104,6 +111,7 @@ vi.mock('./ConfirmDialog', () => ({
         data-testid="confirm"
         disabled={props.confirmDisabled}
         data-focusable={String(!!props.confirmFocusable)}
+        data-reserve={props.confirmReserve}
         onClick={() => props.onConfirm()}
       >
         {props.confirmLabel}
@@ -173,7 +181,10 @@ vi.mock('./MergeReadinessPanel', () => ({
 }));
 vi.mock('../store/tasks', () => ({ sendPrompt: vi.fn() }));
 vi.mock('./CloseTaskDialog', () => ({ closeTaskNow: vi.fn() }));
-vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
+vi.mock('../store/notification', () => ({
+  NOTIFICATION_ERROR_MS: 10_000,
+  showNotification: vi.fn(),
+}));
 vi.mock('../store/github', () => ({
   getPullRequestDetails: vi.fn(),
   markPullRequestReadyForTask: vi.fn(),
@@ -298,8 +309,35 @@ function tour(
 const reported = () =>
   task({ verification: { checks: [{ name: 'Tests', command: 'npm test', result: 'passed' }] } });
 
+/** Lets the test end a git request it had started, as the main process would. */
+function gitRequest() {
+  let resolve: (value: unknown) => void = () => {};
+  let reject: (error: Error) => void = () => {};
+  const result = new Promise<unknown>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return {
+    result,
+    resolve,
+    fail: (message: string) =>
+      reject(new Error(`Error invoking remote method 'x': Error: ${message}`)),
+  };
+}
+/** Has the store's `mergeTask` wait for git the way it does. */
+const mergeWaitsFor = (git: ReturnType<typeof gitRequest>) =>
+  vi
+    .mocked(mergeTask)
+    .mockImplementationOnce((_id, _options) =>
+      runTaskGit(task(), 'merge', () => git.result as Promise<object>),
+    );
+const press = (control: 'cancel' | 'escape') =>
+  document.querySelector<HTMLElement>(`[data-testid="finish-${control}"]`)?.click();
+const footerNote = () => document.querySelector('[data-testid="footer-note"]')?.textContent;
+
 function mount(
   options: {
+    open?: () => boolean;
     task?: Task;
     tour?: ChangeTourController;
     initialCleanup?: boolean;
@@ -317,7 +355,7 @@ function mount(
   dispose = render(
     () => (
       <FinishDialog
-        open
+        open={options.open?.() ?? true}
         task={options.task ?? task()}
         initialCleanup={options.initialCleanup ?? true}
         initialCreatePr={options.initialCreatePr ?? false}
@@ -375,6 +413,152 @@ describe('FinishDialog merge', () => {
     confirmButton()?.click();
     await flush();
     expect(mergeTask).toHaveBeenCalledWith('parent', expect.objectContaining({ cleanup: false }));
+  });
+
+  describe('while git runs', () => {
+    it('stops the merge with Cancel, stays open and says quietly that nothing was merged', async () => {
+      const git = gitRequest();
+      mergeWaitsFor(git);
+      const handlers = mount();
+      await flush();
+      confirmButton()?.click();
+      expect(confirmButton()?.textContent).toBe('Merging...');
+      // Otherwise Push would move under a second click on Cancel once the merge has ended.
+      expect(confirmButton()?.dataset.reserve).toBe('Merge into local main');
+
+      press('cancel');
+      press('cancel');
+      expect(vi.mocked(invoke).mock.calls.filter(([c]) => c === IPC.CancelMerge)).toEqual([
+        [IPC.CancelMerge, { worktreePath: '/repo/.worktrees/parent' }],
+      ]);
+      expect(confirmButton()?.textContent).toBe('Cancelling…');
+      git.fail('Merge cancelled; nothing was merged.');
+      await flush();
+      expect(handlers.onClose).not.toHaveBeenCalled();
+      expect(footerNote()).toBe('Merge cancelled; nothing was merged.');
+      expect(footerNoteBlocks()).toBe('false');
+      expect(confirmButton()?.textContent).toBe('Merge into local main');
+      expect(confirmButton()?.disabled).toBe(false);
+
+      // With nothing left to stop, it closes the dialog again.
+      press('cancel');
+      expect(handlers.onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows as an error what a cancelled merge could not put back', async () => {
+      const git = gitRequest();
+      mergeWaitsFor(git);
+      mount();
+      await flush();
+      confirmButton()?.click();
+      press('cancel');
+      git.fail('Merge cancelled; nothing was merged. Your changes are in a stash.');
+      await flush();
+      expect(footerNote()).toBe('');
+      expect(document.querySelector('[data-testid="finish"]')?.textContent).toContain(
+        'Merge cancelled; nothing was merged. Your changes are in a stash.',
+      );
+    });
+
+    it('leaves the merge running on Escape, and still shows and stops it when reopened', async () => {
+      const [open, setOpen] = createSignal(true);
+      const git = gitRequest();
+      mergeWaitsFor(git);
+      const handlers = mount({ open });
+      await flush();
+      confirmButton()?.click();
+      press('escape');
+      expect(handlers.onClose).toHaveBeenCalledTimes(1);
+      expect(invoke).not.toHaveBeenCalledWith(IPC.CancelMerge, expect.anything());
+
+      setOpen(false);
+      setOpen(true);
+      expect(confirmButton()?.textContent).toBe('Merging...');
+      expect(confirmButton()?.disabled).toBe(true);
+      await flush();
+      vi.mocked(invoke).mockClear();
+      press('cancel');
+      git.fail('Merge cancelled; nothing was merged.');
+      await flush();
+      expect(footerNote()).toBe('Merge cancelled; nothing was merged.');
+      // Read while git had the main checkout on another branch, so the facts are read again.
+      expect(invoke).toHaveBeenCalledWith(IPC.CheckMergeStatus, expect.anything());
+    });
+
+    it('tells the user how it failed after they left the dialog', async () => {
+      const [open, setOpen] = createSignal(true);
+      const git = gitRequest();
+      mergeWaitsFor(git);
+      mount({ open });
+      await flush();
+      confirmButton()?.click();
+      setOpen(false);
+      git.fail('Merge failed: the disk is full');
+      await flush();
+      expect(showNotification).toHaveBeenCalledWith(
+        'Parent was not merged: Merge failed: the disk is full',
+        { durationMs: 10_000 },
+      );
+    });
+
+    it('shows a merge the finish card or the phone asked for, and reads again how it ended', async () => {
+      mount();
+      await flush();
+      const git = gitRequest();
+      const merging = runTaskGit(task(), 'merge', () => git.result);
+      expect(confirmButton()?.textContent).toBe('Merging...');
+      expect(confirmButton()?.disabled).toBe(true);
+      vi.mocked(invoke).mockClear();
+      git.resolve({});
+      await merging;
+      expect(confirmButton()?.textContent).toBe('Merge into local main');
+      expect(invoke).toHaveBeenCalledWith(IPC.CheckMergeStatus, expect.anything());
+    });
+
+    it.each([
+      ['Rebase', 'Rebasing…', IPC.RebaseTask],
+      ['Merge commit', 'Merging…', IPC.MergeBaseIntoTask],
+    ])('stops an update of the branch by %s with Cancel', async (route, running, channel) => {
+      const git = gitRequest();
+      mockInvoke((asked) => {
+        if (asked === channel) return git.result;
+        if (asked === IPC.GetBranchLog) return '';
+        if (asked === IPC.CancelMerge) return true;
+        if (asked === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 2 };
+        return { current_branch: 'task/parent', has_committed_changes: true };
+      });
+      const handlers = mount();
+      await flush();
+      pickUpdateRoute(route);
+      button('Update branch')?.click();
+      expect(button(running)).toBeDefined();
+      press('cancel');
+      expect(button('Cancelling…')).toBeDefined();
+      expect(confirmButton()?.textContent).toBe('Merge into local main');
+      git.fail('Cancelled; the branch is unchanged.');
+      await flush();
+      expect(button('Update branch')).toBeDefined();
+      expect(footerNote()).toBe('Cancelled; the branch is unchanged.');
+      expect(handlers.onClose).not.toHaveBeenCalled();
+    });
+
+    it('passes on what an update that went through leaves to tell', async () => {
+      mockInvoke((channel) => {
+        if (channel === IPC.RebaseTask) return 'Your uncommitted changes are in a stash.';
+        if (channel === IPC.GetBranchLog) return '';
+        if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 2 };
+        return { current_branch: 'task/parent', has_committed_changes: true };
+      });
+      mount();
+      await flush();
+      button('Update branch')?.click();
+      await flush();
+      expect(document.body.textContent).toContain('Rebased onto main.');
+      expect(showNotification).toHaveBeenCalledWith(
+        'Parent: Your uncommitted changes are in a stash.',
+        { durationMs: 10_000 },
+      );
+    });
   });
 
   it('merges a child under review like any task and folds its completion report', async () => {

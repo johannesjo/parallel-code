@@ -14,10 +14,11 @@ import {
 } from '../store/finish-request-state';
 import { setFinishAutoMerge } from '../store/finish-requests';
 import { reviewHold } from '../store/pr-landing';
+import { taskGitCancelling } from '../store/task-git';
 import { isTaskWorking } from '../store/taskStatus';
 import type { Task } from '../store/types';
 import { canSetAside } from '../lib/merge-target';
-import { mergeFinishRequest } from './finish-request-merge';
+import { cancelFinishMerge, mergeFinishRequest } from './finish-request-merge';
 
 /** Why an approved merge whose checks passed still waits, beside the status. */
 const REVIEW_NOTES: Record<NonNullable<ReturnType<typeof reviewHold>>, string> = {
@@ -36,6 +37,9 @@ const HEADINGS: Record<FinishView['kind'], string> = {
   merging: 'Merging',
   merged: 'Merged',
 };
+
+/** What the second button does while a local merge runs, in place of Dismiss or Hide. */
+export const CANCEL_MERGE_TITLE = 'Stop the merge; nothing is merged then';
 
 /** The name of the task's agent, for a sentence about it. */
 export function finishAgentName(task: Task): string {
@@ -83,8 +87,11 @@ export function createFinishAction(task: Accessor<Task>, openFinish: () => void)
     const changes = target();
     return changes !== undefined && canSetAside(changes);
   };
+  // GitHub cannot be told to stop a merge it was asked for.
+  const cancellable = () => runtime().merging === true && !view()?.prNumber;
+  const cancelling = () => runtime().cancelling === true || taskGitCancelling(task().id);
   const label = () => {
-    if (view()?.kind === 'merging') return 'Merging…';
+    if (view()?.kind === 'merging') return cancelling() ? 'Cancelling…' : 'Merging…';
     if (needsDialog()) return 'Open Finish';
     if (target()) return setsAside() ? 'Set aside and merge' : 'Try again';
     return waiting() ? 'Merge when ready' : 'Merge';
@@ -127,6 +134,8 @@ export function createFinishAction(task: Accessor<Task>, openFinish: () => void)
     else if (setsAside()) await mergeFinishRequest(task().id, { setAside: true });
     else await mergeFinishRequest(task().id);
   };
+  /** Stops the merge while it is `cancellable`. */
+  const cancel = (): void => cancelFinishMerge(task().id);
   return {
     request,
     view,
@@ -138,11 +147,13 @@ export function createFinishAction(task: Accessor<Task>, openFinish: () => void)
     working,
     enabled,
     target,
+    cancellable,
     label,
     heading,
     status,
     alarming,
     run,
+    cancel,
   };
 }
 

@@ -107,6 +107,7 @@ import {
   onTaskRenamed,
 } from './superProductivity';
 import { armLibraryOutcome, fireLibrarySnapshot } from './library';
+import { runTaskGit } from './task-git';
 import { memoryForFirstPrompt } from './memory';
 
 export function createAgentRecord(args: {
@@ -897,16 +898,18 @@ export async function mergeTask(
   // NOTE: the merge leaves agents and worktree alone. They go in a second step, once it
   // has landed: killing agents before would destroy terminals with no way to recover if
   // the merge fails (e.g. due to uncommitted changes in the project root).
-  const merge = await invoke<MergeResult>(IPC.MergeTask, {
-    projectRoot,
-    branchName: task.branchName,
-    worktreePath: task.worktreePath,
-    baseBranch: options?.baseBranch ?? task.baseBranch,
-    squash: options?.squash ?? false,
-    message: options?.message,
-    cleanup,
-    allowDirtyTarget: options?.allowDirtyTarget ?? false,
-  });
+  const merge = await runTaskGit(task, 'merge', () =>
+    invoke<MergeResult>(IPC.MergeTask, {
+      projectRoot,
+      branchName: task.branchName,
+      worktreePath: task.worktreePath,
+      baseBranch: options?.baseBranch ?? task.baseBranch,
+      squash: options?.squash ?? false,
+      message: options?.message,
+      cleanup,
+      allowDirtyTarget: options?.allowDirtyTarget ?? false,
+    }),
+  );
   // Merged by any route, e.g. the Finish dialog: the agent's request to finish is done,
   // and a saved one would keep offering Merge on a task that stays open.
   hideFinishedTurn(taskId);

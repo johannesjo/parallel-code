@@ -5,10 +5,9 @@
 // names.
 
 import { isUtf8 } from 'buffer';
-import type { ChildProcess } from 'child_process';
 import { errMessage, warn as logWarn } from '../log.js';
 import { keepsCommitTimes } from './commit-times.js';
-import { exec } from './git-exec.js';
+import { exec, type GitStep, runGit } from './git-exec.js';
 import { mergeCommits, resolveCommit } from './git-merge-tree.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
@@ -102,35 +101,29 @@ async function signsCommits(cwd: string): Promise<boolean> {
  * `git commit-tree`, with the message on stdin. Given as an argument, an empty
  * one would have git wait for one on stdin, one without a final newline would
  * get one, and a long one would not fit. The commit is written in UTF-8, the
- * encoding the message arrives in, whatever `i18n.commitEncoding` says.
+ * encoding the message arrives in, whatever `i18n.commitEncoding` says. Signing
+ * can wait for a passphrase, so `step` can stop it.
  */
 async function commitTree(
   cwd: string,
   tree: string,
   parents: readonly string[],
   message: string | Buffer,
-  options: { sign: boolean; env?: NodeJS.ProcessEnv },
+  { sign, env, ...step }: { sign: boolean; env?: NodeJS.ProcessEnv } & GitStep,
 ): Promise<string> {
-  const pending = exec(
-    'git',
+  const { stdout } = await runGit(
     [
       '-c',
       'i18n.commitEncoding=UTF-8',
       'commit-tree',
       ...parents.flatMap((parent) => ['-p', parent]),
-      options.sign ? '-S' : '--no-gpg-sign',
+      sign ? '-S' : '--no-gpg-sign',
       '-F',
       '-',
       tree,
     ],
-    { cwd, ...(options.env ? { env: { ...process.env, ...options.env } } : {}) },
+    { cwd, input: message, ...(env ? { env: { ...process.env, ...env } } : {}), ...step },
   );
-  // git can exit before reading, as when it cannot sign: the write then fails
-  // with EPIPE, which would throw uncaught. git's exit reports the failure.
-  const { child } = pending as { child?: ChildProcess };
-  child?.stdin?.on('error', () => undefined);
-  child?.stdin?.end(message);
-  const { stdout } = await pending;
   return stdout.trim();
 }
 
@@ -148,8 +141,8 @@ export async function mergeWithoutStash(
   cwd: string,
   theirs: string,
   mode: 'ff-only' | 'merge' | 'squash',
-  /** For the merge commit, such as the dates to give it. */
-  env?: NodeJS.ProcessEnv,
+  /** `env` is for the merge commit, such as the dates to give it. */
+  { env, ...step }: { env?: NodeJS.ProcessEnv } & GitStep = {},
 ): Promise<void> {
   const [head, theirsId] = await Promise.all([
     resolveCommit(cwd, 'HEAD'),
@@ -173,7 +166,8 @@ export async function mergeWithoutStash(
     }
     const [branch, sign] = await Promise.all([currentBranch(cwd), signsCommits(cwd)]);
     const message = `Merge branch '${theirs}'${branch ? ` into ${branch}` : ''}\n`;
-    target = await commitTree(cwd, merged.tree, [head, theirsId], message, { sign, env });
+    const options = { sign, env, ...step };
+    target = await commitTree(cwd, merged.tree, [head, theirsId], message, options);
   }
   await moveHead(cwd, head, target, `merge ${theirs}`);
 }
@@ -329,12 +323,18 @@ const SCRATCH_IDENTITY = {
  * merged with the commit's parent as the base. Conflicts throw
  * `MergeConflictsError`.
  */
-async function replayTree(cwd: string, commit: Replayed, tipTree: string): Promise<string> {
+async function replayTree(
+  cwd: string,
+  commit: Replayed,
+  tipTree: string,
+  step: GitStep,
+): Promise<string> {
   // merge-tree finds the merge base itself. A commit of the tip's files on
   // the commit's parent makes that parent the base.
   const ours = await commitTree(cwd, tipTree, [commit.parent], 'rebase\n', {
     sign: false,
     env: SCRATCH_IDENTITY,
+    ...step,
   });
   const merged = await mergeCommits(cwd, ours, commit.id);
   if (merged.kind === 'conflicts') throw new MergeConflictsError(merged.files);
@@ -357,7 +357,11 @@ async function replayTree(cwd: string, commit: Replayed, tipTree: string): Promi
  * one with an empty name fails, quotes and some other punctuation at either
  * end of a name or email are dropped, and a `-0000` time zone becomes `+0000`.
  */
-export async function rebaseWithoutTodo(cwd: string, onto: string): Promise<void> {
+export async function rebaseWithoutTodo(
+  cwd: string,
+  onto: string,
+  step: GitStep = {},
+): Promise<void> {
   const [head, ontoId] = await Promise.all([resolveCommit(cwd, 'HEAD'), resolveCommit(cwd, onto)]);
   if (!head) throw new Error('HEAD is not a commit');
   if (!ontoId) throw new Error(`${onto} is not a commit`);
@@ -384,11 +388,11 @@ export async function rebaseWithoutTodo(cwd: string, onto: string): Promise<void
     // Already in `onto`, or in the tip once replayed: git drops the commit,
     // unless it changed nothing to begin with.
     if (commit.picked && !(await startedEmpty(commit))) continue;
-    const tree = await replayTree(cwd, commit, tipTree);
+    const tree = await replayTree(cwd, commit, tipTree, step);
     if (tree === tipTree && !(await startedEmpty(commit))) continue;
     const { author, message } = commit;
     const env = keepTimes ? { ...author, GIT_COMMITTER_DATE: author.GIT_AUTHOR_DATE } : author;
-    tip = await commitTree(cwd, tree, [tip], message, { sign, env });
+    tip = await commitTree(cwd, tree, [tip], message, { sign, env, ...step });
     tipTree = tree;
   }
   await moveHead(cwd, head, tip, `rebase onto ${onto}`);

@@ -14,8 +14,15 @@ import * as ipc from '../lib/ipc';
 import * as verification from '../store/verification';
 import { clearAgentActivity, markAgentBusy } from '../store/taskStatus';
 
-const mocks = vi.hoisted(() => ({ mergeFinishRequest: vi.fn(), sendPrompt: vi.fn() }));
-vi.mock('./finish-request-merge', () => ({ mergeFinishRequest: mocks.mergeFinishRequest }));
+const mocks = vi.hoisted(() => ({
+  cancelFinishMerge: vi.fn(),
+  mergeFinishRequest: vi.fn(),
+  sendPrompt: vi.fn(),
+}));
+vi.mock('./finish-request-merge', () => ({
+  cancelFinishMerge: mocks.cancelFinishMerge,
+  mergeFinishRequest: mocks.mergeFinishRequest,
+}));
 vi.mock('../store/tasks', async (original) => ({
   ...(await original<typeof import('../store/tasks')>()),
   sendPrompt: mocks.sendPrompt,
@@ -103,6 +110,32 @@ it('badges the pull request the merge goes through, and nothing when it merges l
   onTestFinished(() => markPrimaryPrClosed('t1', undefined));
   markPrimaryPrClosed('t1', 'https://github.com/o/r/pull/7');
   expect(badge()).toBeNull();
+});
+
+it('offers to cancel a merge while git runs it, but not one GitHub was asked for', () => {
+  ask({ userApproved: true });
+  const dismiss = button('Dismiss');
+  expect(button('Cancel auto-merge')).toBeDefined();
+  setFinishRuntime('t1', { merging: true });
+  // The same button, as wide as before, so nothing moves under the pointer.
+  expect(button('Cancel')).toBe(dismiss);
+  expect(dismiss?.querySelector<HTMLElement>('.stable-label')?.dataset.reserve).toBe('Dismiss');
+  expect(button('Cancel auto-merge')).toBeUndefined();
+  dismiss?.click();
+  expect(mocks.cancelFinishMerge).toHaveBeenCalledWith('t1');
+  expect(finishRequest('t1')).toBeDefined();
+  setFinishRuntime('t1', { merging: true, cancelling: true });
+  expect(button('Cancelling…')?.disabled).toBe(true);
+
+  setStore('tasks', 't1', 'prUrl', 'https://github.com/o/r/pull/7');
+  setFinishRuntime('t1', { merging: true });
+  expect(button('Merging…')?.disabled).toBe(true);
+  expect(button('Dismiss')?.disabled).toBe(true);
+  expect(button('Cancel')).toBeUndefined();
+
+  setFinishRuntime('t1', {});
+  button('Dismiss')?.click();
+  expect(finishRequest('t1')).toBeUndefined();
 });
 
 it('never heads a merge that stopped for another reason as ready', () => {
