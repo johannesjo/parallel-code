@@ -1,0 +1,474 @@
+/* The card editor: the card on one side, the settings of what is picked on it
+   on the other. Only the picked slot is tinted; every other control is neutral. */
+
+/* A fixed height, so the dialog keeps its place whatever is picked: the
+   dialog's 80vh less its padding, title and footer (about 172px). Only the
+   card and the settings scroll, never the dialog around them. */
+.card-editor-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  height: min(580px, calc(80vh - 172px));
+  min-height: 300px;
+}
+.card-editor-stage,
+.card-editor-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font-size: 13px;
+  color: var(--fg);
+}
+.card-editor-stage {
+  gap: 10px;
+  padding-right: 20px;
+}
+.card-editor-panel {
+  padding-left: 20px;
+  border-left: 1px solid var(--border-subtle);
+}
+/* One height, whichever controls it holds. */
+.card-editor-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 28px;
+}
+.card-editor-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* ---- Controls of the editor ---- */
+.card-editor-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  /* Room for focus rings at the left, and for the scrollbar in the dialog's padding. */
+  margin-right: -12px;
+  padding: 12px 12px 4px 2px;
+  scrollbar-gutter: stable;
+}
+/* They scroll, never shrink. */
+.card-editor-body > * {
+  flex: none;
+}
+.card-editor-body .card-editor-field:not(.card-editor-stack) {
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+/* Lines of checkboxes: the label stays beside the first. */
+.card-editor-body .card-editor-field-top {
+  align-items: start;
+}
+.card-editor-field-top > .card-editor-label {
+  line-height: 20px;
+}
+.card-editor-body select.input-field,
+.card-editor-body .card-editor-field > .input-field {
+  width: 100%;
+}
+/* One height, or a select stands taller than the text field beside it. */
+.card-editor-body :is(input, select).input-field {
+  height: 28px;
+  padding-block: 0;
+}
+.card-editor-body textarea.input-field {
+  line-height: 1.45;
+}
+.card-editor-body .card-editor-hint {
+  line-height: 1.45;
+}
+/* Its longest text, so a change of trigger or model moves nothing below. */
+.card-editor-model-hint {
+  min-height: calc(3 * 1.45em);
+}
+.card-editor-pair {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 8px;
+}
+.card-editor-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 4px 12px;
+}
+.card-editor-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 20px;
+}
+.card-editor-check input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.card-editor-check-wide {
+  grid-column: 1 / -1;
+}
+.card-editor-body .card-editor-check select.input-field {
+  width: auto;
+  min-width: 130px;
+  height: 24px;
+}
+.card-editor-rule {
+  width: 100%;
+  height: 0;
+  margin: 2px 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+/* The shared toggle sized to the fields around it; its text says who or what, so it gets room. */
+.card-editor-body .toggle-group {
+  justify-self: start;
+}
+.card-editor-body .toggle-group button {
+  height: 26px;
+  padding: 0 14px;
+}
+.card-editor-actions {
+  display: flex;
+  gap: 8px;
+}
+/* Quiet until pointed at: beside the card or a heading they are not what the eye should find first. */
+.card-editor-quiet,
+.card-editor-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.card-editor-quiet {
+  padding: 0 8px;
+}
+.card-editor-tools {
+  display: flex;
+}
+.card-editor-tools button {
+  width: 24px;
+  padding: 0;
+}
+:is(.card-editor-quiet, .card-editor-tools button):hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+:is(.card-editor-quiet, .card-editor-tools button):disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+/* Its text lines up with the fields below it. */
+.card-editor-back {
+  margin-left: -8px;
+}
+
+/* ---- The card ---- */
+.card-editor-from {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+.card-editor-from > span {
+  white-space: nowrap;
+}
+.card-editor-from .input-field {
+  min-width: 0;
+  max-width: 210px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.card-editor-canvas {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* The surface a task draws its cards and pins on. */
+.card-editor-card,
+.card-editor-surface {
+  overflow: hidden;
+  background: var(--task-container-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+/* Two pixels more than on a task, so the frames of neighbouring slots only just meet. */
+.card-editor-card .card-body {
+  gap: 12px 24px;
+}
+.card-editor-card .card-body > .card-editor-slot[data-type='stat'] {
+  flex: 1 1 96px;
+}
+/* As cards.css keeps a first label out of the age's corner; here a slot sits one level deeper. */
+.card-editor-card .card-unnamed .card-body > .card-editor-slot:first-child .slot-label {
+  padding-right: calc(40% + 24px);
+}
+/* Other values are what the user picked, not news. */
+.card-editor-card [data-flash] {
+  animation: none;
+}
+/* The keyboard is on a slot, not asking who filled the card. */
+.card-editor-card .card:has(:focus-visible) .card-meta:not(:hover) .card-meta-source {
+  opacity: 0;
+}
+.card-editor-slot {
+  position: relative;
+  min-width: 0;
+  cursor: pointer;
+}
+.card-editor-slot > * {
+  position: relative;
+}
+/* Drawn around the slot, in the card's own padding, so picking one moves nothing. */
+.card-editor-slot::before {
+  content: '';
+  position: absolute;
+  inset: -6px -10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+.card-editor-slot:hover::before {
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+}
+.card-editor-slot[aria-selected='true']::before,
+.card-editor-left-slot[aria-selected='true'] {
+  background: var(--bg-selected-subtle);
+  border-color: color-mix(in srgb, var(--border-focus) 45%, transparent);
+}
+.card-editor-slot:focus-visible {
+  outline: none;
+}
+.card-editor-slot:focus-visible::before {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 1px var(--border-focus);
+}
+/* A sample among a task's own values: only its place counts. */
+.card-editor-slot[data-sample] .slot > :not(.slot-label) {
+  opacity: 0.5;
+}
+/* While dragging, the slot in hand dims and a line marks the edge it will land
+   on. The line lies in the gap, so no slot moves to make room for it. */
+:is(.card-editor-slot, .card-editor-left-slot)[data-dragging] {
+  opacity: 0.4;
+}
+:is(.card-editor-slot, .card-editor-left-slot)[data-drop]::after {
+  content: '';
+  position: absolute;
+  left: -10px;
+  right: -10px;
+  height: 2px;
+  background: var(--accent);
+}
+.card-editor-slot[data-drop='before']::after {
+  top: -7px;
+}
+.card-editor-slot[data-drop='after']::after {
+  bottom: -7px;
+}
+.card-editor-left-slot[data-drop]::after {
+  left: 0;
+  right: 0;
+}
+.card-editor-left-slot[data-drop='before']::after {
+  top: 0;
+}
+.card-editor-left-slot[data-drop='after']::after {
+  bottom: 0;
+}
+.card-editor-add {
+  margin-top: 6px;
+}
+.card-editor-left-out {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+}
+.card-editor-left-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.card-editor-left-slot:hover {
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  color: var(--fg);
+}
+.card-editor-left-slot[aria-selected='true'] {
+  color: var(--fg);
+}
+/* Inside the row: the scrolling card area would cut it off. */
+.card-editor-left-slot:focus-visible {
+  outline-offset: -2px;
+}
+.card-editor-left-type {
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+/* Always there, empty or not, so pinning a value moves nothing. */
+.card-editor-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.card-editor-surface .pin-row {
+  border-top: none;
+  padding: 0 12px;
+}
+
+/* ---- A slot's settings ---- */
+.card-editor-types {
+  display: grid;
+  /* As many as COLUMNS in SlotTypePicker.tsx, which the arrow keys go by. */
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.card-editor-types button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 54px;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.card-editor-types button:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.card-editor-types button[aria-checked='true'] {
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  border-color: color-mix(in srgb, var(--fg) 35%, transparent);
+  color: var(--fg);
+}
+.card-editor-fixed-type {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-muted);
+}
+.card-editor-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.card-editor-number {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.card-editor-body .card-editor-number .input-field {
+  width: 72px;
+}
+
+/* ---- What a check writes ---- */
+.card-editor-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.card-editor-label code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+/* Selectable, so a part of it can be copied into the check's script. */
+.card-editor-example {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 150px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--fg);
+  user-select: text;
+}
+
+/* ---- Redraft ---- */
+.card-editor-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+.card-editor-proposal p {
+  margin: 0;
+  line-height: 1.45;
+}
+.card-editor-merge-note .card-editor-quiet {
+  color: var(--fg);
+}
+
+/* Fields side by side run out of room before the card and its settings do. */
+@media (max-width: 900px) {
+  .card-editor-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .card-editor-body .toggle-group button {
+    padding: 0 8px;
+  }
+}
+/* Stacked, only the dialog scrolls: two capped columns would nest scrollers. */
+@media (max-width: 700px) {
+  .card-editor-layout {
+    /* The dialog is a column that would squeeze it to its minimum. */
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .card-editor-stage {
+    padding: 0;
+  }
+  .card-editor-panel {
+    margin-top: 14px;
+    padding: 14px 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--border-subtle);
+  }
+  .card-editor-canvas,
+  .card-editor-body {
+    overflow: visible;
+  }
+  .card-editor-body {
+    margin-right: 0;
+    padding-right: 2px;
+  }
+}

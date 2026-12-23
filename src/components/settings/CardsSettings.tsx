@@ -16,6 +16,7 @@ import {
 } from '../../store/store';
 import { CardBarPins } from './cards/CardBarPins';
 import { CardEditor } from './cards/CardEditor';
+import { createListDrag, type ListDrag } from './cards/list-drag';
 import { NewCardDialog } from './cards/NewCardDialog';
 import {
   SettingsCheckboxRow,
@@ -46,42 +47,10 @@ function rowDetail(card: CardDefinition): string {
   return parts.join(' · ');
 }
 
-/** The card row in hand and the row it is over: enough to show where it will land. */
-function createCardDrag() {
-  const [id, setId] = createSignal<string>();
-  const [over, setOver] = createSignal<number>();
-  let pending: ReturnType<typeof setTimeout> | undefined;
-  const from = () => store.cardDefinitions.findIndex((card) => card.id === id());
-  const end = () => {
-    clearTimeout(pending);
-    setId(undefined);
-    setOver(undefined);
-  };
-  return {
-    id,
-    // A moment later: the browser takes its picture of the row after this event, and it should not be the dimmed one.
-    start: (cardId: string) => {
-      pending = setTimeout(() => setId(cardId));
-    },
-    over: (index: number | undefined) => setOver(index),
-    end,
-    /** The edge of row `index` the card lands on; a drop gives it that row's place. */
-    side: (index: number) => {
-      if (id() === undefined || over() !== index || from() === index) return undefined;
-      return from() < index ? 'after' : 'before';
-    },
-    drop: (index: number) => {
-      const cardId = id();
-      if (cardId) moveCard(cardId, index);
-      end();
-    },
-  };
-}
-
 function CardRow(props: {
   card: CardDefinition;
   index: number;
-  drag: ReturnType<typeof createCardDrag>;
+  drag: ListDrag;
   onEdit: () => void;
   onRemove: () => void;
 }) {
@@ -184,7 +153,7 @@ function CardRow(props: {
       </Show>
       <Show when={pinning()}>
         <div class="cards-pin-list" role="group" aria-label={`Pins of ${props.card.name}`}>
-          <span>In the bar below the title:</span>
+          <span>Below the task title:</span>
           <CardBarPins
             card={props.card}
             onSummary={(on) => setCardMini(props.card.id, on)}
@@ -198,7 +167,10 @@ function CardRow(props: {
 
 /** The Cards tab: the master switch, the default model, and every card in display order. */
 export function CardsSettings() {
-  const drag = createCardDrag();
+  const drag = createListDrag({
+    indexOf: (id) => store.cardDefinitions.findIndex((card) => card.id === id),
+    onDrop: moveCard,
+  });
   const [picking, setPicking] = createSignal(false);
   const [editing, setEditing] = createSignal<{ card: CardDefinition; isNew: boolean }>();
   const [removing, setRemoving] = createSignal<CardDefinition>();

@@ -172,9 +172,7 @@
 }
 /* Outside a dialog footer the shared button classes carry no size of their own. */
 .cards-new,
-.card-editor-redraft,
-.card-slot-add,
-.card-editor-preview button {
+.card-editor-button {
   padding: 5px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -184,24 +182,15 @@
   font-size: 12px;
   cursor: pointer;
 }
-:is(.cards-new, .card-editor-redraft, .card-slot-add, .card-editor-preview button):disabled {
+:is(.cards-new, .card-editor-button):disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-/* Add card gallery and editor: neutral tiles; the only accent is a ticked box. */
+/* What the Add card gallery and the editor share; the editor's own look is in cards/card-editor.css. */
 .card-editor-title {
   margin: 0 0 12px;
   font-size: 15px;
-  color: var(--fg);
-}
-.card-editor-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-height: var(--card-editor-scroll-max);
-  overflow-y: auto;
-  font-size: 13px;
   color: var(--fg);
 }
 .card-editor-field {
@@ -209,14 +198,6 @@
   grid-template-columns: 90px minmax(0, 1fr);
   gap: 10px;
   align-items: center;
-}
-/* Source, slots and where the card shows: a rule between them, no headings. */
-.card-editor-section {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-subtle);
 }
 .card-editor-stack {
   display: flex;
@@ -226,7 +207,7 @@
   gap: 6px;
 }
 /* The shared input class sets colours only; the size comes from here. */
-:is(.card-editor-body, .card-editor-field) .input-field {
+:is(.card-editor-field, .card-editor-options) .input-field {
   box-sizing: border-box;
   min-width: 0;
   padding: 5px 8px;
@@ -235,11 +216,6 @@
   color: var(--fg);
   font: inherit;
   font-size: 13px;
-}
-/* One height, or a select stands taller than the text field beside it. */
-.card-editor-body :is(input, select).input-field {
-  height: 28px;
-  padding-block: 0;
 }
 .card-editor-stack textarea.input-field {
   resize: vertical;
@@ -253,207 +229,8 @@
   font-size: 12px;
   color: var(--fg-subtle);
 }
-/* Selectable, so it can be copied into the check's script. */
-.card-editor-example {
-  margin: 0;
-  padding: 8px 10px;
-  max-height: 180px;
-  overflow: auto;
-  border-radius: var(--radius-sm);
-  background: var(--bg-input);
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--fg);
-  user-select: text;
-}
-.card-editor-inputs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-}
-.card-editor-redraft,
-.card-slot-add {
-  align-self: flex-start;
-}
-.card-editor-redraft-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.card-editor-redraft-row .card-editor-redraft {
-  flex-shrink: 0;
-  align-self: center;
-}
-.card-editor-preview {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-}
-.card-editor-preview > span {
-  flex: 1 1 100%;
-}
-.card-editor-body label,
-.card-editor-inputs label {
-  gap: 5px;
-}
-.card-editor-body input[type='checkbox'] {
-  accent-color: var(--accent);
-  margin-right: 5px;
-}
-.card-slot-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-/* Framed, so a slot's own settings read as part of it, not of the next slot. */
-.card-slot-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 130px auto;
-  gap: 8px;
-  align-items: center;
-  padding: 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-}
-.card-slot-moves {
-  display: flex;
-}
-.card-slot-moves button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  color: var(--fg-subtle);
-  background: none;
-  border: none;
-  border-radius: var(--radius-sm);
-  padding: 0;
-  cursor: pointer;
-}
-.card-slot-moves button:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--fg);
-}
-.card-slot-moves button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-.card-slot-extra {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  align-items: center;
-  font-size: 12px;
-  color: var(--fg-muted);
-}
-/* No settings for this slot: without this the empty row still took a grid gap. */
-.card-slot-extra:empty {
-  display: none;
-}
-.card-slot-extra input[type='number'] {
-  width: 70px;
-  margin-left: 6px;
-}
-/* Takes the row's free width; its placeholder was cut off at a fixed size. */
-.card-slot-hint {
-  flex: 1 1 220px;
-}
-/* The preview leads, beside the form, and stays in view while the form scrolls. */
-.card-editor-layout {
-  /* The dialog's 80vh less its padding, title and footer (about 154px), so
-     only these columns scroll, never the dialog around them. */
-  --card-editor-scroll-max: calc(80vh - 160px);
-  display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-  gap: 24px;
-  align-items: start;
-}
-/* Stacked, only the dialog scrolls: two capped columns would nest scrollers. */
-@media (max-width: 1000px) {
-  .card-editor-layout {
-    grid-template-columns: minmax(0, 1fr);
-    --card-editor-scroll-max: none;
-  }
-}
-/* A stage as tall as the form: the card is what the editor is about, so it
-   gets the room and the form reads as its controls. No box of its own; the
-   pane inside already has the task's border and surface. */
-.card-editor-live {
-  align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: var(--card-editor-scroll-max);
-  overflow-y: auto;
-}
-.card-editor-live-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
-  font-size: 11px;
-  color: var(--fg-subtle);
-}
-.card-editor-live-head h3 {
-  margin: 0;
-  font-size: 13px;
-  color: var(--fg);
-}
-/* One column beside the form; stacked above it there is room for two, so the
-   stage stays short and leaves no empty half. */
-.card-editor-live-views {
-  /* A fieldset, for its `disabled`; none of its own look. */
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  display: grid;
-  /* min(): a stage narrower than a column must not scroll sideways. */
-  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
-  gap: 14px 16px;
-  align-items: start;
-}
-.card-editor-live-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-/* The cards pane as a task shows it, only as tall as its two rows. */
-.card-editor-live-views .cards-pane {
-  height: auto;
-  min-width: 0;
-}
-.card-editor-live-views .cards-pane,
-.card-editor-live-surface {
-  overflow: hidden;
-  background: var(--task-container-bg);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-}
-/* The heading's icons set their own pointer; out of the pointer's reach, they show none. */
-.card-editor-live-views .icon-btn {
-  pointer-events: none;
-}
-/* Switched off, but drawn as on a task: the preview shows how the card looks. */
-.card-editor-live-views .cards-btn:disabled {
-  opacity: 1;
-}
-.card-editor-live-surface .pin-row {
-  border-top: none;
-  padding: 0 12px;
-}
+
+/* The gallery: neutral tiles. */
 .card-gallery {
   display: grid;
   grid-template-columns: 1fr 1fr;
