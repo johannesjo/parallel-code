@@ -21,6 +21,30 @@ export function boardShown(): boolean {
   return store.boardView && !projectPageOpen();
 }
 
+export interface CoveredBoard {
+  /** The project whose plan the board showed; null for the running tasks. */
+  planProjectId: string | null;
+  sidePanel: boolean;
+}
+
+let coveredBoard: CoveredBoard | null = null;
+
+/** The board focus mode was opened from, shown again on leaving; null when it was opened from tiles. */
+export function boardBeforeFocus(): CoveredBoard | null {
+  return coveredBoard;
+}
+
+export function setBoardBeforeFocus(board: CoveredBoard | null): void {
+  coveredBoard = board;
+}
+
+/** The board that leaving focus mode should show if it is entered now: the open
+ *  one, else the one that focus mode, already on, was opened from. */
+export function boardToReturnTo(): CoveredBoard | null {
+  if (store.boardView) return { planProjectId: store.kanbanProjectId, sidePanel: store.boardPeek };
+  return store.focusMode ? coveredBoard : null;
+}
+
 /**
  * Applies a view change at once while the board is open, else as a view
  * transition. There it only opens or swaps the board's side panel, as a new-task
@@ -147,9 +171,13 @@ export function closeBoard(): void {
  * that panel.
  */
 export function closeProjectPages(opts: { keepBoard?: boolean } = {}): void {
+  // Focus mode kept on beneath the board shows once the board closes.
+  const board = boardToReturnTo();
   batch(() => {
     setStore('githubIssuesProjectId', null);
     setStore('libraryProjectId', null);
-    if (!opts.keepBoard && !boardSidePanelOpen()) closeBoard();
+    if (opts.keepBoard || boardSidePanelOpen()) return;
+    if (store.focusMode) coveredBoard = board;
+    closeBoard();
   });
 }
