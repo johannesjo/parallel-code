@@ -4,6 +4,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { showNotification } from '../store/notification';
 import {
   closeDocumentWorkspace,
+  documentFocusEscapes,
   documentStore,
   editAsDocument,
   initDocumentListeners,
@@ -21,7 +22,12 @@ import {
 } from './store';
 import { registerMarkdownEditor, takeEditOnOpen } from './markdown-editing';
 import { setActiveTask } from '../store/navigation';
-import { switchOutOfFocus, toggleBoardView, toggleTaskFocusMode } from '../store/ui';
+import {
+  setTilesEnabled,
+  switchOutOfFocus,
+  toggleBoardView,
+  toggleTaskFocusMode,
+} from '../store/ui';
 import { viewedHtmlPage } from '../store/html-page';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -37,6 +43,7 @@ afterEach(async () => {
   closeDocumentWorkspace();
   await new Promise((resolve) => setTimeout(resolve, 0));
   setStore({ projects: [], activeDocumentProjectId: null, documentWorkspacesEnabled: false });
+  setStore({ tilesEnabled: true, focusMode: false, boardView: false });
   vi.clearAllMocks();
 });
 
@@ -407,6 +414,43 @@ it('leaves document focus for tiles when the document did not cover another view
   leaveDocumentFocus();
   expect(store.focusMode).toBe(false);
   expect(store.boardView).toBe(false);
+});
+
+it('keeps a used document on Escape when tiles are off and it covered no board', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, boardView: false });
+  setTilesEnabled(false);
+  editAsDocument('/work/app/docs/spec.md');
+  await documentLoaded();
+  // Only read so far: Escape closes it.
+  expect(documentFocusEscapes()).toBe(true);
+  await editDocument();
+  expect(documentFocusEscapes()).toBe(false);
+});
+
+it('lets Escape return a used document to the board it covered with tiles off', async () => {
+  backend();
+  setTilesEnabled(false);
+  setStore({ documentWorkspacesEnabled: true, boardView: true, boardPeek: false });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.boardView).toBe(false));
+  await editDocument();
+  expect(documentFocusEscapes()).toBe(true);
+  leaveDocumentFocus();
+  expect(store.boardView).toBe(true);
+});
+
+it('leaves for the board when tiles were turned off over a document opened from them', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.focusMode).toBe(true));
+  await editDocument();
+  setTilesEnabled(false);
+  expect(documentFocusEscapes()).toBe(false);
+  // The Full page switch still leaves, in one step.
+  switchOutOfDocumentFocus();
+  expect(store.boardView).toBe(true);
 });
 
 it('returns to the board after switching from a document opened there to a task', async () => {

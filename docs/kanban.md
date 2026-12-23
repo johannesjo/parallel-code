@@ -330,9 +330,14 @@ restart.
   last reply. Click the name to open the task.
 - Agents ask to finish once their work is committed and checked. The row then has
   the button of the task's Finish card: **Merge**, **Merge when ready** while
-  checks run, or **Open Finish** when something needs your decision. A merge that
-  stops says why in the row. Other tasks with changes or a pull request offer
+  checks run, or **Open Finish** when something needs your decision. With a pull
+  request, the first two read **Merge PR** and **Merge PR when ready**. A merge
+  that stops says why in the row. Other tasks with changes or a pull request offer
   **Open Finish**. Only you merge; Project chat can't.
+- When only a check stands in the way, the Finish card in the task also has **Merge
+  anyway** next to **Open Finish**: verify failed or has not run on the commit, or CI
+  failed in checks GitHub doesn't require (**Merge PR anyway**). The rows here don't
+  have it.
 - A task leaves the list when you merge or close it, send it a new prompt or
   snooze it. **Hide** takes it off until it finishes another turn; the task stays
   open.
@@ -528,7 +533,7 @@ tasks and doesn't change this choice.
   get it only if the task asked to be finished. The desktop notification "Checks
   passed" is a different one: it covers every pull request and says nothing
   about reviews.
-- A merge you approved with **Merge when ready**, or in the chat, waits for the
+- A merge you approved with **Merge PR when ready**, or in the chat, waits for the
   reviews too. While Babysit is on, the app merges only once it has read them
   and no trusted feedback is open; the Finish card says what it waits for.
   Babysit may need two minutes to notice that feedback was settled, or that new
@@ -536,7 +541,7 @@ tasks and doesn't change this choice.
   them, unless some were open when it could last read them. A pull request with
   more than 100 review threads always needs your click while Babysit is on. If
   Babysit stops by itself with review comments open, the merge needs your click
-  too, until a new commit or an approval that GitHub requires. **Merge** on the
+  too, until a new commit or an approval that GitHub requires. **Merge PR** on the
   card always merges at once. If you turn Babysit off, or never had it on, the
   reviews hold nothing up.
 

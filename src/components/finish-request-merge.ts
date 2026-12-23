@@ -140,7 +140,7 @@ async function mergeRequested(
   if (url && pr && pr.state !== 'CLOSED') {
     // Merge was offered on local facts; this PR's checks were never waited for.
     if (url !== knownPrUrl)
-      throw new Error(`PR #${pr.number} was opened since; Merge waits for its checks.`);
+      throw new Error(`PR #${pr.number} was opened since; Merge PR waits for its checks.`);
     return mergeThroughPr(task, { ...pr, url }, options);
   }
   await mergeLocally(task, target, options.setAside);

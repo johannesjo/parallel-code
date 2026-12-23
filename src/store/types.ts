@@ -865,6 +865,8 @@ export interface PersistedState {
   visualizations?: VizPage[];
   activeVisualizationId?: string;
   focusMode?: boolean;
+  /** Saved only once chosen, on or off, so a later default reaches just those who never chose. */
+  tilesEnabled?: boolean;
   boardView?: boolean;
   boardSidePanelLeft?: boolean;
   verboseLogging?: boolean;
@@ -1155,6 +1157,10 @@ export interface AppStore {
   /** The project the last idea went to; the add-idea dialog starts there while no project is on screen. */
   lastIdeaProjectId: string | null;
   focusMode: boolean;
+  /** Whether tasks can be shown side by side; when false, focusMode stays on. */
+  tilesEnabled: boolean;
+  /** Whether the user set tilesEnabled, rather than it being the default. */
+  tilesChosen: boolean;
   /** The all-tasks board covers the workspace; focusMode is kept for when it closes. */
   boardView: boolean;
   /** The board's side panel sits left of the board rather than right. */

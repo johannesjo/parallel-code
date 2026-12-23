@@ -180,6 +180,49 @@ it('heads a request verify has not passed as a decision, and says what Finish of
   expect(button('Open Finish')).toBeDefined();
 });
 
+it('merges past a verify that has not passed on one click beside Open Finish', () => {
+  setStore('projects', 0, 'verifyCommand', 'npm test');
+  ask();
+  expect(button('Open Finish')?.nextElementSibling).toBe(button('Merge anyway'));
+  button('Merge anyway')?.click();
+  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1']]);
+  // It keeps its place while merging.
+  setFinishRuntime('t1', { merging: true });
+  expect(button('Merging…')?.nextElementSibling).toBe(button('Merge anyway'));
+  expect(button('Merge anyway')?.disabled).toBe(true);
+  // Stopped on edits in the main checkout: the same help as after a plain Merge.
+  mocks.mergeFinishRequest.mockClear();
+  const target = { path: '/repo', files: ['notes.txt'], overlap: [] };
+  setFinishRuntime('t1', { note: 'why', failed: true, target });
+  expect(button('Open folder')).toBeDefined();
+  button('Set aside and merge')?.click();
+  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', { setAside: true }]]);
+});
+
+it('offers no merge beside Open Finish when it would stop or miss commits', () => {
+  setStore('projects', 0, 'verifyCommand', 'npm test');
+  ask();
+  setFinishRuntime('t1', { note: 'Merge stopped on conflicts in a.ts.', conflicts: true });
+  expect(button('Open Finish')).toBeDefined();
+  expect(button('Merge anyway')).toBeUndefined();
+  setFinishRuntime('t1', {});
+  expect(button('Merge anyway')).toBeDefined();
+  setStore('taskGitStatus', 't1', { head_sha: 'fff9999eee8888', refreshedAt: 2 } as never);
+  expect(button('Open Finish')).toBeDefined();
+  expect(button('Merge anyway')).toBeUndefined();
+});
+
+it('disables the merge beside Open Finish while the agent works again', () => {
+  setStore('projects', 0, 'verifyCommand', 'npm test');
+  setStore('agents', 'a1', 'status', 'running');
+  onTestFinished(() => clearAgentActivity('a1'));
+  ask({ requestedAt: Date.parse('2026-12-18T15:37:00Z') });
+  expect(button('Merge anyway')?.disabled).toBe(false);
+  setStore('tasks', 't1', 'lastInputAt', '2026-12-18T15:45:00Z');
+  markAgentBusy('a1');
+  expect(button('Merge anyway')?.disabled).toBe(true);
+});
+
 it('never merges while verify runs on the commit; the click waits for it to pass', () => {
   setStore('projects', 0, 'verifyCommand', 'npm test');
   setStore('tasks', 't1', 'verificationRun', {
@@ -327,7 +370,7 @@ it('says an approved PR without CI checks still waits for the click', () => {
   });
   ask({ userApproved: true });
   const text = document.body.textContent;
-  expect(text).toContain('No CI checks · no CI to wait for, so Merge needs your click');
+  expect(text).toContain('No CI checks · no CI to wait for, so Merge PR needs your click');
   expect(text).not.toContain('merges by itself');
 });
 
@@ -366,25 +409,25 @@ it('refreshes cached CI when asked to finish and again on approval', async () =>
   };
   setPrChecks('t1', pending);
   await requestFinish('t1', {});
-  expect(button('Merge')).toBeUndefined();
+  expect(button('Merge PR')).toBeUndefined();
   expect(invoke).toHaveBeenCalledWith(IPC.RefreshPrChecksWatcher, { taskId: 't1', pushed: false });
   invoke.mockClear();
   vi.advanceTimersByTime(45_000);
   expect(invoke).not.toHaveBeenCalled();
-  button('Merge when ready')?.click();
+  button('Merge PR when ready')?.click();
   expect(finishRequest('t1')?.userApproved).toBe(true);
   expect(invoke).toHaveBeenCalledWith(IPC.RefreshPrChecksWatcher, { taskId: 't1', pushed: false });
   vi.advanceTimersByTime(15_000);
   expect(invoke).toHaveBeenCalledTimes(1);
-  expect(button('Merge when ready')?.disabled).toBe(true);
+  expect(button('Merge PR when ready')?.disabled).toBe(true);
   expect(document.body.textContent).toContain('merges by itself once ready');
   // The watcher merges once checks pass; the click itself merges nothing.
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
   button('Cancel auto-merge')?.click();
   expect(finishRequest('t1')?.userApproved).toBe(false);
-  expect(button('Merge when ready')?.disabled).toBe(false);
+  expect(button('Merge PR when ready')?.disabled).toBe(false);
   setPrChecks('t1', { ...pending, overall: 'success', pending: 0, passing: 1 });
-  expect(button('Merge')?.disabled).toBe(false);
+  expect(button('Merge PR')?.disabled).toBe(false);
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
 });
 
@@ -410,7 +453,7 @@ it('says an approved PR with green checks is confirming them, while Merge still 
   expect(text).toContain('All checks passed · confirming before merging, as you asked');
   expect(text).not.toContain('merges by itself');
   expect(spinner()).not.toBeNull();
-  button('Merge')?.click();
+  button('Merge PR')?.click();
   expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1');
 });
 

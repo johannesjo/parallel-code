@@ -103,6 +103,8 @@ export function structuralSnapshot(): string {
     agentEnvFiles: store.agentEnvFiles,
     askCodeEffort: store.askCodeEffort,
     focusMode: store.focusMode,
+    tilesEnabled: store.tilesEnabled,
+    tilesChosen: store.tilesChosen,
     boardView: store.boardView,
     boardSidePanelLeft: store.boardSidePanelLeft,
     coordinatorNotificationDelayMs: store.coordinatorNotificationDelayMs,

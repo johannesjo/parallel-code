@@ -96,6 +96,7 @@ vi.mock('./ConfirmDialog', () => ({
     cancelLabel?: JSX.Element;
     footerNote?: string;
     footerNoteBlocks?: boolean;
+    footerNoteAction?: JSX.Element;
     onConfirm: () => void;
   }) => (
     <div data-testid="finish" role="dialog" tabIndex={0} hidden={!props.open}>
@@ -105,6 +106,7 @@ vi.mock('./ConfirmDialog', () => ({
       <span data-testid="footer-note" data-blocks={String(!!props.footerNoteBlocks)}>
         {props.footerNote}
       </span>
+      <span data-testid="footer-note-action">{props.footerNoteAction}</span>
       <button
         data-testid="confirm"
         disabled={props.confirmDisabled}
@@ -968,6 +970,40 @@ describe('FinishDialog base sync', () => {
       'parent',
       'agent',
       'rebase on main branch and resolve the conflicts in src/a.ts, src/b.ts',
+    );
+  });
+
+  it.each([
+    ['conflicts', 'running', 'task/parent', true],
+    ['conflicts without a running agent', 'exited', 'task/parent', false],
+    ['conflicts behind another blocker', 'running', 'other', false],
+  ])('offers the agent beside the footer note: %s', async (_name, status, branch, offered) => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return { conflicting_files: ['src/a.ts'], main_ahead_count: 1 };
+      return { current_branch: branch, has_committed_changes: true };
+    });
+    vi.mocked(sendPrompt).mockResolvedValue(undefined);
+    store.agents = { agent: { status } } as unknown as typeof store.agents;
+    onTestFinished(() => {
+      store.agents = {};
+    });
+    const handlers = mount({ task: task({ baseBranch: 'main', agentIds: ['agent'] }) });
+    await flush();
+    const action = document.querySelector<HTMLButtonElement>(
+      '[data-testid="footer-note-action"] button',
+    );
+    expect(!!action).toBe(offered);
+    if (!offered) return;
+    expect(footerNote()).toBe('Resolve the conflicts with main first.');
+    action?.click();
+    expect(handlers.onClose).toHaveBeenCalled();
+    await flush();
+    expect(sendPrompt).toHaveBeenCalledWith(
+      'parent',
+      'agent',
+      'rebase on main branch and resolve the conflicts in src/a.ts',
     );
   });
 

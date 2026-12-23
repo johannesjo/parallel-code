@@ -49,7 +49,7 @@ the document.
    printed in a task's agent or shell terminal. Clicking a Markdown or HTML path in a task's
    terminal, chat or card opens it the same way, in place of the read-only Markdown dialog (which
    remains for when document workspaces are off). A document opened like this fills the
-   workspace in focus mode; closing it returns to the tiles or board view it covered. Cmd/Ctrl+click does the same, also for a
+   workspace in focus mode; closing it returns to the view it covered. Cmd/Ctrl+click does the same, also for a
    file the task changed, whose diff stays under **Open in changes** in the link's menu;
    generated `.tour.md` files keep the read-only dialog. An HTML page (`.html` or `.htm`) that runs scripts, such as
    a chart or report an agent built, opens as a document too, where reading shows the real
@@ -89,7 +89,7 @@ the document.
    app and leaves the folder and its `.git` untouched. Opening one of its files after that
    starts a quick edit with a new history, without the folder's comments. Nothing creates
    such projects any more.
-3. The workspace opens full page, like a large dialog, and closing it returns to the tiles or board it covered. Opened beside the board or while a new-task draft is open, or after leaving focus mode with the header's focus button once it was used, it is a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
+3. The workspace opens full page, like a large dialog, and closing it returns to the view it covered. Opened beside the board or while a new-task draft is open, or after leaving focus mode with the header's focus button once it was used, it is a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
    The header's **Comments**, **Agent** and **History** toggles open the side panel on that view; pressing the open one closes it, and so does Esc inside the panel (focus returns to its toggle). The choice is remembered per project, and the panel starts closed. Comments and History show a muted count (open comments; runs waiting for a decision). **Agent** shows the terminal of the document's task, the task the document was opened from or one picked for it; the document has no agent of its own. A manually resized width is remembered.
    The single-row toolbar holds the filename. The header's **Tour** button starts and ends a
    tour; when the document can't have one it is greyed out, and clicking it says why (too
@@ -105,7 +105,7 @@ the document.
    One document workspace can be open at a time; opening another document
    replaces the one in that panel. Full page, the sidebar steps aside and a dimmed
    frame surrounds the document. **More** → **Full page**, a click on the frame or Esc
-   returns to the tiles or board it covered, and the button brings the full page back. A
+   returns to the view it covered, and the button brings the full page back. A
    document only read there closes instead of staying as a panel; one with an edit, comment,
    proposal, agent prompt or unsent draft stays open; Esc first puts away an open note,
    tour, review, selection or draft. Selecting a version in **History** shows its changes in place of the document; select it again, or press Esc, to return.

@@ -164,6 +164,8 @@ export {
   setVoiceToursEnabled,
   setVoiceSpeed,
   toggleFocusMode,
+  setTilesEnabled,
+  focusCoversView,
   toggleTaskFocusMode,
   workspaceView,
   setWorkspaceView,

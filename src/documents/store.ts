@@ -69,6 +69,7 @@ import {
   switchWorkspaceView,
   toggleFocusMode,
   toggleTaskFocusMode,
+  focusCoversView,
   viewAfterFocus,
   workspaceView,
   workspaceViewTransitionTypes,
@@ -518,11 +519,22 @@ function usedSinceOpen(): boolean {
   return workSignature() !== workAtOpen;
 }
 
+/** The view the document covered; tiles turned off meanwhile are no view to return to. */
+function coveredView(): WorkspaceViewState | null {
+  return viewBeforeDocument?.board || store.tilesEnabled ? viewBeforeDocument : null;
+}
+
+/** Whether Escape has anywhere to go: a document only read closes, a used one needs a view it covered. */
+export function documentFocusEscapes(): boolean {
+  return !!coveredView() || focusCoversView() || !usedSinceOpen();
+}
+
 /** Where leaving document focus goes, for the view transition that animates it. */
 export function viewAfterDocumentFocus(): WorkspaceView {
   // An unused document closes, and focus mode then stays on if it covered nothing else.
-  if (!viewBeforeDocument) return usedSinceOpen() ? viewAfterFocus() : 'focus';
-  return viewBeforeDocument.board ? 'board' : 'tiles';
+  const covered = coveredView();
+  if (!covered) return usedSinceOpen() ? viewAfterFocus() : 'focus';
+  return covered.board ? 'board' : 'tiles';
 }
 
 /**
@@ -535,7 +547,7 @@ export function leaveDocumentFocus(): void {
   if (!documentFocused()) return;
   // Closing saves like leaving does, so a misjudged edit is closed, never lost.
   if (!usedSinceOpen()) return closeDocumentWorkspace();
-  if (viewBeforeDocument) restoreViewBeforeDocument(true);
+  if (coveredView()) restoreViewBeforeDocument(true);
   else leaveFocusMode();
 }
 

@@ -124,7 +124,7 @@ export function TaskPr(props: {
               <Show when={!differs()}>
                 <GitMergeIcon size={11} />
               </Show>
-              {differs() ? 'Open Finish' : 'Merge'}
+              {differs() ? 'Open Finish' : 'Merge PR'}
             </button>
           )}
         </Show>

@@ -28,6 +28,8 @@ interface ConfirmDialogProps {
   footerNote?: JSX.Element;
   /** The footer note names what to fix before confirming, so it stands out. */
   footerNoteBlocks?: boolean;
+  /** Button beside a blocking footer note that fixes what it names. */
+  footerNoteAction?: JSX.Element;
   /** Further buttons between Cancel and the confirm button, e.g. an alternative action. */
   extraActions?: JSX.Element;
   /** When set, takes precedence over the auto-generated title id. */
@@ -118,6 +120,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       <DialogFooter
         note={props.footerNote}
         noteBlocks={props.footerNoteBlocks}
+        noteAction={props.footerNoteAction}
         style={{ 'padding-top': '4px' }}
       >
         <button
