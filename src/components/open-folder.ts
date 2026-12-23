@@ -8,5 +8,7 @@ export function openProjectFolder(path: string): void {
   const action = store.editorCommand
     ? openInEditor(store.editorCommand, path)
     : revealItemInDir(path);
-  action.catch((err) => showNotification(`Could not open project folder: ${errMessage(err)}`));
+  action.catch((err) =>
+    showNotification(`Could not open project folder: ${errMessage(err)}`, { tone: 'error' }),
+  );
 }

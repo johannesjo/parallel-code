@@ -44,12 +44,22 @@ export class Channel<T> {
   }
 }
 
+/** Electron puts this before every failure in the main process; it tells the user nothing. */
+const REMOTE_ERROR_PREFIX = /^Error invoking remote method '[^']+': (?:Error: )?/;
+
 export async function invoke<T>(cmd: IPC, args?: Record<string, unknown>): Promise<T> {
   // JSON round-trip ensures all args are structured-clone-safe.
   // Triggers Channel.toJSON() to replace Channel instances with
   // plain { __CHANNEL_ID__: id } objects.
   const safeArgs = args ? (JSON.parse(JSON.stringify(args)) as Record<string, unknown>) : undefined;
-  return window.electron.ipcRenderer.invoke(cmd, safeArgs) as Promise<T>;
+  try {
+    return (await window.electron.ipcRenderer.invoke(cmd, safeArgs)) as T;
+  } catch (err) {
+    if (!(err instanceof Error)) throw err;
+    // Dialogs and notices show the message as it is; the console also prints the cause,
+    // which names the channel.
+    throw new Error(err.message.replace(REMOTE_ERROR_PREFIX, ''), { cause: err });
+  }
 }
 
 /**

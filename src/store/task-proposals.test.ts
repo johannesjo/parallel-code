@@ -26,7 +26,10 @@ vi.mock('./notification', () => ({ showNotification: mockNotify }));
 vi.mock('./project-chat', () => ({
   projectChatOnScreen: () => chat.onScreen,
   projectChatSettings: () => ({ confirmTasks: chat.confirmTasks }),
-  openProjectChat: chat.open,
+  openProjectChatAction: (projectId: string) => ({
+    label: 'Open Project chat',
+    run: () => chat.open(projectId),
+  }),
 }));
 
 import { store, setStore } from './core';

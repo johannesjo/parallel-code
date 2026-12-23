@@ -9,6 +9,7 @@ import { formatRelativeAge } from '../lib/relativeAge';
 import { GitHubListView, useShownGitHubList } from './GitHubCustomLists';
 import { GitHubIssueDetail } from './GitHubIssueDetail';
 import { GitHubItemBadges } from './GitHubItemBadges';
+import { GitHubLogInButton } from './GitHubLogInButton';
 import type { BrowserSession } from './github-issues-session';
 import { AlertIcon, ChevronLeftIcon, ChevronRightIcon, ListIcon } from './icons';
 
@@ -56,6 +57,7 @@ export function GitHubIssueListPane(props: GitHubIssueListPaneProps) {
           <div role="alert" class="github-issues-error">
             <AlertIcon size={14} />
             <span>{props.error}</span>
+            <GitHubLogInButton message={props.error} />
             <button onClick={() => props.refresh()}>Retry</button>
           </div>
         </Show>

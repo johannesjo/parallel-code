@@ -67,6 +67,10 @@ it('keeps a focused task card mounted when live preview text and project color c
   expect(host.querySelector('.agent-card')).toBe(card);
   expect(document.activeElement).toBe(open);
   expect(card.textContent).toContain('Running tests');
+  const preview = card.querySelector<HTMLElement>('.agent-preview');
+  expect(preview?.title).toBe('Recent terminal output');
+  publish([{ ...agent, kind: 'chat', projectColor: '#0000ff' }]);
+  expect(preview?.title).toBe('Recent reply');
   expect(swatch()?.style.background).toBe('#0000ff');
   publish([{ ...agent, projectColor: '#0000ff', projectIcon: 'bug' }]);
   expect(swatch()?.style.color).toBe('#0000ff');

@@ -185,7 +185,7 @@ describe('startTaskReview', () => {
       effort: 'high',
     });
     expect(taskConfidence(task())?.source).toBe('Review by gpt-5');
-    // Settings › Review is untouched; it stays the default for other tasks.
+    // Settings › Tasks is untouched; it stays the default for other tasks.
     expect(store.reviewModel).toEqual({ provider: 'claude', model: 'opus' });
   });
 
@@ -213,7 +213,9 @@ describe('startTaskReview', () => {
     await startTaskReview('t1');
     expect(task().reviewStatus).toEqual({ state: 'failed', message: 'claude not found' });
     expect(task().cards?.confidence).toEqual(old);
-    expect(mockNotify).toHaveBeenCalledWith(expect.stringContaining('failed: claude not found'));
+    expect(mockNotify).toHaveBeenCalledWith(expect.stringContaining('failed: claude not found'), {
+      tone: 'error',
+    });
   });
 
   it('fails on an answer that is not a rating', async () => {

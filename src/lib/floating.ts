@@ -66,6 +66,78 @@ export function placeBelow(
   return { top, right, maxHeight: Math.max(120, below) };
 }
 
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+const TOOLTIP_GAP = 6;
+/** What a tooltip leaves free at the edge of the window. */
+export const TOOLTIP_EDGE = 8;
+/** How far the arrow cursor reaches below its tip. */
+const CURSOR_HEIGHT = 14;
+
+const isTall = (box: Box) => box.bottom - box.top > 60;
+
+/** A row or a card, whose middle can be far from where the pointer is. */
+export function isLarge(box: Box): boolean {
+  return isTall(box) || box.right - box.left > 180;
+}
+
+/**
+ * Centred under `anchor`, or above it where there is more room, and never on top of it. At a row
+ * or a card it starts where the pointer is, or for keyboard focus, which has no `pointer`, at the
+ * row's start. An item of a menu has it beside that `list`, where it does not hide the next items.
+ * `maxHeight` is the room on the chosen side.
+ */
+export function placeTooltip(
+  anchor: Box,
+  size: { width: number; height: number },
+  room: Box,
+  pointer?: Point,
+  list?: Box,
+): { left: number; top: number; maxHeight: number } {
+  const leftmost = room.left + TOOLTIP_EDGE;
+  const rightmost = room.right - TOOLTIP_EDGE - size.width;
+  const highest = room.top + TOOLTIP_EDGE;
+  const lowest = room.bottom - TOOLTIP_EDGE;
+
+  if (list) {
+    const sides = [list.right + TOOLTIP_GAP, list.left - TOOLTIP_GAP - size.width];
+    const left = sides.find((x) => x >= leftmost && x <= rightmost);
+    const top = (anchor.top + anchor.bottom - size.height) / 2;
+    if (left !== undefined)
+      return {
+        left,
+        top: Math.max(highest, Math.min(top, lowest - size.height)),
+        maxHeight: lowest - highest,
+      };
+  }
+
+  const start = isLarge(anchor)
+    ? (pointer?.x ?? anchor.left)
+    : (anchor.left + anchor.right - size.width) / 2;
+  const left = Math.max(leftmost, Math.min(start, rightmost));
+
+  let { top, bottom } = anchor;
+  if (pointer && isLarge(anchor)) {
+    if (isTall(anchor)) top = bottom = pointer.y;
+    bottom = Math.max(bottom, pointer.y + CURSOR_HEIGHT);
+  }
+  const above = top - TOOLTIP_GAP - highest;
+  const below = lowest - bottom - TOOLTIP_GAP;
+  return size.height <= below || below >= above
+    ? { left, top: Math.min(bottom + TOOLTIP_GAP, lowest - size.height), maxHeight: below }
+    : { left, top: Math.max(top - TOOLTIP_GAP - size.height, highest), maxHeight: above };
+}
+
 export interface HeldSignal<T> {
   value: Accessor<T | null>;
   /** Takes effect at once and cancels a pending clear. */

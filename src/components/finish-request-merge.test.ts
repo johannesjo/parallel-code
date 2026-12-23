@@ -183,10 +183,12 @@ describe('mergeFinishRequest locally', () => {
     setStore('tasks', 't1', 'finishRequest', { ...request(), closes: [12, 13] });
     await mergeFinishRequest('t1');
     expect(finishRuntime('t1')).toEqual({});
-    expect(mocks.showNotification).toHaveBeenCalledWith(
-      'Merged Thing. Close by hand: #12, #13',
-      expect.anything(),
+    // With the merge's own notice, as a second one would take its place.
+    expect(mocks.mergeTask).toHaveBeenCalledWith(
+      't1',
+      expect.objectContaining({ note: 'Close by hand: #12, #13.' }),
     );
+    expect(mocks.showNotification).not.toHaveBeenCalled();
   });
 
   it('merges nothing after a new commit, and says why on the card', async () => {
@@ -289,6 +291,16 @@ it('never merges locally past a pull request opened since the last probe', async
   expect(mocks.mergeTask).not.toHaveBeenCalled();
   expect(mocks.mergePullRequestForTask).not.toHaveBeenCalled();
 });
+
+it.each(['failed', 'logged-out'])(
+  'never merges locally while GitHub cannot say whether there is a pull request: %s',
+  async (search) => {
+    mocks.searchTaskPrs.mockResolvedValue(search);
+    await mergeFinishRequest('t1');
+    expect(mocks.mergeTask).not.toHaveBeenCalled();
+    expect(finishRuntime('t1').note).toContain('GitHub could not be asked');
+  },
+);
 
 it('never merges a pull request found only now, before the card waited for its checks', async () => {
   mocks.searchTaskPrs.mockImplementation(async () => {

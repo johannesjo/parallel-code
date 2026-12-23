@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createSignal } from 'solid-js';
+import { errMessage } from '../../lib/log';
 import { ShieldIcon } from '../icons';
 import {
   reasoningEffortLabel,
@@ -54,7 +55,7 @@ export function ModelPicker(props: {
       await action();
     } catch (error) {
       if (select) select.value = current;
-      setError(String(error));
+      setError(errMessage(error));
     } finally {
       setPending(false);
     }
@@ -136,7 +137,10 @@ export function ModelPicker(props: {
         <div class="chat-model-error" role="alert">
           {error() || `Models unavailable: ${props.state.modelsError}`}
           <Show when={props.state.modelsError}>
-            <button disabled={pending()} onClick={() => void change(props.onReloadModels)}>
+            <button
+              disabled={props.disabled || pending()}
+              onClick={() => void change(props.onReloadModels)}
+            >
               Retry
             </button>
           </Show>
@@ -172,7 +176,7 @@ export function PermissionPicker(props: {
             // eslint-disable-next-line solid/reactivity -- restores whatever mode is current when the change fails
             .catch((error: unknown) => {
               select.value = props.mode ?? '';
-              props.onError(String(error));
+              props.onError(errMessage(error));
             })
             .finally(() => setPending(false));
         }}

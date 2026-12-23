@@ -71,7 +71,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-float, 0 8px 24px rgb(0 0 0 / 22%));
+  box-shadow: var(--shadow-menu);
 }
 .task-project-filter-menu button {
   display: flex;

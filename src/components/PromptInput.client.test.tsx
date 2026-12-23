@@ -19,7 +19,6 @@ import {
   showNotification,
   concealTaskPromptInput,
 } from '../store/store';
-import { NOTIFICATION_ERROR_MS } from '../store/notification';
 import { rememberFromPrompt } from '../store/memory';
 
 const { storeMock, setTaskPromptDraft, taskUsesAgentChat } = vi.hoisted(() => ({
@@ -307,7 +306,10 @@ describe('PromptInput typing around a send', () => {
     expect(setTaskFocusedPanel).not.toHaveBeenCalled();
   });
 
-  it('does not send on the Enter that confirms an input method composition', async () => {
+  it.each([
+    ['that confirms an input method composition', { isComposing: true }],
+    ['still held down from a choice in the command palette', { repeat: true }],
+  ])('does not send on the Enter %s', async (_which, init) => {
     vi.mocked(sendPrompt).mockClear();
     storeMock.tasks = {
       'task-1': { id: 'task-1', agentIds: ['agent-1'], promptDraft: 'にほんご' },
@@ -315,7 +317,7 @@ describe('PromptInput typing around a send', () => {
     const textarea = mount('task-1');
 
     textarea.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }),
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init }),
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -396,9 +398,7 @@ describe('PromptInput remember that…', () => {
 
 describe('PromptInput failed send', () => {
   it('tells the user the send failed and keeps their text to retry', async () => {
-    vi.mocked(sendPrompt).mockRejectedValueOnce(
-      new Error("Error invoking remote method 'write_to_agent': Error: Agent not found"),
-    );
+    vi.mocked(sendPrompt).mockRejectedValueOnce(new Error('Agent not found'));
     storeMock.tasks = { 'task-1': { id: 'task-1', agentIds: ['agent-1'], promptDraft: 'send me' } };
     const textarea = mount('task-1');
 
@@ -406,7 +406,7 @@ describe('PromptInput failed send', () => {
     await waitFor(() => vi.mocked(showNotification).mock.calls.length > 0);
 
     expect(showNotification).toHaveBeenCalledWith("Couldn't send prompt: Agent not found", {
-      durationMs: NOTIFICATION_ERROR_MS,
+      tone: 'error',
     });
     expect(textarea.value).toBe('send me');
     expect(setTaskPromptDraft).not.toHaveBeenCalledWith('task-1', '');

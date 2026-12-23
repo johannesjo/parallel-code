@@ -2,7 +2,7 @@ import { sanitizeUntrustedMarkdown } from './sanitize';
 import { Marked, type MarkedExtension, type Tokens } from 'marked';
 import { createSignal, createEffect } from 'solid-js';
 import { highlightLines } from './shiki-highlighter';
-import { tableScrollRenderer } from './marked-table';
+import { proseRenderer } from './marked-prose';
 
 /**
  * Render markdown to HTML with Shiki syntax highlighting for fenced code blocks.
@@ -13,7 +13,7 @@ import { tableScrollRenderer } from './marked-table';
  */
 export async function renderMarkdownWithHighlighting(
   markdown: string,
-  /** Further renderers and inline syntax; they must not replace `code` or `table`, which this owns. */
+  /** Further renderers and inline syntax; they must not replace `code`, `table` or `checkbox`, which this owns. */
   extension: MarkedExtension = {},
 ): Promise<string> {
   const marked = new Marked(extension);
@@ -31,7 +31,7 @@ export async function renderMarkdownWithHighlighting(
   // Second pass — render with a custom renderer that swaps in highlighted HTML
   let blockIndex = 0;
   const renderer = {
-    ...tableScrollRenderer,
+    ...proseRenderer,
     code(token: Tokens.Code): string {
       // Mermaid blocks → render as placeholder for client-side rendering
       if (token.lang === 'mermaid') {
@@ -121,7 +121,7 @@ export function createHighlightedMarkdown(source: () => string | undefined): () 
       .catch(() => {
         if (thisGen === generation) {
           const plain = new Marked();
-          plain.use({ renderer: tableScrollRenderer });
+          plain.use({ renderer: proseRenderer });
           setHtml(sanitizeUntrustedMarkdown(plain.parse(content, { async: false }) as string));
         }
       });

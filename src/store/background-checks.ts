@@ -1,6 +1,6 @@
 import { createEffect, createRoot, onCleanup, untrack } from 'solid-js';
 import { store } from './core';
-import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
+import { showNotification } from './notification';
 import { areTaskAgentsSettled } from './taskStatus';
 import {
   backgroundVerifyEnabled,
@@ -23,7 +23,7 @@ async function verifyInBackground(taskId: string): Promise<void> {
   // An `error` run (say, a missing worktree) is not the code failing.
   if (!task || (run?.status !== 'failed' && run?.status !== 'timed_out')) return;
   showNotification(`${task.name}: verify failed · open Finish to hand it to the agent`, {
-    durationMs: NOTIFICATION_ERROR_MS,
+    tone: 'error',
   });
 }
 

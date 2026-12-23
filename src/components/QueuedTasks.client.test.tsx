@@ -126,7 +126,7 @@ it('lists the tasks in line, the next one first, closed and with the reason they
   expect(host.textContent).toContain('Proposed by Project chat');
 
   button('Change limit').click();
-  expect(store).toMatchObject({ showSettingsDialog: true, settingsTabRequest: 'agents' });
+  expect(store).toMatchObject({ showSettingsDialog: true, settingsTabRequest: 'orchestration' });
 });
 
 it('starts one on a click, and takes one out of the line', async () => {

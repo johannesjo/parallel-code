@@ -4,6 +4,7 @@ import { BRIEF_MODELS, type BriefModelId } from '../../electron/shared/task-name
 import { store } from '../store/store';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
+import { errMessage } from '../lib/log';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import type { ResourceSnapshot } from '../ipc/types';
@@ -39,7 +40,7 @@ function pollSnapshots(
     invoke<ResourceSnapshot>(IPC.GetResourceUsage)
       .then(
         (result) => !stopped && onSnapshot(result),
-        (err: unknown) => !stopped && onError(String(err)),
+        (err: unknown) => !stopped && onError(errMessage(err)),
       )
       .finally(() => (busy = false));
   };

@@ -56,6 +56,7 @@ const ALLOWED_CHANNELS = new Set([
   'get_uncommitted_changed_files',
   'get_uncommitted_file_diffs',
   'get_nested_repos',
+  'get_nested_work',
   'get_extra_folder_changes',
   'get_coverage_summary',
   'save_app_state',

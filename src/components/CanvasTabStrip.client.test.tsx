@@ -62,12 +62,13 @@ it('returns focus to the + button when the canvas menu closes from the keyboard'
   expect(document.activeElement).toBe(plus);
 });
 
-it('closes a tab from its close button without activating it first', () => {
+it('shows and closes a canvas from two separate buttons', () => {
   const tabs = [
     { kind: 'markdown' as const, path: 'a.md' },
     { kind: 'markdown' as const, path: 'b.md' },
   ];
   const onActivate = vi.fn();
+  const onClose = vi.fn();
   dispose = render(
     () => (
       <CanvasTabStrip
@@ -75,7 +76,7 @@ it('closes a tab from its close button without activating it first', () => {
         active={canvasTabKey(tabs[0])}
         dirty={{}}
         onActivate={onActivate}
-        onClose={vi.fn()}
+        onClose={onClose}
         onAdd={vi.fn()}
         onCloseAll={vi.fn()}
         fullscreen={false}
@@ -88,11 +89,14 @@ it('closes a tab from its close button without activating it first', () => {
     document.body,
   );
   const close = document.querySelector<HTMLButtonElement>('[aria-label="Close b.md"]');
-  for (const key of ['Enter', ' '])
-    close?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  close?.click();
+  expect(onClose).toHaveBeenCalledExactlyOnceWith(canvasTabKey(tabs[1]));
   expect(onActivate).not.toHaveBeenCalled();
 
-  const tab = close?.closest<HTMLElement>('[role="tab"]');
-  tab?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  const show = document.querySelector<HTMLButtonElement>('button[title="b.md"]');
+  // Screen readers do not announce a button inside another control.
+  expect(show?.contains(close)).toBe(false);
+  show?.click();
   expect(onActivate).toHaveBeenCalledExactlyOnceWith(canvasTabKey(tabs[1]));
+  expect(document.querySelector('[aria-current="true"]')?.textContent).toBe('a.md');
 });

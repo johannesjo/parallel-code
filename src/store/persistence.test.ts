@@ -6,6 +6,7 @@ import {
   DEFAULT_INDEPENDENT_TASKS_PER_CREATOR,
   MAX_INDEPENDENT_TASKS_PER_CREATOR,
 } from '../lib/coordinator-limits';
+import { DEFAULT_INACTIVE_COLUMN_OPACITY } from '../lib/look';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentDef } from '../ipc/types';
 import type { PersistedTask, Project } from './types';
@@ -21,7 +22,7 @@ vi.mock('../lib/ipc', () => ({
 
 import { loadState, resolveIncomingPanelUserSize, saveState } from './persistence';
 import { setStore, store } from './core';
-import { setAskCodeProvider } from './ui';
+import { setAskCodeProvider, setInactiveColumnOpacity } from './ui';
 import { codeProjects } from './projects';
 import { documentEntries } from '../documents/document-list';
 import { IPC } from '../../electron/ipc/channels';
@@ -2361,6 +2362,77 @@ describe('usage meter display persistence', () => {
     const saved = JSON.parse(mockInvoke.mock.calls[0][1].json);
     expect(saved.showUsageAsUsed).toBe(true);
   });
+});
+
+describe('inactive column opacity persistence', () => {
+  const savedState = async () => {
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const call = mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState);
+    return JSON.parse(call?.[1].json);
+  };
+
+  it.each([undefined, null, '0.75', 0, 0.05, 1.5])(
+    'uses the default for a missing or unusable value (%s)',
+    async (value) => {
+      setStore('inactiveColumnOpacity', 0.3);
+      mockInvoke.mockResolvedValueOnce(basePayload({ inactiveColumnOpacity: value }));
+
+      await loadState();
+
+      expect(store.inactiveColumnOpacity).toBe(DEFAULT_INACTIVE_COLUMN_OPACITY);
+    },
+  );
+
+  it('raises a saved 60%, the former default, once', async () => {
+    mockInvoke.mockResolvedValueOnce(basePayload({ inactiveColumnOpacity: 0.6 }));
+    await loadState();
+    expect(store.inactiveColumnOpacity).toBe(DEFAULT_INACTIVE_COLUMN_OPACITY);
+
+    // Picked again afterwards, it is the user's choice and stays.
+    setInactiveColumnOpacity(0.6);
+    const saved = await savedState();
+    expect(saved).toMatchObject({ inactiveColumnOpacity: 0.6, inactiveColumnOpacityRaised: true });
+    mockInvoke.mockResolvedValueOnce(JSON.stringify(saved));
+    await loadState();
+    expect(store.inactiveColumnOpacity).toBe(0.6);
+  });
+
+  it.each([0.1, 0.55, 0.65, 0.75, 1])('keeps any other saved value (%s)', async (value) => {
+    mockInvoke.mockResolvedValueOnce(basePayload({ inactiveColumnOpacity: value }));
+
+    await loadState();
+
+    expect(store.inactiveColumnOpacity).toBe(value);
+    expect((await savedState()).inactiveColumnOpacity).toBe(value);
+  });
+});
+
+describe('sidebar in a narrow window persistence', () => {
+  it('keeps a sidebar opened there over a restart', async () => {
+    setStore('sidebarInNarrowWindow', true);
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const call = mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState);
+    setStore('sidebarInNarrowWindow', false);
+
+    mockInvoke.mockResolvedValueOnce(call?.[1].json);
+    await loadState();
+
+    expect(store.sidebarInNarrowWindow).toBe(true);
+  });
+
+  it.each([undefined, null, 'true', 1])(
+    'hides it for a missing or unusable value (%s)',
+    async (value) => {
+      setStore('sidebarInNarrowWindow', true);
+      mockInvoke.mockResolvedValueOnce(basePayload({ sidebarInNarrowWindow: value }));
+
+      await loadState();
+
+      expect(store.sidebarInNarrowWindow).toBe(false);
+    },
+  );
 });
 
 describe('coordinator control hint persistence', () => {

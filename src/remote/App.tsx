@@ -40,6 +40,24 @@ export function App() {
   const taskId = () => new URLSearchParams(route()).get('task');
   const agent = () => agents().find((a) => a.taskId === taskId());
   const waitingForCreated = () => taskId() === createdTaskId();
+  /** What a task's screen says while no agent of it is listed. */
+  const missingTask = () => {
+    if (waitingForCreated())
+      return {
+        title: 'Waiting for the agent',
+        text: 'Your task was created. It will open here when its agent starts. If it does not appear, check its status on your computer.',
+      };
+    // Only the computer's list says whether the task still runs.
+    if (status() !== 'connected')
+      return {
+        title: 'Waiting for your computer',
+        text: 'The task opens here once your computer answers.',
+      };
+    return {
+      title: 'Task is not running',
+      text: 'It may have finished or been closed on your computer.',
+    };
+  };
   createEffect(() => {
     if (agent()?.taskId === createdTaskId()) setCreatedTaskId('');
   });
@@ -196,12 +214,8 @@ export function App() {
                 </header>
                 <ConnectionBanner />
                 <div class="mobile-empty" role="status">
-                  <h2>{waitingForCreated() ? 'Waiting for the agent' : 'Task is not running'}</h2>
-                  <p>
-                    {waitingForCreated()
-                      ? 'Your task was created. It will open here when its agent starts. If it does not appear, check its status on your computer.'
-                      : 'It may have finished or been closed on your computer.'}
-                  </p>
+                  <h2>{missingTask().title}</h2>
+                  <p>{missingTask().text}</p>
                   <button class="mobile-button" onClick={() => navigate('')}>
                     View all tasks
                   </button>

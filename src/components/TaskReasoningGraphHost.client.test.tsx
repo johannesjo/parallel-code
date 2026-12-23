@@ -895,6 +895,7 @@ it('cancels a queued request from the status line and drops it with a notice whe
   expect(container.textContent).not.toContain('1 request queued');
   expect(showNotification).toHaveBeenCalledWith(
     'The agent stopped before your manual changes could be sent.',
+    { tone: 'error' },
   );
   await vi.advanceTimersByTimeAsync(1000);
   expect(sendPrompt).not.toHaveBeenCalled();
@@ -975,6 +976,7 @@ it('reports a queued question that fails to send and gives it back for a retry',
   expect(sendPrompt).toHaveBeenCalledOnce();
   expect(showNotification).toHaveBeenCalledWith(
     'Could not send your question: Agent terminal unavailable. It’s back in the node’s question box.',
+    { tone: 'error' },
   );
   expect(container.textContent).toContain('Agent terminal unavailable');
   button('Ask agent').click();
@@ -986,6 +988,7 @@ it('gives a queued question back when the agent exits before it is sent', async 
   setAgentStatus('exited');
   expect(showNotification).toHaveBeenCalledWith(
     'The agent stopped before your question could be sent. It’s back in the node’s question box.',
+    { tone: 'error' },
   );
   button('Ask agent').click();
   expect(questionBox()).toBe('Please check the evidence');
@@ -998,6 +1001,7 @@ it('keeps a newer question and does not claim to restore the dropped one', async
   setAgentStatus('exited');
   expect(showNotification).toHaveBeenCalledWith(
     'The agent stopped before your question could be sent.',
+    { tone: 'error' },
   );
   expect(questionBox()).toBe('A newer question');
 });

@@ -23,10 +23,11 @@
   color: var(--fg);
 }
 
-/* Keep the reading actions on one line as the tile changes size. */
+/* Keep the reading actions on one line as the tile changes size. Its menus open
+   over what lies on the document: the waiting line, markers and the composer. */
 .docws-header {
   position: relative;
-  z-index: 3;
+  z-index: 9;
   container: docws-header / inline-size;
   display: flex;
   align-items: center;
@@ -445,7 +446,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
-  box-shadow: var(--shadow-float, 0 6px 24px rgb(0 0 0 / 0.3));
+  box-shadow: var(--shadow-menu);
 }
 
 .docws-files-filter {
@@ -764,7 +765,7 @@
 }
 
 .docws-tab[aria-pressed='true'] {
-  color: var(--accent);
+  color: var(--control-on-fg, var(--link));
   background: var(--bg-input);
 }
 
@@ -1399,7 +1400,7 @@
    accent as the task title bar's toggles do: both change what clicks in the
    document do, so the state must read at a glance. */
 .docws-toolbar-task[aria-pressed='true'] {
-  color: var(--accent);
+  color: var(--control-on-fg, var(--link));
   background: var(--bg-selected-subtle);
   border-color: var(--border-focus);
 }
@@ -1505,7 +1506,7 @@
   font-size: 10px;
   text-transform: var(--label-case, uppercase);
   letter-spacing: var(--label-tracking, 0.05em);
-  color: var(--accent);
+  color: var(--accent-label);
   font-weight: 600;
 }
 
@@ -2747,7 +2748,7 @@
 }
 
 .docws-candidate-main:hover {
-  color: var(--accent);
+  color: var(--accent-label);
 }
 
 .docws-candidate > .docws-btn {

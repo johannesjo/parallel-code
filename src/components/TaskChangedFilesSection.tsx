@@ -87,9 +87,13 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
   const [fileCount, setFileCount] = createSignal(0);
   const [totals, setTotals] = createSignal({ added: 0, removed: 0 });
   const [uncommittedCount, setUncommittedCount] = createSignal<number | null>(null);
+  // With nothing to step through, the step buttons make room for the label. The view of a
+  // commit or of uncommitted changes can be empty too, but needs them as the way back.
+  const nothingYet = () =>
+    fileCount() === 0 && !props.commitList.length && props.selectedCommit === null;
   const headingLabel = () => {
     const count = fileCount();
-    if (count === 0) return 'No changes yet';
+    if (nothingYet()) return 'No\u00a0changes yet';
     // The pane is the changed-files pane, so "changed" only cost room in narrow columns.
     return `${count} file${count === 1 ? '' : 's'}`;
   };
@@ -128,7 +132,7 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
           </Show>
         </div>
         <Show when={hasCommitNav()}>
-          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-shrink': '0' }}>
+          <div style={{ display: 'flex', 'align-items': 'center', gap: '5px', 'flex-shrink': '0' }}>
             <Show when={canShowTree()}>
               <CommitTreeOverlay
                 commits={props.commitList}
@@ -143,6 +147,7 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
               selectedCommitHash={props.selectedCommit}
               onNavigate={props.onCommitNavigate}
               compact={true}
+              hideSteps={nothingYet()}
               uncommittedCount={uncommittedCount()}
             />
           </div>
@@ -164,7 +169,7 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
               'text-overflow': 'ellipsis',
             }}
           >
-            <span style={{ color: theme.accent, 'font-weight': '600' }}>
+            <span style={{ color: theme.accentLabel, 'font-weight': '600' }}>
               {commit().hash.slice(0, 7)}
             </span>{' '}
             {commit().message}

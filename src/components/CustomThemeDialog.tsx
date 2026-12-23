@@ -44,6 +44,7 @@ export function CustomThemeDialog(props: CustomThemeDialogProps) {
   const [warnings, setWarnings] = createSignal<ContrastWarning[]>([]);
   const [copied, setCopied] = createSignal(false);
   const [showPrompt, setShowPrompt] = createSignal(false);
+  let openedWith = '';
 
   // Apply immediately only when the detected tone matches the active appearance.
   const saveLabel = createMemo(() => {
@@ -73,6 +74,7 @@ export function CustomThemeDialog(props: CustomThemeDialogProps) {
         } else {
           setCss('');
         }
+        openedWith = css();
       },
     ),
   );
@@ -158,8 +160,8 @@ export function CustomThemeDialog(props: CustomThemeDialogProps) {
     <Dialog
       open={props.open}
       onClose={() => !saving() && props.onClose()}
+      closeOnBackdrop={css() === openedWith}
       width="560px"
-      zIndex={1200}
       labelledBy={titleId}
       panelStyle={{ 'max-width': 'calc(100vw - 32px)', padding: '24px', gap: '16px' }}
     >

@@ -6,8 +6,8 @@ import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import type { TaskSuggestion } from '../../electron/shared/task-suggestion';
 import { errMessage, info as logInfo, warn as logWarn } from '../lib/log';
 import { store } from './core';
-import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
-import { openProjectChat } from './project-chat';
+import { showNotification } from './notification';
+import { openProjectChatAction } from './project-chat';
 import { startTaskProposal } from './task-proposals';
 import {
   nextQueuedTask,
@@ -41,8 +41,8 @@ async function startNext(projectId: string, creatorTaskId: string, next: TaskSug
     setQueueFailure(id, reason);
     if (first)
       showNotification(`Could not start “${title}”, which was next in line: ${reason}`, {
-        durationMs: NOTIFICATION_ERROR_MS,
-        action: { label: 'Open Project chat', run: () => openProjectChat(projectId) },
+        tone: 'error',
+        action: openProjectChatAction(projectId),
       });
   }
 }

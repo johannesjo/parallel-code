@@ -32,6 +32,26 @@ export function cloudLaunchArgs(prompt: string): string[] {
  */
 export const CLOUD_HANDOFF_COMMIT_MESSAGE = 'chore: work in progress for cloud handoff';
 
+/** Uncommitted changes, with a few paths to name in a dialog. */
+export interface UncommittedSummary {
+  count: number;
+  /** New files, untracked or staged: a commit would add them, and a push publish them. */
+  untracked: number;
+  paths: string[];
+}
+
+export const NAMED_UNCOMMITTED_PATHS = 5;
+
+export function summarizeUncommitted(
+  files: readonly { path: string; status: string }[],
+): UncommittedSummary {
+  return {
+    count: files.length,
+    untracked: files.filter((f) => f.status === '?' || f.status === 'A').length,
+    paths: files.slice(0, NAMED_UNCOMMITTED_PATHS).map((f) => f.path),
+  };
+}
+
 /**
  * "3 uncommitted changed files (a.ts, b.ts, …), 1 of them new": what a WIP commit would
  * take along. New files are called out because the push publishes them too.

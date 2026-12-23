@@ -4,7 +4,7 @@ import type { MergeState } from './merge-state';
 
 export function MergeCommitList(props: { state: MergeState }) {
   return (
-    <Show when={!props.state.branchLog.loading && props.state.branchLog()}>
+    <Show when={props.state.branchLog()}>
       {(log) => {
         const commits = () =>
           log()

@@ -32,6 +32,8 @@ export const theme = {
   accentHover: 'var(--accent-hover)',
   accentText: 'var(--accent-text)',
   link: 'var(--link)',
+  /** Small text in the accent's colour: `accent` itself is for fills and marks. */
+  accentLabel: 'var(--accent-label)',
 
   // Semantic
   success: 'var(--success)',
@@ -254,6 +256,31 @@ function buildTerminalTheme(preset: LookPreset, background: string) {
     return { background, ...HEARTH_DARK_TERMINAL_THEME };
   }
   return { background };
+}
+
+/**
+ * The variables each built-in preset declares in styles.css, by preset. Read from the rules,
+ * because `readCssVarsForPreset` has to put a theme on to read it: that restyles the whole
+ * app, too slow for a list of them all.
+ */
+export function readDeclaredPresetVars(): Map<string, Partial<Record<CssVar, string>>> {
+  const presets = new Map<string, Partial<Record<CssVar, string>>>();
+  for (const sheet of document.styleSheets) {
+    for (const rule of sheet.cssRules) {
+      if (!(rule instanceof CSSStyleRule)) continue;
+      for (const selector of rule.selectorText.split(',')) {
+        const preset = /^html\[data-look=["']([\w-]+)["']\]$/.exec(selector.trim())?.[1];
+        if (!preset) continue;
+        const vars = presets.get(preset) ?? {};
+        for (const name of CSS_VARS) {
+          const value = rule.style.getPropertyValue(name).trim();
+          if (value) vars[name] = value;
+        }
+        presets.set(preset, vars);
+      }
+    }
+  }
+  return presets;
 }
 
 /**

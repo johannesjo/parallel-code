@@ -65,6 +65,23 @@ describe('Resume with flags dialog', () => {
     expect(resumeAgentWithFlags).toHaveBeenCalledWith('agent-1', []);
   });
 
+  it('keeps typed flags on a click beside it, and closes without any', () => {
+    const clickBeside = () => {
+      const overlay = document.querySelector('.dialog-overlay');
+      for (const name of ['mousedown', 'mouseup', 'click'])
+        overlay?.dispatchEvent(new MouseEvent(name, { bubbles: true }));
+    };
+    const input = openDialog();
+
+    type(input, '--model opus --chrome');
+    clickBeside();
+    expect(input.isConnected).toBe(true);
+
+    type(input, '--model opus');
+    clickBeside();
+    expect(input.isConnected).toBe(false);
+  });
+
   it('changes nothing on cancel', () => {
     type(openDialog(), '--chrome');
     button('Cancel').click();

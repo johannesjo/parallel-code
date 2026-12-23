@@ -22,20 +22,20 @@ import { reattachLibrary } from './library-page';
 
 // Pastels, plus one deeper blue so two blue projects stay distinguishable.
 export const PROJECT_COLORS = [
-  'hsl(0, 70%, 75%)',
-  'hsl(30, 70%, 75%)',
-  'hsl(60, 70%, 75%)',
-  'hsl(120, 70%, 75%)',
-  'hsl(180, 70%, 75%)',
-  'hsl(210, 70%, 75%)',
-  'hsl(220, 70%, 62%)',
-  'hsl(260, 70%, 75%)',
-  'hsl(300, 70%, 75%)',
-  'hsl(330, 70%, 75%)',
+  { name: 'Red', color: 'hsl(0, 70%, 75%)' },
+  { name: 'Orange', color: 'hsl(30, 70%, 75%)' },
+  { name: 'Yellow', color: 'hsl(60, 70%, 75%)' },
+  { name: 'Green', color: 'hsl(120, 70%, 75%)' },
+  { name: 'Turquoise', color: 'hsl(180, 70%, 75%)' },
+  { name: 'Light blue', color: 'hsl(210, 70%, 75%)' },
+  { name: 'Blue', color: 'hsl(220, 70%, 62%)' },
+  { name: 'Purple', color: 'hsl(260, 70%, 75%)' },
+  { name: 'Magenta', color: 'hsl(300, 70%, 75%)' },
+  { name: 'Pink', color: 'hsl(330, 70%, 75%)' },
 ];
 
 export function randomPastelColor(): string {
-  return PROJECT_COLORS[Math.floor(Math.random() * PROJECT_COLORS.length)];
+  return PROJECT_COLORS[Math.floor(Math.random() * PROJECT_COLORS.length)].color;
 }
 
 const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -561,6 +561,12 @@ export function isProjectMissing(projectId: string): boolean {
 export function isPlannableProject(projectId: string | null): boolean {
   const project = store.projects.find((p) => p.id === projectId);
   return !!project && !isDocumentProject(project) && !isProjectMissing(project.id);
+}
+
+/** The one project that can have a plan; null while there are several to choose from. */
+export function onlyPlannableProjectId(): string | null {
+  const plannable = store.projects.filter((p) => isPlannableProject(p.id));
+  return plannable.length === 1 ? plannable[0].id : null;
 }
 
 /**

@@ -95,7 +95,7 @@ async function openNewTaskFromSp(spTaskId: string): Promise<void> {
     includeIssueUrl: true,
   });
   if (!res.ok) {
-    showNotification(failureMessage(res.reason));
+    showNotification(failureMessage(res.reason), { tone: 'error' });
     return;
   }
   const spTask = res.value;
@@ -178,7 +178,7 @@ export function startSpOpenListener(): () => void {
       logWarn('super-productivity', 'Could not open task from Super Productivity', {
         err: String(err),
       });
-      showNotification('Could not open the task from Super Productivity');
+      showNotification('Could not open the task from Super Productivity', { tone: 'error' });
     });
   const off = window.electron.ipcRenderer.on(IPC.SuperProductivityOpenTaskRequested, run);
   run();

@@ -200,7 +200,9 @@ export function FinishDialog(props: FinishDialogProps) {
     if (!ids.length) return;
     setRemember([]);
     void acceptProposals(projectId, ids).catch((error: unknown) =>
-      showNotification(`Could not add to the project memory: ${errMessage(error)}`),
+      showNotification(`Could not add to the project memory: ${errMessage(error)}`, {
+        tone: 'error',
+      }),
     );
   };
 
@@ -274,8 +276,11 @@ export function FinishDialog(props: FinishDialogProps) {
     merge.mergeReadiness().checks.filter((check) => !SHOWN_ELSEWHERE.has(check.label));
   // A one-click create pushes and opens the PR; a push or merge beside it would race it.
   const creatingPr = () => !!oneClickPrStep(props.task.id);
+  // Whatever starts beside one of these takes the branch as it was: a push during a commit
+  // leaves that commit behind.
+  const branchBusy = () => push.pushing() || merge.merging() || merge.worktreeBusy();
   const confirmDisabled = () => {
-    if (push.pushing() || creatingPr()) return true;
+    if (branchBusy() || creatingPr()) return true;
     if (landed()) return false;
     if (pr.mode() === 'pr') return !!pr.busy() || !!pr.blocker();
     return !!pr.busy() || !merge.canMerge() || !!pr.localBlocker();
@@ -297,10 +302,11 @@ export function FinishDialog(props: FinishDialogProps) {
     // blocker return its kind if a wait ever reads otherwise.
     return Boolean(note && note !== DRAFT_NOTE && note !== EMPTY_TITLE_NOTE && !note.endsWith('…'));
   };
-  const pushDisabled = () => push.pushing() || creatingPr() || merge.merging() || prMerging();
+  const pushDisabled = () => branchBusy() || creatingPr() || prMerging();
   /** Why Push does nothing right now; it stays in the footer so the Tab order never shifts. */
   const pushUnavailable = (): string | undefined => {
     if (push.pushing()) return undefined;
+    if (merge.worktreeBusy()) return 'Git is still working on this branch.';
     const blocker = pushBlocker();
     if (blocker) return blocker;
     if (pushFirst() || offerPush()) return undefined;
@@ -454,6 +460,7 @@ export function FinishDialog(props: FinishDialogProps) {
             <MergeBlockers
               task={props.task}
               state={merge}
+              mode={pr.mode()}
               showBaseSync={showBaseSync()}
               open={finishShown()}
               onDone={() => props.onClose()}
@@ -548,7 +555,7 @@ export function FinishDialog(props: FinishDialogProps) {
               fallback={
                 <Show when={remote() && !nothingLeft()}>
                   <CreatePrEntry
-                    disabled={push.pushing() || merge.merging()}
+                    disabled={branchBusy()}
                     creating={creatingPr()}
                     onCreate={() => void createPrInOneClick(props.task.id)}
                     onWrite={() => setCreatePrOpen(true)}
@@ -559,7 +566,7 @@ export function FinishDialog(props: FinishDialogProps) {
               <FinishPrSection
                 task={props.task}
                 pr={pr}
-                disabled={push.pushing() || merge.merging()}
+                disabled={branchBusy()}
                 onOpenPullRequest={(url) => props.onOpenPullRequest(url)}
                 onStaged={() => {
                   showNotification('Prompt staged in the task input. Review it, then send.');
@@ -595,11 +602,11 @@ export function FinishDialog(props: FinishDialogProps) {
                     </button>
                   </p>
                 </Show>
-                <PrMergeRoute pr={pr} disabled={push.pushing() || merge.merging()} />
+                <PrMergeRoute taskId={props.task.id} pr={pr} disabled={branchBusy()} />
               </FinishPrSection>
             </Show>
             <Show when={!landed()}>
-              <PrSearchFailed pr={pr} disabled={push.pushing() || merge.merging()} />
+              <PrSearchFailed taskId={props.task.id} pr={pr} disabled={branchBusy()} />
             </Show>
             {/* Cleanup and squash mean nothing without commits; while that is unknown they stay, so nothing jumps. */}
             <Show

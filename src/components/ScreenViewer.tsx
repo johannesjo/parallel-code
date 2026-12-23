@@ -59,7 +59,8 @@ export function ScreenViewer(props: {
       onClose={() => props.onIndex(undefined)}
       ariaLabel="Screenshot viewer"
       width="96vw"
-      panelStyle={{ height: '92vh', 'max-height': '92vh', padding: '12px', gap: '8px' }}
+      fullWindow
+      panelStyle={{ height: '92%', 'max-height': '92%', padding: '12px', gap: '8px' }}
     >
       <Show when={current()}>
         {(item) => (

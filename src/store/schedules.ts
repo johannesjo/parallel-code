@@ -13,6 +13,7 @@ import type { VerificationRun, WorktreeStatus } from '../ipc/types';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { promptHistoryOf } from '../lib/prompt-history';
+import { readNestedWork } from '../lib/uncommitted-files';
 import {
   checkSchedule,
   expandSchedulePrompt,
@@ -553,11 +554,11 @@ function notifyMissedRuns(missed: MissedRun[], now: Date): void {
       label: 'Run now',
       run: () => {
         runScheduleNow(projectId, schedule.id).catch((err: unknown) =>
-          showNotification(`“${schedule.name}” did not run: ${errMessage(err)}`, {
-            durationMs: NOTIFICATION_ERROR_MS,
-          }),
+          showNotification(`“${schedule.name}” did not run: ${errMessage(err)}`, { tone: 'error' }),
         );
       },
+      // Not once it was caught up or dismissed on the project's page.
+      available: () => findSchedule(projectId, schedule.id)?.missedAt === slot.toISOString(),
     },
   });
 }
@@ -624,7 +625,10 @@ function firstTurnEnded(task: Task): boolean {
   return getTaskAttentionState(task.id) === 'idle';
 }
 
-/** No commits ahead of the base, a clean tree, no Finish request and no suggestions. */
+/**
+ * Still on its branch, without commits ahead of the base, a clean tree, no Finish request, no
+ * suggestions, and no repository inside the worktree with work of its own.
+ */
 export async function runChangedNothing(task: Task): Promise<boolean> {
   if (task.finishRequest || pendingTaskSuggestions(task).length > 0) return false;
   const status = await invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
@@ -636,8 +640,10 @@ export async function runChangedNothing(task: Task): Promise<boolean> {
   // reports its flags false or missing, which must not read as "nothing changed".
   return (
     !!status.head_sha &&
+    status.current_branch === task.branchName &&
     status.has_commits_ahead === false &&
-    status.has_uncommitted_changes === false
+    status.has_uncommitted_changes === false &&
+    (await readNestedWork(task.worktreePath)).length === 0
   );
 }
 

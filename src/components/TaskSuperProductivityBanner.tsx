@@ -60,7 +60,7 @@ export function TaskSuperProductivityBanner(props: { taskId: string }) {
     try {
       // Creating the task over there can take a while; say when it fails.
       if (!(await trackTaskInSp(props.taskId))) {
-        showNotification('Could not start tracking in Super Productivity');
+        showNotification('Could not start tracking in Super Productivity', { tone: 'error' });
       }
     } finally {
       setPending(false);

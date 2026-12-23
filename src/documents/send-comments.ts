@@ -57,7 +57,7 @@ export async function sendOpenComments(project: Project): Promise<void> {
     else if (!stillHere() && note) forgetSentPrompt(project.id, path, note);
   } catch (err) {
     if (!stillHere()) restore();
-    showNotification(errMessage(err));
+    showNotification(errMessage(err), { tone: 'error' });
   } finally {
     setSending(false);
   }

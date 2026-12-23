@@ -3,8 +3,14 @@ import { batch } from 'solid-js';
 import { produce, reconcile } from 'solid-js/store';
 import { store, setStore } from './core';
 import { setActiveTask } from './navigation';
-import { setTaskFocusedPanel } from './focused-panel';
-import { closeBoard, closeProjectPages, projectPageOpen } from './project-pages';
+import { setTaskFocusedPanel, triggerFocus } from './focused-panel';
+import {
+  closeBoard,
+  closeProjectPages,
+  projectPageOpen,
+  sidebarLacksRoom,
+  sidebarOpen,
+} from './project-pages';
 import type { LookPreset, AppearanceMode } from '../lib/look';
 import { osIsDark } from '../lib/os-appearance';
 import type { CustomTheme } from '../lib/custom-theme';
@@ -87,8 +93,14 @@ export function setTaskViewportVisibility(entries: Record<string, TaskViewportVi
 
 // --- Sidebar ---
 
+/** A narrow window has a choice of its own, so it never changes the one for a wide window. */
 export function toggleSidebar(): void {
-  setStore('sidebarVisible', !store.sidebarVisible);
+  const hadKeyboard = store.sidebarFocused || !!document.activeElement?.closest('.sidebar-shell');
+  if (sidebarLacksRoom()) setStore('sidebarInNarrowWindow', !store.sidebarInNarrowWindow);
+  else setStore('sidebarVisible', !store.sidebarVisible);
+  // On its button in the title bar, the shortcut that hid it works again. A text field or a
+  // terminal would keep those keys.
+  if (hadKeyboard && !sidebarOpen()) triggerFocus('sidebar-button');
 }
 
 export function setTerminalFont(terminalFont: string): void {
@@ -99,10 +111,14 @@ export function setTerminalScreenReaderMode(enabled: boolean): void {
   setStore('terminalScreenReaderMode', enabled);
 }
 
-export function applyAppearanceMode(): void {
-  const isDark = osIsDark();
+/** Whether the light or the dark theme shows; System follows the OS. */
+function shownTone(): 'light' | 'dark' {
   const mode = store.appearanceMode;
-  const slot = mode === 'system' ? (isDark ? 'dark' : 'light') : mode;
+  return mode === 'system' ? (osIsDark() ? 'dark' : 'light') : mode;
+}
+
+export function applyAppearanceMode(): void {
+  const slot = shownTone();
 
   // Sanitize both slots so the inactive grid in System mode also shows a selected card.
   // Skip before customThemesReady: theme files aren't in the store yet, and nulling
@@ -139,6 +155,20 @@ export function setDarkTheme(preset: LookPreset, customId: string | null): void 
     setStore('darkThemeCustomId', customId);
   });
   applyAppearanceMode();
+}
+
+/**
+ * Shows a theme at once, where choosing one in Settings only fills its tone's slot: switches
+ * between light and dark when the other shows. System stays on while it shows this tone anyway.
+ */
+export function showTheme(
+  tone: 'light' | 'dark',
+  preset: LookPreset,
+  customId: string | null,
+): void {
+  if (tone === 'light') setLightTheme(preset, customId);
+  else setDarkTheme(preset, customId);
+  if (shownTone() !== tone) setAppearanceMode(tone);
 }
 
 export async function saveCustomTheme(theme: CustomTheme): Promise<void> {

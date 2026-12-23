@@ -7,3 +7,8 @@ export function getStatusColor(status: string): string {
     theme.fgMuted
   );
 }
+
+/** A theme colour for small text in a diff: some text colour in it, to be readable on tinted lines. */
+export function diffTextColor(color: string): string {
+  return `color-mix(in srgb, ${color} 70%, ${theme.fg})`;
+}

@@ -146,19 +146,19 @@ describe('thinking space', () => {
     expect(document.querySelector('.understanding-dialog')).toBeNull();
   });
 
-  it('opens above every other dialog, as the shortcut works over them', async () => {
+  it('opens above a menu left open, as the shortcut works from anywhere', async () => {
     mount('list');
     await flush();
-    const layers = [...document.querySelectorAll<HTMLElement>('.dialog-overlay')].map((overlay) =>
-      Number(overlay.style.zIndex),
-    );
-    // A task's tour sits at 1450; the space is opened over it.
-    expect(Math.min(...layers)).toBeGreaterThan(1450);
+    const layers = () =>
+      [...document.querySelectorAll<HTMLElement>('.dialog-overlay')].map((o) =>
+        Number(o.style.zIndex),
+      );
+    // --z-popover
+    expect(layers()).toHaveLength(1);
+    expect(layers()[0]).toBeGreaterThan(1200);
     button('New thinking tour').click();
     await flush();
-    const tour = document
-      .querySelector('.understanding-dialog')
-      ?.closest<HTMLElement>('.dialog-overlay');
-    expect(Number(tour?.style.zIndex)).toBeGreaterThan(1450);
+    expect(layers()).toHaveLength(1);
+    expect(layers()[0]).toBeGreaterThan(1200);
   });
 });

@@ -116,8 +116,8 @@ export function QueuedTasks(props: { creatorTaskId: string; list: HeldRows<TaskS
         </Show>
         <button
           type="button"
-          title="Opens Settings → Agents, which has the limit"
-          onClick={() => openSettingsTab('agents')}
+          title="Opens Settings → Orchestration, which has the limit"
+          onClick={() => openSettingsTab('orchestration')}
         >
           Change limit
         </button>

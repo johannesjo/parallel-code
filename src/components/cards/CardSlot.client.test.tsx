@@ -631,4 +631,26 @@ describe('CardSlot status rows', () => {
     );
     expect(document.body.querySelector('li .slot-mark .status-glyph-spinner')).not.toBeNull();
   });
+
+  it('puts a question mark only before what is not known', () => {
+    dispose = render(
+      () => (
+        <CardSlot
+          slot={{ id: 'status', type: 'status', label: 'Status' }}
+          value={{
+            type: 'status',
+            rows: [
+              { state: 'info', text: 'Uncommitted changes' },
+              { state: 'unknown', text: 'Could not check for conflicts with main' },
+            ],
+          }}
+        />
+      ),
+      document.body,
+    );
+    expect([...document.querySelectorAll('li')].map((row) => row.textContent)).toEqual([
+      '·Uncommitted changes',
+      '?Could not check for conflicts with main',
+    ]);
+  });
 });

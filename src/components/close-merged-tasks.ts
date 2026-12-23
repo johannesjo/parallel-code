@@ -1,14 +1,11 @@
 /**
  * Closes the tasks Project chat started once GitHub merged their pull request, as merging
- * from the app does: each holds one of the places Project chat has (Settings > Agents), and
- * the next in its line waits for one. Nobody is asked, so a task stays open where anything
+ * from the app does: each holds one of the places Project chat has (Settings > Orchestration),
+ * and the next in its line waits for one. Nobody is asked, so a task stays open where anything
  * in it could be missed. Lives with the components for the close dialog's helpers.
  */
 
-import { IPC } from '../../electron/ipc/channels';
 import { isKanbanAgentTaskId } from '../../electron/shared/project-page-agents';
-import type { NestedRepo } from '../ipc/types';
-import { invoke } from '../lib/ipc';
 import { errMessage, warn } from '../lib/log';
 import { promptHistoryOf } from '../lib/prompt-history';
 import { isTaskBackgrounded } from '../store/background-tasks';
@@ -96,12 +93,10 @@ function canGo(task: Task | undefined): task is Task {
 
 /** Closes the task if its worktree, read now, holds nothing more; true once it is gone. */
 async function closeMerged(task: Task): Promise<boolean> {
-  const { id, worktreePath } = task;
+  const { id } = task;
   if (!(await isMergedClean(task, getPrChecks(id)?.headSha))) return false;
-  // The worktree's status leaves out ignored repositories, which may hold work of their own.
-  const repos = await invoke<NestedRepo[]>(IPC.GetNestedRepos, { worktreePath });
   // Someone may have turned to the task while git answered.
-  if (repos.length > 0 || !canGo(store.tasks[id])) return false;
+  if (!canGo(store.tasks[id])) return false;
   await closeTaskNow(id, 'merged');
   // A close that failed keeps the task and says why there.
   return store.tasks[id]?.closingStatus !== 'error';

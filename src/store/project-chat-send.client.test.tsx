@@ -746,7 +746,7 @@ describe('projectChatQueue', () => {
     vi.useFakeTimers();
     stop();
     stop = startProjectChatOutbox();
-    const refused = new Error("Error invoking remote method 'agent_chat': Error: Not now");
+    const refused = new Error('Not now');
     mocks.sendPrompt.mockRejectedValueOnce(refused);
     queue().add('First', []);
     await vi.advanceTimersByTimeAsync(PROJECT_CHAT_RETRY_MS - 1_000);

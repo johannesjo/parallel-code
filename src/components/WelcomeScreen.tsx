@@ -60,7 +60,7 @@ export function WelcomeScreen() {
     try {
       await pickAndAddProject();
     } catch (err) {
-      showNotification(`Couldn't link the project: ${log.errMessage(err)}`);
+      showNotification(`Couldn't link the project: ${log.errMessage(err)}`, { tone: 'error' });
     } finally {
       setLinking(false);
     }

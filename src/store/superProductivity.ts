@@ -921,7 +921,7 @@ function completeSpTask(
     if (res.ok || res.reason === 'not_found' || res.reason === 'not_configured') return;
     // The task is gone here, so nothing will retry: say so.
     logWarn('super-productivity', 'Could not complete linked task', { reason: res.reason });
-    showNotification(`Could not mark “${name}” done in Super Productivity`);
+    showNotification(`Could not mark “${name}” done in Super Productivity`, { tone: 'error' });
   });
 }
 

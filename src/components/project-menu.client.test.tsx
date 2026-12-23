@@ -10,8 +10,11 @@ vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));
 const code: Project = { id: 'code', name: 'Code', path: '/repo', color: '#888' };
 const docs: Project = { ...code, id: 'docs', kind: 'document', documentPath: 'notes.md' };
 const dialogs = { editSettings: vi.fn(), remove: vi.fn() };
+/** The menu from top to bottom, a divider as "—". */
 const labels = (project: Project, missing = false) =>
-  projectMenuItems(project, missing, dialogs).map((item) => item.label);
+  projectMenuItems(project, missing, dialogs).flatMap((item) =>
+    item.separator ? ['—', item.label] : [item.label],
+  );
 
 beforeEach(() => {
   setStore('editorCommand', '');
@@ -26,14 +29,17 @@ it('offers the project page, a new task, the project views, its folder, settings
   expect(labels(code)).toEqual([
     'Project page',
     'New task',
+    '—',
     'Plan',
     'Project chat',
     'GitHub issues',
     'History',
     'Memory',
     'Schedules',
+    '—',
     'Show in file manager',
     'Settings…',
+    '—',
     'Remove project…',
   ]);
 });
@@ -44,11 +50,11 @@ it('opens the folder in the configured editor when there is one', () => {
 });
 
 it('offers a document workspace instead of the code views', () => {
-  expect(labels(docs)).toEqual(['Open workspace', 'Settings…', 'Remove project…']);
+  expect(labels(docs)).toEqual(['Open workspace', 'Settings…', '—', 'Remove project…']);
 });
 
 it('keeps only settings and removal when the folder is missing', () => {
-  expect(labels(code, true)).toEqual(['Settings…', 'Remove project…']);
+  expect(labels(code, true)).toEqual(['Settings…', '—', 'Remove project…']);
 });
 
 it('opens the chosen view and dialogs', () => {

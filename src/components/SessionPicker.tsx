@@ -101,7 +101,6 @@ export function SessionPicker(props: {
               padding: '4px 0',
               'min-width': '280px',
               'max-width': '420px',
-              'box-shadow': 'var(--shadow-float, 0 4px 12px rgba(0,0,0,0.3))',
             }}
           >
             <Show

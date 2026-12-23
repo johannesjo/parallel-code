@@ -1,4 +1,4 @@
-import { Show, createSignal, onCleanup } from 'solid-js';
+import { Show, createSignal, onCleanup, onMount } from 'solid-js';
 import { withoutViewTransition } from '../lib/viewTransition';
 import { store } from '../store/core';
 import { closeBoardSidePanel } from '../store/project-pages';
@@ -91,8 +91,22 @@ function clampWidth(panel: HTMLElement, width: number): number {
 export function BoardSidePanelHandle() {
   const [dragging, setDragging] = createSignal(false);
   const [range, setRange] = createSignal<{ now: number; max: number }>();
+  let handle: HTMLDivElement | undefined;
   let stopDrag: (() => void) | undefined;
   onCleanup(() => stopDrag?.());
+
+  // Assistive tech reads the width at any time, not only while the handle has the focus.
+  onMount(() => {
+    const panel = handle?.parentElement;
+    if (!panel) return;
+    measure(panel);
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => measure(panel));
+    observer.observe(panel);
+    // The room it shares with the board sets how wide it can get.
+    if (panel.parentElement) observer.observe(panel.parentElement);
+    onCleanup(() => observer.disconnect());
+  });
 
   function startDrag(e: MouseEvent) {
     const panel = (e.currentTarget as HTMLElement).parentElement;
@@ -123,8 +137,6 @@ export function BoardSidePanelHandle() {
     window.addEventListener('blur', stop);
   }
 
-  // Measured on focus and after each resize rather than tracked live: only a
-  // screen reader on the focused handle reads these values.
   function measure(panel: HTMLElement) {
     const now = Math.round(panel.getBoundingClientRect().width);
     setRange({ now, max: clampWidth(panel, Infinity) });
@@ -142,6 +154,7 @@ export function BoardSidePanelHandle() {
 
   return (
     <div
+      ref={handle}
       class="resize-handle resize-handle-h board-side-panel-handle"
       classList={{ dragging: dragging() }}
       role="separator"
@@ -153,9 +166,6 @@ export function BoardSidePanelHandle() {
       tabIndex={0}
       title="Drag to resize, double-click to reset"
       onMouseDown={startDrag}
-      onFocus={(e) => {
-        if (e.currentTarget.parentElement) measure(e.currentTarget.parentElement);
-      }}
       onKeyDown={nudge}
       onDblClick={(e) => {
         deletePanelUserSize([widthKey()]);

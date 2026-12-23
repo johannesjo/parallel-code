@@ -11,6 +11,7 @@ interface ProjectSelectProps {
   emptyLabel?: string;
   class?: string;
   showPath?: boolean;
+  /** For a visible label that points here; without one the field names itself. */
   id?: string;
 }
 
@@ -18,6 +19,7 @@ export function ProjectSelect(props: ProjectSelectProps) {
   return (
     <select
       id={props.id}
+      aria-label={props.id ? undefined : 'Project'}
       class={`project-select${props.class ? ` ${props.class}` : ''}`}
       value={props.value ?? ''}
       onChange={(e) => props.onChange(e.currentTarget.value || null)}

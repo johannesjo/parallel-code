@@ -1,20 +1,21 @@
-import { Show, type JSX } from 'solid-js';
+import { For, Show, type JSX } from 'solid-js';
 import {
   backgroundVerifyEnabled,
   getProject,
   getTaskChecks,
   updateTaskBranch,
 } from '../store/store';
+import { useDialogHold } from '../lib/dialog-stack';
 import { bannerStyle, sectionLabelStyle, theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import { describeTargetChanges } from '../lib/merge-target';
 import type { Task } from '../store/types';
 import type { ChangedFile } from '../ipc/types';
-import { AskToCommit } from './AskToCommit';
 import { ChangedFilesList } from './ChangedFilesList';
 import { MergeCommitList } from './MergeCommitList';
 import { BaseUpstreamNotice } from './BaseUpstreamNotice';
 import { MergeConflictBanner } from './MergeConflictBanner';
+import { UncommittedNotice, type FinishMode } from './UncommittedNotice';
 import type { MergeState } from './merge-state';
 
 interface MergeSectionProps {
@@ -49,7 +50,17 @@ export const messageFieldStyle = {
 const commitLabel = (count: number) => `${count} commit${count === 1 ? '' : 's'}`;
 
 /** What stops or changes a merge; shown first so it is read before anything else. */
-export function MergeBlockers(props: MergeSectionProps & { showBaseSync: boolean }) {
+export function MergeBlockers(
+  props: MergeSectionProps & { mode: FinishMode; showBaseSync: boolean },
+) {
+  /** What an action here just did. */
+  const outcome = () => {
+    const kind = props.state.syncDone();
+    if (kind === 'merge') return `Merged ${props.state.baseBranchName()} into this branch.`;
+    if (kind === 'rebase') return `Rebased onto ${props.state.baseBranchName()}.`;
+    const files = props.state.committed();
+    return files ? `Committed ${files} file${files === 1 ? '' : 's'}.` : undefined;
+  };
   return (
     <>
       <Show when={props.state.hasBranchMismatch()}>
@@ -126,15 +137,38 @@ export function MergeBlockers(props: MergeSectionProps & { showBaseSync: boolean
           </Show>
         </div>
       </Show>
-      <Show when={props.state.worktreeStatus()?.has_uncommitted_changes}>
+      <Show when={props.state.uncommitted()}>
+        {(files) => (
+          <UncommittedNotice
+            task={props.task}
+            state={props.state}
+            files={files()}
+            mode={props.mode}
+            onDone={props.onDone}
+          />
+        )}
+      </Show>
+      {/* Without a merge to run here, closing the task names it. */}
+      <Show
+        when={
+          props.mode === 'local' &&
+          !props.state.alreadyLanded() &&
+          !props.state.nothingToMerge() &&
+          props.state.nestedWork()?.length
+        }
+      >
         <div
           style={{
             ...bannerStyle(theme.warning),
             'margin-bottom': '12px',
             'font-size': '13px',
+            'overflow-wrap': 'anywhere',
           }}
         >
-          Uncommitted changes in the worktree are not part of this merge.
+          <For each={props.state.nestedWork()}>{(work) => <div>{work}</div>}</For>
+          <div>
+            {`That work is not part of this merge${props.state.removesWorktree() ? ' and will be deleted with the worktree' : ''}.`}
+          </div>
         </div>
       </Show>
       {/* No merge runs once the branch has landed or holds nothing, so the base checkout's changes do not matter. */}
@@ -158,24 +192,6 @@ export function MergeBlockers(props: MergeSectionProps & { showBaseSync: boolean
           </div>
         )}
       </Show>
-      <Show
-        when={
-          props.state.worktreeStatus()?.has_uncommitted_changes &&
-          !props.state.hasCommittedChangesToMerge()
-        }
-      >
-        <div
-          style={{
-            ...bannerStyle(theme.warning),
-            'margin-bottom': '12px',
-            'font-size': '13px',
-          }}
-        >
-          Nothing to merge: this branch has no committed changes compared to{' '}
-          {props.state.baseBranchName()}.
-          <AskToCommit task={props.task} onDone={props.onDone} />
-        </div>
-      </Show>
       {/* Before the conflict banner: it explains conflicts that banner lists. */}
       <BaseUpstreamNotice task={props.task} state={props.state} />
       {/* Bringing the base in does nothing for finishing when no merge will run. */}
@@ -184,21 +200,19 @@ export function MergeBlockers(props: MergeSectionProps & { showBaseSync: boolean
           props.showBaseSync &&
           !props.state.alreadyLanded() &&
           // Shown while the worktree status loads, so it does not pop in afterwards.
-          (props.state.worktreeStatus.loading || props.state.hasCommittedChangesToMerge())
+          (!props.state.worktreeStatus() || props.state.hasCommittedChangesToMerge())
         }
       >
         <MergeConflictBanner task={props.task} state={props.state} onDone={props.onDone} />
       </Show>
-      {/* Outside the conflict banner: that one hides once the base is in. */}
-      <Show when={props.state.syncDone()}>
-        {(kind) => (
+      {/* Outside the notices it answers: those hide once the base is in or the changes are committed. */}
+      <Show when={outcome()}>
+        {(text) => (
           <div
             role="status"
             style={{ ...bannerStyle(theme.success), 'margin-bottom': '12px', 'font-size': '13px' }}
           >
-            {kind() === 'merge'
-              ? `Merged ${props.state.baseBranchName()} into this branch.`
-              : `Rebased onto ${props.state.baseBranchName()}.`}
+            {text()}
             <Show when={getTaskChecks(props.task.id).length > 0}>
               {backgroundVerifyEnabled(props.task.id)
                 ? ' Verify runs again in the background.'
@@ -217,7 +231,7 @@ export function MergeChanges(props: MergeSectionProps) {
     <details open style={{ 'margin-bottom': '20px', 'font-size': '13px' }}>
       <summary style={{ ...sectionLabelStyle, 'font-size': sf(11), cursor: 'pointer' }}>
         Commits and changed files
-        <Show when={props.state.commitCount()}>{(count) => ` (${commitLabel(count())})`}</Show>
+        {props.state.commitCount() ? ` (${commitLabel(props.state.commitCount())})` : ''}
       </summary>
       <div style={{ 'margin-top': '8px' }}>
         <MergeCommitList state={props.state} />
@@ -275,12 +289,13 @@ export function CleanupOption(props: {
 
 /** How to merge: cleanup, squash and its message, and the merge error. */
 export function MergeOptions(props: Pick<MergeSectionProps, 'task' | 'state'>) {
+  useDialogHold(() => props.state.squash() && props.state.squashEdited());
   return (
     <>
       <div style={{ display: 'flex', 'flex-wrap': 'wrap', gap: '6px 20px' }}>
         <CleanupOption
           task={props.task}
-          checked={!props.state.requiresSeparateClose() && props.state.cleanupAfterMerge()}
+          checked={props.state.removesWorktree()}
           disabled={props.state.requiresSeparateClose()}
           onChange={(checked) => props.state.setCleanupAfterMerge(checked)}
         >

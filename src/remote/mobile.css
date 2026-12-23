@@ -35,6 +35,7 @@
   --island-bg: #10161c;
   --task-panel-bg: #10161c;
   --shadow-pop: 0 16px 48px rgba(0, 0, 0, 0.45);
+  --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.35);
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -56,6 +57,21 @@ input::placeholder,
 textarea::placeholder {
   color: var(--fg-subtle);
   opacity: 1;
+}
+/* What src/styles.css gives an agent's answer on the desktop. index.html takes the
+   padding off every element, which would cut a list's numbers off at the screen's edge. */
+.plan-markdown {
+  overflow-wrap: break-word;
+}
+.plan-markdown :is(ul, ol) {
+  padding-left: 1.5em;
+}
+.plan-markdown .md-table-scroll {
+  overflow-x: auto;
+}
+.plan-markdown hr {
+  border: none;
+  border-top: 1px solid var(--border);
 }
 button,
 input,
@@ -259,6 +275,11 @@ select:focus-visible {
   padding: 12px;
   font-size: 14px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.mobile-error ul {
+  margin-top: 4px;
+  padding-left: 18px;
 }
 .mobile-success {
   color: var(--success);
@@ -652,6 +673,7 @@ textarea.mobile-input {
 }
 .mobile-tabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   padding: 4px 12px;
@@ -661,7 +683,8 @@ textarea.mobile-input {
 .mobile-view-tabs {
   display: flex;
   flex: 1;
-  min-width: 0;
+  /* As wide as its labels: where the text-size buttons don't fit beside them, they wrap. */
+  min-width: min-content;
   gap: 4px;
 }
 .mobile-view-tabs button {

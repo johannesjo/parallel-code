@@ -6,7 +6,7 @@ import { For, Show, createSignal } from 'solid-js';
 import { errMessage } from '../lib/log';
 import { describePreset, nextRunAfter, type ProjectSchedule } from '../lib/schedules';
 import { store } from '../store/core';
-import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { showNotification } from '../store/notification';
 import { openProjectTab } from '../store/project-tab';
 import { scheduleProposals } from '../store/schedule-proposals';
 import { removeSchedule, saveSchedule } from '../store/schedules';
@@ -26,9 +26,7 @@ function ScheduleProposalCard(props: { project: Project; schedule: ProjectSchedu
       saveSchedule(props.project.id, { ...props.schedule, enabled: true }, id);
       showNotification(`Schedule turned on: ${name}`, { tone: 'success' });
     } catch (error) {
-      showNotification(`The schedule stays off: ${errMessage(error)}`, {
-        durationMs: NOTIFICATION_ERROR_MS,
-      });
+      showNotification(`The schedule stays off: ${errMessage(error)}`, { tone: 'error' });
     }
   }
 

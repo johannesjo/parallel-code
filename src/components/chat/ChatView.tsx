@@ -15,6 +15,7 @@ import { containSelection } from './contain-selection';
 import { enableCopyOnSelect } from './copy-on-select';
 import { ChatFilesContext, linkedFile } from './chat-markdown';
 import type { ChatFiles } from '../../lib/chat-file-lookup';
+import { errMessage } from '../../lib/log';
 import { focusRequestCard, writtenAnswer, type RespondToRequest } from './RequestCard';
 import type { LinkedImageSource } from './LinkedImages';
 import { Transcript, type ChatEmptyState } from './Transcript';
@@ -59,6 +60,8 @@ export interface ChatProps {
   onSideQuestion?: AskSideQuestion;
   onStop: () => Promise<void>;
   onRespond: RespondToRequest;
+  /** Set where the reader may only watch: requests then offer this instead of answers. */
+  onEnableReplies?: () => void;
   onActions: (actions: ChatActions) => void;
   onReview?: (path?: string) => void;
   onOpenFile?: (path: string) => void;
@@ -228,7 +231,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
       chat.onOpenFile(file);
     } catch (error) {
       event.preventDefault();
-      composer.setError(String(error));
+      composer.setError(errMessage(error));
     }
   }
   function offerCardsPlace(place: HTMLElement) {
@@ -293,6 +296,9 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
           savedQueue={chat.savedQueue}
           onDraft={chat.onDraft}
           onRespond={chat.onRespond}
+          onEnableReplies={chat.onEnableReplies}
+          onOpenFile={chat.onOpenFile}
+          canOpenFile={chat.canOpenFile}
           onSelectModel={chat.onSelectModel}
           onReloadModels={chat.onReloadModels}
           onListFiles={chat.onListFiles}

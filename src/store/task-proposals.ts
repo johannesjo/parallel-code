@@ -33,7 +33,7 @@ import { setStore, store } from './core';
 import { linkTaskToIssueReference } from './github-issue-link';
 import { hasKanbanCard, linkNewTaskToKanbanCard } from './kanban';
 import { showNotification } from './notification';
-import { openProjectChat, projectChatOnScreen, projectChatSettings } from './project-chat';
+import { openProjectChatAction, projectChatOnScreen, projectChatSettings } from './project-chat';
 import { isPlannableProject } from './projects';
 import { reportToProjectChat } from './project-chat-reports';
 import { newTaskAgentDef } from './project-chat-models';
@@ -318,7 +318,7 @@ function announceProposal(creator: Task, what: string): void {
   if (projectChatOnScreen(projectId) || boardShowsProposals(projectId)) return;
   const count = taskProposals(id).length;
   showNotification(`Project chat proposes ${count === 1 ? what : `${count} tasks`}`, {
-    action: { label: 'Open Project chat', run: () => openProjectChat(projectId) },
+    action: openProjectChatAction(projectId),
   });
 }
 

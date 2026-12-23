@@ -36,16 +36,16 @@ Local mockups (not tracked): `.tmp/mockups/cards/cards.html` (popover, header, s
 
 Every value is validated against its slot and clipped; malformed values are dropped rather than shown. Everything renders as plain text, never HTML or markdown links.
 
-| Type        | Value                                                                | Display                                                                                                                     | Limits                   |
-| ----------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| `line`      | string                                                               | One sentence, up to 2 lines                                                                                                 | 240 chars                |
-| `text`      | string, multi-line                                                   | Monospace block; optional Copy button                                                                                       | 2,000 chars              |
-| `score`     | 0–100 + `why`                                                        | Number + meter; optional `warnBelow` tick; warning colour only below it                                                     | why 240 chars            |
-| `stat`      | number + unit, optional `limit`                                      | Large number; meter against the limit; warning colour only above a limit the user or preset set                             | unit 16 chars            |
-| `scores`    | list of {label, 0–100 score, why, verified?}                         | Every score on one row, correctness first, the lowest larger; optional `warnBelow`                                          | 6 scores; why 240 chars  |
-| `items`     | list of {text, severity `info`/`warn`/`block`, file?, tag?, detail?} | List, an item's file and detail under its text, its tag beside it; an image file also as a preview; colour only for `block` | 10 items; add-up mode 20 |
-| `checklist` | list of {text, state `done`/`current`/`todo`}                        | meter with "4/7", then every step, the current one in full text                                                             | 12 items                 |
-| `status`    | list of {state `ok`/`warn`/`fail`/`running`/`unknown`, text, value?} | Icon + text + right-aligned value (duration, file, "41 ms → 38 ms")                                                         | 8 rows                   |
+| Type        | Value                                                                       | Display                                                                                                                                                    | Limits                   |
+| ----------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `line`      | string                                                                      | One sentence, up to 2 lines                                                                                                                                | 240 chars                |
+| `text`      | string, multi-line                                                          | Monospace block; optional Copy button                                                                                                                      | 2,000 chars              |
+| `score`     | 0–100 + `why`                                                               | Number + meter; optional `warnBelow` tick; warning colour only below it                                                                                    | why 240 chars            |
+| `stat`      | number + unit, optional `limit`                                             | Large number; meter against the limit; warning colour only above a limit the user or preset set                                                            | unit 16 chars            |
+| `scores`    | list of {label, 0–100 score, why, verified?}                                | Every score on one row, correctness first, the lowest larger; optional `warnBelow`                                                                         | 6 scores; why 240 chars  |
+| `items`     | list of {text, severity `info`/`warn`/`block`, file?, tag?, detail?}        | List, an item's file and detail under its text, its tag beside it; an image file also as a preview; colour only for `block`                                | 10 items; add-up mode 20 |
+| `checklist` | list of {text, state `done`/`current`/`todo`}                               | meter with "4/7", then every step, the current one in full text                                                                                            | 12 items                 |
+| `status`    | list of {state `ok`/`info`/`warn`/`fail`/`running`/`unknown`, text, value?} | Icon + text + right-aligned value (duration, file, "41 ms → 38 ms"); a dot for a plain fact (`info`), a question mark only for what could not be found out | 8 rows                   |
 
 **Add-up mode** (`items` only): each run's items are prepended and tagged with the turn number the run belongs to (a manual re-run uses the current turn). An item whose text matches an existing one, ignoring case and surrounding whitespace, is not added again and keeps its first tag. The cap is per slot per task: older items beyond 20 are dropped. The card shows the newest five and "+ N earlier", which opens the rest and then offers "Show fewer". Every other slot is replaced on each run.
 
@@ -262,7 +262,7 @@ So that all card configs can be worked on from an agent terminal, three more too
 
 ## Settings: Cards tab
 
-A new `'cards'` tab (`SettingsTab` in `src/store/types.ts`) between AI and Experimental in `SettingsDialog.tsx`. The AI tab's "Task names & briefs" section is now "Name tasks with a model"; Review and Ask about code stay there.
+The `'cards'` page (`SettingsTab` in `src/store/types.ts`) in `SettingsDialog.tsx`. The model that names tasks and the reviewer model are on the Tasks page, the one for code questions and tours under Q&A and tours.
 
 - **Show cards**: the master switch.
 - **Default AI model**: today's `briefModel` setting, moved here and renamed in the UI only. PR drafts keep reading it (`one-click-pr.ts`, `create-pr-drafting.ts`), and the settings key stays, so no migration. The tab shows the expected model calls per turn for the enabled cards.

@@ -296,6 +296,38 @@ export function IdeaIcon(props: IconProps): JSX.Element {
   );
 }
 
+/** A thought bubble: thinking tours, which write an idea out card by card. */
+export function ThinkingIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <path
+        d="M5.25 9.75a2.75 2.75 0 0 1-.7-5.4 3.6 3.6 0 0 1 6.8-.35 2.95 2.95 0 0 1-.6 5.75Z"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linejoin="round"
+      />
+      <circle cx="5" cy="12.4" r="1.1" />
+      <circle cx="2.75" cy="14.5" r="0.75" />
+    </SvgIcon>
+  );
+}
+
+/** Rewind: a retro, which looks back at the session. */
+export function RetroIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <path
+        d="M7.5 3.75 2.25 8l5.25 4.25V3.75ZM13.75 3.75 8.5 8l5.25 4.25V3.75Z"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linejoin="round"
+      />
+    </SvgIcon>
+  );
+}
+
 export function BookmarkIcon(props: IconProps): JSX.Element {
   return (
     <SvgIcon {...props}>

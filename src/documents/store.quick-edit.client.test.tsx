@@ -146,7 +146,9 @@ it('tells the user when opening set a clashing copy aside', async () => {
   backend('Quick edit changed on both sides; saved the copy to /data/x.conflict.md');
   setStore({ documentWorkspacesEnabled: true });
   await openQuickEdit('/work/app/docs/spec.md');
-  expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('x.conflict.md'));
+  expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('x.conflict.md'), {
+    tone: 'error',
+  });
 });
 
 it('reports conflicts and shows a disconnection until the active file reconnects', async () => {
@@ -177,7 +179,7 @@ it('reports conflicts and shows a disconnection until the active file reconnects
   expect(documentStore.quickEditError).toBeNull();
   dispose();
   vi.unstubAllGlobals();
-  expect(showNotification).toHaveBeenCalledWith('kept at /x.conflict.md');
+  expect(showNotification).toHaveBeenCalledWith('kept at /x.conflict.md', { tone: 'error' });
 });
 
 it('opens a quick edit it created ready for typing, and an existing file for reading', async () => {

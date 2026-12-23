@@ -1,5 +1,5 @@
 // The line of tasks Project chat was to start while as many as it may keep open already were
-// (Settings > Agents). Each waits as a suggestion on Project chat's own task, as its proposals
+// (Settings > Orchestration). Each waits as a suggestion on Project chat's own task, as its proposals
 // do, marked by when it joined. This module knows the line, its places and who is next;
 // `task-proposals.ts` adds the tasks and starts them, and `task-queue-runner.ts` starts the
 // next one as a place frees up.

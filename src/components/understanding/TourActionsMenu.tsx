@@ -18,7 +18,9 @@ export function TourActionsMenu(props: {
     navigator.clipboard
       .writeText(props.markdown())
       .then(() => showNotification('Tour copied as Markdown'))
-      .catch((error: unknown) => showNotification(`Could not copy the tour: ${errMessage(error)}`));
+      .catch((error: unknown) =>
+        showNotification(`Could not copy the tour: ${errMessage(error)}`, { tone: 'error' }),
+      );
   }
 
   const items = (): MenuAction[] => [

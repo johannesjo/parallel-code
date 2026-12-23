@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { documentAgentTaskId } from '../documents/task-id';
 import { setStore } from './core';
-import { documentFocused, sidebarShown } from './project-pages';
+import { documentFocused, shownView, sidebarShown } from './project-pages';
 
 describe('documentFocused', () => {
   const docTask = documentAgentTaskId('docs');
@@ -41,6 +41,45 @@ describe('documentFocused', () => {
   it('is off beside the board', () => {
     setStore('boardView', true);
     expect(documentFocused()).toBe(false);
+  });
+});
+
+describe('shownView', () => {
+  beforeEach(() => {
+    setStore({
+      activeTaskId: 'task-1',
+      focusMode: false,
+      boardView: false,
+      kanbanProjectId: null,
+      showNewTaskPanel: false,
+      githubIssuesProjectId: null,
+      libraryProjectId: null,
+      showVisualizations: false,
+      sidebarVisible: true,
+    });
+  });
+
+  it('changes with every move from the title bar', () => {
+    const seen = [shownView()];
+    const go = (move: () => void) => {
+      move();
+      seen.push(shownView());
+    };
+    go(() => setStore('activeTaskId', 'task-2'));
+    go(() => setStore('focusMode', true));
+    go(() => setStore('showNewTaskPanel', true));
+    go(() => setStore('boardView', true));
+    go(() => setStore('kanbanProjectId', 'project-1'));
+    go(() => setStore('showVisualizations', true));
+    go(() => setStore('githubIssuesProjectId', 'project-1'));
+    go(() => setStore('libraryProjectId', 'project-1'));
+    expect(new Set(seen).size).toBe(seen.length);
+  });
+
+  it('stays the same when only the sidebar comes or goes', () => {
+    const before = shownView();
+    setStore('sidebarVisible', false);
+    expect(shownView()).toBe(before);
   });
 });
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { expectDefined, type MockStoreHarness } from './test-helpers';
-import type { TaskOpenQuestion } from './taskStatus';
+import type { TaskAttentionState, TaskOpenQuestion } from './taskStatus';
 import type { Task } from './types';
 import type { DelegationState, PeerMessage } from '../../electron/shared/delegation-types';
 
@@ -20,6 +20,7 @@ const core = vi.hoisted(() => ({
 const status = vi.hoisted(() => ({
   questions: new Map<string, TaskOpenQuestion[]>(),
   working: new Set<string>(),
+  attention: new Map<string, TaskAttentionState>(),
 }));
 
 vi.mock('./core', async () => {
@@ -44,6 +45,7 @@ vi.mock('./task-visits', () => ({ getTaskChangesSinceVisit: () => [] }));
 vi.mock('./taskStatus', () => ({
   getTaskOpenQuestions: (taskId: string) => status.questions.get(taskId) ?? [],
   isTaskWorking: (taskId: string) => status.working.has(taskId),
+  getTaskAttentionState: (taskId: string) => status.attention.get(taskId) ?? 'idle',
 }));
 
 const delegation = vi.hoisted(() => ({ states: {} as Record<string, DelegationState> }));
@@ -76,6 +78,7 @@ import {
   getChildAttentionSummary,
   jumpToWaitingTask,
   mostPressingAttention,
+  taskNeedsUser,
 } from './sidebar-attention';
 
 function questionEntries() {
@@ -92,6 +95,7 @@ beforeEach(() => {
   mockStore = harness.reset({ tasks: {}, agents: {}, taskOrder: [], collapsedTaskOrder: [] });
   status.questions.clear();
   status.working.clear();
+  status.attention.clear();
   for (const id of Object.keys(delegation.states)) delete delegation.states[id];
   for (const fn of Object.values(nav)) fn.mockClear();
 });
@@ -441,6 +445,38 @@ describe('independent attention reasons', () => {
     mockStore.collapsedTaskOrder = ['task-1'];
     status.working.add('task-1');
     expect(getChildAttentionSummary('parent')).toBe('');
+  });
+});
+
+describe('taskNeedsUser', () => {
+  it('holds for a task with an entry in the tray', () => {
+    askingTask('asks', { agentIds: ['agent-1'] }, { agentId: 'agent-1', since: 1 });
+    askingTask('review', { needsReview: true }, null);
+    askingTask('merge-failed', { landingState: 'landing_failed' }, null);
+
+    expect(['asks', 'review', 'merge-failed'].map(taskNeedsUser)).toEqual([true, true, true]);
+  });
+
+  it('holds for a task whose agent failed, which has no entry there', () => {
+    askingTask('failed', { agentIds: ['agent-1'] }, null);
+    status.attention.set('failed', 'error');
+
+    expect(mostPressingAttention('failed')).toBeUndefined();
+    expect(taskNeedsUser('failed')).toBe(true);
+  });
+
+  it.each(['idle', 'active', 'ready', 'shell_busy'] as const)(
+    'does not hold for a task that is %s',
+    (state) => {
+      askingTask('task-1', { agentIds: ['agent-1'] }, null);
+      status.attention.set('task-1', state);
+
+      expect(taskNeedsUser('task-1')).toBe(false);
+    },
+  );
+
+  it('does not hold for a plain terminal, which is no task', () => {
+    expect(taskNeedsUser('terminal-1')).toBe(false);
   });
 });
 

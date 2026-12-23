@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
+import type { NestedWork } from '../ipc/types';
 import type { TaskAttentionState } from '../store/taskStatus';
 
 const mocks = vi.hoisted(() => ({
@@ -35,7 +36,7 @@ const LATER = Date.parse('2026-12-23T11:00:00Z');
 
 let stop: (() => void) | undefined;
 let worktree: { head_sha: string; current_branch: string; has_uncommitted_changes: boolean };
-let nested: { name: string; branch: string }[];
+let nested: NestedWork[];
 
 const tick = () => vi.advanceTimersByTimeAsync(60_000);
 const closed = () => mocks.closeTaskNow.mock.calls.map(([id]) => id);
@@ -107,7 +108,7 @@ beforeEach(() => {
   mocks.terminalBusy = false;
   mocks.invoke.mockImplementation(async (channel: string) => {
     if (channel === IPC.GetWorktreeStatus) return worktree;
-    if (channel === IPC.GetNestedRepos) return nested;
+    if (channel === IPC.GetNestedWork) return nested;
     return undefined;
   });
   mocks.closeTaskNow.mockImplementation(async (id: string) => {
@@ -146,7 +147,7 @@ it('says how many went at once', async () => {
   mergedTask('t1');
   mergedTask('t2');
   mocks.invoke.mockImplementation(async (channel: string, args: { worktreePath: string }) =>
-    channel === IPC.GetNestedRepos
+    channel === IPC.GetNestedWork
       ? []
       : { ...worktree, current_branch: args.worktreePath.replace('/repo/.worktrees/', '') },
   );
@@ -238,8 +239,12 @@ describe('stays open', () => {
     ],
     ['a commit came since the last look at it', () => void (worktree.head_sha = 'def5678')],
     [
-      'its worktree holds another repository',
-      () => void (nested = [{ name: 'api', branch: 'main' }]),
+      'a repository inside its worktree holds work',
+      () => void (nested = [{ path: 'api', work: { commits: 1, stashes: 0, files: [] } }]),
+    ],
+    [
+      'nobody can say what a repository inside its worktree holds',
+      () => void (nested = [{ path: 'api', work: null }]),
     ],
   ])('while %s', async (_label, hold) => {
     mergedTask();
@@ -317,7 +322,7 @@ it('takes a pause between two steps for no end', async () => {
 it('leaves a task alone that someone turned to while git answered', async () => {
   mergedTask();
   mocks.invoke.mockImplementation(async (channel: string) => {
-    if (channel === IPC.GetNestedRepos) return nested;
+    if (channel === IPC.GetNestedWork) return nested;
     setStore('activeTaskId', 't1');
     return worktree;
   });
@@ -331,7 +336,7 @@ it('does not say it closed a task that would not close, and goes on with the nex
   mergedTask('t1');
   mergedTask('t2');
   mocks.invoke.mockImplementation(async (channel: string, args: { worktreePath: string }) =>
-    channel === IPC.GetNestedRepos
+    channel === IPC.GetNestedWork
       ? []
       : { ...worktree, current_branch: args.worktreePath.replace('/repo/.worktrees/', '') },
   );

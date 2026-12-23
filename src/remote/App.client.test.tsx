@@ -6,8 +6,10 @@ import type { RemoteAgent } from '../../electron/remote/protocol';
 
 // The task screen's terminal is beside the point here: only how it was asked to open.
 vi.mock('./ChatDetail', () => ({
-  ChatDetail: (props: { projectChat?: string }) => (
-    <p class="stub-chat">{props.projectChat ? `Project chat of ${props.projectChat}` : 'chat'}</p>
+  ChatDetail: (props: { agentId: string; projectChat?: string; onNeedsPairing: () => void }) => (
+    <button class="stub-chat" onClick={() => props.onNeedsPairing()}>
+      {props.projectChat ? `Project chat of ${props.projectChat}` : props.agentId}
+    </button>
   ),
 }));
 vi.mock('./AgentDetail', () => ({
@@ -140,6 +142,54 @@ describe('automatic pairing on mobile', () => {
     mount();
     expect(isPairing()).toBe(true);
   });
+});
+
+it('returns to the chat that asked for pairing once the phone is paired', async () => {
+  window.history.replaceState({}, '', '/#task=t1');
+  const agent: RemoteAgent = {
+    agentId: 'a1',
+    taskId: 't1',
+    taskName: 'Fix the dates',
+    status: 'running',
+    exitCode: null,
+    lastLine: '',
+    attention: 'needs_input',
+    kind: 'chat',
+  };
+  const list = JSON.stringify({ type: 'agents', list: [agent] });
+  const press = (text: string) =>
+    [...host.querySelectorAll('button')].find((button) => button.textContent === text)?.click();
+  const chat = () => host.querySelector<HTMLButtonElement>('.stub-chat');
+  mount();
+  Socket.current.onmessage?.({ data: list });
+  press('Continue viewing only');
+  await vi.waitFor(() => expect(chat()?.textContent).toBe('a1'));
+  chat()?.click();
+  expect(isPairing()).toBe(true);
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ token: 'paired' })),
+  );
+  const pin = host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]');
+  if (!pin) throw new Error('Missing pairing code field');
+  pin.value = '123456';
+  pin.dispatchEvent(new Event('input', { bubbles: true }));
+  host.querySelector('form')?.dispatchEvent(new Event('submit', { cancelable: true }));
+  await vi.waitFor(() => expect(host.textContent).toContain('You’re ready to go'));
+  Socket.current.onmessage?.({ data: list });
+  press('Continue to your work');
+  expect(chat()?.textContent).toBe('a1');
+});
+
+it('does not call a task stopped before the computer has answered', () => {
+  localStorage.setItem('parallel-code-paired-token', 'remembered');
+  window.history.replaceState({}, '', '/#task=closed');
+  mount();
+  expect(host.textContent).toContain('Waiting for your computer');
+  expect(host.textContent).not.toContain('Task is not running');
+  Socket.current.authenticate();
+  expect(host.textContent).toContain('Task is not running');
 });
 
 describe('Finish from a board card', () => {

@@ -25,7 +25,7 @@
 }
 .task-browser-panel button:hover:not(:disabled),
 .task-browser-panel button[aria-pressed='true'] {
-  color: var(--accent);
+  color: var(--control-on-fg, var(--link));
   border-color: var(--accent);
 }
 .task-browser-panel button:disabled {

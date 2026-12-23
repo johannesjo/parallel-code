@@ -11,11 +11,11 @@ vi.mock('./task-git-defaults', () => ({ newTaskGitDefaults: vi.fn(async () => ({
 vi.mock('./github-issue-link', () => ({ linkTaskToIssueReference: vi.fn() }));
 vi.mock('./kanban', () => ({ hasKanbanCard: vi.fn(), linkNewTaskToKanbanCard: vi.fn() }));
 vi.mock('./project-chat-reports', () => ({ reportToProjectChat: mockReport }));
-vi.mock('./notification', () => ({ showNotification: mockNotify, NOTIFICATION_ERROR_MS: 1 }));
+vi.mock('./notification', () => ({ showNotification: mockNotify }));
 vi.mock('./project-chat', () => ({
   projectChatOnScreen: () => true,
   projectChatSettings: () => ({}),
-  openProjectChat: vi.fn(),
+  openProjectChatAction: (projectId: string) => ({ opens: projectId }),
 }));
 
 import { setStore, store } from './core';
@@ -226,7 +226,7 @@ describe('starting tasks as places free up', () => {
     await builds[0].fail('no space left');
     expect(mockNotify).toHaveBeenCalledExactlyOnceWith(
       'Could not start “a”, which was next in line: no space left',
-      expect.objectContaining({ action: expect.objectContaining({ label: 'Open Project chat' }) }),
+      { tone: 'error', action: { opens: 'p1' } },
     );
     await builds[0].done();
     // A place is free, yet neither is tried again by itself.

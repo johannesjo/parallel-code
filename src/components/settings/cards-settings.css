@@ -184,9 +184,6 @@
   font-size: 12px;
   cursor: pointer;
 }
-.cards-new {
-  align-self: flex-start;
-}
 :is(.cards-new, .card-editor-redraft, .card-slot-add, .card-editor-preview button):disabled {
   opacity: 0.5;
   cursor: default;

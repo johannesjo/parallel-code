@@ -47,6 +47,8 @@ import {
   isTaskColumnHighlighted,
   triggerFocus,
 } from '../store/focused-panel';
+import { taskNeedsUser } from '../store/sidebar-attention';
+import { createHeldFlag, NEEDS_USER_HOLD_MS } from '../lib/settled-flag';
 import { findAnchorTarget, headingSlug, resolveDocumentLink } from './links';
 import { normalizeLineEndings } from '../lib/canvas-blocks';
 import { liveMedia } from '../lib/live-markdown-media';
@@ -115,7 +117,7 @@ import { ResizablePanel, type PanelChild } from '../components/ResizablePanel';
 import { createRenderedBlocks } from './use-blocks';
 import { UndoIcon } from '../components/icons';
 import { isTerminalPaneOnScreen } from '../lib/terminalPaneVisibility';
-import { topDialog } from '../lib/dialog-stack';
+import { DialogsHiddenContext, topDialog } from '../lib/dialog-stack';
 import { isMarkdownPath } from '../lib/canvas-tabs';
 import { showNotification } from '../store/notification';
 import { prefersMotion } from '../lib/reducedMotion';
@@ -235,7 +237,7 @@ function DocumentPane(props: {
     try {
       await opening;
     } catch (err) {
-      showNotification(`Could not open ${path}: ${errMessage(err)}`);
+      showNotification(`Could not open ${path}: ${errMessage(err)}`, { tone: 'error' });
       return;
     }
     if (!anchor) return;
@@ -720,7 +722,9 @@ function DocumentPane(props: {
     const typed = normalizeLineEndings(api.markdown());
     // A comment anchors to the saved text, so what was typed is saved first.
     if (!(await flushMarkdownEditor())) {
-      showNotification('Could not save your edits. Save and select the passage again.');
+      showNotification('Could not save your edits. Save and select the passage again.', {
+        tone: 'error',
+      });
       return;
     }
     const ready = await waitUntil(
@@ -735,7 +739,9 @@ function DocumentPane(props: {
     const range =
       ready && unchanged ? blockRangeForLines(blocks.blocks(), startLine, endLine) : null;
     if (!range) {
-      showNotification('The document changed meanwhile. Select the passage again.');
+      showNotification('The document changed meanwhile. Select the passage again.', {
+        tone: 'error',
+      });
       return;
     }
     const all = blocks.blocks();
@@ -1146,6 +1152,11 @@ export function DocumentWorkspacePanel() {
     return p ? documentAgentTaskId(p.id) : null;
   };
   const isActive = () => !!taskId() && store.activeTaskId === taskId();
+  const isInBackground = () => !isActive();
+  const needsUser = createHeldFlag(() => {
+    const id = taskId();
+    return id !== null && taskNeedsUser(id);
+  }, NEEDS_USER_HOLD_MS);
   let preserveInteractionFocus = false;
   function activate() {
     const id = taskId();
@@ -1308,6 +1319,7 @@ export function DocumentWorkspacePanel() {
       classList={{
         active: isTaskColumnHighlighted(taskId()) && !isSoloTaskColumn(),
         solo: isSoloTaskColumn(),
+        'needs-user': needsUser(),
       }}
       role="region"
       tabIndex={-1}
@@ -1367,9 +1379,12 @@ export function DocumentWorkspacePanel() {
           children={panes}
         />
       </div>
-      <EditProjectDialog project={editing()} onClose={() => setEditing(null)} />
-      <CandidateOutputDialog />
-      <CompareDialog />
+      {/* As a task's dialogs do, they wait, unseen, while another task is active. */}
+      <DialogsHiddenContext.Provider value={isInBackground}>
+        <EditProjectDialog project={editing()} onClose={() => setEditing(null)} />
+        <CandidateOutputDialog />
+        <CompareDialog />
+      </DialogsHiddenContext.Provider>
     </div>
   );
 }

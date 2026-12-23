@@ -18,7 +18,7 @@ export function BranchPrefixField(props: BranchPrefixFieldProps) {
     >
       <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
         <label style={{ 'font-size': '12px', color: theme.fgSubtle, 'white-space': 'nowrap' }}>
-          Branch name
+          Branch prefix or pattern
         </label>
         <input
           class="input-field"

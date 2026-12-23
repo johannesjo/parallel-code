@@ -2,7 +2,7 @@ import { For, Show, createSignal, createEffect, onMount, onCleanup, untrack, on 
 import type { JSX } from 'solid-js';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
-import { getStatusColor } from '../lib/status-colors';
+import { diffTextColor, getStatusColor } from '../lib/status-colors';
 import { openFileInEditor } from '../lib/shell';
 import { highlightLines, detectLang } from '../lib/shiki-highlighter';
 import { highlightSearchInHtml } from '../lib/diff-search-highlight';
@@ -68,8 +68,8 @@ const INDICATOR: Record<DiffLine['type'], string> = {
 };
 
 function indicatorColor(type: DiffLine['type']): string {
-  if (type === 'add') return theme.success;
-  if (type === 'remove') return theme.error;
+  if (type === 'add') return diffTextColor(theme.success);
+  if (type === 'remove') return diffTextColor(theme.error);
   return theme.fgSubtle;
 }
 
@@ -173,7 +173,7 @@ function DiffLineView(props: {
       <span
         style={{
           'text-align': 'right',
-          color: theme.fgSubtle,
+          color: diffTextColor(theme.fgSubtle),
           'font-size': sf(12),
           'user-select': 'none',
           padding: '0 4px',
@@ -186,7 +186,7 @@ function DiffLineView(props: {
       <span
         style={{
           'text-align': 'right',
-          color: theme.fgSubtle,
+          color: diffTextColor(theme.fgSubtle),
           'font-size': sf(12),
           'user-select': 'none',
           padding: '0 4px',
@@ -313,6 +313,14 @@ async function loadContextLines(args: {
   return gapLines;
 }
 
+/** Focuses a line until the focus moves on; lines are no tab stops of their own. */
+function focusLine(line: HTMLElement | null | undefined) {
+  if (!line) return;
+  line.tabIndex = -1;
+  line.addEventListener('blur', () => line.removeAttribute('tabindex'), { once: true });
+  line.focus({ preventScroll: true });
+}
+
 function ContextGapView(props: {
   allowContextExpansion?: boolean;
   contextNote?: string;
@@ -334,6 +342,7 @@ function ContextGapView(props: {
     untrack(() => getContextGapLineCount(props.range)),
   );
   let cachedGapLines: DiffLine[] | null = null;
+  let button: HTMLButtonElement | undefined;
 
   createEffect(() => {
     if (!expanded()) {
@@ -342,9 +351,12 @@ function ContextGapView(props: {
   });
 
   function showLines(gapLines: DiffLine[]) {
+    // The lines take the place of a focused button, so the focus moves on to the first one.
+    const section = document.activeElement === button ? button?.parentElement : null;
     setLines(gapLines);
     setHiddenCount(gapLines.length);
     setExpanded(true);
+    focusLine(section?.querySelector<HTMLElement>(`[data-new-line="${gapLines[0]?.newLine}"]`));
 
     const code = gapLines.map((l) => l.content).join('\n');
     highlightLines(code, props.lang)
@@ -408,36 +420,53 @@ function ContextGapView(props: {
     }
   });
 
+  const gapStyle = () => ({
+    padding: '2px 0',
+    'text-align': 'center' as const,
+    color: theme.fgSubtle,
+    'font-size': sf(12),
+    'font-family': "'JetBrains Mono', monospace",
+    background: theme.bgElevated,
+    'border-style': 'none',
+    'border-top': props.borderTop ? `1px solid ${theme.borderSubtle}` : 'none',
+    'border-bottom': props.borderBottom ? `1px solid ${theme.borderSubtle}` : 'none',
+    'user-select': 'none' as const,
+  });
+
   return (
     <Show when={hiddenCount() !== 0}>
       <Show
         when={expanded()}
         fallback={
-          <div
-            onClick={expand}
-            style={{
-              padding: '2px 0',
-              'text-align': 'center',
-              color: theme.fgSubtle,
-              'font-size': sf(12),
-              'font-family': "'JetBrains Mono', monospace",
-              background: theme.bgElevated,
-              'border-top': props.borderTop ? `1px solid ${theme.borderSubtle}` : undefined,
-              'border-bottom': props.borderBottom ? `1px solid ${theme.borderSubtle}` : undefined,
-              'user-select': 'none',
-              cursor: props.allowContextExpansion === false ? 'default' : 'pointer',
-            }}
+          <Show
+            when={props.allowContextExpansion !== false}
+            fallback={
+              <div style={gapStyle()}>
+                {hiddenCount() !== null ? `${hiddenCount()} lines` : 'Additional context'}{' '}
+                {props.contextNote ?? 'not captured'}
+              </div>
+            }
           >
-            {props.allowContextExpansion === false
-              ? hiddenCount() !== null
-                ? `${hiddenCount()} lines ${props.contextNote ?? 'not captured'}`
-                : `Additional context ${props.contextNote ?? 'not captured'}`
-              : loading()
+            <button
+              ref={button}
+              type="button"
+              class="diff-gap"
+              onClick={expand}
+              style={{
+                ...gapStyle(),
+                display: 'block',
+                width: '100%',
+                'line-height': 'inherit',
+                cursor: 'pointer',
+              }}
+            >
+              {loading()
                 ? 'Loading…'
                 : hiddenCount() !== null
-                  ? `${hiddenCount()} lines hidden`
-                  : '\u00B7\u00B7\u00B7'}
-          </div>
+                  ? `Show ${hiddenCount()} hidden lines`
+                  : 'Show hidden lines'}
+            </button>
+          </Show>
         }
       >
         <For each={lines()}>
@@ -504,7 +533,7 @@ function FileSection(props: {
         'border-radius': 'var(--radius-md)',
         overflow: 'hidden',
         background: theme.bgElevated,
-        opacity: props.dimmed ? '0.25' : '0.9',
+        opacity: props.dimmed ? '0.25' : '1',
         // Dims at once; only the return to full strength fades.
         transition: props.dimmed ? 'none' : 'opacity var(--motion-enter) var(--ease-out)',
       }}
@@ -549,18 +578,12 @@ function FileSection(props: {
           ▾
         </button>
 
-        {/* Status badge */}
+        {/* Status */}
         <span
           style={{
             'font-size': sf(12),
             'font-weight': '600',
-            padding: '2px 8px',
-            'border-radius': 'var(--radius-xs)',
-            color: getStatusColor(props.file.status),
-            background:
-              props.file.status === 'M'
-                ? 'color-mix(in srgb, var(--fg) 6%, transparent)'
-                : `color-mix(in srgb, ${getStatusColor(props.file.status)} 15%, transparent)`,
+            color: diffTextColor(getStatusColor(props.file.status)),
           }}
         >
           {STATUS_LABELS[props.file.status] ?? props.file.status}
@@ -601,7 +624,7 @@ function FileSection(props: {
         <span
           style={{
             'font-size': sf(12),
-            color: theme.success,
+            color: diffTextColor(theme.success),
             'font-family': "'JetBrains Mono', monospace",
           }}
         >
@@ -610,7 +633,7 @@ function FileSection(props: {
         <span
           style={{
             'font-size': sf(12),
-            color: theme.error,
+            color: diffTextColor(theme.error),
             'font-family': "'JetBrains Mono', monospace",
           }}
         >
@@ -663,13 +686,7 @@ function FileSection(props: {
         </Show>
 
         <Show when={!props.file.binary}>
-          <div
-            class="diff-file-body"
-            style={{
-              'padding-bottom': '8px',
-              background: 'color-mix(in srgb, var(--fg) 6%, transparent)',
-            }}
-          >
+          <div class="diff-file-body" style={{ 'padding-bottom': '8px' }}>
             <Show when={props.file.hunks.length > 0 && props.file.status === 'M'}>
               <ContextGapView
                 allowContextExpansion={props.allowContextExpansion}

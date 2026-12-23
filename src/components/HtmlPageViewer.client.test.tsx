@@ -30,6 +30,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   closeHtmlPage();
+  setStore({ tasks: {}, activeTaskId: null });
   dispose?.();
   document.body.innerHTML = '';
   vi.clearAllMocks();
@@ -73,6 +74,12 @@ it('closes on Escape from inside the page, and ignores what other windows post',
   post(shown.contentWindow, { pcPage: 'close' });
   expect(viewedHtmlPage()).toBeNull();
   expect(frame()).toBeNull();
+});
+
+it('leaves the title bar in reach', async () => {
+  viewHtmlPage('/work/app/recap.html');
+  const overlay = (await shownFrame()).closest<HTMLElement>('.dialog-overlay');
+  expect(overlay?.style.top).toBe('var(--full-window-top, 0px)');
 });
 
 it('says when the page tried to load from the internet, without moving the header', async () => {
@@ -120,11 +127,7 @@ it('opens the page as a document, with document workspaces on', async () => {
 });
 
 it('says why a page could not be shown', async () => {
-  mocks.invoke.mockRejectedValue(
-    new Error(
-      "Error invoking remote method 'open_html_page': Error: Only HTML files can be viewed",
-    ),
-  );
+  mocks.invoke.mockRejectedValue(new Error('Only HTML files can be viewed'));
   viewHtmlPage('/work/app/recap.html');
   await vi.waitFor(() =>
     expect(document.querySelector('[role="alert"]')?.textContent).toBe(
@@ -132,4 +135,26 @@ it('says why a page could not be shown', async () => {
     ),
   );
   expect(frame()).toBeNull();
+});
+
+it('waits, unseen, while another task is active, and closes with its own', async () => {
+  setStore({ tasks: { a: { id: 'a' }, b: { id: 'b' } }, activeTaskId: 'a' } as never);
+  viewHtmlPage('/work/app/recap.html', 'a');
+  const overlay = (await shownFrame()).closest<HTMLElement>('.dialog-overlay');
+  setStore('activeTaskId', 'b');
+  expect(viewedHtmlPage()).toBe('/work/app/recap.html');
+  expect(overlay?.hidden).toBe(true);
+  setStore('activeTaskId', 'a');
+  expect(overlay?.hidden).toBe(false);
+
+  setStore('activeTaskId', 'b');
+  setStore('tasks', { a: undefined } as never);
+  expect(viewedHtmlPage()).toBeNull();
+});
+
+it('shows a page opened from a card, whichever task is active', async () => {
+  setStore({ tasks: { a: { id: 'a' }, b: { id: 'b' } }, activeTaskId: 'b' } as never);
+  viewHtmlPage('/work/app/recap.html', 'a');
+  const overlay = (await shownFrame()).closest<HTMLElement>('.dialog-overlay');
+  expect(overlay?.hidden).toBe(false);
 });

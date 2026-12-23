@@ -94,7 +94,7 @@ const MAX_TOTAL_MESSAGES = 2000;
 const MAX_TOTAL_REQUESTS = 20000;
 const ID = /^[a-zA-Z0-9_-]{1,128}$/;
 const CROSS_PROJECT_REFUSALS: Record<Exclude<CrossProjectReadAccess, 'allowed'>, string> = {
-  off: 'Reading tasks in other projects is off. Only the user can turn on "Allow agents to read tasks in other projects" in Settings > Agents.',
+  off: 'Reading tasks in other projects is off. Only the user can turn on "Allow agents to read tasks in other projects" in Settings > Orchestration.',
   pending:
     'The user has not yet allowed this session to read project "{project}"; Parallel Code is asking now. Continue with other work and retry later; do not wait or retry in a loop.',
   denied:
@@ -302,7 +302,7 @@ export class DelegationService {
    */
   private readonly openIndependent = new Map<string, string | undefined>();
   // Independent tasks are neither supervised nor counted against the child limit, so a
-  // looping agent could otherwise start worktrees without end. Set in Settings > Agents.
+  // looping agent could otherwise start worktrees without end. Set in Settings > Orchestration.
   // The renderer keeps Project chat to it, whose further tasks wait in line there.
   private maxIndependentPerCreator = DEFAULT_INDEPENDENT_TASKS_PER_CREATOR;
   /** launchId → its request key and recheck, live while the renderer builds the worktree. */
@@ -382,7 +382,7 @@ export class DelegationService {
   private assertOrchestrationEnabled(epoch = this.orchestrationEpoch): void {
     if (!this.orchestrationEnabled || epoch !== this.orchestrationEpoch)
       throw new DelegationError(
-        'Agent orchestration is disabled or this operation was canceled in Settings > Agents.',
+        'Agent orchestration is disabled or this operation was canceled in Settings > Orchestration.',
         403,
       );
   }
@@ -612,7 +612,7 @@ export class DelegationService {
       this.requireCaller(caller);
       if (caller.taskId !== taskId || !caller.capabilities.canCreate)
         throw new DelegationError(
-          'This session lacks task-creation tools. Enable orchestration in Settings > Agents, then restart and resume the session.',
+          'This session lacks task-creation tools. Enable orchestration in Settings > Orchestration, then restart and resume the session.',
           403,
         );
     }
@@ -828,7 +828,7 @@ export class DelegationService {
     const open = this.openCreatedBy(creatorTaskId);
     if (!isProjectChat && open >= this.maxIndependentPerCreator)
       throw new DelegationError(
-        `Independent task limit reached: ${open} independent tasks created by this task are still open, and each task may keep ${this.maxIndependentPerCreator} open. Close or merge one of them in the sidebar, or raise the limit in Settings > Agents`,
+        `Independent task limit reached: ${open} independent tasks created by this task are still open, and each task may keep ${this.maxIndependentPerCreator} open. Close or merge one of them in the sidebar, or raise the limit in Settings > Orchestration`,
       );
     // Building the worktree can take a while; a pause or disable meanwhile must still
     // stop the agent from starting, as the child path's launch guard does.

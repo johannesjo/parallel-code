@@ -48,7 +48,8 @@ vi.mock('../lib/viewTransition', () => ({
   withoutViewTransition: (update: () => void) => update(),
 }));
 
-vi.mock('solid-js', () => ({
+vi.mock('solid-js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('solid-js')>()),
   batch: (fn: () => void) => fn(),
 }));
 

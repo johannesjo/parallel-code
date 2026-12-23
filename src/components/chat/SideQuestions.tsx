@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createSignal, on, useContext } from 'solid-js';
 import type { ChatCommand, SideExchange } from '../../../electron/shared/agent-chat-types';
+import { errMessage } from '../../lib/log';
 import { ChatFilesContext, renderChatMarkdown } from './chat-markdown';
 
 /** Asks the agent a question beside the conversation, with the earlier answers. */
@@ -47,11 +48,7 @@ export function createSideQuestions(agent: () => AskSideQuestion | undefined) {
     try {
       settle(id, { response: await askAgent(question, history) });
     } catch (error) {
-      // Electron wraps every IPC rejection; the reason after the prefix is what users need.
-      const reason = error instanceof Error ? error.message : String(error);
-      settle(id, {
-        error: reason.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''),
-      });
+      settle(id, { error: errMessage(error) });
     }
   }
 

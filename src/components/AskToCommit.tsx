@@ -1,4 +1,4 @@
-import { Show, createSignal } from 'solid-js';
+import { Show, createSignal, type JSX } from 'solid-js';
 import { errMessage } from '../lib/log';
 import { theme } from '../lib/theme';
 import { store } from '../store/core';
@@ -15,8 +15,9 @@ export const COMMIT_PROMPT =
 /**
  * The way on when a task's work is not committed: agents such as Claude Code
  * commit only when asked. Closes the dialog, so the user sees the agent do it.
+ * `children` are the other ways on, beside it.
  */
-export function AskToCommit(props: { task: Task; onDone: () => void }) {
+export function AskToCommit(props: { task: Task; onDone: () => void; children?: JSX.Element }) {
   const [sending, setSending] = createSignal(false);
   const agentName = () => {
     const id = props.task.agentIds[0];
@@ -34,15 +35,23 @@ export function AskToCommit(props: { task: Task; onDone: () => void }) {
     try {
       await sendPrompt(taskId, agentId, COMMIT_PROMPT, { appPrompt: true, stopOnQuestion: true });
     } catch (err) {
-      showNotification(`Could not ask ${name} to commit: ${errMessage(err)}`);
+      showNotification(`Could not ask ${name} to commit: ${errMessage(err)}`, { tone: 'error' });
     } finally {
       setSending(false);
     }
   };
 
   return (
-    <Show when={props.task.agentIds[0]}>
-      <div style={{ display: 'flex', 'align-items': 'center', gap: '10px', 'margin-top': '8px' }}>
+    <div
+      style={{
+        display: 'flex',
+        'flex-wrap': 'wrap',
+        'align-items': 'center',
+        gap: '8px',
+        'margin-top': '8px',
+      }}
+    >
+      <Show when={props.task.agentIds[0]}>
         <button
           class="btn-with-icon"
           type="button"
@@ -54,10 +63,23 @@ export function AskToCommit(props: { task: Task; onDone: () => void }) {
           <SparkleIcon size={12} />
           Ask {agentName()} to commit
         </button>
-        <span role="status" style={{ color: theme.fgMuted }}>
+      </Show>
+      {props.children}
+      <Show when={props.task.agentIds[0]}>
+        {/* Two lines are no taller than the buttons, so a blocker that comes or goes moves nothing. */}
+        <span
+          role="status"
+          style={{
+            flex: '1',
+            'min-width': '100px',
+            color: theme.fgMuted,
+            'font-size': '12px',
+            'line-height': '13px',
+          }}
+        >
           {blocker() ? `${blocker()}.` : ''}
         </span>
-      </div>
-    </Show>
+      </Show>
+    </div>
   );
 }

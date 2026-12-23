@@ -6,6 +6,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { askCodeEnvFile } from '../../electron/shared/ask-code-models';
 import { store } from '../store/store';
 import { effortToSend } from '../lib/ask-code-model';
+import { useDialogHold } from '../lib/dialog-stack';
 import { projectIdForPath, taskIdForPath } from '../store/project-path';
 import { warn as logWarn, errMessage } from '../lib/log';
 import { CloseIcon } from './icons';
@@ -33,6 +34,8 @@ export function AskCodeCard(props: AskCodeCardProps) {
   const [response, setResponse] = createSignal('');
   const [error, setError] = createSignal('');
   const [loading, setLoading] = createSignal(true);
+  // The question is lost with the viewer, and its answer took a while.
+  useDialogHold(() => true);
 
   const channel = new Channel<AskCodeMessage>();
 

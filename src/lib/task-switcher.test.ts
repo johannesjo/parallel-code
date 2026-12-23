@@ -35,6 +35,27 @@ describe('filterSwitcherItems', () => {
     expect(ids(filterSwitcherItems(list, 'fix'))).toEqual(['prefix', 'word', 'word2', 'inside']);
   });
 
+  it('ranks words typed in full first, then a name after its category as one at its start', () => {
+    const list = [
+      { id: 'chat', name: 'Show Project chat', detail: '', keywords: 'plan' },
+      { id: 'page', name: 'Project page', detail: '' },
+      { id: 'plan', name: 'Project: Plan', detail: '' },
+      { id: 'request', name: 'Create pull request', detail: '', keywords: 'pr github' },
+    ];
+    expect(ids(filterSwitcherItems(list, 'pr'))).toEqual(['request', 'page', 'plan', 'chat']);
+    expect(ids(filterSwitcherItems(list, 'plan'))).toEqual(['plan', 'chat']);
+    expect(ids(filterSwitcherItems(list, 'pla'))).toEqual(['plan', 'chat']);
+  });
+
+  it('puts a name typed to its end before a longer one that comes earlier', () => {
+    const recentFirst = [
+      { id: 'light', name: 'Theme: Obsidian Light', detail: '' },
+      { id: 'dark', name: 'Theme: Obsidian', detail: '' },
+    ];
+    expect(ids(filterSwitcherItems(recentFirst, 'obsidian'))).toEqual(['dark', 'light']);
+    expect(ids(filterSwitcherItems(recentFirst, 'obsid'))).toEqual(['light', 'dark']);
+  });
+
   it('searches hidden keywords, and the detail only when asked to', () => {
     const actions = [
       { id: 'finish', name: 'Finish task', detail: 'Dark mode', keywords: 'merge push' },

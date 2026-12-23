@@ -10,9 +10,10 @@ import type { Notify } from './notify.js';
 import { KANBAN_FILE } from './kanban.js';
 import { duplicatesCards, mergeAppBoardEdits } from './kanban-board-merge.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
+import { filesWithOnlyPreamble, withoutPreamble } from '../mcp/preamble.js';
 import { debug as logDebug } from '../log.js';
 import { keepsCommitTimes, taskCommitTimeEnv } from './commit-times.js';
-import { exec, MAX_BUFFER, spawnGit } from './git-exec.js';
+import { exec, failedOutput, MAX_BUFFER, spawnGit } from './git-exec.js';
 import { mergeTrees } from './git-merge-tree.js';
 import { fileList } from '../shared/file-list.js';
 import {
@@ -613,7 +614,11 @@ async function checkBaseStatus(worktreePath: string, baseBranch?: string): Promi
   }
 
   const uncommitted = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch)
-    .then((changes) => changes.overlap)
+    .then(async ({ overlap }) => {
+      // Out of the way for the update; see `syncWithBaseUnlocked`.
+      const rules = await filesWithOnlyPreamble(worktreePath);
+      return overlap.filter((file) => !rules.has(file));
+    })
     .catch(() => []);
   return {
     main_ahead_count: mainAheadCount,
@@ -811,13 +816,18 @@ export async function mergeTask(
         }
         const msg = message ?? 'Squash merge';
         try {
-          await exec('git', ['commit', `--message=${msg}`], { cwd: mergeRoot, env: commitEnv });
+          await exec('git', ['commit', `--message=${msg}`], {
+            cwd: mergeRoot,
+            env: commitEnv,
+            // A hook can print a lot without failing.
+            maxBuffer: MAX_BUFFER,
+          });
         } catch (e) {
           await exec('git', ['reset', '--hard', 'HEAD'], { cwd: mergeRoot }).catch((recoverErr) =>
             console.warn('git reset --hard failed during commit recovery:', recoverErr),
           );
           await restoreBranch();
-          throw new Error(`Commit failed: ${gitErrorText(e)}`);
+          throw new Error(`Commit failed: ${failedOutput(e) || gitErrorText(e)}`);
         }
       } else {
         // A base that moved on since the task branched would get a merge commit;
@@ -1048,6 +1058,17 @@ async function hasMergeCommits(worktreePath: string, mainBranch: string): Promis
  * Returns an aborted operation's failure, so each caller can word it.
  */
 async function syncWithBaseUnlocked(
+  worktreePath: string,
+  mainBranch: string,
+  operation: 'rebase' | 'merge',
+): Promise<{ conflicts: string[]; error: unknown } | null> {
+  // Its own would fail on it, and the abort after that would end the one the agent has open.
+  if (await operationInProgress(worktreePath))
+    throw new Error('Finish or abort the Git operation in progress in the worktree first.');
+  return withoutPreamble(worktreePath, () => bringBaseIn(worktreePath, mainBranch, operation));
+}
+
+async function bringBaseIn(
   worktreePath: string,
   mainBranch: string,
   operation: 'rebase' | 'merge',

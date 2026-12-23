@@ -215,14 +215,18 @@ it('shows the task beside the page when the agent’s screen cannot be read', as
   expect(vizAnswer()).toBeNull();
 });
 
-it('answers a chat agent’s request card as its chat would', async () => {
+function waitInChat(request = REQUEST) {
   chat.agentIds = ['a-agent'];
   setStore('agents', 'a-agent', {
     id: 'a-agent',
     taskId: 'a',
     def: { id: 'claude-code', name: 'Claude Code', command: 'claude' },
-    chatState: { status: 'running', items: [], requests: [REQUEST] },
+    chatState: { status: 'running', items: [], requests: [request] },
   } as never);
+}
+
+it('answers a chat agent’s request card as its chat would', async () => {
+  waitInChat();
   openVizAnswer('a');
   now += 600;
   await vi.waitFor(() => expect(choice('Allow once')).toBeDefined());
@@ -237,6 +241,45 @@ it('answers a chat agent’s request card as its chat would', async () => {
       answers: {},
     }),
   );
+});
+
+it('takes text typed on a choice as what to do instead, so its Enter does not approve', async () => {
+  waitInChat();
+  openVizAnswer('a');
+  await vi.waitFor(() => expect(choice('Allow once')).toBeDefined());
+  choice('Allow once')?.focus();
+  document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true }));
+  expect(document.activeElement?.className).toBe('chat-request-instead');
+});
+
+it('takes text typed on a choice as the answer to that question, and none on Submit', async () => {
+  const ask = (id: string, options: string[]) => ({
+    id,
+    question: `${id}?`,
+    isSecret: false,
+    options: options.map((label) => ({ label, description: '' })),
+  });
+  waitInChat({
+    ...REQUEST,
+    kind: 'question',
+    questions: [ask('Where', ['IndexedDB', 'Memory']), ask('How long', ['One day', 'One week'])],
+  });
+  openVizAnswer('a');
+  now += 600;
+  await vi.waitFor(() => expect(choice('One week')).toBeDefined());
+  const type = () =>
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'O', bubbles: true }),
+    );
+  choice('One day')?.focus();
+  type();
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('How long?');
+  // Submit belongs to no question, so text there must not replace an answer.
+  choice('IndexedDB')?.click();
+  choice('One week')?.click();
+  choice('Submit answers')?.focus();
+  type();
+  expect(document.activeElement).toBe(choice('Submit answers'));
 });
 
 it('closes once the question is answered elsewhere, and hands the keyboard back', async () => {

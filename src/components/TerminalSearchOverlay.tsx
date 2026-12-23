@@ -81,7 +81,7 @@ export function TerminalSearchOverlay(props: TerminalSearchOverlayProps): JSX.El
         background: 'var(--bg-elevated)',
         border: '1px solid var(--border)',
         'border-radius': 'var(--radius-sm)',
-        'box-shadow': 'var(--shadow-float, 0 2px 8px rgba(0, 0, 0, 0.35))',
+        'box-shadow': 'var(--shadow-menu)',
         'font-family': 'var(--font-ui)',
       }}
     >

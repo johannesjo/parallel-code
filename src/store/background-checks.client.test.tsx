@@ -10,7 +10,7 @@ vi.mock('./verification', () => ({
   runBackgroundVerify: verify.run,
   cancelBackgroundVerify: verify.cancel,
 }));
-vi.mock('./notification', () => ({ showNotification: mockNotify, NOTIFICATION_ERROR_MS: 10_000 }));
+vi.mock('./notification', () => ({ showNotification: mockNotify }));
 
 import { applyAgentHookEvent, clearAgentHookStatus } from './agentHookStatus';
 import { setStore } from './core';

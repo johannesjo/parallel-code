@@ -39,7 +39,8 @@ import type { Task } from './types';
 export { getPrChecks, type PrChecksState } from './pr-checks-state';
 
 /** A PR search on demand: `done` once the task's PR link is current, `failed` when GitHub could not be asked. */
-export type TaskPrSearch = 'done' | 'failed';
+/** `logged-out` is a failure too: gh has no account to ask GitHub with. */
+export type TaskPrSearch = 'done' | 'failed' | 'logged-out';
 let searchTaskPrsNow: ((taskId: string) => Promise<TaskPrSearch>) | undefined;
 
 /**
@@ -271,7 +272,7 @@ export function startPrChecksSubscription(): () => void {
           markPrDetectionUnavailable();
           branchProbeByTaskId.clear();
           // Without gh no PR flow exists; logged out, an open PR may still exist.
-          return result.unavailable === 'missing' ? 'done' : 'failed';
+          return result.unavailable === 'missing' ? 'done' : 'logged-out';
         }
         const task = store.tasks[taskId];
         if (

@@ -29,6 +29,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('names the computer it cannot reach instead of the browser’s own error', async () => {
+  fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+
+  await expect(closeTask('task-1')).rejects.toEqual(new ApiError('Cannot reach your computer', 0));
+});
+
 describe('closeTask', () => {
   it('returns the warnings the desktop lists when it refuses with 409', async () => {
     const warnings = ['2 uncommitted files', '3 commits not merged into main'];

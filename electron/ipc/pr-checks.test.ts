@@ -1617,7 +1617,7 @@ describe('startPrChecksWatcher — graceful degradation', () => {
     'You are not logged into any GitHub hosts.',
     // gh 2.101 with no account at all.
     'To get started with GitHub CLI, please run:  gh auth login',
-  ])('disables session when gh reports not authenticated: %s', async (stderr) => {
+  ])('pauses when gh reports not authenticated: %s', async (stderr) => {
     stubGh((_args, cb) => {
       const e = new Error('auth') as Error & { stderr?: string };
       e.stderr = stderr;
@@ -1634,5 +1634,46 @@ describe('startPrChecksWatcher — graceful degradation', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(__getStateForTests().disabled).toBe(true);
     expect(__getStateForTests().disabledReason).toBe('auth');
+  });
+
+  it('checks again once the user is back from logging in', async () => {
+    const send = vi.fn();
+    const window = fakeWindow(send);
+    initPrChecks(window);
+    let loggedIn = false;
+    const calls = stubGh((_args, cb) => {
+      if (loggedIn) cb(null, JSON.stringify({ state: 'OPEN', headRefOid: 'sha' }), '');
+      else cb(Object.assign(new Error('auth'), { stderr: 'You are not logged into any' }), '', '');
+    });
+    const start = (id: string) =>
+      startPrChecksWatcher({
+        taskId: id,
+        watchId: id,
+        prUrl: `https://github.com/a/b/pull/${id.slice(1)}`,
+        taskName: 'test',
+        babysit: false,
+        branch: null,
+      });
+    start('t1');
+    await flushPromises();
+    const on = window.on as unknown as ReturnType<typeof vi.fn>;
+    const focus = on.mock.calls.find(([event]) => event === 'focus')?.[1] as () => void;
+
+    // Still logged out: one more refusal, and it pauses again.
+    focus();
+    await flushPromises();
+    expect(__getStateForTests().disabledReason).toBe('auth');
+    expect(send).not.toHaveBeenCalled();
+
+    loggedIn = true;
+    calls.length = 0;
+    // A pull request made meanwhile is watched, and so is the one from before.
+    start('t2');
+    await __runTickForTests();
+    await flushPromises();
+    expect(__getStateForTests()).toMatchObject({ disabled: false, taskIds: ['t1', 't2'] });
+    expect(new Set(send.mock.calls.map(([, update]) => update.taskId))).toEqual(
+      new Set(['t1', 't2']),
+    );
   });
 });

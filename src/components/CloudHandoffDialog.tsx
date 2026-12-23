@@ -135,6 +135,8 @@ export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
       title="Continue in cloud"
       titleIcon={<ClaudeIcon size={16} />}
       width="520px"
+      // Closing during the push means the session never starts.
+      closeOnBackdrop={!promptEdited() && !busy()}
       confirmLabel="Start cloud session"
       confirmLoading={busy()}
       confirmDisabled={!prompt().trim() || busy() || !facts()}

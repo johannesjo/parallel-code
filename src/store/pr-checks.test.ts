@@ -884,7 +884,7 @@ describe('searchTaskPrs', () => {
       mockInvoke.mockResolvedValueOnce({ url: null, unavailable: 'missing' });
       await expect(searchTaskPrs('task-1')).resolves.toBe('done');
       mockInvoke.mockResolvedValueOnce({ url: null, unavailable: 'auth' });
-      await expect(searchTaskPrs('task-1')).resolves.toBe('failed');
+      await expect(searchTaskPrs('task-1')).resolves.toBe('logged-out');
       // Logged in since: Finish still asks, though background probing stopped.
       mockInvoke.mockResolvedValueOnce({ url: PR });
       await expect(searchTaskPrs('task-1')).resolves.toBe('done');

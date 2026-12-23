@@ -254,6 +254,7 @@ describe('Babysit and review feedback', () => {
     expect(store.tasks['task-1']?.prBabysit).toBeUndefined();
     expect(showNotification).toHaveBeenLastCalledWith(
       'Babysit stopped on “Task”: reviewers still ask for changes after 3 rounds.',
+      { tone: 'error' },
     );
   });
 

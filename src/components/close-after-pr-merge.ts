@@ -1,12 +1,16 @@
 import { IPC } from '../../electron/ipc/channels';
 import type { WorktreeStatus } from '../ipc/types';
 import { invoke } from '../lib/ipc';
+import { readNestedWork } from '../lib/uncommitted-files';
 import type { Task } from '../store/types';
 import { closeTaskNow } from './CloseTaskDialog';
 
 type MergedTask = Pick<Task, 'id' | 'worktreePath' | 'branchName' | 'baseBranch'>;
 
-/** Whether the task's worktree is the clean checkout of exactly the merged commit. */
+/**
+ * Whether the task's worktree is the clean checkout of exactly the merged commit and no
+ * repository inside it holds work of its own.
+ */
 export async function isMergedClean(
   task: MergedTask,
   mergedHead: string | undefined,
@@ -24,7 +28,8 @@ export async function isMergedClean(
     !!mergedHead &&
     status?.current_branch === task.branchName &&
     status.head_sha === mergedHead &&
-    status.has_uncommitted_changes === false
+    status.has_uncommitted_changes === false &&
+    (await readNestedWork(task.worktreePath)).length === 0
   );
 }
 

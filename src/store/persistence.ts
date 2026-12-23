@@ -129,12 +129,12 @@ import type { AgentDef } from '../ipc/types';
 import { inferDockerSource } from '../lib/docker';
 import { dockerSubTaskFields } from './docker-task';
 import { DEFAULT_TERMINAL_FONT } from '../lib/fonts';
-import { defaultPresetForTone, isLookPreset } from '../lib/look';
+import { DEFAULT_INACTIVE_COLUMN_OPACITY, defaultPresetForTone, isLookPreset } from '../lib/look';
 import { validateCustomTheme, parseThemeCss, themeToCss } from '../lib/custom-theme';
 import type { CustomTheme } from '../lib/custom-theme';
 import { syncTerminalCounter } from './terminals';
 import { restoreVisualizations } from './visualizations';
-import { showNotification, NOTIFICATION_ERROR_MS } from './notification';
+import { showNotification } from './notification';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { canvasTabKey } from '../lib/canvas-tabs';
 import { restoreReviewModel } from '../lib/task-review';
@@ -643,6 +643,7 @@ export async function saveState(): Promise<void> {
     tasks: {},
     activeTaskId: store.activeTaskId,
     sidebarVisible: store.sidebarVisible,
+    sidebarInNarrowWindow: store.sidebarInNarrowWindow,
     panelUserSize: { ...store.panelUserSize },
     panelUserSizeMigratedV2: true,
     globalScale: store.globalScale,
@@ -682,6 +683,8 @@ export async function saveState(): Promise<void> {
     desktopNotificationsEnabled: store.desktopNotificationsEnabled,
     keepCommitTimes: store.keepCommitTimes,
     inactiveColumnOpacity: store.inactiveColumnOpacity,
+    // Restore raises a 60% saved without this, so every save after it says it did.
+    inactiveColumnOpacityRaised: true,
     editorCommand: store.editorCommand || undefined,
     dockerImage: store.dockerImage !== 'parallel-code-agent:latest' ? store.dockerImage : undefined,
     askCodeProvider: store.askCodeProvider !== 'claude' ? store.askCodeProvider : undefined,
@@ -810,9 +813,7 @@ function notifySaveFailure(err: unknown): void {
   const now = Date.now();
   if (now - lastSaveFailureNotifiedAt < SAVE_FAILURE_NOTIFY_INTERVAL_MS) return;
   lastSaveFailureNotifiedAt = now;
-  showNotification(`Couldn't save app state: ${errMessage(err)}`, {
-    durationMs: NOTIFICATION_ERROR_MS,
-  });
+  showNotification(`Couldn't save app state: ${errMessage(err)}`, { tone: 'error' });
 }
 
 /** 20_000 px is ~10× the largest plausible monitor axis and big enough to let
@@ -897,6 +898,7 @@ interface LegacyPersistedState {
   activeTaskId: string | null;
   sidebarVisible: boolean;
   // Fields that may be present in newer state files (validated at runtime)
+  sidebarInNarrowWindow?: unknown;
   panelUserSize?: unknown;
   panelUserSizeMigratedV2?: unknown;
   /** Legacy field name — accepted on load as pins, never written on save. */
@@ -937,6 +939,7 @@ interface LegacyPersistedState {
   desktopNotificationsEnabled?: unknown;
   keepCommitTimes?: unknown;
   inactiveColumnOpacity?: unknown;
+  inactiveColumnOpacityRaised?: unknown;
   editorCommand?: unknown;
   dockerImage?: unknown;
   askCodeProvider?: unknown;
@@ -1150,9 +1153,12 @@ export async function loadState(): Promise<void> {
       enabled: raw.mcpOrchestrationEnabled !== false,
     });
   } catch (error) {
-    showNotification(`Could not restore MCP settings. Restart the app to retry: ${String(error)}`, {
-      durationMs: NOTIFICATION_ERROR_MS,
-    });
+    showNotification(
+      `Could not restore MCP settings. Restart the app to retry: ${errMessage(error)}`,
+      {
+        tone: 'error',
+      },
+    );
     throw error;
   }
   // Off in the main process until acknowledged, so a failure only keeps cross-project reads off.
@@ -1226,7 +1232,7 @@ export async function loadState(): Promise<void> {
         ),
       });
     } catch (error) {
-      authorityErrors.set(task.id, String(error));
+      authorityErrors.set(task.id, errMessage(error));
     }
   }
 
@@ -1246,6 +1252,7 @@ export async function loadState(): Promise<void> {
       s.taskOrder = raw.taskOrder;
       s.activeTaskId = raw.activeTaskId;
       s.sidebarVisible = raw.sidebarVisible;
+      s.sidebarInNarrowWindow = raw.sidebarInNarrowWindow === true;
       s.panelUserSize = resolveIncomingPanelUserSize(
         raw.panelUserSize,
         raw.panelSizes,
@@ -1357,7 +1364,11 @@ export async function loadState(): Promise<void> {
         rawOpacity >= 0.1 &&
         rawOpacity <= 1.0
           ? Math.round(rawOpacity * 100) / 100
-          : 0.6;
+          : DEFAULT_INACTIVE_COLUMN_OPACITY;
+      // 60% used to be the default and left text too faint to read. It is raised once, as a
+      // saved one was seldom chosen; whoever picks it again keeps it.
+      if (s.inactiveColumnOpacity === 0.6 && raw.inactiveColumnOpacityRaised !== true)
+        s.inactiveColumnOpacity = DEFAULT_INACTIVE_COLUMN_OPACITY;
 
       const rawEditorCommand = raw.editorCommand;
       s.editorCommand = typeof rawEditorCommand === 'string' ? rawEditorCommand.trim() : '';
@@ -1907,11 +1918,14 @@ export async function loadState(): Promise<void> {
   if (detachedRestores.length > 0) {
     showNotification(
       `Restored ${detachedRestores.join(', ')} as independent tasks because their parent is missing. Work is preserved; child launches are paused.`,
+      { tone: 'error' },
     );
   }
   for (const [taskId, error] of authorityErrors) {
     if (store.tasks[taskId])
-      showNotification(`Delegation unavailable for ${store.tasks[taskId].name}: ${error}`);
+      showNotification(`Delegation unavailable for ${store.tasks[taskId].name}: ${error}`, {
+        tone: 'error',
+      });
   }
 
   // Restored agents are considered running; reflect that immediately in task status dots.
@@ -1954,7 +1968,7 @@ export async function loadState(): Promise<void> {
     logWarn('persistence', 'Kept unreadable mind maps aside', { tasks: unreadableMindMaps });
     showNotification(
       `The saved mind map of ${unreadableMindMaps.join(', ')} could not be read; it is kept on disk but cannot be shown.`,
-      { durationMs: NOTIFICATION_ERROR_MS },
+      { tone: 'error' },
     );
   }
   stateLoaded = true;

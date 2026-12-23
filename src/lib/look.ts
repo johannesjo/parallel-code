@@ -167,6 +167,10 @@ export function isLightPreset(id: string | undefined): boolean {
 
 const LOOK_PRESET_IDS = new Set<string>(LOOK_PRESETS.map((p) => p.id));
 
+/** How strongly columns without focus are drawn until the user picks a value in
+ *  Settings, Appearance. */
+export const DEFAULT_INACTIVE_COLUMN_OPACITY = 0.9;
+
 export function isLookPreset(value: unknown): value is LookPreset {
   return typeof value === 'string' && LOOK_PRESET_IDS.has(value);
 }

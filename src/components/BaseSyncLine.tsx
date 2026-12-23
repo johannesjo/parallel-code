@@ -39,7 +39,7 @@ export function BaseSyncLine(props: {
   const overlapping = () => props.state.mergeStatus()?.overlapping_files;
   // The check failed, so the absence of conflicts proves nothing; the reason is on hover.
   const conflictsUnknown = () => props.state.mergeStatus()?.conflicts_unknown;
-  const busy = () => props.state.syncing() !== null;
+  const busy = () => props.state.worktreeBusy();
   const run = () => {
     const r = route();
     if (r === 'agent') props.onAskAgent();
