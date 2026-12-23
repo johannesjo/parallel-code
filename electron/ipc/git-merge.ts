@@ -24,9 +24,12 @@ import {
 import { hasChangesOf, mergeTrees, resolveCommit } from './git-merge-tree.js';
 import { gitOperation } from './git-operations.js';
 import {
+  changedFiles,
   fullRef,
   gitDirFiles,
   gitNames,
+  hiddenEdits,
+  intentToAdd,
   leftAutostash,
   lostByStash,
   PLAIN_CONFLICTS,
@@ -134,7 +137,7 @@ async function uncommittedOverlap(
   const { stdout: porcelain } = await exec(
     'git',
     ['--no-optional-locks', 'status', '--porcelain', '-uall'],
-    { cwd },
+    { cwd, maxBuffer: Infinity },
   );
   const board = porcelain.split('\n').some(isUnstagedKanbanLine);
   const files = statusPaths(blockingStatusLines(porcelain, !board || (await boardIsFile(cwd))));
@@ -147,8 +150,15 @@ async function uncommittedOverlap(
   return { files, overlap: files.filter((file) => changed.has(file)), porcelain };
 }
 
-/** Refuses to set changes aside where git would delete some of them instead. */
+/** Refuses to set changes aside where git cannot, or would delete some of them instead. */
 async function requireStashable(cwd: string): Promise<void> {
+  const named = await intentToAdd(cwd);
+  if (named.length > 0)
+    throw new Error(
+      `Stage or unstage ${fileList(named)} in ${cwd} first: the index has no more than ` +
+        `${named.length === 1 ? 'its name' : 'their names'} (git add --intent-to-add), and Git ` +
+        'cannot set your changes aside like that.',
+    );
   const lost = await lostByStash(cwd);
   if (lost.length === 0) return;
   const [their, them] = lost.length === 1 ? ['its', 'it'] : ['their', 'them'];
@@ -156,6 +166,12 @@ async function requireStashable(cwd: string): Promise<void> {
     `Commit or move ${fileList(lost)} in ${cwd} first: the last commit has something else in ` +
       `${their} place, and Git would delete ${them} when it sets your changes aside.`,
   );
+}
+
+/** Whether git finds one of `files` to stash. It takes no new file and no submodule. */
+async function isStashed(cwd: string, files: readonly string[]): Promise<boolean> {
+  const tracked = await changedFiles(cwd, { args: ['--untracked-files=no'] });
+  return tracked.some(({ file, submodule }) => !submodule && files.includes(file));
 }
 
 /**
@@ -526,7 +542,16 @@ async function requireMergeable(
       `Commit or discard the changes in ${root} first: Parallel Code doesn't stash ` +
         "a Docker task's changes, as stashing could run code its agent planted.",
     );
-  if (local.files.length) await requireStashable(root);
+  if (local.files.length) {
+    await requireStashable(root);
+    const hidden = await hiddenEdits(root);
+    if (hidden.length && (await isStashed(root, local.files)))
+      throw new Error(
+        `Commit your other changes in ${root} first. When Git sets them aside, it erases your ` +
+          `edits to ${fileList(hidden)}, which it was told to take as unchanged ` +
+          '(git update-index --assume-unchanged).',
+      );
+  }
   return local;
 }
 
@@ -771,15 +796,16 @@ async function landCommits(landing: Landing): Promise<Landed> {
   // and so does a task with merge commits: a rebase drops them, and with
   // them any fix or conflict resolution made inside one. So does a Docker
   // task with uncommitted changes, which its rebase could not stash, and any
-  // task with what git never stashes: conflicts that are not resolved yet, and
-  // new files that it would delete.
+  // task with what git never stashes: conflicts that are not resolved yet, new
+  // files that only have a name in the index, and those that it would delete.
   let rebased =
     fs.existsSync(taskWorktree) &&
     !(await hasMergeCommits(taskWorktree, base)) &&
     !(await hasUnresolvedConflicts(taskWorktree)) &&
     !(sandboxedWorktreeOf(taskWorktree)
       ? await hasTrackedChanges(taskWorktree)
-      : (await lostByStash(taskWorktree)).length > 0);
+      : (await intentToAdd(taskWorktree)).length > 0 ||
+        (await lostByStash(taskWorktree)).length > 0);
   if (rebased) {
     const failed = await bringInBase(merge, taskWorktree, 'rebase', step, notes);
     // Replaying commit by commit can conflict where the branches agree
@@ -918,7 +944,7 @@ async function hasTrackedChanges(cwd: string): Promise<boolean> {
   const { stdout } = await exec(
     'git',
     ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=no'],
-    { cwd },
+    { cwd, maxBuffer: Infinity },
   );
   return stdout.trim() !== '';
 }

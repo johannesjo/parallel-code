@@ -18,13 +18,16 @@ const PATHS_PER_CALL = 100;
  */
 export const PLAIN_CONFLICTS: readonly string[] = ['-c', 'rerere.enabled=false'];
 
+/** Lists of files have no limit: a folder of any size can be one that nobody has ignored. */
+const maxBuffer = Infinity;
+
 /** Without the repository's hooks: one of them may be why there is something to undo. */
 const quietGit = (cwd: string, args: readonly string[], env?: NodeJS.ProcessEnv) =>
-  runGit([...NO_HOOKS, ...PLAIN_CONFLICTS, ...args], { cwd, env });
+  runGit([...NO_HOOKS, ...PLAIN_CONFLICTS, ...args], { cwd, env, maxBuffer });
 
 /** The NUL-separated names a git command prints. */
 export async function gitNames(cwd: string, args: string[]): Promise<string[]> {
-  const { stdout } = await exec('git', args, { cwd, maxBuffer: MAX_BUFFER });
+  const { stdout } = await exec('git', args, { cwd, maxBuffer });
   return stdout.split('\0').filter(Boolean);
 }
 
@@ -273,35 +276,51 @@ export async function restoreLeftBehind(
 
 // --- Stashes ---
 
+/** Whether there is a folder of that name. Undefined when there is nothing, as far as can be seen. */
+function isFolder(file: string): boolean | undefined {
+  try {
+    return fs.lstatSync(file, { throwIfNoEntry: false })?.isDirectory();
+  } catch {
+    // In a folder that may not be entered.
+    return undefined;
+  }
+}
+
+/** Whether a folder has a repository in it or is one, as far as it can be read. */
+async function mayHoldRepository(folder: string): Promise<boolean> {
+  try {
+    const entries = await fs.promises.readdir(folder, { recursive: true, withFileTypes: true });
+    return entries.some((entry) => entry.name === '.git');
+  } catch {
+    return true;
+  }
+}
+
 /**
  * What git would delete as it sets changes aside: where HEAD has a file, a folder with something in
  * it that is not in the index, or where HEAD has a folder, a file like that. Git leaves it out of
  * the stash, ignored or not, and writes again what is committed. Of a repository, it stashes no
- * more than the name of a commit.
+ * more than the name of a commit, or nothing before the first one.
  */
 export async function lostByStash(cwd: string): Promise<string[]> {
   // Git does not write submodules.
   const args = ['--no-renames', '--ignore-submodules=all', '--diff-filter=DT', 'HEAD', '--'];
   const changes = await gitNames(cwd, ['diff', '--name-status', '-z', ...args]);
-  const folders = new Map<string, boolean | undefined>();
-  /** Whether there is a folder of that name. Undefined when there is nothing. */
-  const isFolder = (name: string) => {
-    if (!folders.has(name)) {
-      const found = fs.lstatSync(path.join(cwd, name), { throwIfNoEntry: false });
-      folders.set(name, found?.isDirectory());
-    }
-    return folders.get(name);
+  const known = new Map<string, boolean | undefined>();
+  const isFolderNow = (name: string) => {
+    if (!known.has(name)) known.set(name, isFolder(path.join(cwd, name)));
+    return known.get(name);
   };
   const lost = new Set<string>();
   const inPlace = new Set<string>();
   for (let i = 1; i < changes.length; i += 2) {
     const [state, file] = [changes[i - 1], changes[i]];
-    const parent = parentsOf(file).find((name) => !isFolder(name));
+    const parent = parentsOf(file).find((name) => !isFolderNow(name));
     if (parent !== undefined) {
-      if (isFolder(parent) === false) inPlace.add(parent);
+      if (isFolderNow(parent) === false) inPlace.add(parent);
     } else if (state === 'T') {
       if (isUsedFolder(path.join(cwd, file))) lost.add(file);
-    } else if (isFolder(file)) {
+    } else if (isFolderNow(file)) {
       inPlace.add(file);
     }
   }
@@ -309,9 +328,35 @@ export async function lostByStash(cwd: string): Promise<string[]> {
     const args = ['--literal-pathspecs', 'ls-files', '--others', '-z', '--', ...names];
     const untracked = await gitNames(cwd, args);
     for (const name of names)
-      if (untracked.some((file) => file === name || file.startsWith(`${name}/`))) lost.add(name);
+      if (
+        untracked.some((file) => file === name || file.startsWith(`${name}/`)) ||
+        (isFolderNow(name) && (await mayHoldRepository(path.join(cwd, name))))
+      )
+        lost.add(name);
   });
   return [...lost];
+}
+
+/**
+ * New files of which the index has only the name, after `git add --intent-to-add`. As long as there
+ * is one, git stashes nothing.
+ */
+export async function intentToAdd(cwd: string): Promise<string[]> {
+  const changed = await changedFiles(cwd, { args: ['--untracked-files=no'] });
+  return changed.filter(({ state }) => state === '.A').map(({ file }) => file);
+}
+
+/**
+ * Files with edits that git was told not to look for, with `git update-index --assume-unchanged`.
+ * `git stash push` erases them when there are other changes. A merge, a rebase and their autostash
+ * leave them alone, or refuse.
+ */
+export async function hiddenEdits(cwd: string): Promise<string[]> {
+  const entries = await gitNames(cwd, ['ls-files', '-v', '--stage', '-z']);
+  // Git leaves what is checked out in a submodule alone.
+  const hidden = entries.filter((entry) => /^h (?!160000 )/.test(entry));
+  const files = hidden.map((entry) => entry.slice(entry.indexOf('\t') + 1));
+  return filesUnlike(cwd, ['HEAD'], files);
 }
 
 /** The folders a file is in, from the outside in. */

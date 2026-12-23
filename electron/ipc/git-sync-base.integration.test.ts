@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   writeFileSync,
   appendFileSync,
+  readdirSync,
   readFileSync,
   rmSync,
 } from 'node:fs';
@@ -195,6 +197,53 @@ describe('rebaseTask', () => {
 
     expect(() => git(child, 'merge-base', '--is-ancestor', 'main', 'HEAD')).not.toThrow();
     expectSwapped(child);
+  });
+
+  it('names a new file of which the index has only the name', async () => {
+    const { root, child } = fixture({ file: 'result.txt', content: 'task work\n' });
+    writeFileSync(join(child, 'plan.txt'), 'plan\n');
+    git(child, 'add', '--intent-to-add', 'plan.txt');
+    const before = git(child, 'rev-parse', 'HEAD');
+
+    for (const update of [rebaseTask, mergeBaseIntoTask])
+      await expect(update(child, 'main')).rejects.toThrow(
+        `Stage or unstage plan.txt in ${child} first: the index has no more than its name`,
+      );
+    // It does not keep the task from being merged.
+    await mergeTask(root, 'child', false, null, false, 'main', child);
+
+    expect(git(root, 'rev-parse', 'main^2')).toBe(before);
+    expect(git(child, 'status', '--porcelain')).toBe('A plan.txt');
+    expect(readFileSync(join(child, 'plan.txt'), 'utf8')).toBe('plan\n');
+  });
+
+  // As a container leaves one behind that has made it its own.
+  it('does not mind a folder that it may not look into', async ({ skip }) => {
+    const { root, child } = fixture({ file: 'result.txt', content: 'task work\n' });
+    mkdirSync(join(root, 'data'));
+    commit(root, 'data/.gitkeep', '');
+    await rebaseTask(child, 'main');
+    commit(root, 'later.txt', 'later\n');
+    chmodSync(join(child, 'data'), 0o000);
+    try {
+      let open = true;
+      try {
+        readdirSync(join(child, 'data'));
+      } catch {
+        open = false;
+      }
+      skip(open, 'this user may look into any folder');
+
+      await rebaseTask(child, 'main');
+      commit(root, 'last.txt', 'last\n');
+      await mergeTask(root, 'child', false, null, false, 'main', child);
+      commit(root, 'after.txt', 'after\n');
+      await mergeBaseIntoTask(child, 'main');
+    } finally {
+      chmodSync(join(child, 'data'), 0o755);
+    }
+    expect(existsSync(join(root, 'result.txt'))).toBe(true);
+    expect(git(child, 'status', '--porcelain')).toBe('');
   });
 
   it('says the base is gone rather than blaming merge commits', async () => {

@@ -160,12 +160,24 @@ describe('with something in place of a committed file', () => {
   const merge = (root: string, worktree: string, squash: boolean) =>
     mergeTask(root, 'task/a', squash, 'Squash', false, 'main', worktree, undefined, true);
 
+  /** Has the folder hold nothing but a repository, which is staged. */
+  function stageRepository(root: string): void {
+    const inside = path.join(root, 'notes.txt', 'lib');
+    fs.mkdirSync(inside);
+    initIn(inside);
+    run(root, ['add', '-A', '-f', 'notes.txt']);
+    expect(run(root, ['ls-files', '--others', 'notes.txt'])).toBe('');
+  }
+
   it.each<[string, boolean, (root: string) => void]>([
     ['an ignored file in a folder', false, () => {}],
     ['an ignored file in a folder', true, () => {}],
     ['an ignored file in a folder where the file was renamed', false, stageRename],
     ['a repository', false, (root) => initIn(path.join(root, 'notes.txt'))],
     ['a repository', true, (root) => initIn(path.join(root, 'notes.txt'))],
+    // Git does not list it, and stashes nothing of it.
+    ['a repository without a commit', false, (root) => run(path.join(root, 'notes.txt'), ['init'])],
+    ['a repository in a staged folder', false, stageRepository],
   ])('refuses to delete %s (squash: %s)', async (_, squash, prepare) => {
     const { root, worktree, today } = withFolder();
     prepare(root);
@@ -193,6 +205,91 @@ describe('with something in place of a committed file', () => {
     await merge(root, worktree, false);
     expect(run(root, ['merge-base', '--is-ancestor', 'task/a', 'main'])).toBe('');
   });
+});
+
+describe('with edits that git was told not to look for', () => {
+  /** A checkout like that, as people keep local settings. */
+  function withHiddenEdit(): { root: string; worktree: string } {
+    const { root, worktree } = repo();
+    run(root, ['update-index', '--assume-unchanged', 'notes.txt']);
+    fs.writeFileSync(path.join(root, 'notes.txt'), 'my own settings\n');
+    return { root, worktree };
+  }
+  const merge = (root: string, worktree: string, squash: boolean) =>
+    mergeTask(root, 'task/a', squash, 'Squash', false, 'main', worktree, undefined, true);
+
+  it.each([false, true])('refuses to stash other changes (squash: %s)', async (squash) => {
+    const { root, worktree } = withHiddenEdit();
+    fs.writeFileSync(path.join(root, 'staged.txt'), 'staged\n');
+    run(root, ['add', 'staged.txt']);
+
+    await expect(merge(root, worktree, squash)).rejects.toThrow(
+      `Commit your other changes in ${root} first. When Git sets them aside, it erases your ` +
+        'edits to notes.txt, which it was told to take as unchanged ' +
+        '(git update-index --assume-unchanged).',
+    );
+    expect(read(root, 'notes.txt')).toBe('my own settings\n');
+    expect(read(root, 'staged.txt')).toBe('staged\n');
+    expect(run(root, ['stash', 'list'])).toBe('');
+  });
+
+  it('merges when there is nothing else to stash', async () => {
+    const { root, worktree } = withHiddenEdit();
+    // The app sets the board's edits aside by itself, and new files and submodules stay.
+    fs.writeFileSync(path.join(root, 'KANBAN.md'), '# Board\n');
+    fs.mkdirSync(path.join(root, 'lib'));
+    initIn(path.join(root, 'lib'));
+    run(root, ['add', 'KANBAN.md', 'lib']);
+    run(root, ['commit', '-m', 'board']);
+    initIn(path.join(root, 'lib'));
+    fs.appendFileSync(path.join(root, 'KANBAN.md'), 'a card\n');
+    fs.writeFileSync(path.join(root, 'scratch.txt'), 'untracked\n');
+    const before = run(root, ['status', '--porcelain']);
+    expect(before).toBe(' M KANBAN.md\n M lib\n?? scratch.txt\n');
+
+    await merge(root, worktree, false);
+
+    expect(read(root, 'feature.txt')).toBe('work\n');
+    expect(read(root, 'notes.txt')).toBe('my own settings\n');
+    expect(run(root, ['status', '--porcelain'])).toBe(before);
+  });
+
+  it('does not mind such a file without edits', async () => {
+    const { root, worktree } = withHiddenEdit();
+    fs.writeFileSync(path.join(root, 'notes.txt'), 'notes\n');
+    fs.writeFileSync(path.join(root, 'staged.txt'), 'staged\n');
+    run(root, ['add', 'staged.txt']);
+    await merge(root, worktree, false);
+    expect(read(root, 'feature.txt')).toBe('work\n');
+    expect(run(root, ['status', '--porcelain'])).toBe('A  staged.txt\n');
+  });
+});
+
+it('names new files of which the index has only the name, as git cannot stash then', async () => {
+  const { root, worktree } = repo();
+  fs.writeFileSync(path.join(root, 'plan.txt'), 'plan\n');
+  run(root, ['add', '--intent-to-add', 'plan.txt']);
+  await expect(
+    mergeTask(root, 'task/a', false, null, false, 'main', worktree, undefined, true),
+  ).rejects.toThrow(
+    `Stage or unstage plan.txt in ${root} first: the index has no more than its name ` +
+      '(git add --intent-to-add), and Git cannot set your changes aside like that.',
+  );
+  expect(read(root, 'plan.txt')).toBe('plan\n');
+  expect(run(root, ['status', '--porcelain'])).toBe(' A plan.txt\n');
+});
+
+// Windows has no room for such long paths.
+it.skipIf(process.platform === 'win32')('merges with any number of new files', async () => {
+  const { root, worktree } = repo();
+  const folder = path.join(root, ...Array.from({ length: 8 }, () => 'x'.repeat(200)));
+  fs.mkdirSync(folder, { recursive: true });
+  for (let i = 0; i < 700; i++) fs.writeFileSync(path.join(folder, `${i}.txt`), '');
+  const { target_uncommitted: uncommitted } = await checkMergeStatus(worktree, 'main', root);
+  expect(uncommitted?.overlap).toEqual([]);
+
+  await mergeTask(root, 'task/a', false, null, false, 'main', worktree, undefined, true);
+  expect(read(root, 'feature.txt')).toBe('work\n');
 });
 
 it('reports the base checkout changes and those the merge touches', async () => {
