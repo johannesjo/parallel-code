@@ -188,12 +188,12 @@ describe('ConsultService', () => {
   it('frees the slot and forgets the consult when the renderer refuses', async () => {
     const { service, deps } = setup({
       resolve: vi.fn(async () => {
-        throw new Error('Consults are turned off in Settings › Agents.');
+        throw new Error('Consults are turned off in Settings › Orchestration.');
       }),
     });
     await expect(service.start(caller, ask())).rejects.toMatchObject({
       status: 403,
-      message: 'Consults are turned off in Settings › Agents.',
+      message: 'Consults are turned off in Settings › Orchestration.',
     });
     expect(service.list('t1')).toEqual([]);
     expect(deps.run).not.toHaveBeenCalled();
