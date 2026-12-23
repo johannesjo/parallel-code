@@ -67,7 +67,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.mocked(invoke).mockClear().mockResolvedValue(undefined);
   setStore('taskProjectFilter', null);
-  setStore('focusMode', false);
+  setStore({ focusMode: false, tilesEnabled: true });
   setStore('tasks', reconcile({ one: task('one'), two: task('two'), three: task('three') }));
   setStore('agents', reconcile({}));
   setStore('taskGitStatus', reconcile({}));
@@ -627,6 +627,15 @@ it('does not cancel a restored snooze through the saved active selection', () =>
   expect(store.activeTaskId).toBeNull();
   expect(store.activeAgentId).toBeNull();
   expect(store.focusMode).toBe(false);
+});
+
+it('stays in focus on startup with every task snoozed when tiles are turned off', () => {
+  stop();
+  setStore({ taskOrder: ['one'], tilesEnabled: false, focusMode: true });
+  setStore('tasks', 'one', 'snoozedUntil', Date.now() + 3_600_000);
+  stop = startBackgroundTaskWatcher();
+  expect(store.activeTaskId).toBeNull();
+  expect(store.focusMode).toBe(true);
 });
 
 it('restores coordinator snooze ownership even when a child was the saved selection', () => {

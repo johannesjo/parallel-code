@@ -359,7 +359,7 @@ export function startBackgroundTaskWatcher(): () => void {
         else {
           setStore('activeTaskId', null);
           setStore('activeAgentId', null);
-          setStore('focusMode', false);
+          setStore('focusMode', !store.tilesEnabled);
         }
       }
     });

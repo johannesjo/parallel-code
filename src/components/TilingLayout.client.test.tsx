@@ -789,6 +789,32 @@ describe('inline task creation', () => {
     expect(wrapperOf('[data-task-id="task"]')).toBe('hidden');
   });
 
+  it('says how to open a task when focus mode has none to show', () => {
+    setStore('tasks', 'task', {
+      id: 'task',
+      name: 'Task',
+      projectId: 'project',
+      branchName: 'task/test',
+      worktreePath: '/repo/task',
+      agentIds: [],
+      shellAgentIds: [],
+      notes: '',
+      lastPrompt: '',
+    });
+    setStore({ taskOrder: ['task'], activeTaskId: null, focusMode: true });
+    expect(container.textContent).toContain('No task is open');
+
+    setActiveTask('task');
+    expect(container.textContent).not.toContain('No task is open');
+  });
+
+  it('fills focus mode with the draft while there is no task', async () => {
+    setStore({ taskOrder: [], activeTaskId: null, focusMode: true });
+    await openDraft();
+    const draft = container.querySelector('[data-new-task-panel]')?.parentElement;
+    expect(draft?.style.width).toBe('100%');
+  });
+
   it('returns to the active task instantly when the draft is cancelled', async () => {
     setStore('tasks', 'task', {
       id: 'task',

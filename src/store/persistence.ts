@@ -723,6 +723,7 @@ export async function saveState(): Promise<void> {
         : undefined,
     activeVisualizationId: store.activeVisualizationId ?? undefined,
     focusMode: store.focusMode || undefined,
+    tilesEnabled: store.tilesChosen ? store.tilesEnabled : undefined,
     boardView: store.boardView || undefined,
     boardSidePanelLeft: store.boardSidePanelLeft || undefined,
     verboseLogging: store.verboseLogging || undefined,
@@ -964,6 +965,7 @@ interface LegacyPersistedState {
   visualizations?: unknown;
   activeVisualizationId?: unknown;
   focusMode?: unknown;
+  tilesEnabled?: unknown;
   boardView?: unknown;
   boardSidePanelLeft?: unknown;
   verboseLogging?: unknown;
@@ -1374,7 +1376,9 @@ export async function loadState(): Promise<void> {
       const rawEditorCommand = raw.editorCommand;
       s.editorCommand = typeof rawEditorCommand === 'string' ? rawEditorCommand.trim() : '';
 
-      s.focusMode = raw.focusMode === true;
+      s.tilesChosen = typeof raw.tilesEnabled === 'boolean';
+      s.tilesEnabled = raw.tilesEnabled !== false;
+      s.focusMode = raw.focusMode === true || !s.tilesEnabled;
       s.boardView = raw.boardView === true;
       s.boardSidePanelLeft = raw.boardSidePanelLeft === true;
 
@@ -1903,7 +1907,7 @@ export async function loadState(): Promise<void> {
       if (!activeValid) s.activeTaskId = null;
       if (s.focusMode && s.activeTaskId === null) {
         s.activeTaskId = s.taskOrder[0] ?? null;
-        if (s.activeTaskId === null) s.focusMode = false;
+        if (s.activeTaskId === null) s.focusMode = !s.tilesEnabled;
       }
 
       restoredRunningAgentIds.push(...startActiveTaskAgents(s));

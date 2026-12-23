@@ -143,6 +143,8 @@ export const [store, setStore] = createStore<AppStore>({
   taskIdeas: [],
   lastIdeaProjectId: null,
   focusMode: false,
+  tilesEnabled: true,
+  tilesChosen: false,
   boardView: false,
   boardPeek: false,
   boardSidePanelLeft: false,

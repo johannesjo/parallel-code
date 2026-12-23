@@ -124,7 +124,7 @@ function FullPageItem(props: { taskId: string | null; active: boolean }) {
       <input
         type="checkbox"
         aria-label="Full page"
-        checked={store.focusMode && props.active}
+        checked={documentFocused() && props.active}
         onChange={() => {
           const id = props.taskId;
           if (!id) return;
