@@ -168,6 +168,7 @@ export async function linkNewTaskToKanbanCard(
   if (task.gitIsolation !== 'worktree' || !task.branchName) {
     showNotification(
       `The task works without its own branch, so it was not linked to "${source.title}"`,
+      { tone: 'error' },
     );
     return;
   }
