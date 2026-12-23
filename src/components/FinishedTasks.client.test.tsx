@@ -6,6 +6,7 @@ import { setStore, store } from '../store/core';
 import { finishRuntime, setFinishRuntime } from '../store/finish-request-state';
 import { resetProjectChatSendState } from '../store/project-chat-send';
 import { hideFinishedTurn } from '../store/tasks';
+import { clearAgentActivity, markAgentBusy } from '../store/taskStatus';
 import type { Task } from '../store/types';
 import { ProjectChatTray } from './ProjectChatTray';
 
@@ -87,7 +88,7 @@ afterEach(() => {
   host.remove();
   vi.clearAllMocks();
   resetProjectChatSendState();
-  for (const id of ['a', 'b']) setFinishRuntime(id, {});
+  for (const id of ['a', 'b', 'busy']) setFinishRuntime(id, {});
   setStore('taskOrder', []);
   setStore('tasks', reconcile({}));
   setStore('taskGitStatus', reconcile({}));
@@ -200,6 +201,23 @@ it('keeps rows where they are under the pointer, so no other Merge slides under 
 
   list()?.dispatchEvent(new Event('pointerleave'));
   expect(names()).toEqual(['Search', 'Retry logic']);
+});
+
+it('lets the user stop a merge whose agent works again, and does not call a failed one merged', () => {
+  // Its state stays for a moment after its agent has stopped, so no other test has this task.
+  add(finished('busy', 'Retry logic', { agentIds: ['agent'] }));
+  setStore('agents', 'agent', { id: 'agent', taskId: 'busy', status: 'running' } as never);
+  list()?.dispatchEvent(new Event('pointermove', { bubbles: true }));
+  setFinishRuntime('busy', { merging: true });
+  markAgentBusy('agent');
+  expect(status()).toBe('Merging');
+  button('Cancel: Retry logic').click();
+  expect(mocks.cancelFinishMerge.mock.calls).toEqual([['busy']]);
+  setFinishRuntime('busy', { note: 'The pre-commit hook rejected it.', failed: true });
+  expect(names()).toEqual(['Retry logic']);
+  expect(status()).toBe('Working');
+  clearAgentActivity('agent');
+  setStore('agents', reconcile({}));
 });
 
 it('opens a task its merge has to ask about, such as one it could not close', async () => {

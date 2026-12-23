@@ -52,8 +52,11 @@ function FinishedRow(props: { task: Task; waits: boolean; onHide: () => void }) 
   /** Where the task stands, in a few words. */
   const standing = () => {
     if (!props.waits) {
-      if (last().merging) return 'Merged';
-      return id in store.tasks ? stateLabel(props.task, boardTaskState(props.task)) : 'Closed';
+      const isOpen = id in store.tasks;
+      // A merge that is in has hidden the turn. One that failed leaves the task to its agent,
+      // if that works again.
+      if (last().merging && (!isOpen || props.task.finishedTurn?.hidden)) return 'Merged';
+      return isOpen ? stateLabel(props.task, boardTaskState(props.task)) : 'Closed';
     }
     return action.request() ? action.heading() : restingStatus(props.task);
   };

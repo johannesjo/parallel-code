@@ -12,10 +12,12 @@ import { FinishNote } from './FinishRequestCard';
 import { subtaskWaitLabel } from './task-board-lanes';
 
 /** Whether landing the task is up to the user now, rather than to its agent, subtasks or PR. */
-function isFinishable(update: ThreadUpdate, asked: boolean): boolean {
+function isFinishable(update: ThreadUpdate, asked: boolean, merging: boolean): boolean {
   const { task, group, done } = update;
   // Once its merge has landed, the task closes, which can take a while.
   if (done || task.closingStatus || isLandedTaskState(task.landingState)) return false;
+  // A merge that runs is the user's to stop, whatever the agent does meanwhile.
+  if (merging) return true;
   // A working agent is still changing what would be merged.
   if (isWorking(update)) return false;
   // A question comes first, unless it only ends the message of finished work.
@@ -28,7 +30,8 @@ export function ThreadFinish(props: { update: ThreadUpdate }) {
   const step = createFinishStep(() => props.update.task);
   const { action } = step;
   const asked = () => action.request() !== undefined;
-  const label = () => (isFinishable(props.update, asked()) ? step.label() : '');
+  const label = () =>
+    isFinishable(props.update, asked(), action.cancellable()) ? step.label() : '';
   const status = () => `${action.heading()} · ${action.status()}`;
   return (
     <Show when={label()}>
