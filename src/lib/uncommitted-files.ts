@@ -1,21 +1,44 @@
 import { IPC } from '../../electron/ipc/channels';
-import type { ChangedFile, NestedRepo } from '../ipc/types';
+import type { ChangedFile, NestedRepo, NestedWork } from '../ipc/types';
+import { summarizeUncommitted, uncommittedLabel } from './claude-cloud';
 import { invoke } from './ipc';
+import { warn as logWarn } from './log';
 
 /**
- * A worktree's uncommitted files. The list git gives also holds those of repositories
- * inside the worktree; `leaveOut` says for which of them the caller's question does not count.
+ * The files a commit in a worktree takes. The list git gives also holds those of
+ * repositories inside the worktree, which `readNestedWork` tells about.
  */
-export async function readUncommittedFiles(
-  worktreePath: string,
-  leaveOut: (repo: NestedRepo) => boolean,
-): Promise<ChangedFile[]> {
+export async function readUncommittedFiles(worktreePath: string): Promise<ChangedFile[]> {
   const [files, nested] = await Promise.all([
     invoke<ChangedFile[]>(IPC.GetUncommittedChangedFiles, { worktreePath }),
     invoke<NestedRepo[]>(IPC.GetNestedRepos, { worktreePath }),
   ]);
-  const left = nested.filter(leaveOut);
   return files.filter(
-    ({ path }) => !left.some(({ name }) => path === name || path.startsWith(`${name}/`)),
+    ({ path }) =>
+      // One below the top level is listed as its folder.
+      !path.endsWith('/') &&
+      !nested.some(({ name }) => path === name || path.startsWith(`${name}/`)),
   );
+}
+
+/** Work in repositories inside a worktree that goes when it is deleted, a sentence each. */
+export async function readNestedWork(worktreePath: string): Promise<string[]> {
+  let found: NestedWork[];
+  try {
+    found = await invoke<NestedWork[]>(IPC.GetNestedWork, { worktreePath });
+  } catch (err) {
+    logWarn('git', 'Reading the repositories inside a worktree failed', { err: String(err) });
+    return ['Could not check the repositories inside this worktree for work that would be lost.'];
+  }
+  return found.map(({ path, work }) => {
+    if (!work) return `Could not check the repository ${path} for work that would be lost.`;
+    const { commits, files } = work;
+    const held = [
+      ...(commits
+        ? [`${commits} commit${commits === 1 ? ' that is' : 's that are'} on no remote`]
+        : []),
+      ...(files.length ? [uncommittedLabel(summarizeUncommitted(files))] : []),
+    ];
+    return `The repository ${path} in this worktree has ${held.join(' and ')}.`;
+  });
 }

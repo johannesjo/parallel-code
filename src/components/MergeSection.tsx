@@ -1,4 +1,4 @@
-import { Show, type JSX } from 'solid-js';
+import { For, Show, type JSX } from 'solid-js';
 import {
   backgroundVerifyEnabled,
   getProject,
@@ -147,6 +147,29 @@ export function MergeBlockers(
             onDone={props.onDone}
           />
         )}
+      </Show>
+      {/* Without a merge to run here, closing the task names it. */}
+      <Show
+        when={
+          props.mode === 'local' &&
+          !props.state.alreadyLanded() &&
+          !props.state.nothingToMerge() &&
+          props.state.nestedWork()?.length
+        }
+      >
+        <div
+          style={{
+            ...bannerStyle(theme.warning),
+            'margin-bottom': '12px',
+            'font-size': '13px',
+            'overflow-wrap': 'anywhere',
+          }}
+        >
+          <For each={props.state.nestedWork()}>{(work) => <div>{work}</div>}</For>
+          <div>
+            {`That work is not part of this merge${props.state.removesWorktree() ? ' and will be deleted with the worktree' : ''}.`}
+          </div>
+        </div>
       </Show>
       {/* No merge runs once the branch has landed or holds nothing, so the base checkout's changes do not matter. */}
       <Show

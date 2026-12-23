@@ -77,6 +77,9 @@ export interface CoverageSummary {
 export interface WorktreeStatus {
   /** Actual commits ahead of the requested base, including merges. Absent when unchecked or unreadable. */
   has_commits_ahead?: boolean;
+  /** Commits only the task's branch has, when asked for a task about to close whose worktree
+   *  is on another branch or on none. */
+  task_branch_commits?: number;
   has_committed_changes: boolean;
   has_uncommitted_changes: boolean;
   current_branch: string | null;
@@ -270,6 +273,15 @@ export interface NestedRepo {
   branch: string;
   /** Behind a symlink: it lives elsewhere and outlasts the worktree. */
   linked?: boolean;
+}
+
+/** A repository inside a worktree with work that goes when the worktree is deleted. */
+export interface NestedWork {
+  /** Its folder in the worktree. */
+  path: string;
+  /** How many of its commits no remote has, and its uncommitted files; null when git could not
+   *  tell, or may not run there. */
+  work: { commits: number; files: ChangedFile[] } | null;
 }
 
 export interface FileDiffResult {

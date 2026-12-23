@@ -7,8 +7,8 @@ import {
   getUncommittedChangedFiles,
   getUncommittedFileDiffs,
 } from './git.js';
-import type { ChangedFile, FileDiffResult, NestedRepo } from './shared-types.js';
-import { exec } from './git-exec.js';
+import type { ChangedFile, FileDiffResult, NestedRepo, NestedWork } from './shared-types.js';
+import { exec, MAX_BUFFER } from './git-exec.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
 /** Caps the git calls a panel refresh can trigger in a folder full of clones. */
@@ -73,6 +73,66 @@ async function describeNestedRepo(worktreePath: string, name: string): Promise<N
     return { name, branch: branch.trim(), ...(linked && { linked }) };
   } catch (err) {
     console.warn(`Skipping nested repository '${name}' in ${worktreePath}:`, err);
+    return null;
+  }
+}
+
+/**
+ * Repositories inside a worktree with work that goes when the worktree is deleted. Also those the
+ * task's branch tracks, as it then holds a link to a commit and nothing more.
+ * shortcut: a submodule's commits go with the worktree too, unless pushed, and are not mentioned;
+ * upgrade path: compare them with the commit the base pins.
+ */
+export async function findNestedWork(worktreePath: string): Promise<NestedWork[]> {
+  const list = (args: string[], maxBuffer = MAX_BUFFER) =>
+    exec('git', ['ls-files', '-z', ...args], { cwd: worktreePath, maxBuffer });
+  const [topLevel, untracked, index] = await Promise.all([
+    // An ignored folder is in neither list below.
+    fs.promises.readdir(worktreePath),
+    list(['--others', '--exclude-standard']),
+    // Names every file of the project, which has no limit.
+    list(['--stage'], Infinity),
+  ]);
+  const names = (out: string, entry: RegExp) =>
+    Array.from(out.matchAll(entry), (match) => match[1]);
+  const tracked = names(index.stdout, /(?:^|\0)160000 [^\t]*\t([^\0]+)/g);
+  // Git lists files, and an untracked repository as its folder.
+  const folders = new Set([...topLevel, ...names(untracked.stdout, /([^\0]+)\/\0/g), ...tracked]);
+  const stat = (at: string) => fs.promises.lstat(at).catch(() => undefined);
+  const found: NestedWork[] = [];
+  for (const repo of [...folders].sort()) {
+    const at = path.join(worktreePath, repo);
+    const gitDir = await stat(path.join(at, '.git'));
+    // A linked one lives elsewhere and stays.
+    if (!gitDir || !(await stat(at))?.isDirectory()) continue;
+    // A file leads to a git dir elsewhere: a submodule's, whose changes git lists as the
+    // worktree's own, or one that keeps the commits of this checkout.
+    const holdsCommits = gitDir.isDirectory();
+    if (!holdsCommits && tracked.includes(repo)) continue;
+    const work = await readNestedWork(at, holdsCommits);
+    if (!work || work.commits > 0 || work.files.length > 0) found.push({ path: repo, work });
+  }
+  return found;
+}
+
+async function readNestedWork(
+  repoPath: string,
+  holdsCommits: boolean,
+): Promise<NestedWork['work']> {
+  // A Docker agent could have made it, git dir and all, so git must not run there.
+  if (sandboxedWorktreeOf(repoPath)) return null;
+  // A tag, such as the one a shallow clone was made of, is known elsewhere.
+  const unpushed = ['--exclude=refs/stash', '--all', '--not', '--remotes', '--tags'];
+  try {
+    const [commits, files] = await Promise.all([
+      holdsCommits
+        ? exec('git', ['rev-list', '--count', ...unpushed], { cwd: repoPath })
+        : { stdout: '0' },
+      getUncommittedChangedFiles(repoPath),
+    ]);
+    return { commits: Number(commits.stdout), files };
+  } catch (err) {
+    console.warn(`Failed to read what the repository ${repoPath} holds:`, err);
     return null;
   }
 }

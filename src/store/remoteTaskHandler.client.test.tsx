@@ -1103,12 +1103,29 @@ async function closeRequest(force: boolean) {
   return reply?.[1] as { ok: boolean; data?: unknown; error?: string };
 }
 
+/** What git says of the task's worktree: `status` over a clean one, and what `lists` names. */
+function worktreeAnswers(status: object, lists: Record<string, unknown[]> = {}) {
+  const answers: Record<string, unknown> = {
+    [IPC.GetWorktreeStatus]: {
+      current_branch: store.tasks.task.branchName,
+      base_branch: 'main',
+      head_sha: 'head',
+      has_uncommitted_changes: false,
+      has_committed_changes: false,
+      has_commits_ahead: false,
+      ...status,
+    },
+    [IPC.GetUncommittedChangedFiles]: [],
+    [IPC.GetNestedRepos]: [],
+    [IPC.GetNestedWork]: [],
+    [IPC.GetBranchCommits]: [],
+    ...lists,
+  };
+  vi.mocked(invoke).mockImplementation(async (channel: string) => answers[channel]);
+}
+
 it('refuses to close a task with unsaved work unless forced', async () => {
-  vi.mocked(invoke).mockImplementation(async (channel: string) =>
-    channel === IPC.GetWorktreeStatus
-      ? { has_uncommitted_changes: true, has_committed_changes: false }
-      : undefined,
-  );
+  worktreeAnswers({ has_uncommitted_changes: true });
 
   const reply = await closeRequest(false);
 
@@ -1124,34 +1141,28 @@ it('refuses to close a task with unsaved work unless forced', async () => {
 });
 
 it('names what closing would lose, as the desktop dialog does', async () => {
-  const answers: Record<string, unknown> = {
-    [IPC.GetWorktreeStatus]: {
-      base_branch: 'main',
-      has_uncommitted_changes: true,
-      has_commits_ahead: true,
+  worktreeAnswers(
+    { has_uncommitted_changes: true, has_commits_ahead: true },
+    {
+      [IPC.GetUncommittedChangedFiles]: [{ path: 'src/a.ts', status: 'M' }],
+      [IPC.GetBranchCommits]: [{ hash: 'a1' }, { hash: 'b2' }],
+      [IPC.GetNestedWork]: [{ path: 'web', work: { commits: 1, files: [] } }],
     },
-    [IPC.GetUncommittedChangedFiles]: [{ path: 'src/a.ts', status: 'M' }],
-    [IPC.GetNestedRepos]: [],
-    [IPC.GetBranchCommits]: [{ hash: 'a1' }, { hash: 'b2' }],
-  };
-  vi.mocked(invoke).mockImplementation(async (channel: string) => answers[channel]);
+  );
 
   expect(await closeRequest(false)).toMatchObject({
     data: {
       warnings: [
         '1 uncommitted changed file (src/a.ts) will be permanently lost.',
         'This branch has 2 commits that are not in main.',
+        'The repository web in this worktree has 1 commit that is on no remote.',
       ],
     },
   });
 });
 
 it('closes a clean task without forcing', async () => {
-  vi.mocked(invoke).mockImplementation(async (channel: string) =>
-    channel === IPC.GetWorktreeStatus
-      ? { has_uncommitted_changes: false, has_committed_changes: false }
-      : undefined,
-  );
+  worktreeAnswers({});
 
   const reply = await closeRequest(false);
 
@@ -1161,17 +1172,8 @@ it('closes a clean task without forcing', async () => {
 
 it('checks unmerged commits against the task’s own base branch', async () => {
   setStore('tasks', 'task', 'baseBranch', 'feature/parent');
-  vi.mocked(invoke).mockImplementation(async (channel: string) =>
-    channel === IPC.GetWorktreeStatus
-      ? {
-          has_uncommitted_changes: false,
-          // Commits since main, but none beyond the parent branch it started from.
-          has_committed_changes: true,
-          has_commits_ahead: false,
-          base_branch: 'feature/parent',
-        }
-      : undefined,
-  );
+  // Commits since main, but none beyond the parent branch it started from.
+  worktreeAnswers({ has_committed_changes: true, base_branch: 'feature/parent' });
 
   const reply = await closeRequest(false);
 
@@ -1179,23 +1181,15 @@ it('checks unmerged commits against the task’s own base branch', async () => {
     worktreePath: '/tmp/task',
     baseBranch: 'feature/parent',
     forTaskClose: true,
+    taskBranch: store.tasks.task.branchName,
   });
   expect(reply).toMatchObject({ ok: true, data: { closed: true } });
 });
 
 it('checks the task branch the way the desktop Close task dialog does', async () => {
   setStore('tasks', 'task', 'baseBranch', 'develop');
-  vi.mocked(invoke).mockImplementation(async (channel: string) =>
-    channel === IPC.GetWorktreeStatus
-      ? {
-          has_uncommitted_changes: false,
-          // Only a merge commit: the diff base sees nothing, the branch history does.
-          has_committed_changes: false,
-          has_commits_ahead: true,
-          base_branch: 'develop',
-        }
-      : undefined,
-  );
+  // Only a merge commit: the diff base sees nothing, the branch history does.
+  worktreeAnswers({ has_commits_ahead: true, base_branch: 'develop' });
 
   const reply = await closeRequest(false);
 

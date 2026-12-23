@@ -765,10 +765,29 @@ export function parseStatusV2(out: string): {
   return { currentBranch, headSha, hasUncommittedChanges };
 }
 
+/** Commits that no branch but this one has, here or on a remote. None if it does not exist. */
+async function countOwnCommits(worktreePath: string, branch: string): Promise<number> {
+  const cwd = { cwd: worktreePath };
+  const ref = `refs/heads/${branch}`;
+  try {
+    await exec('git', ['rev-parse', '--verify', '--quiet', ref], cwd);
+  } catch {
+    return 0;
+  }
+  const others = ['--not', `--exclude=${branch}`, '--branches', '--remotes'];
+  const { stdout } = await exec('git', ['rev-list', '--count', ref, ...others], cwd);
+  return Number(stdout);
+}
+
+/**
+ * `taskBranch`, for a task about to close, is the branch that goes with it: its commits are
+ * counted too while the worktree has another branch, or none, checked out.
+ */
 export async function getWorktreeStatus(
   worktreePath: string,
   baseBranch?: string,
   forTaskClose = false,
+  taskBranch?: string,
 ): Promise<WorktreeStatus> {
   if (!fs.existsSync(worktreePath)) {
     return UNREADABLE_WORKTREE_STATUS;
@@ -788,15 +807,27 @@ export async function getWorktreeStatus(
         '--porcelain=v2',
         '--branch',
         '--no-ahead-behind',
-        ...(forTaskClose ? ['--untracked-files=normal', '--ignore-submodules=none'] : []),
+        // Each untracked file, as a new folder may hold nothing but a repository.
+        ...(forTaskClose ? ['--untracked-files=all', '--ignore-submodules=none'] : []),
       ],
-      { cwd: worktreePath, maxBuffer: MAX_BUFFER },
+      { cwd: worktreePath, maxBuffer: forTaskClose ? Infinity : MAX_BUFFER },
     ));
   } catch {
     // Worktree removed between existsSync and exec (race condition)
     return UNREADABLE_WORKTREE_STATUS;
   }
-  const { currentBranch, headSha, hasUncommittedChanges } = parseStatusV2(statusOut);
+  // A repository inside the worktree is not a change of the task's: no commit here takes it.
+  // Before a close, `findNestedWork` tells what such a one holds.
+  const isNestedRepo = (line: string) =>
+    line.startsWith('? ') && isNestedRepoRoot(worktreePath, line.slice(2).replace(/\/$/, ''));
+  const { currentBranch, headSha, hasUncommittedChanges } = parseStatusV2(
+    forTaskClose
+      ? statusOut
+          .split('\n')
+          .filter((line) => !isNestedRepo(line))
+          .join('\n')
+      : statusOut,
+  );
   // Started now so it overlaps the reads below instead of adding to the poll.
   const origin =
     currentBranch && headSha
@@ -853,9 +884,15 @@ export async function getWorktreeStatus(
     }
   }
 
+  const taskBranchCommits =
+    forTaskClose && taskBranch && taskBranch !== currentBranch
+      ? await countOwnCommits(worktreePath, taskBranch)
+      : undefined;
+
   const remote = await origin;
   return {
     ...(hasCommitsAhead !== undefined && { has_commits_ahead: hasCommitsAhead }),
+    ...(taskBranchCommits !== undefined && { task_branch_commits: taskBranchCommits }),
     ...(remote && { remote: remote.state }),
     ...(remote?.divergence && { remote_divergence: remote.divergence }),
     has_committed_changes: hasCommittedChanges,

@@ -5,12 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   findNestedRepos,
+  findNestedWork,
   getAllFileDiffsWithNested,
   getChangedFilesWithNested,
   getFileDiffWithNested,
   getUncommittedChangedFilesWithNested,
   getUncommittedFileDiffsWithNested,
 } from './nested-repos.js';
+import { getWorktreeStatus } from './git.js';
+import { forgetSandboxedWorktree, markSandboxedWorktree } from './sandboxed-worktrees.js';
 
 const directories: string[] = [];
 
@@ -86,6 +89,87 @@ describe('nested repositories', () => {
     git(parent, 'add', 'lib');
     git(parent, 'commit', '-m', 'add gitlink');
     expect((await findNestedRepos(parent)).map((repo) => repo.name)).toEqual(['api', 'web']);
+  });
+
+  /** What `findNestedWork` found: a repository's folder, its commits, the paths of its files. */
+  const nestedWork = async (worktree: string) =>
+    (await findNestedWork(worktree)).map(({ path, work }) => [
+      path,
+      ...(work ? [work.commits, work.files.map((file) => file.path).join()] : [null]),
+    ]);
+
+  it('finds what a repository inside the worktree alone holds, at any depth', async () => {
+    const { parent } = workspace();
+    // Ignored and never pushed; `api` is a link to a checkout that stays.
+    expect(await nestedWork(parent)).toEqual([['web', 1, 'draft.ts']]);
+
+    // Untracked, and then a bare link in the branch: the commit is still only here.
+    const app = join(parent, 'apps', 'new');
+    initRepo(app);
+    commitFile(app, 'a.ts', 'a\n');
+    commitFile(app, 'b.ts', 'b\n');
+    const both = [
+      ['apps/new', 2, ''],
+      ['web', 1, 'draft.ts'],
+    ];
+    expect(await nestedWork(parent)).toEqual(both);
+    git(parent, 'add', 'apps/new');
+    git(parent, 'commit', '-m', 'the agent committed it');
+    expect(await nestedWork(parent)).toEqual(both);
+  });
+
+  it('finds no commit a remote has, in an empty repository, or kept by one elsewhere', async () => {
+    const { parent } = workspace();
+    const web = join(parent, 'web');
+    const clone = join(parent, 'clone');
+    git(parent, 'clone', '-q', web, clone);
+    git(clone, 'config', 'user.email', 'test@example.test');
+    git(clone, 'config', 'user.name', 'Test');
+    initRepo(join(parent, 'empty'));
+    const tree = join(parent, 'tree');
+    git(join(parent, '..', 'api-checkout'), 'worktree', 'add', '-q', '-b', 'other', tree);
+    commitFile(tree, 'tree.ts', 'tree\n');
+    expect(await nestedWork(parent)).toEqual([['web', 1, 'draft.ts']]);
+    // Only its files go.
+    writeFileSync(join(tree, 'new.ts'), 'new\n');
+    expect((await nestedWork(parent))[0]).toEqual(['tree', 0, 'new.ts']);
+
+    // Stashed work is no commit to push, but those on any branch or on none are.
+    git(clone, 'switch', '-q', '-c', 'feature');
+    commitFile(clone, 'feature.ts', 'feature\n');
+    git(clone, 'switch', '-q', '--detach', 'main');
+    commitFile(clone, 'loose.ts', 'loose\n');
+    writeFileSync(join(clone, 'loose.ts'), 'edited\n');
+    git(clone, 'stash', '-q');
+    expect((await nestedWork(parent))[0]).toEqual(['clone', 2, '']);
+  });
+
+  it('runs no git in a repository a Docker agent could have made', async () => {
+    const { parent } = workspace();
+    const worktree = join(parent, '..', 'worktree');
+    git(parent, 'worktree', 'add', '-q', '-b', 'task', worktree);
+    const app = join(worktree, 'app');
+    initRepo(app);
+    commitFile(app, 'a.ts', 'a\n');
+    markSandboxedWorktree(worktree);
+    try {
+      expect(await nestedWork(worktree)).toEqual([['app', null]]);
+    } finally {
+      forgetSandboxedWorktree(worktree);
+    }
+  });
+
+  it('are no change of the worktree before a close', async () => {
+    const { parent } = workspace();
+    const changed = async () =>
+      (await getWorktreeStatus(parent, 'main', true)).has_uncommitted_changes;
+    git(parent, 'checkout', '-q', '--', 'readme.md');
+    initRepo(join(parent, 'apps', 'new'));
+    symlinkSync(join(parent, 'web'), join(parent, 'linked'));
+    expect(git(parent, 'status', '--porcelain')).toContain('?? apps/');
+    expect(await changed()).toBe(false);
+    writeFileSync(join(parent, 'apps', 'readme.md'), 'new\n');
+    expect(await changed()).toBe(true);
   });
 
   it('includes repos symlinked in by a link the parent commits', async () => {

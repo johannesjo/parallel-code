@@ -13,6 +13,7 @@ import type { VerificationRun, WorktreeStatus } from '../ipc/types';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { promptHistoryOf } from '../lib/prompt-history';
+import { readNestedWork } from '../lib/uncommitted-files';
 import {
   checkSchedule,
   expandSchedulePrompt,
@@ -624,7 +625,10 @@ function firstTurnEnded(task: Task): boolean {
   return getTaskAttentionState(task.id) === 'idle';
 }
 
-/** No commits ahead of the base, a clean tree, no Finish request and no suggestions. */
+/**
+ * No commits ahead of the base, a clean tree, no Finish request, no suggestions, and no
+ * repository inside the worktree with work of its own.
+ */
 export async function runChangedNothing(task: Task): Promise<boolean> {
   if (task.finishRequest || pendingTaskSuggestions(task).length > 0) return false;
   const status = await invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
@@ -637,7 +641,8 @@ export async function runChangedNothing(task: Task): Promise<boolean> {
   return (
     !!status.head_sha &&
     status.has_commits_ahead === false &&
-    status.has_uncommitted_changes === false
+    status.has_uncommitted_changes === false &&
+    (await readNestedWork(task.worktreePath)).length === 0
   );
 }
 

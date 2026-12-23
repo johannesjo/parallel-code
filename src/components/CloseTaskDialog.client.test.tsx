@@ -1,5 +1,5 @@
 import { render } from 'solid-js/web';
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { setStore } from '../store/core';
@@ -10,7 +10,7 @@ import type { Agent, Task } from '../store/types';
 import { CloseTaskDialog } from './CloseTaskDialog';
 import { closeRetroPrompt } from './RetroButton';
 
-vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => ({})) }));
+vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 vi.mock('../store/store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/store')>()),
   armSpCompletion: vi.fn(),
@@ -59,7 +59,15 @@ function confirmClose(): void {
   button('Close')?.click();
 }
 
+/** What git says of the worktree; nothing unless named. */
+function answerWith(answers: Record<string, unknown>) {
+  vi.mocked(invoke).mockImplementation(
+    async (channel: string) => answers[channel] ?? (channel === IPC.GetWorktreeStatus ? {} : []),
+  );
+}
+
 beforeEach(() => {
+  answerWith({});
   setStore('tasks', 'shown', task);
   setStore({ boardView: true, boardPeek: true, showNewTaskPanel: false });
 });
@@ -99,10 +107,13 @@ it('shows why the coordinator suggested closing the task', () => {
 });
 
 it('warns about a merge commit even when the change list is empty', async () => {
-  vi.mocked(invoke).mockResolvedValueOnce({
-    base_branch: 'feature',
-    has_commits_ahead: true,
-    has_committed_changes: false,
+  answerWith({
+    [IPC.GetWorktreeStatus]: {
+      current_branch: 'shown',
+      base_branch: 'feature',
+      has_commits_ahead: true,
+      has_committed_changes: false,
+    },
   });
   openDialog({ ...task, gitIsolation: 'worktree', baseBranch: 'feature' });
   await vi.waitFor(() =>
@@ -112,12 +123,14 @@ it('warns about a merge commit even when the change list is empty', async () => 
     worktreePath: task.worktreePath,
     baseBranch: 'feature',
     forTaskClose: true,
+    taskBranch: 'shown',
   });
 });
 
 it('names what would be lost before it lets you delete it', async () => {
-  const answers: Record<string, unknown> = {
+  answerWith({
     [IPC.GetWorktreeStatus]: {
+      current_branch: 'shown',
       base_branch: 'main',
       has_uncommitted_changes: true,
       has_commits_ahead: true,
@@ -126,11 +139,8 @@ it('names what would be lost before it lets you delete it', async () => {
       { path: 'src/a.ts', status: 'M' },
       { path: 'src/b.ts', status: '?' },
     ],
-    [IPC.GetNestedRepos]: [],
     [IPC.GetBranchCommits]: [{ hash: 'a1' }, { hash: 'b2' }],
-  };
-  vi.mocked(invoke).mockImplementation(async (channel: string) => answers[channel]);
-  onTestFinished(() => void vi.mocked(invoke).mockImplementation(async () => ({})));
+  });
   openDialog({ ...task, gitIsolation: 'worktree' });
   expect(button('Close and delete')?.disabled).toBe(true);
   await vi.waitFor(() => expect(button('Close and delete')?.disabled).toBe(false));

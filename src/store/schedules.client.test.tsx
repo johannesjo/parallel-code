@@ -29,12 +29,14 @@ const mocks = vi.hoisted(() => ({
   tail: vi.fn(() => '\u001b[32mChecked 4 issues.\u001b[0m\nNothing new.\n'),
   arm: vi.fn(),
   notify: vi.fn(),
+  nestedWork: vi.fn(),
 }));
 vi.mock('./notification', () => ({
   showNotification: mocks.notify,
   NOTIFICATION_ERROR_MS: 10_000,
 }));
 vi.mock('../lib/ipc', () => ({ invoke: mocks.invoke, Channel: vi.fn() }));
+vi.mock('../lib/uncommitted-files', () => ({ readNestedWork: mocks.nestedWork }));
 vi.mock('./tasks', () => ({ createTask: mocks.createTask, closeTask: mocks.closeTask }));
 vi.mock('./persistence', () => ({ saveState: mocks.saveState }));
 vi.mock('./agents', () => ({ agentsLoaded: mocks.agentsLoaded }));
@@ -127,6 +129,7 @@ beforeEach(() => {
     has_uncommitted_changes: false,
     head_sha: 'abc1234',
   });
+  mocks.nestedWork.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -428,6 +431,14 @@ describe('closeQuietRuns', () => {
     if (status)
       mocks.invoke.mockResolvedValue({ has_committed_changes: false, head_sha: 'abc', ...status });
     setup([schedule()], { [id]: runTask(id, fields as Partial<Task>) });
+    await closeQuietRuns();
+    await closeQuietRuns();
+    expect(mocks.closeTask).not.toHaveBeenCalled();
+  });
+
+  it('keeps a run with work in a repository inside its worktree', async () => {
+    mocks.nestedWork.mockResolvedValue(['The repository web in this worktree has 1 commit.']);
+    setup([schedule()], { nested: runTask('nested') });
     await closeQuietRuns();
     await closeQuietRuns();
     expect(mocks.closeTask).not.toHaveBeenCalled();

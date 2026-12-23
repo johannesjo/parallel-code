@@ -67,9 +67,10 @@ import {
   rescheduleTaskStatusPolling,
 } from './taskStatus';
 import { recordMergedLines, recordTaskMerged } from './completion';
-import { showNotification } from './notification';
+import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { cleanTaskName } from '../lib/clean-task-name';
+import { readNestedWork } from '../lib/uncommitted-files';
 import { prefersMotion } from '../lib/reducedMotion';
 import { releaseBoardSidePanel } from './project-pages';
 import { clearProjectChatDecision } from './project-chat-decision';
@@ -815,6 +816,9 @@ export async function mergeTask(
     squash?: boolean;
     message?: string;
     cleanup?: boolean;
+    /** The user was shown the work in repositories inside the worktree. Unshown, it stops the
+     *  cleanup. */
+    nestedWorkShown?: boolean;
     /** Set the base checkout's uncommitted changes aside instead of refusing. */
     allowDirtyTarget?: boolean;
     /** Merge here instead of the task's base, e.g. a sub-task into main rather than its parent. */
@@ -837,7 +841,10 @@ export async function mergeTask(
   const branchName = task.branchName;
   // Imported worktrees are user-owned; never let cleanup delete them or their branch,
   // even if the caller (or a dialog toggle) requests it.
-  const cleanup = task.externalWorktree ? false : (options?.cleanup ?? false);
+  const wantsCleanup = !task.externalWorktree && options?.cleanup === true;
+  const nestedWork =
+    wantsCleanup && !options?.nestedWorkShown ? await readNestedWork(task.worktreePath) : [];
+  const cleanup = wantsCleanup && nestedWork.length === 0;
 
   // Merge branch into main. Cleanup is optional.
   // NOTE: agents are killed AFTER merge succeeds — killing them before would
@@ -872,9 +879,16 @@ export async function mergeTask(
   // and a saved one would keep offering Merge on a task that stays open.
   hideFinishedTurn(taskId);
   if (store.tasks[taskId]?.finishRequest) setStore('tasks', taskId, 'finishRequest', undefined);
-  const merged = `Merged “${task.name}” into ${mergeResult.main_branch} · +${mergeResult.lines_added} −${mergeResult.lines_removed}`;
+  const merged = [
+    `Merged “${task.name}” into ${mergeResult.main_branch} · +${mergeResult.lines_added} −${mergeResult.lines_removed}`,
+    ...(nestedWork.length ? [`The task stays open. ${nestedWork.join(' ')}`] : []),
+  ].join('. ');
   if (mergeResult.warning) showNotification(`${merged}. ${mergeResult.warning}`, { tone: 'error' });
-  else showNotification(merged, { tone: 'success' });
+  else
+    showNotification(merged, {
+      tone: 'success',
+      ...(nestedWork.length > 0 && { durationMs: NOTIFICATION_ERROR_MS }),
+    });
 
   if (cleanup) {
     recordMergedLines(mergeResult.lines_added, mergeResult.lines_removed);

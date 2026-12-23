@@ -1,13 +1,15 @@
 import { IPC } from '../../electron/ipc/channels';
 import type { WorktreeStatus } from '../ipc/types';
 import { invoke } from '../lib/ipc';
+import { readNestedWork } from '../lib/uncommitted-files';
 import type { Task } from '../store/types';
 import { closeTaskNow } from './CloseTaskDialog';
 
 /**
  * Closes a task whose pull request GitHub just merged, without asking, when its
- * worktree is the clean checkout of exactly the merged commit. Returns false
- * otherwise, so the caller asks with the close dialog instead.
+ * worktree is the clean checkout of exactly the merged commit and no repository
+ * inside it holds work of its own. Returns false otherwise, so the caller asks
+ * with the close dialog instead.
  */
 export async function closeIfMergedClean(
   task: Pick<Task, 'id' | 'worktreePath' | 'branchName' | 'baseBranch'>,
@@ -26,7 +28,8 @@ export async function closeIfMergedClean(
     !mergedHead ||
     status?.current_branch !== task.branchName ||
     status.head_sha !== mergedHead ||
-    status.has_uncommitted_changes !== false
+    status.has_uncommitted_changes !== false ||
+    (await readNestedWork(task.worktreePath)).length > 0
   )
     return false;
   closeTaskNow(task.id, 'merged');

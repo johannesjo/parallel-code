@@ -189,6 +189,7 @@ import { commitTimesUnsupported, setKeepCommitTimes } from './commit-times.js';
 import { getMergeImpact } from './git-merge-impact.js';
 import {
   findNestedRepos,
+  findNestedWork,
   getAllFileDiffsWithNested,
   getChangedFilesWithNested,
   getFileDiffWithNested,
@@ -1299,7 +1300,12 @@ If you allow it, this agent session can start more tasks in that project until t
   });
   ipcMain.handle(IPC.GetWorktreeStatus, (_e, args) => {
     const worktreePath = worktreePathArg(args);
-    return getWorktreeStatus(worktreePath, optionalBaseBranch(args), args.forTaskClose === true);
+    return getWorktreeStatus(
+      worktreePath,
+      optionalBaseBranch(args),
+      args.forTaskClose === true,
+      args.taskBranch ? validateBranchName(args.taskBranch, 'taskBranch') : undefined,
+    );
   });
   ipcMain.handle(IPC.CommitAll, (_e, args) => {
     const worktreePath = worktreePathArg(args);
@@ -1453,6 +1459,9 @@ If you allow it, this agent session can start more tasks in that project until t
   });
   ipcMain.handle(IPC.GetNestedRepos, (_e, args) => {
     return findNestedRepos(worktreePathArg(args));
+  });
+  ipcMain.handle(IPC.GetNestedWork, (_e, args) => {
+    return findNestedWork(worktreePathArg(args));
   });
   ipcMain.handle(IPC.GetExtraFolderChanges, (_e, args) => {
     return getExtraFolderChanges(absolutePathArg(args, 'folder'));

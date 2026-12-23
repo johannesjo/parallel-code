@@ -6,7 +6,7 @@ import type { CoverageComparison } from '../lib/coverage-comparison';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { canSetAside } from '../lib/merge-target';
-import { readUncommittedFiles } from '../lib/uncommitted-files';
+import { readNestedWork, readUncommittedFiles } from '../lib/uncommitted-files';
 import {
   backgroundVerifyEnabled,
   getPrChecks,
@@ -58,6 +58,9 @@ export function createMergeState(props: MergeStateProps) {
   const [syncDone, setSyncDone] = createSignal<BaseSync | null>(null);
   // Which sync stopped on conflicts, for the banner to offer another route.
   const [syncConflict, setSyncConflict] = createSignal<BaseSync | null>(null);
+  /** The commit message while its field is open. Kept here, as the notice it is in is rebuilt
+   *  whenever the facts are read against another base. */
+  const [commitMessage, setCommitMessage] = createSignal<string | null>(null);
   const [committing, setCommitting] = createSignal(false);
   const [commitError, setCommitError] = createSignal('');
   /** How many files the last commit made here took. */
@@ -120,17 +123,22 @@ export function createMergeState(props: MergeStateProps) {
   );
   const [uncommittedFiles, { refetch: refetchUncommitted, mutate: mutateUncommitted }] =
     createResource(resourceSource, (src) =>
-      // A commit takes none from other repositories in the worktree. Without the names the
-      // warning still stands, so a failed read lists none.
-      readUncommittedFiles(src.path, () => true).catch((err: unknown) => {
+      // Without the names the warning still stands, so a failed read lists none.
+      readUncommittedFiles(src.path).catch((err: unknown) => {
         logWarn('finish', 'Reading the uncommitted files failed', { err: errMessage(err) });
         return [];
       }),
     );
+  /** Work in repositories inside the worktree, which no merge takes along, a sentence each. */
+  const [nestedWork, { refetch: refetchNestedWork, mutate: mutateNestedWork }] = createResource(
+    resourceSource,
+    (src) => readNestedWork(src.path),
+  );
   // Accessors then read undefined during the refetch instead of the previous
   // target's facts, which unguarded reads (blockers, banners) would show.
   const clearGitFacts = () => {
     mutateUncommitted(undefined);
+    mutateNestedWork(undefined);
     mutateBranchLog(undefined);
     mutateBranchCommits(undefined);
     mutateMergeStatus(undefined);
@@ -172,6 +180,7 @@ export function createMergeState(props: MergeStateProps) {
       refetchMergeStatus(),
       refetchWorktreeStatus(),
       refetchUncommitted(),
+      refetchNestedWork(),
     ]);
 
   const commitCount = () => (branchLog() ?? '').split('\n').filter((line) => line.trim()).length;
@@ -257,6 +266,9 @@ export function createMergeState(props: MergeStateProps) {
   const mergeBlocker = (): string | undefined => {
     if (wantMain() && !mainTarget()) return 'Finding the main branch…';
     if (!worktreeStatus()) return 'Checking the branch…';
+    // What a merge would leave behind or delete is named before it can start.
+    if (worktreeStatus()?.has_uncommitted_changes && !uncommitted()) return 'Checking the branch…';
+    if (removesWorktree() && !nestedWork()) return 'Checking the branch…';
     if (hasBranchMismatch()) return "The worktree is not on this task's branch.";
     // A branch with no work at all is nothingToMerge, which offers Close task instead.
     if (!hasCommittedChangesToMerge()) {
@@ -295,10 +307,10 @@ export function createMergeState(props: MergeStateProps) {
       setSyncError('');
       setSyncDone(null);
       setSyncConflict(null);
+      setCommitMessage(null);
       setCommitError('');
       setCommitted(0);
-      setMerging(false);
-      setSyncing(null);
+      // A merge, an update or a commit that still runs from before keeps its hold and ends it.
       setCoverageComparison(null);
       // Drop the previous open's cached data so accessors return undefined
       // during refetch — otherwise unguarded reads (uncommitted-changes
@@ -356,13 +368,17 @@ export function createMergeState(props: MergeStateProps) {
     // The last outcome stays up until this one is in, so nothing moves in between.
     setCommitting(true);
     let failure = '';
+    let count = 0;
     try {
-      await invoke(IPC.CommitAll, {
+      const paths = await invoke<string[]>(IPC.CommitAll, {
         worktreePath: props.task.worktreePath,
         message,
         // Refuses new files that appeared since, instead of committing them unseen.
         shownPaths: files.map((file) => file.path),
       });
+      // A moved file is in the commit by both its names.
+      const movedFrom = new Set(files.map((file) => file.previous_path));
+      count = paths.filter((path) => !movedFrom.has(path)).length;
       followBranch('commit');
     } catch (err) {
       failure = gitMessage(err) || 'Git gave no reason. A commit hook may have refused it.';
@@ -378,7 +394,8 @@ export function createMergeState(props: MergeStateProps) {
     batch(() => {
       setCommitError(failure);
       if (!failure) {
-        setCommitted(files.length);
+        setCommitted(count);
+        setCommitMessage(null);
         setSyncDone(null);
       }
       setCommitting(false);
@@ -417,6 +434,7 @@ export function createMergeState(props: MergeStateProps) {
           ? formatSquashMessage({ title: squashTitle(), body: squashBody() })
           : undefined,
         cleanup: removesWorktree(),
+        nestedWorkShown: true,
         // The dialog warned about them; the backend refuses if the merge touches them.
         allowDirtyTarget: true,
         baseBranch: mainTarget(),
@@ -444,6 +462,7 @@ export function createMergeState(props: MergeStateProps) {
     targetUncommitted,
     uncommittedOverlap,
     uncommitted,
+    nestedWork,
     hasCommittedChangesToMerge,
     baseBranchName,
     targetBranch,
@@ -474,6 +493,8 @@ export function createMergeState(props: MergeStateProps) {
     syncConflict,
     syncDone,
     syncWithBase,
+    commitMessage,
+    setCommitMessage,
     committing,
     commitError,
     committed,

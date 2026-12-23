@@ -70,6 +70,7 @@ vi.mock('../lib/ipc', () => ({
         { hash: 'b2', message: 'fix: tweak thing', body: 'Because reasons.' },
       ];
     if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 0 };
+    if (channel === IPC.GetNestedWork) return [];
     return {
       current_branch: 'task/parent',
       has_committed_changes: true,
@@ -260,6 +261,7 @@ const confirmButton = () => document.querySelector<HTMLButtonElement>('[data-tes
 /** Whether the footer note is styled as something to fix before confirming. */
 const footerNoteBlocks = () =>
   document.querySelector('[data-testid="footer-note"]')?.getAttribute('data-blocks');
+const footerNote = () => document.querySelector('[data-testid="footer-note"]')?.textContent;
 const button = (text: string) =>
   [...document.querySelectorAll('button')].find((candidate) => candidate.textContent === text);
 /** Picks how "Update branch" brings the base in, from its chevron menu. */
@@ -307,6 +309,7 @@ function mount(
     tour?: ChangeTourController;
     initialCleanup?: boolean;
     initialCreatePr?: boolean;
+    open?: () => boolean;
   } = {},
 ) {
   const handlers = {
@@ -321,7 +324,7 @@ function mount(
     () => (
       <DialogHoldsContext.Provider value={holds}>
         <FinishDialog
-          open
+          open={options.open?.() ?? true}
           task={options.task ?? task()}
           initialCleanup={options.initialCleanup ?? true}
           initialCreatePr={options.initialCreatePr ?? false}
@@ -362,6 +365,24 @@ describe('FinishDialog merge', () => {
       expect(handlers.onClose).toHaveBeenCalled();
     },
   );
+
+  it('stays held by a merge that still runs when it is opened again', async () => {
+    let finish = () => {};
+    vi.mocked(mergeTask).mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+    const [open, setOpen] = createSignal(true);
+    mount({ open });
+    await flush();
+    confirmButton()?.click();
+    setOpen(false);
+    setOpen(true);
+    await flush();
+    expect(confirmButton()?.disabled).toBe(true);
+    finish();
+    await flush();
+    expect(confirmButton()?.disabled).toBe(false);
+  });
 
   it('merges a child under review like any task and folds its completion report', async () => {
     mount({
@@ -770,8 +791,9 @@ function mockInvoke(answer: (channel: string) => unknown) {
   });
   vi.mocked(invoke).mockImplementation(async (channel: string) => {
     const value = await answer(channel);
-    // The branch commit list is always an array; answers written for other channels are not.
-    return channel === IPC.GetBranchCommits && !Array.isArray(value) ? [] : value;
+    // These are always lists; answers written for other channels are not.
+    const isList = channel === IPC.GetBranchCommits || channel === IPC.GetNestedWork;
+    return isList && !Array.isArray(value) ? [] : value;
   });
 }
 
@@ -1178,7 +1200,7 @@ describe('FinishDialog merge blocker', () => {
 });
 
 describe('FinishDialog with uncommitted work', () => {
-  const FILES = [
+  const FILES: { path: string; status: string; previous_path?: string }[] = [
     { path: 'src/new.ts', status: '?' },
     { path: 'src/a.ts', status: 'M' },
   ];
@@ -1187,8 +1209,8 @@ describe('FinishDialog with uncommitted work', () => {
     document.querySelector<HTMLInputElement>('input[aria-label="Commit message"]');
 
   /**
-   * A worktree with FILES on top of `commits` commits. `commit` runs, and may refuse, a commit;
-   * `read` can hold every other answer back.
+   * A worktree with FILES on top of `commits` commits. `commit` runs a commit: it may refuse
+   * it, or say which paths it took. `read` can hold every other answer back.
    */
   function dirtyWorktree(options: {
     commits?: number;
@@ -1214,10 +1236,10 @@ describe('FinishDialog with uncommitted work', () => {
           remote: options.remote,
         };
       if (channel === IPC.CommitAll) {
-        await options.commit?.();
-        files.length = 0;
+        const taken = await options.commit?.();
+        const shown = files.splice(0).map((file) => file.path);
         commits++;
-        return undefined;
+        return taken ?? shown;
       }
       return {
         current_branch: 'task/parent',
@@ -1444,27 +1466,7 @@ describe('FinishDialog with uncommitted work', () => {
       commit: () => new Promise<void>((_, reject) => (refuse = () => reject(new Error('no')))),
     });
     const [open, setOpen] = createSignal(true);
-    dispose = render(
-      () => (
-        <FinishDialog
-          open={open()}
-          task={task()}
-          initialCleanup
-          initialCreatePr={false}
-          tour={tour()}
-          onTourClick={() => {}}
-          onPushStart={() => {}}
-          onDiffFileClick={() => {}}
-          onClose={() => setOpen(false)}
-          onCloseTask={() => {}}
-          onOpenPullRequest={() => {}}
-          onPushDone={() => {}}
-          onRegenerateTour={() => {}}
-          onConfigureChecks={() => {}}
-        />
-      ),
-      document.body,
-    );
+    mount({ open });
     await flush();
     await writeMessage();
     await submit();
@@ -1511,6 +1513,74 @@ describe('FinishDialog with uncommitted work', () => {
     expect(text()).toContain('2 uncommitted changed files (src/new.ts, src/a.ts)');
   });
 
+  it('counts what the commit took, with a file edited since and a moved one once', async () => {
+    const files = dirtyWorktree({
+      commit: () => ['src/a.ts', 'src/edited-since.ts', 'src/moved.ts', 'src/new.ts'],
+    });
+    files[1] = { path: 'src/moved.ts', status: 'R', previous_path: 'src/a.ts' };
+    mount();
+    await flush();
+    await writeMessage();
+    await submit();
+    expect(text()).toContain('Committed 3 files.');
+  });
+
+  it('keeps the message while it commits and while it looks at another base', async () => {
+    let refuse = () => {};
+    dirtyWorktree({
+      commits: 1,
+      commit: () => new Promise<void>((_, reject) => (refuse = () => reject(new Error('no')))),
+    });
+    store.tasks.coordinator = task({ id: 'coordinator', branchName: 'task/coordinator' });
+    onTestFinished(() => {
+      delete store.tasks.coordinator;
+    });
+    mount({ task: task({ coordinatedBy: 'coordinator', baseBranch: 'task/coordinator' }) });
+    await flush();
+    await writeMessage('feat: add the thing');
+    const intoMain = [...document.querySelectorAll('label')]
+      .find((label) => label.textContent?.includes('Merge into the main branch instead'))
+      ?.querySelector('input');
+    intoMain?.focus();
+    intoMain?.click();
+    await flush();
+    await flush();
+    expect(invoke).toHaveBeenCalledWith(
+      IPC.CheckMergeStatus,
+      expect.objectContaining({ baseBranch: 'main' }),
+    );
+    expect(messageField()?.value).toBe('feat: add the thing');
+    expect(document.activeElement).toBe(intoMain);
+    expect(holdsText()).toBe(true);
+
+    await submit();
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    messageField()?.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    refuse();
+    await flush();
+    await flush();
+    expect(messageField()?.value).toBe('feat: add the thing');
+  });
+
+  it('merges nothing before it has named what is not committed', async () => {
+    let list = () => {};
+    dirtyWorktree({
+      commits: 1,
+      read: (channel) =>
+        channel === IPC.GetUncommittedChangedFiles &&
+        new Promise<void>((resolve) => (list = resolve)),
+    });
+    mount();
+    await flush();
+    expect(footerNote()).toBe('Checking the branch…');
+    expect(confirmButton()?.disabled).toBe(true);
+    list();
+    await flush();
+    expect(text()).toContain('will be deleted with the worktree');
+    expect(confirmButton()?.disabled).toBe(false);
+  });
+
   it('offers no commit while another branch is checked out', async () => {
     mockInvoke((channel) => {
       if (channel === IPC.GetBranchLog) return '';
@@ -1542,6 +1612,66 @@ describe('FinishDialog with uncommitted work', () => {
     expect(text()).toContain('Uncommitted changes in the worktree.Nothing to merge yet.');
     expect(button('Ask the agent to commit')).toBeDefined();
     expect(text()).not.toContain('Commit 0 files');
+  });
+});
+
+describe('FinishDialog with a repository inside the worktree', () => {
+  it('names the work in it, and says whether the merge deletes it', async () => {
+    let find = () => {};
+    mockInvoke(async (channel) => {
+      if (channel === IPC.GetBranchLog) return '- a1 work';
+      if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 0 };
+      if (channel === IPC.GetNestedWork) {
+        await new Promise<void>((resolve) => (find = resolve));
+        return [{ path: 'web', work: { commits: 2, files: [] } }];
+      }
+      return {
+        current_branch: 'task/parent',
+        has_committed_changes: true,
+        has_uncommitted_changes: false,
+      };
+    });
+    mount();
+    await flush();
+    // Not before it is known what goes with the worktree.
+    expect(footerNote()).toBe('Checking the branch…');
+    const cleanup = document.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    cleanup?.click();
+    expect(confirmButton()?.disabled).toBe(false);
+    cleanup?.click();
+    expect(confirmButton()?.disabled).toBe(true);
+    find();
+    await flush();
+    const text = () => document.body.textContent;
+    expect(text()).toContain(
+      'The repository web in this worktree has 2 commits that are on no remote.' +
+        'That work is not part of this merge and will be deleted with the worktree.',
+    );
+    cleanup?.click();
+    expect(text()).toContain('That work is not part of this merge.');
+    cleanup?.click();
+    confirmButton()?.click();
+    expect(mergeTask).toHaveBeenCalledWith(
+      'parent',
+      expect.objectContaining({ cleanup: true, nestedWorkShown: true }),
+    );
+  });
+
+  it('asks before closing once its pull request merged', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 0 };
+      if (channel === IPC.GetNestedWork) return [{ path: 'web', work: null }];
+      return { current_branch: 'task/parent', has_uncommitted_changes: false, head_sha: 'local' };
+    });
+    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails());
+    vi.mocked(mergePullRequestForTask).mockResolvedValueOnce(true);
+    const handlers = mount({ task: task({ prUrl: PR_URL }) });
+    await flush();
+    confirmButton()?.click();
+    await flush();
+    expect(closeTaskNow).not.toHaveBeenCalled();
+    expect(handlers.onCloseTask).toHaveBeenCalled();
   });
 });
 
@@ -2555,8 +2685,6 @@ describe('FinishDialog with an open PR', () => {
 });
 
 describe('FinishDialog without a known PR', () => {
-  const footerNote = () => document.querySelector('[data-testid="footer-note"]')?.textContent;
-
   it('holds the local merge until GitHub was asked for a PR', async () => {
     let answer: (result: TaskPrSearch) => void = () => {};
     vi.mocked(searchTaskPrs).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));

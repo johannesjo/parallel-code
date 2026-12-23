@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
+import type { NestedWork } from '../ipc/types';
 import { getPrChecks } from './pr-checks-state';
 import { getProject } from './projects';
 import { readCloseLosses } from './task-close-losses';
@@ -23,6 +24,7 @@ function worktree(facts: {
   status?: object | Error;
   files?: { path: string; status: string }[] | Error;
   nested?: { name: string; linked?: boolean }[];
+  nestedWork?: NestedWork[] | Error;
   commits?: number | Error;
 }) {
   const or = <T>(value: T | Error) => {
@@ -45,6 +47,8 @@ function worktree(facts: {
         return or(facts.files ?? []);
       case IPC.GetNestedRepos:
         return facts.nested ?? [];
+      case IPC.GetNestedWork:
+        return or(facts.nestedWork ?? []);
       case IPC.GetBranchCommits:
         return Array.from({ length: or(facts.commits ?? 0) }, (_, i) => ({ hash: `${i}` }));
       default:
@@ -133,33 +137,69 @@ describe('readCloseLosses', () => {
     ]);
   });
 
-  it('needs no base to compare with when the branch stays or files are at stake', async () => {
-    worktree({ status: { base_branch: null, ...dirty } });
+  it('says so when the branch has no base to compare its commits with', async () => {
+    const unknown = { base_branch: null, has_commits_ahead: undefined };
+    const unchecked = 'Could not check whether this branch has commits that would be lost.';
+    worktree({ status: unknown });
+    expect(await readCloseLosses(task)).toEqual([unchecked]);
+    worktree({ status: { ...unknown, ...dirty } });
     expect(await readCloseLosses(task)).toEqual([
       'There are uncommitted changes that will be permanently lost.',
+      unchecked,
     ]);
-    worktree({ status: { base_branch: null } });
+    // A branch that stays keeps its commits.
+    worktree({ status: unknown });
     vi.mocked(getProject).mockReturnValue({ deleteBranchOnClose: false } as never);
     expect(await readCloseLosses(task)).toEqual([]);
   });
 
-  it('counts files of a repository cloned into the worktree, not of one linked into it', async () => {
+  it('tells the work in repositories inside the worktree from its own', async () => {
+    const file = (path: string, status = 'M') =>
+      ({ path, status, lines_added: 1, lines_removed: 0, committed: false }) as const;
     worktree({
-      files: [
-        { path: 'api/server.ts', status: 'M' },
-        { path: 'web/draft.ts', status: 'M' },
-      ],
+      // `api` is linked and stays; `libs/sync` is not at the top level, so git lists the folder.
+      files: [file('api/server.ts'), file('web/draft.ts'), file('libs/sync/', '?'), file('own.ts')],
       nested: [{ name: 'api', linked: true }, { name: 'web' }],
+      nestedWork: [
+        { path: 'libs/sync', work: { commits: 1, files: [] } },
+        { path: 'web', work: { commits: 2, files: [file('draft.ts')] } },
+        { path: 'zoo', work: null },
+      ],
     });
     expect(await readCloseLosses(task)).toEqual([
-      '1 uncommitted changed file (web/draft.ts) will be permanently lost.',
+      '1 uncommitted changed file (own.ts) will be permanently lost.',
+      'The repository libs/sync in this worktree has 1 commit that is on no remote.',
+      'The repository web in this worktree has 2 commits that are on no remote and 1 uncommitted changed file (draft.ts).',
+      'Could not check the repository zoo for work that would be lost.',
     ]);
+    worktree({ nestedWork: new Error('no') });
+    expect(await readCloseLosses(task)).toEqual([
+      'Could not check the repositories inside this worktree for work that would be lost.',
+    ]);
+  });
+
+  // As in a rebase that stopped: the task's branch is not checked out, and closing deletes it.
+  it('counts commits only the task branch has while the worktree is elsewhere', async () => {
+    const elsewhere = { ...ahead, current_branch: 'other', task_branch_commits: 3 };
+    worktree({ status: elsewhere, commits: 5 });
+    // The five are on the other branch, which stays.
+    expect(await readCloseLosses(task)).toEqual([
+      'The branch task/one has 3 commits that are on no other branch.',
+    ]);
+    worktree({ status: { ...elsewhere, current_branch: null }, commits: 1 });
+    expect(await readCloseLosses(task)).toEqual([
+      'The worktree is on no branch and has 1 commit that is not in main.',
+      'The branch task/one has 3 commits that are on no other branch.',
+    ]);
+    worktree({ status: elsewhere });
+    vi.mocked(getProject).mockReturnValue({ deleteBranchOnClose: false } as never);
+    expect(await readCloseLosses(task)).toEqual([]);
   });
 
   it.each([
     ['task/one', []],
     // On no branch, the commits are lost with the worktree.
-    [null, ['This branch has 2 commits that are not in main.']],
+    [null, ['The worktree is on no branch and has 2 commits that are not in main.']],
   ])('loses no commits where the project keeps branches (on %s)', async (branch, losses) => {
     vi.mocked(getProject).mockReturnValue({ deleteBranchOnClose: false } as never);
     worktree({ status: { ...ahead, current_branch: branch }, commits: 2 });
@@ -182,7 +222,6 @@ describe('readCloseLosses', () => {
       ['a later commit', { headSha: 'older' }, {}],
       ['an unknown merged commit', { headSha: undefined }, { head_sha: undefined }],
       ['a pull request still open', { merged: false }, {}],
-      ['another branch checked out', {}, { current_branch: 'other' }],
     ])('still counts them with %s', async (_, pr, status) => {
       checks(pr);
       worktree({ status: { ...ahead, ...status }, commits: 3 });

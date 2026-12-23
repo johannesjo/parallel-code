@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { CANVAS_INSTRUCTIONS } from '../../electron/shared/canvas-view';
 import { expectDefined, type MockStoreHarness } from './test-helpers';
@@ -55,6 +55,7 @@ const ipcHandlers = new Map<string, (data: unknown) => void>();
 
 vi.mock('../lib/ipc', () => ({ Channel: vi.fn(), invoke: mockInvoke }));
 vi.mock('./notification', () => ({ NOTIFICATION_ERROR_MS: 10_000, showNotification: vi.fn() }));
+vi.mock('../lib/uncommitted-files', () => ({ readNestedWork: vi.fn(async () => []) }));
 
 vi.mock('./core', async () => {
   const { createMockStoreHarness } = await import('./test-helpers');
@@ -215,6 +216,7 @@ import {
   stopRunInTask,
   closeShell,
 } from './tasks';
+import { readNestedWork } from '../lib/uncommitted-files';
 import {
   consumePendingRunScript,
   forgetRunShells,
@@ -3052,6 +3054,36 @@ describe('Super Productivity completion wiring', () => {
     expect(showNotification).toHaveBeenCalledWith(
       'Merged “Add forecast” into main · +10 −2. Changes kept.',
       { tone: 'error' },
+    );
+  });
+
+  it('deletes no worktree with work in repositories inside it, unless the user was shown it', async () => {
+    const work = 'The repository web in this worktree has 2 commits that are on no remote.';
+    vi.mocked(readNestedWork).mockResolvedValue([work]);
+    onTestFinished(() => void vi.mocked(readNestedWork).mockResolvedValue([]));
+    mockTasks['task-1'] = { ...worktreeTask(), name: 'Add forecast' };
+    mockInvoke.mockImplementation((channel: string) =>
+      Promise.resolve(
+        channel === IPC.MergeTask
+          ? { main_branch: 'main', lines_added: 10, lines_removed: 2 }
+          : undefined,
+      ),
+    );
+    await mergeTask('task-1', { cleanup: true });
+    expect(mockInvoke).toHaveBeenCalledWith(
+      IPC.MergeTask,
+      expect.objectContaining({ cleanup: false }),
+    );
+    expect(mockTasks['task-1'].closingStatus).toBeUndefined();
+    expect(showNotification).toHaveBeenCalledWith(
+      `Merged “Add forecast” into main · +10 −2. The task stays open. ${work}`,
+      { tone: 'success', durationMs: 10_000 },
+    );
+
+    await mergeTask('task-1', { cleanup: true, nestedWorkShown: true });
+    expect(mockInvoke).toHaveBeenCalledWith(
+      IPC.MergeTask,
+      expect.objectContaining({ cleanup: true }),
     );
   });
 

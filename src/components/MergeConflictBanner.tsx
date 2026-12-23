@@ -190,9 +190,10 @@ export function MergeConflictBanner(props: { task: Task; state: MergeState; onDo
                   <button
                     class="btn-with-icon"
                     type="button"
+                    disabled={props.state.worktreeBusy()}
                     onClick={() => void askAgent()}
                     title="Close the dialog and ask the agent to rebase"
-                    style={buttonStyle(agentSuggested())}
+                    style={buttonStyle(agentSuggested(), props.state.worktreeBusy())}
                   >
                     <SparkleIcon size={12} />
                     Rebase with AI

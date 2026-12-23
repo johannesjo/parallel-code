@@ -1,4 +1,4 @@
-import { Show, createSignal, onMount, untrack } from 'solid-js';
+import { Show } from 'solid-js';
 import type { ChangedFile } from '../ipc/types';
 import { summarizeUncommitted, uncommittedLabel } from '../lib/claude-cloud';
 import { useDialogHold } from '../lib/dialog-stack';
@@ -21,8 +21,13 @@ export function UncommittedNotice(props: {
   mode: FinishMode;
   onDone: () => void;
 }) {
-  const [writing, setWriting] = createSignal(false);
   let commitButton: HTMLButtonElement | undefined;
+  let messageField: HTMLInputElement | undefined;
+  const suggestedMessage = () => props.task.name;
+  useDialogHold(() => {
+    const message = props.state.commitMessage();
+    return message !== null && message !== suggestedMessage();
+  });
   const count = () => props.files.length;
   const busy = () => props.state.worktreeBusy() || props.state.merging();
   const label = () =>
@@ -53,7 +58,7 @@ export function UncommittedNotice(props: {
       {/* On another branch than the task's, a commit would not reach this merge. */}
       <Show when={!props.state.hasBranchMismatch()}>
         <Show
-          when={writing()}
+          when={props.state.commitMessage() !== null}
           fallback={
             <AskToCommit task={props.task} onDone={props.onDone}>
               <Show when={count()}>
@@ -61,7 +66,11 @@ export function UncommittedNotice(props: {
                   ref={commitButton}
                   type="button"
                   disabled={busy()}
-                  onClick={() => setWriting(true)}
+                  onClick={() => {
+                    props.state.setCommitMessage(suggestedMessage());
+                    messageField?.focus();
+                    messageField?.select();
+                  }}
                   style={buttonStyle(!props.task.agentIds[0], busy())}
                 >
                   Commit {count()} file{count() === 1 ? '' : 's'}…
@@ -71,10 +80,11 @@ export function UncommittedNotice(props: {
           }
         >
           <CommitForm
+            fieldRef={(field) => (messageField = field)}
             state={props.state}
-            initialMessage={props.task.name}
+            message={props.state.commitMessage() ?? ''}
             onCancel={() => {
-              setWriting(false);
+              props.state.setCommitMessage(null);
               commitButton?.focus();
             }}
           />
@@ -103,16 +113,14 @@ export function UncommittedNotice(props: {
 }
 
 /** The commit message, in place of the buttons it came from and as tall. */
-function CommitForm(props: { state: MergeState; initialMessage: string; onCancel: () => void }) {
-  const initial = untrack(() => props.initialMessage);
-  const [message, setMessage] = createSignal(initial);
-  useDialogHold(() => message() !== initial);
-  let field: HTMLInputElement | undefined;
-  onMount(() => {
-    field?.focus();
-    field?.select();
-  });
-  const disabled = () => !message().trim() || props.state.worktreeBusy() || props.state.merging();
+function CommitForm(props: {
+  fieldRef: (field: HTMLInputElement) => void;
+  state: MergeState;
+  message: string;
+  onCancel: () => void;
+}) {
+  const disabled = () =>
+    !props.message.trim() || props.state.worktreeBusy() || props.state.merging();
   return (
     <form
       style={{ display: 'flex', gap: '8px', 'margin-top': '8px' }}
@@ -120,28 +128,29 @@ function CommitForm(props: { state: MergeState; initialMessage: string; onCancel
         e.preventDefault();
         if (disabled()) return;
         const dialog = e.currentTarget.closest<HTMLElement>('[role="dialog"]');
-        void props.state.commitUncommitted(message().trim()).then(() => {
+        void props.state.commitUncommitted(props.message.trim()).then(() => {
           // This form goes once its files are committed; the keyboard stays in the dialog.
           if (document.activeElement === document.body) dialog?.focus();
         });
       }}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || e.isComposing) return;
-        // Taken here, so the dialog stays open.
+        // Taken here, so the dialog stays open. A commit that runs needs the message for the
+        // next try, should it fail.
         e.preventDefault();
-        props.onCancel();
+        if (!props.state.committing()) props.onCancel();
       }}
     >
       <input
-        ref={field}
+        ref={(field) => props.fieldRef(field)}
         type="text"
         class="input-field"
         aria-label="Commit message"
         placeholder="Commit message"
-        value={message()}
+        value={props.message}
         // Not disabled, which would drop the focus and with it the next try after a failure.
         readOnly={props.state.committing()}
-        onInput={(e) => setMessage(e.currentTarget.value)}
+        onInput={(e) => props.state.setCommitMessage(e.currentTarget.value)}
         style={{
           flex: '1',
           'min-width': '0',

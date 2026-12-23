@@ -164,6 +164,32 @@ describe('branch adoption against real git', () => {
     });
   });
 
+  // Closing deletes the task's branch whatever the worktree has checked out.
+  it('counts commits only the task branch has while the worktree is elsewhere', async () => {
+    const { worktreePath } = makeRepo('elsewhere');
+    const ownCommits = async () =>
+      (await getWorktreeStatus(worktreePath, 'main', true, TASK_BRANCH)).task_branch_commits;
+    for (const file of ['one', 'two', 'three']) {
+      fs.writeFileSync(path.join(worktreePath, file), `${file}\n`);
+      run(worktreePath, ['add', '.']);
+      run(worktreePath, ['commit', '-m', file]);
+    }
+    // On the branch, `has_commits_ahead` says it.
+    expect(await ownCommits()).toBeUndefined();
+
+    // As in a rebase that stopped at its first commit.
+    run(worktreePath, ['checkout', '--detach', 'main']);
+    expect(await ownCommits()).toBe(3);
+
+    // What another branch has too stays with that one.
+    run(worktreePath, ['checkout', '-b', AGENT_BRANCH, `${TASK_BRANCH}~1`]);
+    expect(await ownCommits()).toBe(1);
+    run(worktreePath, ['merge', '--ff-only', TASK_BRANCH]);
+    expect(await ownCommits()).toBe(0);
+    run(worktreePath, ['branch', '-D', TASK_BRANCH]);
+    expect(await ownCommits()).toBe(0);
+  });
+
   it('getWorktreeStatus reports an unborn branch with no HEAD sha', async () => {
     const root = fs.mkdtempSync(path.join(base, 'unborn-'));
     run(root, ['init', '-b', 'main']);
