@@ -26,6 +26,12 @@ jobs:
 
       - run: npm ci
 
+      # The electron package downloads its binary on first import, not on
+      # install. During the tests that is too late: those that start Electron
+      # skip themselves without it, or fail while another worker unpacks it.
+      - name: Install Electron's binary
+        run: npx --no install-electron
+
       - name: Check (typecheck + lint + format)
         run: npm run check
 
@@ -80,6 +86,9 @@ jobs:
           cache: npm
 
       - run: npm ci
+
+      - name: Install Electron's binary
+        run: npx --no install-electron
 
       - name: Check (typecheck + lint + format)
         run: npm run check
