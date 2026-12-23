@@ -23,9 +23,11 @@ class LookPalettesTest {
         assertEquals(
             listOf(
                 "parallel-code",
+                "clean",
                 "noir",
                 "obsidian",
                 "obsidian-light",
+                "clean-light",
                 "islands-dark",
                 "islands-light",
                 "minimal",
@@ -57,14 +59,14 @@ class LookPalettesTest {
         }
     }
 
-    /** Two light looks exist; the rest are dark, matching the desktop's tones. */
+    /** Three light looks exist; the rest are dark, matching the desktop's tones. */
     @Test
     fun splitsPresetsByTone() {
         assertEquals(
-            listOf("obsidian-light", "islands-light"),
+            listOf("obsidian-light", "clean-light", "islands-light"),
             LookPresets.light.map { it.id },
         )
-        assertEquals(LookPresets.all.size - 2, LookPresets.dark.size)
+        assertEquals(LookPresets.all.size - 3, LookPresets.dark.size)
         assertFalse(LookPresets.dark.any { !it.dark })
         assertTrue(LookPresets.light.none { it.dark })
     }
@@ -360,18 +362,20 @@ private fun paletteArgb(color: Color): Int =
 
     /**
      * Terminals follow the look, as on the desktop: light presets share one ANSI
-     * set, the three dark looks that have their own keep them, and the rest fall
+     * set, the four dark looks that have their own keep them, and the rest fall
      * back to the muted dark set.
      */
     @Test
     fun terminalThemesMatchTheDesktopPairing() {
         val expected = mapOf(
             "parallel-code" to "noir",
+            "clean" to "clean",
             "noir" to "noir",
             "obsidian" to "obsidian",
             "islands-dark" to "islands-dark",
             // Every light preset shares one set, as getTerminalTheme does.
             "obsidian-light" to "light",
+            "clean-light" to "light",
             "islands-light" to "light",
             // Dark presets with no set of their own fall back.
             "graphite" to "noir",

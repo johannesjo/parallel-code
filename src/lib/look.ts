@@ -1,8 +1,10 @@
 export type LookPreset =
   | 'parallel-code'
+  | 'clean'
   | 'noir'
   | 'obsidian'
   | 'obsidian-light'
+  | 'clean-light'
   | 'classic'
   | 'graphite'
   | 'midnight'
@@ -33,6 +35,12 @@ export const LOOK_PRESETS: LookPresetOption[] = [
     tone: 'dark',
   },
   {
+    id: 'clean',
+    label: 'Clean',
+    description: 'One quiet surface without boxes or lines, color only where it means something',
+    tone: 'dark',
+  },
+  {
     id: 'noir',
     label: 'Noir',
     description: 'Ink-dark surfaces, soft lilac, and quiet controls that follow your focus',
@@ -48,6 +56,12 @@ export const LOOK_PRESETS: LookPresetOption[] = [
     id: 'obsidian-light',
     label: 'Obsidian Light',
     description: 'Obsidian on warm paper neutrals with a bronze accent',
+    tone: 'light',
+  },
+  {
+    id: 'clean-light',
+    label: 'Clean Light',
+    description: 'Clean on plain white with ink text',
     tone: 'light',
   },
   {

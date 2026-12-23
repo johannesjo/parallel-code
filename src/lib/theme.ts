@@ -154,6 +154,31 @@ const NOIR_TERMINAL_THEME = {
   brightWhite: '#f2f2f7',
 } as const;
 
+// Clean's neutral greys with soft, evenly weighted ANSI hues: colored output
+// stays distinguishable without any one hue standing out from the quiet UI.
+const CLEAN_TERMINAL_THEME = {
+  foreground: '#dedede',
+  cursor: '#ececec',
+  cursorAccent: '#141414',
+  selectionBackground: '#3b424b',
+  black: '#333333',
+  red: '#ea9393',
+  green: '#8cc9a4',
+  yellow: '#dfc088',
+  blue: '#93b7e3',
+  magenta: '#c3abe6',
+  cyan: '#8ecacd',
+  white: '#c8c8c8',
+  brightBlack: '#8c8c8c',
+  brightRed: '#f3aaaa',
+  brightGreen: '#a6d9ba',
+  brightYellow: '#ead3a6',
+  brightBlue: '#aecaed',
+  brightMagenta: '#d3c1f0',
+  brightCyan: '#a9dbdd',
+  brightWhite: '#f2f2f2',
+} as const;
+
 /**
  * Returns an xterm-compatible theme object for the given preset.
  * For light-background presets we override xterm's defaults (white text,
@@ -185,6 +210,9 @@ function buildTerminalTheme(preset: LookPreset, background: string) {
   }
   if (isLightPreset(preset)) {
     return { background, ...LIGHT_TERMINAL_THEME };
+  }
+  if (preset === 'clean') {
+    return { background, ...CLEAN_TERMINAL_THEME };
   }
   if (preset === 'obsidian') {
     return { background, ...OBSIDIAN_TERMINAL_THEME };
