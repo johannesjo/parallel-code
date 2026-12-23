@@ -761,6 +761,26 @@ it('stops a git that has outlived the app', async () => {
   await ended;
 });
 
+it.each([
+  ['had not come to', false],
+  ['had written again', true],
+])('leaves a file deleted that git %s', async (_what, isWritten) => {
+  const repo = createRepo(base, 'renames');
+  const { root, worktree } = repo;
+  // The base has changed it under its old name, so nothing says that both sides have.
+  const file = path.join(worktree, 'new-two.txt');
+  fs.rmSync(file);
+  const before = snapshot(repo);
+  const fields = { root: worktree, repo: path.join(root, '.git'), branch: BRANCH, base: 'main' };
+  const merge = newMerge({ kind: 'update', ...fields });
+  await noteProgress(merge, 'merge', worktree, 'main');
+  if (isWritten) fs.writeFileSync(file, git(root, 'show', 'main:two.txt') + '\n');
+
+  expect(await recoverMerges([merge])).toEqual([`“${BRANCH}” was not updated from main.`]);
+
+  expect(snapshot(repo)).toEqual(before);
+});
+
 it('says what git has left where it ended a rebase after the app had stopped', async () => {
   const { root, worktree } = createRepo(base, 'rebase');
   const fields = { root: worktree, repo: path.join(root, '.git'), branch: BRANCH, base: 'main' };

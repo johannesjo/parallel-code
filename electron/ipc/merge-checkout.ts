@@ -10,6 +10,7 @@ import {
   dropDriverFiles,
   dropLeftLocks,
   exec,
+  gitErrorSentence,
   gitErrorText,
   type GitStep,
   GitStoppedError,
@@ -48,6 +49,7 @@ import {
   isUnfinished,
   newMerge,
   noteMerge,
+  onlySkips,
   openMergeJournal,
   settleMerge,
   tryToNote,
@@ -223,7 +225,8 @@ async function finishEarlier(folder: string, hold: HoldCheckout): Promise<string
     const outcome = await inOperation(merge.id, () => recoverMerge(merge, hold));
     if (outcome) outcomes.push(outcome);
   }
-  if (unfinishedMergesIn(folder).length > 0)
+  // Edits in files that git skips are safe from the next merge as well.
+  if (!unfinishedMergesIn(folder).every(onlySkips))
     throw new Error(
       [`An earlier merge in ${folder} could not put everything back yet.`, ...outcomes].join(' '),
     );
@@ -335,7 +338,7 @@ export async function putBack(
       .catch(() => switchFor(merge, returnTo, { hooks: false }))
       .catch((err: unknown) =>
         notes.push(
-          `${root} could not be switched back to ${describeTarget(returnTo)}: ${gitErrorText(err)}.`,
+          `${root} could not be switched back to ${describeTarget(returnTo)}: ${gitErrorSentence(err)}`,
         ),
       );
   if (stash) {
@@ -371,7 +374,7 @@ export async function putBack(
  */
 export function reopenMerges(journal: string): UnfinishedMerge[] {
   const merges = openMergeJournal(journal);
-  for (const merge of merges) if (merge.kind === 'merge') takeBoard(merge);
+  for (const merge of merges) if (merge.kind === 'merge' && !onlySkips(merge)) takeBoard(merge);
   return merges;
 }
 
@@ -424,6 +427,13 @@ async function isListed(repo: string, worktree: string): Promise<boolean> {
  */
 async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise<string | null> {
   const { kind, root, repo, branch, base, returnTo, stash, board, progress } = merge;
+  const { skipped = [] } = merge;
+  if (onlySkips(merge)) {
+    for (const { cwd } of skipped) await hold(cwd);
+    const note = await endSkip(merge);
+    settleMerge(merge);
+    return note ?? null;
+  }
   if (!fs.existsSync(root)) {
     const isRemoved = fs.existsSync(repo) && !(await isListed(repo, root).catch(() => true));
     if (!isRemoved) return null;
@@ -441,14 +451,14 @@ async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise
   }
   // An update that comes first holds the task's worktree only.
   await hold(root);
-  for (const { cwd } of merge.skipped ?? []) await hold(cwd);
+  for (const { cwd } of skipped) await hold(cwd);
   if (merge.ended) return (await putBack(merge)).join(' ') || null;
   if (progress) await hold(progress.cwd);
   const notes: string[] = [];
   await stopLeftBehind(merge);
   const refs = ['refs/stash', ...(progress ? [progress.ref] : [])];
   const ended = cutOffByCrash(merge, { kind: 'merge', cwd: root }, notes);
-  for (const dir of new Set([root, progress?.cwd ?? root])) {
+  for (const dir of new Set([root, progress?.cwd ?? root, ...skipped.map(({ cwd }) => cwd)])) {
     if (!fs.existsSync(dir)) continue;
     await dropLeftLocks(dir, ended.since, refs);
     await dropDriverFiles(dir, ended.since);

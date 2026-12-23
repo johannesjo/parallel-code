@@ -7,7 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { warn as logWarn } from '../log.js';
 import { fileList } from '../shared/file-list.js';
-import { exec, gitErrorText, MAX_BUFFER } from './git-exec.js';
+import { exec, gitErrorSentence, gitErrorText, MAX_BUFFER } from './git-exec.js';
 import {
   BRIEFLY,
   hasChangesOf,
@@ -77,7 +77,8 @@ export async function noteProgress(
   const [head = '', otherId = '', ref = ''] = stdout.split('\n');
   const replays = kind === 'rebase' && !sandboxedWorktreeOf(cwd);
   const untracked = replays ? await untrackedAmong(cwd, `${otherId}..${head}`) : undefined;
-  const progress = { kind, cwd, ref, head, other: otherId, prepares, subject, untracked };
+  const missing = await gitNames(cwd, ['ls-files', '--deleted', '-z']);
+  const progress = { kind, cwd, ref, head, other: otherId, prepares, subject, untracked, missing };
   noteMerge(merge, { progress });
 }
 
@@ -309,7 +310,7 @@ async function takeOut(
   add: (note: string | undefined) => void,
   ended: Ended,
 ): Promise<void> {
-  const { kind, cwd, ref, head, other, autostash, untracked } = progress;
+  const { kind, cwd, ref, head, other, autostash, untracked, missing = [] } = progress;
   const all = await changedFiles(cwd);
   const tree = await treeWritten(cwd, all, () => mergeAgain(merge, progress));
   const isGits = isJustWritten(cwd, tree, ended);
@@ -336,10 +337,11 @@ async function takeOut(
       theirs.delete(file);
   // Edits may also be to what is in a folder that has taken the place of a file.
   const written = [...changed.map(({ file }) => file), ...edited];
-  await restoreFiles(
-    cwd,
-    written.filter((file) => !theirs.has(file)),
-  );
+  const files = written.filter((file) => !theirs.has(file));
+  await restoreFiles(cwd, files);
+  // Of these, git may not have come to setting aside that they were gone.
+  for (const file of autostash ? [] : missing.filter((name) => files.includes(name)))
+    if (isFolder(path.join(cwd, file)) === false) await fs.promises.rm(path.join(cwd, file));
   add(await endOperation(cwd, kind, ref, ended.cutOff));
 }
 
@@ -435,7 +437,7 @@ export async function takeOutBase(
 
 /** Words that a checkout is not as it was. */
 export const notUndone = (cwd: string, err: unknown) =>
-  `What Git left unfinished in ${cwd} could not be undone: ${gitErrorText(err)}.`;
+  `What Git left unfinished in ${cwd} could not be undone: ${gitErrorSentence(err)}`;
 
 /** Whether nothing says so. */
 export const isUndone = (notes: readonly string[]) =>

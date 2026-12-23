@@ -418,6 +418,9 @@ export function gitErrorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** The same with a full stop, for where more may follow. */
+export const gitErrorSentence = (e: unknown): string => gitErrorText(e).replace(/\.?$/, '.');
+
 /**
  * All that a failed command printed, without Node's "Command failed: …". A hook writes to
  * stderr; `git commit` says on stdout that it found nothing to commit.

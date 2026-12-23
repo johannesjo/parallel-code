@@ -23,6 +23,8 @@ export interface GitProgress {
   autostash?: string;
   /** Files that a rebase may come to, but that git did not track before. It has not written those. */
   untracked?: string[];
+  /** Files that git tracks, but that were gone. */
+  missing?: string[];
 }
 
 /** Files in a checkout that git is to leave alone for as long as a merge takes; see hidden-edits.ts. */
@@ -104,7 +106,7 @@ function isProgress(value: unknown): value is GitProgress {
     hasStrings(value, ['cwd', 'ref', 'head', 'other']) &&
     typeof value.prepares === 'boolean' &&
     mayHave(value, 'string', ['subject', 'autostash']) &&
-    (value.untracked === undefined || isStringList(value.untracked))
+    [value.untracked, value.missing].every((files) => files === undefined || isStringList(files))
   );
 }
 
@@ -229,12 +231,24 @@ export function isUnfinished(merge: UnfinishedMerge): boolean {
   return unfinished.has(merge.id);
 }
 
+/** Whether nothing is left of a merge but files that git still skips. */
+export const onlySkips = ({ ended, board }: UnfinishedMerge): boolean => !!ended && !board;
+
+/** The checkouts that a merge has not put everything back in. */
+function checkoutsOf(merge: UnfinishedMerge): string[] {
+  const { root, progress, skipped = [] } = merge;
+  return [
+    // Those files may be in the task's worktree, which is no reason to keep others from merging.
+    ...(onlySkips(merge) ? [] : [root]),
+    ...(progress ? [progress.cwd] : []),
+    ...skipped.map(({ cwd }) => cwd),
+  ];
+}
+
 /** Merges that could not put back everything they set aside or changed in `folder` yet. */
 export function unfinishedMergesIn(folder: string): UnfinishedMerge[] {
   const target = realOrResolved(folder);
-  return [...unfinished.values()].filter(({ root, skipped = [], progress }) =>
-    [root, progress?.cwd, ...skipped.map(({ cwd }) => cwd)].some(
-      (dir) => dir !== undefined && realOrResolved(dir) === target,
-    ),
+  return [...unfinished.values()].filter((merge) =>
+    checkoutsOf(merge).some((dir) => realOrResolved(dir) === target),
   );
 }

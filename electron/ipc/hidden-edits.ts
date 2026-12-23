@@ -161,13 +161,15 @@ export async function endSkip(merge: UnfinishedMerge, cwd?: string): Promise<str
   const notes: string[] = [];
   for (const skipped of merge.skipped) {
     const isMeant = cwd === undefined || skipped.cwd === cwd;
-    if (isMeant && (!fs.existsSync(skipped.cwd) || (await isSkipEnded(skipped)))) continue;
+    const failure = isMeant && fs.existsSync(skipped.cwd) ? await lookAgain(skipped) : undefined;
+    if (isMeant && !failure) continue;
     left.push(skipped);
-    if (isMeant)
+    if (failure)
       notes.push(
         `Git may still skip ${fileList(skipped.files)} in ${skipped.cwd}, where you have edits ` +
-          'that it was told not to look for. Parallel Code ends that at the next merge or start; ' +
-          '`git update-index --no-skip-worktree <file>` does so now.',
+          `that it was told not to look for: ${failure}. Parallel Code tries to end that again at ` +
+          'the next merge there or at its next start; `git update-index --no-skip-worktree ' +
+          '<file>` ends it, too.',
       );
   }
   // This has been done, also where it cannot be written down.
@@ -176,8 +178,8 @@ export async function endSkip(merge: UnfinishedMerge, cwd?: string): Promise<str
   return notes.join(' ') || undefined;
 }
 
-/** Has git look at the files again. Resolves to whether that worked. */
-async function isSkipEnded({ cwd, files }: SkippedFiles): Promise<boolean> {
+/** Has git look at the files again. Resolves to why it did not, if so. */
+async function lookAgain({ cwd, files }: SkippedFiles): Promise<string | undefined> {
   try {
     // Git takes none at all where it does not know one of them any more.
     const flagged = new Set(await filesFlagged(cwd, 'sS'));
@@ -186,9 +188,12 @@ async function isSkipEnded({ cwd, files }: SkippedFiles): Promise<boolean> {
       '--no-skip-worktree',
       files.filter((file) => flagged.has(file)),
     );
-    return true;
+    return undefined;
   } catch (err) {
     logWarn('git', 'could not have git look at files again', { cwd, err: gitErrorText(err) });
-    return false;
+    // Of a lock, git goes on to say what else to do about it.
+    return gitErrorText(err)
+      .split('\n')[0]
+      .replace(/^fatal: |\.$/g, '');
   }
 }

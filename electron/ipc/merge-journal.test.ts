@@ -34,6 +34,7 @@ const progress = {
   prepares: true,
   subject: 'Squashed',
   untracked: ['.env'],
+  missing: ['old.txt'],
 };
 const skipped = [{ cwd: root, files: ['settings.json'] }];
 const board = { bytes: Buffer.from('# Board\n').toString('base64'), base: '' };
@@ -92,6 +93,12 @@ describe('merge journal', () => {
     expect(unfinishedMergesIn(path.join(root, '.worktrees'))).toEqual([]);
     expect(unfinishedMergesIn(elsewhere)).toEqual([other]);
     expect(unfinishedMergesIn(`${elsewhere}-too`)).toEqual([other]);
+    // The board may be back, and the files that git still skips are in the other folder.
+    settleMerge(other, true);
+    expect(unfinishedMergesIn(elsewhere)).toEqual([other]);
+    settleMerge(other);
+    expect(unfinishedMergesIn(elsewhere)).toEqual([]);
+    expect(unfinishedMergesIn(`${elsewhere}-too`)).toEqual([other]);
   });
 
   const journalOf = (changes: object) =>
@@ -102,6 +109,7 @@ describe('merge journal', () => {
     ['files that are no list', journalOf({ skipped: { cwd: root, files: 'settings.json' } })],
     ['files that are no names', journalOf({ skipped: [{ cwd: root, files: [1] }] })],
     ['a file that is no name', journalOf({ progress: { ...progress, untracked: [null] } })],
+    ['a missing file that is no name', journalOf({ progress: { ...progress, missing: [1] } })],
   ])('keeps a file it cannot read, as it may hold the only copy of a board (%s)', (_, text) => {
     fs.mkdirSync(path.dirname(file));
     fs.writeFileSync(file, text);
