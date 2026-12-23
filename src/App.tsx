@@ -221,7 +221,7 @@ function DropOverlay() {
       style={{
         position: 'fixed',
         inset: '0',
-        background: 'rgba(0, 0, 0, 0.65)',
+        background: 'var(--scrim, rgba(0, 0, 0, 0.65))',
         display: 'flex',
         'flex-direction': 'column',
         'align-items': 'center',
@@ -1101,7 +1101,7 @@ function App() {
               class="btn-with-icon"
               onClick={() => crash.act()}
               style={{
-                background: theme.bgElevated,
+                background: theme.controlBg,
                 border: `1px solid ${theme.border}`,
                 color: theme.fg,
                 padding: '8px 24px',

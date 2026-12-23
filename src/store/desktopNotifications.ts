@@ -12,7 +12,7 @@ import {
 import { finishRequest, finishView, type FinishView } from './finish-request-state';
 import { openProjectChat } from './project-chat';
 import { autoSends } from './project-chat-reports';
-import { projectChatRendered } from './project-chat-send';
+import { ownMessagesHeld, projectChatRendered } from './project-chat-send';
 import { getProject } from './projects';
 import type { Agent, Task } from './types';
 
@@ -77,6 +77,8 @@ function projectChatRelays(
   // Project chat stops hearing of a task once it is being closed.
   if (task.closingStatus || !coordinatorFollows(chatId, task)) return false;
   if (!autoSends(task.projectId) || !projectChatRendered(task.projectId)) return false;
+  // Reports wait behind messages the user paused, for as long as those stay.
+  if (ownMessagesHeld(task.projectId)) return false;
   const chat = tasks[chatId];
   const agentId = chat?.agentIds[0];
   // A paused Project chat keeps reports in its outbox until the user resumes it.

@@ -13,6 +13,7 @@ import type {
 } from '../lib/quality-findings';
 import type { FileDiff } from '../lib/unified-diff-parser';
 import { ReviewProvider, useReview, type ReviewContextValue } from './ReviewProvider';
+import { ReviewCommentsButton } from './ReviewSidebarPanel';
 
 vi.mock('../store/tasks', () => ({
   sendPrompt: vi.fn(),
@@ -97,6 +98,7 @@ function mountReview(
           onSubmitted={onSubmitted}
         >
           <CaptureReview />
+          <ReviewCommentsButton />
         </ReviewProvider>
       ),
       host,
@@ -162,6 +164,25 @@ describe('ReviewProvider client lifecycle', () => {
       { id: 'finding-1', state: 'dismissed', freshness: 'current' },
     ]);
     expect(loadFindings).toHaveBeenCalledOnce();
+  });
+
+  it('says on the comments button whether the sidebar is open', () => {
+    const { review } = mountReview();
+    review.addAnnotation({
+      id: 'annotation-1',
+      filePath: 'src/app.ts',
+      startLine: 10,
+      endLine: 10,
+      selectedText: 'runAsync();',
+      comment: 'Handle this promise.',
+    });
+    review.setSidebarOpen(false);
+    const button = document.querySelector<HTMLButtonElement>('.review-comments-toggle');
+    expect(button?.getAttribute('aria-expanded')).toBe('false');
+
+    button?.click();
+
+    expect(button?.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('clears durable and transient state when the worktree identity changes', async () => {

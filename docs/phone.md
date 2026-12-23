@@ -16,7 +16,9 @@ When the computer sleeps, agents pause and the phone loses it. Turn on **Keep th
 
 Each project's **Project chat** is pinned above the tasks under its own heading, named by its project, with the last line it wrote and how many messages wait for it. Opening it shows the conversation, as on the desktop. A paired phone can send it messages, answer what it asks and stop it.
 
-Send ideas as they come, also while Project chat works. What you ask for in one starts at once, as from the desktop ([which tasks wait](kanban.md#which-tasks-start-at-once-and-which-wait-for-you)). A message goes to Project chat as the desktop sends anything else to it: never over an unsent draft in its prompt box, after the turn it is working on, and kept on your computer while Project chat is not running. While something waits, a line above the message box says how many messages wait and why. They go in order, one per turn; to get the next one through sooner, stop the turn. **Keep Project chat running**, on by default on the desktop, lets it run whenever Parallel Code is open, from the first time you open Project chat in that project.
+Send ideas as they come, also while Project chat works. What you ask for in one starts at once, as from the desktop ([which tasks wait](kanban.md#which-tasks-start-at-once-and-which-wait-for-you)).
+
+While Project chat works or is not running, your messages wait on your computer, together with [what you queued there](kanban.md#sending-while-project-chat-works), and then go out as one message. A line above the message box says how many wait and why. To get them through sooner, stop the turn. **Keep Project chat running**, on by default on the desktop, lets it run whenever Parallel Code is open, from the first time you open Project chat in that project.
 
 Where Project chat runs in the terminal view on the desktop, the phone shows its terminal instead, and the keys below the message box reach it, to answer what it asks. After you send there, the phone says whether Project chat got the message or why it waits.
 

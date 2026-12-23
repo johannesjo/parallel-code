@@ -8,7 +8,7 @@
   align-items: center;
   justify-content: center;
   padding: 40px;
-  background: rgba(0, 0, 0, 0.82);
+  background: var(--scrim, rgba(0, 0, 0, 0.82));
   cursor: zoom-out;
 }
 
@@ -44,7 +44,7 @@
   padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill, 999px);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg);
   cursor: pointer;
 }

@@ -59,7 +59,7 @@ export function PanelCrash(props: PanelCrashProps) {
           class="btn-secondary btn-with-icon"
           onClick={() => (stale() ? restartApp() : props.onRetry())}
           style={{
-            background: theme.bgElevated,
+            background: theme.controlBg,
             border: `1px solid ${theme.border}`,
             color: theme.fg,
             padding: '6px 16px',
@@ -75,7 +75,7 @@ export function PanelCrash(props: PanelCrashProps) {
             class="btn-secondary"
             onClick={() => props.onClose?.()}
             style={{
-              background: theme.bgElevated,
+              background: theme.controlBg,
               border: `1px solid ${theme.border}`,
               color: theme.error,
               padding: '6px 16px',

@@ -248,6 +248,16 @@ describe('shouldShowDesktopNotificationForTask for tasks Project chat follows', 
     expect(shown('created', paused)).toEqual(all);
   });
 
+  it('shows all for a followed task while its report waits behind messages the user paused', () => {
+    setProject();
+    unmount = markProjectChatRendered('proj');
+    const at = '2026-12-08T10:00:00.000Z';
+    setStore('projects', 0, 'projectChatOutbox', [
+      { id: '1', kind: 'phone', text: 'Dark mode', held: true, createdAt: at },
+    ]);
+    expect(shown('created')).toEqual(all);
+  });
+
   it('shows all for a followed task being closed, which Project chat no longer hears of', () => {
     setProject();
     unmount = markProjectChatRendered('proj');

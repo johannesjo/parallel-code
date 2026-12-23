@@ -147,7 +147,7 @@ export function Dialog(props: DialogProps) {
             display: hidden() ? 'none' : 'flex',
             'align-items': 'center',
             'justify-content': 'center',
-            background: 'rgba(0,0,0,0.55)',
+            background: 'var(--scrim, rgba(0,0,0,0.55))',
             'z-index': props.zIndex === undefined ? 'var(--z-modal)' : String(props.zIndex),
             ...props.overlayStyle,
           }}
@@ -194,7 +194,7 @@ export function Dialog(props: DialogProps) {
               gap: '16px',
               outline: 'none',
               'box-shadow':
-                '0 12px 48px rgba(0,0,0,0.5), 0 0 0 1px color-mix(in srgb, var(--fg) 3%, transparent) inset',
+                'var(--shadow-float, 0 12px 48px rgba(0,0,0,0.5), 0 0 0 1px color-mix(in srgb, var(--fg) 3%, transparent) inset)',
               ...props.panelStyle,
             }}
             onClick={(e) => e.stopPropagation()}

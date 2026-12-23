@@ -79,7 +79,7 @@ export function CloseTaskDialog(props: CloseTaskDialogProps) {
                   background: `color-mix(in srgb, ${theme.warning} 8%, transparent)`,
                   padding: '8px 12px',
                   'border-radius': 'var(--radius-md)',
-                  border: `1px solid color-mix(in srgb, ${theme.warning} 20%, transparent)`,
+                  border: `1px solid var(--tint-border, color-mix(in srgb, ${theme.warning} 20%, transparent))`,
                   'font-weight': '600',
                 }}
               >

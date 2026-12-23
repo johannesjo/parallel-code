@@ -1,6 +1,7 @@
 import { createEffect } from 'solid-js';
 import { store, saveState } from './store';
 import { hiddenAgentTaskIds } from '../documents/task-id';
+import { isOwnMessage, ownImages } from '../lib/project-chat-outbox';
 import type { PersistedTask } from './types';
 
 /**
@@ -42,7 +43,13 @@ function persistedTaskIds(): string[] {
  *  requires every saved task field. */
 export function structuralSnapshot(): string {
   return JSON.stringify({
-    projects: store.projects,
+    // A waiting message's images never change under its id, so their number stands in for them.
+    projects: store.projects.map((project) => ({
+      ...project,
+      projectChatOutbox: project.projectChatOutbox?.map((item) =>
+        isOwnMessage(item) ? { ...item, images: ownImages(item).length } : item,
+      ),
+    })),
     lastProjectId: store.lastProjectId,
     lastTeleportProjectId: store.lastTeleportProjectId,
     lastAgentId: store.lastAgentId,

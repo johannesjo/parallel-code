@@ -14,6 +14,7 @@ export function QualityFindingCard(props: QualityFindingCardProps) {
 
   return (
     <div
+      class="diff-note"
       style={{
         margin: '4px 40px 4px 80px',
         'max-width': '560px',
@@ -32,7 +33,7 @@ export function QualityFindingCard(props: QualityFindingCardProps) {
           'font-size': sf(11),
           color: color(),
           'font-weight': '600',
-          'text-transform': 'uppercase',
+          'text-transform': 'var(--label-case, uppercase)',
         }}
       >
         <span>Automated</span>

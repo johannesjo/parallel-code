@@ -30,6 +30,7 @@ export function DialogTabs<T extends string>(props: DialogTabsProps<T>) {
   return (
     <div
       ref={listRef}
+      class="dialog-tabs"
       role="tablist"
       aria-label={props.label}
       style={{

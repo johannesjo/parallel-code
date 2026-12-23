@@ -5,6 +5,10 @@ import { ProjectIconGlyph } from './ProjectIconGlyph';
 
 const label = (id: ProjectIconId) => id.replace(/-/g, ' ');
 
+/** Overrides the square size of `choiceStyle`. Solid applies literal style keys before
+ *  any spread, so an override has to be a spread as well. */
+const wideChoice = { width: 'auto', padding: '0 8px' };
+
 /** Optional glyph that replaces a project's color square wherever it is shown. */
 export function ProjectIconField(props: {
   icon: ProjectIconId | undefined;
@@ -20,10 +24,10 @@ export function ProjectIconField(props: {
     'justify-content': 'center',
     padding: '0',
     cursor: 'pointer',
-    background: 'transparent',
+    background: selected ? 'var(--control-on-bg, transparent)' : 'transparent',
     'border-radius': 'var(--radius-sm)',
     // Same weight either way so selecting never shifts the grid.
-    border: `2px solid ${selected ? theme.fg : 'transparent'}`,
+    border: `2px solid ${selected ? `var(--control-on-border, ${theme.fg})` : 'transparent'}`,
   });
   const square = () => (
     <span
@@ -59,19 +63,19 @@ export function ProjectIconField(props: {
         >
           <button
             type="button"
+            class="project-icon-none"
             aria-pressed={props.icon === undefined}
             title="Show the color square instead of an icon"
             onClick={() => props.onChange(undefined)}
             style={{
               ...choiceStyle(props.icon === undefined),
-              width: 'auto',
+              ...wideChoice,
               'align-self': 'flex-start',
               gap: '6px',
-              padding: '0 8px',
               color: theme.fg,
               'font-size': '12px',
               // A plain border so it reads as a button, not a caption.
-              border: `2px solid ${props.icon === undefined ? theme.fg : theme.border}`,
+              ...(props.icon !== undefined && { border: `2px solid ${theme.border}` }),
             }}
           >
             {square()}

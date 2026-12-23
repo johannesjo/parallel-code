@@ -54,7 +54,7 @@ export function ProjectFolderField(props: ProjectFolderFieldProps) {
             padding: '8px 12px',
             'border-radius': 'var(--radius-md)',
             background: `color-mix(in srgb, ${theme.warning} 10%, transparent)`,
-            border: `1px solid color-mix(in srgb, ${theme.warning} 30%, transparent)`,
+            border: `1px solid var(--tint-border, color-mix(in srgb, ${theme.warning} 30%, transparent))`,
             color: theme.warning,
             'font-size': '13px',
           }}
