@@ -2252,6 +2252,24 @@ describe('Coordinator land_self', () => {
     expect(vi.mocked(mergeTask).mock.lastCall?.[9]).toEqual({ nestedChanges: true });
   });
 
+  it('has the agent leave what is in other repositories to the user', async () => {
+    const kept = [
+      'The repository web in this worktree has 1 commit that is on no remote.',
+      'Could not check the submodule lib for work that would be lost.',
+    ];
+    vi.mocked(mergeTask).mockResolvedValueOnce({
+      ...{ main_branch: 'main', lines_added: 3, lines_removed: 1, merged_head: 'first' },
+      kept,
+    });
+
+    const said = await coordinator.landSelf('task-1', { verification }).catch(String);
+
+    expect(said).toContain(
+      `Merged into main. The task stays open. ${kept.join(' ')} If you committed in them, push that`,
+    );
+    expect(said).not.toMatch(/delete|remove/);
+  });
+
   it('tells the parent that a child stopped when it gained work before that', async () => {
     const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
     const agentId = coordinator.getTask('task-1')?.agentId ?? '';

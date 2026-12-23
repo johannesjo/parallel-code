@@ -43,6 +43,10 @@ export function uncommittedLabel(changes: {
   return `${changes.count} uncommitted ${noun} (${changes.paths.join(', ')}${more})${fresh}`;
 }
 
+/** Whether a sentence is one of `describeNestedWork`. */
+export const isAboutNestedWork = (sentence: string) =>
+  /^(?:The|Could not check the) (?:submodule|repository) /.test(sentence);
+
 /** Work in repositories inside a worktree that goes when it is deleted, a sentence each. */
 export function describeNestedWork(found: readonly NestedWork[]): string[] {
   return found.map(({ path, submodule, work }) => {

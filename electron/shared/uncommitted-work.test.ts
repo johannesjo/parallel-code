@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NestedWork } from '../ipc/shared-types.js';
-import { describeNestedWork, uncommittedLabel } from './uncommitted-work.js';
+import { describeNestedWork, isAboutNestedWork, uncommittedLabel } from './uncommitted-work.js';
 
 describe('uncommittedLabel', () => {
   it('names the files and says when there are more', () => {
@@ -48,5 +48,14 @@ describe('describeNestedWork', () => {
     ],
   ])('says what %j holds', (found, sentence) => {
     expect(describeNestedWork([{ path: 'lib', ...found }])).toEqual([sentence]);
+    expect(isAboutNestedWork(sentence)).toBe(true);
+  });
+
+  it.each([
+    'The worktree has 1 uncommitted changed file (lib).',
+    'The branch has commits that are not in the merge.',
+    'Could not check the worktree for work that would be lost (fatal: lib).',
+  ])('is not taken for %s', (sentence) => {
+    expect(isAboutNestedWork(sentence)).toBe(false);
   });
 });

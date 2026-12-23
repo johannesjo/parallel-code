@@ -6,6 +6,7 @@
 import { getMainBranch, mergeTask as gitMergeTask, rebaseTask } from '../../ipc/git.js';
 import { buildVerifyEnv, verificationRunner } from '../../ipc/verify.js';
 import { getAgentContainerName } from '../../ipc/pty.js';
+import { isAboutNestedWork } from '../../shared/uncommitted-work.js';
 import { pendingVerificationRun } from '../../shared/verification-run.js';
 import type { VerificationRun } from '../../ipc/shared-types.js';
 import { IPC } from '../../ipc/channels.js';
@@ -49,7 +50,14 @@ export interface ChildMerge {
 }
 
 /** A merged child was not cleaned up, as it holds work that is not in the merge. */
-export class UnmergedWorkError extends Error {}
+export class UnmergedWorkError extends Error {
+  constructor(
+    /** What `ChildMerge.kept` says. */
+    readonly kept: string[],
+  ) {
+    super(kept.join(' '));
+  }
+}
 
 /** What landing reads from, and asks of, the coordinator that owns it. */
 export interface LandingHost {
@@ -410,18 +418,22 @@ export class CoordinatorLanding {
   }
 
   /** The merge has landed, but the child holds more: it stays open, so that the rest can land too. */
-  private escalateUnmergedWork(task: CoordinatedTask, merge: ChildMerge, kept: string): Error {
-    const reason = [`Merged into ${merge.mainBranch}.`, merge.warning, 'The task stays open.', kept]
+  private escalateUnmergedWork(task: CoordinatedTask, merge: ChildMerge, kept: string[]): Error {
+    const landed = `Merged into ${merge.mainBranch}.`;
+    const reason = [landed, merge.warning, 'The task stays open.', ...kept]
       .filter(Boolean)
       .join(' ');
     this.escalateLanding(task, 'landing_escalated', reason);
     // Git is not run in what a Docker agent could have made, so that may never be settled here.
-    return new Error(
-      `${reason} Commit what belongs to the task, push what you committed in other repositories, ` +
-        'remove the rest (files that a check creates belong in .gitignore), and call land_self ' +
-        'again. If none of it is yours, end your turn: the merge is done, and the user decides ' +
-        'about the rest.',
-    );
+    // Nor may the agent delete a repository to get there.
+    const next = kept.every(isAboutNestedWork)
+      ? 'If you committed in them, push that and call land_self again. Otherwise end your turn ' +
+        'and leave them as they are: the merge is done, and the user decides about the rest.'
+      : 'Commit what belongs to the task, push what you committed in other repositories, delete ' +
+        'other files of the task itself (those that a check creates belong in .gitignore), and ' +
+        'call land_self again. If none of it is yours, end your turn: the merge is done, and the ' +
+        'user decides about the rest.';
+    return new Error(`${reason} ${next}`);
   }
 
   private async resolveLandedCommit(task: CoordinatedTask, targetBranch: string): Promise<string> {
@@ -498,8 +510,7 @@ export class CoordinatorLanding {
       throw err;
     }
     // Before anything is stopped: the child's agent can still commit the rest.
-    if (mergeResult.kept)
-      throw this.escalateUnmergedWork(task, mergeResult, mergeResult.kept.join(' '));
+    if (mergeResult.kept) throw this.escalateUnmergedWork(task, mergeResult, mergeResult.kept);
 
     let landedCommit: string;
     try {
@@ -542,9 +553,9 @@ export class CoordinatorLanding {
     try {
       await this.host.cleanupLandedTaskResources(task, mergeResult);
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
       if (err instanceof UnmergedWorkError)
-        throw this.escalateUnmergedWork(task, mergeResult, reason);
+        throw this.escalateUnmergedWork(task, mergeResult, err.kept);
+      const reason = err instanceof Error ? err.message : String(err);
       task.landingState = 'landed_cleanup_failed';
       task.landingReason = reason;
       this.syncLandingState(task);
@@ -627,7 +638,7 @@ export class CoordinatorLanding {
 
     if (opts?.cleanup) {
       try {
-        if (result.kept) throw new UnmergedWorkError(result.kept.join(' '));
+        if (result.kept) throw new UnmergedWorkError(result.kept);
         await this.host.cleanupTask(taskId, result);
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
