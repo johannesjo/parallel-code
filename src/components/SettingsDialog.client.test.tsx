@@ -294,7 +294,7 @@ describe('search', () => {
     expect(search('font size')).toEqual(['Terminal font, Appearance · Terminal']);
     expect(search('islands light')).toEqual(['Themes, Appearance']);
     expect(search('custom theme')).toEqual(['Themes, Appearance']);
-    expect(search('new card')[0]).toBe('Cards, Cards');
+    expect(search('new card')).toEqual(['Add card, Cards']);
     expect(search('coordinator')).toContain(
       'Allow agents to orchestrate tasks, Agents · Orchestration',
     );

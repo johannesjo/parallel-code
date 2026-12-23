@@ -216,7 +216,6 @@ export function CardsSettings() {
           class="cards-list"
           aria-label="Cards"
           data-setting="Cards"
-          data-setting-keywords="add new"
           onDragLeave={(e) => {
             // Out of the list, a drop lands nowhere, so no row stays marked.
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) drag.over(undefined);
@@ -234,9 +233,11 @@ export function CardsSettings() {
             )}
           </For>
         </ul>
-        <button type="button" class="btn-secondary cards-new" onClick={() => setPicking(true)}>
-          Add card
-        </button>
+        <div data-setting="Add card" data-setting-keywords="new">
+          <button type="button" class="btn-secondary cards-new" onClick={() => setPicking(true)}>
+            Add card
+          </button>
+        </div>
         <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
           Drag to reorder. The line in the task header and the list it opens use this order.
           {store.showCards ? '' : ' Cards are hidden while Show cards is off.'}
