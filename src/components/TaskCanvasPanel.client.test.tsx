@@ -6,7 +6,7 @@ import { EditorView } from '@codemirror/view';
 import { undo } from '@codemirror/commands';
 import { IPC } from '../../electron/ipc/channels';
 import { applyBlockWrite } from '../lib/canvas-blocks';
-import { ShownViewContext } from '../lib/dialog-stack';
+import { ShownViewContext, popDialog, pushDialog } from '../lib/dialog-stack';
 import { invoke } from '../lib/ipc';
 import { openFileInEditor } from '../lib/shell';
 import {
@@ -17,6 +17,7 @@ import {
   closeTaskCanvas,
   registerAction,
   registerFocusFn,
+  isPanelFocused,
   setTaskFocusedPanel,
   unregisterAction,
   unregisterFocusFn,
@@ -44,7 +45,7 @@ vi.mock('../store/store', () => ({
   unregisterFocusFn: vi.fn(),
   registerAction: vi.fn(),
   unregisterAction: vi.fn(),
-  isPanelFocused: () => false,
+  isPanelFocused: vi.fn(() => false),
   showNotification: vi.fn(),
   openCanvasDocument: vi.fn(),
   openCanvasBrowser: vi.fn(),
@@ -61,6 +62,7 @@ beforeEach(() => {
   vi.mocked(unregisterFocusFn).mockClear();
   vi.mocked(registerAction).mockClear();
   vi.mocked(unregisterAction).mockClear();
+  vi.mocked(isPanelFocused).mockReturnValue(false);
   vi.mocked(setTaskFocusedPanel).mockImplementation((taskId, panel) => {
     vi.mocked(registerFocusFn).mock.calls.find(([key]) => key === `${taskId}:${panel}`)?.[1]();
   });
@@ -414,6 +416,82 @@ describe('TaskCanvasPanel', () => {
     setView('board');
     expect(canvas?.dataset.fullscreen).toBe('false');
     expect(canvas?.style.top).toBe('');
+  });
+
+  it('gives way in fullscreen to the view it covers, when its lit button is clicked', async () => {
+    mockIpc();
+    const { container } = mount('docs/design.md');
+    await editorLine(container, 'Keep state in one store.');
+    const canvas = container.querySelector<HTMLElement>('[data-testid="task-canvas"]');
+    const titleBar = document.createElement('div');
+    titleBar.innerHTML =
+      '<div class="workspace-controls"><button aria-pressed="true">Tiles</button></div>';
+    document.body.append(titleBar);
+    container
+      .querySelector<HTMLButtonElement>('[title="Fill the window with this canvas"]')
+      ?.click();
+    expect(canvas?.dataset.fullscreen).toBe('true');
+    titleBar.querySelector('button')?.click();
+    expect(canvas?.dataset.fullscreen).toBe('false');
+  });
+
+  it('gives way in fullscreen to a panel that takes the keyboard', async () => {
+    const [focused, setFocused] = createSignal(true);
+    // eslint-disable-next-line solid/reactivity -- the panel reads it in an effect of its own
+    vi.mocked(isPanelFocused).mockImplementation(() => focused());
+    mockIpc();
+    const { container } = mount('docs/design.md');
+    await editorLine(container, 'Keep state in one store.');
+    const canvas = container.querySelector<HTMLElement>('[data-testid="task-canvas"]');
+    container
+      .querySelector<HTMLButtonElement>('[title="Fill the window with this canvas"]')
+      ?.click();
+    expect(canvas?.dataset.fullscreen).toBe('true');
+    setFocused(false);
+    expect(canvas?.dataset.fullscreen).toBe('false');
+  });
+
+  it('leaves fullscreen on Escape with the keyboard elsewhere, but not for a menu or dialog', async () => {
+    mockIpc();
+    const { container } = mount('docs/design.md');
+    await editorLine(container, 'Keep state in one store.');
+    const canvas = container.querySelector<HTMLElement>('[data-testid="task-canvas"]');
+    container
+      .querySelector<HTMLButtonElement>('[title="Fill the window with this canvas"]')
+      ?.click();
+    (document.activeElement as HTMLElement).blur();
+    const escape = (handled = false) => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      });
+      if (handled) event.preventDefault();
+      document.body.dispatchEvent(event);
+    };
+    escape(true);
+    expect(canvas?.dataset.fullscreen).toBe('true');
+    pushDialog('settings');
+    escape();
+    expect(canvas?.dataset.fullscreen).toBe('true');
+    popDialog('settings');
+    escape();
+    expect(canvas?.dataset.fullscreen).toBe('false');
+    expect(document.activeElement).toBe(canvas);
+  });
+
+  it('keeps the keyboard in the canvas when its file list closes', async () => {
+    mockIpc();
+    const { container } = mount();
+    const canvas = container.querySelector<HTMLElement>('[data-testid="task-canvas"]');
+    const list = await waitFor(() =>
+      container.querySelector<HTMLInputElement>('input[placeholder="Filter files…"]'),
+    );
+    await waitFor(() => (document.activeElement === list ? list : null));
+    list.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+    expect(document.activeElement).toBe(canvas);
   });
 
   it('returns focus from the editor to the canvas with Escape without losing edits', async () => {

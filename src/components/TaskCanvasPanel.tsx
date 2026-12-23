@@ -7,7 +7,6 @@ import {
   on,
   onCleanup,
   onMount,
-  useContext,
   type JSX,
 } from 'solid-js';
 import {
@@ -27,7 +26,7 @@ import {
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import { canvasTabKey, tabFromKey } from '../lib/canvas-tabs';
-import { ShownViewContext } from '../lib/dialog-stack';
+import { topDialog, useViewWanted } from '../lib/dialog-stack';
 import { isTourFilePath } from '../lib/tour-file';
 import { useFocusRegistration } from '../lib/focus-registration';
 import { openFileInEditor } from '../lib/shell';
@@ -91,13 +90,32 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
   const [confirmClose, setConfirmClose] = createSignal<string | null | false>(false);
   const [fullscreen, setFullscreen] = createSignal(false);
   // Fullscreen is a fixed, viewport-filling overlay, and this panel stays mounted per task.
-  // Left set, it would cover the task or view the user switched to, and its Escape handler
-  // is scoped to panelRef, so it no longer fires once focus has moved away.
+  // Left set, it would cover what the user goes to: another task or view, or a panel that
+  // takes the keyboard.
+  const leaveFullscreen = () => setFullscreen(false);
+  createEffect(on(() => props.isActive, leaveFullscreen, { defer: true }));
+  useViewWanted(fullscreen, leaveFullscreen);
   createEffect(
-    on([() => props.isActive, useContext(ShownViewContext)], () => setFullscreen(false), {
-      defer: true,
-    }),
+    on(
+      () => isPanelFocused(props.task.id, 'canvas'),
+      (focused) => {
+        if (!focused) leaveFullscreen();
+      },
+      { defer: true },
+    ),
   );
+  // The panel's own handler hears Escape only while it has the keyboard, which a click on
+  // the title bar takes away.
+  createEffect(() => {
+    if (!fullscreen()) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || topDialog()) return;
+      leaveFullscreen();
+      panelRef?.focus();
+    };
+    document.addEventListener('keydown', onKey);
+    onCleanup(() => document.removeEventListener('keydown', onKey));
+  });
 
   /** Enters fullscreen from a control that unmounts itself in the act.
    *  Focus would land on the document body, out of reach of the Escape
@@ -135,6 +153,12 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
     active();
     setPickerOpen(tabs().length === 0 && !!props.task.canvasOpen);
   });
+
+  function closePicker(): void {
+    setPickerOpen(false);
+    // Its field is gone, and the keyboard with it.
+    if (document.activeElement === document.body) panelRef?.focus();
+  }
 
   const setDirty = (key: string, dirty: boolean) =>
     setDirtyTabs((d) => (d[key] === dirty ? d : { ...d, [key]: dirty }));
@@ -309,10 +333,10 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
             worktreePath={props.task.worktreePath}
             current={markdownTabs().map((t) => t.path)}
             onPick={(file) => {
-              setPickerOpen(false);
+              closePicker();
               openCanvasDocument(props.task.id, file);
             }}
-            onClose={() => setPickerOpen(false)}
+            onClose={closePicker}
           />
         </Show>
       </div>
