@@ -262,12 +262,11 @@ export function leaveSidebar(sidebar: Element): void {
   if (hasKeyboard) queueMicrotask(placeLostKeyboard);
 }
 
-/** Gives a keyboard that nothing has any more to the active task or the board. */
+/** Gives a keyboard that nothing has any more to the board, the open draft or the active task. */
 export function placeLostKeyboard(): void {
   if (document.activeElement !== document.body || projectPageOpen()) return;
-  const id = store.activeTaskId;
   if (boardCoversWorkspace()) triggerFocus('task-board');
-  else if (id) setTaskFocusedPanel(id, getTaskFocusedPanel(id));
+  else focusDraftOrTask();
 }
 
 export function focusPlaceholder(button?: 'add-task' | 'add-terminal'): void {
@@ -316,8 +315,8 @@ function focusBoard(): void {
   triggerFocus('task-board');
 }
 
-/** Moves the keyboard from the board into its side panel: the draft, or the task shown there. */
-export function focusBoardSidePanel(): void {
+/** The board's side panel, and the tiles, show both; what is typed belongs to the draft. */
+export function focusDraftOrTask(): void {
   if (store.showNewTaskPanel) {
     focusNewTaskPanel();
     return;
@@ -527,7 +526,7 @@ export function navigateColumn(direction: 'left' | 'right'): void {
   if (store.sidebarFocused) {
     if (direction === 'right' && boardShown()) {
       // A side panel on the board's left is the sidebar's neighbour.
-      if (boardSidePanelOpen() && store.boardSidePanelLeft) focusBoardSidePanel();
+      if (boardSidePanelOpen() && store.boardSidePanelLeft) focusDraftOrTask();
       else focusBoard();
       return;
     }

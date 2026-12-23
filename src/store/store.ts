@@ -132,7 +132,7 @@ export {
   placeLostKeyboard,
   clearSidebarRow,
   unfocusPlaceholder,
-  focusBoardSidePanel,
+  focusDraftOrTask,
   isSideColumnPanel,
   samePanelKindIn,
   switchTaskKeepingPanel,

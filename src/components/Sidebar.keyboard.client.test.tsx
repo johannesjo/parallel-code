@@ -329,7 +329,7 @@ describe.each([
 
 describe('the keyboard in a sidebar that hides', () => {
   const taken: string[] = [];
-  const targets = ['two:notes', 'task-board'];
+  const targets = ['two:notes', 'task-board', 'new-task'];
   const narrow = () => resizeWindow({ width: 1000 });
   const settled = () => new Promise((done) => setTimeout(done));
 
@@ -351,7 +351,12 @@ describe('the keyboard in a sidebar that hides', () => {
   afterEach(() => {
     for (const key of targets) unregisterFocusFn(key);
     resizeWindow({ width: 1400 });
-    setStore({ sidebarVisible: true, boardView: false });
+    setStore({
+      sidebarVisible: true,
+      boardView: false,
+      showNewTaskPanel: false,
+      newTaskPanelFocused: false,
+    });
   });
 
   it('goes on to the current task when a narrow window hides it', async () => {
@@ -380,6 +385,14 @@ describe('the keyboard in a sidebar that hides', () => {
     } finally {
       disposeControls();
     }
+  });
+
+  it('goes on to the draft of a new task that is open', async () => {
+    setStore('showNewTaskPanel', true);
+    groupToggle().focus();
+    narrow();
+    await settled();
+    expect(taken).toEqual(['new-task']);
   });
 
   it('goes on to the board that covers the tasks', async () => {

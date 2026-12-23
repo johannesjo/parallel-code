@@ -101,8 +101,7 @@ export function HelpDialog(props: HelpDialogProps) {
 
       // Escape cancels recording
       if (e.key === 'Escape') {
-        setRecordingId(null);
-        setConflictInfo(null);
+        finish(rid);
         return;
       }
 

@@ -67,6 +67,17 @@ it('lets the keyboard answer the question about keys already in use', () => {
   expect(document.activeElement).toBe(changed);
 });
 
+it('goes back to the key on Escape at that question', () => {
+  key('Show or hide the sidebar')?.click();
+  press({ key: '/', ctrlKey: true });
+  answer('Override')?.focus();
+  press({ key: 'Escape' });
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  const kept = key('Show or hide the sidebar');
+  expect(kept?.textContent).toBe('Ctrl + B');
+  expect(document.activeElement).toBe(kept);
+});
+
 it('takes other keys as a new try after that question', () => {
   key('Show or hide the sidebar')?.click();
   press({ key: '/', ctrlKey: true });

@@ -3,7 +3,7 @@ import { store, setStore } from '../store/core';
 import { boardShown, boardSidePanelOpen, sidebarShown, towardBoard } from '../store/project-pages';
 import { threadBeside } from '../store/project-thread-view';
 import {
-  focusBoardSidePanel,
+  focusDraftOrTask,
   focusSidebar,
   getTaskFocusedPanel,
   navigateColumn,
@@ -232,7 +232,7 @@ export function navigateBoard(direction: Direction): boolean {
   if (moveBoardFocus(direction)) return true;
   if (direction === 'up') focusBoardFilter();
   else if (boardSidePanelOpen() && direction === (store.boardSidePanelLeft ? 'left' : 'right')) {
-    focusBoardSidePanel();
+    focusDraftOrTask();
   } else if (direction === 'left' && sidebarShown()) focusSidebar();
   return true;
 }
