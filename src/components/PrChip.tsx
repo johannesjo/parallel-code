@@ -96,7 +96,7 @@ function reviewStatusOf(c: PrChecksState | undefined): ReviewStatus | null {
         label: 'Review',
         accessibleLabel: 'Review needed',
         title: 'Review required',
-        color: theme.link,
+        color: theme.accentLabel,
       };
     default:
       return null;

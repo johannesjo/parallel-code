@@ -426,7 +426,7 @@
   border-color: transparent;
 }
 .github-triage-types button[aria-pressed='true'] {
-  color: var(--link);
+  color: var(--control-on-fg, var(--link));
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }

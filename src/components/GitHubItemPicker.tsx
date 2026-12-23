@@ -132,7 +132,7 @@ export function GitHubItemPicker(props: GitHubItemPickerProps) {
                     'flex-shrink': '0',
                     'font-size': '11px',
                     'font-weight': '600',
-                    color: item.kind === 'pr' ? theme.link : theme.success,
+                    color: item.kind === 'pr' ? theme.accentLabel : theme.success,
                   }}
                 >
                   {item.kind === 'pr' ? (item.isDraft ? 'Draft PR' : 'PR') : 'Issue'}

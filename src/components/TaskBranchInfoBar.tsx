@@ -462,7 +462,7 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
           style={{
             'align-items': 'center',
             gap: '4px',
-            color: theme.link,
+            color: theme.accentLabel,
           }}
         >
           Existing worktree

@@ -529,7 +529,7 @@
 /* The microphone is on: a pressed toggle, which the reader must be able to see. */
 .doc-tour-ask button[aria-pressed='true'] {
   background: var(--bg-hover);
-  color: var(--link);
+  color: var(--control-on-fg, var(--link));
 }
 
 .doc-tour-working {

@@ -628,7 +628,7 @@ export function ConnectPhoneModal(props: ConnectPhoneModalProps) {
                     'font-weight': '700',
                     'letter-spacing': '6px',
                     'font-family': 'monospace',
-                    color: theme.link,
+                    color: theme.accentLabel,
                   }}
                 >
                   {pin()}

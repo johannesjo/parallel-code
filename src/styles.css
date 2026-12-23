@@ -573,7 +573,7 @@ body.font-smoothing {
 
 .task-title-bar .task-title-actions .icon-btn[aria-pressed='true'] {
   background: var(--bg-selected-subtle) !important;
-  color: var(--link) !important;
+  color: var(--control-on-fg, var(--link)) !important;
 }
 
 .task-title-bar[data-active='true'] {
@@ -5845,7 +5845,7 @@ html[data-look='islands-light'] .window-title-icon {
 .keybinding-migration-notice-close {
   border: 0;
   background: transparent;
-  color: var(--link);
+  color: var(--accent-label, var(--link));
   cursor: pointer;
   font: inherit;
 }
@@ -7698,6 +7698,7 @@ html[data-look^='clean'] {
   --control-on-bg: var(--bg-selected);
   --control-on-border: transparent;
   --control-on-fg: var(--fg);
+  --accent-label: var(--accent);
   --tint-border: transparent;
   --pane-focus-radius: 8px;
 }

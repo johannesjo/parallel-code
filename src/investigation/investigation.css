@@ -21,7 +21,7 @@
 }
 .investigation button[aria-pressed='true'] {
   border-color: var(--accent);
-  color: var(--link);
+  color: var(--control-on-fg, var(--link));
 }
 .investigation button:disabled {
   opacity: 0.45;

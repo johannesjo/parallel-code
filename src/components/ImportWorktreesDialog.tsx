@@ -448,7 +448,11 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
 
 function StatusBadge(props: { label: string; tone: 'accent' | 'warning' | 'muted' }) {
   const color = () =>
-    props.tone === 'accent' ? theme.link : props.tone === 'warning' ? theme.warning : theme.fgMuted;
+    props.tone === 'accent'
+      ? theme.accentLabel
+      : props.tone === 'warning'
+        ? theme.warning
+        : theme.fgMuted;
   return (
     <span
       style={{

@@ -69,7 +69,7 @@ describe('TaskBranchInfoBar PR review metadata', () => {
   it.each([
     ['APPROVED', 'Approved', 'approved', 'var(--success)'],
     ['CHANGES_REQUESTED', 'Changes', 'changes-requested', 'var(--warning)'],
-    ['REVIEW_REQUIRED', 'Review', 'review-needed', 'var(--link)'],
+    ['REVIEW_REQUIRED', 'Review', 'review-needed', 'var(--accent-label, var(--link))'],
   ])(
     'shows the %s decision as compact color-coded %s text with its semantic icon',
     (reviewDecision, label, icon, color) => {

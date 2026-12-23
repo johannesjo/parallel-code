@@ -1099,7 +1099,7 @@ export function PromptInput(props: PromptInputProps) {
               top: '4px',
               left: '8px',
               'font-size': '11px',
-              color: theme.link,
+              color: theme.accentLabel,
               background: `color-mix(in srgb, ${theme.accent} 13%, transparent)`,
               padding: '1px 6px',
               'border-radius': 'var(--radius-xs)',

@@ -247,7 +247,7 @@ export function CommitNavBar(props: CommitNavBarProps) {
             }}
             title={`${commit().hash.slice(0, 7)} ${commit().message}`}
           >
-            <span style={{ color: theme.link, 'font-weight': '600' }}>
+            <span style={{ color: theme.accentLabel, 'font-weight': '600' }}>
               {commit().hash.slice(0, 7)}
             </span>{' '}
             {commit().message}

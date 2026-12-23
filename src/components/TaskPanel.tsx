@@ -1422,7 +1422,7 @@ function TaskPanelBody(props: TaskPanelProps) {
             <Show
               when={!!props.task.stagedNotification && !props.task.stagedNotification.userEdited}
             >
-              <span style={{ color: theme.link, 'font-size': '11px', 'flex-shrink': '0' }}>
+              <span style={{ color: theme.accentLabel, 'font-size': '11px', 'flex-shrink': '0' }}>
                 {stagedCountdown()}
               </span>
             </Show>

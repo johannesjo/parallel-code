@@ -115,7 +115,7 @@ export function DockerTaskOptions(props: {
             <div
               style={{
                 'font-size': '12px',
-                color: theme.link,
+                color: theme.accentLabel,
                 display: 'flex',
                 'align-items': 'center',
                 gap: '4px',
