@@ -24,18 +24,17 @@ import {
 import { hasChangesOf, mergeTrees, resolveCommit } from './git-merge-tree.js';
 import { gitOperation } from './git-operations.js';
 import {
-  changedFiles,
   filesIn,
   fullRef,
   gitDirFiles,
   gitNames,
-  hiddenEdits,
   intentToAdd,
   leftAutostash,
   lostByStash,
   PLAIN_CONFLICTS,
   unstashLeft,
 } from './git-undo.js';
+import { endSkip, findHiddenEdits, skipFiles } from './hidden-edits.js';
 import { fileList } from '../shared/file-list.js';
 import { boardIsFile, isUnstagedKanbanLine } from './merge-board.js';
 import {
@@ -163,37 +162,6 @@ async function requireStashable(cwd: string): Promise<void> {
     `Commit or move ${fileList(lost)} in ${cwd} first: the last commit has something else in ` +
       `${their} place, and Git would delete ${them} when it sets your changes aside.`,
   );
-}
-
-/** The files that a merge of `to` writes in a checkout of `from`, as far as git can tell. */
-async function filesWritten(cwd: string, from: string, to: string): Promise<Set<string>> {
-  const merged = await mergeTrees(cwd, from, to);
-  const range = merged.kind === 'unknown' ? [`${from}...${to}`] : [from, merged.tree];
-  return new Set(await filesIn(cwd, range));
-}
-
-/**
- * Refuses to merge `to` into a checkout of `from` where that has to change a file with an edit that
- * git was told not to look for: git refuses as well, but then erases all such edits, which this
- * resolves to.
- */
-async function requireHiddenUntouched(cwd: string, from: string, to: string): Promise<string[]> {
-  const hidden = await hiddenEdits(cwd);
-  if (hidden.length === 0) return hidden;
-  const written = await filesWritten(cwd, from, to);
-  const changed = hidden.filter((file) => written.has(file));
-  if (changed.length === 0) return hidden;
-  throw new Error(
-    `This merge changes ${fileList(changed)}, and so did you in ${cwd}. Commit or move your edits ` +
-      `first: Git was told to take ${changed.length === 1 ? 'that file' : 'those files'} as ` +
-      'unchanged (git update-index --assume-unchanged), and would erase them.',
-  );
-}
-
-/** Whether git finds one of `files` to stash. It takes no new file and no submodule. */
-async function isStashed(cwd: string, files: readonly string[]): Promise<boolean> {
-  const tracked = await changedFiles(cwd, { args: ['--untracked-files=no'] });
-  return tracked.some(({ file, submodule }) => !submodule && files.includes(file));
 }
 
 /**
@@ -535,8 +503,9 @@ async function requireBranch(worktree: string, branchName: string): Promise<void
 
 /**
  * Refuses a merge the checkout `root` cannot take, and reads what is uncommitted
- * there. The project's Kanban board (KANBAN.md) is edited in place by the app
- * as tasks move, so its unstaged edits do not block a merge: they are set aside
+ * there: `files` that git sees, and `hidden` ones that it was told not to look
+ * for. The project's Kanban board (KANBAN.md) is edited in place by the app as
+ * tasks move, so its unstaged edits do not block a merge: they are set aside
  * around it. Other changes do, unless the caller allows setting them aside too
  * and the merge leaves the files they touch alone.
  */
@@ -545,7 +514,8 @@ async function requireMergeable(
   mainBranch: string,
   branchName: string,
   allowDirtyTarget: boolean,
-): Promise<{ files: string[]; porcelain: string }> {
+  { signal }: GitStep,
+): Promise<{ files: string[]; porcelain: string; hidden: string[] }> {
   const local = await uncommittedOverlap(root, mainBranch, branchName);
   await requireNoOperation(root);
   await requireNoConflicts(root);
@@ -564,16 +534,10 @@ async function requireMergeable(
       `Commit or discard the changes in ${root} first: Parallel Code doesn't stash ` +
         "a Docker task's changes, as stashing could run code its agent planted.",
     );
-  if (sandboxedWorktreeOf(root)) return local;
-  const hidden = await requireHiddenUntouched(root, mainBranch, branchName);
+  if (sandboxedWorktreeOf(root)) return { ...local, hidden: [] };
   if (local.files.length) await requireStashable(root);
-  if (hidden.length && local.files.length && (await isStashed(root, local.files)))
-    throw new Error(
-      `Commit your other changes in ${root} first. When Git sets them aside, it erases your ` +
-        `edits to ${fileList(hidden)}, which it was told to take as unchanged ` +
-        '(git update-index --assume-unchanged).',
-    );
-  return local;
+  const merge = { operation: 'merge' as const, from: mainBranch, to: branchName, signal };
+  return { ...local, hidden: await findHiddenEdits(root, merge, local.files) };
 }
 
 export function mergeTask(
@@ -618,15 +582,16 @@ export function mergeTask(
     const mergedHead = await inOperation(merge.id, async () => {
       let landed: Landed;
       try {
-        const { files, porcelain } = await requireMergeable(
+        const { files, porcelain, hidden } = await requireMergeable(
           root,
           mainBranch,
           branchName,
           allowDirtyTarget,
+          landing.step,
         );
         if (signal.aborted) throw new GitStoppedError('cancelled');
         const returnTo = targetWorktree ? undefined : await checkoutArgsForHead(root);
-        await setAside(merge, { porcelain, changes: files.length > 0, returnTo, signal });
+        await setAside(merge, { porcelain, changes: files.length > 0, hidden, returnTo, signal });
         if (!targetWorktree) await switchToBase(merge, signal);
         landed = await (squash ? landSquashed(landing, message) : landCommits(landing));
       } catch (e) {
@@ -1010,9 +975,14 @@ async function bringInBase(
   // Git would refuse either, and undoing that would end or drop what is theirs.
   await requireNoOperation(worktreePath);
   await requireNoConflicts(worktreePath);
-  return withoutPreamble(worktreePath, () =>
-    bringBaseIn(merge, worktreePath, operation, step, notes),
-  );
+  try {
+    return await withoutPreamble(worktreePath, () =>
+      bringBaseIn(merge, worktreePath, operation, step, notes),
+    );
+  } finally {
+    const note = await endSkip(merge, worktreePath);
+    if (note) notes.push(note);
+  }
 }
 
 async function bringBaseIn(
@@ -1024,7 +994,7 @@ async function bringBaseIn(
 ): Promise<{ conflicts: string[]; error: unknown } | null> {
   const mainBranch = merge.base;
   const sandboxed = sandboxedWorktreeOf(worktreePath) !== null;
-  const { overlap, porcelain } = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch);
+  const { files, overlap, porcelain } = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch);
   // Otherwise the autostash would come back with conflict markers in them.
   if (overlap.length)
     throw new Error(
@@ -1032,8 +1002,8 @@ async function bringBaseIn(
     );
   if (!sandboxed) {
     await requireStashable(worktreePath);
-    // A rebase refuses before it has begun, and what comes after that is undone here.
-    if (operation === 'merge') await requireHiddenUntouched(worktreePath, 'HEAD', mainBranch);
+    const bringIn = { operation, from: 'HEAD', to: mainBranch, ...step };
+    await skipFiles(merge, worktreePath, await findHiddenEdits(worktreePath, bringIn, files));
   } else if (operation === 'rebase') requireCleanForRebase(porcelain, mainBranch);
   await noteProgress(merge, operation, worktreePath, mainBranch, {
     prepares: merge.kind === 'merge',

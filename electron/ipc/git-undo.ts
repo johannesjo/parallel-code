@@ -348,24 +348,55 @@ export async function intentToAdd(cwd: string): Promise<string[]> {
     .map(({ file }) => file);
 }
 
-/**
- * Files with edits that git was told not to look for, with `git update-index --assume-unchanged`,
- * unless those are staged. Git erases them all when it sets other changes aside with
- * `git stash push`, when it aborts a rebase and, unless it is an old one, when it refuses a merge
- * because that has to change one of them. Otherwise it leaves them alone.
- */
-export async function hiddenEdits(cwd: string): Promise<string[]> {
+/** The files in the index that `git ls-files -v` marks with one of these letters. */
+export async function filesFlagged(cwd: string, letters: string): Promise<string[]> {
   const entries = await gitNames(cwd, ['ls-files', '-v', '--stage', '-z']);
   // Git leaves what is checked out in a submodule alone.
-  const hidden = entries.filter((entry) => /^h (?!160000 )/.test(entry));
-  if (hidden.length === 0) return [];
-  const files = hidden.map((entry) => entry.slice(entry.indexOf('\t') + 1));
-  // In a conflict, there is no tree of what is staged.
-  const staged = await quietGit(cwd, ['write-tree']).then(
-    ({ stdout }) => stdout.trim(),
-    () => undefined,
-  );
-  return filesUnlike(cwd, ['HEAD', staged], files);
+  const flagged = entries.filter((e) => letters.includes(e[0]) && !e.startsWith('160000 ', 2));
+  return flagged.map((entry) => entry.slice(entry.indexOf('\t') + 1));
+}
+
+/** Sets such a flag for files in the index, or takes it off, with an option of `git update-index`. */
+export async function flagFiles(
+  cwd: string,
+  option: string,
+  files: readonly string[],
+  env?: NodeJS.ProcessEnv,
+): Promise<void> {
+  if (files.length === 0) return;
+  const input = files.map((file) => `${file}\0`).join('');
+  await runGit([...NO_HOOKS, 'update-index', option, '-z', '--stdin'], { cwd, env, input });
+}
+
+/** Whether something else is where a file that is gone was, or where a folder it was in was. */
+const isReplaced = (cwd: string, file: string) =>
+  isUsedFolder(path.join(cwd, file)) ||
+  parentsOf(file).some((name) => isFolder(path.join(cwd, name)) === false);
+
+/**
+ * Files with edits that git was told not to look for: with `git update-index --assume-unchanged`,
+ * or with `core.ignoreStat`, which has it flag every file that it writes. That one is gone does not
+ * count, unless something else is there now. See hidden-edits.ts for what becomes of them.
+ */
+export async function hiddenEdits(cwd: string): Promise<string[]> {
+  const hidden = new Set((await filesFlagged(cwd, 'h')).filter((file) => !isGarbled(file)));
+  if (hidden.size === 0) return [];
+  const [index] = await gitDirFiles(cwd, ['index']);
+  // Git looks into a file that is as new as the index, so the copy of that must not be any newer.
+  const time = Math.floor((await fs.promises.stat(index)).mtimeMs / 1000);
+  return withOwnIndex(async (env, dir) => {
+    const copy = path.join(dir, 'index');
+    await fs.promises.copyFile(index, copy);
+    await fs.promises.utimes(copy, time, time);
+    await flagFiles(cwd, '--no-assume-unchanged', [...hidden], env);
+    const changed = await changedFiles(cwd, { args: ['--untracked-files=no'], env });
+    return changed
+      .filter(({ file }) => hidden.has(file))
+      .filter(({ state: [, onDisk], file }) =>
+        onDisk === 'D' ? isReplaced(cwd, file) : onDisk !== '.',
+      )
+      .map(({ file }) => file);
+  });
 }
 
 /** The folders a file is in, from the outside in. */
@@ -483,8 +514,9 @@ async function keepOurs(cwd: string, conflicts: readonly ChangedFile[]): Promise
 async function writeLeftOut(cwd: string, sha: string, files: readonly string[]): Promise<void> {
   const missing = files.filter((file) => isFolder(path.join(cwd, file)) === undefined);
   if (missing.length === 0) return;
-  // What the stash deletes is not in it, and what is staged is in the index.
-  const args = ['--cached', '--no-renames', '--ignore-submodules=all', '--diff-filter=MT', sha];
+  // What the stash deletes is not in it, and what is staged is in the index, unless that is that
+  // the file is not in the index any more.
+  const args = ['--cached', '--no-renames', '--ignore-submodules=all', '--diff-filter=DMT', sha];
   const others = new Set(await gitNames(cwd, ['diff', '--name-only', '-z', ...args, '--']));
   const leftOut = missing.filter((file) => others.has(file));
   await gitOn(cwd, ['checkout', '-q', '--ignore-skip-worktree-bits', sha], leftOut);

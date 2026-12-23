@@ -177,33 +177,91 @@ describe('rebaseTask', () => {
     expectSwapped(child);
   });
 
+  /** Checks that git still takes the task's own settings as unchanged. */
+  function expectHidden({ root, child }: { root: string; child: string }): void {
+    expect(readFileSync(join(child, 'settings.txt'), 'utf8')).toBe('my own\n');
+    expect(git(child, 'ls-files', '-v', 'settings.txt')).toBe('h settings.txt');
+    expect(git(root, 'stash', 'list')).toBe('');
+  }
+  function hideSettings(child: string): void {
+    git(child, 'update-index', '--assume-unchanged', 'settings.txt');
+    writeFileSync(join(child, 'settings.txt'), 'my own\n');
+  }
+
+  it.each([
+    ['rebase', false, rebaseTask],
+    ['merge', false, mergeBaseIntoTask],
+    // There, git does not skip a file because it was told to.
+    ['rebase', true, rebaseTask],
+  ])(
+    'keeps edits that git was told not to look for when a %s stops (sparse checkout: %s)',
+    async (_, sparse, update) => {
+      const repo = fixture({ file: 'base.txt', content: 'task edit\n' });
+      const { child } = repo;
+      if (sparse) git(child, 'sparse-checkout', 'set', '--no-cone', '/*');
+      hideSettings(child);
+      writeFileSync(join(child, 'draft.txt'), 'staged\n');
+      git(child, 'add', 'draft.txt');
+
+      await expect(update(child, 'main')).rejects.toThrow('stopped on conflicts in base.txt');
+
+      expect(readFileSync(join(child, 'base.txt'), 'utf8')).toBe('task edit\n');
+      expect(git(child, 'status', '--porcelain')).toBe('A  draft.txt');
+      expectHidden(repo);
+    },
+  );
+
   it.each([
     ['rebase', rebaseTask],
     ['merge', mergeBaseIntoTask],
-  ])('keeps edits that git was told not to look for when a %s stops', async (_, update) => {
-    const { root, child } = fixture({ file: 'base.txt', content: 'task edit\n' });
-    git(child, 'update-index', '--assume-unchanged', 'settings.txt');
-    writeFileSync(join(child, 'settings.txt'), 'my own\n');
+  ])('leaves everything as it was when git refuses a %s', async (_, update) => {
+    const repo = fixture({ file: 'result.txt', content: 'task work\n' });
+    const { root, child } = repo;
+    hideSettings(child);
+    // The base has a folder by now where the worktree has a new file. Only git notices.
+    mkdirSync(join(root, 'plan'));
+    commit(root, 'plan/today.txt', 'the plan\n');
+    writeFileSync(join(child, 'plan'), 'my plan\n');
+    writeFileSync(join(child, 'draft.txt'), 'staged\n');
+    git(child, 'add', 'draft.txt');
+    const before = git(child, 'rev-parse', 'HEAD');
 
-    await expect(update(child, 'main')).rejects.toThrow('stopped on conflicts in base.txt');
+    await expect(update(child, 'main')).rejects.toThrow(/would be overwritten by \w+:\s+plan\n/);
 
-    expect(readFileSync(join(child, 'settings.txt'), 'utf8')).toBe('my own\n');
-    expect(readFileSync(join(child, 'base.txt'), 'utf8')).toBe('task edit\n');
-    expect(git(root, 'stash', 'list')).toBe('');
+    expect(git(child, 'rev-parse', 'HEAD')).toBe(before);
+    expect(git(child, 'status', '--porcelain')).toBe('A  draft.txt\n?? plan');
+    expect(readFileSync(join(child, 'plan'), 'utf8')).toBe('my plan\n');
+    expectHidden(repo);
   });
 
-  it('names such edits to a file that the base changed', async () => {
+  it.each([
+    ['rebase', rebaseTask],
+    ['merge', mergeBaseIntoTask],
+  ])('names such edits to a file that a %s has to write', async (operation, update) => {
     const { child } = fixture({ file: 'result.txt', content: 'task work\n' });
     git(child, 'update-index', '--assume-unchanged', 'settings.txt', 'base.txt');
     writeFileSync(join(child, 'settings.txt'), 'my own\n');
     writeFileSync(join(child, 'base.txt'), 'my own, too\n');
 
-    await expect(mergeBaseIntoTask(child, 'main')).rejects.toThrow(
-      `This merge changes base.txt, and so did you in ${child}.`,
+    await expect(update(child, 'main')).rejects.toThrow(
+      `This ${operation} has to write base.txt in ${child}, but you have edits there.`,
     );
 
     expect(readFileSync(join(child, 'settings.txt'), 'utf8')).toBe('my own\n');
     expect(readFileSync(join(child, 'base.txt'), 'utf8')).toBe('my own, too\n');
+  });
+
+  it('does not mind such edits where it has nothing to rebase', async () => {
+    const { root, child } = fixture({ file: 'result.txt', content: 'task work\n' });
+    git(child, 'rebase', 'main');
+    git(child, 'update-index', '--assume-unchanged', 'result.txt');
+    writeFileSync(join(child, 'result.txt'), 'my own\n');
+
+    await mergeTask(root, 'child', false, null, false, 'main', child);
+
+    expect(git(root, 'show', 'main:result.txt')).toBe('task work');
+    expect(readFileSync(join(child, 'result.txt'), 'utf8')).toBe('my own\n');
+    expect(git(child, 'ls-files', '-v', 'result.txt')).toBe('h result.txt');
   });
 
   it('leaves such files alone when it merges the task', async () => {

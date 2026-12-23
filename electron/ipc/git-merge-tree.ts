@@ -68,6 +68,7 @@ export async function mergeTrees(
   cwd: string,
   ours: string,
   theirs: string,
+  step: MergeStep = {},
 ): Promise<MergeTreeResult> {
   const [oursId, theirsId] = await Promise.all([
     resolveCommit(cwd, ours),
@@ -75,13 +76,16 @@ export async function mergeTrees(
   ]);
   if (!oursId) return { kind: 'unknown', reason: `${ours} is not a commit` };
   if (!theirsId) return { kind: 'unknown', reason: `${theirs} is not a commit` };
-  return mergeCommits(cwd, oursId, theirsId);
+  return mergeCommits(cwd, oursId, theirsId, step);
 }
 
 /** Limits a merge in memory: git runs the repository's merge drivers for it, and one may hang. */
 export interface MergeStep extends GitStep {
   timeoutMs?: number;
 }
+
+/** For merges that the user waits for, and that the app can do without. */
+export const BRIEFLY: MergeStep = { timeoutMs: 30_000 };
 
 /**
  * Merges two commits, given by id, in memory. Exit code 1 with a parsable

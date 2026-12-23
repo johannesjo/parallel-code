@@ -217,20 +217,103 @@ describe('with edits that git was told not to look for', () => {
   }
   const merge = (root: string, worktree: string, squash: boolean) =>
     mergeTask(root, 'task/a', squash, 'Squash', false, 'main', worktree, undefined, true);
+  const BY_NAME =
+    'Commit it by name, or move your edits first: Git was told to take that file as unchanged ' +
+    '(git update-index --assume-unchanged), so `git status` and `git commit -a` leave them out.';
 
-  it.each([false, true])('refuses to stash other changes (squash: %s)', async (squash) => {
+  /** Checks that they are as they were, and that git still does not look for them. */
+  function expectHidden(root: string): void {
+    expect(read(root, 'notes.txt')).toBe('my own settings\n');
+    expect(run(root, ['ls-files', '-v', 'notes.txt'])).toBe('h notes.txt\n');
+    expect(run(root, ['stash', 'list'])).toBe('');
+  }
+
+  it.each([false, true])('keeps them as it stashes other changes (squash: %s)', async (squash) => {
     const { root, worktree } = withHiddenEdit();
     fs.writeFileSync(path.join(root, 'staged.txt'), 'staged\n');
     run(root, ['add', 'staged.txt']);
+    // One that needs the local settings.
+    const hook = '#!/bin/sh\ncp notes.txt .git/seen\n';
+    const name = squash ? 'pre-commit' : 'post-merge';
+    fs.mkdirSync(path.join(root, '.git', 'hooks'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.git', 'hooks', name), hook, { mode: 0o755 });
 
-    await expect(merge(root, worktree, squash)).rejects.toThrow(
-      `Commit your other changes in ${root} first. When Git sets them aside, it erases your ` +
-        'edits to notes.txt, which it was told to take as unchanged ' +
-        '(git update-index --assume-unchanged).',
+    const { warning } = await merge(root, worktree, squash);
+
+    expect(warning).toBeUndefined();
+    expect(read(root, 'feature.txt')).toBe('work\n');
+    expect(read(root, path.join('.git', 'seen'))).toBe('my own settings\n');
+    expect(run(root, ['status', '--porcelain'])).toBe('A  staged.txt\n');
+    expectHidden(root);
+  });
+
+  /** Moves the base on, and has the task add a file whose name is too long for any disk. */
+  function makeUnwritable(root: string, worktree: string): void {
+    const commitBase = (text: string) => {
+      fs.writeFileSync(path.join(root, 'base.txt'), text);
+      run(root, ['add', 'base.txt']);
+      run(root, ['commit', '-m', 'base moved on']);
+    };
+    commitBase('one\n');
+    // A task that holds merge commits is not rebased.
+    run(worktree, ['merge', '--no-edit', 'main']);
+    commitBase('two\n');
+    const blob = run(worktree, ['rev-parse', 'HEAD:feature.txt']).trim();
+    run(worktree, ['update-index', '--add', '--cacheinfo', `100644,${blob},${'x'.repeat(300)}`]);
+    run(worktree, ['commit', '-m', 'long name']);
+  }
+
+  // From 2.38 on, git resets the whole checkout then.
+  it.each([
+    ['merge', false, false],
+    ['merge', false, true],
+    ['squash', true, false],
+    ['squash', true, true],
+  ])('keeps them when git fails at a %s (%s, other changes: %s)', async (_, squash, others) => {
+    const { root, worktree } = withHiddenEdit();
+    makeUnwritable(root, worktree);
+    if (others) fs.writeFileSync(path.join(root, 'staged.txt'), 'staged\n');
+    run(root, ['add', '.']);
+    const before = run(root, ['status', '--porcelain']);
+
+    await expect(merge(root, worktree, squash)).rejects.toThrow('File name too long');
+
+    expect(run(root, ['log', '-1', '--format=%s', 'main']).trim()).toBe('base moved on');
+    expect(run(root, ['status', '--porcelain'])).toBe(before);
+    expectHidden(root);
+  });
+
+  it('keeps a folder that someone has put in place of such a file', async () => {
+    const { root, worktree } = withHiddenEdit();
+    fs.rmSync(path.join(root, 'notes.txt'));
+    fs.mkdirSync(path.join(root, 'notes.txt', 'deep'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'notes.txt', 'deep', 'mine.txt'), 'mine\n');
+    fs.writeFileSync(path.join(root, 'staged.txt'), 'staged\n');
+    run(root, ['add', 'staged.txt']);
+
+    const { warning } = await merge(root, worktree, false);
+
+    expect(warning).toBeUndefined();
+    expect(read(root, path.join('notes.txt', 'deep', 'mine.txt'))).toBe('mine\n');
+    expect(run(root, ['status', '--porcelain', '-uall'])).toBe(
+      'A  staged.txt\n?? notes.txt/deep/mine.txt\n',
     );
-    expect(read(root, 'notes.txt')).toBe('my own settings\n');
-    expect(read(root, 'staged.txt')).toBe('staged\n');
     expect(run(root, ['stash', 'list'])).toBe('');
+  });
+
+  it('leaves alone what someone does to such a file meanwhile', async () => {
+    const { root, worktree } = withHiddenEdit();
+    fs.writeFileSync(path.join(root, 'staged.txt'), 'staged\n');
+    run(root, ['add', 'staged.txt']);
+    fs.mkdirSync(path.join(root, '.git', 'hooks'), { recursive: true });
+    const hook = '#!/bin/sh\necho "my newest settings" > notes.txt\n';
+    fs.writeFileSync(path.join(root, '.git', 'hooks', 'post-merge'), hook, { mode: 0o755 });
+
+    const { warning } = await merge(root, worktree, false);
+
+    expect(warning).toBeUndefined();
+    expect(read(root, 'notes.txt')).toBe('my newest settings\n');
+    expect(run(root, ['status', '--porcelain'])).toBe('A  staged.txt\n');
   });
 
   it('merges when there is nothing else to stash', async () => {
@@ -269,13 +352,115 @@ describe('with edits that git was told not to look for', () => {
     fs.appendFileSync(path.join(root, file), 'my own line\n');
 
     await expect(merge(root, worktree, squash)).rejects.toThrow(
-      `This merge changes ${file}, and so did you in ${root}. Commit or move your edits first: ` +
-        'Git was told to take that file as unchanged (git update-index --assume-unchanged), and ' +
-        'would erase them.',
+      `This merge has to write ${file} in ${root}, but you have edits there. ${BY_NAME}`,
     );
     expect(read(root, file)).toBe('hello\nmy own line\n');
-    expect(read(root, 'notes.txt')).toBe('my own settings\n');
     expect(run(root, ['log', '-1', '--format=%s', 'main']).trim()).toBe('base moved on');
+    expectHidden(root);
+
+    // As it says.
+    run(root, ['commit', '-m', 'my own line', file]);
+    await expect(merge(root, worktree, squash)).rejects.toThrow('stopped on conflicts');
+    expectHidden(root);
+  });
+
+  it('refuses one that changes a file whose place a folder has taken', async () => {
+    const { root, worktree } = repo();
+    run(root, ['update-index', '--assume-unchanged', 'README.md']);
+    fs.rmSync(path.join(root, 'README.md'));
+    fs.mkdirSync(path.join(root, 'README.md'));
+    fs.writeFileSync(path.join(root, 'README.md', 'mine.txt'), 'mine\n');
+    await expect(merge(root, worktree, false)).rejects.toThrow(
+      `This merge has to write README.md in ${root}, but you have edits there.`,
+    );
+    expect(read(root, path.join('README.md', 'mine.txt'))).toBe('mine\n');
+  });
+
+  it('refuses when git has to write such a file on the way to the base', async () => {
+    const { root, worktree } = withHiddenEdit();
+    // The task's own changes do not come near it.
+    run(root, ['checkout', '-b', 'dev']);
+    run(root, ['commit', '-m', 'the settings of dev', 'notes.txt']);
+    run(root, ['update-index', '--assume-unchanged', 'notes.txt']);
+    fs.writeFileSync(path.join(root, 'notes.txt'), 'my own on dev\n');
+
+    await expect(merge(root, worktree, false)).rejects.toThrow(
+      `This merge has to write notes.txt in ${root}, but you have edits there. ${BY_NAME}`,
+    );
+    expect(run(root, ['branch', '--show-current'])).toBe('dev\n');
+    expect(read(root, 'notes.txt')).toBe('my own on dev\n');
+    expect(run(root, ['log', '-1', '--format=%s', 'main'])).toBe('initial\n');
+  });
+
+  // Git could not set such a file aside.
+  it('refuses to stash edits on top of what is staged', async () => {
+    const { root, worktree } = repo();
+    fs.writeFileSync(path.join(root, 'notes.txt'), 'staged\n');
+    run(root, ['add', 'notes.txt']);
+    run(root, ['update-index', '--assume-unchanged', 'notes.txt']);
+    fs.writeFileSync(path.join(root, 'notes.txt'), 'my own settings\n');
+
+    await expect(merge(root, worktree, false)).rejects.toThrow(
+      `Git cannot set aside staged changes to notes.txt in ${root} with later edits on top. ${BY_NAME}`,
+    );
+    expect(run(root, ['status', '--porcelain'])).toBe('M  notes.txt\n');
+    expectHidden(root);
+
+    run(root, ['commit', '-m', 'my settings', 'notes.txt']);
+    await merge(root, worktree, false);
+    expect(run(root, ['show', 'main:notes.txt'])).toBe('my own settings\n');
+  });
+
+  it('refuses in a sparse checkout, where git cannot be told to skip a file', async () => {
+    const { root, worktree } = withHiddenEdit();
+    run(root, ['config', 'core.sparseCheckout', 'true']);
+    fs.mkdirSync(path.join(root, '.git', 'info'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.git', 'info', 'sparse-checkout'), '/*\n');
+    await expect(merge(root, worktree, false)).rejects.toThrow(
+      `Git can erase your edits to notes.txt when a merge stops in ${root}, a sparse checkout. ${BY_NAME}`,
+    );
+    expectHidden(root);
+  });
+
+  it('does not take a file for edited that is as git has written it', async () => {
+    const { root, worktree } = repo();
+    const plan = path.join(root, 'plan.txt');
+    fs.writeFileSync(plan, 'one\r\n');
+    run(root, ['add', '.']);
+    run(root, ['commit', '-m', 'plan']);
+    // Git looks into a file that is as new as its index.
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(plan, old, old);
+    run(root, ['update-index', '--refresh']);
+    run(root, ['update-index', '--assume-unchanged', 'plan.txt']);
+    // From here on, git would store it with other line endings.
+    fs.writeFileSync(path.join(root, '.gitattributes'), '*.txt text\n');
+    run(root, ['add', '.gitattributes']);
+    run(root, ['commit', '-m', 'attributes']);
+    run(worktree, ['merge', '--no-edit', 'main']);
+    fs.appendFileSync(path.join(worktree, 'plan.txt'), 'two\n');
+    run(worktree, ['commit', '-am', 'more of the plan']);
+
+    await merge(root, worktree, false);
+
+    expect(read(root, 'plan.txt')).toBe('one\ntwo\n');
+  });
+
+  it('finds them where git flags every file', async () => {
+    const { root, worktree } = repo();
+    run(root, ['config', 'core.ignoreStat', 'true']);
+    fs.writeFileSync(path.join(root, 'staged.txt'), 'staged\n');
+    run(root, ['add', '.']);
+    run(root, ['update-index', '--assume-unchanged', 'notes.txt', 'README.md']);
+    // As long as the committed one.
+    fs.writeFileSync(path.join(root, 'notes.txt'), 'NOTES\n');
+
+    await merge(root, worktree, false);
+
+    expect(read(root, 'feature.txt')).toBe('work\n');
+    expect(read(root, 'notes.txt')).toBe('NOTES\n');
+    expect(run(root, ['ls-files', '-v', 'notes.txt'])).toBe('h notes.txt\n');
+    expect(run(root, ['stash', 'list'])).toBe('');
   });
 
   it('does not mind what is staged, which git does put back', async () => {
@@ -328,32 +513,54 @@ it('names new files of which the index has only the name, as git cannot stash th
   expect(read(root, 'notes.txt')).toBe('notes\n');
 });
 
-it.each([
-  [' M', 'notes\n'],
-  ['MM', 'staged\n'],
-])('puts back edits to a file outside a sparse checkout (%s)', async (state, staged) => {
-  const { root, worktree } = repo();
-  fs.writeFileSync(path.join(root, 'notes.txt'), staged);
-  run(root, ['add', 'notes.txt']);
-  fs.writeFileSync(path.join(root, 'notes.txt'), 'edited\n');
-  // Git leaves a file with edits where it is, although it is no longer wanted there.
-  run(root, ['config', 'core.sparseCheckout', 'true']);
-  fs.mkdirSync(path.join(root, '.git', 'info'), { recursive: true });
-  fs.writeFileSync(path.join(root, '.git', 'info', 'sparse-checkout'), '/*\n!/notes.txt\n');
-  run(root, ['sparse-checkout', 'reapply']);
-  fs.writeFileSync(path.join(root, 'staged.txt'), 'staged\n');
-  run(root, ['add', 'staged.txt']);
-  const before = run(root, ['status', '--porcelain']);
-  expect(before).toBe(`${state} notes.txt\nA  staged.txt\n`);
+describe('with edits to a file outside a sparse checkout', () => {
+  /** Git leaves a file with edits where it is, although it is no longer wanted there. */
+  function leaveOut(root: string): string {
+    fs.writeFileSync(path.join(root, 'notes.txt'), 'edited\n');
+    run(root, ['config', 'core.sparseCheckout', 'true']);
+    fs.mkdirSync(path.join(root, '.git', 'info'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.git', 'info', 'sparse-checkout'), '/*\n!/notes.txt\n');
+    run(root, ['sparse-checkout', 'reapply']);
+    fs.writeFileSync(path.join(root, 'staged.txt'), 'staged\n');
+    run(root, ['add', 'staged.txt']);
+    return run(root, ['status', '--porcelain']);
+  }
 
-  const { warning } = await mergeSettingAside(root, worktree);
+  it.each([
+    [' M', 'notes\n'],
+    ['MM', 'staged\n'],
+  ])('puts them back (%s)', async (state, staged) => {
+    const { root, worktree } = repo();
+    fs.writeFileSync(path.join(root, 'notes.txt'), staged);
+    run(root, ['add', 'notes.txt']);
+    const before = leaveOut(root);
+    expect(before).toBe(`${state} notes.txt\nA  staged.txt\n`);
 
-  expect(warning).toBeUndefined();
-  expect(read(root, 'feature.txt')).toBe('work\n');
-  expect(read(root, 'notes.txt')).toBe('edited\n');
-  expect(run(root, ['show', ':notes.txt'])).toBe(staged);
-  expect(run(root, ['status', '--porcelain'])).toBe(before);
-  expect(run(root, ['stash', 'list'])).toBe('');
+    const { warning } = await mergeSettingAside(root, worktree);
+
+    expect(warning).toBeUndefined();
+    expect(read(root, 'feature.txt')).toBe('work\n');
+    expect(read(root, 'notes.txt')).toBe('edited\n');
+    expect(run(root, ['show', ':notes.txt'])).toBe(staged);
+    expect(run(root, ['status', '--porcelain'])).toBe(before);
+    expect(run(root, ['stash', 'list'])).toBe('');
+  });
+
+  it('does not lose them once the file is out of the index', async () => {
+    const { root, worktree } = repo();
+    run(root, ['rm', '-q', '--cached', 'notes.txt']);
+    const before = leaveOut(root);
+    expect(before).toBe('D  notes.txt\nA  staged.txt\n?? notes.txt\n');
+
+    const { warning } = await mergeSettingAside(root, worktree);
+
+    // Git before 2.35 puts them back without this file, and does not say so. A newer one cannot.
+    if (warning) expect(warning).toContain('they are saved in the stash');
+    else expect(run(root, ['status', '--porcelain'])).toBe(before);
+    expect(warning ? run(root, ['show', 'stash@{0}:notes.txt']) : read(root, 'notes.txt')).toBe(
+      'edited\n',
+    );
+  });
 });
 
 // Windows has no room for such long paths.

@@ -32,6 +32,7 @@ import {
   unstash,
 } from './git-undo.js';
 import { parseWorktreeList } from './git-worktree.js';
+import { endSkip, skipFiles } from './hidden-edits.js';
 import { KANBAN_FILE } from './kanban.js';
 import { putBoardBack, setBoardAside, takeBoard } from './merge-board.js';
 import {
@@ -40,6 +41,7 @@ import {
   noteMerge,
   openMergeJournal,
   settleMerge,
+  tryToNote,
   type UnfinishedMerge,
   unfinishedMergesIn,
 } from './merge-journal.js';
@@ -177,15 +179,6 @@ export async function beginUpdate(
   return { update: newMerge({ kind: 'update', root: worktree, repo, branch, base }), notes };
 }
 
-/** Notes where a merge is at: failing that, only a crash right now would come out worse. */
-function tryToNote(merge: UnfinishedMerge, changes: Parameters<typeof noteMerge>[1]): void {
-  try {
-    noteMerge(merge, changes);
-  } catch (err) {
-    logWarn('git', 'could not write the merge journal', { err: errMessage(err) });
-  }
-}
-
 /** When the checkout was last switched: git writes to HEAD at the very end of it. */
 async function lastSwitch(cwd: string): Promise<number | undefined> {
   const [file] = await gitDirFiles(cwd, ['HEAD']);
@@ -213,21 +206,24 @@ export function switchToBase(merge: UnfinishedMerge, signal: AbortSignal): Promi
 
 /**
  * Moves what would be in the merge's way out of the checkout: unstaged edits to
- * the board, and with `changes` the other tracked changes. Untracked files
- * stay: neither the merge nor its recovery removes them.
+ * the board, and with `changes` the other tracked changes, but not those to the
+ * `hidden` files. Untracked files stay: neither the merge nor its recovery
+ * removes them.
  */
 export async function setAside(
   merge: UnfinishedMerge,
   {
     porcelain,
     changes,
+    hidden,
     returnTo,
     signal,
-  }: GitStep & { porcelain: string; changes: boolean; returnTo?: string[] },
+  }: GitStep & { porcelain: string; changes: boolean; hidden: string[]; returnTo?: string[] },
 ): Promise<void> {
   const { root, branch, startedAt } = merge;
   const stash = changes ? `Parallel Code: set aside to merge ${branch} (${startedAt})` : undefined;
   if (stash || returnTo) noteMerge(merge, { stash, returnTo });
+  await skipFiles(merge, root, hidden);
   await setBoardAside(merge, porcelain, signal);
   if (!stash) return;
   await runGit(['stash', 'push', '-m', stash], { cwd: root, signal });
@@ -264,6 +260,7 @@ export async function putBack(
         : leaveStashed(root, changes)),
     );
   }
+  notes.push(await endSkip(merge));
   let boardLeft = false;
   try {
     notes.push(await putBoardBack(merge));

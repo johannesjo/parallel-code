@@ -23,6 +23,12 @@ export interface GitProgress {
   autostash?: string;
 }
 
+/** Files in a checkout that git is to leave alone for as long as a merge takes; see hidden-edits.ts. */
+export interface SkippedFiles {
+  cwd: string;
+  files: string[];
+}
+
 /**
  * A merge, or an update of a task's branch from its base, that has not put
  * everything back yet: what it set aside, and where that is.
@@ -52,6 +58,7 @@ export interface UnfinishedMerge {
   stashId?: string;
   /** The board's bytes in base64, and the text its edits were made to. */
   board?: { bytes: string; base: string };
+  skipped?: SkippedFiles[];
   progress?: GitProgress;
   /** It is over, but its board could not be written. */
   ended?: boolean;
@@ -76,6 +83,9 @@ function hasStrings(value: Record<string, unknown>, keys: string[]): boolean {
   return keys.every((key) => typeof value[key] === 'string');
 }
 
+const isStringList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string');
+
 /** Whether each of `keys` is a `type` where `value` has it. */
 function mayHave(
   value: Record<string, unknown>,
@@ -95,18 +105,21 @@ function isProgress(value: unknown): value is GitProgress {
   );
 }
 
+const isSkippedFiles = (value: unknown): value is SkippedFiles =>
+  isRecord(value) && hasStrings(value, ['cwd']) && isStringList(value.files);
+
 function isUnfinishedMerge(value: unknown): value is UnfinishedMerge {
   if (!isRecord(value)) return false;
-  const { kind, returnTo, board, progress } = value;
+  const { kind, returnTo, board, skipped, progress } = value;
   return (
     hasStrings(value, ['id', 'root', 'repo', 'branch', 'base', 'startedAt']) &&
     (kind === 'merge' || kind === 'update') &&
-    (returnTo === undefined ||
-      (Array.isArray(returnTo) && returnTo.every((arg) => typeof arg === 'string'))) &&
+    (returnTo === undefined || isStringList(returnTo)) &&
     mayHave(value, 'string', ['stash', 'stashId']) &&
     mayHave(value, 'number', ['switching']) &&
     mayHave(value, 'boolean', ['ended']) &&
     (board === undefined || (isRecord(board) && hasStrings(board, ['bytes', 'base']))) &&
+    (skipped === undefined || (Array.isArray(skipped) && skipped.every(isSkippedFiles))) &&
     (progress === undefined || isProgress(progress))
   );
 }
@@ -159,7 +172,7 @@ export function newMerge(
 /** What a merge moves out of place, and where it is at. */
 type Notes = Pick<
   UnfinishedMerge,
-  'returnTo' | 'switching' | 'stash' | 'stashId' | 'board' | 'progress'
+  'returnTo' | 'switching' | 'stash' | 'stashId' | 'board' | 'skipped' | 'progress'
 >;
 
 /**
@@ -167,14 +180,23 @@ type Notes = Pick<
  * changes are then not noted: what a crash would lose must not begin.
  */
 export function noteMerge(merge: UnfinishedMerge, changes: Notes): void {
-  const { returnTo, switching, stash, stashId, board, progress } = merge;
+  const { returnTo, switching, stash, stashId, board, skipped, progress } = merge;
   Object.assign(merge, changes);
   unfinished.set(merge.id, merge);
   try {
     writeJournal();
   } catch (err) {
-    Object.assign(merge, { returnTo, switching, stash, stashId, board, progress });
+    Object.assign(merge, { returnTo, switching, stash, stashId, board, skipped, progress });
     throw new Error(`Parallel Code could not save what a crash would lose: ${errMessage(err)}`);
+  }
+}
+
+/** Notes where a merge is at: failing that, only a crash right now would come out worse. */
+export function tryToNote(merge: UnfinishedMerge, changes: Notes): void {
+  try {
+    noteMerge(merge, changes);
+  } catch (err) {
+    logWarn('git', 'could not write the merge journal', { err: errMessage(err) });
   }
 }
 
@@ -188,6 +210,7 @@ export function settleMerge(merge: UnfinishedMerge, boardLeft = false): void {
   delete merge.switching;
   delete merge.stash;
   delete merge.stashId;
+  delete merge.skipped;
   delete merge.progress;
   if (boardLeft) merge.ended = true;
   else unfinished.delete(merge.id);

@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import { operationSetting } from './git-exec.js';
 import { rebaseTask } from './git.js';
+import { skipFiles } from './hidden-edits.js';
 import { recoverMerges } from './merge-checkout.js';
 import { newMerge, noteMerge } from './merge-journal.js';
 import { noteProgress } from './merge-undo.js';
@@ -31,6 +32,7 @@ import {
   tempFolder,
   type TestRepo,
   withoutChanges,
+  withoutHidden,
   write,
 } from './merge-test-helpers.js';
 
@@ -97,7 +99,7 @@ const CRASH = `
       process.kill(process.pid, 'SIGKILL');
   };
   const CHANGES =
-    / (checkout|clean|commit|merge|read-tree -m|rebase|reset|symbolic-ref HEAD|update-ref|stash (apply|drop|push))( |$)/;
+    / (checkout|clean|commit|merge|read-tree -m|rebase|reset|symbolic-ref HEAD|update-index --(no-)?skip-worktree|update-ref|stash (apply|drop|push))( |$)/;
   const start = ChildProcess.prototype.spawn;
   ChildProcess.prototype.spawn = function (options) {
     const command = options.args.join(' ');
@@ -453,6 +455,8 @@ describeOnPosix.concurrent('killed together with git, among the files it was wri
 
   it('while it waited for a merge driver', async () => {
     const repo = createRepo(base, 'conflict');
+    // Because of those it would run the driver before it begins.
+    withoutHidden(repo);
     const before = snapshot(repo);
     hangingDriver(repo, 'README.md');
     await crashWithGit(repo, 'merge-base');
@@ -765,6 +769,7 @@ it.skipIf(process.platform === 'win32')(
       base: 'main',
     });
     await noteProgress(merge, 'rebase', repo.worktree, 'main', { prepares: true });
+    await skipFiles(merge, repo.root, ['settings.txt']);
     git(repo.root, 'stash', 'push', '-q', '-m', 'set aside');
     noteMerge(merge, { returnTo: ['dev'], stash: 'set aside' });
     hangingFilter(repo, 'notes.txt', repo.root);

@@ -34,6 +34,7 @@ const progress = {
   prepares: true,
   subject: 'Squashed',
 };
+const skipped = [{ cwd: root, files: ['settings.json'] }];
 const board = { bytes: Buffer.from('# Board\n').toString('base64'), base: '' };
 
 describe('merge journal', () => {
@@ -46,12 +47,12 @@ describe('merge journal', () => {
 
     const stash = { stash: 'set aside', stashId: 'c'.repeat(40) };
     noteMerge(merge, { ...stash, returnTo: ['dev'], switching: 1 });
-    noteMerge(merge, { board });
+    noteMerge(merge, { board, skipped });
     noteMerge(merge, { progress });
     expect(isUnfinished(merge)).toBe(true);
     // As the next start finds it.
     expect(openMergeJournal(file)).toEqual([
-      { ...merge, ...stash, returnTo: ['dev'], switching: 1, board, progress },
+      { ...merge, ...stash, returnTo: ['dev'], switching: 1, board, skipped, progress },
     ]);
 
     settleMerge(merge);
@@ -64,7 +65,8 @@ describe('merge journal', () => {
     openMergeJournal(file);
     const merge = start();
     const { id, startedAt } = merge;
-    noteMerge(merge, { stash: 'set aside', returnTo: ['dev'], switching: 1, board, progress });
+    const halfway = { returnTo: ['dev'], switching: 1, skipped, progress };
+    noteMerge(merge, { stash: 'set aside', board, ...halfway });
     settleMerge(merge, true);
     expect(openMergeJournal(file)).toEqual([
       {
@@ -91,9 +93,13 @@ describe('merge journal', () => {
     expect(unfinishedMergesIn(path.join(root, '.worktrees'))).toEqual([]);
   });
 
+  const journalOf = (changes: object) =>
+    JSON.stringify({ version: 1, merges: [{ ...start(), ...changes }] });
   it.each([
     ['cut off', '{"version":1,"merges":[{"id":'],
     ['something else', '{"version":1,"merges":[{"id":"x"}]}'],
+    ['files that are no list', journalOf({ skipped: { cwd: root, files: 'settings.json' } })],
+    ['files that are no names', journalOf({ skipped: [{ cwd: root, files: [1] }] })],
   ])('keeps a file it cannot read, as it may hold the only copy of a board (%s)', (_, text) => {
     fs.mkdirSync(path.dirname(file));
     fs.writeFileSync(file, text);
@@ -108,10 +114,10 @@ describe('merge journal', () => {
     noteMerge(merge, { returnTo: ['dev'] });
     fs.rmSync(file);
     fs.mkdirSync(file); // Nothing can replace a folder.
-    expect(() => noteMerge(merge, { returnTo: ['main'], board })).toThrow(
+    expect(() => noteMerge(merge, { returnTo: ['main'], board, skipped })).toThrow(
       'Parallel Code could not save what a crash would lose: ',
     );
-    expect(merge).toMatchObject({ returnTo: ['dev'], board: undefined });
+    expect(merge).toMatchObject({ returnTo: ['dev'], board: undefined, skipped: undefined });
     // Ending goes on: putting back again what is back already changes nothing.
     fs.rmdirSync(file);
     settleMerge(merge);

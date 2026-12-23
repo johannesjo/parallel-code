@@ -1,6 +1,7 @@
 // A repository in the state a merge has to give back, for the tests that stop
 // one halfway: the main checkout is on another branch than the base and has
-// uncommitted edits and board edits, and so does the task's worktree.
+// uncommitted edits and board edits, and so does the task's worktree. Both have
+// edits to a file that git was told not to look for as well.
 
 import { execFileSync } from 'child_process';
 import fs from 'fs';
@@ -69,6 +70,7 @@ export function createRepo(base: string, shape: Shape = 'fast-forward'): TestRep
   write(root, 'README.md', 'hello\n');
   write(root, 'notes.txt', 'notes\n');
   write(root, 'plan.txt', 'plan\n');
+  write(root, 'settings.txt', 'defaults\n');
   const pair = shape === 'renames' || shape === 'delete conflict';
   if (pair) for (const file of ['one.txt', 'two.txt']) write(root, file, lines());
   // Git can merge this one, next to the one that conflicts.
@@ -132,11 +134,25 @@ export function createRepo(base: string, shape: Shape = 'fast-forward'): TestRep
   write(root, 'notes.txt', 'staged, then edited\n');
   write(root, 'scratch.txt', 'untracked\n');
   write(root, 'KANBAN.md', EDITED_BOARD);
+  for (const dir of [root, worktree]) {
+    git(dir, 'update-index', '--assume-unchanged', 'settings.txt');
+    write(dir, 'settings.txt', 'my own\n');
+  }
   return { root, worktree, state };
 }
 
-/** Takes back the uncommitted changes with which the app does not merge Docker tasks. */
-export function withoutChanges({ root, worktree }: TestRepo): void {
+/** Takes back the edits that git was told not to look for. */
+export function withoutHidden({ root, worktree }: TestRepo): void {
+  for (const dir of [root, worktree]) {
+    git(dir, 'update-index', '--no-assume-unchanged', 'settings.txt');
+    git(dir, 'checkout', '-q', 'settings.txt');
+  }
+}
+
+/** Takes back all uncommitted changes, with which the app does not merge Docker tasks. */
+export function withoutChanges(repo: TestRepo): void {
+  const { root, worktree } = repo;
+  withoutHidden(repo);
   git(root, 'checkout', '-q', 'HEAD', 'notes.txt');
   fs.rmSync(path.join(root, 'scratch.txt'));
   git(worktree, 'checkout', '-q', 'plan.txt');
@@ -172,6 +188,8 @@ interface Checkout {
   staged: string;
   /** What the files that are not as committed hold. */
   files: Record<string, string | undefined>;
+  /** The same for those that git was told to leave alone, by its letter for how. */
+  hidden: Record<string, string | undefined>;
   unfinished: string[];
 }
 
@@ -180,11 +198,14 @@ function checkout(dir: string): Checkout {
   const status = git(dir, 'status', '--porcelain', '-uall');
   const edited = status.split('\n').map((line) => line.slice(3));
   const branch = git(dir, 'rev-parse', '--symbolic-full-name', 'HEAD');
+  const listed = git(dir, 'ls-files', '-v').split('\n');
+  const hidden = listed.filter((line) => !line.startsWith('H '));
   return {
     head: branch === 'HEAD' ? git(dir, 'rev-parse', 'HEAD') : branch,
     status,
     staged: git(dir, 'diff', '--cached'),
     files: Object.fromEntries(edited.map((file) => [file, read(path.join(dir, file))])),
+    hidden: Object.fromEntries(hidden.map((line) => [line, read(path.join(dir, line.slice(2)))])),
     unfinished: UNFINISHED.filter((name) => fs.existsSync(path.join(gitDir, name))),
   };
 }

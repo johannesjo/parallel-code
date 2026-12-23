@@ -9,6 +9,7 @@ import { warn as logWarn } from '../log.js';
 import { fileList } from '../shared/file-list.js';
 import { exec, gitErrorText, MAX_BUFFER } from './git-exec.js';
 import {
+  BRIEFLY,
   hasChangesOf,
   mergeCommits,
   type MergeTreeResult,
@@ -38,12 +39,10 @@ import {
   stashFiles,
   unstash,
 } from './git-undo.js';
+import { hideAgain } from './hidden-edits.js';
 import { type GitProgress, noteMerge, type UnfinishedMerge } from './merge-journal.js';
 import { isAncestor, replayOnto } from './sandboxed-git-ops.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
-
-/** For merges in memory, as the user waits for them: without one, more is saved than has to be. */
-const LIMIT = { timeoutMs: 30_000 };
 
 /**
  * Notes that git is about to merge `other` into what `cwd` has checked out, or
@@ -115,7 +114,7 @@ async function hasSquash(
     .map((commit) => commit.split('\n'));
   if (subject && commits.some(([, says]) => says === subject)) return true;
   for (const [commit] of commits) {
-    const isIn = await hasChangesOf(cwd, commit, other, LIMIT);
+    const isIn = await hasChangesOf(cwd, commit, other, BRIEFLY);
     // Unknown counts as not merged: otherwise the task would go. Git before 2.38 never knows.
     if (isIn !== false) return isIn === true;
   }
@@ -134,7 +133,7 @@ async function isLeftOf({ kind, cwd, ref, head, other }: GitProgress): Promise<b
   return (await headRef(cwd)) === ref || (await resolveCommit(cwd, 'HEAD')) === head;
 }
 
-/** Merges in memory what git merges in the checkout. */
+/** Merges in memory what git merges in the checkout. Without that, more is saved than has to be. */
 async function mergeAgain(
   { kind, branch, base }: UnfinishedMerge,
   progress: GitProgress,
@@ -148,7 +147,7 @@ async function mergeAgain(
   const named = !sandboxedWorktreeOf(cwd) && (await resolveCommit(cwd, name)) === other;
   return mergeCommits(cwd, head, other, {
     ...(named && { names: ['HEAD', name] as const }),
-    ...LIMIT,
+    ...BRIEFLY,
   });
 }
 
@@ -160,7 +159,7 @@ async function commitToReplay(cwd: string): Promise<string | undefined> {
 
 /** Replays that commit in memory, as git does in the checkout. */
 function replayAgain(cwd: string, picked: string): Promise<MergeTreeResult> {
-  return replayOnto(cwd, { id: picked, parent: `${picked}^` }, 'HEAD^{tree}', LIMIT).catch(
+  return replayOnto(cwd, { id: picked, parent: `${picked}^` }, 'HEAD^{tree}', BRIEFLY).catch(
     // The first commit of all has no parent, for example.
     (err: unknown) => ({ kind: 'unknown', reason: gitErrorText(err) }),
   );
@@ -348,6 +347,7 @@ async function takeBack(
     add(await abortRebase(cwd));
   } finally {
     if (others) add(await unstash(cwd, others));
+    await hideAgain(cwd, hidden);
   }
 }
 
