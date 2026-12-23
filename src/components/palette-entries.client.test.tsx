@@ -1,7 +1,7 @@
 import { createRoot } from 'solid-js';
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { DEFAULT_BINDINGS } from '../lib/keybindings/defaults';
 import { LOOK_PRESETS } from '../lib/look';
 import { osIsDark } from '../lib/os-appearance';
@@ -9,7 +9,7 @@ import { switcherActions } from '../lib/switcher-actions';
 import { filterSwitcherItems } from '../lib/task-switcher';
 import { setStore, store } from '../store/core';
 import type { Agent, Project, Task } from '../store/types';
-import { PaletteDialogs, paletteEntries } from './palette-entries';
+import { favoriteChatEntries, PaletteDialogs, paletteEntries } from './palette-entries';
 import { projectMenuItems } from './project-menu';
 import { taskMenuItems } from './task-context-menu';
 
@@ -214,6 +214,7 @@ it('lists what the menu of the current project offers, naming the project', () =
     'Project: Memory',
     'Project: Schedules',
     'Project: Show in file manager',
+    'Project: Add to favorites',
     'Project: Settings…',
     'Remove project…',
   ]);
@@ -294,4 +295,25 @@ it.each([
   await vi.waitFor(() => expect(dialogText()).toContain(title));
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   expect(dialogText()).toBeUndefined();
+});
+
+it("offers every project's chat, and the favorites' by the project's name alone", () => {
+  setStore('projects', [web, { ...api, favorite: true }]);
+  expect(names('chat')).toEqual(['Chat: Website', 'Chat: Backend']);
+  expect(favoriteChatEntries().map((entry) => entry.name)).toEqual(['Backend']);
+  expect(filterSwitcherItems(favoriteChatEntries(), 'chat')).toEqual([]);
+  // They cover the page the chat opens on.
+  setStore('showVisualizations', true);
+  favoriteChatEntries()[0].run?.();
+  expect(store.showVisualizations).toBe(false);
+  expect(store.kanbanProjectId).toBe('api');
+  run('Chat: Website');
+  expect(store.kanbanProjectId).toBe('web');
+});
+
+it('leaves out the chat of a project whose folder is missing', () => {
+  setStore('projects', [web, { ...api, favorite: true }]);
+  setStore('missingProjectIds', { api: true });
+  onTestFinished(() => setStore('missingProjectIds', reconcile({})));
+  expect(favoriteChatEntries()).toEqual([]);
 });

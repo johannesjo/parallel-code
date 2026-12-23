@@ -38,6 +38,7 @@ it('offers the project page, a new task, the project views, its folder, settings
     'Schedules',
     '—',
     'Show in file manager',
+    'Add to favorites',
     'Settings…',
     '—',
     'Remove project…',
@@ -55,6 +56,10 @@ it('offers a document workspace instead of the code views', () => {
 
 it('keeps only settings and removal when the folder is missing', () => {
   expect(labels(code, true)).toEqual(['Settings…', '—', 'Remove project…']);
+});
+
+it('still takes a favorite out when its folder is missing', () => {
+  expect(labels({ ...code, favorite: true }, true)).toContain('Remove from favorites');
 });
 
 it('opens the chosen view and dialogs', () => {
@@ -136,4 +141,16 @@ it('opens Plan and Project chat at once, without waiting on a view transition', 
   expect(store.boardView).toBe(true);
   expect(store.kanbanProjectId).toBe('code');
   expect(startViewTransition).not.toHaveBeenCalled();
+});
+
+it('adds the project to the favorites and takes it out again', () => {
+  setStore('projects', [code]);
+  const toggle = (label: string) =>
+    projectMenuItems(store.projects[0], false, dialogs)
+      .find((item) => item.label === label)
+      ?.run?.();
+  toggle('Add to favorites');
+  expect(store.projects[0].favorite).toBe(true);
+  toggle('Remove from favorites');
+  expect(store.projects[0].favorite).toBeUndefined();
 });

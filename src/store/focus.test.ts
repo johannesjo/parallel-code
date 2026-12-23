@@ -12,6 +12,7 @@ type MockStore = {
     terminalBookmarks?: Array<{ id: string; command: string }>;
     quickEditSource?: string;
     quickEditTransient?: boolean;
+    favorite?: boolean;
   }>;
   focusedPanel: Record<string, string>;
   sidebarFocused: boolean;
@@ -416,6 +417,16 @@ describe('focus navigation neighbor map', () => {
     navigateRow('down');
 
     expect(mockStore.sidebarFocusedProjectId).toBe('p3');
+  });
+
+  it('moves through sidebar projects as listed, favorites first', () => {
+    mockStore.projects = [{ id: 'p1' }, { id: 'p2' }, { id: 'fav', favorite: true }];
+    mockStore.sidebarFocused = true;
+    mockStore.sidebarFocusedProjectId = 'fav';
+
+    navigateRow('down');
+
+    expect(mockStore.sidebarFocusedProjectId).toBe('p1');
   });
 
   it('marks a row that shows when the current task has none in the sidebar', () => {

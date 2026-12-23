@@ -2,7 +2,11 @@ import { Show, createSignal } from 'solid-js';
 import { detectThemeTone } from '../lib/custom-theme';
 import { LOOK_PRESETS } from '../lib/look';
 import type { SwitcherItem } from '../lib/task-switcher';
+import { withoutViewTransition } from '../lib/viewTransition';
+import { boardChatProjects } from '../store/board-chat';
+import { openProjectChat } from '../store/project-chat';
 import { boardShown } from '../store/project-pages';
+import { toggleVisualizations } from '../store/visualizations';
 import {
   isProjectMissing,
   openSettingsTab,
@@ -95,6 +99,33 @@ function projectEntries(project: Project): SwitcherItem[] {
   );
 }
 
+function chatEntry(project: Project): SwitcherItem {
+  return {
+    id: `chat:${project.id}`,
+    name: `Chat: ${project.name}`,
+    detail: '',
+    keywords: 'project chat',
+    // Opens Plan at once, as the project's menu does.
+    run: () =>
+      withoutViewTransition(() => {
+        // They lie over Plan, the chat would open behind them.
+        toggleVisualizations(false);
+        openProjectChat(project.id);
+      }),
+  };
+}
+
+/**
+ * The Project chats of the favorite projects, which the palette lists before all
+ * else. Found by the project's name only: matching "chat" too would put them
+ * before a task of that name.
+ */
+export function favoriteChatEntries(): SwitcherItem[] {
+  return boardChatProjects()
+    .filter((project) => project.favorite)
+    .map((project) => ({ ...chatEntry(project), name: project.name, keywords: undefined }));
+}
+
 /** What each tab holds, in the words people look for it by. */
 const TAB_KEYWORDS: Record<SettingsTab, string> = {
   general: 'preferences notifications updates performance logging',
@@ -149,7 +180,7 @@ function themeEntries(): SwitcherItem[] {
 /**
  * What the command palette finds beside the shortcut actions: the menus of
  * `task`, the one on screen, and of the current project, the themes, the
- * Settings pages and connecting a phone. Built from the lists those places use.
+ * Settings pages, connecting a phone and every Project chat. Built from the lists those places use.
  */
 export function paletteEntries(task: Task | undefined): SwitcherItem[] {
   const project = currentProject();
@@ -167,6 +198,7 @@ export function paletteEntries(task: Task | undefined): SwitcherItem[] {
       run: () => setConnectingPhone(true),
     },
     ...(project ? projectEntries(project) : []),
+    ...boardChatProjects().map(chatEntry),
   ];
 }
 
