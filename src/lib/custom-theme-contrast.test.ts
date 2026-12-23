@@ -154,6 +154,9 @@ describe('small text on the surfaces it sits on', () => {
     step: percentIn(boardCss, card, '--step:'),
   }));
   const failedTint = shareIn(boardCss, '.task-board-card.close-failed', 'background', '--error');
+  const atRest = /\n:is\(\.task-canvas-panel, \.diff-task-notes\) \{\s*opacity: ([\d.]+);/.exec(
+    css,
+  );
   const diffShare = {
     '--success': shareIn(boardCss, '.task-board-diff .add', 'color', '--success'),
     '--error': shareIn(boardCss, '.task-board-diff .rem', 'color', '--error'),
@@ -176,6 +179,13 @@ describe('small text on the surfaces it sits on', () => {
         TEXT.map((text): [string, Rgba, Rgba] => [`${text} on ${surface}`, of(text), of(surface)]),
       );
       expect(tooFaint(pairs)).toEqual([]);
+    });
+
+    it(`${name}: a canvas that does not have the keyboard`, () => {
+      const [a, panel] = [Number(atRest?.[1]), of('--task-panel-bg')];
+      expect(a).toBeGreaterThan(0);
+      const muted = paint({ ...of('--fg-muted'), a }, panel);
+      expect(tooFaint([['--fg-muted', muted, panel]])).toEqual([]);
     });
 
     // The sidebar and the board have no surface of their own, except in the Islands looks: they

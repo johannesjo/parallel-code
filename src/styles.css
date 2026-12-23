@@ -4563,7 +4563,7 @@ html:is(
    terminals stay at full strength: supporting information must remain
    readable while another pane has keyboard focus. */
 :is(.task-canvas-panel, .diff-task-notes) {
-  opacity: 0.8;
+  opacity: 0.9;
 }
 
 :is(.task-canvas-panel, .diff-task-notes):focus-within,
