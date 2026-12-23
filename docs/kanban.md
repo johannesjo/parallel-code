@@ -334,6 +334,10 @@ restart.
   request, the first two read **Merge PR** and **Merge PR when ready**. A merge
   that stops says why in the row. Other tasks with changes or a pull request offer
   **Open Finish**. Only you merge; Project chat can't.
+- When only a check stands in the way, the Finish card in the task also has **Merge
+  anyway** next to **Open Finish**: verify failed or has not run on the commit, or CI
+  failed in checks GitHub doesn't require (**Merge PR anyway**). The rows here don't
+  have it.
 - A task leaves the list when you merge or close it, send it a new prompt or
   snooze it. **Hide** takes it off until it finishes another turn; the task stays
   open.

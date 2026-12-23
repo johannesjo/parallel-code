@@ -180,6 +180,49 @@ it('heads a request verify has not passed as a decision, and says what Finish of
   expect(button('Open Finish')).toBeDefined();
 });
 
+it('merges past a verify that has not passed on one click beside Open Finish', () => {
+  setStore('projects', 0, 'verifyCommand', 'npm test');
+  ask();
+  expect(button('Open Finish')?.nextElementSibling).toBe(button('Merge anyway'));
+  button('Merge anyway')?.click();
+  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1']]);
+  // It keeps its place while merging.
+  setFinishRuntime('t1', { merging: true });
+  expect(button('Merging…')?.nextElementSibling).toBe(button('Merge anyway'));
+  expect(button('Merge anyway')?.disabled).toBe(true);
+  // Stopped on edits in the main checkout: the same help as after a plain Merge.
+  mocks.mergeFinishRequest.mockClear();
+  const target = { path: '/repo', files: ['notes.txt'], overlap: [] };
+  setFinishRuntime('t1', { note: 'why', failed: true, target });
+  expect(button('Open folder')).toBeDefined();
+  button('Set aside and merge')?.click();
+  expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', { setAside: true }]]);
+});
+
+it('offers no merge beside Open Finish when it would stop or miss commits', () => {
+  setStore('projects', 0, 'verifyCommand', 'npm test');
+  ask();
+  setFinishRuntime('t1', { note: 'Merge stopped on conflicts in a.ts.', conflicts: true });
+  expect(button('Open Finish')).toBeDefined();
+  expect(button('Merge anyway')).toBeUndefined();
+  setFinishRuntime('t1', {});
+  expect(button('Merge anyway')).toBeDefined();
+  setStore('taskGitStatus', 't1', { head_sha: 'fff9999eee8888', refreshedAt: 2 } as never);
+  expect(button('Open Finish')).toBeDefined();
+  expect(button('Merge anyway')).toBeUndefined();
+});
+
+it('disables the merge beside Open Finish while the agent works again', () => {
+  setStore('projects', 0, 'verifyCommand', 'npm test');
+  setStore('agents', 'a1', 'status', 'running');
+  onTestFinished(() => clearAgentActivity('a1'));
+  ask({ requestedAt: Date.parse('2026-12-18T15:37:00Z') });
+  expect(button('Merge anyway')?.disabled).toBe(false);
+  setStore('tasks', 't1', 'lastInputAt', '2026-12-18T15:45:00Z');
+  markAgentBusy('a1');
+  expect(button('Merge anyway')?.disabled).toBe(true);
+});
+
 it('never merges while verify runs on the commit; the click waits for it to pass', () => {
   setStore('projects', 0, 'verifyCommand', 'npm test');
   setStore('tasks', 't1', 'verificationRun', {
