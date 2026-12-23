@@ -52,9 +52,19 @@ describe('buildHeadlessLaunch', () => {
       sessionId: 'thread-1',
       newSessionId: 'x',
     });
-    expect(launch.args.slice(0, 2)).toEqual(['exec', '--json']);
-    expect(launch.args.indexOf('resume')).toBeGreaterThan(launch.args.indexOf('--sandbox'));
-    expect(launch.args.slice(-2)).toEqual(['thread-1', 'P']);
+    expect(launch.args).toEqual([
+      'exec',
+      '--json',
+      '--sandbox',
+      'workspace-write',
+      '--skip-git-repo-check',
+      // Nobody is there to approve anything.
+      '-c',
+      'approval_policy="never"',
+      'resume',
+      'thread-1',
+      'P',
+    ]);
   });
 
   it("keeps the user's MCP servers out of a question to Codex, but not out of a proposal", () => {
@@ -75,7 +85,7 @@ describe('buildHeadlessLaunch', () => {
       const launch = buildHeadlessLaunch({ agentId, command: 'x', prompt: 'P', newSessionId: 's' });
       expect(launch.args).not.toContain('--model');
       expect(launch.args).not.toContain('--effort');
-      expect(launch.args).not.toContain('-c');
+      expect(launch.args.join(' ')).not.toContain('model_reasoning_effort');
     }
   });
 
@@ -281,6 +291,22 @@ describe('codex jsonl parser', () => {
     const parser = createHeadlessParser('codex');
     parser.feed(JSON.stringify({ type: 'error', message: 'quota' }) + '\n');
     expect(parser.finish().error).toBe('quota');
+  });
+
+  it('only logs notices, and errors that Codex recovered from', () => {
+    const parser = createHeadlessParser('codex');
+    const events = [
+      { type: 'item.completed', item: { type: 'error', message: 'Model metadata not found.' } },
+      { type: 'error', message: 'Reconnecting... 1/5' },
+      { type: 'item.completed', item: { type: 'agent_message', text: 'done' } },
+      { type: 'turn.completed', usage: {} },
+    ];
+    expect(parser.feed(events.map((e) => JSON.stringify(e)).join('\n') + '\n')).toEqual([
+      'warning: Model metadata not found.',
+      'error: Reconnecting... 1/5',
+      'done',
+    ]);
+    expect(parser.finish()).toEqual({ resultText: 'done' });
   });
 });
 

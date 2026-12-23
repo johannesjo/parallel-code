@@ -171,7 +171,7 @@ describe('Claude code Q&A deadlines', () => {
       proc.emit('close', 1);
       expect(send).toHaveBeenCalledWith('channel:test', {
         type: 'error',
-        text: 'Could not send model prompt: broken pipe',
+        text: 'Could not send the prompt: broken pipe',
       });
       expect(send.mock.calls.filter(([, message]) => message.type === 'done')).toHaveLength(1);
       expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
@@ -455,6 +455,31 @@ describe('helper runs in a folder a Docker agent writes', () => {
 });
 
 describe('Claude code Q&A output', () => {
+  // As Claude Code prints it with an API key in the environment.
+  it.each([
+    [0, []],
+    [1, [{ type: 'error', text: '⚠ claude.ai connectors are disabled' }]],
+  ])('reports what is on stderr only if the run fails (exit code %i)', (exitCode, errors) => {
+    const proc = mockProc();
+    const send = vi.fn();
+    const win = { isDestroyed: () => false, webContents: { send } } as unknown as BrowserWindow;
+    askAboutCode(win, {
+      requestId: 'claude-stderr',
+      channelId: 'test',
+      prompt: 'Explain this code',
+      cwd: '/tmp',
+      provider: 'claude',
+    });
+    proc.stderr.emit('data', Buffer.from('⚠ claude.ai connectors are disabled\n'));
+    proc.stdout.emit('data', Buffer.from('It adds two numbers.'));
+    proc.emit('close', exitCode);
+    expect(send.mock.calls.map(([, message]) => message)).toEqual([
+      { type: 'chunk', text: 'It adds two numbers.' },
+      ...errors,
+      { type: 'done', exitCode },
+    ]);
+  });
+
   it('keeps every character whole, however the output is cut into chunks', () => {
     const proc = mockProc();
     const send = vi.fn();
@@ -561,6 +586,9 @@ describe('Codex code Q&A', () => {
       '--sandbox',
       'read-only',
       '--skip-git-repo-check',
+      // Nobody is there to approve anything.
+      '-c',
+      'approval_policy="never"',
       // The answer comes from the supplied context.
       '--disable',
       'plugins',
@@ -589,6 +617,8 @@ describe('Codex code Q&A', () => {
     codexHasFlags.mockResolvedValueOnce(false);
     const { args } = await start('gpt-5.6-luna', 'high');
     expect(args.slice(args.indexOf('--skip-git-repo-check') + 1)).toEqual([
+      '-c',
+      'approval_policy="never"',
       '-c',
       'features.plugins=false',
       '-c',
@@ -680,8 +710,8 @@ describe('Codex code Q&A', () => {
     expect(args[args.indexOf('--effort') + 1]).toBe('medium');
   });
 
-  it('turns JSONL agent messages into chunks and reports errors', async () => {
-    const { proc, send } = await start('gpt-5.5');
+  it('turns JSONL agent messages into chunks', async () => {
+    const { proc, sent } = await start('gpt-5.5');
 
     proc.stdout.emit(
       'data',
@@ -695,20 +725,20 @@ describe('Codex code Q&A', () => {
         ].join('\n'),
       ),
     );
-    expect(send.mock.calls.map(([, message]) => message)).toEqual([
-      { type: 'chunk', text: 'First half ' },
-    ]);
+    expect(sent()).toEqual([{ type: 'chunk', text: 'First half ' }]);
 
     // The split line is completed by the next chunk, and the last line on close.
     proc.stdout.emit(
       'data',
-      Buffer.from('age","text":"second half"}}\n{"type":"error","message":"rate limited"}'),
+      Buffer.from(
+        'age","text":"second half"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"."}}',
+      ),
     );
     proc.emit('close', 0);
-    expect(send.mock.calls.map(([, message]) => message)).toEqual([
+    expect(sent()).toEqual([
       { type: 'chunk', text: 'First half ' },
       { type: 'chunk', text: 'second half' },
-      { type: 'error', text: 'rate limited' },
+      { type: 'chunk', text: '.' },
       { type: 'done', exitCode: 0 },
     ]);
   });
@@ -726,19 +756,77 @@ describe('Codex code Q&A', () => {
     ]);
   });
 
-  it('reports an error item and still finishes once', async () => {
-    const { proc, send } = await start();
+  describe('what it prints besides the answer', () => {
+    // As 0.180.0 prints it where a company's rules forbid switching approvals off.
+    const NOTICE = 'WARNING: This thread is configured to ask a human for approval.\n';
+    const UNKNOWN_MODEL =
+      '{"type":"item.completed","item":{"type":"error","message":"Model metadata not found."}}';
+    const RETRY = '{"type":"error","message":"Reconnecting... 1/5 (stream disconnected)"}';
+    const ANSWER = '{"type":"item.completed","item":{"type":"agent_message","text":"Yes."}}';
 
-    proc.stdout.emit(
-      'data',
-      Buffer.from('{"type":"item.completed","item":{"type":"error","message":"sandbox denied"}}\n'),
-    );
-    proc.emit('close', 1);
-    expect(send).toHaveBeenCalledWith('channel:test', {
-      type: 'error',
-      text: 'sandbox denied',
+    /** What the app gets from a run that printed this. */
+    async function run(exitCode: number, stdout: string[], stderr = NOTICE) {
+      const { proc, sent } = await start();
+      proc.stderr.emit('data', Buffer.from(stderr));
+      proc.stdout.emit('data', Buffer.from(stdout.join('\n')));
+      proc.emit('close', exitCode);
+      return sent();
+    }
+
+    it('is no error when the run answers', async () => {
+      expect(await run(0, [UNKNOWN_MODEL, RETRY, ANSWER, '{"type":"turn.completed"}'])).toEqual([
+        { type: 'chunk', text: 'Yes.' },
+        { type: 'done', exitCode: 0 },
+      ]);
     });
-    expect(send.mock.calls.filter(([, message]) => message.type === 'done')).toHaveLength(1);
+
+    it('leaves only the reason, on one line, when the run fails', async () => {
+      const reason = '{\n  "error": "No such model"\n}';
+      const failed = JSON.stringify({ type: 'turn.failed', error: { message: reason } });
+      expect(await run(1, [UNKNOWN_MODEL, RETRY, failed])).toEqual([
+        { type: 'error', text: '{ "error": "No such model" }' },
+        { type: 'done', exitCode: 1 },
+      ]);
+    });
+
+    it('is the reason when the run fails without naming one', async () => {
+      expect(await run(2, [], "error: unexpected argument '--effort' found\n")).toEqual([
+        { type: 'error', text: "error: unexpected argument '--effort' found" },
+        { type: 'done', exitCode: 2 },
+      ]);
+    });
+
+    it('is shown when the run ends well but without an answer', async () => {
+      expect(await run(0, [RETRY])).toEqual([
+        { type: 'error', text: 'Reconnecting... 1/5 (stream disconnected)' },
+        { type: 'done', exitCode: 0 },
+      ]);
+    });
+
+    it('is named when the time runs out', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { proc, sent } = await start();
+      proc.stdout.emit('data', Buffer.from(`${RETRY}\n`));
+      vi.advanceTimersByTime(UNDERSTANDING_TIMEOUT_MS);
+      expect(sent()).toEqual([
+        {
+          type: 'error',
+          text: expect.stringMatching(/timed out .* Last error: Reconnecting\.\.\. 1\/5/),
+        },
+        { type: 'done', exitCode: 1 },
+      ]);
+    });
+
+    it('explains a prompt that Codex did not take', async () => {
+      const { proc, sent } = await start();
+      proc.stdin.emit('error', new Error('write EPIPE'));
+      proc.stderr.emit('data', Buffer.from('Error: no space left on device\n'));
+      proc.emit('close', 1);
+      expect(sent()).toEqual([
+        { type: 'error', text: 'Error: no space left on device' },
+        { type: 'done', exitCode: 1 },
+      ]);
+    });
   });
 });
 

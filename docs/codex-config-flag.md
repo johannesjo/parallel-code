@@ -17,13 +17,13 @@ Last checked on 23 December 2026, with Codex 0.180.0 and the pre-release 0.181.0
 
 ## What the app does
 
-| Launch                                                          | Settings                                               | Passed by, if Codex has it                                                                         |
-| --------------------------------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| Questions, tours, drafts, consults (`electron/ipc/ask-code.ts`) | reasoning level, web search off, MCP servers off       | `--effort`, `--web-search` and `--disable` (0.180.0 on), but the user's servers by `-c`, see below |
-| Document runs (`electron/documents/agents.ts`)                  | reasoning level; for a question, MCP servers off       | `--effort` and `--disable` (0.180.0 on), but the user's servers by `-c`, see below                 |
-| Chat (`electron/chat/sessions.ts`)                              | the app's MCP server                                   | `config` in the `thread/start` or `thread/resume` request (used from 0.175.0 on)                   |
-| Terminals (`codex`, `codex resume`)                             | reasoning level, reviewer, hooks, the app's MCP server | nothing suitable, see below                                                                        |
-| Hook trust check (`electron/agent-hooks/codex-trust.ts`)        | hooks                                                  | nothing suitable: it checks the flags a terminal will get                                          |
+| Launch                                                          | Settings                                                       | Passed by, if Codex has it                                                           |
+| --------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Questions, tours, drafts, consults (`electron/ipc/ask-code.ts`) | reasoning level, web search off, MCP servers off, no approvals | `--effort`, `--web-search` and `--disable` (0.180.0 on); the rest by `-c`, see below |
+| Document runs (`electron/documents/agents.ts`)                  | reasoning level, no approvals; for a question, MCP servers off | `--effort` and `--disable` (0.180.0 on); the rest by `-c`, see below                 |
+| Chat (`electron/chat/sessions.ts`)                              | the app's MCP server                                           | `config` in the `thread/start` or `thread/resume` request (used from 0.175.0 on)     |
+| Terminals (`codex`, `codex resume`)                             | reasoning level, reviewer, hooks, the app's MCP server         | nothing suitable, see below                                                          |
+| Hook trust check (`electron/agent-hooks/codex-trust.ts`)        | hooks                                                          | nothing suitable: it checks the flags a terminal will get                            |
 
 In every other case the app uses `-c`.
 
@@ -64,6 +64,22 @@ What does not work:
 - **`codex mcp list --json`** has the names, too, but it contacts every server that has a URL. With
   one that did not answer, it took 5 to 15 seconds.
 - **`--ignore-user-config`** also drops the user's model and provider.
+
+## Approvals and notices
+
+Nobody is there to approve anything in a `codex exec` run, so the app passes
+`-c approval_policy="never"` to each one. There is no flag for that, and 0.180.0 does not warn about
+the key.
+
+- **The sandbox stays closed.** If the user's config names a reviewer
+  (`approvals_reviewer = "auto_review"`), Codex otherwise lets a command out of the sandbox after an
+  automatic review, even in a read-only run (seen with 0.167.0, 0.174.0 and 0.180.0).
+- **The approval notice goes away.** Otherwise 0.179.0 and 0.180.0 print "This thread is configured to
+  ask a human for approval" with every run. It stays where a company's rules forbid `never`.
+
+Codex also prints other notices in runs that answer, for example about a model it does not know or a
+connection it lost for a moment. So for a question, the app shows an error only if the run fails or
+ends without an answer: the last error Codex reported, or else what it wrote to stderr.
 
 ## Why terminals stay on `-c`
 
@@ -113,7 +129,8 @@ These were ruled out from the docs, the help and the source, without trying them
 ## When to look again
 
 Look again when a release adds options to `codex` or `codex resume`, or announces the end of `-c`.
-Without the flag, a terminal that gets one of these settings would not start.
+Without the flag, a terminal that gets one of these settings would not start, and Codex would not
+answer questions, as its MCP servers could not be switched off.
 
 1. Compare `codex --help`, `codex resume --help`, `codex exec --help` and `codex app-server --help`
    with the version named above, and read the
