@@ -1,4 +1,4 @@
-import { Show, batch, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
+import { Show, batch, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import {
   applyChatStatePatch,
   isChatStatePatch,
@@ -44,6 +44,7 @@ import { isImagePath } from '../../electron/shared/image-file';
 import { ChatView, type ChatActions, type ChatProps } from './chat/ChatView';
 import { chatThreadsIn } from './agent-chat-threads';
 import { agentThreads } from '../store/agent-threads';
+import { projectChatQueue } from '../store/project-chat-send';
 import { projectSetupWaits, setUpProject } from '../store/project-setup';
 import { TerminalSelectionMenu, type TerminalLinkAction } from './TerminalSelectionMenu';
 import { createResumeWithFlags } from './resume-with-flags';
@@ -611,6 +612,10 @@ export function AgentChatView(props: {
       focusUnlessBusy(request);
     });
   }
+  // Project chat's messages wait with the project, so none is lost with this view or the app.
+  const savedQueue = createMemo(() =>
+    isKanbanAgentTaskId(props.task.id) ? projectChatQueue(props.task.projectId) : undefined,
+  );
   let composerBusy = false;
   function reportComposerBusy(busy: boolean) {
     composerBusy = busy;
@@ -672,7 +677,8 @@ export function AgentChatView(props: {
               state={current()}
               memoryScope={props.task}
               draft={props.task.promptDraft ?? ''}
-              onComposerBusy={isKanbanAgentTaskId(props.task.id) ? reportComposerBusy : undefined}
+              savedQueue={savedQueue()}
+              onComposerBusy={savedQueue() ? reportComposerBusy : undefined}
               disabled={
                 connecting() === 'starting' ||
                 (connecting() === 'sending-initial' && current().status !== 'working') ||

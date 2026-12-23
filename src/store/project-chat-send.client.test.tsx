@@ -1,13 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEffect, createRoot } from 'solid-js';
 import { produce } from 'solid-js/store';
-import type { AgentChatState } from '../../electron/shared/agent-chat-types';
+import { IPC } from '../../electron/ipc/channels';
+import {
+  MAX_CHAT_IMAGES_BASE64,
+  type AgentChatState,
+  type ChatImage,
+  type ChatItem,
+} from '../../electron/shared/agent-chat-types';
 import type { AgentDef } from '../ipc/types';
 import { setStore, store } from './core';
 import {
   discardFromOutbox,
   markProjectChatRendered,
   projectChatBlocker,
+  projectChatQueue,
   projectChatWaitForPhones,
   projectChatWaitingCount,
   PROJECT_CHAT_RETRY_MS,
@@ -29,8 +36,13 @@ const mocks = vi.hoisted(() => ({
   idle: vi.fn(() => true),
   settled: vi.fn(() => true),
   tail: vi.fn(() => '> '),
+  invoke: vi.fn(async (_channel: unknown, _args?: unknown): Promise<unknown> => undefined),
+  saveState: vi.fn(async () => undefined),
+  remember: vi.fn(async () => undefined),
 }));
-vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), Channel: vi.fn() }));
+vi.mock('../lib/ipc', () => ({ invoke: mocks.invoke, Channel: vi.fn() }));
+vi.mock('./persistence', () => ({ saveState: mocks.saveState }));
+vi.mock('./memory', () => ({ rememberFromPrompt: mocks.remember }));
 vi.mock('./tasks', () => ({
   sendPrompt: mocks.sendPrompt,
   AgentInputBusyError: class extends Error {},
@@ -180,17 +192,14 @@ describe('a decision Project chat flagged', () => {
     expect(projectChatDecision(CHAT)?.question).toBe('API first?');
   });
 
-  it('lets the user’s own message through, with the reports queued ahead of it', () => {
+  it('lets the user’s own message through, ahead of the reports that wait', () => {
     setup();
     markProjectChatRendered('proj');
     flagProjectChatDecision(CHAT, { question: 'API first?' });
     sendToProjectChat('proj', reports());
-    expect(sendToProjectChatFromPhone('proj', 'API first')).toEqual({
-      status: 'waiting',
-      reason: 'Older messages go to Project chat first.',
-    });
+    expect(sendToProjectChatFromPhone('proj', 'API first')).toEqual({ status: 'sending' });
     expect(mocks.sendPrompt).toHaveBeenCalledTimes(1);
-    expect(mocks.sendPrompt.mock.calls[0][2]).toContain('Task reports from the app');
+    expect(mocks.sendPrompt.mock.calls[0][2]).toBe('API first');
   });
 
   it('sends a phone message at once when nothing else waits', () => {
@@ -360,27 +369,41 @@ describe('sendToProjectChatFromPhone', () => {
     expect(() => sendToProjectChatFromPhone('gone', 'Hi')).toThrow('Project not found');
   });
 
-  it('puts a message behind what already waits', () => {
+  it('goes ahead of what the app has waiting, but behind what is being written', async () => {
+    vi.useFakeTimers();
     setup();
-    sendToProjectChat('proj', schedule('Triage'));
+    sendToProjectChat('proj', schedule('First'));
+    sendToProjectChat('proj', schedule('Second'));
+    const stop = startProjectChatOutbox();
     markProjectChatRendered('proj');
-    // The schedule goes now; the phone message waits its turn behind it.
+    let accept: () => void = () => {};
+    mocks.sendPrompt.mockReturnValueOnce(new Promise<void>((resolve) => (accept = resolve)));
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(sendToProjectChatFromPhone('proj', 'Hi')).toEqual({
       status: 'waiting',
       reason: 'Older messages go to Project chat first.',
     });
+    accept();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(mocks.sendPrompt.mock.calls.map((call) => call[2])).toEqual([
+      expect.stringContaining('“First”'),
+      'Hi',
+      expect.stringContaining('“Second”'),
+    ]);
+    stop();
   });
 
-  it('refuses a message once the outbox is full, never dropping one that waits', () => {
+  it('refuses a message once too many wait, never dropping one that does', () => {
     setup();
-    for (let i = 0; i < PROJECT_CHAT_OUTBOX_LIMITS.items; i++)
+    for (let i = 0; i < PROJECT_CHAT_OUTBOX_LIMITS.messages; i++)
       sendToProjectChatFromPhone('proj', `Message ${i}`);
-    expect(sendToProjectChat('proj', schedule('Triage'))).toBe('full');
     expect(() => sendToProjectChatFromPhone('proj', 'One more')).toThrow(
-      `${PROJECT_CHAT_OUTBOX_LIMITS.items} messages already wait for Project chat on your computer.`,
+      `${PROJECT_CHAT_OUTBOX_LIMITS.messages} messages already wait for Project chat on your computer.`,
     );
-    expect(outbox()).toHaveLength(PROJECT_CHAT_OUTBOX_LIMITS.items);
+    expect(outbox()).toHaveLength(PROJECT_CHAT_OUTBOX_LIMITS.messages);
     expect(outbox()[0]).toMatchObject({ kind: 'phone', text: 'Message 0' });
+    // The app's own items have their own room.
+    expect(sendToProjectChat('proj', schedule('Triage'))).toBe('waiting');
   });
 
   it('refuses what would have to wait, for a phone that cannot show it waiting', async () => {
@@ -391,14 +414,17 @@ describe('sendToProjectChatFromPhone', () => {
     expect(() => now('Hi')).toThrow('Not sent. Project chat is working.');
     expect(outbox()).toEqual([]);
 
-    // Something older waits: it goes first, so this one would have to wait too.
-    sendToProjectChat('proj', schedule('Triage'));
+    // An older message of theirs waits: it goes first, so this one would have to wait too.
+    sendToProjectChatFromPhone('proj', 'Older');
     mocks.idle.mockReturnValue(true);
     expect(() => now('Hi')).toThrow('Not sent. Older messages go to Project chat first.');
     expect(outbox()).toHaveLength(1);
     expect(mocks.sendPrompt).not.toHaveBeenCalled();
 
+    // What the app has waiting goes after it.
     discardFromOutbox('proj', outbox()[0].id);
+    mocks.idle.mockReturnValueOnce(false);
+    sendToProjectChat('proj', schedule('Triage'));
     expect(now('Hi')).toEqual({ status: 'sending' });
     await flush();
     expect(mocks.sendPrompt).toHaveBeenCalledExactlyOnceWith(CHAT, CHAT, 'Hi', expect.anything());
@@ -433,32 +459,26 @@ describe('a native chat that stopped on an error', () => {
       waitReason: 'Project chat stopped on an error. Send it a message to go on.',
     });
 
-    // The user goes on from the phone: what waited goes first, then their message.
-    expect(sendToProjectChatFromPhone('proj', 'Try again')).toEqual({
-      status: 'waiting',
-      reason: 'Older messages go to Project chat first.',
-    });
+    // The user goes on from the phone: their message goes first, then what waited.
+    expect(sendToProjectChatFromPhone('proj', 'Try again')).toEqual({ status: 'sending' });
+    await vi.advanceTimersByTimeAsync(0);
+    setStore('agents', CHAT, 'chatState', { status: 'ready', startedAt: 2, error: undefined });
     await vi.advanceTimersByTimeAsync(2_000);
     expect(mocks.sendPrompt.mock.calls.map((call) => call[2])).toEqual([
-      expect.stringContaining('“Triage”'),
       'Try again',
+      expect.stringContaining('“Triage”'),
     ]);
     stop();
   });
 
-  it('lets what waits go when the phone cannot queue behind it, then takes the message', async () => {
-    vi.useFakeTimers();
+  it('takes a message from a phone that cannot show it waiting, past the error', () => {
     setup(chat(), { mainAgentView: 'chat' });
     markProjectChatRendered('proj');
     failed(1);
-    const stop = startProjectChatOutbox();
     sendToProjectChat('proj', schedule('Triage'));
-    const now = () => sendToProjectChatFromPhone('proj', 'Try again', { onlyNow: true });
-    expect(now).toThrow('Not sent. Older messages go to Project chat first.');
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(outbox()).toEqual([]);
-    expect(now()).toEqual({ status: 'sending' });
-    stop();
+    expect(sendToProjectChatFromPhone('proj', 'Try again', { onlyNow: true })).toEqual({
+      status: 'sending',
+    });
   });
 
   it('holds again when a later turn fails with the same error', () => {
@@ -470,14 +490,245 @@ describe('a native chat that stopped on an error', () => {
     expect(projectChatBlocker('proj')).toBe('Project chat needs attention after an error');
   });
 
-  it('still waits for a draft on the computer, and says so instead of naming the error', () => {
+  it('passes a draft on the computer by, which the app’s own items wait for', () => {
     setup(chat(), { mainAgentView: 'chat', promptDraft: 'half a thought' });
     markProjectChatRendered('proj');
-    failed(1);
-    expect(sendToProjectChatFromPhone('proj', 'Try again')).toEqual({
-      status: 'waiting',
-      reason: 'A draft waits unsent in Project chat’s prompt box on your computer.',
+    expect(sendToProjectChat('proj', schedule('Triage'))).toBe('waiting');
+    expect(projectChatWaitForPhones('proj').waitReason).toBe(
+      'A draft waits unsent in Project chat’s prompt box on your computer.',
+    );
+    expect(sendToProjectChatFromPhone('proj', 'Try again')).toEqual({ status: 'sending' });
+    expect(store.tasks[CHAT].promptDraft).toBe('half a thought');
+  });
+});
+
+describe('projectChatQueue', () => {
+  const shot: ChatImage = { name: 'shot.png', mediaType: 'image/png', data: 'TUFSSw==' };
+  const queue = () => projectChatQueue('proj');
+  const state = (patch: Partial<AgentChatState>) => setStore('agents', CHAT, 'chatState', patch);
+  const waits = () => queue().messages.map((item) => item.text);
+  const sent = () => mocks.sendPrompt.mock.calls.map((call) => call[2]);
+  const said = (...texts: string[]): ChatItem[] =>
+    texts.map((text, index) => ({ id: `u${index}`, kind: 'user', text }));
+  let stop: () => void = () => {};
+
+  beforeEach(() => {
+    setup(
+      {
+        def: { ...claude, id: 'claude-code' },
+        chatState: { status: 'ready', items: [], requests: [], startedAt: 1, threadId: 't' },
+      },
+      { mainAgentView: 'chat' },
+    );
+    markProjectChatRendered('proj');
+    stop = startProjectChatOutbox();
+  });
+  afterEach(() => stop());
+
+  it('saves what the user types while Project chat works, then sends it all as one turn', async () => {
+    state({ status: 'working', startedAt: 2 });
+    queue().add('Dark mode', []);
+    expect(mocks.saveState).toHaveBeenCalledOnce();
+    sendToProjectChat('proj', schedule('Triage'));
+    sendToProjectChatFromPhone('proj', 'Fix the login');
+    queue().add('Bigger icons', []);
+    expect(waits()).toEqual(['Dark mode', 'Fix the login', 'Bigger icons']);
+    expect(queue().together).toBe(true);
+    expect(outbox().map((item) => item.kind)).toEqual(['typed', 'schedule', 'phone', 'typed']);
+
+    // At once, not on the next tick.
+    state({ status: 'ready' });
+    expect(sent()).toEqual(['Dark mode\n\nFix the login\n\nBigger icons']);
+    expect(waits()).toEqual([]);
+    expect(queue().sending).toMatchObject({ text: sent()[0], after: 0 });
+    mocks.saveState.mockClear();
+    await flush();
+    expect(outbox().map((item) => item.kind)).toEqual(['schedule']);
+    expect(mocks.saveState).toHaveBeenCalledOnce();
+    // Typed by hand here: a "remember that…" among them is noted, each message on its own.
+    expect(mocks.remember.mock.calls).toEqual([
+      [CHAT, 'Dark mode'],
+      [CHAT, 'Bigger icons'],
+    ]);
+  });
+
+  it('shows a turn on its way until the log has it, and sends no other before', async () => {
+    let accept: () => void = () => {};
+    mocks.sendPrompt.mockReturnValueOnce(new Promise<void>((resolve) => (accept = resolve)));
+    state({ items: said('Earlier') });
+    queue().add('First', []);
+    expect(waits()).toEqual([]);
+    expect(projectChatWaitingCount('proj')).toBe(0);
+    queue().add('Second', []);
+    expect(waits()).toEqual(['Second']);
+    expect(projectChatWaitingCount('proj')).toBe(1);
+
+    // The receipt can arrive before the chat's own news of the turn.
+    accept();
+    await flush();
+    expect(queue().sending).toMatchObject({ text: 'First', after: 1 });
+    expect(sent()).toEqual(['First']);
+    state({ status: 'working', startedAt: 2 });
+    expect(queue().sending?.text).toBe('First');
+    state({ items: said('Earlier', 'First') });
+    expect(queue().sending).toBeUndefined();
+    state({ status: 'ready' });
+    expect(sent()).toEqual(['First', 'Second']);
+  });
+
+  it('keeps what waits when the user stops the agent, until they send it on', async () => {
+    state({ status: 'working', startedAt: 2 });
+    queue().add('First', []);
+    sendToProjectChatFromPhone('proj', 'Second');
+    sendToProjectChat('proj', schedule('Triage'));
+    queue().hold();
+    expect(outbox()).toMatchObject([{ held: true }, { held: true }, { kind: 'schedule' }]);
+    state({ status: 'ready' });
+    await flush();
+    expect(sent()).toEqual([]);
+    expect(projectChatWaitForPhones('proj')).toEqual({
+      waiting: 3,
+      waitReason: 'You stopped Project chat on your computer, which paused them.',
     });
+
+    // What they write next goes without them.
+    queue().add('Do it differently', []);
+    expect(sent()).toEqual(['Do it differently']);
+    await flush();
+    state({ status: 'working', startedAt: 3, items: said('Do it differently') });
+    queue().add('Third', []);
+    expect(queue().messages.map((item) => !!item.held)).toEqual([true, true, false]);
+    queue().sendOn();
+    expect(queue().messages.some((item) => item.held)).toBe(false);
+    state({ status: 'ready' });
+    expect(sent()[1]).toBe('First\n\nSecond\n\nThird');
+  });
+
+  it('keeps back a turn the user stops before the agent has it', async () => {
+    let fail: (err: Error) => void = () => {};
+    mocks.sendPrompt.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    queue().add('First', []);
+    state({ status: 'working', startedAt: 2 });
+    queue().hold();
+    state({ status: 'closed', error: 'Claude chat stopped.' });
+    fail(new Error('Claude chat stopped.'));
+    await flush();
+    expect(queue()).toMatchObject({ sending: undefined, failure: '', stuck: false });
+    expect(queue().messages).toMatchObject([{ text: 'First', held: true }]);
+    state({ status: 'ready', error: undefined });
+    await flush();
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('waits for the chat alone: not for a draft, attachments or background tasks', () => {
+    setStore('tasks', CHAT, { promptDraft: 'half a thought', promptDraftActive: true });
+    state({ backgroundTasks: 1 });
+    mocks.idle.mockReturnValue(false);
+    queue().add('Go', []);
+    expect(sent()).toEqual(['Go']);
+  });
+
+  it('waits for an answer and a connection', () => {
+    state({ requests: [{ id: '1', kind: 'approval', text: 'Allow?', since: 1 }] });
+    queue().add('Go', []);
+    expect(waits()).toEqual(['Go']);
+    state({ requests: [], status: 'closed' });
+    state({ status: 'starting' });
+    expect(sent()).toEqual([]);
+    state({ status: 'ready' });
+    expect(sent()).toEqual(['Go']);
+  });
+
+  it('gives a command and a message with images their turn, in order', async () => {
+    state({ status: 'working', startedAt: 2 });
+    queue().add('Look at this', [shot]);
+    queue().add('!npm test', []);
+    queue().add('Bigger icons', []);
+    expect(queue().together).toBe(false);
+    state({ status: 'ready' });
+    expect(mocks.sendPrompt).toHaveBeenCalledExactlyOnceWith(CHAT, CHAT, 'Look at this', {
+      appPrompt: false,
+      images: [shot],
+      canSend: expect.any(Function),
+    });
+    await flush();
+    state({ status: 'working', startedAt: 3, items: said('Look at this') });
+    state({ status: 'ready' });
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith(IPC.AgentChat, {
+      action: 'shell',
+      agentId: CHAT,
+      command: 'npm test',
+    });
+    // The log shows a command as soon as it runs; nothing stands in for it.
+    expect(queue().sending).toBeUndefined();
+    await flush();
+    expect(waits()).toEqual(['Bigger icons']);
+    state({ status: 'working', startedAt: 4 });
+    state({ status: 'ready' });
+    expect(sent()).toEqual(['Look at this', 'Bigger icons']);
+    // Neither a command nor what a phone sent is a note to remember.
+    expect(mocks.remember.mock.calls.map((call) => (call as unknown[])[1])).toEqual([
+      'Look at this',
+    ]);
+  });
+
+  it('refuses images past what the state file should hold, and keeps none of the message', () => {
+    state({ status: 'working', startedAt: 2 });
+    const big = { ...shot, data: 'A'.repeat(MAX_CHAT_IMAGES_BASE64) };
+    queue().add('One', [big]);
+    queue().add('Two', [big]);
+    expect(() => queue().add('Three', [shot])).toThrow('Too many images already wait');
+    expect(waits()).toEqual(['One', 'Two']);
+    queue().add('Three', []);
+    expect(waits()).toEqual(['One', 'Two', 'Three']);
+  });
+
+  it('tries a failed send again and says why meanwhile; the user can hurry it', async () => {
+    mocks.sendPrompt.mockRejectedValueOnce(new Error('Too long'));
+    queue().add('First', []);
+    await flush();
+    expect(queue()).toMatchObject({ failure: 'Too long', sending: undefined });
+    expect(waits()).toEqual(['First']);
+    expect(sent()).toHaveLength(1);
+    queue().add('Second', []);
+    expect(sent()[1]).toBe('First\n\nSecond');
+    expect(queue().failure).toBe('');
+  });
+
+  it('waits after an error in the chat until the user sends it on', async () => {
+    state({ status: 'working', startedAt: 2 });
+    queue().add('First', []);
+    state({ status: 'ready', error: 'You’ve hit your usage limit' });
+    expect(sent()).toEqual([]);
+    expect(queue().stuck).toBe(true);
+    queue().sendOn();
+    expect(sent()).toEqual(['First']);
+    await flush();
+    // The next turn failed the same way: that is news again.
+    state({ startedAt: 3, items: said('First') });
+    queue().add('Second', []);
+    expect(sent()).toHaveLength(2);
+    expect(queue().stuck).toBe(false);
+  });
+
+  it('types text into a terminal by its rules, and keeps the rest for the chat view', async () => {
+    vi.useFakeTimers();
+    stop();
+    stop = startProjectChatOutbox();
+    state({ status: 'working', startedAt: 2 });
+    queue().add('Look at this', [shot]);
+    queue().add('!npm test', []);
+    queue().add('Bigger icons', []);
+    setStore('tasks', CHAT, { mainAgentView: undefined, promptDraft: 'half a thought' });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(sent()).toEqual([]);
+    setStore('tasks', CHAT, 'promptDraft', undefined);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(sent()).toEqual(['Bigger icons']);
+    expect(waits()).toEqual(['Look at this', '!npm test']);
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    // They hold up nothing else.
+    expect(sendToProjectChat('proj', schedule('Triage'))).toBe('sending');
   });
 });
 

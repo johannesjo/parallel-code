@@ -1,10 +1,17 @@
-// What the app sends to Project chat on its own: task reports, scheduled
-// prompts and the user's messages from a paired phone. Pure helpers for their shapes, the text Project chat receives, and
-// restoring them from saved state; the store side is in
-// `src/store/project-chat-send.ts` and `src/store/project-chat-reports.ts`.
+// What waits for Project chat: the user's own messages, typed in its chat or on a paired
+// phone, and what the app sends on its own (task reports, scheduled prompts). Pure helpers
+// for their shapes, the text Project chat receives, and restoring them from saved state;
+// `project-chat-own-messages.ts` picks which of the user's go out together, and the store
+// side is in `src/store/project-chat-send.ts` and `src/store/project-chat-reports.ts`.
 
+import {
+  MAX_CHAT_IMAGES_BASE64,
+  validateChatImages,
+  type ChatImage,
+} from '../../electron/shared/agent-chat-types';
 import { quotableText } from '../../electron/shared/memory';
 import { checkReportOutput, checkReportText, SCHEDULE_CHECK_LIMITS } from './schedule-check';
+import { shellCommand } from './shell-command';
 
 /** What happened to a task Project chat follows, or to its proposals. */
 export type TaskReportEvent =
@@ -78,13 +85,48 @@ export type ProjectChatOutboxItem =
       createdAt: string;
     }
   /** The user's own message from a paired phone, sent as typed. */
-  | { id: string; kind: 'phone'; text: string; createdAt: string }
+  | { id: string; kind: 'phone'; text: string; held?: true; createdAt: string }
+  /** The user's own message from the chat's message box; one starting with `!` is a command. */
+  | {
+      id: string;
+      kind: 'typed';
+      text: string;
+      images?: ChatImage[];
+      /** The user stopped Project chat while it waited, so it stays until they send it on. */
+      held?: true;
+      createdAt: string;
+    }
   /** The user asked for a project setup; worded when it is sent (`project-setup.ts`). */
   | { id: string; kind: 'setup'; createdAt: string };
 
+/** What the user wrote; everything else in the outbox is the app's. */
+export type OwnMessage = Extract<ProjectChatOutboxItem, { kind: 'phone' | 'typed' }>;
+
+export function isOwnMessage(item: ProjectChatOutboxItem): item is OwnMessage {
+  return item.kind === 'phone' || item.kind === 'typed';
+}
+
+/** The images a message of the user's brings; none from a phone. */
+export function ownImages(item: OwnMessage): ChatImage[] {
+  return (item.kind === 'typed' && item.images) || [];
+}
+
+/** The shell command a message typed on the desktop is; on a phone `!` is only text. */
+export function ownCommand(item: OwnMessage): string | undefined {
+  return item.kind === 'typed' ? shellCommand(item.text) : undefined;
+}
+
 export const PROJECT_CHAT_OUTBOX_LIMITS = {
-  /** Items waiting per project. More are refused, never dropped: each sender was told it waits. */
+  /** The app's items waiting per project. More are refused, never dropped: each sender was told it waits. */
   items: 20,
+  /** The user's own messages waiting per project, apart from the app's so neither crowds out the other. */
+  messages: 100,
+  /**
+   * Characters of image data waiting per project.
+   * shortcut: it is kept in the app's state file, which is rewritten whole on every save.
+   * Upgrade path: one file per message in the profile folder.
+   */
+  images: 2 * MAX_CHAT_IMAGES_BASE64,
   /** Reports in one batch; the oldest go first past it. */
   reports: 50,
   name: 200,
@@ -93,6 +135,8 @@ export const PROJECT_CHAT_OUTBOX_LIMITS = {
   prUrl: 2000,
   /** A scheduled prompt, as long as the schedule editor allows; a phone message is shorter. */
   text: 20_000,
+  /** A message from the chat's message box, as long as the chat takes. */
+  typed: 100_000,
 } as const;
 
 /**
@@ -172,7 +216,9 @@ export function addToOutbox(
       return items;
     }
   }
-  if (items.length >= PROJECT_CHAT_OUTBOX_LIMITS.items) return null;
+  const own = isOwnMessage(item);
+  const limit = PROJECT_CHAT_OUTBOX_LIMITS[own ? 'messages' : 'items'];
+  if (items.filter((entry) => isOwnMessage(entry) === own).length >= limit) return null;
   items.push(item);
   return items;
 }
@@ -275,7 +321,7 @@ export function outboxItemText(
   options: TaskReportsOptions = {},
 ): string {
   if (item.kind === 'reports') return taskReportsText(item.reports, options);
-  if (item.kind === 'phone') return item.text;
+  if (isOwnMessage(item)) return item.text;
   const prompt = `Scheduled prompt ${quote(item.name)}${SCHEDULED_TAIL}\n\n${item.text}`;
   return item.check
     ? `${prompt}\n\n${checkReportText(item.check.command, item.check.output)}`
@@ -314,9 +360,10 @@ export function taskReportLabel(report: TaskReport): string {
 /** A short label for an outbox item, for the list of what waits. */
 export function outboxItemLabel(item: ProjectChatOutboxItem): string {
   if (item.kind === 'reports') return `Task reports (${item.reports.length})`;
-  if (item.kind === 'phone') {
+  if (isOwnMessage(item)) {
     const line = item.text.replace(/\s+/g, ' ').trim();
-    return `From your phone: ${line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line}`;
+    const opening = line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
+    return item.kind === 'phone' ? `From your phone: ${opening}` : opening;
   }
   return item.kind === 'setup' ? 'Project setup' : `Scheduled: ${item.name}`;
 }
@@ -391,6 +438,14 @@ function restoreOutboxCheck(value: unknown): { command: string; output: string }
   return { command, output: checkReportOutput(raw.output) };
 }
 
+function restoreImages(value: unknown): ChatImage[] | null {
+  try {
+    return validateChatImages(value);
+  } catch {
+    return null;
+  }
+}
+
 function restoreOutboxItem(value: unknown): ProjectChatOutboxItem | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
@@ -416,9 +471,24 @@ function restoreOutboxItem(value: unknown): ProjectChatOutboxItem | null {
       createdAt: raw.createdAt,
     };
   }
+  const held = raw.held === true && ({ held: true } as const);
   if (raw.kind === 'phone') {
     const text = shortString(raw.text, PROJECT_CHAT_OUTBOX_LIMITS.text);
-    return text ? { id, kind: 'phone', text, createdAt: raw.createdAt } : null;
+    return text ? { id, kind: 'phone', text, ...held, createdAt: raw.createdAt } : null;
+  }
+  if (raw.kind === 'typed') {
+    const text = shortString(raw.text, PROJECT_CHAT_OUTBOX_LIMITS.typed);
+    const images = restoreImages(raw.images);
+    if (!text || !images) return null;
+    return {
+      id,
+      kind: 'typed',
+      text,
+      ...(images.length && { images }),
+      // A command would run on its own as the app starts, long after the user asked for it.
+      ...(shellCommand(text) !== undefined ? ({ held: true } as const) : held),
+      createdAt: raw.createdAt,
+    };
   }
   if (raw.kind === 'setup') return { id, kind: 'setup', createdAt: raw.createdAt };
   return null;
@@ -430,6 +500,6 @@ export function restoreProjectChatOutbox(value: unknown): ProjectChatOutboxItem[
   const items = value
     .map(restoreOutboxItem)
     .filter((item): item is ProjectChatOutboxItem => item !== null)
-    .slice(-PROJECT_CHAT_OUTBOX_LIMITS.items);
+    .slice(-(PROJECT_CHAT_OUTBOX_LIMITS.items + PROJECT_CHAT_OUTBOX_LIMITS.messages));
   return items.length ? items : undefined;
 }

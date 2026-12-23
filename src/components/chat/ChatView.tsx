@@ -9,7 +9,7 @@ import type { ChatThread } from './ActivityGroup';
 import { ChatScroll } from './ChatScroll';
 import { Composer, type ChatHistoryEntry } from './Composer';
 import { ChatStatus } from './Progress';
-import { createComposer, type HostQueue } from './composer-state';
+import { createComposer, type HostQueue, type SavedQueue } from './composer-state';
 import { composerMemoryFor } from './composer-memory';
 import { containSelection } from './contain-selection';
 import { enableCopyOnSelect } from './copy-on-select';
@@ -51,6 +51,8 @@ export interface ChatProps {
   onSend: (text: string, images: ChatImage[]) => Promise<void>;
   /** Set where messages wait with the host rather than in the composer. */
   hostQueue?: HostQueue;
+  /** Set where the app saves what waits and sends it by itself. */
+  savedQueue?: SavedQueue;
   /** Runs a `!` draft as a shell command; omitted where the agent cannot record one. */
   onShell?: (command: string) => Promise<void>;
   /** Answers `/btw` questions in a side panel; omitted where the agent cannot. */
@@ -99,9 +101,15 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
   // eslint-disable-next-line solid/reactivity -- see above
   const chat = props.chat;
   const side = createSideQuestions(() => chat.onSideQuestion);
+  let toLatest: (() => void) | undefined;
   const composerInput = mergeProps(chat, {
     get onAside() {
       return chat.onSideQuestion ? (question: string) => void side.ask(question) : undefined;
+    },
+    onSubmit: () => {
+      chat.onSubmit?.();
+      // Here, as what waits with the app also goes while the user reads further up.
+      if (chat.savedQueue) toLatest?.();
     },
   });
   const composer = createComposer(
@@ -118,9 +126,9 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
           composer.images().length ||
           composer.files().length ||
           composer.readingImages() ||
-          composer.queue().length ||
-          composer.sending() ||
-          composer.stopping()
+          composer.stopping() ||
+          // What the app queues is not unsent input: it knows of that itself.
+          (!chat.savedQueue && (composer.queue().length || composer.sending()))
         ),
     );
     createEffect(on(busy, report));
@@ -130,12 +138,11 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
   });
   let root: HTMLDivElement | undefined;
   let textarea: HTMLTextAreaElement | undefined;
-  let toLatest: (() => void) | undefined;
   let hold: (() => void) | undefined;
   let openSearch: (() => void) | undefined;
   const focus = () => textarea?.focus();
   // Whoever sends a message wants to see it land and the answer arrive.
-  createEffect(on(composer.pendingMessage, (sent) => sent && toLatest?.()));
+  createEffect(on(composer.pendingMessage, (sent) => sent && !chat.savedQueue && toLatest?.()));
   // A message queued mid-turn is a send too; the queue only grows by the user's hand.
   createEffect(
     on(
@@ -283,6 +290,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
           disabled={chat.disabled}
           active={chat.active}
           hostQueue={chat.hostQueue}
+          savedQueue={chat.savedQueue}
           onDraft={chat.onDraft}
           onRespond={chat.onRespond}
           onSelectModel={chat.onSelectModel}

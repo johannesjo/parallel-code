@@ -254,6 +254,28 @@ Project chat hears which ones you started or dismissed, and its task list shows
 the cards still waiting. A task that already waits never gets a second card, even
 after you turn the tick off. At most eight cards wait at a time.
 
+### Sending while Project chat works
+
+Keep typing ideas while Project chat works. Each one waits above the prompt box
+and is saved with the project, so leaving the page or restarting the app loses
+none of them. When the turn ends, all of them go out as one message, so Project
+chat can group related ideas and drop repeats. Messages from your phone wait
+among them, in the order you sent them.
+
+- **Edit** moves a waiting message back into the prompt box, and **×** removes
+  it. **Interrupt and send now** ends the turn, so your draft goes right away,
+  together with what waits.
+- **Stop** pauses what waits, also over a restart, until you click **Send queued
+  messages**. A message you send in the meantime goes on its own.
+- A turn that ended in an error, such as a reached usage limit, pauses what
+  waits too. Your next message takes it along.
+- A `!`, `/` or `$` command takes a turn of its own, and a message with images
+  is the last of its turn. A `!` command that still waited when the app closed
+  stays paused until you send it.
+- In the terminal view, what still waits is listed above the prompt box and goes
+  once that box is empty. Images and `!` commands wait until you go back to the
+  chat view.
+
 ### Asking for a model
 
 A task Project chat starts runs with the model its agent is set up with, not
@@ -332,10 +354,10 @@ then is left out.
 - Nothing is typed into Project chat while it works, asks something, shows a
   session picker, or while its prompt box holds a draft or a prefilled prompt.
   Its pane also has to be mounted, on Plan or kept running (below). Native
-  chats use the session's readiness signal. Attachments and queued replies hold
-  delivery too, and so does a turn that ended in an error, such as a reached
-  usage limit, until you send a message, here or from your phone. Terminals wait
-  for output first.
+  chats use the session's readiness signal. Attachments hold delivery too, and
+  so does a turn that ended in an error, such as a reached usage limit, until
+  you send a message, here or from your phone. Terminals wait for output first.
+  What [you sent and still waits](#sending-while-project-chat-works) goes first.
   Routine reports waiting for automatic delivery start collapsed. Until ready,
   what the app sends waits in an outbox, listed above the prompt box with
   **Discard**, and goes out oldest first, one per turn. Task reports and a
@@ -487,23 +509,21 @@ the tray and the outbox, and the handover note. The note is quoted as the
 previous session's own account, cleaned like task reports and capped at 1,500
 characters; the brief says to keep to the instructions it records and to ask
 before acting on the rest, and suggests "remember that …" for rules meant to
-last. A reply of "None" adds nothing. Scheduled prompts and phone messages stay
-queued for the new session. The project memory follows, as after any first
-prompt, and the brief asks it to wait for you. The old conversation stays in the
-session history. It is refused while the prompt box holds a draft, the terminal
-has unsent input, or a prompt still waits to go out, also when one of these
-appears while the note is written.
+last. A reply of "None" adds nothing. Scheduled prompts and messages of yours
+that wait stay queued for the new session. The project memory follows, as after
+any first prompt, and the brief asks it to wait for you. The old conversation
+stays in the session history. It is refused while the prompt box holds a draft,
+the terminal has unsent input, or a prompt still waits to go out, also when one
+of these appears while the note is written.
 
 ### Project chat on the phone
 
 A paired phone lists, above its tasks, each Project chat in use (messaged
 within the last day, with messages waiting, or asking you something) and shows
 its conversation, or its terminal where it runs in the terminal view. Messages
-from the phone go to Project chat by the same rules as task reports and
-scheduled prompts: never over an unsent draft, after its current turn, and
-kept in its outbox while it is not running, where the desktop lists them as
-"From your phone". The phone says how many wait and why. See
-[phone.md](phone.md#project-chat).
+from the phone [wait and go out](#sending-while-project-chat-works) with those
+you type on the desktop, which lists them as "From your phone". The phone says
+how many wait and why. See [phone.md](phone.md#project-chat).
 
 ### Schedules Project chat proposes
 

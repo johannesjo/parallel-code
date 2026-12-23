@@ -205,6 +205,27 @@ describe('Codex chat view', () => {
     expect(invitation?.action).toMatchObject({ label: 'Set up this project', disabled: false });
   });
 
+  it('gives Project chat’s messages to its project to keep, and leaves a task’s in its chat', async () => {
+    setStore('projects', [{ id: 'proj', name: 'Acme', path: '/repo', color: '#fff' }]);
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    expect((await tick()).savedQueue).toBeUndefined();
+    dispose();
+    mocks.chatProps = undefined;
+
+    const projectChat = { ...task(), id: 'kanban-agent-proj', projectId: 'proj' };
+    dispose = render(
+      () => <AgentChatView task={projectChat} agentId="agent-1" active />,
+      container,
+    );
+    const chat = await tick();
+    chat.savedQueue?.add('Dark mode', []);
+    expect(store.projects[0]?.projectChatOutbox).toMatchObject([
+      { kind: 'typed', text: 'Dark mode' },
+    ]);
+    expect(chat.savedQueue?.messages.map((message) => message.text)).toEqual(['Dark mode']);
+    setStore('projects', []);
+  });
+
   it('routes a Codex shell command to the desktop shell action', async () => {
     dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
     const chat = await tick();
