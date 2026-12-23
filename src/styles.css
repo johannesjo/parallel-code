@@ -4285,6 +4285,32 @@ html:is(
   flex-shrink: 0;
 }
 
+/* A colour in the project settings, square like the mark the project will show. The
+   selected one is framed in the text colour: the outline belongs to keyboard focus,
+   which most looks draw in their accent. */
+.project-color-option {
+  position: relative;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 0;
+  cursor: pointer;
+}
+
+.project-color-option[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border: 2px solid var(--fg);
+  border-radius: calc(var(--radius-sm) * 1.5);
+}
+
+.project-color-option[aria-pressed='true']:focus-visible {
+  outline-offset: 4px;
+}
+
 .agent-btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 7%, var(--bg-hover)) !important;
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border)) !important;
