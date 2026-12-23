@@ -98,6 +98,11 @@ const field = (label: string) => {
   if (!input) throw new Error(`No field "${label}"`);
   return input;
 };
+const checkbox = (label: string) => {
+  const input = field(label);
+  if (!(input instanceof HTMLInputElement)) throw new Error(`"${label}" is no checkbox`);
+  return input;
+};
 /** The card as the editor draws it, with what it shows below the task title. */
 const stage = () => {
   const found = document.body.querySelector('section[aria-label="Card"]');
@@ -279,6 +284,10 @@ describe('The card in the editor', () => {
     expect(slot('old').textContent).toContain('at 2');
     // That task has no risks, so a sample stands in and is marked as one.
     expect(slot('risks').dataset.sample).toBe('');
+    expect(slot('risks').getAttribute('aria-label')).toBe('Risks, List: no value yet');
+    slot('risks').click();
+    field('Show below the task title').click();
+    expect(barBelowTitle()).toBe('Risks –');
     expect(slot('old').dataset.sample).toBeUndefined();
   });
 
@@ -381,7 +390,10 @@ describe('Slots', () => {
     setStore('cardDefinitions', 0, 'slots', [{ id: 'risks', type: 'items', label: 'Risks' }]);
     button('Edit').click();
     slot('risks').click();
-    expect(button('Remove slot').disabled).toBe(true);
+    // Kept in the Tab order, so it says why; a disabled button would drop the keyboard.
+    expect(button('Remove slot').getAttribute('aria-disabled')).toBe('true');
+    expect(button('Remove slot').title).toBe('A card needs one slot');
+    button('Remove slot').click();
     press(slot('risks'), 'Delete');
     expect(slotIds()).toEqual(['risks']);
   });
@@ -433,6 +445,55 @@ describe('Slots', () => {
     expect(slot('old').querySelector('.slot-label')?.textContent).toBe('Newer note');
   });
 
+  it('goes back on Escape wherever the keyboard is, not only from a field', () => {
+    button('Edit').click();
+    slot('old').click();
+    (document.activeElement as HTMLElement | null)?.blur();
+    press(document.body, 'Escape');
+    expect(field('Name').value).toBe('Risks');
+  });
+
+  it('removes one slot a press, however long the key is held', () => {
+    button('Edit').click();
+    button('Add slot').click();
+    press(slot('risks'), 'Delete');
+    press(document.activeElement, 'Delete', { repeat: true });
+    expect(slotIds()).toEqual(['old', 'line']);
+  });
+
+  it('moves the open slot from its settings, but not out of the instruction', () => {
+    button('Edit').click();
+    slot('old').click();
+    press(field('Instruction for the model'), 'ArrowUp', { altKey: true });
+    expect(slotIds()).toEqual(['risks', 'old']);
+    press(button('Move up'), 'ArrowUp', { altKey: true });
+    expect(slotIds()).toEqual(['old', 'risks']);
+    press(document.querySelector('[data-slot-type="line"]'), 'ArrowDown', { altKey: true });
+    expect(slotIds()).toEqual(['risks', 'old']);
+    expect(slot('old').dataset.type).toBe('line');
+  });
+
+  it('gives a new slot neither the pin nor the stored value of one removed', () => {
+    setStore('cardDefinitions', 0, 'slots', 1, { id: 'line', type: 'line', label: 'Old note' });
+    setStore('cardDefinitions', 0, 'pinned', ['line']);
+    button('Edit').click();
+    slot('line').click();
+    button('Remove slot').click();
+    button('Add slot').click();
+    expect(slotIds()).toEqual(['risks', 'line-2']);
+    expect(checkbox('Show below the task title').checked).toBe(false);
+    button('Save').click();
+    expect(store.cardDefinitions[0]).not.toHaveProperty('pinned');
+  });
+
+  it('keeps an instruction to the one line it is saved as', () => {
+    button('Edit').click();
+    slot('old').click();
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    field('Instruction for the model').dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+  });
+
   it('takes a slot out of the card, keeping it in reach', () => {
     button('Edit').click();
     slot('old').click();
@@ -444,6 +505,41 @@ describe('Slots', () => {
     expect(field('Label').value).toBe('Old note');
     button('Save').click();
     expect(store.cardDefinitions[0].slots[1]).toMatchObject({ id: 'old', hidden: true });
+  });
+
+  describe('dragged', () => {
+    const drag = async (id: string, onto: () => Element | null) => {
+      const start = new Event('dragstart', { bubbles: true });
+      const setData = vi.fn();
+      Object.defineProperty(start, 'dataTransfer', { value: { setData } });
+      slot(id).dispatchEvent(start);
+      // The slot counts as held a moment later, once the browser has its picture of it.
+      await new Promise((resolve) => setTimeout(resolve));
+      for (const type of ['dragover', 'drop'])
+        onto()?.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+      return setData;
+    };
+
+    it('takes the place it is dropped on, and keeps the keyboard', async () => {
+      button('Edit').click();
+      const setData = await drag('old', () => slot('risks'));
+      expect(slotIds()).toEqual(['old', 'risks']);
+      expect(document.activeElement).toBe(slot('old'));
+      // As plain text, a drop on a text field would type the id into it.
+      expect(setData.mock.calls.map(([type]) => type)).not.toContain('text/plain');
+    });
+
+    it('shows in an empty card when dropped there', async () => {
+      setStore('cardDefinitions', 0, 'slots', (slots) =>
+        slots.map((entry) => ({ ...entry, hidden: true as const })),
+      );
+      button('Edit').click();
+      await drag('old', () => stage().querySelector('.card-empty'));
+      expect(stage().querySelector('[aria-label="Slots in the card"]')?.textContent).toContain(
+        'Old note',
+      );
+      expect(stage().querySelector('.card-empty')).toBeNull();
+    });
   });
 
   it("edits what a slot asks of the task's agent", () => {
@@ -584,7 +680,8 @@ describe('Redraft', () => {
       result: new Promise<string>((resolve) => (reply = resolve)),
       cancel: vi.fn(),
     });
-    button('Redraft…').click();
+    // Open already after a layout was kept.
+    if (!document.body.querySelector('[aria-label="Redraft"]')) button('Redraft…').click();
     type(field('Describe the card you want'), 'only the risks');
     button('Draft new layout').click();
     return () => reply(REPLY);
@@ -624,14 +721,71 @@ describe('Redraft', () => {
     expect(store.cardDefinitions[0].slots).toHaveLength(2);
   });
 
-  it('drops an answer the user no longer waits for', async () => {
+  it('keeps the words, the running draft and its answer while other settings are open', async () => {
     button('Edit').click();
     const reply = ask();
     slot('old').click();
-    reply();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The card itself is on show and can be saved.
     expect(stage().querySelector('h3')?.textContent).toBe('Card');
     expect(button('Save').disabled).toBe(false);
+    button('Card settings').click();
+    expect(button('Drafting…')).toBeDefined();
+    reply();
+    await vi.waitFor(() => expect(button('See new layout')).toBeDefined());
+    button('See new layout').click();
+    await newLayout();
+    expect(field('Describe the card you want').value).toBe('only the risks');
+    button('Use new layout').click();
+    expect(slotIds()).toEqual(['risks']);
+  });
+
+  it('drops the answer to a second draft once the user keeps their own layout', async () => {
+    button('Edit').click();
+    ask()();
+    await newLayout();
+    let reply: (text: string) => void = () => {};
+    mockRequest.mockReturnValue({
+      result: new Promise<string>((resolve) => (reply = resolve)),
+      cancel: vi.fn(),
+    });
+    button('Draft again').click();
+    button('Keep mine').click();
+    reply(REPLY);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(stage().querySelector('h3')?.textContent).toBe('Card');
+    expect(button('Draft new layout')).toBeDefined();
+  });
+
+  it('keeps the keyboard in the dialog from one step to the next', async () => {
+    button('Edit').click();
+    button('Redraft…').click();
+    expect(document.activeElement).toBe(field('Describe the card you want'));
+    press(document.activeElement, 'Escape');
+    expect(document.activeElement).toBe(button('Redraft…'));
+    ask()();
+    button('Drafting…').focus();
+    await newLayout();
+    expect(document.activeElement).toBe(button('Draft again'));
+    button('Keep mine').click();
+    expect(document.activeElement).toBe(field('Describe the card you want'));
+    ask()();
+    await newLayout();
+    button('Use new layout').click();
+    expect(document.activeElement).toBe(slot('risks'));
+  });
+
+  it('reads the new layout out, slot by slot', async () => {
+    button('Edit').click();
+    const reply = ask();
+    const status = document.body.querySelector('[role="dialog"] [role="status"]');
+    // There before its text, or a screen reader would not say it.
+    expect(status?.textContent).toBe('');
+    reply();
+    await newLayout();
+    expect(status?.textContent).toContain('The card shows the new layout.');
+    expect(
+      [...stage().querySelectorAll('[role="listitem"]')].map((el) => el.getAttribute('aria-label')),
+    ).toEqual(['Risks, List: 2 items']);
   });
 
   it('says why a draft failed', async () => {
@@ -641,6 +795,26 @@ describe('Redraft', () => {
     button('Draft new layout').click();
     await vi.waitFor(() =>
       expect(document.body.querySelector('[role="alert"]')?.textContent).toBe('No model'),
+    );
+  });
+});
+
+describe('Redraft of an agent card', () => {
+  it('says that the text replaces what the agent is told', async () => {
+    mockRequest.mockReturnValue({
+      result: Promise.resolve(
+        '{"name":"X","source":{"kind":"agent"},"slots":[{"id":"risks","type":"items","label":"Risks"}]}',
+      ),
+      cancel: vi.fn(),
+    });
+    setStore('cardDefinitions', 0, 'source', { kind: 'agent' });
+    button('Edit').click();
+    button('Redraft…').click();
+    button('Draft new layout').click();
+    await vi.waitFor(() =>
+      expect(document.body.querySelector('[role="status"]')?.textContent).toContain(
+        "The task's agent fills it, and is told the text above.",
+      ),
     );
   });
 });

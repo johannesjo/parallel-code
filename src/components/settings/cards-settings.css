@@ -182,7 +182,7 @@
   font-size: 12px;
   cursor: pointer;
 }
-:is(.cards-new, .card-editor-button):disabled {
+:is(.cards-new, .card-editor-button):is(:disabled, [aria-disabled='true']) {
   opacity: 0.5;
   cursor: default;
 }

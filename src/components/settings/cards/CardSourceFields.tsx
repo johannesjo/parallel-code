@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, createSignal, onCleanup } from 'solid-js';
+import { For, Match, Show, Switch } from 'solid-js';
 import { BRIEF_MODELS } from '../../../../electron/shared/task-name-model';
 import { exampleCheckOutput } from '../../../lib/card-gallery';
 import {
@@ -7,8 +7,8 @@ import {
   type ModelInput,
   type ModelTrigger,
 } from '../../../lib/cards';
-import { errMessage, warn as logWarn } from '../../../lib/log';
-import { allProjectChecks, store } from '../../../store/store';
+import { allProjectChecks, projectCheck, store } from '../../../store/store';
+import { CopyButton } from '../../cards/CopyButton';
 import { ToggleButton, ToggleGroup } from '../../ToggleGroup';
 import type { CardDraft, CheckSource, ModelSource } from './card-draft';
 import { CardCheckbox } from './CardCheckbox';
@@ -82,6 +82,7 @@ function ModelFields(props: { card: CardDraft; source: ModelSource }) {
           <select
             class="input-field"
             aria-label="Runs"
+            title="When the model fills the card"
             value={props.source.trigger}
             onChange={(e) => set({ trigger: e.currentTarget.value as ModelTrigger })}
           >
@@ -151,28 +152,13 @@ function AgentFields(props: { card: CardDraft }) {
 /** What a JSON check writes for the card's slots, ready to copy into its script. */
 function CheckOutput(props: { card: CardDraft }) {
   const example = () => exampleCheckOutput(props.card.draft.slots);
-  const [copied, setCopied] = createSignal(false);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(timer));
-  const copy = () => {
-    navigator.clipboard.writeText(example()).then(
-      () => {
-        setCopied(true);
-        clearTimeout(timer);
-        timer = setTimeout(() => setCopied(false), 2000);
-      },
-      (error: unknown) => logWarn('cards', 'Copy failed', { error: errMessage(error) }),
-    );
-  };
   return (
     <div class="card-editor-field card-editor-stack">
       <span class="card-editor-label card-editor-label-row">
         <span>
           The command writes this to the file named by <code>PC_OUT_FILE</code>
         </span>
-        <button type="button" class="card-editor-quiet" onClick={copy}>
-          {copied() ? 'Copied' : 'Copy'}
-        </button>
+        <CopyButton class="card-editor-quiet" text={example()} />
       </span>
       <pre class="card-editor-example" aria-label="Example output">
         {example()}
@@ -239,10 +225,6 @@ export function CardSourceFields(props: { card: CardDraft }) {
     const current = source();
     return current.kind === 'check' ? current : undefined;
   };
-  const checkName = () => {
-    const id = check()?.checkId;
-    return allProjectChecks().find((c) => c.id === id)?.name ?? id;
-  };
   const filledBy = (kind: 'model' | 'agent', label: string, title: string) => (
     <ToggleButton
       pressed={source().kind === kind}
@@ -269,7 +251,9 @@ export function CardSourceFields(props: { card: CardDraft }) {
             </ToggleGroup>
           </Match>
           <Match when={check()}>
-            <span>The check “{checkName()}”</span>
+            {(current) => (
+              <span>The check “{projectCheck(current().checkId)?.name ?? current().checkId}”</span>
+            )}
           </Match>
           <Match when={source().kind === 'app'}>
             <span>Facts the app has, live and free</span>

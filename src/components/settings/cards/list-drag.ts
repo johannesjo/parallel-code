@@ -1,5 +1,8 @@
 import { createSignal } from 'solid-js';
 
+/** A type of its own: as plain text, an entry dropped on a text field would be typed into it. */
+const ENTRY_DRAG_TYPE = 'application/x-parallel-code-list-entry';
+
 /**
  * Drag to reorder: the entry in hand and the one it is over, enough to show
  * where it will land. The card list and the slots on a card share it.
@@ -24,7 +27,8 @@ export function createListDrag(options: {
   return {
     id,
     // A moment later: the browser takes its picture of the entry after this event, and it should not be the dimmed one.
-    start: (entryId: string) => {
+    start: (event: DragEvent, entryId: string) => {
+      event.dataTransfer?.setData(ENTRY_DRAG_TYPE, entryId);
       pending = setTimeout(() => setId(entryId));
     },
     over: (index: number | undefined) => setOver(index),

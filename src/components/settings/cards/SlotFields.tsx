@@ -110,6 +110,8 @@ export function SlotFields(props: {
               maxLength={SLOT_LIMITS.hint}
               placeholder="Optional: what belongs in this slot, and what doesn't"
               value={props.slot.hint ?? ''}
+              // Saved as one line; the field only wraps it.
+              onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && e.preventDefault()}
               onInput={(e) => set({ hint: e.currentTarget.value || undefined })}
             />
           </label>

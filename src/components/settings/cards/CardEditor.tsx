@@ -19,7 +19,7 @@ import { ArrowDownIcon, ArrowUpIcon, ChevronLeftIcon, SparkleIcon, TrashIcon } f
 import { createCardDraft, layoutEditable, type CardDraft } from './card-draft';
 import { CardPlacesFields } from './CardPlacesFields';
 import { CardSourceFields } from './CardSourceFields';
-import { CardStage } from './CardStage';
+import { CardStage, slotOption } from './CardStage';
 import { RedraftFields } from './RedraftFields';
 import { SlotFields } from './SlotFields';
 import './card-editor.css';
@@ -27,17 +27,27 @@ import './card-editor.css';
 /** What the panel beside the card holds. */
 type Panel = { kind: 'card' } | { kind: 'redraft' } | { kind: 'slot'; id: string };
 const CARD_PANEL: Panel = { kind: 'card' };
+const PANEL_NAMES: Record<Panel['kind'], string> = {
+  card: 'Card settings',
+  redraft: 'Redraft',
+  slot: 'Slot',
+};
+const KEY_STEPS: Partial<Record<string, 1 | -1>> = { ArrowDown: 1, ArrowUp: -1 };
 
-/** Back to the card's own settings, from a slot or the redraft. */
-function BackButton(props: { onClick: () => void }) {
+/** Names a panel opened from the card's own settings, and leads back to them. */
+function PanelTitle(props: { kind: Panel['kind']; onBack: () => void }) {
   return (
-    <button
-      type="button"
-      class="card-editor-quiet card-editor-back"
-      onClick={() => props.onClick()}
-    >
-      <ChevronLeftIcon size={12} /> Card settings
-    </button>
+    <span class="card-editor-title-row">
+      <button
+        type="button"
+        class="card-editor-quiet card-editor-back"
+        title="Back to the card's settings (Esc)"
+        onClick={() => props.onBack()}
+      >
+        <ChevronLeftIcon size={12} /> Card settings
+      </button>
+      <h3>{PANEL_NAMES[props.kind]}</h3>
+    </span>
   );
 }
 
@@ -53,8 +63,9 @@ function ToolButton(props: {
       type="button"
       aria-label={props.label}
       title={props.title}
-      disabled={props.disabled}
-      onClick={() => props.onClick()}
+      // Not disabled: at the end of its way it would drop the keyboard out of the dialog.
+      aria-disabled={props.disabled}
+      onClick={() => !props.disabled && props.onClick()}
     >
       {props.children}
     </button>
@@ -134,50 +145,72 @@ export function CardEditor(props: CardEditorProps) {
   });
   let label: HTMLInputElement | undefined;
   let layout: HTMLDivElement | undefined;
+  let settings: HTMLElement | undefined;
+  let redraftButton: HTMLButtonElement | undefined;
+  let redraftField: HTMLTextAreaElement | undefined;
 
-  const [description, setDescription] = createSignal('');
+  /** What was typed for a redraft, kept while other settings are open; else the card's own words. */
+  const [typed, setTyped] = createSignal<string>();
+  const description = () => typed() ?? draft.description;
   const [proposal, setProposal] = createSignal<CardDefinition>();
   const [drafting, setDrafting] = createSignal(false);
-  // The request being waited for; an answer to one the user walked away from is dropped.
+  /** The proposal as long as its panel is open; it waits there while the user looks at other settings. */
+  const shownProposal = () => (panel().kind === 'redraft' ? proposal() : undefined);
+  // The request being waited for; an answer to one the user gave up on is dropped.
   // The call itself runs to its end: draftCard has no way to cancel it.
   let request = 0;
   onCleanup(() => request++);
 
-  /** Opens a slot's settings, or the card's own; leaves a redraft that was open. */
+  /** Opens a slot's settings, or the card's own. */
   function selectSlot(slotId: string | undefined) {
-    request++;
     batch(() => {
-      setDrafting(false);
-      setProposal(undefined);
       setError('');
       setPanel(slotId === undefined ? CARD_PANEL : { kind: 'slot', id: slotId });
     });
   }
+  function pickSlot(slotId: string) {
+    selectSlot(slotId);
+    // Below the card in a narrow window, where nothing would seem to happen.
+    settings?.scrollIntoView({ block: 'nearest' });
+  }
   function openSlot(slotId: string) {
     selectSlot(slotId);
+    slotOption(layout, slotId)?.scrollIntoView({ block: 'nearest' });
     label?.focus();
     label?.select();
   }
-  /** Back to the card's settings, with the keyboard on the slot it was in: its fields are gone. */
+  /** Back to the card's settings, with the keyboard where the panel was opened from. */
   function leavePanel() {
     const from = slot()?.id;
     selectSlot(undefined);
-    [...(layout?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]
-      .find((option) => option.dataset.slot === from)
-      ?.focus();
+    if (from === undefined) redraftButton?.focus();
+    else slotOption(layout, from)?.focus();
   }
   /** Escape takes one step back first: closing the editor from a slot would throw its changes away. */
-  function onEscape(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || event.isComposing || panel().kind === 'card') return;
+  const onEscape = () => (panel().kind === 'card' ? props.onClose() : leavePanel());
+  /** Alt with an arrow key moves the slot from its settings too, as their buttons say. */
+  function onSettingsKey(event: KeyboardEvent) {
+    const by = KEY_STEPS[event.key];
+    const open = slot();
+    if (!by || !event.altKey || !open || !layoutEditable(draft)) return;
+    // There it moves the caret on a Mac.
+    if (event.target instanceof HTMLTextAreaElement) return;
     event.preventDefault();
-    leavePanel();
+    card.stepSlot(open.id, by);
   }
   /** One step, so the panel goes from slot to slot without passing through the card's settings. */
   const removeSlot = (slotId: string) => batch(() => selectSlot(card.removeSlot(slotId)));
 
   function openRedraft() {
-    setDescription(draft.description);
     setPanel({ kind: 'redraft' });
+    redraftField?.focus();
+  }
+  function forgetRedraft() {
+    request++;
+    batch(() => {
+      setDrafting(false);
+      setProposal(undefined);
+    });
   }
 
   async function redraft() {
@@ -195,9 +228,23 @@ export function CardEditor(props: CardEditorProps) {
   }
 
   function applyLayout(next: CardDefinition) {
-    card.applyLayout(next);
-    selectSlot(undefined);
+    batch(() => {
+      card.applyLayout(next);
+      forgetRedraft();
+      setTyped(undefined);
+      selectSlot(undefined);
+    });
+    slotOption(layout, draft.slots[0]?.id)?.focus();
   }
+  function keepMine() {
+    forgetRedraft();
+    redraftField?.focus();
+  }
+  /** Names what waits behind the button, so a draft made meanwhile is not missed. */
+  const redraftLabel = () => {
+    if (drafting()) return 'Drafting…';
+    return proposal() ? 'See new layout' : 'Redraft…';
+  };
 
   /** Labels of the slots that hold values on tasks and that the new layout leaves out. */
   const lost = () => {
@@ -229,7 +276,8 @@ export function CardEditor(props: CardEditorProps) {
   return (
     <Dialog
       open
-      onClose={props.onClose}
+      // Only Escape gets here: a click beside the dialog doesn't close it.
+      onClose={onEscape}
       // Wide enough for the card beside its settings; narrow windows stack them.
       width="min(1040px, calc(100vw - 48px))"
       labelledBy="card-editor-title"
@@ -238,24 +286,30 @@ export function CardEditor(props: CardEditorProps) {
       <h2 id="card-editor-title" class="card-editor-title">
         {props.isNew ? 'Add card' : `Edit ${props.card.name}`}
       </h2>
-      <div ref={layout} class="card-editor-layout" onKeyDown={onEscape}>
+      <div ref={layout} class="card-editor-layout">
         {/* First: the card is what the settings are about, so it is read first and stays on top when stacked. */}
         <CardStage
           card={card}
-          proposal={proposal()}
+          proposal={shownProposal()}
           selected={slot()?.id}
           onSelect={selectSlot}
+          onPick={pickSlot}
           onOpen={openSlot}
           onAdd={() => openSlot(card.addSlot())}
           onRemove={removeSlot}
         />
-        <section class="card-editor-panel" aria-label={slot() ? 'Slot settings' : 'Card settings'}>
+        <section
+          ref={settings}
+          class="card-editor-panel"
+          aria-label={slot() ? 'Slot settings' : PANEL_NAMES[panel().kind]}
+          onKeyDown={onSettingsKey}
+        >
           <Switch>
             <Match when={slot()}>
               {(open) => (
                 <>
                   <header class="card-editor-head">
-                    <BackButton onClick={leavePanel} />
+                    <PanelTitle kind="slot" onBack={leavePanel} />
                     <Show when={layoutEditable(draft)}>
                       <SlotTools
                         card={card}
@@ -272,18 +326,19 @@ export function CardEditor(props: CardEditorProps) {
             </Match>
             <Match when={panel().kind === 'redraft'}>
               <header class="card-editor-head">
-                <BackButton onClick={leavePanel} />
+                <PanelTitle kind="redraft" onBack={leavePanel} />
               </header>
               <div class="card-editor-body">
                 <RedraftFields
                   description={description()}
-                  onDescription={setDescription}
+                  onDescription={setTyped}
+                  fieldRef={(el) => (redraftField = el)}
                   busy={drafting()}
                   onDraft={() => void redraft()}
                   proposal={proposal()}
                   lost={lost()}
                   onUse={applyLayout}
-                  onKeep={() => setProposal(undefined)}
+                  onKeep={keepMine}
                 />
               </div>
             </Match>
@@ -293,12 +348,13 @@ export function CardEditor(props: CardEditorProps) {
                 {/* Confidence is laid out by its rating and an app card by its fact. */}
                 <Show when={!draft.builtIn && draft.source.kind !== 'app'}>
                   <button
+                    ref={redraftButton}
                     type="button"
                     class="card-editor-quiet"
                     title="Describe the card and let the default AI model lay it out"
                     onClick={openRedraft}
                   >
-                    <SparkleIcon size={12} /> Redraft…
+                    <SparkleIcon size={12} /> {redraftLabel()}
                   </button>
                 </Show>
               </header>
@@ -325,7 +381,7 @@ export function CardEditor(props: CardEditorProps) {
         note={
           // Beside the buttons, where it coming and going moves nothing.
           <Show
-            when={proposal()}
+            when={shownProposal()}
             fallback={<MergeNote draft={draft} onRestore={restoreMergeSlots} />}
           >
             Use the new layout or keep yours first.
@@ -349,7 +405,7 @@ export function CardEditor(props: CardEditorProps) {
           type="button"
           class="btn-primary"
           // The card shown is not the one Save would keep.
-          disabled={!!proposal()}
+          disabled={!!shownProposal()}
           onClick={save}
         >
           {props.isNew ? 'Add card' : 'Save'}

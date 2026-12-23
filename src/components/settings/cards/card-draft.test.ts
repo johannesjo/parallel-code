@@ -57,13 +57,16 @@ describe('createCardDraft', () => {
     expect(ids(draft)).toEqual(['b']);
   });
 
-  it('gives a check its slots back after a look at pass or fail', () => {
+  it('gives a check the slots of each way it can report back', () => {
     const source = { kind: 'check', checkId: 'lint', mode: 'json', trigger: 'finish' } as const;
-    const { draft, setCheckMode } = createCardDraft(card({ source }));
+    const { draft, setCheckMode, setSlot } = createCardDraft(card({ source }));
     setCheckMode(source, 'exit-code');
     expect(draft.slots).toMatchObject([{ type: 'status' }]);
+    setSlot(draft.slots[0].id, { label: 'Tests' });
     setCheckMode({ ...source, mode: 'exit-code' }, 'json');
     expect(ids(draft)).toEqual(['a', 'b', 'c']);
+    setCheckMode(source, 'exit-code');
+    expect(draft.slots).toMatchObject([{ type: 'status', label: 'Tests' }]);
   });
 
   it('takes a drafted layout without the pins of slots it drops', () => {

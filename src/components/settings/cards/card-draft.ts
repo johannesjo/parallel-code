@@ -40,9 +40,11 @@ export function layoutEditable(card: CardDefinition): boolean {
 export function createCardDraft(card: CardDefinition) {
   const [draft, setDraft] = createStore<CardDefinition>(structuredClone(unwrap(card)));
   // What a one-click choice took away, given back by the other one: the prompt while the agent
-  // fills the card, and the slots while a check only passes or fails.
+  // fills the card, and the slots of the way a check does not report.
   let parkedModel: ModelSource | undefined;
-  let parkedSlots: SlotDefinition[] | undefined;
+  let parkedSlots: Partial<Record<CheckSource['mode'], SlotDefinition[]>> = {};
+  // Tasks may hold values under these; a new slot must not take them over.
+  const savedIds = card.slots.map((slot) => slot.id);
 
   const indexOf = (slotId: string) => draft.slots.findIndex((slot) => slot.id === slotId);
 
@@ -61,6 +63,12 @@ export function createCardDraft(card: CardDefinition) {
         d.slots.splice(to, 0, slot);
       }),
     );
+
+  const setPinned = (slotId: string, on: boolean) => {
+    const rest = (draft.pinned ?? []).filter((id) => id !== slotId);
+    const next = on ? [...rest, slotId] : rest;
+    setDraft('pinned', next.length ? next : undefined);
+  };
 
   /** The slot's neighbour among those drawn with it: a hidden slot between two shown ones is no step. */
   function neighbour(slotId: string, by: 1 | -1): SlotDefinition | undefined {
@@ -107,11 +115,12 @@ export function createCardDraft(card: CardDefinition) {
     setCheckMode: (source: CheckSource, mode: CheckSource['mode']) => {
       if (mode === source.mode) return;
       setSource({ ...source, mode });
-      // Pass/fail has one fixed slot; JSON fills slots the user defines.
-      if (mode === 'exit-code') {
-        parkedSlots = structuredClone(unwrap(draft).slots);
-        setDraft('slots', checkCard({ id: source.checkId, name: '' }).slots);
-      } else if (parkedSlots) setDraft('slots', parkedSlots);
+      parkedSlots[source.mode] = structuredClone(unwrap(draft).slots);
+      // Pass/fail has one fixed slot; JSON fills slots the user defines, at first that one.
+      const slots =
+        parkedSlots[mode] ??
+        (mode === 'exit-code' && checkCard({ id: source.checkId, name: '' }).slots);
+      if (slots) setDraft('slots', slots);
     },
 
     setSlot: (slotId: string, patch: Partial<SlotDefinition>) =>
@@ -130,6 +139,7 @@ export function createCardDraft(card: CardDefinition) {
       const next = neighbour(slotId, by);
       if (next) moveSlot(slotId, indexOf(next.id));
     },
+    showSlot: (slotId: string) => setDraft('slots', indexOf(slotId), 'hidden', undefined),
     /** Dropped on another slot: takes its place, and shows in the card if that one does. */
     dropSlot: (slotId: string, index: number) => {
       const hidden = draft.slots[index].hidden;
@@ -138,7 +148,7 @@ export function createCardDraft(card: CardDefinition) {
     },
     /** Adds a line at the end; returns its id. */
     addSlot: (): string => {
-      const id = freeCardId('line', new Set(draft.slots.map((slot) => slot.id)));
+      const id = freeCardId('line', new Set([...savedIds, ...draft.slots.map((slot) => slot.id)]));
       setDraft('slots', (slots) => [...slots, { id, type: 'line', label: 'New slot' }]);
       return id;
     },
@@ -148,19 +158,17 @@ export function createCardDraft(card: CardDefinition) {
       const goOn = next ?? draft.slots.find((slot) => slot.id !== slotId);
       if (!goOn) return slotId;
       setDraft('slots', (slots) => slots.filter((slot) => slot.id !== slotId));
+      setPinned(slotId, false);
       return goOn.id;
     },
-    setPinned: (slotId: string, on: boolean) => {
-      const rest = (draft.pinned ?? []).filter((id) => id !== slotId);
-      const next = on ? [...rest, slotId] : rest;
-      setDraft('pinned', next.length ? next : undefined);
-    },
+    setPinned,
 
     /** Takes a drafted card's description, source and slots; the name, places and the pins that still exist stay. */
     applyLayout: (layout: CardDefinition) => {
       const ids = new Set(layout.slots.map((slot) => slot.id));
       const pinned = draft.pinned?.filter((id) => ids.has(id));
-      parkedModel = parkedSlots = undefined;
+      parkedModel = undefined;
+      parkedSlots = {};
       setDraft(
         produce((d) => {
           d.description = layout.description;

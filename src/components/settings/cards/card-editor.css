@@ -162,13 +162,18 @@
   width: 24px;
   padding: 0;
 }
-:is(.card-editor-quiet, .card-editor-tools button):hover:not(:disabled) {
+:is(.card-editor-quiet, .card-editor-tools button):hover:not(:disabled, [aria-disabled='true']) {
   background: var(--bg-hover);
   color: var(--fg);
 }
-:is(.card-editor-quiet, .card-editor-tools button):disabled {
+:is(.card-editor-quiet, .card-editor-tools button):is(:disabled, [aria-disabled='true']) {
   opacity: 0.4;
   cursor: default;
+}
+.card-editor-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 /* Its text lines up with the fields below it. */
 .card-editor-back {
@@ -215,11 +220,15 @@
 .card-editor-card .card-body {
   gap: 12px 24px;
 }
-.card-editor-card .card-body > .card-editor-slot[data-type='stat'] {
+.card-editor-card .card-body > :is(.card-editor-slot, .card-editor-proposed)[data-type='stat'] {
   flex: 1 1 96px;
 }
 /* As cards.css keeps a first label out of the age's corner; here a slot sits one level deeper. */
-.card-editor-card .card-unnamed .card-body > .card-editor-slot:first-child .slot-label {
+.card-editor-card
+  .card-unnamed
+  .card-body
+  > :is(.card-editor-slot, .card-editor-proposed):first-child
+  .slot-label {
   padding-right: calc(40% + 24px);
 }
 /* Other values are what the user picked, not news. */
@@ -229,6 +238,9 @@
 /* The keyboard is on a slot, not asking who filled the card. */
 .card-editor-card .card:has(:focus-visible) .card-meta:not(:hover) .card-meta-source {
   opacity: 0;
+}
+.card-editor-proposed {
+  min-width: 0;
 }
 .card-editor-slot {
   position: relative;
@@ -283,6 +295,30 @@
 }
 .card-editor-slot[data-drop='after']::after {
   bottom: -7px;
+}
+/* Numbers stand side by side, so the slot lands left or right of one. */
+.card-editor-slot[data-type='stat']:is(
+    [data-type='stat'] + *,
+    :has(+ [data-type='stat'])
+  )[data-drop]::after {
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  height: auto;
+}
+.card-editor-slot[data-type='stat']:is(
+    [data-type='stat'] + *,
+    :has(+ [data-type='stat'])
+  )[data-drop='before']::after {
+  right: auto;
+  left: -13px;
+}
+.card-editor-slot[data-type='stat']:is(
+    [data-type='stat'] + *,
+    :has(+ [data-type='stat'])
+  )[data-drop='after']::after {
+  left: auto;
+  right: -13px;
 }
 .card-editor-left-slot[data-drop]::after {
   left: 0;
@@ -423,14 +459,9 @@
 
 /* ---- Redraft ---- */
 .card-editor-proposal {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  margin: 0;
   padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
-}
-.card-editor-proposal p {
-  margin: 0;
   line-height: 1.45;
 }
 .card-editor-merge-note .card-editor-quiet {

@@ -69,10 +69,7 @@ function CardRow(props: {
       data-dragging={props.drag.id() === props.card.id ? '' : undefined}
       data-drop={props.drag.side(props.index)}
       draggable={!overPrompt()}
-      onDragStart={(e) => {
-        e.dataTransfer?.setData('text/plain', props.card.id);
-        props.drag.start(props.card.id);
-      }}
+      onDragStart={(e) => props.drag.start(e, props.card.id)}
       onDragEnd={() => props.drag.end()}
       onDragOver={(e) => {
         // Only a card of this list: a file dragged over Settings is not ours to accept.

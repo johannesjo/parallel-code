@@ -9,7 +9,7 @@ import {
 } from '../../../lib/card-display';
 import { SLOT_LIMITS, type SlotDefinition } from '../../../lib/card-slots';
 import type { CardDefinition, CardValues } from '../../../lib/cards';
-import { allProjectChecks } from '../../../store/store';
+import { projectCheck } from '../../../store/store';
 import { CardSlot } from '../../cards/CardSlot';
 import { CardMetaText } from '../../cards/CardView';
 import { PinGroups } from '../../cards/PinRow';
@@ -20,13 +20,19 @@ import { SAMPLE, createStageValues } from './card-values';
 import { createListDrag, type ListDrag } from './list-drag';
 import { SLOT_TYPE_NAMES } from './SlotTypePicker';
 
+/** A slot as the stage draws it, found again after a move gave it a new place or element. */
+export const slotOption = (within: Element | undefined, slotId: string) =>
+  [...(within?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])].find(
+    (option) => option.dataset.slot === slotId,
+  );
+
 const KEY_STEPS: Partial<Record<string, 1 | -1>> = { ArrowDown: 1, ArrowUp: -1 };
 
 /** The command a check card would run: a project's own, or the check's id when no project has it yet. */
 function checkCommand(card: CardDefinition): string | undefined {
   const source = card.source;
   if (source.kind !== 'check') return undefined;
-  return allProjectChecks().find((check) => check.id === source.checkId)?.command ?? source.checkId;
+  return projectCheck(source.checkId)?.command ?? source.checkId;
 }
 
 /** The row a task shows under a check card or an AI card filled on demand, as `CheckCardActions` and `ModelCardActions` draw it. */
@@ -35,9 +41,9 @@ function DrawnActions(props: { card: CardDefinition }) {
   const manual = () => props.card.source.kind === 'model' && props.card.source.trigger === 'manual';
   return (
     <Show when={command() !== undefined || manual()}>
-      <div class="card-check" inert>
+      <div class="card-check">
         <Show when={command()}>{(text) => <code>{text()}</code>}</Show>
-        <button type="button" class="btn-secondary cards-btn card-check-run">
+        <button type="button" class="btn-secondary cards-btn card-check-run" inert>
           {command() === undefined ? 'Refresh' : 'Run again'}
         </button>
       </div>
@@ -60,6 +66,8 @@ function SlotOption(props: {
   drag: ListDrag;
   draggable: boolean;
   onSelect: () => void;
+  /** Selects it by a click, which looks for its settings next. */
+  onPick: () => void;
   onOpen: () => void;
   onKeyDown: (event: KeyboardEvent) => void;
   children: JSX.Element;
@@ -76,18 +84,18 @@ function SlotOption(props: {
       data-sample={props.sample ? '' : undefined}
       data-dragging={props.drag.id() === props.slot.id ? '' : undefined}
       data-drop={props.drag.side(props.index)}
+      title={props.sample ? 'No value from this task yet, so a sample is shown' : undefined}
       draggable={props.draggable}
       onClick={(e) => {
         // The card around it picks itself.
         e.stopPropagation();
-        props.onSelect();
+        props.onPick();
       }}
       onDblClick={() => props.onOpen()}
       onKeyDown={(e) => props.onKeyDown(e)}
       onDragStart={(e) => {
-        e.dataTransfer?.setData('text/plain', props.slot.id);
         props.onSelect();
-        props.drag.start(props.slot.id);
+        props.drag.start(e, props.slot.id);
       }}
       onDragEnd={() => props.drag.end()}
       onDragOver={(e) => {
@@ -119,6 +127,8 @@ export function CardStage(props: {
   selected: string | undefined;
   /** Opens a slot's settings, or the card's own without one. */
   onSelect: (slotId: string | undefined) => void;
+  /** As `onSelect`, by a click on the slot. */
+  onPick: (slotId: string) => void;
   /** Goes on to a slot's label, to type in it. */
   onOpen: (slotId: string) => void;
   onAdd: () => void;
@@ -127,7 +137,7 @@ export function CardStage(props: {
 }) {
   // The draft is one store for as long as the editor is open.
   // eslint-disable-next-line solid/reactivity
-  const { draft, indexOf, canStep, stepSlot, dropSlot } = props.card;
+  const { draft, indexOf, canStep, stepSlot, dropSlot, showSlot } = props.card;
   const values = createStageValues(draft.id, () => !!props.proposal);
   const [canvas, setCanvas] = createSignal<HTMLDivElement>();
   const editable = () => layoutEditable(draft);
@@ -138,11 +148,23 @@ export function CardStage(props: {
   const order = () => [...shown(), ...left()].map((slot) => slot.id);
   const tabStop = () => props.selected ?? order()[0];
 
-  const focusSlot = (slotId: string) =>
-    [...(canvas()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]
-      .find((option) => option.dataset.slot === slotId)
-      ?.focus();
-  const drag = createListDrag({ indexOf, onDrop: dropSlot });
+  const focusSlot = (slotId: string) => slotOption(canvas(), slotId)?.focus();
+  const drag = createListDrag({
+    indexOf,
+    onDrop: (slotId, index) => {
+      dropSlot(slotId, index);
+      focusSlot(slotId);
+    },
+  });
+  /** With every slot left out there is none to drop one on, so the empty card takes it. */
+  function dropOnEmptyCard(event: DragEvent) {
+    event.preventDefault();
+    const held = drag.id();
+    drag.end();
+    if (held === undefined) return;
+    showSlot(held);
+    focusSlot(held);
+  }
 
   function onSlotKey(event: KeyboardEvent, slotId: string) {
     const by = KEY_STEPS[event.key];
@@ -159,21 +181,29 @@ export function CardStage(props: {
       }
     } else if (event.key === 'Enter' || event.key === ' ') props.onOpen(slotId);
     else if ((event.key === 'Delete' || event.key === 'Backspace') && editable()) {
-      props.onRemove(slotId);
-      if (props.selected) focusSlot(props.selected);
+      // One slot a press: held down, it would go on to empty the card.
+      if (!event.repeat) {
+        props.onRemove(slotId);
+        if (props.selected) focusSlot(props.selected);
+      }
     } else return;
     event.preventDefault();
   }
 
+  /** What a slot says, for a screen reader: its drawing is inert. */
+  const says = (slot: SlotDefinition) => {
+    const parts = `${slot.label}, ${SLOT_TYPE_NAMES[slot.type]}`;
+    if (slot.hidden) return `${parts}, not shown in the card`;
+    if (values.isSample(slot)) return `${parts}: no value yet`;
+    return `${parts}: ${slotSummary(slot, values.value(slot))}`;
+  };
   const option = (slot: SlotDefinition) => ({
     slot,
     get index() {
       return indexOf(slot.id);
     },
     get says() {
-      const parts = `${slot.label}, ${SLOT_TYPE_NAMES[slot.type]}`;
-      if (slot.hidden) return `${parts}, not shown in the card`;
-      return `${parts}: ${slotSummary(slot, values.value(slot))}`;
+      return says(slot);
     },
     get selected() {
       return props.selected === slot.id;
@@ -186,6 +216,7 @@ export function CardStage(props: {
     },
     drag,
     onSelect: () => props.onSelect(slot.id),
+    onPick: () => props.onPick(slot.id),
     onOpen: () => props.onOpen(slot.id),
     onKeyDown: (event: KeyboardEvent) => onSlotKey(event, slot.id),
   });
@@ -198,7 +229,12 @@ export function CardStage(props: {
   const pins = () => {
     const card = drawn();
     const state: CardValues = {
-      values: Object.fromEntries(card.slots.map((slot) => [slot.id, values.value(slot)])),
+      // A slot this task has no value for shows a dash there, as it does on the task.
+      values: Object.fromEntries(
+        card.slots
+          .filter((slot) => !values.isSample(slot))
+          .map((slot) => [slot.id, values.value(slot)]),
+      ),
       at: 0,
     };
     return pinGroups([card], { cards: { [card.id]: state } });
@@ -263,14 +299,23 @@ export function CardStage(props: {
             <Show
               when={!props.proposal}
               fallback={
-                <div class="card-body" inert>
+                <div class="card-body" role="list" aria-label="Slots of the new layout">
                   <For each={shownSlots(drawn())}>
                     {(slot) => (
-                      <CardSlot
-                        slot={slot}
-                        value={values.value(slot)}
-                        showLabel={showsSlotLabel(drawn(), slot)}
-                      />
+                      <div
+                        class="card-editor-proposed"
+                        role="listitem"
+                        aria-label={says(slot)}
+                        data-type={slot.type}
+                      >
+                        <div inert>
+                          <CardSlot
+                            slot={slot}
+                            value={values.value(slot)}
+                            showLabel={showsSlotLabel(drawn(), slot)}
+                          />
+                        </div>
+                      </div>
                     )}
                   </For>
                 </div>
@@ -279,7 +324,15 @@ export function CardStage(props: {
               <div class="card-body" role="listbox" aria-label="Slots in the card">
                 <For
                   each={shown()}
-                  fallback={<p class="card-empty">No slot is shown in the card.</p>}
+                  fallback={
+                    <p
+                      class="card-empty"
+                      onDragOver={(e) => drag.id() && e.preventDefault()}
+                      onDrop={dropOnEmptyCard}
+                    >
+                      No slot is shown in the card. Drag one here to show it.
+                    </p>
+                  }
                 >
                   {(slot) => (
                     <SlotOption

@@ -152,7 +152,8 @@ export function SlotTypePicker(props: {
             onClick={() => pick(type)}
             onKeyDown={(e) => {
               const step = KEY_STEPS[e.key];
-              if (!step) return;
+              // With Alt it moves the slot, as everywhere in its settings.
+              if (!step || e.altKey) return;
               e.preventDefault();
               const next = (index() + step + TYPE_ORDER.length) % TYPE_ORDER.length;
               pick(TYPE_ORDER[next]);
