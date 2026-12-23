@@ -38,6 +38,7 @@ function fixture(childEdit: { file: string; content: string }) {
   git(root, 'config', 'user.name', 'Test');
   git(root, 'config', 'commit.gpgsign', 'false');
   appendFileSync(join(root, '.git/info/exclude'), '/.worktrees/\n');
+  writeFileSync(join(root, 'settings.txt'), 'defaults\n');
   commit(root, 'base.txt', 'base\n');
   const child = join(root, '.worktrees/child');
   git(root, 'worktree', 'add', '-b', 'child', child);
@@ -174,6 +175,35 @@ describe('rebaseTask', () => {
 
     expect(git(child, 'rev-parse', 'HEAD')).toBe(before);
     expectSwapped(child);
+  });
+
+  it.each([
+    ['rebase', rebaseTask],
+    ['merge', mergeBaseIntoTask],
+  ])('keeps edits that git was told not to look for when a %s stops', async (_, update) => {
+    const { root, child } = fixture({ file: 'base.txt', content: 'task edit\n' });
+    git(child, 'update-index', '--assume-unchanged', 'settings.txt');
+    writeFileSync(join(child, 'settings.txt'), 'my own\n');
+
+    await expect(update(child, 'main')).rejects.toThrow('stopped on conflicts in base.txt');
+
+    expect(readFileSync(join(child, 'settings.txt'), 'utf8')).toBe('my own\n');
+    expect(readFileSync(join(child, 'base.txt'), 'utf8')).toBe('task edit\n');
+    expect(git(root, 'stash', 'list')).toBe('');
+  });
+
+  it('names such edits to a file that the base changed', async () => {
+    const { child } = fixture({ file: 'result.txt', content: 'task work\n' });
+    git(child, 'update-index', '--assume-unchanged', 'settings.txt', 'base.txt');
+    writeFileSync(join(child, 'settings.txt'), 'my own\n');
+    writeFileSync(join(child, 'base.txt'), 'my own, too\n');
+
+    await expect(mergeBaseIntoTask(child, 'main')).rejects.toThrow(
+      `This merge changes base.txt, and so did you in ${child}.`,
+    );
+
+    expect(readFileSync(join(child, 'settings.txt'), 'utf8')).toBe('my own\n');
+    expect(readFileSync(join(child, 'base.txt'), 'utf8')).toBe('my own, too\n');
   });
 
   it('leaves such files alone when it merges the task', async () => {

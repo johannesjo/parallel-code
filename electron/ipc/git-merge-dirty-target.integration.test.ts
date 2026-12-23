@@ -254,6 +254,48 @@ describe('with edits that git was told not to look for', () => {
     expect(run(root, ['status', '--porcelain'])).toBe(before);
   });
 
+  it.each([
+    ['merge', false, 'README.md'],
+    ['squash', true, 'README.md'],
+    // Renamed there, it is this file that git writes.
+    ['merge', false, 'moved.md'],
+  ])('refuses a %s that changes such a file (squash: %s, %s)', async (_, squash, file) => {
+    const { root, worktree } = withHiddenEdit();
+    if (file !== 'README.md') run(root, ['mv', 'README.md', file]);
+    fs.writeFileSync(path.join(root, 'base.txt'), 'moved on\n');
+    run(root, ['add', '.']);
+    run(root, ['commit', '-m', 'base moved on']);
+    run(root, ['update-index', '--assume-unchanged', file]);
+    fs.appendFileSync(path.join(root, file), 'my own line\n');
+
+    await expect(merge(root, worktree, squash)).rejects.toThrow(
+      `This merge changes ${file}, and so did you in ${root}. Commit or move your edits first: ` +
+        'Git was told to take that file as unchanged (git update-index --assume-unchanged), and ' +
+        'would erase them.',
+    );
+    expect(read(root, file)).toBe('hello\nmy own line\n');
+    expect(read(root, 'notes.txt')).toBe('my own settings\n');
+    expect(run(root, ['log', '-1', '--format=%s', 'main']).trim()).toBe('base moved on');
+  });
+
+  it('does not mind what is staged, which git does put back', async () => {
+    const { root, worktree } = repo();
+    // Git flags every file that it writes or adds.
+    run(root, ['config', 'core.ignoreStat', 'true']);
+    fs.writeFileSync(path.join(root, 'staged.txt'), 'staged\n');
+    fs.writeFileSync(path.join(root, 'notes.txt'), 'staged too\n');
+    run(root, ['add', '.']);
+    expect(run(root, ['ls-files', '-v', 'notes.txt'])).toBe('h notes.txt\n');
+
+    await merge(root, worktree, false);
+
+    expect(read(root, 'feature.txt')).toBe('work\n');
+    expect(read(root, 'staged.txt')).toBe('staged\n');
+    expect(read(root, 'notes.txt')).toBe('staged too\n');
+    expect(run(root, ['diff', '--cached', '--name-only'])).toBe('notes.txt\nstaged.txt\n');
+    expect(run(root, ['stash', 'list'])).toBe('');
+  });
+
   it('does not mind such a file without edits', async () => {
     const { root, worktree } = withHiddenEdit();
     fs.writeFileSync(path.join(root, 'notes.txt'), 'notes\n');
@@ -277,6 +319,41 @@ it('names new files of which the index has only the name, as git cannot stash th
   );
   expect(read(root, 'plan.txt')).toBe('plan\n');
   expect(run(root, ['status', '--porcelain'])).toBe(' A plan.txt\n');
+
+  // A committed one, taken out of the index first.
+  run(root, ['reset', '-q', '--', 'plan.txt']);
+  run(root, ['rm', '-q', '--cached', 'notes.txt']);
+  run(root, ['add', '--intent-to-add', 'notes.txt']);
+  await expect(mergeSettingAside(root, worktree)).rejects.toThrow('Stage or unstage notes.txt in');
+  expect(read(root, 'notes.txt')).toBe('notes\n');
+});
+
+it.each([
+  [' M', 'notes\n'],
+  ['MM', 'staged\n'],
+])('puts back edits to a file outside a sparse checkout (%s)', async (state, staged) => {
+  const { root, worktree } = repo();
+  fs.writeFileSync(path.join(root, 'notes.txt'), staged);
+  run(root, ['add', 'notes.txt']);
+  fs.writeFileSync(path.join(root, 'notes.txt'), 'edited\n');
+  // Git leaves a file with edits where it is, although it is no longer wanted there.
+  run(root, ['config', 'core.sparseCheckout', 'true']);
+  fs.mkdirSync(path.join(root, '.git', 'info'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.git', 'info', 'sparse-checkout'), '/*\n!/notes.txt\n');
+  run(root, ['sparse-checkout', 'reapply']);
+  fs.writeFileSync(path.join(root, 'staged.txt'), 'staged\n');
+  run(root, ['add', 'staged.txt']);
+  const before = run(root, ['status', '--porcelain']);
+  expect(before).toBe(`${state} notes.txt\nA  staged.txt\n`);
+
+  const { warning } = await mergeSettingAside(root, worktree);
+
+  expect(warning).toBeUndefined();
+  expect(read(root, 'feature.txt')).toBe('work\n');
+  expect(read(root, 'notes.txt')).toBe('edited\n');
+  expect(run(root, ['show', ':notes.txt'])).toBe(staged);
+  expect(run(root, ['status', '--porcelain'])).toBe(before);
+  expect(run(root, ['stash', 'list'])).toBe('');
 });
 
 // Windows has no room for such long paths.

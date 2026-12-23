@@ -28,6 +28,7 @@ import {
   gitDirFiles,
   hasOwnCommits,
   headRef,
+  hiddenEdits,
   isRebasing,
   isStaged,
   keepCommit,
@@ -306,11 +307,12 @@ async function takeBack(
   // The first commit of all has none before it.
   const replayed = range ? await filesIn(cwd, range).catch(() => []) : [];
   const written = new Set([...(await filesIn(cwd, [other, head])), ...replayed]);
+  const versions = ['HEAD', head, other, picked, autostash];
   const editedAmong = (changed: readonly ChangedFile[]) =>
     editedFiles(
       cwd,
       changed.filter((c) => !c.submodule && (c.state !== '??' || written.has(c.file))),
-      { tree, versions: ['HEAD', head, other, picked, autostash] },
+      { tree, versions },
     );
   const edited = await editedAmong(
     all.filter((c) => !(conflicted && !tree && isJustWritten(cwd, c))),
@@ -339,8 +341,9 @@ async function takeBack(
   // Git does not abort over a file that it wrote but does not know of yet.
   await restoreFiles(cwd, [...written]);
   // All that is left is someone's. A filter may have taken its time by now, so it is looked for
-  // last thing.
-  const others = await save(await editedAmong(await changedFiles(cwd)));
+  // last thing. With `core.ignoreStat`, git also hides what it has written itself.
+  const hidden = await filesUnlike(cwd, [...versions, tree], await hiddenEdits(cwd));
+  const others = await save([...(await editedAmong(await changedFiles(cwd))), ...hidden]);
   try {
     add(await abortRebase(cwd));
   } finally {

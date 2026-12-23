@@ -25,6 +25,7 @@ import { hasChangesOf, mergeTrees, resolveCommit } from './git-merge-tree.js';
 import { gitOperation } from './git-operations.js';
 import {
   changedFiles,
+  filesIn,
   fullRef,
   gitDirFiles,
   gitNames,
@@ -142,11 +143,7 @@ async function uncommittedOverlap(
   const board = porcelain.split('\n').some(isUnstagedKanbanLine);
   const files = statusPaths(blockingStatusLines(porcelain, !board || (await boardIsFile(cwd))));
   if (!files.length) return { files, overlap: [], porcelain };
-  // -z: unquoted paths, as statusPaths returns them.
-  const range = `${from}...${to}`;
-  const changed = new Set(
-    await gitNames(cwd, ['diff', '--name-only', '-z', '--no-renames', range, '--']),
-  );
+  const changed = new Set(await filesIn(cwd, [`${from}...${to}`]));
   return { files, overlap: files.filter((file) => changed.has(file)), porcelain };
 }
 
@@ -165,6 +162,31 @@ async function requireStashable(cwd: string): Promise<void> {
   throw new Error(
     `Commit or move ${fileList(lost)} in ${cwd} first: the last commit has something else in ` +
       `${their} place, and Git would delete ${them} when it sets your changes aside.`,
+  );
+}
+
+/** The files that a merge of `to` writes in a checkout of `from`, as far as git can tell. */
+async function filesWritten(cwd: string, from: string, to: string): Promise<Set<string>> {
+  const merged = await mergeTrees(cwd, from, to);
+  const range = merged.kind === 'unknown' ? [`${from}...${to}`] : [from, merged.tree];
+  return new Set(await filesIn(cwd, range));
+}
+
+/**
+ * Refuses to merge `to` into a checkout of `from` where that has to change a file with an edit that
+ * git was told not to look for: git refuses as well, but then erases all such edits, which this
+ * resolves to.
+ */
+async function requireHiddenUntouched(cwd: string, from: string, to: string): Promise<string[]> {
+  const hidden = await hiddenEdits(cwd);
+  if (hidden.length === 0) return hidden;
+  const written = await filesWritten(cwd, from, to);
+  const changed = hidden.filter((file) => written.has(file));
+  if (changed.length === 0) return hidden;
+  throw new Error(
+    `This merge changes ${fileList(changed)}, and so did you in ${cwd}. Commit or move your edits ` +
+      `first: Git was told to take ${changed.length === 1 ? 'that file' : 'those files'} as ` +
+      'unchanged (git update-index --assume-unchanged), and would erase them.',
   );
 }
 
@@ -542,16 +564,15 @@ async function requireMergeable(
       `Commit or discard the changes in ${root} first: Parallel Code doesn't stash ` +
         "a Docker task's changes, as stashing could run code its agent planted.",
     );
-  if (local.files.length) {
-    await requireStashable(root);
-    const hidden = await hiddenEdits(root);
-    if (hidden.length && (await isStashed(root, local.files)))
-      throw new Error(
-        `Commit your other changes in ${root} first. When Git sets them aside, it erases your ` +
-          `edits to ${fileList(hidden)}, which it was told to take as unchanged ` +
-          '(git update-index --assume-unchanged).',
-      );
-  }
+  if (sandboxedWorktreeOf(root)) return local;
+  const hidden = await requireHiddenUntouched(root, mainBranch, branchName);
+  if (local.files.length) await requireStashable(root);
+  if (hidden.length && local.files.length && (await isStashed(root, local.files)))
+    throw new Error(
+      `Commit your other changes in ${root} first. When Git sets them aside, it erases your ` +
+        `edits to ${fileList(hidden)}, which it was told to take as unchanged ` +
+        '(git update-index --assume-unchanged).',
+    );
   return local;
 }
 
@@ -1009,8 +1030,11 @@ async function bringBaseIn(
     throw new Error(
       `Commit or stash your changes to ${fileList(overlap)} first: ${mainBranch} changed them too.`,
     );
-  if (!sandboxed) await requireStashable(worktreePath);
-  else if (operation === 'rebase') requireCleanForRebase(porcelain, mainBranch);
+  if (!sandboxed) {
+    await requireStashable(worktreePath);
+    // A rebase refuses before it has begun, and what comes after that is undone here.
+    if (operation === 'merge') await requireHiddenUntouched(worktreePath, 'HEAD', mainBranch);
+  } else if (operation === 'rebase') requireCleanForRebase(porcelain, mainBranch);
   await noteProgress(merge, operation, worktreePath, mainBranch, {
     prepares: merge.kind === 'merge',
   });

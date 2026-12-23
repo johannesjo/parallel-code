@@ -343,20 +343,29 @@ export async function lostByStash(cwd: string): Promise<string[]> {
  */
 export async function intentToAdd(cwd: string): Promise<string[]> {
   const changed = await changedFiles(cwd, { args: ['--untracked-files=no'] });
-  return changed.filter(({ state }) => state === '.A').map(({ file }) => file);
+  return changed
+    .filter(({ state, unmerged }) => state[1] === 'A' && !unmerged)
+    .map(({ file }) => file);
 }
 
 /**
- * Files with edits that git was told not to look for, with `git update-index --assume-unchanged`.
- * `git stash push` erases them when there are other changes. A merge, a rebase and their autostash
- * leave them alone, or refuse.
+ * Files with edits that git was told not to look for, with `git update-index --assume-unchanged`,
+ * unless those are staged. Git erases them all when it sets other changes aside with
+ * `git stash push`, when it aborts a rebase and, unless it is an old one, when it refuses a merge
+ * because that has to change one of them. Otherwise it leaves them alone.
  */
 export async function hiddenEdits(cwd: string): Promise<string[]> {
   const entries = await gitNames(cwd, ['ls-files', '-v', '--stage', '-z']);
   // Git leaves what is checked out in a submodule alone.
   const hidden = entries.filter((entry) => /^h (?!160000 )/.test(entry));
+  if (hidden.length === 0) return [];
   const files = hidden.map((entry) => entry.slice(entry.indexOf('\t') + 1));
-  return filesUnlike(cwd, ['HEAD'], files);
+  // In a conflict, there is no tree of what is staged.
+  const staged = await quietGit(cwd, ['write-tree']).then(
+    ({ stdout }) => stdout.trim(),
+    () => undefined,
+  );
+  return filesUnlike(cwd, ['HEAD', staged], files);
 }
 
 /** The folders a file is in, from the outside in. */
@@ -468,6 +477,22 @@ async function keepOurs(cwd: string, conflicts: readonly ChangedFile[]): Promise
 }
 
 /**
+ * Writes those of `files` that git has left out as it applied a stash, which it does not say: with
+ * `--index`, those outside a sparse checkout.
+ */
+async function writeLeftOut(cwd: string, sha: string, files: readonly string[]): Promise<void> {
+  const missing = files.filter((file) => isFolder(path.join(cwd, file)) === undefined);
+  if (missing.length === 0) return;
+  // What the stash deletes is not in it, and what is staged is in the index.
+  const args = ['--cached', '--no-renames', '--ignore-submodules=all', '--diff-filter=MT', sha];
+  const others = new Set(await gitNames(cwd, ['diff', '--name-only', '-z', ...args, '--']));
+  const leftOut = missing.filter((file) => others.has(file));
+  await gitOn(cwd, ['checkout', '-q', '--ignore-skip-worktree-bits', sha], leftOut);
+  // This staged them as well.
+  await gitOn(cwd, ['reset', '-q', `${sha}^2`], leftOut);
+}
+
+/**
  * Applies a stash; `staged` stages again what was. Where its changes conflict with what is there
  * now, none of them stay.
  */
@@ -495,6 +520,7 @@ async function applyStash(cwd: string, sha: string, staged: boolean): Promise<vo
     }
     throw err;
   }
+  await writeLeftOut(cwd, sha, files);
 }
 
 /**
