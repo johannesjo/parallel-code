@@ -1,5 +1,5 @@
-import { For, Show, onCleanup, type JSX } from 'solid-js';
-import { theme } from '../lib/theme';
+import { For, Show, onCleanup } from 'solid-js';
+import { sectionLabelStyle, theme } from '../lib/theme';
 import type { AgentDef } from '../ipc/types';
 import { isAgentInstalled } from '../lib/default-agent';
 
@@ -8,8 +8,6 @@ interface AgentSelectorProps {
   selectedAgent: AgentDef | null;
   onSelect: (agent: AgentDef) => void;
   wrap?: boolean;
-  /** Shown at the end of the label row, such as the model picker. */
-  action?: JSX.Element;
 }
 
 /**
@@ -47,20 +45,7 @@ export function AgentSelector(props: AgentSelectorProps) {
 
   return (
     <div data-nav-field="agent" style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
-      {/* The fixed height keeps the agents still when an action comes or goes. */}
-      <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'min-height': '26px' }}>
-        <label
-          style={{
-            'font-size': '12px',
-            color: theme.fgMuted,
-            'text-transform': 'var(--label-case, uppercase)',
-            'letter-spacing': 'var(--label-tracking, 0.05em)',
-          }}
-        >
-          Agent
-        </label>
-        {props.action}
-      </div>
+      <label style={sectionLabelStyle}>Agent</label>
       <div
         role="radiogroup"
         style={{

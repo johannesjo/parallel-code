@@ -97,6 +97,17 @@ describe('describeFinish with a pull request', () => {
     });
   });
 
+  it('can be merged despite failed CI only when GitHub allows it', () => {
+    const failed = { overall: 'failure', failing: 1 } as const;
+    expect(viaPr(checks({ ...failed, mergeStateStatus: 'UNSTABLE' })).overridable).toBe(true);
+    expect(viaPr(checks({ ...failed, mergeStateStatus: 'BLOCKED' })).overridable).toBeUndefined();
+    const unstable = { ...failed, mergeStateStatus: 'UNSTABLE' } as const;
+    expect(viaPr(checks({ ...unstable, reviewDecision: 'APPROVED' })).overridable).toBe(true);
+    for (const reviewDecision of ['CHANGES_REQUESTED', 'REVIEW_REQUIRED'] as const)
+      expect(viaPr(checks({ ...unstable, reviewDecision })).overridable).toBeUndefined();
+    expect(viaPr(checks({ ...unstable, isDraft: true })).overridable).toBeUndefined();
+  });
+
   it('waits for GitHub to report the pushed commit, polling meanwhile', () => {
     expect(viaPr(undefined)).toMatchObject({ kind: 'waiting', refresh: true });
     // Green checks of the previous push, read before the request, say nothing about it.

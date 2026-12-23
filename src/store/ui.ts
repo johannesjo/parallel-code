@@ -435,13 +435,28 @@ export function openThinkingSpace(mode: 'list' | 'new' | null): void {
 }
 
 export function toggleFocusMode(on?: boolean): void {
-  setStore('focusMode', on ?? !store.focusMode);
-  if (!store.focusMode) setBoardBeforeFocus(null);
+  const next = on ?? !store.focusMode;
+  setStore('focusMode', next || !store.tilesEnabled);
+  if (!next) setBoardBeforeFocus(null);
 }
 
-/** Where leaving focus mode goes: the board it was opened from, else tiles. */
+/** Turns the tiles view on or off. Without it, focus is what the board and pages cover. */
+export function setTilesEnabled(enabled: boolean): void {
+  batch(() => {
+    setStore('tilesEnabled', enabled);
+    setStore('tilesChosen', true);
+    if (!enabled) setStore('focusMode', true);
+  });
+}
+
+/** Whether focus mode was opened over another view, for Escape to return to. */
+export function focusCoversView(): boolean {
+  return store.tilesEnabled || boardBeforeFocus() !== null;
+}
+
+/** Where leaving focus mode goes: the board it was opened from, else tiles, or the board without them. */
 export function viewAfterFocus(): WorkspaceView {
-  return boardBeforeFocus() ? 'board' : 'tiles';
+  return boardBeforeFocus() || !store.tilesEnabled ? 'board' : 'tiles';
 }
 
 /** Shows the plan the board showed. It needs its project selected; the filter may have moved on meanwhile. */
@@ -453,11 +468,12 @@ export function restorePlan(board: CoveredBoard): void {
 /** Leaves focus mode for the view it was opened from. */
 export function leaveFocusMode(): void {
   const board = boardBeforeFocus();
+  const next = viewAfterFocus();
   batch(() => {
     closeProjectPages();
     toggleFocusMode(false);
+    if (next === 'board') setStore('boardView', true);
     if (!board) return;
-    setStore('boardView', true);
     restorePlan(board);
     if (board.sidePanel && store.activeTaskId) openBoardSidePanel();
   });

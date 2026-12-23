@@ -36,6 +36,8 @@ interface ModelMenuProps {
   onOpen?: () => void;
   section?: ModelMenuSection;
   disabled?: boolean;
+  /** Opens the menu as wide as the trigger, as a select's picker is. */
+  matchTriggerWidth?: boolean;
   style?: JSX.CSSProperties;
   class?: string;
 }
@@ -120,15 +122,17 @@ function MenuRow(props: { choice: ModelMenuChoice; checked: boolean; onPick: () 
 }
 
 function ModelList(props: ModelMenuProps & { anchor?: HTMLElement; onClose: () => void }) {
+  const width = () =>
+    Math.max(MENU_WIDTH, props.matchTriggerWidth ? (props.anchor?.offsetWidth ?? 0) : 0);
   return (
     <PopupMenu
       label={props.label}
       anchor={props.anchor}
-      width={MENU_WIDTH}
+      width={width()}
       layer="var(--z-overlay)"
       onClose={props.onClose}
       style={{
-        width: `${MENU_WIDTH}px`,
+        width: `${width()}px`,
         'border-radius': 'var(--radius-md)',
         padding: '4px',
         display: 'flex',

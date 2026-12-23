@@ -38,7 +38,11 @@ describe('main stylesheet reduced-motion styles', () => {
     const { block: rawBlock, end } = reducedMotionBlock();
     const block = rawBlock.replace(/\/\*[\s\S]*?\*\//g, '');
 
-    expectRule(block, ['.projects-collapser'], /transition:\s*none\s*;/);
+    expectRule(
+      block,
+      ['.projects-collapser', '.project-select::picker-icon', '.project-select > svg'],
+      /transition:\s*none\s*;/,
+    );
     expectRule(
       block,
       [
