@@ -40,6 +40,9 @@
   --accent-hover: #59d7ff;
   --accent-text: #031018;
   --link: #73dfff;
+  /* Small text in the accent's color, for which the accent itself is too faint in
+     several looks. A look whose accent is no color sets its own. */
+  --accent-label: var(--link);
 
   --success: #2fd198;
   --error: #ff8593;
@@ -5850,7 +5853,7 @@ html[data-look='islands-light'] .window-title-icon {
 .keybinding-migration-notice-close {
   border: 0;
   background: transparent;
-  color: var(--accent-label, var(--link));
+  color: var(--accent-label);
   cursor: pointer;
   font: inherit;
 }

@@ -1506,7 +1506,7 @@
   font-size: 10px;
   text-transform: var(--label-case, uppercase);
   letter-spacing: var(--label-tracking, 0.05em);
-  color: var(--accent-label, var(--link));
+  color: var(--accent-label);
   font-weight: 600;
 }
 
@@ -2748,7 +2748,7 @@
 }
 
 .docws-candidate-main:hover {
-  color: var(--accent-label, var(--link));
+  color: var(--accent-label);
 }
 
 .docws-candidate > .docws-btn {

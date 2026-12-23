@@ -32,9 +32,8 @@ export const theme = {
   accentHover: 'var(--accent-hover)',
   accentText: 'var(--accent-text)',
   link: 'var(--link)',
-  /** Small text in the accent's colour. `accent` is made for fills and marks: too faint
-   *  for text in several looks. A look whose accent is no colour sets its own. */
-  accentLabel: 'var(--accent-label, var(--link))',
+  /** Small text in the accent's colour: `accent` itself is for fills and marks. */
+  accentLabel: 'var(--accent-label)',
 
   // Semantic
   success: 'var(--success)',
