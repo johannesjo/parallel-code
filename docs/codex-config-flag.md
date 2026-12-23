@@ -11,7 +11,7 @@ Last checked on 23 December 2026, with Codex 0.180.0 and the pre-release 0.181.0
   deprecated. The release notes of 0.175.0 and 0.180.0 name neither a date nor a version for its
   removal.
 - Codex warns about some of those keys: `model_reasoning_effort`, `approvals_reviewer` and
-  `web_search`. It does not warn about `hooks` and `mcp_servers`.
+  `web_search`. It does not warn about `hooks`, `mcp_servers` and `approval_policy`.
 - Of the commands the app runs, only `codex exec` got flags for the first three (0.180.0). `codex`,
   `codex resume` and `codex app-server` have none, and nothing has one for hooks or MCP servers.
 
@@ -19,8 +19,8 @@ Last checked on 23 December 2026, with Codex 0.180.0 and the pre-release 0.181.0
 
 | Launch                                                          | Settings                                               | Passed by, if Codex has it                                                       |
 | --------------------------------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| Questions, tours, drafts, consults (`electron/ipc/ask-code.ts`) | reasoning level, web search off                        | `--effort` and `--web-search` (0.180.0 on)                                       |
-| Document runs (`electron/documents/agents.ts`)                  | reasoning level                                        | `--effort` (0.180.0 on)                                                          |
+| Questions, tours, drafts, consults (`electron/ipc/ask-code.ts`) | reasoning level, web search off, approval policy       | `--effort` and `--web-search` (0.180.0 on), nothing suitable for the policy      |
+| Document runs, comment answers (`electron/documents/agents.ts`) | reasoning level, approval policy                       | `--effort` (0.180.0 on), nothing suitable for the policy                         |
 | Chat (`electron/chat/sessions.ts`)                              | the app's MCP server                                   | `config` in the `thread/start` or `thread/resume` request (used from 0.175.0 on) |
 | Terminals (`codex`, `codex resume`)                             | reasoning level, reviewer, hooks, the app's MCP server | nothing suitable, see below                                                      |
 | Hook trust check (`electron/agent-hooks/codex-trust.ts`)        | hooks                                                  | nothing suitable: it checks the flags a terminal will get                        |
@@ -30,6 +30,12 @@ In every other case the app uses `-c`.
 - **How the app tells:** it reads `codex exec --help` or `codex app-server --help` before each such
   launch (`electron/ipc/codex-cli-flags.ts`). That takes about 50 ms and works after an update of
   Codex without restarting the app. If the help can't be read, the app uses `-c`.
+- **Approval policy:** every `codex exec` gets `approval_policy="never"`, because nobody is there to
+  answer when it asks. Without it, Codex prints a notice about that to stderr in each run (0.174.0
+  on). An automatic reviewer in the user's config (`approvals_reviewer = "auto_review"`) would answer
+  instead, and could let a run with `--sandbox read-only` write files (tried with 0.167.0, 0.174.0
+  and 0.180.0). `codex exec` has no flag for the policy: it ignores `-a never` given before `exec`,
+  and `--approvals-reviewer` only names who answers.
 - **Chat:** Codex treats a conversation's `config` like `-c` on the command line. It goes on top of
   the user's config, its sub-agents get it too, and Codex does not save it. The app sends it only to
   a Codex that calls `-c` deprecated or no longer lists it, because older versions can drop it when
@@ -84,8 +90,9 @@ These were ruled out from the docs, the help and the source, without trying them
 
 ## When to look again
 
-Look again when a release adds options to `codex` or `codex resume`, or announces the end of `-c`.
-Without the flag, a terminal that gets one of these settings would not start.
+Look again when a release adds options to `codex`, `codex resume` or `codex exec`, or announces the
+end of `-c`. Without the flag, no `codex exec` would start, nor a terminal that gets one of these
+settings.
 
 1. Compare `codex --help`, `codex resume --help`, `codex exec --help` and `codex app-server --help`
    with the version named above, and read the

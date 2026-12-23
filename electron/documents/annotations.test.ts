@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -207,6 +207,22 @@ describe('annotations file and asking', () => {
     fs.rmSync(binDir, { recursive: true, force: true });
   });
 
+  /** The annotation once its ask has ended. */
+  function settled(id: string): Promise<DocumentAnnotation> {
+    return new Promise((resolve, reject) => {
+      const started = Date.now();
+      const tick = () => {
+        const done = events.find(
+          (e) => e.annotation.id === id && e.annotation.answerStatus !== 'pending',
+        );
+        if (done) return resolve(done.annotation);
+        if (Date.now() - started > 10_000) return reject(new Error('no answer'));
+        setTimeout(tick, 50);
+      };
+      tick();
+    });
+  }
+
   it('round-trips annotations and keeps a pending answer across edits', async () => {
     expect(readAnnotations(root)).toEqual([]);
     await saveAnnotation(root, note('a-1'));
@@ -247,18 +263,7 @@ describe('annotations file and asking', () => {
       command: fakeAgent,
     });
     expect(pending.answerStatus).toBe('pending');
-    const answered = await new Promise<DocumentAnnotation>((resolve, reject) => {
-      const started = Date.now();
-      const tick = () => {
-        const done = events.find(
-          (e) => e.annotation.id === 'a-2' && e.annotation.answerStatus !== 'pending',
-        );
-        if (done) return resolve(done.annotation);
-        if (Date.now() - started > 10_000) return reject(new Error('no answer'));
-        setTimeout(tick, 50);
-      };
-      tick();
-    });
+    const answered = await settled('a-2');
     expect(answered.answerStatus).toBe('answered');
     expect(answered.answer?.text).toContain('assumes **nothing**');
     expect(answered.answer?.agentName).toBe('Fake Claude');
@@ -296,6 +301,48 @@ describe('annotations file and asking', () => {
         command: fakeAgent,
       }),
     ).rejects.toThrow(/not found/);
+  });
+
+  /** Asks a stand-in for Codex that runs `script`. */
+  async function askCodex(id: string, script: string[]): Promise<void> {
+    const command = path.join(binDir, `${id}.sh`);
+    fs.writeFileSync(command, ['#!/bin/sh', ...script, ''].join('\n'), { mode: 0o755 });
+    await saveAnnotation(root, note(id, { kind: 'question', text: 'Why?' }));
+    await askAnnotation(win, {
+      projectRoot: root,
+      documentPath: 'docs/spec.md',
+      annotationId: id,
+      agentId: 'codex',
+      agentName: 'Fake Codex',
+      command,
+    });
+  }
+
+  it.each([
+    [0, 'The agent exited with code 0 and no answer.'],
+    [1, 'Printed to stderr.'],
+  ])('says why there is no answer after exit code %s', async (exitCode, reason) => {
+    const id = `silent-${exitCode}`;
+    await askCodex(id, ["echo 'Printed to stderr.' >&2", `exit ${exitCode}`]);
+    expect(await settled(id)).toMatchObject({ answerStatus: 'failed', answerError: reason });
+  });
+
+  it('says that time ran out, even when the stopped agent exits cleanly', async () => {
+    const ready = path.join(binDir, 'ready');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
+    await askCodex('slow', [
+      "trap 'exit 0' TERM",
+      `touch '${ready}'`,
+      'while :; do sleep 0.05; done',
+    ]);
+    await vi.waitFor(() => expect(fs.existsSync(ready)).toBe(true));
+    vi.advanceTimersByTime(10 * 60_000);
+    vi.useRealTimers();
+    expect(await settled('slow')).toMatchObject({
+      answerStatus: 'failed',
+      answerError: 'Timed out.',
+    });
   });
 
   it('leaves a question it could not start askable again, not waiting', async () => {

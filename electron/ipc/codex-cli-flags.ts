@@ -36,6 +36,13 @@ export async function codexExecHasFlags(command: string, cwd: string): Promise<b
   return /^[ \t]+--effort </m.test(help) && /^[ \t]+--web-search </m.test(help);
 }
 
+/**
+ * For every `codex exec`: never ask for an approval. Nobody is there to answer, which Codex
+ * points out on stderr in each run from 0.174.0 on. An automatic reviewer in the user's config
+ * would answer, though, and could let a read-only run write.
+ */
+export const CODEX_NEVER_ASK = ['-c', 'approval_policy="never"'];
+
 /** The reasoning level for `codex exec`; `hasFlags` is `codexExecHasFlags`. */
 export function codexExecEffort(effort: string, hasFlags: boolean): string[] {
   // `-c` takes a TOML value.

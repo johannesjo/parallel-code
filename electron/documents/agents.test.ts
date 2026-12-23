@@ -52,7 +52,7 @@ describe('buildHeadlessLaunch', () => {
       sessionId: 'thread-1',
       newSessionId: 'x',
     });
-    expect(launch.args.slice(0, 2)).toEqual(['exec', '--json']);
+    expect(launch.args.slice(0, 4)).toEqual(['exec', '--json', '-c', 'approval_policy="never"']);
     expect(launch.args.indexOf('resume')).toBeGreaterThan(launch.args.indexOf('--sandbox'));
     expect(launch.args.slice(-2)).toEqual(['thread-1', 'P']);
   });
@@ -62,7 +62,7 @@ describe('buildHeadlessLaunch', () => {
       const launch = buildHeadlessLaunch({ agentId, command: 'x', prompt: 'P', newSessionId: 's' });
       expect(launch.args).not.toContain('--model');
       expect(launch.args).not.toContain('--effort');
-      expect(launch.args).not.toContain('-c');
+      expect(launch.args.join(' ')).not.toContain('model_reasoning_effort');
     }
   });
 
@@ -268,6 +268,19 @@ describe('codex jsonl parser', () => {
     const parser = createHeadlessParser('codex');
     parser.feed(JSON.stringify({ type: 'error', message: 'quota' }) + '\n');
     expect(parser.finish().error).toBe('quota');
+  });
+
+  it('only logs what Codex warned about or got over', () => {
+    const parser = createHeadlessParser('codex');
+    const events = [
+      { type: 'item.completed', item: { type: 'error', message: 'unknown model' } },
+      { type: 'error', message: 'Reconnecting... 1/5' },
+      { type: 'item.completed', item: { type: 'agent_message', text: 'done' } },
+      { type: 'turn.completed', usage: {} },
+    ];
+    const log = parser.feed(events.map((e) => JSON.stringify(e) + '\n').join(''));
+    expect(log).toEqual(['warning: unknown model', 'error: Reconnecting... 1/5', 'done']);
+    expect(parser.finish().error).toBeUndefined();
   });
 });
 

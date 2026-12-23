@@ -4,7 +4,7 @@
  * a final message and a session id.
  */
 import { restrictedClaudeLogin } from '../ipc/claude-login.js';
-import { codexExecEffort } from '../ipc/codex-cli-flags.js';
+import { CODEX_NEVER_ASK, codexExecEffort } from '../ipc/codex-cli-flags.js';
 import { sandboxedWorktreeOf } from '../ipc/sandboxed-worktrees.js';
 import { documentAgentSupport } from './shared.js';
 
@@ -108,6 +108,7 @@ export function buildHeadlessLaunch(opts: HeadlessLaunchOptions): HeadlessLaunch
       const args = [
         'exec',
         '--json',
+        ...CODEX_NEVER_ASK,
         '--sandbox',
         opts.readOnly ? 'read-only' : 'workspace-write',
         '--skip-git-repo-check',
@@ -274,8 +275,8 @@ class CodexJsonlParser implements HeadlessOutputParser {
           case 'command_execution':
             return [`→ ran ${asString(item.command) ?? 'command'}`];
           case 'error':
-            this.error = asString(item.message) ?? 'agent reported an error';
-            return [`error: ${this.error}`];
+            // Only a warning, such as a model this Codex doesn't know.
+            return [`warning: ${asString(item.message) ?? 'agent reported a problem'}`];
           default:
             return [];
         }
@@ -284,6 +285,10 @@ class CodexJsonlParser implements HeadlessOutputParser {
         this.error = asString(event.message) ?? 'agent reported an error';
         return [`error: ${this.error}`];
       }
+      case 'turn.completed':
+        // Codex got over what it reported on the way, such as a dropped connection.
+        this.error = undefined;
+        return [];
       default:
         return [];
     }

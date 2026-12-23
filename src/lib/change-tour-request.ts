@@ -41,8 +41,6 @@ export interface ChangeTourRequest<T> {
   parts: number;
   onElapsed: (seconds: number) => void;
   onReceiving: () => void;
-  /** Provider stderr arrives before `done`, so it can be shown while waiting. */
-  onProviderError: (message: string) => void;
   /** Reads the whole response; a throw fails the request with its message. */
   parse: (response: string) => T;
   onResult: (value: T) => void;
@@ -150,7 +148,6 @@ export function startChangeTourRequest<T>(options: ChangeTourRequest<T>): () => 
         fail('response-too-long', 'The tour response was too long. Try again.');
     } else if (message.type === 'error') {
       providerError = (providerError + (message.text ?? '')).slice(0, PROVIDER_ERROR_CHARS);
-      options.onProviderError(providerError);
     } else if (message.type === 'done') {
       settle(message.exitCode);
     }

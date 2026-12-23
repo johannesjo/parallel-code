@@ -36,7 +36,6 @@ function start() {
     request: 'tour',
     onElapsed: () => undefined,
     onReceiving: () => undefined,
-    onProviderError: () => undefined,
   });
   const channel = channels.at(-1);
   if (!channel) throw new Error('no channel');
@@ -88,7 +87,6 @@ describe('a request that reads the repository', () => {
       readsCode: true,
       onElapsed: () => undefined,
       onReceiving: () => undefined,
-      onProviderError: () => undefined,
     });
   }
 

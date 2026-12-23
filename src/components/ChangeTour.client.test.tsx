@@ -340,8 +340,6 @@ describe('guided tour', () => {
     expect(host.textContent).toContain('Waiting for provider · 5s');
     channels[0].onmessage?.({ type: 'chunk', text: '{' });
     expect(host.textContent).toContain('Receiving response · 5s');
-    channels[0].onmessage?.({ type: 'error', text: 'Provider disconnected' });
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Provider disconnected');
   });
 
   it('times out when IPC never completes and ignores late results', () => {
@@ -436,6 +434,7 @@ describe('guided tour', () => {
     const { host } = mount();
     host.querySelector('button')?.click();
     channels[0].onmessage?.({ type: 'error', text: 'Provider unavailable' });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
     channels[0].onmessage?.({ type: 'done', exitCode: 1 });
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('Provider unavailable');
   });

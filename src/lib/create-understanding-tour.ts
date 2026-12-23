@@ -428,8 +428,6 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
     prompt: string;
     request: UnderstandingRequestKind;
     active: number;
-    /** The card a follow-up was asked on; its provider errors belong there. */
-    nodeId?: string;
     readsCode?: boolean;
   }): Promise<string | undefined> {
     const { active } = options;
@@ -443,9 +441,6 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
       },
       onReceiving: () => {
         if (active === token) setReceiving(true);
-      },
-      onProviderError: (message) => {
-        if (active === token) reportError(message, options.nodeId);
       },
     });
     request = handle;
@@ -1209,7 +1204,7 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
         rule: options.answerRule?.(),
         readsCode,
       });
-      const text = await run({ prompt, request: 'follow-up', active, nodeId, readsCode });
+      const text = await run({ prompt, request: 'follow-up', active, readsCode });
       if (text === undefined) return;
       const branch = groundBranch(
         parseTourBranch(text, rootIndexOf(tree(), nodeId), question),
@@ -1225,7 +1220,6 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
       void persist();
       setAsking(false);
       setPending(null);
-      // Provider stderr can arrive even on a request that then succeeded.
       setError('');
       if (currentId() === nodeId) setCurrentId(answers[0].id);
     } catch (cause) {

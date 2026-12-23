@@ -367,8 +367,11 @@ describe('document workspace lifecycle', () => {
   });
 
   describe('a Codex candidate with a reasoning level', () => {
-    /** A project with a stand-in that prints `help` and notes each call, up to its prompt. */
-    function codexProject(help: string) {
+    /**
+     * A project with a stand-in that prints `help`, or edits the document and prints `output`.
+     * It notes each call, up to its prompt.
+     */
+    function codexProject(help: string, output = '') {
       const codexRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-codex-'));
       const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-codex-bin-'));
       const calls = path.join(binDir, 'calls');
@@ -390,6 +393,7 @@ describe('document workspace lifecycle', () => {
           `[ "$2" = --help ] && { echo '${help}'; exit; }`,
           "sed -i.bak 's/Old goals text./Clearer goals./' spec.md",
           'rm spec.md.bak',
+          `echo '${output}'`,
         ].join('\n'),
         { mode: 0o755 },
       );
@@ -430,6 +434,17 @@ describe('document workspace lifecycle', () => {
         'exec --help',
         expect.stringContaining(`--skip-git-repo-check ${expected} `),
       ]);
+    });
+
+    it('has no error once Codex got over a dropped connection', async () => {
+      const reconnected = [
+        '{"type":"error","message":"Reconnecting... 1/5"}',
+        '{"type":"turn.completed"}',
+      ];
+      const project = codexProject('', reconnected.join('\n'));
+      const [candidate] = (await project.run()).candidates;
+      expect(candidate.status).toBe('done');
+      expect(candidate.error).toBeUndefined();
     });
 
     it('is refused without running Codex once a Docker agent writes the project', async () => {

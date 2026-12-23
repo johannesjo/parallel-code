@@ -235,7 +235,6 @@ export function createChangeTour() {
         parts: prompts.length,
         onElapsed: setElapsedSeconds,
         onReceiving: () => setReceiving(true),
-        onProviderError: setError,
         ...handlers,
       });
     }

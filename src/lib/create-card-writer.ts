@@ -53,8 +53,6 @@ export function createCardWriter() {
         request: 'follow-up',
         onElapsed: () => {},
         onReceiving: () => {},
-        // stderr can precede a success, so only the outcome below reports.
-        onProviderError: () => {},
       });
       request = handle;
       const outcome = await handle.result;
