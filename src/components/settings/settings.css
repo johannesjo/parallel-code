@@ -174,7 +174,7 @@ fieldset.settings-controls {
   padding: 5px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   color: var(--fg);
   font-size: 13px;
   white-space: nowrap;
@@ -218,7 +218,7 @@ fieldset.settings-controls {
   height: 6px;
   overflow: hidden;
   border-radius: var(--radius-xs);
-  background: var(--bg-elevated);
+  background: var(--control-bg);
 }
 .settings-progress > div {
   height: 100%;

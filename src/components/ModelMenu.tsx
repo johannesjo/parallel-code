@@ -53,8 +53,8 @@ function MenuGroup(props: { heading: string; children: JSX.Element }) {
         style={{
           padding: '6px 8px 2px',
           'font-size': sf(10),
-          'text-transform': 'uppercase',
-          'letter-spacing': '0.06em',
+          'text-transform': 'var(--label-case, uppercase)',
+          'letter-spacing': 'var(--label-tracking, 0.06em)',
           color: theme.fgMuted,
         }}
       >
@@ -130,7 +130,7 @@ function ModelList(props: ModelMenuProps & { anchor?: HTMLElement; onClose: () =
       style={{
         width: `${MENU_WIDTH}px`,
         'border-radius': 'var(--radius-md)',
-        'box-shadow': '0 6px 20px rgba(0, 0, 0, 0.35)',
+        'box-shadow': 'var(--shadow-float, 0 6px 20px rgba(0, 0, 0, 0.35))',
         padding: '4px',
         display: 'flex',
         'flex-direction': 'column',

@@ -35,8 +35,8 @@
 .agent-handoff .handoff-label {
   color: var(--fg-muted);
   font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.05em);
 }
 /* Holds one row of chips while sessions load, so the message box does not move. */
 .agent-handoff .handoff-choices {
@@ -184,7 +184,7 @@
   position: absolute;
   right: 8px;
   z-index: 13;
-  background: var(--bg-elevated);
+  background: var(--control-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }

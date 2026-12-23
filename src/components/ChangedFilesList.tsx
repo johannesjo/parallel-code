@@ -281,7 +281,7 @@ export function FileCoverageBadge(props: {
               'flex-shrink': '0',
               padding: '1px 5px',
               'border-radius': '999px',
-              border: `1px solid color-mix(in srgb, ${coverageBadge.color} 30%, transparent)`,
+              border: `1px solid var(--tint-border, color-mix(in srgb, ${coverageBadge.color} 30%, transparent))`,
               background: `color-mix(in srgb, ${coverageBadge.color} 12%, transparent)`,
             }}
           >
@@ -299,7 +299,7 @@ export function FileCoverageBadge(props: {
               'flex-shrink': '0',
               padding: '1px 5px',
               'border-radius': '999px',
-              border: `1px solid color-mix(in srgb, ${coverageColor(coverageSummary.lines.pct)} 30%, transparent)`,
+              border: `1px solid var(--tint-border, color-mix(in srgb, ${coverageColor(coverageSummary.lines.pct)} 30%, transparent))`,
               background: `color-mix(in srgb, ${coverageColor(coverageSummary.lines.pct)} 12%, transparent)`,
             }}
           >
@@ -324,7 +324,7 @@ export function FileCoverageBadge(props: {
             'flex-shrink': '0',
             padding: '1px 5px',
             'border-radius': '999px',
-            border: `1px solid color-mix(in srgb, ${theme.error} 30%, transparent)`,
+            border: `1px solid var(--tint-border, color-mix(in srgb, ${theme.error} 30%, transparent))`,
             background: `color-mix(in srgb, ${theme.error} 10%, transparent)`,
           }}
         >
@@ -1087,7 +1087,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
         'user-select': 'none',
       }}
     >
-      <div style={{ flex: '1', overflow: 'auto', padding: '4px 0' }}>
+      <div class="changed-files-scroll" style={{ flex: '1', overflow: 'auto', padding: '4px 0' }}>
         <Index each={visibleRows()}>
           {(row, i) => (
             <div
@@ -1108,7 +1108,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
                   selectedIndex() === i
                     ? theme.bgHover
                     : row().node.file && row().node.path === props.activeFilePath
-                      ? `color-mix(in srgb, ${theme.accent} 16%, transparent)`
+                      ? `var(--control-on-bg, color-mix(in srgb, ${theme.accent} 16%, transparent))`
                       : 'transparent',
               }}
               onClick={() => {

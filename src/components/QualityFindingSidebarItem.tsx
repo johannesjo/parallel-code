@@ -24,6 +24,7 @@ export function QualityFindingSidebarItem(props: QualityFindingSidebarItemProps)
 
   return (
     <div
+      class="diff-note"
       onClick={() => {
         if (isActionable()) props.onScrollTo();
       }}
@@ -51,7 +52,7 @@ export function QualityFindingSidebarItem(props: QualityFindingSidebarItemProps)
             color: isActionable() ? color() : theme.fgMuted,
             'font-size': sf(11),
             'font-weight': '700',
-            'text-transform': 'uppercase',
+            'text-transform': 'var(--label-case, uppercase)',
           }}
         >
           Automated · {props.finding.severity} · {props.finding.category}
@@ -64,7 +65,7 @@ export function QualityFindingSidebarItem(props: QualityFindingSidebarItemProps)
                 color: theme.fgMuted,
                 'font-size': sf(11),
                 'font-weight': '700',
-                'text-transform': 'uppercase',
+                'text-transform': 'var(--label-case, uppercase)',
               }}
             >
               {label()}
