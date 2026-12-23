@@ -30,7 +30,7 @@ test('phone: every task and what needs you, from your phone', async () => {
     );
     // Opening Connect phone adopts the running server, which starts the task
     // status sync; without it the phone shows every task as idle.
-    await page.getByRole('button', { name: 'Phone access' }).click();
+    await page.getByRole('button', { name: 'Connect phone' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);

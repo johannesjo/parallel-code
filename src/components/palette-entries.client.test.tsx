@@ -285,7 +285,7 @@ it.each([
   ['Continue in cloud…', 'Continue in cloud'],
   ['Project: Settings…', 'Project settings'],
   ['Remove project…', 'Remove project?'],
-  ['Connect a phone', 'Connect phone'],
+  ['Connect phone', 'Connect phone'],
 ])('opens the dialog of "%s" without the sidebar or the task row', async (name, title) => {
   dispose = render(() => <PaletteDialogs />, document.body);
   const dialogText = () => document.querySelector('[role="dialog"]')?.textContent;

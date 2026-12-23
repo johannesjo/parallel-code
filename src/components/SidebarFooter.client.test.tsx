@@ -54,14 +54,14 @@ describe('SidebarFooter entries', () => {
 
   it.each([
     ['no phone', false, null],
-    ['a connected phone', true, 'Phone access: connected'],
+    ['a connected phone', true, 'Connect phone: connected'],
   ])('are announced by the words they show, with %s', (_state, connected, phoneLabel) => {
     setStore('showSidebarTips', true);
     setStore('remoteAccess', { enabled: connected, connectedClients: connected ? 1 : 0 });
     mountWithMergesToday(0);
 
     const entries = [...document.querySelectorAll('.sidebar-footer-action')];
-    expect(entries.map((entry) => entry.textContent)).toContain('Phone access');
+    expect(entries.map((entry) => entry.textContent)).toContain('Connect phone');
     for (const entry of entries)
       expect(entry.getAttribute('aria-label') ?? entry.textContent).toContain(entry.textContent);
     expect(entries[0].getAttribute('aria-label')).toBe(phoneLabel);

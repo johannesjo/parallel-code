@@ -157,7 +157,7 @@ export function paletteEntries(task: Task | undefined): SwitcherItem[] {
     ...settingsEntries(),
     {
       id: 'phone',
-      name: 'Connect a phone',
+      name: 'Connect phone',
       detail: '',
       keywords: 'mobile remote access qr',
       run: () => setConnectingPhone(true),

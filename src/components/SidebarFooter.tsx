@@ -76,10 +76,10 @@ export function SidebarFooter(props: { onConnectPhone: () => void }) {
             }
             type="button"
             class="sidebar-footer-action"
-            aria-label={phoneConnected() ? 'Phone access: connected' : undefined}
+            aria-label={phoneConnected() ? 'Connect phone: connected' : undefined}
           >
             <PhoneIcon size={14} />
-            <span>Phone access</span>
+            <span>Connect phone</span>
             <Show when={phoneConnected()}>
               <span class="sidebar-footer-connected-dot" aria-hidden="true" />
             </Show>
