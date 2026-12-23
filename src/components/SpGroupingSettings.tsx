@@ -97,7 +97,10 @@ export function SpGroupingSettings() {
 
   return (
     <>
-      <label style={{ display: 'flex', 'flex-direction': 'column', gap: '2px', padding: '8px 0' }}>
+      <label
+        data-setting="Group tasks"
+        style={{ display: 'flex', 'flex-direction': 'column', gap: '2px', padding: '8px 0' }}
+      >
         <span
           style={{ display: 'flex', 'align-items': 'center', gap: '10px', 'font-size': '14px' }}
         >
@@ -132,7 +135,7 @@ export function SpGroupingSettings() {
         </Show>
         <Show when={tags()}>
           {(list) => (
-            <SettingsCard gap="10px">
+            <SettingsCard gap="10px" setting="Tags">
               <span style={{ 'font-size': '13px', color: theme.fg }}>Tags (optional)</span>
               <span style={hintStyle}>Tags show in Super Productivity where your time went.</span>
               <Show when={missingSpBlockTags(list()).length > 0}>

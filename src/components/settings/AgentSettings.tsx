@@ -85,6 +85,7 @@ export function AgentSettings() {
         />
         <SettingsCheckboxRow
           label="Dangerously skip all confirms by default"
+          keywords="permissions"
           checked={store.defaultSkipPermissions}
           onChange={setDefaultSkipPermissions}
           description="Ticks “Dangerously skip all confirms” in every new task, so the agent never asks before it acts. Only for agents that have such a mode."
@@ -93,6 +94,7 @@ export function AgentSettings() {
       <SettingsSection title="Pull requests">
         <SettingsCheckboxRow
           label="Babysit new pull requests automatically"
+          keywords="ci"
           checked={store.autoBabysit}
           onChange={setAutoBabysit}
           description="Turns on Babysit for each pull request you open from a task from now on, so failing checks, merge conflicts and review comments from people who can push to the repository go to its agent. Turning Babysit off on a task keeps it off for that pull request. Tasks Project chat created follow the choice in its menu instead."
@@ -101,6 +103,7 @@ export function AgentSettings() {
       <SettingsSection title="Orchestration">
         <SettingsCheckboxRow
           label="Allow agents to orchestrate tasks"
+          keywords="mcp subtasks delegate"
           checked={store.mcpOrchestrationEnabled}
           disabled={savingMcpSetting()}
           onChange={(enabled) => void changeMcpOrchestration(enabled)}
@@ -123,6 +126,7 @@ export function AgentSettings() {
         {/* Disabled rather than hidden so toggling orchestration doesn't shift the rows below. */}
         <SettingsCheckboxRow
           label="Propagate skip-permissions to sub-tasks"
+          keywords="subtasks"
           checked={store.defaultPropagateSkipPermissions}
           disabled={!store.mcpOrchestrationEnabled}
           onChange={setDefaultPropagateSkipPermissions}
@@ -144,7 +148,7 @@ export function AgentSettings() {
           onChange={setConsultEnabled}
           description="Agents in a task can ask Claude Code or Codex for a second opinion, run by Parallel Code with your login. The consulted agent reads the task's worktree, including uncommitted changes, but changes nothing; Codex can also read other files your account can, through its shell. Each consult uses your plan or API credits and stops after 15 minutes. Works without orchestration; not in Docker tasks, and Codex consults not on Windows yet. Restart open agent sessions to get the consult tools; use restart and resume to keep the conversation."
         />
-        <SettingsCard>
+        <SettingsCard setting="Child update delay (seconds)" keywords="subtasks">
           <label
             style={{
               display: 'flex',
@@ -182,7 +186,7 @@ export function AgentSettings() {
             least 10 seconds.
           </span>
         </SettingsCard>
-        <SettingsCard>
+        <SettingsCard setting="Open independent tasks per task" keywords="limit">
           <label
             style={{
               display: 'flex',
@@ -222,7 +226,7 @@ export function AgentSettings() {
       </SettingsSection>
       <Show when={store.dockerAvailable}>
         <SettingsSection title="Docker isolation">
-          <SettingsCard>
+          <SettingsCard setting="Default image">
             <label
               style={{
                 display: 'flex',
@@ -260,6 +264,7 @@ export function AgentSettings() {
           </SettingsCard>
           <SettingsCheckboxRow
             label="Share agent auth across Linux containers"
+            keywords="login"
             checked={store.shareDockerAgentAuth}
             onChange={setShareDockerAgentAuth}
             description="Sign in once per agent instead of in every container. The sign-in is kept in ~/.parallel-code/agent-auth on this computer, where later containers find it."

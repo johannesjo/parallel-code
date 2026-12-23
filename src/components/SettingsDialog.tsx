@@ -8,6 +8,11 @@ import { theme } from '../lib/theme';
 import { store, clearSettingsTabRequest, setDocumentWorkspacesEnabled } from '../store/store';
 import { mod } from '../lib/platform';
 import { SettingsCheckboxRow, SettingsSection } from './settings/settings-ui';
+import {
+  createSettingsSearch,
+  SettingsSearchField,
+  SettingsSearchResults,
+} from './settings/SettingsSearch';
 import type { SettingsTab } from '../store/types';
 import { GeneralSettings } from './settings/GeneralSettings';
 import { AppearanceSettings } from './settings/AppearanceSettings';
@@ -34,9 +39,17 @@ export const SETTINGS_TABS: DialogTab<SettingsTab>[] = [
   { id: 'experimental', label: 'Experimental' },
 ];
 
-function SettingsTabPanel(props: { tab: SettingsTab; children: JSX.Element }) {
+function SettingsTabPanel(props: { tab: SettingsTab; hidden: boolean; children: JSX.Element }) {
+  let panel: HTMLDivElement | undefined;
+  // A search hides the tab, and a hidden element forgets how far it was scrolled.
+  let scrolledTo = 0;
+  createEffect(() => {
+    if (panel && !props.hidden) panel.scrollTop = scrolledTo;
+  });
   return (
     <div
+      ref={panel}
+      onScroll={(e) => (scrolledTo = e.currentTarget.scrollTop)}
       id={dialogTabPanelId('settings', props.tab)}
       role="tabpanel"
       aria-labelledby={dialogTabId('settings', props.tab)}
@@ -45,7 +58,7 @@ function SettingsTabPanel(props: { tab: SettingsTab; children: JSX.Element }) {
         'min-height': '0',
         'overflow-y': 'auto',
         padding: '4px',
-        display: 'flex',
+        display: props.hidden ? 'none' : 'flex',
         'flex-direction': 'column',
         gap: '18px',
       }}
@@ -59,11 +72,23 @@ export function SettingsDialog(props: SettingsDialogProps) {
   const titleId = createUniqueId();
   const [fonts, setFonts] = createSignal<string[]>(ensureSelectedFont(getAvailableTerminalFonts()));
   const [activeTab, setActiveTab] = createSignal<SettingsTab>('general');
+  const search = createSettingsSearch({
+    tabs: SETTINGS_TABS,
+    open: () => props.open,
+    showTab: setActiveTab,
+  });
+  // A search reads the settings of every tab from the page, so all of them are there, hidden.
+  const isMounted = (tab: SettingsTab) => activeTab() === tab || search.active();
+
+  function showTab(tab: SettingsTab) {
+    search.clear();
+    setActiveTab(tab);
+  }
 
   createEffect(() => {
     const tab = store.settingsTabRequest;
     if (!tab) return;
-    setActiveTab(tab);
+    showTab(tab);
     clearSettingsTabRequest();
   });
 
@@ -104,10 +129,10 @@ export function SettingsDialog(props: SettingsDialogProps) {
           'flex-shrink': '0',
           display: 'flex',
           'align-items': 'center',
-          'justify-content': 'space-between',
+          gap: '12px',
         }}
       >
-        <div style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
+        <div style={{ flex: '1', display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
           <h2
             id={titleId}
             style={{
@@ -135,44 +160,51 @@ export function SettingsDialog(props: SettingsDialogProps) {
             </kbd>
           </span>
         </div>
+        <SettingsSearchField search={search} />
         <DialogCloseButton label="Close settings" onClick={() => props.onClose()} />
       </div>
 
       <DialogTabs
         tabs={SETTINGS_TABS}
         active={activeTab()}
-        onChange={setActiveTab}
+        marked={!search.active()}
+        onChange={showTab}
         idPrefix="settings"
         label="Settings tabs"
       />
 
-      <Show when={activeTab() === 'general'}>
-        <SettingsTabPanel tab="general">
+      {/* Before the panels: the dialog's arrow and page keys scroll the first scroll area. */}
+      <Show when={search.active()}>
+        <SettingsSearchResults search={search} />
+      </Show>
+
+      <Show when={isMounted('general')}>
+        <SettingsTabPanel tab="general" hidden={search.active()}>
           <GeneralSettings />
         </SettingsTabPanel>
       </Show>
-      <Show when={activeTab() === 'appearance'}>
-        <SettingsTabPanel tab="appearance">
+      <Show when={isMounted('appearance')}>
+        <SettingsTabPanel tab="appearance" hidden={search.active()}>
           <AppearanceSettings fonts={fonts()} />
         </SettingsTabPanel>
       </Show>
-      <Show when={activeTab() === 'agents'}>
-        <SettingsTabPanel tab="agents">
+      <Show when={isMounted('agents')}>
+        <SettingsTabPanel tab="agents" hidden={search.active()}>
           <AgentSettings />
         </SettingsTabPanel>
       </Show>
-      <Show when={activeTab() === 'ai'}>
-        <SettingsTabPanel tab="ai">
+      <Show when={isMounted('ai')}>
+        <SettingsTabPanel tab="ai" hidden={search.active()}>
           <AiAssistSettings />
         </SettingsTabPanel>
       </Show>
-      <Show when={activeTab() === 'cards'}>
-        <SettingsTabPanel tab="cards">
+      <Show when={isMounted('cards')}>
+        <SettingsTabPanel tab="cards" hidden={search.active()}>
           <CardsSettings />
         </SettingsTabPanel>
       </Show>
-      <Show when={activeTab() === 'experimental'}>
-        <SettingsTabPanel tab="experimental">
+      <Show when={isMounted('experimental')}>
+        <SettingsTabPanel tab="experimental" hidden={search.active()}>
           <SettingsSection title="Document workspaces">
             <SettingsCheckboxRow
               label="Document workspaces"

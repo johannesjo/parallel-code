@@ -1,0 +1,38 @@
+/* The search field in the Settings header, and the list that takes a tab's place. */
+.settings-search {
+  position: relative;
+  flex: 0 1 220px;
+  min-width: 0;
+}
+.settings-search > svg {
+  position: absolute;
+  top: 50%;
+  left: 9px;
+  transform: translateY(-50%);
+  color: var(--fg-muted);
+  pointer-events: none;
+}
+.settings-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px 6px 29px;
+  font-size: 13px;
+  color: var(--fg);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.settings-search-results {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px;
+}
+.settings-search-results ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* The pickers' row, without their place for a status dot. */
+.task-switcher-option.settings-search-option {
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+}

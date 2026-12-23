@@ -3,7 +3,10 @@ import { theme, sectionLabelStyle } from '../../lib/theme';
 
 export function SettingsSection(props: { title: string; children: JSX.Element }) {
   return (
-    <div style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
+    <div
+      data-settings-section={props.title}
+      style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}
+    >
       <div style={{ ...sectionLabelStyle, 'font-weight': '600' }}>{props.title}</div>
       {props.children}
     </div>
@@ -19,10 +22,20 @@ export const settingsFieldStyle = {
   color: theme.fg,
 };
 
-/** Bordered box that groups a field with its hint text inside a section. */
-export function SettingsCard(props: { children: JSX.Element; gap?: string }) {
+/**
+ * Bordered box that groups a field with its hint text inside a section. `setting` makes it one
+ * the search finds, by that name; a card with several marks each with `data-setting` instead.
+ */
+export function SettingsCard(props: {
+  children: JSX.Element;
+  gap?: string;
+  setting?: string;
+  keywords?: string;
+}) {
   return (
     <div
+      data-setting={props.setting}
+      data-setting-keywords={props.keywords}
       style={{
         display: 'flex',
         'flex-direction': 'column',
@@ -45,11 +58,15 @@ export function SettingsCheckboxRow(props: {
   onChange: (checked: boolean) => void;
   align?: 'center' | 'flex-start';
   disabled?: boolean;
+  /** What people may search for that neither text says. */
+  keywords?: string;
 }) {
   const labelId = createUniqueId();
   const descriptionId = createUniqueId();
   return (
     <label
+      data-setting={props.label}
+      data-setting-keywords={props.keywords}
       style={{
         display: 'flex',
         'align-items': props.align ?? 'center',
@@ -94,7 +111,7 @@ export function ModelSelect(props: {
   hint?: string;
 }) {
   return (
-    <SettingsCard>
+    <SettingsCard setting={props.label}>
       <label style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}>
         <span style={{ 'font-size': '13px', color: theme.fg, 'white-space': 'nowrap' }}>
           {props.label}

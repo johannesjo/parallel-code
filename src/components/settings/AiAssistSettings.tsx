@@ -74,6 +74,7 @@ export function AiAssistSettings() {
         <Show when={store.finishReview}>
           <SettingsCard>
             <div
+              data-setting="Reviewer model"
               style={{ display: 'flex', 'align-items': 'center', gap: '10px', 'flex-wrap': 'wrap' }}
             >
               <span style={{ 'font-size': '13px', color: theme.fg, 'white-space': 'nowrap' }}>
@@ -85,7 +86,10 @@ export function AiAssistSettings() {
                 style={{ ...settingsFieldStyle, 'font-size': '13px', cursor: 'pointer' }}
               />
             </div>
-            <label style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
+            <label
+              data-setting="Review guidance"
+              style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}
+            >
               <span style={{ 'font-size': '13px', color: theme.fg }}>Review guidance</span>
               <span style={{ 'font-size': '12px', color: theme.fgMuted }}>
                 Optional notes added to the reviewer's instructions, such as what matters in your
@@ -109,6 +113,7 @@ export function AiAssistSettings() {
       <SettingsSection title="Ask about code">
         <SettingsCard>
           <label
+            data-setting="LLM provider"
             style={{
               display: 'flex',
               'align-items': 'center',
@@ -133,7 +138,10 @@ export function AiAssistSettings() {
               <option value="minimax">MiniMax</option>
             </select>
           </label>
-          <label style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}>
+          <label
+            data-setting="Model"
+            style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}
+          >
             <span style={{ 'font-size': '13px', color: theme.fg, 'white-space': 'nowrap' }}>
               Model
             </span>
@@ -179,6 +187,7 @@ export function AiAssistSettings() {
           </label>
           <Show when={store.askCodeProvider === 'minimax'}>
             <label
+              data-setting="MiniMax API key"
               style={{
                 display: 'flex',
                 'align-items': 'center',

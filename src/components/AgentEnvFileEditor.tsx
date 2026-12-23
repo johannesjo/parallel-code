@@ -21,7 +21,10 @@ export function AgentEnvFileEditor() {
   });
 
   return (
-    <div style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
+    <div
+      data-setting="Agent environment"
+      style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}
+    >
       <div style={{ 'font-size': '12px', color: theme.fgSubtle, 'line-height': '1.5' }}>
         Environment variables for agents whose CLI needs an API key or custom headers. Point an
         agent at a file of <code>KEY=VALUE</code> lines — it is read each time the agent starts, so

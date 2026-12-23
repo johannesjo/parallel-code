@@ -79,7 +79,10 @@ export function VoiceSettings(): JSX.Element {
         <SettingsCard gap="8px">
           <ModelRow model={model} />
           <Show when={store.voiceToursEnabled}>
-            <label style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}>
+            <label
+              data-setting="Speed"
+              style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}
+            >
               <span style={{ flex: '1', 'font-size': '13px', color: theme.fg }}>Speed</span>
               <select
                 value={String(store.voiceSpeed)}

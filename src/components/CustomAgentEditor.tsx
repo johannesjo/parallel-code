@@ -183,7 +183,10 @@ export function CustomAgentEditor() {
   };
 
   return (
-    <div style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
+    <div
+      data-setting="Custom agents"
+      style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}
+    >
       <For each={store.customAgents}>
         {(agent) => (
           <Show

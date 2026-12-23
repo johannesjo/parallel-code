@@ -137,6 +137,7 @@ function TaskCpuLimitSettings() {
         >
           <SettingsCheckboxRow
             label="Limit task CPU usage"
+            keywords="processor"
             checked={enabled()}
             disabled={disabled()}
             onChange={setEnabled}
@@ -151,6 +152,7 @@ function TaskCpuLimitSettings() {
             style={{ display: 'flex', 'align-items': 'center', 'flex-wrap': 'wrap', gap: '10px' }}
           >
             <label
+              data-setting="CPU target (%)"
               style={{ display: 'flex', 'align-items': 'center', gap: '10px', 'font-size': '14px' }}
             >
               CPU target (%)
@@ -239,12 +241,14 @@ export function GeneralSettings() {
         />
         <SettingsCheckboxRow
           label="Desktop notifications"
+          keywords="alerts"
           checked={store.desktopNotificationsEnabled}
           onChange={setDesktopNotificationsEnabled}
           description="Show native notifications when tasks finish or need attention"
         />
         <SettingsCheckboxRow
           label="Resume agents on launch"
+          keywords="startup"
           checked={store.resumeAgentsOnLaunch}
           onChange={setResumeAgentsOnLaunch}
           description="Start the agent of every open task when the app opens. When off, they wait, suspended, until you click Resume. The task you last had open and coordinator tasks with their sub-tasks still start"
@@ -252,6 +256,7 @@ export function GeneralSettings() {
         <KeepCommitTimesSetting />
         <SettingsCheckboxRow
           label="Show feature tips"
+          keywords="hints"
           checked={store.featureHintsEnabled}
           onChange={setFeatureHintsEnabled}
           description="One-time tips when a feature first becomes useful, such as change tours. Turning this on shows every tip again"
@@ -270,7 +275,7 @@ export function GeneralSettings() {
         <TaskCpuLimitSettings />
       </Show>
       <SettingsSection title="Editor">
-        <SettingsCard>
+        <SettingsCard setting="Editor command" keywords="ide vs code cursor zed">
           <label
             style={{
               display: 'flex',
@@ -304,7 +309,7 @@ export function GeneralSettings() {
         <SuperProductivitySettings />
       </SettingsSection>
       <SettingsSection title="Feedback">
-        <SettingsCard gap="10px">
+        <SettingsCard gap="10px" setting="Feedback" keywords="problem idea">
           <div style={{ ...updateRowStyle, 'flex-wrap': 'wrap' }}>
             <span
               style={{ ...updateMessageStyle(theme.fgSubtle), flex: '1', 'min-width': '200px' }}
@@ -334,13 +339,14 @@ export function GeneralSettings() {
       <SettingsSection title="Diagnostics">
         <SettingsCheckboxRow
           label="Verbose logging"
+          keywords="debug"
           checked={store.verboseLogging}
           onChange={setVerboseLogging}
           description="Writes detailed messages to the developer console, to help find the cause of a problem. They can contain file paths, branch names and commit messages, so read them before you share them."
         />
       </SettingsSection>
       <SettingsSection title="Updates">
-        <SettingsCard gap="10px">
+        <SettingsCard gap="10px" setting="Updates" keywords="upgrade release">
           <div style={updateRowStyle}>
             <span style={{ 'font-size': '14px', color: theme.fg }}>
               Current version

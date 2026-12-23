@@ -100,7 +100,10 @@ export function SuperProductivitySettings() {
   };
 
   return (
-    <div style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
+    <div
+      data-setting="Super Productivity"
+      style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}
+    >
       <div style={{ 'font-size': '12px', color: theme.fgSubtle, 'line-height': '1.5' }}>
         Track time in Super Productivity on the task you focus here (creating a task there when
         needed), keep task titles in sync, and mark tasks done when you merge or close them. In
@@ -170,6 +173,7 @@ export function SuperProductivitySettings() {
         </div>
         <SpGroupingSettings />
         <label
+          data-setting="Minimum focus time"
           style={{ display: 'flex', 'flex-direction': 'column', gap: '2px', padding: '8px 0' }}
         >
           <span

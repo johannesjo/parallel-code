@@ -41,11 +41,40 @@ function orchestrationCheckbox(): HTMLInputElement {
   return input;
 }
 
-function mount(): void {
+function mount(onClose = () => {}): void {
   const host = document.createElement('div');
   document.body.append(host);
-  dispose = render(() => <SettingsDialog open onClose={() => {}} />, host);
+  dispose = render(() => <SettingsDialog open onClose={onClose} />, host);
 }
+
+function searchField(): HTMLInputElement {
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="Search settings"]');
+  if (!field) throw new Error('Missing search field');
+  return field;
+}
+
+const results = () => [...document.querySelectorAll<HTMLElement>('li[role="option"]')];
+
+/** Types into the search and returns what it offers, each as "label, place". */
+function search(query: string): string[] {
+  const field = searchField();
+  field.focus();
+  field.value = query;
+  field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  return results().map((row) => [...row.children].map((part) => part.textContent).join(', '));
+}
+
+function press(key: string, target: EventTarget | null = document.activeElement): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+  target?.dispatchEvent(event);
+  return event;
+}
+
+const shownPanel = () =>
+  [...document.querySelectorAll<HTMLElement>('[role="tabpanel"]')].find(
+    (panel) => panel.style.display !== 'none',
+  );
+const selectedTab = () => document.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
 
 beforeEach(() => {
   vi.mocked(invoke).mockResolvedValue(undefined);
@@ -254,6 +283,152 @@ it('opens a pre-filled bug report from the General tab', () => {
   expect(url.searchParams.get('agents')).toBe('Claude Code');
 });
 
+describe('search', () => {
+  it('finds settings on every tab by label, help text and everyday words', () => {
+    expect(search('notification')[0]).toBe('Desktop notifications, General · Behavior');
+    expect(search('rebase')).toEqual([]);
+    expect(search('git log')).toEqual([
+      'Keep original commit times when merging, General · Behavior',
+    ]);
+    expect(search('dark mode')[0]).toBe('Mode, Appearance');
+    expect(search('font size')).toEqual(['Terminal font, Appearance · Terminal']);
+    expect(search('islands light')).toEqual(['Themes, Appearance']);
+    expect(search('subtasks')).toContain(
+      'Allow agents to orchestrate tasks, Agents · Orchestration',
+    );
+    expect(search('markdown')).toEqual(['Document workspaces, Experimental']);
+  });
+
+  it('puts settings named like the search first', () => {
+    const labels = search('tasks').map((row) => row.split(', ')[0].toLowerCase());
+    const named = labels.map((label) => /\btask/.test(label));
+    expect(named.indexOf(false)).toBeGreaterThan(0);
+    expect(named.lastIndexOf(true)).toBeLessThan(named.indexOf(false));
+  });
+
+  it('does not offer a setting that is not shown right now', () => {
+    expect(search('docker image')).toEqual([]);
+    setStore('dockerAvailable', true);
+    search('');
+    expect(search('docker image')).toEqual(['Default image, Agents · Docker isolation']);
+    setStore('dockerAvailable', false);
+  });
+
+  it('says so when nothing matches', () => {
+    expect(search('no such thing')).toEqual([]);
+    expect(document.querySelector('[role="status"].task-switcher-empty')?.textContent?.trim()).toBe(
+      'No setting matches.',
+    );
+  });
+
+  it('goes to the setting chosen with the keyboard and points it out', () => {
+    const count = search('sidebar').length;
+    expect(count).toBeGreaterThan(2);
+    const active = () => results().findIndex((row) => row.getAttribute('aria-selected') === 'true');
+    expect(active()).toBe(0);
+    press('ArrowUp');
+    expect(active()).toBe(count - 1);
+    press('ArrowDown');
+    press('ArrowDown');
+    expect(active()).toBe(1);
+    expect(searchField().getAttribute('aria-activedescendant')).toBe(results()[1].id);
+    const label = results()[1].firstElementChild?.textContent;
+
+    press('Enter');
+    expect(searchField().value).toBe('');
+    expect(results()).toEqual([]);
+    expect(selectedTab()).toBe('Appearance');
+    const setting = document.activeElement?.closest<HTMLElement>('[data-setting]');
+    expect(setting?.dataset.setting).toBe(label);
+    expect(setting?.hasAttribute('data-flash')).toBe(true);
+    expect(shownPanel()?.contains(document.activeElement)).toBe(true);
+  });
+
+  it('goes to a clicked setting, on the choice it has now', () => {
+    search('theme');
+    results()[0].click();
+    expect(selectedTab()).toBe('Appearance');
+    expect(document.activeElement?.getAttribute('aria-pressed')).toBe('true');
+    expect(document.activeElement?.closest('[data-setting="Themes"]')).not.toBeNull();
+  });
+
+  it('puts the keyboard on a setting that is disabled right now', () => {
+    setStore('mcpOrchestrationEnabled', false);
+    search('propagate');
+    press('Enter');
+    expect((document.activeElement as HTMLElement).dataset.setting).toBe(
+      'Propagate skip-permissions to sub-tasks',
+    );
+  });
+
+  it('ends with Escape before that closes the dialog, back where it began', () => {
+    dispose?.();
+    const onClose = vi.fn();
+    mount(onClose);
+    selectTab('Agents');
+    const panel = shownPanel();
+    if (!panel) throw new Error('Missing panel');
+    panel.scrollTop = 300;
+    panel.dispatchEvent(new Event('scroll'));
+    for (const from of [searchField(), document.querySelector('[role="dialog"]')]) {
+      search('theme');
+      expect(selectedTab()).toBeUndefined();
+      expect(shownPanel()).toBeUndefined();
+      // As the browser does with an element it no longer displays.
+      panel.scrollTop = 0;
+      press('Escape', from);
+      expect(searchField().value).toBe('');
+      expect(selectedTab()).toBe('Agents');
+      // The very same one: what was typed but not saved in it is still there.
+      expect(shownPanel()).toBe(panel);
+      expect(panel.scrollTop).toBe(300);
+      expect(onClose).not.toHaveBeenCalled();
+    }
+    press('Escape', searchField());
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('starts with typing, unless a text field has the focus', () => {
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    dialog?.focus();
+    // Not prevented, so the browser puts the character into the field focused meanwhile.
+    expect(press('d').defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(searchField());
+
+    dialog?.focus();
+    expect(press('/').defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(searchField());
+
+    dialog?.focus();
+    press(' ');
+    press('PageDown');
+    expect(document.activeElement).toBe(dialog);
+
+    // A checkbox takes no letters, so it is no reason not to search.
+    document.querySelector<HTMLElement>('[role="tabpanel"] [type="checkbox"]')?.focus();
+    press('d');
+    expect(document.activeElement).toBe(searchField());
+
+    selectTab('Cards');
+    const select = document.querySelector<HTMLElement>('[role="tabpanel"] select');
+    select?.focus();
+    press('s');
+    expect(document.activeElement).toBe(select);
+  });
+
+  it('gives way to a tab that is clicked or asked for', () => {
+    search('theme');
+    selectTab('Cards');
+    expect(selectedTab()).toBe('Cards');
+    expect(searchField().value).toBe('');
+
+    search('theme');
+    setStore('settingsTabRequest', 'ai');
+    expect(selectedTab()).toBe('AI assist');
+    expect(searchField().value).toBe('');
+  });
+});
+
 describe('with every setting that depends on another one shown', () => {
   const TAB_LABELS = ['General', 'Appearance', 'Agents', 'AI assist', 'Cards', 'Experimental'];
   const conditions = {
@@ -319,6 +494,32 @@ describe('with every setting that depends on another one shown', () => {
     expect(names.General).toEqual(expect.arrayContaining(['CPU target (%)', 'Bugfix']));
     expect(names.Agents).toContain('Default image');
     expect(names['AI assist']).toContain('MiniMax API key');
+  });
+
+  // The search reads the page, so what no `data-setting` covers can never be found.
+  it('lets the search find every field, under a name that is shown', () => {
+    search('model');
+    const inPanels = <E extends Element>(selector: string) => [
+      ...document.querySelectorAll<E>(`[role="tabpanel"] :is(${selector})`),
+    ];
+    const hidden = (field: Element) => !field.closest('[data-setting]');
+    expect(inPanels('input, select, textarea').filter(hidden).map(nameOf)).toEqual([]);
+    const sectionOf = (element: Element) =>
+      element.closest('[data-settings-section], [data-setting="Themes"]');
+    expect(
+      inPanels('button')
+        .filter((button) => hidden(button) && !sectionOf(button)?.querySelector('[data-setting]'))
+        .map((button) => button.textContent),
+    ).toEqual([]);
+
+    const settings = inPanels<HTMLElement>('[data-setting]');
+    expect(settings.length).toBeGreaterThan(50);
+    for (const setting of settings) {
+      const shown = (sectionOf(setting) ?? setting).textContent;
+      expect(shown).toContain(setting.dataset.setting);
+    }
+    expect(search('minimax key')).toEqual(['MiniMax API key, AI assist · Ask about code']);
+    expect(search('tags unplanned')).toEqual(['Tags, General · Super Productivity']);
   });
 
   it('names each group of choices and says which one is on', () => {

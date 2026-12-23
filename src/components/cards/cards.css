@@ -787,11 +787,14 @@ button.pin-group:hover .pin:not([data-warn]) b {
    corner of the eye, nothing waits on it, and it never delays the new value. */
 .slot[data-flash],
 .confidence[data-flash],
-.card[data-flash] {
+.card[data-flash],
+[data-setting][data-flash] {
   animation: cardFlash 800ms var(--ease-out);
 }
+/* :where, so a setting with corners of its own keeps them. */
 .slot[data-flash],
-.confidence[data-flash] {
+.confidence[data-flash],
+:where([data-setting][data-flash]) {
   border-radius: var(--radius-sm);
 }
 @keyframes cardFlash {
@@ -799,8 +802,8 @@ button.pin-group:hover .pin:not([data-warn]) b {
     background-color: color-mix(in srgb, var(--fg) 12%, transparent);
     box-shadow: 0 0 0 4px color-mix(in srgb, var(--fg) 12%, transparent);
   }
+  /* Without a background: it fades to the one the element has. */
   to {
-    background-color: transparent;
     box-shadow: 0 0 0 4px transparent;
   }
 }
@@ -816,7 +819,8 @@ button.pin-group:hover .pin:not([data-warn]) b {
   }
   .slot[data-flash],
   .confidence[data-flash],
-  .card[data-flash] {
+  .card[data-flash],
+  [data-setting][data-flash] {
     animation: none;
   }
 }

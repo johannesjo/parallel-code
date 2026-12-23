@@ -19,6 +19,7 @@ import {
   setAppearanceMode,
   setCanvasOwnershipBadges,
 } from '../../store/store';
+import { shortcutHint } from '../../store/keybindings';
 import { PlusIcon } from '../icons';
 import { SettingsCard, SettingsCheckboxRow, SettingsSection } from './settings-ui';
 import { ThemeGrid, type ThemeSlot } from './ThemeCards';
@@ -50,6 +51,8 @@ export function AppearanceSettings(props: { fonts: string[] }) {
         <div
           role="group"
           aria-label="Mode"
+          data-setting="Mode"
+          data-setting-keywords="theme night"
           style={{
             display: 'flex',
             gap: '4px',
@@ -86,57 +89,63 @@ export function AppearanceSettings(props: { fonts: string[] }) {
         </div>
       </SettingsSection>
 
-      {/* Theme section header with Create new button */}
       <div
-        style={{
-          display: 'flex',
-          'align-items': 'center',
-          'justify-content': 'space-between',
-        }}
+        data-setting="Themes"
+        data-setting-keywords="dark light color colour scheme"
+        style={{ display: 'flex', 'flex-direction': 'column', gap: '18px' }}
       >
-        <div style={{ ...sectionLabelStyle, 'font-weight': '600' }}>Themes</div>
-        <button
-          type="button"
-          class="btn-with-icon"
-          onClick={() => openEditDialog(null)}
+        {/* Theme section header with Create new button */}
+        <div
           style={{
-            background: 'transparent',
-            border: `1px solid ${theme.border}`,
-            color: theme.fg,
-            cursor: 'pointer',
-            'font-size': '12px',
-            padding: '4px 12px',
-            'border-radius': 'var(--radius-sm)',
+            display: 'flex',
+            'align-items': 'center',
+            'justify-content': 'space-between',
           }}
         >
-          <PlusIcon size={12} />
-          Create new
-        </button>
+          <div style={{ ...sectionLabelStyle, 'font-weight': '600' }}>Themes</div>
+          <button
+            type="button"
+            class="btn-with-icon"
+            onClick={() => openEditDialog(null)}
+            style={{
+              background: 'transparent',
+              border: `1px solid ${theme.border}`,
+              color: theme.fg,
+              cursor: 'pointer',
+              'font-size': '12px',
+              padding: '4px 12px',
+              'border-radius': 'var(--radius-sm)',
+            }}
+          >
+            <PlusIcon size={12} />
+            Create new
+          </button>
+        </div>
+
+        {/* Single mode (Light or Dark): built-ins + matching custom themes in one grid */}
+        <Show when={store.appearanceMode !== 'system'}>
+          <ThemeGrid
+            slot={store.appearanceMode as ThemeSlot}
+            onClonePreset={openCloneDialog}
+            onEditCustom={openEditDialog}
+          />
+        </Show>
+
+        {/* System mode: dual grids, each with built-ins + tone-matching custom themes */}
+        <Show when={store.appearanceMode === 'system'}>
+          <For each={['dark', 'light'] as const}>
+            {(slot) => (
+              <SettingsSection title={slot === 'dark' ? 'Dark theme' : 'Light theme'}>
+                <ThemeGrid
+                  slot={slot}
+                  onClonePreset={openCloneDialog}
+                  onEditCustom={openEditDialog}
+                />
+              </SettingsSection>
+            )}
+          </For>
+        </Show>
       </div>
-
-      {/* Single mode (Light or Dark): built-ins + matching custom themes in one grid */}
-      <Show when={store.appearanceMode !== 'system'}>
-        <ThemeGrid
-          slot={store.appearanceMode as ThemeSlot}
-          onClonePreset={openCloneDialog}
-          onEditCustom={openEditDialog}
-        />
-      </Show>
-
-      {/* System mode: dual grids, each with built-ins + tone-matching custom themes */}
-      <Show when={store.appearanceMode === 'system'}>
-        <For each={['dark', 'light'] as const}>
-          {(slot) => (
-            <SettingsSection title={slot === 'dark' ? 'Dark theme' : 'Light theme'}>
-              <ThemeGrid
-                slot={slot}
-                onClonePreset={openCloneDialog}
-                onEditCustom={openEditDialog}
-              />
-            </SettingsSection>
-          )}
-        </For>
-      </Show>
       <SettingsSection title="Display">
         <SettingsCheckboxRow
           label="Show plans"
@@ -146,6 +155,7 @@ export function AppearanceSettings(props: { fonts: string[] }) {
         />
         <SettingsCheckboxRow
           label="Pin actions that need attention to the top of the sidebar"
+          keywords="needs you"
           checked={store.sidebarNeedsInputFirst}
           onChange={setSidebarNeedsInputFirst}
           description="Questions, results to review, and failed sub-tasks or merges appear directly under New task"
@@ -164,6 +174,7 @@ export function AppearanceSettings(props: { fonts: string[] }) {
         />
         <SettingsCheckboxRow
           label="Show usage as used"
+          keywords="quota"
           checked={store.showUsageAsUsed}
           onChange={setShowUsageAsUsed}
           description="Usage meters show how much of your plan’s limit you have used, not how much is left"
@@ -176,12 +187,13 @@ export function AppearanceSettings(props: { fonts: string[] }) {
         />
         <SettingsCheckboxRow
           label="Font smoothing"
+          keywords="antialiasing"
           checked={store.fontSmoothing}
           onChange={setFontSmoothing}
           description="Draw text with smoother, slightly thinner letters"
           align="flex-start"
         />
-        <SettingsCard gap="8px">
+        <SettingsCard gap="8px" setting="Inactive column opacity" keywords="transparency">
           <div
             style={{
               display: 'flex',
@@ -238,36 +250,49 @@ export function AppearanceSettings(props: { fonts: string[] }) {
           onChange={setShowPromptInput}
           description="When off, the terminal fills the panel, and you type straight into it when you open the task"
         />
-        <span id={fontLabelId} style={{ 'font-size': '14px', color: theme.fg }}>
-          Terminal font
-        </span>
-        <div role="group" aria-labelledby={fontLabelId} class="settings-font-grid">
-          <For each={props.fonts}>
-            {(font) => (
-              <button
-                type="button"
-                class={`settings-font-card${store.terminalFont === font ? ' active' : ''}`}
-                aria-pressed={store.terminalFont === font}
-                onClick={() => setTerminalFont(font)}
-              >
-                <span class="settings-font-name">{font}</span>
-                <span
-                  class="settings-font-preview"
-                  style={{ 'font-family': getTerminalFontFamily(font) }}
+        <div
+          data-setting="Terminal font"
+          data-setting-keywords="typeface bigger smaller"
+          style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}
+        >
+          <div style={{ display: 'flex', 'flex-direction': 'column', gap: '2px' }}>
+            <span id={fontLabelId} style={{ 'font-size': '14px', color: theme.fg }}>
+              Terminal font
+            </span>
+            <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
+              To change the text size, zoom the app in{shortcutHint('app.zoom-in')} or out
+              {shortcutHint('app.zoom-out')}.
+            </span>
+          </div>
+          <div role="group" aria-labelledby={fontLabelId} class="settings-font-grid">
+            <For each={props.fonts}>
+              {(font) => (
+                <button
+                  type="button"
+                  class={`settings-font-card${store.terminalFont === font ? ' active' : ''}`}
+                  aria-pressed={store.terminalFont === font}
+                  onClick={() => setTerminalFont(font)}
                 >
-                  AaBb 0Oo1Il →
-                </span>
-              </button>
-            )}
-          </For>
+                  <span class="settings-font-name">{font}</span>
+                  <span
+                    class="settings-font-preview"
+                    style={{ 'font-family': getTerminalFontFamily(font) }}
+                  >
+                    AaBb 0Oo1Il →
+                  </span>
+                </button>
+              )}
+            </For>
+          </div>
+          <Show when={LIGATURE_FONTS.has(store.terminalFont)}>
+            <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
+              The terminal shows this font without its ligatures (joined characters), to stay fast.
+            </span>
+          </Show>
         </div>
-        <Show when={LIGATURE_FONTS.has(store.terminalFont)}>
-          <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-            The terminal shows this font without its ligatures (joined characters), to stay fast.
-          </span>
-        </Show>
         <SettingsCheckboxRow
           label="Terminal screen reader mode"
+          keywords="accessibility"
           checked={store.terminalScreenReaderMode}
           onChange={setTerminalScreenReaderMode}
           description="Lets a screen reader read what the terminal shows. The terminal may get slower."
