@@ -633,7 +633,8 @@ export function Sidebar() {
             'flex-direction': 'column',
             gap: '6px',
             flex: '0 1 auto',
-            'min-height': '0',
+            // Gives way first in a low window, but not below its first two rows.
+            'min-height': 'calc-size(min-content, min(size, 80px))',
           }}
         >
           <div
@@ -788,7 +789,7 @@ export function Sidebar() {
           </div>
         </div>
 
-        <div style={{ height: '1px', background: theme.border }} />
+        <div style={{ height: '1px', 'flex-shrink': '0', background: theme.border }} />
 
         {/* New task / Add project button */}
         <Show

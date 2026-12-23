@@ -11,3 +11,6 @@ function windowMatches(media: string): () => boolean {
 
 /** Too narrow for the sidebar: beside it, a task shown alone would lose its second column. */
 export const windowIsNarrow = windowMatches('(width < 1120px)');
+
+/** Too low for Focus's tall notes row: under it, an approval pushes the message box out of view. */
+export const windowIsShort = windowMatches('(height < 860px)');
