@@ -1,12 +1,12 @@
 import { randomUUID } from 'crypto';
 import type { ConsultRun } from '../ipc/ask-code.js';
-import { errorReason } from '../shared/cli-error.js';
 import {
   CONSULT_LIMITS,
   type ConsultAgent,
   type ConsultView,
   consultNoticeText,
 } from '../shared/consult.js';
+import { stripAnsi } from '../shared/prompt-detect.js';
 
 /** Where a consult runs, as the renderer resolves it; it refuses when consults are off. */
 export interface ConsultContext {
@@ -209,7 +209,7 @@ export class ConsultService {
 
   private failureReason(r: ConsultRecord, exitCode: unknown): string {
     const stderr = errorReason(r.errorText);
-    if (stderr) return stderr.slice(0, CONSULT_LIMITS.reasonChars);
+    if (stderr) return stderr;
     // Claude's print mode writes failures such as a bad login to stdout as one line, so with
     // nothing on stderr that line is the reason. Longer output is a cut-off answer, and
     // Codex's stdout is always its answer: both stay readable as output.
@@ -268,4 +268,26 @@ export class ConsultService {
   private now(): number {
     return this.deps.now?.() ?? Date.now();
   }
+}
+
+/** A line of the user's config that a CLI quotes below its error: `1 | model = = "x"`. */
+const QUOTED_LINE = /^\s*(?:\d+\s*)?\|/;
+/** A value from there that the error names: `invalid type: string "x", expected a map`. */
+const NAMED_VALUE = /\b(invalid (?:type|value): string )"(?:[^"\\]|\\.)*"/g;
+
+/**
+ * CLIs end a failure with its reason; earlier lines are progress and warnings. A reason that
+ * starts with "error" can go on for several lines, any other is the last line. Quoted config
+ * is left out: it can hold a token, and the agent that asked is told the reason.
+ */
+function errorReason(text: string): string {
+  // Forced colours put a code in front of "error".
+  const lines = stripAnsi(text)
+    .replace(NAMED_VALUE, '$1"…"')
+    .split('\n')
+    .filter((line) => line.trim() && !QUOTED_LINE.test(line));
+  // -1 when no line starts with it, which leaves the last one.
+  const start = lines.map((line) => /^error/i.test(line)).lastIndexOf(true);
+  const reason = lines.slice(start).join(' ').replace(/\s+/g, ' ').trim();
+  return reason.slice(0, CONSULT_LIMITS.reasonChars);
 }

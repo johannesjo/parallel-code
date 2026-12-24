@@ -318,9 +318,6 @@ describe('asking Codex, which reads MCP servers from its own files', () => {
   let binDir: string;
   let codex: string;
   const win = { isDestroyed: () => false, webContents: { send: () => {} } };
-  /** How the stand-in answers when the app asks for its configuration. */
-  const configuration = (answer: object) =>
-    fs.writeFileSync(path.join(binDir, 'configuration'), JSON.stringify(answer));
   const ask = () =>
     askAnnotation(win as unknown as BrowserWindow, {
       projectRoot: root,
@@ -336,21 +333,18 @@ describe('asking Codex, which reads MCP servers from its own files', () => {
     binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-ann-codex-bin-'));
     codex = path.join(binDir, 'codex');
     fs.writeFileSync(path.join(binDir, 'package.json'), '{"type":"commonjs"}');
-    // Answers a question with the arguments it was started with.
+    // Lists the servers in the file beside it, and answers a question with its own arguments.
     fs.writeFileSync(
       codex,
       `#!/usr/bin/env node
-const args = process.argv.slice(2);
-if (args.at(-1) === 'app-server') {
-  const answer = require('fs').readFileSync(require('path').join(__dirname, 'configuration'), 'utf8');
-  require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
-    const { id, method } = JSON.parse(line);
-    if (method === 'initialize') console.log(JSON.stringify({ id, result: {} }));
-    if (method === 'config/read') console.log(JSON.stringify({ id, ...JSON.parse(answer) }));
-  });
-} else if (!args.includes('--help')) {
-  const text = args.slice(0, -1).join(' ');
-  console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } }));
+const args = process.argv.slice(2).join(' ');
+if (args.endsWith('mcp list --json')) {
+  const list = require('path').join(__dirname, 'servers');
+  if (!require('fs').existsSync(list)) throw 'Error: failed to load configuration';
+  console.log(require('fs').readFileSync(list, 'utf8'));
+} else {
+  const item = { type: 'agent_message', text: args };
+  console.log(JSON.stringify({ type: 'item.completed', item }));
 }
 `,
       { mode: 0o755 },
@@ -363,14 +357,14 @@ if (args.at(-1) === 'app-server') {
     fs.rmSync(binDir, { recursive: true, force: true });
   });
 
-  it('does not ask while Codex cannot say which servers it would start', async () => {
-    configuration({ error: { code: -32603, message: 'invalid configuration' } });
-    await expect(ask()).rejects.toThrow(/MCP servers.*invalid configuration/);
+  it('does not ask while Codex cannot list the servers it would start', async () => {
+    await expect(ask()).rejects.toThrow(/MCP servers.*failed to load configuration/);
     expect(readAnnotations(root)[0].answerStatus).toBeUndefined();
   });
 
   it('asks read-only, with those servers switched off', async () => {
-    configuration({ result: { config: { mcp_servers: { files: { command: 'files-server' } } } } });
+    const servers = [{ name: 'files', transport: { type: 'stdio' } }];
+    fs.writeFileSync(path.join(binDir, 'servers'), JSON.stringify(servers));
     expect((await ask()).answerStatus).toBe('pending');
     const answered = await vi.waitFor(
       () => {
@@ -381,7 +375,7 @@ if (args.at(-1) === 'app-server') {
       { timeout: 10_000 },
     );
     expect(answered.answer?.text).toContain('--sandbox read-only');
-    expect(answered.answer?.text).toContain('mcp_servers={"files"={command="true",enabled=false}}');
+    expect(answered.answer?.text).toContain('"files"={command="off",enabled=false}');
   });
 });
 

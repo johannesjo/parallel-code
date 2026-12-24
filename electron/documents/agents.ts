@@ -29,7 +29,7 @@ export interface HeadlessLaunchOptions {
   effort?: string;
   /** Whether this Codex has a flag for the level (`codexExecHasFlags`). */
   codexHasFlags?: boolean;
-  /** For a question to Codex: the arguments that keep MCP servers out (`codexForQuestion`). */
+  /** For a question to Codex: the flags that keep MCP servers out (`codexWithoutMcpServers`). */
   codexNoMcpServers?: string[];
   /** Set by `dockerFolderLaunch` for a project whose checkout a Docker agent writes. */
   dockerFolder?: { claudeLoginArgs: string[] };

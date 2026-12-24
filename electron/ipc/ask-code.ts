@@ -1,4 +1,3 @@
-import { errorMessageLine } from '../shared/cli-error.js';
 import { CONSULT_LIMITS } from '../shared/consult.js';
 import type { ChildProcess } from 'child_process';
 import { spawnTask } from '../task-resources/controller.js';
@@ -10,9 +9,12 @@ import { loadEnvFile } from './env-file.js';
 import { utf8Text } from './utf8-text.js';
 import { projectAgentEnv } from './project-env.js';
 import { neutralFolder, neutralFolderEnv, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
-import { asRecord } from './codex-app-server.js';
-import { CODEX_NEVER_ASK, codexExecEffort } from './codex-cli-flags.js';
-import { codexForQuestion, type CodexQuestionLaunch } from './codex-mcp-servers.js';
+import {
+  CODEX_NEVER_ASK,
+  codexExecEffort,
+  codexExecHasFlags,
+  codexWithoutMcpServers,
+} from './codex-cli-flags.js';
 import { defaultCodexEffort, defaultCodexModel, listCodexModels } from './codex-models.js';
 import {
   ASK_CODE_CLAUDE_EFFORT,
@@ -384,9 +386,14 @@ class CodexJsonl implements AnswerReader {
   }
 }
 
+/** For reading an event field by field; what is not an object has none. */
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+}
+
 /** On one line: some API errors are JSON over several, and a consult shows only the last. */
 function errorText({ message }: Record<string, unknown>): string {
-  const text = typeof message === 'string' ? errorMessageLine(message) : '';
+  const text = typeof message === 'string' ? message.trim().replace(/\s+/g, ' ') : '';
   return text || 'The Codex CLI reported an error.';
 }
 
@@ -397,9 +404,10 @@ function errorText({ message }: Record<string, unknown>): string {
  *
  * An answer must come from the context the app supplied (a review may also
  * read the worktree), as the Claude CLI's tool flags ensure, so web search and
- * the user's MCP servers are switched off. shortcut: Codex has no flag for its
- * own shell tool, so the read-only sandbox is the ceiling here — drop the tool
- * itself once the CLI supports it.
+ * the user's MCP servers are switched off; the sandbox below would not hold
+ * those servers' tools. shortcut: Codex has no flag for its own shell tool, so
+ * the read-only sandbox is the ceiling here — drop the tool itself once the CLI
+ * supports it.
  *
  * That sandbox lets the shell read any file on this computer, and Codex loads
  * instructions and runs git where it starts. So in a folder a Docker agent
@@ -440,9 +448,10 @@ function askAboutCodeCodex(
     (request) => request.kill('SIGTERM'),
     askCodeTimeoutMs(args.purpose),
   );
-  codexForQuestion('codex', { cwd, env })
-    .then((codex) => {
-      if (!stopped) proc = startCodexExec(args, { cwd, env, ...codex }, session, send);
+  Promise.all([codexExecHasFlags('codex', cwd), codexWithoutMcpServers('codex', cwd, env)])
+    .then(([hasFlags, noMcpServers]) => {
+      const launch = { cwd, env, hasFlags, noMcpServers };
+      if (!stopped) proc = startCodexExec(args, launch, session, send);
       else if (session.complete()) send({ type: 'done', exitCode: null });
     })
     .catch((err: unknown) => {
@@ -454,15 +463,21 @@ function askAboutCodeCodex(
 }
 
 /**
- * Web search off, for a Codex without flags for its settings. Each version heeds one of
- * these keys and ignores the other: `tools.web_search` in 0.80, `web_search` from 0.100 on.
+ * Web search off, for a Codex without a flag for it. Each version heeds one of these keys
+ * and ignores the other: `tools.web_search` in 0.80, and `web_search` from 0.100 on.
  */
-const CODEX_NO_WEB_SEARCH = ['-c', 'tools.web_search=false', '-c', 'web_search="disabled"'];
+const CODEX_NO_WEB_SEARCH_CONFIG = ['-c', 'tools.web_search=false', '-c', 'web_search="disabled"'];
 
 /** Starts the CLI for a run that already holds its slot, and passes its answer on. */
 function startCodexExec(
   args: AskCodeRequest,
-  launch: { cwd: string; env: Record<string, string> } & CodexQuestionLaunch,
+  launch: {
+    cwd: string;
+    env: Record<string, string>;
+    hasFlags: boolean;
+    /** What `codexWithoutMcpServers` returned for this folder and environment. */
+    noMcpServers: string[];
+  },
   session: AskCodeSession<StoppableRun>,
   send: (msg: unknown) => void,
 ): ChildProcess {
@@ -484,8 +499,8 @@ function startCodexExec(
         'read-only',
         '--skip-git-repo-check',
         ...CODEX_NEVER_ASK,
+        ...(launch.hasFlags ? ['--web-search', 'disabled'] : CODEX_NO_WEB_SEARCH_CONFIG),
         ...launch.noMcpServers,
-        ...(launch.hasFlags ? ['--web-search', 'disabled'] : CODEX_NO_WEB_SEARCH),
         ...(model ? ['-m', model] : []),
         ...(effort ? codexExecEffort(effort, launch.hasFlags) : []),
         '-',

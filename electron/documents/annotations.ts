@@ -13,7 +13,7 @@ import { IPC } from '../ipc/channels.js';
 import { errMessage } from '../log.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { buildPtySpawnEnv, validateCommand } from '../ipc/pty.js';
-import { codexForQuestion } from '../ipc/codex-mcp-servers.js';
+import { codexWithoutMcpServers } from '../ipc/codex-cli-flags.js';
 import { loadEnvFile } from '../ipc/env-file.js';
 import { sandboxedWorktreeOf } from '../ipc/sandboxed-worktrees.js';
 import { truncateBytes } from './prompt.js';
@@ -443,9 +443,9 @@ export async function askAnnotation(
   const agentEnv = () => buildPtySpawnEnv({}, envFile?.trim() ? loadEnvFile(envFile) : {});
   // Asked before the question is marked as pending: one deleted in the meantime is not found
   // below, and never runs. Not where a Docker agent writes, as Codex is refused there.
-  const codex =
+  const codexNoMcpServers =
     agentId === 'codex' && !sandboxedWorktreeOf(projectRoot)
-      ? await codexForQuestion(command, { cwd: projectRoot, env: agentEnv() })
+      ? await codexWithoutMcpServers(command, projectRoot, agentEnv())
       : undefined;
 
   cancelAsk(annotationId);
@@ -474,7 +474,7 @@ export async function askAnnotation(
       prompt: buildAnnotationPrompt(annotation, earlier),
       newSessionId: randomUUID(),
       readOnly: true,
-      codexNoMcpServers: codex?.noMcpServers,
+      codexNoMcpServers,
       dockerFolder,
     });
     proc = spawnTask(launch.command, launch.args, {
