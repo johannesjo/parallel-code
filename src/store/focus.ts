@@ -522,9 +522,8 @@ export function navigateColumn(direction: 'left' | 'right'): void {
     return;
   }
 
-  // From sidebar — always enter at the leftmost task panel, regardless of which
-  // task is highlighted in the sidebar. The sidebar list is its own axis; → is
-  // for crossing into the panel area, not for activating the highlighted item.
+  // From sidebar — enter the highlighted task's panel, as Enter does. Without
+  // a highlighted task, cross into the leftmost open tile.
   if (store.sidebarFocused) {
     if (direction === 'right' && boardShown()) {
       // A side panel on the board's left is the sidebar's neighbour.
@@ -533,7 +532,7 @@ export function navigateColumn(direction: 'left' | 'right'): void {
       return;
     }
     if (direction === 'right') {
-      const targetTaskId = travelOrder()[0] ?? store.sidebarFocusedTaskId ?? taskId;
+      const targetTaskId = store.sidebarFocusedTaskId ?? travelOrder()[0] ?? taskId;
       if (targetTaskId) {
         if (store.tasks[targetTaskId]?.collapsed) {
           uncollapseTask(targetTaskId);
