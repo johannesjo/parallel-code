@@ -209,6 +209,7 @@ it('lists what the menu of the current project offers, naming the project', () =
   expect(names('project')).toEqual([
     'Project page',
     'Project: New task',
+    'Project: Show only Website',
     'Project: Plan',
     'Project: History',
     'Project: Memory',

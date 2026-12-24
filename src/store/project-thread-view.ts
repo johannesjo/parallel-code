@@ -3,15 +3,21 @@
 // without importing navigation.
 
 import { store } from './core';
+import { projectChatOpenOnPage } from './project-page-chat';
 import { boardCoversWorkspace, boardShown, projectPageOpen } from './project-pages';
 import { vizSidePanelOpen } from './visualizations';
 
 /**
- * The project whose page or Plan is on screen. A project without Project chat
- * (a document project) never gets a thread: only tasks Project chat follows open one.
+ * The project whose page or Plan is on screen. A document project never gets a thread:
+ * it has no Project chat for one to open beside.
  */
 export function shownProjectId(): string | null {
   return store.libraryProjectId ?? (boardShown() ? store.kanbanProjectId : null);
+}
+
+/** Whether a task can open beside Project chat now: the project page may show without the chat. */
+export function threadsOpenHere(): boolean {
+  return !store.libraryProjectId || projectChatOpenOnPage(store.libraryProjectId);
 }
 
 /**
@@ -19,7 +25,7 @@ export function shownProjectId(): string | null {
  * A new-task draft takes its place until the draft is sent or cancelled.
  */
 export function projectThreadId(): string | null {
-  if (store.showNewTaskPanel) return null;
+  if (store.showNewTaskPanel || !threadsOpenHere()) return null;
   const projectId = shownProjectId();
   const id = store.projects.find((p) => p.id === projectId)?.projectChatThreadTaskId;
   const task = id ? store.tasks[id] : undefined;

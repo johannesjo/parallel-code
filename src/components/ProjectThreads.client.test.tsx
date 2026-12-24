@@ -94,6 +94,8 @@ beforeEach(() => {
       handed: task('handed', 'Handed over', { createdByTaskId: undefined, handedToTaskId: chat }),
       mine: task('mine', 'Started by hand', { createdByTaskId: undefined }),
       parked: task('parked', 'Archived', { collapsed: true }),
+      // Project chat is in use, so the page shows it.
+      [chat]: task(chat, 'Planning', { createdByTaskId: undefined }),
     }),
   );
   setStore('agents', reconcile({}));
@@ -118,18 +120,18 @@ afterEach(() => {
   setStore('missingProjectIds', reconcile({}));
 });
 
-it('opens on Threads and calls the overview Context', async () => {
+it('opens on Open tasks and calls the overview Context', async () => {
   await settle();
   const tabs = [...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
-  expect(tabs.slice(0, 2)).toEqual(['Threads', 'Context']);
+  expect(tabs.slice(0, 2)).toEqual(['Open tasks', 'Context']);
   expect(host.querySelector('#library-tab-threads')?.getAttribute('aria-selected')).toBe('true');
 });
 
-it("lists the tasks Project chat follows, waiting first, and leaves out the user's own and archived ones", async () => {
+it("lists the project's open tasks, whoever started them, waiting first, without archived ones", async () => {
   await settle();
   expect(groups()).toEqual([
     { title: 'Ready for review · 1', names: ['Fix login redirect'] },
-    { title: 'Idle · 2', names: ['Update docs', 'Handed over'] },
+    { title: 'Idle · 3', names: ['Update docs', 'Handed over', 'Started by hand'] },
   ]);
   const review = host.querySelector('.thread-row');
   expect(review?.querySelector('.thread-line')?.textContent).toMatch(/^Ready for review/);
@@ -149,7 +151,22 @@ it('opens a thread beside Project chat without leaving the page', async () => {
   expect(host.querySelector('.project-page-split')?.classList.contains('thread-open')).toBe(true);
 });
 
-it('goes back to the Threads list from a task open in its place', async () => {
+it('opens a task in the workspace while the page shows without Project chat', async () => {
+  setStore('projects', 0, 'projectChat', { closedOnPage: true });
+  await settle();
+  const row = rowOf('Update docs');
+  expect(row?.title).toBe('Open Update docs');
+  row?.click();
+  expect(store.libraryProjectId).toBeNull();
+  expect(store.activeTaskId).toBe('idle');
+});
+
+it('says so when the project has no open tasks', () => {
+  setStore('taskOrder', []);
+  expect(host.querySelector('.threads-empty')?.textContent).toBe('No open tasks.');
+});
+
+it('goes back to Open tasks from a task open in its place', async () => {
   await settle();
   setStore('projects', 0, 'projectChatThreadTaskId', 'idle');
   // Opened from a link in the chat while another tab showed.
@@ -165,17 +182,17 @@ it('goes back to the Threads list from a task open in its place', async () => {
   back.remove();
 });
 
-it('counts the threads that wait for the user where Threads is one tab of a narrow page', async () => {
+it('counts the tasks that wait for the user where Open tasks is one tab of a narrow page', async () => {
   await settle();
   const tab = () => host.querySelector('#library-tab-threads')?.textContent;
   setStore('tasks', 'idle', 'needsReview', true);
-  expect(tab()).toBe('Threads');
+  expect(tab()).toBe('Open tasks');
   setChatIsTab(true);
   onTestFinished(() => void setChatIsTab(false));
-  expect(tab()).toBe('Threads · 2 need you');
+  expect(tab()).toBe('Open tasks · 2 need you');
   setStore('tasks', 'idle', 'needsReview', false);
   setStore('tasks', 'review', 'needsReview', false);
-  expect(tab()).toBe('Threads');
+  expect(tab()).toBe('Open tasks');
 });
 
 it('leads from an open thread to the next one with a question, and round to the first', async () => {
@@ -225,7 +242,7 @@ it("keeps the other rows, and the focus on one, when a thread's state changes", 
   docs?.focus();
   setStore('tasks', 'review', 'needsReview', false);
   await settle();
-  expect(groups().map((g) => g.title)).toEqual(['Idle · 3']);
+  expect(groups().map((g) => g.title)).toEqual(['Idle · 4']);
   expect(rowOf('Update docs')).toBe(docs);
   expect(document.activeElement).toBe(docs);
 });
@@ -259,7 +276,7 @@ it('leads to History for closed tasks', async () => {
   expect(libraryView()).toBe('tasks');
 });
 
-it('shows the Overview, not Threads, for a project without Project chat', async () => {
+it('shows the Overview, not Open tasks, for a project whose folder is missing', async () => {
   setStore('missingProjectIds', { web: true });
   await settle();
   const tabs = [...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent);

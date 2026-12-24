@@ -1079,7 +1079,7 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
 .task-workspace.project-thread.replaces-page {
   flex-basis: clamp(440px, 50%, 900px);
 }
-/* Back to the Threads list and on to the next question: a plain line above the
+/* Back to Open tasks and on to the next question: a plain line above the
    task, quiet until hovered. */
 .project-thread-back {
   flex: none;

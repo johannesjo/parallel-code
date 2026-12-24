@@ -97,7 +97,6 @@ import {
   DEFAULT_COORDINATOR_CONCURRENT_TASKS,
 } from '../lib/coordinator-limits';
 import {
-  computeSidebarDraggableTaskOrder,
   computeTileOrder,
   computeVisualReorder,
   getCoordinatorChildren,
@@ -1384,8 +1383,12 @@ export function reorderTaskInTileOrder(movedId: string, targetIndex: number): vo
  * @param movedId - ID of the task being dragged
  * @param targetVisibleIdx - target position in the visible draggable order (after removal of movedId)
  */
-export function reorderTaskVisually(movedId: string, targetVisibleIdx: number): void {
-  const next = computeVisualReorder(computeSidebarDraggableTaskOrder(), movedId, targetVisibleIdx);
+export function reorderTaskVisually(
+  shownOrder: readonly string[],
+  movedId: string,
+  targetVisibleIdx: number,
+): void {
+  const next = computeVisualReorder(shownOrder, movedId, targetVisibleIdx);
   if (next) setStore('taskOrder', next);
 }
 

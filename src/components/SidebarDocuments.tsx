@@ -19,11 +19,13 @@ import { abbreviateHomePath } from '../lib/path';
 import { formatRelativeAge } from '../lib/relativeAge';
 import { store } from '../store/core';
 import { showNotification } from '../store/notification';
+import { setDocumentsCollapsed } from '../store/ui';
 import { boardNow, useBoardClock } from './board/task-state';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DocStatusGlyph, heldDocState } from './DocStatusGlyph';
-import { TrashIcon } from './icons';
+import { DocumentIcon, TrashIcon } from './icons';
 import { removeProjectAndHiddenAgents } from './RemoveProjectConfirm';
+import { FoldChevron } from './SidebarFold';
 import './sidebar-documents.css';
 
 /** `docs/spec.md` → `spec.md`: where it lives shows on hover. */
@@ -65,7 +67,7 @@ function removeMessage(entry: DocumentEntry): string {
   if (entry.project.quickEditSource)
     return `Comments and versions of ${name} stay on disk and come back if you open the same file again.`;
   const folder = abbreviateHomePath(entry.project.path);
-  // Once unlisted, Open… and tasks reach the file as a quick edit; the folder's other documents still reach it.
+  // Once unlisted, the + menu and tasks reach the file as a quick edit; the folder's other documents still reach it.
   if (folderDocumentPaths(entry.project).length > 1)
     return `${name} stays in ${folder} with its comments and Git history; open it from the folder's other documents to see them again.`;
   // The last file of an older document project takes the project, and with it the comments shown here.
@@ -73,7 +75,7 @@ function removeMessage(entry: DocumentEntry): string {
 }
 
 /** Picks a Markdown or HTML file and opens it as a document, listed here from then on. */
-async function pickAndOpen(): Promise<void> {
+export async function pickAndOpenDocument(): Promise<void> {
   const picked = await openDialog({ documents: true });
   if (typeof picked !== 'string') return;
   await openQuickEdit(picked).catch((err: unknown) =>
@@ -100,13 +102,20 @@ function isActive(entry: DocumentEntry): boolean {
   );
 }
 
+/** What the agent of a document is up to, unless nothing. */
+function glyphState(entry: DocumentEntry) {
+  const state = entry.primary && heldDocState(entry.project.id);
+  return state && state !== 'none' && state !== 'idle' ? state : undefined;
+}
+
 /**
  * Every document with work of its own, newest first, wherever its file lives:
- * files opened from a task or with Open…, and the documents of older versions'
- * document projects, which open from their own folder.
+ * files opened from a task or with the sidebar's +, and the documents of older versions'
+ * document projects, which open from their own folder. Listed only once there is one.
  */
 export function SidebarDocuments() {
   const headingId = createUniqueId();
+  const listId = createUniqueId();
   // Rows show only the file name, so files of the same name also show their folder.
   const repeatedNames = createMemo(() => {
     const seen = new Set<string>();
@@ -126,26 +135,27 @@ export function SidebarDocuments() {
 
   return (
     <Show when={store.documentWorkspacesEnabled}>
-      <section class="sidebar-documents" aria-labelledby={headingId}>
-        <div class="sidebar-documents-header">
+      <Show when={documentEntries().length > 0}>
+        <section class="sidebar-group sidebar-documents" aria-labelledby={headingId}>
           <h2 id={headingId} class="sidebar-documents-heading">
-            Documents
+            <button
+              type="button"
+              aria-expanded={!store.documentsCollapsed}
+              aria-controls={listId}
+              title={store.documentsCollapsed ? 'Show documents' : 'Hide documents'}
+              onClick={() => setDocumentsCollapsed(!store.documentsCollapsed)}
+            >
+              <span class="project-fold">
+                <FoldChevron open={!store.documentsCollapsed} />
+              </span>
+              <span class="sidebar-documents-title">Documents</span>
+              <Show when={store.documentsCollapsed}>
+                <span class="project-row-meta">{documentEntries().length}</span>
+              </Show>
+            </button>
           </h2>
-          <button
-            type="button"
-            class="sidebar-documents-pick"
-            title="Open a Markdown or HTML file"
-            onClick={() => void pickAndOpen()}
-          >
-            Open…
-          </button>
-        </div>
-        <Show
-          when={documentEntries().length > 0}
-          fallback={<p class="sidebar-documents-empty">No documents yet.</p>}
-        >
           {/* By position, so a row keeps its element (and focus) while the list reorders. */}
-          <ul class="sidebar-documents-list">
+          <ul id={listId} class="sidebar-documents-list" hidden={store.documentsCollapsed}>
             <Index each={documentEntries()}>
               {(entry) => (
                 <li class="sidebar-documents-row">
@@ -160,13 +170,11 @@ export function SidebarDocuments() {
                       })
                     }
                   >
-                    <Show when={entry().primary && heldDocState(entry().project.id)}>
-                      {(state) => (
-                        <Show when={!['none', 'idle'].includes(state())}>
-                          <DocStatusGlyph state={state()} />
-                        </Show>
-                      )}
-                    </Show>
+                    <span class="sidebar-lane">
+                      <Show when={glyphState(entry())} fallback={<DocumentIcon size={12} />}>
+                        {(state) => <DocStatusGlyph state={state()} />}
+                      </Show>
+                    </span>
                     <span class="sidebar-documents-name">
                       {fileName(entry())}
                       <Show when={repeatedNames().has(fileName(entry()))}>
@@ -190,8 +198,8 @@ export function SidebarDocuments() {
               )}
             </Index>
           </ul>
-        </Show>
-      </section>
+        </section>
+      </Show>
       <ConfirmDialog
         open={pending() !== null}
         title="Remove this document from the list?"

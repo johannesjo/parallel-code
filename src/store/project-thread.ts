@@ -9,7 +9,8 @@ import { isTaskBackgrounded } from './background-tasks';
 import { setStore, store } from './core';
 import { openPanelOrder, selectBehindPage, setActiveTask } from './navigation';
 import { boardShown, projectPageOpen } from './project-pages';
-import { projectThreadId, shownProjectId } from './project-thread-view';
+import { projectThreadId, shownProjectId, threadsOpenHere } from './project-thread-view';
+import { isCoordinatedChild } from './sidebar-order';
 import { matchesTaskProjectFilter } from './task-project-filter';
 import type { Task } from './types';
 
@@ -20,16 +21,27 @@ function relatedToOpenThread(task: Task): boolean {
   return task.coordinatedBy === open || store.tasks[open]?.coordinatedBy === task.id;
 }
 
+/** Whether the shown project page lists `task` among the project's own open tasks. */
+const listedOnPage = (projectId: string, task: Task): boolean =>
+  store.libraryProjectId === projectId &&
+  task.projectId === projectId &&
+  !isCoordinatedChild(task.id);
+
 /**
  * Opens a task Project chat follows to its right, without leaving the page; a
- * subtask or the parent of the task open there takes its place. Returns false
- * for any other task; the caller then opens it where it lives.
+ * subtask or the parent of the task open there takes its place. The project page
+ * lists every open task, so there any of the project's opens that way. Returns
+ * false otherwise; the caller then opens the task where it lives.
  */
 export function openProjectThread(taskId: string): boolean {
   const projectId = shownProjectId();
   const task = store.tasks[taskId];
-  if (!projectId || !task || task.collapsed) return false;
-  if (!coordinatorFollows(kanbanAgentTaskId(projectId), task) && !relatedToOpenThread(task)) {
+  if (!projectId || !task || task.collapsed || !threadsOpenHere()) return false;
+  if (
+    !coordinatorFollows(kanbanAgentTaskId(projectId), task) &&
+    !relatedToOpenThread(task) &&
+    !listedOnPage(projectId, task)
+  ) {
     return false;
   }
   batch(() => {

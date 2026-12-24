@@ -678,11 +678,10 @@ export async function saveState(): Promise<void> {
     // Restore adds the Links card when this is missing, so every save after it says it was.
     linksCardAdded: true,
     reviewGuidance: store.reviewGuidance.trim() || undefined,
-    showSidebarTips: store.showSidebarTips,
     showSidebarProgress: store.showSidebarProgress,
     showUsageAsUsed: store.showUsageAsUsed || undefined,
     sidebarNeedsInputFirst: store.sidebarNeedsInputFirst,
-    projectsCollapsed: store.projectsCollapsed,
+    documentsCollapsed: store.documentsCollapsed,
     desktopNotificationsEnabled: store.desktopNotificationsEnabled,
     keepCommitTimes: store.keepCommitTimes,
     inactiveColumnOpacity: store.inactiveColumnOpacity,
@@ -935,11 +934,10 @@ interface LegacyPersistedState {
   cardsOfferPending?: unknown;
   linksCardAdded?: unknown;
   reviewGuidance?: unknown;
-  showSidebarTips?: unknown;
   showSidebarProgress?: unknown;
   showUsageAsUsed?: unknown;
   sidebarNeedsInputFirst?: unknown;
-  projectsCollapsed?: unknown;
+  documentsCollapsed?: unknown;
   desktopNotificationsEnabled?: unknown;
   keepCommitTimes?: unknown;
   inactiveColumnOpacity?: unknown;
@@ -1065,6 +1063,7 @@ export async function loadState(): Promise<void> {
       p.coverageReportPath = undefined;
     }
     p.tasksCollapsed = typeof p.tasksCollapsed === 'boolean' ? p.tasksCollapsed : undefined;
+    p.restingTasksShown = p.restingTasksShown === true ? true : undefined;
     p.favorite = p.favorite === true ? true : undefined;
     p.quickEditSource = typeof p.quickEditSource === 'string' ? p.quickEditSource : undefined;
     p.quickEditTransient = p.quickEditTransient === true ? true : undefined;
@@ -1352,14 +1351,13 @@ export async function loadState(): Promise<void> {
       // Its predecessor confidencePrompt was an instruction to the task's agent, so it is not carried over.
       s.reviewGuidance =
         typeof raw.reviewGuidance === 'string' ? raw.reviewGuidance.slice(0, 4_000) : '';
-      s.showSidebarTips = typeof raw.showSidebarTips === 'boolean' ? raw.showSidebarTips : true;
       s.showSidebarProgress =
         typeof raw.showSidebarProgress === 'boolean' ? raw.showSidebarProgress : true;
       s.showUsageAsUsed = raw.showUsageAsUsed === true;
       s.sidebarNeedsInputFirst =
         typeof raw.sidebarNeedsInputFirst === 'boolean' ? raw.sidebarNeedsInputFirst : true;
-      s.projectsCollapsed =
-        typeof raw.projectsCollapsed === 'boolean' ? raw.projectsCollapsed : false;
+      s.documentsCollapsed =
+        typeof raw.documentsCollapsed === 'boolean' ? raw.documentsCollapsed : false;
       s.desktopNotificationsEnabled =
         typeof raw.desktopNotificationsEnabled === 'boolean'
           ? raw.desktopNotificationsEnabled

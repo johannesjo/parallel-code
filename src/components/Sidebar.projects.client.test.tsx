@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import { reconcile } from 'solid-js/store';
 import { setStore, store } from '../store/core';
+import type { Task } from '../store/types';
 import { clearAgentActivity, markAgentBusy } from '../store/taskStatus';
 import { forgetWorkingHolds, WORKING_HOLD_MS } from './task-board-hold';
 import { libraryView } from '../store/library-page';
@@ -58,12 +59,13 @@ afterEach(() => {
   setStore('missingProjectIds', {});
   setStore('documentWorkspacesEnabled', false);
   setStore('tasks', reconcile({}));
+  setStore({ taskOrder: [], collapsedTaskOrder: [], taskProjectFilter: null });
   setStore('agents', reconcile({}));
   forgetWorkingHolds();
   vi.useRealTimers();
 });
 
-it("opens a code project's page on its threads on click", () => {
+it("opens a code project's page on its open tasks on click", () => {
   row('web')?.click();
   expect(store.libraryProjectId).toBe('web');
   expect(libraryView()).toBe('threads');
@@ -173,6 +175,75 @@ it('lists favorite projects first, with a star', () => {
   expect(rows()).toEqual(['sidebar-project-gone', 'sidebar-project-web']);
   expect(row('gone')?.querySelector('[aria-label="Favorite"]')).not.toBeNull();
   expect(row('web')?.querySelector('[aria-label="Favorite"]')).toBeNull();
+});
+
+const working = (id: string, projectId: string): Task => ({
+  id,
+  name: id,
+  projectId,
+  branchName: id,
+  worktreePath: `/repo/${id}`,
+  agentIds: [],
+  shellAgentIds: [],
+  notes: '',
+  lastPrompt: '',
+  gitIsolation: 'worktree',
+});
+const names = (selector: string) =>
+  [...host.querySelectorAll(selector)].map((el) => el.textContent?.trim());
+
+it('lists each project with its tasks, and a project without any with no chevron', () => {
+  setStore('tasks', { a: working('a', 'web'), b: working('b', 'web') });
+  setStore('taskOrder', ['a', 'b']);
+
+  expect(names('.project-row-name, .task-item-name')).toEqual(['Website', 'a', 'b', 'Gone']);
+  expect(host.querySelectorAll('button.project-fold')).toHaveLength(1);
+
+  host.querySelector<HTMLElement>('button.project-fold')?.click();
+  expect(names('.project-row-name, .task-item-name')).toEqual(['Website', 'Gone']);
+  expect(row('web')?.querySelector('.project-row-meta')?.textContent).toBe('2');
+});
+
+it('says on a folded project how many of its tasks wait', () => {
+  setStore('tasks', {
+    a: { ...working('a', 'web'), needsReview: true },
+    b: working('b', 'web'),
+  });
+  setStore('taskOrder', ['a', 'b']);
+  expect(row('web')?.textContent).not.toContain('needs you');
+
+  setStore('projects', 0, 'tasksCollapsed', true);
+  expect(row('web')?.querySelector('.project-row-meta')?.textContent).toBe('1 needs you2');
+});
+
+it('folds snoozed and minimized tasks into one row until they are asked for', () => {
+  setStore('tasks', {
+    a: working('a', 'web'),
+    away: { ...working('away', 'web'), collapsed: true },
+  });
+  setStore('taskOrder', ['a']);
+  setStore('collapsedTaskOrder', ['away']);
+
+  expect(names('.task-item-name')).toEqual(['a']);
+  [...host.querySelectorAll('button')].find((b) => b.textContent === '1 minimized')?.click();
+  expect(names('.task-item-name')).toEqual(['a', 'away']);
+});
+
+it('shows one project alone from its row, and all of them again from the header', () => {
+  host.querySelector<HTMLElement>('button[aria-label="Show only Website"]')?.click();
+  expect(names('.project-row-name')).toEqual(['Website']);
+  expect(names('.sidebar-projects-header h2')).toEqual(['1 of 2 projects']);
+
+  host.querySelector<HTMLElement>('.sidebar-projects-header .sidebar-text-btn')?.click();
+  expect(names('.project-row-name')).toEqual(['Website', 'Gone']);
+  expect(names('.sidebar-projects-header h2')).toEqual(['Projects']);
+});
+
+it('offers to add a project while there is none to start a task in', () => {
+  expect(names('.sidebar-new-task')).toEqual(['New task']);
+  setStore('projects', []);
+  expect(names('.sidebar-new-task')).toEqual(['Add project']);
+  expect(host.textContent).toContain('No projects yet.');
 });
 
 it('keeps the keyboard on the project whose row moves as it becomes a favorite', () => {

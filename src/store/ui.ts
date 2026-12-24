@@ -13,7 +13,6 @@ import {
   projectPageOpen,
   setBoardBeforeFocus,
   sidebarLacksRoom,
-  sidebarOpen,
   type CoveredBoard,
 } from './project-pages';
 import { taskProjectFilter } from './task-project-filter';
@@ -101,12 +100,13 @@ export function setTaskViewportVisibility(entries: Record<string, TaskViewportVi
 
 /** A narrow window has a choice of its own, so it never changes the one for a wide window. */
 export function toggleSidebar(): void {
-  const hadKeyboard = store.sidebarFocused || !!document.activeElement?.closest('.sidebar-shell');
+  const hadKeyboard =
+    store.sidebarFocused || !!document.activeElement?.closest('.sidebar-shell, .sidebar-rail');
   if (sidebarLacksRoom()) setStore('sidebarInNarrowWindow', !store.sidebarInNarrowWindow);
   else setStore('sidebarVisible', !store.sidebarVisible);
-  // On its button in the title bar, the shortcut that hid it works again. A text field or a
-  // terminal would keep those keys.
-  if (hadKeyboard && !sidebarOpen()) triggerFocus('sidebar-button');
+  // Both the sidebar and its narrow strip go when the other one comes. On the button in the
+  // title bar, the shortcut works again; a text field or a terminal would keep those keys.
+  if (hadKeyboard) triggerFocus('sidebar-button');
 }
 
 export function setTerminalFont(terminalFont: string): void {
@@ -241,10 +241,6 @@ export function setReviewGuidance(guidance: string): void {
   setStore('reviewGuidance', guidance);
 }
 
-export function setShowSidebarTips(show: boolean): void {
-  setStore('showSidebarTips', show);
-}
-
 export function setShowSidebarProgress(show: boolean): void {
   setStore('showSidebarProgress', show);
 }
@@ -257,17 +253,12 @@ export function setSidebarNeedsInputFirst(enabled: boolean): void {
   setStore('sidebarNeedsInputFirst', enabled);
 }
 
-export function setProjectsCollapsed(collapsed: boolean): void {
-  batch(() => {
-    setStore('projectsCollapsed', collapsed);
-    // Drop any project highlight when the section hides — keeping it would let
-    // ↑/↓ walk through invisible items with no visual feedback.
-    if (collapsed && store.sidebarFocusedProjectId !== null) {
-      setStore('sidebarFocusedProjectId', null);
-    }
-  });
+/** Folds or shows the sidebar's Documents. */
+export function setDocumentsCollapsed(collapsed: boolean): void {
+  setStore('documentsCollapsed', collapsed);
 }
 
+/** Folds or shows a project's tasks. A ring on a row that folds away moves to the project's. */
 export function setProjectTasksCollapsed(projectId: string, collapsed: boolean): void {
   setStore(
     produce((s) => {
@@ -278,9 +269,15 @@ export function setProjectTasksCollapsed(projectId: string, collapsed: boolean):
       const focusedTaskId = s.sidebarFocusedTaskId;
       if (collapsed && focusedTaskId && s.tasks[focusedTaskId]?.projectId === projectId) {
         s.sidebarFocusedTaskId = null;
+        s.sidebarFocusedProjectId = projectId;
       }
     }),
   );
+}
+
+/** Folds or shows a project's snoozed and minimized tasks. */
+export function setRestingTasksShown(projectId: string, shown: boolean): void {
+  setStore('projects', (p) => p.id === projectId, 'restingTasksShown', shown || undefined);
 }
 
 /** Show or fold a coordinator's archived children in the sidebar. */

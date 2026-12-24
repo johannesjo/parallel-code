@@ -11,6 +11,8 @@ interface IconButtonProps {
   pressed?: boolean;
   /** Set when the button opens a menu: whether that menu is open. */
   menuOpen?: boolean;
+  /** -1 where the keyboard reaches the same action another way, such as a row's menu. */
+  tabIndex?: number;
   ref?: (el: HTMLButtonElement) => void;
 }
 
@@ -21,6 +23,7 @@ export function IconButton(props: IconButtonProps) {
     <button
       ref={props.ref}
       class="icon-btn"
+      tabIndex={props.tabIndex}
       title={props.title}
       aria-label={props.title}
       disabled={props.disabled}

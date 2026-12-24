@@ -756,6 +756,21 @@ export function TreeChevronIcon(props: IconProps): JSX.Element {
   );
 }
 
+/** Three shortening lines: narrow a list down. */
+export function FilterIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <path
+        d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+      />
+    </SvgIcon>
+  );
+}
+
 /** Padlock marking user-edited items. */
 export function LockIcon(props: IconProps): JSX.Element {
   return (

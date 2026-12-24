@@ -143,14 +143,6 @@ vi.mock('./sidebar-order', async (importOriginal) => {
   return {
     ...actual,
     getCoordinatorChildren: vi.fn(),
-    computeSidebarDraggableTaskOrder: vi.fn(() =>
-      mockTaskOrder.filter((taskId) => {
-        const projectId = mockTasks[taskId]?.projectId;
-        return !mockProjects.some(
-          (project) => project.id === projectId && project.tasksCollapsed === true,
-        );
-      }),
-    ),
   };
 });
 vi.mock('../lib/github-url', async (importOriginal) => ({
@@ -440,7 +432,7 @@ describe('updateTaskBranch', () => {
 });
 
 describe('reorderTaskVisually', () => {
-  it('uses only expanded project tasks when resolving a visible drop index', () => {
+  it('resolves the drop index among the rows shown, leaving the folded ones in place', () => {
     mockProjects = [
       { id: 'project-hidden', path: '/hidden', tasksCollapsed: true },
       { id: 'project-visible', path: '/visible' },
@@ -453,7 +445,7 @@ describe('reorderTaskVisually', () => {
     mockTaskOrder = ['hidden', 'first', 'second'];
     vi.mocked(getCoordinatorChildren).mockReturnValue({ active: [], collapsed: [] });
 
-    reorderTaskVisually('first', 1);
+    reorderTaskVisually(['first', 'second'], 'first', 1);
 
     expect(mockTaskOrder).toEqual(['hidden', 'second', 'first']);
   });

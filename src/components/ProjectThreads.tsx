@@ -1,18 +1,17 @@
-// The project page's Threads view: the tasks Project chat follows, grouped by
-// what they need, each with one line on what it is doing now. As the thread
-// list beside the coordinator chat in Claude Projects, it keeps the detail out
-// of Project chat: a click opens the task to the chat's right.
+// The project page's Open tasks: grouped by what they need, each with one line on
+// what it is doing now. With Project chat open beside the page, it keeps the detail
+// out of the chat, as the thread list in Claude Projects does: a click opens the
+// task to the chat's right.
 
 import { For, Show, createEffect, createMemo, on, onCleanup } from 'solid-js';
-import { kanbanAgentTaskId } from '../documents/task-id';
 import { isAgentChat } from '../store/agent-chat';
-import { agentThreads, openThread } from '../store/agent-threads';
+import { openProjectTasks, openThread } from '../store/agent-threads';
 import { latestAgentMessage } from '../store/agent-message';
 import { chatTabShown, setLibraryView } from '../store/library-page';
 import { taskPlanView } from '../store/task-plan';
 import { hasOpenFeedback } from '../store/pr-follow-up';
 import { createThreadUpdates, threadGroups, type ThreadUpdate } from '../store/project-catch-up';
-import { projectThreadId, threadReplacesPage } from '../store/project-thread-view';
+import { projectThreadId, threadReplacesPage, threadsOpenHere } from '../store/project-thread-view';
 import { finishRequest } from '../store/finish-request-state';
 import { threadNews } from '../store/thread-news';
 import type { Project, Task } from '../store/types';
@@ -63,7 +62,7 @@ function prNumber(task: Task): string | undefined {
 
 export function ProjectThreads(props: { project: Project }) {
   onCleanup(useBoardClock());
-  const tasks = createMemo(() => agentThreads(kanbanAgentTaskId(props.project.id)));
+  const tasks = createMemo(() => openProjectTasks(props.project.id));
   // Keep the row and its focus while a different thread changes groups.
   const rows = createThreadUpdates(() => tasks());
   const watching = () => !threadReplacesPage() && !chatTabShown();
@@ -84,14 +83,7 @@ export function ProjectThreads(props: { project: Project }) {
       role="tabpanel"
       aria-labelledby="library-tab-threads"
     >
-      <Show
-        when={tasks().length}
-        fallback={
-          <p class="threads-empty">
-            Tasks Project chat starts, or that you hand to it, show here while they are open.
-          </p>
-        }
-      >
+      <Show when={tasks().length} fallback={<p class="threads-empty">No open tasks.</p>}>
         <For each={threadGroups}>
           {(group) => {
             const members = createMemo(() => rows().filter((row) => row().group === group), [], {
@@ -192,7 +184,7 @@ function ThreadRow(props: {
         type="button"
         class="thread-row"
         data-task-id={task().id}
-        title={`Open ${task().name} beside Project chat`}
+        title={`Open ${task().name}${threadsOpenHere() ? ' beside Project chat' : ''}`}
         onClick={() => openThread(task().id)}
       >
         <TaskGlyph taskId={task().id} />
