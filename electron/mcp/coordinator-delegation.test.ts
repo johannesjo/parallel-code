@@ -567,7 +567,7 @@ describe('ordinary delegation lifecycle', () => {
   it('archives a reviewed child the user merged but kept, without force', async () => {
     const child = await create();
     await coordinator.signalDone(child.id);
-    coordinator.recordUserMerge(child.id);
+    coordinator.recordUserMerge(child.id, 'merged-sha');
     settle(child.id);
     await expect(coordinator.archiveTask(child.id, 'Merged')).resolves.toMatchObject({
       archived: true,
@@ -691,7 +691,7 @@ describe('review-required integration', () => {
     const child = await create();
     await coordinator.signalDone(child.id);
     mockNotifyRenderer.mockClear();
-    coordinator.recordUserMerge(child.id);
+    coordinator.recordUserMerge(child.id, 'merged-sha');
     expect(coordinator.getTaskStatus(child.id)?.landingState).toBe('reviewed');
     expect(mockNotifyRenderer).toHaveBeenCalledWith(
       'mcp_task_state_sync',
@@ -828,7 +828,7 @@ describe('global agent orchestration switch', () => {
       'mcp_coordinator_notification_cleared',
       expect.anything(),
     );
-    coordinator.recordUserMerge(child.id);
+    coordinator.recordUserMerge(child.id, 'merged-sha');
     expect(coordinator.getTaskStatus(child.id)?.landingState).toBe('reviewed');
   });
 

@@ -19,6 +19,7 @@ import type {
   ApiTaskDetail,
   ApiDiffResult,
   ApiLandSelfResult,
+  ApiMergeResult,
   ArchiveResult,
   LandSelfInput,
   SpawnDefaults,
@@ -388,7 +389,7 @@ export class Coordinator implements CoordinatorInternals {
   async mergeTask(
     taskId: string,
     opts?: { squash?: boolean; message?: string; cleanup?: boolean; skipVerification?: boolean },
-  ): Promise<{ mainBranch: string; linesAdded: number; linesRemoved: number }> {
+  ): Promise<ApiMergeResult> {
     assertOrchestrationEnabled(this);
     const epoch = this.orchestrationEpoch;
     return this.withTaskIntegration(taskId, () =>
@@ -397,17 +398,14 @@ export class Coordinator implements CoordinatorInternals {
   }
 
   /** The user merged this child through the desktop Finish dialog; that merge is the review. */
-  recordUserMerge(taskId: string): void {
-    this.landing.recordUserMerge(taskId);
+  recordUserMerge(taskId: string, mergedHead: string): void {
+    this.landing.recordUserMerge(taskId, mergedHead);
   }
 
   async reviewAndMergeTask(
     taskId: string,
     opts?: { squash?: boolean; message?: string },
-  ): Promise<{
-    diff: ApiDiffResult;
-    merge: { mainBranch: string; linesAdded: number; linesRemoved: number };
-  }> {
+  ): Promise<{ diff: ApiDiffResult; merge: ApiMergeResult }> {
     const diff = await getTaskDiff(this, taskId);
     const merge = await this.mergeTask(taskId, { ...opts, cleanup: true });
     return { diff, merge };

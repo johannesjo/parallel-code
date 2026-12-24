@@ -2172,8 +2172,15 @@ export class DelegationService {
     }
   }
 
-  /** Tells the parent that the user merged its child, so the child no longer awaits review. */
-  async recordDirectMerge(projectRoot: string, branchName: string): Promise<void> {
+  /**
+   * Tells the parent that the user merged its child, up to the commit `mergedHead`: the child no
+   * longer awaits review, and is not merged once more.
+   */
+  async recordDirectMerge(
+    projectRoot: string,
+    branchName: string,
+    mergedHead: string,
+  ): Promise<void> {
     const canonicalRoot = await realpath(projectRoot);
     for (const task of this.tasks.values()) {
       if (
@@ -2183,7 +2190,7 @@ export class DelegationService {
         task.branchName !== branchName
       )
         continue;
-      this.options.currentCoordinator()?.recordUserMerge(task.taskId);
+      this.options.currentCoordinator()?.recordUserMerge(task.taskId, mergedHead);
     }
   }
 

@@ -999,8 +999,8 @@ describe('delegation authority and creation', () => {
     await expect(service.assertDirectMergeAllowed('/project-link', 'child')).resolves.toBe(
       undefined,
     );
-    await service.recordDirectMerge('/project-link', 'child');
-    expect(core.recordUserMerge).toHaveBeenCalledWith('child');
+    await service.recordDirectMerge('/project-link', 'child', 'merged-sha');
+    expect(core.recordUserMerge).toHaveBeenCalledWith('child', 'merged-sha');
   });
 
   it.each([{ delegationParent: true }, { coordinatorMode: true }])(

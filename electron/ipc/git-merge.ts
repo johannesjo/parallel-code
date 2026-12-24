@@ -556,10 +556,17 @@ export interface ApprovedCommit {
   head: string;
 }
 
+interface Confirmable {
+  /** Asked once the operations before this one are done: throws if it is not wanted any more. */
+  confirm?: () => void;
+}
+
 /** What the one who asks for a merge wants beyond it. */
-export interface MergeRequest {
+export interface MergeRequest extends Confirmable {
   /** Without it, whatever is on the task's branch may land. */
   approved?: ApprovedCommit;
+  /** Told of the task's commit that has landed, before another merge can begin. */
+  onLanded?: (mergedHead: string) => Promise<void>;
 }
 
 export function mergeTask(
@@ -576,16 +583,17 @@ export function mergeTask(
   /** Merge into a checkout with uncommitted changes by setting them aside. */
   allowDirtyTarget = false,
   mayGo: MayGo = {},
-  { approved }: MergeRequest = {},
+  { approved, confirm, onLanded }: MergeRequest = {},
 ): Promise<MergeResult> {
   // For imported/external worktrees, the caller passes the real path; for
   // managed ones we fall back to the conventional .worktrees/<branch> layout.
   const taskWorktree = worktreePath ?? path.join(projectRoot, '.worktrees', branchName);
   const cancellable = { folder: taskWorktree, message: MERGE_CANCELLED };
   return gitOperation(projectRoot, cancellable, async (signal, hold) => {
+    // Asked here, as the merge may have waited for others for minutes.
+    confirm?.();
     const mainBranch = baseBranch ?? (await detectMainBranch(projectRoot));
     await requireBranch(taskWorktree, branchName);
-    // Under the lock: the merge may have waited for it for minutes.
     requireApproved(await resolveCommit(projectRoot, `refs/heads/${branchName}`), approved);
     const { linesAdded, linesRemoved } = await computeBranchDiffStats(
       projectRoot,
@@ -638,6 +646,7 @@ export function mergeTask(
         throw notes.length > 0 ? new Error(withNotes(errMessage(e), notes)) : e;
       }
       invalidateDiffBaseCache();
+      await onLanded?.(landed.mergedHead);
       const { stopped } = landed;
       notes.push(...lateNotes(stopped), ...(await clearTheWay(merge, true)));
       notes.push(...(await putBack(merge, stopped ? { hooks: false } : { signal })));
@@ -1005,6 +1014,11 @@ export function pushTask(
   });
 }
 
+interface RebaseOptions extends Confirmable {
+  /** A rebase would drop merge commits that the task holds: merge the base in instead of refusing. */
+  mergeIfMerged?: boolean;
+}
+
 /**
  * Brings the base branch into the task branch, by rebase or by merge commit.
  * Uncommitted changes are stashed and put back, unless the base changed the
@@ -1015,15 +1029,15 @@ function syncWithBase(
   worktreePath: string,
   baseBranch: string | undefined,
   requested: 'rebase' | 'merge',
-  /** What a rebase does about merge commits the task holds: refuse, or merge instead. */
-  ifMerged: 'refuse' | 'merge' = 'refuse',
+  { mergeIfMerged, confirm }: RebaseOptions = {},
 ): Promise<string | undefined> {
   const cancellable = { folder: worktreePath, message: UPDATE_CANCELLED };
   return gitOperation(worktreePath, cancellable, async (signal, hold) => {
+    confirm?.();
     const mainBranch = baseBranch ?? (await detectMainBranch(worktreePath));
     let operation = requested;
     if (operation === 'rebase' && (await hasMergeCommits(worktreePath, mainBranch))) {
-      if (ifMerged === 'refuse')
+      if (!mergeIfMerged)
         throw new Error(
           `This branch has merge commits, which a rebase would drop along with any change made in them. Merge ${mainBranch} in instead.`,
         );
@@ -1289,16 +1303,13 @@ export async function resetBaseToUpstream(
   });
 }
 
-/**
- * Replays the task onto its base. A task that holds merge commits is refused,
- * since a rebase drops them; `mergeIfMerged` merges the base in instead.
- */
+/** Replays the task onto its base. */
 export function rebaseTask(
   worktreePath: string,
   baseBranch?: string,
-  opts?: { mergeIfMerged?: boolean },
+  options?: RebaseOptions,
 ): Promise<string | undefined> {
-  return syncWithBase(worktreePath, baseBranch, 'rebase', opts?.mergeIfMerged ? 'merge' : 'refuse');
+  return syncWithBase(worktreePath, baseBranch, 'rebase', options);
 }
 
 /** Like `rebaseTask`, but keeps the branch history and adds a merge commit. */

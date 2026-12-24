@@ -119,7 +119,10 @@ it('only merges on MergeTask: agents, scripts and the worktree are left to Delet
   vi.spyOn(DelegationService.prototype, 'assertDirectMergeAllowed').mockResolvedValue();
   const recorded = vi.spyOn(DelegationService.prototype, 'recordDirectMerge').mockResolvedValue();
   const merged = { main_branch: 'main', lines_added: 1, lines_removed: 0, merged_head: HEAD };
-  const merge = vi.spyOn(git, 'mergeTask').mockResolvedValue(merged);
+  const merge = vi.spyOn(git, 'mergeTask').mockImplementation(async (...args) => {
+    await args[10]?.onLanded?.(HEAD);
+    return merged;
+  });
   const del = vi.spyOn(tasks, 'deleteTask');
 
   const result = await handlers.get(IPC.MergeTask)?.(undefined, {
@@ -134,7 +137,7 @@ it('only merges on MergeTask: agents, scripts and the worktree are left to Delet
   // The merge is told of the cleanup, to say what it would lose beyond what the user agreed to.
   expect(merge.mock.calls[0]?.[4]).toBe(true);
   expect(merge.mock.calls[0]?.[9]).toEqual({ shown: { files: ['notes.md'], repositories: [] } });
-  expect(recorded).toHaveBeenCalledWith('/repo', 'task/x');
+  expect(recorded).toHaveBeenCalledWith('/repo', 'task/x', HEAD);
   expect(del).not.toHaveBeenCalled();
   expect(killAgent).not.toHaveBeenCalled();
 });

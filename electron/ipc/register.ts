@@ -1404,7 +1404,7 @@ If you allow it, this agent session can start more tasks in that project until t
     await delegation.assertDirectMergeAllowed(projectRoot, branchName, cleanup);
     const approved =
       args.expectedHead === undefined ? undefined : { head: fullCommitArg(args, 'expectedHead') };
-    const result = await mergeTask(
+    return mergeTask(
       projectRoot,
       branchName,
       args.squash,
@@ -1415,13 +1415,15 @@ If you allow it, this agent session can start more tasks in that project until t
       undefined,
       args.allowDirtyTarget ?? false,
       { shown: optionalShownWork(args) },
-      { approved },
+      {
+        approved,
+        // The merge already happened; failing to tell the parent must not report it as failed.
+        onLanded: (mergedHead) =>
+          delegation
+            .recordDirectMerge(projectRoot, branchName, mergedHead)
+            .catch((err: unknown) => logWarn('mcp', `Could not record merge: ${errMessage(err)}`)),
+      },
     );
-    // The merge already happened; failing to tell the parent must not report it as failed.
-    await delegation
-      .recordDirectMerge(projectRoot, branchName)
-      .catch((err: unknown) => logWarn('mcp', `Could not record merge: ${errMessage(err)}`));
-    return result;
   });
   // Also stops an update of the task's branch from its base. False when neither has begun.
   ipcMain.handle(IPC.CancelMerge, (_e, args) => {

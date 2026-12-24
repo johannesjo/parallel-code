@@ -1833,7 +1833,11 @@ describe('Coordinator land_self', () => {
 
       await coordinator.landSelf('task-1', { verification, summary: 'done' });
 
-      expect(mockRebaseTask).toHaveBeenCalledWith('/tmp/test', 'main', { mergeIfMerged: true });
+      expect(mockRebaseTask).toHaveBeenCalledWith(
+        '/tmp/test',
+        'main',
+        expect.objectContaining({ mergeIfMerged: true }),
+      );
       expect(mockRebaseTask.mock.invocationCallOrder[0]).toBeLessThan(
         mockVerifyStart.mock.invocationCallOrder[0] ?? 0,
       );
@@ -1920,6 +1924,34 @@ describe('Coordinator land_self', () => {
         landingReason: expect.stringContaining('1 failed: adds numbers'),
         verificationRun: expect.objectContaining({ status: 'failed', exitCode: 1 }),
       });
+    });
+
+    it.each([
+      ['land_self', 'passes'],
+      ['land_self', 'fails'],
+      ['merge_task', 'passes'],
+      ['merge_task', 'fails'],
+    ])('%s leaves it at the merge by the user when its check %s after that', async (tool, how) => {
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      if (tool === 'merge_task') await coordinator.signalDone('task-1');
+      mockVerifyStart.mockImplementationOnce(async () => {
+        coordinator.recordUserMerge('task-1', 'merged-sha');
+        mockNotifyRenderer.mockClear();
+        return how === 'passes' ? passedRun : { ...passedRun, status: 'failed', exitCode: 1 };
+      });
+
+      await expect(
+        tool === 'land_self'
+          ? coordinator.landSelf('task-1', { verification })
+          : coordinator.mergeTask('task-1', { cleanup: true }),
+      ).rejects.toThrow('The user has merged this task in the meantime');
+
+      expect(vi.mocked(mergeTask)).not.toHaveBeenCalled();
+      expect(coordinator.getTask('task-1')?.landingState).toBe('reviewed');
+      expect(mockNotifyRenderer).not.toHaveBeenCalledWith(
+        'mcp_task_state_sync',
+        expect.objectContaining({ needsReview: true }),
+      );
     });
 
     it("runs a Docker child's check in its own container", async () => {
@@ -2311,6 +2343,28 @@ describe('Coordinator land_self', () => {
       teardownWarning: 'Merged into main. A hook was stopped.',
     });
   });
+
+  it.each(['land_self', 'merge_task'])(
+    "%s passes the merge's own warning on although the cleanup failed",
+    async (tool) => {
+      const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
+      vi.mocked(mockDeleteTask).mockResolvedValueOnce({ removalWarning: 'The folder is in use.' });
+      vi.mocked(mergeTask).mockResolvedValueOnce({
+        main_branch: 'main',
+        lines_added: 3,
+        lines_removed: 1,
+        merged_head: 'sha',
+        warning: 'A hook was stopped.',
+      });
+      await coordinator.signalDone('task-1');
+
+      await expect(
+        tool === 'land_self'
+          ? coordinator.landSelf('task-1', { verification })
+          : coordinator.mergeTask('task-1', { cleanup: true }),
+      ).rejects.toThrow(/cleanup failed: The folder is in use\..* A hook was stopped\.$/);
+    },
+  );
 
   it('keeps the record of a child whose worktree could not be removed', async () => {
     const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
@@ -3288,6 +3342,21 @@ describe('Coordinator mergeTask active ownership guard', () => {
     });
 
     expect(vi.mocked(mergeTask)).toHaveBeenCalled();
+  });
+
+  it('tells the coordinator what the user has to know of the merge', async () => {
+    const warning = 'Your changes are in the stash "Parallel Code: merge of task/test".';
+    vi.mocked(mergeTask).mockResolvedValueOnce({
+      main_branch: 'main',
+      lines_added: 1,
+      lines_removed: 0,
+      merged_head: 'sha',
+      warning,
+    });
+    await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
+    await coordinator.signalDone('task-1');
+
+    await expect(coordinator.mergeTask('task-1')).resolves.toMatchObject({ warning });
   });
 
   it('merges what it has checked when a busy repository makes it try again', async () => {
