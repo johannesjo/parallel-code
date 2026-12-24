@@ -53,15 +53,25 @@ import { plainFs as fs } from './plain-fs.js';
 import { isAncestor, replayOnto } from './sandboxed-git-ops.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
-/**
- * The files that some commits have or had, and that are in a checkout without being tracked there,
- * as when a task has taken its settings out of git again.
- */
-async function untrackedAmong(cwd: string, range: string): Promise<string[]> {
-  const files = new Set(await filesOfCommits(cwd, [range]));
-  if (files.size === 0) return [];
-  for (const file of await gitNames(cwd, ['ls-files', '-z'])) files.delete(file);
-  return [...files].filter((file) => isFolder(path.join(cwd, file)) === false);
+/** The files that git may come to in a checkout as it merges or replays commits. */
+async function filesToCome(
+  kind: GitProgress['kind'],
+  cwd: string,
+  [head, other]: readonly [string, string],
+): Promise<string[]> {
+  // Git itself says so if they have no commit in common.
+  if (kind === 'merge') return filesIn(cwd, [`${head}...${other}`]).catch(() => []);
+  if (sandboxedWorktreeOf(cwd)) return [];
+  // Also those that only some of the commits have, as when a task has taken its settings out again.
+  return filesOfCommits(cwd, [`${other}..${head}`]);
+}
+
+/** Those of `files` that are in a checkout without being tracked there. */
+async function untrackedAmong(cwd: string, files: readonly string[]): Promise<string[]> {
+  const untracked = new Set(files.filter((file) => isFolder(path.join(cwd, file)) === false));
+  if (untracked.size === 0) return [];
+  for (const file of await gitNames(cwd, ['ls-files', '-z'])) untracked.delete(file);
+  return [...untracked];
 }
 
 /**
@@ -78,8 +88,7 @@ export async function noteProgress(
   const args = ['rev-parse', 'HEAD', `${other}^{commit}`, '--symbolic-full-name', 'HEAD'];
   const { stdout } = await exec('git', args, { cwd });
   const [head = '', otherId = '', ref = ''] = stdout.split('\n');
-  const replays = kind === 'rebase' && !sandboxedWorktreeOf(cwd);
-  const untracked = replays ? await untrackedAmong(cwd, `${otherId}..${head}`) : undefined;
+  const untracked = await untrackedAmong(cwd, await filesToCome(kind, cwd, [head, otherId]));
   const missing = await gitNames(cwd, ['ls-files', '--deleted', '-z']);
   const progress = { kind, cwd, ref, head, other: otherId, prepares, subject, untracked, missing };
   noteMerge(merge, { progress });

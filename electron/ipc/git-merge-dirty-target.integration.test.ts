@@ -138,6 +138,25 @@ it('refuses when the uncommitted changes touch files the merge changes', async (
   expect(run(root, ['stash', 'list'])).toBe('');
 });
 
+it.each([false, true])(
+  'leaves a file alone that git refuses to merge over (squash: %s)',
+  async (squash) => {
+    const { root, worktree } = repo();
+    // The branch that is checked out ignores it, but the base does not.
+    run(root, ['checkout', '-q', '-b', 'dev']);
+    fs.writeFileSync(path.join(root, '.gitignore'), '/feature.txt\n');
+    run(root, ['add', '.gitignore']);
+    run(root, ['commit', '-m', 'ignore it']);
+    // It is just as the task has committed it.
+    fs.writeFileSync(path.join(root, 'feature.txt'), 'work\n');
+    await expect(
+      mergeTask(root, 'task/a', squash, 'Squash', false, 'main', worktree),
+    ).rejects.toThrow(/would be overwritten by merge:\s+feature\.txt/);
+    expect(run(root, ['branch', '--show-current']).trim()).toBe('dev');
+    expect(read(root, 'feature.txt')).toBe('work\n');
+  },
+);
+
 describe('with something in place of a committed file', () => {
   /** Has git list no deleted file. */
   function stageRename(root: string): void {

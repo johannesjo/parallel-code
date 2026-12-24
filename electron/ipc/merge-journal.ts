@@ -21,7 +21,7 @@ export interface GitProgress {
   subject?: string;
   /** The commit with the changes that git or the app has set aside for it, while it is undone. */
   autostash?: string;
-  /** Files that a rebase may come to, but that git did not track before. It has not written those. */
+  /** Files that git may come to, but did not track before. It has not written those. */
   untracked?: string[];
   /** Files that git tracks, but that were gone. */
   missing?: string[];
