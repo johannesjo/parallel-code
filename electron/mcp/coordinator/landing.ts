@@ -387,6 +387,7 @@ export class CoordinatorLanding {
     opts?: { squash?: boolean; message?: string; cleanup?: boolean; expectedHead?: string },
     assertAllowed?: () => void,
   ): Promise<ChildMerge> {
+    const approved = opts?.expectedHead === undefined ? undefined : { head: opts.expectedHead };
     const runMerge = () => {
       assertAllowed?.();
       return gitMergeTask(
@@ -400,7 +401,7 @@ export class CoordinatorLanding {
         this.integrationWorktree(task),
         undefined,
         { nestedChanges: true },
-        opts?.expectedHead,
+        { approved },
       );
     };
     let result: Awaited<ReturnType<typeof runMerge>>;

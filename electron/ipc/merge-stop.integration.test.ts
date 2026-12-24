@@ -870,6 +870,18 @@ describeOnPosix('someone who is quicker than the next command', () => {
       expect(git(repo.root, 'log', '-1', '--format=%s', 'main')).toBe(`Merge branch '${BRANCH}'`);
   });
 
+  /** Merges no other commit than the one that is `approved`. */
+  const mergeApproved = (
+    { root, worktree }: TestRepo,
+    approved: { head: string },
+    squash = false,
+  ) =>
+    mergeTask(
+      ...([root, BRANCH, squash, 'Squashed', false, 'main', worktree] as const),
+      ...([undefined, true, {}, { approved }] as const),
+    );
+  const isNotApproved = 'The branch has new commits since it was approved; nothing was merged.';
+
   // It has compared the two by then, but a hook or a commit in the checkout may hold it up.
   it.each([
     ['fast-forward', false],
@@ -878,25 +890,65 @@ describeOnPosix('someone who is quicker than the next command', () => {
     ['rebase', true],
   ] as const)('merges nothing but the approved commit (%s, squash %s)', async (shape, squash) => {
     const repo = createRepo(base, shape);
-    const { main, rest } = snapshot(repo);
-    const approved = git(repo.worktree, 'rev-parse', 'HEAD');
-    const mergeApproved = () =>
-      mergeTask(
-        ...([repo.root, BRANCH, squash, 'Squashed', false, 'main', repo.worktree] as const),
-        ...([undefined, true, {}, approved] as const),
-      );
+    const { main, branch, rest } = snapshot(repo);
     meanwhile.act = () => git(repo.worktree, 'commit', '-qm', 'late', '--allow-empty');
     meanwhile.before = (args) => args.includes('checkout');
-    await expect(mergeApproved()).rejects.toThrow(
-      'The branch has new commits since it was approved; nothing was merged.',
-    );
+    const merging = mergeApproved(repo, { head: branch }, squash);
+    await expect(merging).rejects.toThrow(isNotApproved);
     expect(snapshot(repo)).toMatchObject({ main, rest: { dev: rest.dev, root: rest.root } });
     expect(snapshot(repo).rest.stashes).toBe('');
 
     git(repo.worktree, 'stash', '-q');
-    git(repo.worktree, 'reset', '-q', '--hard', approved);
+    git(repo.worktree, 'reset', '-q', '--hard', branch);
     git(repo.worktree, 'stash', 'pop', '-q');
-    await mergeApproved();
+    await mergeApproved(repo, { head: branch }, squash);
+    expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
+  });
+
+  it.each([
+    ['post-checkout', ['late', 'work']],
+    ['post-rewrite', ['late', 'work']],
+    // The rebase drops the approved commit, so that there are not more than before.
+    ['post-checkout', ['late']],
+  ])(
+    'merges nothing that is committed while it rebases the approved commit (%s, then %s)',
+    async (hook, left) => {
+      const repo = createRepo(base, 'rebase');
+      if (!left.includes('work')) {
+        const other = path.join(repo.state, 'main');
+        git(repo.root, 'worktree', 'add', '-q', other, 'main');
+        git(other, 'cherry-pick', BRANCH);
+        git(repo.root, 'worktree', 'remove', other);
+      }
+      const { main, branch, rest } = snapshot(repo);
+      hangingHook(repo, hook, { in: repo.worktree });
+      const merging = mergeApproved(repo, { head: branch }).catch((err: unknown) => err);
+      await hookRuns(repo);
+      // The approved commit is not from the same second, except in a test.
+      const later = new Date(Date.now() + 60_000).toISOString();
+      git(repo.worktree, 'commit', '-qm', 'late', '--allow-empty', `--date=${later}`);
+      releaseHook(repo);
+      expect(await merging).toEqual(new Error(isNotApproved));
+      const after = snapshot(repo);
+      expect(after.main).toBe(main);
+      expect(after.rest).toEqual(rest);
+      const log = git(repo.root, 'log', '--format=%s', `main..${BRANCH}`);
+      expect(log.split('\n').sort()).toEqual(left);
+    },
+  );
+
+  it('still merges the approved commit when the first try got no further than its rebase', async () => {
+    const repo = createRepo(base, 'rebase');
+    const approved = { head: snapshot(repo).branch };
+    const lock = path.join(repo.root, '.git', 'index.lock');
+    meanwhile.act = () => {
+      write(repo.root, '.git/index.lock', '');
+      setTimeout(() => fs.rmSync(lock), 300);
+    };
+    meanwhile.before = (args) => args.includes('--ff-only');
+    await expect(mergeApproved(repo, approved)).rejects.toThrow('index.lock');
+    expect(approved.head).toBe(snapshot(repo).branch);
+    await mergeApproved(repo, approved);
     expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
   });
 });

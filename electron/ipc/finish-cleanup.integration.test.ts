@@ -154,10 +154,22 @@ it('keeps a task whose uncommitted changes the merge had to leave in a stash', a
 });
 
 it('does not merge a commit made after the one that was approved, while it waited', async () => {
-  const expected = git(worktree, 'rev-parse', 'HEAD');
+  const approved = { head: git(worktree, 'rev-parse', 'HEAD') };
   const main = git(root, 'rev-parse', 'main');
   const mergeApproved = () =>
-    mergeTask(root, BRANCH, false, null, true, 'main', worktree, undefined, false, {}, expected);
+    mergeTask(
+      root,
+      BRANCH,
+      false,
+      null,
+      true,
+      'main',
+      worktree,
+      undefined,
+      false,
+      {},
+      { approved },
+    );
   let release = () => {};
   const released = new Promise<void>((resolve) => (release = resolve));
   const holding = withRepoLock(root, () => released);
@@ -170,8 +182,8 @@ it('does not merge a commit made after the one that was approved, while it waite
   expect(await merging).toContain('has new commits since it was approved; nothing was merged.');
   expect(git(root, 'rev-parse', 'main')).toBe(main);
 
-  git(worktree, 'reset', '-q', '--hard', expected);
-  expect((await mergeApproved()).merged_head).toBe(expected);
+  git(worktree, 'reset', '-q', '--hard', approved.head);
+  expect((await mergeApproved()).merged_head).toBe(approved.head);
 });
 
 /** A repository in the worktree with a commit of its own. */

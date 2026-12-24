@@ -548,6 +548,20 @@ async function requireMergeable(
   return { ...local, hidden: await findHiddenEdits(root, merge, local.files) };
 }
 
+/**
+ * The commit of the task's branch that was approved or checked: no other is merged. A merge that
+ * rebases it says here what it has become, for a second try.
+ */
+export interface ApprovedCommit {
+  head: string;
+}
+
+/** What the one who asks for a merge wants beyond it. */
+export interface MergeRequest {
+  /** Without it, whatever is on the task's branch may land. */
+  approved?: ApprovedCommit;
+}
+
 export function mergeTask(
   projectRoot: string,
   branchName: string,
@@ -562,8 +576,7 @@ export function mergeTask(
   /** Merge into a checkout with uncommitted changes by setting them aside. */
   allowDirtyTarget = false,
   mayGo: MayGo = {},
-  /** The commit that was approved or checked: a branch that has moved on is not merged. */
-  expectedHead?: string,
+  { approved }: MergeRequest = {},
 ): Promise<MergeResult> {
   // For imported/external worktrees, the caller passes the real path; for
   // managed ones we fall back to the conventional .worktrees/<branch> layout.
@@ -573,8 +586,7 @@ export function mergeTask(
     const mainBranch = baseBranch ?? (await detectMainBranch(projectRoot));
     await requireBranch(taskWorktree, branchName);
     // Under the lock: the merge may have waited for it for minutes.
-    if (expectedHead)
-      requireExpected(await resolveCommit(projectRoot, `refs/heads/${branchName}`), expectedHead);
+    requireApproved(await resolveCommit(projectRoot, `refs/heads/${branchName}`), approved);
     const { linesAdded, linesRemoved } = await computeBranchDiffStats(
       projectRoot,
       mainBranch,
@@ -595,7 +607,7 @@ export function mergeTask(
     const landing: Landing = {
       ...{ merge, projectRoot, taskWorktree, env, step: { signal }, notes },
       takenOut: [],
-      expectedHead,
+      approved,
     };
     const mergedHead = await inOperation(merge.id, async () => {
       let landed: Landed;
@@ -662,14 +674,40 @@ interface Landing {
   notes: string[];
   /** Work of the task's that is no longer in its worktree but in a stash, a sentence each. */
   takenOut: string[];
-  /** The only commit of the task's branch that may land, unless any may. */
-  expectedHead?: string;
+  /** Without one, any commit of the task's branch may land. */
+  approved?: ApprovedCommit;
 }
 
+const notApproved = () =>
+  new Error('The branch has new commits since it was approved; nothing was merged.');
+
 /** Refuses commits that nobody has approved. */
-function requireExpected(head: string | null | undefined, expected: string | undefined): void {
-  if (expected && head !== expected)
-    throw new Error('The branch has new commits since it was approved; nothing was merged.');
+function requireApproved(head: string | null, approved: ApprovedCommit | undefined): void {
+  if (approved && head !== approved.head) throw notApproved();
+}
+
+/**
+ * Follows the approved commit through the rebase noted in `progress`, which gives the task's
+ * commits other ids. Someone may have added one as it ran, so each has to be one of those before.
+ */
+async function followRebase(approved: ApprovedCommit, progress: GitProgress): Promise<void> {
+  const { cwd, ref, head, other } = progress;
+  requireApproved(head, approved);
+  // A rebase keeps who wrote a commit, and when.
+  const commits = async (tip: string) => {
+    const args = ['log', '--no-show-signature', '--format=%at %ae', `${other}..${tip}`, '--'];
+    const { stdout } = await exec('git', args, { cwd, maxBuffer: MAX_BUFFER });
+    return stdout.split('\n').filter(Boolean);
+  };
+  const before = await commits(head);
+  const now = await resolveCommit(cwd, ref);
+  if (now === null) throw notApproved();
+  for (const commit of await commits(now)) {
+    const known = before.indexOf(commit);
+    if (known === -1) throw notApproved();
+    before.splice(known, 1);
+  }
+  approved.head = now;
 }
 
 interface Landed {
@@ -715,7 +753,7 @@ async function settle(
  * whatever is checked out, which someone may have changed while a hook ran.
  */
 async function beginLanding(
-  { merge, projectRoot, expectedHead }: Landing,
+  { merge, projectRoot, approved }: Landing,
   subject?: string,
 ): Promise<string> {
   // Read just before the merge, so that whatever the branch gains later counts as left out.
@@ -724,7 +762,7 @@ async function beginLanding(
   });
   const taskHead = stdout.trim();
   // By now it may also have waited for a commit in the checkout, or for a hook.
-  requireExpected(taskHead, expectedHead);
+  requireApproved(taskHead, approved);
   await noteProgress(merge, 'merge', merge.root, taskHead, { subject });
   const { root, base, progress } = merge;
   const baseRef = await fullRef(root, `refs/heads/${base}`).catch(() => undefined);
@@ -877,11 +915,8 @@ async function landCommits(landing: Landing): Promise<Landed> {
     // merge commit below then still lands it, or reports real conflicts.
     if (failed?.conflicts.length) rebased = false;
     else if (failed) throw mergeFailure('Merge', failed.conflicts, failed.error);
-    else {
-      requireExpected(merge.progress?.head, landing.expectedHead);
-      // They have other ids now.
-      landing.expectedHead = undefined;
-    }
+    else if (landing.approved && merge.progress)
+      await followRebase(landing.approved, merge.progress);
     landing.takenOut.push(...notes.splice(before));
   }
   const mergedHead = await beginLanding(landing);

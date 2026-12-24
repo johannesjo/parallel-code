@@ -1838,7 +1838,9 @@ describe('Coordinator land_self', () => {
         mockVerifyStart.mock.invocationCallOrder[0] ?? 0,
       );
       // Only what was verified lands: the merge may wait, and the agent commit meanwhile.
-      expect(vi.mocked(mergeTask).mock.lastCall?.[10]).toBe(passedRun.headSha);
+      expect(vi.mocked(mergeTask).mock.lastCall?.[10]).toMatchObject({
+        approved: { head: passedRun.headSha },
+      });
     });
 
     it('rebases and verifies again when the base moves during the run', async () => {
@@ -3286,6 +3288,38 @@ describe('Coordinator mergeTask active ownership guard', () => {
     });
 
     expect(vi.mocked(mergeTask)).toHaveBeenCalled();
+  });
+
+  it('merges what it has checked when a busy repository makes it try again', async () => {
+    vi.useFakeTimers();
+    try {
+      const heads: Array<string | undefined> = [];
+      const merge = async (...args: Parameters<typeof mergeTask>) => {
+        const approved = args[10]?.approved;
+        heads.push(approved?.head);
+        if (heads.length > 1) return { main_branch: 'main', lines_added: 1, lines_removed: 0 };
+        // It gets as far as the rebase.
+        if (approved) approved.head = 'rebased-sha';
+        throw new Error("Unable to create '/tmp/project/.git/index.lock': File exists.");
+      };
+      vi.mocked(mergeTask).mockImplementationOnce(merge).mockImplementationOnce(merge);
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
+      await coordinator.signalDone('task-1');
+      mockVerifyStart.mockResolvedValueOnce({
+        ...{ command: 'npm test', status: 'passed', exitCode: 0, headSha: 'sha-1', dirty: false },
+        startedAt: '2026-09-03T10:00:00.000Z',
+        outputTail: '',
+      });
+
+      const merging = coordinator.mergeTask('task-1');
+      await vi.advanceTimersByTimeAsync(2_000);
+      await merging;
+
+      expect(heads).toEqual(['sha-1', 'rebased-sha']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says the task was merged when a merge with cleanup closes it', async () => {

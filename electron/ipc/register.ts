@@ -1402,6 +1402,8 @@ If you allow it, this agent session can start more tasks in that project until t
     // has landed; asked for here, it is refused up front where it could not follow.
     const cleanup = args.cleanup ?? false;
     await delegation.assertDirectMergeAllowed(projectRoot, branchName, cleanup);
+    const approved =
+      args.expectedHead === undefined ? undefined : { head: fullCommitArg(args, 'expectedHead') };
     const result = await mergeTask(
       projectRoot,
       branchName,
@@ -1413,7 +1415,7 @@ If you allow it, this agent session can start more tasks in that project until t
       undefined,
       args.allowDirtyTarget ?? false,
       { shown: optionalShownWork(args) },
-      args.expectedHead === undefined ? undefined : fullCommitArg(args, 'expectedHead'),
+      { approved },
     );
     // The merge already happened; failing to tell the parent must not report it as failed.
     await delegation
