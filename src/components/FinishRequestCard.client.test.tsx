@@ -168,6 +168,7 @@ it('offers to set aside edits in the main checkout the merge does not touch', ()
 it.each([
   ['the merge touches them', { overlap: ['a.ts'] }],
   ['a Docker agent can write there', { overlap: [], blocked: 'docker' as const }],
+  ['it would overwrite an ignored file', { overlap: [], ignored: ['docs/plan.md'] }],
 ])('offers the folder and another try, never to set edits aside, when %s', (_why, over) => {
   const invoke = vi.fn(async () => undefined);
   Object.assign(window, { electron: { ipcRenderer: { invoke } } });

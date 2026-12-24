@@ -37,7 +37,8 @@ import {
   unstashLeft,
 } from './git-undo.js';
 import { endSkip, findHiddenEdits, skipFiles } from './hidden-edits.js';
-import { fileList } from '../shared/file-list.js';
+import { ignoredInTheWay, requireNoneIgnored } from './ignored-files.js';
+import { fileList, isAboutIgnoredFiles } from '../shared/file-list.js';
 import { boardIsFile, isUnstagedKanbanLine } from './merge-board.js';
 import {
   beginMerge,
@@ -52,7 +53,14 @@ import {
   switchToBase,
 } from './merge-checkout.js';
 import { type GitProgress, settleMerge, type UnfinishedMerge } from './merge-journal.js';
-import { isUndone, noteProgress, notUndone, settleProgress, takeOutBase } from './merge-undo.js';
+import {
+  isUndone,
+  keepAlike,
+  noteProgress,
+  notUndone,
+  settleProgress,
+  takeOutBase,
+} from './merge-undo.js';
 import {
   isAncestor,
   MergeConflictsError,
@@ -78,6 +86,7 @@ import {
   upstreamOf,
 } from './git-base-upstream.js';
 import type {
+  IgnoredOverlap,
   MergeResult,
   MergeStatus,
   MergeTargetChanges,
@@ -148,6 +157,30 @@ async function uncommittedOverlap(
   if (!files.length) return { files, overlap: [], porcelain };
   const changed = new Set(await filesIn(cwd, [`${from}...${to}`]));
   return { files, overlap: files.filter((file) => changed.has(file)), porcelain };
+}
+
+/** The ignored files in a task's worktree that git would overwrite as it brings the base in. */
+async function ignoredByUpdate(
+  worktreePath: string,
+  operation: 'rebase' | 'merge',
+  mainBranch: string,
+  step: GitStep = {},
+): Promise<string[]> {
+  const move = { operation, from: 'HEAD', to: mainBranch, ...step };
+  const files = await ignoredInTheWay(worktreePath, move);
+  // Out of the way for the update; see `bringInBase`.
+  const rules = files.length > 0 ? await filesWithOnlyPreamble(worktreePath) : new Set();
+  return files.filter((file) => !rules.has(file));
+}
+
+/** Those for either way to bring it in. A rebase comes to all that a merge does, and more. */
+async function ignoredByUpdates(
+  worktreePath: string,
+  mainBranch: string,
+): Promise<IgnoredOverlap | undefined> {
+  const rebase = await ignoredByUpdate(worktreePath, 'rebase', mainBranch);
+  if (rebase.length === 0) return undefined;
+  return { rebase, merge: await ignoredByUpdate(worktreePath, 'merge', mainBranch) };
 }
 
 /**
@@ -310,10 +343,11 @@ export async function checkMergeStatus(
   projectRoot?: string,
 ): Promise<MergeStatus> {
   const remote = remoteBranchState(worktreePath);
-  const status = await checkBaseStatus(worktreePath, baseBranch);
-  const [target, divergence] = await Promise.all([
-    projectRoot ? mergeTargetChanges(projectRoot, worktreePath, status.base_branch) : undefined,
-    baseUpstreamDivergence(worktreePath, status.base_branch).catch((err: unknown) => {
+  const mainBranch = baseBranch ?? (await detectMainBranch(worktreePath));
+  const [status, target, divergence] = await Promise.all([
+    checkBaseStatus(worktreePath, mainBranch),
+    projectRoot ? mergeTargetChanges(projectRoot, worktreePath, mainBranch) : undefined,
+    baseUpstreamDivergence(worktreePath, mainBranch).catch((err: unknown) => {
       // The merge does not depend on it; a missing notice must not hide the rest.
       logDebug('git', `baseUpstreamDivergence failed for ${worktreePath}: ${err}`);
       return undefined;
@@ -338,11 +372,15 @@ async function mergeTargetChanges(
 ): Promise<MergeTargetChanges | undefined> {
   try {
     const mergeRoot = (await getBranchWorktreePath(projectRoot, mainBranch))?.path ?? projectRoot;
-    const { stdout: head } = await exec('git', ['rev-parse', 'HEAD'], { cwd: worktreePath });
-    const { files, overlap } = await uncommittedOverlap(mergeRoot, mainBranch, head.trim());
-    const target = { path: mergeRoot, files, overlap };
-    if (await operationInProgress(mergeRoot)) return { ...target, blocked: 'operation' };
-    if (!files.length) return undefined;
+    const { stdout } = await exec('git', ['rev-parse', 'HEAD'], { cwd: worktreePath });
+    const head = stdout.trim();
+    const { files, overlap } = await uncommittedOverlap(mergeRoot, mainBranch, head);
+    const changes = { path: mergeRoot, files, overlap };
+    if (await operationInProgress(mergeRoot)) return { ...changes, blocked: 'operation' };
+    const merge = { operation: 'merge' as const, from: mainBranch, to: head };
+    const ignored = await ignoredInTheWay(mergeRoot, merge);
+    const target = { ...changes, ...(ignored.length && { ignored }) };
+    if (!files.length) return ignored.length ? target : undefined;
     if (await hasUnresolvedConflicts(mergeRoot)) return { ...target, blocked: 'conflicts' };
     return sandboxedWorktreeOf(mergeRoot) ? { ...target, blocked: 'docker' } : target;
   } catch (err) {
@@ -378,8 +416,7 @@ async function isAlreadyLanded(worktreePath: string, mainBranch: string): Promis
   }
 }
 
-async function checkBaseStatus(worktreePath: string, baseBranch?: string): Promise<MergeStatus> {
-  const mainBranch = baseBranch ?? (await detectMainBranch(worktreePath));
+async function checkBaseStatus(worktreePath: string, mainBranch: string): Promise<MergeStatus> {
   if (await isAlreadyLanded(worktreePath, mainBranch)) {
     return {
       main_ahead_count: 0,
@@ -428,13 +465,20 @@ async function checkBaseStatus(worktreePath: string, baseBranch?: string): Promi
     logDebug('git', `merge-tree check failed in ${worktreePath}: ${merged.reason}`);
   }
 
-  const uncommitted = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch)
-    .then(async ({ overlap }) => {
-      // Out of the way for the update; see `bringInBase`.
-      const rules = await filesWithOnlyPreamble(worktreePath);
-      return overlap.filter((file) => !rules.has(file));
-    })
-    .catch(() => []);
+  const [uncommitted, ignored] = await Promise.all([
+    uncommittedOverlap(worktreePath, 'HEAD', mainBranch)
+      .then(async ({ overlap }) => {
+        // Out of the way for the update; see `bringInBase`.
+        const rules = await filesWithOnlyPreamble(worktreePath);
+        return overlap.filter((file) => !rules.has(file));
+      })
+      .catch(() => []),
+    ignoredByUpdates(worktreePath, mainBranch).catch((err: unknown) => {
+      // The update looks for them again.
+      logDebug('git', `ignoredByUpdates failed for ${worktreePath}: ${err}`);
+      return undefined;
+    }),
+  ]);
   return {
     main_ahead_count: mainAheadCount,
     conflicting_files: conflictingFiles,
@@ -442,6 +486,7 @@ async function checkBaseStatus(worktreePath: string, baseBranch?: string): Promi
     base_branch: mainBranch,
     overlapping_files: await overlappingFiles(worktreePath, mainBranch, conflictingFiles),
     ...(uncommitted.length && { uncommitted_overlap: uncommitted }),
+    ...(ignored && { ignored_overlap: ignored }),
   };
 }
 
@@ -515,7 +560,8 @@ async function requireBranch(worktree: string, branchName: string): Promise<void
  * for. The project's Kanban board (KANBAN.md) is edited in place by the app as
  * tasks move, so its unstaged edits do not block a merge: they are set aside
  * around it. Other changes do, unless the caller allows setting them aside too
- * and the merge leaves the files they touch alone.
+ * and the merge leaves the files they touch alone. So do ignored files that git
+ * would overwrite.
  */
 async function requireMergeable(
   root: string,
@@ -537,6 +583,8 @@ async function requireMergeable(
       `Uncommitted changes in ${root} touch files this merge changes: ` +
         `${fileList(local.overlap)}. Commit or stash them first.`,
     );
+  const merge = { operation: 'merge' as const, from: mainBranch, to: branchName, signal };
+  await requireNoneIgnored(root, 'merge', merge);
   if (local.files.length && sandboxedWorktreeOf(root))
     throw new Error(
       `Commit or discard the changes in ${root} first: Parallel Code doesn't stash ` +
@@ -544,7 +592,6 @@ async function requireMergeable(
     );
   if (sandboxedWorktreeOf(root)) return { ...local, hidden: [] };
   if (local.files.length) await requireStashable(root);
-  const merge = { operation: 'merge' as const, from: mainBranch, to: branchName, signal };
   return { ...local, hidden: await findHiddenEdits(root, merge, local.files) };
 }
 
@@ -769,7 +816,7 @@ async function settle(
  * whatever is checked out, which someone may have changed while a hook ran.
  */
 async function beginLanding(
-  { merge, projectRoot, approved }: Landing,
+  { merge, projectRoot, approved, step }: Landing,
   subject?: string,
 ): Promise<string> {
   // Read just before the merge, so that whatever the branch gains later counts as left out.
@@ -787,6 +834,10 @@ async function beginLanding(
     throw new Error(
       `Nothing was merged: ${root} is on ${await describeHead(root)}, not on ${base}.`,
     );
+  // Again, as a rebase can bring back a file that the task has taken out and put in again, and the
+  // base may have other rules for what git ignores than the branch that was checked out before.
+  const move = { operation: 'merge' as const, from: 'HEAD', to: taskHead, ...step };
+  await requireNoneIgnored(root, 'merge', move);
   return taskHead;
 }
 
@@ -876,6 +927,9 @@ async function landSquashed(landing: Landing, message: string | null): Promise<L
   try {
     const start = await taskStartAhead(root, base, branch);
     if (start) {
+      // The task may have taken out again what this brings.
+      const move = { operation: 'reset' as const, from: 'HEAD', to: start, ...step };
+      await requireNoneIgnored(root, 'merge', move);
       await noteProgress(merge, 'merge', root, start, { prepares: true });
       await mergeInto(root, start, 'ff-only', step);
     }
@@ -916,16 +970,18 @@ async function landCommits(landing: Landing): Promise<Landed> {
   // Without a worktree there is nowhere to rebase, so it merges as before,
   // and so does a task with merge commits: a rebase drops them, and with
   // them any fix or conflict resolution made inside one. So does a Docker
-  // task with uncommitted changes, which its rebase could not stash, and any
+  // task with uncommitted changes, which its rebase could not stash, any
   // other whose changes git cannot stash as they are, such as conflicts that
-  // are not resolved yet.
+  // are not resolved yet, and one with an ignored file in its worktree that
+  // the rebase would overwrite.
   let rebased =
     fs.existsSync(taskWorktree) &&
     !(await hasMergeCommits(taskWorktree, base)) &&
     !(await hasUnresolvedConflicts(taskWorktree)) &&
     !(sandboxedWorktreeOf(taskWorktree)
       ? await hasTrackedChanges(taskWorktree)
-      : (await whyNotStashable(taskWorktree)) !== undefined);
+      : (await whyNotStashable(taskWorktree)) !== undefined) &&
+    (await ignoredByUpdate(taskWorktree, 'rebase', base, step)).length === 0;
   if (rebased) {
     const before = notes.length;
     const failed = await bringInBase(merge, taskWorktree, 'rebase', step, notes);
@@ -963,11 +1019,14 @@ function failureOf(e: unknown, message: string): Error {
 
 /** `sources` names the base commits behind the conflicts; see `conflictSourcesNote`. */
 function mergeFailure(operation: string, conflicts: string[], e: unknown, sources = ''): Error {
+  const reason = gitErrorText(e);
+  // Nothing has failed: the app did not begin with it.
+  if (isAboutIgnoredFiles(reason)) return failureOf(e, reason);
   return failureOf(
     e,
     conflicts.length
       ? `${operation} stopped on conflicts in ${fileList(conflicts)}; nothing was merged.${sources}`
-      : `${operation} failed: ${gitErrorText(e)}`,
+      : `${operation} failed: ${reason}`,
   );
 }
 
@@ -1025,8 +1084,11 @@ export function pushTask(
 }
 
 interface RebaseOptions extends Confirmable {
-  /** A rebase would drop merge commits that the task holds: merge the base in instead of refusing. */
-  mergeIfMerged?: boolean;
+  /**
+   * Merges the base in instead of refusing where a rebase would drop merge commits that the task
+   * holds, or overwrite ignored files, some of which a merge may not come to.
+   */
+  mayMerge?: boolean;
 }
 
 /**
@@ -1039,7 +1101,7 @@ function syncWithBase(
   worktreePath: string,
   baseBranch: string | undefined,
   requested: 'rebase' | 'merge',
-  { mergeIfMerged, confirm }: RebaseOptions = {},
+  { mayMerge, confirm }: RebaseOptions = {},
 ): Promise<string | undefined> {
   const cancellable = { folder: worktreePath, message: UPDATE_CANCELLED };
   return gitOperation(worktreePath, cancellable, async (signal, hold) => {
@@ -1047,11 +1109,15 @@ function syncWithBase(
     const mainBranch = baseBranch ?? (await detectMainBranch(worktreePath));
     let operation = requested;
     if (operation === 'rebase' && (await hasMergeCommits(worktreePath, mainBranch))) {
-      if (!mergeIfMerged)
+      if (!mayMerge)
         throw new Error(
           `This branch has merge commits, which a rebase would drop along with any change made in them. Merge ${mainBranch} in instead.`,
         );
       operation = 'merge';
+    }
+    if (operation === 'rebase' && mayMerge) {
+      const ignored = await ignoredByUpdate(worktreePath, operation, mainBranch, { signal });
+      if (ignored.length > 0) operation = 'merge';
     }
     const { update, notes } = await beginUpdate(worktreePath, mainBranch, hold);
     const failed = await inOperation(update.id, () =>
@@ -1149,10 +1215,12 @@ async function bringBaseIn(
     throw new Error(
       `Commit or stash your changes to ${fileList(overlap)} first: ${mainBranch} changed them too.`,
     );
+  const move = { operation, from: 'HEAD', to: mainBranch, ...step };
+  // Within a merge, `landCommits` has looked for them.
+  if (merge.kind === 'update') await requireNoneIgnored(worktreePath, 'update', move);
   if (!sandboxed) {
     await requireStashable(worktreePath);
-    const bringIn = { operation, from: 'HEAD', to: mainBranch, ...step };
-    await skipFiles(merge, worktreePath, await findHiddenEdits(worktreePath, bringIn, files));
+    await skipFiles(merge, worktreePath, await findHiddenEdits(worktreePath, move, files));
   } else if (operation === 'rebase') requireCleanForRebase(porcelain, mainBranch);
   await noteProgress(merge, operation, worktreePath, mainBranch, {
     prepares: merge.kind === 'merge',
@@ -1204,6 +1272,8 @@ async function bringBaseIn(
     }
     notes.push(...lateNotes(stoppedLate(error)));
   }
+  const lost = await keepAlike(merge, worktreePath);
+  if (lost) notes.push(lost);
   await putBackLeft();
   invalidateDiffBaseCache();
   return null;
@@ -1278,7 +1348,8 @@ function requireCleanForRebase(porcelain: string, mainBranch: string): void {
  * upstream lacks; for a base whose local work already landed upstream in
  * another form. Refuses when the base moved since `expectedHead` was read.
  * Uses `reset --keep` in the base's checkout, so uncommitted changes and
- * untracked files survive or the reset stops. Resolves to the old commit.
+ * untracked files survive or the reset stops, and looks for ignored files
+ * first, which git would overwrite. Resolves to the old commit.
  */
 export async function resetBaseToUpstream(
   projectRoot: string,
@@ -1295,7 +1366,11 @@ export async function resetBaseToUpstream(
     if (head !== expectedHead)
       throw new Error(`${mainBranch} changed since it was checked. Review it again first.`);
     const checkout = await getBranchWorktreePath(projectRoot, mainBranch);
-    if (checkout) await hold(checkout.path);
+    if (checkout) {
+      await hold(checkout.path);
+      const move = { operation: 'reset' as const, from: 'HEAD', to: upstream, signal };
+      await requireNoneIgnored(checkout.path, 'reset', move);
+    }
     try {
       // `branch -f` itself refuses a branch another worktree is rebasing.
       if (checkout)

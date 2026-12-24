@@ -238,6 +238,8 @@ export function createMergeState(props: MergeStateProps) {
   const targetUncommitted = () => mergeStatus()?.target_uncommitted;
   /** The task's uncommitted files the base changed too: they block bringing it in. */
   const uncommittedOverlap = () => mergeStatus()?.uncommitted_overlap ?? [];
+  /** The ignored files in the worktree that this way to bring it in would overwrite, so they block it. */
+  const ignoredBy = (kind: BaseSync) => mergeStatus()?.ignored_overlap?.[kind] ?? [];
   const hasCommittedChangesToMerge = () => worktreeStatus()?.has_committed_changes ?? false;
   /**
    * The task's uncommitted files, once both reads are in; empty when they could not be listed.
@@ -325,6 +327,8 @@ export function createMergeState(props: MergeStateProps) {
       return `Resolve the conflicts in ${baseBranchName()} first.`;
     if (target?.overlap.length)
       return `Commit or stash the changes in ${baseBranchName()} that this merge touches.`;
+    if (target?.ignored?.length)
+      return `Move the ignored files in ${baseBranchName()} that this merge would overwrite.`;
     if (target && !canSetAside(target))
       return `Commit or discard the changes in ${baseBranchName()} first.`;
     if (squash() && !squashTitle().trim()) return EMPTY_TITLE_NOTE;
@@ -548,6 +552,7 @@ export function createMergeState(props: MergeStateProps) {
     nothingToMerge,
     targetUncommitted,
     uncommittedOverlap,
+    ignoredBy,
     uncommitted,
     nestedWork,
     hasCommittedChangesToMerge,

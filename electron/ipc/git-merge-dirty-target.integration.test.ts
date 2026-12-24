@@ -142,13 +142,15 @@ it.each([false, true])(
   'leaves a file alone that git refuses to merge over (squash: %s)',
   async (squash) => {
     const { root, worktree } = repo();
-    // The branch that is checked out ignores it, but the base does not.
     run(root, ['checkout', '-q', '-b', 'dev']);
-    fs.writeFileSync(path.join(root, '.gitignore'), '/feature.txt\n');
-    run(root, ['add', '.gitignore']);
-    run(root, ['commit', '-m', 'ignore it']);
-    // It is just as the task has committed it.
-    fs.writeFileSync(path.join(root, 'feature.txt'), 'work\n');
+    // It comes with the switch to the base, just as the task has committed it.
+    const lines = [
+      '#!/bin/sh',
+      '[ "$(git branch --show-current)" = dev ] || echo work > feature.txt',
+    ];
+    fs.writeFileSync(path.join(root, '.git/hooks/post-checkout'), `${lines.join('\n')}\n`, {
+      mode: 0o755,
+    });
     await expect(
       mergeTask(root, 'task/a', squash, 'Squash', false, 'main', worktree),
     ).rejects.toThrow(/would be overwritten by merge:\s+feature\.txt/);

@@ -137,7 +137,7 @@ export async function operationInProgress(cwd: string): Promise<boolean> {
 }
 
 /** Calls `run` with `files` in groups that fit a command line. */
-async function inGroups(
+export async function inGroups(
   files: readonly string[],
   run: (paths: readonly string[]) => Promise<void>,
 ): Promise<void> {
@@ -203,15 +203,15 @@ export async function filesUnlike(
 export async function treesInConflict(cwd: string): Promise<string[]> {
   const entries = await gitNames(cwd, ['ls-files', '--unmerged', '-z']);
   if (entries.length === 0) return [];
-  const treeOf = (stage: string) =>
-    withOwnIndex(async (env) => {
-      const own = entries.filter((entry) => entry.split('\t', 1)[0].endsWith(` ${stage}`));
-      const input = own.map((entry) => `${entry.replace(/ \d\t/, ' 0\t')}\0`).join('');
-      await runGit(['update-index', '-z', '--index-info'], { cwd, env, input });
-      const { stdout } = await exec('git', ['write-tree'], { cwd, env });
-      return stdout.trim();
-    });
-  return Promise.all(['2', '3'].map(treeOf));
+  const sideOf = (side: string) => {
+    const files = new Map<string, Version>();
+    for (const entry of entries) {
+      const [mode, id, stage] = entry.split('\t', 1)[0].split(' ');
+      if (stage === side) files.set(entry.slice(entry.indexOf('\t') + 1), { mode, id });
+    }
+    return treeOf(cwd, files);
+  };
+  return Promise.all(['2', '3'].map(sideOf));
 }
 
 /** Whether both are files with the same bytes, or links to the same. */
@@ -267,6 +267,64 @@ export async function filesWrittenFrom(
     for (const file of files)
       if (await areSame(path.join(cwd, file), path.join(copies, file))) written.push(file);
     return written;
+  });
+}
+
+/** A file as a commit or tree has it. */
+export interface Version {
+  mode: string;
+  id: string;
+}
+
+/** Notes `files` in the index of `env`, without a look at what the checkout has. */
+async function noteVersions(
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  files: Iterable<[string, Version]>,
+): Promise<void> {
+  const input = [...files].map(([file, { mode, id }]) => `${mode} ${id}\t${file}\0`).join('');
+  // With `core.ignoreStat`, git would take all that it notes there for unchanged.
+  const note = ['-c', 'core.ignoreStat=false', 'update-index', '-z', '--index-info'];
+  await runGit(note, { cwd, env, input });
+}
+
+/** A tree that has `files`, and no others. */
+export function treeOf(cwd: string, files: ReadonlyMap<string, Version>): Promise<string> {
+  return withOwnIndex(async (env) => {
+    await noteVersions(cwd, env, files);
+    return (await exec('git', ['write-tree'], { cwd, env })).stdout.trim();
+  });
+}
+
+/** Those of `files` that no filter changes on their way into git, as Git LFS does. */
+async function filesUnfiltered(cwd: string, files: readonly string[]): Promise<string[]> {
+  const input = files.map((file) => `${file}\0`).join('');
+  const args = ['check-attr', '-z', '--stdin', 'filter'];
+  const { stdout } = await runGit(args, { cwd, input, maxBuffer });
+  // Three entries each: the name, the attribute and its value.
+  const values = stdout.split('\0').filter((_, i) => i % 3 === 2);
+  return files.filter((_, i) => ['unspecified', 'unset'].includes(values[i]));
+}
+
+/**
+ * Those of `files` that the checkout has in the version given, but for line endings and whether
+ * one is executable. Git could not tell what a filter has taken out of a file, such as a password.
+ */
+export async function filesLike(
+  cwd: string,
+  files: ReadonlyMap<string, Version>,
+): Promise<string[]> {
+  if (files.size === 0) return [];
+  const unfiltered = new Set(await filesUnfiltered(cwd, [...files.keys()]));
+  return withOwnIndex(async (env) => {
+    await noteVersions(
+      cwd,
+      env,
+      [...files].filter(([file]) => unfiltered.has(file)),
+    );
+    const args = ['-c', 'core.fileMode=false', 'ls-files', '-z', '--modified'];
+    const unlike = new Set((await quietGit(cwd, args, env)).stdout.split('\0'));
+    return [...unfiltered].filter((file) => !unlike.has(file));
   });
 }
 
@@ -327,15 +385,15 @@ export function filesApplied(cwd: string, sha: string): Promise<Applied> {
 }
 
 /** Those of `files` that a commit or tree has. */
-async function filesOfTree(
+export async function filesOfTree(
   cwd: string,
   tree: string,
   files: readonly string[],
 ): Promise<Set<string>> {
   const found = new Set<string>();
   await inGroups(files, async (paths) => {
-    const args = ['ls-tree', '-r', '--name-only', '-z', tree, '--', ...paths];
-    for (const file of await gitNames(cwd, args)) found.add(file);
+    const list = ['--literal-pathspecs', 'ls-tree', '-r', '--name-only', '-z', tree];
+    for (const file of await gitNames(cwd, [...list, '--', ...paths])) found.add(file);
   });
   return found;
 }
@@ -502,6 +560,27 @@ export async function restoreFiles(
   const others = all.filter(({ file }) => !wanted.has(file));
   if (changed.some(({ file }) => isGarbled(file)) && others.every(({ state }) => !isStaged(state)))
     await quietGit(cwd, ['reset', '-q', '--merge', 'HEAD']);
+}
+
+/** Puts `files` back to HEAD in the index, whatever the checkout has there. */
+export const unstage = (cwd: string, files: readonly string[]): Promise<void> =>
+  gitOn(cwd, ['reset', '-q'], files);
+
+/** Writes those of `files` that are gone as they are in `tree`, without staging them. */
+export async function writeMissing(
+  cwd: string,
+  tree: string,
+  files: readonly string[],
+): Promise<void> {
+  const isGone = (file: string) => isFolder(path.join(cwd, file)) === undefined;
+  const missing = files.filter((file) => isGone(file) && !inPlaceOfFolder(cwd, file));
+  if (missing.length === 0) return;
+  const input = missing.map((file) => `${file}\0`).join('');
+  // Another git may have the checkout's index locked, such as the `git status` of an editor.
+  await withOwnIndex(async (env) => {
+    await quietGit(cwd, ['read-tree', tree], env);
+    await runGit([...NO_HOOKS, 'checkout-index', '-z', '--stdin'], { cwd, env, input });
+  });
 }
 
 /**

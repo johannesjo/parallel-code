@@ -188,9 +188,14 @@ export interface MergeStatus {
    *  Bringing the base in could not put them back cleanly. Absent when there
    *  are none and from older senders. */
   uncommitted_overlap?: string[];
+  /** Files in the task's worktree that Git does not track and bringing the
+   *  base in would overwrite, which it does without a word. Absent when there
+   *  are none and from older senders. */
+  ignored_overlap?: IgnoredOverlap;
   /** Uncommitted changes in the checkout the merge runs in, and those of them
    *  the merge changes too. A merge sets the first aside and refuses the
-   *  second. Absent when that checkout is clean or was not asked about. */
+   *  second. Absent when that checkout is clean, with no ignored file in the
+   *  merge's way, or was not asked about. */
   target_uncommitted?: MergeTargetChanges;
   /** The base has commits on neither its upstream nor this branch, and is
    *  behind its upstream. Absent otherwise and from older senders. */
@@ -229,10 +234,20 @@ export interface BaseUpstreamDivergence {
   differing_files: string[];
 }
 
+/** The ignored files that each way to bring the base in would overwrite. A folder of them ends with a slash. */
+export interface IgnoredOverlap {
+  rebase: string[];
+  /** None that a rebase would not, but maybe fewer: it also goes to what comes in between. */
+  merge: string[];
+}
+
 export interface MergeTargetChanges {
   path: string;
   files: string[];
   overlap: string[];
+  /** Files there that Git ignores and the merge would overwrite, so it refuses. A folder of them
+   *  ends with a slash. */
+  ignored?: string[];
   /**
    * Why a merge never stashes these changes, whichever files they are in: a Docker
    * agent can write the checkout, a merge, rebase, cherry-pick or revert is under way

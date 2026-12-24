@@ -331,6 +331,8 @@ describeOnPosix('undoing that fails', () => {
     git(repo.worktree, kind, '--abort');
     // Until a rebase has ended, git skips the edits that it would erase otherwise.
     expect(await recoverMerges(unfinishedMergesIn(repo.worktree))).toEqual([]);
+    // Git deletes the ignored file that it had taken over from the base, which has it.
+    if (kind === 'rebase') before.rest.worktree.alike[0] = undefined;
     expect(snapshot(repo)).toEqual(before);
   });
 });
@@ -733,6 +735,21 @@ describeOnPosix.concurrent('git that is stopped halfway through a file', () => {
     );
     expect(await merging).toEqual(new Error(MERGE_CANCELLED));
     expect(unfinishedMergesIn(repo.root)).toEqual([]);
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  // Git writes both files on its way to the base.
+  it.each<['root' | 'worktree', string]>([
+    ['root', 'plan.txt'],
+    ['worktree', 'README.md'],
+  ])('writes an ignored file again that the %s had like that', async (where, file) => {
+    const repo = createRepo(base, 'rebase');
+    const before = snapshot(repo);
+    hangingFilter(repo, file, repo[where]);
+    const merging = cancelWhileHanging(repo, merge(repo), () =>
+      write(repo[where], 'alike-base.txt', 'ba'),
+    );
+    expect(await merging).toEqual(new Error(MERGE_CANCELLED));
     expect(snapshot(repo)).toEqual(before);
   });
 

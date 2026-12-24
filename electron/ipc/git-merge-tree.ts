@@ -89,10 +89,23 @@ export async function mergeTrees(
 /** Limits a merge in memory: git runs the repository's merge drivers for it, and one may hang. */
 export interface MergeStep extends GitStep {
   timeoutMs?: number;
+  /** Leaves those drivers out, as no more counts than which files there are in the end. */
+  namesOnly?: boolean;
 }
 
 /** For merges that the user waits for, and that the app can do without. */
 export const BRIEFLY: MergeStep = { timeoutMs: 30_000 };
+
+/** Options that have git run a command that does nothing in place of each merge driver. */
+async function withoutDrivers(cwd: string): Promise<string[]> {
+  const args = ['config', '-z', '--name-only', '--get-regexp', '^merge\\..*\\.driver$'];
+  // It fails where there is none.
+  const { stdout } = await exec('git', args, { cwd }).catch(() => ({ stdout: '' }));
+  return stdout
+    .split('\0')
+    .filter(Boolean)
+    .flatMap((name) => ['-c', `${name}=exit 0`]);
+}
 
 /**
  * Merges two commits, given by id, in memory. Exit code 1 with a parsable
@@ -105,6 +118,7 @@ export async function mergeCommits(
   theirsId: string,
   {
     names = [oursId, theirsId],
+    namesOnly = false,
     ...step
   }: {
     /** Mark the conflicts in the tree, and have to name the same commits. */
@@ -114,7 +128,8 @@ export async function mergeCommits(
   for (const id of [oursId, theirsId]) {
     if (!OID.test(id)) return { kind: 'unknown', reason: `${id} is not a commit id` };
   }
-  const args = ['merge-tree', '--write-tree', '--name-only', '-z', ...names];
+  const drivers = namesOnly ? await withoutDrivers(cwd) : [];
+  const args = [...drivers, 'merge-tree', '--write-tree', '--name-only', '-z', ...names];
   try {
     const { stdout } = await runGit(args, {
       cwd,

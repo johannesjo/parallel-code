@@ -27,6 +27,16 @@ export interface GitProgress {
   missing?: string[];
 }
 
+/**
+ * Files in a checkout that git did not track but that were as in the commit `tree`, so that it took
+ * them over as they were when it went there. It may delete them on the way back.
+ */
+export interface AlikeFiles {
+  cwd: string;
+  tree: string;
+  files: string[];
+}
+
 /** Files in a checkout that git is to leave alone for as long as a merge takes; see hidden-edits.ts. */
 export interface SkippedFiles {
   cwd: string;
@@ -63,6 +73,7 @@ export interface UnfinishedMerge {
   /** The board's bytes in base64, and the text its edits were made to. */
   board?: { bytes: string; base: string };
   skipped?: SkippedFiles[];
+  alike?: AlikeFiles[];
   progress?: GitProgress;
   /** What the user has yet to hear of: the stashes with what someone did meanwhile. */
   saved?: string[];
@@ -115,9 +126,15 @@ function isProgress(value: unknown): value is GitProgress {
 const isSkippedFiles = (value: unknown): value is SkippedFiles =>
   isRecord(value) && hasStrings(value, ['cwd']) && isStringList(value.files);
 
+const isAlikeFiles = (value: unknown): value is AlikeFiles =>
+  isRecord(value) && hasStrings(value, ['cwd', 'tree']) && isStringList(value.files);
+
+const isListOf = (value: unknown, isOne: (item: unknown) => boolean): boolean =>
+  value === undefined || (Array.isArray(value) && value.every(isOne));
+
 function isUnfinishedMerge(value: unknown): value is UnfinishedMerge {
   if (!isRecord(value)) return false;
-  const { kind, returnTo, board, skipped, progress, saved } = value;
+  const { kind, returnTo, board, skipped, alike, progress, saved } = value;
   return (
     hasStrings(value, ['id', 'root', 'repo', 'branch', 'base', 'startedAt']) &&
     (kind === 'merge' || kind === 'update') &&
@@ -127,7 +144,8 @@ function isUnfinishedMerge(value: unknown): value is UnfinishedMerge {
     mayHave(value, 'number', ['switching']) &&
     mayHave(value, 'boolean', ['ended']) &&
     (board === undefined || (isRecord(board) && hasStrings(board, ['bytes', 'base']))) &&
-    (skipped === undefined || (Array.isArray(skipped) && skipped.every(isSkippedFiles))) &&
+    isListOf(skipped, isSkippedFiles) &&
+    isListOf(alike, isAlikeFiles) &&
     (progress === undefined || isProgress(progress))
   );
 }
@@ -180,7 +198,15 @@ export function newMerge(
 /** What a merge moves out of place, and where it is at. */
 type Notes = Pick<
   UnfinishedMerge,
-  'returnTo' | 'switching' | 'stash' | 'stashId' | 'board' | 'skipped' | 'progress' | 'saved'
+  | 'returnTo'
+  | 'switching'
+  | 'stash'
+  | 'stashId'
+  | 'board'
+  | 'skipped'
+  | 'alike'
+  | 'progress'
+  | 'saved'
 >;
 
 /**
@@ -188,13 +214,14 @@ type Notes = Pick<
  * changes are then not noted: what a crash would lose must not begin.
  */
 export function noteMerge(merge: UnfinishedMerge, changes: Notes): void {
-  const { returnTo, switching, stash, stashId, board, skipped, progress, saved } = merge;
+  const { returnTo, switching, stash, stashId, board, skipped, alike, progress, saved } = merge;
+  const before = { returnTo, switching, stash, stashId, board, skipped, alike, progress, saved };
   Object.assign(merge, changes);
   unfinished.set(merge.id, merge);
   try {
     writeJournal();
   } catch (err) {
-    Object.assign(merge, { returnTo, switching, stash, stashId, board, skipped, progress, saved });
+    Object.assign(merge, before);
     throw new Error(`Parallel Code could not save what a crash would lose: ${errMessage(err)}`);
   }
 }
@@ -225,6 +252,7 @@ export function settleMerge(merge: UnfinishedMerge, boardLeft = false): void {
   delete merge.switching;
   delete merge.stash;
   delete merge.stashId;
+  delete merge.alike;
   delete merge.progress;
   if (!boardLeft) delete merge.board;
   if (!quitting || !merge.saved?.length) delete merge.saved;

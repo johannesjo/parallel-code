@@ -15,6 +15,29 @@ it('names every file the merge touches: each needs a commit or a stash', () => {
   );
 });
 
+const IGNORED =
+  'This merge would overwrite files in /repo that Git ignores: docs/plan.md, out/. ' +
+  'Git has no copy of them. Move them elsewhere first.';
+
+it.each([
+  ['alone', { files: [], overlap: [] }, IGNORED],
+  ['before edits that the merge sets aside', { files: ['1.ts'], overlap: [] }, IGNORED],
+  [
+    'after edits that need a commit too',
+    { files: ['1.ts'], overlap: ['1.ts'] },
+    `Uncommitted changes in /repo touch files this merge changes: 1.ts. Commit or stash them first. ${IGNORED}`,
+  ],
+  [
+    'after conflicts',
+    { files: ['1.ts'], overlap: [], blocked: 'conflicts' as const },
+    `/repo has unresolved conflicts, with uncommitted changes in 1 file: 1.ts. Resolve them first. ${IGNORED}`,
+  ],
+])('names the ignored files that the merge would overwrite %s', (_where, changes, text) => {
+  const target = { path: '/repo', ignored: ['docs/plan.md', 'out/'], ...changes };
+  expect(canSetAside(target)).toBe(false);
+  expect(describeTargetChanges(target)).toBe(text);
+});
+
 it('never offers to set aside changes a Docker agent could have written', () => {
   const target = { path: '/repo', files: ['1.ts'], overlap: [], blocked: 'docker' as const };
   expect(canSetAside(target)).toBe(false);

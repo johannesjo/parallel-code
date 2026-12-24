@@ -53,6 +53,12 @@ export type Shape =
   /** The task started from an origin/main that main does not have yet. */
   | 'behind';
 
+/**
+ * Files that the base and the task have in git. The others have them too, with the same contents,
+ * but ignored: git takes them over as it goes there, and deletes them as it goes back.
+ */
+const ALIKE = { base: 'alike-base.txt', task: 'alike-task.txt' };
+
 /** Long enough for git to see that a file is the same one after a rename and a change. */
 const lines = (changed = 0) =>
   Array.from({ length: 30 }, (_, i) => `line ${i}${i === changed ? ' changed' : ''}\n`).join('');
@@ -70,7 +76,7 @@ export function createRepo(base: string, shape: Shape = 'fast-forward'): TestRep
   git(root, 'config', 'core.autocrlf', 'false');
   // Adds a line to what the app reads.
   git(root, 'config', 'status.showStash', 'true');
-  fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), '/.worktrees/\n');
+  fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), '/.worktrees/\n/alike-*.txt\n');
   write(root, 'KANBAN.md', BOARD);
   write(root, 'README.md', 'hello\n');
   write(root, 'notes.txt', 'notes\n');
@@ -111,12 +117,16 @@ export function createRepo(base: string, shape: Shape = 'fast-forward'): TestRep
     git(worktree, 'mv', 'moved.txt', 'new-moved.txt');
   }
   if (shape === 'folder conflict') git(worktree, 'mv', 'docs', 'pages');
-  git(worktree, 'add', '.');
+  for (const dir of [root, worktree]) write(dir, ALIKE.task, 'task\n');
+  git(worktree, 'add', '-f', '.');
   git(worktree, 'commit', '-qm', 'work');
+  const movedOn = shape !== 'fast-forward' && shape !== 'behind';
   if (shape === 'behind') {
     git(root, 'reset', '-q', '--hard', 'HEAD~1');
-  } else if (shape !== 'fast-forward') {
+  } else if (movedOn) {
     write(root, 'base.txt', 'moved on\n');
+    for (const dir of [root, worktree]) write(dir, ALIKE.base, 'base\n');
+    git(root, 'add', '-f', ALIKE.base);
     if (shape === 'conflict') {
       write(root, 'README.md', 'hello from the base\n');
       for (const file of ['both.txt', 'moved.txt']) write(root, file, lines(25));
@@ -140,6 +150,7 @@ export function createRepo(base: string, shape: Shape = 'fast-forward'): TestRep
   write(worktree, 'draft.txt', 'untracked in the task\n');
 
   git(root, 'checkout', '-q', '-b', 'dev');
+  if (movedOn) git(root, 'rm', '-q', '--cached', ALIKE.base);
   write(root, 'plan.txt', 'plan on dev\n');
   write(root, 'dev.txt', 'dev\n');
   git(root, 'add', '.');
@@ -205,6 +216,7 @@ interface Checkout {
   files: Record<string, string | undefined>;
   /** The same for those that git was told to leave alone, by its letter for how. */
   hidden: Record<string, string | undefined>;
+  alike: (string | undefined)[];
   unfinished: string[];
 }
 
@@ -221,6 +233,7 @@ function checkout(dir: string): Checkout {
     staged: git(dir, 'diff', '--cached'),
     files: Object.fromEntries(edited.map((file) => [file, read(path.join(dir, file))])),
     hidden: Object.fromEntries(hidden.map((line) => [line, read(path.join(dir, line.slice(2)))])),
+    alike: Object.values(ALIKE).map((file) => read(path.join(dir, file))),
     unfinished: UNFINISHED.filter((name) => fs.existsSync(path.join(gitDir, name))),
   };
 }

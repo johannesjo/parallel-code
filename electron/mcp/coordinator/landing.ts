@@ -7,6 +7,7 @@ import { getMainBranch, mergeTask as gitMergeTask, rebaseTask } from '../../ipc/
 import type { LandedMerge } from '../../ipc/git-merge.js';
 import { buildVerifyEnv, verificationRunner } from '../../ipc/verify.js';
 import { getAgentContainerName } from '../../ipc/pty.js';
+import { isAboutIgnoredFiles } from '../../shared/file-list.js';
 import { isAboutNestedWork } from '../../shared/uncommitted-work.js';
 import { pendingVerificationRun } from '../../shared/verification-run.js';
 import type { VerificationRun } from '../../ipc/shared-types.js';
@@ -132,6 +133,15 @@ class MergedByUserError extends Error {
 const AFTER_USER_MERGE =
   'If you have done more since, commit that and call land_self again. Otherwise call ' +
   'signal_done, so that your parent knows that you are finished.';
+
+/** For the agent that merges: ignored files in its way can be the user's, in any checkout. */
+export function withIgnoredFilesAdvice(err: unknown): unknown {
+  if (!(err instanceof Error) || !isAboutIgnoredFiles(err.message)) return err;
+  return new Error(
+    `${err.message} If you did not make them, leave them as they are and end your turn: the user ` +
+      'decides about them.',
+  );
+}
 
 function isPassedVerification(verification: SubtaskVerification | undefined): boolean {
   return Boolean(
@@ -275,7 +285,7 @@ export class CoordinatorLanding {
       // A task that merged its base before keeps those merge commits: the base is
       // merged in again rather than rebased onto, which would drop them.
       await this.escalateOnError(task, () =>
-        rebaseTask(worktreePath, baseBranch, { mergeIfMerged: true, confirm: assertAllowed }),
+        rebaseTask(worktreePath, baseBranch, { mayMerge: true, confirm: assertAllowed }),
       );
       await this.runLandingVerification(task, worktreePath, command, container);
       const settled = await this.escalateOnError(task, () =>
@@ -584,7 +594,9 @@ export class CoordinatorLanding {
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       const state =
-        reason.toLowerCase().includes('conflict') || reason.includes('Merge failed')
+        reason.toLowerCase().includes('conflict') ||
+        reason.includes('Merge failed') ||
+        isAboutIgnoredFiles(reason)
           ? 'landing_escalated'
           : 'landing_failed';
       await this.escalateLanding(task, state, reason);

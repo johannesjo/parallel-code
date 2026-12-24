@@ -217,7 +217,7 @@ export function FinishRequestCard(props: { task: Task }) {
                 {(changes) => (
                   <button
                     type="button"
-                    title={`Open ${changes().path}, which has the uncommitted changes`}
+                    title={`Open ${changes().path}, where this merge lands`}
                     onClick={() => openProjectFolder(changes().path)}
                   >
                     Open folder
