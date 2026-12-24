@@ -73,6 +73,103 @@ describe('ConsultService', () => {
     });
   });
 
+  describe('when the CLI could not start', () => {
+    async function reasonFor(stderr: string): Promise<string | undefined> {
+      const { service, runs } = setup();
+      const { consultId } = await service.start(caller, ask());
+      const { send } = take(runs, consultId);
+      send({ type: 'error', text: stderr });
+      send({ type: 'done', exitCode: 1 });
+      return service.result('t1', consultId).error;
+    }
+
+    const warning =
+      'WARNING: proceeding, even though we could not create PATH aliases: no such path';
+
+    // As Codex 0.167.0 and 0.180.0 print them.
+    it.each([
+      {
+        problem: 'a config value of the wrong type',
+        stderr: [
+          'Error loading config.toml: invalid type: integer `5`, expected a string',
+          'in `model`',
+          '',
+        ],
+        reason:
+          'Error loading config.toml: invalid type: integer `5`, expected a string in `model`',
+      },
+      {
+        problem: 'a config syntax error',
+        stderr: [
+          'Error loading config.toml:',
+          '/home/me/.codex/config.toml:1:9: extra `=`, expected nothing',
+          '  |',
+          '1 | model = = "x"',
+          '  |         ^',
+        ],
+        reason:
+          'Error loading config.toml: /home/me/.codex/config.toml:1:9: extra `=`, expected nothing',
+      },
+      {
+        problem: 'a config line with a token',
+        stderr: [
+          'Error loading config.toml:',
+          '/home/me/.codex/config.toml:12:45: unclosed inline table, expected `}`',
+          '   |',
+          '12 | env = { TRACKER_TOKEN = "made-up-token }',
+          '   |                                         ^',
+        ],
+        reason:
+          'Error loading config.toml: /home/me/.codex/config.toml:12:45: unclosed inline table, expected `}`',
+      },
+      {
+        problem: 'an unknown flag',
+        stderr: [
+          "error: unexpected argument '--no-such-flag' found",
+          '',
+          "  tip: to pass '--no-such-flag' as a value, use '-- --no-such-flag'",
+          '',
+          'Usage: codex exec [OPTIONS] [PROMPT]',
+          '       codex exec [OPTIONS] <COMMAND> [ARGS]',
+          '',
+          "For more information, try '--help'.",
+        ],
+        reason:
+          "error: unexpected argument '--no-such-flag' found tip: to pass '--no-such-flag' as a value, use '-- --no-such-flag' Usage: codex exec [OPTIONS] [PROMPT] codex exec [OPTIONS] <COMMAND> [ARGS] For more information, try '--help'.",
+      },
+    ])('names the problem: $problem', async ({ stderr, reason }) => {
+      expect(await reasonFor([warning, ...stderr, ''].join('\n'))).toBe(reason);
+    });
+
+    it('shows only the last line when no line starts with "error"', async () => {
+      const reason = 'Not inside a trusted directory and --skip-git-repo-check was not specified.';
+      expect(await reasonFor(`${warning}\n${reason}\n`)).toBe(reason);
+    });
+
+    it('starts at the last error, as Codex can get over an earlier one', async () => {
+      expect(await reasonFor('Error checking for updates\nError: not logged in\n')).toBe(
+        'Error: not logged in',
+      );
+    });
+
+    it('cuts a stack trace off, not the error above it', async () => {
+      const error =
+        'Error: Missing optional dependency @openai/codex-linux-x64. Reinstall Codex: npm install -g @openai/codex@latest';
+      const frame = '    at file:///usr/lib/node_modules/@openai/codex/bin/codex.js:113:20\n';
+      const reason = await reasonFor(`${error}\n${frame.repeat(6)}\nNode.js v22.24.0\n`);
+      expect(reason?.startsWith(`${error} at file:///`)).toBe(true);
+      expect(reason).toHaveLength(300);
+    });
+
+    it('finds the error when the environment forces colours', async () => {
+      expect(
+        await reasonFor(
+          '\x1b[0m\x1b[31m\x1b[31mError: Invalid MCP configuration:\x1b[39m\n\x1b[31mMCP config is not a valid JSON\x1b[39m\x1b[0m\n',
+        ),
+      ).toBe('Error: Invalid MCP configuration: MCP config is not a valid JSON');
+    });
+  });
+
   it('fails with the reason Claude printed as output when stderr is empty', async () => {
     const { service, runs } = setup();
     const { consultId } = await service.start(caller, { ...ask(), agent: 'claude' });
