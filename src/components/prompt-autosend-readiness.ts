@@ -3,6 +3,7 @@ import {
   AGENT_READY_TAIL_CHARS,
   cursorRowsToLines,
   showsSelectionMenu,
+  showsSetupScreen,
   stripAnsi,
 } from '../../electron/mcp/prompt-detect';
 
@@ -23,8 +24,8 @@ export function isStartupBlockingAutoSend(tail: string): boolean {
 }
 
 /**
- * True while the terminal shows a numbered selection menu, such as Codex's
- * "Update available" screen (#336) or a login or permission picker. The
+ * True while the terminal shows a selection menu, such as Codex's "Update
+ * available" screen (#336), a permission picker or an agent's sign-in. The
  * auto-send writes Enter, which would pick the highlighted option. Kept apart
  * from `isStartupBlockingAutoSend`, which also gates handing a coordinated
  * task's question to the user: a menu is exactly such a question.
@@ -33,7 +34,12 @@ export function isMenuBlockingAutoSend(tail: string): boolean {
   // Raw tails carry several escape bytes per visible character; take enough
   // to cover the visible window the readiness check reads.
   const raw = tail.slice(-AGENT_READY_TAIL_CHARS * 4);
-  return showsSelectionMenu(stripAnsi(cursorRowsToLines(raw)).slice(-AGENT_READY_TAIL_CHARS));
+  if (showsSelectionMenu(stripAnsi(cursorRowsToLines(raw)).slice(-AGENT_READY_TAIL_CHARS))) {
+    return true;
+  }
+  // Claude's theme menu has a preview as wide as the pane between the highlighted
+  // option and the key hint, so look for these in the whole tail.
+  return showsSetupScreen(stripAnsi(cursorRowsToLines(tail)));
 }
 
 /** Everything on screen that must hold an automatic prompt send. */

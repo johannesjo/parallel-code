@@ -316,6 +316,13 @@ describe('looksLikeQuestion', () => {
     expect(looksLikeQuestion(tail)).toBe(true);
   });
 
+  it("takes Claude's theme menu for a question until its input box shows", () => {
+    const menu =
+      '\x1b[2G❯\x1b[4G✔\x1b[6GAuto\r\n\x1b[6GDark\x1b[11Gmode\r\n\x1b[2Genter\x1b[8Gto\x1b[11Gcontinue\r\n';
+    expect(looksLikeQuestion(menu)).toBe(true);
+    expect(looksLikeQuestion(`${menu}❯ \r\n`)).toBe(false);
+  });
+
   it('does not take prose about a trusted repository for a question', () => {
     expect(looksLikeQuestion('● The key is only read from a trusted GitHub repository.')).toBe(
       false,

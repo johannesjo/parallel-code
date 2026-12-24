@@ -85,8 +85,13 @@ const AGENT_STARTUP_OR_DIALOG_PATTERNS: RegExp[] = [
 
 /** A selection cursor on a numbered option, e.g. `❯ 1. Yes` or `› 2. Skip`. */
 export const SELECTION_CURSOR_LINE = /^\s*[❯›]\s*\d+\./m;
-/** The input box back below a menu, even holding typed text: it was answered. */
-export const PROMPT_AFTER_MENU = /^\s*[❯›]\s*\d+\.[^]*^\s*[❯›](?!\s*\d+\.)/m;
+/**
+ * The input box back below a menu, even holding typed text: it was answered.
+ * Claude moves the cursor between `❯` and an option's label, so when the user
+ * walks through a menu it re-emits rows like `❯Dark mode`, without the space
+ * that follows the marker in the input box.
+ */
+export const PROMPT_AFTER_MENU = /^\s*[❯›]\s*\d+\.[^]*^\s*[❯›](?:\s|$)(?!\s*\d+\.)/m;
 
 /**
  * True when line-structured, ANSI-stripped output shows a numbered selection
@@ -100,6 +105,42 @@ export const PROMPT_AFTER_MENU = /^\s*[❯›]\s*\d+\.[^]*^\s*[❯›](?!\s*\d+\
  */
 export function showsSelectionMenu(visible: string): boolean {
   return SELECTION_CURSOR_LINE.test(visible) && !PROMPT_AFTER_MENU.test(visible);
+}
+
+/** An input box: its marker is followed by a space or nothing, never a number. */
+const INPUT_BOX_LINE = /^\s*[❯›](?:\s|$)(?!\s*\d+\.)/m;
+/**
+ * The highlighted option of a menu that names its Enter key: Claude's unnumbered
+ * `❯No,exit` (its spaces are cursor moves) or Codex's sign-in `> 1. Sign in…`.
+ */
+const HINTED_MENU_CURSOR_LINE = /^\s*(?:[❯›>]\s*\d+\.|[❯›](?=[^\s\d]))/m;
+const MENU_ENTER_HINT = /(?:\b|press)enter\s*to\s*(?:continue|confirm|select)\b/gi;
+/**
+ * First-start screens without such a hint: Claude's theme menu before 2.1.350,
+ * its login menus, and both agents waiting for the browser. Codex redraws only
+ * changed cells, which can leave a gap in the first word ("Fini h signing in").
+ */
+const FIRST_START_LINE =
+  /^\s*(?:Choose\s*the\s*text\s*style|Select\s*login\s*method:|How\s*do\s*you\s*want\s*to\s*sign\s*in\?|Paste\s*code\s*here\s*if\s*prompted|Fini.?h\s*signing\s*in\s*via\s*your\s*browser)/gim;
+
+function endOfLastMatch(text: string, re: RegExp): number {
+  let end = -1;
+  for (const match of text.matchAll(re)) end = match.index + match[0].length;
+  return end;
+}
+
+/**
+ * True while an agent's setup or confirmation screen waits for the user: a menu
+ * that says what Enter does, or a sign-in step. Works on the shape of a menu, so
+ * a reworded question still counts. Takes the same input as `showsSelectionMenu`.
+ */
+export function showsSetupScreen(visible: string): boolean {
+  const hintEnd = endOfLastMatch(visible, MENU_ENTER_HINT);
+  const menuEnd = HINTED_MENU_CURSOR_LINE.test(visible.slice(0, Math.max(hintEnd, 0)))
+    ? hintEnd
+    : -1;
+  const end = Math.max(menuEnd, endOfLastMatch(visible, FIRST_START_LINE));
+  return end >= 0 && !INPUT_BOX_LINE.test(visible.slice(end));
 }
 
 const AGENT_TRUST_DIALOG_PATTERNS: RegExp[] = [

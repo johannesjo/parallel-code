@@ -14,6 +14,7 @@ import {
   getAgentPromptReadiness,
   PROMPT_PATTERNS,
   showsSelectionMenu,
+  showsSetupScreen,
 } from './prompt-detect.js';
 import {
   NOT_READY_AGENT_FRAME_FIXTURES,
@@ -418,5 +419,68 @@ describe('showsSelectionMenu', () => {
 
   it('needs line breaks: a cursor mid-line is not a menu row', () => {
     expect(showsSelectionMenu('logo › 1. Update now')).toBe(false);
+  });
+
+  it('still sees the menu when the cursor moved to another option', () => {
+    // Claude re-emits only the label it moved to, without the option's number.
+    const visible = ['❯1.Subscription', '2.Console', ' Subscription', '❯Console'].join('\n');
+    expect(showsSelectionMenu(visible)).toBe(true);
+  });
+});
+
+describe('showsSetupScreen', () => {
+  // Rows of Claude Code 2.1.358 and Codex 0.179, as they look after ANSI stripping.
+  const claudeTheme = [
+    'Choosethetextstylethatlooksbestwithyourterminal',
+    '❯✔Auto(matchterminal)',
+    'Darkmode',
+    '↑/↓tonavigate·entertocontinue·ctrl+ttodisablehighlighting',
+  ];
+  const claudeTrust = [
+    'Trustthisrepository?',
+    '❯No,exit',
+    'Yes,Itrustthisrepository',
+    'entertoconfirm·esctocancel',
+  ];
+  const codexSignIn = [
+    '  Choose how you want to use Codex.',
+    '> 1. Sign in with ChatGPT',
+    '  2. Sign in with Device Code',
+    '  Press enter to continue',
+  ];
+
+  it.each([
+    ["Claude's theme menu", claudeTheme],
+    ["Claude's theme menu before it named the Enter key", claudeTheme.slice(0, 3)],
+    ["Claude's trust question", claudeTrust],
+    ['a menu with a wording nobody has seen yet', ['Newquestion', ...claudeTrust.slice(1)]],
+    ["Claude's login menu", ['Selectloginmethod:', '❯1.Claudeaccount', '2.Consoleaccount']],
+    ['Claude waiting for the browser', ['Paste code here if prompted >']],
+    ["Codex's sign-in menu", codexSignIn],
+    ['Codex waiting for the browser', ['Fini h signing in via your browser']],
+  ])('sees %s', (_name, rows) => {
+    expect(showsSetupScreen(rows.join('\n'))).toBe(true);
+  });
+
+  it('still sees the menu when the cursor moved to another option', () => {
+    expect(showsSetupScreen([...claudeTheme, ' Auto(matchterminal)', '❯Darkmode'].join('\n'))).toBe(
+      true,
+    );
+    expect(showsSetupScreen([...codexSignIn, '> 2. Sign in with Device Code'].join('\n'))).toBe(
+      true,
+    );
+  });
+
+  it.each(['❯', '❯ Try "fix lint errors"', '❯ typed text', '› Ask Codex to do anything'])(
+    'treats the menu as answered once the input box shows: %s',
+    (inputBox) => {
+      expect(showsSetupScreen([...claudeTheme, inputBox].join('\n'))).toBe(false);
+      expect(showsSetupScreen([...codexSignIn, inputBox].join('\n'))).toBe(false);
+    },
+  );
+
+  it('ignores the same words in ordinary output', () => {
+    expect(showsSetupScreen('❯ fix it\nThe dialog says: press Enter to continue.')).toBe(false);
+    expect(showsSetupScreen('The page asks you to select login method: email')).toBe(false);
   });
 });
