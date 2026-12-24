@@ -63,8 +63,6 @@ export function startUnderstandingRequest(options: {
   readsCode?: boolean;
   onElapsed: (seconds: number) => void;
   onReceiving: () => void;
-  /** Provider stderr arrives before `done`, so it can be shown while waiting. */
-  onProviderError: (message: string) => void;
 }): UnderstandingRequestHandle {
   const requestId = crypto.randomUUID();
   const mode = options.readsCode ? READS_CODE : PLAIN;
@@ -143,7 +141,6 @@ export function startUnderstandingRequest(options: {
     }
     if (message.type === 'error') {
       providerError = (providerError + (message.text ?? '')).slice(0, PROVIDER_ERROR_CHARS);
-      options.onProviderError(providerError);
       return;
     }
     if (message.exitCode !== 0)

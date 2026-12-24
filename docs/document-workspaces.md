@@ -369,7 +369,8 @@ the document.
 - **Headless agents.** Each candidate runs the official CLI in print mode inside its own
   worktree under `.worktrees/parallel-doc/`: `claude -p --output-format stream-json`
   with tools limited to Read/Edit/Write/Glob/Grep, `codex exec --json --sandbox
-workspace-write` (the sandbox blocks writes outside the worktree). Process exit means the
+workspace-write` (the sandbox blocks writes outside the worktree, and approval requests are
+  off, so no reviewer set in the user's Codex config can allow one). Process exit means the
   proposal is ready. Cancelling kills the CLI's whole process group. OpenCode and Copilot
   expose an unrestricted shell in print mode and are not offered until they can be
   restricted. A model or reasoning level chosen in the composer goes to the CLI as

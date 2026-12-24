@@ -483,6 +483,7 @@ export async function askAnnotation(
   proc.stdout?.setEncoding('utf8');
   proc.stderr?.setEncoding('utf8');
   let stderrTail = '';
+  let timedOut = false;
   proc.stdout?.on('data', (chunk: string) => void parser.feed(chunk));
   proc.stderr?.on('data', (chunk: string) => {
     stderrTail = (stderrTail + chunk).slice(-4_000);
@@ -491,7 +492,7 @@ export async function askAnnotation(
   const entry: ActiveAsk = {
     proc,
     timer: setTimeout(() => {
-      stderrTail = 'Timed out.';
+      timedOut = true;
       killAsk(entry);
     }, ANSWER_TIMEOUT_MS),
   };
@@ -513,11 +514,13 @@ export async function askAnnotation(
     const wasActive = activeAsks.get(annotationId) === entry;
     if (wasActive) activeAsks.delete(annotationId);
     const outcome = parser.finish();
+    // After a clean exit, stderr holds only notices. A CLI that was stopped may exit clean too.
+    const reason = timedOut ? 'Timed out.' : exitCode !== 0 && stderrTail.trim();
     const failure =
       spawnError?.message ??
       outcome.error ??
       (!outcome.resultText.trim()
-        ? stderrTail.trim() || `The agent exited with code ${exitCode ?? 'unknown'} and no answer.`
+        ? reason || `The agent exited with code ${exitCode ?? 'unknown'} and no answer.`
         : undefined);
     const updated = await updateAnnotation(projectRoot, annotationId, (a) => {
       if (!wasActive) return; // cancelled or superseded: leave whatever the newer ask wrote

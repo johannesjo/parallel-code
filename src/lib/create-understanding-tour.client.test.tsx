@@ -231,7 +231,6 @@ describe('createUnderstandingTour', () => {
     void tour.generate(PLAN_INPUT);
     await flush();
     channels[0].onmessage?.({ type: 'error', text: 'Provider unavailable' });
-    expect(tour.error()).toBe('Provider unavailable');
     channels[0].onmessage?.({ type: 'done', exitCode: 1 });
     await flush();
     expect(tour.error()).toBe('Provider unavailable');
@@ -373,12 +372,12 @@ describe('createUnderstandingTour', () => {
     expect(tour.currentNode()?.card.title).toBe('Two');
   });
 
-  it('clears provider stderr once the branch parses', async () => {
+  it('shows a provider error only when the question failed', async () => {
     const tour = await generatedPlanTour();
     void tour.ask('Why buffer first?');
     await flush();
     channels[1].onmessage?.({ type: 'error', text: 'provider warning on stderr' });
-    expect(tour.error()).toBe('provider warning on stderr');
+    expect(tour.error()).toBe('');
     stream(1, BRANCH_JSON);
     await flush();
     expect(answersUnder(tour, 0)).toHaveLength(2);

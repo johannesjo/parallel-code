@@ -58,10 +58,9 @@ export function createTourQuestions() {
       prompt,
       cwd: input.cwd,
       request: 'follow-up',
-      // The spinner in the ask bar carries the wait; stderr arrives again with the failure.
+      // The spinner in the ask bar carries the wait.
       onElapsed: () => {},
       onReceiving: () => {},
-      onProviderError: () => {},
     });
     request = handle;
     const outcome = await handle.result;

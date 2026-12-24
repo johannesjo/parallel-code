@@ -149,9 +149,9 @@ These were ruled out from the docs, the help and the source, without trying them
 
 ## When to look again
 
-Look again when a release adds options to `codex` or `codex resume`, or announces the end of `-c`.
-Without the flag, a terminal that gets one of these settings would not start. Nor would a question to
-Codex, as its MCP servers could not be turned off.
+Look again when a release adds options to `codex`, `codex resume` or `codex exec`, or announces the
+end of `-c`. Without the flag, no `codex exec` run would start, nor a terminal that gets one of these
+settings.
 
 1. Compare `codex --help`, `codex resume --help`, `codex exec --help` and `codex app-server --help`
    with the version named above, and read the
