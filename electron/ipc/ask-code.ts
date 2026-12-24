@@ -9,7 +9,7 @@ import { loadEnvFile } from './env-file.js';
 import { utf8Text } from './utf8-text.js';
 import { projectAgentEnv } from './project-env.js';
 import { neutralFolder, neutralFolderEnv, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
-import { codexExecEffort, codexExecHasFlags } from './codex-cli-flags.js';
+import { codexExecEffort, codexExecHasFlags, codexWithoutMcpServers } from './codex-cli-flags.js';
 import { defaultCodexEffort, defaultCodexModel, listCodexModels } from './codex-models.js';
 import {
   ASK_CODE_CLAUDE_EFFORT,
@@ -369,11 +369,11 @@ function asText(value: unknown): string {
  * diff clear of the OS argument-size limit.
  *
  * An answer must come from the context the app supplied (a review may also
- * read the worktree), as the Claude CLI's tool flags ensure, so web search is
- * switched off. shortcut: Codex has no flag for its own shell tool, so the
- * read-only sandbox is the ceiling here — drop the tool itself once the CLI
- * supports it. Nor has it one for the MCP servers in the user's config, which
- * therefore start (see `CODEX_NO_TOOLS_CONFIG`).
+ * read the worktree), as the Claude CLI's tool flags ensure, so web search and
+ * the user's MCP servers are switched off; the sandbox below would not hold
+ * those servers' tools. shortcut: Codex has no flag for its own shell tool, so
+ * the read-only sandbox is the ceiling here — drop the tool itself once the CLI
+ * supports it.
  *
  * That sandbox lets the shell read any file on this computer, and Codex loads
  * instructions and runs git where it starts. So in a folder a Docker agent
@@ -400,7 +400,7 @@ function askAboutCodeCodex(
   let proc: ChildProcess | undefined;
   let stopped = false;
   // The slot is held from here on, so a run stopped while Codex is asked for its flags
-  // never starts.
+  // and MCP servers never starts.
   const session = AskCodeSession.start<StoppableRun>(
     registry,
     args.requestId,
@@ -414,9 +414,10 @@ function askAboutCodeCodex(
     (request) => request.kill('SIGTERM'),
     askCodeTimeoutMs(args.purpose),
   );
-  codexExecHasFlags('codex', cwd)
-    .then((hasFlags) => {
-      if (!stopped) proc = startCodexExec(args, { cwd, env, hasFlags }, session, send);
+  Promise.all([codexExecHasFlags('codex', cwd), codexWithoutMcpServers('codex', cwd, env)])
+    .then(([hasFlags, noMcpServers]) => {
+      const launch = { cwd, env, hasFlags, noMcpServers };
+      if (!stopped) proc = startCodexExec(args, launch, session, send);
       else if (session.complete()) send({ type: 'done', exitCode: null });
     })
     .catch((err: unknown) => {
@@ -428,23 +429,21 @@ function askAboutCodeCodex(
 }
 
 /**
- * Web search and MCP servers off, for a Codex without flags for its settings. Each version
- * heeds some of these keys and ignores the rest: `mcp_servers={}` works in 0.66 but no
- * longer in 0.73, `tools.web_search` in 0.80, and `web_search` from 0.100 on.
+ * Web search off, for a Codex without a flag for it. Each version heeds one of these keys
+ * and ignores the other: `tools.web_search` in 0.80, and `web_search` from 0.100 on.
  */
-const CODEX_NO_TOOLS_CONFIG = [
-  '-c',
-  'mcp_servers={}',
-  '-c',
-  'tools.web_search=false',
-  '-c',
-  'web_search="disabled"',
-];
+const CODEX_NO_WEB_SEARCH_CONFIG = ['-c', 'tools.web_search=false', '-c', 'web_search="disabled"'];
 
 /** Starts the CLI for a run that already holds its slot, and passes its answer on. */
 function startCodexExec(
   args: AskCodeRequest,
-  launch: { cwd: string; env: Record<string, string>; hasFlags: boolean },
+  launch: {
+    cwd: string;
+    env: Record<string, string>;
+    hasFlags: boolean;
+    /** What `codexWithoutMcpServers` returned for this folder and environment. */
+    noMcpServers: string[];
+  },
   session: AskCodeSession<StoppableRun>,
   send: (msg: unknown) => void,
 ): ChildProcess {
@@ -465,7 +464,8 @@ function startCodexExec(
         '--sandbox',
         'read-only',
         '--skip-git-repo-check',
-        ...(launch.hasFlags ? ['--web-search', 'disabled'] : CODEX_NO_TOOLS_CONFIG),
+        ...(launch.hasFlags ? ['--web-search', 'disabled'] : CODEX_NO_WEB_SEARCH_CONFIG),
+        ...launch.noMcpServers,
         ...(model ? ['-m', model] : []),
         ...(effort ? codexExecEffort(effort, launch.hasFlags) : []),
         '-',

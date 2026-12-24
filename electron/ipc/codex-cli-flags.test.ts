@@ -1,11 +1,12 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   codexExecEffort,
   codexExecHasFlags,
   codexServerDeprecatesConfigFlag,
+  codexWithoutMcpServers,
 } from './codex-cli-flags.js';
 
 /**
@@ -88,6 +89,167 @@ describe.skipIf(process.platform === 'win32')('what the installed Codex says it 
     expect(await codexExecHasFlags(codex, dir)).toBe(false);
     expect(await codexServerDeprecatesConfigFlag(codex, dir)).toBe(false);
     expect(await codexServerDeprecatesConfigFlag(path.join(dir, 'missing'), dir)).toBe(false);
+  });
+});
+
+/**
+ * A stand-in `codex` that adds each call to `calls` in its home, then prints the `list` there
+ * or fails with the `error`. With a file `old` it refuses the setting that came with 0.176.0,
+ * and with a file `silent` it does not answer.
+ */
+const FAKE_MCP_LIST = `#!/bin/sh
+echo "$(pwd -P)> $*" >> "$CODEX_HOME/calls"
+[ -e "$CODEX_HOME/silent" ] && exec sleep 5
+case "$*" in
+  *disabled*) [ -e "$CODEX_HOME/old" ] && echo 'Error: unknown variant disabled' >&2 && exit 1 ;;
+esac
+[ -e "$CODEX_HOME/error" ] && cat "$CODEX_HOME/error" >&2 && exit 1
+cat "$CODEX_HOME/list"
+`;
+
+/** What 0.144.0, 0.66.0 and 0.180.0 print about a `config.toml` they can't use. */
+const BROKEN_FILE = `WARNING: proceeding, even though we could not create PATH aliases
+Error: failed to load configuration
+
+Caused by:
+    0: /home/me/.codex/config.toml:3:25: invalid basic string, expected \`"\`
+    1: TOML parse error at line 3, column 25
+         |
+       3 | OPENAI_API_KEY = "sk-123
+         |                         ^
+       invalid basic string, expected \`"\`
+       
+`;
+const BROKEN_FILE_0_66 = `Error: failed to load configuration
+
+Caused by:
+    TOML parse error at line 3, column 25
+      |
+    3 | OPENAI_API_KEY = "sk-123
+      |                         ^
+    invalid basic string, expected \`"\`
+    
+`;
+const WRONG_TYPE = `Error: failed to load bootstrap configuration
+
+Caused by:
+    invalid type: integer \`5\`, expected a string
+    in \`model_provider\`
+    
+`;
+
+describe.skipIf(process.platform === 'win32')("a run without the user's MCP servers", () => {
+  const NO_PLUGINS_OR_APPS = ['-c', 'features.plugins=false', '-c', 'features.apps=false'];
+  /** The server behind the apps of a ChatGPT login, which Codex adds and doesn't list. */
+  const APPS = '"codex_apps"={url="http://localhost",enabled=false}';
+  const REFUSED = 'Codex was not started, because its MCP servers could not be turned off: ';
+  let home: string;
+  let project: string;
+  const write = (name: string, text = '') => fs.writeFileSync(path.join(home, name), text);
+  const lists = (servers: unknown) => write('list', JSON.stringify(servers));
+  const calls = () => fs.readFileSync(path.join(home, 'calls'), 'utf8').trim().split('\n');
+  const flags = (codex = 'codex') =>
+    codexWithoutMcpServers(path.join(home, codex), project, { ...process.env, CODEX_HOME: home });
+
+  beforeEach(() => {
+    home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-mcp-')));
+    project = path.join(home, 'project');
+    fs.mkdirSync(project);
+    fs.writeFileSync(path.join(home, 'codex'), FAKE_MCP_LIST, { mode: 0o755 });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it('turns off every server Codex lists, each as the kind it is', async () => {
+    lists([
+      { name: 'files', enabled: true, transport: { type: 'stdio', command: 'npx' } },
+      { name: 'a "b".c\\d ü', enabled: true, transport: { type: 'stdio', command: 'npx' } },
+      {
+        name: 'tracker',
+        enabled: true,
+        transport: { type: 'streamable_http', url: 'https://tracker.example/mcp' },
+      },
+      { name: 'old', enabled: false, transport: { type: 'stdio', command: 'old' } },
+    ]);
+    const off = [
+      APPS,
+      '"files"={command="off",enabled=false}',
+      String.raw`"a \"b\".c\\d ü"={command="off",enabled=false}`,
+      '"tracker"={url="http://localhost",enabled=false}',
+      '"old"={command="off",enabled=false}',
+    ];
+    expect(await flags()).toEqual([...NO_PLUGINS_OR_APPS, '-c', `mcp_servers={${off.join(',')}}`]);
+  });
+
+  it('turns off only the server Codex adds when it lists none', async () => {
+    lists([]);
+    expect(await flags()).toEqual([...NO_PLUGINS_OR_APPS, '-c', `mcp_servers={${APPS}}`]);
+  });
+
+  it("names a server once that the user's config has too, as Codex refuses a second", async () => {
+    lists([{ name: 'codex_apps', enabled: false, transport: { type: 'stdio', command: 'x' } }]);
+    expect((await flags()).pop()).toBe('mcp_servers={"codex_apps"={command="off",enabled=false}}');
+  });
+
+  it("asks once, in the run's own folder and home, and looks up no logins", async () => {
+    lists([]);
+    await flags();
+    expect(calls()).toEqual([
+      `${project}> ${NO_PLUGINS_OR_APPS.join(' ')} -c mcp_oauth_credentials_store="disabled" mcp list --json`,
+    ]);
+  });
+
+  it('asks again without that setting when an older version refuses it', async () => {
+    write('old');
+    lists([{ name: 'files', transport: { type: 'stdio' } }]);
+    expect((await flags()).pop()).toContain('"files"={command="off",enabled=false}');
+    expect(calls()).toHaveLength(2);
+    expect(calls()[1]).toBe(`${project}> ${NO_PLUGINS_OR_APPS.join(' ')} mcp list --json`);
+  });
+
+  it.each([
+    [
+      "can't read a file, and does not quote it",
+      BROKEN_FILE,
+      'failed to load configuration: /home/me/.codex/config.toml:3:25: invalid basic string, expected `"`',
+    ],
+    [
+      "can't read a file, and quotes it at once",
+      BROKEN_FILE_0_66,
+      'failed to load configuration: TOML parse error at line 3, column 25',
+    ],
+    [
+      "can't use a setting",
+      WRONG_TYPE,
+      'failed to load bootstrap configuration: invalid type: integer `5`, expected a string in `model_provider`',
+    ],
+    [
+      'has no such command',
+      "error: unrecognized subcommand 'list'\n",
+      "unrecognized subcommand 'list'",
+    ],
+  ])('lets no run start when Codex %s', async (_, error, reason) => {
+    write('error', error);
+    await expect(flags()).rejects.toThrow(new Error(REFUSED + reason));
+  });
+
+  it.each([
+    ['something other than a list', { servers: [] }],
+    ['servers without their names', [{ id: 'files', transport: { type: 'stdio' } }]],
+  ])('lets no run start when Codex prints %s', async (_, printed) => {
+    lists(printed);
+    await expect(flags()).rejects.toThrow(new Error(`${REFUSED}Codex did not list them`));
+  });
+
+  it('lets no run start when Codex is silent or missing', async () => {
+    const soon = AbortSignal.timeout(50);
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(soon);
+    write('silent');
+    await expect(flags()).rejects.toThrow(new Error(`${REFUSED}Codex did not answer in time`));
+    vi.restoreAllMocks();
+    await expect(flags('missing')).rejects.toThrow(`${REFUSED}spawn ${home}/missing ENOENT`);
   });
 });
 
