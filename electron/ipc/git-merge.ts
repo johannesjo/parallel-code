@@ -8,7 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import type { Notify } from './notify.js';
 import { filesWithOnlyPreamble, withoutPreamble } from '../mcp/preamble.js';
-import { debug as logDebug, errMessage, warn as logWarn } from '../log.js';
+import { debug as logDebug, errMessage } from '../log.js';
 import { keepsCommitTimes, taskCommitTimeEnv } from './commit-times.js';
 import {
   exec,
@@ -27,12 +27,12 @@ import {
   cutOff,
   filesIn,
   fullRef,
-  gitDirFiles,
   gitNames,
   leftAutostash,
   lostByStash,
   namedAutostash,
   notStashable,
+  operationInProgress,
   PLAIN_CONFLICTS,
   unstashLeft,
 } from './git-undo.js';
@@ -193,16 +193,6 @@ export function worktreeCleanupWarning(worktreePath: string, branch: string, e: 
 /** Files left unmerged by a stopped merge or rebase; read before aborting it. */
 function conflictedFiles(cwd: string): Promise<string[]> {
   return gitNames(cwd, ['diff', '--name-only', '-z', '--diff-filter=U']).catch(() => []);
-}
-
-/**
- * Whether a merge, rebase, cherry-pick or revert waits to be finished in a
- * checkout. A stash drops that state and applying it does not bring it back, so
- * the user's next commit would no longer be the merge they were making.
- */
-async function operationInProgress(cwd: string): Promise<boolean> {
-  const states = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'];
-  return (await gitDirFiles(cwd, states)).length > 0;
 }
 
 /** Git would refuse to begin another one, and undoing that would abort theirs. */
@@ -625,14 +615,19 @@ export function mergeTask(
       } catch (e) {
         const stopped = signal.aborted || e instanceof GitStoppedError;
         const step = stopped ? { hooks: false } : { signal };
-        notes.push(...landing.takenOut, ...(await putBack(merge, { ...step, ended: cutOff(e) })));
+        notes.push(
+          // What git could not undo is not someone's.
+          ...(isUndone(notes) ? await clearTheWay(merge) : []),
+          ...landing.takenOut,
+          ...(await putBack(merge, { ...step, ended: cutOff(e) })),
+        );
         // The reason alone would leave the user unaware of what is not back in place.
         if (signal.aborted) throw new Error([MERGE_CANCELLED, ...notes].join(' '));
         throw notes.length > 0 ? new Error(withNotes(errMessage(e), notes)) : e;
       }
       invalidateDiffBaseCache();
       const { stopped } = landed;
-      notes.push(...lateNotes(stopped));
+      notes.push(...lateNotes(stopped), ...(await clearTheWay(merge, true)));
       notes.push(...(await putBack(merge, stopped ? { hooks: false } : { signal })));
       return landed.mergedHead;
     });
@@ -842,23 +837,12 @@ async function landSquashed(landing: Landing, message: string | null): Promise<L
     // Git makes no commit without a change.
     const nothingNew = !stopped && merge.progress && (await wasInAlready(merge.progress, step));
     if (!landed && !nothingNew) {
-      if (!stopped) await saveLeftByHook(merge, notes);
       throw failureOf(e, `Commit failed: ${failedOutput(e) || gitErrorText(e)}`);
     }
     return { mergedHead, stopped };
   }
   await requireLanded(merge);
   return { mergedHead };
-}
-
-/** The hook is why the merge fails, so that is said even if this does not work. */
-async function saveLeftByHook(merge: UnfinishedMerge, notes: string[]): Promise<void> {
-  try {
-    const note = await clearTheWay(merge);
-    if (note) notes.push(note);
-  } catch (err) {
-    logWarn('git', 'could not save what a hook left', { err: gitErrorText(err) });
-  }
 }
 
 /** Why the last hook of a merge that is in did not finish. */

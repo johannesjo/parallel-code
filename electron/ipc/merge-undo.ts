@@ -288,16 +288,22 @@ async function editedFiles(
   return unlike.filter((file) => !written.has(file));
 }
 
+/** Where someone has edited files, and during what. */
+interface EditedIn extends Pick<GitProgress, 'kind' | 'cwd'> {
+  landed?: boolean;
+}
+
 /** Saves someone's edits to `files` in a stash. `say` words that for the user. */
 export async function saveEdits(
   merge: UnfinishedMerge,
-  { kind, cwd }: Pick<GitProgress, 'kind' | 'cwd'>,
+  { kind, cwd, landed }: EditedIn,
   files: string[],
   say = (where: string, stash: string) =>
     `Edits made meanwhile to ${where} are saved in the stash “${stash}”.`,
 ): Promise<{ sha: string; message: string; note: string }> {
   const { branch, startedAt } = merge;
-  const message = `Parallel Code: unfinished ${kind} of ${branch} (${startedAt})`;
+  const what = landed ? kind : `unfinished ${kind}`;
+  const message = `Parallel Code: ${what} of ${branch} (${startedAt})`;
   const sha = await stashFiles(cwd, files, message);
   const note = say(`${fileList(files)} in ${cwd}`, message);
   tryToNote(merge, { saved: [...(merge.saved ?? []), note] });
@@ -325,19 +331,19 @@ export function cutOffByCrash(
  * Has `restoreFiles` save to a stash what someone has written since `all` was listed, or since it
  * was saved: git has ended by then.
  */
-function saveNewer(
+export function saveNewer(
   merge: UnfinishedMerge,
-  progress: GitProgress,
+  where: EditedIn,
   all: readonly ChangedFile[],
   add: (note: string | undefined) => void,
 ): (files: string[]) => Promise<void> {
-  const stamps = new Map(all.map(({ file }) => [file, stampOf(progress.cwd, file)]));
+  const stamps = new Map(all.map(({ file }) => [file, stampOf(where.cwd, file)]));
   return async (files) => {
     const newer = files.filter((file) => {
-      const stamp = stampOf(progress.cwd, file);
+      const stamp = stampOf(where.cwd, file);
       return stamp !== undefined && stamp !== stamps.get(file);
     });
-    if (newer.length > 0) add((await saveEdits(merge, progress, newer)).note);
+    if (newer.length > 0) add((await saveEdits(merge, where, newer)).note);
   };
 }
 

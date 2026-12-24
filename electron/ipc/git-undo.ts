@@ -126,6 +126,16 @@ export async function gitDirFile(cwd: string, name: string): Promise<string | un
   return file && (await fs.promises.readFile(file, 'utf8')).trim();
 }
 
+/**
+ * Whether a merge, rebase, cherry-pick or revert waits to be finished in a
+ * checkout. A stash drops that state and applying it does not bring it back, so
+ * the user's next commit would no longer be the merge they were making.
+ */
+export async function operationInProgress(cwd: string): Promise<boolean> {
+  const states = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'];
+  return (await gitDirFiles(cwd, states)).length > 0;
+}
+
 /** Calls `run` with `files` in groups that fit a command line. */
 async function inGroups(
   files: readonly string[],
@@ -603,7 +613,7 @@ function inPlaceOfFolder(cwd: string, file: string): string | undefined {
 }
 
 /** That, or the name of a file that is gone if there is a folder with files in it now. */
-const inPlaceOf = (cwd: string, file: string) =>
+export const inPlaceOf = (cwd: string, file: string) =>
   isUsedFolder(path.join(cwd, file)) ? file : inPlaceOfFolder(cwd, file);
 
 /**

@@ -314,28 +314,88 @@ describe.skipIf(process.platform === 'win32').concurrent('someone edits files me
   });
 });
 
-describe
-  .skipIf(process.platform === 'win32')
-  .concurrent('a hook that changes files and refuses', () => {
-    it.each([
-      ['another version of on the branch to go back to', 'plan.txt'],
-      ['set aside the edits to', 'notes.txt'],
-    ])('leaves the checkout as it was, also with a file it has %s', async (_what, file) => {
-      const repo = createRepo(base, 'rebase');
-      const before = snapshot(repo);
-      const hook = path.join(repo.root, '.git', 'hooks', 'pre-commit');
-      const lines = ['#!/bin/sh', `echo formatted > ${file}`, 'echo tests failed >&2', 'exit 1'];
-      fs.writeFileSync(hook, lines.join('\n'), { mode: 0o755 });
-      const { message } = (await squash(repo).catch((err: unknown) => err)) as Error;
-      expect(message).toMatch(/^Commit failed: tests failed\. Edits made meanwhile /);
-      expect(git(repo.root, 'stash', 'list', '--format=%gs')).toBe(
-        savedIn(message, file, repo.root),
-      );
-      expect(git(repo.root, 'show', `stash@{0}:${file}`)).toBe('formatted');
-      git(repo.root, 'stash', 'drop', '-q');
-      expect(snapshot(repo)).toEqual(before);
+// The main checkout needs these to return to its branch, with the edits that it had there.
+describe.skipIf(process.platform === 'win32').concurrent('a hook that changes other files', () => {
+  /** Edits to the first are set aside, and that branch has another version of the second. */
+  const NEEDED = ['notes.txt', 'plan.txt', 'new.txt'];
+  const CHANGES = NEEDED.map((file) => `echo formatted > ${file}`);
+
+  /** On no branch but that one is `new.txt`. */
+  function createNeeded(shape: Shape): TestRepo {
+    const repo = createRepo(base, shape);
+    write(repo.root, 'new.txt', 'only on dev\n');
+    git(repo.root, 'add', 'new.txt');
+    git(repo.root, 'commit', '-qm', 'New on dev', '--', 'new.txt');
+    return repo;
+  }
+
+  const installHook = ({ root }: TestRepo, name: string, lines: string[]) =>
+    fs.writeFileSync(path.join(root, '.git', 'hooks', name), ['#!/bin/sh', ...lines].join('\n'), {
+      mode: 0o755,
     });
+
+  /** Takes the changes of the hook out of the stash that `message` names, and off the list. */
+  function takeSaved({ root }: TestRepo, message: string | undefined): string | undefined {
+    const stash = savedIn(message ?? '', NEEDED.join(', '), root);
+    expect(git(root, 'stash', 'list', '--format=%gs')).toBe(stash);
+    for (const file of NEEDED) expect(git(root, 'show', `stash@{0}:${file}`)).toBe('formatted');
+    git(root, 'stash', 'drop', '-q');
+    return stash;
+  }
+
+  it.each<[string, (repo: TestRepo) => Promise<unknown>, Shape, string]>([
+    ['a squash', squash, 'rebase', 'pre-commit'],
+    ['a merge', merge, 'merge commit', 'pre-merge-commit'],
+  ])('leaves the checkout as it was when it refuses %s', async (_what, start, shape, hook) => {
+    const repo = createNeeded(shape);
+    const before = snapshot(repo);
+    installHook(repo, hook, [...CHANGES, 'echo tests failed >&2', 'exit 1']);
+    const { message } = (await start(repo).catch((err: unknown) => err)) as Error;
+    expect(message).toMatch(/^(Commit|Merge) failed: tests failed/);
+    takeSaved(repo, message);
+    expect(snapshot(repo)).toEqual(before);
   });
+
+  it('leaves the checkout as it was when the merge is cancelled', async () => {
+    const repo = createNeeded('rebase');
+    const before = snapshot(repo);
+    hangingHook(repo, 'pre-commit', { in: repo.root, first: CHANGES.join('\n') });
+    const { message } = (await cancelWhileHanging(repo, squash(repo))) as Error;
+    expect(message).toMatch(new RegExp(`^${MERGE_CANCELLED} Edits made meanwhile `));
+    takeSaved(repo, message);
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it.each<[string, (repo: TestRepo) => Promise<unknown>, Shape, string]>([
+    ['a squash', squash, 'rebase', 'post-commit'],
+    ['a merge', merge, 'merge commit', 'post-merge'],
+  ])('leaves the checkout as it was once %s has landed', async (_what, start, shape, hook) => {
+    const repo = createNeeded(shape);
+    const before = snapshot(repo);
+    installHook(repo, hook, CHANGES);
+    const { warning } = (await start(repo)) as { warning?: string };
+    expect(takeSaved(repo, warning)).toMatch(/^Parallel Code: merge of /);
+    expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
+    expect(snapshot(repo).rest).toEqual(before.rest);
+  });
+
+  it.each<[string, string[], string]>([
+    // A stash of the file would have the last of them only.
+    ['two versions of a file', [CHANGES[1], 'git add plan.txt', 'echo again > plan.txt'], 'main'],
+    ['another branch', ['git checkout -q -b hotfix', 'echo again > plan.txt'], 'hotfix'],
+  ])('leaves %s there', async (_what, lines, branch) => {
+    const repo = createNeeded('rebase');
+    installHook(repo, 'pre-commit', [...lines, 'echo tests failed >&2', 'exit 1']);
+    const { message } = (await squash(repo).catch((err: unknown) => err)) as Error;
+    expect(message).toContain(`${repo.root} could not be switched back to dev: `);
+    expect(git(repo.root, 'symbolic-ref', '--short', 'HEAD')).toBe(branch);
+    expect(git(repo.root, 'show', ':plan.txt')).toBe(branch === 'main' ? 'formatted' : 'plan');
+    expect(read(path.join(repo.root, 'plan.txt'))).toBe('again\n');
+    const stashes = git(repo.root, 'stash', 'list', '--format=%gs').split('\n');
+    expect(stashes).toEqual([expect.stringContaining('Parallel Code: set aside to merge ')]);
+    expect(message).toContain(`in the stash “${stashes[0].replace(/^On dev: /, '')}”.`);
+  });
+});
 
 describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanwhile', () => {
   it('puts edits back although their stash was dropped', async () => {

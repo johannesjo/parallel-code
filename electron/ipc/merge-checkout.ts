@@ -25,6 +25,7 @@ import {
 import { resolveCommit } from './git-merge-tree.js';
 import { gitOperation } from './git-operations.js';
 import {
+  type ChangedFile,
   changedFiles,
   type CutOff,
   cutOff,
@@ -35,10 +36,13 @@ import {
   gitDirFiles,
   headRef,
   hiddenEdits,
+  inPlaceOf,
   isFolder,
+  isStaged,
   leaveStashed,
   leftAutostash,
   listAutostash,
+  operationInProgress,
   REBASE_DIR,
   restoreFiles,
   restoreLeftBehind,
@@ -61,7 +65,7 @@ import {
   type UnfinishedMerge,
   unfinishedMergesIn,
 } from './merge-journal.js';
-import { cutOffByCrash, notUndone, saveEdits, settleProgress } from './merge-undo.js';
+import { cutOffByCrash, notUndone, saveEdits, saveNewer, settleProgress } from './merge-undo.js';
 import type { HoldCheckout } from './repo-lock.js';
 import { isAncestor } from './sandboxed-git-ops.js';
 import { realOrResolved, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
@@ -346,26 +350,45 @@ export async function setAside(
   noteMerge(merge, { stashId: (await stashNamed(root, stash)) ?? (copy.trim() || undefined) });
 }
 
+/** Whether a stash would have only the last of two versions that someone has made of a file. */
+const hasTwoVersions = ({ state }: ChangedFile) => isStaged(state) && state[1] !== '.';
+
 /**
- * Saves what a hook that refused the merge has left in files that `putBack` needs: git would not
- * switch back over it, nor put the uncommitted changes back, which are set aside by now. Resolves
- * to what the user has to know of it.
+ * Saves what a hook or someone has left meanwhile in files that `putBack` needs: git would not
+ * switch back over it, nor put the uncommitted changes back, which are set aside by now. It leaves
+ * all of it where a part could not be saved, or where someone has begun something else. Resolves
+ * to what the user has to know of it. Never rejects: what became of the merge matters more.
  */
-export async function clearTheWay(merge: UnfinishedMerge): Promise<string | undefined> {
-  const { root, returnTo, stashId } = merge;
-  const needed = new Set([
-    ...(returnTo ? await filesIn(root, ['HEAD', revisionOf(returnTo)]) : []),
-    ...(stashId ? await filesOfStash(root, stashId) : []),
-  ]);
-  const files = (await changedFiles(root))
-    .filter(({ state, submodule, file }) => state !== '??' && !submodule && needed.has(file))
-    .map(({ file }) => file)
-    // What is in a folder that has taken the place of a file stays.
-    .filter((file) => !isFolder(path.join(root, file)));
-  if (files.length === 0) return undefined;
-  const { note } = await saveEdits(merge, { kind: 'merge', cwd: root }, files);
-  await restoreFiles(root, files);
-  return note;
+export async function clearTheWay(merge: UnfinishedMerge, landed = false): Promise<string[]> {
+  const { root, base, returnTo, stashId } = merge;
+  const notes: string[] = [];
+  try {
+    const needed = new Set([
+      ...(returnTo ? await filesIn(root, ['HEAD', revisionOf(returnTo)]) : []),
+      ...(stashId ? await filesOfStash(root, stashId) : []),
+    ]);
+    if (needed.size === 0) return notes;
+    const changed = await changedFiles(root);
+    const inTheWay = changed.filter(({ file, submodule }) => needed.has(file) && !submodule);
+    if (inTheWay.length === 0) return notes;
+    const isReplaced = ({ file }: ChangedFile) =>
+      isFolder(path.join(root, file)) || inPlaceOf(root, file) !== undefined;
+    if (
+      changed.some(({ unmerged }) => unmerged) ||
+      inTheWay.some((c) => hasTwoVersions(c) || isReplaced(c)) ||
+      (await operationInProgress(root)) ||
+      !((await isAt(root, [base])) || (returnTo && (await isAt(root, returnTo))))
+    )
+      return notes;
+    const where = { kind: 'merge' as const, cwd: root, landed };
+    const beforeWrite = saveNewer(merge, where, inTheWay, (note) => note && notes.push(note));
+    const files = [...new Set(inTheWay.map(({ file }) => file))];
+    notes.push((await saveEdits(merge, where, files)).note);
+    await restoreFiles(root, files, beforeWrite);
+  } catch (err) {
+    logWarn('git', 'could not clear the way back', { cwd: root, err: gitErrorText(err) });
+  }
+  return notes;
 }
 
 /**
