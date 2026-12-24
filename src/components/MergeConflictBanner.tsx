@@ -1,8 +1,9 @@
 import { For, Show } from 'solid-js';
+import { ignoredFilesNote } from '../../electron/shared/file-list';
 import { bannerStyle, theme } from '../lib/theme';
 import type { Task } from '../store/types';
 import { overlapText } from '../lib/readiness-line';
-import type { MergeState } from './merge-state';
+import type { BaseSync, MergeState } from './merge-state';
 import { GitBranchIcon, GitMergeIcon, SparkleIcon } from './icons';
 import { agentRunning, askAgentToRebase } from './ask-rebase';
 import { BaseSyncLine, syncLabel } from './BaseSyncLine';
@@ -31,16 +32,23 @@ export function MergeConflictBanner(props: { task: Task; state: MergeState; onDo
   const base = () => props.state.baseBranchName();
   // Other uncommitted changes are stashed and put back around the sync.
   const overlap = () => props.state.uncommittedOverlap();
+  const isIgnoredInWay = (kind: BaseSync) => props.state.ignoredBy(kind).length > 0;
   // Undefined when the overlap is unknown: then neither overlap line shows.
   const baseOverlap = () =>
     props.state.hasConflicts() ? undefined : props.state.mergeStatus()?.overlapping_files;
-  const blocked = () => props.state.worktreeBusy() || overlap().length > 0;
-  const blockedTitle = (action: string) =>
-    overlap().length ? `Commit or stash your changes before you ${action}` : undefined;
+  // What a merge would overwrite, a rebase would too.
+  const inTheWay = () => overlap().length > 0 || isIgnoredInWay('rebase');
+  const mergeOnly = () => isIgnoredInWay('rebase') && !isIgnoredInWay('merge');
+  const blocked = (kind: BaseSync) =>
+    props.state.worktreeBusy() || overlap().length > 0 || isIgnoredInWay(kind);
+  const blockedTitle = (kind: BaseSync) => {
+    if (overlap().length) return `Commit or stash your changes before you ${kind}`;
+    return isIgnoredInWay(kind) ? `Move the files in the way before you ${kind}` : undefined;
+  };
   const canAsk = () => agentRunning(props.task, props.state);
-  // Conflicts, a stopped attempt, or uncommitted overlap need the full banner; else one quiet line.
+  // Conflicts, a stopped attempt, or files in the way need the full banner; else one quiet line.
   const needsAttention = () =>
-    props.state.hasConflicts() || props.state.syncConflict() !== null || overlap().length > 0;
+    props.state.hasConflicts() || props.state.syncConflict() !== null || inTheWay();
   const agentSuggested = () => props.state.hasConflicts() || props.state.syncConflict() !== null;
   // The merge check found no conflicts, so a single merge commit should go through
   // where replaying the branch commit by commit did not. A check that could not run
@@ -129,6 +137,16 @@ export function MergeConflictBanner(props: { task: Task; state: MergeState; onDo
                   them too.
                 </div>
               </Show>
+              <Show when={isIgnoredInWay('rebase')}>
+                <div style={{ 'margin-top': '4px', 'overflow-wrap': 'anywhere' }}>
+                  {ignoredFilesNote(
+                    mergeOnly() ? 'rebase' : 'update',
+                    props.task.worktreePath,
+                    props.state.ignoredBy('rebase'),
+                  )}
+                  {mergeOnly() && ' A merge leaves them alone.'}
+                </div>
+              </Show>
               <div
                 style={{
                   'margin-top': '8px',
@@ -141,12 +159,12 @@ export function MergeConflictBanner(props: { task: Task; state: MergeState; onDo
                 <button
                   class="btn-with-icon"
                   type="button"
-                  disabled={blocked()}
+                  disabled={blocked('rebase')}
                   onClick={() => void props.state.syncWithBase('rebase')}
                   title={
                     blockedTitle('rebase') ?? `Replay this branch's commits on top of ${base()}`
                   }
-                  style={buttonStyle(!agentSuggested(), blocked())}
+                  style={buttonStyle(!agentSuggested() && !mergeOnly(), blocked('rebase'))}
                 >
                   <GitBranchIcon size={12} />
                   {syncLabel(props.state, 'rebase') ?? 'Rebase'}
@@ -154,13 +172,13 @@ export function MergeConflictBanner(props: { task: Task; state: MergeState; onDo
                 <button
                   class="btn-with-icon"
                   type="button"
-                  disabled={blocked()}
+                  disabled={blocked('merge')}
                   onClick={() => void props.state.syncWithBase('merge')}
                   title={
                     blockedTitle('merge') ??
                     `Add a merge commit that brings ${base()} into this branch; history stays as it is`
                   }
-                  style={buttonStyle(false, blocked())}
+                  style={buttonStyle(!agentSuggested() && mergeOnly(), blocked('merge'))}
                 >
                   <GitMergeIcon size={12} />
                   {syncLabel(props.state, 'merge') ?? 'Merge'}

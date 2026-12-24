@@ -26,6 +26,7 @@ import {
   filesBegun,
   filesIn,
   filesOfCommits,
+  filesOfTree,
   filesUnlike,
   filesWrittenFrom,
   gitDirFile,
@@ -46,10 +47,19 @@ import {
   stampOf,
   stashFiles,
   treesInConflict,
+  unstage,
   unstash,
+  writeMissing,
 } from './git-undo.js';
 import { hideAgain } from './hidden-edits.js';
-import { type GitProgress, noteMerge, tryToNote, type UnfinishedMerge } from './merge-journal.js';
+import { alikeAlready, alikeTakenOut } from './ignored-files.js';
+import {
+  type AlikeFiles,
+  type GitProgress,
+  noteMerge,
+  tryToNote,
+  type UnfinishedMerge,
+} from './merge-journal.js';
 import { plainFs as fs } from './plain-fs.js';
 import { isAncestor, replayOnto } from './sandboxed-git-ops.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
@@ -91,8 +101,26 @@ export async function noteProgress(
   const [head = '', otherId = '', ref = ''] = stdout.split('\n');
   const untracked = await untrackedAmong(cwd, await filesToCome(kind, cwd, [head, otherId]));
   const missing = await gitNames(cwd, ['ls-files', '--deleted', '-z']);
-  const progress = { kind, cwd, ref, head, other: otherId, prepares, subject, untracked, missing };
-  noteMerge(merge, { progress });
+  await noteAlike(merge, cwd, otherId);
+  // In a Docker task's checkout, git does not come to those.
+  if (kind === 'rebase' && !sandboxedWorktreeOf(cwd))
+    noteFiles(merge, cwd, await alikeTakenOut(cwd, otherId));
+  noteMerge(merge, {
+    progress: { kind, cwd, ref, head, other: otherId, prepares, subject, untracked, missing },
+  });
+}
+
+function noteFiles(
+  merge: UnfinishedMerge,
+  cwd: string,
+  found: Omit<AlikeFiles, 'cwd'> | undefined,
+): void {
+  if (found?.files.length) noteMerge(merge, { alike: [...(merge.alike ?? []), { cwd, ...found }] });
+}
+
+/** Notes the files that git does not track in a checkout but that are as in the commit it goes to. */
+export async function noteAlike(merge: UnfinishedMerge, cwd: string, tree: string): Promise<void> {
+  noteFiles(merge, cwd, { tree, files: await alikeAlready(cwd, tree) });
 }
 
 /**
@@ -347,6 +375,20 @@ export function saveNewer(
   };
 }
 
+/**
+ * Those of the changed files that git has not written: it only calls them a conflict, as both sides
+ * have given a file of that name another one. What is there now is someone's. As git goes back to
+ * `head`, it does not write there either, but it would delete that.
+ */
+async function filesLeftAlone(
+  { cwd, head }: GitProgress,
+  all: readonly ChangedFile[],
+): Promise<string[]> {
+  const names = all.filter(({ state }) => state === 'DD').map(({ file }) => file);
+  const inHead = await filesOfTree(cwd, head, names);
+  return names.filter((file) => !inHead.has(file));
+}
+
 /** Takes the files that git had written out of a checkout that is still on its branch. */
 async function takeOut(
   merge: UnfinishedMerge,
@@ -355,7 +397,9 @@ async function takeOut(
   ended: Ended,
 ): Promise<void> {
   const { kind, cwd, ref, head, other, autostash, untracked, missing = [] } = progress;
-  const all = await changedFiles(cwd);
+  const listed = await changedFiles(cwd);
+  const leftAlone = await filesLeftAlone(progress, listed);
+  const all = listed.filter(({ file }) => !leftAlone.includes(file));
   const newer = saveNewer(merge, progress, all, add);
   const tree = await treeWritten(cwd, all, () => mergeAgain(progress));
   const isGits = isJustWritten(cwd, tree, ended);
@@ -387,6 +431,7 @@ async function takeOut(
   const replaced = all.filter(({ file }) => parentsOf(file).some((name) => places.has(name)));
   const written = [...[...changed, ...replaced].map(({ file }) => file), ...edited];
   const files = written.filter((file) => !theirs.has(file));
+  await unstage(cwd, leftAlone);
   await restoreFiles(cwd, files, newer);
   // Of these, git may not have come to setting aside that they were gone.
   for (const file of autostash ? [] : missing.filter((name) => files.includes(name)))
@@ -407,7 +452,9 @@ async function takeBack(
   ended: Ended,
 ): Promise<void> {
   const { cwd, ref, head, other, autostash, untracked } = progress;
-  const all = await changedFiles(cwd);
+  const listed = await changedFiles(cwd);
+  const leftAlone = await filesLeftAlone(progress, listed);
+  const all = listed.filter(({ file }) => !leftAlone.includes(file));
   const newer = saveNewer(merge, progress, all, add);
   const picked = await commitToReplay(cwd);
   const tree = picked && (await treeWritten(cwd, all, () => replayAgain(cwd, picked)));
@@ -454,6 +501,7 @@ async function takeBack(
   const last = ref === 'HEAD' ? null : await resolveCommit(cwd, ref);
   if (last && last !== returnsTo) await keep(last, 'before');
   if (committed) await keep('HEAD', 'unfinished');
+  await unstage(cwd, leftAlone);
   const save = async (files: string[]) =>
     files.length > 0 ? saveEdits(merge, progress, files) : undefined;
   add((await save(theirs.filter((file) => written.has(file))))?.note);
@@ -557,6 +605,63 @@ export async function settleProgress(
     logWarn('git', `could not undo a ${kind}`, { cwd, err: gitErrorText(err) });
     add(notUndone(cwd, err));
     add(await noteSetAside(progress).catch(() => undefined));
+  } finally {
+    add(await keepAlike(merge, cwd, ended.cutOff));
   }
   return landed;
+}
+
+/** Those of the files that git left as the merge has them, or halfway to that, when it was cut off. */
+async function filesLeft(
+  { progress }: UnfinishedMerge,
+  { cwd, tree, files }: AlikeFiles,
+  cutOff: CutOff,
+): Promise<string[]> {
+  const unlike = await filesUnlike(cwd, [tree], files);
+  if (unlike.length === 0) return [];
+  const here = progress?.cwd === cwd ? progress : undefined;
+  const merged = here?.other === tree ? await mergeAgain(here) : undefined;
+  // A rebase first goes to the other side.
+  const made = merged && merged.kind !== 'unknown' ? merged.tree : here?.other;
+  const edited = await filesUnlike(cwd, [made], unlike);
+  const begun = await filesBegun(cwd, [tree, made], edited, cutOff);
+  return unlike.filter((file) => !edited.includes(file) || begun.includes(file));
+}
+
+/**
+ * Writes the files in a checkout again that git had taken over as they were and that then went:
+ * with what was undone, as the checkout left the base again, or because a rebase has replayed the
+ * commit that takes them out of git. If git was cut off, it may also have changed one. Resolves to
+ * what the user has to know of those it could not write. Never rejects.
+ */
+export async function keepAlike(
+  merge: UnfinishedMerge,
+  cwd: string,
+  ended?: CutOff,
+): Promise<string | undefined> {
+  const notes: string[] = [];
+  for (const alike of merge.alike?.filter((noted) => noted.cwd === cwd) ?? []) {
+    const { tree, files } = alike;
+    let own = files;
+    try {
+      // Git has the others by now, whatever has become of them.
+      const inHead = await filesOfTree(cwd, 'HEAD', files);
+      own = files.filter((file) => !inHead.has(file));
+      const left = ended ? await filesLeft(merge, { cwd, tree, files: own }, ended) : [];
+      for (const file of left) await fs.promises.rm(path.join(cwd, file), { force: true });
+      await writeMissing(cwd, tree, own);
+    } catch (err) {
+      logWarn('git', 'could not write ignored files again', { cwd, err: gitErrorText(err) });
+    }
+    const gone = own.filter((file) => isFolder(path.join(cwd, file)) === undefined);
+    if (gone.length === 0) continue;
+    // Said once: the merge may come back here as it ends.
+    tryToNote(merge, { alike: merge.alike?.filter((noted) => noted !== alike) });
+    const them = gone.length > 1 ? 'them' : 'it';
+    notes.push(
+      `Git has deleted ${fileList(gone)} in ${cwd}, and Parallel Code could not write ${them} ` +
+        `again. Git still has ${them}: \`git show ${tree.slice(0, 7)}:<file>\`.`,
+    );
+  }
+  return notes.join(' ') || undefined;
 }

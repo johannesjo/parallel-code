@@ -11,6 +11,7 @@ import {
 import type { CreateTaskOptions } from './coordinator/task-creation.js';
 import { handleMCPToolCall } from './server.js';
 import { setProjectWorktreeSettings } from '../ipc/project-worktree.js';
+import { ignoredFilesNote } from '../shared/file-list.js';
 import type { MCPClient } from './client.js';
 import {
   getAgentActivitySnapshot,
@@ -1836,7 +1837,7 @@ describe('Coordinator land_self', () => {
       expect(mockRebaseTask).toHaveBeenCalledWith(
         '/tmp/test',
         'main',
-        expect.objectContaining({ mergeIfMerged: true }),
+        expect.objectContaining({ mayMerge: true }),
       );
       expect(mockRebaseTask.mock.invocationCallOrder[0]).toBeLessThan(
         mockVerifyStart.mock.invocationCallOrder[0] ?? 0,
@@ -2226,6 +2227,24 @@ describe('Coordinator land_self', () => {
 
     expect(vi.mocked(mockDeleteTask)).not.toHaveBeenCalled();
     expect(coordinator.getTask('task-1')?.landingState).toBe('landing_escalated');
+  });
+
+  it('leaves ignored files that are in the way of a merge to the user', async () => {
+    const note = ignoredFilesNote('merge', '/repo', ['.env']);
+    const said =
+      `${note} If you did not make them, leave them as they are and end your turn: ` +
+      'the user decides about them.';
+    vi.mocked(mergeTask)
+      .mockRejectedValueOnce(new Error(note))
+      .mockRejectedValueOnce(new Error(note));
+
+    await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(said);
+    expect(coordinator.getTask('task-1')).toMatchObject({
+      landingState: 'landing_escalated',
+      landingReason: note,
+    });
+
+    await expect(coordinator.mergeTask('task-1')).rejects.toThrow(said);
   });
 
   it('keeps landed state visible if landed commit resolution fails after merge', async () => {

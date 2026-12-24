@@ -95,6 +95,21 @@ it('keeps paths with spaces and non-ASCII characters intact', async () => {
   expect(result).toMatchObject({ kind: 'conflicts', files: [name] });
 });
 
+it('does not run merge drivers when only the names count', async () => {
+  const { root, worktree } = repo({ 'app.txt': 'one\n', '.gitattributes': '*.txt merge=My.own\n' });
+  commit(worktree, 'app.txt', 'task\n', 'task change');
+  commit(root, 'app.txt', 'main\n', 'main change');
+  const ran = path.join(root, '.git', 'ran');
+  run(root, ['config', 'merge.My.own.driver', `echo > '${ran}'`]);
+
+  expect(await mergeTrees(root, 'task/a', 'main', { namesOnly: true })).toMatchObject({
+    kind: 'clean',
+  });
+  expect(fs.existsSync(ran)).toBe(false);
+  await mergeTrees(root, 'task/a', 'main');
+  expect(fs.existsSync(ran)).toBe(true);
+});
+
 it('reports a modify/delete conflict by name', async () => {
   const { root, worktree } = repo({ 'app.txt': 'one\n' });
   commit(worktree, 'app.txt', 'task\n', 'task change');

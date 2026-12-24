@@ -1,5 +1,5 @@
 import type { MergeTargetChanges } from '../../electron/ipc/shared-types';
-import { fileList } from '../../electron/shared/file-list';
+import { fileList, ignoredFilesNote } from '../../electron/shared/file-list';
 import { countLabel } from './plural';
 
 /**
@@ -7,12 +7,19 @@ import { countLabel } from './plural';
  * aside and put them back. The backend refuses the other cases.
  */
 export function canSetAside(target: MergeTargetChanges): boolean {
-  return !target.overlap.length && !target.blocked;
+  return !target.overlap.length && !target.ignored?.length && !target.blocked;
 }
 
-/** Says where the uncommitted changes are, which files, and how the merge gets past them. */
+/** Says what is in the way of the merge there, or which changes it sets aside, and what to do. */
 export function describeTargetChanges(target: MergeTargetChanges): string {
-  const { path, files, overlap, blocked } = target;
+  const { path, overlap, ignored = [], blocked } = target;
+  if (ignored.length === 0) return describeUncommitted(target);
+  const note = ignoredFilesNote('merge', path, ignored);
+  // Changes that ask nothing of the user can wait until the merge can run.
+  return overlap.length || blocked ? `${describeUncommitted(target)} ${note}` : note;
+}
+
+function describeUncommitted({ path, files, overlap, blocked }: MergeTargetChanges): string {
   const changes = `uncommitted changes in ${countLabel(files.length, 'file')}: ${fileList(files)}`;
   if (blocked === 'operation')
     return `A merge, rebase, cherry-pick or revert is in progress in ${path}${files.length ? `, with ${changes}` : ''}. Finish or abort it first.`;

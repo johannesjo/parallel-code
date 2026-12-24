@@ -53,6 +53,7 @@ import {
 } from './git-undo.js';
 import { parseWorktreeList } from './git-worktree.js';
 import { endSkip, skipFiles } from './hidden-edits.js';
+import { requireNoneIgnored } from './ignored-files.js';
 import { KANBAN_FILE } from './kanban.js';
 import { putBoardBack, setBoardAside, takeBoard } from './merge-board.js';
 import {
@@ -67,7 +68,15 @@ import {
   type UnfinishedMerge,
   unfinishedMergesIn,
 } from './merge-journal.js';
-import { cutOffByCrash, notUndone, saveEdits, saveNewer, settleProgress } from './merge-undo.js';
+import {
+  cutOffByCrash,
+  keepAlike,
+  noteAlike,
+  notUndone,
+  saveEdits,
+  saveNewer,
+  settleProgress,
+} from './merge-undo.js';
 import type { HoldCheckout } from './repo-lock.js';
 import { isAncestor } from './sandboxed-git-ops.js';
 import { realOrResolved, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
@@ -144,7 +153,9 @@ export async function switchTo(
   target: readonly string[],
   { hooks = true, signal }: GitStep & { hooks?: boolean } = {},
 ): Promise<void> {
-  const args = [...(hooks ? [] : NO_HOOKS), 'checkout', ...target];
+  // Git would take submodules along if `submodule.recurse` says so. It ignores files in them, too.
+  const checkout = ['checkout', '--no-recurse-submodules', ...target];
+  const args = [...(hooks ? [] : NO_HOOKS), ...checkout];
   try {
     await moveCheckout(args, { cwd, to: revisionOf(target), signal });
   } catch (err) {
@@ -320,8 +331,16 @@ async function switchFor(
 }
 
 /** Switches the checkout to the base. `putBack` returns to what `setAside` was told. */
-export function switchToBase(merge: UnfinishedMerge, signal: AbortSignal): Promise<void> {
-  return switchFor(merge, [merge.base], { signal });
+export async function switchToBase(merge: UnfinishedMerge, signal: AbortSignal): Promise<void> {
+  const { root, base } = merge;
+  const tree = await resolveCommit(root, `refs/heads/${base}`);
+  if (tree) {
+    // Again, as edits to what git is to ignore are set aside by now.
+    await requireNoneIgnored(root, 'merge', { operation: 'reset', from: 'HEAD', to: tree, signal });
+    // On the way back, git deletes what the other branch does not have.
+    await noteAlike(merge, root, tree);
+  }
+  await switchFor(merge, [base], { signal });
 }
 
 /**
@@ -424,6 +443,7 @@ export async function putBack(
           `${root} could not be switched back to ${describeTarget(returnTo)}: ${gitErrorSentence(err)}`,
         ),
       );
+  notes.push(await keepAlike(merge, root, ended));
   if (stash) {
     const changes = { sha: stashId, message: stash };
     const onApplied = () => tryToNote(merge, { stashId: undefined });

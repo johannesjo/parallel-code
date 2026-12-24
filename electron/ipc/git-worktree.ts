@@ -540,7 +540,7 @@ async function seedClaudeSandboxFiles(
 }
 
 /** The app adds its plans folder to settings.local.json only; in settings.json it is the user's. */
-function isAppWrittenSettings(file: string, content: string): boolean {
+export function isAppWrittenSettings(file: string, content: string): boolean {
   return (
     content === CLAUDE_SETTINGS_PLACEHOLDER ||
     (file === 'settings.local.json' && content === PLANS_ONLY_SETTINGS)
@@ -932,6 +932,18 @@ export function parseWorktreeList(output: string): ListedWorktree[] {
   return entries;
 }
 
+/**
+ * The checkout that git lists. For the one of a submodule, that is the folder that git keeps of it
+ * in the repository around it.
+ */
+async function listedCheckout(listed: string): Promise<string> {
+  if (!fs.existsSync(listed) || fs.existsSync(path.join(listed, '.git'))) return listed;
+  return exec('git', ['rev-parse', '--show-toplevel'], { cwd: listed }).then(
+    ({ stdout }) => stdout.trimEnd(),
+    () => listed,
+  );
+}
+
 /** Resolve an already checked-out local branch without creating or switching worktrees. */
 export async function getBranchWorktreePath(
   projectRoot: string,
@@ -945,17 +957,17 @@ export async function getBranchWorktreePath(
     (entry) => !entry.detached && entry.branchName === branchName,
   );
   if (!match?.path || !match.head) return null;
+  const found = { path: await listedCheckout(match.path), head: match.head };
   try {
     const { stdout } = await exec('git', ['show', '-s', '--format=%cI', match.head], {
-      cwd: match.path,
+      cwd: found.path,
     });
     const timestamp = new Date(stdout.trim());
     return {
-      path: match.path,
-      head: match.head,
+      ...found,
       headCommittedAt: Number.isNaN(timestamp.getTime()) ? null : timestamp.toISOString(),
     };
   } catch {
-    return { path: match.path, head: match.head, headCommittedAt: null };
+    return { ...found, headCommittedAt: null };
   }
 }

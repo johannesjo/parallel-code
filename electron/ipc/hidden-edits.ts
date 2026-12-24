@@ -22,7 +22,7 @@ import { noteMerge, type SkippedFiles, tryToNote, type UnfinishedMerge } from '.
 import { isAncestor } from './sandboxed-git-ops.js';
 
 /** Whether a checkout may leave files out. There, git takes that second flag off a file itself. */
-function isSparse(cwd: string): Promise<boolean> {
+export function isSparse(cwd: string): Promise<boolean> {
   const args = ['config', '--type=bool', '--get', 'core.sparseCheckout'];
   return exec('git', args, { cwd }).then(
     ({ stdout }) => stdout.trim() === 'true',

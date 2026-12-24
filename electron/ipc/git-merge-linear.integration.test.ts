@@ -114,7 +114,7 @@ it('refuses to rebase away merge commits, or merges the base in when asked', asy
   await expect(rebaseTask(child, 'main')).rejects.toThrow('merge commits');
   expect(git(child, 'rev-parse', 'HEAD')).toBe(before);
 
-  await rebaseTask(child, 'main', { mergeIfMerged: true });
+  await rebaseTask(child, 'main', { mayMerge: true });
   expect(git(child, 'merge-base', '--is-ancestor', 'main', 'HEAD')).toBe('');
   expect(git(child, 'show', 'HEAD:fix.txt')).toBe('fixed in the merge');
 });

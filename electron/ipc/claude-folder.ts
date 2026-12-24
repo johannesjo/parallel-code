@@ -4,7 +4,7 @@
 import fs from 'fs';
 import path from 'path';
 import { exec } from './git-exec.js';
-import { CLAUDE_SETTINGS_PLACEHOLDER } from './git-worktree.js';
+import { isAppWrittenSettings } from './git-worktree.js';
 import { onlyPlansDirectorySet, readPlanForWorktree } from './plans.js';
 import { commonGitDirOf, realOrResolved } from './sandboxed-worktrees.js';
 import type { UncommittedFile } from './shared-types.js';
@@ -47,15 +47,18 @@ async function sameAsOriginal(copy: string, original: string): Promise<boolean> 
   }
 }
 
+/** Whether a file is one of Claude's settings files, with no more in it than what the app writes. */
+export async function isAppWritten(checkout: string, relative: string): Promise<boolean> {
+  if (relative !== SETTINGS && relative !== LOCAL_SETTINGS) return false;
+  const text = (await regularFile(path.join(checkout, relative)))?.toString('utf8');
+  return text !== undefined && isAppWrittenSettings(path.basename(relative), text);
+}
+
 /** Whether a new file in the folder is there because of the app or of Claude itself. */
 async function isLeftover(relative: string, worktreePath: string): Promise<boolean> {
-  if (relative === LOCAL_SETTINGS) return true;
-  const file = path.join(worktreePath, relative);
-  if (relative === SETTINGS) {
-    const text = (await regularFile(file))?.toString('utf8');
-    if (text === CLAUDE_SETTINGS_PLACEHOLDER) return true;
-  }
+  if (relative === LOCAL_SETTINGS || (await isAppWritten(worktreePath, relative))) return true;
   const mainCheckout = mainCheckoutOf(worktreePath);
+  const file = path.join(worktreePath, relative);
   return !!mainCheckout && sameAsOriginal(file, path.join(mainCheckout, relative));
 }
 

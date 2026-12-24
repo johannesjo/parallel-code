@@ -99,17 +99,17 @@ const CRASH = `
       process.kill(process.pid, 'SIGKILL');
   };
   const CHANGES =
-    / (checkout|clean|commit|merge|read-tree -m|rebase|reset|symbolic-ref HEAD|update-index --(no-)?skip-worktree|update-ref|stash (apply|drop|push))( |$)/;
+    / (checkout|clean|commit|merge|read-tree -m|rebase|reset|restore|symbolic-ref HEAD|update-index --(no-)?skip-worktree|update-ref|stash (apply|drop|push))( |$)/;
   const start = ChildProcess.prototype.spawn;
   ChildProcess.prototype.spawn = function (options) {
     const command = options.args.join(' ');
     if (CHANGES.test(command)) step(command);
-    if (/ checkout main$/.test(command)) globalThis.editBoard();
+    if (/ checkout --\\S+ main$/.test(command)) globalThis.editBoard();
     return start.call(this, options);
   };
-  for (const name of ['renameSync', 'rmSync']) {
-    const original = fs[name];
-    fs[name] = (...args) => {
+  for (const [from, name] of [[fs, 'renameSync'], [fs, 'rmSync'], [fs.promises, 'rm']]) {
+    const original = from[name];
+    from[name] = (...args) => {
       step();
       return original(...args);
     };
@@ -497,6 +497,74 @@ describeOnPosix.concurrent('killed together with git, among the files it was wri
     },
   );
 
+  // Git writes both files on its way to the base.
+  const toTheBase: ['root' | 'worktree', Action, string][] = [
+    ['root', 'merge', 'plan.txt'],
+    ['worktree', 'rebase', 'README.md'],
+  ];
+
+  it.each(toTheBase)('leaves an ignored file to who has edited it in the %s', async (...args) => {
+    const [where, action, file] = args;
+    const repo = createRepo(base, 'rebase');
+    const before = snapshot(repo);
+    hangingFilter(repo, file, repo[where]);
+    await crashWithGit(repo, action);
+    write(repo[where], 'alike-base.txt', 'edited since\n');
+    await restart(repo);
+    expect(read(path.join(repo[where], 'alike-base.txt'))).toBe('edited since\n');
+    write(repo[where], 'alike-base.txt', 'base\n');
+    expect(expectPutBack(repo, action, before)).toBe(false);
+  });
+
+  it.each(toTheBase)('halfway through an ignored file that the %s had', async (...args) => {
+    const [where, action, file] = args;
+    const repo = createRepo(base, 'rebase');
+    const before = snapshot(repo);
+    hangingFilter(repo, file, repo[where]);
+    await crashWithGit(repo, action);
+    write(repo[where], 'alike-base.txt', 'ba');
+    const [outcome] = await restart(repo);
+    const half = `Git may not have finished writing alike-base.txt in ${repo[where]}.`;
+    expect(outcome).toContain(half);
+    expect(git(repo.root, 'show', 'stash@{0}:alike-base.txt')).toBe('ba');
+    git(repo.root, 'stash', 'drop', '-q');
+    expect(expectPutBack(repo, action, before)).toBe(false);
+  });
+
+  it('after an ignored file that the task had like that, which the merge had changed', async () => {
+    const repo = createRepo(base, 'renames');
+    // The base has moved one.txt there, and the task has edited it.
+    const theirs = git(repo.root, 'show', 'main:new-one.txt');
+    fs.appendFileSync(path.join(repo.root, '.git', 'info', 'exclude'), '/new-one.txt\n');
+    write(repo.worktree, 'new-one.txt', `${theirs}\n`);
+    const before = snapshot(repo);
+    hangingFilter(repo, 'new-two.txt', repo.worktree);
+    await crashWithGit(repo, 'merge-base');
+    expect(read(path.join(repo.worktree, 'new-one.txt'))).toContain('line 5 changed\n');
+    expect(theirs).not.toContain('line 5 changed');
+    await restart(repo);
+    expect(expectPutBack(repo, 'merge-base', before)).toBe(false);
+    expect(read(path.join(repo.worktree, 'new-one.txt'))).toBe(`${theirs}\n`);
+  });
+
+  it('after an ignored file that the task has taken out of git again, with others in it', async () => {
+    const repo = createRepo(base, 'rebase');
+    const file = path.join(repo.worktree, 'alike-base.txt');
+    fs.writeFileSync(file, 'task\n');
+    git(repo.worktree, 'add', '-f', '--', 'alike-base.txt');
+    git(repo.worktree, 'commit', '-qm', 'in', '--', 'alike-base.txt');
+    fs.rmSync(file);
+    git(repo.worktree, 'commit', '-qm', 'out', '--', 'alike-base.txt');
+    fs.writeFileSync(file, 'task\n');
+    const before = snapshot(repo);
+    hangingFilter(repo, 'base.txt', repo.worktree);
+    await crashWithGit(repo, 'rebase');
+    expect(read(file)).toBe('base\n');
+    await restart(repo);
+    expect(expectPutBack(repo, 'rebase', before)).toBe(false);
+    expect(read(file)).toBe('task\n');
+  });
+
   // The next start puts the old versions back, and may not get to the end of that either.
   it.each<[string, Action, Shape, string, string, string]>([
     ['merging', 'merge-base', 'renames', 'new-two.txt', 'one.txt', 'line 0\nline 1'],
@@ -537,6 +605,23 @@ describeOnPosix.concurrent('killed together with git, among the files it was wri
     releaseHook(repo);
     expect(await restart(repo)).toEqual([report(repo, 'merge-base', false)]);
     expect(expectPutBack(repo, 'merge-base', before)).toBe(false);
+  });
+
+  it('with an ignored file that it had taken over from the task, as the base has the same', async () => {
+    const repo = createRepo(base, 'conflict');
+    withoutHidden(repo);
+    fs.appendFileSync(path.join(repo.root, '.git', 'info', 'exclude'), '/base.txt\n');
+    write(repo.worktree, 'base.txt', 'moved on\n');
+    const before = snapshot(repo);
+    // It is on the base by then, and replays the task's commit.
+    hangingDriver(repo, 'README.md');
+    await crashWithGit(repo, 'rebase');
+    expect(git(repo.worktree, 'ls-files', 'base.txt')).toBe('base.txt');
+    releaseHook(repo);
+    expect(await restart(repo)).toEqual([report(repo, 'rebase', false)]);
+    expect(expectPutBack(repo, 'rebase', before)).toBe(false);
+    expect(git(repo.worktree, 'ls-files', 'base.txt')).toBe('');
+    expect(read(path.join(repo.worktree, 'base.txt'))).toBe('moved on\n');
   });
 
   it('as it began a rebase', async () => {

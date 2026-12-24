@@ -1101,6 +1101,68 @@ describe('FinishDialog base sync', () => {
     expect(button('Merge')?.disabled).toBe(true);
   });
 
+  it('has the ignored files moved that the base would overwrite, by the agent too', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return {
+          conflicting_files: [],
+          main_ahead_count: 1,
+          ignored_overlap: { rebase: ['docs/plan.md'], merge: ['docs/plan.md'] },
+        };
+      return { current_branch: 'task/parent', has_committed_changes: true };
+    });
+    vi.mocked(sendPrompt).mockResolvedValue(undefined);
+    store.agents = { agent: { status: 'running' } } as unknown as typeof store.agents;
+    onTestFinished(() => {
+      store.agents = {};
+    });
+    mount({ task: task({ baseBranch: 'main', agentIds: ['agent'] }) });
+    await flush();
+    expect(document.body.textContent).toContain(
+      'This update would overwrite files in /repo/.worktrees/parent that Git does not track: docs/plan.md. ' +
+        'Git has no copy of them. Move them elsewhere first.',
+    );
+    for (const name of ['Rebase', 'Merge']) {
+      expect(button(name)?.disabled).toBe(true);
+      expect(button(name)?.title).toBe(
+        `Move the files in the way before you ${name.toLowerCase()}`,
+      );
+    }
+    button('Rebase with AI')?.click();
+    await flush();
+    expect(sendPrompt).toHaveBeenCalledWith(
+      'parent',
+      'agent',
+      'rebase on main branch. First move these out of the way, as git does not track them and the ' +
+        'rebase would overwrite them: docs/plan.md. Do not commit them, and tell me where they are.',
+    );
+  });
+
+  it('offers the merge alone while only a rebase would overwrite an ignored file', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return {
+          conflicting_files: [],
+          main_ahead_count: 1,
+          ignored_overlap: { rebase: ['build/out.js'], merge: [] },
+        };
+      return { current_branch: 'task/parent', has_committed_changes: true };
+    });
+    mount({ task: task({ baseBranch: 'main' }) });
+    await flush();
+    expect(document.body.textContent).toContain(
+      'This rebase would overwrite files in /repo/.worktrees/parent that Git does not track: ' +
+        'build/out.js. Git has no copy of them. Move them elsewhere first. ' +
+        'A merge leaves them alone.',
+    );
+    expect(button('Rebase')?.disabled).toBe(true);
+    expect(button('Rebase')?.title).toBe('Move the files in the way before you rebase');
+    expect(button('Merge')?.disabled).toBe(false);
+    expect(button('Merge')?.title).toContain('Add a merge commit');
+  });
+
   it("lists the agent's loose ends under Before you merge", async () => {
     mount({
       task: task({ finishItems: { items: ['Remove the DEBUG_SYNC flag'], publishedAt: 1 } }),
@@ -1354,6 +1416,28 @@ describe('FinishDialog merge blocker', () => {
     expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
       'Commit or stash the changes in main that this merge touches.',
     );
+    expect(footerNoteBlocks()).toBe('true');
+  });
+
+  it('blocks the merge while it would overwrite an ignored file in the base checkout', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return {
+          conflicting_files: [],
+          main_ahead_count: 0,
+          target_uncommitted: { path: '/repo', files: [], overlap: [], ignored: ['docs/plan.md'] },
+        };
+      return { current_branch: 'task/parent', has_committed_changes: true };
+    });
+    mount();
+    await flush();
+    expect(document.querySelector('[data-testid="target-uncommitted"]')?.textContent).toBe(
+      'This merge would overwrite files in /repo that Git ignores: docs/plan.md. ' +
+        'Git has no copy of them. Move them elsewhere first.',
+    );
+    expect(confirmButton()?.disabled).toBe(true);
+    expect(footerNote()).toBe('Move the ignored files in main that this merge would overwrite.');
     expect(footerNoteBlocks()).toBe('true');
   });
 

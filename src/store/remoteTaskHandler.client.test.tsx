@@ -1350,18 +1350,19 @@ it.each([
 );
 
 it.each([
-  [[], 'set-aside', 'warning', true],
-  [['notes.txt'], 'blocked', 'blocked', false],
+  [{ overlap: [] }, 'set-aside', 'warning', true],
+  [{ overlap: ['notes.txt'] }, 'blocked', 'blocked', false],
+  [{ overlap: [], ignored: ['docs/plan.md'] }, 'blocked', 'blocked', false],
 ])(
-  'tells the phone about edits where the merge lands (overlap %j: %s)',
-  async (overlap, targetChanges, status, canMerge) => {
+  'tells the phone about files where the merge lands (%j: %s)',
+  async (found, targetChanges, status, canMerge) => {
     setStore('projects', [{ id: 'project', name: 'Project', path: '/tmp/project', color: '' }]);
     vi.mocked(invoke).mockImplementation(async (channel: string) => {
       if (channel === IPC.CheckMergeStatus)
         return {
           main_ahead_count: 0,
           conflicting_files: [],
-          target_uncommitted: { path: '/tmp/project', files: ['notes.txt'], overlap },
+          target_uncommitted: { path: '/tmp/project', files: ['notes.txt'], ...found },
         };
       if (channel === IPC.GetWorktreeStatus)
         return { has_committed_changes: true, current_branch: 'task/test' };

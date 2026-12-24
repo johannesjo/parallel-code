@@ -5,7 +5,7 @@
 import { refreshChildMcpConfigs, type SessionMcpProvider } from './coordinator/mcp-config.js';
 import type { CoordinatorInternals } from './coordinator/internals.js';
 import { CoordinatorNotifications } from './coordinator/notifications.js';
-import { CoordinatorLanding } from './coordinator/landing.js';
+import { CoordinatorLanding, withIgnoredFilesAdvice } from './coordinator/landing.js';
 import { ChildArchiver } from './coordinator/archive.js';
 import { CoordinatorPrompts } from './coordinator/prompts.js';
 import { DEFAULT_WAIT_TIMEOUT_MS, SignalWaits } from './coordinator/signal-waits.js';
@@ -378,6 +378,8 @@ export class Coordinator implements CoordinatorInternals {
     this.integratingTaskIds.add(taskId);
     try {
       return await run();
+    } catch (err) {
+      throw withIgnoredFilesAdvice(err);
     } finally {
       this.integratingTaskIds.delete(taskId);
     }

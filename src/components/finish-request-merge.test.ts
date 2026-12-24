@@ -158,6 +158,16 @@ describe('mergeFinishRequest locally', () => {
     );
   });
 
+  it('never merges over a file that git ignores there, though the user asked to set edits aside', async () => {
+    target = { path: '/repo', files: ['b.txt'], overlap: [], ignored: ['docs/plan.md'] };
+    await mergeFinishRequest('t1', { setAside: true });
+    expect(mocks.mergeTask).not.toHaveBeenCalled();
+    expect(finishRuntime('t1').note).toBe(
+      'This merge would overwrite files in /repo that Git ignores: docs/plan.md. ' +
+        'Git has no copy of them. Move them elsewhere first.',
+    );
+  });
+
   it('stops an automatic merge on edits in the main checkout and takes back the approval', async () => {
     setStore('tasks', 't1', 'finishRequest', request(true));
     target = { path: '/repo', files: ['notes.txt'], overlap: [] };
