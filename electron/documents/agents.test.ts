@@ -52,9 +52,32 @@ describe('buildHeadlessLaunch', () => {
       sessionId: 'thread-1',
       newSessionId: 'x',
     });
-    expect(launch.args.slice(0, 4)).toEqual(['exec', '--json', '-c', 'approval_policy="never"']);
-    expect(launch.args.indexOf('resume')).toBeGreaterThan(launch.args.indexOf('--sandbox'));
-    expect(launch.args.slice(-2)).toEqual(['thread-1', 'P']);
+    expect(launch.args).toEqual([
+      'exec',
+      '--json',
+      '--sandbox',
+      'workspace-write',
+      '--skip-git-repo-check',
+      // Nobody is there to approve anything.
+      '-c',
+      'approval_policy="never"',
+      'resume',
+      'thread-1',
+      'P',
+    ]);
+  });
+
+  it("keeps the user's MCP servers out of a question to Codex, but not out of a proposal", () => {
+    const run = { agentId: 'codex', command: 'codex', prompt: 'P', newSessionId: 's' };
+    const noMcpServers = ['-c', 'mcp_servers={"files"={command="true",enabled=false}}'];
+    const { args } = buildHeadlessLaunch({
+      ...run,
+      readOnly: true,
+      codexNoMcpServers: noMcpServers,
+    });
+    expect(args).toEqual(expect.arrayContaining(['read-only', ...noMcpServers]));
+    expect(args.slice(-1)).toEqual(['P']);
+    expect(buildHeadlessLaunch(run).args.join(' ')).not.toContain('mcp_servers');
   });
 
   it('starts with the CLI defaults when no model or effort is chosen', () => {
@@ -270,17 +293,20 @@ describe('codex jsonl parser', () => {
     expect(parser.finish().error).toBe('quota');
   });
 
-  it('only logs what Codex warned about or got over', () => {
+  it('only logs notices, and errors that Codex recovered from', () => {
     const parser = createHeadlessParser('codex');
     const events = [
-      { type: 'item.completed', item: { type: 'error', message: 'unknown model' } },
+      { type: 'item.completed', item: { type: 'error', message: 'Model metadata not found.' } },
       { type: 'error', message: 'Reconnecting... 1/5' },
       { type: 'item.completed', item: { type: 'agent_message', text: 'done' } },
       { type: 'turn.completed', usage: {} },
     ];
-    const log = parser.feed(events.map((e) => JSON.stringify(e) + '\n').join(''));
-    expect(log).toEqual(['warning: unknown model', 'error: Reconnecting... 1/5', 'done']);
-    expect(parser.finish().error).toBeUndefined();
+    expect(parser.feed(events.map((e) => JSON.stringify(e)).join('\n') + '\n')).toEqual([
+      'warning: Model metadata not found.',
+      'error: Reconnecting... 1/5',
+      'done',
+    ]);
+    expect(parser.finish()).toEqual({ resultText: 'done' });
   });
 });
 

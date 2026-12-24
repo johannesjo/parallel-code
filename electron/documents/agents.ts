@@ -29,6 +29,8 @@ export interface HeadlessLaunchOptions {
   effort?: string;
   /** Whether this Codex has a flag for the level (`codexExecHasFlags`). */
   codexHasFlags?: boolean;
+  /** For a question to Codex: the flags that keep MCP servers out (`codexWithoutMcpServers`). */
+  codexNoMcpServers?: string[];
   /** Set by `dockerFolderLaunch` for a project whose checkout a Docker agent writes. */
   dockerFolder?: { claudeLoginArgs: string[] };
 }
@@ -108,10 +110,11 @@ export function buildHeadlessLaunch(opts: HeadlessLaunchOptions): HeadlessLaunch
       const args = [
         'exec',
         '--json',
-        ...CODEX_NEVER_ASK,
         '--sandbox',
         opts.readOnly ? 'read-only' : 'workspace-write',
         '--skip-git-repo-check',
+        ...CODEX_NEVER_ASK,
+        ...(opts.codexNoMcpServers ?? []),
       ];
       if (opts.model) args.push('--model', opts.model);
       if (opts.effort) args.push(...codexExecEffort(opts.effort, opts.codexHasFlags === true));
@@ -275,7 +278,7 @@ class CodexJsonlParser implements HeadlessOutputParser {
           case 'command_execution':
             return [`→ ran ${asString(item.command) ?? 'command'}`];
           case 'error':
-            // Only a warning, such as a model this Codex doesn't know.
+            // Only a notice, e.g. about a model Codex does not know.
             return [`warning: ${asString(item.message) ?? 'agent reported a problem'}`];
           default:
             return [];
@@ -286,7 +289,7 @@ class CodexJsonlParser implements HeadlessOutputParser {
         return [`error: ${this.error}`];
       }
       case 'turn.completed':
-        // Codex got over what it reported on the way, such as a dropped connection.
+        // Codex recovered from any error before this, such as a lost connection.
         this.error = undefined;
         return [];
       default:

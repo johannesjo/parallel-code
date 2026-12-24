@@ -272,6 +272,8 @@ export class ConsultService {
 
 /** A line of the user's config that a CLI quotes below its error: `1 | model = = "x"`. */
 const QUOTED_LINE = /^\s*(?:\d+\s*)?\|/;
+/** A value from there that the error names: `invalid type: string "x", expected a map`. */
+const NAMED_VALUE = /\b(invalid (?:type|value): string )"(?:[^"\\]|\\.)*"/g;
 
 /**
  * CLIs end a failure with its reason; earlier lines are progress and warnings. A reason that
@@ -281,6 +283,7 @@ const QUOTED_LINE = /^\s*(?:\d+\s*)?\|/;
 function errorReason(text: string): string {
   // Forced colours put a code in front of "error".
   const lines = stripAnsi(text)
+    .replace(NAMED_VALUE, '$1"…"')
     .split('\n')
     .filter((line) => line.trim() && !QUOTED_LINE.test(line));
   // -1 when no line starts with it, which leaves the last one.

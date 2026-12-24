@@ -162,12 +162,13 @@ describe('Claude code Q&A deadlines', () => {
       );
       expect(proc.stdin.end).toHaveBeenCalledExactlyOnceWith(prompt);
       proc.stdin.emit('error', new Error('broken pipe'));
+      proc.emit('close', 1);
+      expect(send).toHaveBeenCalledWith('channel:test', {
+        type: 'error',
+        text: 'Could not send the prompt: broken pipe',
+      });
+      expect(send.mock.calls.filter(([, message]) => message.type === 'done')).toHaveLength(1);
       expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
-      proc.emit('close', null);
-      expect(send.mock.calls.map(([, message]) => message)).toEqual([
-        { type: 'error', text: 'Could not send the prompt: broken pipe' },
-        { type: 'done', exitCode: 1 },
-      ]);
     },
   );
 
@@ -449,6 +450,31 @@ describe('helper runs in a folder a Docker agent writes', () => {
 });
 
 describe('Claude code Q&A output', () => {
+  // As Claude Code prints it with an API key in the environment.
+  it.each([
+    [0, []],
+    [1, [{ type: 'error', text: '⚠ claude.ai connectors are disabled' }]],
+  ])('reports what is on stderr only if the run fails (exit code %i)', (exitCode, errors) => {
+    const proc = mockProc();
+    const send = vi.fn();
+    const win = { isDestroyed: () => false, webContents: { send } } as unknown as BrowserWindow;
+    askAboutCode(win, {
+      requestId: 'claude-stderr',
+      channelId: 'test',
+      prompt: 'Explain this code',
+      cwd: '/tmp',
+      provider: 'claude',
+    });
+    proc.stderr.emit('data', Buffer.from('⚠ claude.ai connectors are disabled\n'));
+    proc.stdout.emit('data', Buffer.from('It adds two numbers.'));
+    proc.emit('close', exitCode);
+    expect(send.mock.calls.map(([, message]) => message)).toEqual([
+      { type: 'chunk', text: 'It adds two numbers.' },
+      ...errors,
+      { type: 'done', exitCode },
+    ]);
+  });
+
   it('keeps every character whole, however the output is cut into chunks', () => {
     const proc = mockProc();
     const send = vi.fn();
@@ -470,61 +496,6 @@ describe('Claude code Q&A output', () => {
     } finally {
       cancelAskAboutCode('claude-utf8');
     }
-  });
-});
-
-describe.each(['claude', 'codex'] as const)('what %s prints to stderr', (provider) => {
-  afterEach(() => cancelAskAboutCode('stderr'));
-
-  async function run() {
-    const proc = mockProc();
-    const send = vi.fn();
-    const win = { isDestroyed: () => false, webContents: { send } } as unknown as BrowserWindow;
-    askAboutCode(win, {
-      requestId: 'stderr',
-      channelId: 'test',
-      prompt: 'Explain this code',
-      cwd: '/tmp',
-      provider,
-      purpose: 'understand',
-    });
-    await codexAnswered();
-    return { proc, sent: () => send.mock.calls.map(([, message]) => message) };
-  }
-
-  it('is dropped when the run worked', async () => {
-    const { proc, sent } = await run();
-    proc.stderr.emit('data', Buffer.from('Warning: a setting is deprecated.\n'));
-    proc.emit('close', 0);
-    expect(sent()).toEqual([{ type: 'done', exitCode: 0 }]);
-  });
-
-  it('is the reason when the run failed', async () => {
-    const { proc, sent } = await run();
-    proc.stderr.emit('data', Buffer.from(`${'x'.repeat(5_000)}\nError loading `));
-    proc.stderr.emit('data', Buffer.from('config.toml: unknown key\n'));
-    expect(sent()).toEqual([]);
-    proc.emit('close', 1);
-    expect(sent()).toEqual([
-      {
-        type: 'error',
-        text: expect.stringMatching(/^x+\nError loading config\.toml: unknown key$/),
-      },
-      { type: 'done', exitCode: 1 },
-    ]);
-    // Only its end is kept, where the reason is.
-    expect(sent()[0].text.length).toBeLessThanOrEqual(4_000);
-  });
-
-  it('says why the CLI left a large prompt unread', async () => {
-    const { proc, sent } = await run();
-    proc.stdin.emit('error', new Error('write EPIPE'));
-    proc.stderr.emit('data', Buffer.from('Error loading config.toml: unknown key\n'));
-    proc.emit('close', 1);
-    expect(sent()).toEqual([
-      { type: 'error', text: 'Error loading config.toml: unknown key' },
-      { type: 'done', exitCode: 1 },
-    ]);
   });
 });
 
@@ -609,11 +580,12 @@ describe('Codex code Q&A', () => {
     expect(args).toEqual([
       'exec',
       '--json',
-      '-c',
-      'approval_policy="never"',
       '--sandbox',
       'read-only',
       '--skip-git-repo-check',
+      // Nobody is there to approve anything.
+      '-c',
+      'approval_policy="never"',
       // The answer comes from the supplied context.
       '--web-search',
       'disabled',
@@ -636,6 +608,8 @@ describe('Codex code Q&A', () => {
     codexHasFlags.mockResolvedValueOnce(false);
     const { args } = await start('gpt-5.6-luna', 'high');
     expect(args.slice(args.indexOf('--skip-git-repo-check') + 1)).toEqual([
+      '-c',
+      'approval_policy="never"',
       // Older versions know the first key for web search, newer ones the second.
       '-c',
       'tools.web_search=false',
@@ -722,8 +696,8 @@ describe('Codex code Q&A', () => {
     expect(args[args.indexOf('--effort') + 1]).toBe('medium');
   });
 
-  it('turns JSONL agent messages into chunks and reports errors', async () => {
-    const { proc, send } = await start('gpt-5.5');
+  it('turns JSONL agent messages into chunks', async () => {
+    const { proc, sent } = await start('gpt-5.5');
 
     proc.stdout.emit(
       'data',
@@ -737,21 +711,21 @@ describe('Codex code Q&A', () => {
         ].join('\n'),
       ),
     );
-    expect(send.mock.calls.map(([, message]) => message)).toEqual([
-      { type: 'chunk', text: 'First half ' },
-    ]);
+    expect(sent()).toEqual([{ type: 'chunk', text: 'First half ' }]);
 
     // The split line is completed by the next chunk, and the last line on close.
     proc.stdout.emit(
       'data',
-      Buffer.from('age","text":"second half"}}\n{"type":"error","message":"rate limited"}'),
+      Buffer.from(
+        'age","text":"second half"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"."}}',
+      ),
     );
-    proc.emit('close', 1);
-    expect(send.mock.calls.map(([, message]) => message)).toEqual([
+    proc.emit('close', 0);
+    expect(sent()).toEqual([
       { type: 'chunk', text: 'First half ' },
       { type: 'chunk', text: 'second half' },
-      { type: 'error', text: 'rate limited' },
-      { type: 'done', exitCode: 1 },
+      { type: 'chunk', text: '.' },
+      { type: 'done', exitCode: 0 },
     ]);
   });
 
@@ -768,47 +742,74 @@ describe('Codex code Q&A', () => {
     ]);
   });
 
-  describe('what Codex reports on the way', () => {
-    /** Printed by 0.180.0 in each run that may ask for approvals. */
-    const NOTICE = [
-      'WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.',
-      '- To review requests yourself, run this turn from the TUI.',
-      '',
-    ].join('\n');
-    const WARNING = {
-      type: 'item.completed',
-      item: { type: 'error', message: 'Model metadata for `gpt-7` not found.' },
-    };
-    const RECONNECT = { type: 'error', message: 'Reconnecting... 1/5 (stream disconnected)' };
+  describe('what it prints besides the answer', () => {
+    // As 0.180.0 prints it where a company's rules forbid switching approvals off.
+    const NOTICE = 'WARNING: This thread is configured to ask a human for approval.\n';
+    const UNKNOWN_MODEL =
+      '{"type":"item.completed","item":{"type":"error","message":"Model metadata not found."}}';
+    const RETRY = '{"type":"error","message":"Reconnecting... 1/5 (stream disconnected)"}';
+    const ANSWER = '{"type":"item.completed","item":{"type":"agent_message","text":"Yes."}}';
 
-    async function finish(events: object[], exitCode: number) {
+    /** What the app gets from a run that printed this. */
+    async function run(exitCode: number, stdout: string[], stderr = NOTICE) {
       const { proc, sent } = await start();
-      proc.stderr.emit('data', Buffer.from(NOTICE));
-      proc.stdout.emit(
-        'data',
-        Buffer.from(events.map((event) => `${JSON.stringify(event)}\n`).join('')),
-      );
+      proc.stderr.emit('data', Buffer.from(stderr));
+      proc.stdout.emit('data', Buffer.from(stdout.join('\n')));
       proc.emit('close', exitCode);
       return sent();
     }
 
-    it('stays out of an answer it got to', async () => {
-      const answer = {
-        type: 'item.completed',
-        item: { type: 'agent_message', text: 'The answer.' },
-      };
-      const events = [WARNING, RECONNECT, answer, { type: 'turn.completed' }];
-      expect(await finish(events, 0)).toEqual([
-        { type: 'chunk', text: 'The answer.' },
+    it('is no error when the run answers', async () => {
+      expect(await run(0, [UNKNOWN_MODEL, RETRY, ANSWER, '{"type":"turn.completed"}'])).toEqual([
+        { type: 'chunk', text: 'Yes.' },
         { type: 'done', exitCode: 0 },
       ]);
     });
 
-    it('gives way to why the turn failed, on one line', async () => {
-      const message = '{\n    "error": {\n        "message": "No such model."\n    }\n}';
-      const events = [WARNING, RECONNECT, { type: 'turn.failed', error: { message } }];
-      expect(await finish(events, 1)).toEqual([
-        { type: 'error', text: '{ "error": { "message": "No such model." } }' },
+    it('leaves only the reason, on one line, when the run fails', async () => {
+      const reason = '{\n  "error": "No such model"\n}';
+      const failed = JSON.stringify({ type: 'turn.failed', error: { message: reason } });
+      expect(await run(1, [UNKNOWN_MODEL, RETRY, failed])).toEqual([
+        { type: 'error', text: '{ "error": "No such model" }' },
+        { type: 'done', exitCode: 1 },
+      ]);
+    });
+
+    it('is the reason when the run fails without naming one', async () => {
+      expect(await run(2, [], "error: unexpected argument '--effort' found\n")).toEqual([
+        { type: 'error', text: "error: unexpected argument '--effort' found" },
+        { type: 'done', exitCode: 2 },
+      ]);
+    });
+
+    it('is shown when the run ends well but without an answer', async () => {
+      expect(await run(0, [RETRY])).toEqual([
+        { type: 'error', text: 'Reconnecting... 1/5 (stream disconnected)' },
+        { type: 'done', exitCode: 0 },
+      ]);
+    });
+
+    it('is named when the time runs out', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { proc, sent } = await start();
+      proc.stdout.emit('data', Buffer.from(`${RETRY}\n`));
+      vi.advanceTimersByTime(UNDERSTANDING_TIMEOUT_MS);
+      expect(sent()).toEqual([
+        {
+          type: 'error',
+          text: expect.stringMatching(/timed out .* Last error: Reconnecting\.\.\. 1\/5/),
+        },
+        { type: 'done', exitCode: 1 },
+      ]);
+    });
+
+    it('explains a prompt that Codex did not take', async () => {
+      const { proc, sent } = await start();
+      proc.stdin.emit('error', new Error('write EPIPE'));
+      proc.stderr.emit('data', Buffer.from('Error: no space left on device\n'));
+      proc.emit('close', 1);
+      expect(sent()).toEqual([
+        { type: 'error', text: 'Error: no space left on device' },
         { type: 'done', exitCode: 1 },
       ]);
     });
@@ -846,12 +847,12 @@ describe('consult runs', () => {
     expect(args).toEqual([
       'exec',
       '--json',
-      '-c',
-      'approval_policy="never"',
       '--ephemeral',
       '--sandbox',
       'read-only',
       '--skip-git-repo-check',
+      '-c',
+      'approval_policy="never"',
       '--web-search',
       'disabled',
       ...NO_MCP_SERVERS,
