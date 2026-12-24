@@ -9,11 +9,8 @@ import { taskProjectFilter } from '../store/task-project-filter';
 import { ProjectSwatch } from './ProjectSwatch';
 import './TaskProjectFilter.css';
 
-/**
- * Pass `hideLabel` where the surrounding controls already say what is filtered,
- * and `onPick` to move the keyboard on once a project is chosen.
- */
-export function TaskProjectFilter(props: { hideLabel?: boolean; onPick?: () => void }) {
+/** Pass `onPick` to move the keyboard on once a project is chosen. */
+export function TaskProjectFilter(props: { onPick?: () => void }) {
   const [open, setOpen] = createSignal(false);
   const [position, setPosition] = createSignal({ top: 0, right: 0, maxHeight: 320 });
   let trigger: HTMLButtonElement | undefined;
@@ -53,9 +50,6 @@ export function TaskProjectFilter(props: { hideLabel?: boolean; onPick?: () => v
 
   return (
     <div class="task-project-filter">
-      <Show when={!props.hideLabel}>
-        <span class="task-project-filter-label">Tasks</span>
-      </Show>
       <button
         ref={trigger}
         type="button"

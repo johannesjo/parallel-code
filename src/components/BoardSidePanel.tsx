@@ -178,7 +178,7 @@ export function BoardSidePanelHandle() {
 }
 
 /**
- * Above a task open in the project page's place: back to the Threads list it
+ * Above a task open in the project page's place: back to the Open tasks it
  * came from, and on to the next thread that asks something. Routine, so plain
  * text that firms up on hover.
  */
@@ -189,14 +189,14 @@ export function ProjectThreadBack() {
     <div class="project-thread-back">
       <button
         type="button"
-        title="Back to Threads"
+        title="Back to Open tasks"
         onClick={() => {
           // Opened from a link in the chat, the page may show another tab underneath.
           setLibraryView('threads');
           closeProjectThread();
         }}
       >
-        <ArrowLeftIcon /> Threads
+        <ArrowLeftIcon /> Open tasks
       </button>
       <Show when={questions()[0]}>
         {(next) => (

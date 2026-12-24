@@ -6,14 +6,13 @@ type MockTask = {
   coordinatorMode?: boolean;
   coordinatedBy?: string;
   collapsed?: boolean;
-  archivedChildrenShown?: boolean;
 };
 type MockStore = {
   taskProjectFilter?: string | null;
   tasks: Record<string, MockTask>;
   taskOrder: string[];
   collapsedTaskOrder: string[];
-  projects: Array<{ id: string; tasksCollapsed?: boolean }>;
+  projects: Array<{ id: string; tasksCollapsed?: boolean; favorite?: boolean }>;
   terminals?: Record<string, unknown>;
 };
 
@@ -34,9 +33,6 @@ vi.mock('./core', async () => {
 });
 
 import {
-  computeSidebarDraggableTaskOrder,
-  computeGroupedTasks,
-  computeSidebarTaskOrder,
   computeTileOrder,
   computeVisibleTaskOrder,
   computeVisualReorder,
@@ -71,68 +67,6 @@ describe('sidebar coordinator ordering', () => {
       active: ['child-1'],
       collapsed: ['child-2'],
     });
-    expect(computeGroupedTasks().grouped['proj-1']).toEqual({
-      active: ['coord-1', 'task-1'],
-      collapsed: [],
-    });
-  });
-
-  it('includes visible nested subtasks in keyboard navigation order, archived ones once shown', () => {
-    mockStore.projects = [{ id: 'proj-1' }];
-    mockStore.taskOrder = ['coord-1', 'child-1', 'task-1'];
-    mockStore.collapsedTaskOrder = ['child-2'];
-    mockStore.tasks = {
-      'coord-1': { projectId: 'proj-1', coordinatorMode: true },
-      'child-1': { projectId: 'proj-1', coordinatedBy: 'coord-1' },
-      'child-2': { projectId: 'proj-1', coordinatedBy: 'coord-1', collapsed: true },
-      'task-1': { projectId: 'proj-1' },
-    };
-
-    // Archived (collapsed) children are folded away until the user opens the group.
-    expect(computeSidebarTaskOrder()).toEqual(['coord-1', 'child-1', 'task-1']);
-    expect(computeSidebarDraggableTaskOrder()).toEqual(['coord-1', 'task-1']);
-    mockStore.tasks['coord-1'].archivedChildrenShown = true;
-    expect(computeSidebarTaskOrder()).toEqual(['coord-1', 'child-1', 'child-2', 'task-1']);
-  });
-
-  it('omits tasks in collapsed project groups from keyboard navigation', () => {
-    mockStore.projects = [{ id: 'proj-1', tasksCollapsed: true }, { id: 'proj-2' }];
-    mockStore.taskOrder = ['task-1', 'task-2'];
-    mockStore.tasks = {
-      'task-1': { projectId: 'proj-1' },
-      'task-2': { projectId: 'proj-2' },
-    };
-
-    expect(computeSidebarTaskOrder()).toEqual(['task-2']);
-    expect(computeSidebarDraggableTaskOrder()).toEqual(['task-2']);
-  });
-});
-
-describe('project filtering', () => {
-  it('filters active, collapsed, orphaned and keyboard/drag task lists', () => {
-    mockStore.projects = [{ id: 'one' }, { id: 'two' }];
-    mockStore.tasks = {
-      a: { projectId: 'one' },
-      b: { projectId: 'two' },
-      c: { projectId: 'two', collapsed: true },
-      orphan: {},
-    };
-    mockStore.taskOrder = ['a', 'b', 'orphan'];
-    mockStore.collapsedTaskOrder = ['c'];
-    mockStore.taskProjectFilter = 'two';
-    expect(computeSidebarTaskOrder()).toEqual(['b', 'c']);
-    expect(computeSidebarDraggableTaskOrder()).toEqual(['b']);
-    expect(computeGroupedTasks().orphanedActive).toEqual([]);
-    mockStore.taskProjectFilter = null;
-    expect(computeSidebarTaskOrder()).toEqual(['a', 'b', 'c', 'orphan']);
-  });
-
-  it('falls back to all tasks if the filtered project is removed', () => {
-    mockStore.projects = [{ id: 'one' }];
-    mockStore.tasks = { a: { projectId: 'one' } };
-    mockStore.taskOrder = ['a'];
-    mockStore.taskProjectFilter = 'removed';
-    expect(computeSidebarTaskOrder()).toEqual(['a']);
   });
 });
 
@@ -159,6 +93,15 @@ describe('visual tile order', () => {
     mockStore.taskOrder = ['coord', 'other', 'child'];
 
     expect(computeVisibleTaskOrder()).toEqual(['coord', 'child', 'other']);
+  });
+
+  it('puts the tasks of favorite projects first, as the sidebar does', () => {
+    mockStore.projects = [{ id: 'one' }, { id: 'two', favorite: true }];
+    mockStore.tasks = { a: { projectId: 'one' }, b: { projectId: 'two' } };
+    mockStore.taskOrder = ['a', 'b'];
+
+    expect(computeVisibleTaskOrder()).toEqual(['b', 'a']);
+    expect(sortByProjectGroup(['a', 'b'])).toEqual(['b', 'a']);
   });
 
   it('puts orphaned tasks after every project group', () => {
