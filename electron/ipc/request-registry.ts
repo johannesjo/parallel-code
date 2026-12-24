@@ -111,6 +111,8 @@ export class RequestRegistry<T> {
  */
 export class AskCodeSession<T> {
   private finished = false;
+  /** What last went wrong in a request that still goes on; named if its time runs out. */
+  lastError?: string;
 
   static start<T>(
     registry: RequestRegistry<T>,
@@ -153,12 +155,11 @@ export class AskCodeSession<T> {
   /** Standard timeout callback: reports the shared timeout message exactly once. */
   onTimeout(send: (msg: unknown) => void, timeoutMs?: number): void {
     if (!this.complete()) return;
-    send({
-      type: 'error',
-      text: timeoutMs
-        ? `Request timed out after ${timeoutMs / 60_000} minutes.`
-        : ASK_CODE_TIMEOUT_MESSAGE,
-    });
+    const message = timeoutMs
+      ? `Request timed out after ${timeoutMs / 60_000} minutes.`
+      : ASK_CODE_TIMEOUT_MESSAGE;
+    const text = this.lastError ? `${message} Last error: ${this.lastError}` : message;
+    send({ type: 'error', text });
     send({ type: 'done', exitCode: 1 });
   }
 }

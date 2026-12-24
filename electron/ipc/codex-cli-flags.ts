@@ -39,6 +39,14 @@ export async function codexExecHasFlags(command: string, cwd: string): Promise<b
   return /^[ \t]+--effort </m.test(help) && /^[ \t]+--web-search </m.test(help);
 }
 
+/**
+ * For every `codex exec`: nobody is there to approve anything, so nothing asks. Else newer
+ * versions print a notice about that with each run (seen with 0.179.0 and 0.180.0), and a
+ * reviewer named in the user's config can let a command out of the sandbox (seen from
+ * 0.167.0 on). There is no flag for it.
+ */
+export const CODEX_NEVER_ASK = ['-c', 'approval_policy="never"'];
+
 /** The reasoning level for `codex exec`; `hasFlags` is `codexExecHasFlags`. */
 export function codexExecEffort(effort: string, hasFlags: boolean): string[] {
   // `-c` takes a TOML value.

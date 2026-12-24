@@ -488,7 +488,7 @@ describe('document workspace lifecycle', () => {
       expect((await project.run()).candidates[0].status).toBe('done');
       expect(project.calls()).toEqual([
         'exec --help',
-        expect.stringContaining(`--skip-git-repo-check ${expected} `),
+        expect.stringContaining(` -c approval_policy="never" ${expected} `),
       ]);
     });
 

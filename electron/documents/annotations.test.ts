@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -310,6 +310,72 @@ describe('annotations file and asking', () => {
     });
     await expect(ask).rejects.toThrow(/no-such\.env/);
     expect(readAnnotations(root).find((a) => a.id === 'a-2')?.answerStatus).toBe('failed');
+  });
+});
+
+describe('asking Codex, which reads MCP servers from its own files', () => {
+  let root: string;
+  let binDir: string;
+  let codex: string;
+  const win = { isDestroyed: () => false, webContents: { send: () => {} } };
+  const ask = () =>
+    askAnnotation(win as unknown as BrowserWindow, {
+      projectRoot: root,
+      documentPath: 'docs/spec.md',
+      annotationId: 'a-1',
+      agentId: 'codex',
+      agentName: 'Fake Codex',
+      command: codex,
+    });
+
+  beforeAll(async () => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-ann-codex-'));
+    binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-ann-codex-bin-'));
+    codex = path.join(binDir, 'codex');
+    fs.writeFileSync(path.join(binDir, 'package.json'), '{"type":"commonjs"}');
+    // Lists the servers in the file beside it, and answers a question with its own arguments.
+    fs.writeFileSync(
+      codex,
+      `#!/usr/bin/env node
+const args = process.argv.slice(2).join(' ');
+if (args.endsWith('mcp list --json')) {
+  const list = require('path').join(__dirname, 'servers');
+  if (!require('fs').existsSync(list)) throw 'Error: failed to load configuration';
+  console.log(require('fs').readFileSync(list, 'utf8'));
+} else {
+  const item = { type: 'agent_message', text: args };
+  console.log(JSON.stringify({ type: 'item.completed', item }));
+}
+`,
+      { mode: 0o755 },
+    );
+    await saveAnnotation(root, note('a-1', { kind: 'question', text: 'Why?' }));
+  });
+
+  afterAll(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(binDir, { recursive: true, force: true });
+  });
+
+  it('does not ask while Codex cannot list the servers it would start', async () => {
+    await expect(ask()).rejects.toThrow(/MCP servers.*failed to load configuration/);
+    expect(readAnnotations(root)[0].answerStatus).toBeUndefined();
+  });
+
+  it('asks read-only, with those servers switched off', async () => {
+    const servers = [{ name: 'files', transport: { type: 'stdio' } }];
+    fs.writeFileSync(path.join(binDir, 'servers'), JSON.stringify(servers));
+    expect((await ask()).answerStatus).toBe('pending');
+    const answered = await vi.waitFor(
+      () => {
+        const [annotation] = readAnnotations(root);
+        expect(annotation.answerStatus).not.toBe('pending');
+        return annotation;
+      },
+      { timeout: 10_000 },
+    );
+    expect(answered.answer?.text).toContain('--sandbox read-only');
+    expect(answered.answer?.text).toContain('"files"={command="off",enabled=false}');
   });
 });
 

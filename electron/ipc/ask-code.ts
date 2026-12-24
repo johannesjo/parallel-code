@@ -9,7 +9,12 @@ import { loadEnvFile } from './env-file.js';
 import { utf8Text } from './utf8-text.js';
 import { projectAgentEnv } from './project-env.js';
 import { neutralFolder, neutralFolderEnv, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
-import { codexExecEffort, codexExecHasFlags, codexWithoutMcpServers } from './codex-cli-flags.js';
+import {
+  CODEX_NEVER_ASK,
+  codexExecEffort,
+  codexExecHasFlags,
+  codexWithoutMcpServers,
+} from './codex-cli-flags.js';
 import { defaultCodexEffort, defaultCodexModel, listCodexModels } from './codex-models.js';
 import {
   ASK_CODE_CLAUDE_EFFORT,
@@ -172,6 +177,78 @@ export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
   askAboutCodeClaude(args, sendToChannel, activeRequests);
 }
 
+/** Finds the answer in what a CLI prints to stdout. */
+interface AnswerReader {
+  /** The parts of the answer in the next piece of output. */
+  push(text: string): string[];
+  /** What is left of the answer once the CLI has exited. */
+  flush(): string[];
+  /** The last error the CLI reported there, if it does so. */
+  readonly error?: string;
+}
+
+/** Claude's `--output-format text`. */
+const PLAIN_TEXT: AnswerReader = { push: (text) => [text], flush: () => [] };
+
+const STDERR_TAIL_CHARS = 4_000;
+
+/**
+ * Passes a CLI's answer on as it comes, and reports the end of the run once. Whatever else
+ * the CLI says is held back until then and sent only if the run failed: both CLIs print
+ * notices, and errors they recover from, in runs that answer.
+ */
+function followCli(
+  proc: ChildProcess,
+  session: AskCodeSession<StoppableRun>,
+  send: (msg: unknown) => void,
+  output: AnswerReader,
+  /** Goes over stdin when given, as a large diff exceeds the OS limit for an argument. */
+  prompt?: string,
+): void {
+  let answered = false;
+  let stderr = '';
+  let unsent = '';
+  const answer = (texts: string[]): void => {
+    for (const text of texts) {
+      answered ||= text.trim() !== '';
+      send({ type: 'chunk', text });
+    }
+  };
+  const end = (exitCode: number | null, reason: string): void => {
+    session.cleanup();
+    if (!session.complete()) return;
+    if (reason && (exitCode !== 0 || !answered)) send({ type: 'error', text: reason });
+    send({ type: 'done', exitCode });
+  };
+
+  proc.stdout?.on(
+    'data',
+    utf8Text((text) => {
+      answer(output.push(text));
+      session.lastError = output.error;
+    }),
+  );
+  proc.stderr?.on(
+    'data',
+    utf8Text((text) => {
+      stderr = (stderr + text).slice(-STDERR_TAIL_CHARS);
+    }),
+  );
+  proc.on('close', (code) => {
+    answer(output.flush());
+    end(code, output.error || stderr.trim() || unsent);
+  });
+  proc.on('error', (err) => end(1, err.message));
+
+  if (prompt === undefined) return;
+  // A CLI that gives up early closes the pipe. What it says about that is the better reason.
+  proc.stdin?.on('error', (err: Error) => {
+    unsent = `Could not send the prompt: ${err.message}`;
+    proc.kill('SIGTERM');
+  });
+  proc.stdin?.end(prompt);
+}
+
 function askAboutCodeClaude(
   args: AskCodeRequest,
   send: (msg: unknown) => void,
@@ -256,45 +333,8 @@ function askAboutCodeClaude(
     askCodeTimeoutMs(args.purpose),
   );
 
-  proc.stdout?.on(
-    'data',
-    utf8Text((text) => send({ type: 'chunk', text })),
-  );
-
-  proc.stderr?.on(
-    'data',
-    utf8Text((text) => send({ type: 'error', text })),
-  );
-
-  proc.on('close', (code) => {
-    session.cleanup();
-    if (session.complete()) {
-      send({ type: 'done', exitCode: code });
-    }
-  });
-
-  proc.on('error', (err) => {
-    session.cleanup();
-    if (session.complete()) {
-      send({ type: 'error', text: err.message });
-      send({ type: 'done', exitCode: 1 });
-    }
-  });
-
-  if (isStructured) {
-    // Large diffs exceed OS argument-size limits; Claude supports piped input.
-    proc.stdin?.on('error', (err: Error) => {
-      if (!session.complete()) return;
-      session.cleanup();
-      send({ type: 'error', text: `Could not send model prompt: ${err.message}` });
-      send({ type: 'done', exitCode: 1 });
-      proc.kill('SIGTERM');
-    });
-    proc.stdin?.end(prompt);
-  }
+  followCli(proc, session, send, PLAIN_TEXT, isStructured ? prompt : undefined);
 }
-
-type ChannelMessage = { type: 'chunk' | 'error'; text: string };
 
 /**
  * `codex exec --json` speaks JSONL: one event per line, and only the agent's
@@ -302,9 +342,11 @@ type ChannelMessage = { type: 'chunk' | 'error'; text: string };
  * are progress chatter and are dropped. Kept local on purpose — the documents
  * parser next door reports tool activity this caller has no use for.
  */
-class CodexJsonl {
+class CodexJsonl implements AnswerReader {
   private partial = '';
   private lastMessage = '';
+  /** Codex also reports errors it recovers from, such as a lost connection. */
+  error?: string;
 
   /**
    * `finalOnly` holds agent messages back and answers with the last one on close: over a
@@ -313,54 +355,46 @@ class CodexJsonl {
    */
   constructor(private readonly finalOnly = false) {}
 
-  push(chunk: string): ChannelMessage[] {
+  push(chunk: string): string[] {
     const lines = (this.partial + chunk).split('\n');
     this.partial = lines.pop() ?? '';
-    return lines.flatMap((line) => this.hold(this.event(line)));
+    return lines.flatMap((line) => this.message(line));
   }
 
   /** The last line of output has no trailing newline, so it is parsed on close. */
-  flush(): ChannelMessage[] {
-    const rest = this.partial;
-    this.partial = '';
-    const messages = this.hold(this.event(rest));
-    if (!this.lastMessage) return messages;
-    const last: ChannelMessage = { type: 'chunk', text: this.lastMessage };
-    this.lastMessage = '';
-    return [...messages, last];
+  flush(): string[] {
+    const texts = this.message(this.partial);
+    return this.lastMessage ? [this.lastMessage] : texts;
   }
 
-  private hold(messages: ChannelMessage[]): ChannelMessage[] {
-    if (!this.finalOnly) return messages;
-    return messages.filter((message) => {
-      if (message.type !== 'chunk') return true;
-      this.lastMessage = message.text;
-      return false;
-    });
-  }
-
-  private event(line: string): ChannelMessage[] {
-    if (!line.trim()) return [];
-    let parsed: unknown;
+  private message(line: string): string[] {
+    let event: Record<string, unknown>;
     try {
-      parsed = JSON.parse(line);
+      event = asRecord(JSON.parse(line));
     } catch {
       return [];
     }
-    if (typeof parsed !== 'object' || parsed === null) return [];
-    const event = parsed as Record<string, unknown>;
-    if (event.type === 'error') return [{ type: 'error', text: asText(event.message) }];
+    if (event.type === 'error') this.error = errorText(event);
+    if (event.type === 'turn.failed') this.error = errorText(asRecord(event.error));
     if (event.type !== 'item.completed') return [];
-    const item = (event.item ?? {}) as Record<string, unknown>;
-    if (item.type === 'error') return [{ type: 'error', text: asText(item.message) }];
-    if (item.type !== 'agent_message') return [];
-    const text = typeof item.text === 'string' ? item.text : '';
-    return text ? [{ type: 'chunk', text }] : [];
+    // An item of type `error` is a notice, e.g. about a model Codex does not know.
+    const item = asRecord(event.item);
+    if (item.type !== 'agent_message' || typeof item.text !== 'string' || !item.text) return [];
+    if (!this.finalOnly) return [item.text];
+    this.lastMessage = item.text;
+    return [];
   }
 }
 
-function asText(value: unknown): string {
-  return typeof value === 'string' && value ? value : 'The Codex CLI reported an error.';
+/** For reading an event field by field; what is not an object has none. */
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+/** On one line: some API errors are JSON over several, and a consult shows only the last. */
+function errorText({ message }: Record<string, unknown>): string {
+  const text = typeof message === 'string' ? message.trim().replace(/\s+/g, ' ') : '';
+  return text || 'The Codex CLI reported an error.';
 }
 
 /**
@@ -464,6 +498,7 @@ function startCodexExec(
         '--sandbox',
         'read-only',
         '--skip-git-repo-check',
+        ...CODEX_NEVER_ASK,
         ...(launch.hasFlags ? ['--web-search', 'disabled'] : CODEX_NO_WEB_SEARCH_CONFIG),
         ...launch.noMcpServers,
         ...(model ? ['-m', model] : []),
@@ -481,42 +516,8 @@ function startCodexExec(
     taskOwner(args),
   );
 
-  const parser = new CodexJsonl(consult);
-
-  proc.stdout?.on(
-    'data',
-    utf8Text((text) => {
-      for (const message of parser.push(text)) send(message);
-    }),
-  );
-
-  proc.stderr?.on(
-    'data',
-    utf8Text((text) => send({ type: 'error', text })),
-  );
-
-  proc.on('close', (code) => {
-    for (const message of parser.flush()) send(message);
-    session.cleanup();
-    if (session.complete()) send({ type: 'done', exitCode: code });
-  });
-
-  proc.on('error', (err) => {
-    session.cleanup();
-    if (session.complete()) {
-      send({ type: 'error', text: err.message });
-      send({ type: 'done', exitCode: 1 });
-    }
-  });
-
-  proc.stdin?.on('error', (err: Error) => {
-    if (!session.complete()) return;
-    session.cleanup();
-    send({ type: 'error', text: `Could not send the prompt to Codex: ${err.message}` });
-    send({ type: 'done', exitCode: 1 });
-    proc.kill('SIGTERM');
-  });
-  proc.stdin?.end(`${askCodeSystemPrompt(args.purpose)}\n\n${args.prompt}`);
+  const prompt = `${askCodeSystemPrompt(args.purpose)}\n\n${args.prompt}`;
+  followCli(proc, session, send, new CodexJsonl(consult), prompt);
   return proc;
 }
 

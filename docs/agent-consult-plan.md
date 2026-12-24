@@ -98,7 +98,7 @@ consult_cancel { consultId } → { state }
 1. Move `buildHeadlessLaunch`, `createHeadlessParser` and the kill logic to `electron/headless/`. Move the `documentAgentSupport` table they need to `electron/shared/`. Document runs and `electron/documents/annotations.ts`, which has its own kill logic (`:437-450`), move onto it unchanged.
 2. Consult launches, fresh runs only in phase 1:
    - **Claude:** `-p` with the prompt over stdin, `--output-format stream-json --verbose`, `--tools Read,Glob,Grep --restricted --strict-mcp-config --no-session-persistence`, and the login settings via `reviewLogin`. This is the flag set ask-code already runs.
-   - **Codex:** `exec --json --ephemeral --sandbox read-only --web-search disabled -`, plus the `-c` settings that turn the user's MCP servers off, with the prompt over stdin. `--ephemeral` keeps it from saving a session the user's panes would resume.
+   - **Codex:** `exec --json --ephemeral --sandbox read-only --web-search disabled -`, plus the `-c` settings that turn approvals and the user's MCP servers off, with the prompt over stdin. `--ephemeral` keeps it from saving a session the user's panes would resume.
    - **System prompt for the consult role:** answer the question, read but change nothing, do not commit, push or call any Parallel Code tool. It explicitly overrides the instructions Parallel Code adds to a child worktree's instruction file (`electron/mcp/preamble.ts`), and it does not repeat that file's delimiters.
 3. **Windows:**
    - Spawn with `windowsHide`.
