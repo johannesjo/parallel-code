@@ -497,6 +497,35 @@ describeOnPosix.concurrent('killed together with git, among the files it was wri
     },
   );
 
+  // The next start puts the old versions back, and may not get to the end of that either.
+  it.each<[string, Action, Shape, string, string, string]>([
+    ['merging', 'merge-base', 'renames', 'new-two.txt', 'one.txt', 'line 0\nline 1'],
+    ['replaying a commit', 'rebase', 'renames', 'new-two.txt', 'new-one.txt', 'line 0 changed\nli'],
+  ])(
+    'and then halfway through one of them as that was undone: %s (%s, %s)',
+    async (_when, action, shape, file, undone, half) => {
+      const repo = createRepo(base, shape);
+      const before = snapshot(repo);
+      hangingFilter(repo, file, repo.worktree);
+      await crashWithGit(repo, action);
+      for (const name of ['pid', 'runs']) fs.rmSync(path.join(repo.state, name));
+      hangingFilter(repo, undone, repo.worktree);
+      await crashWithGit(repo, 'recover');
+      write(repo.worktree, undone, half);
+      expect(await restart(repo)).toEqual([
+        expect.stringMatching(
+          new RegExp(
+            `^“${BRANCH}” was not updated from main. Git may not have finished writing ${undone} in .* ` +
+              'What was there is saved in the stash “Parallel Code: unfinished ',
+          ),
+        ),
+      ]);
+      expect(git(repo.root, 'show', `stash@{0}:${undone}`)).toBe(half);
+      git(repo.root, 'stash', 'drop', '-q');
+      expect(expectPutBack(repo, action, before)).toBe(false);
+    },
+  );
+
   it('while it waited for a merge driver', async () => {
     const repo = createRepo(base, 'conflict');
     // Because of those it would run the driver before it begins.
@@ -543,6 +572,21 @@ describeOnPosix.concurrent('killed together with git, among the files it was wri
     fs.rmSync(autostash);
     expect(await restart(repo)).toEqual([report(repo, 'rebase', done)]);
     expect(expectPutBack(repo, 'rebase', before)).toBe(done);
+  });
+
+  // Git forgets the rebase last: aborted again after this, it would drop the edits.
+  it('as it took a rebase back, with the edits back already', async () => {
+    const repo = createRepo(base, 'conflict');
+    const before = snapshot(repo);
+    expect((await run(repo, 'rebase', 'rebase --abort').ended).killed).toBe(true);
+    const gitDir = git(repo.worktree, 'rev-parse', '--absolute-git-dir');
+    const [notes, copy] = ['rebase-merge', 'copy'].map((name) => path.join(gitDir, name));
+    fs.cpSync(notes, copy, { recursive: true });
+    git(repo.worktree, 'rebase', '--abort');
+    fs.rmSync(path.join(copy, 'autostash'));
+    fs.renameSync(copy, notes);
+    expect(await restart(repo)).toEqual([report(repo, 'rebase', false)]);
+    expect(expectPutBack(repo, 'rebase', before)).toBe(false);
   });
 });
 

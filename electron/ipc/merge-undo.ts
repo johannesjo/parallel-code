@@ -371,9 +371,10 @@ async function takeOut(
   const isWritten = changed.some(({ state }) => isStaged(state));
   if (edited.length > 0 && isWritten) add((await saveEdits(merge, progress, edited)).note);
   const theirs = new Set(isWritten ? [] : edited);
+  // The app may have crashed as it put the files of `head` back.
+  const mayWrite = [tree, other, ended.crashed ? head : undefined];
   if (!isWritten)
-    for (const file of await filesBegun(cwd, [tree, other], edited, ended.cutOff))
-      theirs.delete(file);
+    for (const file of await filesBegun(cwd, mayWrite, edited, ended.cutOff)) theirs.delete(file);
   // Edits may also be to what is in a folder that has taken the place of a file, or be a file in
   // place of a folder, which then comes back with all that was in it.
   const places = new Set(edited);
@@ -424,9 +425,10 @@ async function takeBack(
     );
   const edited = await editedAmong(all.filter((c) => !isGits(c)));
   // As in `takeOut`.
+  const undone = ended.crashed ? ['HEAD', head] : [];
   const begun = all.some(({ state }) => isStaged(state))
     ? []
-    : await filesBegun(cwd, [tree, picked], edited, ended.cutOff);
+    : await filesBegun(cwd, [tree, picked, ...undone], edited, ended.cutOff);
   const theirs = edited.filter((file) => !begun.includes(file));
   const committed = await hasOwnCommits(cwd);
   if (ended.crashed && (theirs.length > 0 || committed))
@@ -542,8 +544,9 @@ export async function settleProgress(
     const noted = await noteAutostash(merge, progress);
     if (landed) add(await endOperation(cwd, kind, ref, ended.cutOff));
     else if (await isRebasing(cwd)) await takeBack(merge, noted, add, ended);
-    // Git has let go of what it had set aside, which it does once its files are out.
     else if (noted.autostash || !progress.autostash) await takeOut(merge, noted, add, ended);
+    // Git has let go of what it had set aside, which it does once its files are out.
+    else add(await endOperation(cwd, kind, ref, ended.cutOff));
   } catch (err) {
     logWarn('git', `could not undo a ${kind}`, { cwd, err: gitErrorText(err) });
     add(notUndone(cwd, err));
