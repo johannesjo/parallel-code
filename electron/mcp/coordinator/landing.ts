@@ -4,6 +4,7 @@
 // and record the landing state the renderer shows.
 
 import { getMainBranch, mergeTask as gitMergeTask, rebaseTask } from '../../ipc/git.js';
+import type { LandedMerge } from '../../ipc/git-merge.js';
 import { buildVerifyEnv, verificationRunner } from '../../ipc/verify.js';
 import { getAgentContainerName } from '../../ipc/pty.js';
 import { isAboutNestedWork } from '../../shared/uncommitted-work.js';
@@ -117,8 +118,20 @@ const GIT_LOCK_RETRY_DELAY_MS = 2_000;
 const LANDING_VERIFY_ATTEMPTS = 3;
 const UNRESOLVED_LANDED_COMMIT = 'unresolved';
 
-const mergedByUser = () =>
-  new Error('The user has merged this task in the meantime, so nothing was merged now.');
+/** Says that the user has merged all there is to land. */
+class MergedByUserError extends Error {
+  constructor(base: string, head: string) {
+    super(
+      `The user has merged this task into ${base}, up to commit ${head.slice(0, 7)}, so nothing ` +
+        'was merged now.',
+    );
+  }
+}
+
+/** For the child itself, whose parent may be waiting for it. */
+const AFTER_USER_MERGE =
+  'If you have done more since, commit that and call land_self again. Otherwise call ' +
+  'signal_done, so that your parent knows that you are finished.';
 
 function isPassedVerification(verification: SubtaskVerification | undefined): boolean {
   return Boolean(
@@ -196,26 +209,34 @@ export class CoordinatorLanding {
    * What it did after that may land.
    */
   private async refuseMergedByUser(task: CoordinatedTask): Promise<void> {
-    const merged = task.mergedByUser;
+    const { mergedByUser: merged, projectRoot, branchName } = task;
     if (merged === undefined) return;
-    const base = task.baseBranch ?? (await getMainBranch(task.projectRoot));
-    if (!(await hasCommitsBeyond(task.projectRoot, task.branchName, [merged, base])))
-      throw mergedByUser();
-    // Unless they have just merged that as well.
-    if (task.mergedByUser === merged) task.mergedByUser = undefined;
+    const base = task.baseBranch ?? (await getMainBranch(projectRoot));
+    // The branch is gone when the user has closed the task along with it.
+    const hasMore = await hasCommitsBeyond(projectRoot, branchName, [merged, base]).catch(
+      () => false,
+    );
+    if (!hasMore) throw new MergedByUserError(base, merged);
+    // They may just have merged that as well.
+    if (task.mergedByUser !== merged) return this.refuseMergedByUser(task);
+    task.mergedByUser = undefined;
   }
 
   /** Asked before each step of a landing. It takes minutes, and the user may merge the child
    *  meanwhile. */
-  private assertAllowed(task: CoordinatedTask, epoch: number): void {
+  private async assertAllowed(task: CoordinatedTask, epoch: number): Promise<void> {
+    await this.refuseMergedByUser(task);
     this.host.assertOrchestrationEnabled(epoch);
-    if (task.mergedByUser !== undefined) throw mergedByUser();
   }
 
-  /** Throws when the user has merged the child meanwhile: it then needs nobody's attention,
+  /** Rejects when the user has merged the child meanwhile: it then needs nobody's attention,
    *  whatever this landing ran into. */
-  private escalateLanding(task: CoordinatedTask, state: LandingState, reason: string): void {
-    if (task.mergedByUser !== undefined) throw mergedByUser();
+  private async escalateLanding(
+    task: CoordinatedTask,
+    state: LandingState,
+    reason: string,
+  ): Promise<void> {
+    await this.refuseMergedByUser(task);
     task.landingState = state;
     task.landingReason = reason;
     this.syncLandingState(task);
@@ -224,10 +245,10 @@ export class CoordinatorLanding {
   /** Runs the project's verify command in the task worktree, the same check the
    *  Finish dialog offers. Anything but a pass escalates so the user sees the
    *  task flagged, and throws so the calling agent sees the output.
-   *  `assertAllowed` throws once the landing is canceled; each retry checks it first. */
+   *  `assertAllowed` rejects once the landing is canceled; each retry checks it first. */
   private async verifyBeforeLanding(
     task: CoordinatedTask,
-    assertAllowed: () => void,
+    assertAllowed: () => Promise<void>,
   ): Promise<string | undefined> {
     const coordinator = this.host.coordinators.get(task.coordinatorTaskId);
     const command = coordinator?.verifyCommand;
@@ -240,7 +261,7 @@ export class CoordinatorLanding {
       : undefined;
     if (container === null) {
       const reason = `\`${command}\` runs in this task's Docker container, which is not running. Restart the task's agent and land again, or verify and merge it from the desktop.`;
-      this.escalateLanding(task, 'landing_escalated', reason);
+      await this.escalateLanding(task, 'landing_escalated', reason);
       throw new Error(reason);
     }
     // The merge replays the task onto its base, so a pass on the branch alone
@@ -250,7 +271,7 @@ export class CoordinatorLanding {
     // pass the checked base into gitMergeTask if that window ever matters.
     const baseBranch = task.baseBranch ?? (await getMainBranch(task.projectRoot));
     for (let attempt = 1; attempt <= LANDING_VERIFY_ATTEMPTS; attempt++) {
-      assertAllowed();
+      await assertAllowed();
       // A task that merged its base before keeps those merge commits: the base is
       // merged in again rather than rebased onto, which would drop them.
       await this.escalateOnError(task, () =>
@@ -263,7 +284,7 @@ export class CoordinatorLanding {
       if (settled) return task.verificationRun?.headSha ?? undefined;
     }
     const reason = `${baseBranch} kept moving while \`${command}\` ran; land again once it settles.`;
-    this.escalateLanding(task, 'landing_escalated', reason);
+    await this.escalateLanding(task, 'landing_escalated', reason);
     throw new Error(reason);
   }
 
@@ -271,7 +292,7 @@ export class CoordinatorLanding {
     try {
       return await run();
     } catch (err) {
-      this.escalateLanding(
+      await this.escalateLanding(
         task,
         'landing_escalated',
         err instanceof Error ? err.message : String(err),
@@ -312,7 +333,7 @@ export class CoordinatorLanding {
     this.syncVerificationRun(task, run);
     if (run.status === 'passed') return;
     const reason = describeVerificationFailure(run);
-    this.escalateLanding(task, 'landing_escalated', reason);
+    await this.escalateLanding(task, 'landing_escalated', reason);
     throw new Error(reason);
   }
 
@@ -323,7 +344,7 @@ export class CoordinatorLanding {
 
   private async prepareCleanSelfLandingWorktree(
     task: CoordinatedTask,
-    assertAllowed: () => void,
+    assertAllowed: () => Promise<void>,
   ): Promise<void> {
     const actualBranch = await currentBranch(task.worktreePath);
     if (actualBranch === null) {
@@ -383,10 +404,10 @@ export class CoordinatorLanding {
         );
       }
       const env = await taskCommitTimeEnv(task.worktreePath, 'HEAD', task.baseBranch);
-      assertAllowed();
+      await assertAllowed();
       await stageAll(task.worktreePath, dirtyPaths);
       try {
-        assertAllowed();
+        await assertAllowed();
         await runGit(['commit', '-m', 'Remove Parallel Code sub-task preamble'], {
           cwd: task.worktreePath,
           env,
@@ -420,11 +441,11 @@ export class CoordinatorLanding {
     opts: { squash?: boolean; message?: string; cleanup?: boolean },
     /** The commit that passed the check; without a check, whatever is on the branch lands. */
     checkedHead: string | undefined,
-    assertAllowed: () => void,
+    assertAllowed: () => Promise<void>,
   ): Promise<ChildMerge> {
     const approved = checkedHead === undefined ? undefined : { head: checkedHead };
-    const runMerge = () => {
-      assertAllowed();
+    const runMerge = async () => {
+      await assertAllowed();
       return gitMergeTask(
         task.projectRoot,
         task.branchName,
@@ -463,12 +484,16 @@ export class CoordinatorLanding {
   }
 
   /** The merge has landed, but the child holds more: it stays open, so that the rest can land too. */
-  private escalateUnmergedWork(task: CoordinatedTask, merge: ChildMerge, kept: string[]): Error {
+  private async escalateUnmergedWork(
+    task: CoordinatedTask,
+    merge: ChildMerge,
+    kept: string[],
+  ): Promise<Error> {
     const landed = `Merged into ${merge.mainBranch}.`;
     const reason = [landed, merge.warning, 'The task stays open.', ...kept]
       .filter(Boolean)
       .join(' ');
-    this.escalateLanding(task, 'landing_escalated', reason);
+    await this.escalateLanding(task, 'landing_escalated', reason);
     // Git is not run in what a Docker agent could have made, so that may never be settled here.
     // Nor may the agent delete a repository to get there.
     const next = kept.every(isAboutNestedWork)
@@ -506,6 +531,19 @@ export class CoordinatorLanding {
     input: LandSelfInput,
     epoch: number,
   ): Promise<ApiLandSelfResult> {
+    try {
+      return await this.landSelf(taskId, input, epoch);
+    } catch (err) {
+      if (!(err instanceof MergedByUserError)) throw err;
+      throw new Error(`${err.message} ${AFTER_USER_MERGE}`);
+    }
+  }
+
+  private async landSelf(
+    taskId: string,
+    input: LandSelfInput,
+    epoch: number,
+  ): Promise<ApiLandSelfResult> {
     const task = this.host.tasks.get(taskId);
     if (!task) throw new Error(`Task not found: ${taskId}`);
 
@@ -516,13 +554,13 @@ export class CoordinatorLanding {
 
     if (!this.host.coordinators.has(task.coordinatorTaskId)) {
       const reason = `Cannot self-land orphaned task: coordinator ${task.coordinatorTaskId} is not registered`;
-      this.escalateLanding(task, 'landing_escalated', reason);
+      await this.escalateLanding(task, 'landing_escalated', reason);
       throw new Error(reason);
     }
 
     if (!isPassedVerification(input.verification)) {
       const reason = verificationFailureReason(input.verification);
-      this.escalateLanding(task, 'landing_escalated', reason);
+      await this.escalateLanding(task, 'landing_escalated', reason);
       throw new Error(reason);
     }
 
@@ -535,7 +573,7 @@ export class CoordinatorLanding {
       await this.prepareCleanSelfLandingWorktree(task, assertAllowed);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
-      this.escalateLanding(task, 'landing_escalated', reason);
+      await this.escalateLanding(task, 'landing_escalated', reason);
       throw err;
     }
     const checkedHead = await this.verifyBeforeLanding(task, assertAllowed);
@@ -549,11 +587,12 @@ export class CoordinatorLanding {
         reason.toLowerCase().includes('conflict') || reason.includes('Merge failed')
           ? 'landing_escalated'
           : 'landing_failed';
-      this.escalateLanding(task, state, reason);
+      await this.escalateLanding(task, state, reason);
       throw err;
     }
     // Before anything is stopped: the child's agent can still commit the rest.
-    if (mergeResult.kept) throw this.escalateUnmergedWork(task, mergeResult, mergeResult.kept);
+    if (mergeResult.kept)
+      throw await this.escalateUnmergedWork(task, mergeResult, mergeResult.kept);
 
     let landedCommit: string;
     try {
@@ -600,7 +639,7 @@ export class CoordinatorLanding {
       await this.host.cleanupLandedTaskResources(task, mergeResult);
     } catch (err) {
       if (err instanceof UnmergedWorkError)
-        throw this.escalateUnmergedWork(task, mergeResult, err.kept);
+        throw await this.escalateUnmergedWork(task, mergeResult, err.kept);
       const reason = withWarning(err instanceof Error ? err.message : String(err), mergeResult);
       task.landingState = 'landed_cleanup_failed';
       task.landingReason = reason;
@@ -650,9 +689,9 @@ export class CoordinatorLanding {
       await stripPreambleFromBranch(task);
       const env = await taskCommitTimeEnv(task.worktreePath, 'HEAD', task.baseBranch);
       try {
-        assertAllowed();
+        await assertAllowed();
         await stageAll(task.worktreePath);
-        assertAllowed();
+        await assertAllowed();
         await runGit(['commit', '-m', 'WIP: auto-commit before merge'], {
           cwd: task.worktreePath,
           env,
@@ -707,10 +746,12 @@ export class CoordinatorLanding {
   }
 
   /** The user merged this child through the desktop Finish dialog; that merge is the review. */
-  recordUserMerge(taskId: string, mergedHead: string): void {
+  async recordUserMerge(taskId: string, { head, into }: LandedMerge): Promise<void> {
     const task = this.host.tasks.get(taskId);
     if (!task) return;
-    task.mergedByUser = mergedHead;
+    // What they merge into another branch can still land on its own base.
+    const base = task.baseBranch ?? (await getMainBranch(task.projectRoot));
+    if (into === base) task.mergedByUser = head;
     if (task.landingState === 'reviewed') return;
     task.landingState = 'reviewed';
     task.landingReason = undefined;

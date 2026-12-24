@@ -58,8 +58,8 @@ function commit(cwd: string, file: string, written: string): void {
   });
 }
 
-/** A coordinator on `main` with one sub-task, in a worktree of its own and without commits. */
-function fixture(verifyCommand = 'git --version') {
+/** A coordinator with one sub-task, in a worktree of its own and without commits. */
+function fixture(verifyCommand = 'git --version', baseBranch = 'main') {
   const root = tempDir();
   git(root, 'init', '-b', 'main');
   git(root, 'config', 'user.email', 'test@example.test');
@@ -68,6 +68,7 @@ function fixture(verifyCommand = 'git --version') {
   appendFileSync(join(root, '.git/info/exclude'), '/.worktrees/\n');
   commit(root, 'base.txt', FIRST);
   const child = join(root, '.worktrees/child');
+  if (baseBranch !== 'main') git(root, 'branch', baseBranch);
   git(root, 'worktree', 'add', '-b', 'child', child);
 
   const task: CoordinatedTask = {
@@ -76,7 +77,7 @@ function fixture(verifyCommand = 'git --version') {
     projectId: 'project-1',
     projectRoot: root,
     branchName: 'child',
-    baseBranch: 'main',
+    baseBranch,
     worktreePath: child,
     agentId: 'agent-1',
     coordinatorTaskId: 'coordinator-1',
@@ -190,10 +191,20 @@ it('dates uncommitted work by the time of the merge when the sub-task has no com
 });
 
 /** The user squashes and merges the sub-task in the Finish dialog, and keeps it open. */
-const mergeByUser = ({ root, child, landing }: ReturnType<typeof fixture>) =>
+const mergeByUser = (
+  { root, child, landing }: ReturnType<typeof fixture>,
+  into = 'main',
+  /** Runs before another merge can begin. */
+  onLanded = () => {},
+) =>
   mergeTask(
-    ...([root, 'child', true, 'By the user', false, 'main', child, undefined, false, {}] as const),
-    { onLanded: async (head) => landing.recordUserMerge('child-1', head) },
+    ...([root, 'child', true, 'By the user', false, into, child, undefined, false, {}] as const),
+    {
+      onLanded: async (landed) => {
+        onLanded();
+        await landing.recordUserMerge('child-1', landed);
+      },
+    },
   );
 
 it.each(['land_self', 'merge_task'])('%s leaves what the user merges to them', async (tool) => {
@@ -205,7 +216,8 @@ it.each(['land_self', 'merge_task'])('%s leaves what the user merges to them', a
     tool === 'land_self'
       ? landing.landSelfUnchecked('child-1', PASSED, EPOCH)
       : landing.mergeTaskUnchecked('child-1', { cleanup: true }, EPOCH);
-  const refused = 'The user has merged this task in the meantime';
+  const head = git(child, 'rev-parse', 'HEAD').slice(0, 7);
+  const refused = `The user has merged this task into main, up to commit ${head}, so nothing was merged now.`;
 
   const merging = mergeByUser(merged);
   await expect(land()).rejects.toThrow(refused);
@@ -227,6 +239,47 @@ it('lands what a sub-task did after the user merged it', async () => {
 
   expect(git(root, 'log', '--format=%s', 'main')).toBe('later.txt\nBy the user\nbase.txt');
   expect(cleanup).toHaveBeenCalledOnce();
+});
+
+it('lands what a sub-task commits while the user merges it', async () => {
+  const merged = fixture();
+  const { root, child, cleanup, landing } = merged;
+  commit(child, 'one.txt', FIRST);
+
+  const merging = mergeByUser(merged, 'main', () => commit(child, 'later.txt', NEWEST));
+  await landing.landSelfUnchecked('child-1', PASSED, EPOCH);
+  await merging;
+
+  expect(git(root, 'log', '--format=%s', 'main')).toBe('later.txt\nBy the user\nbase.txt');
+  expect(cleanup).toHaveBeenCalledOnce();
+});
+
+it('lands on its own base when the user has merged it into another branch', async () => {
+  const merged = fixture('git --version', 'parent');
+  const { root, child, cleanup, landing } = merged;
+  commit(child, 'one.txt', FIRST);
+  await mergeByUser(merged);
+
+  await landing.landSelfUnchecked('child-1', PASSED, EPOCH);
+
+  expect(git(root, 'log', '--format=%s', 'main')).toBe('By the user\nbase.txt');
+  expect(git(root, 'log', '--format=%s', 'parent')).toBe('one.txt\nbase.txt');
+  expect(cleanup).toHaveBeenCalledOnce();
+});
+
+it('does not land again when the user has merged it into its base and another branch', async () => {
+  const merged = fixture('git --version', 'parent');
+  const { root, child, landing } = merged;
+  commit(child, 'one.txt', FIRST);
+  commit(child, 'two.txt', NEWEST);
+  await mergeByUser(merged, 'parent');
+  await mergeByUser(merged, 'main');
+
+  await expect(landing.landSelfUnchecked('child-1', PASSED, EPOCH)).rejects.toThrow(
+    'The user has merged this task into parent',
+  );
+
+  expect(git(root, 'log', '--format=%s', 'parent')).toBe('By the user\nbase.txt');
 });
 
 it.each(['commits', 'ignores'])('lands again once the agent %s a late file', async (what) => {

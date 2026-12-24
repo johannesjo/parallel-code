@@ -9,6 +9,7 @@ import { CoordinatorLanding } from './coordinator/landing.js';
 import { ChildArchiver } from './coordinator/archive.js';
 import { CoordinatorPrompts } from './coordinator/prompts.js';
 import { DEFAULT_WAIT_TIMEOUT_MS, SignalWaits } from './coordinator/signal-waits.js';
+import type { LandedMerge } from '../ipc/git-merge.js';
 import type { Notify } from '../ipc/notify.js';
 import { clampCoordinatorConcurrentTasks } from '../shared/coordinator-limits.js';
 import { info as logInfo } from '../log.js';
@@ -398,8 +399,8 @@ export class Coordinator implements CoordinatorInternals {
   }
 
   /** The user merged this child through the desktop Finish dialog; that merge is the review. */
-  recordUserMerge(taskId: string, mergedHead: string): void {
-    this.landing.recordUserMerge(taskId, mergedHead);
+  recordUserMerge(taskId: string, landed: LandedMerge): Promise<void> {
+    return this.landing.recordUserMerge(taskId, landed);
   }
 
   async reviewAndMergeTask(

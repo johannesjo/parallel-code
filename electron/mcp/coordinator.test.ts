@@ -1935,7 +1935,7 @@ describe('Coordinator land_self', () => {
       coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
       if (tool === 'merge_task') await coordinator.signalDone('task-1');
       mockVerifyStart.mockImplementationOnce(async () => {
-        coordinator.recordUserMerge('task-1', 'merged-sha');
+        await coordinator.recordUserMerge('task-1', { head: 'merged-sha', into: 'main' });
         mockNotifyRenderer.mockClear();
         return how === 'passes' ? passedRun : { ...passedRun, status: 'failed', exitCode: 1 };
       });
@@ -1944,7 +1944,9 @@ describe('Coordinator land_self', () => {
         tool === 'land_self'
           ? coordinator.landSelf('task-1', { verification })
           : coordinator.mergeTask('task-1', { cleanup: true }),
-      ).rejects.toThrow('The user has merged this task in the meantime');
+      ).rejects.toThrow(
+        'The user has merged this task into main, up to commit merged-, so nothing',
+      );
 
       expect(vi.mocked(mergeTask)).not.toHaveBeenCalled();
       expect(coordinator.getTask('task-1')?.landingState).toBe('reviewed');
@@ -1952,6 +1954,20 @@ describe('Coordinator land_self', () => {
         'mcp_task_state_sync',
         expect.objectContaining({ needsReview: true }),
       );
+    });
+
+    it('has a sub-task that the user has merged tell its parent that it is done', async () => {
+      await coordinator.recordUserMerge('task-1', { head: 'merged-sha', into: 'main' });
+
+      await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
+        /commit that and call land_self again\. Otherwise call signal_done/,
+      );
+      await coordinator.signalDone('task-1');
+
+      await expect(coordinator.waitForSignalDone('coord-1')).resolves.toMatchObject({
+        taskId: 'task-1',
+        remaining: 0,
+      });
     });
 
     it("runs a Docker child's check in its own container", async () => {

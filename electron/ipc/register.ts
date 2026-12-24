@@ -1418,9 +1418,9 @@ If you allow it, this agent session can start more tasks in that project until t
       {
         approved,
         // The merge already happened; failing to tell the parent must not report it as failed.
-        onLanded: (mergedHead) =>
+        onLanded: (landed) =>
           delegation
-            .recordDirectMerge(projectRoot, branchName, mergedHead)
+            .recordDirectMerge(projectRoot, branchName, landed)
             .catch((err: unknown) => logWarn('mcp', `Could not record merge: ${errMessage(err)}`)),
       },
     );

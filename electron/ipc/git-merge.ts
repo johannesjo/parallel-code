@@ -557,16 +557,23 @@ export interface ApprovedCommit {
 }
 
 interface Confirmable {
-  /** Asked once the operations before this one are done: throws if it is not wanted any more. */
-  confirm?: () => void;
+  /** Asked once the operations before this one are done: rejects if it is not wanted any more. */
+  confirm?: () => Promise<void>;
+}
+
+export interface LandedMerge {
+  /** The task's commit up to which it is in. */
+  head: string;
+  /** The branch that it is in now. */
+  into: string;
 }
 
 /** What the one who asks for a merge wants beyond it. */
 export interface MergeRequest extends Confirmable {
   /** Without it, whatever is on the task's branch may land. */
   approved?: ApprovedCommit;
-  /** Told of the task's commit that has landed, before another merge can begin. */
-  onLanded?: (mergedHead: string) => Promise<void>;
+  /** Told of the merge once it has landed, before another can begin. */
+  onLanded?: (landed: LandedMerge) => Promise<void>;
 }
 
 export function mergeTask(
@@ -591,7 +598,7 @@ export function mergeTask(
   const cancellable = { folder: taskWorktree, message: MERGE_CANCELLED };
   return gitOperation(projectRoot, cancellable, async (signal, hold) => {
     // Asked here, as the merge may have waited for others for minutes.
-    confirm?.();
+    await confirm?.();
     const mainBranch = baseBranch ?? (await detectMainBranch(projectRoot));
     await requireBranch(taskWorktree, branchName);
     requireApproved(await resolveCommit(projectRoot, `refs/heads/${branchName}`), approved);
@@ -646,7 +653,7 @@ export function mergeTask(
         throw notes.length > 0 ? new Error(withNotes(errMessage(e), notes)) : e;
       }
       invalidateDiffBaseCache();
-      await onLanded?.(landed.mergedHead);
+      await onLanded?.({ head: landed.mergedHead, into: mainBranch });
       const { stopped } = landed;
       notes.push(...lateNotes(stopped), ...(await clearTheWay(merge, true)));
       notes.push(...(await putBack(merge, stopped ? { hooks: false } : { signal })));
@@ -1036,7 +1043,7 @@ function syncWithBase(
 ): Promise<string | undefined> {
   const cancellable = { folder: worktreePath, message: UPDATE_CANCELLED };
   return gitOperation(worktreePath, cancellable, async (signal, hold) => {
-    confirm?.();
+    await confirm?.();
     const mainBranch = baseBranch ?? (await detectMainBranch(worktreePath));
     let operation = requested;
     if (operation === 'rebase' && (await hasMergeCommits(worktreePath, mainBranch))) {

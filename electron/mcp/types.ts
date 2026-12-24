@@ -46,7 +46,8 @@ export interface CoordinatedTask {
   landingReason?: string;
   landingSummary?: string;
   landedMetadata?: LandedMetadata;
-  /** The commit of its branch that the user merged last; unset once later ones begin to land. */
+  /** The commit up to which the user has merged it into its base; unset once later ones begin to
+   *  land. */
   mergedByUser?: string;
   // Coordinator notification lifecycle flags
   assignedPromptDelivered?: boolean;

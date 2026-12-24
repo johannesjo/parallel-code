@@ -15,7 +15,7 @@ vi.mock('./pty.js', async (original) => ({
 import { injectSubTaskPreamble } from '../mcp/preamble.js';
 import { describeNestedWork } from '../shared/uncommitted-work.js';
 import { getWorktreeStatus, mergeTask } from './git.js';
-import type { MergeRequest } from './git-merge.js';
+import type { LandedMerge, MergeRequest } from './git-merge.js';
 import { findNestedWork } from './nested-work.js';
 import { withRepoLock } from './repo-lock.js';
 import { deleteTask } from './tasks.js';
@@ -190,21 +190,22 @@ it('does not merge a commit made after the one that was approved, while it waite
 it('asks whether it is still wanted once the merges before it have landed', async () => {
   const merge = (request: MergeRequest) =>
     mergeTask(root, BRANCH, true, 'Once', false, 'main', worktree, undefined, false, {}, request);
-  let landed: string | undefined;
+  let landed: LandedMerge | undefined;
   const first = merge({
-    onLanded: async (head) => {
+    onLanded: async (it) => {
       await new Promise((resolve) => setTimeout(resolve, 50));
-      landed = head;
+      landed = it;
     },
   });
   const second = merge({
-    confirm: () => {
+    confirm: async () => {
       if (landed) throw new Error('Merged already.');
     },
   });
   await expect(second).rejects.toThrow('Merged already.');
-  expect(landed).toBe(git(worktree, 'rev-parse', 'HEAD'));
-  expect((await first).merged_head).toBe(landed);
+  const head = git(worktree, 'rev-parse', 'HEAD');
+  expect(landed).toEqual({ head, into: 'main' });
+  expect((await first).merged_head).toBe(head);
   expect(
     git(root, 'log', '--format=%s', 'main')
       .split('\n')
