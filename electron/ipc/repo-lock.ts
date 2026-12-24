@@ -50,7 +50,7 @@ export type HoldCheckout = (dir: string) => Promise<void>;
 
 /** Runs `fn` while no edit gets into `checkout`, nor into those that `fn` holds. */
 async function holdingCheckouts<T>(
-  checkout: string,
+  checkout: string | null,
   fn: (hold: HoldCheckout) => T | Promise<T>,
 ): Promise<T> {
   const held = new Set<string>();
@@ -70,7 +70,7 @@ async function holdingCheckouts<T>(
     });
   };
   try {
-    await hold(checkout);
+    if (checkout !== null) await hold(checkout);
     return await fn(hold);
   } finally {
     release();
@@ -82,12 +82,12 @@ async function holdingCheckouts<T>(
  * `checkout`. Merges, branch switches, commits and document edits share its main checkout, where
  * one would commit or wipe what another is halfway through. Calls for the same folder run in the
  * order they were made. `fn` must not take either lock again: it would wait for itself. It gets
- * `hold` for the other checkouts it changes files in.
+ * `hold` for the other checkouts it changes files in, or with null for all of them.
  */
 export function withRepoLock<T>(
   dir: string,
   fn: (hold: HoldCheckout) => T | Promise<T>,
-  checkout = dir,
+  checkout: string | null = dir,
 ): Promise<T> {
   // Looking up the repository starts a process, and two of those may finish in any order.
   return withLock(`folder ${path.resolve(dir)}`, async () => {

@@ -1038,6 +1038,28 @@ describeOnPosix('Commit all', () => {
     expect(git(repo.root, 'log', '-1', '--format=%s', 'dev')).toBe('Work on dev');
   });
 
+  it('does not hold up others once a merge that waited for it is cancelled', async () => {
+    const repo = createRepo(base);
+    const other = path.join(repo.root, '.worktrees', 'other');
+    git(repo.root, 'worktree', 'add', '-q', '-b', 'task/other', other, 'main');
+    write(other, 'other.txt', 'other\n');
+    git(other, 'add', '.');
+    git(other, 'commit', '-qm', 'Other work');
+    hangingHook(repo, 'pre-commit', { in: repo.worktree });
+    const committing = commitAll(repo.worktree, 'More work');
+    await hookRuns(repo);
+    const merging = merge(repo).catch((err: unknown) => err);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(cancelGitOperations(repo.worktree)).toBe(true);
+    expect(await merging).toMatchObject({ message: MERGE_CANCELLED });
+    await mergeTask(repo.root, 'task/other', false, null, false, 'main', other, undefined, true);
+    expect(git(repo.root, 'show', 'main:other.txt')).toBe('other');
+    expect(git(repo.worktree, 'log', '-1', '--format=%s')).not.toBe('More work');
+    releaseHook(repo);
+    await committing;
+    expect(git(repo.worktree, 'log', '-1', '--format=%s')).toBe('More work');
+  });
+
   it('gives up on a hook that hangs, unless the commit is in by then', async () => {
     const repo = createRepo(base);
     const { branch } = snapshot(repo);

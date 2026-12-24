@@ -42,11 +42,14 @@ export function gitOperation<T>(
     withRepoLock(
       dir,
       (hold) =>
-        run((signal, stopped) =>
-          // A commit there may take minutes, and Cancel has to work meanwhile.
-          work(signal, (checkout) => Promise.race([hold(checkout), stopped])),
-        ),
-      cancellable?.folder,
+        run(async (signal, stopped) => {
+          // A commit there may take minutes. Cancel has to work meanwhile, and let others go on.
+          const holdUntilStopped: HoldCheckout = (checkout) =>
+            Promise.race([hold(checkout), stopped]);
+          await holdUntilStopped(cancellable?.folder ?? dir);
+          return work(signal, holdUntilStopped);
+        }),
+      null,
     ),
   );
 }
