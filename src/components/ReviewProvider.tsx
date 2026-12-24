@@ -18,6 +18,7 @@ import {
   selectSubmittableFindings,
   type QualityFinding,
   type QualityFindingProvider,
+  type QualityFindingRequest,
 } from '../lib/quality-findings';
 import {
   transitionReviewAnnotations,
@@ -77,6 +78,8 @@ export interface ReviewContextValue {
   findingsError: () => string;
   clearFindingsError: () => void;
   refreshFindings: () => void;
+  /** Set while findings load only when the user asks for them. */
+  findingsRequest: () => QualityFindingRequest | undefined;
 
   beginDiffLoad: () => void;
   completeDiffLoad: (diffIdentity: string, files: FileDiff[]) => void;
@@ -403,6 +406,8 @@ export function ReviewProvider(props: ReviewProviderProps) {
       return;
     }
 
+    // Loading would run code the user has not vouched for: refreshFindings starts it.
+    if (props.findingProvider?.request) return;
     loadFindingsForDiff(next, files);
   }
 
@@ -527,6 +532,7 @@ export function ReviewProvider(props: ReviewProviderProps) {
     findingsError,
     clearFindingsError: () => setFindingsError(''),
     refreshFindings,
+    findingsRequest: () => props.findingProvider?.request,
     beginDiffLoad,
     completeDiffLoad,
     suspendDiffLoad,

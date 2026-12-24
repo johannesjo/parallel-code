@@ -2,7 +2,7 @@
 // would conflict in, without touching any worktree. A failed check reads as
 // "unknown", never as "no conflicts".
 
-import { exec } from './git-exec.js';
+import { exec, type GitStep, runGit } from './git-exec.js';
 
 export type MergeTreeResult =
   | { kind: 'clean'; tree: string }
@@ -10,9 +10,11 @@ export type MergeTreeResult =
   | { kind: 'unknown'; reason: string };
 
 const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
-// Untranslated messages; nothing else in the output is parsed as text.
-const GIT_ENV = { ...process.env, LC_ALL: 'C' };
+/** Untranslated messages; nothing else in the output is parsed as text. */
+const gitEnv = () => ({ ...process.env, LC_ALL: 'C' });
 const MAX_OUTPUT = 16 * 1024 * 1024;
+/** Why a merge is "unknown" where git cannot merge in memory at all. */
+export const NEEDS_NEWER_GIT = 'this needs Git 2.38 or later';
 
 /**
  * Parses `merge-tree --write-tree --name-only -z` output: the tree's id, then
@@ -35,7 +37,7 @@ function failureReason(err: unknown): string {
   const { code, stderr } = err as { code?: unknown; stderr?: unknown };
   const first = typeof stderr === 'string' ? stderr.trim().split('\n')[0] : '';
   // Git before 2.38 has only the three-tree merge-tree, so it prints its usage.
-  if (first.startsWith('usage: git merge-tree <base-tree>')) return 'this needs Git 2.38 or later';
+  if (first.startsWith('usage: git merge-tree <base-tree>')) return NEEDS_NEWER_GIT;
   if (first) return first;
   if (code === 'ENOENT') return 'git was not found';
   if (typeof code === 'number') return `git exited with code ${code}`;
@@ -48,13 +50,20 @@ export async function resolveCommit(cwd: string, ref: string): Promise<string | 
     const { stdout } = await exec(
       'git',
       ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`],
-      { cwd, env: GIT_ENV },
+      { cwd, env: gitEnv() },
     );
     const oid = stdout.trim();
     return OID.test(oid) ? oid : null;
   } catch {
     return null;
   }
+}
+
+/** Whether two commits have the very same files. */
+export async function haveSameFiles(cwd: string, one: string, other: string): Promise<boolean> {
+  const { stdout } = await exec('git', ['rev-parse', `${one}^{tree}`, `${other}^{tree}`], { cwd });
+  const [ofOne, ofOther] = stdout.split('\n');
+  return ofOne === ofOther;
 }
 
 /**
@@ -66,6 +75,7 @@ export async function mergeTrees(
   cwd: string,
   ours: string,
   theirs: string,
+  step: MergeStep = {},
 ): Promise<MergeTreeResult> {
   const [oursId, theirsId] = await Promise.all([
     resolveCommit(cwd, ours),
@@ -73,8 +83,16 @@ export async function mergeTrees(
   ]);
   if (!oursId) return { kind: 'unknown', reason: `${ours} is not a commit` };
   if (!theirsId) return { kind: 'unknown', reason: `${theirs} is not a commit` };
-  return mergeCommits(cwd, oursId, theirsId);
+  return mergeCommits(cwd, oursId, theirsId, step);
 }
+
+/** Limits a merge in memory: git runs the repository's merge drivers for it, and one may hang. */
+export interface MergeStep extends GitStep {
+  timeoutMs?: number;
+}
+
+/** For merges that the user waits for, and that the app can do without. */
+export const BRIEFLY: MergeStep = { timeoutMs: 30_000 };
 
 /**
  * Merges two commits, given by id, in memory. Exit code 1 with a parsable
@@ -85,13 +103,25 @@ export async function mergeCommits(
   cwd: string,
   oursId: string,
   theirsId: string,
+  {
+    names = [oursId, theirsId],
+    ...step
+  }: {
+    /** Mark the conflicts in the tree, and have to name the same commits. */
+    names?: readonly [string, string];
+  } & MergeStep = {},
 ): Promise<MergeTreeResult> {
   for (const id of [oursId, theirsId]) {
     if (!OID.test(id)) return { kind: 'unknown', reason: `${id} is not a commit id` };
   }
-  const args = ['merge-tree', '--write-tree', '--name-only', '-z', oursId, theirsId];
+  const args = ['merge-tree', '--write-tree', '--name-only', '-z', ...names];
   try {
-    const { stdout } = await exec('git', args, { cwd, env: GIT_ENV, maxBuffer: MAX_OUTPUT });
+    const { stdout } = await runGit(args, {
+      cwd,
+      env: gitEnv(),
+      maxBuffer: MAX_OUTPUT,
+      ...step,
+    });
     const parsed = parseMergeTreeOutput(stdout);
     if (!parsed) return { kind: 'unknown', reason: 'unexpected output from git merge-tree' };
     return { kind: 'clean', tree: parsed.tree };
@@ -108,4 +138,21 @@ export async function mergeCommits(
     }
     return { kind: 'unknown', reason: failureReason(err) };
   }
+}
+
+/**
+ * Whether the commit `into` has every change of `commit` already, both given by
+ * id: merging that would leave its files as they are. Undefined when git cannot
+ * tell.
+ */
+export async function hasChangesOf(
+  cwd: string,
+  into: string,
+  commit: string,
+  step: MergeStep = {},
+): Promise<boolean | undefined> {
+  const merged = await mergeCommits(cwd, into, commit, step);
+  if (merged.kind !== 'clean') return merged.kind === 'unknown' ? undefined : false;
+  const { stdout } = await exec('git', ['rev-parse', `${into}^{tree}`], { cwd });
+  return merged.tree === stdout.trim();
 }

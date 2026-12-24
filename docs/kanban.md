@@ -84,10 +84,12 @@ Optional notes about the plan.
   the task lands, or its PR merges on GitHub. Closing a task checks its card
   off too, unless another task of the card is still open.
 - Merging is not blocked by the plan. Unstaged edits to `KANBAN.md` are set
-  aside before a merge and written back afterwards, whatever the merge does;
-  if the task's branch changed the plan too, the local plan wins and the
-  merged version stays in the commit. Staged plan changes still block a
-  merge, like any other uncommitted change.
+  aside before a merge and put back afterwards, whatever the merge does,
+  together with what the task's branch changed in the plan. Where the two
+  clash, the local plan wins and the branch's version is only in the commit.
+  The plan can be read and edited while a merge runs, and a crash loses none
+  of it. Staged plan changes still block a merge, like any other uncommitted
+  change.
 
 ## Project chat
 
@@ -175,7 +177,8 @@ and merge here without opening one task after another.
 - **Ready for review** has the task's own finish step: **Merge**, **Merge when
   ready** while checks run, or **Open Finish** when something needs your
   decision. A finished task that left only uncommitted changes has it too, under
-  **Idle**. A merge that stops says why on the row. Only you merge.
+  **Idle**. A merge that stops says why on the row, and **Cancel** stops one that
+  runs on your computer. Only you merge.
 - Working and idle tasks take one line. Checks show only when they failed.
 - **New** marks what changed while you were away from Project chat; point at it
   to read what. It stays until you open the task or the task moves on while you
@@ -378,8 +381,9 @@ restart.
   the button of the task's Finish card: **Merge**, **Merge when ready** while
   checks run, or **Open Finish** when something needs your decision. With a pull
   request, the first two read **Merge PR** and **Merge PR when ready**. A merge
-  that stops says why in the row. Other tasks with changes or a pull request offer
-  **Open Finish**. Only you merge; Project chat can't.
+  that stops says why in the row, and **Cancel** stops one that runs on your
+  computer. Other tasks with changes or a pull request offer **Open Finish**. Only
+  you merge; Project chat can't.
 - When only a check stands in the way, the Finish card in the task also has **Merge
   anyway** next to **Open Finish**: verify failed or has not run on the commit, or CI
   failed in checks GitHub doesn't require (**Merge PR anyway**). The rows here don't
@@ -748,6 +752,11 @@ The check runs at the schedule's times, at most hourly, and with **Run now**.
 - Every write names the text it expects to replace. The plan re-applies the
   user's change to the file as it is on disk when another writer (an editor,
   Project chat, the automation) got there first, so edits are not lost.
+- While a merge works in the project's root, the file is git's. The app then
+  keeps the plan, with every edit, in the journal of unfinished merges
+  (`merge-journal.json` in the app's data folder), and puts it back when the
+  merge has ended, or at the next start. If something else wrote the file
+  meanwhile, that version is saved beside it as `KANBAN <time>.md`.
 
 ## Code
 
@@ -757,6 +766,7 @@ The check runs at the schedule's times, at most hourly, and with **Run now**.
 - `src/components/board/`: lanes, rails and task status shared with the running-tasks
   board.
 - `electron/ipc/kanban.ts`: the main-process file access.
+  `electron/ipc/merge-board.ts` takes the plan out of a merge's way.
 - `src/lib/pr-feedback.ts`, `src/store/pr-follow-up.ts`: which review feedback
   Babysit sends. `src/store/pr-auto-babysit.ts` turns Babysit on by itself, and
   `src/store/pr-landing.ts` tells which pull requests move on without you.

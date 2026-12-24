@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { reconcile } from 'solid-js/store';
 import { bringTaskToFront, sendTaskToBack } from './background-tasks';
-import { setStore, store } from './core';
+import { setStore } from './core';
 import { setFinishRuntime } from './finish-request-state';
 import { finishedTasks } from './finished-tasks';
 import {
@@ -81,9 +81,9 @@ beforeEach(() => {
 afterEach(() => {
   bringTaskToFront('t');
   clearAgentActivity('t-agent');
-  setFinishRuntime('t', {});
   removePrChecks('t');
   forgetTaskPrsDetected();
+  setFinishRuntime('t', {});
   setStore('taskGitStatus', reconcile({}));
   setStore('agents', reconcile({}));
   show();
@@ -132,6 +132,17 @@ it('leaves out a task at work again, and one whose agent failed', () => {
   expect(listed()).toEqual([]);
   clearAgentActivity('t-agent');
   setStore('agents', 't-agent', { status: 'exited', exitCode: 1, signal: null });
+  expect(listed()).toEqual([]);
+});
+
+it('keeps a task while its merge runs, which the user can still stop there', () => {
+  show(followed('t', REQUEST));
+  setStore('agents', 't-agent', { id: 't-agent', taskId: 't', status: 'running' } as never);
+  setFinishRuntime('t', { merging: true });
+  markAgentBusy('t-agent');
+  setStore('tasks', 't', 'promptHistory', [{ text: 'x', sentAt: AT + 1 }]);
+  expect(listed()).toEqual(['t']);
+  setFinishRuntime('t', {});
   expect(listed()).toEqual([]);
 });
 
@@ -184,11 +195,4 @@ it('waits for the subtasks of a task that has some', () => {
   markAgentBusy('sub-agent');
   expect(listed()).toEqual([]);
   clearAgentActivity('sub-agent');
-});
-
-it('keeps a task while its merge runs the project’s teardown, which marks it closing', () => {
-  show(followed('t', { ...REQUEST, closingStatus: 'closing' }));
-  setFinishRuntime('t', { merging: true });
-  expect(listed()).toEqual(['t']);
-  expect(store.tasks.t?.closingStatus).toBe('closing');
 });

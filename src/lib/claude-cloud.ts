@@ -32,49 +32,6 @@ export function cloudLaunchArgs(prompt: string): string[] {
  */
 export const CLOUD_HANDOFF_COMMIT_MESSAGE = 'chore: work in progress for cloud handoff';
 
-/** Uncommitted changes, with a few paths to name in a dialog. */
-export interface UncommittedSummary {
-  count: number;
-  /** New files, untracked or staged: a commit would add them, and a push publish them. */
-  untracked: number;
-  paths: string[];
-}
-
-export const NAMED_UNCOMMITTED_PATHS = 5;
-
-export function summarizeUncommitted(
-  files: readonly { path: string; status: string }[],
-): UncommittedSummary {
-  return {
-    count: files.length,
-    untracked: files.filter((f) => f.status === '?' || f.status === 'A').length,
-    paths: files.slice(0, NAMED_UNCOMMITTED_PATHS).map((f) => f.path),
-  };
-}
-
-/**
- * "3 uncommitted changed files (a.ts, b.ts, …), 1 of them new": what a WIP commit would
- * take along. New files are called out because the push publishes them too.
- */
-export function uncommittedLabel(changes: {
-  count: number;
-  untracked?: number;
-  paths: readonly string[];
-}): string {
-  const noun = changes.count === 1 ? 'changed file' : 'changed files';
-  const more = changes.count > changes.paths.length ? ', …' : '';
-  const untracked = changes.untracked ?? 0;
-  const fresh =
-    untracked === 0
-      ? ''
-      : untracked === changes.count
-        ? changes.count === 1
-          ? ', a new file'
-          : ', all new'
-        : `, ${untracked} of them new`;
-  return `${changes.count} uncommitted ${noun} (${changes.paths.join(', ')}${more})${fresh}`;
-}
-
 /** What the cloud session cannot read from the repository: the task's own state. */
 export interface CloudHandoffInput {
   taskName: string;

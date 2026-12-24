@@ -1,5 +1,5 @@
 import { createResource, createSignal, Show } from 'solid-js';
-import { uncommittedLabel } from '../lib/claude-cloud';
+import { uncommittedLabel } from '../../electron/shared/uncommitted-work';
 import type { RemoteCloudHandoff } from '../../electron/remote/protocol';
 import { ApiError, fetchCloudHandoff, startCloudHandoff } from './api';
 

@@ -43,6 +43,20 @@ export async function containsBranch(worktreePath: string, branch: string): Prom
   }
 }
 
+/** Whether `branch` has commits that are in none of `others`. */
+export async function hasCommitsBeyond(
+  projectRoot: string,
+  branch: string,
+  others: string[],
+): Promise<boolean> {
+  const result = await exec(
+    'git',
+    ['rev-list', '-n', '1', `refs/heads/${branch}`, ...others.map((other) => `^${other}`), '--'],
+    { cwd: projectRoot },
+  );
+  return execStdout(result).trim() !== '';
+}
+
 export async function currentBranch(worktreePath: string): Promise<string | null> {
   const result = await exec('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
     cwd: worktreePath,

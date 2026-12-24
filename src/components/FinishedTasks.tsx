@@ -11,8 +11,10 @@ import { hasOwnPrs, taskLeadPr } from '../store/task-prs';
 import { taskPrBoardStatus } from '../store/taskStatus';
 import { hideFinishedTurn } from '../store/tasks';
 import type { Task } from '../store/types';
+import { CANCEL_MERGE_TITLE } from './finish-request-action';
 import { createFinishStep } from './finish-step';
 import { FinishNote } from './FinishRequestCard';
+import { StableLabel } from './StableLabel';
 import { boardCheck, boardTaskState } from './task-board-lanes';
 import { stateLabel } from './board/task-state';
 import type { HeldRows } from './held-rows';
@@ -40,7 +42,7 @@ function FinishedRow(props: { task: Task; waits: boolean; onHide: () => void }) 
     (before) =>
       props.waits
         ? {
-            merging: action.runtime().merging === true,
+            merging: action.runtime().merging === true || action.cancellable(),
             step: step.label(),
             busy: step.busy(),
           }
@@ -50,8 +52,11 @@ function FinishedRow(props: { task: Task; waits: boolean; onHide: () => void }) 
   /** Where the task stands, in a few words. */
   const standing = () => {
     if (!props.waits) {
-      if (last().merging) return 'Merged';
-      return id in store.tasks ? stateLabel(props.task, boardTaskState(props.task)) : 'Closed';
+      const isOpen = id in store.tasks;
+      // A merge that is in has hidden the turn. One that failed leaves the task to its agent,
+      // if that works again.
+      if (last().merging && (!isOpen || props.task.finishedTurn?.hidden)) return 'Merged';
+      return isOpen ? stateLabel(props.task, boardTaskState(props.task)) : 'Closed';
     }
     return action.request() ? action.heading() : restingStatus(props.task);
   };
@@ -108,12 +113,14 @@ function FinishedRow(props: { task: Task; waits: boolean; onHide: () => void }) 
         <button
           type="button"
           class="task-suggestion-dismiss"
-          aria-label={`Hide: ${props.task.name}`}
-          title="Take it off this list; the task stays open"
-          disabled={!props.waits || last().merging}
-          onClick={() => props.onHide()}
+          aria-label={`${action.cancellable() ? 'Cancel' : 'Hide'}: ${props.task.name}`}
+          title={
+            action.cancellable() ? CANCEL_MERGE_TITLE : 'Take it off this list; the task stays open'
+          }
+          disabled={!props.waits || (last().merging && !action.cancellable())}
+          onClick={() => (action.cancellable() ? action.cancel() : props.onHide())}
         >
-          Hide
+          <StableLabel text={action.cancellable() ? 'Cancel' : 'Hide'} reserve="Cancel" />
         </button>
       </div>
     </li>

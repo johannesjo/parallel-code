@@ -18,6 +18,7 @@ import {
   projectChatSlot,
 } from '../store/project-chat-host';
 import type { Project } from '../store/types';
+import { CrashBoundary } from './CrashBoundary';
 import { AgentPaneFallback, GitHubAgentPane, type AgentPaneState } from './GitHubAgentPane';
 import { HiddenAgentPane } from './HiddenAgentPane';
 import { ProjectChatHandoverStatus, ProjectChatMenu } from './ProjectChatMenu';
@@ -52,23 +53,25 @@ function HostedProjectChat(props: { projectId: string; focused: boolean }) {
   const besideThreads = (place: HTMLElement | undefined) => !!place?.closest('.project-page-split');
   const body = (
     <div class="project-chat-body">
-      <Show when={placed() && placed() !== holder}>
-        <ProjectCatchUp
-          projectId={projectId}
-          focused={props.focused}
-          besideThreads={besideThreads(placed())}
-        />
-      </Show>
-      {/* Keyed: a new place remounts the terminal, which re-attaches to the session. */}
-      <Show when={placed()} keyed>
-        {(place) => (
-          <ProjectChatBody
+      <CrashBoundary name="Project chat">
+        <Show when={placed() && placed() !== holder}>
+          <ProjectCatchUp
             projectId={projectId}
-            onScreen={place !== holder}
-            besideThreads={besideThreads(place)}
+            focused={props.focused}
+            besideThreads={besideThreads(placed())}
           />
-        )}
-      </Show>
+        </Show>
+        {/* Keyed: a new place remounts the terminal, which re-attaches to the session. */}
+        <Show when={placed()} keyed>
+          {(place) => (
+            <ProjectChatBody
+              projectId={projectId}
+              onScreen={place !== holder}
+              besideThreads={besideThreads(place)}
+            />
+          )}
+        </Show>
+      </CrashBoundary>
     </div>
   ) as HTMLDivElement;
   createEffect(() => {

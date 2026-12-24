@@ -14,16 +14,17 @@ export function showRecentMessages(): void {
   setOpen(true);
 }
 
+export const closeRecentMessages = (): void => void setOpen(false);
+
 /** The app's last short notices, for one that went by too fast or while the user was away. */
 export function RecentMessages() {
   const titleId = createUniqueId();
-  const close = () => setOpen(false);
 
   return (
-    <Dialog open={open()} onClose={close} labelledBy={titleId} width="560px">
+    <Dialog open={open()} onClose={closeRecentMessages} labelledBy={titleId} width="560px">
       <div class="recent-messages-header">
         <h2 id={titleId}>Recent messages</h2>
-        <DialogCloseButton label="Close recent messages" onClick={close} />
+        <DialogCloseButton label="Close recent messages" onClick={closeRecentMessages} />
       </div>
       <Show
         when={recentNotifications().length}
@@ -45,7 +46,7 @@ export function RecentMessages() {
                         style={{ ...linkButtonStyle, color: theme.fg, 'font-size': 'inherit' }}
                         onClick={() => {
                           const { run } = action();
-                          close();
+                          closeRecentMessages();
                           // A frame later, so the dialog has first put the focus back
                           // where the action would find it from the notice.
                           requestAnimationFrame(() => run());

@@ -46,6 +46,9 @@ export interface CoordinatedTask {
   landingReason?: string;
   landingSummary?: string;
   landedMetadata?: LandedMetadata;
+  /** The commit up to which the user has merged it into its base; unset once later ones begin to
+   *  land. */
+  mergedByUser?: string;
   // Coordinator notification lifecycle flags
   assignedPromptDelivered?: boolean;
   /** A prompt body was typed but its Enter failed; submit it before the next prompt. */
@@ -233,6 +236,8 @@ export interface ApiMergeResult {
   mainBranch: string;
   linesAdded: number;
   linesRemoved: number;
+  /** What the user has to know of the merge, such as where their set-aside changes are. */
+  warning?: string;
 }
 
 export interface ApiLandSelfResult extends ApiMergeResult {

@@ -120,7 +120,7 @@ function mergeSafetyCheck(input: MergeReadinessInput): MergeReadinessCheck {
     return {
       label: 'Merge safety',
       status: 'warning',
-      detail: 'Uncommitted changes will be excluded.',
+      detail: 'Uncommitted changes stay in the worktree; the merge leaves them out.',
     };
   }
   return { label: 'Merge safety', status: 'pass', detail: 'Branch is mergeable.' };

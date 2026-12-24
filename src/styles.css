@@ -408,15 +408,16 @@ body.font-smoothing {
   color: var(--fg);
 }
 
-/* See StableLabel: the hidden widest alternative takes a zero-height first row
-   and the text the row below, so the label is as wide as the wider of the two.
-   The grid's baseline is its top, so hosts should be flex, as all current ones are. */
+/* See StableLabel: the hidden widest alternative takes a zero-height row below
+   the text, so the label is as wide as the wider of the two. The text comes
+   first because the grid's baseline is its first row's: the label then sits
+   where plain text would, in a flex button or any other. */
 .stable-label {
   display: inline-grid;
 }
 
 .stable-label::after {
-  grid-area: 1 / 1;
+  grid-area: 2 / 1;
   height: 0;
   overflow: hidden;
   visibility: hidden;

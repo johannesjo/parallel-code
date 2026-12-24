@@ -1149,6 +1149,18 @@ it('refuses to close a task with unsaved work unless forced', async () => {
   expect(store.tasks.task.closingStatus).toBeUndefined();
 });
 
+it('does not take a worktree it could not read for clean', async () => {
+  worktreeAnswers({ current_branch: null, base_branch: null, head_sha: null });
+
+  expect(await closeRequest(false)).toMatchObject({
+    data: {
+      closed: false,
+      warnings: ['Could not check the worktree for work that would be lost.'],
+    },
+  });
+  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.DeleteTask, expect.anything());
+});
+
 it('names what closing would lose, as the desktop dialog does', async () => {
   worktreeAnswers(
     { has_uncommitted_changes: true, has_commits_ahead: true },
@@ -1400,25 +1412,20 @@ it.each([
   },
 );
 
-it('tells the phone what kept a merged task open', async () => {
+it.each([
+  [{ kept: ['It has late.txt.'] }, ['It has late.txt.']],
+  [{}, []],
+])('tells the phone what kept a merged task open: %j', async (merge, kept) => {
   setStore('projects', [{ id: 'project', name: 'Project', path: '/tmp/project', color: '' }]);
-  const { branchName } = store.tasks.task;
-  vi.mocked(invoke).mockImplementation(async (channel) => {
-    if (channel === IPC.GetUncommittedChangedFiles) return [{ path: 'a.ts', status: 'M' }];
-    if (channel === IPC.GetNestedRepos || channel === IPC.GetNestedWork) return [];
-    if (channel === IPC.GetWorktreeStatus)
-      return { current_branch: branchName, head_sha: 'head', has_uncommitted_changes: true };
-    return { main_branch: 'main', lines_added: 1, lines_removed: 0 };
-  });
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.MergeTask ? { main_branch: 'main', merged_head: 'abc', ...merge } : undefined,
+  );
   const reply = await settledRequest(IPC.Remote_MergeTaskRequest, {
     taskId: 'task',
     cleanup: true,
   });
-  expect(reply).toMatchObject({
-    ok: true,
-    data: { kept: ['The worktree has 1 uncommitted changed file (a.ts).'] },
-  });
-  expect(store.tasks.task).toBeDefined();
+  expect(reply).toMatchObject({ ok: true, data: { kept } });
+  expect(store.tasks.task.closingStatus).toBe(kept.length ? undefined : 'removing');
 });
 
 /** Like `request`, for handlers that await IPC before replying. */

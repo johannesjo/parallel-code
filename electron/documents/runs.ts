@@ -26,6 +26,7 @@ import {
   removeWorktree,
 } from '../ipc/git.js';
 import { parseWorktreeList } from '../ipc/git-worktree.js';
+import { withCheckoutLock, withRepoLock } from '../ipc/repo-lock.js';
 import { realpathOrResolve } from '../ipc/worktree-scripts.js';
 import { trackOwnedProcess } from '../ipc/process-owners.js';
 import { plainPatchArgs } from '../ipc/git-exec.js';
@@ -276,7 +277,7 @@ function readRewritableText(file: string): string {
   return bytes.toString('utf8');
 }
 
-/** Manual block edits share the project lock with acceptance and dispatch. */
+/** Manual block edits wait for whatever else changes this checkout, such as acceptance or a merge. */
 export async function writeDocumentBlock(
   projectRoot: string,
   args: Record<string, unknown>,
@@ -297,7 +298,7 @@ export async function writeDocumentBlock(
     endOffset > expectedContent.length
   )
     throw new Error('Invalid block range.');
-  return withProjectLock(projectRoot, async () => {
+  return withCheckoutLock(projectRoot, async () => {
     const target = documentFilePath(projectRoot, documentPath);
     if (readRewritableText(target) !== expectedContent)
       throw new Error(
@@ -484,21 +485,6 @@ interface ActiveRun {
 }
 
 const activeRuns = new Map<string, ActiveRun>();
-const projectLocks = new Map<string, Promise<void>>();
-
-function withProjectLock<T>(projectRoot: string, fn: () => Promise<T>): Promise<T> {
-  const key = path.resolve(projectRoot);
-  const prev = projectLocks.get(key) ?? Promise.resolve();
-  const next = prev.then(fn, fn);
-  projectLocks.set(
-    key,
-    next.then(
-      () => undefined,
-      () => undefined,
-    ),
-  );
-  return next;
-}
 
 function sendEvent(win: BrowserWindow, event: DocumentRunEvent): void {
   if (!win.isDestroyed()) win.webContents.send(IPC.DocumentRunEvent, event);
@@ -752,7 +738,15 @@ async function prepareAlternateWorktree(
   branch: string,
   baseSha: string,
 ): Promise<string> {
-  const { path: worktreePath } = await createWorktree(projectRoot, branch, [], baseSha, true);
+  const { path: worktreePath } = await createWorktree(
+    projectRoot,
+    branch,
+    [],
+    baseSha,
+    true,
+    [],
+    true,
+  );
   return worktreePath;
 }
 
@@ -1012,17 +1006,22 @@ async function finalizeCandidate(
 }
 
 /**
- * Persists a finished candidate under the project lock, re-reading the
+ * Persists a finished candidate under the checkout's lock, re-reading the
  * record so a note or a rejection written meanwhile survives. Returns the
- * record as stored.
+ * record as stored. The candidate counts as active until then: a merge may hold
+ * the lock for minutes, and a run without active candidates reads as one the
+ * app was closed on.
  */
 async function storeCandidateResult(
   projectRoot: string,
   runId: string,
   candidate: DocumentCandidateRecord,
-  allSettled: boolean,
+  active: ActiveRun,
 ): Promise<DocumentRunRecord | null> {
-  return withProjectLock(projectRoot, async () => {
+  return withCheckoutLock(projectRoot, async () => {
+    active.candidates.delete(candidate.id);
+    const allSettled = active.candidates.size === 0 && !active.spawning;
+    if (allSettled) activeRuns.delete(runId);
     const fresh = readRunRecord(projectRoot, runId);
     if (!fresh) return null;
     const idx = fresh.candidates.findIndex((c) => c.id === candidate.id);
@@ -1133,12 +1132,9 @@ function spawnCandidate(
     if (spawnError) outcome.error = spawnError.message;
     else if (candidate.error === 'Timed out.') outcome.error = 'Timed out.';
     await finalizeCandidate(run, candidate, outcome, exitCode, stderrTail, entry.cancelled);
-    active.candidates.delete(candidate.id);
-    const allSettled = active.candidates.size === 0 && !active.spawning;
-    if (allSettled) activeRuns.delete(run.id);
     let stored: DocumentRunRecord | null = null;
     try {
-      stored = await storeCandidateResult(projectRoot, run.id, candidate, allSettled);
+      stored = await storeCandidateResult(projectRoot, run.id, candidate, active);
     } catch (err) {
       console.warn('[documents] failed to write run record:', err);
     }
@@ -1196,7 +1192,7 @@ export async function dispatchDocumentRun(
   if (specs.filter((s) => s.isMain).length > 1) throw new Error('Only one main candidate per run');
   for (const spec of specs) validateCommand(spec.command);
 
-  return withProjectLock(projectRoot, async () => {
+  return withRepoLock(projectRoot, async () => {
     let sourceRun: DocumentRunRecord | undefined;
     let sourceContent: string | undefined;
     let mergeCandidates: MergeCandidateInput[] | undefined;
@@ -1485,7 +1481,7 @@ export async function acceptDocumentCandidate(
   const runId = validateRunId(runIdRaw);
   const candidateId = validateCandidateId(candidateIdRaw);
   const partial = validatePartial(partialRaw);
-  return withProjectLock(projectRoot, async () => {
+  return withRepoLock(projectRoot, async () => {
     const run = requireRunRecord(projectRoot, runId);
     if (run.status === 'accepted') throw new Error('This run was already accepted.');
     if (run.status === 'rejected') throw new Error('This run was rejected.');
@@ -1599,7 +1595,7 @@ export async function rejectDocumentRun(
     killRun(runId),
     new Promise<void>((resolve) => setTimeout(resolve, SETTLE_WAIT_MS).unref?.()),
   ]);
-  return withProjectLock(projectRoot, async () => {
+  return withRepoLock(projectRoot, async () => {
     const run = requireRunRecord(projectRoot, runId);
     if (run.status === 'accepted') throw new Error('An accepted run cannot be rejected.');
     activeRuns.delete(runId);
@@ -1637,7 +1633,7 @@ export function setDocumentCandidateNote(
   const runId = validateRunId(runIdRaw);
   const candidateId = validateCandidateId(candidateIdRaw);
   if (typeof note !== 'string') throw new Error('note must be a string');
-  return withProjectLock(projectRoot, async () => {
+  return withCheckoutLock(projectRoot, async () => {
     const run = requireRunRecord(projectRoot, runId);
     const candidate = run.candidates.find((c) => c.id === candidateId);
     if (!candidate) throw new Error('Candidate not found');
@@ -1786,7 +1782,7 @@ export async function getDocumentCommitFiles(projectRoot: string, sha: string): 
  * revert itself becomes part of that history.
  */
 export async function revertDocumentCommit(projectRoot: string, sha: string): Promise<string> {
-  return withProjectLock(projectRoot, async () => {
+  return withRepoLock(projectRoot, async () => {
     await commitPendingEdits(projectRoot);
     const subject = (await git(projectRoot, ['log', '-1', '--format=%s', sha])).trim();
     // The paths the commit touched are the ones the revert may undo; run
@@ -1822,7 +1818,7 @@ export async function revertDocumentCommit(projectRoot: string, sha: string): Pr
 
 /** Saves tracked content edits as the same `Manual edits` commit made before a run. */
 export async function commitDocumentEdits(projectRoot: string): Promise<void> {
-  await withProjectLock(projectRoot, async () => {
+  await withRepoLock(projectRoot, async () => {
     await commitPendingEdits(projectRoot);
   });
 }
@@ -1834,7 +1830,7 @@ export async function commitDocumentEdits(projectRoot: string): Promise<void> {
  * (run records, annotations) stay.
  */
 export async function discardDocumentEdits(projectRoot: string): Promise<void> {
-  await withProjectLock(projectRoot, async () => {
+  await withRepoLock(projectRoot, async () => {
     await git(projectRoot, ['reset', '-q', ...CONTENT_PATHSPEC]);
     await git(projectRoot, ['checkout', '-q', ...CONTENT_PATHSPEC]);
   });

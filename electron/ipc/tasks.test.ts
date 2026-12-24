@@ -18,7 +18,11 @@ vi.mock('./git.js', async (importOriginal) => ({
   createWorktree: mocks.createWorktree,
   removeWorktree: mocks.removeWorktree,
 }));
-vi.mock('./pty.js', () => ({ killAgent: vi.fn(), notifyAgentListChanged: vi.fn() }));
+vi.mock('./pty.js', () => ({
+  killAgent: vi.fn(),
+  notifyAgentListChanged: vi.fn(),
+  stopAgents: vi.fn(async () => {}),
+}));
 vi.mock('./plans.js', () => ({ stopPlanWatcher: vi.fn() }));
 vi.mock('../github/pr-checkout.js', () => ({
   resolvePrCheckout: mocks.resolvePrCheckout,
@@ -224,31 +228,40 @@ describe.skipIf(process.platform === 'win32')('deleteTask teardown', () => {
     expect(mocks.removeWorktree).toHaveBeenCalledTimes(1);
   });
 
-  it('waits for a suspend script still running in the worktree, without a teardown', async () => {
-    const { projectRoot, worktreePath } = setup();
-    let suspendedAtRemoval = false;
-    mocks.removeWorktree.mockImplementation(async () => {
-      suspendedAtRemoval = fs.existsSync(path.join(worktreePath, 'suspended'));
-    });
+  it.each([false, true])(
+    'waits for a suspend script still running there (merged: %s)',
+    async (merged) => {
+      const { projectRoot, worktreePath } = setup();
+      const mergedHead = execFileSync('git', ['rev-parse', 'task/x'], { cwd: projectRoot })
+        .toString()
+        .trim();
+      let suspendedAtRemoval = false;
+      mocks.removeWorktree.mockImplementation(async () => {
+        suspendedAtRemoval = fs.existsSync(
+          path.join(projectRoot, '.git', 'worktrees', 'x', 'suspended'),
+        );
+      });
 
-    // Minimized, then closed while the suspend script still runs.
-    const suspend = runWorktreeScript({
-      worktreePath,
-      projectRoot,
-      script: 'sleep 0.3\ntouch suspended',
-    });
-    const result = await deleteTask({
-      agentIds: [],
-      branchName: 'task/x',
-      deleteBranch: true,
-      projectRoot,
-      worktreePath,
-    });
+      // Minimized, then closed while the suspend script still runs.
+      const suspend = runWorktreeScript({
+        worktreePath,
+        projectRoot,
+        script: 'sleep 0.3\ngit status > "$(git rev-parse --git-dir)/suspended"',
+      });
+      const result = await deleteTask({
+        agentIds: [],
+        branchName: 'task/x',
+        deleteBranch: true,
+        projectRoot,
+        worktreePath,
+        mergedHead: merged ? mergedHead : undefined,
+      });
 
-    expect((await suspend).status).toBe('passed');
-    expect(suspendedAtRemoval).toBe(true);
-    expect(result).toEqual({});
-  });
+      expect((await suspend).status).toBe('passed');
+      expect(suspendedAtRemoval).toBe(true);
+      expect(result).toEqual({});
+    },
+  );
 });
 
 describe('createPrTask', () => {

@@ -168,6 +168,20 @@ describe('TaskActionsDialog as Finish', () => {
     expect(closeTask).toHaveBeenCalledWith('task-1', true);
   });
 
+  it('speaks of lost work only once the desktop refused to close the task', async () => {
+    const stays = 'It has sub-tasks. Close it to detach them.';
+    const work = 'The branch has 1 commit that is not in the merge.';
+    vi.mocked(mergeTask).mockResolvedValueOnce({ kept: [stays] });
+    vi.mocked(closeTask).mockResolvedValueOnce({ warnings: [work] });
+    const { host, button } = mount(true);
+    await vi.waitFor(() => expect(button('Merge')?.disabled).toBe(false));
+    const alert = () => host.querySelector('[role="alert"]')?.textContent;
+    button('Merge')?.click();
+    await vi.waitFor(() => expect(alert()).toBe(`Why it is still open:${stays}`));
+    button('Close task')?.click();
+    await vi.waitFor(() => expect(alert()).toBe(`Closing would lose work:${work}`));
+  });
+
   it('leaves a merged task open without offering the merge again', async () => {
     vi.mocked(closeTask).mockClear();
     vi.mocked(mergeTask).mockResolvedValueOnce({ kept: ['The worktree has uncommitted changes.'] });

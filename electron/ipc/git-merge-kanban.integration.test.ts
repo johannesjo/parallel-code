@@ -1,6 +1,6 @@
 // Integration test against real git: unstaged edits to the project's Kanban
 // board (KANBAN.md), which the app makes as tasks move, survive every merge
-// outcome, including the `reset --hard` that recovers a failed squash merge.
+// outcome, including the recovery from a failed squash merge.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
@@ -57,10 +57,20 @@ it('merges with unstaged board edits and keeps them', async () => {
 
 it('keeps board edits when a squash merge fails and is reset', async () => {
   const root = repo();
-  // Nothing new on the branch: the squash commit fails and the merge resets hard.
+  run(root, ['checkout', 'task/a']);
+  fs.writeFileSync(path.join(root, 'feature.txt'), 'work\n');
+  run(root, ['add', '.']);
+  run(root, ['commit', '-m', 'work']);
+  run(root, ['checkout', 'main']);
   fs.writeFileSync(path.join(root, 'KANBAN.md'), LOCAL);
-  await expect(mergeTask(root, 'task/a', true, 'Squash', false, 'main')).rejects.toThrow();
+  // It cannot be signed: the squash commit fails and the merge resets hard.
+  run(root, ['config', 'commit.gpgSign', 'true']);
+  run(root, ['config', 'gpg.format', 'openpgp']);
+  run(root, ['config', 'gpg.program', path.join(root, 'no-such-program')]);
+  const merging = mergeTask(root, 'task/a', true, 'Squash', false, 'main');
+  await expect(merging).rejects.toThrow('Commit failed');
   expect(board(root)).toBe(LOCAL);
+  expect(fs.existsSync(path.join(root, 'feature.txt'))).toBe(false);
 });
 
 // A board where the app moved card A (local, unstaged) while the task branch
@@ -227,32 +237,18 @@ it('keeps the local board and warns when the branch deleted it', async () => {
   expect(result.warning).toMatch(/KANBAN\.md/);
 });
 
-// Root removes read-only folders, and Windows chmod does not make a folder
-// read-only, so the failing removal cannot be set up there.
-it.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
-  'names the board in the warning when cleanup fails after a clashing merge',
-  async () => {
-    const root = boardRepo(BASE_BOARD.replace('Card A', 'Card A, renamed'));
-    const worktree = path.join(root, '.worktrees', 'task', 'a');
-    run(root, ['worktree', 'add', '-q', worktree, 'task/a']);
-    // A read-only folder makes the worktree removal fail after the merge landed.
-    const locked = path.join(worktree, 'locked');
-    fs.mkdirSync(locked);
-    fs.writeFileSync(path.join(locked, 'file'), 'x');
-    fs.chmodSync(locked, 0o555);
-    try {
-      // A landed merge whose cleanup fails is a warning, not an error, so the
-      // board note must survive alongside the cleanup failure.
-      const result = await mergeTask(root, 'task/a', false, null, true, 'main', worktree);
-      expect(result.warning).toMatch(/could not be removed/);
-      expect(result.warning).toMatch(/KANBAN\.md/);
-    } finally {
-      fs.chmodSync(locked, 0o755);
-    }
-    expect(board(root)).toBe(A_MOVED);
-  },
-  20_000,
-);
+it('names the board after a clashing merge whose task has to stay', async () => {
+  const root = boardRepo(BASE_BOARD.replace('Card A', 'Card A, renamed'));
+  const worktree = path.join(root, '.worktrees', 'task', 'a');
+  run(root, ['worktree', 'add', '-q', worktree, 'task/a']);
+  fs.writeFileSync(path.join(worktree, 'unfinished.txt'), 'later\n');
+  const result = await mergeTask(root, 'task/a', false, null, true, 'main', worktree);
+  expect(result.kept).toEqual([
+    'The worktree has 1 uncommitted changed file (unfinished.txt), a new file.',
+  ]);
+  expect(result.warning).toMatch(/KANBAN\.md/);
+  expect(board(root)).toBe(A_MOVED);
+});
 
 it('keeps an untracked board through a merge', async () => {
   const root = repo();

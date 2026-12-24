@@ -18,6 +18,7 @@ const { setStore, store } = await import('./core');
 const { finishRequest } = await import('./finish-request-state');
 const { dismissFinishRequest, requestFinish, setFinishAutoMerge } =
   await import('./finish-requests');
+const { runTaskGit } = await import('./task-git');
 
 const SHA = 'abc1234def5678';
 const PR_URL = 'https://github.com/acme/app/pull/7';
@@ -224,6 +225,19 @@ describe('requestFinish refuses', () => {
     });
     await expect(requestFinish('t1', {})).rejects.toThrow('Task not available.');
     expect(store.tasks.t1?.finishRequest).toBeUndefined();
+  });
+
+  it('a task that is merged already, from the Finish dialog or a phone', async () => {
+    let end = () => {};
+    const merging = runTaskGit(
+      { id: 't1', worktreePath: '/repo/.worktrees/task/t1' },
+      'merge',
+      () => new Promise<void>((resolve) => (end = resolve)),
+    );
+    await expect(requestFinish('t1', {})).rejects.toThrow('being merged right now');
+    end();
+    await merging;
+    await expect(requestFinish('t1', {})).resolves.toMatchObject({ status: 'waiting' });
   });
 
   it('a target named by the agent', async () => {

@@ -15,6 +15,10 @@ export function openSnoozeUntilTask(taskId: string): void {
   setSnoozingId(taskId);
 }
 
+export function closeSnoozeUntilTask(): void {
+  setSnoozingId(undefined);
+}
+
 /** Tasks `taskId` can wait on, its own project's first: work mostly depends on its neighbours. */
 function targetIds(taskId: string): string[] {
   const ids = sortByProjectGroup(snoozeUntilTaskTargets(taskId).map((task) => task.id));
@@ -47,22 +51,21 @@ export function SnoozeUntilTaskDialog() {
   );
   const items = createMemo(() => ids().map(switcherItem));
 
-  const close = () => setSnoozingId(undefined);
   // Forgotten with its task, so a task that comes back doesn't reopen the dialog.
   createEffect(() => {
-    if (snoozingId() && !task()) close();
+    if (snoozingId() && !task()) closeSnoozeUntilTask();
   });
 
   function choose(waitedId: string): void {
     const taskId = snoozingId();
-    close();
+    closeSnoozeUntilTask();
     if (taskId) snoozeTaskUntilTaskDone(taskId, waitedId);
   }
 
   return (
     <PickerDialog
       open={!!task()}
-      onClose={close}
+      onClose={closeSnoozeUntilTask}
       label={`Snooze “${task()?.name}” until another task is done`}
       listLabel="Tasks to wait for"
       placeholder="Search by task, project or branch…"

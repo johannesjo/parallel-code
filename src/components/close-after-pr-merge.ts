@@ -2,6 +2,7 @@ import { IPC } from '../../electron/ipc/channels';
 import type { WorktreeStatus } from '../ipc/types';
 import { invoke } from '../lib/ipc';
 import { readNestedWork } from '../lib/uncommitted-files';
+import { store } from '../store/core';
 import type { Task } from '../store/types';
 import { closeTaskNow } from './CloseTaskDialog';
 
@@ -43,6 +44,10 @@ export async function closeIfMergedClean(
   mergedHead: string | undefined,
 ): Promise<boolean> {
   if (!(await isMergedClean(task, mergedHead))) return false;
-  void closeTaskNow(task.id, 'merged');
+  // It started sub-tasks meanwhile, which a close detaches.
+  const current = store.tasks[task.id];
+  if (current?.delegationParent || current?.coordinatorMode) return false;
+  // Checked once more when its agents have stopped: they may be writing right now.
+  void closeTaskNow(task.id, 'merged', mergedHead);
   return true;
 }

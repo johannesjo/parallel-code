@@ -42,6 +42,8 @@ export interface SignalWaitHost {
   /** Whether the task is being closed or integrated, which supersedes a completion. */
   isClosingOrIntegrating(taskId: string): boolean;
   withdrawCloseSuggestion(task: CoordinatedTask): void;
+  /** Whether a prompt from the coordinator has yet to reach the task's agent. */
+  hasQueuedWork(task: CoordinatedTask): boolean;
   stalledChildren(coordinatorTaskId: string): StalledChild[];
   notifyRenderer(channel: string, data: unknown): void;
 }
@@ -393,12 +395,19 @@ export class SignalWaits {
     let count = 0;
     for (const task of this.host.tasks.values()) {
       if (task.coordinatorTaskId !== coordinatorTaskId) continue;
-      if (task.signalDoneConsumed) continue; // coordinator already processed this one
+      if (task.signalDoneConsumed && !this.isSentBack(task)) continue; // coordinator already processed this one
       if (task.status === 'exited' && !task.signalDoneAt) continue; // exited without signal — handled by UI
       if (task.closeSuggestion) continue; // the coordinator gave it up; the user closes it
       count++;
     }
     return count;
+  }
+
+  /** The coordinator took this child's result and has more work on the way to it: being
+   *  typed, or queued, e.g. while the user holds its terminal. A dead agent never gets it. */
+  private isSentBack(task: CoordinatedTask): boolean {
+    if (task.status === 'exited' || task.status === 'error') return false;
+    return task.automationWriteInFlight === true || this.host.hasQueuedWork(task);
   }
 
   private beginSignalWait(coordinatorTaskId: string): void {

@@ -1,10 +1,7 @@
 import { createEffect, ErrorBoundary, lazy, on, onCleanup } from 'solid-js';
 import { PanelCrash } from '../components/PanelCrash';
-import { errMessage } from '../lib/log';
-import { isStaleBuildError } from '../lib/stale-build';
 import { store } from '../store/core';
 import { getProject } from '../store/projects';
-import { restartApp } from '../store/updates';
 import { releaseDocumentAgentTask } from './agent-task';
 import { closeDocumentWorkspace, documentStore } from './store';
 
@@ -28,19 +25,12 @@ function DocumentWorkspaceCrash(props: { err: unknown; reset: () => void }) {
       { defer: true },
     ),
   );
-  const stale = () => isStaleBuildError(props.err);
   return (
     // The class keeps a click on the error from counting as one outside the document.
     <div class="docws-crash" style={{ height: '100%' }}>
       <PanelCrash
-        title={stale() ? 'Parallel Code was updated' : undefined}
-        message={
-          stale()
-            ? 'A newer version was installed while the app was running. Restart to load it.'
-            : errMessage(props.err)
-        }
-        retryLabel={stale() ? 'Restart' : undefined}
-        onRetry={() => (stale() ? restartApp() : props.reset())}
+        err={props.err}
+        onRetry={props.reset}
         closeLabel="Close document"
         onClose={closeDocumentWorkspace}
       />

@@ -202,6 +202,14 @@ export function paletteEntries(task: Task | undefined): SwitcherItem[] {
   ];
 }
 
+/** Closes whichever of the `PaletteDialogs` is open. */
+export function closePaletteDialogs(): void {
+  setHandingOffId(undefined);
+  setEditingProject(null);
+  setRemovingId(null);
+  setConnectingPhone(false);
+}
+
 /**
  * The dialogs of palette entries. Hosted by the app: the rows and the sidebar
  * that host them for their menus need not be on screen.

@@ -44,10 +44,10 @@ import { TaskPanel } from './TaskPanel';
 import { TerminalPanel } from './TerminalPanel';
 import { NewTaskPanel } from './NewTaskPanel';
 import { NewTaskPlaceholder } from './NewTaskPlaceholder';
+import { CrashBoundary } from './CrashBoundary';
 import { PanelCrash } from './PanelCrash';
 import { markDirty } from '../lib/terminalFitManager';
 import { theme } from '../lib/theme';
-import { errMessage } from '../lib/log';
 import { mod } from '../lib/platform';
 import { createCtrlShiftWheelResizeHandler } from '../lib/wheelZoom';
 import { prefersMotion } from '../lib/reducedMotion';
@@ -82,7 +82,7 @@ async function closeCrashedTask(task: Task): Promise<void> {
       : 'Close this task? The worktree and branch will be deleted.';
   const starts = closeStartsNotice(task) ?? [];
   if (window.confirm([question, ...losses].concat(starts).join('\n\n')))
-    closeTaskNow(task.id, 'closed');
+    void closeTaskNow(task.id, 'closed');
 }
 
 /** The empty workspace's one action: neutral, as routine actions are. */
@@ -445,7 +445,7 @@ export function TilingLayout() {
                 <ErrorBoundary
                   fallback={(err, reset) => (
                     <PanelCrash
-                      message={errMessage(err)}
+                      err={err}
                       onRetry={reset}
                       closeLabel={store.tasks[panelId] ? 'Close task' : 'Close terminal'}
                       onClose={() => {
@@ -509,12 +509,14 @@ export function TilingLayout() {
           id: '__new-task',
           initialSize: TASK_TILE_DEFAULT_WIDTH,
           minSize: TASK_TILE_MIN_WIDTH,
-          content: () => (
-            <NewTaskPanel
-              open={store.showNewTaskPanel}
-              onClose={() => withViewTransitionOffBoard(() => toggleNewTaskPanel(false))}
-            />
-          ),
+          content: () => {
+            const close = () => withViewTransitionOffBoard(() => toggleNewTaskPanel(false));
+            return (
+              <CrashBoundary name="New task form" onClose={close}>
+                <NewTaskPanel open={store.showNewTaskPanel} onClose={close} />
+              </CrashBoundary>
+            );
+          },
         };
         panelCache.set('__new-task', draft);
       }

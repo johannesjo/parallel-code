@@ -1,14 +1,13 @@
 // Task worktrees: creating and removing them, the symlinks and Claude sandbox
-// files they get from the main checkout, the .git/info/exclude entries that
-// keep those out of commits, and the per-worktree lock that serializes git
-// operations on one worktree.
+// files they get from the main checkout, and the .git/info/exclude entries that
+// keep those out of commits.
 
 import fs from 'fs';
 import path from 'path';
-import { exec, execFileSync, MAX_BUFFER } from './git-exec.js';
+import { exec, execFileSync, MAX_BUFFER, runGit } from './git-exec.js';
 import { WORKTREES_FOLDER, forgetSandboxedWorktree } from './sandboxed-worktrees.js';
 import { PLANS_ONLY_SETTINGS } from './plans.js';
-import { detectRepoLockKey, findLocalBranchPrefixConflict } from './git-diff-base.js';
+import { findLocalBranchPrefixConflict } from './git-diff-base.js';
 import {
   appendGitInfoExcludeBlockAtPath,
   gitInfoExcludePath,
@@ -21,6 +20,8 @@ import {
   foreignOwnedRemovalError,
   reclaimOwnership,
 } from './worktree-cleanup.js';
+import { plainFs } from './plain-fs.js';
+import { removeFolder } from './remove-folder.js';
 import {
   ensureNodeModulesEntryLinks,
   isManagedNodeModules,
@@ -29,27 +30,9 @@ import {
 } from './worktree-node-modules.js';
 import type { GitIgnoredEntry } from './shared-types.js';
 
-const worktreeLocks = new Map<string, Promise<void>>();
-
 const sandboxSetups = new Map<string, Promise<void>>();
 
 const worktreeRemovals = new Map<string, Promise<void>>();
-
-export function withWorktreeLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const prev = worktreeLocks.get(key) ?? Promise.resolve();
-  const next = prev.then(fn, fn);
-  const voidNext = next.then(
-    () => {},
-    () => {},
-  );
-  worktreeLocks.set(key, voidNext);
-  voidNext.then(() => {
-    if (worktreeLocks.get(key) === voidNext) {
-      worktreeLocks.delete(key);
-    }
-  });
-  return next;
-}
 
 // --- Symlink candidates ---
 
@@ -83,7 +66,7 @@ const CLAUDE_DIR_EXCLUDE = new Set(['plans', 'steps.json', 'worktrees']);
 const CLAUDE_REQUIRED_FILES = ['settings.json', 'settings.local.json'];
 
 /** Content written for a missing sandbox settings file — and the "still a placeholder" check. */
-const CLAUDE_SETTINGS_PLACEHOLDER = '{}\n';
+export const CLAUDE_SETTINGS_PLACEHOLDER = '{}\n';
 
 const CLAUDE_SETTINGS_EXCLUDE_MARKER = '# parallel-code: claude settings placeholders';
 const CLAUDE_SETTINGS_EXCLUDE_PATTERNS = CLAUDE_REQUIRED_FILES.map((file) => `/.claude/${file}`);
@@ -183,12 +166,6 @@ export function splitContentLines(content: string): string[] {
   return content.endsWith('\n') ? lines.slice(0, -1) : lines;
 }
 
-/**
- * Node's own `fs`, for what may be an `.asar` archive. Electron's takes one for a folder: it cannot
- * copy it, keeps it open after a look at it, and overlooks it when it cannot read it.
- */
-const plainFs = (process.getBuiltinModule('original-fs') as typeof fs | undefined) ?? fs;
-
 /** True when something, even a dangling link, occupies `p`. */
 function lexists(p: string): boolean {
   try {
@@ -227,8 +204,7 @@ export function safeRealpath(p: string): string {
 
 /**
  * Remove a worktree directory, trying progressively harder:
- * `git worktree remove` → direct removal (retried, because Docker Desktop's
- * VirtioFS bind-mount may still be releasing after the container exits) →
+ * `git worktree remove` (not on Windows) → direct removal (retried) →
  * ownership reclaim for files a root container left behind.
  *
  * Throws with an actionable message when the leftovers need `sudo` to clear.
@@ -253,24 +229,30 @@ async function forceRemoveWorktreeDir(repoRoot: string, worktreePath: string): P
 }
 
 async function removeWorktreeDir(repoRoot: string, worktreePath: string): Promise<void> {
-  try {
-    await exec('git', ['worktree', 'remove', '--force', worktreePath], { cwd: repoRoot });
-    return;
-  } catch {
-    // Fall through to direct removal.
+  // Git for Windows before 2.54 empties the folder that a junction points to, as npm, pnpm and
+  // agents make them. Later versions leave the junction, with the worktree around it, and
+  // report success.
+  if (process.platform !== 'win32') {
+    try {
+      await exec('git', ['worktree', 'remove', '--force', worktreePath], { cwd: repoRoot });
+      return;
+    } catch {
+      // Fall through to direct removal.
+    }
   }
 
-  const rmError = await removeDirWithRetries(worktreePath);
+  const rmError = await removeFolder(worktreePath);
   if (!rmError) return;
 
-  const uid = process.getuid?.() ?? -1;
-  const gid = process.getgid?.() ?? -1;
+  const [uid, gid] = [process.getuid?.(), process.getgid?.()];
+  // Windows has neither, nor files that belong to someone in a container.
+  if (uid === undefined || gid === undefined) throw rmError;
   const foreign = findForeignOwnedEntries(worktreePath, uid);
   if (foreign.length === 0) throw rmError;
 
   const reclaimFailure = await reclaimOwnership(worktreePath, uid, gid);
   if (!reclaimFailure) {
-    const retryError = await removeDirWithRetries(worktreePath);
+    const retryError = await removeFolder(worktreePath);
     if (!retryError) return;
   }
   // Either the reclaim could not run, or it ran without freeing the files
@@ -280,22 +262,6 @@ async function removeWorktreeDir(repoRoot: string, worktreePath: string): Promis
     foreign,
     reclaimFailure ?? 'ownership reclaim did not release the files',
   );
-}
-
-/** Delete a directory tree, retrying with backoff. Returns the last error, or undefined on success. */
-async function removeDirWithRetries(dirPath: string): Promise<unknown> {
-  const delays = [0, 500, 1500, 3000];
-  let lastErr: unknown;
-  for (const delay of delays) {
-    if (delay > 0) await new Promise((r) => setTimeout(r, delay));
-    try {
-      fs.rmSync(dirPath, { recursive: true, force: true });
-      return undefined;
-    } catch (e) {
-      lastErr = e;
-    }
-  }
-  return lastErr;
 }
 
 /** Where `createWorktree` puts the worktree for a branch. */
@@ -311,6 +277,8 @@ export async function createWorktree(
   forceClean = false,
   /** Root-level entries copied in instead of symlinked (per-project include list). */
   copyDirs: string[] = [],
+  /** Stops a hook that hangs, for a caller that holds the lock everything else waits for. */
+  limited = false,
 ): Promise<{ path: string; branch: string }> {
   const worktreePath = worktreePathFor(repoRoot, branchName);
 
@@ -365,7 +333,8 @@ export async function createWorktree(
 
   const worktreeArgs = ['worktree', 'add', '-b', branchName, worktreePath];
   if (baseBranch) worktreeArgs.push(baseBranch);
-  await exec('git', worktreeArgs, { cwd: repoRoot });
+  if (limited) await runGit(worktreeArgs, { cwd: repoRoot });
+  else await exec('git', worktreeArgs, { cwd: repoRoot });
 
   // Symlink selected directories. Reserved names (`.claude`, the `.worktrees`
   // container, sandbox bind-mount artifacts) are rejected here as a defensive
@@ -872,22 +841,6 @@ export async function removeWorktree(
       if (!msg.toLowerCase().includes('not found')) throw e;
     }
   }
-}
-
-/**
- * `removeWorktree` under the repository's worktree lock, for a removal that
- * runs after a merge has released it (a merge whose teardown script ran first).
- */
-export async function removeWorktreeLocked(
-  repoRoot: string,
-  branchName: string,
-  deleteBranch: boolean,
-  explicitWorktreePath?: string,
-): Promise<void> {
-  const lockKey = await detectRepoLockKey(repoRoot).catch(() => repoRoot);
-  await withWorktreeLock(lockKey, () =>
-    removeWorktree(repoRoot, branchName, deleteBranch, explicitWorktreePath),
-  );
 }
 
 export async function getSymlinkCandidates(projectRoot: string): Promise<GitIgnoredEntry[]> {
