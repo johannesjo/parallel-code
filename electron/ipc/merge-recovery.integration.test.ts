@@ -489,6 +489,8 @@ describeOnPosix.concurrent('killed together with git, among the files it was wri
           `${file} in ${repo[where]}. What was there is saved in the stash “Parallel Code: ` +
           `unfinished ${action === 'rebase' ? 'rebase' : 'merge'} of ${BRANCH}`,
       );
+      // The same stash is not named twice, as something else.
+      expect(outcome).not.toContain('Edits made meanwhile');
       expect(git(repo.root, 'show', `stash@{0}:${file}`)).toBe(half);
       git(repo.root, 'stash', 'drop', '-q');
       expect(expectPutBack(repo, action, before)).toBe(done);

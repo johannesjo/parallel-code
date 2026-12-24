@@ -288,16 +288,18 @@ async function editedFiles(
   return unlike.filter((file) => !written.has(file));
 }
 
-/** Saves someone's edits to `files` in a stash. */
+/** Saves someone's edits to `files` in a stash. `say` words that for the user. */
 export async function saveEdits(
   merge: UnfinishedMerge,
   { kind, cwd }: Pick<GitProgress, 'kind' | 'cwd'>,
   files: string[],
+  say = (where: string, stash: string) =>
+    `Edits made meanwhile to ${where} are saved in the stash “${stash}”.`,
 ): Promise<{ sha: string; message: string; note: string }> {
   const { branch, startedAt } = merge;
   const message = `Parallel Code: unfinished ${kind} of ${branch} (${startedAt})`;
   const sha = await stashFiles(cwd, files, message);
-  const note = `Edits made meanwhile to ${fileList(files)} in ${cwd} are saved in the stash “${message}”.`;
+  const note = say(`${fileList(files)} in ${cwd}`, message);
   tryToNote(merge, { saved: [...(merge.saved ?? []), note] });
   return { sha, message, note };
 }
@@ -311,12 +313,10 @@ export function cutOffByCrash(
   progress: Pick<GitProgress, 'kind' | 'cwd'>,
   notes: string[],
 ): CutOff {
+  const say = (where: string, stash: string) =>
+    `Git may not have finished writing ${where}. What was there is saved in the stash “${stash}”.`;
   const save = async (files: string[]) => {
-    const { message } = await saveEdits(merge, progress, files);
-    notes.push(
-      `Git may not have finished writing ${fileList(files)} in ${progress.cwd}. ` +
-        `What was there is saved in the stash “${message}”.`,
-    );
+    notes.push((await saveEdits(merge, progress, files, say)).note);
   };
   return { since: Date.parse(merge.startedAt), save };
 }

@@ -18,7 +18,7 @@ vi.mock('../mcp/atomic.js', async (original) => {
 });
 
 import { mergeTask } from './git.js';
-import { gitOperationsRunning } from './git-operations.js';
+import { gitOperationsRunning, stopGitOperations } from './git-operations.js';
 import { readKanbanBoard, writeKanbanBoard } from './kanban.js';
 import { recoverMerges, reopenMerges } from './merge-checkout.js';
 import {
@@ -111,6 +111,23 @@ describe.skipIf(process.platform === 'win32')('while a merge runs', () => {
     expect(onDisk(repo)).toBe(ONE_MORE.replace('Card A', 'Card A, by hand'));
     const other = /that version is in (KANBAN .+\.md)\./.exec(warning ?? '')?.[1] ?? '';
     expect(fs.readFileSync(path.join(repo.root, other), 'utf8')).toBe(theirs);
+  });
+
+  it('says at the next start what the app did not get to say as it quit', async () => {
+    const repo = createRepo(base, 'merge commit');
+    hangingHook(repo, 'pre-merge-commit', { in: repo.root });
+    const running = merge(repo).catch((err: unknown) => err);
+    await hookRuns(repo);
+    write(repo.root, 'README.md', 'edited meanwhile\n');
+    full.for = 'KANBAN.md';
+    await stopGitOperations();
+    await running;
+    const [outcome] = await recoverMerges(reopenMerges(journal));
+    expect(outcome).toContain(`Edits made meanwhile to README.md in ${repo.root} are saved`);
+    expect(outcome).toContain('could not be written: no space left on device');
+    full.for = undefined;
+    expect(await recoverMerges(reopenMerges(journal))).toEqual([]);
+    expect(onDisk(repo)).toBe(EDITED_BOARD);
   });
 });
 

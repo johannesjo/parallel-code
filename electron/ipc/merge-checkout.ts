@@ -504,7 +504,10 @@ async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise
   // An update that comes first holds the task's worktree only.
   await hold(root);
   for (const { cwd } of skipped) await hold(cwd);
-  if (merge.ended) return (await putBack(merge)).join(' ') || null;
+  if (merge.ended) {
+    const { saved = [] } = merge;
+    return [...saved, ...(await putBack(merge))].join(' ') || null;
+  }
   if (progress) await hold(progress.cwd);
   const notes: string[] = [];
   await stopLeftBehind(merge);
