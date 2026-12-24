@@ -11,11 +11,11 @@ const control = vi.hoisted(() => ({
   canControl: true,
   viewOnly: false,
   /** What the desktop reports as waiting for Project chat. */
-  wait: (_wait: Pick<RemoteAgent, 'waiting' | 'waitReason'>) => {},
+  wait: (_wait: Pick<RemoteAgent, 'waiting' | 'waitReason' | 'threads'>) => {},
 }));
 vi.mock('./ws', async () => {
   const { createSignal } = await import('solid-js');
-  const [wait, setWait] = createSignal<Pick<RemoteAgent, 'waiting' | 'waitReason'>>({});
+  const [wait, setWait] = createSignal<Pick<RemoteAgent, 'waiting' | 'waitReason' | 'threads'>>({});
   control.wait = setWait;
   return {
     agents: () => [
@@ -78,6 +78,7 @@ const frame: AgentChatState = {
 };
 
 const needsPairing = vi.fn();
+const openTask = vi.fn();
 async function mount(agentId = 'a1', initial = frame, projectChat?: string) {
   dispose = render(
     () => (
@@ -87,6 +88,7 @@ async function mount(agentId = 'a1', initial = frame, projectChat?: string) {
         projectChat={projectChat}
         onBack={() => {}}
         onNeedsPairing={needsPairing}
+        onOpenTask={openTask}
       />
     ),
     container,
@@ -121,7 +123,7 @@ beforeEach(() => {
   localStorage.clear();
   control.canControl = true;
   control.viewOnly = false;
-  control.wait({ waiting: undefined, waitReason: undefined });
+  control.wait({ waiting: undefined, waitReason: undefined, threads: undefined });
   container = document.createElement('div');
   document.body.append(container);
 });
@@ -329,6 +331,38 @@ describe('Project chat', () => {
     expect(line()).toBe('1 message waits for Project chat.');
     control.wait({ waiting: undefined });
     expect(line()).toBe('');
+  });
+
+  it('unfolds what the desktop lists as threads, and leads to a task the phone knows', async () => {
+    control.wait({
+      threads: {
+        needYou: 1,
+        others: '1 proposed',
+        groups: [
+          {
+            name: 'Needs you',
+            threads: [
+              { taskId: 't2', name: 'Other chat', line: 'Run npm test?' },
+              { taskId: 'gone', name: 'Gone', line: 'Closed meanwhile' },
+            ],
+          },
+          { name: 'Proposed', threads: [{ name: 'Docs', line: 'Write the guide' }] },
+        ],
+      },
+    });
+    await open();
+    const count = container.querySelector<HTMLButtonElement>('.mobile-thread-count');
+    expect(count?.querySelector('span')?.textContent).toBe('1 needs you · 1 proposed');
+    expect(container.querySelector('.mobile-thread-list')).toBeNull();
+    count?.click();
+    expect(count?.getAttribute('aria-expanded')).toBe('true');
+    expect(container.querySelector('.mobile-thread-list')?.textContent).toContain(
+      'Write the guide',
+    );
+    const links = container.querySelectorAll<HTMLButtonElement>('button.mobile-thread');
+    expect(links).toHaveLength(1);
+    links[0]?.click();
+    expect(openTask).toHaveBeenCalledExactlyOnceWith('t2');
   });
 
   it('shows a message on its way in the conversation', async () => {

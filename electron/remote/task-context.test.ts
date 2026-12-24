@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sanitizeRemotePr } from './task-context.js';
+import { sanitizeRemotePr, sanitizeRemoteThreads } from './task-context.js';
 
 describe('sanitizeRemotePr', () => {
   const url = 'https://github.com/owner/repo/pull/42';
@@ -29,5 +29,39 @@ describe('sanitizeRemotePr', () => {
 
   it('drops unknown kinds, empty labels and non-true babysit flags', () => {
     expect(sanitizeRemotePr({ url, label: '', kind: 'exploded', babysit: 'yes' })).toEqual({ url });
+  });
+});
+
+describe('sanitizeRemoteThreads', () => {
+  it('keeps the list, cut to what a phone can show', () => {
+    const row = { taskId: 't', name: 'n'.repeat(500), line: 'l'.repeat(500), extra: true };
+    const threads = sanitizeRemoteThreads({
+      needYou: 2,
+      others: '1 working',
+      groups: [{ name: 'Needs you', threads: [row, null, { name: 7 }] }, 'nope'],
+    });
+    expect(threads).toEqual({
+      needYou: 2,
+      others: '1 working',
+      groups: [
+        {
+          name: 'Needs you',
+          threads: [
+            { taskId: 't', name: 'n'.repeat(200), line: 'l'.repeat(300) },
+            { name: '', line: '' },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('drops what is no list', () => {
+    expect(sanitizeRemoteThreads(undefined)).toBeUndefined();
+    expect(sanitizeRemoteThreads({ needYou: 1 })).toBeUndefined();
+    expect(sanitizeRemoteThreads({ needYou: 'x', groups: [] })).toEqual({
+      needYou: 0,
+      others: '',
+      groups: [],
+    });
   });
 });

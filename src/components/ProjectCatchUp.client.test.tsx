@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createSignal, Show } from 'solid-js';
+import { createSignal, For, Show } from 'solid-js';
 import { render } from 'solid-js/web';
 import { produce } from 'solid-js/store';
 import type { VerificationRun } from '../ipc/types';
@@ -16,7 +16,9 @@ import {
   setTaskExtraPrs,
 } from '../store/pr-checks-state';
 import type { Agent, Task } from '../store/types';
-import { ProjectCatchUp } from './ProjectCatchUp';
+import { createProjectCatchUp } from '../store/project-catch-up';
+import { ProjectCatchUp, ReviewOrder } from './ProjectCatchUp';
+import type { ProjectMemory } from './MemoryPanel';
 import { ProjectThreads } from './ProjectThreads';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), Channel: vi.fn(), fireAndForget: vi.fn() }));
@@ -24,10 +26,52 @@ vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), Channel: vi.fn(), fireAndForget:
 const chat = 'kanban-agent-web';
 const [shown, show] = createSignal(true);
 const [focused, focus] = createSignal(true);
-const [besideThreads, setBesideThreads] = createSignal(false);
+const [marksOnly, setMarksOnly] = createSignal(false);
 let dispose: () => void;
+const noMemory = {
+  current: () => null,
+  view: { error: undefined },
+  refetch: () => undefined,
+} as unknown as ProjectMemory;
+
 let host: HTMLDivElement;
-const recap = () => host.querySelector('.project-catch-up');
+
+/** Everything found to have changed, by where it stands, as the marks' tooltips have it. */
+function Changes() {
+  const { rows, updates } = createProjectCatchUp('web', focused);
+  const threads = () =>
+    rows().flatMap((read) => (read().ownChat || read().done ? [] : [read().task]));
+  return (
+    <Show when={updates().length}>
+      <div class="changes">
+        <For each={['Decisions', 'Failed', 'Ready for review', 'Landing', 'Working', 'Idle']}>
+          {(group) => {
+            const changed = () => updates().filter((row) => row.group === group);
+            return (
+              <Show when={changed().length}>
+                <h4>{group}</h4>
+                <Show when={group === 'Ready for review'}>
+                  <ReviewOrder reviews={changed().map((row) => row.task)} threads={threads()} />
+                </Show>
+                <For each={changed()}>
+                  {(row) => (
+                    <div>
+                      {row.ownChat ? 'Project chat' : row.task.name}
+                      {row.detail && ` · ${row.detail}`}
+                      {row.checks && <small> · {row.checks}</small>}
+                    </div>
+                  )}
+                </For>
+              </Show>
+            );
+          }}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
+const recap = () => host.querySelector('.changes');
 const text = () => recap()?.textContent ?? '';
 
 function task(id: string, extra: Partial<Task> = {}): Task {
@@ -115,7 +159,9 @@ beforeEach(() => {
   dispose = render(
     () => (
       <Show when={shown()}>
-        <ProjectCatchUp projectId="web" focused={focused()} besideThreads={besideThreads()} />
+        <Show when={marksOnly()} fallback={<Changes />}>
+          <ProjectCatchUp projectId="web" focused={focused()} />
+        </Show>
       </Show>
     ),
     host,
@@ -157,10 +203,13 @@ it('starts quietly, remembers live changes, and only recaps new results for this
   expect(recap()).toBeNull();
 });
 
-it('marks changed threads on their rows instead of a recap beside Threads', () => {
-  setBesideThreads(true);
+it('marks changed threads on their rows', () => {
+  setMarksOnly(true);
   const threads = document.createElement('div');
-  const close = render(() => <ProjectThreads project={store.projects[0]} />, threads);
+  const close = render(
+    () => <ProjectThreads project={store.projects[0]} memory={noMemory} />,
+    threads,
+  );
   const marked = () =>
     [...threads.querySelectorAll('.thread-item')].flatMap((li) =>
       li.querySelector('.thread-new') ? [li.querySelector('.thread-name')?.textContent] : [],
@@ -173,7 +222,6 @@ it('marks changed threads on their rows instead of a recap beside Threads', () =
     setStore('tasks', 'Cache', { needsReview: true, verificationRun: pass });
     setStore('tasks', 'Dates', 'needsReview', true);
     focus(true);
-    expect(recap()).toBeNull();
     expect(marked()).toEqual(['Dates', 'Cache']);
     const mark = threads.querySelector('.thread-item:nth-child(3) .thread-new');
     expect(mark?.getAttribute('title')).toBe(
@@ -197,11 +245,11 @@ it('marks changed threads on their rows instead of a recap beside Threads', () =
     expect(marked()).toEqual([]);
   } finally {
     close();
-    setBesideThreads(false);
+    setMarksOnly(false);
   }
 });
 
-it('separates questions, failures and review, opens a handed task and retires stale rows', () => {
+it('separates questions, failures and review, and retires stale rows', () => {
   focus(false);
   setStore('tasks', 'Docs', { needsReview: true, verificationRun: pass });
   setStore('tasks', 'Cache', {
@@ -223,9 +271,6 @@ it('separates questions, failures and review, opens a handed task and retires st
     /Ship today|private log|Edit timezone/,
   );
   expect(store.tasks[chat].promptDraft).toBe('My draft');
-  const link = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Docs');
-  link?.click();
-  expect(store.projects[0].projectChatThreadTaskId).toBe('Docs');
   clearProjectChatDecision(chat);
   setStore('agents', 'Dates', 'chatState', 'requests', []);
   setStore('tasks', 'Docs', 'handedToTaskId', undefined);
@@ -244,9 +289,7 @@ it('names the checks that ran, not the ones that did not', () => {
     verificationRun: pass,
   });
   show(true);
-  expect(recap()?.querySelector('.catch-up-row small')?.textContent).toBe(
-    ' · npm test passed (commit unknown)',
-  );
+  expect(recap()?.querySelector('small')?.textContent).toBe(' · npm test passed (commit unknown)');
 });
 
 it('reads Markdown in a reply as plain text, across its line breaks', () => {
@@ -488,10 +531,9 @@ it('waits for the first Git read after restart and ignores a routine refresh', (
   });
   expect(text()).toContain('Ready for review');
   expect(text()).toContain('New commits');
-  const link = host.querySelector('button');
-  link?.focus();
+  const row = host.querySelector('.changes div');
   setStore('taskGitStatus', 'Docs', 'refreshing', true);
-  expect(document.activeElement).toBe(link);
+  expect(host.querySelector('.changes div')).toBe(row);
   setStore('taskGitStatus', 'Docs', 'refreshing', false);
   show(false);
   show(true);
@@ -777,9 +819,12 @@ it('puts failed checks ahead of an earlier successful reply in the recap and Thr
   setStore('tasks', 'Dates', 'verificationRun', { ...pass, status: 'failed', exitCode: 1 });
   show(true);
   const threads = document.createElement('div');
-  const close = render(() => <ProjectThreads project={store.projects[0]} />, threads);
+  const close = render(
+    () => <ProjectThreads project={store.projects[0]} memory={noMemory} />,
+    threads,
+  );
   try {
-    const line = threads.querySelector('.threads-group[aria-label="Failed"] .thread-line');
+    const line = threads.querySelector('.threads-group[aria-label="Needs you"] .thread-line');
     expect(line?.textContent).toContain('npm test failed');
     expect(text()).toContain('npm test failed');
     expect(text()).not.toContain('All tests passed.');

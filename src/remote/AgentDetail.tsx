@@ -10,6 +10,7 @@ import { TaskImagesView } from './TaskImagesView';
 import { CloudHandoffDialog } from './CloudHandoffDialog';
 import { TaskActionsDialog, type FinishStep } from './TaskActionsDialog';
 import { clearPairedToken } from './auth';
+import { ProjectThreads } from './ProjectThreads';
 import { projectChatDraftKey, readLocal, writeLocal } from './storage';
 import { messageForTerminal, terminalBufferText } from './terminalText';
 import { TaskHeader } from './TaskHeader';
@@ -682,6 +683,9 @@ export function AgentDetail(props: AgentDetailProps) {
           )}
         </Show>
       </TaskHeader>
+      <Show when={props.projectChat ? agent()?.threads : undefined}>
+        {(threads) => <ProjectThreads threads={threads()} onOpenTask={props.onNextTask} />}
+      </Show>
       <div class="mobile-tabs">
         <Show
           when={!props.projectChat}

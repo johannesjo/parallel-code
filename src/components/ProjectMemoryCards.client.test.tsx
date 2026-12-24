@@ -6,9 +6,9 @@ import type { MemoryEntry } from '../../electron/shared/memory';
 import { setStore, store } from '../store/core';
 import { libraryView, openLibrary } from '../store/library-page';
 import { bumpMemoryRevision } from '../store/memory';
-import { resetProjectChatSendState } from '../store/project-chat-send';
 import type { Task } from '../store/types';
-import { ProjectChatTray } from './ProjectChatTray';
+import { createProjectMemory } from './MemoryPanel';
+import { ProjectThreadList } from './ProjectThreadList';
 
 const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
 vi.mock('../lib/ipc', () => ({ invoke: mockInvoke, Channel: vi.fn() }));
@@ -89,13 +89,21 @@ beforeEach(async () => {
       s.projects = [{ id: 'proj', name: 'Acme', path: '/repo', color: '#fff' }];
       s.notification = null;
       s.tasks = {
-        'kanban-agent-proj': { id: 'kanban-agent-proj', projectId: 'proj', agentIds: [] },
+        'kanban-agent-proj': {
+          id: 'kanban-agent-proj',
+          projectId: 'proj',
+          agentIds: [],
+          shellAgentIds: [],
+        },
       } as unknown as Record<string, Task>;
     }),
   );
   host = document.createElement('div');
   document.body.append(host);
-  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  dispose = render(() => {
+    const memory = createProjectMemory(() => store.projects[0]);
+    return <ProjectThreadList projectId="proj" memory={memory} watching />;
+  }, host);
   await settle();
   await vi.waitFor(() => expect(cards()).toHaveLength(2));
 });
@@ -104,7 +112,6 @@ afterEach(() => {
   dispose();
   host.remove();
   openLibrary(null);
-  resetProjectChatSendState();
 });
 
 it('shows each proposed memory in full, with its kind, its task and what it replaces', () => {
@@ -191,8 +198,8 @@ it('opens the Memory tab to change a proposal first', () => {
   expect(changes()).toEqual([]);
 });
 
-it('takes no room at the prompt box when nothing is proposed', async () => {
+it('shows no Proposed group when nothing is proposed', async () => {
   entries = [OLD];
   bumpMemoryRevision();
-  await vi.waitFor(() => expect(host.children).toHaveLength(0));
+  await vi.waitFor(() => expect(host.querySelector('.threads-group')).toBeNull());
 });

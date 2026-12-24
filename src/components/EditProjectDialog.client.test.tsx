@@ -70,7 +70,11 @@ it('saves project fields even when the peer-access update fails', async () => {
   expect(onClose).not.toHaveBeenCalled();
 });
 
-function renderDialog(extra: Partial<Project> = {}, focusChecks = false, onClose = vi.fn()) {
+function renderDialog(
+  extra: Partial<Project> = {},
+  openOn?: 'verification' | 'chat',
+  onClose = vi.fn(),
+) {
   const project: Project = {
     id: 'p',
     name: 'P',
@@ -81,7 +85,7 @@ function renderDialog(extra: Partial<Project> = {}, focusChecks = false, onClose
   const host = document.createElement('div');
   document.body.append(host);
   dispose = render(
-    () => <EditProjectDialog project={project} focusChecks={focusChecks} onClose={onClose} />,
+    () => <EditProjectDialog project={project} openOn={openOn} onClose={onClose} />,
     host,
   );
 }
@@ -117,7 +121,7 @@ it.each([
 
 it('is not closed by a click beside it while a change is unsaved', () => {
   const onClose = vi.fn();
-  renderDialog({ agentEnv: { MODE: 'test' } }, false, onClose);
+  renderDialog({ agentEnv: { MODE: 'test' } }, undefined, onClose);
   typeInto('input.input-field', 'Renamed');
   clickBesideDialog();
   expect(onClose).not.toHaveBeenCalled();
@@ -131,7 +135,7 @@ it('opens on General, or on Verification when asked to focus the checks', () => 
   expect(selectedTab()).toBe('General');
   dispose?.();
   document.body.replaceChildren();
-  renderDialog({}, true);
+  renderDialog({}, 'verification');
   expect(selectedTab()).toBe('Verification');
   const panel = document.getElementById(
     document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('aria-controls') ??

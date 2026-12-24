@@ -15,8 +15,9 @@ plan follows changes on disk within a couple of seconds.
   of this project only: opening a plan has the sidebar show only that project.
   **Show all** beside **Projects** there shows the others again. A card is a plan item; the
   tasks started from it are listed on the card.
-- The title bar's filter searches the cards. **Needs you N** shows only cards
-  whose task needs input or failed; it stays hidden while none do.
+- The title bar's filter searches the cards. **Waiting cards N**
+  shows only cards whose task needs input or failed; it stays hidden while none
+  do.
 - The ⋯ menu holds **Add from GitHub**, **Hide details**, **Open file**,
   **Reload** and **Keyboard shortcuts** (`?`).
 - A task opened from a card shows in the board's side panel. The planning
@@ -109,7 +110,8 @@ open chat is the first of the page's tabs instead, and the **Open tasks** tab
 says how many tasks need you.
 
 - The **Project chat** toggle in Plan's heading opens or closes it, and the
-  project remembers a close. A task or new-task draft shown beside the board
+  project remembers a close. While it is closed, how many things
+  [need you](#open-tasks) shows beside it. A task or new-task draft shown beside the board
   takes the chat's place while it is open; the chat comes back when it closes.
 - **Project chat** in a project's menu, or **Show or hide Project chat**
   (⌘/Ctrl+Shift+Y), opens Plan with the chat and focuses its prompt box; on the
@@ -131,20 +133,25 @@ says how many tasks need you.
 - **Set up this project**, in the same menu or in an empty chat that follows no
   tasks yet, has Project chat read the repository and propose what is missing:
   a goal, standing instructions, first tasks and schedules. Each proposal is a
-  card at the prompt box to accept, change or dismiss; an agent without the
+  card under **Proposed** in the [Open tasks](#open-tasks) list to accept, change or
+  dismiss; an agent without the
   app's tools puts its proposals in the reply. Its tasks always wait as cards,
   whatever you ticked, until the next message to Project chat.
-- **Project brief** in the same menu opens the project's goals, standing
-  instructions and open decisions. Edit them in **Memory**. **Models and
-  reasoning…** sets the chat and strategist models for the next session.
-- What the project's agents suggest to remember appears at the prompt box,
+- **Project chat settings…** in the same menu opens the **Project chat** tab of
+  the project's settings: what Project chat may do without asking you, whether
+  it keeps running and sends itself task reports, and its chat and strategist
+  models. Changes there apply at once; the models from its next session.
+- The project's goals, standing instructions and open decisions are on the
+  project page's **Context** tab. Edit them in **Memory**.
+- What the project's agents suggest to remember appears under **Proposed**,
   each with its full text and what it would replace. **Save** adds it to the
   project memory, **Edit** opens it in **Memory** to change first, and
   **Dismiss** drops it. Nothing reaches new tasks until you save it.
 - Project chat is asked to check existing work and reuse a matching task for
   follow-ups. Native chats link to open tasks from creation and follow-up
-  calls. When a question has suggested answers, click one to draft a reply.
-  You can edit it before sending. Existing drafts stay intact.
+  calls. When a question has suggested answers, a click on one
+  sends it at once. While the prompt box holds a draft of yours, the answers
+  wait until you send or clear it.
 - A task it starts from a card on the plan is linked to that card, as starting
   it with the card's play button would: its branch is recorded under the card
   and the card moves to In progress. It names the card by its exact title, and
@@ -155,65 +162,70 @@ says how many tasks need you.
 
 ### Open tasks
 
-The project page opens on **Open tasks**: every open task of the project,
-whoever started it, and those Project chat started in other projects, grouped by
-what they need. Sub-tasks stay with the task that coordinates them. You answer
-and merge here without opening one task after another.
+One list holds everything around the conversation: every open task of the project,
+whoever started it, those Project chat started in other projects, and what
+Project chat proposes. Sub-tasks stay with the task that coordinates them. You
+answer, start and merge there without opening one task after another. The
+conversation keeps only what Project chat asks you now and what is on its way to
+it. The project page opens on this list, also without Project chat.
 
-- **Decisions** shows each question with the text that leads up to it, and each
-  approval with the command or change to approve and the choices the agent gave.
-  A long message shows its end, and a long change its first lines with a button
-  for the rest. The row takes no answer when it can't show what you would
-  approve: part of an agent's dialog is not on its screen, or the question
-  follows code too long for the row. Open the task to answer then, as you do for
-  a question from a task's shell or an approval that the agent reports but the
-  app can't read. An agent other than Claude Code or Codex may not report its
-  approvals, so read the screen on its row before you type.
+- The line under Project chat's title counts the list, such as "2 need you · 1
+  to review · 3 working", or says **Nothing needs you**. On the project page the
+  list stands beside the chat, and a click on the line leads to it. On Plan, in
+  the Board's panel and while a task takes the project page's place, a click
+  unfolds the list over the conversation. Click again or press Escape in it to
+  fold it; in the prompt box, Escape still interrupts the agent.
+- **Needs you** holds what stands still without you: questions, approvals,
+  failures, a merge or cleanup that failed, a task that could not start or be
+  created, and Project chat's own question, whose row leads to the prompt box.
+  Finished work and proposals can wait, so they don't count here and raise no
+  notification.
+- A task that failed stays under **Working** as **Failed · Project chat is on
+  it** while its report is on the way to Project chat or in the turn it works
+  on. It moves to Needs you if Project chat asks you, doesn't run, or ends that
+  turn with the task still failed.
+- **Ready for review** has each finished task's own finish step (see
+  [Merging finished tasks](#merging-finished-tasks)). If work overlaps, a line
+  below suggests where to start and names a file. A predicted conflict differs
+  from an overlap with uncommitted edits, which Git can't check yet.
+- **Proposed** shows [tasks](#which-tasks-start-at-once-and-which-wait-for-you),
+  notes for the project memory and
+  [schedules](#schedules-project-chat-proposes) that wait for your OK.
+- **Working** also holds tasks whose [pull request moves on without
+  you](#following-pull-requests-to-the-merge). **Up next** is the
+  [line](#tasks-in-line), folded. **Idle** is the rest, including tasks Project
+  chat suggests to close. A group without anything in it doesn't show.
+
+On the rows:
+
+- With several requests, the first one is open and the others are one line each.
+  Click one to open it. When you are done with one, the next stays folded.
+- A question shows the text that leads up to it, and an approval the command or
+  change to approve and the choices the agent gave. A long message shows its
+  end, and a long change its first lines with a button for the rest. The row
+  takes no answer when it can't show what you would approve: part of an agent's
+  dialog is not on its screen, or the question follows code too long for the
+  row. Open the task to answer then, as you do for a question from a task's
+  shell or an approval that the agent reports but the app can't read. An agent
+  other than Claude Code or Codex may not report its approvals, so read the
+  screen on its row before you type.
 - What you type in the reply field goes to that task's agent, not to Project
   chat, and stays there if you look elsewhere before sending. Finished work that
   ends in a question can be merged from the same row.
-- For half a second after the list moved by itself, answers and merges ignore the
-  mouse, so a row that arrives just then never takes your click.
-- **Ready for review** has the task's own finish step: **Merge**, **Merge when
-  ready** while checks run, or **Open Finish** when something needs your
-  decision. A finished task that left only uncommitted changes has it too, under
-  **Idle**. A merge that stops says why on the row, and **Cancel** stops one that
-  runs on your computer. Only you merge.
-- Working and idle tasks take one line. Checks show only when they failed.
+- Rows keep their place while you point at the list or use it with the keyboard.
+  For half a second after they moved by themselves, answers, merges and
+  proposals ignore the mouse, so a row that arrives just then never takes your
+  click. The numbers are always current.
+- The square at the end of a row stops the task's agent and keeps its worktree.
 - **New** marks what changed while you were away from Project chat; point at it
   to read what. It stays until you open the task or the task moves on while you
-  are here.
-- Click a task's name to open it. With Project chat open, it takes the page's
-  place beside the chat: **← Open tasks** above it leads back, and **Next
-  question** opens the next task that waits for an answer. Without the chat, it
-  opens in the workspace, as it does from the sidebar.
-
-### While you were away
-
-On Plan, where no list of open tasks stands beside the chat, **While you were away**
-appears above the conversation when you return to Project chat and something
-changed. The project page marks the same changes **New** on their rows. The
-first visit sets a starting point for that project. Leaving the chat or
-switching away from the app pauses it, even if Project chat keeps running. The
-app remembers your visit across restarts.
-
-- **Decisions** shows questions and approvals, including choices Project chat
-  flags. **Failed** separates agent and check failures from **Ready for review**.
-  **Landing** holds tasks whose [pull request moves on without
-  you](#following-pull-requests-to-the-merge). Select a task name to open it.
-  Collapse the recap to give the chat more room.
-- The recap covers open tasks Project chat started or you handed to it. It
-  shows the latest recorded checks, flags outdated results and
-  labels what an agent reported. Ready for review doesn't guarantee a pass.
-  Merged pull requests appear as merged. Tasks with all their changes merged
-  drop out of review suggestions. Open tasks shows the current list even after
-  you have seen the recap.
-- If work overlaps, the recap suggests where to start and names a file.
-  A predicted conflict differs from an overlap with uncommitted edits, which
-  Git can't check yet. The suggestion never starts a review, replies or merges.
-
-The recap is separate from task reports. Reading or collapsing it leaves
-your draft, the outbox and the project brief alone.
+  are here. The first visit sets a starting point for that project, and the app
+  remembers your visit across restarts.
+- Click a task's name to open it. With Project chat open, it opens beside the
+  chat; on the project page it takes the page's place there: **← Open tasks**
+  above it leads back, and **Next question** opens the next task that waits for
+  an answer. Without the chat, it opens in the workspace, as it does from the
+  sidebar.
 
 ### Project chat on the Board
 
@@ -232,10 +244,9 @@ Board only when it needs you:
 - A **Proposed** lane, first after Ideas, shows the tasks waiting for your OK
   (see below) from every project the filter shows, under the project's name,
   with the same **Start task**, **Edit first** and **Dismiss** buttons; the
-  chat open in the panel shows its own above its prompt box instead. The
+  chat open in the panel has its own in its [Open tasks](#open-tasks) list instead. The
   lane is hidden while none wait, ignores the text filter, and the arrow keys
-  skip it as they skip Ideas. While the Board shows a project's proposals, no
-  notification announces them.
+  skip it as they skip Ideas.
 - A chat stopped at a question or permission prompt, or with an error, adds a
   **Project chat** card to Needs you; **Answer** opens it in the panel. The
   text filter keeps it when it matches "Project chat" or the project's name. A
@@ -247,6 +258,8 @@ Board only when it needs you:
   preview. It clears when you send Project chat a message or it starts a new
   turn, and it ends when its agent exits or restarts. Only Project chat has the
   tool. The flag is not saved: an app restart drops it.
+- The sidebar's **Needs you** list shows the same question from any view; a
+  click opens the chat.
 - While you are in another app, a desktop notification tells you that Project
   chat stopped at a prompt or flagged a question. Clicking it opens the chat.
 
@@ -280,11 +293,11 @@ message, typed here or on a paired phone, runs in the background, in a worktree
 from the main branch, and Project chat follows it. Ask for ideas or proposals to
 see the tasks first.
 
-**Confirm tasks you didn't ask for**, in the chat's **⋯** menu, is ticked by
+**Start tasks you didn't ask for**, in Project chat's settings, is off by
 default: a task Project chat creates after a task report or a scheduled prompt
-waits as a card above its prompt box instead, and Project chat is told that it
-waits for you. Untick it to let those start on their own too. A task in another
-project waits even if you asked for it; with the setting unticked, a dialog asks
+waits as a card under **Proposed** in its [Open tasks](#open-tasks) list instead, and
+Project chat is told that it waits for you. Tick it to let those start on their own too. A task in another
+project waits even if you asked for it; with the setting ticked, a dialog asks
 you instead.
 
 Each card shows the task's name, the opening of its prompt and, on request, the
@@ -295,7 +308,8 @@ whole prompt:
 - **Edit first** opens the New task form with it, to change the prompt, agent,
   model or branch; Project chat still follows the task you create from it.
 - **Dismiss** drops it. **Start all**, shown once several wait, starts them one
-  after another.
+  after another. It leaves out a task for another project, which you start on
+  its own card.
 
 A proposal for a card on the plan names that card, and the task started from
 it is linked to the card. If the card has gone from the plan by then, the task
@@ -303,7 +317,7 @@ still starts, unlinked, and a notice says so.
 
 Project chat hears which ones you started or dismissed, and its task list shows
 the cards still waiting. A task that already waits never gets a second card, even
-after you turn the tick off. At most eight cards wait at a time.
+after you tick the setting. At most eight cards wait at a time.
 
 ### Tasks in line
 
@@ -312,12 +326,13 @@ Project chat keeps at most 12 tasks open; Settings → Orchestration changes the
 and starts by itself, in order, as open tasks close, also after a restart. So
 you can go on asking: up to 50 tasks wait.
 
-**Tasks in line (N)**, above the prompt box, opens the list:
+**Up next**, in the [Open tasks](#open-tasks) list, opens the line:
 
 - **Start now** starts a task at once, past the limit, and **Dismiss** takes it
   out of the line. Project chat hears of a dismissed one.
-- A task that could not start stays in the list with the reason while the others
-  go on, and a notice tells you. **Try again** puts it back in line.
+- A task that could not start moves to **Needs you** with the reason while the
+  others go on, and a notice tells you. **Try again** puts it back
+  in line.
 - Project chat sees the line in its task list, so it doesn't create those tasks
   a second time. To change one, tell Project chat.
 - The line stands still, and says so, while **Allow agents to orchestrate tasks**
@@ -351,7 +366,7 @@ among them, in the order you sent them.
 ### Asking for a model
 
 A task Project chat starts runs with the model its agent is set up with, not
-with the one **Models and reasoning…** sets for the chat itself. To use another,
+with the one Project chat's settings give the chat itself. To use another,
 say so in the chat, as in "do this one with a smaller model", or name the model
 and reasoning level:
 
@@ -368,15 +383,11 @@ CLI lists.
 
 ### Merging finished tasks
 
-On the project page you merge from the [Open tasks](#open-tasks) list. On Plan and the
-Board, **Finished tasks** above the prompt box lists each task Project chat follows
-as soon as it finishes a turn, the newest first, so you can merge without opening
-one task after another. The list doesn't wait for Project chat, and it survives a
-restart.
+A task shows under **Ready for review** in the
+[Open tasks](#open-tasks) list as soon as it finishes a turn with something for you, so
+you can merge without opening one task after another. The list doesn't wait for
+Project chat, and it survives a restart.
 
-- A row names the task and says where it stands and what it came to: the line its
-  agent published in its **TL;DR** or **Bottom line** card, else the start of its
-  last reply. Click the name to open the task.
 - Agents ask to finish once their work is committed and checked. The row then has
   the button of the task's Finish card: **Merge**, **Merge when ready** while
   checks run, or **Open Finish** when something needs your decision. With a pull
@@ -388,16 +399,11 @@ restart.
   anyway** next to **Open Finish**: verify failed or has not run on the commit, or CI
   failed in checks GitHub doesn't require (**Merge PR anyway**). The rows here don't
   have it.
-- A task leaves the list when you merge or close it, send it a new prompt or
-  snooze it. **Hide** takes it off until it finishes another turn; the task stays
-  open.
+- A finished task that left only uncommitted changes has the button too, under
+  **Idle**.
 - A task whose pull request [moves on without
   you](#following-pull-requests-to-the-merge), or that waits for its own subtasks,
-  is listed once that is over, or once it asks to finish. One that only ended in a
-  question isn't: Project chat puts the question to you.
-- The rows stand still while the pointer is over them, so a task that finishes
-  just then never puts another **Merge** under your click. The number in the
-  heading is always current.
+  offers no merge until that is over or it asks to finish.
 
 ### Merged tasks close by themselves
 
@@ -444,9 +450,9 @@ then is left out.
   says when it goes, and offers to send, edit or drop it. Click an underlined
   report to open its task without sending or discarding the batch.
   Reports stay readable after a task closes or you take it back.
-- **Send task reports automatically**, in the chat's **⋯** menu, is ticked by
+- **Send task reports automatically**, in Project chat's settings, is ticked by
   default: batches go to Project chat on their own. Routine reports, such as a
-  finished turn without a question, wait in the tray until a report that needs a
+  finished turn without a question, wait behind that line until a report that needs a
   decision goes (a question, finished work, an error, an exit, a Finish request
   or a hand-over), or for 10 minutes, after which those about tasks working
   again are dropped.
@@ -470,18 +476,18 @@ then is left out.
   you send a message, here or from your phone. Terminals wait for output first.
   What [you sent and still waits](#sending-while-project-chat-works) goes first.
   Until ready, what the app sends waits in an outbox behind the same quiet line,
-  with **Discard**, and goes out oldest first, one per turn. When it needs you to
-  go on, such as an answer or a restart, a box says so instead. Task reports and a
+  with **Discard**, and goes out oldest first, one per turn. The line says so
+  when it waits for your answer or for messages you paused. When Project chat has
+  to run again first, a box says so instead. Task reports and a
   project setup also wait while Project chat has flagged a decision, until your
   own message goes out.
-  Plan's heading shows how many things wait beside the **Project chat** toggle.
 
-After you untick one of these settings, the tray offers it back where it would
+After you untick one of these settings, the chat offers it back where it would
 have helped: **Always send automatically** beside a waiting batch's **Send**,
 **Keep Project chat running** beside what waits while Project chat is not
-running, and **Approve tasks you didn't ask for?** once Project chat has started
-a task on its own. Taking an offer ticks the setting again (and sends the
-waiting batch); its **×** hides that offer for the project.
+running. Taking an offer ticks the setting again (and sends the waiting batch);
+its **×** hides that offer for the project. Once Project chat has started a task
+on its own, a line says so, and **Change this…** opens the settings.
 
 Task names, report summaries and quoted questions are written by the tasks'
 own agents. The app quotes them, strips control characters and marks the batch
@@ -497,7 +503,7 @@ task has moved past. The app reads the reply from chat mode or from the agent's
 lifecycle hooks, as Claude Code reports it; a terminal agent without them is
 reported without its question.
 
-**Answer routine questions from tasks**, in the chat's **⋯** menu, is off by
+**Answer routine questions from tasks**, in Project chat's settings, is off by
 default: Project chat puts the question to you and does not answer it itself.
 With it ticked, Project chat may answer it with a message to the task, when the
 task's assignment, its card on the plan or the project memory settles the
@@ -523,8 +529,8 @@ when the session may write to its folder and uses OpenAI's own service: a second
 model reads each request and allows or refuses it. Your Codex settings can say
 otherwise in both cases.
 
-**Let Codex work unattended**, in the chat's **⋯** menu while Project chat runs
-on Codex, is off by default. Ticked, the review answers instead of you from
+**Let Codex work unattended**, in Project chat's settings while it runs on Codex,
+is off by default. Ticked, the review answers instead of you from
 version 0.124 on. The sandbox itself stays as it is.
 
 - It covers Project chat from your next message, or in its terminal view from
@@ -551,8 +557,8 @@ version 0.124 on. The sandbox itself stays as it is.
 When a task Project chat created opens a pull request, **Babysit** (the eye
 button beside a pull request) turns on by itself. Until the merge it sends the
 task's agent what the pull request needs: failing checks, merge conflicts and
-review feedback. Untick **Babysit its pull requests**, in the chat's **⋯**
-menu, to turn this off for the project. **Babysit new pull requests
+review feedback. Untick **Babysit its pull requests**, in Project
+chat's settings, to turn this off for the project. **Babysit new pull requests
 automatically** (Settings → Tasks, off by default) does the same for all other
 tasks and doesn't change this choice.
 
@@ -585,7 +591,7 @@ tasks and doesn't change this choice.
   that the task can be merged, and Project chat gets a routine report. Both come
   again only after a new commit or after new trusted feedback was settled. A
   thread is open until someone resolves it on GitHub, even if the agent has
-  dealt with it; the **Open tasks** tab says "Review comments open" until then.
+  dealt with it; the **Open tasks** list says "Review comments open" until then.
   A pull request with more than 100 review threads never gets this notice.
   Without Babysit, without checks, or while GitHub doesn't give the reviews, you
   get it only if the task asked to be finished. The desktop notification "Checks
@@ -603,24 +609,22 @@ tasks and doesn't change this choice.
   card always merges at once. If you turn Babysit off, or never had it on, the
   reviews hold nothing up.
 
-On the project page's **Open tasks** tab, **Landing** holds the tasks whose pull
-request moves on without you: its checks are running, Babysit is at work, or it
-waits for a review. While Babysit is on, a task whose agent works is here too,
-not under **Working**. What waits on you stays where you look for it. A task that
-can be merged is under **Ready for review**, and so is one whose agent has dealt
-with a review, since the app doesn't ask the reviewer to look again. Under
-**Failed** are the tasks that Babysit gave up on, and paused ones with failing
-checks. A prompt you left unsent also keeps Babysit from sending; the task stays
-under **Landing** then, and its line says so. Once Babysit has stopped because of
-reviews, it no longer reads them, so resolving the threads doesn't move the task
-out of **Failed**. Turning Babysit on again does, and so does a new commit or an
-approval the repository requires.
+In the [Open tasks](#open-tasks) list, a task whose pull request moves on without you
+stays under **Working**: its checks are running, Babysit is at work, or it waits
+for a review. A task that can be merged is under **Ready for review**, and so is
+one whose agent has dealt with a review, since the app doesn't ask the reviewer
+to look again. Under **Needs you** are the tasks that Babysit gave up on, and
+paused ones with failing checks. A prompt you left unsent also keeps Babysit from
+sending; the task stays under **Working** then, and its line says so. Once
+Babysit has stopped because of reviews, it no longer reads them, so resolving the
+threads doesn't move the task out of **Needs you**. Turning Babysit on again
+does, and so does a new commit or an approval the repository requires.
 
 Babysit posts nothing on GitHub, resolves no threads and never merges.
 
 ### Keeping Project chat running
 
-**Keep Project chat running**, in the chat's **⋯** menu, is ticked by default.
+**Keep Project chat running**, in Project chat's settings, is ticked by default.
 It applies once Project chat has been opened in the project, so the app does
 not start a session for every project at launch. From then on, the project's
 Project chat starts with the app and stays mounted off screen while Plan does
@@ -669,13 +673,14 @@ within the last day, with messages waiting, or asking you something) and shows
 its conversation, or its terminal where it runs in the terminal view. Messages
 from the phone [wait and go out](#sending-while-project-chat-works) with those
 you type on the desktop, which lists them as "From your phone". The phone says
-how many wait and why. See [phone.md](phone.md#project-chat).
+how many wait and why, and unfolds the [Open tasks](#open-tasks) list to read. See
+[phone.md](phone.md#project-chat).
 
 ### Schedules Project chat proposes
 
 Ask Project chat for recurring work, such as "look at new issues every weekday
-at 8:30 and tell me what needs me". It proposes a schedule, and a card at its
-prompt box names it, its time and whether each run starts a task or sends a
+at 8:30 and tell me what needs me". It proposes a schedule, and a card
+under **Proposed** in its [Open tasks](#open-tasks) list names it, its time and whether each run starts a task or sends a
 prompt to Project chat:
 
 - **Turn on…** shows what each run does, with its full prompt, before you

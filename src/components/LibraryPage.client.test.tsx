@@ -5,7 +5,7 @@ import { IPC } from '../../electron/ipc/channels';
 import type { LibraryIndexEntry, LibraryItem } from '../../electron/shared/library';
 import { setStore, store } from '../store/core';
 import { bumpLibraryRevision, setLibraryView } from '../store/library-page';
-import { openProjectChat, projectChatOnScreen } from '../store/project-chat';
+import { openProjectChat } from '../store/project-chat';
 import { resetProjectPageChat } from '../store/project-page-chat';
 import { LibraryPage } from './LibraryPage';
 
@@ -169,7 +169,6 @@ it('makes Project chat a tab of the page in a narrow window, keeping the same pa
   // The page's own view stays in front until the user picks the chat.
   expect(selected()).toBe('History');
   expect(chatShown()).toBe(false);
-  expect(projectChatOnScreen('proj')).toBe(false);
   // After the page, so the page's header stays at the top of the window.
   const page = host.querySelector('.library-page');
   expect(page && chatPane()?.compareDocumentPosition(page)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
@@ -177,7 +176,6 @@ it('makes Project chat a tab of the page in a narrow window, keeping the same pa
   tabs()[0]?.click();
   expect(selected()).toBe('Project chat');
   expect(chatShown()).toBe(true);
-  expect(projectChatOnScreen('proj')).toBe(true);
   // A link to another view leaves the chat.
   setLibraryView('threads');
   expect(selected()).toBe('Open tasks');

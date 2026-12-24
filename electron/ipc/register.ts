@@ -109,7 +109,7 @@ import {
   type MobileTaskRequest,
   type RemoteProject,
 } from '../remote/server.js';
-import { sanitizeRemotePr } from '../remote/task-context.js';
+import { sanitizeRemotePr, sanitizeRemoteThreads } from '../remote/task-context.js';
 import type {
   RemoteAgentChoice,
   RemoteAttentionState,
@@ -2459,6 +2459,7 @@ If you allow it, this agent session can start more tasks in that project until t
             pr?: unknown;
             waiting?: unknown;
             waitReason?: unknown;
+            threads?: unknown;
           }
         >;
       },
@@ -2500,6 +2501,7 @@ If you allow it, this agent session can start more tasks in that project until t
                 ...(typeof context.waitReason === 'string' &&
                   context.waitReason && { waitReason: context.waitReason.slice(0, 200) }),
               }),
+            threads: sanitizeRemoteThreads(context.threads),
           });
         }
       }

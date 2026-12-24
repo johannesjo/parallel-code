@@ -14,7 +14,7 @@ import {
 } from './schedules';
 import type { Project, Task } from './types';
 
-const mocks = vi.hoisted(() => ({ createTask: vi.fn(), notify: vi.fn(), onScreen: vi.fn() }));
+const mocks = vi.hoisted(() => ({ createTask: vi.fn(), notify: vi.fn() }));
 vi.mock('./notification', () => ({
   showNotification: mocks.notify,
   NOTIFICATION_ERROR_MS: 10_000,
@@ -25,10 +25,6 @@ vi.mock('./persistence', () => ({ saveState: vi.fn() }));
 vi.mock('./agents', () => ({ agentsLoaded: () => true }));
 vi.mock('./task-git-defaults', () => ({
   newTaskGitDefaults: async () => ({ gitIsolation: 'worktree', baseBranch: 'main' }),
-}));
-vi.mock('./project-chat', async (original) => ({
-  ...(await original<typeof import('./project-chat')>()),
-  projectChatOnScreen: mocks.onScreen,
 }));
 
 const CHAT = 'kanban-agent-proj';
@@ -44,7 +40,6 @@ const propose = (fields: object = {}, taskId = CHAT) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.onScreen.mockReturnValue(true);
   const task = (id: string, agentIds: string[]) =>
     ({ id, name: id, projectId: 'proj', agentIds, shellAgentIds: [] }) as unknown as Task;
   setStore(
@@ -152,17 +147,6 @@ describe('proposeSchedule', () => {
     expect(() => propose()).toThrow('5 proposed schedules already wait for the user.');
     removeSchedule('proj', scheduleProposals('proj')[0].id);
     expect(propose().status).toBe('awaiting_approval');
-  });
-
-  it('tells the user only while Project chat is out of view', () => {
-    propose();
-    expect(mocks.notify).not.toHaveBeenCalled();
-    mocks.onScreen.mockReturnValue(false);
-    propose({ name: 'Weekly review' });
-    expect(mocks.notify).toHaveBeenCalledWith(
-      'Project chat proposes the schedule “Weekly review”',
-      expect.anything(),
-    );
   });
 });
 

@@ -46,6 +46,13 @@ const agent: Required<RemoteAgent> = {
   projectChat: 'project-1',
   waiting: 2,
   waitReason: 'Project chat is working.',
+  threads: {
+    needYou: 1,
+    others: '1 working',
+    groups: [
+      { name: 'Needs you', threads: [{ taskId: 'task-2', name: 'Docs', line: 'Ship it?' }] },
+    ],
+  },
 };
 
 const model: Required<ChatModel> = {

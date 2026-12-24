@@ -30,15 +30,8 @@ import type { Project, Task } from './types';
 type Visit = NonNullable<Project['projectChatVisit']>;
 type Marker = Visit[number];
 
-export const threadGroups = [
-  'Decisions',
-  'Failed',
-  'Ready for review',
-  'Landing',
-  'Working',
-  'Idle',
-] as const;
-type Group = (typeof threadGroups)[number];
+/** Where the task stands; `thread-sections.ts` says in which group of the list that puts it. */
+type Group = 'Decisions' | 'Failed' | 'Ready for review' | 'Landing' | 'Working' | 'Idle';
 
 const fingerprint = (values: unknown) => diffFingerprint(JSON.stringify(values));
 
@@ -188,7 +181,7 @@ function takesReply(task: Task, agentId: string): boolean {
   return store.agents[agentId]?.status === 'running' || isAgentChat(task, agentId);
 }
 
-function threadUpdate(task: Task, ownChat: boolean) {
+export function threadUpdate(task: Task, ownChat: boolean) {
   const state = cardTaskState(task);
   const flag = ownChat && projectChatDecision(task.id);
   const ask = getTaskOpenQuestion(task.id);
@@ -464,10 +457,5 @@ export function createProjectCatchUp(projectId: string, focused: Accessor<boolea
       });
     }),
   );
-  const reviewThreads = () =>
-    rows().flatMap((read) => {
-      const row = read();
-      return row.ownChat || row.done ? [] : [row.task];
-    });
-  return { reviewThreads, rows, updates };
+  return { rows, updates };
 }

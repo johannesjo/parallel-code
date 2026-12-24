@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { reconcile } from 'solid-js/store';
 import { bringTaskToFront, sendTaskToBack } from './background-tasks';
-import { setStore } from './core';
+import { setStore, store } from './core';
 import { setFinishRuntime } from './finish-request-state';
-import { finishedTasks } from './finished-tasks';
+import { hasFinished } from './finished-tasks';
 import {
   forgetTaskPrsDetected,
   markTaskPrsDetected,
@@ -54,7 +54,11 @@ function show(...tasks: Task[]): void {
   );
 }
 
-const listed = () => finishedTasks('p1').map((task) => task.id);
+const listed = () =>
+  store.taskOrder.filter((id) => {
+    const task = store.tasks[id];
+    return task && hasFinished(task);
+  });
 
 const git = (committed: boolean, uncommitted = false) =>
   setStore('taskGitStatus', 't', {
@@ -87,23 +91,6 @@ afterEach(() => {
   setStore('taskGitStatus', reconcile({}));
   setStore('agents', reconcile({}));
   show();
-});
-
-it('lists the tasks Project chat follows that finished, the newest first', () => {
-  show(
-    followed('older'),
-    followed('newer', { finishedTurn: { at: AT + 1 } }),
-    followed('handed', {
-      createdByTaskId: undefined,
-      handedToTaskId: CHAT,
-      finishedTurn: { at: AT + 2 },
-    }),
-    followed('mine', { createdByTaskId: undefined }),
-    followed('unfinished', { finishedTurn: undefined }),
-    followed('archived', { collapsed: true }),
-  );
-  expect(listed()).toEqual(['handed', 'newer', 'older']);
-  expect(finishedTasks('p2')).toEqual([]);
 });
 
 it.each<[string, Partial<Task>]>([

@@ -196,6 +196,91 @@ select:focus-visible {
   font-size: 13px;
   line-height: 1.5;
 }
+/* Project chat's Open tasks: one line of a fixed height, and the list over the conversation, so
+   neither the count nor the list moves it. */
+.mobile-threads {
+  position: relative;
+  z-index: 5;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+}
+.mobile-thread-count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+  border: 0;
+  background: none;
+  color: var(--fg-muted);
+  font-size: 13px;
+  text-align: left;
+}
+.mobile-thread-count > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-thread-count strong {
+  color: var(--warning);
+}
+.mobile-thread-list {
+  position: absolute;
+  inset: 100% 0 auto;
+  max-height: 60dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px 16px 16px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 12px 24px rgb(0 0 0 / 0.35);
+}
+.mobile-thread-list section + section {
+  margin-top: 16px;
+}
+.mobile-thread-list h2 {
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.mobile-thread-list p {
+  color: var(--fg-subtle);
+  font-size: 12px;
+}
+.mobile-thread-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.mobile-thread {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  align-content: center;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font-size: 14px;
+  text-align: left;
+}
+.mobile-thread > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-thread > strong {
+  font-weight: 500;
+}
+.mobile-thread > span {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
 .mobile-scroll {
   flex: 1;
   min-height: 0;
@@ -436,6 +521,7 @@ textarea.mobile-input {
   line-height: 1;
   color: var(--fg-subtle);
 }
+.mobile-thread-count[aria-expanded='true'] .mobile-lane-chevron,
 .mobile-lane-toggle[aria-expanded='true'] .mobile-lane-chevron {
   transform: rotate(90deg);
 }

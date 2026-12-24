@@ -59,20 +59,18 @@ function BoardChatSheet(props: { project: Project }) {
       <ProjectChatPane
         project={props.project}
         agentPane={pane}
-        hint={
-          <>
-            {props.project.name}: plans with you, starts and follows its tasks.{' '}
-            <button
-              type="button"
-              class="board-chat-plan"
-              onClick={() => {
-                closeBoardChat();
-                openKanban(projectId);
-              }}
-            >
-              Open Plan
-            </button>
-          </>
+        title={`Project chat · ${props.project.name}`}
+        beside={
+          <button
+            type="button"
+            class="board-chat-plan"
+            onClick={() => {
+              closeBoardChat();
+              openKanban(projectId);
+            }}
+          >
+            Open Plan
+          </button>
         }
       />
     </div>
@@ -81,7 +79,7 @@ function BoardChatSheet(props: { project: Project }) {
 
 /**
  * Projects with proposals waiting, among those the project filter shows; the
- * panel's chat shows its own above its prompt box.
+ * panel's chat has its own in its Open tasks list.
  */
 function proposingProjects(): string[] {
   const filter = taskProjectFilter();
@@ -97,7 +95,7 @@ function proposingProjects(): string[] {
 
 /**
  * Tasks Project chat proposed for the user to start, from every project the
- * filter shows; shown only while one waits. The cards are the chat tray's own,
+ * filter shows; shown only while one waits. The cards are the Open tasks list's own,
  * so Start, Edit first and Dismiss behave as on Plan.
  */
 export function ProposedLane() {

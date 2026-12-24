@@ -28,12 +28,10 @@ import { projectChatSettingOn } from '../lib/project-chat';
 import { promptHistoryOf } from '../lib/prompt-history';
 import { PROJECT_CHAT_OUTBOX_LIMITS } from '../lib/project-chat-outbox';
 import { PROJECT_SETUP_HEAD } from '../lib/project-setup';
-import { boardShowsProposals } from './board-chat';
 import { setStore, store } from './core';
 import { linkTaskToIssueReference } from './github-issue-link';
 import { hasKanbanCard, linkNewTaskToKanbanCard } from './kanban';
-import { showNotification } from './notification';
-import { openProjectChatAction, projectChatOnScreen, projectChatSettings } from './project-chat';
+import { projectChatSettings } from './project-chat';
 import { isPlannableProject } from './projects';
 import { reportToProjectChat } from './project-chat-reports';
 import { newTaskAgentDef } from './project-chat-models';
@@ -284,7 +282,7 @@ async function addWaiting(
 ): Promise<TaskProposalResult> {
   const input = parseTaskProposalInput({ ...request, prompt: newTaskPrompt(request) });
   // Checked now, as starting it will, so the agent hears at once that it cannot start there.
-  const { id: projectId, name: projectName } = projectForTask(creator, request.projectId);
+  const { id: projectId } = projectForTask(creator, request.projectId);
   const elsewhere = projectId !== creator.projectId ? projectId : undefined;
   // Taken before anything is awaited, so tasks asked for at once keep their order.
   const queuedAt = waitsFor === 'queued' ? takeTurn(creator.id) : undefined;
@@ -306,22 +304,7 @@ async function addWaiting(
     ...(modelChoice && { modelChoice }),
   };
   setStore('tasks', creator.id, 'taskSuggestions', (list) => [...(list ?? []), task]);
-  if (waitsFor === 'awaiting_approval')
-    announceProposal(
-      creator,
-      elsewhere ? `“${input.title}” in project “${projectName}”` : `“${input.title}”`,
-    );
   return resultOf(creator, task);
-}
-
-/** Off screen, a card would wait unseen; the Board shows it in its Proposed lane. */
-function announceProposal(creator: Task, what: string): void {
-  const { id, projectId } = creator;
-  if (projectChatOnScreen(projectId) || boardShowsProposals(projectId)) return;
-  const count = taskProposals(id).length;
-  showNotification(`Project chat proposes ${count === 1 ? what : `${count} tasks`}`, {
-    action: openProjectChatAction(projectId),
-  });
 }
 
 /** Answers the main process for Project chat: leaves a proposal, or lists what has not started. */
@@ -616,16 +599,21 @@ export async function startTaskProposal(
 }
 
 /**
- * Starts every waiting proposal the user is not already acting on, one after
+ * Whether Start all takes the proposal: one for another project takes its own click, and one
+ * the user acts on already is theirs.
+ */
+export const startsWithTheOthers = (proposal: TaskSuggestion): boolean =>
+  proposal.projectId === undefined && !isTaskSuggestionInHand(proposal.id);
+
+/**
+ * Starts every waiting proposal for this project the user is not already acting on, one after
  * another, since each builds a worktree. All of them show as starting at once.
  */
 export async function startAllTaskProposals(
   creatorTaskId: string,
 ): Promise<{ started: string[]; failed: { title: string; error: string }[] }> {
   const creator = ownTask(creatorTaskId);
-  const proposals = creator
-    ? taskProposals(creatorTaskId).filter((p) => !isTaskSuggestionInHand(p.id))
-    : [];
+  const proposals = creator ? taskProposals(creatorTaskId).filter(startsWithTheOthers) : [];
   const releases = new Map(proposals.map((p) => [p.id, holdTaskSuggestion(p.id)]));
   const started: string[] = [];
   const failed: { title: string; error: string }[] = [];

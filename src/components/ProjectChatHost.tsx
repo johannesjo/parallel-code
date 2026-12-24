@@ -21,11 +21,13 @@ import type { Project } from '../store/types';
 import { CrashBoundary } from './CrashBoundary';
 import { AgentPaneFallback, GitHubAgentPane, type AgentPaneState } from './GitHubAgentPane';
 import { HiddenAgentPane } from './HiddenAgentPane';
+import { createProjectMemory } from './MemoryPanel';
 import { ProjectChatHandoverStatus, ProjectChatMenu } from './ProjectChatMenu';
 import { writingHandover } from '../store/project-chat-fresh-handover';
 import { ProjectChatTray } from './ProjectChatTray';
 import { ProjectCatchUp } from './ProjectCatchUp';
-import { SubTaskStrip } from './SubTaskStrip';
+import { ThreadCount } from './ThreadCount';
+import { ThreadSheet } from './ThreadSheet';
 
 /**
  * In the app root: the one owner of every Project chat terminal. Each renders
@@ -49,27 +51,15 @@ function HostedProjectChat(props: { projectId: string; focused: boolean }) {
   const [placed, setPlaced] = createSignal<HTMLElement>();
   // Built once and moved, not a portal: Solid delivers a portal's events to
   // its owner, so Plan's own handlers, such as Escape, would miss them.
-  // The project page lists the chat's tasks in its Open tasks beside it.
-  const besideThreads = (place: HTMLElement | undefined) => !!place?.closest('.project-page-split');
   const body = (
     <div class="project-chat-body">
       <CrashBoundary name="Project chat">
         <Show when={placed() && placed() !== holder}>
-          <ProjectCatchUp
-            projectId={projectId}
-            focused={props.focused}
-            besideThreads={besideThreads(placed())}
-          />
+          <ProjectCatchUp projectId={projectId} focused={props.focused} />
         </Show>
         {/* Keyed: a new place remounts the terminal, which re-attaches to the session. */}
         <Show when={placed()} keyed>
-          {(place) => (
-            <ProjectChatBody
-              projectId={projectId}
-              onScreen={place !== holder}
-              besideThreads={besideThreads(place)}
-            />
-          )}
+          {(place) => <ProjectChatBody projectId={projectId} onScreen={place !== holder} />}
         </Show>
       </CrashBoundary>
     </div>
@@ -86,48 +76,53 @@ function HostedProjectChat(props: { projectId: string; focused: boolean }) {
   return <div ref={holder} class="project-chat-holder" />;
 }
 
-function ProjectChatBody(props: { projectId: string; onScreen: boolean; besideThreads: boolean }) {
+function ProjectChatBody(props: { projectId: string; onScreen: boolean }) {
   const taskId = kanbanAgentTaskId(untrack(() => props.projectId));
   return (
-    <>
-      {/* The tasks it started, as a task's own strip lists its subtasks. */}
-      <Show when={!props.besideThreads}>
-        <SubTaskStrip coordinatorTaskId={taskId} label="Tasks" />
-      </Show>
-      <HiddenAgentPane
-        task={store.tasks[taskId]}
-        visible={props.onScreen}
-        fallback={<AgentPaneFallback />}
-        onSelectAgent={(agentId) => setStore('tasks', taskId, 'selectedAgentId', agentId)}
-        beforePrompt={
-          <ProjectChatTray projectId={props.projectId} besideThreads={props.besideThreads} />
-        }
-      />
-    </>
+    <HiddenAgentPane
+      task={store.tasks[taskId]}
+      visible={props.onScreen}
+      fallback={<AgentPaneFallback />}
+      onSelectAgent={(agentId) => setStore('tasks', taskId, 'selectedAgentId', agentId)}
+      beforePrompt={<ProjectChatTray projectId={props.projectId} />}
+    />
   );
 }
 
-/** Project chat's pane, beside Plan's board and on the project page. */
+/** Project chat's pane, beside Plan's board, on the project page and in the Board's panel. */
 export function ProjectChatPane(props: {
   project: Project;
   agentPane: AgentPaneState;
-  hint: JSX.Element;
+  /** Names the project where the page around the pane does not. */
+  title?: string;
+  /** Follows the count of what needs the user, such as a way to Plan. */
+  beside?: JSX.Element;
 }) {
   const projectId = untrack(() => props.project.id);
+  const memory = createProjectMemory(() => props.project);
   return (
     <GitHubAgentPane
       project={props.project}
       agentPane={props.agentPane}
       taskId={kanbanAgentTaskId(projectId)}
       label="Project chat"
-      title="Project chat"
+      title={props.title ?? 'Project chat'}
       actions={<ProjectChatMenu project={props.project} />}
-      body={<ProjectChatSlot projectId={projectId} />}
+      body={
+        <div class="project-chat-area">
+          <ProjectChatSlot projectId={projectId} />
+          <ThreadSheet projectId={projectId} memory={memory} />
+        </div>
+      }
       hint={
-        // Stacked over the hidden hint, so the header keeps its height.
+        // Stacked over the hidden count, so the header keeps its height.
         <span class="project-chat-hint">
-          <span style={{ visibility: writingHandover(projectId) ? 'hidden' : 'visible' }}>
-            {props.hint}
+          <span
+            class="project-chat-count"
+            style={{ visibility: writingHandover(projectId) ? 'hidden' : 'visible' }}
+          >
+            <ThreadCount projectId={projectId} memory={memory} />
+            {props.beside}
           </span>
           <Show when={writingHandover(projectId)}>
             <ProjectChatHandoverStatus projectId={projectId} />
