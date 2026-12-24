@@ -4,7 +4,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { exec, execFileSync, MAX_BUFFER } from './git-exec.js';
+import { exec, execFileSync, MAX_BUFFER, runGit } from './git-exec.js';
 import { WORKTREES_FOLDER, forgetSandboxedWorktree } from './sandboxed-worktrees.js';
 import { PLANS_ONLY_SETTINGS } from './plans.js';
 import { findLocalBranchPrefixConflict } from './git-diff-base.js';
@@ -277,6 +277,8 @@ export async function createWorktree(
   forceClean = false,
   /** Root-level entries copied in instead of symlinked (per-project include list). */
   copyDirs: string[] = [],
+  /** Stops a hook that hangs, for a caller that holds the lock everything else waits for. */
+  limited = false,
 ): Promise<{ path: string; branch: string }> {
   const worktreePath = worktreePathFor(repoRoot, branchName);
 
@@ -331,7 +333,8 @@ export async function createWorktree(
 
   const worktreeArgs = ['worktree', 'add', '-b', branchName, worktreePath];
   if (baseBranch) worktreeArgs.push(baseBranch);
-  await exec('git', worktreeArgs, { cwd: repoRoot });
+  if (limited) await runGit(worktreeArgs, { cwd: repoRoot });
+  else await exec('git', worktreeArgs, { cwd: repoRoot });
 
   // Symlink selected directories. Reserved names (`.claude`, the `.worktrees`
   // container, sandbox bind-mount artifacts) are rejected here as a defensive

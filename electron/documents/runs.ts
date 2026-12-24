@@ -738,7 +738,15 @@ async function prepareAlternateWorktree(
   branch: string,
   baseSha: string,
 ): Promise<string> {
-  const { path: worktreePath } = await createWorktree(projectRoot, branch, [], baseSha, true);
+  const { path: worktreePath } = await createWorktree(
+    projectRoot,
+    branch,
+    [],
+    baseSha,
+    true,
+    [],
+    true,
+  );
   return worktreePath;
 }
 
