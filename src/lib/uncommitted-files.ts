@@ -1,6 +1,12 @@
 import { IPC } from '../../electron/ipc/channels';
-import type { ChangedFile, NestedRepo, NestedWork, WorktreeStatus } from '../ipc/types';
-import { summarizeUncommitted, uncommittedLabel } from './claude-cloud';
+import { describeNestedWork } from '../../electron/shared/uncommitted-work';
+import type {
+  ChangedFile,
+  NestedRepo,
+  NestedWork,
+  UncommittedFile,
+  WorktreeStatus,
+} from '../ipc/types';
 import { invoke } from './ipc';
 import { warn as logWarn } from './log';
 
@@ -10,7 +16,7 @@ import { warn as logWarn } from './log';
  */
 export async function readUncommittedFiles(worktreePath: string): Promise<ChangedFile[]> {
   const [files, nested] = await Promise.all([
-    invoke<ChangedFile[]>(IPC.GetUncommittedChangedFiles, { worktreePath }),
+    invoke<ChangedFile[]>(IPC.GetUncommittedChangedFiles, { worktreePath, forCommit: true }),
     invoke<NestedRepo[]>(IPC.GetNestedRepos, { worktreePath }),
   ]);
   return files.filter(
@@ -21,38 +27,29 @@ export async function readUncommittedFiles(worktreePath: string): Promise<Change
   );
 }
 
-/** The uncommitted work in a worktree, as a sentence if there is any. `files` is empty when they
- *  could not be listed. */
-export function describeUncommitted(
-  status: WorktreeStatus | undefined,
-  files: readonly ChangedFile[],
-): string[] {
-  if (!status?.has_uncommitted_changes) return [];
-  const work = files.length ? uncommittedLabel(summarizeUncommitted(files)) : 'uncommitted changes';
-  return [`The worktree has ${work}.`];
+/** The paths of files, a moved one by both its names. */
+export const pathsOf = (files: readonly UncommittedFile[]) =>
+  files.flatMap(({ path, previous_path }) => (previous_path ? [path, previous_path] : [path]));
+
+/**
+ * Every uncommitted file that goes with a worktree about to close: those a commit takes, then what
+ * else git has listed for its `status`, such as a new file that was staged and is deleted by now.
+ */
+export function allUncommitted(
+  committable: readonly ChangedFile[],
+  status: WorktreeStatus,
+): UncommittedFile[] {
+  const listed = new Set(pathsOf(committable));
+  const others = status.uncommitted_files?.filter(({ path }) => !listed.has(path));
+  return [...committable, ...(others ?? [])];
 }
 
 /** Work in repositories inside a worktree that goes when it is deleted, a sentence each. */
 export async function readNestedWork(worktreePath: string): Promise<string[]> {
-  let found: NestedWork[];
   try {
-    found = await invoke<NestedWork[]>(IPC.GetNestedWork, { worktreePath });
+    return describeNestedWork(await invoke<NestedWork[]>(IPC.GetNestedWork, { worktreePath }));
   } catch (err) {
     logWarn('git', 'Reading the repositories inside a worktree failed', { err: String(err) });
     return ['Could not check the repositories inside this worktree for work that would be lost.'];
   }
-  return found.map(({ path, work }) => {
-    if (!work) return `Could not check the repository ${path} for work that would be lost.`;
-    const { commits, stashes, files } = work;
-    const held = [
-      ...(commits
-        ? [`${commits} commit${commits === 1 ? ' that is' : 's that are'} on no remote`]
-        : []),
-      ...(stashes ? [`${stashes} stash${stashes === 1 ? '' : 'es'}`] : []),
-      ...(files.length ? [uncommittedLabel(summarizeUncommitted(files))] : []),
-    ];
-    const last = held.pop();
-    const all = held.length ? `${held.join(', ')} and ${last}` : last;
-    return `The repository ${path} in this worktree has ${all}.`;
-  });
 }

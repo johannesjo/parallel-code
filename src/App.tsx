@@ -5,7 +5,7 @@ import { ProjectChatHost } from './components/ProjectChatHost';
 import { TaskBoard } from './components/TaskBoard';
 import { openBesideBoard } from './store/board-side-panel';
 import { navigateBoard, navigateBoardTask } from './components/task-board-keys';
-import { cycleBack, cycleForward } from './components/task-cycle';
+import { cancelCycle, cycle, cycleBack, cycleForward } from './components/task-cycle';
 import { TaskCycleList } from './components/TaskCycleList';
 import {
   BoardSidePanelClose,
@@ -18,6 +18,7 @@ import {
   boardShown,
   boardSidePanelOpen,
   closeBoard,
+  closeProjectPages,
   documentFocused,
   projectPageOpen,
   sidebarShown,
@@ -66,13 +67,28 @@ import { TilingLayout } from './components/TilingLayout';
 import { AppNotice } from './components/AppNotice';
 import { HelpDialog } from './components/HelpDialog';
 import { HtmlPageViewer } from './components/HtmlPageViewer';
-import { IdeaDialog, toggleIdeaDialog } from './components/IdeaDialog';
-import { PromptPeek } from './components/PromptPeek';
-import { RecentMessages, showRecentMessages } from './components/RecentMessages';
+import { CrashBoundary } from './components/CrashBoundary';
+import {
+  IdeaDialog,
+  closeIdeaDialog,
+  ideaDialogOpen,
+  toggleIdeaDialog,
+} from './components/IdeaDialog';
+import { PromptPeek, closePromptPeek } from './components/PromptPeek';
+import {
+  RecentMessages,
+  closeRecentMessages,
+  showRecentMessages,
+} from './components/RecentMessages';
 import { syncAttentionBadge } from './lib/attention-badge';
-import { SnoozeUntilTaskDialog } from './components/SnoozeUntilTaskDialog';
+import { SnoozeUntilTaskDialog, closeSnoozeUntilTask } from './components/SnoozeUntilTaskDialog';
 import { TaskSwitcher } from './components/TaskSwitcher';
-import { favoriteChatEntries, PaletteDialogs, paletteEntries } from './components/palette-entries';
+import {
+  PaletteDialogs,
+  closePaletteDialogs,
+  favoriteChatEntries,
+  paletteEntries,
+} from './components/palette-entries';
 import { canCreateTaskPr, canFinishTask } from './components/task-context-menu';
 import { TooltipLayer } from './components/TooltipLayer';
 import { SettingsDialog } from './components/SettingsDialog';
@@ -191,6 +207,7 @@ import { startFinishRequestWatcher } from './components/finish-request-watcher';
 import { startSuperProductivitySync, startSpOpenListener } from './store/store';
 import { isTaskBackgrounded, startBackgroundTaskWatcher } from './store/background-tasks';
 import { startTurnWatcher } from './store/turn-watcher';
+import { closeHtmlPage, viewedHtmlPage } from './store/html-page';
 import { showPlanTasks, startKanbanAutomation } from './store/kanban';
 import { startPrChecksSubscription } from './store/pr-checks';
 import { startPrBabysitWatcher } from './store/pr-babysit';
@@ -287,9 +304,11 @@ function App() {
   const [taskSwitcherOpen, setTaskSwitcherOpen] = createSignal(false);
   const [stateLoaded, setStateLoaded] = createSignal(false);
   const [stateRestored, setStateRestored] = createSignal(false);
+  // Set when the saved state could not be opened. Running on without it would show no
+  // projects, and nothing done from there would be saved.
+  const [stateError, setStateError] = createSignal<unknown>();
   // A new install sees only the welcome screen, whatever view is selected; and
-  // nothing flashes up before the saved state says whether it is one. An
-  // unreadable state is no first run: its projects would not be saved.
+  // nothing flashes up before the saved state says whether it is one.
   const welcome = () => stateRestored() && store.projects.length === 0;
   // The welcome screen hides the workspace; only shortcuts that open their own UI work there.
   const fitsScreen = (binding: { action?: string }) =>
@@ -570,10 +589,14 @@ function App() {
     );
     try {
       await loadState();
-    } finally {
-      setStateRestored(isStateLoaded());
-      setStateLoaded(true);
+      if (!isStateLoaded()) throw new Error('They were not saved in a form this version knows.');
+    } catch (err) {
+      log.error('persistence', 'Could not open the saved state', err);
+      setStateError(err);
+      return;
     }
+    setStateRestored(true);
+    setStateLoaded(true);
     const stopTransientQuickEdits = startTransientQuickEdits();
     const themesLoaded = await loadCustomThemes();
     // Only unlock slot-ID sanitization when the IPC call succeeded. On failure
@@ -1046,7 +1069,29 @@ function App() {
   return (
     <ErrorBoundary
       fallback={(err, reset) => {
-        const stale = isStaleBuildError(err);
+        const crash = isStaleBuildError(err)
+          ? {
+              title: 'Parallel Code was updated',
+              color: theme.fg,
+              text: 'A newer version was installed while the app was running. Restart to load it.',
+              action: 'Restart',
+              act: restartApp,
+            }
+          : stateError() !== undefined
+            ? {
+                title: 'Your projects and tasks could not be opened',
+                color: theme.error,
+                text: `Nothing was changed. ${log.errMessage(err)}`,
+                action: 'Reload',
+                act: () => location.reload(),
+              }
+            : {
+                title: 'Something went wrong',
+                color: theme.error,
+                text: String(err),
+                action: 'Reload',
+                act: reset,
+              };
         return (
           <div
             style={{
@@ -1066,10 +1111,10 @@ function App() {
               style={{
                 'font-size': '19px',
                 'font-weight': '600',
-                color: stale ? theme.fg : theme.error,
+                color: crash.color,
               }}
             >
-              {stale ? 'Parallel Code was updated' : 'Something went wrong'}
+              {crash.title}
             </div>
             <div
               style={{
@@ -1079,13 +1124,11 @@ function App() {
                 'word-break': 'break-word',
               }}
             >
-              {stale
-                ? 'A newer version was installed while the app was running. Restart to load it.'
-                : String(err)}
+              {crash.text}
             </div>
             <button
               class="btn-with-icon"
-              onClick={() => (stale ? restartApp() : reset())}
+              onClick={() => crash.act()}
               style={{
                 background: theme.controlBg,
                 border: `1px solid ${theme.border}`,
@@ -1097,7 +1140,7 @@ function App() {
               }}
             >
               <SyncIcon size={14} />
-              {stale ? 'Restart' : 'Reload'}
+              {crash.action}
             </button>
           </div>
         );
@@ -1128,12 +1171,19 @@ function App() {
           overflow: 'hidden',
         }}
       >
-        <Show when={!isMac}>
-          <WindowTitleBar bare={bare()} />
+        <Show when={stateError()}>
+          {(err) => {
+            throw err();
+          }}
         </Show>
-        <Show when={isMac}>
-          <MacTitleBar bare={bare()} />
-        </Show>
+        <CrashBoundary name="Title bar" place="bar">
+          <Show when={!isMac}>
+            <WindowTitleBar bare={bare()} />
+          </Show>
+          <Show when={isMac}>
+            <MacTitleBar bare={bare()} />
+          </Show>
+        </CrashBoundary>
         <Show when={!bare() && !store.keybindingMigrationDismissed}>
           <div
             class="keybinding-migration-notice"
@@ -1174,7 +1224,9 @@ function App() {
         </Show>
         {/* Waits for the shortcut notice, which sits in the same place. */}
         <Show when={!bare() && store.keybindingMigrationDismissed}>
-          <CardChangeRequest />
+          <CrashBoundary name="Card change request" place="bar">
+            <CardChangeRequest />
+          </CrashBoundary>
         </Show>
         <Show when={welcome()}>
           <WelcomeScreen />
@@ -1193,16 +1245,22 @@ function App() {
             when={sidebarShown()}
             fallback={
               <Show when={!documentFocused()}>
-                <SidebarRail />
+                <CrashBoundary name="Sidebar" width="240px">
+                  <SidebarRail />
+                </CrashBoundary>
               </Show>
             }
           >
-            <Sidebar />
+            <CrashBoundary name="Sidebar" width="240px">
+              <Sidebar />
+            </CrashBoundary>
           </Show>
           <Show when={boardShown()}>
-            <Show when={store.kanbanProjectId} fallback={<TaskBoard />}>
-              <KanbanPage />
-            </Show>
+            <CrashBoundary name="Board" shows={store.kanbanProjectId} onClose={closeBoard}>
+              <Show when={store.kanbanProjectId} fallback={<TaskBoard />}>
+                <KanbanPage />
+              </Show>
+            </CrashBoundary>
           </Show>
           {/* Keep terminals mounted while a page or the board occupies the
               workspace; the board shows it as its side panel, and the
@@ -1245,38 +1303,111 @@ function App() {
             </Show>
             <TilingLayout />
           </div>
-          <GitHubIssuesPage />
-          <LibraryPage />
+          <CrashBoundary
+            name="GitHub page"
+            shows={store.githubIssuesProjectId}
+            onClose={() => closeProjectPages({ keepBoard: true })}
+          >
+            <GitHubIssuesPage />
+          </CrashBoundary>
+          <CrashBoundary
+            name="Library"
+            shows={store.libraryProjectId}
+            onClose={() => closeProjectPages({ keepBoard: true })}
+          >
+            <LibraryPage />
+          </CrashBoundary>
         </main>
         <Show when={!bare()}>
-          <UsageStatusBar />
+          <CrashBoundary name="Status bar" place="bar">
+            <UsageStatusBar />
+          </CrashBoundary>
         </Show>
-        <IdeaDialog />
-        <HtmlPageViewer />
-        <PromptPeek />
-        <HelpDialog open={store.showHelpDialog} onClose={() => toggleHelpDialog(false)} />
-        <RecentMessages />
-        <TaskCycleList />
-        <SnoozeUntilTaskDialog />
-        <PaletteDialogs />
-        <TaskSwitcher
-          open={taskSwitcherOpen()}
+        <CrashBoundary
+          name="Idea dialog"
+          place="dialog"
+          shows={ideaDialogOpen()}
+          onClose={closeIdeaDialog}
+        >
+          <IdeaDialog />
+        </CrashBoundary>
+        <CrashBoundary
+          name="Page viewer"
+          place="dialog"
+          shows={viewedHtmlPage()}
+          onClose={closeHtmlPage}
+        >
+          <HtmlPageViewer />
+        </CrashBoundary>
+        <CrashBoundary name="Question view" place="dialog" onClose={closePromptPeek}>
+          <PromptPeek />
+        </CrashBoundary>
+        <CrashBoundary
+          name="Help"
+          place="dialog"
+          shows={store.showHelpDialog}
+          onClose={() => toggleHelpDialog(false)}
+        >
+          <HelpDialog open={store.showHelpDialog} onClose={() => toggleHelpDialog(false)} />
+        </CrashBoundary>
+        <CrashBoundary name="Recent messages" place="dialog" onClose={closeRecentMessages}>
+          <RecentMessages />
+        </CrashBoundary>
+        <CrashBoundary name="Task list" place="dialog" shows={cycle()} onClose={cancelCycle}>
+          <TaskCycleList />
+        </CrashBoundary>
+        <CrashBoundary name="Snooze dialog" place="dialog" onClose={closeSnoozeUntilTask}>
+          <SnoozeUntilTaskDialog />
+        </CrashBoundary>
+        <CrashBoundary name="Dialog" place="dialog" onClose={closePaletteDialogs}>
+          <PaletteDialogs />
+        </CrashBoundary>
+        <CrashBoundary
+          name="Task switcher"
+          place="dialog"
+          shows={taskSwitcherOpen()}
           onClose={() => setTaskSwitcherOpen(false)}
-          actions={paletteActions()}
-          // A fresh event: no handler sees auto-repeat from a palette pick.
-          onAction={(action) => actionHandlers[action]?.(new KeyboardEvent('keydown'))}
-          moreActions={() => paletteEntries(paletteTask())}
-          favoriteChats={favoriteChatEntries}
-        />
-        <SettingsDialog
-          open={store.showSettingsDialog}
+        >
+          <TaskSwitcher
+            open={taskSwitcherOpen()}
+            onClose={() => setTaskSwitcherOpen(false)}
+            actions={paletteActions()}
+            // A fresh event: no handler sees auto-repeat from a palette pick.
+            onAction={(action) => actionHandlers[action]?.(new KeyboardEvent('keydown'))}
+            moreActions={() => paletteEntries(paletteTask())}
+            favoriteChats={favoriteChatEntries}
+          />
+        </CrashBoundary>
+        <CrashBoundary
+          name="Settings"
+          place="dialog"
+          shows={store.showSettingsDialog}
           onClose={() => toggleSettingsDialog(false)}
-        />
+        >
+          <SettingsDialog
+            open={store.showSettingsDialog}
+            onClose={() => toggleSettingsDialog(false)}
+          />
+        </CrashBoundary>
         <Show when={store.thinkingSpace}>
-          {(mode) => <ThinkingSpace mode={mode()} onClose={() => openThinkingSpace(null)} />}
+          {(mode) => (
+            <CrashBoundary
+              name="Thinking space"
+              place="dialog"
+              onClose={() => openThinkingSpace(null)}
+            >
+              <ThinkingSpace mode={mode()} onClose={() => openThinkingSpace(null)} />
+            </CrashBoundary>
+          )}
         </Show>
         <Show when={store.showVisualizations}>
-          <VisualizationsOverlay onClose={() => toggleVisualizations(false)} />
+          <CrashBoundary
+            name="Visualizations"
+            place="dialog"
+            onClose={() => toggleVisualizations(false)}
+          >
+            <VisualizationsOverlay onClose={() => toggleVisualizations(false)} />
+          </CrashBoundary>
         </Show>
         <Show when={showDropOverlay()}>
           <DropOverlay />
@@ -1287,8 +1418,12 @@ function App() {
         <Show when={isMac && closeHandlerReady()}>
           <HoldToQuit />
         </Show>
-        <AppNotice onShowRecent={showRecentMessages} />
-        <TooltipLayer />
+        <CrashBoundary name="Notice" place="bar" shows={store.notification}>
+          <AppNotice onShowRecent={showRecentMessages} />
+        </CrashBoundary>
+        <CrashBoundary name="Tooltip" place="bar">
+          <TooltipLayer />
+        </CrashBoundary>
       </div>
     </ErrorBoundary>
   );

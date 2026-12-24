@@ -1,7 +1,6 @@
 import type { BaseUpstreamDivergence } from './shared-types.js';
 import { exec } from './git-exec.js';
-import { mergeWithoutStash } from './sandboxed-git-ops.js';
-import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
+import { isAncestor } from './sandboxed-git-ops.js';
 
 const MAX_BUFFER = 8 * 1024 * 1024;
 const MAX_COMMITS = 10;
@@ -117,36 +116,27 @@ export async function conflictSourcesNote(
 }
 
 /**
- * Fast-forwards the base checked out in `mergeRoot` to where `branch` left
- * origin/<base>, when the base is behind that point. Tasks may start from a
- * fresher origin than the local base, and a squash merge would otherwise fold
- * those upstream commits into the task's single commit.
+ * The commit where `branch` left origin/<base>, when the base checked out in
+ * `mergeRoot` is behind that point. Tasks may start from a fresher origin than
+ * the local base, and a squash merge would otherwise fold those upstream commits
+ * into the task's single commit.
  */
-export async function fastForwardBaseToTaskStart(
+export async function taskStartAhead(
   mergeRoot: string,
   mainBranch: string,
   branch: string,
-): Promise<void> {
+): Promise<string | undefined> {
   const upstream = `refs/remotes/origin/${mainBranch}`;
   // Only origin/<base> is considered, matching where tasks start from.
   const hasUpstream = await git(mergeRoot, ['rev-parse', '--verify', '--quiet', upstream]).then(
     Boolean,
     () => false,
   );
-  if (!hasUpstream) return;
+  if (!hasUpstream) return undefined;
   const [start, head] = await Promise.all([
     git(mergeRoot, ['merge-base', branch, upstream]),
     git(mergeRoot, ['rev-parse', 'HEAD']),
   ]);
-  if (start === head) return;
-  const behind = await exec('git', ['merge-base', '--is-ancestor', head, start], {
-    cwd: mergeRoot,
-  }).then(
-    () => true,
-    () => false,
-  );
-  if (!behind) return;
-  // git's merge stashes first where a Docker agent can write (see sandboxed-git-ops.ts).
-  if (sandboxedWorktreeOf(mergeRoot)) await mergeWithoutStash(mergeRoot, start, 'ff-only');
-  else await git(mergeRoot, ['merge', '--ff-only', start]);
+  if (start === head || !(await isAncestor(mergeRoot, head, start))) return undefined;
+  return start;
 }

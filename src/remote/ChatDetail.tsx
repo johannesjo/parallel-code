@@ -12,6 +12,7 @@ import { ChatView } from '../components/chat/ChatView';
 import { ApiError, sendProjectChatMessage } from './api';
 import { messagesWait } from './attention';
 import { clearPairedToken } from './auth';
+import { ProjectThreads } from './ProjectThreads';
 import { projectChatDraftKey, readLocal, writeLocal } from './storage';
 import { TaskHeader } from './TaskHeader';
 import { TaskImageViewer } from './TaskImage';
@@ -61,6 +62,7 @@ export function ChatDetail(props: {
   projectChat?: string;
   onBack: () => void;
   onNeedsPairing: () => void;
+  onOpenTask: (taskId: string) => void;
 }) {
   // eslint-disable-next-line solid/reactivity -- the screen is keyed on its agent
   const projectId = props.projectChat;
@@ -135,6 +137,9 @@ export function ChatDetail(props: {
         onBack={props.onBack}
         onNeedsPairing={props.onNeedsPairing}
       />
+      <Show when={projectId ? agent()?.threads : undefined}>
+        {(threads) => <ProjectThreads threads={threads()} onOpenTask={props.onOpenTask} />}
+      </Show>
       {/* The desktop shows these, and its Reconnect, around the chat view rather than in it. */}
       <Show when={chat.state?.status === 'closed'}>
         <div class="mobile-banner info" role="status">

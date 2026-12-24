@@ -143,15 +143,19 @@ export function startMergedTaskCloser(): () => void {
   const closeMerged = async ({ id, agentIds }: Task): Promise<boolean> => {
     const shown = await agentsShownOnPhones();
     if (agentIds.some((agentId) => shown.includes(agentId))) return false;
-    if (!(await isMergedClean(store.tasks[id], getPrChecks(id)?.headSha))) {
+    const mergedHead = getPrChecks(id)?.headSha;
+    if (!(await isMergedClean(store.tasks[id], mergedHead))) {
       lookAgainAt.set(id, Date.now() + LOOK_AGAIN_MS);
       return false;
     }
     // Someone may have turned to the task while git answered.
     if (!canGo(store.tasks[id])) return false;
-    await closeTaskNow(id, 'merged');
-    // A close that failed keeps the task and says why there.
-    return store.tasks[id]?.closingStatus !== 'error';
+    await closeTaskNow(id, 'merged', mergedHead);
+    const left = store.tasks[id];
+    if (!left || left.closingStatus === 'removing') return true;
+    // It stays, and a notice or the task itself has said why: not again until someone turns to it.
+    lookAgainAt.set(id, Infinity);
+    return false;
   };
 
   const look = async () => {

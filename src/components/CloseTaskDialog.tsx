@@ -24,13 +24,20 @@ export function shouldDisableCloseTaskConfirm(
   return lossesLoading && task.gitIsolation === 'worktree' && !task.externalWorktree;
 }
 
-/** Closes the task without asking; callers have already confirmed or checked it is safe. */
-export function closeTaskNow(taskId: string, kind: 'merged' | 'closed'): Promise<void> {
+/**
+ * Closes the task without asking; callers have already confirmed or checked it is safe.
+ * With a `mergedHead` it stays open if it turns out to hold more than that commit.
+ */
+export function closeTaskNow(
+  taskId: string,
+  kind: 'merged' | 'closed',
+  mergedHead?: string,
+): Promise<void> {
   // The board's side panel goes at once; the card shows the teardown.
   if (boardSidePanelOpen() && store.activeTaskId === taskId) closeSidePanel();
   armSpCompletion(taskId, { kind });
   if (kind === 'merged') armLibraryOutcome(taskId, 'merged');
-  return closeTask(taskId);
+  return closeTask(taskId, { mergedHead });
 }
 
 export function CloseTaskDialog(props: CloseTaskDialogProps) {

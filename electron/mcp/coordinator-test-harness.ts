@@ -1,6 +1,7 @@
 import type { Notify } from '../ipc/notify.js';
 import { afterEach, vi } from 'vitest';
 import type { AgentHookEventPayload } from '../agent-hooks/status.js';
+import type { DeleteTaskResult } from '../ipc/shared-types.js';
 
 export type BackendTaskFixture = {
   id: string;
@@ -60,7 +61,7 @@ const mocks = vi.hoisted(() => {
   const mockRebaseTask = vi.fn();
   const mockCreateBackendTask = vi.fn();
   const mockMemoryForFirstPrompt = vi.fn(async (): Promise<string> => '');
-  const mockDeleteBackendTask = vi.fn();
+  const mockDeleteBackendTask = vi.fn(async (_opts: unknown): Promise<DeleteTaskResult> => ({}));
   const mockFsLstat = vi.fn();
   const mockVerifyStart = vi.fn();
   const mockVerifyCancel = vi.fn();
@@ -109,9 +110,10 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('child_process', () => ({
-  execFile: mocks.mockExecFile,
-}));
+vi.mock('child_process', async () => {
+  const { spawnThrough } = await import('../ipc/git-exec-test-helpers.js');
+  return { execFile: mocks.mockExecFile, spawn: spawnThrough(mocks.mockExecFile) };
+});
 
 vi.mock('fs', () => ({
   constants: {},
@@ -235,7 +237,7 @@ vi.mock('../ipc/git.js', () => ({
 }));
 
 // It reads the worktree's folder, which these tests do not have.
-vi.mock('../ipc/nested-repos.js', () => ({ findNestedWork: async () => [] }));
+vi.mock('../ipc/nested-work.js', () => ({ findNestedWork: async () => [] }));
 
 // Stands in for "local main is behind origin/main" without real git.
 export const FRESH_UPSTREAM_SHA = 'f'.repeat(40);
@@ -421,7 +423,6 @@ export function resetCoordinatorMocks(): void {
   mockCreateBackendTask.mockReset();
   mockCreateBackendTask.mockResolvedValue(defaultBackendTask());
   mockDeleteBackendTask.mockReset();
-  mockDeleteBackendTask.mockResolvedValue(undefined);
   mockMemoryForFirstPrompt.mockReset();
 }
 

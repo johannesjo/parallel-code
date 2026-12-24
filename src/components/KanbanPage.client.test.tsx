@@ -6,6 +6,7 @@ import { KanbanPage } from './KanbanPage';
 import { invoke } from '../lib/ipc';
 import { setBoardQuery } from './BoardSearch';
 import { setStore, store } from '../store/core';
+import { setDelegationStates } from '../store/delegation';
 import { getTaskAttentionState } from '../store/taskStatus';
 import { jumpToWaitingTask } from '../store/sidebar-attention';
 import { setPrefillPrompt } from '../store/tasks';
@@ -280,7 +281,7 @@ describe('KanbanPage', () => {
     // A started card offers another run, not a first one.
     expect(card.querySelector('[aria-label="Start task"]')).toBeNull();
     expect(card.querySelector('[aria-label="Start another task from this card"]')).not.toBeNull();
-    expect(button('Needs you 1').classList.contains('urgent')).toBe(true);
+    expect(button('Waiting cards 1').classList.contains('urgent')).toBe(true);
     button('Answer').click();
     expect(jumpToWaitingTask).toHaveBeenCalledWith('t1', null);
   });
@@ -556,7 +557,7 @@ describe('KanbanPage', () => {
     } as unknown as Task);
     vi.mocked(getTaskAttentionState).mockReturnValue('needs_input');
     await mount();
-    const toggle = button('Needs you 1');
+    const toggle = button('Waiting cards 1');
     toggle.click();
     await settle();
     expect(toggle.getAttribute('aria-pressed')).toBe('true');
@@ -630,80 +631,18 @@ describe('KanbanPage', () => {
     );
   });
 
-  it('turns automatic task reports on and off from that menu', async () => {
-    await mount();
-    const tick = async () => {
-      button('Project chat menu').click();
-      await settle();
-      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
-        (el) =>
-          el.querySelector('.chat-menu-label')?.textContent === 'Send task reports automatically',
-      );
-      if (!item) throw new Error('No automatic reports item');
-      return item;
-    };
-    const on = await tick();
-    expect(on.getAttribute('aria-checked')).toBe('true');
-    on.click();
-    await settle();
-    expect(store.projects[0]?.projectChat).toEqual({ autoSendReports: false });
-    const off = await tick();
-    expect(off.getAttribute('aria-checked')).toBe('false');
-    off.click();
-    await settle();
-    expect((store.projects[0] as { projectChat?: unknown }).projectChat).toBeUndefined();
-  });
-
-  it('keeps Project chat running from that menu', async () => {
+  it('keeps that menu to what you do with Project chat, and its settings', async () => {
     await mount();
     button('Project chat menu').click();
     await settle();
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
-      (el) => el.querySelector('.chat-menu-label')?.textContent === 'Keep Project chat running',
-    );
-    if (!item) throw new Error('No keep running item');
-    expect(item.getAttribute('aria-checked')).toBe('true');
-    item.click();
-    await settle();
-    expect(store.projects[0]?.projectChat).toEqual({ keepRunning: false });
-  });
-
-  async function clickConfirmTasks(checked: 'true' | 'false') {
-    button('Project chat menu').click();
-    await settle();
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
-      (el) =>
-        el.querySelector('.chat-menu-label')?.textContent === 'Confirm tasks you didn’t ask for',
-    );
-    if (!item) throw new Error('No confirm tasks item');
-    expect(item.getAttribute('aria-checked')).toBe(checked);
-    item.click();
-    await settle();
-  }
-
-  it('stops confirming Project chat’s tasks, on by default, only once the main process does', async () => {
-    await mount();
-    vi.mocked(invoke).mockRejectedValueOnce(new Error('Main process unavailable'));
-    await clickConfirmTasks('true');
-    expect(store.projects[0]).not.toHaveProperty('projectChat.confirmTasks');
-    expect(showNotification).toHaveBeenCalledWith(
-      'Could not change confirming tasks: Main process unavailable',
-      { tone: 'error' },
-    );
-
-    await clickConfirmTasks('true');
-    expect(invoke).toHaveBeenLastCalledWith('delegation_request', {
-      action: 'projectPolicy',
-      policy: expect.objectContaining({ projectId: store.projects[0]?.id, confirmTasks: false }),
-    });
-    expect(store.projects[0]).toMatchObject({ projectChat: { confirmTasks: false } });
-
-    await clickConfirmTasks('false');
-    expect(invoke).toHaveBeenLastCalledWith('delegation_request', {
-      action: 'projectPolicy',
-      policy: expect.objectContaining({ confirmTasks: true }),
-    });
-    expect(store.projects[0]).not.toHaveProperty('projectChat.confirmTasks');
+    expect(
+      [...document.querySelectorAll('.chat-menu [role^="menuitem"]')].map((el) => el.textContent),
+    ).toEqual([
+      'Plan a goal…',
+      'Set up this project',
+      'Fresh Project chat…',
+      'Project chat settings…',
+    ]);
   });
 
   async function freshProjectChat() {
@@ -749,29 +688,22 @@ describe('KanbanPage', () => {
     );
   });
 
-  it('counts what waits for Project chat beside its toggle, keeping its place at zero', async () => {
+  it('says beside its toggle what needs the user while the chat is closed', async () => {
     await mount();
-    const waiting = () => host.querySelector<HTMLElement>('.kanban-chat-waiting');
-    expect(waiting()?.style.visibility).toBe('hidden');
-    setStore('projects', 0, {
-      projectChatOutbox: [
-        {
-          id: 's1',
-          kind: 'schedule',
-          scheduleId: 'sched_00000001',
-          name: 'Triage',
-          text: 'Triage.',
-          createdAt: '2026-12-08T10:00:00.000Z',
-        },
+    const needs = () => host.querySelector<HTMLElement>('.kanban-chat-needs');
+    setDelegationStates('kanban-agent-p1', {
+      attempts: [
+        { requestId: 'r', parentTaskId: 'kanban-agent-p1', name: 'Docs', status: 'failed' },
       ],
-      projectChatReports: {
-        createdAt: '2026-12-08T10:00:00.000Z',
-        reports: [{ key: 'task:a', name: 'A', event: 'turn-done', at: '2026-12-08T10:00:00.000Z' }],
-      },
     } as never);
+    // Open, the chat's own header counts it.
+    expect(needs()?.style.visibility).toBe('hidden');
+    setStore('projects', 0, { projectChat: { closed: true } } as never);
     await settle();
-    expect(waiting()?.style.visibility).toBe('visible');
-    expect(waiting()?.textContent).toBe('2 waiting');
+    expect(needs()?.style.visibility).toBe('visible');
+    expect(needs()?.textContent).toBe('1 needs you');
+    setDelegationStates(reconcile({}));
+    expect(needs()?.style.visibility).toBe('hidden');
   });
 
   it("gives a task beside the board the chat's place, then brings the chat back", async () => {

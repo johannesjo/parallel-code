@@ -128,6 +128,7 @@ import type {
 import type { AgentDef } from '../ipc/types';
 import { inferDockerSource } from '../lib/docker';
 import { dockerSubTaskFields } from './docker-task';
+import { holdsForeignCode } from './task-prs';
 import { DEFAULT_TERMINAL_FONT } from '../lib/fonts';
 import { DEFAULT_INACTIVE_COLUMN_OPACITY, defaultPresetForTone, isLookPreset } from '../lib/look';
 import { validateCustomTheme, parseThemeCss, themeToCss } from '../lib/custom-theme';
@@ -533,6 +534,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     dockerImage: task.dockerImage,
     dockerSubTask: task.dockerSubTask,
     githubUrl: task.githubUrl,
+    foreignCode: task.foreignCode,
     prUrl: task.prUrl,
     cloudSessionId: task.cloudSessionId,
     superProductivity: task.superProductivity,
@@ -1103,6 +1105,7 @@ export async function loadState(): Promise<void> {
     p.worktreeResumeScript = sanitizeWorktreeScript(p.worktreeResumeScript);
     p.worktreeIncludes = sanitizeWorktreeIncludes(p.worktreeIncludes);
     p.extraFolders = sanitizeExtraFolders(p.extraFolders);
+    if (!Array.isArray(p.foreignBranches)) p.foreignBranches = undefined;
     p.runCommands = sanitizeRunCommands(p.runCommands);
     // Background evidence builds and the evidence review model are gone; drop
     // their old settings. Check suggestions use the review model instead.
@@ -1189,6 +1192,7 @@ export async function loadState(): Promise<void> {
     if (coordinator) {
       // Saved before sub-tasks carried their coordinator's container settings.
       if (task.dockerMode !== true) Object.assign(task, dockerSubTaskFields(coordinator));
+      if (holdsForeignCode(coordinator)) task.foreignCode = true;
       continue;
     }
     detachedRestores.push(task.name);
@@ -1624,6 +1628,7 @@ export async function loadState(): Promise<void> {
           dockerImage: typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined,
           dockerSubTask: pt.dockerMode === true && pt.dockerSubTask === true ? true : undefined,
           githubUrl: pt.githubUrl,
+          foreignCode: pt.foreignCode === true ? true : undefined,
           prUrl: pt.prUrl,
           cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),
@@ -1803,6 +1808,7 @@ export async function loadState(): Promise<void> {
           dockerImage: typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined,
           dockerSubTask: pt.dockerMode === true && pt.dockerSubTask === true ? true : undefined,
           githubUrl: pt.githubUrl,
+          foreignCode: pt.foreignCode === true ? true : undefined,
           prUrl: pt.prUrl,
           cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),

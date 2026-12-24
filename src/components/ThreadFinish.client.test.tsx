@@ -4,10 +4,18 @@ import { render } from 'solid-js/web';
 import { setStore, store } from '../store/core';
 import { setFinishRuntime } from '../store/finish-request-state';
 import type { Project, Task } from '../store/types';
+import type { ProjectMemory } from './MemoryPanel';
 import { ProjectThreads } from './ProjectThreads';
 
-const mocks = vi.hoisted(() => ({ mergeFinishRequest: vi.fn(), openThread: vi.fn() }));
-vi.mock('./finish-request-merge', () => ({ mergeFinishRequest: mocks.mergeFinishRequest }));
+const mocks = vi.hoisted(() => ({
+  mergeFinishRequest: vi.fn(),
+  cancelFinishMerge: vi.fn(),
+  openThread: vi.fn(),
+}));
+vi.mock('./finish-request-merge', () => ({
+  mergeFinishRequest: mocks.mergeFinishRequest,
+  cancelFinishMerge: mocks.cancelFinishMerge,
+}));
 vi.mock('../store/agent-threads', async (original) => ({
   ...(await original<typeof import('../store/agent-threads')>()),
   openThread: mocks.openThread,
@@ -38,6 +46,23 @@ const task = (id: string, fields: Partial<Task> = {}): Task => ({
   ...fields,
 });
 
+const noMemory = {
+  current: () => null,
+  view: { error: undefined },
+  refetch: () => undefined,
+} as unknown as ProjectMemory;
+/** The agent of the task Retry, in a chat that is in the given state. */
+const agent = (chat: object) =>
+  ({
+    id: 'a1',
+    taskId: 'Retry',
+    status: 'running',
+    lastOutput: [],
+    def: { id: 'codex', name: 'Codex', command: 'codex' },
+    chatState: { status: 'ready', items: [], requests: [], ...chat },
+  }) as never;
+const REQUESTS = [{ id: 1, since: 1, kind: 'approval', text: 'npm run e2e' }];
+
 let host: HTMLDivElement;
 let dispose: () => void;
 
@@ -67,7 +92,10 @@ beforeEach(async () => {
   setStore('pendingAction', null);
   host = document.createElement('div');
   document.body.append(host);
-  dispose = render(() => <ProjectThreads project={store.projects[0] as Project} />, host);
+  dispose = render(
+    () => <ProjectThreads project={store.projects[0] as Project} memory={noMemory} />,
+    host,
+  );
   await settle();
 });
 
@@ -140,25 +168,40 @@ it('says on the row why a merge stopped', async () => {
   );
 });
 
+it('stops a merge that runs from its row, until it has landed', async () => {
+  const git = { has_committed_changes: true, refreshedAt: Date.now() };
+  setStore('taskGitStatus', 'Retry', git as never);
+  setFinishRuntime('Retry', { merging: true });
+  await settle();
+  expect(steps('Retry')).toEqual(['Merging…: Retry', 'Cancel: Retry']);
+  press(row('Retry')?.querySelector('.thread-finish-cancel'));
+  expect(mocks.cancelFinishMerge.mock.calls).toEqual([['Retry']]);
+  // Its worktree is being removed.
+  setStore('tasks', 'Retry', { finishRequest: undefined, closingStatus: 'closing' });
+  await settle();
+  expect(steps('Retry')).toEqual([]);
+});
+
+it.each([
+  ['works again', { status: 'working' }],
+  ['asks for something', { requests: REQUESTS }],
+])('still stops a merge that runs when the agent %s meanwhile', async (_what, chat) => {
+  setStore('tasks', 'Retry', { agentIds: ['a1'], mainAgentView: 'chat' });
+  setStore('agents', 'a1', agent({}));
+  setFinishRuntime('Retry', { merging: true });
+  await settle();
+  expect(steps('Retry')).toEqual(['Merging…: Retry', 'Cancel: Retry']);
+  setStore('agents', 'a1', agent(chat));
+  await settle();
+  expect(steps('Retry')).toEqual(['Merging…: Retry', 'Cancel: Retry']);
+});
+
 it('offers no merge while the agent works or a question is open', async () => {
-  const agent = (extra: object) =>
-    ({
-      id: 'a1',
-      taskId: 'Retry',
-      status: 'running',
-      lastOutput: [],
-      def: { id: 'codex', name: 'Codex', command: 'codex' },
-      chatState: { status: 'ready', items: [], requests: [], ...extra },
-    }) as never;
   setStore('tasks', 'Retry', { agentIds: ['a1'], mainAgentView: 'chat' });
   setStore('agents', 'a1', agent({ status: 'working' }));
   await settle();
   expect(steps('Retry')).toEqual([]);
-  setStore(
-    'agents',
-    'a1',
-    agent({ requests: [{ id: 1, since: 1, kind: 'approval', text: 'npm run e2e' }] }),
-  );
+  setStore('agents', 'a1', agent({ requests: REQUESTS }));
   await settle();
   expect(steps('Retry')).toEqual([]);
   setStore('agents', 'a1', agent({}));
@@ -172,24 +215,12 @@ it('offers the merge beside the reply when finished work ends in a question', as
     mainAgentView: 'chat',
     finishedTurn: { at: AT, asks: true },
   });
-  setStore('agents', 'a1', {
-    id: 'a1',
-    taskId: 'Retry',
-    status: 'running',
-    lastOutput: [],
-    def: { id: 'codex', name: 'Codex', command: 'codex' },
-    chatState: {
-      status: 'ready',
-      items: [{ id: '1', kind: 'assistant', text: 'Done.\n\nShould I also update the docs?' }],
-      requests: [],
-    },
-  } as never);
+  const items = [{ id: '1', kind: 'assistant', text: 'Done.\n\nShould I also update the docs?' }];
+  setStore('agents', 'a1', agent({ items }));
   await settle();
   expect(row('Retry')?.querySelector('textarea')).not.toBeNull();
   expect(steps('Retry')).toEqual(['Merge: Retry']);
-  setStore('agents', 'a1', 'chatState', 'requests', [
-    { id: 1, since: 1, kind: 'approval', text: 'npm run e2e' },
-  ]);
+  setStore('agents', 'a1', agent({ items, requests: REQUESTS }));
   await settle();
   expect(steps('Retry')).toEqual([]);
 });

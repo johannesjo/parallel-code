@@ -28,6 +28,7 @@ import {
   rejectDocumentRun,
   stopAllDocumentRuns,
 } from './runs.js';
+import { withRepoLock } from '../ipc/repo-lock.js';
 import { getOwnedProcessRoots } from '../ipc/process-owners.js';
 import { forgetSandboxedWorktree, markSandboxedCheckout } from '../ipc/sandboxed-worktrees.js';
 import { inspectDocumentFolder } from './setup.js';
@@ -276,6 +277,65 @@ describe('document workspace lifecycle', () => {
       expect(listDocumentRuns(stagedRoot).find((r) => r.id === run.id)?.status).toBe('accepted');
     } finally {
       fs.rmSync(stagedRoot, { recursive: true, force: true });
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a finished proposal running until a merge lets it be stored', async () => {
+    const heldRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-held-'));
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-held-bin-'));
+    let endMerge = () => {};
+    try {
+      git(heldRoot, 'init', '-q', '-b', 'main');
+      fs.writeFileSync(path.join(heldRoot, 'spec.md'), DOC);
+      git(heldRoot, 'add', '.');
+      git(heldRoot, 'commit', '-q', '-m', 'initial');
+      const gate = createGate(binDir);
+      const command = path.join(binDir, 'agent.sh');
+      fs.writeFileSync(
+        command,
+        ['#!/bin/sh', gate.wait, "echo 'More.' >> spec.md"].join('\n') + '\n',
+        { mode: 0o755 },
+      );
+      const run = await dispatchDocumentRun(win, {
+        projectRoot: heldRoot,
+        documentPath: 'spec.md',
+        instruction: 'Add more.',
+        scope: { wholeDocument: true },
+        candidates: [
+          {
+            id: 'c1',
+            label: 'A',
+            agentId: 'claude-code',
+            agentName: 'Test agent',
+            command,
+            isMain: false,
+          },
+        ],
+      });
+      const { branch } = run.candidates[0];
+      const listed = () => listDocumentRuns(heldRoot).find((r) => r.id === run.id);
+      const merging = new Promise<void>((resolve) => (endMerge = resolve));
+      const merge = withRepoLock(heldRoot, () => merging);
+
+      gate.open();
+      await expect
+        .poll(() => git(heldRoot, 'rev-parse', branch).trim(), { timeout: 8_000 })
+        .not.toBe(run.baseSha);
+      // The proposal is committed. A moment later, all it waits for is to be stored.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(listed()).toMatchObject({ status: 'running', candidates: [{ status: 'running' }] });
+
+      endMerge();
+      await merge;
+      await waitForRunFinish(run.id);
+      expect(listed()).toMatchObject({
+        status: 'finished',
+        candidates: [{ status: 'done', commitSha: git(heldRoot, 'rev-parse', branch).trim() }],
+      });
+    } finally {
+      endMerge();
+      fs.rmSync(heldRoot, { recursive: true, force: true });
       fs.rmSync(binDir, { recursive: true, force: true });
     }
   });

@@ -1,15 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockCreateTask, mockReport, mockNotify, mockHasCard, mockLinkCard, chat } = vi.hoisted(
-  () => ({
-    mockCreateTask: vi.fn(),
-    mockReport: vi.fn(),
-    mockNotify: vi.fn(),
-    mockHasCard: vi.fn(),
-    mockLinkCard: vi.fn(),
-    chat: { onScreen: true, open: vi.fn(), confirmTasks: undefined as boolean | undefined },
-  }),
-);
+const { mockCreateTask, mockReport, mockHasCard, mockLinkCard, chat } = vi.hoisted(() => ({
+  mockCreateTask: vi.fn(),
+  mockReport: vi.fn(),
+  mockHasCard: vi.fn(),
+  mockLinkCard: vi.fn(),
+  chat: { confirmTasks: undefined as boolean | undefined },
+}));
 vi.mock('./tasks', () => ({ createTask: mockCreateTask }));
 vi.mock('./navigation', () => ({ toggleNewTaskPanel: vi.fn() }));
 vi.mock('./task-git-defaults', () => ({
@@ -22,14 +19,8 @@ vi.mock('./task-git-defaults', () => ({
 vi.mock('./github-issue-link', () => ({ linkTaskToIssueReference: vi.fn() }));
 vi.mock('./kanban', () => ({ hasKanbanCard: mockHasCard, linkNewTaskToKanbanCard: mockLinkCard }));
 vi.mock('./project-chat-reports', () => ({ reportToProjectChat: mockReport }));
-vi.mock('./notification', () => ({ showNotification: mockNotify }));
 vi.mock('./project-chat', () => ({
-  projectChatOnScreen: () => chat.onScreen,
   projectChatSettings: () => ({ confirmTasks: chat.confirmTasks }),
-  openProjectChatAction: (projectId: string) => ({
-    label: 'Open Project chat',
-    run: () => chat.open(projectId),
-  }),
 }));
 
 import { store, setStore } from './core';
@@ -99,7 +90,6 @@ async function propose(
 
 beforeEach(() => {
   vi.clearAllMocks();
-  chat.onScreen = true;
   chat.confirmTasks = undefined;
   mockCreateTask.mockImplementation(creates('t2'));
   mockHasCard.mockResolvedValue(true);
@@ -181,21 +171,6 @@ describe('proposing', () => {
     expect(taskProposals(CHAT)).toEqual([]);
   });
 
-  it('says so when Project chat is off screen, where the card would wait unseen', async () => {
-    await propose('r1');
-    expect(mockNotify).not.toHaveBeenCalled();
-    chat.onScreen = false;
-    await propose('r2', 'Docs');
-    expect(mockNotify).toHaveBeenLastCalledWith('Project chat proposes 2 tasks', {
-      action: { label: 'Open Project chat', run: expect.any(Function) },
-    });
-    mockNotify.mock.lastCall?.[1].action.run();
-    expect(chat.open).toHaveBeenCalledWith('p1');
-    // A repeat is not news.
-    await propose('r2', 'Docs');
-    expect(mockNotify).toHaveBeenCalledTimes(1);
-  });
-
   it('limits the cards waiting, and refuses for anything but Project chat', async () => {
     for (let i = 0; i < TASK_SUGGESTION_LIMITS.pending; i++) await propose(`r${i}`, `Task ${i}`);
     await expect(propose('one-more', 'One more')).rejects.toThrow('proposals already wait');
@@ -270,15 +245,6 @@ describe('proposing a task in another project', () => {
     ]);
   });
 
-  it('names the project when it says so off screen', async () => {
-    chat.onScreen = false;
-    await across('r1');
-    expect(mockNotify).toHaveBeenCalledWith(
-      'Project chat proposes “Fix auth” in project “Other App”',
-      expect.anything(),
-    );
-  });
-
   it('keeps the card and starts nothing when its project was removed meanwhile', async () => {
     const { proposalId } = await across('r1');
     setStore('projects', (list) => list.filter((p) => p.id !== 'p2'));
@@ -306,22 +272,25 @@ describe('proposing a task in another project', () => {
       expect.objectContaining({ projectId: 'p2', createdByTaskId: CHAT }),
     );
   });
+
   it('starts a card in another project with permission prompts on', async () => {
     setStore('tasks', CHAT, 'propagateSkipPermissions', true);
-    await propose('r1');
-    await across('r2');
-    await startAllTaskProposals(CHAT);
+    const own = await propose('r1');
+    const other = await across('r2');
+    await startTaskProposal(CHAT, own.proposalId);
+    await startTaskProposal(CHAT, other.proposalId);
     expect(mockCreateTask.mock.calls.map(([options]) => options.skipPermissions)).toEqual([
       true,
       false,
     ]);
   });
 
-  it('starts each card in its own project when the user starts them all', async () => {
+  it('leaves a card for another project out of Start all, for a click of its own', async () => {
     await propose('r1');
     await across('r2');
     await startAllTaskProposals(CHAT);
-    expect(mockCreateTask.mock.calls.map(([options]) => options.projectId)).toEqual(['p1', 'p2']);
+    expect(mockCreateTask.mock.calls.map(([options]) => options.projectId)).toEqual(['p1']);
+    expect(taskProposals(CHAT)).toMatchObject([{ projectId: 'p2' }]);
   });
 });
 
@@ -509,9 +478,7 @@ describe('lining up', () => {
     expect(titles(queuedTasks(CHAT))).toEqual(['c', 'd']);
     // Nothing for the user to answer, so nothing asks them to.
     expect(taskProposals(CHAT)).toEqual([]);
-    chat.onScreen = false;
     await create('e');
-    expect(mockNotify).not.toHaveBeenCalled();
   });
 
   it('keeps the order they were asked for in, also where one takes longer to check', async () => {

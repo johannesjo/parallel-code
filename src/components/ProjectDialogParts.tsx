@@ -102,7 +102,11 @@ export function ProjectCheckbox(props: {
       <input
         type="checkbox"
         checked={props.checked}
-        onChange={(e) => props.onChange(e.currentTarget.checked)}
+        onChange={(e) => {
+          props.onChange(e.currentTarget.checked);
+          // A change that is refused, or takes effect later, must not look made.
+          e.currentTarget.checked = props.checked;
+        }}
         style={{ margin: '2px 0 0', cursor: 'pointer', 'accent-color': theme.accent }}
       />
       <span style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>

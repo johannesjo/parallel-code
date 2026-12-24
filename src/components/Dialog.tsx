@@ -1,4 +1,5 @@
 import {
+  ErrorBoundary,
   Show,
   createEffect,
   createMemo,
@@ -25,6 +26,7 @@ import {
   pushDialog,
 } from '../lib/dialog-stack';
 import { theme } from '../lib/theme';
+import { PanelCrash } from './PanelCrash';
 
 interface DialogProps {
   open: boolean;
@@ -282,7 +284,20 @@ export function Dialog(props: DialogProps) {
             }}
           >
             <DialogHoldsContext.Provider value={holds}>
-              {props.children}
+              {/* A crash in what a dialog shows must not take down what is behind it. */}
+              <ErrorBoundary
+                fallback={(err, reset) => (
+                  <PanelCrash
+                    err={err}
+                    title="Dialog crashed"
+                    onRetry={reset}
+                    onClose={props.onClose}
+                    style={{ background: 'transparent', border: 'none' }}
+                  />
+                )}
+              >
+                {props.children}
+              </ErrorBoundary>
             </DialogHoldsContext.Provider>
           </div>
         </div>

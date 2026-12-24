@@ -1,23 +1,19 @@
 /** The `git` invocation every document-workspace module shares. */
 import { debug as logDebug } from '../log.js';
-import { exec } from '../ipc/git-exec.js';
+import { runGit } from '../ipc/git-exec.js';
 
 /** A document's history can be large; `git log -p` on it must not be truncated. */
 const MAX_BUFFER = 20 * 1024 * 1024;
 /**
  * Generous enough for slow commit hooks and signing, but one hung git (a hook
- * waiting for input, a stalled network drive) must not hold the project lock,
- * and with it every save, forever.
+ * waiting for input, a stalled network drive) must not hold the repository's
+ * lock, and with it every save, forever.
  */
 const TIMEOUT_MS = 5 * 60_000;
 
 export async function git(cwd: string, args: string[]): Promise<string> {
   logDebug('git', args.join(' '));
-  const { stdout } = await exec('git', args, {
-    cwd,
-    maxBuffer: MAX_BUFFER,
-    timeout: TIMEOUT_MS,
-  });
+  const { stdout } = await runGit(args, { cwd, maxBuffer: MAX_BUFFER, timeoutMs: TIMEOUT_MS });
   return stdout;
 }
 

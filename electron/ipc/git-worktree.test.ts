@@ -2,10 +2,10 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { buildSync } from 'esbuild';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { archive, electronPath, printedInElectron } from './electron-test-helpers.js';
 import {
   createWorktree,
   ensureClaudeSandboxFiles,
@@ -658,6 +658,56 @@ describe('createWorktree copy mode', () => {
     expect(fs.existsSync(path.join(root, 'config', 'local.json'))).toBe(true);
   });
 
+  // As npm, pnpm and agents link folders on Windows.
+  it('removes junctions with the worktree, but not what they lead to', async () => {
+    const root = ignoredRepository();
+    const library = path.join(root, 'library');
+    fs.mkdirSync(library);
+    fs.writeFileSync(path.join(library, 'index.js'), 'library\n');
+    const { path: worktreePath } = await createWorktree(root, 'task/junctions', []);
+    const own = path.join(worktreePath, 'a-package');
+    fs.mkdirSync(own);
+    fs.symlinkSync(library, path.join(worktreePath, 'library'), 'junction');
+    // The folder of this one goes first.
+    fs.symlinkSync(own, path.join(worktreePath, 'z-link'), 'junction');
+
+    await removeWorktree(root, 'task/junctions', true, worktreePath);
+
+    expect(fs.existsSync(worktreePath)).toBe(false);
+    expect(fs.readFileSync(path.join(library, 'index.js'), 'utf8')).toBe('library\n');
+  });
+
+  it('says what is in use on Windows, rather than that a container left it behind', async () => {
+    const root = ignoredRepository();
+    const { path: worktreePath } = await createWorktree(root, 'task/in-use', []);
+    const onWindows = new Map<PropertyKey, unknown>([
+      ['platform', 'win32'],
+      ['getuid', undefined],
+      ['getgid', undefined],
+    ]);
+    vi.stubGlobal(
+      'process',
+      new Proxy(process, {
+        get: (target, key) => (onWindows.has(key) ? onWindows.get(key) : Reflect.get(target, key)),
+      }),
+    );
+    const inUse = "EBUSY: resource busy or locked, unlink 'C:\\task\\log.txt'";
+    const rm = vi.spyOn(fs.promises, 'rm').mockRejectedValue(new Error(inUse));
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      rm.mockRestore();
+    });
+
+    const removal = expect(removeWorktree(root, 'task/in-use', true, worktreePath)).rejects.toThrow(
+      inUse,
+    );
+    await vi.waitFor(() => expect(rm).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(10_000);
+    await removal;
+  });
+
   it('copies what a top-level symlinked entry points at, so the copy never dangles', async () => {
     const root = ignoredRepository();
     const shared = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-shared-'));
@@ -1093,32 +1143,11 @@ describe('ensureClaudeSandboxFiles', () => {
   });
 });
 
-/** Electron's executable, or nothing where it was never started: that is what downloads it. */
-function installedElectron(): string {
-  const folder = path.resolve(import.meta.dirname, '../../node_modules/electron');
-  try {
-    const file = path.join(folder, 'dist', fs.readFileSync(path.join(folder, 'path.txt'), 'utf8'));
-    return fs.existsSync(file) ? file : '';
-  } catch {
-    return '';
-  }
-}
-
-const electron = installedElectron();
+const electron = electronPath();
 
 // Electron's own `fs` takes an `.asar` archive for a folder. Node's does not, so the tests above
 // cannot tell whether archives arrive in a worktree.
 describe.skipIf(!electron)('createWorktree in Electron', () => {
-  /** A small archive as Electron makes them for apps. */
-  function archive(): Buffer {
-    const files = Buffer.from('{"files":{"a.js":{"size":4,"offset":"0"}}}'.padEnd(44));
-    const sizes = Buffer.alloc(16);
-    [4, files.length + 8, files.length + 4, files.length].forEach((n, i) =>
-      sizes.writeUInt32LE(n, 4 * i),
-    );
-    return Buffer.concat([sizes, files, Buffer.from('1+1;')]);
-  }
-
   function write(root: string, file: string, content: string | Buffer): void {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), content);
@@ -1128,24 +1157,10 @@ describe.skipIf(!electron)('createWorktree in Electron', () => {
   function createInElectron(root: string, copyDirs: string[]): string {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-in-electron-'));
     tempDirs.push(dir);
-    const script = path.join(dir, 'create-worktree.cjs');
-    buildSync({
-      stdin: {
-        contents: `import { createWorktree } from './git-worktree.js';
-          createWorktree(...JSON.parse(process.argv[2])).then(({ path }) => console.log(path));`,
-        loader: 'ts',
-        resolveDir: import.meta.dirname,
-      },
-      outfile: script,
-      bundle: true,
-      platform: 'node',
-    });
-    const args = [root, 'task/archives', [], 'main', false, copyDirs];
-    return execFileSync(electron, [script, JSON.stringify(args)], {
-      encoding: 'utf8',
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '' },
-      timeout: 20_000,
-    }).trim();
+    const args = JSON.stringify([root, 'task/archives', [], 'main', false, copyDirs]);
+    const code = `import { createWorktree } from './git-worktree.js';
+      createWorktree(...${args}).then(({ path }) => console.log(path));`;
+    return printedInElectron(electron ?? '', code, dir).trim();
   }
 
   it('copies a folder with an archive in it completely', () => {

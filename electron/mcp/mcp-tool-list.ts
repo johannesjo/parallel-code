@@ -856,7 +856,8 @@ export const COORDINATOR_TOOLS: ToolDef[] = [
   },
   {
     name: 'merge_task',
-    description: "Merge a task's branch into the base branch.",
+    description:
+      "Merge a task's branch into the base branch. Tell the user what a `warning` in the result says.",
     inputSchema: {
       type: 'object',
       properties: {

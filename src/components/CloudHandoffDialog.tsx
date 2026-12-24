@@ -1,5 +1,5 @@
 import { Show, createEffect, createSignal, createUniqueId, on } from 'solid-js';
-import { uncommittedLabel } from '../lib/claude-cloud';
+import { uncommittedLabel } from '../../electron/shared/uncommitted-work';
 import { errMessage } from '../lib/log';
 import {
   type CloudHandoffFacts,

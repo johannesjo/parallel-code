@@ -3,6 +3,11 @@
 import { IPC } from '../../electron/ipc/channels';
 import type { RemoteCloudHandoff } from '../../electron/remote/protocol';
 import { UNSEEN_FILES_ERROR } from '../../electron/shared/commit-errors';
+import {
+  NAMED_UNCOMMITTED_PATHS,
+  summarizeUncommitted,
+  type UncommittedSummary,
+} from '../../electron/shared/uncommitted-work';
 import type { ChangedFile, CommitInfo } from '../ipc/types';
 import {
   buildCloudHandoffPrompt,
@@ -10,10 +15,7 @@ import {
   type CloudHandoffInput,
   cloudLaunchArgs,
   isClaudeCommand,
-  NAMED_UNCOMMITTED_PATHS,
   remoteControlCommand,
-  summarizeUncommitted,
-  type UncommittedSummary,
 } from '../lib/claude-cloud';
 import { Channel, invoke } from '../lib/ipc';
 import { getTaskDiffBaseBranch } from '../lib/load-task-diff';

@@ -1,4 +1,3 @@
-import { rmSync } from 'fs';
 import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -25,6 +24,7 @@ import type {
 import { errMessage, warn as logWarn } from '../log.js';
 import { exec } from './git-exec.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
+import { removeFolder, removeFolderSync } from './remove-folder.js';
 
 // Every image crosses IPC as a data URL and stays in the renderer's memory.
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -220,8 +220,12 @@ async function askToServe(run: ActiveRun, commands: ServeCommands, ask: Ask): Pr
 export function stopAllTaskScreens(): void {
   killAllCaptures();
   for (const dir of [...outDirs.values(), ...baseRoots]) {
-    // rmSync unlinks symlinks such as node_modules without following them.
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      removeFolderSync(dir);
+    } catch (error) {
+      // On Windows, a server that was just stopped may still hold a file.
+      logWarn('taskScreens', 'Could not delete a capture', { error: errMessage(error) });
+    }
   }
   outDirs.clear();
   baseRoots.clear();
@@ -232,14 +236,12 @@ async function git(cwd: string, args: string[]): Promise<string> {
 }
 
 async function removeBaseCheckout(worktree: string, baseRoot: string): Promise<void> {
-  // `git worktree remove` unlinks symlinks such as node_modules without following them.
-  try {
-    await git(worktree, ['worktree', 'remove', '--force', join(baseRoot, 'base')]);
-  } catch (error) {
+  // Claude may have linked the task's node_modules into it, and on Windows, `git worktree remove`
+  // can follow a junction and empty that.
+  const error = await removeFolder(baseRoot);
+  if (error)
     logWarn('taskScreens', 'Could not remove the base checkout', { error: errMessage(error) });
-  }
-  await rm(baseRoot, { recursive: true, force: true });
-  // A failed remove, or a quit mid-run, leaves the checkout registered in the repo.
+  // This, or a quit mid-run, leaves the checkout registered in the repo.
   await git(worktree, ['worktree', 'prune']).catch((error: unknown) =>
     logWarn('taskScreens', 'Could not prune worktrees', { error: errMessage(error) }),
   );

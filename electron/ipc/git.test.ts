@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { promisify } from 'util';
 
-vi.mock('child_process', () => {
+vi.mock('child_process', async () => {
+  const { spawnThrough } = await import('./git-exec-test-helpers.js');
   const mockExecFile = vi.fn();
   // Handlers dispatch on the subcommand, so drop leading global options such as
   // `-c diff.autoRefreshIndex=false` and `--no-optional-locks`.
@@ -28,11 +29,9 @@ vi.mock('child_process', () => {
 
   return {
     execFile: mockExecFile,
-    spawn: vi.fn(() => ({
-      stdout: { on: vi.fn() },
-      stderr: { on: vi.fn() },
-      on: vi.fn(),
-    })),
+    spawn: spawnThrough((file, args, options, done) =>
+      mockExecFile(file, subcommandFirst(args), options, done),
+    ),
   };
 });
 
@@ -1761,10 +1760,19 @@ describe('mergeTask (mergeWorktreePath)', () => {
       const [cmd] = args;
       // Repo lock key
       if (cmd === 'rev-parse' && args.includes('--git-common-dir')) return cb(null, '.git\n', '');
-      // localBranchExists('main') → true; all other --verify refs → false
-      if (cmd === 'rev-parse' && args[1] === '--verify' && args[2] === 'refs/heads/main')
+      // The base and the task's branch exist; all other --verify refs → false
+      if (
+        cmd === 'rev-parse' &&
+        args[1] === '--verify' &&
+        /^refs\/heads\/(main|feature\/test-branch)$/.test(args[2])
+      )
         return cb(null, 'sha\n', '');
       if (cmd === 'rev-parse' && args[1] === '--verify') return cb(new Error('no ref'), '', '');
+      // The checkout is on the base, which a merge asks together with the commits it is about
+      if (cmd === 'rev-parse' && args[1] === '--symbolic-full-name')
+        return cb(null, 'refs/heads/main\n', '');
+      if (cmd === 'rev-parse' && args.includes('--symbolic-full-name'))
+        return cb(null, 'head\ntask\nrefs/heads/main\n', '');
       // No remote HEAD
       if (cmd === 'symbolic-ref') return cb(new Error('no remote'), '', '');
       // merge-base for diff-base detection

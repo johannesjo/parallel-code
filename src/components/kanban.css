@@ -867,9 +867,9 @@
   border-color: color-mix(in srgb, var(--error) 55%, var(--border));
 }
 /* Fits "99 waiting", so the save state after it stays put as the count changes. */
-.kanban-chat-waiting {
+.kanban-chat-needs {
   display: inline-block;
-  min-width: 9ch;
+  min-width: 11ch;
   margin-left: 6px;
-  color: var(--fg-muted);
+  color: var(--warning);
 }

@@ -4,7 +4,7 @@ import { invoke } from '../lib/ipc';
 import type { NestedWork } from '../ipc/types';
 import { getPrChecks } from './pr-checks-state';
 import { getProject } from './projects';
-import { readCloseLosses, readMergeLeftovers } from './task-close-losses';
+import { readCloseLosses } from './task-close-losses';
 import type { Task } from './types';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
@@ -22,7 +22,7 @@ const task = {
 /** What git answers about the worktree; a fact set to an Error fails to load. */
 function worktree(facts: {
   status?: object | Error;
-  files?: { path: string; status: string }[] | Error;
+  files?: { path: string; previous_path?: string; status: string }[] | Error;
   nested?: { name: string; linked?: boolean }[];
   nestedWork?: NestedWork[] | Error;
   commits?: number | Error;
@@ -93,6 +93,29 @@ describe('readCloseLosses', () => {
     expect(await readCloseLosses(task)).toEqual([sentence]);
   });
 
+  it('names also what no commit takes, and a moved file once', async () => {
+    const [old, staged, gone] = [
+      { path: 'old.ts', status: 'D' },
+      { path: 'new.ts', status: 'A' },
+      // Staged and then deleted.
+      { path: 'gone.ts', status: 'A' },
+    ];
+    const files = [{ path: 'new.ts', previous_path: 'old.ts', status: 'R' }];
+    worktree({ status: { ...dirty, uncommitted_files: [old, staged, gone] }, files });
+    expect(await readCloseLosses(task)).toEqual([
+      '2 uncommitted changed files (new.ts, gone.ts), 1 of them new, will be permanently lost.',
+    ]);
+    worktree({ status: { ...dirty, uncommitted_files: [gone] } });
+    expect(await readCloseLosses(task)).toEqual([
+      '1 uncommitted changed file (gone.ts), a new file, will be permanently lost.',
+    ]);
+  });
+
+  it('leaves out files that only the app itself put there', async () => {
+    worktree({ files: [{ path: '.claude/settings.local.json', status: '?' }] });
+    expect(await readCloseLosses(task)).toEqual([]);
+  });
+
   it.each([
     [1, 'This branch has 1 commit that is not in main.'],
     [3, 'This branch has 3 commits that are not in main.'],
@@ -157,6 +180,7 @@ describe('readCloseLosses', () => {
     const file = (path: string, status = 'M') =>
       ({ path, status, lines_added: 1, lines_removed: 0, committed: false }) as const;
     worktree({
+      status: dirty,
       // `api` is linked and stays; `libs/sync` is not at the top level, so git lists the folder.
       files: [file('api/server.ts'), file('web/draft.ts'), file('libs/sync/', '?'), file('own.ts')],
       nested: [{ name: 'api', linked: true }, { name: 'web' }],
@@ -247,40 +271,4 @@ describe('readCloseLosses', () => {
       expect(invoke).not.toHaveBeenCalled();
     },
   );
-});
-
-describe('readMergeLeftovers', () => {
-  const files = [
-    { path: 'a.ts', status: 'M' },
-    { path: 'web/b.ts', status: '?' },
-  ];
-
-  it('names what a merge does not take along, and nothing else', async () => {
-    worktree({ status: ahead, commits: 3 });
-    expect(await readMergeLeftovers(task)).toEqual([]);
-    const work = { commits: 0, stashes: 0, files: [] };
-    worktree({
-      status: { ...dirty, ...ahead },
-      files,
-      nested: [{ name: 'web' }],
-      nestedWork: [{ path: 'web', work: { ...work, commits: 1 } }],
-    });
-    expect(await readMergeLeftovers(task)).toEqual([
-      'The worktree has 1 uncommitted changed file (a.ts).',
-      'The repository web in this worktree has 1 commit that is on no remote.',
-    ]);
-    worktree({ status: dirty, files: new Error('no') });
-    expect(await readMergeLeftovers(task)).toEqual(['The worktree has uncommitted changes.']);
-  });
-
-  it('takes a worktree for one with work when it cannot tell', async () => {
-    const unchecked = ['Could not check the worktree for work that would be lost.'];
-    worktree({ status: new Error('no') });
-    expect(await readMergeLeftovers(task)).toEqual(unchecked);
-    worktree({ status: { current_branch: null, base_branch: null, head_sha: undefined } });
-    expect(await readMergeLeftovers(task)).toEqual(unchecked);
-    // The merge takes the task's branch, so commits made here would go unmerged.
-    worktree({ status: { current_branch: null } });
-    expect(await readMergeLeftovers(task)).toEqual(["The worktree is not on this task's branch."]);
-  });
 });

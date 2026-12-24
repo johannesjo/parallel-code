@@ -8,6 +8,13 @@ import { GitBranchIcon, GitMergeIcon } from './icons';
 
 type UpdateRoute = BaseSync | 'agent';
 
+/** What a button for `kind` says while that runs; undefined while it does not. */
+export function syncLabel(state: MergeState, kind: BaseSync): string | undefined {
+  if (state.syncing() !== kind) return undefined;
+  if (state.cancelling()) return 'Cancelling…';
+  return kind === 'rebase' ? 'Rebasing…' : 'Merging…';
+}
+
 const routeTitle = (route: UpdateRoute, base: string) =>
   route === 'rebase'
     ? `Replay this branch's commits on top of ${base}`
@@ -46,11 +53,7 @@ export function BaseSyncLine(props: {
     else void props.state.syncWithBase(r);
   };
   const label = () =>
-    props.state.syncing() === 'rebase'
-      ? 'Rebasing…'
-      : props.state.syncing() === 'merge'
-        ? 'Merging…'
-        : 'Update branch';
+    syncLabel(props.state, 'rebase') ?? syncLabel(props.state, 'merge') ?? 'Update branch';
 
   return (
     <div style={{ 'margin-bottom': '12px', 'font-size': '13px' }}>

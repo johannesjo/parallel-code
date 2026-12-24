@@ -90,14 +90,14 @@ afterEach(() => {
 it('closes the board side panel at once when its task is closed', () => {
   setStore('activeTaskId', 'shown');
   confirmClose();
-  expect(closeTask).toHaveBeenCalledWith('shown');
+  expect(closeTask).toHaveBeenCalledWith('shown', { mergedHead: undefined });
   expect(boardSidePanelOpen()).toBe(false);
 });
 
 it('leaves the side panel open when another task is closed', () => {
   setStore('activeTaskId', 'other');
   confirmClose();
-  expect(closeTask).toHaveBeenCalledWith('shown');
+  expect(closeTask).toHaveBeenCalledWith('shown', { mergedHead: undefined });
   expect(boardSidePanelOpen()).toBe(true);
 });
 
@@ -172,6 +172,31 @@ it.each<Partial<Task>>([
   openDialog({ ...task, ...kind });
   expect(button('Close')?.disabled).toBe(false);
   expect(button('Close and delete')).toBeUndefined();
+});
+
+it.each([
+  ['answers that it could not read it', { current_branch: null, base_branch: null }],
+  ['fails', undefined],
+])('does not take a worktree for clean when Git %s', async (_, status) => {
+  vi.mocked(invoke).mockImplementation(async (channel: string) => {
+    if (channel !== IPC.GetWorktreeStatus) return [];
+    if (!status) throw new Error('git broke');
+    return status;
+  });
+  openDialog({ ...task, gitIsolation: 'worktree' });
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain(
+      'Warning: Could not check the worktree for work that would be lost.',
+    ),
+  );
+  // Still the user's call: a broken worktree could not be closed otherwise.
+  button('Close and delete')?.click();
+  expect(closeTask).toHaveBeenCalled();
+});
+
+it('closes a merged task only as far as its merge goes', () => {
+  closeTaskNow('shown', 'merged', 'abc');
+  expect(closeTask).toHaveBeenCalledWith('shown', { mergedHead: 'abc' });
 });
 
 it('offers no retro when the task has no running agent', () => {

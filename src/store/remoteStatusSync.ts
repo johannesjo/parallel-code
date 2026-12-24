@@ -20,6 +20,7 @@ import {
   stripAnsi,
 } from './taskStatus';
 import { leadChatState, taskUsesAgentChat } from './agent-chat';
+import { remoteThreads } from './remote-threads';
 import { isAgentSuspended } from './agent-suspend';
 import { getPrChecks } from './pr-checks-state';
 import { hasOpenTaskPr } from './pr-babysit';
@@ -157,6 +158,7 @@ export function startRemoteStatusSync(): () => void {
           | 'pr'
           | 'waiting'
           | 'waitReason'
+          | 'threads'
         >
       > = {};
       for (const taskId of [...store.taskOrder, ...store.collapsedTaskOrder]) {
@@ -212,6 +214,8 @@ export function startRemoteStatusSync(): () => void {
           // The decision Project chat flagged says what it waits on better than its last words.
           lastLine: decision ? plainMarkdownText(decision.question) : agentPreview(chat, agentId),
           ...wait,
+          // Untracked: what a working task says changes every frame, and the timer reads it.
+          threads: untrack(() => remoteThreads(project.id)),
         };
       }
 

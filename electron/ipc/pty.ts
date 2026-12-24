@@ -6,7 +6,12 @@ import {
   hasTerminalUserActivity,
   type TerminalDraft,
 } from '../shared/terminal-input.js';
-import { stopAgentChat, stopAllAgentChats, runningAgentChatIds } from '../chat/sessions.js';
+import {
+  getChatProcessRoots,
+  runningAgentChatIds,
+  stopAgentChat,
+  stopAllAgentChats,
+} from '../chat/sessions.js';
 import { execFileSync, execFile, spawn as cpSpawn } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -1332,6 +1337,12 @@ export function resumeAgent(agentId: string): void {
 }
 
 export function killAgent(agentId: string): void {
+  void endAgent(agentId);
+}
+
+/** Resolves once the agent's container has stopped, which outlasts its terminal; at once without one. */
+function endAgent(agentId: string): Promise<void> {
+  let containerStopped = Promise.resolve();
   pendingSpawns.delete(agentId);
   codexExitIds.delete(agentId);
   carriedScrollback.delete(agentId);
@@ -1348,13 +1359,51 @@ export function killAgent(agentId: string): void {
     session.subscribers.clear();
     session.resizeSubscribers.clear();
     // Stop the Docker container first so it doesn't keep running after the
-    // local PTY process (docker run) is killed. Fire-and-forget; the PTY kill
-    // below is the authoritative termination signal.
-    if (session.containerName) {
-      stopDockerContainer(session.containerName);
-    }
+    // local PTY process (docker run) is killed. Not waited for here; the PTY
+    // kill below is the authoritative termination signal.
+    if (session.containerName) containerStopped = stopDockerContainer(session.containerName);
     session.proc.kill();
   }
+  return containerStopped;
+}
+
+/** How long `stopAgents` waits for a process that ignores being told to end. */
+const STOP_DEADLINE_MS = 5_000;
+const STOP_POLL_MS = 25;
+
+function processRuns(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // Anything but "no such process", e.g. one of another user's.
+    return (err as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
+/**
+ * Stops agents and shells and resolves once they have ended, containers
+ * included, so that what they left in their worktree is final. One that will
+ * not end is left behind after a while.
+ */
+export async function stopAgents(agentIds: string[]): Promise<void> {
+  const terminals = agentIds.flatMap((id) => sessions.get(id) ?? []);
+  const chats = getChatProcessRoots().filter((chat) => agentIds.includes(chat.agentId));
+  const containers = agentIds.map((agentId) => {
+    try {
+      return endAgent(agentId);
+    } catch (error) {
+      logWarn('pty', `could not stop ${agentId}`, { error: String(error) });
+      return undefined;
+    }
+  });
+  const running = () =>
+    terminals.some((session) => sessions.get(session.agentId) === session) ||
+    chats.some((chat) => processRuns(chat.pid));
+  const deadline = Date.now() + STOP_DEADLINE_MS;
+  while (running() && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, STOP_POLL_MS));
+  await Promise.all(containers);
 }
 
 /** Compare process groups because a pipeline can outlive its leader and a child
@@ -1796,14 +1845,13 @@ function buildDockerCredentialMounts(
   return mounts;
 }
 
-/**
- * Asynchronously stop a Docker container by name. Fire-and-forget — errors are
- * silently swallowed because the container may have already exited by the time
- * this is called.
- */
-function stopDockerContainer(name: string): void {
-  execFile('docker', ['stop', name], { timeout: 10_000 }, () => {
-    // Intentionally ignore errors: container may not exist or may have already stopped.
+/** Stops a Docker container by name, resolving once it has ended or did not in time. */
+function stopDockerContainer(name: string): Promise<void> {
+  return new Promise((resolve) => {
+    execFile('docker', ['stop', name], { timeout: 10_000 }, () => {
+      // Errors are ignored: the container may not exist or may have already stopped.
+      resolve();
+    });
   });
 }
 
