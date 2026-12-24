@@ -38,6 +38,8 @@ import {
   hiddenEdits,
   inPlaceOf,
   isFolder,
+  isGarbled,
+  isOneNeverClean,
   isStaged,
   leaveStashed,
   leftAutostash,
@@ -376,18 +378,19 @@ export async function clearTheWay(merge: UnfinishedMerge, landed = false): Promi
       inTheWay = inTheWay.filter(({ file, state }) => state[1] !== '.' || others.has(file));
     }
     if (inTheWay.length === 0) return notes;
+    const files = [...new Set(inTheWay.map(({ file }) => file))];
     const isReplaced = ({ file }: ChangedFile) =>
       isFolder(path.join(root, file)) || inPlaceOf(root, file) !== undefined;
     if (
       changed.some(({ unmerged }) => unmerged) ||
-      inTheWay.some((c) => hasTwoVersions(c) || isReplaced(c)) ||
+      inTheWay.some((c) => hasTwoVersions(c) || isReplaced(c) || isGarbled(c.file)) ||
       (await operationInProgress(root)) ||
-      !((await isAt(root, [base])) || (returnTo && (await isAt(root, returnTo))))
+      !((await isAt(root, [base])) || (returnTo && (await isAt(root, returnTo)))) ||
+      (await isOneNeverClean(root, files))
     )
       return notes;
     const where = { kind: 'merge' as const, cwd: root, landed };
     const beforeWrite = saveNewer(merge, where, inTheWay, (note) => note && notes.push(note));
-    const files = [...new Set(inTheWay.map(({ file }) => file))];
     notes.push((await saveEdits(merge, where, files)).note);
     await restoreFiles(root, files, beforeWrite);
   } catch (err) {

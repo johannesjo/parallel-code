@@ -348,6 +348,16 @@ describe.skipIf(process.platform === 'win32').concurrent('a hook that changes ot
     return stash;
   }
 
+  /** Expects that the checkout could not return, and that nothing was done to get it there. */
+  function expectStayed({ root }: TestRepo, message: string, branch = 'main'): void {
+    expect(message).toContain(`${root} could not be switched back to dev: `);
+    expect(message).not.toContain('Edits made meanwhile');
+    expect(git(root, 'symbolic-ref', '--short', 'HEAD')).toBe(branch);
+    const stashes = git(root, 'stash', 'list', '--format=%gs').split('\n');
+    expect(stashes).toEqual([expect.stringContaining('Parallel Code: set aside to merge ')]);
+    expect(message).toContain(`in the stash “${stashes[0].replace(/^On dev: /, '')}”.`);
+  }
+
   it.each<[string, (repo: TestRepo) => Promise<unknown>, Shape, string]>([
     ['a squash', squash, 'rebase', 'pre-commit'],
     ['a merge', merge, 'merge commit', 'pre-merge-commit'],
@@ -404,13 +414,40 @@ describe.skipIf(process.platform === 'win32').concurrent('a hook that changes ot
     const repo = createNeeded('rebase');
     installHook(repo, 'pre-commit', [...lines, 'echo tests failed >&2', 'exit 1']);
     const { message } = (await squash(repo).catch((err: unknown) => err)) as Error;
-    expect(message).toContain(`${repo.root} could not be switched back to dev: `);
-    expect(git(repo.root, 'symbolic-ref', '--short', 'HEAD')).toBe(branch);
+    expectStayed(repo, message, branch);
     expect(git(repo.root, 'show', ':plan.txt')).toBe(branch === 'main' ? 'formatted' : 'plan');
     expect(read(path.join(repo.root, 'plan.txt'))).toBe('again\n');
-    const stashes = git(repo.root, 'stash', 'list', '--format=%gs').split('\n');
-    expect(stashes).toEqual([expect.stringContaining('Parallel Code: set aside to merge ')]);
-    expect(message).toContain(`in the stash “${stashes[0].replace(/^On dev: /, '')}”.`);
+  });
+
+  // Git does not find a file by what is left of such a name here, so a stash would not have it.
+  // Other systems do not have such names, or change them.
+  it.skipIf(process.platform !== 'linux')('leaves a file whose name is not UTF-8', async () => {
+    const repo = createRepo(base, 'rebase');
+    const file = Buffer.concat([Buffer.from(`${repo.root}/`), Buffer.from('Grüße.txt', 'latin1')]);
+    fs.writeFileSync(file, 'only on dev\n');
+    git(repo.root, 'add', '--', 'Gr*');
+    git(repo.root, 'commit', '-qm', 'New on dev', '--', 'Gr*');
+    installHook(repo, 'post-commit', [
+      "file=$(printf 'Gr\\374\\337e.txt')",
+      'echo formatted > "$file"',
+      'git add -- "$file"',
+    ]);
+    const { warning = '' } = (await squash(repo)) as { warning?: string };
+    expectStayed(repo, warning);
+    expect(fs.readFileSync(file, 'utf8')).toBe('formatted\n');
+  });
+
+  it('makes no stash of a file that git calls changed as it writes it', async () => {
+    const repo = createRepo(base, 'rebase');
+    const main = path.join(repo.state, 'main');
+    git(repo.root, 'worktree', 'add', '-q', main, 'main');
+    write(main, 'crlf.txt', 'only on main\r\n');
+    git(main, 'add', 'crlf.txt');
+    git(main, 'commit', '-qm', 'New on main');
+    git(repo.root, 'worktree', 'remove', main);
+    fs.appendFileSync(path.join(repo.root, '.git/info/attributes'), 'crlf.txt text\n');
+    const { warning = '' } = (await squash(repo)) as { warning?: string };
+    expectStayed(repo, warning);
   });
 });
 

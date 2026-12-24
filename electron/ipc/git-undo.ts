@@ -228,6 +228,30 @@ async function areSame(file: string, other: string): Promise<boolean> {
 }
 
 /**
+ * Has git write `files` as they are in `tree` to a folder of their own, for `work`, which also gets
+ * the environment for an index of that tree.
+ */
+function withCopies<T>(
+  cwd: string,
+  tree: string,
+  files: readonly string[],
+  work: (copies: string, env: NodeJS.ProcessEnv) => Promise<T>,
+): Promise<T> {
+  return withOwnIndex(async (env, dir) => {
+    const copies = path.join(dir, 'files');
+    await fs.promises.mkdir(copies);
+    await quietGit(cwd, ['read-tree', tree], env);
+    await inGroups(files, async (paths) => {
+      const args = ['checkout-index', '-q', `--prefix=${copies.split(path.sep).join('/')}/`];
+      await quietGit(cwd, [...args, '--', ...paths], env).catch((err: unknown) =>
+        logWarn('git', 'could not write files again', { cwd, err: gitErrorText(err) }),
+      );
+    });
+    return work(copies, env);
+  });
+}
+
+/**
  * Those of `files` that are byte for byte as git writes them from `tree`. `filesUnlike` compares
  * what git would store, which for a file with conflict markers is something else if a filter such
  * as Git LFS stores files in another form.
@@ -238,19 +262,28 @@ export async function filesWrittenFrom(
   files: readonly string[],
 ): Promise<string[]> {
   if (files.length === 0) return [];
-  return withOwnIndex(async (env, dir) => {
-    const copies = path.join(dir, 'files');
-    await quietGit(cwd, ['read-tree', tree], env);
-    await inGroups(files, async (paths) => {
-      const args = ['checkout-index', '-q', `--prefix=${copies.split(path.sep).join('/')}/`];
-      await quietGit(cwd, [...args, '--', ...paths], env).catch((err: unknown) =>
-        logWarn('git', 'could not write files again', { cwd, err: gitErrorText(err) }),
-      );
-    });
+  return withCopies(cwd, tree, files, async (copies) => {
     const written: string[] = [];
     for (const file of files)
       if (await areSame(path.join(cwd, file), path.join(copies, file))) written.push(file);
     return written;
+  });
+}
+
+/**
+ * Whether git calls one of `files` changed even where nobody has touched what it wrote, as it does
+ * with some line endings and filters. It does not switch over such a file, whatever is done to it.
+ */
+export async function isOneNeverClean(cwd: string, files: readonly string[]): Promise<boolean> {
+  if (files.length === 0) return false;
+  return withCopies(cwd, 'HEAD', files, async (copies, env) => {
+    const at = { ...env, GIT_WORK_TREE: copies };
+    let found = false;
+    await inGroups(files, async (paths) => {
+      const changed = await changedFiles(cwd, { args: ['--', ...paths], env: at });
+      found ||= changed.some(({ state }) => state[1] === 'M');
+    });
+    return found;
   });
 }
 
@@ -394,7 +427,7 @@ export function stampOf(cwd: string, file: string): string | undefined {
 }
 
 /** Whether a name is not UTF-8. Git does not find a file by what is left of such a name here. */
-const isGarbled = (file: string) => file.includes('\uFFFD');
+export const isGarbled = (file: string) => file.includes('\uFFFD');
 
 /** Whether there is a folder with files in it, which git deletes to write a file of that name. */
 function isUsedFolder(folder: string): boolean {
