@@ -63,6 +63,9 @@ function UpdateRow() {
             Version {updateStatus().latestVersion} is downloaded. Use the update button in the
             sidebar to restart &amp; install.
           </Match>
+          <Match when={updateStatus().phase === 'installing'}>
+            Version {updateStatus().latestVersion} is being installed. It runs from the next start.
+          </Match>
         </Switch>
       }
     >

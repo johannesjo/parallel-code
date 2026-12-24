@@ -139,8 +139,8 @@ export function initAutoUpdater(win: BrowserWindow): void {
 /** Check GitHub Releases for a newer version. Resolves with the latest status. */
 export async function checkForUpdates(): Promise<UpdateStatus> {
   if (!isAutoUpdateSupported()) return { ...status };
-  // A check while downloading/downloaded would clobber that progress.
-  if (status.phase === 'downloading' || status.phase === 'downloaded') return { ...status };
+  // A check from downloading on would clobber that progress.
+  if (['downloading', 'downloaded', 'installing'].includes(status.phase)) return { ...status };
   try {
     setPhase('checking', { error: null });
     await getAutoUpdater().checkForUpdates();
@@ -165,11 +165,18 @@ export async function downloadUpdate(): Promise<UpdateStatus> {
 /** Relaunch onto a downloaded update. No-op unless an update is downloaded. */
 export async function quitAndInstallUpdate(): Promise<void> {
   if (status.phase !== 'downloaded') return;
+  // Stopping git can take seconds. A second press meanwhile would install the update twice, which
+  // deletes an AppImage that has no version in its name.
+  setPhase('installing', { error: null });
   // Now rather than while quitting: an AppImage starts the new version before this one quits, and
   // that one gives up when it finds this one still here, undoing a merge.
   await stopGitOperations();
   try {
     getAutoUpdater().quitAndInstall();
+    // The user may still decide not to quit. An AppImage is replaced by then, so only a new start is
+    // left to do; elsewhere they can press the button again. An error has set its own phase.
+    if (process.platform !== 'linux' && getUpdateStatus().phase === 'installing')
+      setPhase('downloaded');
   } catch (err) {
     logError(LOG, 'quitAndInstall failed', err);
     setPhase('error', { error: errMessage(err) });
