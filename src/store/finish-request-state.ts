@@ -23,6 +23,7 @@ import {
   prBoardStatus,
   type PrChecksState,
 } from './pr-checks-state';
+import { taskGitWork } from './task-git';
 import { taskPrUrl } from './task-prs';
 import type { Task } from './types';
 
@@ -200,6 +201,8 @@ export function describeFinish(facts: FinishFacts): FinishView {
  */
 export interface FinishRuntime {
   merging?: boolean;
+  /** The user stopped it; a local merge that has not begun yet then does not. */
+  cancelling?: boolean;
   /** Identifies a repeat of the agent's local request, independent of later card clicks. */
   localRequestKey?: string;
   note?: string;
@@ -274,6 +277,11 @@ function primaryPr(task: Task): FinishFacts['pr'] {
   return { number: Number(parseGitHubUrl(url)?.number), checks, onOtherBranch };
 }
 
+/** Whether git merges the task, whoever began that: the card, the Finish dialog or a phone. */
+export function mergesLocally(taskId: string): boolean {
+  return taskGitWork(taskId).includes('merge');
+}
+
 /** The card's state for a task's waiting request; undefined without one. */
 export function finishView(taskId: string): FinishView | undefined {
   const request = finishRequest(taskId);
@@ -287,7 +295,7 @@ export function finishView(taskId: string): FinishView | undefined {
     // A status read before the request may predate the requested commit.
     headSha:
       (git && !git.error && git.refreshedAt > request.requestedAt && git.head_sha) || undefined,
-    merging: finishRuntime(taskId).merging === true,
+    merging: finishRuntime(taskId).merging === true || mergesLocally(taskId),
     firstGreen: finishRuntime(taskId).firstGreen,
     otherOpenPrs: getTaskExtraPrs(taskId).filter(
       (pr) => !getPrChecks(extraPrWatchId(taskId, pr.url))?.merged,

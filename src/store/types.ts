@@ -143,6 +143,8 @@ export interface Project {
   /** Plain prefix ("task") or full pattern with {name}, {date}, {id}; default "task". */
   branchPrefix?: string;
   deleteBranchOnClose?: boolean; // default true if unset
+  /** Branches kept from closed tasks that held code from outside (see `holdsForeignCode`). */
+  foreignBranches?: string[];
   /**
    * Merging a task also closes it; default true if unset. Where deleteBranchOnClose is off,
    * a PR merge closes the task and keeps the branch, but a local merge leaves the task open.
@@ -345,6 +347,8 @@ export interface Agent {
   /** The session generation that `/remote-control` was sent to; a restart ends Remote Control. */
   remoteControlGeneration?: number;
   spawnDelayMs?: number;
+  /** False while the next launch must replace a process that may still run (see
+   *  markAgentLaunched); otherwise a mount attaches to the agent's live session. */
   attachExisting?: boolean;
 }
 
@@ -450,6 +454,10 @@ export interface Task {
    *  its agent can commit. Kept once it is detached from the coordinator. */
   dockerSubTask?: boolean;
   githubUrl?: string;
+  /** Imported, or made as a sub-task or from the branch of one that holds code
+   *  from outside (see `holdsForeignCode`), so its worktree does too. Kept once
+   *  that one is gone. */
+  foreignCode?: boolean;
   prUrl?: string;
   /** claude.ai session the latest cloud handoff started, read from its terminal.
    *  Persisted: it is the only way back to that session after a restart. */
@@ -659,6 +667,7 @@ export interface PersistedTask {
   dockerImage?: string;
   dockerSubTask?: boolean;
   githubUrl?: string;
+  foreignCode?: boolean;
   prUrl?: string;
   /** Validated on load. */
   cloudSessionId?: unknown;

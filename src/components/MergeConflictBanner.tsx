@@ -5,7 +5,7 @@ import { overlapText } from '../lib/readiness-line';
 import type { MergeState } from './merge-state';
 import { GitBranchIcon, GitMergeIcon, SparkleIcon } from './icons';
 import { agentRunning, askAgentToRebase } from './ask-rebase';
-import { BaseSyncLine } from './BaseSyncLine';
+import { BaseSyncLine, syncLabel } from './BaseSyncLine';
 
 // Neutral even with conflicts: the banner carries the urgency, and full-strength
 // text, not an accent fill, marks the suggested route.
@@ -149,7 +149,7 @@ export function MergeConflictBanner(props: { task: Task; state: MergeState; onDo
                   style={buttonStyle(!agentSuggested(), blocked())}
                 >
                   <GitBranchIcon size={12} />
-                  {props.state.syncing() === 'rebase' ? 'Rebasing…' : 'Rebase'}
+                  {syncLabel(props.state, 'rebase') ?? 'Rebase'}
                 </button>
                 <button
                   class="btn-with-icon"
@@ -163,7 +163,7 @@ export function MergeConflictBanner(props: { task: Task; state: MergeState; onDo
                   style={buttonStyle(false, blocked())}
                 >
                   <GitMergeIcon size={12} />
-                  {props.state.syncing() === 'merge' ? 'Merging…' : 'Merge'}
+                  {syncLabel(props.state, 'merge') ?? 'Merge'}
                 </button>
                 <Show when={canAsk()}>
                   <button

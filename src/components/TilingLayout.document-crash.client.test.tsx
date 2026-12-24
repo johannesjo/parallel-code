@@ -9,7 +9,7 @@ import { closeDocumentWorkspace, documentStore, openDocumentWorkspace } from '..
 import { isOnDocumentFrame } from '../lib/document-frame';
 import { fireAndForget, invoke } from '../lib/ipc';
 import { setStore, store } from '../store/core';
-import { setActiveTask } from '../store/navigation';
+import { setActiveTask, toggleNewTaskPanel } from '../store/navigation';
 import { TilingLayout } from './TilingLayout';
 
 const [crash, setCrash] = createSignal<Error | null>(null);
@@ -35,6 +35,16 @@ vi.mock('../documents/RightPanel', () => ({
   },
 }));
 vi.mock('./TaskPanel', () => ({ TaskPanel: () => <div>Existing task</div> }));
+vi.mock('./NewTaskPanel', () => ({
+  NewTaskPanel: () => {
+    const content = () => {
+      const err = crash();
+      if (err) throw err;
+      return 'New task form';
+    };
+    return <form>{content()}</form>;
+  },
+}));
 
 let dispose: (() => void) | undefined;
 let container: HTMLDivElement;
@@ -175,6 +185,20 @@ it('counts a click on the error as inside the document, so it does not leave ful
 
   expect(isOnDocumentFrame(container, message)).toBe(false);
   expect(isOnDocumentFrame(container, message.parentElement)).toBe(false);
+});
+
+it('keeps a crash of the new task form in its own column too', () => {
+  closeDocumentWorkspace();
+  toggleNewTaskPanel(true);
+  expect(container.textContent).toContain('New task form');
+  setCrash(new Error('Broken'));
+  expect(container.textContent).not.toContain('Whole window replaced');
+  expect(container.textContent).toContain('New task form crashed');
+  expect(container.querySelector('[data-task-id="task"]')?.textContent).toBe('Existing task');
+
+  button('Close').click();
+  expect(store.showNewTaskPanel).toBe(false);
+  expect(container.textContent).not.toContain('crashed');
 });
 
 it('offers a restart instead of a retry when the app was updated underneath', () => {

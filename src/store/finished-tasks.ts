@@ -16,14 +16,14 @@ import type { Task } from './types';
 /** Whether the task's last turn left something for the user, who has not merged or hidden it. */
 export function hasFinished(task: Task): boolean {
   const turn = task.finishedTurn;
-  if (!turn || turn.hidden || isTaskBackgrounded(task.id)) return false;
-  // A merge with a teardown script marks the task closing first, and undoes that if it fails.
-  if (task.closingStatus && !finishRuntime(task.id).merging) return false;
+  if (!turn || turn.hidden || task.closingStatus || isTaskBackgrounded(task.id)) return false;
+  if (isLandedTaskState(task.landingState) || taskWrapUp(task).merged) return false;
+  // A merge that runs is the user's to stop, whatever the agent does meanwhile.
+  if (finishRuntime(task.id).merging) return true;
   // Prompted since, also when the app closed before that turn ended.
   if ((task.promptHistory?.at(-1)?.sentAt ?? 0) > turn.at) return false;
   const state = boardTaskState(task);
   if (state === 'active' || state === 'needs_input' || state === 'error') return false;
-  if (isLandedTaskState(task.landingState) || taskWrapUp(task).merged) return false;
   if (task.finishRequest) return true;
   // Its subtasks or its pull request move on without the user, who hears once they are needed.
   if (subtaskWaitLabel(task) || landingLine(task)) return false;

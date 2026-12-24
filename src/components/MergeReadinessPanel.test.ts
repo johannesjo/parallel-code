@@ -148,7 +148,7 @@ describe('buildMergeReadiness', () => {
     expect(readiness.checks[0]).toEqual(
       expect.objectContaining({
         status: 'warning',
-        detail: 'Uncommitted changes will be excluded.',
+        detail: 'Uncommitted changes stay in the worktree; the merge leaves them out.',
       }),
     );
     expect(readiness.checks[1]).toEqual(
@@ -479,7 +479,9 @@ describe('MergeReadinessPanel', () => {
       worktreeStatus: { ...cleanWorktreeStatus, has_uncommitted_changes: true },
     });
     // The warning keeps its detail on screen; passing rows only name themselves.
-    expect(html).toContain('>Uncommitted changes will be excluded.</span>');
+    expect(html).toContain(
+      '>Uncommitted changes stay in the worktree; the merge leaves them out.</span>',
+    );
     expect(html).toContain('title="2 checks passed.');
     expect(html).not.toContain('color:var(--fg-muted)">2 checks passed.');
     expect(html).toMatch(/class="dialog-sr-only">(<!--\$-->)?Passed(<!--\/-->)?: </);

@@ -1,13 +1,9 @@
 import { IPC } from '../../electron/ipc/channels';
+import { summarizeUncommitted, uncommittedLabel } from '../../electron/shared/uncommitted-work';
 import type { CommitInfo, WorktreeStatus } from '../ipc/types';
-import { summarizeUncommitted, uncommittedLabel } from '../lib/claude-cloud';
 import { invoke } from '../lib/ipc';
 import { warn as logWarn } from '../lib/log';
-import {
-  describeUncommitted,
-  readNestedWork,
-  readUncommittedFiles,
-} from '../lib/uncommitted-files';
+import { allUncommitted, readNestedWork, readUncommittedFiles } from '../lib/uncommitted-files';
 import { getPrChecks } from './pr-checks-state';
 import { getProject } from './projects';
 import type { Task } from './types';
@@ -30,7 +26,7 @@ export async function readCloseLosses(task: Task): Promise<string[]> {
   // An imported worktree stays.
   if (task.gitIsolation !== 'worktree' || task.externalWorktree) return [];
   const { worktreePath, baseBranch, branchName } = task;
-  const [status, files, commits, nestedWork] = await Promise.all([
+  const [status, committable, commits, nestedWork] = await Promise.all([
     // Also finds untracked files a repo hides from `git status` and merges outside the diff base.
     readOr(
       invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
@@ -52,6 +48,8 @@ export async function readCloseLosses(task: Task): Promise<string[]> {
   ]);
   if (!status) return [UNCHECKED];
   const losses: string[] = [];
+  // The files alone say nothing: they also hold what the app itself put there.
+  const files = status.has_uncommitted_changes ? allUncommitted(committable, status) : [];
   if (files.length > 0) {
     const summary = summarizeUncommitted(files);
     const comma = summary.untracked > 0 ? ',' : '';
@@ -89,33 +87,6 @@ export async function readCloseLosses(task: Task): Promise<string[]> {
     );
   if (losses.length === 0 && isUnreadable(status)) return [UNCHECKED];
   return [...losses, ...nestedWork];
-}
-
-/**
- * Work in a task's worktree that a merge does not take along, a sentence each: it goes when the
- * worktree is deleted afterwards.
- */
-export async function readMergeLeftovers(
-  task: Pick<Task, 'worktreePath' | 'baseBranch' | 'branchName'>,
-): Promise<string[]> {
-  const { worktreePath, baseBranch } = task;
-  const [status, files, nestedWork] = await Promise.all([
-    readOr(
-      invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
-        worktreePath,
-        baseBranch,
-        forTaskClose: true,
-      }),
-      undefined,
-    ),
-    readOr(readUncommittedFiles(worktreePath), []),
-    readNestedWork(worktreePath),
-  ]);
-  if (!status || isUnreadable(status)) return [UNCHECKED];
-  // Commits made on another branch, or on none, are not in the merge either.
-  if (status.current_branch !== task.branchName)
-    return ["The worktree is not on this task's branch."];
-  return [...describeUncommitted(status, files), ...nestedWork];
 }
 
 /** A worktree git cannot read has neither, so finding nothing in it proves nothing. */

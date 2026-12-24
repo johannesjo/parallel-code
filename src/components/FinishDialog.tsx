@@ -88,6 +88,8 @@ const DRAFT_NOTE = 'Marks the draft ready for review first.';
  * then the optional tour and review), then how to merge. The footer is always
  * Cancel, Push, Merge (or Close task), so a typed Tab sequence lands on the same
  * button however far loading has got; pushing does not exclude merging later.
+ * Cancel stops a local merge or an update of the branch while one runs; leaving
+ * the dialog another way lets it finish.
  */
 /** The memory proposals ticked when the main action ran, and their project. */
 interface Remembered {
@@ -256,9 +258,8 @@ export function FinishDialog(props: FinishDialogProps) {
 
   // Always a merge (or Close task once landed), never Push: the footer keeps one
   // shape from the first frame so a typed Tab sequence always lands on the same action.
-  const confirmLabel = () => {
+  const idleLabel = () => {
     if (landed()) return 'Close task';
-    if (merge.merging() || prMerging()) return 'Merging...';
     const method = pr.method();
     if (pr.mode() === 'pr') {
       // The PR number heads its section; the button names the action and where it runs.
@@ -271,6 +272,10 @@ export function FinishDialog(props: FinishDialogProps) {
     const intoParent = merge.basedOnParent() && merge.targetBranch() === props.task.baseBranch;
     const target = intoParent ? 'parent task' : `local ${merge.baseBranchName()}`;
     return `${merge.squash() ? 'Squash merge' : 'Merge'} into ${target}`;
+  };
+  const confirmLabel = () => {
+    if (merge.merging()) return merge.cancelling() ? 'Cancelling…' : 'Merging...';
+    return prMerging() && !landed() ? 'Merging...' : idleLabel();
   };
   // Said elsewhere in this dialog: merge safety by the notices on top, the
   // verify command by the readiness line, PR checks by the PR section.
@@ -287,19 +292,20 @@ export function FinishDialog(props: FinishDialogProps) {
     if (pr.mode() === 'pr') return !!pr.busy() || !!pr.blocker();
     return !!pr.busy() || !merge.canMerge() || !!pr.localBlocker();
   };
-  const footerNote = () => {
+  const confirmNote = () => {
     if (merge.merging() || prMerging() || landed()) return undefined;
     if (pushFirst()) return pushBlocker() ?? 'The PR is missing your latest commits. Push first.';
     if (pr.mode() !== 'pr') return merge.mergeBlocker() ?? pr.localBlocker();
     return pr.blocker() ?? (pr.pr()?.isDraft ? DRAFT_NOTE : undefined);
   };
+  const footerNote = () => confirmNote() ?? merge.cancelled();
   /**
-   * Every footer note but the draft one says why the main button is disabled;
+   * Every note on the main button but the draft one says why it is disabled;
    * it names something to fix unless a check is still running or the user is
    * typing the title it asks for.
    */
   const footerNoteBlocks = () => {
-    const note = footerNote();
+    const note = confirmNote();
     // shortcut: waits are told apart by their trailing ellipsis; have each
     // blocker return its kind if a wait ever reads otherwise.
     return Boolean(note && note !== DRAFT_NOTE && note !== EMPTY_TITLE_NOTE && !note.endsWith('…'));
@@ -674,6 +680,8 @@ export function FinishDialog(props: FinishDialogProps) {
         }
         confirmLoading={merge.merging() || prMerging()}
         confirmLabel={confirmLabel()}
+        // A second click on Cancel must not land on Push once the merge has ended.
+        confirmReserve={idleLabel()}
         confirmIcon={landed() ? undefined : <GitMergeIcon size={14} />}
         extraActions={
           <button
@@ -690,9 +698,15 @@ export function FinishDialog(props: FinishDialogProps) {
           </button>
         }
         // Both labels keep their widths, so starting a push moves no footer button.
-        cancelLabel={<StableLabel text={push.pushing() ? 'Close' : 'Cancel'} reserve="Cancel" />}
+        cancelLabel={
+          <StableLabel
+            text={push.pushing() && !merge.cancellable() ? 'Close' : 'Cancel'}
+            reserve="Cancel"
+          />
+        }
         onConfirm={confirm}
-        onCancel={() => props.onClose()}
+        onCancel={() => (merge.cancellable() ? merge.cancel() : props.onClose())}
+        onDismiss={() => props.onClose()}
       />
       <CreatePrDialog
         open={props.open && createPrOpen()}

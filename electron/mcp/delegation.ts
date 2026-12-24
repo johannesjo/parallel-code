@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Coordinator } from './coordinator.js';
 import type { AgentChat } from '../chat/types.js';
 import type { CoordinatedTask } from './types.js';
+import type { LandedMerge } from '../ipc/git-merge.js';
 import { parseSignalDoneInput } from '../shared/completion-report.js';
 import { CLOSE_SUGGESTION_REASON_MAX } from '../shared/close-suggestion.js';
 import { parseLandSelfInput } from './land-self-input.js';
@@ -2172,8 +2173,15 @@ export class DelegationService {
     }
   }
 
-  /** Tells the parent that the user merged its child, so the child no longer awaits review. */
-  async recordDirectMerge(projectRoot: string, branchName: string): Promise<void> {
+  /**
+   * Tells the parent that the user merged its child: the child no longer awaits review, and does
+   * not land once more what its base has by that.
+   */
+  async recordDirectMerge(
+    projectRoot: string,
+    branchName: string,
+    landed: LandedMerge,
+  ): Promise<void> {
     const canonicalRoot = await realpath(projectRoot);
     for (const task of this.tasks.values()) {
       if (
@@ -2183,7 +2191,7 @@ export class DelegationService {
         task.branchName !== branchName
       )
         continue;
-      this.options.currentCoordinator()?.recordUserMerge(task.taskId);
+      await this.options.currentCoordinator()?.recordUserMerge(task.taskId, landed);
     }
   }
 

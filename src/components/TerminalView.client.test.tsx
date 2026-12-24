@@ -248,6 +248,59 @@ describe('TerminalView', () => {
     }
   });
 
+  describe('after a restart asked for a new process', () => {
+    const agentId = 'agent-1';
+    const attaches = () =>
+      invoke.mock.calls
+        .filter(([cmd]) => cmd === IPC.SpawnAgent)
+        .map(([, args]) => args.attachExisting);
+    const mountAgent = () =>
+      mountTerminal(undefined, undefined, {
+        isShell: false,
+        attachExisting: store.agents[agentId].attachExisting,
+      });
+
+    beforeEach(() =>
+      setStore('agents', agentId, {
+        id: agentId,
+        taskId: 'task-1',
+        generation: 1,
+        attachExisting: false,
+      } as Agent),
+    );
+    afterEach(() => setStore('agents', agentId, undefined as unknown as Agent));
+
+    it('replaces the old process once, then attaches to the new one', async () => {
+      mountAgent();
+      await vi.waitFor(() => expect(attaches()).toEqual([false]));
+      expect(store.agents[agentId].attachExisting).toBe(false);
+      resolveSpawn();
+      await vi.waitFor(() => expect(store.agents[agentId].attachExisting).toBe(true));
+
+      disposers.pop()?.();
+      mountAgent();
+      await vi.waitFor(() => expect(attaches()).toEqual([false, true]));
+    });
+
+    it('attaches to a launch that outlived the view which started it', async () => {
+      mountAgent();
+      await vi.waitFor(() => expect(attaches()).toEqual([false]));
+      disposers.pop()?.();
+      resolveSpawn();
+      await vi.waitFor(() => expect(store.agents[agentId].attachExisting).toBe(true));
+    });
+
+    it('still replaces the process when another restart overtook the launch', async () => {
+      mountAgent();
+      await vi.waitFor(() => expect(attaches()).toEqual([false]));
+      disposers.pop()?.();
+      setStore('agents', agentId, 'generation', 2);
+      resolveSpawn();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(store.agents[agentId].attachExisting).toBe(false);
+    });
+  });
+
   it('holds input until the agent has spawned', async () => {
     const term = mountTerminal();
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith(IPC.SpawnAgent, expect.anything()));

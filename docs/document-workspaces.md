@@ -497,7 +497,9 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
 ### How well does parallel work function without conflicts?
 
 Proposal runs isolate their edits in separate worktrees. Dispatch, candidate completion,
-manual block saves and acceptance serialize app-managed Git changes per project. The warm
+manual block saves, comments and acceptance change the project's checkout one at a time, and
+wait for a coding task that is merging into it. Dispatch and acceptance also wait for one that
+is merging or rebasing elsewhere in the repository. The warm
 main proposal session accepts one run at a time; alternates can run concurrently.
 
 The integration test starts three revisions from the same base. Two change different
@@ -508,7 +510,7 @@ survive a conflicting acceptance. This verifies the Git mechanics with local fak
 it does not measure the quality or semantic compatibility of real agents' prose.
 
 Interactive terminals are different: all agents in the document workspace edit the same
-checkout, and their filesystem writes do not acquire the app's project lock. Two agents
+checkout, and their filesystem writes do not acquire the app's repository lock. Two agents
 editing the same passage can overwrite each other, including while acceptance is underway.
 Use isolated proposals for concurrent revisions of the same document, or give interactive
 agents separate files and wait for their edits to finish before accepting proposals. A clean

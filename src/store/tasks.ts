@@ -25,6 +25,7 @@ import { withoutBypassArgs } from '../lib/agent-handoff';
 import { projectChatSettingOn } from '../lib/project-chat';
 import { kanbanAgentTaskId } from '../documents/task-id';
 import { CANVAS_INSTRUCTIONS } from '../../electron/shared/canvas-view';
+import { MERGE_CANCELLED } from '../../electron/shared/git-cancelled';
 import { taskSuggestionIdeaText } from '../../electron/shared/task-suggestion';
 import { AGENT_INPUT_WAITING_MESSAGE } from '../../electron/shared/terminal-input';
 import type { ChatImage } from '../../electron/shared/agent-chat-types';
@@ -38,6 +39,7 @@ import { AI_TERMINAL_PANEL, setTaskFocusedPanel, shellPanelId } from './focused-
 import { hasShellToolbar } from './shell-toolbar';
 import { dockerSubTaskFields } from './docker-task';
 import { noteTaskMerged } from './task-done';
+import { holdsForeignCode, isForeignBranch, rememberForeignBranch } from './task-prs';
 import { getProject, getProjectPath, getProjectBranchPrefix, isProjectMissing } from './projects';
 import {
   isProgramShell,
@@ -84,6 +86,7 @@ import type {
   DeleteTaskResult,
   ImportableWorktree,
   MergeResult,
+  ShownWork,
 } from '../ipc/types';
 import { parseGitHubUrl, taskNameFromGitHubUrl } from '../lib/github-url';
 import { linkTaskToIssueReference } from './github-issue-link';
@@ -102,9 +105,14 @@ import {
 import { isLandedTaskState } from './landing';
 import { cleanPasteText } from '../lib/paste-text';
 import { forgetAgentPublication } from './reasoning-activity';
-import { armSpCompletion, fireSpCompletion, onTaskRenamed } from './superProductivity';
-import { armLibraryOutcome, fireLibrarySnapshot } from './library';
-import { readMergeLeftovers } from './task-close-losses';
+import {
+  armSpCompletion,
+  disarmSpCompletion,
+  fireSpCompletion,
+  onTaskRenamed,
+} from './superProductivity';
+import { armLibraryOutcome, disarmLibraryOutcome, fireLibrarySnapshot } from './library';
+import { runTaskGit, taskGitCancelling, taskGitWork } from './task-git';
 import { memoryForFirstPrompt } from './memory';
 
 export function createAgentRecord(args: {
@@ -548,6 +556,7 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
     // A PR checkout's source is the PR. Recording it here too keeps the PR
     // link when a branch rename clears prUrl (see updateTaskBranch).
     githubUrl: prUrl ?? githubUrl,
+    ...(isForeignBranch(projectId, effectiveBaseBranch) && { foreignCode: true }),
     prUrl,
     autoMergeChildren: opts.autoMergeChildren,
     autoSendChildUpdates: opts.autoSendChildUpdates,
@@ -642,6 +651,7 @@ async function addImportedTask(opts: CreateImportedTaskOptions): Promise<string>
       agentId,
     }),
     externalWorktree: !opts.cleanupOnClose,
+    foreignCode: true,
     ...(resumeSessionId && { agentSessionIds: { [agentId]: resumeSessionId } }),
   };
 
@@ -671,7 +681,43 @@ export function getCoordinatorCloseWarning(taskId: string): string | null {
   return `This task has ${count} child task(s). Closing it will detach them — they will become standalone tasks and continue running independently.`;
 }
 
-export async function closeTask(taskId: string): Promise<void> {
+/**
+ * Has the main process stop the task's agents and delete its worktree. With the
+ * `mergedHead` of a merge it only does so when that merge has all the task's
+ * work; `kept` then says why the task stays, also when the request failed.
+ */
+async function deleteTaskWorktree(
+  task: Task,
+  opts: { deleteBranch: boolean; mergedHead?: string; shown?: ShownWork },
+): Promise<DeleteTaskResult> {
+  try {
+    const result = await invoke<DeleteTaskResult | undefined>(IPC.DeleteTask, {
+      taskId: task.id,
+      agentIds: [...task.agentIds, ...task.shellAgentIds],
+      branchName: task.branchName,
+      projectRoot: getProjectPath(task.projectId) ?? '',
+      // The folder keeps its original branch-derived name even if the task
+      // later adopted the branch the agent switched to — pass the real path.
+      worktreePath: task.worktreePath,
+      ...opts,
+      ...teardownScriptFor(task.projectId),
+    });
+    return result ?? {};
+  } catch (err) {
+    if (!opts.mergedHead) throw err;
+    logWarn('tasks', 'Failed to remove a merged task', { taskId: task.id, err: String(err) });
+    return { kept: [`It could not be removed (${errMessage(err)}).`] };
+  }
+}
+
+/**
+ * Closes a task. Pass the `mergedHead` its pull request was merged at to close
+ * only what that merge has: a task with more work than that stays open.
+ */
+export async function closeTask(
+  taskId: string,
+  { mergedHead }: { mergedHead?: string } = {},
+): Promise<void> {
   const task = store.tasks[taskId];
   if (!task || task.closingStatus === 'closing' || task.closingStatus === 'removing') return;
 
@@ -683,20 +729,18 @@ export async function closeTask(taskId: string): Promise<void> {
         })()
       : [];
 
-  const agentIds = [...task.agentIds];
-  const shellAgentIds = [...task.shellAgentIds];
-  const branchName = task.branchName;
-  const projectRoot = getProjectPath(task.projectId) ?? '';
+  const allAgentIds = [...task.agentIds, ...task.shellAgentIds];
   const deleteBranch = task.externalWorktree
     ? false
     : (getProject(task.projectId)?.deleteBranchOnClose ?? true);
+  if (!deleteBranch) rememberForeignBranch(task);
 
   // Mark as closing — task stays visible but UI shows closing state
   setStore('tasks', taskId, 'closingStatus', 'closing');
   setStore('tasks', taskId, 'closingError', undefined);
 
-  // Stop plan file watcher to prevent FSWatcher leak
-  invoke(IPC.StopPlanWatcher, { taskId }).catch(console.error);
+  // Stop plan file watcher to prevent FSWatcher leak. A task that may yet stay needs it.
+  if (!mergedHead) invoke(IPC.StopPlanWatcher, { taskId }).catch(console.error);
 
   try {
     if (task.coordinatorMode || task.delegationParent || childIdsToDetach.length > 0) {
@@ -710,20 +754,18 @@ export async function closeTask(taskId: string): Promise<void> {
       });
       applyDelegationChange({ taskId, detachedChildIds: result.detachedChildIds });
       reportTeardownWarning(task.name, result.teardownWarning);
-      removeTaskFromStore(taskId, [...agentIds, ...shellAgentIds]);
+      removeTaskFromStore(taskId, allAgentIds);
       return;
     }
-    // Kill agents
-    for (const agentId of agentIds) {
-      await invoke(IPC.KillAgent, { agentId }).catch(console.error);
-    }
-    for (const shellId of shellAgentIds) {
-      await invoke(IPC.KillAgent, { agentId: shellId }).catch(console.error);
-    }
+    const deletesWorktree = task.gitIsolation === 'worktree' && !task.externalWorktree;
+    // Kill agents. A removal that depends on what they leave behind stops them itself.
+    if (!deletesWorktree || !mergedHead)
+      for (const agentId of allAgentIds)
+        await invoke(IPC.KillAgent, { agentId }).catch(console.error);
 
     // Skip git cleanup for direct mode (no worktree/branch) and imported worktrees (user-owned).
     // Their checkout stays, so the task's reasoning reports must be removed on their own.
-    if (task.gitIsolation !== 'worktree' || task.externalWorktree) {
+    if (!deletesWorktree) {
       if (task.worktreePath)
         await invoke(IPC.RemoveReasoningFeeds, { worktreePath: task.worktreePath, taskId }).catch(
           (err: unknown) =>
@@ -731,18 +773,18 @@ export async function closeTask(taskId: string): Promise<void> {
         );
     } else {
       // Remove worktree + branch
-      const result = await invoke<DeleteTaskResult | undefined>(IPC.DeleteTask, {
-        taskId,
-        agentIds: [...agentIds, ...shellAgentIds],
-        branchName,
-        deleteBranch,
-        projectRoot,
-        // The folder keeps its original branch-derived name even if the task
-        // later adopted the branch the agent switched to — pass the real path.
-        worktreePath: task.worktreePath,
-        ...teardownScriptFor(task.projectId),
-      });
-      reportTeardownWarning(task.name, result?.teardownWarning);
+      const result = await deleteTaskWorktree(task, { deleteBranch, mergedHead });
+      const warnings = removalWarnings(result);
+      if (result.kept) {
+        setStore('tasks', taskId, 'closingStatus', undefined);
+        disarmSpCompletion(taskId);
+        disarmLibraryOutcome(taskId);
+        showMerged(`Merged “${task.name}”`, [staysOpen(result.kept)], warnings);
+        return;
+      }
+      // Kept as "Close failed", so that it can be tried again.
+      if (result.removalWarning) throw new Error(warnings.join(' '));
+      reportTeardownWarning(task.name, warnings.join(' '));
     }
 
     // Notify backend to clean up this task from its coordinator's state map.
@@ -755,13 +797,28 @@ export async function closeTask(taskId: string): Promise<void> {
 
     await delegationRequest({ action: 'unregister', taskId });
 
-    removeTaskFromStore(taskId, [...agentIds, ...shellAgentIds]);
+    removeTaskFromStore(taskId, allAgentIds);
   } catch (err) {
     // Backend cleanup failed — show error, allow retry
     console.error('Failed to close task:', err);
     setStore('tasks', taskId, 'closingStatus', 'error');
     setStore('tasks', taskId, 'closingError', errMessage(err));
   }
+}
+
+/** What went wrong with a task's removal, a sentence each. */
+const removalWarnings = ({ teardownWarning, removalWarning }: DeleteTaskResult): string[] =>
+  [teardownWarning, removalWarning].flatMap((warning) => warning ?? []);
+
+const staysOpen = (kept: string[]) => ['The task stays open.', ...kept].join(' ');
+
+/** One notice for a merge and all there is to say about it, as the next one takes its place. */
+function showMerged(merged: string, notes: string[], warnings: string[]): void {
+  const details = [...notes, ...warnings].join(' ');
+  showNotification(details ? `${merged}. ${details}` : merged, {
+    tone: warnings.length ? 'error' : 'success',
+    ...(details && { durationMs: NOTIFICATION_ERROR_MS }),
+  });
 }
 
 export async function retryCloseTask(taskId: string): Promise<void> {
@@ -840,7 +897,10 @@ export function forgetTask(taskId: string, agentIds: readonly string[]): void {
 function mergeableTask(taskId: string): Task {
   const task = store.tasks[taskId];
   if (!task) throw new Error('Task no longer exists');
-  if (task.closingStatus === 'removing') throw new Error('Task is being closed');
+  if (task.closingStatus === 'closing' || task.closingStatus === 'removing')
+    throw new Error('Task is being closed');
+  // It would wait for that one and land the task's commits again, which a squash had made one.
+  if (taskGitWork(taskId).includes('merge')) throw new Error('Task is being merged already');
   if (task.gitIsolation !== 'worktree') throw new Error('Only worktree tasks can be merged');
   return task;
 }
@@ -855,14 +915,16 @@ export async function mergeTask(
     squash?: boolean;
     message?: string;
     cleanup?: boolean;
-    /** What the user was shown of the work the cleanup deletes, as `readMergeLeftovers` says it. */
-    shownLeftovers?: readonly string[];
+    /** What the user was told the cleanup deletes with the worktree. */
+    shown?: ShownWork;
     /** Set the base checkout's uncommitted changes aside instead of refusing. */
     allowDirtyTarget?: boolean;
     /** Merge here instead of the task's base, e.g. a sub-task into main rather than its parent. */
     baseBranch?: string;
     /** A sentence for the notice that it merged. */
     note?: string;
+    /** Merge only while this is the branch's last commit. */
+    expectedHead?: string;
   },
 ): Promise<string[]> {
   const task = mergeableTask(taskId);
@@ -870,105 +932,108 @@ export async function mergeTask(
   if (!projectRoot)
     throw new Error('Project folder not found — use Relink in the project settings');
 
+  const name = task.name;
+  const shown = options?.shown;
   // Imported worktrees are user-owned; never let cleanup delete them or their branch,
   // even if the caller (or a dialog toggle) requests it.
-  const wantsCleanup = !task.externalWorktree && options?.cleanup === true;
-  // Read now, as a running agent may have written more since the user looked.
-  const kept = wantsCleanup
-    ? (await readMergeLeftovers(task)).filter((left) => !options?.shownLeftovers?.includes(left))
-    : [];
-  const cleanup = wantsCleanup && kept.length === 0;
-  // It may have closed meanwhile.
-  mergeableTask(taskId);
+  const cleanup = !task.externalWorktree && options?.cleanup === true;
 
-  const agentIds = [...task.agentIds];
-  const shellAgentIds = [...task.shellAgentIds];
-  const branchName = task.branchName;
-
-  // Merge branch into main. Cleanup is optional.
-  // NOTE: agents are killed AFTER merge succeeds — killing them before would
-  // destroy terminals with no way to recover if the merge fails (e.g. due to
-  // uncommitted changes in the project root).
-  const teardown =
-    cleanup && getProject(task.projectId)?.worktreeTeardownScript
-      ? { ...teardownScriptFor(task.projectId), agentIds: [...agentIds, ...shellAgentIds] }
-      : undefined;
-  // With a teardown the main process stops the agents once the merge lands,
-  // before this call returns; marking the task closing first keeps those
-  // exits from reading as failures. A failed merge kills nothing, so undo it.
-  if (teardown) setStore('tasks', taskId, 'closingStatus', 'closing');
-  const mergeResult = await invoke<MergeResult>(IPC.MergeTask, {
-    taskId,
-    projectRoot,
-    branchName,
-    worktreePath: task.worktreePath,
-    baseBranch: options?.baseBranch ?? task.baseBranch,
-    squash: options?.squash ?? false,
-    message: options?.message,
-    cleanup,
-    allowDirtyTarget: options?.allowDirtyTarget ?? false,
-    // Only a cleanup removes the worktree, so only then does teardown run.
-    ...teardown,
-  }).catch((err: unknown) => {
-    if (teardown && store.tasks[taskId]?.closingStatus === 'closing')
-      setStore('tasks', taskId, 'closingStatus', undefined);
-    throw err;
-  });
-  // Merged by any route, e.g. the Finish dialog: the agent's request to finish is done,
-  // and a saved one would keep offering Merge on a task that stays open.
-  hideFinishedTurn(taskId);
-  if (store.tasks[taskId]?.finishRequest) setStore('tasks', taskId, 'finishRequest', undefined);
-  const { main_branch, lines_added, lines_removed, warning } = mergeResult;
-  const details = [
-    ...(options?.note ? [options.note] : []),
-    ...(kept.length ? ['The task stays open.', ...kept] : []),
-    ...(warning ? [warning] : []),
-  ];
-  // One notice for all of it, as the next one takes its place.
-  showNotification(
-    [
-      `Merged “${task.name}” into ${main_branch} · +${lines_added} −${lines_removed}`,
-      ...(details.length ? [details.join(' ')] : []),
-    ].join('. '),
-    {
-      tone: warning ? 'error' : 'success',
-      ...(details.length > 0 && { durationMs: NOTIFICATION_ERROR_MS }),
-    },
-  );
-
-  if (cleanup) {
-    recordMergedLines(mergeResult.lines_added, mergeResult.lines_removed);
-    recordTaskMerged(task.prUrl ?? task.githubUrl);
-    armSpCompletion(taskId, {
-      kind: 'merged',
-      linesAdded: mergeResult.lines_added,
-      linesRemoved: mergeResult.lines_removed,
+  // NOTE: the merge leaves agents and worktree alone. They go in a second step, once it
+  // has landed: killing agents before would destroy terminals with no way to recover if
+  // the merge fails (e.g. due to uncommitted changes in the project root).
+  const merge = await runTaskGit(task, 'merge', async () => {
+    const landed = await invoke<MergeResult>(IPC.MergeTask, {
+      projectRoot,
+      branchName: task.branchName,
+      worktreePath: task.worktreePath,
+      baseBranch: options?.baseBranch ?? task.baseBranch,
+      squash: options?.squash ?? false,
+      message: options?.message,
+      cleanup,
+      shown,
+      allowDirtyTarget: options?.allowDirtyTarget ?? false,
+      expectedHead: options?.expectedHead,
+    }).catch((err: unknown) => {
+      // Approved with "Merge when ready", it would merge all the same once its checks pass.
+      // Something else may have stopped it before the user's Cancel did.
+      const cancelled = taskGitCancelling(taskId) || errMessage(err).startsWith(MERGE_CANCELLED);
+      if (cancelled && store.tasks[taskId]?.finishRequest)
+        setStore('tasks', taskId, 'finishRequest', 'userApproved', false);
+      throw err;
     });
-    armLibraryOutcome(taskId, 'merged');
-    // From here the task always leaves the store; marking it closing keeps the
-    // agents' kill exits from reading as failures in the meantime.
-    setStore('tasks', taskId, 'closingStatus', 'closing');
-    // As for a close: the merge landed, so the panel goes and the card shows the teardown.
-    releaseBoardSidePanel(taskId);
-    await Promise.allSettled(
-      [...agentIds, ...shellAgentIds].map((id) => invoke(IPC.KillAgent, { agentId: id })),
-    );
-    // Notify backend coordinator to remove this task from its state map so MCP
-    // tools (list_tasks, send_prompt, etc.) don't operate on a phantom task.
-    if (task.coordinatedBy) {
-      await invoke(IPC.MCP_CoordinatedTaskClosed, {
-        taskId,
-        coordinatorTaskId: task.coordinatedBy,
-      }).catch((err) => console.warn('[MCP] Failed to notify coordinator of task close:', err));
-    }
-    // The worktree and branch are already gone, so the task must leave the store
-    // regardless: a kept task cannot be restored and fails on every restart.
-    await delegationRequest({ action: 'unregister', taskId }).catch((err: unknown) =>
-      logWarn('tasks', 'Failed to unregister merged task', { taskId, err: String(err) }),
-    );
-    removeTaskFromStore(taskId, [...agentIds, ...shellAgentIds]);
-  } else noteTaskMerged(taskId);
+    // Merged by any route, e.g. the Finish dialog: the agent's request to finish is done,
+    // and a saved one would keep offering Merge on a task that stays open. An approved one
+    // would even merge again as soon as this merge counts as over.
+    hideFinishedTurn(taskId);
+    if (store.tasks[taskId]?.finishRequest) setStore('tasks', taskId, 'finishRequest', undefined);
+    return landed;
+  });
+
+  const removal: DeleteTaskResult = !cleanup
+    ? {}
+    : merge.kept
+      ? { kept: merge.kept }
+      : await removeMergedTask(taskId, merge, shown);
+  if (!cleanup || removal.kept) noteTaskMerged(taskId);
+  const kept = removal.kept ?? [];
+  const { main_branch, lines_added, lines_removed, warning } = merge;
+  showMerged(
+    `Merged “${name}” into ${main_branch} · +${lines_added} −${lines_removed}`,
+    [...(options?.note ? [options.note] : []), ...(kept.length ? [staysOpen(kept)] : [])],
+    [...(warning ? [warning] : []), ...removalWarnings(removal)],
+  );
   return kept;
+}
+
+/**
+ * Removes a task the user wanted gone with its merge. The main process may find
+ * work the merge does not have once the agents have stopped; the task then stays.
+ */
+async function removeMergedTask(
+  taskId: string,
+  merge: MergeResult,
+  shown: ShownWork | undefined,
+): Promise<DeleteTaskResult> {
+  const task = store.tasks[taskId];
+  // Closed by hand while it merged.
+  if (!task || task.closingStatus === 'closing' || task.closingStatus === 'removing') return {};
+  const agentIds = [...task.agentIds, ...task.shellAgentIds];
+  // Marking it closing keeps the agents' exits from reading as failures in the meantime.
+  setStore('tasks', taskId, 'closingStatus', 'closing');
+  // As for a close: the merge landed, so the panel goes and the card shows the teardown.
+  releaseBoardSidePanel(taskId);
+  const result = await deleteTaskWorktree(task, {
+    deleteBranch: true,
+    mergedHead: merge.merged_head,
+    shown,
+  });
+  if (result.kept) {
+    setStore('tasks', taskId, 'closingStatus', undefined);
+    return result;
+  }
+  recordMergedLines(merge.lines_added, merge.lines_removed);
+  recordTaskMerged(task.prUrl ?? task.githubUrl);
+  armSpCompletion(taskId, {
+    kind: 'merged',
+    linesAdded: merge.lines_added,
+    linesRemoved: merge.lines_removed,
+  });
+  armLibraryOutcome(taskId, 'merged');
+  // Notify backend coordinator to remove this task from its state map so MCP
+  // tools (list_tasks, send_prompt, etc.) don't operate on a phantom task.
+  if (task.coordinatedBy) {
+    await invoke(IPC.MCP_CoordinatedTaskClosed, {
+      taskId,
+      coordinatorTaskId: task.coordinatedBy,
+    }).catch((err) => console.warn('[MCP] Failed to notify coordinator of task close:', err));
+  }
+  // The worktree and branch are already gone, so the task must leave the store
+  // regardless: a kept task cannot be restored and fails on every restart.
+  await delegationRequest({ action: 'unregister', taskId }).catch((err: unknown) =>
+    logWarn('tasks', 'Failed to unregister merged task', { taskId, err: String(err) }),
+  );
+  removeTaskFromStore(taskId, agentIds);
+  return result;
 }
 
 export async function pushTask(taskId: string, onOutput: Channel<string>): Promise<void> {
@@ -1760,6 +1825,7 @@ export function initMCPListeners(): () => void {
   cleanups.push(
     window.electron.ipcRenderer.on(IPC.MCP_TaskCreated, (data: unknown) => {
       const evt = data as MCPTaskCreatedEvent;
+      const parent = store.tasks[evt.coordinatorTaskId];
       const task: Task = {
         ...createBaseTaskRecord({
           id: evt.taskId,
@@ -1770,7 +1836,7 @@ export function initMCPListeners(): () => void {
           worktreePath: evt.worktreePath,
           agentId: evt.agentId,
         }),
-        baseBranch: evt.baseBranch ?? store.tasks[evt.coordinatorTaskId]?.branchName,
+        baseBranch: evt.baseBranch ?? parent?.branchName,
         integrationPolicy: evt.integrationPolicy,
         coordinatedBy: evt.coordinatorTaskId,
         controlledBy: 'coordinator',
@@ -1789,7 +1855,9 @@ export function initMCPListeners(): () => void {
         // Backend-spawned children are already attached to a live MCP server;
         // restore-created MCP tasks start pending until hydration marks them ready.
         mcpStartupStatus: 'ready' as const,
-        ...dockerSubTaskFields(store.tasks[evt.coordinatorTaskId]),
+        ...dockerSubTaskFields(parent),
+        ...(((parent && holdsForeignCode(parent)) ||
+          isForeignBranch(evt.projectId, evt.baseBranch)) && { foreignCode: true }),
       };
 
       const agent = createAgentRecord({

@@ -1,5 +1,15 @@
 import { registerBrowserHandlers } from './ipc/browser.js';
-import { app, autoUpdater, BrowserWindow, Menu, ipcMain, screen, session, shell } from 'electron';
+import {
+  app,
+  autoUpdater,
+  BrowserWindow,
+  dialog,
+  Menu,
+  ipcMain,
+  screen,
+  session,
+  shell,
+} from 'electron';
 import { buildMenuTemplate } from './menu-template.js';
 import { restoreWindow } from './window-restore.js';
 import { optInToHangStacks, watchWindowHealth } from './window-health.js';
@@ -10,8 +20,9 @@ import fs from 'fs';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { registerAllHandlers } from './ipc/register.js';
 import { registerLogHandler, warn as logWarn } from './log.js';
-import { loadAppState } from './ipc/persistence.js';
 import { cancelAllConsults } from './ipc/ask-code.js';
+import { gitOperationsRunning, stopGitOperations } from './ipc/git-operations.js';
+import { recoverMerges, reopenMerges } from './ipc/merge-checkout.js';
 import { reconcileWorktreeIntents } from './ipc/worktree-intents.js';
 import { loadSandboxedWorktrees } from './ipc/sandboxed-worktrees.js';
 import { getUserDataDir } from './user-data-dir.js';
@@ -19,6 +30,8 @@ import { taskResources } from './task-resources/controller.js';
 import { installIpcTracing } from './ipc/trace.js';
 import { acceptIpcOnlyFrom } from './ipc/sender-guard.js';
 import { startAgentHookRuntime, stopAgentHookRuntime } from './agent-hooks/runtime.js';
+import { openSavedState, reportRestoredState } from './saved-state.js';
+import type { RestoredState } from './ipc/persistence.js';
 import { killAllAgents } from './ipc/pty.js';
 import { stopAllTaskScreens } from './ipc/task-screens.js';
 import { removeAllCanvasConfigs } from './mcp/canvas-config.js';
@@ -144,9 +157,35 @@ function reportOrphanedWorktrees(savedState: string | null): void {
   }
 }
 
-function createWindow() {
+/** Puts back what a merge had set aside when the app stopped before it could. Runs before
+ *  the window exists: the board is read from the journal until then, and every IPC handler
+ *  waits behind this for the login shell's environment. Resolves to what became of each. */
+function putBackInterruptedMerges(): Promise<string[]> {
+  const merges = reopenMerges(path.join(getUserDataDir(), 'merge-journal.json'));
+  return loginEnvReady.then(() => recoverMerges(merges));
+}
+
+/** Tells the user what is not as they left it, one dialog at a time. */
+async function reportStart(
+  win: BrowserWindow,
+  restored: RestoredState | undefined,
+  interrupted: Promise<string[]>,
+): Promise<void> {
+  if (restored) await reportRestoredState(win, restored);
+  const outcomes = await interrupted;
+  if (outcomes.length === 0 || win.isDestroyed()) return;
+  await dialog.showMessageBox(win, {
+    type: 'info',
+    title: 'Parallel Code',
+    message: 'An earlier merge was left unfinished',
+    detail: outcomes.join('\n\n'),
+    buttons: ['OK'],
+  });
+}
+
+function createWindow(savedState: string | null) {
   const initial = initialWindowBounds(
-    loadAppState(),
+    savedState,
     screen.getAllDisplays().map((d) => d.workArea),
   );
   mainWindow = new BrowserWindow({
@@ -315,7 +354,10 @@ if (shouldStartApp) {
     // agent that misses its hooks. Failure falls back to PTY heuristics.
     await startAgentHookRuntime(() => mainWindow);
     setupApplicationMenu();
-    const savedState = loadAppState();
+    // Before anything reads or saves it. Null: the user quits rather than start without it.
+    const opened = await openSavedState();
+    if (!opened) return app.quit();
+    const savedState = opened.json;
     taskResources.onOutOfMemory = (taskGroup) => {
       if (mainWindow && !mainWindow.isDestroyed())
         mainWindow.webContents.send(IPC.TaskOutOfMemory, taskGroup);
@@ -323,7 +365,9 @@ if (shouldStartApp) {
     // Before the window exists: the app runs git in task worktrees from then on.
     loadSandboxedWorktrees(path.join(getUserDataDir(), 'sandboxed-worktrees.json'), savedState);
     reportOrphanedWorktrees(savedState);
-    createWindow();
+    const interrupted = putBackInterruptedMerges();
+    createWindow(savedState);
+    if (mainWindow) void reportStart(mainWindow, opened.restored, interrupted);
     registerParallelCodeProtocol();
     // Linux/Windows cold start: the link is a launch argument.
     const launchUrl = findProtocolUrl(process.argv);
@@ -349,9 +393,19 @@ app.on('before-quit', (event) => {
   mainWindow.close();
 });
 
+let gitStopped = false;
+
 // Runs only on a quit that got through the check above, so it cannot destroy
 // anything the user still had a chance to cancel.
-app.on('will-quit', () => {
+app.on('will-quit', (event) => {
+  // First, with the instance lock still held: another copy would take a merge that is being
+  // undone for one that crashed. Whatever takes longer, the next start puts back.
+  if (gitOperationsRunning() && !gitStopped) {
+    event.preventDefault();
+    gitStopped = true;
+    void stopGitOperations().finally(() => app.quit());
+    return;
+  }
   taskResources.dispose();
   // Hand the lock over before the blocking teardown below, not at process exit.
   // electron-updater's AppImage path spawns the replacement *before* quitting

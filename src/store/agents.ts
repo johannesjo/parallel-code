@@ -217,6 +217,18 @@ export function restartAgent(agentId: string, useResumeArgs: boolean): void {
 }
 
 /**
+ * Records that the launch for the agent's current `generation` succeeded. Restart, switch and
+ * expand clear `attachExisting` for the one launch that replaces the old process. Any later mount
+ * of the pane, such as Retry after its column crashed, attaches to this session instead of
+ * stopping it. A launch that a newer restart overtook leaves the flag to that restart.
+ */
+export function markAgentLaunched(agentId: string, generation: number | undefined): void {
+  const agent = store.agents[agentId];
+  if (agent?.attachExisting !== false || agent.generation !== generation) return;
+  setStore('agents', agentId, 'attachExisting', true);
+}
+
+/**
  * Relaunch a pane, running or exited, with `extraArgs` added to this and every
  * later launch of it (an empty list clears them). It resumes the pane's
  * conversation, because CLI flags such as Claude's `--chrome` only take effect
