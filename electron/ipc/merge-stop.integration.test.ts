@@ -9,14 +9,24 @@ import path from 'path';
 const limit = vi.hoisted(() => ({ ms: undefined as number | undefined }));
 /** Git fails where it is given this argument. */
 const failing = vi.hoisted(() => ({ on: undefined as string | undefined }));
+/** What someone does right before git gets a command, once. */
+const meanwhile = vi.hoisted(() => ({
+  before: undefined as ((args: string[]) => boolean) | undefined,
+  act: () => {},
+}));
 vi.mock('./git-exec.js', async (original) => {
   const actual = await original<typeof import('./git-exec.js')>();
   return {
     ...actual,
-    runGit: (args: string[], options: Parameters<typeof actual.runGit>[1]) =>
-      failing.on && args.includes(failing.on)
+    runGit: (args: string[], options: Parameters<typeof actual.runGit>[1]) => {
+      if (meanwhile.before?.(args)) {
+        meanwhile.before = undefined;
+        meanwhile.act();
+      }
+      return failing.on && args.includes(failing.on)
         ? Promise.reject(new Error('No space left on device'))
-        : actual.runGit(args, { ...options, timeoutMs: limit.ms ?? options.timeoutMs }),
+        : actual.runGit(args, { ...options, timeoutMs: limit.ms ?? options.timeoutMs });
+    },
   };
 });
 
@@ -113,6 +123,22 @@ describeOnPosix.concurrent('cancelling a merge before it has landed', () => {
     await merge(repo, squash);
     expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
     expect(snapshot(repo).rest).toEqual(before.rest);
+  });
+
+  it.each([
+    [false, 'pre-merge-commit'],
+    [true, 'pre-commit'],
+  ])('leaves no empty folders behind (squash %s)', async (squash, hook) => {
+    const repo = createRepo(base, 'merge commit');
+    fs.mkdirSync(path.join(repo.worktree, 'crates', 'new', 'src'), { recursive: true });
+    write(repo.worktree, path.join('crates', 'new', 'src', 'lib.rs'), 'new\n');
+    git(repo.worktree, 'add', 'crates');
+    git(repo.worktree, 'commit', '-qm', 'a new crate');
+    const before = snapshot(repo);
+    hangingHook(repo, hook, { in: repo.root });
+    expect(await cancelInHook(repo, merge(repo, squash))).toEqual(new Error(MERGE_CANCELLED));
+    expect(fs.existsSync(path.join(repo.root, 'crates'))).toBe(false);
+    expect(snapshot(repo)).toEqual(before);
   });
 
   // Other systems do not have such names, or change them.
@@ -803,6 +829,48 @@ describeOnPosix.concurrent('git that something else kills', () => {
   });
 });
 
+describeOnPosix('someone who is quicker than the next command', () => {
+  afterEach(() => {
+    meanwhile.before = undefined;
+  });
+
+  it('keeps what they save while the merge is undone', async () => {
+    const repo = createRepo(base, 'merge commit');
+    const before = snapshot(repo);
+    hangingHook(repo, 'pre-merge-commit', { in: repo.root });
+    const { message } = (await cancelWhileHanging(repo, merge(repo), () => {
+      meanwhile.act = () => write(repo.root, 'README.md', 'saved just now\n');
+      meanwhile.before = (args) => args.includes('reset');
+    })) as Error;
+    expect(meanwhile.before).toBeUndefined();
+    expect(message).toContain(`Edits made meanwhile to README.md in ${repo.root} are saved`);
+    expect(git(repo.root, 'show', 'stash@{0}:README.md')).toBe('saved just now');
+    git(repo.root, 'stash', 'drop', '-q');
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  it.each([
+    ['merge commit', false],
+    ['rebase', true],
+  ] as const)('merges only the commits it began with (%s)', async (shape, squash) => {
+    const repo = createRepo(base, shape);
+    let head = '';
+    meanwhile.act = () => {
+      head = git(repo.worktree, 'rev-parse', 'HEAD');
+      write(repo.worktree, 'late.txt', 'late\n');
+      git(repo.worktree, 'add', 'late.txt');
+      git(repo.worktree, 'commit', '-qm', 'late');
+    };
+    meanwhile.before = (args) =>
+      args.includes('merge') && args.includes('--') && args.includes('--squash') === squash;
+    expect((await merge(repo, squash)).merged_head).toBe(head);
+    expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
+    expect(git(repo.root, 'ls-tree', '--name-only', 'main', 'late.txt')).toBe('');
+    if (!squash)
+      expect(git(repo.root, 'log', '-1', '--format=%s', 'main')).toBe(`Merge branch '${BRANCH}'`);
+  });
+});
+
 describeOnPosix('the time limit', () => {
   afterEach(() => {
     limit.ms = undefined;
@@ -848,6 +916,20 @@ describeOnPosix('the time limit', () => {
 });
 
 describeOnPosix('quitting the app', () => {
+  it('has the next start say where edits were saved', async () => {
+    const repo = createRepo(base, 'merge commit');
+    hangingHook(repo, 'pre-merge-commit', { in: repo.root });
+    const merging = merge(repo).catch((err: unknown) => err);
+    await hookRuns(repo);
+    write(repo.root, 'README.md', 'edited meanwhile\n');
+    await stopGitOperations();
+    await merging;
+    // As `reopenMerges` does.
+    const left = openMergeJournal(path.join(base, 'merge-journal.json'));
+    const [said] = await recoverMerges(left);
+    expect(said).toContain(`Edits made meanwhile to README.md in ${repo.root} are saved`);
+  });
+
   it('stops everything git does, and waits until it is undone', async () => {
     const repo = createRepo(base);
     const before = snapshot(repo);
@@ -894,6 +976,36 @@ describeOnPosix('quitting the app', () => {
 describeOnPosix('Commit all', () => {
   afterEach(() => {
     limit.ms = undefined;
+  });
+
+  it('does not hold up the merge of another task', async () => {
+    const repo = createRepo(base);
+    const other = path.join(repo.root, '.worktrees', 'other');
+    git(repo.root, 'worktree', 'add', '-q', '-b', 'task/other', other, 'main');
+    write(other, 'other.txt', 'other\n');
+    hangingHook(repo, 'pre-commit', { in: other });
+    const committing = commitAll(other, 'Other work');
+    await hookRuns(repo);
+    await merge(repo);
+    expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
+    expect(git(other, 'log', '-1', '--format=%s')).not.toBe('Other work');
+    releaseHook(repo);
+    await committing;
+    expect(git(other, 'log', '-1', '--format=%s')).toBe('Other work');
+  });
+
+  it('lets a merge be cancelled that waits for it', async () => {
+    const repo = createRepo(base);
+    hangingHook(repo, 'pre-commit', { in: repo.root });
+    const committing = commitAll(repo.root, 'Work on dev');
+    await hookRuns(repo);
+    const merging = merge(repo).catch((err: unknown) => err);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(cancelGitOperations(repo.worktree)).toBe(true);
+    expect(await merging).toMatchObject({ message: MERGE_CANCELLED });
+    releaseHook(repo);
+    await committing;
+    expect(git(repo.root, 'log', '-1', '--format=%s', 'dev')).toBe('Work on dev');
   });
 
   it('gives up on a hook that hangs, unless the commit is in by then', async () => {

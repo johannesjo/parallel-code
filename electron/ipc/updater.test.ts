@@ -14,7 +14,12 @@ vi.mock('electron', () => ({ app: { isPackaged: true, getVersion: () => '1.0.0' 
 vi.mock('electron-updater', () => ({ default: { autoUpdater: updater } }));
 
 import { gitOperation } from './git-operations.js';
-import { initAutoUpdater, quitAndInstallUpdate } from './updater.js';
+import {
+  checkForUpdates,
+  getUpdateStatus,
+  initAutoUpdater,
+  quitAndInstallUpdate,
+} from './updater.js';
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -40,8 +45,18 @@ it.skipIf(process.platform === 'win32')(
         steps.push('undone');
       });
     });
+    const installing = quitAndInstallUpdate();
+    expect(getUpdateStatus().phase).toBe('installing');
+    // A second install would delete an AppImage that the first has replaced.
     await quitAndInstallUpdate();
+    expect((await checkForUpdates()).phase).toBe('installing');
+    await installing;
     await merging;
     expect(steps).toEqual(['undone', 'new version']);
+
+    // The user may decide not to quit when asked about running agents.
+    expect(getUpdateStatus().phase).toBe(
+      process.platform === 'linux' ? 'installing' : 'downloaded',
+    );
   },
 );

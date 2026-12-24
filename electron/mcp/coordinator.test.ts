@@ -1837,7 +1837,8 @@ describe('Coordinator land_self', () => {
       expect(mockRebaseTask.mock.invocationCallOrder[0]).toBeLessThan(
         mockVerifyStart.mock.invocationCallOrder[0] ?? 0,
       );
-      expect(vi.mocked(mergeTask)).toHaveBeenCalled();
+      // Only what was verified lands: the merge may wait, and the agent commit meanwhile.
+      expect(vi.mocked(mergeTask).mock.lastCall?.[10]).toBe(passedRun.headSha);
     });
 
     it('rebases and verifies again when the base moves during the run', async () => {

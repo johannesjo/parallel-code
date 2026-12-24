@@ -2802,6 +2802,29 @@ describe('closeTask — IPC cleanup ordering', () => {
     mockInvoke.mockResolvedValue(undefined);
   });
 
+  it('keeps a task whose worktree is still there, to be closed again', async () => {
+    mockTasks['task-1'] = {
+      agentIds: [],
+      shellAgentIds: [],
+      gitIsolation: 'worktree',
+      worktreePath: '/repo/.worktrees/a',
+      projectId: 'proj-1',
+    };
+    const removalWarning = 'The worktree could not be removed.';
+    mockInvoke.mockImplementation(async (channel: string) =>
+      channel === IPC.DeleteTask ? { removalWarning } : undefined,
+    );
+    await closeTask('task-1', { mergedHead: 'merged' });
+    expect(mockTasks['task-1']).toMatchObject({
+      closingStatus: 'error',
+      closingError: expect.stringContaining(removalWarning),
+    });
+
+    mockInvoke.mockResolvedValue(undefined);
+    await closeTask('task-1');
+    expect(mockTasks['task-1']?.closingStatus).toBe('removing');
+  });
+
   it.each([
     { gitIsolation: 'direct', externalWorktree: undefined, removes: true },
     { gitIsolation: 'none', externalWorktree: undefined, removes: true },
@@ -3174,6 +3197,20 @@ describe('Super Productivity completion wiring', () => {
     mockInvoke.mockRejectedValue(new Error('conflict'));
     await expect(mergeTask('task-1')).rejects.toThrow('conflict');
     expect(taskGitWork('task-1')).toEqual([]);
+  });
+
+  it('merges a task once, also when a phone asks for it meanwhile', async () => {
+    mockTasks['task-1'] = { ...worktreeTask(), id: 'task-1' };
+    const merging = mergeTask('task-1');
+    await expect(mergeTask('task-1')).rejects.toThrow('Task is being merged already');
+    await merging;
+    expect(mockInvoke.mock.calls.filter(([c]) => c === IPC.MergeTask)).toHaveLength(1);
+
+    mockTasks['task-1'].closingStatus = 'closing';
+    await expect(mergeTask('task-1')).rejects.toThrow('Task is being closed');
+    // One that could not be closed can still be merged.
+    mockTasks['task-1'].closingStatus = 'error';
+    await mergeTask('task-1');
   });
 
   it('leaves the task alone when the merge fails, or was to keep it', async () => {

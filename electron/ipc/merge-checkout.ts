@@ -3,6 +3,7 @@
 // not get that far: merge-journal.ts knows what is out of place in the meantime.
 
 import fs from 'fs';
+import path from 'path';
 import { errMessage, warn as logWarn } from '../log.js';
 import { fileList } from '../shared/file-list.js';
 import { detectRepoLockKey } from './git-diff-base.js';
@@ -34,6 +35,7 @@ import {
   gitDirFiles,
   headRef,
   hiddenEdits,
+  isFolder,
   leaveStashed,
   leftAutostash,
   listAutostash,
@@ -338,8 +340,32 @@ export async function setAside(
   await skipFiles(merge, root, hidden);
   await setBoardAside(merge, porcelain, signal);
   if (!stash) return;
+  // Every worktree shares the list, and a hook elsewhere (lint-staged) may drop this entry from it.
+  const { stdout: copy } = await runGit(['stash', 'create', stash], { cwd: root, signal });
   await runGit(['stash', 'push', '-m', stash], { cwd: root, signal });
-  noteMerge(merge, { stashId: await stashNamed(root, stash) });
+  noteMerge(merge, { stashId: (await stashNamed(root, stash)) ?? (copy.trim() || undefined) });
+}
+
+/**
+ * Saves what a hook that refused the merge has left in files that `putBack` needs: git would not
+ * switch back over it, nor put the uncommitted changes back, which are set aside by now. Resolves
+ * to what the user has to know of it.
+ */
+export async function clearTheWay(merge: UnfinishedMerge): Promise<string | undefined> {
+  const { root, returnTo, stashId } = merge;
+  const needed = new Set([
+    ...(returnTo ? await filesIn(root, ['HEAD', revisionOf(returnTo)]) : []),
+    ...(stashId ? await filesOfStash(root, stashId) : []),
+  ]);
+  const files = (await changedFiles(root))
+    .filter(({ state, submodule, file }) => state !== '??' && !submodule && needed.has(file))
+    .map(({ file }) => file)
+    // What is in a folder that has taken the place of a file stays.
+    .filter((file) => !isFolder(path.join(root, file)));
+  if (files.length === 0) return undefined;
+  const { note } = await saveEdits(merge, { kind: 'merge', cwd: root }, files);
+  await restoreFiles(root, files);
+  return note;
 }
 
 /**
@@ -456,9 +482,9 @@ async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise
   const { skipped = [] } = merge;
   if (onlySkips(merge)) {
     for (const { cwd } of skipped) await hold(cwd);
-    const note = await endSkip(merge);
+    const said = [await endSkip(merge), ...(merge.saved ?? [])].filter((note) => note);
     settleMerge(merge);
-    return note ?? null;
+    return said.join(' ') || null;
   }
   if (!fs.existsSync(root)) {
     const isRemoved = fs.existsSync(repo) && !(await isListed(repo, root).catch(() => true));
@@ -503,6 +529,8 @@ async function recoverMerge(merge: UnfinishedMerge, hold: HoldCheckout): Promise
   // Elsewhere, git has nothing to set aside.
   if (progress && (kind === 'update' || progress.prepares))
     await noteLeftByGit(merge, progress, notes);
+  // The app may have stopped before it could say so.
+  notes.push(...(merge.saved ?? []).filter((note) => !notes.includes(note)));
   const landed = settled && !progress?.prepares;
   let stay = false;
   if (returnTo && !(await isAt(root, returnTo))) {

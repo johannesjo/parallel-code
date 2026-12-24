@@ -314,6 +314,29 @@ describe.skipIf(process.platform === 'win32').concurrent('someone edits files me
   });
 });
 
+describe
+  .skipIf(process.platform === 'win32')
+  .concurrent('a hook that changes files and refuses', () => {
+    it.each([
+      ['another version of on the branch to go back to', 'plan.txt'],
+      ['set aside the edits to', 'notes.txt'],
+    ])('leaves the checkout as it was, also with a file it has %s', async (_what, file) => {
+      const repo = createRepo(base, 'rebase');
+      const before = snapshot(repo);
+      const hook = path.join(repo.root, '.git', 'hooks', 'pre-commit');
+      const lines = ['#!/bin/sh', `echo formatted > ${file}`, 'echo tests failed >&2', 'exit 1'];
+      fs.writeFileSync(hook, lines.join('\n'), { mode: 0o755 });
+      const { message } = (await squash(repo).catch((err: unknown) => err)) as Error;
+      expect(message).toMatch(/^Commit failed: tests failed\. Edits made meanwhile /);
+      expect(git(repo.root, 'stash', 'list', '--format=%gs')).toBe(
+        savedIn(message, file, repo.root),
+      );
+      expect(git(repo.root, 'show', `stash@{0}:${file}`)).toBe('formatted');
+      git(repo.root, 'stash', 'drop', '-q');
+      expect(snapshot(repo)).toEqual(before);
+    });
+  });
+
 describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanwhile', () => {
   it('puts edits back although their stash was dropped', async () => {
     const repo = createRepo(base);

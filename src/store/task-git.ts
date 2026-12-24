@@ -38,6 +38,9 @@ export async function runTaskGit<T>(
   work: TaskGitWork,
   request: () => Promise<T>,
 ): Promise<T> {
+  // It would run on after the undo, and Cancel would not stop it.
+  if (taskGitCancelling(id))
+    throw new Error('Git is still undoing what was cancelled. Try again in a moment.');
   setTasks(
     produce((s) => {
       const task = (s[id] ??= { worktreePath, running: [], cancelling: false });

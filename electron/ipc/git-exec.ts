@@ -261,6 +261,18 @@ export async function dropLeftLocks(
   }
 }
 
+/** The refs outside the git dir's top folder that a git in this checkout may have locked. */
+async function refsLockedIn(cwd: string): Promise<string[]> {
+  const head = ['--symbolic-full-name', 'HEAD', '--git-path', 'rebase-merge/head-name'];
+  const { stdout } = await exec('git', ['rev-parse', ...head], { cwd }).catch(() => ({
+    stdout: '',
+  }));
+  const [checkedOut = '', replayed = ''] = stdout.split('\n');
+  const file = path.resolve(cwd, replayed);
+  const branch = await fs.promises.readFile(file, 'utf8').catch(() => checkedOut);
+  return ['refs/stash', ...(branch.startsWith('refs/heads/') ? [branch.trim()] : [])];
+}
+
 /** Copies of a file that git makes for a merge driver of the repository, in the checkout's top folder. */
 const DRIVER_FILE = /^\.merge_file_\w{6}$/;
 
@@ -389,7 +401,7 @@ export function runGit(
       wasWriting = isKilled || isWritingFiles(cwd);
       void stopProcessGroup(child.pid)
         .then(async () => {
-          await dropLeftLocks(cwd, startedAt);
+          await dropLeftLocks(cwd, startedAt, await refsLockedIn(cwd));
           await dropDriverFiles(cwd, startedAt);
         })
         .then(() => settle(() => fail(why())));
@@ -430,7 +442,9 @@ export function runGit(
       // What it ran goes on without it, unless it was the app that stopped both.
       if (killedBy) stop(() => killedError(killedBy, stderr), true);
       exited = true;
-      drain = setTimeout(() => finished(code, killedBy), EXIT_DRAIN_MS);
+      // On Linux `exit` can come before what git had printed was read, and a timer fires before
+      // the next read when the app was busy: one more turn of the loop reads that first.
+      drain = setTimeout(() => setImmediate(finished, code, killedBy), EXIT_DRAIN_MS);
     });
     if (input !== undefined) {
       // git can exit before reading; its exit then reports the failure.

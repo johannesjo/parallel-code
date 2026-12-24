@@ -68,7 +68,7 @@ async function targetChanges(task: Task): Promise<MergeTargetChanges | undefined
 async function mergeLocally(
   task: Task,
   target: MergeTargetChanges | undefined,
-  setAside: boolean,
+  { headSha, setAside }: { headSha: string; setAside: boolean },
 ): Promise<void> {
   if (finishRuntime(task.id).cancelling) throw new Error(MERGE_CANCELLED);
   // Edits in the main checkout are never set aside unseen: the card names them first.
@@ -79,6 +79,7 @@ async function mergeLocally(
   await mergeTask(id, {
     cleanup: !closesSeparately(task) && cleansUpOnMerge(projectId),
     allowDirtyTarget: setAside,
+    expectedHead: headSha,
     // The card listing them goes with the merge, and no PR closes them.
     ...(closes.length && { note: `Close by hand: ${closes.map((n) => `#${n}`).join(', ')}.` }),
   });
@@ -146,15 +147,18 @@ async function mergeRequested(
       throw new Error(`PR #${pr.number} was opened since; Merge PR waits for its checks.`);
     return mergeThroughPr(task, { ...pr, url }, options);
   }
-  await mergeLocally(task, target, options.setAside);
+  await mergeLocally(task, target, options);
   return 'merged';
 }
 
-/** Stops the card's merge, which must be a local one: GitHub finishes one it was asked for. */
+/**
+ * Stops the task's merge, which the Finish dialog or a phone may have begun as well as the card. It
+ * must be a local one: GitHub finishes one it was asked for.
+ */
 export function cancelFinishMerge(taskId: string): void {
   const current = finishRuntime(taskId);
-  if (!current.merging || current.cancelling) return;
-  setFinishRuntime(taskId, { ...current, cancelling: true });
+  if (current.cancelling) return;
+  if (current.merging) setFinishRuntime(taskId, { ...current, cancelling: true });
   // Does nothing before git is asked; `mergeLocally` then does not ask it.
   void cancelTaskGit(taskId);
 }

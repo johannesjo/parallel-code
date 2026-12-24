@@ -10,7 +10,7 @@ import {
   runGit,
 } from './git-exec.js';
 import { resolveCommit } from './git-merge-tree.js';
-import { gitOperation } from './git-operations.js';
+import { checkoutOperation, gitOperation } from './git-operations.js';
 import { switchTo } from './merge-checkout.js';
 import { stageAll } from './sandboxed-git-ops.js';
 import { filesWithOnlyPreamble, withoutPreamble } from '../mcp/preamble.js';
@@ -32,7 +32,7 @@ import {
   worktreePathFor,
 } from './git-worktree.js';
 import { isNestedRepoRoot } from './nested-work.js';
-import { withRepoLock } from './repo-lock.js';
+import { withCheckoutLock } from './repo-lock.js';
 import type {
   ChangedFile,
   CommitInfo,
@@ -1049,7 +1049,7 @@ export function commitAll(
   message: string,
   shownPaths?: readonly string[],
 ): Promise<string[]> {
-  return gitOperation(worktreePath, null, async (signal) => {
+  return checkoutOperation(worktreePath, async (signal) => {
     // Git refuses to commit these, but staging would mark them resolved, conflict markers and all.
     const { marked, untouched } = await openConflicts(worktreePath);
     if (marked.length + untouched.length > 0) {
@@ -1223,7 +1223,7 @@ const stagedAdditions = (worktreePath: string) => stagedPaths(worktreePath, ['--
 
 /** Discard all uncommitted changes in a worktree (keeps committed work). */
 export async function discardUncommitted(worktreePath: string): Promise<void> {
-  await withRepoLock(worktreePath, async () => {
+  await withCheckoutLock(worktreePath, async () => {
     await runGit(['checkout', '.'], { cwd: worktreePath });
     await exec('git', ['clean', '-fd'], { cwd: worktreePath });
   });

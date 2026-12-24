@@ -372,6 +372,17 @@ export async function filesBegun(
   }
 }
 
+/** What changes when someone writes a file: git goes by the same. Undefined if there is none. */
+export function stampOf(cwd: string, file: string): string | undefined {
+  try {
+    const stat = fs.lstatSync(path.join(cwd, file), { bigint: true });
+    if (stat.isDirectory()) return undefined;
+    return [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(' ');
+  } catch {
+    return undefined;
+  }
+}
+
 /** Whether a name is not UTF-8. Git does not find a file by what is left of such a name here. */
 const isGarbled = (file: string) => file.includes('\uFFFD');
 
@@ -389,11 +400,28 @@ function isUsedFolder(folder: string): boolean {
 }
 
 /**
+ * Removes the folders that nothing is left in without `files`, as git does where it deletes a file
+ * itself. `git clean` leaves them, and `git status` does not show them.
+ */
+async function removeEmptied(cwd: string, files: readonly string[]): Promise<void> {
+  const folders = [...new Set(files.flatMap(parentsOf))].sort((a, b) => b.length - a.length);
+  for (const folder of folders)
+    // Not behind a link that someone has put in place of one. A folder with something in it stays.
+    if (parentsOf(folder).every((name) => isFolder(path.join(cwd, name))))
+      await fs.promises.rmdir(path.join(cwd, folder)).catch(() => undefined);
+}
+
+/**
  * Puts those of `files` back to HEAD that have changed, in the checkout or its index. What someone
  * has put in the way of one, such as the files in a folder of that name, stays unless it is one of
  * them, too.
  */
-export async function restoreFiles(cwd: string, files: readonly string[]): Promise<void> {
+export async function restoreFiles(
+  cwd: string,
+  files: readonly string[],
+  /** Called with those that git is about to write or delete. */
+  beforeWrite?: (files: string[]) => Promise<void>,
+): Promise<void> {
   if (files.length === 0) return;
   const wanted = new Set(files);
   const all = await changedFiles(cwd);
@@ -413,10 +441,14 @@ export async function restoreFiles(cwd: string, files: readonly string[]): Promi
   // By the name of a folder, git would delete all that is in it, which is not git's.
   const at = (file: string) => path.join(cwd, file);
   const written = added.filter((file) => isFolder(at(file)) === false);
+  await beforeWrite?.(written);
   await gitOn(cwd, ['clean', '-fqx'], written);
   const emptied = added.filter((file) => isFolder(at(file)) && !isUsedFolder(at(file)));
   await gitOn(cwd, ['clean', '-fqx'], emptied);
+  const folders = [...submodules].filter((file) => !committed.has(file)).map((file) => `${file}/`);
+  await removeEmptied(cwd, [...added, ...folders]);
   const free = existing.filter((file) => !leftOut.has(file) && !inPlaceOf(cwd, file));
+  await beforeWrite?.(free);
   await gitOn(cwd, ['checkout', '-q', 'HEAD'], free);
   await flagFiles(
     cwd,
@@ -440,11 +472,14 @@ export async function restoreLeftBehind(
   files: readonly string[],
   ended: CutOff | undefined,
 ): Promise<void> {
-  const theirs = new Set(await filesUnlike(cwd, trees, files));
+  // Git has ended, so one that changes from here on is someone's.
+  const changed = new Set((await changedFiles(cwd)).map(({ file }) => file));
+  const left = files.filter((file) => changed.has(file));
+  const theirs = new Set(await filesUnlike(cwd, trees, left));
   for (const file of await filesBegun(cwd, trees, [...theirs], ended)) theirs.delete(file);
   await restoreFiles(
     cwd,
-    files.filter((file) => !theirs.has(file)),
+    left.filter((file) => !theirs.has(file)),
   );
 }
 
@@ -793,7 +828,10 @@ async function applyStash(
   await restoreLeftBehind(cwd, versions, files, ended);
   const before = await changedFiles(cwd);
   // Git would unstage them first, and then fail.
-  if (staged && before.some(({ state }) => isStaged(state)))
+  const stages =
+    staged &&
+    (await gitNames(cwd, ['diff', '--name-only', '-z', `${sha}^1`, `${sha}^2`])).length > 0;
+  if (stages && before.some(({ state }) => isStaged(state)))
     throw new Error('other changes are staged there');
   // Git would write over a link without a word, unless it knows a file by that name.
   const known = new Set(files);
@@ -801,7 +839,7 @@ async function applyStash(
   const link = inPlace.find((name) => name !== undefined && !known.has(name));
   if (link) throw new Error(`${link} is not a folder there any more`);
   try {
-    await quietGit(cwd, ['stash', 'apply', ...(staged ? ['--index'] : []), sha]);
+    await quietGit(cwd, ['stash', 'apply', ...(stages ? ['--index'] : []), sha]);
   } catch (err) {
     const conflicts = (await changedFiles(cwd)).filter((c) => c.unmerged);
     const theirs = new Set(before.map(({ file }) => file));

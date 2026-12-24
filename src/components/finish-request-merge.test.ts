@@ -38,7 +38,7 @@ vi.mock('../store/kanban', () => ({ advanceKanbanCard: vi.fn(async () => undefin
 vi.mock('./close-after-pr-merge', () => ({ closeIfMergedClean: mocks.closeIfMergedClean }));
 
 const { setStore, store } = await import('../store/core');
-const { finishRequest, finishRuntime } = await import('../store/finish-request-state');
+const { finishRequest, finishRuntime, finishView } = await import('../store/finish-request-state');
 const { runTaskGit } = await import('../store/task-git');
 const { cancelFinishMerge, mergeFinishRequest } = await import('./finish-request-merge');
 
@@ -111,6 +111,7 @@ describe('mergeFinishRequest locally', () => {
     expect(mocks.mergeTask).toHaveBeenCalledWith('t1', {
       cleanup: true,
       allowDirtyTarget: false,
+      expectedHead: SHA,
     });
     expect(finishRequest('t1')).toBeUndefined();
   });
@@ -130,7 +131,11 @@ describe('mergeFinishRequest locally', () => {
       target,
     });
     await mergeFinishRequest('t1', { setAside: true });
-    expect(mocks.mergeTask).toHaveBeenCalledWith('t1', { cleanup: true, allowDirtyTarget: true });
+    expect(mocks.mergeTask).toHaveBeenCalledWith('t1', {
+      cleanup: true,
+      allowDirtyTarget: true,
+      expectedHead: SHA,
+    });
     expect(finishRequest('t1')).toBeUndefined();
   });
 
@@ -168,6 +173,7 @@ describe('mergeFinishRequest locally', () => {
     expect(mocks.mergeTask).toHaveBeenCalledWith('t1', {
       cleanup: false,
       allowDirtyTarget: false,
+      expectedHead: SHA,
     });
   });
 
@@ -177,6 +183,7 @@ describe('mergeFinishRequest locally', () => {
     expect(mocks.mergeTask).toHaveBeenCalledWith('t1', {
       cleanup: false,
       allowDirtyTarget: false,
+      expectedHead: SHA,
     });
   });
 
@@ -250,6 +257,23 @@ describe('mergeFinishRequest locally', () => {
     await merging;
     expect(finishRuntime('t1')).toEqual({ note: left, failed: true });
     expect(finishRequest('t1')?.userApproved).toBe(false);
+  });
+
+  it('shows a merge that the Finish dialog began, and can stop it', async () => {
+    let end = () => {};
+    const task = { id: 't1', worktreePath: '/repo/.worktrees/task/t1' };
+    const merging = runTaskGit(
+      task,
+      'merge',
+      () => new Promise<void>((resolve) => (end = resolve)),
+    );
+    expect(finishView('t1')?.kind).toBe('merging');
+    mocks.invoke.mockResolvedValue(true);
+    cancelFinishMerge('t1');
+    expect(mocks.invoke).toHaveBeenCalledWith(IPC.CancelMerge, { worktreePath: task.worktreePath });
+    end();
+    await merging;
+    expect(finishView('t1')?.kind).not.toBe('merging');
   });
 
   it('merges nothing after a new commit, and says why on the card', async () => {

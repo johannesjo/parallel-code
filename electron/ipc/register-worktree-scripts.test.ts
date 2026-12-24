@@ -153,17 +153,19 @@ describe('DeleteTask after a merge', () => {
 
   it('deletes only what the merge has, and forgets the task', async () => {
     const unregister = vi.spyOn(DelegationService.prototype, 'unregister').mockReturnValue();
-    const del = vi.spyOn(tasks, 'deleteTask').mockResolvedValue({ removalWarning: 'Busy.' });
-    await expect(request()).resolves.toEqual({ removalWarning: 'Busy.' });
+    const del = vi.spyOn(tasks, 'deleteTask').mockResolvedValue({ teardownWarning: 'Exit 1.' });
+    await expect(request()).resolves.toEqual({ teardownWarning: 'Exit 1.' });
     expect(del).toHaveBeenCalledWith(expect.objectContaining({ mergedHead: HEAD }));
     expect(unregister).toHaveBeenCalledWith('task');
   });
 
-  it('keeps the authority of a task that stays', async () => {
+  it.each([
+    { kept: ['The branch has commits that are not in the merge.'] },
+    { removalWarning: 'Busy.' },
+  ])('keeps the authority of a task that stays: %j', async (result) => {
     const unregister = vi.spyOn(DelegationService.prototype, 'unregister').mockReturnValue();
-    const kept = ['The branch has commits that are not in the merge.'];
-    vi.spyOn(tasks, 'deleteTask').mockResolvedValue({ kept });
-    await expect(request()).resolves.toEqual({ kept });
+    vi.spyOn(tasks, 'deleteTask').mockResolvedValue(result);
+    await expect(request()).resolves.toEqual(result);
     expect(unregister).not.toHaveBeenCalled();
   });
 

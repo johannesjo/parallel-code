@@ -72,6 +72,20 @@ it('ends with the last of several requests, also when one fails', async () => {
   expect(taskGitWork('t1')).toEqual([]);
 });
 
+it('begins nothing while what was cancelled is undone', async () => {
+  invoke.mockResolvedValue(true);
+  const merge = request();
+  const merged = runTaskGit(TASK, 'merge', merge.ask);
+  await cancelTaskGit('t1');
+  const ask = vi.fn(async () => {});
+  await expect(runTaskGit(TASK, 'rebase', ask)).rejects.toThrow('still undoing');
+  expect(ask).not.toHaveBeenCalled();
+  merge.end();
+  await merged;
+  await runTaskGit(TASK, 'rebase', ask);
+  expect(ask).toHaveBeenCalledOnce();
+});
+
 it('asks nothing for a task git does nothing for', async () => {
   await cancelTaskGit('t1');
   expect(invoke).not.toHaveBeenCalled();

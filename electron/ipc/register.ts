@@ -1282,7 +1282,8 @@ If you allow it, this agent session can start more tasks in that project until t
       mergedHead,
       shown,
     });
-    if (args.taskId && !result.kept) delegation.unregister(args.taskId);
+    // A task whose worktree is still there stays, to be closed again.
+    if (args.taskId && !result.kept && !result.removalWarning) delegation.unregister(args.taskId);
     return result;
   });
 
@@ -1412,6 +1413,7 @@ If you allow it, this agent session can start more tasks in that project until t
       undefined,
       args.allowDirtyTarget ?? false,
       { shown: optionalShownWork(args) },
+      args.expectedHead === undefined ? undefined : fullCommitArg(args, 'expectedHead'),
     );
     // The merge already happened; failing to tell the parent must not report it as failed.
     await delegation

@@ -16,6 +16,7 @@ import { injectSubTaskPreamble } from '../mcp/preamble.js';
 import { describeNestedWork } from '../shared/uncommitted-work.js';
 import { getWorktreeStatus, mergeTask } from './git.js';
 import { findNestedWork } from './nested-work.js';
+import { withRepoLock } from './repo-lock.js';
 import { deleteTask } from './tasks.js';
 import type { MayGo } from './unmerged-work.js';
 
@@ -131,6 +132,46 @@ it('removes the changes the user was told about, but not one that came since', a
   expect(await finish({ shown })).toEqual({});
   expect(fs.existsSync(worktree)).toBe(false);
   expect(branches()).toEqual(['main']);
+});
+
+// Rebasing the task sets its uncommitted changes aside, and may be unable to put them back.
+it('keeps a task whose uncommitted changes the merge had to leave in a stash', async () => {
+  const lines = (fifth: string) => `1\n2\n3\n4\n${fifth}\n6\n7\n8\n9\n`;
+  write(root, 'old.txt', lines('5'));
+  git(root, 'add', 'old.txt');
+  git(root, 'commit', '-qm', 'A file');
+  git(worktree, 'rebase', '-q', 'main');
+  git(worktree, 'mv', 'old.txt', 'new.txt');
+  git(worktree, 'commit', '-qm', 'Rename it');
+  write(root, 'old.txt', lines('five on main'));
+  git(root, 'commit', '-qam', 'Fix it');
+  write(worktree, 'new.txt', lines('five by the agent'));
+  const { kept } = await finish();
+  expect(kept?.join(' ')).toContain('stash');
+  expect(git(root, 'show', 'stash@{0}:new.txt')).toContain('five by the agent');
+  expect(fs.existsSync(worktree)).toBe(true);
+  expect(branches()).toEqual(['main', BRANCH]);
+});
+
+it('does not merge a commit made after the one that was approved, while it waited', async () => {
+  const expected = git(worktree, 'rev-parse', 'HEAD');
+  const main = git(root, 'rev-parse', 'main');
+  const mergeApproved = () =>
+    mergeTask(root, BRANCH, false, null, true, 'main', worktree, undefined, false, {}, expected);
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const holding = withRepoLock(root, () => released);
+  const merging = mergeApproved().catch((err: unknown) => String(err));
+  write(worktree, 'late.txt', 'late\n');
+  git(worktree, 'add', 'late.txt');
+  git(worktree, 'commit', '-qm', 'Late work');
+  release();
+  await holding;
+  expect(await merging).toContain('has new commits since it was approved; nothing was merged.');
+  expect(git(root, 'rev-parse', 'main')).toBe(main);
+
+  git(worktree, 'reset', '-q', '--hard', expected);
+  expect((await mergeApproved()).merged_head).toBe(expected);
 });
 
 /** A repository in the worktree with a commit of its own. */
