@@ -253,7 +253,7 @@ export function createMergeState(props: MergeStateProps) {
   /** Whether merging here also removes the worktree, with anything not committed in it. */
   const removesWorktree = () => !requiresSeparateClose() && cleanupAfterMerge();
   /** Git is rewriting the worktree, so nothing else may. */
-  const worktreeBusy = () => syncing() !== null || committing();
+  const worktreeBusy = () => merging() || syncing() !== null || committing();
   const baseBranchName = () => targetBranch() ?? mergeStatus()?.base_branch ?? 'main';
   const selectedAgentId = () => {
     const selected = props.task.selectedAgentId;

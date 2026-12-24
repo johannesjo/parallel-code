@@ -113,7 +113,7 @@ import {
   onTaskRenamed,
 } from './superProductivity';
 import { armLibraryOutcome, disarmLibraryOutcome, fireLibrarySnapshot } from './library';
-import { runTaskGit, taskGitCancelling } from './task-git';
+import { runTaskGit, taskGitCancelling, taskGitWork } from './task-git';
 import { memoryForFirstPrompt } from './memory';
 
 export function createAgentRecord(args: {
@@ -783,6 +783,8 @@ export async function closeTask(
         showMerged(`Merged “${task.name}”`, [staysOpen(result.kept)], warnings);
         return;
       }
+      // Kept as "Close failed", so that it can be tried again.
+      if (result.removalWarning) throw new Error(warnings.join(' '));
       reportTeardownWarning(task.name, warnings.join(' '));
     }
 
@@ -896,7 +898,10 @@ export function forgetTask(taskId: string, agentIds: readonly string[]): void {
 function mergeableTask(taskId: string): Task {
   const task = store.tasks[taskId];
   if (!task) throw new Error('Task no longer exists');
-  if (task.closingStatus === 'removing') throw new Error('Task is being closed');
+  if (task.closingStatus === 'closing' || task.closingStatus === 'removing')
+    throw new Error('Task is being closed');
+  // It would wait for that one and land the task's commits again, which a squash had made one.
+  if (taskGitWork(taskId).includes('merge')) throw new Error('Task is being merged already');
   if (task.gitIsolation !== 'worktree') throw new Error('Only worktree tasks can be merged');
   return task;
 }
@@ -919,6 +924,8 @@ export async function mergeTask(
     baseBranch?: string;
     /** A sentence for the notice that it merged. */
     note?: string;
+    /** Merge only while this is the branch's last commit. */
+    expectedHead?: string;
   },
 ): Promise<string[]> {
   const task = mergeableTask(taskId);
@@ -935,8 +942,8 @@ export async function mergeTask(
   // NOTE: the merge leaves agents and worktree alone. They go in a second step, once it
   // has landed: killing agents before would destroy terminals with no way to recover if
   // the merge fails (e.g. due to uncommitted changes in the project root).
-  const merge = await runTaskGit(task, 'merge', () =>
-    invoke<MergeResult>(IPC.MergeTask, {
+  const merge = await runTaskGit(task, 'merge', async () => {
+    const landed = await invoke<MergeResult>(IPC.MergeTask, {
       projectRoot,
       branchName: task.branchName,
       worktreePath: task.worktreePath,
@@ -946,6 +953,7 @@ export async function mergeTask(
       cleanup,
       shown,
       allowDirtyTarget: options?.allowDirtyTarget ?? false,
+      expectedHead: options?.expectedHead,
     }).catch((err: unknown) => {
       // Approved with "Merge when ready", it would merge all the same once its checks pass.
       // Something else may have stopped it before the user's Cancel did.
@@ -953,12 +961,14 @@ export async function mergeTask(
       if (cancelled && store.tasks[taskId]?.finishRequest)
         setStore('tasks', taskId, 'finishRequest', 'userApproved', false);
       throw err;
-    }),
-  );
-  // Merged by any route, e.g. the Finish dialog: the agent's request to finish is done,
-  // and a saved one would keep offering Merge on a task that stays open.
-  hideFinishedTurn(taskId);
-  if (store.tasks[taskId]?.finishRequest) setStore('tasks', taskId, 'finishRequest', undefined);
+    });
+    // Merged by any route, e.g. the Finish dialog: the agent's request to finish is done,
+    // and a saved one would keep offering Merge on a task that stays open. An approved one
+    // would even merge again as soon as this merge counts as over.
+    hideFinishedTurn(taskId);
+    if (store.tasks[taskId]?.finishRequest) setStore('tasks', taskId, 'finishRequest', undefined);
+    return landed;
+  });
 
   const removal: DeleteTaskResult = !cleanup
     ? {}

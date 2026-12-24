@@ -229,7 +229,7 @@ export function FinishRequestCard(props: { task: Task }) {
                   type="button"
                   class="finish-request-create-pr"
                   title="Push, draft a description and open a draft pull request instead of merging now"
-                  disabled={creatingPr() || runtime().merging}
+                  disabled={creatingPr() || view()?.kind === 'merging'}
                   // Through the task panel, which opens Finish instead if it holds a PR being written.
                   onClick={createPr}
                 >

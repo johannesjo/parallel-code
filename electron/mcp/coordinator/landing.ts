@@ -195,11 +195,11 @@ export class CoordinatorLanding {
   private async verifyBeforeLanding(
     task: CoordinatedTask,
     assertAllowed: () => void,
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const coordinator = this.host.coordinators.get(task.coordinatorTaskId);
     const command = coordinator?.verifyCommand;
     const worktreePath = task.worktreePath;
-    if (!command || !worktreePath) return;
+    if (!command || !worktreePath) return undefined;
     // A Docker child writes its own worktree, `package.json` scripts included, so
     // the check runs in the child's container: on the host it would let the child out.
     const container = coordinator?.dockerContainerName
@@ -227,7 +227,7 @@ export class CoordinatorLanding {
       const settled = await this.escalateOnError(task, () =>
         containsBranch(worktreePath, baseBranch),
       );
-      if (settled) return;
+      if (settled) return task.verificationRun?.headSha ?? undefined;
     }
     const reason = `${baseBranch} kept moving while \`${command}\` ran; land again once it settles.`;
     this.escalateLanding(task, 'landing_escalated', reason);
@@ -384,7 +384,7 @@ export class CoordinatorLanding {
 
   private async runGitMerge(
     task: CoordinatedTask,
-    opts?: { squash?: boolean; message?: string; cleanup?: boolean },
+    opts?: { squash?: boolean; message?: string; cleanup?: boolean; expectedHead?: string },
     assertAllowed?: () => void,
   ): Promise<ChildMerge> {
     const runMerge = () => {
@@ -400,6 +400,7 @@ export class CoordinatorLanding {
         this.integrationWorktree(task),
         undefined,
         { nestedChanges: true },
+        opts?.expectedHead,
       );
     };
     let result: Awaited<ReturnType<typeof runMerge>>;
@@ -501,11 +502,13 @@ export class CoordinatorLanding {
       this.escalateLanding(task, 'landing_escalated', reason);
       throw err;
     }
-    await this.verifyBeforeLanding(task, () => this.host.assertOrchestrationEnabled(epoch));
+    const expectedHead = await this.verifyBeforeLanding(task, () =>
+      this.host.assertOrchestrationEnabled(epoch),
+    );
 
     let mergeResult: ChildMerge;
     try {
-      mergeResult = await this.runGitMerge(task, { cleanup: true }, () =>
+      mergeResult = await this.runGitMerge(task, { cleanup: true, expectedHead }, () =>
         this.host.assertOrchestrationEnabled(epoch),
       );
     } catch (err) {
@@ -637,10 +640,11 @@ export class CoordinatorLanding {
     }
     // skipVerification is the coordinator's way past a failure the task cannot
     // fix, such as a suite that is already red on the base branch.
-    if (!opts?.skipVerification)
-      await this.verifyBeforeLanding(task, () => this.host.assertOrchestrationEnabled(epoch));
+    const expectedHead = opts?.skipVerification
+      ? undefined
+      : await this.verifyBeforeLanding(task, () => this.host.assertOrchestrationEnabled(epoch));
 
-    const result = await this.runGitMerge(task, opts, () =>
+    const result = await this.runGitMerge(task, { ...opts, expectedHead }, () =>
       this.host.assertOrchestrationEnabled(epoch),
     );
 

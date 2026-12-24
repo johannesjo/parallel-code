@@ -11,6 +11,7 @@ import {
   finishRuntime,
   finishView,
   type FinishView,
+  mergesLocally,
 } from '../store/finish-request-state';
 import { setFinishAutoMerge } from '../store/finish-requests';
 import { reviewHold } from '../store/pr-landing';
@@ -94,7 +95,9 @@ export function createFinishAction(task: Accessor<Task>, openFinish: () => void)
     return changes !== undefined && canSetAside(changes);
   };
   // GitHub cannot be told to stop a merge it was asked for.
-  const cancellable = () => runtime().merging === true && !view()?.prNumber;
+  const cancellable = () =>
+    (runtime().merging === true && !view()?.prNumber) ||
+    (request() !== undefined && mergesLocally(task().id));
   const cancelling = () => runtime().cancelling === true || taskGitCancelling(task().id);
   const label = () => {
     if (view()?.kind === 'merging') return cancelling() ? 'Cancelling…' : 'Merging…';

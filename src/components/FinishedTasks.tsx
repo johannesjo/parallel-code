@@ -42,7 +42,7 @@ function FinishedRow(props: { task: Task; waits: boolean; onHide: () => void }) 
     (before) =>
       props.waits
         ? {
-            merging: action.runtime().merging === true,
+            merging: action.runtime().merging === true || action.cancellable(),
             step: step.label(),
             busy: step.busy(),
           }
