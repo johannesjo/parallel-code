@@ -83,9 +83,8 @@ export async function codexForQuestion(
     noMcpServers.push('-c', switchedOff(servers ?? {}));
     return { hasFlags, noMcpServers };
   } catch (err) {
-    const reason = errMessage(err).trim().replace(/\s+/g, ' ');
     throw new Error(
-      `Codex was not started, because its MCP servers could not be switched off: ${reason}`,
+      `Codex was not started, because its MCP servers could not be switched off: ${errMessage(err)}`,
     );
   }
 }

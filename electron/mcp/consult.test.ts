@@ -123,6 +123,16 @@ describe('ConsultService', () => {
           'Error loading config.toml: /home/me/.codex/config.toml:12:45: unclosed inline table, expected `}`',
       },
       {
+        problem: 'a token where a table belongs',
+        stderr: [
+          'Error loading config.toml: invalid type: string "Bearer made-up-token", expected a map',
+          'in `mcp_servers.tracker.http_headers`',
+          '',
+        ],
+        reason:
+          'Error loading config.toml: invalid type: string "…", expected a map in `mcp_servers.tracker.http_headers`',
+      },
+      {
         problem: 'an unknown flag',
         stderr: [
           "error: unexpected argument '--no-such-flag' found",

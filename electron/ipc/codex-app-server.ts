@@ -5,6 +5,7 @@
 import { spawn, type ChildProcessByStdio } from 'child_process';
 import readline from 'readline';
 import type { Readable, Writable } from 'stream';
+import { errorMessageLine, errorReason } from '../shared/cli-error.js';
 
 export interface CodexServerLaunch {
   command: string;
@@ -37,14 +38,13 @@ function exchange(child: AppServer, method: string, params: object): Promise<unk
     const send = (message: object): void => {
       child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
     };
-    let lastWords = '';
-    readline.createInterface({ input: child.stderr }).on('line', (line) => {
-      lastWords = line.trim() || lastWords;
-    });
+    const stderr: string[] = [];
+    readline.createInterface({ input: child.stderr }).on('line', (line) => stderr.push(line));
     child.on('error', reject);
-    child.on('close', () =>
-      reject(new Error(`Codex exited before answering${lastWords && `: ${lastWords}`}`)),
-    );
+    child.on('close', () => {
+      const reason = errorReason(stderr.join('\n'));
+      reject(new Error(`Codex exited before answering${reason && `: ${reason}`}`));
+    });
     // A Codex that exits early closes the pipe, and an unheard write error would throw.
     // Its exit, reported above, says more.
     child.stdin.on('error', () => {});
@@ -55,7 +55,8 @@ function exchange(child: AppServer, method: string, params: object): Promise<unk
         send({ id: 2, method, params });
       }
       if (message.id !== 2) return;
-      if (message.error) reject(new Error(String(asRecord(message.error).message)));
+      if (message.error)
+        reject(new Error(errorMessageLine(String(asRecord(message.error).message))));
       else resolve(message.result);
     });
     const clientInfo = { name: 'parallel-code', version: '1' };

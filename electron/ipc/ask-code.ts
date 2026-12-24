@@ -1,3 +1,4 @@
+import { errorMessageLine } from '../shared/cli-error.js';
 import { CONSULT_LIMITS } from '../shared/consult.js';
 import type { ChildProcess } from 'child_process';
 import { spawnTask } from '../task-resources/controller.js';
@@ -385,7 +386,7 @@ class CodexJsonl implements AnswerReader {
 
 /** On one line: some API errors are JSON over several, and a consult shows only the last. */
 function errorText({ message }: Record<string, unknown>): string {
-  const text = typeof message === 'string' ? message.trim().replace(/\s+/g, ' ') : '';
+  const text = typeof message === 'string' ? errorMessageLine(message) : '';
   return text || 'The Codex CLI reported an error.';
 }
 

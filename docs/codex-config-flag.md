@@ -45,15 +45,17 @@ outside it, so the app starts these runs without any (`electron/ipc/codex-mcp-se
 - **Configured servers** are switched off by name, with
   `-c 'mcp_servers={"name"={command="true",enabled=false}}'`. Codex itself gives the names: the app
   sends `config/read` to a short-lived `codex app-server`. That takes about 100 ms and does not start
-  or contact a server. The answer has the user's servers and those in a trusted project's
-  `.codex/config.toml`.
+  or contact a server. The answer has the user's servers, those set for the whole computer in
+  `/etc/codex`, and those in a trusted project's `.codex/config.toml`.
 - **The servers of plugins and of ChatGPT's apps** go with their features, `plugins` and `apps`.
 - **If Codex does not give the names,** it is not asked. Usually `codex exec` would fail for the same
-  reason, such as a mistake in `config.toml`.
+  reason, such as a mistake in `config.toml`. Codex quotes the config there, which can hold a token,
+  so the app leaves those parts out (`electron/shared/cli-error.ts`).
 
 Checked with a server of each kind and Codex 0.58.0, 0.66.0, 0.89.0, 0.100.0, 0.125.0, 0.167.0,
-0.180.0 and the pre-release: none started. One gap is left: 0.78.0 to 0.88.0 (January 2026) do not name a project's servers, so
-these still start there. Consults do not run on those versions at all, as they lack `--ephemeral`.
+0.180.0 and the pre-release: none started. One gap is left: 0.78.0 to 0.88.0 (January 2026) do not
+name a project's servers, so these still start there. Consults do not run on those versions at all,
+as they lack `--ephemeral`.
 
 What does not work:
 

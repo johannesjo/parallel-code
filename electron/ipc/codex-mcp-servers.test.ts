@@ -34,6 +34,12 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
 const HELP_WITH_FLAGS = '      --web-search <MODE>\n      --effort <LEVEL>\n';
 const FAILED =
   'Codex was not started, because its MCP servers could not be switched off: ' as const;
+/** How Codex quotes a broken line of a config file in its error. */
+const QUOTED_LINES = [
+  '  |',
+  '3 | env = { TRACKER_TOKEN = "made-up-token }',
+  '  |                                         ^',
+];
 
 describe.skipIf(process.platform === 'win32')('codexForQuestion', () => {
   let dir: string;
@@ -126,10 +132,20 @@ describe.skipIf(process.platform === 'win32')('codexForQuestion', () => {
     await expect(ask()).rejects.toThrow(`${FAILED}Codex did not answer with its configuration`);
   });
 
-  it('rejects with the last words of a Codex that exits early', async () => {
-    set('dying-words', 'Some log line\nError: CODEX_HOME does not exist\n');
+  // As 0.180.0 answers for a project's own file.
+  it('leaves out the config line that Codex quotes, as it can hold a token', async () => {
+    const where = 'Error parsing project config file: TOML parse error at line 3, column 41';
+    refuse([where, ...QUOTED_LINES, 'unclosed inline table, expected `}`', ''].join('\n'));
+    await expect(ask()).rejects.toThrow(`${FAILED}${where} unclosed inline table, expected \`}\``);
+  });
+
+  // As 0.66.0 prints it.
+  it('rejects with the reason of a Codex that exits early, also without that line', async () => {
+    const where = 'Error: error loading config: TOML parse error at line 3, column 41';
+    const problem = 'newlines are unsupported in inline tables, expected nothing';
+    set('dying-words', ['Some log line', where, ...QUOTED_LINES, problem, ''].join('\n'));
     await expect(ask()).rejects.toThrow(
-      `${FAILED}Codex exited before answering: Error: CODEX_HOME does not exist`,
+      `${FAILED}Codex exited before answering: ${where} ${problem}`,
     );
   });
 
