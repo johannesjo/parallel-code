@@ -828,7 +828,10 @@ async function mergeInto(
     return mergeWithoutStash(root, mode === 'merge' && name ? name : theirs, mode, options);
   const said = name ? ['--no-log', '-m', await mergeMessage(root, name, theirs)] : [];
   const args = ['merge', ...(mode === 'merge' ? said : [`--${mode}`]), '--', theirs];
-  await runGit([...PLAIN_CONFLICTS, ...args], { cwd: root, ...options });
+  // What was uncommitted is set aside by now. Edits made since are better refused than merged
+  // into: they would be left in conflict, and keep the checkout from returning to its branch.
+  const noAutostash = ['-c', 'merge.autoStash=false'];
+  await runGit([...PLAIN_CONFLICTS, ...noAutostash, ...args], { cwd: root, ...options });
 }
 
 /** The message git gives a merge of the branch `name`, whose commit is `id`; with the log, if the user wants that. */

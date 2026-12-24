@@ -145,12 +145,17 @@ describe.skipIf(process.platform === 'win32').concurrent('someone edits files me
   });
 
   // It puts them back then, and notes them as if it had merged them.
-  it.each<[string, (repo: TestRepo) => Promise<unknown>, 'root' | 'worktree', boolean]>([
+  it.each<[string, (repo: TestRepo) => Promise<unknown>, 'root' | 'worktree', boolean, string?]>([
     ['squash', squash, 'root', false],
     ['squash, with the edits staged', squash, 'root', true],
+    // The user's settings would have git merge first, and leave the edits in conflict with that.
+    ['squash, with an autostash', squash, 'root', false, 'merge.autoStash'],
+    ['merge, with an autostash', merge, 'root', true, 'merge.autoStash'],
     ['rebase', rebaseOnBase, 'worktree', false],
-  ])('keeps edits over which git refuses to %s', async (_what, start, where, staged) => {
+  ])('keeps edits over which git refuses to %s', async (...args) => {
+    const [, start, where, staged, setting] = args;
     const repo = createRepo(base, 'conflict');
+    if (setting) git(repo.root, 'config', setting, 'true');
     const before = snapshot(repo);
     const dir = repo[where];
     hangingHook(repo, 'post-checkout', { in: dir });
