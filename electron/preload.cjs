@@ -38,6 +38,7 @@ const ALLOWED_CHANNELS = new Set([
   'get_worktree_status',
   'check_merge_status',
   'merge_task',
+  'cancel_merge',
   'get_branch_log',
   'push_task',
   'rebase_task',

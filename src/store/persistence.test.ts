@@ -2558,20 +2558,20 @@ describe('auto-start remote access persistence', () => {
 
 describe('projects section collapsed persistence', () => {
   it('defaults to expanded when not in saved state', async () => {
-    setStore('projectsCollapsed', true);
+    setStore('documentsCollapsed', true);
     mockInvoke.mockResolvedValueOnce(basePayload());
 
     await loadState();
 
-    expect(store.projectsCollapsed).toBe(false);
+    expect(store.documentsCollapsed).toBe(false);
   });
 
-  it('restores projectsCollapsed=true from saved state', async () => {
-    mockInvoke.mockResolvedValueOnce(basePayload({ projectsCollapsed: true }));
+  it('restores documentsCollapsed=true from saved state', async () => {
+    mockInvoke.mockResolvedValueOnce(basePayload({ documentsCollapsed: true }));
 
     await loadState();
 
-    expect(store.projectsCollapsed).toBe(true);
+    expect(store.documentsCollapsed).toBe(true);
   });
 
   it.each([
@@ -2579,23 +2579,23 @@ describe('projects section collapsed persistence', () => {
     ['number', 1],
     ['null', null],
     ['object', { collapsed: true }],
-  ])('ignores a non-boolean projectsCollapsed value (%s)', async (_label, value) => {
-    setStore('projectsCollapsed', true);
-    mockInvoke.mockResolvedValueOnce(basePayload({ projectsCollapsed: value }));
+  ])('ignores a non-boolean documentsCollapsed value (%s)', async (_label, value) => {
+    setStore('documentsCollapsed', true);
+    mockInvoke.mockResolvedValueOnce(basePayload({ documentsCollapsed: value }));
 
     await loadState();
 
-    expect(store.projectsCollapsed).toBe(false);
+    expect(store.documentsCollapsed).toBe(false);
   });
 
   it('persists the collapsed flag through saveState', async () => {
-    setStore('projectsCollapsed', true);
+    setStore('documentsCollapsed', true);
     mockInvoke.mockResolvedValueOnce(undefined);
 
     await saveState();
 
     const saved = JSON.parse(mockInvoke.mock.calls[0][1].json);
-    expect(saved.projectsCollapsed).toBe(true);
+    expect(saved.documentsCollapsed).toBe(true);
   });
 });
 
@@ -3769,6 +3769,41 @@ it("gives a sub-task saved without them its Docker coordinator's container setti
     dockerMode: true,
     dockerSubTask: true,
   });
+});
+
+it('keeps that a sub-task holds code from outside, also once detached or collapsed', async () => {
+  const parent = { ...persistedTask(agentDef()), githubUrl: 'https://github.com/o/r/pull/5' };
+  // Saved before sub-tasks recorded it.
+  const child = { ...persistedTask(agentDef()), id: 'pr-child', coordinatedBy: parent.id };
+  const detached = { ...persistedTask(agentDef()), id: 'pr-detached', foreignCode: true };
+  const collapsed = {
+    ...persistedTask(agentDef()),
+    id: 'pr-collapsed',
+    collapsed: true,
+    foreignCode: true,
+  };
+  mockInvoke.mockResolvedValueOnce(
+    JSON.stringify({
+      projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: '' }],
+      taskOrder: [parent.id, child.id, detached.id],
+      collapsedTaskOrder: [collapsed.id],
+      tasks: {
+        [parent.id]: parent,
+        [child.id]: child,
+        [detached.id]: detached,
+        [collapsed.id]: collapsed,
+      },
+    }),
+  );
+  await loadState();
+  await saveState();
+  const save = mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState);
+  const saved = JSON.parse(save?.[1].json).tasks;
+  for (const { id } of [child, detached, collapsed]) {
+    expect(store.tasks[id].foreignCode).toBe(true);
+    expect(saved[id].foreignCode).toBe(true);
+  }
+  expect(store.tasks[parent.id].foreignCode).toBeUndefined();
 });
 
 it('keeps extra folders on projects and on open and collapsed tasks', async () => {

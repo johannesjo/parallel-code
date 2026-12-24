@@ -2,6 +2,7 @@ import { Show, createEffect, createUniqueId, useContext, type JSX } from 'solid-
 import { Dialog } from './Dialog';
 import { DialogsHiddenContext } from '../lib/dialog-stack';
 import { DialogFooter } from './DialogFooter';
+import { StableLabel } from './StableLabel';
 import { theme } from '../lib/theme';
 
 interface ConfirmDialogProps {
@@ -15,6 +16,8 @@ interface ConfirmDialogProps {
   confirmIcon?: JSX.Element;
   cancelLabel?: JSX.Element;
   confirmLoading?: boolean;
+  /** Text whose room the confirm button keeps while it loads, so the buttons beside it stay put. */
+  confirmReserve?: string;
   danger?: boolean;
   confirmDisabled?: boolean;
   /**
@@ -39,12 +42,16 @@ interface ConfirmDialogProps {
   closeOnBackdrop?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Escape, or a click beside the dialog. As Cancel, unless that stops something running. */
+  onDismiss?: () => void;
 }
 
 export function ConfirmDialog(props: ConfirmDialogProps) {
   let cancelRef: HTMLButtonElement | undefined;
   const generatedTitleId = createUniqueId();
   const useGeneratedId = () => props.labelledBy === undefined;
+
+  const confirmLabel = () => props.confirmLabel ?? 'Confirm';
 
   const hidden = useContext(DialogsHiddenContext);
   let autoFocused = false;
@@ -74,7 +81,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   return (
     <Dialog
       open={props.open}
-      onClose={props.onCancel}
+      onClose={() => (props.onDismiss ?? props.onCancel)()}
       closeOnBackdrop={props.closeOnBackdrop}
       width={props.width}
       labelledBy={props.labelledBy ?? generatedTitleId}
@@ -146,7 +153,12 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           <Show when={props.confirmLoading} fallback={props.confirmIcon}>
             <span class="inline-spinner" aria-hidden="true" />
           </Show>
-          <span class="dialog-footer-label">{props.confirmLabel ?? 'Confirm'}</span>
+          <Show
+            when={props.confirmLoading && props.confirmReserve}
+            fallback={<span class="dialog-footer-label">{confirmLabel()}</span>}
+          >
+            {(reserve) => <StableLabel text={confirmLabel()} reserve={reserve()} />}
+          </Show>
         </button>
       </DialogFooter>
     </Dialog>

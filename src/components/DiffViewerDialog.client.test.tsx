@@ -9,6 +9,8 @@ import { ChangeTourButton } from './ChangeTourButton';
 import { createChangeTour, type ChangeTourController } from '../lib/create-change-tour';
 import type { TourStop } from '../lib/change-tour';
 import type { ChangedFile } from '../ipc/types';
+import { createEslintQualityFindingProvider } from '../lib/eslint-quality-findings';
+import type { QualityFindingProvider } from '../lib/quality-findings';
 import { useReview } from './ReviewProvider';
 import { store, updateTaskNotes } from '../store/store';
 import type { Task } from '../store/types';
@@ -94,7 +96,7 @@ afterEach(() => {
 });
 
 const diff = 'diff --git a/first.ts b/first.ts\n@@ -1 +1 @@\n-old\n+new\n';
-function mount(background = false, rawDiff = diff) {
+function mount(background = false, rawDiff = diff, findingProvider?: QualityFindingProvider) {
   vi.mocked(invoke).mockImplementation(async (channel) =>
     channel === IPC.GetAllFileDiffs
       ? rawDiff
@@ -126,6 +128,7 @@ function mount(background = false, rawDiff = diff) {
           startTour={startTour()}
           worktreePath="/repo"
           taskId="task"
+          findingProvider={findingProvider}
           onClose={() => setTarget(null)}
         />
       </>
@@ -289,6 +292,32 @@ it('does not show a duplicate tour control in the ordinary changes overlay', asy
     false,
   );
   expect(host.querySelector('[aria-label="Guided change tour"]')).toBeNull();
+});
+
+// ESLint loads the config in the worktree, which for a pull request is its author's code.
+it.each<[string, boolean, number, string]>([
+  ["waits for a click before linting a pull request's code", true, 0, 'Run ESLint'],
+  ['lints any other task as its diff opens', false, 1, 'Refresh findings'],
+])('%s', async (_name, pullRequest, opened, button) => {
+  const { host } = mount(
+    false,
+    diff,
+    createEslintQualityFindingProvider(
+      () => '/repo',
+      () => pullRequest,
+    ),
+  );
+  const runs = () =>
+    vi.mocked(invoke).mock.calls.filter(([channel]) => channel === IPC.GetEslintQualityFindings);
+  await vi.waitFor(() =>
+    expect(host.querySelector('[data-testid="diff-target"]')?.textContent).toContain('new'),
+  );
+  expect(runs()).toHaveLength(opened);
+  const run = [...host.querySelectorAll('button')].find((el) => el.textContent === button);
+  // The first automatic run disables the button until it is done.
+  await vi.waitFor(() => expect(run?.disabled).toBe(false));
+  run?.click();
+  expect(runs()).toHaveLength(opened + 1);
 });
 
 // The chat's "Review changes" button opens the viewer without a file to focus.

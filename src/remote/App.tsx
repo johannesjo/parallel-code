@@ -246,6 +246,7 @@ export function App() {
                   projectChat={agent()?.projectChat}
                   onBack={() => navigate('')}
                   onNeedsPairing={pairForTask}
+                  onOpenTask={openTask}
                 />
               </Show>
             )}

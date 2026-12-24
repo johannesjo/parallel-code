@@ -10,7 +10,7 @@
 // 10 minutes. The user need not wait for them: what a finished turn came to is
 // also kept with its task, for the list of finished tasks (`finished-tasks.ts`).
 
-import { createEffect, createRoot, on } from 'solid-js';
+import { batch, createEffect, createRoot, createSignal, on, untrack } from 'solid-js';
 import { quotableText } from '../../electron/shared/memory';
 import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import type { CardTaskState } from '../components/board/task-state';
@@ -30,6 +30,7 @@ import {
   type TaskReportEvent,
 } from '../lib/project-chat-outbox';
 import { latestAgentMessage } from './agent-message';
+import { isTaskWorking } from './taskStatus';
 import { isAgentSuspended } from './agent-suspend';
 import { setStore, store } from './core';
 import { triggerFocus } from './focused-panel';
@@ -39,6 +40,8 @@ import { projectChatSettingOn } from '../lib/project-chat';
 import { projectChatSettings } from './project-chat';
 import {
   PROJECT_CHAT_OUTBOX_FULL,
+  projectChatDelivering,
+  projectChatOutbox,
   sendToProjectChat,
   taskReportsOptions,
 } from './project-chat-send';
@@ -191,6 +194,37 @@ function keepFinishedTurn(task: Task): void {
 const gathering = new Map<string, Map<string, TaskReport>>();
 const gatherTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
+// The failed tasks whose report is on its way to Project chat or in the turn it works on.
+// shortcut: kept in memory, so after a restart a failed task waits for the user at once.
+const [failures, setFailures] = createSignal<ReadonlySet<string>>(new Set());
+
+/** Whether Project chat has yet to end the turn that reads of the task's failure. */
+export const failureInHand = (taskId: string): boolean => failures().has(taskId);
+
+/** Whether the task's report is still ahead of Project chat, or in the turn it works on. */
+function inHand(taskId: string): boolean {
+  const projectId = store.tasks[taskId]?.projectId;
+  if (!projectId) return false;
+  const waits = [
+    ...(stagedTaskReports(projectId)?.reports ?? []),
+    ...projectChatOutbox(projectId).flatMap((item) =>
+      item.kind === 'reports' ? item.reports : [],
+    ),
+  ].some((report) => report.taskId === taskId);
+  return (
+    waits ||
+    gathering.get(projectId)?.has(`task:${taskId}`) === true ||
+    // Out of the outbox, but the chat does not show the turn yet.
+    projectChatDelivering(projectId) ||
+    isTaskWorking(kanbanAgentTaskId(projectId))
+  );
+}
+
+function dropSettledFailures(): void {
+  const next = [...failures()].filter(inHand);
+  if (next.length !== untrack(failures).size) setFailures(new Set(next));
+}
+
 /** Adds a report to the project's next batch; a newer one about the same thing replaces it. */
 export function reportToProjectChat(projectId: string, report: TaskReport): void {
   let reports = gathering.get(projectId);
@@ -200,6 +234,9 @@ export function reportToProjectChat(projectId: string, report: TaskReport): void
   }
   reports.delete(report.key);
   reports.set(report.key, report);
+  const { taskId } = report;
+  if (taskId && (report.event === 'failed' || report.event === 'exited'))
+    setFailures((current) => new Set(current).add(taskId));
   if (!gatherTimers.has(projectId))
     gatherTimers.set(
       projectId,
@@ -239,8 +276,11 @@ function refreshReports(reports: TaskReport[]): TaskReport[] {
 function endGathering(projectId: string): void {
   gatherTimers.delete(projectId);
   const reports = refreshReports([...(gathering.get(projectId)?.values() ?? [])]);
-  gathering.delete(projectId);
-  if (reports.length) deliverReports(projectId, reports);
+  // One update: between the two, a failure in it would look settled.
+  batch(() => {
+    gathering.delete(projectId);
+    if (reports.length) deliverReports(projectId, reports);
+  });
 }
 
 export function stagedTaskReports(projectId: string): StagedTaskReports | undefined {
@@ -398,6 +438,7 @@ export function startProjectChatReports(): () => void {
         },
       ),
     );
+    createEffect(dropSettledFailures);
     // Arms the hold of every batch automatic sending holds: newly staged, staged
     // before a restart (its hold may be over), or staged when the setting turns on.
     createEffect(() => {
@@ -412,5 +453,6 @@ export function startProjectChatReports(): () => void {
     gatherTimers.clear();
     holdTimers.clear();
     gathering.clear();
+    setFailures(new Set<string>());
   };
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { CANVAS_INSTRUCTIONS } from '../../electron/shared/canvas-view';
 import { expectDefined, type MockStoreHarness } from './test-helpers';
@@ -47,6 +47,7 @@ let mockProjects: {
   path: string;
   tasksCollapsed?: boolean;
   terminalBookmarks?: { id: string; command: string }[];
+  foreignBranches?: string[];
 }[] = [];
 let mockAgentEnvFiles: Record<string, string> = {};
 const ipcHandlers = new Map<string, (data: unknown) => void>();
@@ -55,7 +56,6 @@ const ipcHandlers = new Map<string, (data: unknown) => void>();
 
 vi.mock('../lib/ipc', () => ({ Channel: vi.fn(), invoke: mockInvoke }));
 vi.mock('./notification', () => ({ NOTIFICATION_ERROR_MS: 10_000, showNotification: vi.fn() }));
-vi.mock('./task-close-losses', () => ({ readMergeLeftovers: vi.fn(async () => []) }));
 
 vi.mock('./core', async () => {
   const { createMockStoreHarness } = await import('./test-helpers');
@@ -143,27 +143,23 @@ vi.mock('./sidebar-order', async (importOriginal) => {
   return {
     ...actual,
     getCoordinatorChildren: vi.fn(),
-    computeSidebarDraggableTaskOrder: vi.fn(() =>
-      mockTaskOrder.filter((taskId) => {
-        const projectId = mockTasks[taskId]?.projectId;
-        return !mockProjects.some(
-          (project) => project.id === projectId && project.tasksCollapsed === true,
-        );
-      }),
-    ),
   };
 });
-vi.mock('../lib/github-url', () => ({
-  parseGitHubUrl: vi.fn(),
+vi.mock('../lib/github-url', async (importOriginal) => ({
+  parseGitHubUrl: vi.fn(
+    (await importOriginal<typeof import('../lib/github-url')>()).parseGitHubUrl,
+  ),
   taskNameFromGitHubUrl: vi.fn(),
 }));
 vi.mock('./superProductivity', () => ({
   armSpCompletion: vi.fn(),
+  disarmSpCompletion: vi.fn(),
   fireSpCompletion: vi.fn(),
   onTaskRenamed: vi.fn(),
 }));
 vi.mock('./library', () => ({
   armLibraryOutcome: vi.fn(),
+  disarmLibraryOutcome: vi.fn(),
   fireLibrarySnapshot: vi.fn(),
 }));
 
@@ -217,7 +213,7 @@ import {
   stopRunInTask,
   closeShell,
 } from './tasks';
-import { readMergeLeftovers } from './task-close-losses';
+import { cancelTaskGit, taskGitWork } from './task-git';
 import {
   consumePendingRunScript,
   forgetRunShells,
@@ -225,8 +221,13 @@ import {
   runShellId,
   runState,
 } from './runs';
-import { armSpCompletion, fireSpCompletion, onTaskRenamed } from './superProductivity';
-import { armLibraryOutcome, fireLibrarySnapshot } from './library';
+import {
+  armSpCompletion,
+  disarmSpCompletion,
+  fireSpCompletion,
+  onTaskRenamed,
+} from './superProductivity';
+import { armLibraryOutcome, disarmLibraryOutcome, fireLibrarySnapshot } from './library';
 import { memoryForFirstPrompt } from './memory';
 import { updateTaskBranch } from './task-branch';
 import { isTaskDone } from './task-done';
@@ -431,7 +432,7 @@ describe('updateTaskBranch', () => {
 });
 
 describe('reorderTaskVisually', () => {
-  it('uses only expanded project tasks when resolving a visible drop index', () => {
+  it('resolves the drop index among the rows shown, leaving the folded ones in place', () => {
     mockProjects = [
       { id: 'project-hidden', path: '/hidden', tasksCollapsed: true },
       { id: 'project-visible', path: '/visible' },
@@ -444,7 +445,7 @@ describe('reorderTaskVisually', () => {
     mockTaskOrder = ['hidden', 'first', 'second'];
     vi.mocked(getCoordinatorChildren).mockReturnValue({ active: [], collapsed: [] });
 
-    reorderTaskVisually('first', 1);
+    reorderTaskVisually(['first', 'second'], 'first', 1);
 
     expect(mockTaskOrder).toEqual(['hidden', 'second', 'first']);
   });
@@ -677,6 +678,43 @@ describe('MCP_TaskCreated IPC handler', () => {
       });
     } finally {
       delete mockTasks['coordinator-1'];
+    }
+  });
+
+  it.each([
+    [{ githubUrl: 'https://github.com/o/r/pull/5' }, true],
+    [{ foreignCode: true }, true],
+    [{ externalWorktree: true }, true],
+    [{ githubUrl: 'https://github.com/o/r/issues/5' }, undefined],
+    // Its own pull request holds its own code.
+    [{ prUrl: 'https://github.com/o/r/pull/5' }, undefined],
+  ])(
+    'records whether the parent %o holds code from outside on its sub-task',
+    (parent, expected) => {
+      mockTasks['coordinator-1'] = { agentIds: [], shellAgentIds: [], ...parent };
+      try {
+        taskCreatedHandler(baseEvent);
+        expect(mockTasks['sub-task-1'].foreignCode).toBe(expected);
+      } finally {
+        delete mockTasks['coordinator-1'];
+      }
+    },
+  );
+
+  it("records that a sub-task starts from a pull request's branch", () => {
+    mockTasks['pr-task'] = {
+      agentIds: [],
+      shellAgentIds: [],
+      projectId: baseEvent.projectId,
+      gitIsolation: 'worktree',
+      branchName: 'fix-typo',
+      githubUrl: 'https://github.com/o/r/pull/5',
+    };
+    try {
+      taskCreatedHandler({ ...baseEvent, baseBranch: 'fix-typo' });
+      expect(mockTasks['sub-task-1'].foreignCode).toBe(true);
+    } finally {
+      delete mockTasks['pr-task'];
     }
   });
 
@@ -1881,16 +1919,47 @@ describe('createTask initial agent state', () => {
     });
   });
 
-  async function createWith(command: string) {
+  async function createWith(command: string, baseBranch = 'main') {
     await createTask({
       name: 'My Task',
       agentDef: agentDef(command),
       projectId: 'proj-1',
       gitIsolation: 'worktree',
-      baseBranch: 'main',
+      baseBranch,
     });
     return mockTasks['task-1'];
   }
+
+  it.each([
+    ['fix-typo', true],
+    ['origin/fix-typo', true],
+    // Kept from a task that is closed.
+    ['left', true],
+    // The branch of a task that opened its own pull request, one of another project, and the
+    // one that a task without a worktree reviews a pull request on.
+    ['own-work', undefined],
+    ['elsewhere', undefined],
+    ['main', undefined],
+  ])('records whether a task from %s starts with code from outside', async (branch, expected) => {
+    const pr = 'https://github.com/o/r/pull/5';
+    mockProjects = [{ id: 'proj-1', path: '/repo', foreignBranches: ['left'] }];
+    const task = {
+      agentIds: [],
+      shellAgentIds: [],
+      projectId: 'proj-1',
+      gitIsolation: 'worktree',
+    };
+    mockTasks['pr-task'] = { ...task, branchName: 'fix-typo', githubUrl: pr };
+    mockTasks['own-task'] = { ...task, branchName: 'own-work', prUrl: pr };
+    mockTasks['other'] = { ...task, projectId: 'p2', branchName: 'elsewhere', githubUrl: pr };
+    mockTasks['reviewer'] = {
+      ...task,
+      gitIsolation: 'direct',
+      branchName: 'main',
+      githubUrl: pr,
+    };
+    expect((await createWith('claude', branch)).foreignCode).toBe(expected);
+  });
 
   it('keeps the chosen extra folders, except in Docker or for an agent without the flag', async () => {
     const base = {
@@ -2100,7 +2169,7 @@ describe('createImportedTask', () => {
 
   it('leaves the worktree alone on close unless cleanup was chosen', async () => {
     const kept = await createImportedTask({ projectId: 'proj-1', worktree, agentDef: claude });
-    expect(mockTasks[kept].externalWorktree).toBe(true);
+    expect(mockTasks[kept]).toMatchObject({ externalWorktree: true, foreignCode: true });
     mockTasks = {};
     mockTaskOrder = [];
     const owned = await createImportedTask({
@@ -2109,7 +2178,8 @@ describe('createImportedTask', () => {
       agentDef: claude,
       cleanupOnClose: true,
     });
-    expect(mockTasks[owned].externalWorktree).toBe(false);
+    // Cleaning up after it does not say who wrote its code.
+    expect(mockTasks[owned]).toMatchObject({ externalWorktree: false, foreignCode: true });
   });
 
   it('takes focus unless told not to', async () => {
@@ -2724,6 +2794,29 @@ describe('closeTask — IPC cleanup ordering', () => {
     mockInvoke.mockResolvedValue(undefined);
   });
 
+  it('keeps a task whose worktree is still there, to be closed again', async () => {
+    mockTasks['task-1'] = {
+      agentIds: [],
+      shellAgentIds: [],
+      gitIsolation: 'worktree',
+      worktreePath: '/repo/.worktrees/a',
+      projectId: 'proj-1',
+    };
+    const removalWarning = 'The worktree could not be removed.';
+    mockInvoke.mockImplementation(async (channel: string) =>
+      channel === IPC.DeleteTask ? { removalWarning } : undefined,
+    );
+    await closeTask('task-1', { mergedHead: 'merged' });
+    expect(mockTasks['task-1']).toMatchObject({
+      closingStatus: 'error',
+      closingError: expect.stringContaining(removalWarning),
+    });
+
+    mockInvoke.mockResolvedValue(undefined);
+    await closeTask('task-1');
+    expect(mockTasks['task-1']?.closingStatus).toBe('removing');
+  });
+
   it.each([
     { gitIsolation: 'direct', externalWorktree: undefined, removes: true },
     { gitIsolation: 'none', externalWorktree: undefined, removes: true },
@@ -2749,6 +2842,37 @@ describe('closeTask — IPC cleanup ordering', () => {
         removes ? { worktreePath: '/repo', taskId: 'task-1' } : undefined,
       );
       expect(mockTasks['task-1']?.closingStatus).toBe('removing');
+    },
+  );
+
+  it.each([
+    ['a branch that goes with its task', {}, true, undefined],
+    ['the user’s own branch', { githubUrl: undefined }, false, undefined],
+    ['a branch the project keeps', {}, false, ['left', 'fix-typo']],
+    [
+      'an imported one',
+      { githubUrl: undefined, externalWorktree: true },
+      true,
+      ['left', 'fix-typo'],
+    ],
+  ])(
+    'remembers that a branch holds code from outside: %s',
+    async (_, task, deleteBranchOnClose, remembered) => {
+      mockProjects = [
+        { id: 'proj-1', path: '/repo', ...(remembered && { foreignBranches: ['left'] }) },
+      ];
+      vi.mocked(getProject).mockReturnValueOnce({ deleteBranchOnClose } as never);
+      mockTasks['task-1'] = {
+        agentIds: [],
+        shellAgentIds: [],
+        projectId: 'proj-1',
+        gitIsolation: 'worktree',
+        branchName: 'fix-typo',
+        githubUrl: 'https://github.com/o/r/pull/5',
+        ...task,
+      };
+      await closeTask('task-1');
+      expect(mockProjects[0]?.foreignBranches).toEqual(remembered);
     },
   );
 
@@ -2999,76 +3123,181 @@ describe('Super Productivity completion wiring', () => {
     expect(fireSpCompletion).toHaveBeenCalledWith('task-1');
   });
 
-  it('marks a merged task as closing before killing its agents', async () => {
-    mockTasks['task-1'] = { ...worktreeTask(), agentIds: ['agent-1'] };
-    const statusAtKill: unknown[] = [];
+  /** Answers the merge and the removal after it; a function is called with the task's state then. */
+  function answer(merge: Record<string, unknown>, removal?: () => Promise<unknown>): void {
     mockInvoke.mockImplementation((channel: string) => {
-      if (channel === IPC.KillAgent) statusAtKill.push(mockTasks['task-1']?.closingStatus);
-      return Promise.resolve(
-        channel === IPC.MergeTask ? { lines_added: 1, lines_removed: 0 } : undefined,
-      );
+      if (channel === IPC.MergeTask)
+        return Promise.resolve({
+          main_branch: 'main',
+          lines_added: 1,
+          lines_removed: 0,
+          merged_head: 'merged',
+          ...merge,
+        });
+      return channel === IPC.DeleteTask && removal ? removal() : Promise.resolve(undefined);
     });
-    await mergeTask('task-1', { cleanup: true });
-    // Otherwise the killed agents' signal exits show the card as failed.
-    expect(statusAtKill).toEqual(['closing']);
-  });
+  }
+  const removals = () => mockInvoke.mock.calls.filter(([channel]) => channel === IPC.DeleteTask);
 
-  it('with a teardown script, sends it with the agents and shows closing during the merge', async () => {
-    mockTasks['task-1'] = { ...worktreeTask(), agentIds: ['agent-1'], shellAgentIds: ['shell-1'] };
+  it('removes a task the merge has all of, its agents and teardown script included', async () => {
+    mockTasks['task-1'] = { ...worktreeTask(), id: 'task-1', agentIds: ['agent-1'] };
     vi.mocked(getProject).mockReturnValue({
       id: 'proj-1',
       path: '/repo',
       worktreeTeardownScript: 'docker compose down',
     } as never);
-    let statusDuringMerge: unknown;
-    mockInvoke.mockImplementation((channel: string) => {
-      if (channel === IPC.MergeTask) statusDuringMerge = mockTasks['task-1']?.closingStatus;
-      return Promise.resolve(
-        channel === IPC.MergeTask ? { lines_added: 1, lines_removed: 0 } : undefined,
-      );
+    const statusAtRemoval: unknown[] = [];
+    answer({}, async () => {
+      statusAtRemoval.push(mockTasks['task-1']?.closingStatus);
     });
-    await mergeTask('task-1', { cleanup: true });
-    expect(statusDuringMerge).toBe('closing');
-    expect(mockInvoke).toHaveBeenCalledWith(
-      IPC.MergeTask,
-      expect.objectContaining({
-        teardownScript: 'docker compose down',
-        projectId: 'proj-1',
-        agentIds: ['agent-1', 'shell-1'],
-      }),
-    );
+    const merging = mergeTask('task-1', { cleanup: true });
+    // The merge may fail or take long; a shell opened meanwhile goes with the task too.
+    expect(mockTasks['task-1'].closingStatus).toBeUndefined();
+    mockTasks['task-1'].shellAgentIds = ['shell-1'];
+    expect(await merging).toEqual([]);
+    // Otherwise the stopped agents' signal exits show the card as failed.
+    expect(statusAtRemoval).toEqual(['closing']);
+    expect(removals()).toEqual([
+      [
+        IPC.DeleteTask,
+        {
+          taskId: 'task-1',
+          agentIds: ['agent-1', 'shell-1'],
+          projectRoot: '/repo',
+          branchName: 'task/task-1',
+          worktreePath: '/repo/.worktrees/task-1',
+          deleteBranch: true,
+          mergedHead: 'merged',
+          teardownScript: 'docker compose down',
+          projectId: 'proj-1',
+        },
+      ],
+    ]);
   });
 
-  it('undoes the closing state when a merge with teardown fails', async () => {
+  it('can be cancelled until the merge has answered, and not while the task goes', async () => {
+    mockTasks['task-1'] = { ...worktreeTask(), id: 'task-1' };
+    const work: unknown[] = [];
+    const noteWork = async () => void work.push([...taskGitWork('task-1')]);
+    answer({}, noteWork);
+    const merging = mergeTask('task-1', { cleanup: true });
+    await noteWork();
+    await merging;
+    expect(work).toEqual([['merge'], []]);
+
+    mockTasks['task-1'] = { ...worktreeTask(), id: 'task-1' };
+    mockInvoke.mockRejectedValue(new Error('conflict'));
+    await expect(mergeTask('task-1')).rejects.toThrow('conflict');
+    expect(taskGitWork('task-1')).toEqual([]);
+  });
+
+  it('merges a task once, also when a phone asks for it meanwhile', async () => {
+    mockTasks['task-1'] = { ...worktreeTask(), id: 'task-1' };
+    const merging = mergeTask('task-1');
+    await expect(mergeTask('task-1')).rejects.toThrow('Task is being merged already');
+    await merging;
+    expect(mockInvoke.mock.calls.filter(([c]) => c === IPC.MergeTask)).toHaveLength(1);
+
+    mockTasks['task-1'].closingStatus = 'closing';
+    await expect(mergeTask('task-1')).rejects.toThrow('Task is being closed');
+    // One that could not be closed can still be merged.
+    mockTasks['task-1'].closingStatus = 'error';
+    await mergeTask('task-1');
+  });
+
+  it('leaves the task alone when the merge fails, or was to keep it', async () => {
     mockTasks['task-1'] = worktreeTask();
-    vi.mocked(getProject).mockReturnValue({
-      id: 'proj-1',
-      path: '/repo',
-      worktreeTeardownScript: 'docker compose down',
-    } as never);
+    await mergeTask('task-1', { cleanup: false });
     mockInvoke.mockImplementation((channel: string) =>
       channel === IPC.MergeTask ? Promise.reject(new Error('conflict')) : Promise.resolve(),
     );
     await expect(mergeTask('task-1', { cleanup: true })).rejects.toThrow('conflict');
+    expect(removals()).toEqual([]);
     expect(mockTasks['task-1'].closingStatus).toBeUndefined();
   });
 
-  it('sends no teardown fields without a teardown script, or without cleanup', async () => {
-    mockTasks['task-1'] = worktreeTask();
-    vi.mocked(getProject).mockReturnValue({ id: 'proj-1', path: '/repo' } as never);
-    await mergeTask('task-1', { cleanup: true });
-    mockTasks['task-1'] = worktreeTask();
-    vi.mocked(getProject).mockReturnValue({
-      id: 'proj-1',
-      path: '/repo',
-      worktreeTeardownScript: 'docker compose down',
-    } as never);
-    await mergeTask('task-1', { cleanup: false });
-    for (const [channel, args] of mockInvoke.mock.calls) {
-      if (channel !== IPC.MergeTask) continue;
-      expect(args).not.toHaveProperty('teardownScript');
-      expect(args).not.toHaveProperty('agentIds');
-    }
+  it.each([
+    ['the merge says so', { kept: ['Has a.js.', 'Has web.'] }, undefined, 0, 'Has a.js. Has web.'],
+    ['its removal says so', {}, async () => ({ kept: ['Has a.js.'] }), 1, 'Has a.js.'],
+    [
+      'its removal fails',
+      {},
+      () => Promise.reject(new Error('No git')),
+      1,
+      'It could not be removed (No git).',
+    ],
+  ])('keeps a merged task open when %s', async (_, merge, removal, requested, reasons) => {
+    mockTasks['task-1'] = { ...worktreeTask(), name: 'Add forecast' };
+    answer(merge, removal);
+    expect((await mergeTask('task-1', { cleanup: true })).join(' ')).toBe(reasons);
+    expect(removals()).toHaveLength(requested);
+    expect(showNotification).toHaveBeenCalledExactlyOnceWith(
+      `Merged “Add forecast” into main · +1 −0. The task stays open. ${reasons}`,
+      { tone: 'success', durationMs: 10_000 },
+    );
+    expect(mockTasks['task-1'].closingStatus).toBeUndefined();
+    // It is not done yet, so nothing counts it as such.
+    expect(recordMergedLines).not.toHaveBeenCalled();
+    expect(recordTaskMerged).not.toHaveBeenCalled();
+    expect(armSpCompletion).not.toHaveBeenCalled();
+    expect(armLibraryOutcome).not.toHaveBeenCalled();
+    expect(fireSpCompletion).not.toHaveBeenCalled();
+  });
+
+  it('says in one notice what went wrong around a merge', async () => {
+    mockTasks['task-1'] = { ...worktreeTask(), name: 'Add forecast' };
+    answer({ warning: 'Changes kept.' }, async () => ({
+      teardownWarning: 'Teardown script exited with code 1.',
+      removalWarning: 'The worktree could not be removed.',
+    }));
+    expect(await mergeTask('task-1', { cleanup: true })).toEqual([]);
+    expect(showNotification).toHaveBeenCalledExactlyOnceWith(
+      'Merged “Add forecast” into main · +1 −0. Changes kept. ' +
+        'Teardown script exited with code 1. The worktree could not be removed.',
+      { tone: 'error', durationMs: 10_000 },
+    );
+    expect(fireSpCompletion).toHaveBeenCalledWith('task-1');
+  });
+
+  it('stops the agents of a closed task even when its worktree cannot be deleted', async () => {
+    mockTasks['task-1'] = {
+      ...worktreeTask(),
+      agentIds: ['agent-1'],
+      shellAgentIds: ['shell-1'],
+    };
+    mockInvoke.mockImplementation((channel: string) =>
+      channel === IPC.DeleteTask ? Promise.reject(new Error('locked')) : Promise.resolve(),
+    );
+    await closeTask('task-1');
+    const kills = mockInvoke.mock.calls.filter(([channel]) => channel === IPC.KillAgent);
+    expect(kills.map(([, args]) => args)).toEqual([{ agentId: 'agent-1' }, { agentId: 'shell-1' }]);
+    expect(mockTasks['task-1']).toMatchObject({
+      closingStatus: 'error',
+      closingError: 'locked',
+    });
+  });
+
+  it("closes a merged pull request's task only as far as that merge goes", async () => {
+    mockTasks['task-1'] = { ...worktreeTask(), name: 'Add forecast', agentIds: ['agent-1'] };
+    answer({}, async () => ({ kept: ['It has a.js.'] }));
+    await closeTask('task-1', { mergedHead: 'merged' });
+    expect(removals()[0]?.[1]).toMatchObject({ mergedHead: 'merged', agentIds: ['agent-1'] });
+    // Stopping them is part of the removal, which has to wait until they are gone.
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.KillAgent, expect.anything());
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.StopPlanWatcher, expect.anything());
+    expect(mockTasks['task-1'].closingStatus).toBeUndefined();
+    // Nor does it count as merged once it is closed for another reason.
+    expect(disarmSpCompletion).toHaveBeenCalledWith('task-1');
+    expect(disarmLibraryOutcome).toHaveBeenCalledWith('task-1');
+    expect(fireSpCompletion).not.toHaveBeenCalled();
+    expect(showNotification).toHaveBeenCalledWith(
+      'Merged “Add forecast”. The task stays open. It has a.js.',
+      { tone: 'success', durationMs: 10_000 },
+    );
+
+    answer({}, async () => ({}));
+    await closeTask('task-1', { mergedHead: 'merged' });
+    expect(fireSpCompletion).toHaveBeenCalledWith('task-1');
   });
 
   it('counts a merged task that stays open as done, but not one whose merge failed', async () => {
@@ -3079,6 +3308,24 @@ describe('Super Productivity completion wiring', () => {
     expect(isTaskDone(kept())).toBe(false);
     await mergeTask('task-kept', { cleanup: false });
     expect(isTaskDone(kept())).toBe(true);
+  });
+
+  it('counts a merged task that stays for its work as done, but not one that is being removed', async () => {
+    const task = (id: string) => mockTasks[id] as unknown as Task;
+    mockTasks['task-left'] = { ...worktreeTask(), id: 'task-left' };
+    answer({}, async () => ({ kept: ['Has a.js.'] }));
+    await mergeTask('task-left', { cleanup: true });
+    expect(isTaskDone(task('task-left'))).toBe(true);
+
+    mockTasks['task-gone'] = { ...worktreeTask(), id: 'task-gone' };
+    const done: boolean[] = [];
+    answer({}, async () => {
+      done.push(isTaskDone(task('task-gone')));
+      return {};
+    });
+    await mergeTask('task-gone', { cleanup: true });
+    done.push(isTaskDone(task('task-gone')));
+    expect(done).toEqual([false, true]);
   });
 
   it('confirms a merge with its target branch and line counts', async () => {
@@ -3116,68 +3363,23 @@ describe('Super Productivity completion wiring', () => {
     );
   });
 
-  it('deletes no worktree with work the user was not shown', async () => {
-    const [files, web] = [
-      'The worktree has 1 uncommitted changed file (a.ts).',
-      'The repository web in this worktree has 2 stashes.',
-    ];
-    const finds = (...left: string[]) => vi.mocked(readMergeLeftovers).mockResolvedValue(left);
-    onTestFinished(() => void finds());
-    mockTasks['task-1'] = { ...worktreeTask(), name: 'Add forecast' };
-    const merged = { main_branch: 'main', lines_added: 10, lines_removed: 2 };
-    mockInvoke.mockImplementation((channel: string) =>
-      Promise.resolve(channel === IPC.MergeTask ? merged : undefined),
-    );
-    finds(files, web);
-    expect(await mergeTask('task-1', { cleanup: true })).toEqual([files, web]);
-    expect(mockInvoke).toHaveBeenCalledWith(
-      IPC.MergeTask,
-      expect.objectContaining({ cleanup: false }),
-    );
-    expect(mockTasks['task-1'].closingStatus).toBeUndefined();
-    expect(showNotification).toHaveBeenCalledWith(
-      `Merged “Add forecast” into main · +10 −2. The task stays open. ${files} ${web}`,
-      { tone: 'success', durationMs: 10_000 },
-    );
-
-    // One of them turned up after the dialog had read the worktree.
-    expect(await mergeTask('task-1', { cleanup: true, shownLeftovers: [web] })).toEqual([files]);
-    expect(mockInvoke).not.toHaveBeenCalledWith(
-      IPC.MergeTask,
-      expect.objectContaining({ cleanup: true }),
-    );
-    const shownLeftovers = [web, files];
-    expect(await mergeTask('task-1', { cleanup: true, shownLeftovers })).toEqual([]);
-    expect(mockInvoke).toHaveBeenCalledWith(
-      IPC.MergeTask,
-      expect.objectContaining({ cleanup: true }),
-    );
-  });
-
-  it('merges no task that closed while its worktree was read', async () => {
+  it('has only the work the user was shown go with the task', async () => {
     mockTasks['task-1'] = worktreeTask();
-    vi.mocked(readMergeLeftovers).mockImplementationOnce(async () => {
-      delete mockTasks['task-1'];
-      return [];
-    });
-    await expect(mergeTask('task-1', { cleanup: true })).rejects.toThrow('Task no longer exists');
-    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.MergeTask, expect.anything());
+    answer({}, async () => ({}));
+    const shown = { files: ['a.ts'], repositories: ['The repository web has 2 stashes.'] };
+    expect(await mergeTask('task-1', { cleanup: true, shown })).toEqual([]);
+    // Once before the agents are stopped and once after, as they may still be writing.
+    for (const channel of [IPC.MergeTask, IPC.DeleteTask])
+      expect(mockInvoke).toHaveBeenCalledWith(channel, expect.objectContaining({ shown }));
   });
 
   it('says all there is to know after a merge in one notice', async () => {
-    const left = 'The worktree has uncommitted changes.';
-    vi.mocked(readMergeLeftovers).mockResolvedValueOnce([left]);
     mockTasks['task-1'] = { ...worktreeTask(), name: 'Add forecast' };
-    mockInvoke.mockResolvedValue({
-      main_branch: 'main',
-      lines_added: 10,
-      lines_removed: 2,
-      warning: 'Changes kept.',
-    });
+    answer({ warning: 'Changes kept.', kept: ['It has a.js.'] });
     await mergeTask('task-1', { cleanup: true, note: 'Close by hand: #12.' });
-    expect(showNotification).toHaveBeenCalledOnce();
-    expect(showNotification).toHaveBeenCalledWith(
-      `Merged “Add forecast” into main · +10 −2. Close by hand: #12. The task stays open. ${left} Changes kept.`,
+    expect(showNotification).toHaveBeenCalledExactlyOnceWith(
+      'Merged “Add forecast” into main · +1 −0. Close by hand: #12. The task stays open. ' +
+        'It has a.js. Changes kept.',
       { tone: 'error', durationMs: 10_000 },
     );
   });
@@ -3190,19 +3392,43 @@ describe('Super Productivity completion wiring', () => {
     expect(fireLibrarySnapshot).not.toHaveBeenCalled();
   });
 
+  const finishRequest = {
+    closes: [],
+    followUps: [],
+    userApproved: true,
+    headSha: 'abc1234def5678',
+    requestedAt: 1,
+  };
+
   it('drops the agent’s finish request once a merge that keeps the task lands', async () => {
-    const finishRequest = {
-      closes: [],
-      followUps: [],
-      userApproved: true,
-      headSha: 'abc1234def5678',
-      requestedAt: 1,
-    };
     mockTasks['task-1'] = { ...worktreeTask(), finishRequest, finishedTurn: { at: 5 } };
     await mergeTask('task-1', { cleanup: false });
     expect(mockTasks['task-1'].finishRequest).toBeUndefined();
     // Nor does Project chat go on listing it as finished.
     expect(mockTasks['task-1'].finishedTurn).toMatchObject({ hidden: true });
+  });
+
+  // Otherwise it would merge by itself after all, once its checks pass.
+  it.each([
+    ['conflict', true],
+    ['Merge cancelled; nothing was merged.', false],
+    ['Merge cancelled; nothing was merged. Your changes are in a stash.', false],
+  ])('takes back an approval to merge once the user cancels: %s', async (reason, approved) => {
+    mockTasks['task-1'] = { ...worktreeTask(), finishRequest: { ...finishRequest } };
+    mockInvoke.mockRejectedValue(new Error(reason));
+    await expect(mergeTask('task-1')).rejects.toThrow(reason);
+    expect(mockTasks['task-1'].finishRequest).toEqual({ ...finishRequest, userApproved: approved });
+  });
+
+  it('takes it back also when something else has stopped the merge by then', async () => {
+    mockTasks['task-1'] = { ...worktreeTask(), id: 'task-1', finishRequest: { ...finishRequest } };
+    mockInvoke.mockImplementation(async (channel: string) => {
+      if (channel === IPC.CancelMerge) return true;
+      void cancelTaskGit('task-1');
+      throw new Error('conflict');
+    });
+    await expect(mergeTask('task-1')).rejects.toThrow('conflict');
+    expect(mockTasks['task-1'].finishRequest).toEqual({ ...finishRequest, userApproved: false });
   });
 
   it('closeTask fires on removal but never arms by itself (project removal relies on this)', async () => {
@@ -3282,16 +3508,16 @@ describe('Super Productivity completion wiring', () => {
 
     it('closes the side panel once the merge lands, before the teardown', async () => {
       mockTasks['task-1'] = { ...worktreeTask(), agentIds: ['agent-1'] };
-      const peekAtKill: unknown[] = [];
+      const peekAtRemoval: unknown[] = [];
       mockInvoke.mockImplementation((channel: string) => {
-        if (channel === IPC.KillAgent) peekAtKill.push(state().boardPeek);
+        if (channel === IPC.DeleteTask) peekAtRemoval.push(state().boardPeek);
         return Promise.resolve(
           channel === IPC.MergeTask ? { lines_added: 1, lines_removed: 0 } : undefined,
         );
       });
       await mergeTask('task-1', { cleanup: true });
       // Not in the frame the task is deleted, where the whole board would reflow at once.
-      expect(peekAtKill).toEqual([false]);
+      expect(peekAtRemoval).toEqual([false]);
     });
 
     it('keeps the side panel when the merge fails', async () => {

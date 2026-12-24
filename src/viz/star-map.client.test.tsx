@@ -359,11 +359,11 @@ describe('the built-in Star map page', () => {
       ],
     });
     const cards = el('attention-list').querySelectorAll<HTMLElement>('.pc-card');
-    // As in the app: an agent blocked on a question first, the newest of them first, then
+    // As in the app: an agent blocked on a question first, the longest wait of them first, then
     // a problem, reviews last.
     expect([...cards].map((card) => card.dataset.taskId)).toEqual([
-      'asking-last',
       'asking',
+      'asking-last',
       'asking-too',
       'problem',
       'review',

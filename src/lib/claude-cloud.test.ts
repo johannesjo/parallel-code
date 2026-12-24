@@ -4,7 +4,6 @@ import {
   cloudLaunchArgs,
   isClaudeCommand,
   remoteControlCommand,
-  uncommittedLabel,
 } from './claude-cloud';
 
 describe('isClaudeCommand', () => {
@@ -89,23 +88,6 @@ describe('buildCloudHandoffPrompt', () => {
     expect(prompt).toContain('… and 10 more');
     expect(buildCloudHandoffPrompt({ taskName: 't', goal: 'x'.repeat(20000) }).length).toBeLessThan(
       6100,
-    );
-  });
-});
-
-describe('uncommittedLabel', () => {
-  it('names the files and says when there are more', () => {
-    expect(uncommittedLabel({ count: 1, paths: ['a.ts'] })).toBe(
-      '1 uncommitted changed file (a.ts)',
-    );
-    expect(uncommittedLabel({ count: 7, paths: ['a.ts', 'b.ts'] })).toBe(
-      '7 uncommitted changed files (a.ts, b.ts, …)',
-    );
-    expect(uncommittedLabel({ count: 3, untracked: 1, paths: ['a', 'b', 'c'] })).toBe(
-      '3 uncommitted changed files (a, b, c), 1 of them new',
-    );
-    expect(uncommittedLabel({ count: 1, untracked: 1, paths: ['.env.local'] })).toBe(
-      '1 uncommitted changed file (.env.local), a new file',
     );
   });
 });

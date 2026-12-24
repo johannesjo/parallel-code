@@ -126,18 +126,22 @@ describe('branch adoption against real git', () => {
     expect(status.has_committed_changes).toBe(false);
   });
 
-  it('sees untracked submodule files before closing even when Git hides them', async () => {
+  it('sees a submodule at another commit before closing even when Git hides it', async () => {
     const { root: moduleRepo } = makeRepo('module');
     const { root, worktreePath } = makeRepo('with-module');
     run(root, ['-c', 'protocol.file.allow=always', 'submodule', 'add', moduleRepo, 'module']);
     run(root, ['commit', '-m', 'add submodule']);
     run(worktreePath, ['merge', '--ff-only', 'main']);
     run(worktreePath, ['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init']);
-    run(worktreePath, ['config', 'submodule.module.ignore', 'dirty']);
-    fs.writeFileSync(path.join(worktreePath, 'module', 'new.txt'), 'unfinished work');
+    run(worktreePath, ['config', 'submodule.module.ignore', 'all']);
+    const module = path.join(worktreePath, 'module');
+    const settings = ['user.email=test@test.local', 'user.name=Test', 'commit.gpgsign=false'];
+    const identity = settings.flatMap((setting) => ['-c', setting]);
+    run(module, [...identity, 'commit', '--allow-empty', '-m', 'unfinished work']);
     expect(await getWorktreeStatus(worktreePath, 'main', true)).toMatchObject({
       has_commits_ahead: false,
       has_uncommitted_changes: true,
+      uncommitted_files: [{ path: 'module', status: 'M' }],
     });
   });
 
@@ -209,10 +213,12 @@ describe('branch adoption against real git', () => {
     fs.writeFileSync(link, 'gitdir: /nowhere\n');
 
     // The Close task dialog tells by these that it could not check for lost work.
-    expect(await getWorktreeStatus(worktreePath, 'main', true)).toMatchObject({
-      current_branch: null,
-      base_branch: null,
-    });
+    const unreadable = { current_branch: null, base_branch: null };
+    expect(await getWorktreeStatus(worktreePath, 'main', true)).toMatchObject(unreadable);
+
+    // Without it, git would answer for the checkout around the worktree.
+    fs.rmSync(link);
+    expect(await getWorktreeStatus(worktreePath, 'main', true)).toMatchObject(unreadable);
   });
 
   it('getWorktreeStatus does not rewrite the index an agent may be locking', async () => {
@@ -252,18 +258,19 @@ describe('branch adoption against real git', () => {
     expect(fs.existsSync(worktreePath)).toBe(true);
   });
 
-  it('merge after adoption: guard passes, work lands on main, cleanup runs', async () => {
+  it('merge after adoption: guard passes, work lands on main, cleanup may follow', async () => {
     const { root, worktreePath } = makeRepo('merge');
     agentSwitchesBranch(worktreePath);
 
     const result = await mergeTask(root, AGENT_BRANCH, false, null, true, 'main', worktreePath);
     expect(result.main_branch).toBe('main');
+    // Judged by the adopted branch: nothing of it is missing from the merge.
+    expect(result.kept).toBeUndefined();
+    expect(result.merged_head).toBe(run(root, ['rev-parse', AGENT_BRANCH]).trim());
 
     const log = run(root, ['log', 'main', '--oneline']);
     expect(log).toContain('agent fix');
     expect(fs.existsSync(path.join(root, 'fix.txt'))).toBe(true);
-    expect(fs.existsSync(worktreePath)).toBe(false);
-    expect(run(root, ['branch', '--list'])).not.toContain(AGENT_BRANCH);
   });
 
   it('merge WITHOUT adoption still refuses when the worktree is on another branch', async () => {

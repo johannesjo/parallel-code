@@ -68,10 +68,14 @@ function LibraryLayout(props: { project: Project }) {
   };
   return (
     <section class="library-page" aria-labelledby="library-title">
-      <LibraryHeader project={props.project} memoryNote={waiting()} />
+      <LibraryHeader
+        project={props.project}
+        memoryNote={waiting()}
+        memoryUnreadable={!!memory.view.error}
+      />
       <Switch fallback={<FinishedTasks project={props.project} />}>
         <Match when={shownLibraryView(props.project.id) === 'threads'}>
-          <ProjectThreads project={props.project} />
+          <ProjectThreads project={props.project} memory={memory} />
         </Match>
         <Match when={shownLibraryView(props.project.id) === 'overview'}>
           <ProjectOverview project={props.project} memory={memory} />

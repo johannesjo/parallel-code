@@ -14,6 +14,7 @@ import { errMessage } from '../log.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { buildPtySpawnEnv, validateCommand } from '../ipc/pty.js';
 import { loadEnvFile } from '../ipc/env-file.js';
+import { withCheckoutLock } from '../ipc/repo-lock.js';
 import { truncateBytes } from './prompt.js';
 import { buildHeadlessLaunch, createHeadlessParser, dockerFolderLaunch } from './agents.js';
 import { documentAgentSupport } from './shared.js';
@@ -244,25 +245,9 @@ function writeAnnotations(projectRoot: string, stored: StoredAnnotations): void 
   atomicWriteFileSync(annotationsPath(projectRoot), JSON.stringify(file, null, 2) + '\n');
 }
 
-const fileLocks = new Map<string, Promise<void>>();
-
-function withFileLock<T>(projectRoot: string, fn: () => T | Promise<T>): Promise<T> {
-  const key = path.resolve(projectRoot);
-  const prev = fileLocks.get(key) ?? Promise.resolve();
-  const next = prev.then(fn, fn);
-  fileLocks.set(
-    key,
-    next.then(
-      () => undefined,
-      () => undefined,
-    ),
-  );
-  return next;
-}
-
 export function saveAnnotation(projectRoot: string, input: unknown): Promise<DocumentAnnotation> {
   const annotation = validateAnnotationInput(input);
-  return withFileLock(projectRoot, () => {
+  return withCheckoutLock(projectRoot, () => {
     const stored = loadAnnotations(projectRoot);
     const all = stored.annotations;
     const idx = all.findIndex((a) => a.id === annotation.id);
@@ -290,7 +275,7 @@ export function deleteAnnotation(
   sent?: { updatedAt: string; text: string },
 ): Promise<boolean> {
   const id = validateAnnotationId(idRaw);
-  return withFileLock(projectRoot, () => {
+  return withCheckoutLock(projectRoot, () => {
     const stored = loadAnnotations(projectRoot);
     // Delivery can lag behind a subsequent save. Compare under the same lock as
     // the delete, including the text in case two writes shared a timestamp.
@@ -309,7 +294,7 @@ function updateAnnotation(
   id: string,
   mutate: (a: DocumentAnnotation) => void,
 ): Promise<DocumentAnnotation | null> {
-  return withFileLock(projectRoot, () => {
+  return withCheckoutLock(projectRoot, () => {
     const stored = loadAnnotations(projectRoot);
     const target = stored.annotations.find((a) => a.id === id);
     if (!target) return null;

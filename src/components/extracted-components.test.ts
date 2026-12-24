@@ -6,7 +6,7 @@ import { setStore } from '../store/core';
 import { CheckboxOption, InlineBanner } from './NewTaskOptions';
 import { SettingsCheckboxRow } from './settings/settings-ui';
 import { PresetThemeCard } from './settings/ThemeCards';
-import { TaskRowShell } from './Sidebar';
+import { TaskRowShell } from './SidebarTaskRows';
 
 function renderRowShell(taskId: string): string {
   return renderToString(() =>
@@ -14,9 +14,6 @@ function renderRowShell(taskId: string): string {
       taskId,
       class: 'task-item',
       onClick: vi.fn(),
-      fontSize: '13px',
-      cursor: 'pointer',
-      opacity: '1',
       children: 'Task Alpha',
     }),
   );
@@ -114,14 +111,11 @@ describe('extracted component helpers', () => {
         tabIndex: 0,
         title: 'Open task',
         onClick: vi.fn(),
-        fontSize: '13px',
-        cursor: 'pointer',
-        opacity: '1',
         children: 'Task Alpha',
       }),
     );
 
-    expect(html).toContain('class="task-item"');
+    expect(html).toContain('class="task-item sidebar-task"');
     expect(html).toContain('role="button"');
     expect(html).toContain('data-task-index="2"');
     expect(html).toContain('id="sidebar-task-task-1"');

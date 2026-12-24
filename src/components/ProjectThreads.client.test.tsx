@@ -18,7 +18,7 @@ import { loadTrustedFeedback } from '../store/pr-follow-up';
 import { closeProjectThread } from '../store/project-thread';
 import type { Agent, Task } from '../store/types';
 import { LibraryPage } from './LibraryPage';
-import { threadLine } from './ProjectThreads';
+import { threadLine } from './thread-line';
 import { ProjectThreadBack, boardSidePanelBasis } from './BoardSidePanel';
 import { deletePanelUserSize, setPanelUserSize } from '../store/ui';
 import { threadReplacesPage } from '../store/project-thread-view';
@@ -82,7 +82,9 @@ const groups = () =>
 
 beforeEach(() => {
   mockInvoke.mockReset();
-  mockInvoke.mockImplementation(() => Promise.resolve(undefined));
+  mockInvoke.mockImplementation(async (channel) =>
+    channel === IPC.MemoryRead ? { entries: [], staleness: {} } : undefined,
+  );
   setStore(
     'tasks',
     reconcile({
@@ -94,6 +96,8 @@ beforeEach(() => {
       handed: task('handed', 'Handed over', { createdByTaskId: undefined, handedToTaskId: chat }),
       mine: task('mine', 'Started by hand', { createdByTaskId: undefined }),
       parked: task('parked', 'Archived', { collapsed: true }),
+      // Project chat is in use, so the page shows it.
+      [chat]: task(chat, 'Planning', { createdByTaskId: undefined }),
     }),
   );
   setStore('agents', reconcile({}));
@@ -118,18 +122,18 @@ afterEach(() => {
   setStore('missingProjectIds', reconcile({}));
 });
 
-it('opens on Threads and calls the overview Context', async () => {
+it('opens on Open tasks and calls the overview Context', async () => {
   await settle();
   const tabs = [...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
-  expect(tabs.slice(0, 2)).toEqual(['Threads', 'Context']);
+  expect(tabs.slice(0, 2)).toEqual(['Open tasks', 'Context']);
   expect(host.querySelector('#library-tab-threads')?.getAttribute('aria-selected')).toBe('true');
 });
 
-it("lists the tasks Project chat follows, waiting first, and leaves out the user's own and archived ones", async () => {
+it("lists the project's open tasks, whoever started them, waiting first, without archived ones", async () => {
   await settle();
   expect(groups()).toEqual([
     { title: 'Ready for review · 1', names: ['Fix login redirect'] },
-    { title: 'Idle · 2', names: ['Update docs', 'Handed over'] },
+    { title: 'Idle · 3', names: ['Update docs', 'Handed over', 'Started by hand'] },
   ]);
   const review = host.querySelector('.thread-row');
   expect(review?.querySelector('.thread-line')?.textContent).toMatch(/^Ready for review/);
@@ -149,7 +153,22 @@ it('opens a thread beside Project chat without leaving the page', async () => {
   expect(host.querySelector('.project-page-split')?.classList.contains('thread-open')).toBe(true);
 });
 
-it('goes back to the Threads list from a task open in its place', async () => {
+it('opens a task in the workspace while the page shows without Project chat', async () => {
+  setStore('projects', 0, 'projectChat', { closedOnPage: true });
+  await settle();
+  const row = rowOf('Update docs');
+  expect(row?.title).toBe('Open Update docs');
+  row?.click();
+  expect(store.libraryProjectId).toBeNull();
+  expect(store.activeTaskId).toBe('idle');
+});
+
+it('says so when the project has no open tasks', () => {
+  setStore('taskOrder', []);
+  expect(host.querySelector('.threads-empty')?.textContent).toBe('No open tasks.');
+});
+
+it('goes back to Open tasks from a task open in its place', async () => {
   await settle();
   setStore('projects', 0, 'projectChatThreadTaskId', 'idle');
   // Opened from a link in the chat while another tab showed.
@@ -165,17 +184,17 @@ it('goes back to the Threads list from a task open in its place', async () => {
   back.remove();
 });
 
-it('counts the threads that wait for the user where Threads is one tab of a narrow page', async () => {
+it('counts the tasks that wait for the user where Open tasks is one tab of a narrow page', async () => {
   await settle();
   const tab = () => host.querySelector('#library-tab-threads')?.textContent;
-  setStore('tasks', 'idle', 'needsReview', true);
-  expect(tab()).toBe('Threads');
+  setStore('tasks', 'idle', 'landingState', 'landing_failed');
+  expect(tab()).toBe('Open tasks');
   setChatIsTab(true);
   onTestFinished(() => void setChatIsTab(false));
-  expect(tab()).toBe('Threads · 2 need you');
-  setStore('tasks', 'idle', 'needsReview', false);
-  setStore('tasks', 'review', 'needsReview', false);
-  expect(tab()).toBe('Threads');
+  expect(tab()).toBe('Open tasks · 1 needs you');
+  // Finished work waits, but nothing stands still for it.
+  setStore('tasks', 'idle', 'landingState', undefined);
+  expect(tab()).toBe('Open tasks');
 });
 
 it('leads from an open thread to the next one with a question, and round to the first', async () => {
@@ -225,7 +244,7 @@ it("keeps the other rows, and the focus on one, when a thread's state changes", 
   docs?.focus();
   setStore('tasks', 'review', 'needsReview', false);
   await settle();
-  expect(groups().map((g) => g.title)).toEqual(['Idle · 3']);
+  expect(groups().map((g) => g.title)).toEqual(['Idle · 4']);
   expect(rowOf('Update docs')).toBe(docs);
   expect(document.activeElement).toBe(docs);
 });
@@ -259,7 +278,7 @@ it('leads to History for closed tasks', async () => {
   expect(libraryView()).toBe('tasks');
 });
 
-it('shows the Overview, not Threads, for a project without Project chat', async () => {
+it('shows the Overview, not Open tasks, for a project whose folder is missing', async () => {
   setStore('missingProjectIds', { web: true });
   await settle();
   const tabs = [...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
@@ -364,72 +383,72 @@ describe('a thread with an open pull request', () => {
     setStore('taskGitStatus', reconcile({}));
   });
 
-  it('is Landing while its checks run', async () => {
+  it('is under Working while its checks run', async () => {
     docsPr({ overall: 'pending', pending: 2 });
-    expect(await docs()).toEqual({ group: 'Landing', line: 'Checks running' });
+    expect(await docs()).toEqual({ group: 'Working', line: 'Checks running' });
   });
 
-  it('is Landing while it waits for a review', async () => {
+  it('is under Working while it waits for a review', async () => {
     docsPr({ reviewDecision: 'REVIEW_REQUIRED', mergeStateStatus: 'BLOCKED' });
-    expect(await docs()).toEqual({ group: 'Landing', line: 'Waiting for a review' });
+    expect(await docs()).toEqual({ group: 'Working', line: 'Waiting for a review' });
   });
 
-  it('is Landing while Babysit has its failing checks fixed', async () => {
+  it('is under Working while Babysit has its failing checks fixed', async () => {
     agentIs('ready');
     docsPr(red, { prBabysit: { attempts: 1, lastSentSha: 'a' } });
     expect(await docs()).toEqual({
-      group: 'Landing',
+      group: 'Working',
       line: 'Babysit · Waiting for a new push',
     });
   });
 
-  it('is Failed while the user has paused the task, although Babysit is on', async () => {
+  it('is under Needs you while the user has paused the task, although Babysit is on', async () => {
     agentIs('ready');
     docsPr(red, { prBabysit: { attempts: 0 }, delegationPaused: true });
-    expect((await docs()).group).toBe('Failed');
+    expect((await docs()).group).toBe('Needs you');
   });
 
-  it('stays Landing while the user types a prompt, and says that Babysit waits for it', async () => {
+  it('stays under Working while the user types a prompt, and says that Babysit waits for it', async () => {
     agentIs('ready');
     docsPr(red, { prBabysit: { attempts: 0 } });
     expect(await docs()).toEqual({
-      group: 'Landing',
+      group: 'Working',
       line: 'Babysit · Sending CI failures and conflicts to the agent',
     });
     setStore('tasks', 'idle', 'promptDraft', 'Also rename the page');
     expect(await docs()).toEqual({
-      group: 'Landing',
+      group: 'Working',
       line: 'Babysit · Checks failed; waiting: Your draft in the task prompt is unsent',
     });
   });
 
-  it('is Landing, not Working, while its agent works with Babysit on', async () => {
+  it('says how it lands while its agent works with Babysit on', async () => {
     agentIs('working');
     docsPr(red, { prBabysit: { attempts: 0 } });
-    expect((await docs()).group).toBe('Landing');
+    expect((await docs()).group).toBe('Working');
 
     setStore('tasks', 'idle', 'prBabysit', undefined);
     expect((await docs()).group).toBe('Working');
   });
 
-  it('still is Landing once its agent has said it is done', async () => {
+  it('still is under Working once its agent has said it is done', async () => {
     docsPr({ overall: 'pending', pending: 2 }, { signalDoneReceived: true });
-    expect((await docs()).group).toBe('Landing');
+    expect((await docs()).group).toBe('Working');
   });
 
-  it('is Failed when nothing fixes its failing checks', async () => {
+  it('is under Needs you when nothing fixes its failing checks', async () => {
     docsPr(red);
-    expect((await docs()).group).toBe('Failed');
+    expect((await docs()).group).toBe('Needs you');
 
     // Babysit found no fix was pushed.
     docsPr(red, { prBabysit: { attempts: 1, lastSentSha: 'a', stalled: true } });
-    expect((await docs()).group).toBe('Failed');
+    expect((await docs()).group).toBe('Needs you');
   });
 
-  it('is Failed when Babysit gave up on the review, until an approval or a new commit', async () => {
+  it('is under Needs you when Babysit gave up on the review, until an approval or a new commit', async () => {
     docsPr({}, { prFollowUp: { sentFeedback: ['t1'], rounds: 3, gaveUpHeads: 'a' } });
     expect(await docs()).toEqual({
-      group: 'Failed',
+      group: 'Needs you',
       line: 'Babysit stopped: reviewers still ask for changes',
     });
 
@@ -437,7 +456,7 @@ describe('a thread with an open pull request', () => {
     expect((await docs()).group).toBe('Ready for review');
 
     docsPr({ headSha: 'b', overall: 'pending', pending: 2 });
-    expect((await docs()).group).toBe('Landing');
+    expect((await docs()).group).toBe('Working');
   });
 
   it('is Ready for review once it can be merged, whatever is left in the worktree', async () => {
@@ -451,7 +470,7 @@ describe('a thread with an open pull request', () => {
     [
       'waits for a review',
       { reviewDecision: 'REVIEW_REQUIRED', mergeStateStatus: 'BLOCKED' },
-      { group: 'Landing', line: 'Waiting for a review' },
+      { group: 'Working', line: 'Waiting for a review' },
     ],
   ] as const)(
     'says that review comments are open, rather than that it %s',
@@ -490,13 +509,13 @@ describe('a thread with an open pull request', () => {
     expect((await docs()).group).toBe('Idle');
   });
 
-  it('is Landing with two pull requests only if neither waits for the user', async () => {
+  it('is under Working with two pull requests only if neither waits for the user', async () => {
     const url = 'https://github.com/o/lib/pull/3';
     const watchId = extraPrWatchId('idle', url);
     setTaskExtraPrs('idle', [{ url, repo: 'lib' }]);
     docsPr({ overall: 'pending', pending: 2 });
     prIs(watchId, {});
-    expect(await docs()).toEqual({ group: 'Landing', line: 'Checks running' });
+    expect(await docs()).toEqual({ group: 'Working', line: 'Checks running' });
 
     prIs(watchId, { reviewDecision: 'CHANGES_REQUESTED', mergeStateStatus: 'BLOCKED' });
     expect((await docs()).group).toBe('Idle');

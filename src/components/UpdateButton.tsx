@@ -1,7 +1,8 @@
 // Sidebar-header update affordance. Stays hidden until the backend updater
 // reports a newer version, then surfaces the one action that phase allows:
 // download when available, restart-and-install once downloaded. While a
-// download is in flight it shows percent and is non-interactive.
+// download is in flight it shows percent and is non-interactive, as it is
+// while the update is being installed.
 //
 // The detailed status (current version, manual check, "up to date", errors)
 // still lives in Settings → General → Updates; this button is only the
@@ -16,12 +17,13 @@ import { DownloadAltIcon, RefreshIcon } from './icons';
 export function UpdateButton() {
   const phase = () => updateStatus().phase;
   const version = () => updateStatus().latestVersion;
-  const visible = () =>
-    phase() === 'available' || phase() === 'downloading' || phase() === 'downloaded';
+  const visible = () => ['available', 'downloading', 'downloaded', 'installing'].includes(phase());
+  const inProgress = () => phase() === 'downloading' || phase() === 'installing';
 
   const title = () => {
     const v = version() ? ` ${version()}` : '';
     if (phase() === 'downloading') return `Downloading update… ${updateStatus().downloadPercent}%`;
+    if (phase() === 'installing') return `Installing update${v}. It runs from the next start.`;
     if (phase() === 'downloaded') return `Restart & install update${v}`;
     return `Download update${v}`;
   };
@@ -29,7 +31,7 @@ export function UpdateButton() {
   const handleClick = () => {
     if (phase() === 'available') downloadUpdate();
     else if (phase() === 'downloaded') installUpdate();
-    // 'downloading' — no action; the button is a progress indicator.
+    // 'downloading' and 'installing' — no action; the button is a progress indicator.
   };
 
   return (
@@ -46,8 +48,8 @@ export function UpdateButton() {
           // An available update is not urgent: appearing at all is the signal.
           background: 'transparent',
           border: `1px solid ${theme.border}`,
-          color: phase() === 'downloading' ? theme.fgMuted : theme.fg,
-          cursor: phase() === 'downloading' ? 'default' : 'pointer',
+          color: inProgress() ? theme.fgMuted : theme.fg,
+          cursor: inProgress() ? 'default' : 'pointer',
           'border-radius': 'var(--radius-sm)',
           padding: '4px',
           'font-size': '13px',
@@ -61,7 +63,7 @@ export function UpdateButton() {
       >
         <Show
           when={phase() === 'downloading'}
-          fallback={phase() === 'downloaded' ? <RefreshIcon /> : <DownloadAltIcon />}
+          fallback={phase() === 'available' ? <DownloadAltIcon /> : <RefreshIcon />}
         >
           <span style={{ 'font-size': '11px', 'font-weight': '600' }}>
             {updateStatus().downloadPercent}%

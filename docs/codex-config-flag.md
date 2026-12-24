@@ -11,7 +11,7 @@ Last checked on 23 December 2026, with Codex 0.180.0 and the pre-release 0.181.0
   deprecated. The release notes of 0.175.0 and 0.180.0 name neither a date nor a version for its
   removal.
 - Codex warns about some of those keys: `model_reasoning_effort`, `approvals_reviewer` and
-  `web_search`. It does not warn about `hooks`, `mcp_servers` and `approval_policy`.
+  `web_search`. It does not warn about `features`, `hooks`, `mcp_servers` and `approval_policy`.
 - Of the commands the app runs, only `codex exec` got flags for the first three (0.180.0). `codex`,
   `codex resume` and `codex app-server` have none, and nothing has one for hooks or MCP servers.
 
@@ -20,6 +20,7 @@ Last checked on 23 December 2026, with Codex 0.180.0 and the pre-release 0.181.0
 | Launch                                                          | Settings                                               | Passed by, if Codex has it                                                       |
 | --------------------------------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------- |
 | Questions, tours, drafts, consults (`electron/ipc/ask-code.ts`) | reasoning level, web search off, approval policy       | `--effort` and `--web-search` (0.180.0 on), nothing suitable for the policy      |
+| The same launches                                               | the user's MCP servers off                             | nothing suitable, see [below](#mcp-servers-in-questions-and-consults)            |
 | Document runs, comment answers (`electron/documents/agents.ts`) | reasoning level, approval policy                       | `--effort` (0.180.0 on), nothing suitable for the policy                         |
 | Chat (`electron/chat/sessions.ts`)                              | the app's MCP server                                   | `config` in the `thread/start` or `thread/resume` request (used from 0.175.0 on) |
 | Terminals (`codex`, `codex resume`)                             | reasoning level, reviewer, hooks, the app's MCP server | nothing suitable, see below                                                      |
@@ -42,6 +43,52 @@ In every other case the app uses `-c`.
   they reload their config (0.128.0, read in its source).
 - **The token** of the app's MCP server stays in the app's own file, readable by the user only. Both
   ways name that file, not the token.
+
+## MCP servers in questions and consults
+
+A run that answers a question, writes a tour or a draft, or advises another agent must not change
+anything. Codex's read-only sandbox covers its shell, but not the tools of an MCP server. So these
+runs start without the user's MCP servers. Codex can't turn them off all at once: since 0.73.0 it
+merges `-c mcp_servers={}` into the user's settings instead of replacing them. The app does this:
+
+- **Servers in the config files** (the user's own, a trusted project's, the system's and an
+  organization's): it asks for them before each run with `codex mcp list --json`, and turns each off
+  by name in one `-c mcp_servers={…}` table. It asks in the folder and environment of the run, which
+  is the app's empty folder where a Docker agent writes.
+- **Servers that plugins bring:** `-c features.plugins=false`. The skills of plugins are off with
+  them. If an organization requires plugins, that outranks the switch, but then the list names their
+  servers too.
+- **The server behind the apps of a ChatGPT login**, such as Slack, whose tools can send messages:
+  `-c features.apps=false`. Codex adds this server by itself, under the name `codex_apps`, and
+  doesn't list it. The table names it as well, for an organization that requires apps.
+
+If Codex can't list the servers, the app doesn't start the run and shows why, for example the line
+of a mistake in `config.toml`.
+
+Listing takes about 0.1 seconds, starts no server and changes no file. From 0.176.0 on it
+contacts none either, because the app adds `-c mcp_oauth_credentials_store="disabled"`. Older
+versions refuse that value. They ask each HTTP server without a known login whether it wants one,
+and send the headers the user set for it. A server that never answers holds them up: 15 seconds up
+to 0.125.0, 40 in 0.144.0 and 5 in 0.167.0. The app waits 60 seconds.
+
+Tried with 0.66.0, 0.73.0, 0.80.0, 0.100.0, 0.125.0, 0.144.0, 0.149.0, 0.150.0, 0.167.0, 0.180.0 and
+0.181.0-alpha.12; consults need 0.100.0 or later. The known gaps are all in versions before 0.149.0:
+
+- **Before 0.149.0,** a custom agent (`$CODEX_HOME/agents/*.toml`) with MCP servers of its own still
+  starts them if the model hands it work.
+- **From 0.137.0 to 0.147.0,** the list leaves out servers from the settings an organization manages
+  in ChatGPT, so they start.
+- **Before 0.140.0,** naming `codex_apps` has no effect. If an organization requires apps, or the
+  user turns them on in a profile chosen with `profile = "…"`, they are offered.
+
+These ways don't work:
+
+- **`config/read` of `codex app-server`** contacts no server in any version. But from 0.94.0 to
+  0.144.0, starting the app server can add a line (`personality`) to the user's `config.toml`.
+- **`-c mcp_servers.<name>.enabled=false`** can't name a server with a dot in its name. Codex splits
+  the key at every dot and takes no quotes. For a plugin's server, that alone keeps Codex from
+  starting.
+- **`--ignore-user-config`** also drops the user's model and provider.
 
 ## Why terminals stay on `-c`
 
@@ -98,4 +145,8 @@ settings.
    with the version named above, and read the
    [changelog](https://developers.openai.com/codex/changelog).
 2. In a terminal task, press F2 to see Codex's warnings.
-3. Update this page and the comments that link to it.
+3. Check that the user's MCP servers stay off in questions and consults. This runs the installed
+   Codex against a local stand-in for the model:
+   `RUN_REAL_CODEX_TEST=1 npm run test:unit -- electron/ipc/ask-code.real-codex.integration.test.ts`.
+   It doesn't cover the ChatGPT apps, which need a login.
+4. Update this page and the comments that link to it.

@@ -90,9 +90,17 @@ export function toggleBoardChat(): void {
   openBoardChat();
 }
 
+/** Whether the project's Project chat waits on the user (a question or permission prompt) or
+ *  stopped with an error. */
+export function projectChatAsk(projectId: string): 'needs_input' | 'error' | null {
+  const taskId = kanbanAgentTaskId(projectId);
+  if (!store.tasks[taskId]) return null;
+  const state = getTaskAttentionState(taskId);
+  return state === 'needs_input' || state === 'error' ? state : null;
+}
+
 /**
- * Projects whose Project chat waits on the user (a question or permission
- * prompt) or stopped with an error, among those the Board's project filter
+ * Projects whose Project chat waits on the user or stopped with an error, among those the Board's project filter
  * and text filter show; the text matches "Project chat" or the project's name.
  * One whose chat the panel already shows is left out.
  */
@@ -102,17 +110,9 @@ export function boardChatAsks(query = ''): { projectId: string; state: 'needs_in
   return boardChatProjects().flatMap((p) => {
     if ((filter && filter !== p.id) || boardChatShows(p.id)) return [];
     if (text && !`project chat ${p.name}`.toLowerCase().includes(text)) return [];
-    const taskId = kanbanAgentTaskId(p.id);
-    if (!store.tasks[taskId]) return [];
-    const state = getTaskAttentionState(taskId);
-    return state === 'needs_input' || state === 'error' ? [{ projectId: p.id, state }] : [];
+    const state = projectChatAsk(p.id);
+    return state ? [{ projectId: p.id, state }] : [];
   });
-}
-
-/** Whether the Board's Proposed lane shows the project's proposals now. */
-export function boardShowsProposals(projectId: string): boolean {
-  const filter = taskProjectFilter();
-  return runningBoardShown() && (!filter || filter === projectId);
 }
 
 /** Test seam: forgets the pick and closes the panel. */

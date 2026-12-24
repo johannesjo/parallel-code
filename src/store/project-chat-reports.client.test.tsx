@@ -7,6 +7,7 @@ import { setPrFollowUp } from './pr-follow-up';
 import {
   dismissStagedReports,
   editStagedReports,
+  failureInHand,
   REPORT_GATHER_MS,
   reportEvent,
   ROUTINE_REPORT_HOLD_MS,
@@ -14,6 +15,7 @@ import {
   startProjectChatReports,
 } from './project-chat-reports';
 import { resetProjectChatSendState } from './project-chat-send';
+import { clearAgentActivity, markAgentBusy } from './taskStatus';
 import type { Task } from './types';
 import { PROJECT_CHAT_OUTBOX_LIMITS, type ProjectChatOutboxItem } from '../lib/project-chat-outbox';
 
@@ -323,6 +325,32 @@ describe('the watcher', () => {
     // The staged batch went with it: one stream.
     expect(staged()).toBeUndefined();
     expect(outbox()).toMatchObject([{ kind: 'reports', reports: [{ event: 'failed' }] }]);
+  });
+
+  it('has a failure in hand until Project chat ends the turn it reads of it in', async () => {
+    setStore('projects', 0, 'projectChat', undefined);
+    setCardStates('owned', 'idle');
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    expect(failureInHand('owned')).toBe(false);
+    setCardStates('owned', 'error');
+    await vi.advanceTimersByTimeAsync(0);
+    // Gathered with others, then on its way.
+    expect(failureInHand('owned')).toBe(true);
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    expect(outbox()).toHaveLength(1);
+    expect(failureInHand('owned')).toBe(true);
+    // Read: the chat works on it, and once it stops the task is the user's.
+    setStore('tasks', CHAT, 'agentIds', ['chat-agent']);
+    setStore('agents', 'chat-agent', {
+      id: 'chat-agent',
+      taskId: CHAT,
+      status: 'running',
+    } as never);
+    markAgentBusy('chat-agent');
+    setStore('projects', 0, 'projectChatOutbox', []);
+    expect(failureInHand('owned')).toBe(true);
+    clearAgentActivity('chat-agent');
+    expect(failureInHand('owned')).toBe(false);
   });
 
   it('holds routine reports in the tray instead of waking Project chat', async () => {

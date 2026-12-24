@@ -49,6 +49,8 @@ export interface ChangedFile {
   committed: boolean;
 }
 
+export type UncommittedFile = Pick<ChangedFile, 'path' | 'previous_path' | 'status'>;
+
 export interface CoverageMetricSummary {
   total: number;
   covered: number;
@@ -82,6 +84,9 @@ export interface WorktreeStatus {
   task_branch_commits?: number;
   has_committed_changes: boolean;
   has_uncommitted_changes: boolean;
+  /** The files behind `has_uncommitted_changes`, when asked for a task about to close: what goes
+   *  with its worktree. A moved file is there by both its names. Absent when unreadable. */
+  uncommitted_files?: UncommittedFile[];
   current_branch: string | null;
   /** Resolved base branch (explicit or detected main); null when the worktree
    *  is unreadable. */
@@ -246,14 +251,35 @@ export interface RemoteDivergence {
 export interface DeleteTaskResult {
   /** Set when the project's teardown script did not pass; the worktree was removed anyway. */
   teardownWarning?: string;
+  /**
+   * Why a merged task's worktree and branch are still there, a sentence each: they hold
+   * work the merge does not. Its agents were stopped to find out. Closing a task never sets it.
+   */
+  kept?: string[];
+  /** Why a merged task's worktree or branch could not be removed. Closing a task fails instead. */
+  removalWarning?: string;
 }
 
 export interface MergeResult {
   main_branch: string;
   lines_added: number;
   lines_removed: number;
+  /** The task's commit that was merged; what its branch has beyond it is not in the merge. */
+  merged_head: string;
+  /** Why the task's worktree and branch cannot go, a sentence each: they hold work the merge
+   *  does not. */
+  kept?: string[];
   /** Set when the merge went through but something around it did not. */
   warning?: string;
+}
+
+/** Work in a task's worktree that a merge does not take, as the user was told of it when they
+ *  chose to remove the worktree. */
+export interface ShownWork {
+  /** Uncommitted files. */
+  files: string[];
+  /** What `describeNestedWork` says about repositories inside it. */
+  repositories: string[];
 }
 
 /**
@@ -279,12 +305,14 @@ export interface NestedRepo {
 export interface NestedWork {
   /** Its folder in the worktree. */
   path: string;
+  /** The repository around it tracks which of its commits is checked out. */
+  submodule?: boolean;
   /** How many of its commits no remote has, how many stashes it holds, and its uncommitted files;
    *  null when git could not tell, or may not run there. */
   work: {
     commits: number;
     stashes: number;
-    files: Pick<ChangedFile, 'path' | 'status'>[];
+    files: UncommittedFile[];
   } | null;
 }
 
@@ -610,6 +638,7 @@ export type UpdatePhase =
   | 'available'
   | 'downloading'
   | 'downloaded'
+  | 'installing'
   | 'error';
 
 export interface UpdateStatus {

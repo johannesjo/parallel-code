@@ -7,7 +7,7 @@ import { openDialog } from '../lib/dialog';
 import { setStore, store } from '../store/core';
 import { addQuickEditProject, markDocumentOpened } from '../store/projects';
 import type { Project } from '../store/types';
-import { SidebarDocuments } from './SidebarDocuments';
+import { SidebarDocuments, pickAndOpenDocument } from './SidebarDocuments';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => undefined) }));
 vi.mock('../lib/dialog', () => ({ openDialog: vi.fn(async () => null) }));
@@ -118,23 +118,33 @@ it('shows where the file lives on hover', () => {
   expect(button('a.html').title).toContain('/work/reports/a.html');
 });
 
-it('offers Open… even before any document is listed, and hides with the feature', () => {
+it('shows the group only while it holds a document, and hides with the feature', () => {
   mount();
-  expect(document.body.textContent).toContain('No documents yet.');
-  button('Open…');
+  expect(document.body.querySelector('.sidebar-documents')).toBeNull();
 
   kept('a.html', 'reports');
-  expect(document.body.textContent).not.toContain('No documents yet.');
+  expect(document.body.querySelector('.sidebar-documents')).not.toBeNull();
 
   setStore('documentWorkspacesEnabled', false);
   expect(document.body.querySelector('.sidebar-documents')).toBeNull();
 });
 
+it('folds like a project, saying how many it holds', () => {
+  kept('a.html', 'reports');
+  kept('b.md', 'notes');
+  mount();
+  const heading = document.body.querySelector<HTMLElement>('h2 button');
+  heading?.click();
+
+  expect(store.documentsCollapsed).toBe(true);
+  expect(heading?.textContent).toBe('Documents2');
+  expect(document.body.querySelector<HTMLElement>('.sidebar-documents-list')?.hidden).toBe(true);
+  setStore('documentsCollapsed', false);
+});
+
 it('opens a picked file as a document', async () => {
   vi.mocked(openDialog).mockResolvedValueOnce('/work/notes/plan.md');
-  mount();
-  button('Open…').click();
-  await flush();
+  await pickAndOpenDocument();
 
   expect(openDialog).toHaveBeenCalledWith({ documents: true });
   expect(openQuickEdit).toHaveBeenCalledWith('/work/notes/plan.md');

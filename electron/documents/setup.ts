@@ -6,6 +6,7 @@
 import fs from 'fs';
 import path from 'path';
 import { ensureWorktreeContainerExclude } from '../ipc/git.js';
+import { withRepoLock } from '../ipc/repo-lock.js';
 import { git, gitCommit, gitOk, literalPathspec } from './git.js';
 import { errMessage, warn } from '../log.js';
 import { validateDocumentPath } from './runs.js';
@@ -247,8 +248,10 @@ export async function prepareDocumentProject(
   // untracked path committable, and is required at all in a repo with no HEAD.
   if (!(await gitOk(folder, ['cat-file', '-e', `HEAD:${documentPath}`]))) {
     const pathspec = literalPathspec(documentPath);
-    await git(folder, ['add', '-f', '--', pathspec]);
-    await gitCommit(folder, ['-q', '--only', '-m', `Add ${documentPath}`, '--', pathspec]);
+    await withRepoLock(folder, async () => {
+      await git(folder, ['add', '-f', '--', pathspec]);
+      await gitCommit(folder, ['-q', '--only', '-m', `Add ${documentPath}`, '--', pathspec]);
+    });
     actions.push(`Committed ${documentPath}`);
   }
   return { documentPath, actions };

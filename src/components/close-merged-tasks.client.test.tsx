@@ -28,6 +28,7 @@ import { applyAgentHookEvent } from '../store/agentHookStatus';
 import { bringTaskToFront, sendTaskToBack } from '../store/background-tasks';
 import { setStore, store } from '../store/core';
 import { markTaskPrsDetected, setPrChecks } from '../store/pr-checks-state';
+import { setProjectChatOpenOnPage } from '../store/project-chat';
 import { closeProjectThread } from '../store/project-thread';
 import type { Agent, Project, Task } from '../store/types';
 import { composerMemoryFor } from './chat/composer-memory';
@@ -183,7 +184,8 @@ it('closes a merged task that holds nothing more, a minute after it first could 
   await tick();
   expect(closed()).toEqual([]);
   await tick();
-  expect(mocks.closeTaskNow).toHaveBeenCalledExactlyOnceWith('t1', 'merged');
+  // With the merged commit, the main process looks once more when the agent has stopped.
+  expect(mocks.closeTaskNow).toHaveBeenCalledExactlyOnceWith('t1', 'merged', MERGED_HEAD);
   expect(mocks.notify).toHaveBeenCalledExactlyOnceWith('Closed “Task t1”: it is merged');
 });
 
@@ -373,6 +375,7 @@ it('closes it once the user leaves it', async () => {
 it('closes it once the user is back from it on the project page', async () => {
   mergedTask();
   setStore({ libraryProjectId: 'p1', activeTaskId: 't1' });
+  setProjectChatOpenOnPage('p1', true);
   setStore('projects', 0, 'projectChatThreadTaskId', 't1');
   await tick();
   await tick();
@@ -454,6 +457,25 @@ it('does not say it closed a task that would not close, and goes on with the nex
   await tick();
   await tick();
   expect(closed()).toEqual(['t1', 't2']);
+});
+
+it('asks once for a task that turns out to hold more, until someone turned to it', async () => {
+  mergedTask();
+  // The main process found that when its agent had stopped, and a notice says so.
+  mocks.closeTaskNow.mockImplementation(async () => {});
+  for (let minute = 0; minute < 30; minute++) {
+    readGitStatus();
+    await tick();
+  }
+  expect(closed()).toEqual(['t1']);
+  expect(mocks.notify).not.toHaveBeenCalled();
+  setStore('activeTaskId', 't1');
+  await tick();
+  setStore('activeTaskId', null);
+  readGitStatus();
+  await tick();
+  await tick();
+  expect(closed()).toEqual(['t1', 't1']);
 });
 
 it('tries again after a look that failed', async () => {

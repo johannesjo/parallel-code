@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
-import { TaskRowShell } from './Sidebar';
+import { TaskRowShell } from './SidebarTaskRows';
 import { store, setStore } from '../store/core';
 import { bringTaskToFront, isTaskBackgrounded } from '../store/background-tasks';
 import { invoke } from '../lib/ipc';
@@ -45,14 +45,7 @@ beforeEach(() => {
     () => (
       // Stands in for the sidebar's task list, which handles Enter for the focused row.
       <div onKeyDown={onListKeyDown}>
-        <TaskRowShell
-          taskId="one"
-          class="task-item"
-          onClick={onClick}
-          fontSize="13px"
-          cursor="pointer"
-          opacity="1"
-        >
+        <TaskRowShell taskId="one" class="task-item" onClick={onClick}>
           one
         </TaskRowShell>
       </div>

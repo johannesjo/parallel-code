@@ -40,7 +40,7 @@ describe('main stylesheet reduced-motion styles', () => {
 
     expectRule(
       block,
-      ['.projects-collapser', '.project-select::picker-icon', '.project-select > svg'],
+      ['.project-select::picker-icon', '.project-select > svg'],
       /transition:\s*none\s*;/,
     );
     expectRule(

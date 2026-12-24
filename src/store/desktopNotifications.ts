@@ -68,7 +68,7 @@ export function hasRunningCoordinatedChild(
  * task, sends reports on its own, and its session is mounted, running and unpaused, so a
  * report reaches it instead of waiting in its outbox.
  */
-function projectChatRelays(
+export function projectChatRelays(
   task: DesktopNotificationTask,
   tasks: Readonly<Record<string, DesktopNotificationTask | undefined>>,
   agents: Readonly<Record<string, DesktopNotificationAgent | undefined>>,

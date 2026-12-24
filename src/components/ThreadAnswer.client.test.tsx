@@ -10,6 +10,7 @@ import { applyAgentHookEvent, clearAgentHookStatus } from '../store/agentHookSta
 import { setStore, store } from '../store/core';
 import { sendPrompt } from '../store/tasks';
 import type { Agent, Project, Task } from '../store/types';
+import type { ProjectMemory } from './MemoryPanel';
 import { ProjectThreads } from './ProjectThreads';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), Channel: vi.fn(), fireAndForget: vi.fn() }));
@@ -85,6 +86,12 @@ function terminalAsks(taskId: string, prompt: 'permission' | 'question' = 'permi
 }
 
 let screens: Record<string, unknown>;
+const noMemory = {
+  current: () => null,
+  view: { error: undefined },
+  refetch: () => undefined,
+} as unknown as ProjectMemory;
+
 let host: HTMLDivElement;
 let dispose: () => void;
 const [shown, show] = createSignal(true);
@@ -138,7 +145,7 @@ beforeEach(async () => {
   dispose = render(
     () => (
       <Show when={shown()}>
-        <ProjectThreads project={store.projects[0] as Project} />
+        <ProjectThreads project={store.projects[0] as Project} memory={noMemory} />
       </Show>
     ),
     host,
@@ -191,7 +198,7 @@ it('takes no reply to an approval whose choices it cannot read', async () => {
 });
 
 it('leaves the rows of tasks that wait for nothing as they are', () => {
-  expect(row('Docs')?.querySelectorAll('button')).toHaveLength(1);
+  expect(row('Docs')?.querySelector('.thread-answer, .thread-toggle')).toBeNull();
   expect(reply('Docs')).toBeNull();
 });
 

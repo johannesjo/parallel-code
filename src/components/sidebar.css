@@ -1,0 +1,601 @@
+/* The sidebar: New task, one tree of projects with their tasks, Needs you and the footer.
+   Every row starts with the same lanes, so names line up down the whole panel:
+   20px for the chevron, 12px for the swatch or status, 8px, then the name. */
+
+.sidebar-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 4px 8px 8px;
+}
+
+.sidebar-lane {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+}
+
+/* Nothing but a fill under the pointer: the button is found by its place. */
+.sidebar-new-task {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin-bottom: 6px;
+  padding: 0 8px 0 20px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-projects-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding-left: 6px;
+}
+
+.sidebar-projects-header h2,
+.sidebar-documents-heading,
+.sidebar-attention-tray h2,
+.sidebar-orphans {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.sidebar-projects-header h2 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-text-btn {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sidebar-tree {
+  flex: 1;
+  /* The panel scrolls as a whole before the tree shrinks below a few rows. */
+  min-height: 140px;
+  overflow: hidden auto;
+  outline: none;
+}
+
+.sidebar-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Air below an open project only; folded ones form a compact list. */
+.sidebar-group:has(> .sidebar-rows > *) {
+  margin-bottom: 8px;
+}
+
+.sidebar-empty {
+  margin: 0;
+  padding: 4px 8px 4px 20px;
+  color: var(--fg-subtle);
+  font-size: 12px;
+}
+
+.sidebar-orphans {
+  padding: 8px 8px 4px 20px;
+}
+
+/* A line between two rows that takes no room, so nothing moves under a drag. */
+.sidebar-tree .drop-indicator {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  margin: -1px 2px;
+}
+
+/* Projects */
+
+.project-row-item {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 30px;
+  box-sizing: border-box;
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-sm);
+}
+
+.project-row-item:hover {
+  background: var(--bg-hover);
+}
+
+.project-row-item[data-current='true'] {
+  background: var(--bg-selected-subtle);
+}
+
+.project-fold {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  /* With the border, the chevron's lane is 20px wide. */
+  width: 18.5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+span.project-fold {
+  cursor: inherit;
+}
+
+.project-fold:is(button):hover {
+  color: var(--fg);
+}
+
+.project-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  align-self: stretch;
+  gap: 8px;
+  min-width: 0;
+  padding-right: 6.5px;
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.project-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-row-item.missing .project-row-name {
+  color: var(--fg-muted);
+}
+
+.project-row-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.project-row-meta:empty {
+  display: none;
+}
+
+.project-row-alert {
+  flex: none;
+  color: var(--warning);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.project-row-item.missing .project-row-alert {
+  font-weight: 400;
+}
+
+/* The actions lie over the end of the row, so a name has the whole width until the pointer or
+   the keyboard gets here, and nothing moves when it does. */
+.project-row-actions {
+  position: absolute;
+  top: calc(50% - 12px);
+  right: 2px;
+  display: flex;
+  opacity: 0;
+}
+
+.project-row-item:is(
+    :hover,
+    :has(:focus-visible),
+    :has([aria-haspopup='menu'][aria-expanded='true'])
+  )
+  .project-row-actions {
+  opacity: 1;
+}
+
+/* What they lie over fades out below them. */
+.project-row-item:is(
+    :hover,
+    :has(:focus-visible),
+    :has([aria-haspopup='menu'][aria-expanded='true'])
+  )
+  .project-row {
+  mask-image: linear-gradient(to left, transparent 74px, #000 90px);
+}
+
+/* The count would show in part beside the actions. Its room stays, so the name does not move. */
+.project-row-item:is(
+    :hover,
+    :has(:focus-visible),
+    :has([aria-haspopup='menu'][aria-expanded='true'])
+  )
+  .project-row-meta {
+  visibility: hidden;
+}
+
+.project-row-item.missing:is(:hover, :has(:focus-visible)) .project-row {
+  mask-image: linear-gradient(to left, transparent 26px, #000 42px);
+}
+
+/* 24px square, a comfortable hit area, without a taller line or less room for text. */
+:is(.sidebar-projects-header, .project-row-item) .icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  backdrop-filter: none;
+}
+
+:is(.sidebar-projects-header, .project-row-item) .icon-btn:not(:hover, :focus-visible) {
+  border-color: transparent !important;
+}
+
+/* Tasks */
+
+.sidebar-task {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 6.5px 0 18.5px;
+  overflow: hidden;
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sidebar-task.indented {
+  padding-left: 38.5px;
+}
+
+.sidebar-task.task-item-minimized {
+  color: var(--fg-subtle);
+}
+
+/* After the row's inline tint of a task that waits off screen. */
+.sidebar-task[data-kbd-focused='true'],
+.project-row-item[data-kbd-focused='true'] {
+  border-color: var(--border-focus) !important;
+}
+
+/* Behind a coordinator's name: what it is and how many sub-tasks it has. */
+.sidebar-task-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--fg-subtle);
+  font-size: 11px;
+}
+
+/* One quiet row for the rows folded behind it. */
+.sidebar-fold {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 8px 0 20px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-subtle);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-fold.indented {
+  padding-left: 40px;
+}
+
+.sidebar-fold-chevron {
+  flex: none;
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+:is(.sidebar-new-task, .sidebar-text-btn, .sidebar-fold, .sidebar-footer-action):hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+/* Inside the control: the lists these sit in would cut off a ring around it. */
+:is(
+  .sidebar-new-task,
+  .sidebar-text-btn,
+  .sidebar-fold,
+  .project-fold,
+  .project-row,
+  .project-row-item .icon-btn,
+  .task-item[role='button'],
+  .sidebar-attention-row,
+  .sidebar-attention-more,
+  .sidebar-documents-heading button,
+  .sidebar-footer-action,
+  .sidebar-rail button
+):focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+
+/* Needs you: the one tinted place in the sidebar, always above the footer. */
+
+.sidebar-attention-tray {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-height: 40vh;
+  margin-top: 8px;
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid color-mix(in srgb, var(--warning) 32%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warning) 7%, transparent);
+}
+
+.sidebar-attention-tray h2 {
+  padding: 0 6px 2px;
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.sidebar-attention-row,
+.sidebar-attention-more {
+  flex: none;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-attention-name,
+.sidebar-attention-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-attention-name {
+  display: block;
+  font-weight: 500;
+}
+
+/* The tray's tint takes contrast from the small text, so it steps up with it. */
+.sidebar-attention-reason,
+.sidebar-attention-more {
+  color: color-mix(in srgb, var(--fg) 20%, var(--fg-muted));
+}
+
+.sidebar-attention-reason {
+  display: flex;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.sidebar-attention-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar-attention-age {
+  flex: none;
+}
+
+.sidebar-attention-more {
+  font-size: 12px;
+}
+
+:is(.sidebar-attention-row, .sidebar-attention-more):hover {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+
+:is(.sidebar-attention-row, .sidebar-attention-more):hover,
+.sidebar-attention-row:hover .sidebar-attention-reason {
+  color: var(--fg);
+}
+
+/* Footer: the app's own tools as icons, and what was merged today. */
+
+.sidebar-footer {
+  flex: none;
+  min-width: 0;
+  padding-top: 8px;
+  color: var(--fg-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.sidebar-footer-connection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  padding: 0 8px;
+}
+
+.sidebar-footer-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sidebar-footer-action {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.sidebar-footer-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.sidebar-footer-connected {
+  position: absolute;
+  top: 5px;
+  right: 4px;
+  background: var(--success);
+}
+
+.sidebar-footer-stat {
+  flex: 1;
+  min-width: 0;
+  padding-right: 8px;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The narrow strip in place of the sidebar */
+
+.sidebar-rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 52px;
+  box-sizing: border-box;
+  padding: 4px 0 8px;
+}
+
+.sidebar-rail > button,
+.sidebar-rail-projects button {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sidebar-rail > button:hover,
+.sidebar-rail-projects button:is(:hover, [aria-current='page']) {
+  background: var(--bg-hover);
+}
+
+.sidebar-rail-projects {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.sidebar-rail-tile {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tile) 22%, transparent);
+  color: var(--fg);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+/* Ringed in the panel's colour, so it stands off the tile. */
+.sidebar-rail-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.sidebar-rail > .sidebar-rail-waiting {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sidebar-rail > .sidebar-rail-waiting:hover {
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-fold-chevron {
+    transition: none;
+  }
+}

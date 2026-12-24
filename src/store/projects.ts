@@ -150,12 +150,6 @@ export function codeProjects(): Project[] {
   return store.projects.filter((project) => !isDocumentProject(project));
 }
 
-/** The code projects as the sidebar's Projects section lists them: favorites first. */
-export function sidebarProjects(): Project[] {
-  const projects = codeProjects();
-  return [...projects.filter((p) => p.favorite), ...projects.filter((p) => !p.favorite)];
-}
-
 export function setProjectFavorite(projectId: string, favorite: boolean): void {
   setStore('projects', (p) => p.id === projectId, 'favorite', favorite || undefined);
 }

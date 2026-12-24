@@ -15,6 +15,7 @@ import {
 import {
   dismissTaskProposal,
   startAllTaskProposals,
+  startsWithTheOthers,
   startTaskProposal,
   taskProposals,
 } from '../store/task-proposals';
@@ -268,24 +269,25 @@ function proposalLabel(proposal: TaskSuggestion): string {
 }
 
 /**
- * Tasks Project chat proposed, for its tray above the prompt box: nothing
- * starts until the user starts it here or tells Project chat to. Cards only;
- * the tray around them is the list.
+ * Tasks Project chat proposed, for its Open tasks list and the Board's Proposed lane:
+ * nothing starts until the user starts it here or tells Project chat to. Cards only;
+ * what is around them is the list.
  */
 export function TaskProposalCards(props: { creatorTaskId: string }) {
   const proposals = () => taskProposals(props.creatorTaskId);
   const expanded = createExpanded();
-  // Starting every card at once holds them all, so the button waits for the last.
-  const idle = () => proposals().filter((p) => !isTaskSuggestionInHand(p.id));
+  // One for another project takes its own click, so the button leaves it out.
+  const here = () => proposals().filter((p) => p.projectId === undefined);
   return (
     <>
-      <Show when={proposals().length > 1}>
+      <Show when={here().length > 1}>
         <div class="task-proposals-head">
-          <span>{proposals().length} proposed tasks</span>
+          <span>{here().length} proposed tasks</span>
           <button
             type="button"
-            disabled={idle().length === 0}
-            title={`Starts every proposed task with ${agentNameOf(props.creatorTaskId)} and the model picked on its card, one after another, in the background`}
+            // Starting every card at once holds them all, so the button waits for the last.
+            disabled={!here().some(startsWithTheOthers)}
+            title={`Starts every task proposed for this project with ${agentNameOf(props.creatorTaskId)} and the model picked on its card, one after another, in the background`}
             onClick={() => void startAll(props.creatorTaskId)}
           >
             Start all

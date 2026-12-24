@@ -1,7 +1,8 @@
 import { randomUUID } from 'crypto';
 import fs from 'fs';
-import { createWorktree, removeWorktree, worktreePathFor } from './git.js';
-import { killAgent, notifyAgentListChanged } from './pty.js';
+import { createWorktree, removeWorktree, worktreeCleanupWarning, worktreePathFor } from './git.js';
+import { withRepoLock } from './repo-lock.js';
+import { killAgent, notifyAgentListChanged, stopAgents } from './pty.js';
 import { stopPlanWatcher } from './plans.js';
 import { recordWorktreeIntent } from './worktree-intents.js';
 import { localBranchExists, remoteBranchExists, resolvePrCheckout } from '../github/pr-checkout.js';
@@ -12,6 +13,7 @@ import {
   waitForWorktreeScripts,
 } from './worktree-scripts.js';
 import type { CreatePrTaskResult, DeleteTaskResult } from './shared-types.js';
+import { type MayGo, unmergedCommits, unmergedWork } from './unmerged-work.js';
 import { renderBranchName } from '../shared/branch-name.js';
 
 // Patterns without {id} repeat, e.g. two same-named tasks on one day.
@@ -118,7 +120,7 @@ export async function createPrTask(
   };
 }
 
-interface DeleteTaskOpts {
+interface DeleteTaskOpts extends MayGo {
   taskId?: string;
   agentIds: string[];
   branchName: string;
@@ -131,9 +133,16 @@ interface DeleteTaskOpts {
   teardownScript?: string;
   /** The project's environment variables, for the teardown script. */
   teardownEnv?: Record<string, string>;
+  /**
+   * The commit a merge took from the branch. Deletes only what that merge has or
+   * what may go: with more in the worktree or on the branch, both stay (`kept`).
+   */
+  mergedHead?: string;
 }
 
 export async function deleteTask(opts: DeleteTaskOpts): Promise<DeleteTaskResult> {
+  const worktreePath = opts.worktreePath ?? worktreePathFor(opts.projectRoot, opts.branchName);
+  if (opts.mergedHead) return deleteMergedTask(opts, worktreePath, opts.mergedHead);
   if (opts.taskId) stopPlanWatcher(opts.taskId);
   for (const agentId of opts.agentIds) {
     try {
@@ -142,11 +151,23 @@ export async function deleteTask(opts: DeleteTaskOpts): Promise<DeleteTaskResult
       /* already dead */
     }
   }
-  // After the agents are gone (nothing writes into the worktree any more) and
-  // before removal. A failing teardown is reported, not fatal: blocking the
-  // close on it would trap the task behind a script the user may not control.
+  const teardownWarning = await runTeardown(opts, worktreePath);
+  await removeWorktree(opts.projectRoot, opts.branchName, opts.deleteBranch, opts.worktreePath);
+  notifyAgentListChanged();
+  return teardownWarning ? { teardownWarning } : {};
+}
+
+/**
+ * Runs the project's teardown script, if any, and waits for every other script
+ * in the worktree. Called after the agents are gone and before removal. A
+ * failing teardown is reported, not fatal: blocking the close on it would trap
+ * the task behind a script the user may not control.
+ */
+async function runTeardown(
+  opts: DeleteTaskOpts,
+  worktreePath: string,
+): Promise<string | undefined> {
   let teardownWarning: string | undefined;
-  const worktreePath = opts.worktreePath ?? worktreePathFor(opts.projectRoot, opts.branchName);
   if (opts.teardownScript) {
     const result = await runWorktreeScript({
       worktreePath,
@@ -166,7 +187,46 @@ export async function deleteTask(opts: DeleteTaskOpts): Promise<DeleteTaskResult
   }
   // A suspend or resume script may still run there, with or without a teardown.
   await waitForWorktreeScripts(worktreePath);
-  await removeWorktree(opts.projectRoot, opts.branchName, opts.deleteBranch, opts.worktreePath);
-  notifyAgentListChanged();
-  return teardownWarning ? { teardownWarning } : {};
+  return teardownWarning;
+}
+
+/**
+ * `deleteTask` after a merge, which nobody was asked to lose work for. The
+ * agents may have worked on since the merge, so they have to be gone before
+ * the worktree can be judged.
+ */
+async function deleteMergedTask(
+  opts: DeleteTaskOpts,
+  worktreePath: string,
+  mergedHead: string,
+): Promise<DeleteTaskResult> {
+  const { taskId, projectRoot, branchName, deleteBranch, teardownScript } = opts;
+  const { shown, nestedChanges } = opts;
+  const task = { projectRoot, branchName, worktreePath, mergedHead, shown, nestedChanges };
+  await stopAgents(opts.agentIds);
+  // Judged before the teardown script: what that leaves behind is nobody's work.
+  const kept = teardownScript ? await unmergedWork(task) : [];
+  if (kept.length > 0) return { kept };
+  const teardownWarning = await runTeardown(opts, worktreePath);
+  const remove = async (): Promise<DeleteTaskResult> => {
+    const left = await (teardownScript ? unmergedCommits(task) : unmergedWork(task));
+    if (left.length > 0) return { kept: left, ...(teardownWarning && { teardownWarning }) };
+    if (taskId) stopPlanWatcher(taskId);
+    // The merge has landed, so a failed removal is a warning.
+    const removalWarning = await removeWorktree(
+      projectRoot,
+      branchName,
+      deleteBranch,
+      opts.worktreePath,
+    ).then(
+      () => undefined,
+      (err: unknown) => worktreeCleanupWarning(worktreePath, branchName, err),
+    );
+    notifyAgentListChanged();
+    return {
+      ...(teardownWarning && { teardownWarning }),
+      ...(removalWarning && { removalWarning }),
+    };
+  };
+  return withRepoLock(projectRoot, remove, worktreePath);
 }

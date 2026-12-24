@@ -3,16 +3,19 @@ import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { taskResources } from '../task-resources/controller.js';
-import { exec, execFileSync, spawnGit } from './git-exec.js';
+import { exec, execFileSync, inOperation, runGit, spawnGit } from './git-exec.js';
 
 const ELECTRON_DIR = path.join(__dirname, '..');
+
+/** Tests, and what only they use. */
+const TEST_FILE = /(?:\.test|-test-helpers)\.ts$/;
 
 function backendSources(dir: string): string[] {
   const files: string[] = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) files.push(...backendSources(full));
-    else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) files.push(full);
+    else if (entry.name.endsWith('.ts') && !TEST_FILE.test(entry.name)) files.push(full);
   }
   return files;
 }
@@ -87,12 +90,15 @@ describe('the task group of hooks', () => {
     await adding;
     const pushing = spawnGit(['push', 'nowhere'], { cwd, stdio: 'ignore' });
     await new Promise((resolve) => pushing.once('close', resolve));
+    // As the app merges a task, or updates one from its base.
+    await inOperation('id', () => runGit(['rebase', 'HEAD'], { cwd }));
     expect(track.mock.calls.map(([pid]) => pid)).toEqual([
       committing.child.pid,
       merging.child.pid,
       checkout.child.pid,
       adding.child.pid,
       pushing.pid,
+      expect.any(Number),
     ]);
   });
 

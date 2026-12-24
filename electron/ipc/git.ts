@@ -1,7 +1,17 @@
 import fs from 'fs';
 import path from 'path';
 import { debug as logDebug, errMessage, warn as logWarn } from '../log.js';
-import { exec, failedOutput, MAX_BUFFER, plainPatchArgs } from './git-exec.js';
+import {
+  exec,
+  failedOutput,
+  GitStoppedError,
+  MAX_BUFFER,
+  plainPatchArgs,
+  runGit,
+} from './git-exec.js';
+import { resolveCommit } from './git-merge-tree.js';
+import { checkoutOperation, gitOperation } from './git-operations.js';
+import { switchTo } from './merge-checkout.js';
 import { stageAll } from './sandboxed-git-ops.js';
 import { filesWithOnlyPreamble, withoutPreamble } from '../mcp/preamble.js';
 import { UNSEEN_FILES_ERROR } from '../shared/commit-errors.js';
@@ -21,13 +31,17 @@ import {
   splitContentLines,
   worktreePathFor,
 } from './git-worktree.js';
+import { isNestedRepoRoot } from './nested-work.js';
+import { withCheckoutLock } from './repo-lock.js';
 import type {
   ChangedFile,
   CommitInfo,
   FileDiffResult,
   ImportableWorktree,
+  UncommittedFile,
   WorktreeStatus,
 } from './shared-types.js';
+import { uncommittedWork } from './unmerged-work.js';
 
 export type { ChangedFile, CommitInfo, FileDiffResult, GitIgnoredEntry } from './shared-types.js';
 export {
@@ -38,7 +52,6 @@ export {
   pushTask,
   rebaseTask,
   resetBaseToUpstream,
-  setAsideKanbanEdits,
   worktreeCleanupWarning,
 } from './git-merge.js';
 export {
@@ -54,7 +67,6 @@ export {
   isValidSymlinkName,
   refreshWorktreeNodeModules,
   removeWorktree,
-  removeWorktreeLocked,
   worktreePathFor,
 } from './git-worktree.js';
 
@@ -265,7 +277,9 @@ export async function getCurrentBranch(projectRoot: string): Promise<string> {
 }
 
 export async function checkoutBranch(projectRoot: string, branchName: string): Promise<void> {
-  await exec('git', ['checkout', branchName], { cwd: projectRoot });
+  await gitOperation(projectRoot, null, (signal) =>
+    switchTo(projectRoot, [branchName], { signal }),
+  );
 }
 
 export async function getBranches(projectRoot: string): Promise<string[]> {
@@ -526,14 +540,22 @@ export async function getUncommittedFileDiffs(
   return parts.join('\n');
 }
 
-/** The files a commit would take, so without one that only has the app's rules for a sub-task. */
-export async function getUncommittedChangedFiles(worktreePath: string): Promise<ChangedFile[]> {
+/**
+ * The uncommitted files, without one that only has the app's rules for a sub-task. A submodule
+ * is there for any change in it, or `forCommit` just for what a commit takes: which of the
+ * submodule's commits is checked out.
+ */
+export async function getUncommittedChangedFiles(
+  worktreePath: string,
+  forCommit = false,
+): Promise<ChangedFile[]> {
   const base = await uncommittedBase(worktreePath);
+  const submodules = forCommit ? ['--ignore-submodules=dirty'] : [];
   let diffStr = '';
   try {
     const { stdout } = await exec(
       'git',
-      [...NO_INDEX_REFRESH, 'diff', '--raw', '--numstat', '-z', base],
+      [...NO_INDEX_REFRESH, 'diff', '--raw', '--numstat', '-z', ...submodules, base],
       {
         cwd: worktreePath,
         maxBuffer: MAX_BUFFER,
@@ -777,11 +799,11 @@ export function parseStatusV2(out: string): {
 /**
  * Whether a commit in the worktree would have something of the task's to take. It takes no
  * repository inside it, so the worktree would never be clean, nor the rules the app gives a
- * sub-task in a file. `options` are for `git status`, which else lists what it is set up to list.
+ * sub-task in a file.
  */
-export async function hasOwnChanges(worktreePath: string, ...options: string[]): Promise<boolean> {
+export async function hasOwnChanges(worktreePath: string): Promise<boolean> {
   const status = async (...more: string[]) => {
-    const args = ['--no-optional-locks', 'status', '--porcelain', '-z', ...options, ...more];
+    const args = ['--no-optional-locks', 'status', '--porcelain', '-z', ...more];
     const { stdout } = await exec('git', args, { cwd: worktreePath, maxBuffer: Infinity });
     return stdout.split('\0').filter(Boolean);
   };
@@ -820,11 +842,12 @@ export async function getWorktreeStatus(
   forTaskClose = false,
   taskBranch?: string,
 ): Promise<WorktreeStatus> {
-  if (!fs.existsSync(worktreePath)) {
+  // Without its `.git`, git would answer for the checkout around it.
+  if (!fs.existsSync(forTaskClose ? path.join(worktreePath, '.git') : worktreePath)) {
     return UNREADABLE_WORKTREE_STATUS;
   }
-  // Whatever the settings hide.
-  const everything = forTaskClose ? ['--untracked-files=normal', '--ignore-submodules=none'] : [];
+  // Whatever the settings hide. What a submodule holds, `findNestedWork` tells.
+  const everything = forTaskClose ? ['--untracked-files=normal', '--ignore-submodules=dirty'] : [];
   let statusOut: string;
   try {
     // Polled every few seconds while agents run git in the same worktree:
@@ -849,10 +872,15 @@ export async function getWorktreeStatus(
     return UNREADABLE_WORKTREE_STATUS;
   }
   const { currentBranch, headSha, ...status } = parseStatusV2(statusOut);
-  // Before a close, `findNestedWork` tells what a repository inside the worktree holds.
-  const hasUncommittedChanges =
-    status.hasUncommittedChanges &&
-    (!forTaskClose || (await hasOwnChanges(worktreePath, ...everything).catch(() => true)));
+  let hasUncommittedChanges = status.hasUncommittedChanges;
+  let uncommittedFiles: UncommittedFile[] | undefined;
+  if (forTaskClose) {
+    // The very list that decides, once the task is merged, whether its worktree may go.
+    uncommittedFiles = hasUncommittedChanges
+      ? await uncommittedWork(worktreePath).catch(() => undefined)
+      : [];
+    hasUncommittedChanges = !uncommittedFiles || uncommittedFiles.length > 0;
+  }
   // Started now so it overlaps the reads below instead of adding to the poll.
   const origin =
     currentBranch && headSha
@@ -922,6 +950,7 @@ export async function getWorktreeStatus(
     ...(remote?.divergence && { remote_divergence: remote.divergence }),
     has_committed_changes: hasCommittedChanges,
     has_uncommitted_changes: hasUncommittedChanges,
+    ...(uncommittedFiles && { uncommitted_files: uncommittedFiles }),
     current_branch: currentBranch,
     base_branch: resolvedBaseBranch,
     head_sha: headSha,
@@ -1015,28 +1044,33 @@ export async function listImportableWorktrees(projectRoot: string): Promise<Impo
  * out. Resolves to the paths the commit changes, a moved file by both its
  * names.
  */
-export async function commitAll(
+export function commitAll(
   worktreePath: string,
   message: string,
   shownPaths?: readonly string[],
 ): Promise<string[]> {
-  // Git refuses to commit these, but staging would mark them resolved, conflict markers and all.
-  const { marked, untouched } = await openConflicts(worktreePath);
-  if (marked.length + untouched.length > 0) {
-    const names = (files: string[]) => files.slice(0, 5).join(', ');
-    const keep = untouched.length
-      ? `. To keep ${names(untouched)} unchanged, stage ${untouched.length === 1 ? 'it' : 'them'} with "git add"`
-      : '';
-    throw new Error(
-      `Resolve the merge conflicts in ${names([...marked, ...untouched])} first${keep}`,
+  return checkoutOperation(worktreePath, async (signal) => {
+    // Git refuses to commit these, but staging would mark them resolved, conflict markers and all.
+    const { marked, untouched } = await openConflicts(worktreePath);
+    if (marked.length + untouched.length > 0) {
+      const names = (files: string[]) => files.slice(0, 5).join(', ');
+      const keep = untouched.length
+        ? `. To keep ${names(untouched)} unchanged, stage ${untouched.length === 1 ? 'it' : 'them'} with "git add"`
+        : '';
+      throw new Error(
+        `Resolve the merge conflicts in ${names([...marked, ...untouched])} first${keep}`,
+      );
+    }
+    return withoutPreamble(worktreePath, () =>
+      commitWorktree(worktreePath, message, signal, shownPaths),
     );
-  }
-  return withoutPreamble(worktreePath, () => commitWorktree(worktreePath, message, shownPaths));
+  });
 }
 
 async function commitWorktree(
   worktreePath: string,
   message: string,
+  signal: AbortSignal,
   shownPaths?: readonly string[],
 ): Promise<string[]> {
   if (shownPaths) {
@@ -1057,7 +1091,8 @@ async function commitWorktree(
       (p) => !shown.has(p) && !isNestedRepoRoot(worktreePath, p),
     );
     if (unseen.length > 0) throw refuse(unseen);
-    await stageAll(worktreePath, ['.', ...nested.map((p) => `:(exclude,literal)${p}`)]);
+    const others = nested.map((p) => `:(exclude,literal)${p}`);
+    await stageAll(worktreePath, ['.', ...others], { signal });
     const before = new Set(stagedBefore);
     const late = (await stagedAdditions(worktreePath)).filter(
       (p) => !before.has(p) && !shown.has(p),
@@ -1082,32 +1117,21 @@ async function commitWorktree(
       throw refuse(late);
     }
   } else {
-    await stageAll(worktreePath);
+    await stageAll(worktreePath, [], { signal });
   }
   const staged = await stagedPaths(worktreePath);
+  const head = await resolveCommit(worktreePath, 'HEAD');
   try {
     // Attached, a message such as `--sub` is not taken for an option by the rules
     // for folders a Docker agent writes.
-    await exec('git', ['commit', `--message=${message}`], {
-      cwd: worktreePath,
-      // A hook can print a lot without failing.
-      maxBuffer: MAX_BUFFER,
-    });
+    await runGit(['commit', `--message=${message}`], { cwd: worktreePath, signal });
   } catch (err) {
-    throw new Error(failedOutput(err) || errMessage(err));
+    // Stopped in a hook that runs after the commit, which is there then.
+    const committed =
+      err instanceof GitStoppedError && (await resolveCommit(worktreePath, 'HEAD')) !== head;
+    if (!committed) throw new Error(failedOutput(err) || errMessage(err));
   }
   return staged;
-}
-
-/**
- * A repository of its own in the worktree, or one linked into its top level. It
- * has no place in the task's commit, which would hold a bare link to a commit
- * only that folder has. A link further down is a file like any other.
- */
-function isNestedRepoRoot(worktreePath: string, gitPath: string): boolean {
-  const at = path.join(worktreePath, gitPath);
-  if (!fs.existsSync(path.join(at, '.git'))) return false;
-  return !gitPath.includes('/') || !fs.lstatSync(at).isSymbolicLink();
 }
 
 /** Takes back the links to such repositories that an agent's `git add -A` staged. */
@@ -1199,8 +1223,10 @@ const stagedAdditions = (worktreePath: string) => stagedPaths(worktreePath, ['--
 
 /** Discard all uncommitted changes in a worktree (keeps committed work). */
 export async function discardUncommitted(worktreePath: string): Promise<void> {
-  await exec('git', ['checkout', '.'], { cwd: worktreePath });
-  await exec('git', ['clean', '-fd'], { cwd: worktreePath });
+  await withCheckoutLock(worktreePath, async () => {
+    await runGit(['checkout', '.'], { cwd: worktreePath });
+    await exec('git', ['clean', '-fd'], { cwd: worktreePath });
+  });
 }
 
 export async function getBranchLog(worktreePath: string, baseBranch?: string): Promise<string> {

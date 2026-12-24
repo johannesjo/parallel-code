@@ -143,6 +143,8 @@ export interface Project {
   /** Plain prefix ("task") or full pattern with {name}, {date}, {id}; default "task". */
   branchPrefix?: string;
   deleteBranchOnClose?: boolean; // default true if unset
+  /** Branches kept from closed tasks that held code from outside (see `holdsForeignCode`). */
+  foreignBranches?: string[];
   /**
    * Merging a task also closes it; default true if unset. Where deleteBranchOnClose is off,
    * a PR merge closes the task and keeps the branch, but a local merge leaves the task open.
@@ -201,7 +203,9 @@ export interface Project {
   extraFolders?: string[];
   isGitRepo?: boolean; // undefined treated as true for backward compat
   tasksCollapsed?: boolean; // sidebar task group, defaults to expanded
-  /** Listed first in the sidebar's Projects and the command palette. Only `true` is stored. */
+  /** The sidebar shows the project's snoozed and minimized tasks; folded into one row by default. */
+  restingTasksShown?: boolean;
+  /** Listed first in the sidebar, the tiles and the command palette. Only `true` is stored. */
   favorite?: boolean;
   /** Document workspaces (experimental): a project whose surface is one
    *  rendered document rather than task terminals. Undefined means 'code'. */
@@ -343,6 +347,8 @@ export interface Agent {
   /** The session generation that `/remote-control` was sent to; a restart ends Remote Control. */
   remoteControlGeneration?: number;
   spawnDelayMs?: number;
+  /** False while the next launch must replace a process that may still run (see
+   *  markAgentLaunched); otherwise a mount attaches to the agent's live session. */
   attachExisting?: boolean;
 }
 
@@ -448,6 +454,10 @@ export interface Task {
    *  its agent can commit. Kept once it is detached from the coordinator. */
   dockerSubTask?: boolean;
   githubUrl?: string;
+  /** Imported, or made as a sub-task or from the branch of one that holds code
+   *  from outside (see `holdsForeignCode`), so its worktree does too. Kept once
+   *  that one is gone. */
+  foreignCode?: boolean;
   prUrl?: string;
   /** claude.ai session the latest cloud handoff started, read from its terminal.
    *  Persisted: it is the only way back to that session after a restart. */
@@ -657,6 +667,7 @@ export interface PersistedTask {
   dockerImage?: string;
   dockerSubTask?: boolean;
   githubUrl?: string;
+  foreignCode?: boolean;
   prUrl?: string;
   /** Validated on load. */
   cloudSessionId?: unknown;
@@ -833,11 +844,10 @@ export interface PersistedState {
   /** Set once the Links card was added; a user who removes it keeps it removed. */
   linksCardAdded?: boolean;
   reviewGuidance?: string;
-  showSidebarTips?: boolean;
   showSidebarProgress?: boolean;
   showUsageAsUsed?: boolean;
   sidebarNeedsInputFirst?: boolean;
-  projectsCollapsed?: boolean;
+  documentsCollapsed?: boolean;
   desktopNotificationsEnabled?: boolean;
   keepCommitTimes?: boolean;
   inactiveColumnOpacity?: number;
@@ -1053,7 +1063,6 @@ export interface AppStore {
   cardsOfferPending: boolean;
   /** The user's own notes for the task reviewer, added to its instructions. */
   reviewGuidance: string;
-  showSidebarTips: boolean;
   showSidebarProgress: boolean;
   showUsageAsUsed: boolean;
   /** Pin tasks that are waiting on an answer to the top of the sidebar task
@@ -1061,7 +1070,7 @@ export interface AppStore {
   sidebarNeedsInputFirst: boolean;
   /** Session-only project filter for task navigation and panels. */
   taskProjectFilter: string | null;
-  projectsCollapsed: boolean;
+  documentsCollapsed: boolean;
   desktopNotificationsEnabled: boolean;
   /** Merging a task, or updating it from its base, keeps its commits' own times. */
   keepCommitTimes: boolean;

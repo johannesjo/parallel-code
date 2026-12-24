@@ -50,9 +50,9 @@ describe('setupAutosave scheduling', () => {
 
   it('debounces a burst of changes into one save after the quiet period', () => {
     withAutosave(() => {
-      setStore('showSidebarTips', !store.showSidebarTips);
+      setStore('showSidebarProgress', !store.showSidebarProgress);
       vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS - 1);
-      setStore('showSidebarTips', !store.showSidebarTips);
+      setStore('showSidebarProgress', !store.showSidebarProgress);
       vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS - 1);
       expect(mockSaveState).not.toHaveBeenCalled();
       vi.advanceTimersByTime(1);
@@ -66,7 +66,7 @@ describe('setupAutosave scheduling', () => {
       const step = 500;
       const typeFor = (ms: number) => {
         for (let elapsed = 0; elapsed < ms; elapsed += step) {
-          setStore('showSidebarTips', !store.showSidebarTips);
+          setStore('showSidebarProgress', !store.showSidebarProgress);
           vi.advanceTimersByTime(step);
         }
       };

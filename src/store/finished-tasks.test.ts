@@ -3,7 +3,7 @@ import { reconcile } from 'solid-js/store';
 import { bringTaskToFront, sendTaskToBack } from './background-tasks';
 import { setStore, store } from './core';
 import { setFinishRuntime } from './finish-request-state';
-import { finishedTasks } from './finished-tasks';
+import { hasFinished } from './finished-tasks';
 import {
   forgetTaskPrsDetected,
   markTaskPrsDetected,
@@ -54,7 +54,11 @@ function show(...tasks: Task[]): void {
   );
 }
 
-const listed = () => finishedTasks('p1').map((task) => task.id);
+const listed = () =>
+  store.taskOrder.filter((id) => {
+    const task = store.tasks[id];
+    return task && hasFinished(task);
+  });
 
 const git = (committed: boolean, uncommitted = false) =>
   setStore('taskGitStatus', 't', {
@@ -81,29 +85,12 @@ beforeEach(() => {
 afterEach(() => {
   bringTaskToFront('t');
   clearAgentActivity('t-agent');
-  setFinishRuntime('t', {});
   removePrChecks('t');
   forgetTaskPrsDetected();
+  setFinishRuntime('t', {});
   setStore('taskGitStatus', reconcile({}));
   setStore('agents', reconcile({}));
   show();
-});
-
-it('lists the tasks Project chat follows that finished, the newest first', () => {
-  show(
-    followed('older'),
-    followed('newer', { finishedTurn: { at: AT + 1 } }),
-    followed('handed', {
-      createdByTaskId: undefined,
-      handedToTaskId: CHAT,
-      finishedTurn: { at: AT + 2 },
-    }),
-    followed('mine', { createdByTaskId: undefined }),
-    followed('unfinished', { finishedTurn: undefined }),
-    followed('archived', { collapsed: true }),
-  );
-  expect(listed()).toEqual(['handed', 'newer', 'older']);
-  expect(finishedTasks('p2')).toEqual([]);
 });
 
 it.each<[string, Partial<Task>]>([
@@ -132,6 +119,17 @@ it('leaves out a task at work again, and one whose agent failed', () => {
   expect(listed()).toEqual([]);
   clearAgentActivity('t-agent');
   setStore('agents', 't-agent', { status: 'exited', exitCode: 1, signal: null });
+  expect(listed()).toEqual([]);
+});
+
+it('keeps a task while its merge runs, which the user can still stop there', () => {
+  show(followed('t', REQUEST));
+  setStore('agents', 't-agent', { id: 't-agent', taskId: 't', status: 'running' } as never);
+  setFinishRuntime('t', { merging: true });
+  markAgentBusy('t-agent');
+  setStore('tasks', 't', 'promptHistory', [{ text: 'x', sentAt: AT + 1 }]);
+  expect(listed()).toEqual(['t']);
+  setFinishRuntime('t', {});
   expect(listed()).toEqual([]);
 });
 
@@ -184,11 +182,4 @@ it('waits for the subtasks of a task that has some', () => {
   markAgentBusy('sub-agent');
   expect(listed()).toEqual([]);
   clearAgentActivity('sub-agent');
-});
-
-it('keeps a task while its merge runs the project’s teardown, which marks it closing', () => {
-  show(followed('t', { ...REQUEST, closingStatus: 'closing' }));
-  setFinishRuntime('t', { merging: true });
-  expect(listed()).toEqual(['t']);
-  expect(store.tasks.t?.closingStatus).toBe('closing');
 });

@@ -24,13 +24,13 @@ the document.
 ### Using it
 
 1. Enable _Document workspaces_ under Settings → Experimental.
-2. Every document lives in the **Documents** section at the foot of the sidebar's task list,
-   shown whenever document workspaces are on: one row per document you kept, newest open
+2. Every document lives in the **Documents** group at the foot of the sidebar's project tree,
+   shown once there is one: one row per document you kept, newest open
    first, whatever folder it is in, with the document's status glyph, a hover title naming
-   the file's path and the task whose terminal it uses, and Remove (asks first); it scrolls
-   when long. Clicking a row opens the document. **Open…** in the section's heading picks a
-   Markdown or HTML file and opens it as a document. Documents never appear under
-   Projects, and **+** next to Projects adds code projects only.
+   the file's path and the task whose terminal it uses, and Remove (asks first); its heading
+   folds it. Clicking a row opens the document. **+** next to **Projects**, then **Open a
+   document…**, picks a Markdown or HTML file and opens it as a document. Documents never
+   appear among the projects themselves.
    A document opens as a **quick edit**, so nothing is committed beside the file: the
    workspace runs on a private
    copy in its own repository under the app's data folder (`quick-edits/`), and the copy and
@@ -83,7 +83,7 @@ the document.
    document opened there recently (the open one, up to five recent ones and the project's
    starting document). They open from their folder, with its commits as History and its
    comments as they were, and a link opens the linked file in the same folder. Opening one
-   of those listed files from **Open…** or a task opens its row; any other file in the folder
+   of those listed files from **Open a document…** or a task opens its row; any other file in the folder
    opens as a quick edit, since the folder may be a code repository with task worktrees
    inside. Remove takes a row off the list; on the last row it removes the folder from the
    app and leaves the folder and its `.git` untouched. Opening one of its files after that
@@ -498,7 +498,9 @@ workspace-write` (the sandbox blocks writes outside the worktree, and approval r
 ### How well does parallel work function without conflicts?
 
 Proposal runs isolate their edits in separate worktrees. Dispatch, candidate completion,
-manual block saves and acceptance serialize app-managed Git changes per project. The warm
+manual block saves, comments and acceptance change the project's checkout one at a time, and
+wait for a coding task that is merging into it. Dispatch and acceptance also wait for one that
+is merging or rebasing elsewhere in the repository. The warm
 main proposal session accepts one run at a time; alternates can run concurrently.
 
 The integration test starts three revisions from the same base. Two change different
@@ -509,7 +511,7 @@ survive a conflicting acceptance. This verifies the Git mechanics with local fak
 it does not measure the quality or semantic compatibility of real agents' prose.
 
 Interactive terminals are different: all agents in the document workspace edit the same
-checkout, and their filesystem writes do not acquire the app's project lock. Two agents
+checkout, and their filesystem writes do not acquire the app's repository lock. Two agents
 editing the same passage can overwrite each other, including while acceptance is underway.
 Use isolated proposals for concurrent revisions of the same document, or give interactive
 agents separate files and wait for their edits to finish before accepting proposals. A clean

@@ -159,9 +159,16 @@ function QuietPart(props: { note: string; children: JSX.Element }) {
 const itemUpdates = (item: ProjectChatOutboxItem) =>
   item.kind === 'reports' ? item.reports.length : 1;
 
-function quietLine(reports: number, outbox: readonly ProjectChatOutboxItem[]): string {
+/** `waits`: what the user has to do first, if anything. */
+function quietLine(
+  reports: number,
+  outbox: readonly ProjectChatOutboxItem[],
+  waits: string,
+): string {
   const count = outbox.reduce((sum, item) => sum + itemUpdates(item), reports);
   const kind = outbox.every((item) => item.kind === 'reports') ? 'task update' : 'update';
+  if (waits)
+    return count === 1 ? `1 ${kind} waits until ${waits}` : `${count} ${kind}s wait until ${waits}`;
   return count === 1
     ? `1 ${kind} goes to Project chat by itself`
     : `${count} ${kind}s go to Project chat by themselves`;
@@ -174,18 +181,23 @@ export function ProjectChatUpdates(props: {
   /** The chat's message box lists the user's own messages, and why they are stuck. */
   chatListsOwn: boolean;
 }) {
-  /** Why what waits stays there until something happens that is not Project chat's turn ending. */
-  const stuck = () => {
+  /** What the user does first, which they see and decide right here: no fault. */
+  const waitsForUser = () => {
+    if (ownMessagesHeld(props.projectId)) return 'you send or remove your paused messages';
+    if (outboxWaitsForDecision(props.projectId)) return 'you answer Project chat’s question';
+    return '';
+  };
+  /** Why what waits cannot reach Project chat although nobody keeps it back. */
+  const fault = () => {
     if (outboxWaitsForStart(props.projectId)) return 'Waiting until Project chat runs again';
-    if (ownMessagesHeld(props.projectId))
-      return 'Waiting until you send or remove your paused messages';
-    if (outboxWaitsForDecision(props.projectId))
-      return 'Waiting until you answer Project chat’s question';
     const failure = !props.chatListsOwn && projectChatQueue(props.projectId).failure;
     return failure ? `Not sent, trying again: ${failure}` : '';
   };
   const waitsFor = () =>
-    stuck() || 'Waiting until Project chat is idle and its prompt box is empty';
+    fault() ||
+    (waitsForUser()
+      ? `Waiting until ${waitsForUser()}`
+      : 'Waiting until Project chat is idle and its prompt box is empty');
   const sent = () =>
     autoSends(props.projectId)
       ? 'sent within 10 minutes, or sooner with a report that needs a decision'
@@ -196,7 +208,7 @@ export function ProjectChatUpdates(props: {
   );
   // What the user wrote themselves is theirs to see until it is sent.
   const quietOutbox = createMemo(() =>
-    stuck() || props.outbox.some(isOwnMessage) ? [] : props.outbox,
+    fault() || props.outbox.some(isOwnMessage) ? [] : props.outbox,
   );
   const outboxList = () => (
     <ul class="project-chat-tray-list">
@@ -210,7 +222,13 @@ export function ProjectChatUpdates(props: {
       <Show when={quietReports().length > 0 || quietOutbox().length > 0}>
         <details class="project-chat-quiet" aria-label="Updates for Project chat">
           <summary>
-            <span>{quietLine(quietReports().length, quietOutbox())}</span>
+            <span>
+              {quietLine(
+                quietReports().length,
+                quietOutbox(),
+                quietOutbox().length ? waitsForUser() : '',
+              )}
+            </span>
             <span class="project-chat-quiet-view">View</span>
           </summary>
           <Show when={quietReports().length > 0}>

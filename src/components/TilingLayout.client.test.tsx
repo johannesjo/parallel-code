@@ -169,7 +169,9 @@ it('names what goes with a task whose panel crashed before closing it', async ()
   expect(closeTask).not.toHaveBeenCalled();
   confirm.mockReturnValue(true);
   close?.click();
-  await vi.waitFor(() => expect(closeTask).toHaveBeenCalledWith('crashing'));
+  await vi.waitFor(() =>
+    expect(closeTask).toHaveBeenCalledWith('crashing', { mergedHead: undefined }),
+  );
 });
 
 it('keeps the active tile visible when a background task returns ahead of it', async () => {
@@ -1209,6 +1211,7 @@ it('shows the task beside Project chat even when the project filter leaves it ou
   for (const [id, projectId] of [
     ['foreign', 'two'],
     ['unrelated', 'two'],
+    ['kanban-agent-one', 'one'],
   ]) {
     setStore('tasks', id, {
       id,

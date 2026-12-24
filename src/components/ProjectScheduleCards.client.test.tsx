@@ -3,11 +3,11 @@ import { render } from 'solid-js/web';
 import { produce } from 'solid-js/store';
 import { setStore, store } from '../store/core';
 import { libraryView, openLibrary } from '../store/library-page';
-import { resetProjectChatSendState } from '../store/project-chat-send';
 import { proposeSchedule } from '../store/schedule-proposals';
 import { projectSchedules } from '../store/schedules';
 import type { Project, Task } from '../store/types';
-import { ProjectChatTray } from './ProjectChatTray';
+import { createProjectMemory } from './MemoryPanel';
+import { ProjectThreadList } from './ProjectThreadList';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn().mockResolvedValue(undefined), Channel: vi.fn() }));
 
@@ -32,7 +32,13 @@ beforeEach(() => {
         { id: 'proj', name: 'Acme', path: '/repo', color: '', isGitRepo: true } as Project,
       ];
       s.tasks = {
-        [CHAT]: { id: CHAT, name: 'Acme', projectId: 'proj', agentIds: ['chat-agent'] },
+        [CHAT]: {
+          id: CHAT,
+          name: 'Acme',
+          projectId: 'proj',
+          agentIds: ['chat-agent'],
+          shellAgentIds: [],
+        },
       } as unknown as Record<string, Task>;
       s.agents = { 'chat-agent': { id: 'chat-agent', def: { id: 'claude-code' } } } as never;
       s.availableAgents = [{ id: 'claude-code', name: 'Claude Code' }] as never;
@@ -45,13 +51,15 @@ beforeEach(() => {
   });
   host = document.createElement('div');
   document.body.appendChild(host);
-  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  dispose = render(() => {
+    const memory = createProjectMemory(() => store.projects[0]);
+    return <ProjectThreadList projectId="proj" memory={memory} watching />;
+  }, host);
 });
 
 afterEach(() => {
   dispose();
   host.remove();
-  resetProjectChatSendState();
   openLibrary(null);
   setStore('projects', []);
 });

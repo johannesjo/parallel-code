@@ -128,6 +128,7 @@ import type {
 import type { AgentDef } from '../ipc/types';
 import { inferDockerSource } from '../lib/docker';
 import { dockerSubTaskFields } from './docker-task';
+import { holdsForeignCode } from './task-prs';
 import { DEFAULT_TERMINAL_FONT } from '../lib/fonts';
 import { DEFAULT_INACTIVE_COLUMN_OPACITY, defaultPresetForTone, isLookPreset } from '../lib/look';
 import { validateCustomTheme, parseThemeCss, themeToCss } from '../lib/custom-theme';
@@ -533,6 +534,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     dockerImage: task.dockerImage,
     dockerSubTask: task.dockerSubTask,
     githubUrl: task.githubUrl,
+    foreignCode: task.foreignCode,
     prUrl: task.prUrl,
     cloudSessionId: task.cloudSessionId,
     superProductivity: task.superProductivity,
@@ -676,11 +678,10 @@ export async function saveState(): Promise<void> {
     // Restore adds the Links card when this is missing, so every save after it says it was.
     linksCardAdded: true,
     reviewGuidance: store.reviewGuidance.trim() || undefined,
-    showSidebarTips: store.showSidebarTips,
     showSidebarProgress: store.showSidebarProgress,
     showUsageAsUsed: store.showUsageAsUsed || undefined,
     sidebarNeedsInputFirst: store.sidebarNeedsInputFirst,
-    projectsCollapsed: store.projectsCollapsed,
+    documentsCollapsed: store.documentsCollapsed,
     desktopNotificationsEnabled: store.desktopNotificationsEnabled,
     keepCommitTimes: store.keepCommitTimes,
     inactiveColumnOpacity: store.inactiveColumnOpacity,
@@ -933,11 +934,10 @@ interface LegacyPersistedState {
   cardsOfferPending?: unknown;
   linksCardAdded?: unknown;
   reviewGuidance?: unknown;
-  showSidebarTips?: unknown;
   showSidebarProgress?: unknown;
   showUsageAsUsed?: unknown;
   sidebarNeedsInputFirst?: unknown;
-  projectsCollapsed?: unknown;
+  documentsCollapsed?: unknown;
   desktopNotificationsEnabled?: unknown;
   keepCommitTimes?: unknown;
   inactiveColumnOpacity?: unknown;
@@ -1063,6 +1063,7 @@ export async function loadState(): Promise<void> {
       p.coverageReportPath = undefined;
     }
     p.tasksCollapsed = typeof p.tasksCollapsed === 'boolean' ? p.tasksCollapsed : undefined;
+    p.restingTasksShown = p.restingTasksShown === true ? true : undefined;
     p.favorite = p.favorite === true ? true : undefined;
     p.quickEditSource = typeof p.quickEditSource === 'string' ? p.quickEditSource : undefined;
     p.quickEditTransient = p.quickEditTransient === true ? true : undefined;
@@ -1104,6 +1105,7 @@ export async function loadState(): Promise<void> {
     p.worktreeResumeScript = sanitizeWorktreeScript(p.worktreeResumeScript);
     p.worktreeIncludes = sanitizeWorktreeIncludes(p.worktreeIncludes);
     p.extraFolders = sanitizeExtraFolders(p.extraFolders);
+    if (!Array.isArray(p.foreignBranches)) p.foreignBranches = undefined;
     p.runCommands = sanitizeRunCommands(p.runCommands);
     // Background evidence builds and the evidence review model are gone; drop
     // their old settings. Check suggestions use the review model instead.
@@ -1190,6 +1192,7 @@ export async function loadState(): Promise<void> {
     if (coordinator) {
       // Saved before sub-tasks carried their coordinator's container settings.
       if (task.dockerMode !== true) Object.assign(task, dockerSubTaskFields(coordinator));
+      if (holdsForeignCode(coordinator)) task.foreignCode = true;
       continue;
     }
     detachedRestores.push(task.name);
@@ -1348,14 +1351,13 @@ export async function loadState(): Promise<void> {
       // Its predecessor confidencePrompt was an instruction to the task's agent, so it is not carried over.
       s.reviewGuidance =
         typeof raw.reviewGuidance === 'string' ? raw.reviewGuidance.slice(0, 4_000) : '';
-      s.showSidebarTips = typeof raw.showSidebarTips === 'boolean' ? raw.showSidebarTips : true;
       s.showSidebarProgress =
         typeof raw.showSidebarProgress === 'boolean' ? raw.showSidebarProgress : true;
       s.showUsageAsUsed = raw.showUsageAsUsed === true;
       s.sidebarNeedsInputFirst =
         typeof raw.sidebarNeedsInputFirst === 'boolean' ? raw.sidebarNeedsInputFirst : true;
-      s.projectsCollapsed =
-        typeof raw.projectsCollapsed === 'boolean' ? raw.projectsCollapsed : false;
+      s.documentsCollapsed =
+        typeof raw.documentsCollapsed === 'boolean' ? raw.documentsCollapsed : false;
       s.desktopNotificationsEnabled =
         typeof raw.desktopNotificationsEnabled === 'boolean'
           ? raw.desktopNotificationsEnabled
@@ -1626,6 +1628,7 @@ export async function loadState(): Promise<void> {
           dockerImage: typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined,
           dockerSubTask: pt.dockerMode === true && pt.dockerSubTask === true ? true : undefined,
           githubUrl: pt.githubUrl,
+          foreignCode: pt.foreignCode === true ? true : undefined,
           prUrl: pt.prUrl,
           cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),
@@ -1805,6 +1808,7 @@ export async function loadState(): Promise<void> {
           dockerImage: typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined,
           dockerSubTask: pt.dockerMode === true && pt.dockerSubTask === true ? true : undefined,
           githubUrl: pt.githubUrl,
+          foreignCode: pt.foreignCode === true ? true : undefined,
           prUrl: pt.prUrl,
           cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),

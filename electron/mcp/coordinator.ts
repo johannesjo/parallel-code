@@ -9,6 +9,7 @@ import { CoordinatorLanding } from './coordinator/landing.js';
 import { ChildArchiver } from './coordinator/archive.js';
 import { CoordinatorPrompts } from './coordinator/prompts.js';
 import { DEFAULT_WAIT_TIMEOUT_MS, SignalWaits } from './coordinator/signal-waits.js';
+import type { LandedMerge } from '../ipc/git-merge.js';
 import type { Notify } from '../ipc/notify.js';
 import { clampCoordinatorConcurrentTasks } from '../shared/coordinator-limits.js';
 import { info as logInfo } from '../log.js';
@@ -19,6 +20,7 @@ import type {
   ApiTaskDetail,
   ApiDiffResult,
   ApiLandSelfResult,
+  ApiMergeResult,
   ArchiveResult,
   LandSelfInput,
   SpawnDefaults,
@@ -138,8 +140,8 @@ export class Coordinator implements CoordinatorInternals {
     coordinators: this.coordinators,
     notifications: this.notifications,
     assertOrchestrationEnabled: (epoch) => assertOrchestrationEnabled(this, epoch),
-    cleanupLandedTaskResources: (task, merged) => cleanupLandedTaskResources(this, task, merged),
-    cleanupTask: (taskId, merged) => cleanupTask(this, taskId, merged),
+    cleanupLandedTaskResources: (task, merge) => cleanupLandedTaskResources(this, task, merge),
+    cleanupTask: (taskId, merge) => cleanupTask(this, taskId, merge),
     notifyRenderer: (channel, data) => notifyRenderer(this, channel, data),
   });
   private archiver = new ChildArchiver({
@@ -184,6 +186,7 @@ export class Coordinator implements CoordinatorInternals {
     notifications: this.notifications,
     isClosingOrIntegrating: (taskId) => isClosingOrIntegrating(this, taskId),
     withdrawCloseSuggestion: (task) => withdrawCloseSuggestion(this, task),
+    hasQueuedWork: (task) => this.prompts.hasQueuedWork(task),
     stalledChildren: (coordinatorTaskId) => this.prompts.stalledChildren(coordinatorTaskId),
     notifyRenderer: (channel, data) => notifyRenderer(this, channel, data),
   });
@@ -387,7 +390,7 @@ export class Coordinator implements CoordinatorInternals {
   async mergeTask(
     taskId: string,
     opts?: { squash?: boolean; message?: string; cleanup?: boolean; skipVerification?: boolean },
-  ): Promise<{ mainBranch: string; linesAdded: number; linesRemoved: number }> {
+  ): Promise<ApiMergeResult> {
     assertOrchestrationEnabled(this);
     const epoch = this.orchestrationEpoch;
     return this.withTaskIntegration(taskId, () =>
@@ -396,17 +399,14 @@ export class Coordinator implements CoordinatorInternals {
   }
 
   /** The user merged this child through the desktop Finish dialog; that merge is the review. */
-  recordUserMerge(taskId: string): void {
-    this.landing.recordUserMerge(taskId);
+  recordUserMerge(taskId: string, landed: LandedMerge): Promise<void> {
+    return this.landing.recordUserMerge(taskId, landed);
   }
 
   async reviewAndMergeTask(
     taskId: string,
     opts?: { squash?: boolean; message?: string },
-  ): Promise<{
-    diff: ApiDiffResult;
-    merge: { mainBranch: string; linesAdded: number; linesRemoved: number };
-  }> {
+  ): Promise<{ diff: ApiDiffResult; merge: ApiMergeResult }> {
     const diff = await getTaskDiff(this, taskId);
     const merge = await this.mergeTask(taskId, { ...opts, cleanup: true });
     return { diff, merge };

@@ -58,17 +58,18 @@ export function ReviewCommentsButton() {
   );
 }
 
-/** Explicitly rerun the configured quality-finding provider for the current diff. */
+/** Runs the configured quality-finding provider for the current diff, for the first time or again. */
 export function ReviewFindingsRefreshButton() {
   const review = useReview();
+  const request = () => review.findingsRequest();
   return (
     <button
       class="btn-with-icon"
       type="button"
       onClick={review.refreshFindings}
       disabled={review.findingsLoading()}
-      title="Rerun quality findings for this diff"
-      aria-label="Refresh quality findings"
+      title={request()?.title ?? 'Rerun quality findings for this diff'}
+      aria-label={request()?.label ?? 'Refresh quality findings'}
       style={{
         background: 'transparent',
         color: theme.fgMuted,
@@ -81,7 +82,7 @@ export function ReviewFindingsRefreshButton() {
       }}
     >
       <SyncIcon size={12} />
-      Refresh findings
+      {request()?.label ?? 'Refresh findings'}
     </button>
   );
 }

@@ -25,9 +25,15 @@ vi.mock('./codex-models.js', () => ({
 }));
 /** Whether the Codex under test has flags for its settings, as 0.180.0 does. */
 const codexHasFlags = vi.hoisted(() => vi.fn(async (_command: string, _cwd: string) => true));
+/** Stands for the flags that keep the user's MCP servers out; codex-cli-flags.test.ts has the real ones. */
+const NO_MCP_SERVERS = vi.hoisted(() => ['-c', 'mcp_servers={…all off…}']);
+const codexNoMcpServers = vi.hoisted(() =>
+  vi.fn(async (_command: string, _cwd: string, _env: NodeJS.ProcessEnv) => NO_MCP_SERVERS),
+);
 vi.mock('./codex-cli-flags.js', async (original) => ({
   ...(await original<typeof import('./codex-cli-flags.js')>()),
   codexExecHasFlags: codexHasFlags,
+  codexWithoutMcpServers: codexNoMcpServers,
 }));
 vi.mock('./ask-code-minimax.js', () => ({
   askAboutCodeMinimax: vi.fn(),
@@ -78,7 +84,7 @@ const PURPOSES = [
 
 const STRUCTURED = PURPOSES.filter((entry) => entry.purpose !== undefined);
 
-/** Codex is asked for its flags before it starts; this lets the answer through. */
+/** Codex is asked for its flags and MCP servers before it starts; this lets the answers through. */
 const codexAnswered = () => new Promise((resolve) => setImmediate(resolve));
 
 function mockProc() {
@@ -414,9 +420,10 @@ describe('helper runs in a folder a Docker agent writes', () => {
   it("runs a Codex helper that answers from its prompt in the app's folder", async () => {
     const { options } = await run('codex', '/docker/wt', 'pr-description');
     expect(options.cwd).toBe('/app-data/helper-cwd');
-    // Codex is asked for its flags there as well.
-    expect(codexHasFlags).toHaveBeenCalledWith('codex', '/app-data/helper-cwd');
     expect(options.env.GIT_CEILING_DIRECTORIES).toBe('/app-data');
+    // Codex is asked for its flags and MCP servers there as well.
+    expect(codexHasFlags).toHaveBeenCalledWith('codex', '/app-data/helper-cwd');
+    expect(codexNoMcpServers).toHaveBeenCalledWith('codex', '/app-data/helper-cwd', options.env);
   });
 
   it('refuses a Codex run that reads the worktree, as its sandbox lets it read any file', () => {
@@ -559,6 +566,8 @@ describe('askCodeEnv', () => {
     cancelAskAboutCode('codex-project-env');
     const options = vi.mocked(spawn).mock.calls[0][2] as { env: Record<string, string> };
     expect(options.env.CODEX_HOME).toBe('/work-codex');
+    // The MCP servers to keep off are the ones of that home.
+    expect(codexNoMcpServers).toHaveBeenCalledWith('codex', '/tmp', options.env);
   });
 });
 
@@ -593,7 +602,7 @@ describe('Codex code Q&A', () => {
     return { ...run, args: vi.mocked(spawn).mock.calls[0][1] as string[] };
   }
 
-  it('runs a read-only codex exec without web search and sends the system prompt with the prompt on stdin', async () => {
+  it('runs a read-only codex exec without web search or MCP servers and sends the system prompt with the prompt on stdin', async () => {
     const { proc, args } = await start('gpt-5.6-luna', 'high');
 
     expect(vi.mocked(spawn).mock.calls[0][0]).toBe('codex');
@@ -608,6 +617,7 @@ describe('Codex code Q&A', () => {
       // The answer comes from the supplied context.
       '--web-search',
       'disabled',
+      ...NO_MCP_SERVERS,
       '-m',
       'gpt-5.6-luna',
       '--effort',
@@ -626,13 +636,12 @@ describe('Codex code Q&A', () => {
     codexHasFlags.mockResolvedValueOnce(false);
     const { args } = await start('gpt-5.6-luna', 'high');
     expect(args.slice(args.indexOf('--skip-git-repo-check') + 1)).toEqual([
-      '-c',
-      'mcp_servers={}',
       // Older versions know the first key for web search, newer ones the second.
       '-c',
       'tools.web_search=false',
       '-c',
       'web_search="disabled"',
+      ...NO_MCP_SERVERS,
       '-m',
       'gpt-5.6-luna',
       '-c',
@@ -694,6 +703,17 @@ describe('Codex code Q&A', () => {
     // A slot still held would answer this with another `done`.
     cancelAskAboutCode('codex-gpt-5.5');
     expect(sent()).toHaveLength(2);
+  });
+
+  it('starts nothing when Codex does not say which MCP servers to keep off', async () => {
+    codexNoMcpServers.mockRejectedValueOnce(new Error('Codex was not started, because …'));
+    const { sent } = ask('gpt-5.5');
+    await codexAnswered();
+    expect(spawn).not.toHaveBeenCalled();
+    expect(sent()).toEqual([
+      { type: 'error', text: 'Codex was not started, because …' },
+      { type: 'done', exitCode: 1 },
+    ]);
   });
 
   it("names the CLI's own model when none is chosen, so the app can show which runs", async () => {
@@ -821,16 +841,22 @@ describe('consult runs', () => {
     return { proc, send, args, written };
   }
 
-  it("runs Codex read-only with the CLI's own model and keeps the session out of resume", async () => {
+  it("runs Codex read-only with the CLI's own model, no MCP servers and no session to resume", async () => {
     const { args, written } = await consult('codex');
-    expect(args).toContain('--ephemeral');
-    expect(args).toContain('read-only');
-    expect(args[args.indexOf('--web-search') + 1]).toBe('disabled');
-    expect(args).not.toContain('-m');
-    expect(args).not.toContain('--effort');
-    // The one setting `codex exec` has no flag for.
-    expect(args.filter((_, i) => args[i - 1] === '-c')).toEqual(['approval_policy="never"']);
-    expect(args).not.toContain('Is this plan sound?');
+    expect(args).toEqual([
+      'exec',
+      '--json',
+      '-c',
+      'approval_policy="never"',
+      '--ephemeral',
+      '--sandbox',
+      'read-only',
+      '--skip-git-repo-check',
+      '--web-search',
+      'disabled',
+      ...NO_MCP_SERVERS,
+      '-',
+    ]);
     expect(written.endsWith('\n\nIs this plan sound?')).toBe(true);
     expect(written).toContain('Another coding agent working in this repository is consulting you.');
   });

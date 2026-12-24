@@ -138,11 +138,11 @@ export function MergeBlockers(
         </div>
       </Show>
       <Show when={props.state.uncommitted()}>
-        {(files) => (
+        {(uncommitted) => (
           <UncommittedNotice
             task={props.task}
             state={props.state}
-            files={files()}
+            uncommitted={uncommitted()}
             mode={props.mode}
             onDone={props.onDone}
           />

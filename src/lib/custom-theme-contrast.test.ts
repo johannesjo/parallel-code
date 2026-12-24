@@ -68,6 +68,7 @@ function parseThemesFromCss(css: string): Record<string, Partial<Record<CssVar, 
 const cssPath = resolve(__dirname, '../styles.css');
 const css = readFileSync(cssPath, 'utf8');
 const boardCss = readFileSync(resolve(__dirname, '../components/task-board.css'), 'utf8');
+const sidebarCss = readFileSync(resolve(__dirname, '../components/sidebar.css'), 'utf8');
 const themes = parseThemesFromCss(css);
 
 describe('built-in theme contrast audit', () => {
@@ -138,9 +139,9 @@ describe('small text on the surfaces it sits on', () => {
     '--success',
     '--review',
   ];
-  const trayTint = shareIn(css, '.sidebar-attention-tray', 'background', '--warning');
-  const trayRow = '.sidebar-attention-row > :not(.task-item-head)';
-  const trayText = shareIn(css, trayRow, '--fg-subtle', '--fg');
+  const trayTint = shareIn(sidebarCss, '.sidebar-attention-tray', 'background', '--warning');
+  const trayRow = '.sidebar-attention-reason,\n.sidebar-attention-more';
+  const trayText = shareIn(sidebarCss, trayRow, 'color', '--fg');
   const CARDS = [
     { card: '.task-board-card', tint: '--fg' },
     { card: '.task-board-card:hover', tint: '--fg' },

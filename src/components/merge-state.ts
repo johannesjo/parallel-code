@@ -1,13 +1,24 @@
-import { batch, createEffect, createMemo, createResource, createSignal, untrack } from 'solid-js';
+import {
+  batch,
+  createEffect,
+  createMemo,
+  createResource,
+  createSignal,
+  on,
+  onCleanup,
+  untrack,
+} from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
 import { UNSEEN_FILES_ERROR } from '../../electron/shared/commit-errors';
+import { MERGE_CANCELLED, UPDATE_CANCELLED } from '../../electron/shared/git-cancelled';
 import { isAdoptableBranch } from '../lib/branch-divergence';
 import type { CoverageComparison } from '../lib/coverage-comparison';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { canSetAside } from '../lib/merge-target';
 import {
-  describeUncommitted,
+  allUncommitted,
+  pathsOf,
   readNestedWork,
   readUncommittedFiles,
 } from '../lib/uncommitted-files';
@@ -26,8 +37,15 @@ import {
 } from '../store/store';
 import type { Task } from '../store/types';
 import { advanceKanbanCard } from '../store/kanban';
-import { showNotification } from '../store/notification';
-import type { ChangedFile, CommitInfo, MergeStatus, WorktreeStatus } from '../ipc/types';
+import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { cancelTaskGit, runTaskGit, taskGitCancelling, taskGitWork } from '../store/task-git';
+import type {
+  ChangedFile,
+  CommitInfo,
+  MergeStatus,
+  UncommittedFile,
+  WorktreeStatus,
+} from '../ipc/types';
 import { buildMergeReadiness } from './merge-readiness';
 import { buildSquashMessage, formatSquashMessage } from './squash-message';
 
@@ -38,6 +56,14 @@ interface MergeStateProps {
 }
 
 export type BaseSync = 'rebase' | 'merge';
+
+/** What is not committed in the task's worktree. */
+export interface Uncommitted {
+  /** Every such file, which goes when the worktree does. */
+  files: UncommittedFile[];
+  /** Those that a commit takes. */
+  committable: ChangedFile[];
+}
 
 /** Asked for while the user edits the title, so it stays quiet rather than moving the buttons. */
 export const EMPTY_TITLE_NOTE = 'Add a commit title.';
@@ -51,17 +77,24 @@ const gitMessage = (err: unknown) =>
 /** Git facts and form state behind the merge option of the finish dialog. */
 export function createMergeState(props: MergeStateProps) {
   const [mergeError, setMergeError] = createSignal('');
-  const [merging, setMerging] = createSignal(false);
+  // Longer than git works on it: the task goes after its merge.
+  const [ownMerge, setOwnMerge] = createSignal(false);
+  /** What git does for the task, whoever asked for it: this dialog, its finish card or the phone. */
+  const gitWork = () => taskGitWork(props.task.id);
+  const merging = () => ownMerge() || gitWork().includes('merge');
   const [squash, setSquash] = createSignal(false);
   const [cleanupAfterMerge, setCleanupAfterMerge] = createSignal(false);
   const [squashTitle, setSquashTitle] = createSignal('');
   const [squashBody, setSquashBody] = createSignal('');
   // Rebase and merge-base share one slot: both rewrite the same worktree.
-  const [syncing, setSyncing] = createSignal<BaseSync | null>(null);
+  const syncing = (): BaseSync | null =>
+    gitWork().includes('rebase') ? 'rebase' : gitWork().includes('merge-base') ? 'merge' : null;
   const [syncError, setSyncError] = createSignal('');
   const [syncDone, setSyncDone] = createSignal<BaseSync | null>(null);
   // Which sync stopped on conflicts, for the banner to offer another route.
   const [syncConflict, setSyncConflict] = createSignal<BaseSync | null>(null);
+  // How the merge or sync ended that the user cancelled. As they asked for it, no error.
+  const [cancelled, setCancelled] = createSignal<string>();
   /** The commit message while its field is open. Kept here, as the notice it is in is rebuilt
    *  whenever the facts are read against another base. */
   const [commitMessage, setCommitMessage] = createSignal<string | null>(null);
@@ -153,10 +186,7 @@ export function createMergeState(props: MergeStateProps) {
     const request = ++targetRequest;
     setWantMain(on);
     // Outcomes shown so far were against the previous target.
-    setMergeError('');
-    setSyncError('');
-    setSyncDone(null);
-    setSyncConflict(null);
+    clearOutcomes();
     if (!on) {
       if (mainTarget() === undefined) return;
       clearGitFacts();
@@ -213,14 +243,17 @@ export function createMergeState(props: MergeStateProps) {
    * The task's uncommitted files, once both reads are in; empty when they could not be listed.
    * Kept while a commit runs, so the warning gives way to the outcome in one step.
    */
-  const uncommitted = createMemo<ChangedFile[] | undefined>((shown) => {
+  const uncommitted = createMemo<Uncommitted | undefined>((shown) => {
     if (committing()) return shown;
-    return worktreeStatus()?.has_uncommitted_changes ? uncommittedFiles() : undefined;
+    const status = worktreeStatus();
+    const committable = uncommittedFiles();
+    if (!status?.has_uncommitted_changes || !committable) return undefined;
+    return { files: allUncommitted(committable, status), committable };
   });
   /** Whether merging here also removes the worktree, with anything not committed in it. */
   const removesWorktree = () => !requiresSeparateClose() && cleanupAfterMerge();
   /** Git is rewriting the worktree, so nothing else may. */
-  const worktreeBusy = () => syncing() !== null || committing();
+  const worktreeBusy = () => merging() || syncing() !== null || committing();
   const baseBranchName = () => targetBranch() ?? mergeStatus()?.base_branch ?? 'main';
   const selectedAgentId = () => {
     const selected = props.task.selectedAgentId;
@@ -301,6 +334,29 @@ export function createMergeState(props: MergeStateProps) {
   // the footer.
   const canMerge = () => !merging() && !worktreeBusy() && !mergeBlocker();
 
+  function clearOutcomes(): void {
+    setMergeError('');
+    setSyncError('');
+    setSyncDone(null);
+    setSyncConflict(null);
+    setCancelled(undefined);
+  }
+
+  // What git works on is read in between two states, such as a rebase's detached HEAD.
+  let readMidway = false;
+  let ownRequests = 0;
+  createEffect(
+    on(
+      () => gitWork().length > 0,
+      (working, worked) => {
+        if (working || !worked || !props.open) return;
+        // A request of this dialog refetches where it changed something.
+        if (readMidway || ownRequests === 0) void refetchAll();
+        readMidway = false;
+      },
+    ),
+  );
+
   createEffect(() => {
     if (props.open) {
       targetRequest++;
@@ -310,15 +366,13 @@ export function createMergeState(props: MergeStateProps) {
       setSquash(false);
       setSquashTitle('');
       setSquashBody('');
-      setMergeError('');
-      setSyncError('');
-      setSyncDone(null);
-      setSyncConflict(null);
+      clearOutcomes();
       setCommitMessage(null);
       setCommitError('');
       setCommitted(0);
       // A merge, an update or a commit that still runs from before keeps its hold and ends it.
       setCoverageComparison(null);
+      readMidway = untrack(() => gitWork().length > 0);
       // Drop the previous open's cached data so accessors return undefined
       // during refetch — otherwise unguarded reads (uncommitted-changes
       // warning, branch-mismatch banner) flash the stale snapshot until the
@@ -329,6 +383,18 @@ export function createMergeState(props: MergeStateProps) {
       void refetchAll();
     }
   });
+
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+  });
+  /** Closed meanwhile, the dialog cannot say how something ended. */
+  const left = () => disposed || !props.open;
+  /** Reports a failure in the dialog, or as a message once the user has left it. */
+  function report(show: (message: string) => void, what: string, message: string): void {
+    if (left()) showNotification(`${what}: ${message}`, { tone: 'error' });
+    else show(message);
+  }
 
   /** The branch moved without a turn ending; cards and checks about it would keep the old state. */
   function followBranch(why: string): void {
@@ -345,33 +411,39 @@ export function createMergeState(props: MergeStateProps) {
   /** Brings the base into the branch by rebase or by a merge commit. */
   async function syncWithBase(kind: BaseSync): Promise<void> {
     if (worktreeBusy()) return;
-    setSyncing(kind);
-    setSyncError('');
-    setSyncDone(null);
-    setSyncConflict(null);
+    clearOutcomes();
+    ownRequests++;
+    const { id, name, worktreePath } = props.task;
+    const work = kind === 'merge' ? 'merge-base' : 'rebase';
+    const channel = kind === 'merge' ? IPC.MergeBaseIntoTask : IPC.RebaseTask;
+    const request = { worktreePath, baseBranch: targetBranch() };
     try {
-      await invoke(kind === 'merge' ? IPC.MergeBaseIntoTask : IPC.RebaseTask, {
-        worktreePath: props.task.worktreePath,
-        baseBranch: targetBranch(),
-      });
+      const note = await runTaskGit({ id, worktreePath }, work, () =>
+        invoke<string | undefined>(channel, request),
+      );
+      if (note) showNotification(`${name}: ${note}`, { durationMs: NOTIFICATION_ERROR_MS });
       setSyncDone(kind);
       setCommitted(0);
       void refetchAll();
       followBranch('base sync');
     } catch (err) {
       const message = gitMessage(err);
-      setSyncError(message);
-      // Worded by `syncWithBase` in electron/ipc/git.ts; other failures are not conflicts.
+      if (message === UPDATE_CANCELLED) {
+        setCancelled(message);
+        return;
+      }
+      report(setSyncError, `${name} was not updated`, message);
+      // Worded by `syncWithBase` in electron/ipc/git-merge.ts; other failures are not conflicts.
       if (message.includes('stopped on conflicts')) setSyncConflict(kind);
     } finally {
-      setSyncing(null);
+      ownRequests--;
     }
   }
 
   /** Commits the files the dialog names. A failure, such as a hook's refusal, lands in `commitError`. */
   async function commitUncommitted(message: string): Promise<void> {
-    const files = uncommitted() ?? [];
-    if (worktreeBusy() || merging() || !files.length) return;
+    const { files = [], committable = [] } = uncommitted() ?? {};
+    if (worktreeBusy() || merging() || !committable.length) return;
     // The last outcome stays up until this one is in, so nothing moves in between.
     setCommitting(true);
     let failure = '';
@@ -384,15 +456,14 @@ export function createMergeState(props: MergeStateProps) {
         shownPaths: files.map((file) => file.path),
       });
       // A moved file is in the commit by both its names.
-      const movedFrom = new Set(files.map((file) => file.previous_path));
+      const movedFrom = new Set(committable.map((file) => file.previous_path));
       count = paths.filter((path) => !movedFrom.has(path)).length;
       followBranch('commit');
     } catch (err) {
       failure = gitMessage(err) || 'Git gave no reason. A commit hook may have refused it.';
       if (failure.startsWith(UNSEEN_FILES_ERROR)) failure += '. Commit again to include them.';
     }
-    // Closed meanwhile, the dialog cannot say it.
-    if (failure && !props.open)
+    if (failure && left())
       showNotification(`Commit failed for “${props.task.name}”. Open Finish to try again.`, {
         tone: 'error',
       });
@@ -431,9 +502,11 @@ export function createMergeState(props: MergeStateProps) {
   /** Resolves true when the merge went through; errors land in `mergeError`. */
   async function merge(): Promise<boolean> {
     setMergeError('');
-    setMerging(true);
+    setCancelled(undefined);
+    setOwnMerge(true);
+    ownRequests++;
     // Read before merging: cleanup removes the task from the store.
-    const { projectId, branchName } = props.task;
+    const { name, projectId, branchName } = props.task;
     try {
       await mergeTask(props.task.id, {
         squash: squash(),
@@ -441,10 +514,10 @@ export function createMergeState(props: MergeStateProps) {
           ? formatSquashMessage({ title: squashTitle(), body: squashBody() })
           : undefined,
         cleanup: removesWorktree(),
-        shownLeftovers: [
-          ...describeUncommitted(worktreeStatus(), uncommitted() ?? []),
-          ...(nestedWork() ?? []),
-        ],
+        shown: {
+          files: pathsOf(uncommitted()?.files ?? []),
+          repositories: nestedWork() ?? [],
+        },
         // The dialog warned about them; the backend refuses if the merge touches them.
         allowDirtyTarget: true,
         baseBranch: mainTarget(),
@@ -452,10 +525,13 @@ export function createMergeState(props: MergeStateProps) {
       void advanceKanbanCard(projectId, branchName, 'done');
       return true;
     } catch (err) {
-      setMergeError(errMessage(err));
+      const message = gitMessage(err);
+      if (message === MERGE_CANCELLED) setCancelled(message);
+      else report(setMergeError, `${name} was not merged`, message);
       return false;
     } finally {
-      setMerging(false);
+      ownRequests--;
+      setOwnMerge(false);
     }
   }
 
@@ -489,6 +565,11 @@ export function createMergeState(props: MergeStateProps) {
     requiresSeparateClose,
     mergeError,
     merging,
+    /** Whether there is something `cancel` can stop: not while a merged task is removed. */
+    cancellable: () => gitWork().length > 0,
+    cancelling: () => taskGitCancelling(props.task.id),
+    cancel: () => void cancelTaskGit(props.task.id),
+    cancelled,
     squash,
     setSquash,
     squashTitle,
