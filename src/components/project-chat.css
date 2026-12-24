@@ -38,7 +38,8 @@
   color: var(--fg-muted);
 }
 
-/* The project page with its Project chat on the left or, in a narrow window, as one of its tabs. */
+/* The project page, with its Project chat on the left once opened or, in a narrow window, as
+   one of its tabs. */
 .project-page-split {
   display: flex;
   flex: 1;
@@ -54,6 +55,15 @@
 }
 .project-page-split:not(.tabbed) .github-agent {
   border-right: 1px solid var(--border);
+}
+
+/* The chat has its own way out here, beside the button in the page's header. */
+.project-page-split .github-agent .github-agent-close {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  border-color: transparent;
 }
 
 /* As tabs, one of the two takes the whole height under the page's header. The other
@@ -434,7 +444,7 @@
   flex: 1 1 0 !important;
 }
 
-/* The chat's place, and the Threads list unfolded over it: an overlay, so the terminal
+/* The chat's place, and the Open tasks list unfolded over it: an overlay, so the terminal
    keeps its size, and short enough that the prompt box stays in view. */
 .project-chat-area {
   position: relative;

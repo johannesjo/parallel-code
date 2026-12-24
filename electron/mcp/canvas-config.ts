@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildMcpLaunchArgs, isCodexCommand, type ParallelCodeMcpConfig } from './agent-args.js';
+import { buildMcpLaunchArgs, type ParallelCodeMcpConfig } from './agent-args.js';
 import { atomicWriteFileSync } from './atomic.js';
 import { appendGitInfoExcludeBlock } from '../ipc/git-exclude.js';
 import { getMCPRemoteServerUrl, sessionCapabilityArgs } from './config.js';
@@ -62,12 +62,7 @@ export function removeAllCanvasConfigs(): void {
 }
 
 /** Codex takes the config inline in argv, which any local process can read; keep the token in the 0600 file. */
-function launchConfig(
-  command: string,
-  configPath: string,
-  config: ParallelCodeMcpConfig,
-): ParallelCodeMcpConfig {
-  if (!isCodexCommand(command)) return config;
+function withoutToken(configPath: string, config: ParallelCodeMcpConfig): ParallelCodeMcpConfig {
   const server = config.mcpServers['parallel-code'];
   return {
     mcpServers: {
@@ -76,8 +71,7 @@ function launchConfig(
   };
 }
 
-/** Ordinary sessions share the server binary with an explicit launch-time tool profile. */
-export function prepareCanvasMcpArgs(opts: {
+interface CanvasMcpOptions {
   command: string;
   taskId: string;
   agentId: string;
@@ -89,7 +83,16 @@ export function prepareCanvasMcpArgs(opts: {
   sessionCapabilities?: SessionCapabilities;
   /** Offer the consult tools; a Docker task cannot, as the consult would run on the host. */
   consultTools?: boolean;
-}): string[] {
+}
+
+/**
+ * Ordinary sessions share the server binary with an explicit launch-time tool profile.
+ * `args` give it to the CLI's launch; `mcpServers` is the same for a Codex chat, which can
+ * take it with its conversation instead.
+ */
+export function prepareCanvasMcp(
+  opts: CanvasMcpOptions,
+): ParallelCodeMcpConfig & { args: string[] } {
   for (const id of [opts.taskId, opts.agentId])
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('Invalid canvas session ID.');
   fs.accessSync(opts.serverPath, fs.constants.R_OK);
@@ -134,9 +137,10 @@ export function prepareCanvasMcpArgs(opts: {
   };
   atomicWriteFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
   configFiles.set(opts.agentId, { configPath, bundlePath });
-  return buildMcpLaunchArgs(
-    opts.command,
-    configPath,
-    launchConfig(opts.command, configPath, config),
-  );
+  const launch = withoutToken(configPath, config);
+  return { ...launch, args: buildMcpLaunchArgs(opts.command, configPath, launch) };
+}
+
+export function prepareCanvasMcpArgs(opts: CanvasMcpOptions): string[] {
+  return prepareCanvasMcp(opts).args;
 }

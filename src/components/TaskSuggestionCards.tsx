@@ -269,7 +269,7 @@ function proposalLabel(proposal: TaskSuggestion): string {
 }
 
 /**
- * Tasks Project chat proposed, for its Threads list and the Board's Proposed lane:
+ * Tasks Project chat proposed, for its Open tasks list and the Board's Proposed lane:
  * nothing starts until the user starts it here or tells Project chat to. Cards only;
  * what is around them is the list.
  */

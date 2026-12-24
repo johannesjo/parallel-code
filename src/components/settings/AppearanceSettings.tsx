@@ -10,7 +10,6 @@ import {
   setInactiveColumnOpacity,
   setShowPlans,
   setShowSidebarProgress,
-  setShowSidebarTips,
   setShowUsageAsUsed,
   setSidebarNeedsInputFirst,
   setTilesEnabled,
@@ -111,23 +110,17 @@ export function AppearanceSettings() {
       <SettingsSection title="Sidebar">
         <SettingsGroup>
           <SettingsCheckboxRow
-            label="Pin actions that need attention to the top"
-            keywords="needs you"
+            label="Show what needs you"
+            keywords="needs you pin attention actions"
             checked={store.sidebarNeedsInputFirst}
             onChange={setSidebarNeedsInputFirst}
-            description="Questions, results to review and failed sub-tasks or merges appear directly under New task."
+            description="Questions, results to review and failed sub-tasks or merges appear above the sidebar’s footer, however long the list of tasks is."
           />
           <SettingsCheckboxRow
             label="Show progress"
             checked={store.showSidebarProgress}
             onChange={setShowSidebarProgress}
             description="How many tasks and tracked pull requests were merged today, once there are any."
-          />
-          <SettingsCheckboxRow
-            label="Show tips"
-            checked={store.showSidebarTips}
-            onChange={setShowSidebarTips}
-            description="Keyboard shortcut hints at the bottom of the sidebar."
           />
         </SettingsGroup>
       </SettingsSection>

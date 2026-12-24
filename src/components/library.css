@@ -71,6 +71,14 @@
   background: var(--bg-hover);
   color: var(--fg);
 }
+.library-page .library-chat-toggle {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.library-page .library-chat-toggle[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--bg-selected-subtle);
+}
 .library-page h2 {
   font-size: 19px;
   margin: 0 0 2px;
@@ -585,7 +593,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Threads: everything Project chat follows and proposes, one calm list grouped by what it
+/* Open tasks: everything Project chat follows and proposes, one calm list grouped by what it
    needs. Only what needs the user carries colour; the rows stay neutral. Its rules hold
    on the project page and in the sheet over the chat alike. */
 .threads-body {

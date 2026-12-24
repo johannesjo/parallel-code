@@ -1,6 +1,6 @@
-// Everything of a project's Project chat that is not the conversation, once: what needs the
-// user, finished work, what it proposes, and what runs or waits in line. The project page
-// shows it as Threads; Plan and the Board's panel unfold it over the chat.
+// A project's open tasks and everything of its Project chat that is not the conversation, once:
+// what needs the user, finished work, what the chat proposes, and what runs or waits in line.
+// The project page shows it as Open tasks; Plan and the Board's panel unfold it over the chat.
 
 import './library.css';
 import './TaskSuggestionCards.css';
@@ -12,14 +12,14 @@ import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
 import { formatRelativeAge } from '../lib/relativeAge';
 import { isAgentChat } from '../store/agent-chat';
-import { agentThreads, openThread } from '../store/agent-threads';
+import { openProjectTasks, openThread } from '../store/agent-threads';
 import { store } from '../store/core';
 import { showNotification } from '../store/notification';
 import { createThreadUpdates, type ThreadUpdate } from '../store/project-catch-up';
 import { chatNeedsUser, dismissFailedLaunch, failedLaunches } from '../store/project-chat-needs';
 import { openProjectChat } from '../store/project-chat';
 import { openProjectTab } from '../store/project-tab';
-import { projectThreadId, threadReplacesPage } from '../store/project-thread-view';
+import { projectThreadId, threadReplacesPage, threadsOpenHere } from '../store/project-thread-view';
 import { scheduleProposals } from '../store/schedule-proposals';
 import { taskProposals } from '../store/task-proposals';
 import { queuedTasks, queueFailure } from '../store/task-queue';
@@ -58,7 +58,7 @@ export function ProjectThreadList(props: {
 }) {
   onCleanup(useBoardClock());
   const chatId = () => kanbanAgentTaskId(props.projectId);
-  const tasks = createMemo(() => agentThreads(chatId()));
+  const tasks = createMemo(() => openProjectTasks(props.projectId));
   // Keep the row and its focus while a different thread changes groups.
   const rows = createThreadUpdates(() => tasks());
   const hold = createListHold();
@@ -179,9 +179,7 @@ export function ProjectThreadList(props: {
   return (
     <div ref={guard} class="threads-list">
       <Show when={isEmpty()}>
-        <p class="threads-empty">
-          Tasks Project chat starts, or that you hand to it, show here while they are open.
-        </p>
+        <p class="threads-empty">No open tasks.</p>
       </Show>
       <For each={threadSections}>
         {(section) => (
@@ -327,7 +325,9 @@ function ThreadRow(props: {
           data-task-id={task().id}
           aria-expanded={asks() ? props.open : undefined}
           title={
-            folded() ? `Show what ${task().name} asks` : `Open ${task().name} beside Project chat`
+            folded()
+              ? `Show what ${task().name} asks`
+              : `Open ${task().name}${threadsOpenHere() ? ' beside Project chat' : ''}`
           }
           onClick={() => (folded() ? props.onToggle() : openThread(task().id))}
         >

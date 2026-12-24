@@ -1,10 +1,10 @@
-// A project's Threads list as phones show it: to read, with each task leading to itself.
+// A project's Open tasks list as phones show it: to read, with each task leading to itself.
 // What is decided on a card, such as a proposal, is decided on the computer.
 
 import { threadRowLine } from '../components/thread-line';
 import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import type { RemoteThread, RemoteThreads } from '../../electron/remote/protocol';
-import { agentThreads } from './agent-threads';
+import { openProjectTasks } from './agent-threads';
 import { chatNeedsUser, failedLaunches } from './project-chat-needs';
 import { threadUpdate } from './project-catch-up';
 import { scheduleProposals } from './schedule-proposals';
@@ -15,7 +15,7 @@ import { countThreads, otherCounts } from './waiting-threads';
 
 export function remoteThreads(projectId: string): RemoteThreads {
   const chatId = kanbanAgentTaskId(projectId);
-  const rows = agentThreads(chatId).map((task) => threadUpdate(task, false));
+  const rows = openProjectTasks(projectId).map((task) => threadUpdate(task, false));
   const queued = queuedTasks(chatId);
   const question = chatNeedsUser(projectId);
   const others: Partial<Record<ThreadSection, RemoteThread[]>> = {

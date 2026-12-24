@@ -1,5 +1,5 @@
 // Whether a task Project chat follows finished something for the user. Project chat is told
-// there is nothing to do when one finishes without a question, so the Threads list tells the
+// there is nothing to do when one finishes without a question, so the Open tasks list tells the
 // user instead, with no model turn in between. The report watcher keeps what each turn came
 // to on its task (`project-chat-reports.ts`).
 

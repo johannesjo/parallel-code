@@ -3,8 +3,8 @@ import type { RemoteThread, RemoteThreads } from '../../electron/remote/protocol
 import { agents } from './ws';
 
 /**
- * What a project's Project chat follows and proposes: one line under its header, which
- * unfolds the desktop's Threads list over the conversation. To read; a task opens on a tap,
+ * A project's open tasks and what its Project chat proposes: one line under its header, which
+ * unfolds the desktop's Open tasks list over the conversation. To read; a task opens on a tap,
  * and proposals are decided on the computer.
  */
 export function ProjectThreads(props: {
@@ -60,10 +60,7 @@ export function ProjectThreads(props: {
       </button>
       <Show when={open()}>
         <div id={listId} class="mobile-thread-list">
-          <For
-            each={props.threads.groups}
-            fallback={<p>Tasks Project chat starts show here while they are open.</p>}
-          >
+          <For each={props.threads.groups} fallback={<p>No open tasks.</p>}>
             {(group) => (
               <section aria-label={group.name}>
                 <h2>

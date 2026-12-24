@@ -1,5 +1,5 @@
 // The line under Project chat's title: what waits for the user and what runs, always there and
-// always one line. It leads to the Threads list, or unfolds it over the chat where no page
+// always one line. It leads to the Open tasks list, or unfolds it over the chat where no page
 // has a place for it.
 
 import { Show } from 'solid-js';

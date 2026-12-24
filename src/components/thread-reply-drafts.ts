@@ -1,4 +1,4 @@
-// Replies being typed or on their way to an agent. Those of the project page's Threads rows are
+// Replies being typed or on their way to an agent. Those of the project page's Open tasks rows are
 // kept per agent and outside the rows, which a change of group or tab builds anew; whoever
 // closes a task without asking looks here first.
 

@@ -927,6 +927,22 @@ describe('Codex chat app-server protocol', () => {
     }
   });
 
+  it('adds the MCP servers it is given to a new or resumed thread’s config', async () => {
+    const config = (h: ReturnType<typeof harness>) =>
+      (h.messages[2]?.params as { config?: unknown }).config;
+    const mcpServers = { 'parallel-code': { command: 'node', args: ['server.cjs'], env: {} } };
+    for (const threadId of [undefined, 'saved']) {
+      const h = harness();
+      await h.start(threadId, [], [], { mcpServers });
+      expect(config(h)).toEqual({ mcp_servers: mcpServers });
+      h.chat.stop();
+      const plain = harness();
+      await plain.start(threadId);
+      expect(config(plain)).toBeUndefined();
+      plain.chat.stop();
+    }
+  });
+
   it('lets Codex’s automatic review answer requests only where the task chose it', async () => {
     for (const threadId of [undefined, 'saved']) {
       const h = harness();

@@ -5,8 +5,8 @@ import { projectThreadId } from './project-thread-view';
 import { isTaskPromptInputShown } from './prompt-input-visibility';
 import { openPanelOrder, setActiveTask } from './navigation';
 import { showNotification } from './notification';
-import { computeSidebarTaskOrder } from './sidebar-order';
-import { sidebarProjects } from './projects';
+import { computeSidebarTree, groupSize, sidebarRows, type SidebarRow } from './sidebar-tree';
+import { setProjectTasksCollapsed } from './ui';
 import { isTaskBackgrounded } from './background-tasks';
 import { uncollapseTask } from './tasks';
 import { isTaskCanvasVisible } from '../lib/canvas-tabs';
@@ -230,15 +230,66 @@ function findInGrid(grid: string[][], cell: string): GridPos | null {
 }
 
 export function focusSidebar(): void {
-  // The active task has no row while it is filtered out or its group is closed.
-  const rows = computeSidebarTaskOrder();
-  const row = rows.find((id) => id === store.activeTaskId) ?? rows[0] ?? null;
+  const rows = sidebarRows(computeSidebarTree());
+  const { activeTaskId } = store;
+  const projectId = activeTaskId ? store.tasks[activeTaskId]?.projectId : undefined;
+  // The active task has no row while it is filtered out or folded away; its project may have one.
+  const row =
+    rows.find((r) => r.kind === 'task' && r.id === activeTaskId) ??
+    rows.find((r) => r.kind === 'project' && r.id === projectId) ??
+    rows[0];
   setStore('sidebarFocused', true);
   setStore('placeholderFocused', false);
   setStore('newTaskPanelFocused', false);
-  setStore('sidebarFocusedTaskId', row);
-  setStore('sidebarFocusedProjectId', null);
+  markSidebarRow(row);
   triggerFocus('sidebar');
+}
+
+/** Puts the sidebar's ring on a row, or on none. */
+function markSidebarRow(row: SidebarRow | undefined): void {
+  batch(() => {
+    setStore('sidebarFocusedProjectId', row?.kind === 'project' ? row.id : null);
+    setStore('sidebarFocusedTaskId', row?.kind === 'task' ? row.id : null);
+  });
+}
+
+/** Moves the ring one row up or down; it stays on the first and the last one. */
+function moveSidebarRow(direction: 'up' | 'down'): void {
+  const rows = sidebarRows(computeSidebarTree());
+  const at = rows.findIndex(({ kind, id }) =>
+    kind === 'project' ? id === store.sidebarFocusedProjectId : id === store.sidebarFocusedTaskId,
+  );
+  // No row has the ring, say because another control here took the keyboard:
+  // the first press brings it back, the next one moves it.
+  if (at === -1) {
+    if (rows.length > 0) focusSidebar();
+    return;
+  }
+  const next = rows[at + (direction === 'up' ? -1 : 1)];
+  if (next) markSidebarRow(next);
+}
+
+/**
+ * The arrow keys across the sidebar's tree: right opens a project and then enters it, left folds
+ * it, and from a task goes to the project it is in. Returns whether there was anything to do.
+ */
+export function foldSidebarRow(direction: 'left' | 'right'): boolean {
+  const { sidebarFocusedProjectId, sidebarFocusedTaskId } = store;
+  if (sidebarFocusedTaskId) {
+    const projectId = store.tasks[sidebarFocusedTaskId]?.projectId;
+    if (direction === 'right' || !store.projects.some((p) => p.id === projectId)) return false;
+    markSidebarRow({ kind: 'project', id: projectId });
+    return true;
+  }
+  const entry = computeSidebarTree().projects.find((p) => p.project.id === sidebarFocusedProjectId);
+  if (!entry || !groupSize(entry.tasks)) return false;
+  const folded = entry.project.tasksCollapsed === true;
+  if (direction === 'left') {
+    if (folded) return false;
+    setProjectTasksCollapsed(entry.project.id, true);
+  } else if (folded) setProjectTasksCollapsed(entry.project.id, false);
+  else moveSidebarRow('down');
+  return true;
 }
 
 export function unfocusSidebar(): void {
@@ -248,8 +299,7 @@ export function unfocusSidebar(): void {
 
 /** Takes the ring off the sidebar's rows while another of its controls has the keyboard. */
 export function clearSidebarRow(): void {
-  setStore('sidebarFocusedProjectId', null);
-  setStore('sidebarFocusedTaskId', null);
+  markSidebarRow(undefined);
 }
 
 /**
@@ -357,56 +407,7 @@ export function navigateRow(direction: 'up' | 'down'): void {
   }
 
   if (store.sidebarFocused) {
-    // Only the rows the sidebar shows: hidden quick edits are not reachable.
-    const projects = sidebarProjects();
-    const { sidebarFocusedProjectId, sidebarFocusedTaskId } = store;
-    const allTasks = computeSidebarTaskOrder();
-    // When the Projects section is collapsed, hidden items aren't a navigable
-    // axis — ↑/↓ stays in task mode regardless of any leftover project focus.
-    const projectsNavigable = !store.projectsCollapsed && projects.length > 0;
-
-    if (projectsNavigable && sidebarFocusedProjectId !== null) {
-      // Project mode: navigate within projects
-      const projectIdx = projects.findIndex((p) => p.id === sidebarFocusedProjectId);
-      if (direction === 'up') {
-        if (projectIdx > 0) {
-          setStore('sidebarFocusedProjectId', projects[projectIdx - 1].id);
-        }
-        // At first project: stay put
-      } else {
-        if (projectIdx < projects.length - 1) {
-          setStore('sidebarFocusedProjectId', projects[projectIdx + 1].id);
-        } else if (allTasks.length > 0) {
-          // Past last project: enter task mode
-          setStore('sidebarFocusedProjectId', null);
-          setStore('sidebarFocusedTaskId', allTasks[0]);
-        }
-      }
-      return;
-    }
-
-    // Task mode: navigate within tasks (highlight only, don't activate)
-    if (allTasks.length === 0 && !projectsNavigable) return;
-    const currentIdx = sidebarFocusedTaskId ? allTasks.indexOf(sidebarFocusedTaskId) : -1;
-    // No row has the ring, say because another control here took the keyboard:
-    // the first press brings it back, the next one moves it.
-    if (currentIdx === -1 && allTasks.length > 0) {
-      focusSidebar();
-      return;
-    }
-    if (direction === 'up') {
-      if (currentIdx <= 0 && projectsNavigable) {
-        // At first task (or no task): enter project mode at last project
-        setStore('sidebarFocusedTaskId', null);
-        setStore('sidebarFocusedProjectId', projects[projects.length - 1].id);
-      } else if (currentIdx > 0) {
-        setStore('sidebarFocusedTaskId', allTasks[currentIdx - 1]);
-      }
-    } else {
-      if (allTasks.length === 0) return;
-      const nextIdx = Math.min(allTasks.length - 1, currentIdx + 1);
-      setStore('sidebarFocusedTaskId', allTasks[nextIdx]);
-    }
+    moveSidebarRow(direction);
     return;
   }
 

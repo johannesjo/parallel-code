@@ -232,10 +232,10 @@
       // Most pressing first, as in the app: a blocked agent, then a problem, reviews last.
       const URGENCY = { question: 0, problem: 1, review: 2 };
       const urgency = (task) => URGENCY[task.attention?.kind] ?? 0;
-      const since = (task) => (Number.isFinite(task.attention?.since) ? task.attention.since : 0);
-      // Among questions, the newest first, as in the app.
-      const byUrgency = (a, b) =>
-        urgency(a) - urgency(b) || (urgency(a) === 0 ? since(b) - since(a) : 0);
+      const since = (task) =>
+        Number.isFinite(task.attention?.since) ? task.attention.since : Number.MAX_VALUE;
+      // Then the longest wait first, as in the app; what has no known start comes last.
+      const byUrgency = (a, b) => urgency(a) - urgency(b) || since(a) - since(b);
       const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
       let data = { projects: [], tasks: [] };

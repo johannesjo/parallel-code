@@ -24,13 +24,13 @@ the document.
 ### Using it
 
 1. Enable _Document workspaces_ under Settings → Experimental.
-2. Every document lives in the **Documents** section at the foot of the sidebar's task list,
-   shown whenever document workspaces are on: one row per document you kept, newest open
+2. Every document lives in the **Documents** group at the foot of the sidebar's project tree,
+   shown once there is one: one row per document you kept, newest open
    first, whatever folder it is in, with the document's status glyph, a hover title naming
-   the file's path and the task whose terminal it uses, and Remove (asks first); it scrolls
-   when long. Clicking a row opens the document. **Open…** in the section's heading picks a
-   Markdown or HTML file and opens it as a document. Documents never appear under
-   Projects, and **+** next to Projects adds code projects only.
+   the file's path and the task whose terminal it uses, and Remove (asks first); its heading
+   folds it. Clicking a row opens the document. **+** next to **Projects**, then **Open a
+   document…**, picks a Markdown or HTML file and opens it as a document. Documents never
+   appear among the projects themselves.
    A document opens as a **quick edit**, so nothing is committed beside the file: the
    workspace runs on a private
    copy in its own repository under the app's data folder (`quick-edits/`), and the copy and
@@ -83,7 +83,7 @@ the document.
    document opened there recently (the open one, up to five recent ones and the project's
    starting document). They open from their folder, with its commits as History and its
    comments as they were, and a link opens the linked file in the same folder. Opening one
-   of those listed files from **Open…** or a task opens its row; any other file in the folder
+   of those listed files from **Open a document…** or a task opens its row; any other file in the folder
    opens as a quick edit, since the folder may be a code repository with task worktrees
    inside. Remove takes a row off the list; on the last row it removes the folder from the
    app and leaves the folder and its `.git` untouched. Opening one of its files after that
@@ -373,8 +373,10 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   proposal is ready. Cancelling kills the CLI's whole process group. OpenCode and Copilot
   expose an unrestricted shell in print mode and are not offered until they can be
   restricted. A model or reasoning level chosen in the composer goes to the CLI as
-  `claude --model … --effort …` or `codex --model … -c model_reasoning_effort=…`, is kept on the candidate in the run record, and lands in the
-  `Parallel-Model` and `Parallel-Effort` trailers of the proposal and integration commits.
+  `--model … --effort …` (Codex before 0.180.0 gets the level as `-c model_reasoning_effort=…`,
+  see [codex-config-flag.md](codex-config-flag.md)), is kept on the candidate in the run record,
+  and lands in the `Parallel-Model` and `Parallel-Effort` trailers of the proposal and
+  integration commits.
 - **The main session stays warm.** One agent owns the project's main session (choose it in
   the composer). Its worktree is persistent (`.worktrees/parallel-doc-main`) so the working
   directory, and with it the provider's prompt cache, never changes; each run resumes the

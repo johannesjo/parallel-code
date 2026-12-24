@@ -6,7 +6,14 @@ import { openKanban } from '../store/kanban';
 import { openLibrary } from '../store/library-page';
 import { openProjectChat } from '../store/project-chat';
 import { isDocumentProject, setProjectFavorite } from '../store/projects';
-import { isProjectMissing, startProjectTask, store } from '../store/store';
+import {
+  isProjectMissing,
+  setProjectTasksCollapsed,
+  setTaskProjectFilter,
+  startProjectTask,
+  store,
+} from '../store/store';
+import { taskProjectFilter } from '../store/task-project-filter';
 import type { Project } from '../store/types';
 import { ContextMenu, menuSections, type MoreMenuItem } from './chat/MoreMenu';
 import { openProjectFolder } from './open-folder';
@@ -14,6 +21,7 @@ import {
   BookmarkIcon,
   ClockIcon,
   DocumentIcon,
+  FilterIcon,
   FolderIcon,
   GitHubIcon,
   HistoryIcon,
@@ -32,6 +40,17 @@ export interface ProjectMenuDialogs {
   remove: (projectId: string) => void;
 }
 
+export const filterLabel = (project: Project): string =>
+  taskProjectFilter() === project.id ? 'Show all projects' : `Show only ${project.name}`;
+
+/** Narrows the sidebar, tiles and board to the project, or takes that back. */
+export function toggleProjectFilter(project: Project): void {
+  const narrow = taskProjectFilter() !== project.id;
+  // Its tasks are what the user asked to see.
+  if (narrow) setProjectTasksCollapsed(project.id, false);
+  setTaskProjectFilter(narrow ? project.id : null);
+}
+
 /** What starts work in the project or shows it as a whole. */
 function startItems(project: Project): MoreMenuItem[] {
   return [
@@ -46,6 +65,12 @@ function startItems(project: Project): MoreMenuItem[] {
       keywords: 'create add start agent worktree',
       icon: <PlusIcon size={14} />,
       run: () => withViewTransitionOffBoard(() => startProjectTask(project.id)),
+    },
+    {
+      label: filterLabel(project),
+      keywords: 'filter tasks',
+      icon: <FilterIcon size={14} />,
+      run: () => toggleProjectFilter(project),
     },
   ];
 }

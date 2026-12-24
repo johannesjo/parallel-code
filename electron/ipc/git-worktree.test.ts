@@ -2,6 +2,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { buildSync } from 'esbuild';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -1090,4 +1091,113 @@ describe('ensureClaudeSandboxFiles', () => {
       fs.readFileSync(path.join(worktreePath, '.claude', 'skills', 'example.md'), 'utf8'),
     ).toBe('# example skill\n');
   });
+});
+
+/** Electron's executable, or nothing where it was never started: that is what downloads it. */
+function installedElectron(): string {
+  const folder = path.resolve(import.meta.dirname, '../../node_modules/electron');
+  try {
+    const file = path.join(folder, 'dist', fs.readFileSync(path.join(folder, 'path.txt'), 'utf8'));
+    return fs.existsSync(file) ? file : '';
+  } catch {
+    return '';
+  }
+}
+
+const electron = installedElectron();
+
+// Electron's own `fs` takes an `.asar` archive for a folder. Node's does not, so the tests above
+// cannot tell whether archives arrive in a worktree.
+describe.skipIf(!electron)('createWorktree in Electron', () => {
+  /** A small archive as Electron makes them for apps. */
+  function archive(): Buffer {
+    const files = Buffer.from('{"files":{"a.js":{"size":4,"offset":"0"}}}'.padEnd(44));
+    const sizes = Buffer.alloc(16);
+    [4, files.length + 8, files.length + 4, files.length].forEach((n, i) =>
+      sizes.writeUInt32LE(n, 4 * i),
+    );
+    return Buffer.concat([sizes, files, Buffer.from('1+1;')]);
+  }
+
+  function write(root: string, file: string, content: string | Buffer): void {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), content);
+  }
+
+  /** Runs `createWorktree` in Electron and returns the path of the worktree. */
+  function createInElectron(root: string, copyDirs: string[]): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-in-electron-'));
+    tempDirs.push(dir);
+    const script = path.join(dir, 'create-worktree.cjs');
+    buildSync({
+      stdin: {
+        contents: `import { createWorktree } from './git-worktree.js';
+          createWorktree(...JSON.parse(process.argv[2])).then(({ path }) => console.log(path));`,
+        loader: 'ts',
+        resolveDir: import.meta.dirname,
+      },
+      outfile: script,
+      bundle: true,
+      platform: 'node',
+    });
+    const args = [root, 'task/archives', [], 'main', false, copyDirs];
+    return execFileSync(electron, [script, JSON.stringify(args)], {
+      encoding: 'utf8',
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '' },
+      timeout: 20_000,
+    }).trim();
+  }
+
+  it('copies a folder with an archive in it completely', () => {
+    const root = initRepository();
+    const archived = path.join('release', 'unpacked', 'resources', 'app.asar');
+    write(root, archived, archive());
+    write(root, 'release/unpacked/version', '1.0.0');
+    write(root, 'release/builder.yml', 'x');
+    fs.symlinkSync('builder.yml', path.join(root, 'release', 'latest.yml'));
+    const built = new Date('2020-01-02T03:04:05Z');
+    fs.utimesSync(path.join(root, archived), built, built);
+
+    const worktree = createInElectron(root, ['release']);
+
+    const list = (dir: string): string[] =>
+      fs.readdirSync(path.join(dir, 'release'), { recursive: true, encoding: 'utf8' }).sort();
+    expect(list(worktree)).toEqual(list(root));
+    expect(fs.readFileSync(path.join(worktree, archived))).toEqual(archive());
+    expect(fs.statSync(path.join(worktree, archived)).mtime).toEqual(built);
+    expect(fs.readlinkSync(path.join(worktree, 'release', 'latest.yml'))).toBe('builder.yml');
+  }, 30_000);
+
+  it('copies an archive that is an entry of its own, or that an entry links to', () => {
+    const root = initRepository();
+    write(root, 'app.asar', archive());
+    // Electron's own `fs` cannot read this one, and fails even when it looks at the link.
+    write(root, 'shared/linked.asar', 'no archive');
+    fs.symlinkSync(path.join('shared', 'linked.asar'), path.join(root, 'linked.asar'));
+
+    const worktree = createInElectron(root, ['app.asar', 'linked.asar']);
+
+    expect(fs.readFileSync(path.join(worktree, 'app.asar'))).toEqual(archive());
+    expect(fs.readFileSync(path.join(worktree, 'linked.asar'), 'utf8')).toBe('no archive');
+  }, 30_000);
+
+  it('seeds .claude with archives, but never over what the checkout has', () => {
+    const root = initRepository();
+    // Electron's own `fs` cannot read this one either, and finds nothing in its place.
+    write(root, '.claude/tracked.asar', 'committed');
+    git(root, ['add', '.claude']);
+    git(root, ['commit', '-m', 'archive']);
+    write(root, '.claude/tracked.asar', archive());
+    write(root, '.claude/tools/default_app.asar', archive());
+    write(root, '.claude/tools/readme.md', 'x');
+
+    const claudeDir = path.join(createInElectron(root, []), '.claude');
+
+    expect(fs.readdirSync(path.join(claudeDir, 'tools')).sort()).toEqual([
+      'default_app.asar',
+      'readme.md',
+    ]);
+    expect(fs.readFileSync(path.join(claudeDir, 'tools', 'default_app.asar'))).toEqual(archive());
+    expect(fs.readFileSync(path.join(claudeDir, 'tracked.asar'), 'utf8')).toBe('committed');
+  }, 30_000);
 });

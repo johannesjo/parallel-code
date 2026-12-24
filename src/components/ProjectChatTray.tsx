@@ -97,7 +97,7 @@ function CurrentQuestion(props: { projectId: string }) {
 
 /**
  * Between the conversation and the prompt box: what Project chat asks now, and what is on its
- * way to it. Everything else is in the Threads list. Mounted with the chat or terminal, so the
+ * way to it. Everything else is in the Open tasks list. Mounted with the chat or terminal, so the
  * outbox knows when to check readiness.
  */
 export function ProjectChatTray(props: { projectId: string }) {

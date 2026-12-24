@@ -1,12 +1,12 @@
 import { createEffect, createMemo, on } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
-import { computeAttentionEntries } from '../store/sidebar-attention';
+import { computeNeedsYou } from '../store/sidebar-attention';
 import { invoke } from './ipc';
 import { warn as logWarn } from './log';
 
-/** How many tasks wait in the sidebar's Needs-you list; several reasons on one task count once. */
+/** How many tasks and Project chats wait in the sidebar's Needs-you list; several reasons on one task count once. */
 export function attentionTaskCount(): number {
-  return new Set(computeAttentionEntries().map((entry) => entry.taskId)).size;
+  return new Set(computeNeedsYou().map((entry) => entry.taskId)).size;
 }
 
 // Windows shows no badge count, only a small overlay icon, so the count is drawn here,

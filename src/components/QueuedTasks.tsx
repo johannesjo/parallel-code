@@ -1,4 +1,4 @@
-// The tasks in Project chat's line, in its Threads list. Each starts by itself as a place frees
+// The tasks in Project chat's line, in its Open tasks list. Each starts by itself as a place frees
 // up; one that could not start waits for the user apart from them.
 
 import './TaskSuggestionCards.css';

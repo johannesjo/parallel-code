@@ -1157,7 +1157,7 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
           <small
             class="kanban-chat-needs"
             style={{ visibility: threads.needYou() ? 'visible' : 'hidden' }}
-            title="What waits for you in Project chat’s Threads list"
+            title="What waits for you in Project chat’s Open tasks list"
           >
             {needYouLabel(threads.needYou())}
           </small>

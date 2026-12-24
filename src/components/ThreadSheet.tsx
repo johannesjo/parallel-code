@@ -5,7 +5,7 @@ import { ProjectThreadList } from './ProjectThreadList';
 import { THREAD_SHEET_ID } from './ThreadCount';
 
 /**
- * The Threads list, unfolded over the conversation from the count in the chat's header. It
+ * The Open tasks list, unfolded over the conversation from the count in the chat's header. It
  * lies over the chat, so the terminal behind keeps its size.
  */
 export function ThreadSheet(props: { projectId: string; memory: ProjectMemory }) {
@@ -25,7 +25,7 @@ export function ThreadSheet(props: { projectId: string; memory: ProjectMemory })
         ref={sheet}
         id={THREAD_SHEET_ID}
         class="thread-sheet"
-        aria-label="Threads"
+        aria-label="Open tasks"
         on:keydown={onKeyDown}
       >
         <ProjectThreadList projectId={props.projectId} memory={props.memory} watching />

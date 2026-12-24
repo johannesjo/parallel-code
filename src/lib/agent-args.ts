@@ -212,6 +212,9 @@ function launchDef(agentDef: AgentDef, task: AgentLaunchTask): AgentDef {
  * (see session-resume.ts). Without one, resume stays positional ("the most
  * recent session in this directory"); Codex and Claude switch to their pickers
  * only where "latest" is ambiguous: a separate chat or a hidden agent.
+ *
+ * Codex calls `-c` deprecated, but nothing else suits its terminal UI yet:
+ * docs/codex-config-flag.md.
  */
 export function buildTaskAgentArgs(
   configuredDef: AgentDef,

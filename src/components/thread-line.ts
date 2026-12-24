@@ -1,4 +1,4 @@
-// What a thread's row says under its name, in the Threads list and on the phone.
+// What a thread's row says under its name, in the Open tasks list and on the phone.
 
 import { plainMarkdownLine } from '../lib/plain-markdown';
 import { latestAgentMessage } from '../store/agent-message';

@@ -1,23 +1,23 @@
-import { matchesTaskProjectFilter } from '../store/task-project-filter';
-import { createMemo, createSignal, For, Show } from 'solid-js';
+import { For, Show, createMemo, createSignal } from 'solid-js';
+import { formatRelativeAge } from '../lib/relativeAge';
 import { store } from '../store/core';
-import { setSidebarNeedsInputFirst } from '../store/ui';
+import { setTaskProjectFilter } from '../store/navigation';
+import { openWaitingProjectChat } from '../store/project-chat';
 import {
-  computeAttentionEntries,
+  computeNeedsYou,
   jumpToWaitingTask,
   type AttentionEntry,
 } from '../store/sidebar-attention';
-import { openProjectChat } from '../store/project-chat';
-import { getTaskAttentionState, getTaskDotStatus } from '../store/taskStatus';
-import { formatRelativeAge } from '../lib/relativeAge';
-import { sf } from '../lib/fontScale';
-import { theme } from '../lib/theme';
+import { matchesTaskProjectFilter } from '../store/task-project-filter';
 import { DelegationReviewDialog } from './DelegationReviewDialog';
-import { IconButton } from './IconButton';
 import { canPeekTask, openPromptPeek } from './PromptPeek';
-import { ProjectSwatch } from './ProjectSwatch';
-import { StatusDot } from './StatusDot';
 import { createTaskContextMenu } from './task-context-menu';
+
+/** Entries shown before "Show N more": the list below them must keep its room. */
+const SHOWN = 3;
+
+const isChat = (entry: AttentionEntry) =>
+  entry.kind === 'chat_question' || entry.kind === 'chat_failed';
 
 /**
  * A self-landed result opens independently of task panels, including collapsed
@@ -29,6 +29,7 @@ function opensReview(entry: AttentionEntry): boolean {
   );
 }
 
+/** Two lines: what waits, then why and since when. The rest is in the tooltip. */
 function AttentionRow(props: {
   entry: AttentionEntry;
   nowMs: number;
@@ -37,9 +38,15 @@ function AttentionRow(props: {
 }) {
   const task = () => store.tasks[props.entry.taskId];
   const project = () => store.projects.find((p) => p.id === task()?.projectId);
-  // Its task is named after the project, which the line below says already.
-  const name = () => (props.entry.kind === 'project_chat' ? 'Project chat' : task()?.name);
+  const name = () =>
+    isChat(props.entry) ? `Project chat · ${project()?.name ?? ''}` : (task()?.name ?? '');
   const resume = () => task()?.collapsed && !opensReview(props.entry);
+  /** What the chat asks, or which agent of several does; one alone needs no naming. */
+  const asked = () =>
+    props.entry.kind === 'chat_question' ||
+    (props.entry.kind === 'question' && (task()?.agentIds.length ?? 0) > 1)
+      ? props.entry.detail
+      : undefined;
   // The row already frames these as news; the prefix lives in the tooltip so
   // two changes still fit a narrow sidebar.
   const changesLine = () => props.entry.changes.join(' · ');
@@ -47,157 +54,103 @@ function AttentionRow(props: {
   const menu = createTaskContextMenu({ task: () => task(), open: () => props.onOpen() });
   return (
     <Show when={task()}>
-      {(t) => (
-        <>
-          <button
-            type="button"
-            class="task-item sidebar-attention-row"
-            aria-current={store.activeTaskId === props.entry.taskId ? 'true' : undefined}
-            data-attention={getTaskAttentionState(props.entry.taskId)}
-            data-attention-task={props.entry.taskId}
-            title={[
-              name(),
-              props.entry.label,
-              props.entry.detail,
-              changesLine() && 'Since you looked: ' + changesLine(),
-            ]
-              .filter(Boolean)
-              .join(' — ')}
-            onClick={(event) => props.onOpen(event.currentTarget)}
-            onContextMenu={(event) => {
-              // Its menu holds what one does to a task; Project chat has its own.
-              if (props.entry.kind !== 'project_chat') menu.onContextMenu(event);
-            }}
-            style={{
-              display: 'flex',
-              'flex-direction': 'column',
-              'flex-shrink': '0',
-              gap: '2px',
-              padding: '6px 8px',
-              'border-radius': 'var(--radius-sm)',
-              'font-size': sf(12),
-              color: theme.fg,
-              'font-weight': '500',
-              cursor: 'pointer',
-              background: 'transparent',
-              'text-align': 'left',
-              width: '100%',
-            }}
-          >
-            <div class="task-item-head">
-              <StatusDot
-                status={getTaskDotStatus(t().id)}
-                taskId={t().id}
-                size="sm"
-                attention={getTaskAttentionState(t().id)}
-              />
-              <span class="task-item-name">{name()}</span>
-            </div>
-            <span style={{ 'font-size': sf(11), color: theme.warning }}>
-              {props.entry.label}
-              <Show when={props.entry.kind === 'question' && props.entry.detail}>
-                {' '}
-                · {props.entry.detail}
-              </Show>
-            </span>
-            {/* Neutral, and always present on a review row: it is evidence, not
-                urgency, and the row must not grow when a change arrives. */}
-            <Show when={props.entry.kind === 'review'}>
-              <span
-                data-testid="attention-changes"
-                style={{
-                  'font-size': sf(11),
-                  color: theme.fgSubtle,
-                  overflow: 'hidden',
-                  'text-overflow': 'ellipsis',
-                  'white-space': 'nowrap',
-                  width: '100%',
-                }}
-              >
-                {changesLine() || ' '}
-              </span>
+      <button
+        type="button"
+        class="sidebar-attention-row"
+        data-attention-task={props.entry.taskId}
+        title={[
+          name(),
+          !isChat(props.entry) && project()?.name,
+          props.entry.label,
+          props.entry.detail,
+          changesLine() && 'Since you looked: ' + changesLine(),
+        ]
+          .filter(Boolean)
+          .join(' — ')}
+        onClick={(event) => props.onOpen(event.currentTarget)}
+        onContextMenu={(event) => {
+          // A chat is not a task: nothing in that menu applies to it.
+          if (isChat(props.entry)) event.preventDefault();
+          else menu.onContextMenu(event);
+        }}
+      >
+        <span class="sidebar-attention-name">{name()}</span>
+        <span class="sidebar-attention-reason">
+          <span class="sidebar-attention-label">
+            {props.entry.label}
+            <Show when={asked()}> · {asked()}</Show>
+            {/* Evidence, not urgency: what happened to the result since the last look. */}
+            <Show when={props.entry.kind === 'review' && changesLine()}>
+              {' · '}
+              <span data-testid="attention-changes">{changesLine()}</span>
             </Show>
-            <div
-              style={{
-                display: 'flex',
-                'align-items': 'center',
-                gap: '5px',
-                'font-size': sf(11),
-                color: theme.fgSubtle,
-                'min-width': '0',
-                width: '100%',
-              }}
-            >
-              <Show when={project()}>
-                {(p) => (
-                  <>
-                    <ProjectSwatch color={p().color} icon={p().icon} size={6} />
-                    <span
-                      style={{
-                        overflow: 'hidden',
-                        'text-overflow': 'ellipsis',
-                        'white-space': 'nowrap',
-                      }}
-                    >
-                      {p().name}
-                    </span>
-                  </>
-                )}
-              </Show>
-              <Show when={props.entry.since !== undefined}>
-                <span style={{ 'flex-shrink': '0' }}>
-                  {formatRelativeAge(props.entry.since ?? props.nowMs, props.nowMs)}
-                </span>
-              </Show>
-            </div>
-            <Show when={resume()}>
-              <span style={{ 'font-size': sf(11) }}>Resume and open</span>
-            </Show>
-          </button>
-          {/* Beside the row, not inside it: a button cannot hold the menu's controls. */}
-          <menu.Menu />
-        </>
-      )}
+            <Show when={resume()}> · Resume and open</Show>
+          </span>
+          <Show when={props.entry.since}>
+            {(since) => (
+              <span class="sidebar-attention-age">{formatRelativeAge(since(), props.nowMs)}</span>
+            )}
+          </Show>
+        </span>
+      </button>
+      {/* Beside the row, not inside it: a button cannot hold the menu's controls. */}
+      <menu.Menu />
     </Show>
   );
 }
 
-export function AttentionTray(props: { nowMs: number }) {
-  const entries = createMemo(() =>
-    computeAttentionEntries().filter((entry) => matchesTaskProjectFilter(entry.taskId)),
-  );
+/** Opens what waits on the user; render `ReviewDialog` once beside whatever calls `open`. */
+export function createWaitingOpener() {
   const [reviewTaskId, setReviewTaskId] = createSignal<string>();
   const reviewTask = () => {
     const id = reviewTaskId();
     return id ? store.tasks[id] : undefined;
   };
+  return {
+    /** With an anchor, a question opens the peek beside it instead of the task. */
+    open(entry: AttentionEntry, anchor?: HTMLElement): void {
+      if (isChat(entry)) openWaitingProjectChat(store.tasks[entry.taskId]?.projectId ?? '');
+      else if (opensReview(entry)) setReviewTaskId(entry.taskId);
+      else if (anchor && entry.kind === 'question' && canPeekTask(entry.taskId))
+        openPromptPeek(entry.taskId, anchor);
+      else jumpToWaitingTask(entry.taskId, entry.panel);
+    },
+    ReviewDialog: () => (
+      <Show when={reviewTask()}>
+        {(task) => (
+          <DelegationReviewDialog
+            task={task()}
+            open={true}
+            onClose={() => setReviewTaskId(undefined)}
+          />
+        )}
+      </Show>
+    ),
+  };
+}
+
+/**
+ * Needs you: what waits on the user, the longest wait first, at the same place above the
+ * sidebar's footer however long the tree is.
+ */
+export function AttentionTray(props: { nowMs: number }) {
+  const all = createMemo(() => computeNeedsYou());
+  const entries = createMemo(() => all().filter((entry) => matchesTaskProjectFilter(entry.taskId)));
+  const elsewhere = () => all().length - entries().length;
+  const [expanded, setExpanded] = createSignal(false);
+  const hidden = () => entries().length - SHOWN;
+  const shown = () => (expanded() ? entries() : entries().slice(0, SHOWN));
+  const waiting = createWaitingOpener();
   function open(entry: AttentionEntry, anchor?: HTMLElement) {
     // A removed/resolved action must not revive a task from a stale click.
-    if (!entries().some((current) => current.key === entry.key)) return;
-    if (entry.kind === 'project_chat') {
-      const projectId = store.tasks[entry.taskId]?.projectId;
-      if (projectId) openProjectChat(projectId);
-    } else if (opensReview(entry)) setReviewTaskId(entry.taskId);
-    else if (anchor && entry.kind === 'question' && canPeekTask(entry.taskId))
-      openPromptPeek(entry.taskId, anchor);
-    else jumpToWaitingTask(entry.taskId, entry.panel);
+    if (entries().some((current) => current.key === entry.key)) waiting.open(entry, anchor);
   }
   return (
     <>
-      <Show when={store.sidebarNeedsInputFirst && entries().length > 0}>
+      <Show when={store.sidebarNeedsInputFirst && all().length > 0}>
         <section class="sidebar-attention-tray" aria-label="Needs you">
-          <div class="sidebar-attention-tray-header">
-            <span style={{ 'font-size': sf(12), color: theme.warning, 'font-weight': '600' }}>
-              Needs you ({entries().length})
-            </span>
-            <IconButton
-              icon={<span aria-hidden="true">×</span>}
-              onClick={() => setSidebarNeedsInputFirst(false)}
-              title="Stop pinning actions that need attention (re-enable in Settings)"
-              size="sm"
-            />
-          </div>
-          <For each={entries().map((entry) => entry.key)}>
+          <h2>Needs you{entries().length > SHOWN ? ` (${entries().length})` : ''}</h2>
+          <For each={shown().map((entry) => entry.key)}>
             {(key) => (
               <Show when={entries().find((entry) => entry.key === key)}>
                 {(entry) => (
@@ -210,17 +163,29 @@ export function AttentionTray(props: { nowMs: number }) {
               </Show>
             )}
           </For>
+          <Show when={hidden() > 0}>
+            <button
+              type="button"
+              class="sidebar-attention-more"
+              aria-expanded={expanded()}
+              onClick={() => setExpanded(!expanded())}
+            >
+              {expanded() ? 'Show fewer' : `Show ${hidden()} more`}
+            </button>
+          </Show>
+          <Show when={elsewhere() > 0}>
+            <button
+              type="button"
+              class="sidebar-attention-more"
+              title="Show all projects"
+              onClick={() => setTaskProjectFilter(null)}
+            >
+              {elsewhere()} {entries().length > 0 ? 'more in' : 'in'} other projects
+            </button>
+          </Show>
         </section>
       </Show>
-      <Show when={reviewTask()}>
-        {(task) => (
-          <DelegationReviewDialog
-            task={task()}
-            open={true}
-            onClose={() => setReviewTaskId(undefined)}
-          />
-        )}
-      </Show>
+      <waiting.ReviewDialog />
     </>
   );
 }

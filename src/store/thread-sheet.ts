@@ -1,4 +1,4 @@
-// The Threads list unfolded over Project chat, where no list stands beside it: on Plan, in the
+// The Open tasks list unfolded over Project chat, where no list stands beside it: on Plan, in the
 // Board's panel, and on the project page while a task takes the page's place.
 
 import { createSignal } from 'solid-js';
@@ -8,7 +8,7 @@ import { threadReplacesPage } from './project-thread-view';
 
 const [openFor, setOpenFor] = createSignal<string>();
 
-/** Whether the project page has a place for its Threads list: beside the chat, or as a tab. */
+/** Whether the project page has a place for its Open tasks list: beside the chat, or as a tab. */
 export function threadsHavePlace(projectId: string): boolean {
   return store.libraryProjectId === projectId && !threadReplacesPage();
 }

@@ -11,7 +11,6 @@ type MockStore = {
   agents: Record<string, never>;
   taskOrder: string[];
   collapsedTaskOrder: string[];
-  projects: { id: string }[];
 };
 
 const core = vi.hoisted(() => ({
@@ -31,7 +30,6 @@ vi.mock('./core', async () => {
     agents: {},
     taskOrder: [],
     collapsedTaskOrder: [],
-    projects: [],
   });
   return core.harness.moduleMock();
 });
@@ -94,13 +92,7 @@ let mockStore: MockStore;
 
 beforeEach(() => {
   const harness = expectDefined(core.harness, 'mock store harness');
-  mockStore = harness.reset({
-    tasks: {},
-    agents: {},
-    taskOrder: [],
-    collapsedTaskOrder: [],
-    projects: [],
-  });
+  mockStore = harness.reset({ tasks: {}, agents: {}, taskOrder: [], collapsedTaskOrder: [] });
   status.questions.clear();
   status.working.clear();
   status.attention.clear();
@@ -142,29 +134,29 @@ describe('question wording', () => {
 });
 
 describe('questionEntries', () => {
-  it('returns only tasks waiting on an answer, newest question first', () => {
+  it('returns only tasks waiting on an answer, the longest wait first', () => {
     mockStore.taskOrder = ['task-1', 'task-2', 'task-3'];
     askingTask('task-1', { agentIds: ['agent-1'] }, { agentId: 'agent-1', since: 1_000 });
     askingTask('task-2', { agentIds: ['agent-2'] }, null);
     askingTask('task-3', { agentIds: ['agent-3'] }, { agentId: 'agent-3', since: 5_000 });
 
     expect(questionEntries()).toEqual([
-      { taskId: 'task-3', since: 5_000, panel: 'ai-terminal:agent-3' },
       { taskId: 'task-1', since: 1_000, panel: 'ai-terminal:agent-1' },
+      { taskId: 'task-3', since: 5_000, panel: 'ai-terminal:agent-3' },
     ]);
   });
 
   // The collapsed sweep is inert in the real app (collapsing kills the agents),
   // so this pins the sweep itself rather than a state a user can reach.
-  it('sweeps collapsed order too, keeping newest-first across both lists', () => {
+  it('sweeps collapsed order too, keeping the longest wait first across both lists', () => {
     mockStore.taskOrder = ['task-1'];
     mockStore.collapsedTaskOrder = ['task-2'];
-    askingTask('task-1', { agentIds: ['agent-1'] }, { agentId: 'agent-1', since: 1_000 });
-    askingTask('task-2', { agentIds: ['agent-2'] }, { agentId: 'agent-2', since: 9_000 });
+    askingTask('task-1', { agentIds: ['agent-1'] }, { agentId: 'agent-1', since: 9_000 });
+    askingTask('task-2', { agentIds: ['agent-2'] }, { agentId: 'agent-2', since: 1_000 });
 
     expect(questionEntries()).toEqual([
-      { taskId: 'task-2', since: 9_000, panel: 'ai-terminal:agent-2' },
-      { taskId: 'task-1', since: 1_000, panel: 'ai-terminal:agent-1' },
+      { taskId: 'task-2', since: 1_000, panel: 'ai-terminal:agent-2' },
+      { taskId: 'task-1', since: 9_000, panel: 'ai-terminal:agent-1' },
     ]);
   });
 
@@ -261,8 +253,8 @@ describe('independent attention reasons', () => {
     const entries = computeAttentionEntries();
     expect(entries.map((entry) => entry.kind)).toEqual(['question', 'question', 'review']);
     expect(entries.map((entry) => entry.panel)).toEqual([
-      'ai-terminal:agent-2',
       'ai-terminal:agent-1',
+      'ai-terminal:agent-2',
       null,
     ]);
     expect(new Set(entries.map((entry) => entry.key)).size).toBe(3);
@@ -382,12 +374,12 @@ describe('independent attention reasons', () => {
   it('names a task’s most pressing reason as the tray ranks them: questions, then failures, then reviews', () => {
     seedReview();
     expect(mostPressingAttention('task-1')).toMatchObject({ kind: 'question', since: 100 });
-    // Of two askers, the one the tray lists first: the newest.
+    // Of two askers, the one the tray lists first: the longest wait.
     status.questions.set('task-1', [
       { agentId: 'agent-1', since: 100 },
       { agentId: 'agent-2', since: 200 },
     ]);
-    expect(mostPressingAttention('task-1')).toMatchObject({ kind: 'question', since: 200 });
+    expect(mostPressingAttention('task-1')).toMatchObject({ kind: 'question', since: 100 });
     status.questions.clear();
     expect(mostPressingAttention('task-1')).toMatchObject({
       kind: 'review',

@@ -137,7 +137,7 @@ export function TaskBoardControls() {
         {/* The plan follows the selected project, so it needs a picker in reach. */}
         <Show when={!sidebarShown()}>
           {/* Board keys only work from a card, so hand the keyboard back after a pick. */}
-          <TaskProjectFilter hideLabel onPick={() => focusBoardCard(store.activeTaskId)} />
+          <TaskProjectFilter onPick={() => focusBoardCard(store.activeTaskId)} />
         </Show>
         <BoardSearch what={store.kanbanProjectId ? 'plan' : 'running tasks'} />
         {/* Both are about one project, so with all projects they are not there;

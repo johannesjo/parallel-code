@@ -196,7 +196,7 @@ select:focus-visible {
   font-size: 13px;
   line-height: 1.5;
 }
-/* Project chat's Threads: one line of a fixed height, and the list over the conversation, so
+/* Project chat's Open tasks: one line of a fixed height, and the list over the conversation, so
    neither the count nor the list moves it. */
 .mobile-threads {
   position: relative;

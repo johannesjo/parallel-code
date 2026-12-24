@@ -1,4 +1,4 @@
-// The project page's Threads view: the one list of what Project chat follows, proposes and
+// The project page's Open tasks: the one list of its tasks and of what Project chat proposes and
 // needs, as its page's tab. As the thread list beside the coordinator chat in Claude Projects,
 // it keeps the detail out of Project chat: a click opens the task to the chat's right.
 

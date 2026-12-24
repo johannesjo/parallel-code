@@ -1,9 +1,9 @@
-// What a project's Threads list holds, for the counts that stand where the list itself is
-// out of sight: Project chat's header, Plan's toggle, the Threads tab and the phone.
+// What a project's Open tasks list holds, for the counts that stand where the list itself is
+// out of sight: Project chat's header, Plan's toggle, the Open tasks tab and the phone.
 
 import { createMemo, type Accessor } from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
-import { agentThreads } from './agent-threads';
+import { openProjectTasks } from './agent-threads';
 import { chatNeedsUser, failedLaunches } from './project-chat-needs';
 import { createThreadUpdates, type ThreadUpdate } from './project-catch-up';
 import { scheduleProposals } from './schedule-proposals';
@@ -57,7 +57,7 @@ export function createWaitingThreads(
 ) {
   const rows = createThreadUpdates(() => {
     const id = projectId();
-    return id ? agentThreads(kanbanAgentTaskId(id)) : [];
+    return id ? openProjectTasks(id) : [];
   });
   const counts = createMemo<ThreadCounts>(
     () => {
@@ -68,7 +68,7 @@ export function createWaitingThreads(
     NOTHING,
     { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
   );
-  /** The other threads with an open question, in list order from the one after `openId`. */
+  /** The other tasks with an open question, in list order from the one after `openId`. */
   const questionsAfter = (openId: string | null): string[] => {
     const threads = rows().map((row) => row());
     const open = threads.findIndex((row) => row.task.id === openId);

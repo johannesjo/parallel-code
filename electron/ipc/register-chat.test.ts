@@ -128,6 +128,20 @@ describe('starting a chat', () => {
     await expect(start({ autoReview: 'yes' }).result).rejects.toThrow('autoReview');
   });
 
+  it('offers a Codex chat the app’s MCP server by flag and for its conversation', async () => {
+    const { started, result } = start({ provider: 'codex', command: 'codex' });
+    await result;
+    const launch = await started.mock.calls[0]?.[2]?.();
+    try {
+      expect(launch).toMatchObject({
+        args: ['--config', expect.stringContaining('mcp_servers.parallel-code=')],
+        mcpServers: { 'parallel-code': { args: expect.arrayContaining(['--token-file']) } },
+      });
+    } finally {
+      launch?.dispose();
+    }
+  });
+
   it('switches a running chat’s automatic review, and takes it without one', async () => {
     registerWithChat();
     const setAutoReview = vi.fn();

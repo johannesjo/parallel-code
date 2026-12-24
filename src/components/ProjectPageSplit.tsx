@@ -1,35 +1,45 @@
 import { createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
-import { chatIsTab, chatTabShown, setChatIsTab } from '../store/library-page';
+import { chatIsTab, chatTabShown, setChatIsTab, setRoomForChat } from '../store/library-page';
+import { setProjectChatOpenOnPage } from '../store/project-chat';
+import { projectChatOpenOnPage } from '../store/project-page-chat';
 import { threadReplacesPage } from '../store/project-thread-view';
 import type { Project } from '../store/types';
 import type { AgentPaneState } from './GitHubAgentPane';
 import { ProjectChatPane } from './ProjectChatHost';
 import { ResizablePanel, type PanelChild } from './ResizablePanel';
 
-// The project page has no way to close Project chat: it is the chat's home.
-const ALWAYS_OPEN: AgentPaneState = { open: () => true, setOpen: () => undefined };
-
 // Narrower than this, the page beside the chat's default width would be
 // cramped, and soon overflow; the chat becomes one of the page's tabs instead.
 const TABS_BELOW_PX = 780;
 
 /**
- * The project page with its Project chat on the left, whose column shares Plan's saved
- * width, so moving between the two pages leaves it where it was. In a narrow window the
- * page's header stays on top and its tabs switch between the chat and the page's views.
+ * The project page, at full width until the user opens Project chat on its left. The chat's
+ * column shares Plan's saved width, so moving between the two pages leaves it where it was. In
+ * a narrow window the page's header stays on top and its tabs switch between the chat and the
+ * page's views.
  */
 export function ProjectPageSplit(props: { project: Project; page: () => JSX.Element }) {
   const [narrow, setNarrow] = createSignal(false);
+  // A pane that is not mounted offers its chat no place, so opening the page starts no agent.
+  const chatPane: AgentPaneState = {
+    open: () => projectChatOpenOnPage(props.project.id),
+    setOpen: (open) => setProjectChatOpenOnPage(props.project.id, open),
+  };
   // With a task open in its place the page is hidden, and the chat is all that
   // is left; there is no header then whose tabs could bring it back.
-  createEffect(() => setChatIsTab(narrow() && !threadReplacesPage()));
-  onCleanup(() => setChatIsTab(false));
+  createEffect(() => setChatIsTab(narrow() && chatPane.open() && !threadReplacesPage()));
+  onCleanup(() => {
+    setChatIsTab(false);
+    setRoomForChat(undefined);
+  });
   let shell: HTMLDivElement | undefined;
   onMount(() => {
     if (!shell || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) =>
-      setNarrow(entry.contentRect.width < TABS_BELOW_PX),
-    );
+    const observer = new ResizeObserver(([entry]) => {
+      const hasRoom = entry.contentRect.width >= TABS_BELOW_PX;
+      setRoomForChat(hasRoom);
+      setNarrow(!hasRoom);
+    });
     observer.observe(shell);
     onCleanup(() => observer.disconnect());
   });
@@ -40,7 +50,11 @@ export function ProjectPageSplit(props: { project: Project; page: () => JSX.Elem
     minSize: 280,
     defaultSize: 420,
     resizeLabel: 'Resize Project chat pane',
-    content: () => <ProjectChatPane project={props.project} agentPane={ALWAYS_OPEN} />,
+    content: () => <ProjectChatPane project={props.project} agentPane={chatPane} />,
+  };
+  const panes = () => {
+    if (!chatPane.open()) return [page];
+    return chatIsTab() ? [page, chat] : [chat, page];
   };
   return (
     <div
@@ -60,7 +74,7 @@ export function ProjectPageSplit(props: { project: Project; page: () => JSX.Elem
         persistKey="kanban-agent"
         class="github-page"
         absorberIds={['page']}
-        children={chatIsTab() ? [page, chat] : [chat, page]}
+        children={panes()}
       />
     </div>
   );

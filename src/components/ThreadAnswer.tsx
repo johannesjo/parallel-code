@@ -1,4 +1,4 @@
-// Answers a waiting task from its row on the project page's Threads view: the
+// Answers a waiting task from its row on the project page's Open tasks: the
 // agent's whole question, its choices and a reply field that writes to that agent.
 
 import { Match, Show, Switch } from 'solid-js';

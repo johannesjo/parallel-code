@@ -1209,6 +1209,7 @@ it('shows the task beside Project chat even when the project filter leaves it ou
   for (const [id, projectId] of [
     ['foreign', 'two'],
     ['unrelated', 'two'],
+    ['kanban-agent-one', 'one'],
   ]) {
     setStore('tasks', id, {
       id,

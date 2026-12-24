@@ -1,4 +1,4 @@
-// Where a task Project chat follows stands in the Threads list, and why. The list, the counts
+// Where an open task of a project stands in the Open tasks list, and why. The list, the counts
 // in Project chat's header and the phone all go by it, so "Needs you" means one thing.
 
 import type { ThreadUpdate } from './project-catch-up';

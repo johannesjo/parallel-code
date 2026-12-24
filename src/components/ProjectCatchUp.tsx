@@ -30,7 +30,7 @@ function TaskLink(props: { task: Task }) {
   );
 }
 
-/** Marks the changed threads' rows in the Threads list, until the user has opened them. */
+/** Marks the changed threads' rows in the Open tasks list, until the user has opened them. */
 function createThreadNews(
   projectId: string,
   { rows, updates }: Pick<ReturnType<typeof createProjectCatchUp>, 'rows' | 'updates'>,
@@ -66,7 +66,7 @@ function createThreadNews(
   createEffect(() => setThreadNews(projectId, news()));
 }
 
-/** Finds out what changed while the user was away, for the marks in the Threads list. */
+/** Finds out what changed while the user was away, for the marks in the Open tasks list. */
 export function ProjectCatchUp(props: { projectId: string; focused: boolean }) {
   const projectId = untrack(() => props.projectId);
   const focused = () => props.focused;

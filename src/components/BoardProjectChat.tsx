@@ -79,7 +79,7 @@ function BoardChatSheet(props: { project: Project }) {
 
 /**
  * Projects with proposals waiting, among those the project filter shows; the
- * panel's chat has its own in its Threads list.
+ * panel's chat has its own in its Open tasks list.
  */
 function proposingProjects(): string[] {
   const filter = taskProjectFilter();
@@ -95,7 +95,7 @@ function proposingProjects(): string[] {
 
 /**
  * Tasks Project chat proposed for the user to start, from every project the
- * filter shows; shown only while one waits. The cards are the Threads list's own,
+ * filter shows; shown only while one waits. The cards are the Open tasks list's own,
  * so Start, Edit first and Dismiss behave as on Plan.
  */
 export function ProposedLane() {

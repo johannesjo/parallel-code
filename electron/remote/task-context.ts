@@ -42,7 +42,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const cut = (value: unknown, length: number): string =>
   typeof value === 'string' ? value.slice(0, length) : '';
 
-/** The renderer's Threads list for a Project chat, cut to what a phone can show. */
+/** The renderer's Open tasks list for a Project chat, cut to what a phone can show. */
 export function sanitizeRemoteThreads(value: unknown): RemoteThreads | undefined {
   if (!isObject(value) || !Array.isArray(value.groups)) return undefined;
   const { needYou } = value;

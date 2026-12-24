@@ -6,6 +6,7 @@ import type { LibraryIndexEntry, LibraryItem } from '../../electron/shared/libra
 import { setStore, store } from '../store/core';
 import { bumpLibraryRevision, setLibraryView } from '../store/library-page';
 import { openProjectChat } from '../store/project-chat';
+import { resetProjectPageChat } from '../store/project-page-chat';
 import { LibraryPage } from './LibraryPage';
 
 const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
@@ -85,6 +86,7 @@ beforeEach(() => {
 afterEach(() => {
   dispose();
   host.remove();
+  resetProjectPageChat();
   setStore('libraryProjectId', null);
   setLibraryView('tasks');
   vi.unstubAllGlobals();
@@ -93,7 +95,38 @@ afterEach(() => {
 const rows = () => [...host.querySelectorAll('.library-list li > button')];
 const chatPane = () => host.querySelector('aside[aria-label="Project chat"]');
 
+const chatButton = () => host.querySelector<HTMLButtonElement>('.library-chat-toggle');
+const chatTask = 'kanban-agent-proj';
+
+it('opens without Project chat, and starts it only from its button', async () => {
+  await settle();
+  expect(chatPane()).toBeNull();
+  expect(store.tasks[chatTask]).toBeUndefined();
+  expect(chatButton()?.textContent?.trim()).toBe('Start Project chat');
+  expect(chatButton()?.hasAttribute('aria-pressed')).toBe(false);
+
+  chatButton()?.click();
+  expect(chatPane()).not.toBeNull();
+  expect(chatButton()?.textContent?.trim()).toBe('Project chat');
+  expect(chatButton()?.getAttribute('aria-pressed')).toBe('true');
+});
+
+it('closes the chat from the button and from the pane, and remembers it for the project', () => {
+  chatButton()?.click();
+  chatButton()?.click();
+  expect(chatPane()).toBeNull();
+  expect(chatButton()?.getAttribute('aria-pressed')).toBe('false');
+  expect(store.projects[0].projectChat).toEqual({ closedOnPage: true });
+
+  chatButton()?.click();
+  expect(store.projects[0].projectChat).toBeUndefined();
+  chatPane()?.querySelector<HTMLButtonElement>('.github-agent-close')?.click();
+  expect(chatPane()).toBeNull();
+  expect(store.projects[0].projectChat).toEqual({ closedOnPage: true });
+});
+
 it("shows Project chat to the left of a code project's page", () => {
+  openProjectChat('proj');
   const page = host.querySelector('.library-page');
   const chat = chatPane();
   expect(page).not.toBeNull();
@@ -116,6 +149,7 @@ it('makes Project chat a tab of the page in a narrow window, keeping the same pa
     },
   );
   dispose();
+  openProjectChat('proj');
   dispose = render(() => <LibraryPage />, host);
   const pane = chatPane();
   const split = host.querySelector('.project-page-split');
@@ -128,10 +162,10 @@ it('makes Project chat a tab of the page in a narrow window, keeping the same pa
   const selected = () => host.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
   const chatShown = () => split?.classList.contains('chat-shown');
   narrow(1000);
-  expect(labels()[0]).toBe('Threads');
+  expect(labels()[0]).toBe('Open tasks');
 
   narrow(600);
-  expect(labels().slice(0, 3)).toEqual(['Project chat', 'Threads', 'Context']);
+  expect(labels().slice(0, 3)).toEqual(['Project chat', 'Open tasks', 'Context']);
   // The page's own view stays in front until the user picks the chat.
   expect(selected()).toBe('History');
   expect(chatShown()).toBe(false);
@@ -144,7 +178,7 @@ it('makes Project chat a tab of the page in a narrow window, keeping the same pa
   expect(chatShown()).toBe(true);
   // A link to another view leaves the chat.
   setLibraryView('threads');
-  expect(selected()).toBe('Threads');
+  expect(selected()).toBe('Open tasks');
   expect(chatShown()).toBe(false);
   // The shortcut that focuses the chat brings it to the front first.
   openProjectChat('proj');
@@ -152,7 +186,7 @@ it('makes Project chat a tab of the page in a narrow window, keeping the same pa
   expect(chatPane()).toBe(pane);
 
   narrow(1000);
-  expect(labels()[0]).toBe('Threads');
+  expect(labels()[0]).toBe('Open tasks');
   expect(chatShown()).toBe(false);
   // The same element: the chat's terminal is not remounted by the move.
   expect(chatPane()).toBe(pane);
@@ -160,6 +194,7 @@ it('makes Project chat a tab of the page in a narrow window, keeping the same pa
 
 it("leaves Project chat off a document project's page, which has no task flow", () => {
   setStore('projects', 0, { kind: 'document', documentPath: '/repo/notes' });
+  expect(chatButton()).toBeNull();
   expect(host.querySelector('.library-page')).not.toBeNull();
   expect(chatPane()).toBeNull();
 });

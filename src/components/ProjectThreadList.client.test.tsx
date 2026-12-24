@@ -143,6 +143,21 @@ it('keeps its groups in one order, and shows none without anything in it', () =>
   ]);
 });
 
+it('lists every open task of the project, also without Project chat', () => {
+  setStore(
+    produce((s) => {
+      s.tasks = { A: s.tasks.A, C: s.tasks.C };
+      s.tasks.A.createdByTaskId = undefined;
+      s.tasks.B = task('B', { projectId: 'api', createdByTaskId: undefined });
+    }),
+  );
+  show();
+  expect(names('Idle')).toEqual(['A', 'C']);
+  expect(head('A')?.title).toBe('Open A beside Project chat');
+  setStore('libraryProjectId', 'web');
+  expect(head('A')?.title).toBe('Open A');
+});
+
 it('shows the first request in full, and the next one only on a click', () => {
   asks('A');
   asks('B');

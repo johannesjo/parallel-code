@@ -51,7 +51,7 @@ export interface RemoteAgent {
   waiting?: number;
   /** Why they wait, in words for someone away from the computer. */
   waitReason?: string;
-  /** What the project's Project chat follows and proposes, as the desktop's Threads list. */
+  /** What the project's Project chat follows and proposes, as the desktop's Open tasks list. */
   threads?: RemoteThreads;
 }
 

@@ -1,5 +1,7 @@
 import { batch } from 'solid-js';
-import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
+import { kanbanAgentTaskId } from '../documents/task-id';
+import { boardChatProjects, projectChatAsk } from './board-chat';
+import { projectChatDecision } from './project-chat-decision';
 import { store } from './core';
 import { delegationStates } from './delegation';
 import { isLandedTaskState } from './landing';
@@ -19,26 +21,23 @@ import { uncollapseTask } from './tasks';
 import { awaitsOpenPr } from './task-prs';
 import { isPrBabysat } from './pr-babysit';
 import { getTaskAttentionState, getTaskOpenQuestions, isTaskWorking } from './taskStatus';
-import { projectChatDecision } from './project-chat-decision';
-import { chatNeedsUser } from './project-chat-needs';
 import { getTaskChangesSinceVisit } from './task-visits';
 
-export interface AttentionEntry {
+/** One reason a task waits on the user. */
+export interface TaskReason {
   key: string;
-  /** `project_chat`: Project chat itself waits, whose task has no panel of its own to open. */
-  kind:
-    | 'question'
-    | 'project_chat'
-    | 'review'
-    | 'launch_failed'
-    | 'delivery_failed'
-    | 'integration_issue';
+  kind: 'question' | 'review' | 'launch_failed' | 'delivery_failed' | 'integration_issue';
   taskId: string;
   label: string;
   detail?: string;
   /** Only a timestamp recorded by the source, never a derived first-seen time. */
   since?: number;
   panel: string | null;
+}
+
+export interface AttentionEntry extends Omit<TaskReason, 'kind'> {
+  /** `chat_…`: a Project chat, whose task (`taskId`) is in no task list. */
+  kind: TaskReason['kind'] | 'chat_question' | 'chat_failed';
   /** App-attested changes since the user last had the task open, on reviews only;
    *  never agent claims. */
   changes: string[];
@@ -71,8 +70,6 @@ function askingAgentLabel(
   const shellIndex = task.shellAgentIds.indexOf(agentId);
   return task.shellAgentIds.length > 1 ? `Shell ${shellIndex + 1}` : 'Shell';
 }
-
-export type TaskReason = Omit<AttentionEntry, 'changes'>;
 
 function taskAttentionEntries(taskId: string): TaskReason[] {
   const task = store.tasks[taskId];
@@ -155,16 +152,17 @@ function taskAttentionEntries(taskId: string): TaskReason[] {
 
 /** How soon a reason needs the user: an agent blocked on a question first, reviews last. */
 function attentionRank(entry: { kind: AttentionEntry['kind'] }): number {
-  if (entry.kind === 'question' || entry.kind === 'project_chat') return 0;
+  if (entry.kind === 'question' || entry.kind === 'chat_question') return 0;
   return entry.kind === 'review' ? 2 : 1;
 }
 
-/** The tray's order: by rank, and the newest question first. */
-function byUrgency(a: TaskReason, b: TaskReason): number {
-  return (
-    attentionRank(a) - attentionRank(b) ||
-    (a.kind === 'question' && b.kind === 'question' ? (b.since ?? 0) - (a.since ?? 0) : 0)
-  );
+type UrgencyKey = Pick<AttentionEntry, 'kind' | 'since'>;
+
+/** The tray's order: by rank, then the longest wait first; what has no known start comes last. */
+function byUrgency(a: UrgencyKey, b: UrgencyKey): number {
+  const rank = attentionRank(a) - attentionRank(b);
+  if (rank || a.since === b.since) return rank;
+  return (a.since ?? Infinity) - (b.since ?? Infinity);
 }
 
 /** The task's first reason in the Needs you tray, ranked as the tray ranks them. */
@@ -198,28 +196,46 @@ export function computeAttentionEntries(): AttentionEntry[] {
       }));
     },
   );
-  return [...entries, ...projectChatEntries()].sort(byUrgency);
+  return entries.sort(byUrgency);
 }
 
-/** Each project's Project chat that asks the user something or stopped; no list holds its task. */
+/** Project chats that wait on the user or stopped with an error. */
 function projectChatEntries(): AttentionEntry[] {
-  return store.projects.flatMap(({ id }) => {
-    const reason = chatNeedsUser(id);
-    if (!reason) return [];
-    const taskId = kanbanAgentTaskId(id);
-    const since = projectChatDecision(taskId)?.since;
+  return boardChatProjects().flatMap((project) => {
+    const state = projectChatAsk(project.id);
+    if (!state) return [];
+    const taskId = kanbanAgentTaskId(project.id);
+    const decision = projectChatDecision(taskId);
+    const question = taskAttentionEntries(taskId).find((entry) => entry.kind === 'question');
+    const failed = state === 'error';
     return [
       {
-        key: JSON.stringify([taskId, 'project_chat', reason]),
-        kind: 'project_chat',
+        key: JSON.stringify([taskId, state]),
+        kind: failed ? 'chat_failed' : 'chat_question',
         taskId,
-        label: reason,
-        ...(since !== undefined && { since }),
+        label: failed ? 'Stopped with an error' : (question?.label ?? 'Answer question'),
+        detail: failed ? undefined : (question?.detail ?? decision?.question),
+        since: failed ? undefined : (question?.since ?? decision?.since),
         panel: null,
         changes: [],
       },
     ];
   });
+}
+
+/** Everything the sidebar lists under Needs you: the tasks' reasons and the waiting Project chats. */
+export function computeNeedsYou(): AttentionEntry[] {
+  return [...computeAttentionEntries(), ...projectChatEntries()].sort(byUrgency);
+}
+
+/** How many tasks and Project chats of each project wait; several reasons on one count once. */
+export function needsYouByProject(entries: readonly AttentionEntry[]): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const taskId of new Set(entries.map((entry) => entry.taskId))) {
+    const projectId = store.tasks[taskId]?.projectId;
+    if (projectId) counts.set(projectId, (counts.get(projectId) ?? 0) + 1);
+  }
+  return counts;
 }
 
 /** Count child tasks once even when they have several reasons; launches have no child yet. */

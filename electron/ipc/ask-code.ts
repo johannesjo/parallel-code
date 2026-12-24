@@ -9,6 +9,7 @@ import { loadEnvFile } from './env-file.js';
 import { utf8Text } from './utf8-text.js';
 import { projectAgentEnv } from './project-env.js';
 import { neutralFolder, neutralFolderEnv, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
+import { codexExecEffort, codexExecHasFlags } from './codex-cli-flags.js';
 import { defaultCodexEffort, defaultCodexModel, listCodexModels } from './codex-models.js';
 import {
   ASK_CODE_CLAUDE_EFFORT,
@@ -37,6 +38,7 @@ import {
   assertCanStart,
   assertPromptWithinLimit,
 } from './request-registry.js';
+import { errMessage } from '../log.js';
 
 interface AskCodeRequest {
   requestId: string;
@@ -60,13 +62,16 @@ interface AskCodeRequest {
 const taskOwner = (args: AskCodeRequest): ProcessOwner | undefined =>
   args.taskId ? { kind: 'task', taskId: args.taskId } : undefined;
 
-const activeRequests = new RequestRegistry<ChildProcess>({
+/** What a request's slot holds on to: its CLI, or a Codex run from before its CLI starts. */
+type StoppableRun = Pick<ChildProcess, 'kill'>;
+
+const activeRequests = new RequestRegistry<StoppableRun>({
   maxConcurrent: ASK_CODE_MAX_CONCURRENT,
   timeoutMs: ASK_CODE_TIMEOUT_MS,
 });
 
 /** Agent consults get their own slots, so running ones never starve tours and reviews. */
-const consultRequests = new RequestRegistry<ChildProcess>({
+const consultRequests = new RequestRegistry<StoppableRun>({
   maxConcurrent: CONSULT_LIMITS.runningTotal,
   timeoutMs: CONSULT_TIMEOUT_MS,
 });
@@ -170,7 +175,7 @@ export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
 function askAboutCodeClaude(
   args: AskCodeRequest,
   send: (msg: unknown) => void,
-  registry: RequestRegistry<ChildProcess>,
+  registry: RequestRegistry<StoppableRun>,
 ): void {
   const { requestId, prompt, cwd, envFile } = args;
   const isStructured = isStructuredPurpose(args.purpose);
@@ -364,10 +369,11 @@ function asText(value: unknown): string {
  * diff clear of the OS argument-size limit.
  *
  * An answer must come from the context the app supplied (a review may also
- * read the worktree), as the Claude CLI's tool flags ensure, so the configured
- * MCP servers and web search are switched off. shortcut: Codex has no flag for its own shell tool, so the
+ * read the worktree), as the Claude CLI's tool flags ensure, so web search is
+ * switched off. shortcut: Codex has no flag for its own shell tool, so the
  * read-only sandbox is the ceiling here — drop the tool itself once the CLI
- * supports it.
+ * supports it. Nor has it one for the MCP servers in the user's config, which
+ * therefore start (see `CODEX_NO_TOOLS_CONFIG`).
  *
  * That sandbox lets the shell read any file on this computer, and Codex loads
  * instructions and runs git where it starts. So in a folder a Docker agent
@@ -377,7 +383,7 @@ function asText(value: unknown): string {
 function askAboutCodeCodex(
   args: AskCodeRequest,
   send: (msg: unknown) => void,
-  registry: RequestRegistry<ChildProcess>,
+  registry: RequestRegistry<StoppableRun>,
 ): void {
   validateCommand('codex');
   const away = sandboxedWorktreeOf(args.cwd) !== null;
@@ -386,6 +392,62 @@ function askAboutCodeCodex(
       "Codex can read any file on this computer, so it does not read a Docker task's files. Choose Claude Code for this.",
     );
   }
+  const cwd = away ? neutralFolder() : args.cwd;
+  const env = {
+    ...askCodeEnv(args.envFile, args.projectId),
+    ...(away ? neutralFolderEnv() : {}),
+  };
+  let proc: ChildProcess | undefined;
+  let stopped = false;
+  // The slot is held from here on, so a run stopped while Codex is asked for its flags
+  // never starts.
+  const session = AskCodeSession.start<StoppableRun>(
+    registry,
+    args.requestId,
+    {
+      kill: (signal) => {
+        stopped = true;
+        return proc?.kill(signal) ?? true;
+      },
+    },
+    send,
+    (request) => request.kill('SIGTERM'),
+    askCodeTimeoutMs(args.purpose),
+  );
+  codexExecHasFlags('codex', cwd)
+    .then((hasFlags) => {
+      if (!stopped) proc = startCodexExec(args, { cwd, env, hasFlags }, session, send);
+      else if (session.complete()) send({ type: 'done', exitCode: null });
+    })
+    .catch((err: unknown) => {
+      session.cleanup();
+      if (!session.complete()) return;
+      send({ type: 'error', text: errMessage(err) });
+      send({ type: 'done', exitCode: 1 });
+    });
+}
+
+/**
+ * Web search and MCP servers off, for a Codex without flags for its settings. Each version
+ * heeds some of these keys and ignores the rest: `mcp_servers={}` works in 0.66 but no
+ * longer in 0.73, `tools.web_search` in 0.80, and `web_search` from 0.100 on.
+ */
+const CODEX_NO_TOOLS_CONFIG = [
+  '-c',
+  'mcp_servers={}',
+  '-c',
+  'tools.web_search=false',
+  '-c',
+  'web_search="disabled"',
+];
+
+/** Starts the CLI for a run that already holds its slot, and passes its answer on. */
+function startCodexExec(
+  args: AskCodeRequest,
+  launch: { cwd: string; env: Record<string, string>; hasFlags: boolean },
+  session: AskCodeSession<StoppableRun>,
+  send: (msg: unknown) => void,
+): ChildProcess {
   const consult = args.purpose === 'consult';
   // Named even when the reader picked none, so the model shown is the one that runs.
   // A consult runs the model the user's own Codex sessions use, unless one is named.
@@ -403,21 +465,14 @@ function askAboutCodeCodex(
         '--sandbox',
         'read-only',
         '--skip-git-repo-check',
-        '-c',
-        'mcp_servers={}',
-        '-c',
-        'tools.web_search=false',
+        ...(launch.hasFlags ? ['--web-search', 'disabled'] : CODEX_NO_TOOLS_CONFIG),
         ...(model ? ['-m', model] : []),
-        // Codex has no effort flag; the config override takes a TOML value.
-        ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []),
+        ...(effort ? codexExecEffort(effort, launch.hasFlags) : []),
         '-',
       ],
       {
-        cwd: away ? neutralFolder() : args.cwd,
-        env: {
-          ...askCodeEnv(args.envFile, args.projectId),
-          ...(away ? neutralFolderEnv() : {}),
-        },
+        cwd: launch.cwd,
+        env: launch.env,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: consult,
         taskGroup: args.taskId,
@@ -426,14 +481,6 @@ function askAboutCodeCodex(
     taskOwner(args),
   );
 
-  const session = AskCodeSession.start(
-    registry,
-    args.requestId,
-    proc,
-    send,
-    (request) => request.kill('SIGTERM'),
-    askCodeTimeoutMs(args.purpose),
-  );
   const parser = new CodexJsonl(consult);
 
   proc.stdout?.on(
@@ -470,6 +517,7 @@ function askAboutCodeCodex(
     proc.kill('SIGTERM');
   });
   proc.stdin?.end(`${askCodeSystemPrompt(args.purpose)}\n\n${args.prompt}`);
+  return proc;
 }
 
 export function cancelAskAboutCode(requestId: string): void {

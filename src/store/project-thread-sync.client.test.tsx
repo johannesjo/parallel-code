@@ -35,7 +35,13 @@ beforeEach(() => {
   setStore({
     githubIssuesProjectId: null,
     projects: [project('p1'), project('p2')],
-    tasks: { a: task('a', 'p1'), b: task('b', 'p1'), elsewhere: task('elsewhere', 'p2') },
+    tasks: {
+      // The project page shows Project chat once there is one.
+      'kanban-agent-p1': task('kanban-agent-p1', 'p1'),
+      a: task('a', 'p1'),
+      b: task('b', 'p1'),
+      elsewhere: task('elsewhere', 'p2'),
+    },
     taskOrder: ['a', 'b', 'elsewhere'],
     activeTaskId: null,
     boardView: false,

@@ -7,8 +7,10 @@ type MockStore = {
   tasks: Record<string, MockTask>;
   terminals: Record<string, Record<string, unknown>>;
   taskOrder: string[];
+  collapsedTaskOrder: string[];
   projects: Array<{
     id: string;
+    tasksCollapsed?: boolean;
     terminalBookmarks?: Array<{ id: string; command: string }>;
     quickEditSource?: string;
     quickEditTransient?: boolean;
@@ -71,10 +73,6 @@ vi.mock('./notification', () => ({
   showNotification: vi.fn(),
 }));
 
-vi.mock('./sidebar-order', () => ({
-  computeSidebarTaskOrder: vi.fn(() => mockStore.taskOrder),
-}));
-
 vi.mock('./tasks', () => ({
   uncollapseTask: vi.fn((id: string) => {
     if (mockStore.tasks[id]) mockStore.tasks[id].collapsed = false;
@@ -88,6 +86,7 @@ import {
   isPanelFocused,
   isSideColumnPanel,
   focusSidebar,
+  foldSidebarRow,
   registerAction,
   registerFocusFn,
   scrollTaskElementIntoView,
@@ -111,6 +110,9 @@ function setTask(id: string, overrides: Record<string, unknown> = {}): void {
   };
 }
 
+/** The project and the task whose row has the sidebar's ring. */
+const marked = () => [mockStore.sidebarFocusedProjectId, mockStore.sidebarFocusedTaskId];
+
 beforeEach(() => {
   vi.clearAllMocks();
   const harness = expectDefined(core.harness, 'mock store harness');
@@ -120,6 +122,7 @@ beforeEach(() => {
     tasks: {},
     terminals: {},
     taskOrder: ['task-1'],
+    collapsedTaskOrder: [],
     projects: [{ id: 'project-1', terminalBookmarks: [] }],
     focusedPanel: {},
     sidebarFocused: false,
@@ -430,17 +433,70 @@ describe('focus navigation neighbor map', () => {
   });
 
   it('marks a row that shows when the current task has none in the sidebar', () => {
+    mockStore.projects = [{ id: 'first' }, { id: 'project-1' }];
+    for (const id of ['task-2', 'task-3']) setTask(id);
     mockStore.taskOrder = ['task-2', 'task-3'];
     mockStore.activeTaskId = 'task-3';
     focusSidebar();
-    expect(mockStore.sidebarFocusedTaskId).toBe('task-3');
+    expect(marked()).toEqual([null, 'task-3']);
+
+    // Folded away: the row of its project stands for it.
+    mockStore.projects[1].tasksCollapsed = true;
+    focusSidebar();
+    expect(marked()).toEqual(['project-1', null]);
 
     mockStore.activeTaskId = 'filtered-out';
     focusSidebar();
-    expect(mockStore.sidebarFocusedTaskId).toBe('task-2');
+    expect(marked()).toEqual(['first', null]);
+  });
+
+  it('walks projects and their tasks as one list, and stays on the last row', () => {
+    mockStore.projects = [{ id: 'project-1' }, { id: 'empty' }];
+    setTask('task-1');
+    mockStore.sidebarFocused = true;
+    mockStore.sidebarFocusedProjectId = 'project-1';
+
+    navigateRow('down');
+    expect(marked()).toEqual([null, 'task-1']);
+    navigateRow('down');
+    expect(marked()).toEqual(['empty', null]);
+    navigateRow('down');
+    expect(marked()).toEqual(['empty', null]);
+    navigateRow('up');
+    navigateRow('up');
+    navigateRow('up');
+    expect(marked()).toEqual(['project-1', null]);
+  });
+
+  it('opens, enters and folds a project with the right and left arrows', () => {
+    mockStore.projects = [{ id: 'project-1', tasksCollapsed: true }, { id: 'empty' }];
+    setTask('task-1');
+    mockStore.sidebarFocused = true;
+    mockStore.sidebarFocusedProjectId = 'project-1';
+
+    expect(foldSidebarRow('left')).toBe(false);
+    expect(foldSidebarRow('right')).toBe(true);
+    expect(mockStore.projects[0].tasksCollapsed).toBe(false);
+    expect(marked()).toEqual(['project-1', null]);
+
+    foldSidebarRow('right');
+    expect(marked()).toEqual([null, 'task-1']);
+    expect(foldSidebarRow('right')).toBe(false);
+
+    // Out of the task to its project, then the project folds.
+    foldSidebarRow('left');
+    expect(marked()).toEqual(['project-1', null]);
+    expect(mockStore.projects[0].tasksCollapsed).toBe(false);
+    foldSidebarRow('left');
+    expect(mockStore.projects[0].tasksCollapsed).toBe(true);
+
+    // Nothing to open in a project without tasks.
+    mockStore.sidebarFocusedProjectId = 'empty';
+    expect(foldSidebarRow('right')).toBe(false);
   });
 
   it('brings the mark in the sidebar back before moving it', () => {
+    for (const id of ['task-1', 'task-2', 'task-3']) setTask(id);
     mockStore.taskOrder = ['task-1', 'task-2', 'task-3'];
     mockStore.activeTaskId = 'task-2';
     mockStore.sidebarFocused = true;
