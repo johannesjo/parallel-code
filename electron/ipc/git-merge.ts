@@ -583,9 +583,8 @@ export function mergeTask(
     const mainBranch = baseBranch ?? (await detectMainBranch(projectRoot));
     await requireBranch(taskWorktree, branchName);
     // Under the lock: the merge may have waited for it for minutes.
-    const head = expectedHead && (await resolveCommit(projectRoot, `refs/heads/${branchName}`));
-    if (head !== expectedHead)
-      throw new Error('The branch has new commits since it was approved; nothing was merged.');
+    if (expectedHead)
+      requireExpected(await resolveCommit(projectRoot, `refs/heads/${branchName}`), expectedHead);
     const { linesAdded, linesRemoved } = await computeBranchDiffStats(
       projectRoot,
       mainBranch,
@@ -606,6 +605,7 @@ export function mergeTask(
     const landing: Landing = {
       ...{ merge, projectRoot, taskWorktree, env, step: { signal }, notes },
       takenOut: [],
+      expectedHead,
     };
     const mergedHead = await inOperation(merge.id, async () => {
       let landed: Landed;
@@ -667,6 +667,14 @@ interface Landing {
   notes: string[];
   /** Work of the task's that is no longer in its worktree but in a stash, a sentence each. */
   takenOut: string[];
+  /** The only commit of the task's branch that may land, unless any may. */
+  expectedHead?: string;
+}
+
+/** Refuses commits that nobody has approved. */
+function requireExpected(head: string | null | undefined, expected: string | undefined): void {
+  if (expected && head !== expected)
+    throw new Error('The branch has new commits since it was approved; nothing was merged.');
 }
 
 interface Landed {
@@ -711,12 +719,17 @@ async function settle(
  * Notes the merge as begun. Resolves to the task's commit it takes in. Git would merge that into
  * whatever is checked out, which someone may have changed while a hook ran.
  */
-async function beginLanding({ merge, projectRoot }: Landing, subject?: string): Promise<string> {
+async function beginLanding(
+  { merge, projectRoot, expectedHead }: Landing,
+  subject?: string,
+): Promise<string> {
   // Read just before the merge, so that whatever the branch gains later counts as left out.
   const { stdout } = await exec('git', ['rev-parse', '--verify', `refs/heads/${merge.branch}`], {
     cwd: projectRoot,
   });
   const taskHead = stdout.trim();
+  // By now it may also have waited for a commit in the checkout, or for a hook.
+  requireExpected(taskHead, expectedHead);
   await noteProgress(merge, 'merge', merge.root, taskHead, { subject });
   const { root, base, progress } = merge;
   const baseRef = await fullRef(root, `refs/heads/${base}`).catch(() => undefined);
@@ -880,6 +893,11 @@ async function landCommits(landing: Landing): Promise<Landed> {
     // merge commit below then still lands it, or reports real conflicts.
     if (failed?.conflicts.length) rebased = false;
     else if (failed) throw mergeFailure('Merge', failed.conflicts, failed.error);
+    else {
+      requireExpected(merge.progress?.head, landing.expectedHead);
+      // They have other ids now.
+      landing.expectedHead = undefined;
+    }
     landing.takenOut.push(...notes.splice(before));
   }
   const mergedHead = await beginLanding(landing);

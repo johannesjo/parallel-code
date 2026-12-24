@@ -869,6 +869,36 @@ describeOnPosix('someone who is quicker than the next command', () => {
     if (!squash)
       expect(git(repo.root, 'log', '-1', '--format=%s', 'main')).toBe(`Merge branch '${BRANCH}'`);
   });
+
+  // It has compared the two by then, but a hook or a commit in the checkout may hold it up.
+  it.each([
+    ['fast-forward', false],
+    ['rebase', false],
+    ['merge commit', false],
+    ['rebase', true],
+  ] as const)('merges nothing but the approved commit (%s, squash %s)', async (shape, squash) => {
+    const repo = createRepo(base, shape);
+    const { main, rest } = snapshot(repo);
+    const approved = git(repo.worktree, 'rev-parse', 'HEAD');
+    const mergeApproved = () =>
+      mergeTask(
+        ...([repo.root, BRANCH, squash, 'Squashed', false, 'main', repo.worktree] as const),
+        ...([undefined, true, {}, approved] as const),
+      );
+    meanwhile.act = () => git(repo.worktree, 'commit', '-qm', 'late', '--allow-empty');
+    meanwhile.before = (args) => args.includes('checkout');
+    await expect(mergeApproved()).rejects.toThrow(
+      'The branch has new commits since it was approved; nothing was merged.',
+    );
+    expect(snapshot(repo)).toMatchObject({ main, rest: { dev: rest.dev, root: rest.root } });
+    expect(snapshot(repo).rest.stashes).toBe('');
+
+    git(repo.worktree, 'stash', '-q');
+    git(repo.worktree, 'reset', '-q', '--hard', approved);
+    git(repo.worktree, 'stash', 'pop', '-q');
+    await mergeApproved();
+    expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
+  });
 });
 
 describeOnPosix('the time limit', () => {
