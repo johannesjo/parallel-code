@@ -137,6 +137,16 @@ describe('isMenuBlockingAutoSend', () => {
     expect(isMenuBlockingAutoSend(tail)).toBe(true);
   });
 
+  it("blocks on Claude's theme menu in a wide pane", () => {
+    const preview = `\x1b[2G${'╌'.repeat(400)}\r\n`;
+    const tail =
+      'Choose\x1b[9Gthe\x1b[13Gtext\x1b[18Gstyle\r\n\x1b[2G❯\x1b[4G✔\x1b[6GAuto\r\n\x1b[6GDark\x1b[11Gmode\r\n' +
+      preview.repeat(4) +
+      '\x1b[20Genter\x1b[26Gto\x1b[29Gcontinue\r\n';
+    expect(isMenuBlockingAutoSend(tail)).toBe(true);
+    expect(isMenuBlockingAutoSend(`${tail}❯ \r\n`)).toBe(false);
+  });
+
   it('lets the send through once the composer is drawn below the menu', () => {
     const tail = `${CODEX_UPDATE_MENU_TAIL}\x1b[2J\x1b[20;1H› Ask Codex to do anything`;
     expect(isMenuBlockingAutoSend(tail)).toBe(false);

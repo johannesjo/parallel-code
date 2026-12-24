@@ -41,6 +41,7 @@ import {
   SELECTION_CURSOR_LINE,
   cursorRowsToLines,
   showsSelectionMenu,
+  showsSetupScreen,
   stripAnsi,
 } from '../../electron/mcp/prompt-detect';
 
@@ -450,6 +451,8 @@ export function looksLikeQuestion(tail: string): boolean {
   // so read it in rows; it is a question only until a prompt is drawn below it.
   const rows = stripAnsi(cursorRowsToLines(analysisTail));
   if (AGENT_UPDATE_MENU_PATTERN.test(rows) && showsSelectionMenu(rows)) return true;
+  // Theme, sign-in and trust menus of an agent's first start.
+  if (showsSetupScreen(rows)) return true;
   // Use the full visible content — do NOT slice to a small suffix.
   // TUI agents (Copilot CLI, Codex CLI) use cursor positioning instead of
   // newlines, so all rendered text collapses to one long string.  A 500-char
