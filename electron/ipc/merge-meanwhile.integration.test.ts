@@ -379,6 +379,18 @@ describe.skipIf(process.platform === 'win32').concurrent('a hook that changes ot
     expect(snapshot(repo).rest).toEqual(before.rest);
   });
 
+  it.each<[string, (repo: TestRepo) => Promise<unknown>, Shape, string]>([
+    ['a squash', squash, 'rebase', 'commit-msg'],
+    ['a merge', merge, 'merge commit', 'pre-merge-commit'],
+  ])('does not count what it takes back of %s', async (_what, start, shape, hook) => {
+    const repo = createNeeded(shape);
+    const before = snapshot(repo);
+    installHook(repo, hook, ['git reset -q --hard']);
+    expect(await start(repo)).not.toHaveProperty('warning');
+    expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
+    expect(snapshot(repo).rest).toEqual(before.rest);
+  });
+
   it.each<[string, string[], string]>([
     // A stash of the file would have the last of them only.
     ['two versions of a file', [CHANGES[1], 'git add plan.txt', 'echo again > plan.txt'], 'main'],

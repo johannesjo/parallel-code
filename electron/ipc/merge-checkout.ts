@@ -369,7 +369,12 @@ export async function clearTheWay(merge: UnfinishedMerge, landed = false): Promi
     ]);
     if (needed.size === 0) return notes;
     const changed = await changedFiles(root);
-    const inTheWay = changed.filter(({ file, submodule }) => needed.has(file) && !submodule);
+    let inTheWay = changed.filter(({ file, submodule }) => needed.has(file) && !submodule);
+    if (returnTo && inTheWay.length > 0) {
+      // Git takes a file that is as it will be there, as when a hook has taken the merge back.
+      const others = new Set(await filesIn(root, ['--cached', revisionOf(returnTo)]));
+      inTheWay = inTheWay.filter(({ file, state }) => state[1] !== '.' || others.has(file));
+    }
     if (inTheWay.length === 0) return notes;
     const isReplaced = ({ file }: ChangedFile) =>
       isFolder(path.join(root, file)) || inPlaceOf(root, file) !== undefined;
