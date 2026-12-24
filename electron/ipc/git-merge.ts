@@ -8,7 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import type { Notify } from './notify.js';
 import { filesWithOnlyPreamble, withoutPreamble } from '../mcp/preamble.js';
-import { debug as logDebug, errMessage } from '../log.js';
+import { debug as logDebug, errMessage, warn as logWarn } from '../log.js';
 import { keepsCommitTimes, taskCommitTimeEnv } from './commit-times.js';
 import {
   exec,
@@ -43,6 +43,7 @@ import {
   beginMerge,
   beginUpdate,
   checkoutArgsForHead,
+  clearTheWay,
   describeHead,
   moveCheckout,
   putBack,
@@ -571,6 +572,8 @@ export function mergeTask(
   /** Merge into a checkout with uncommitted changes by setting them aside. */
   allowDirtyTarget = false,
   mayGo: MayGo = {},
+  /** The commit that was approved or checked: a branch that has moved on is not merged. */
+  expectedHead?: string,
 ): Promise<MergeResult> {
   // For imported/external worktrees, the caller passes the real path; for
   // managed ones we fall back to the conventional .worktrees/<branch> layout.
@@ -579,6 +582,10 @@ export function mergeTask(
   return gitOperation(projectRoot, cancellable, async (signal, hold) => {
     const mainBranch = baseBranch ?? (await detectMainBranch(projectRoot));
     await requireBranch(taskWorktree, branchName);
+    // Under the lock: the merge may have waited for it for minutes.
+    const head = expectedHead && (await resolveCommit(projectRoot, `refs/heads/${branchName}`));
+    if (head !== expectedHead)
+      throw new Error('The branch has new commits since it was approved; nothing was merged.');
     const { linesAdded, linesRemoved } = await computeBranchDiffStats(
       projectRoot,
       mainBranch,
@@ -596,7 +603,10 @@ export function mergeTask(
 
     const checkouts = { root, worktree: taskWorktree };
     const { merge, notes } = await beginMerge(checkouts, branchName, mainBranch, hold);
-    const landing: Landing = { merge, projectRoot, taskWorktree, env, step: { signal }, notes };
+    const landing: Landing = {
+      ...{ merge, projectRoot, taskWorktree, env, step: { signal }, notes },
+      takenOut: [],
+    };
     const mergedHead = await inOperation(merge.id, async () => {
       let landed: Landed;
       try {
@@ -615,7 +625,7 @@ export function mergeTask(
       } catch (e) {
         const stopped = signal.aborted || e instanceof GitStoppedError;
         const step = stopped ? { hooks: false } : { signal };
-        notes.push(...(await putBack(merge, { ...step, ended: cutOff(e) })));
+        notes.push(...landing.takenOut, ...(await putBack(merge, { ...step, ended: cutOff(e) })));
         // The reason alone would leave the user unaware of what is not back in place.
         if (signal.aborted) throw new Error([MERGE_CANCELLED, ...notes].join(' '));
         throw notes.length > 0 ? new Error(withNotes(errMessage(e), notes)) : e;
@@ -628,7 +638,9 @@ export function mergeTask(
     });
 
     const task = { projectRoot, branchName, worktreePath: taskWorktree, mergedHead };
-    const kept = cleanup ? await unmergedWork({ ...task, ...mayGo }) : [];
+    const { takenOut } = landing;
+    const kept = cleanup ? [...takenOut, ...(await unmergedWork({ ...task, ...mayGo }))] : [];
+    if (!cleanup) notes.unshift(...takenOut);
     // Asked last: the task may go once this has answered.
     if (signal.aborted)
       (cleanup ? kept : notes).unshift('The merge had landed when you cancelled.');
@@ -653,6 +665,8 @@ interface Landing {
   step: GitStep;
   /** What the user has to know beyond the outcome; both ways add to it. */
   notes: string[];
+  /** Work of the task's that is no longer in its worktree but in a stash, a sentence each. */
+  takenOut: string[];
 }
 
 interface Landed {
@@ -752,11 +766,20 @@ async function mergeInto(
   root: string,
   theirs: string,
   mode: 'ff-only' | 'merge' | 'squash',
-  options: { env?: NodeJS.ProcessEnv } & GitStep,
+  /** `name` is the branch, for the message: `theirs` is the commit noted, as the branch may have moved since. */
+  { name, ...options }: { env?: NodeJS.ProcessEnv; name?: string } & GitStep,
 ): Promise<void> {
-  if (sandboxedWorktreeOf(root)) return mergeWithoutStash(root, theirs, mode, options);
-  const args = ['merge', ...(mode === 'merge' ? [] : [`--${mode}`]), '--', theirs];
+  if (sandboxedWorktreeOf(root))
+    return mergeWithoutStash(root, mode === 'merge' && name ? name : theirs, mode, options);
+  const said = name ? ['--no-log', '-m', await mergeMessage(root, name, theirs)] : [];
+  const args = ['merge', ...(mode === 'merge' ? said : [`--${mode}`]), '--', theirs];
   await runGit([...PLAIN_CONFLICTS, ...args], { cwd: root, ...options });
+}
+
+/** The message git gives a merge of the branch `name`, whose commit is `id`; with the log, if the user wants that. */
+async function mergeMessage(cwd: string, name: string, id: string): Promise<string> {
+  const input = `${id}\t\tbranch '${name}' of .\n`;
+  return (await runGit(['fmt-merge-msg'], { cwd, input })).stdout.trim();
 }
 
 /** Words the failure of a merge that is undone. */
@@ -792,7 +815,7 @@ async function landSquashed(landing: Landing, message: string | null): Promise<L
       await mergeInto(root, start, 'ff-only', step);
     }
     mergedHead = await beginLanding(landing, msg.trim().split('\n')[0].trimEnd());
-    await mergeInto(root, branch, 'squash', step);
+    await mergeInto(root, mergedHead, 'squash', step);
   } catch (e) {
     const { conflicts } = await settle(merge, notes, e);
     throw await mergeError(merge, 'Squash merge', conflicts, e);
@@ -805,12 +828,24 @@ async function landSquashed(landing: Landing, message: string | null): Promise<L
     const stopped = stoppedLate(e);
     // Git makes no commit without a change.
     const nothingNew = !stopped && merge.progress && (await wasInAlready(merge.progress, step));
-    if (!landed && !nothingNew)
+    if (!landed && !nothingNew) {
+      if (!stopped) await saveLeftByHook(merge, notes);
       throw failureOf(e, `Commit failed: ${failedOutput(e) || gitErrorText(e)}`);
+    }
     return { mergedHead, stopped };
   }
   await requireLanded(merge);
   return { mergedHead };
+}
+
+/** The hook is why the merge fails, so that is said even if this does not work. */
+async function saveLeftByHook(merge: UnfinishedMerge, notes: string[]): Promise<void> {
+  try {
+    const note = await clearTheWay(merge);
+    if (note) notes.push(note);
+  } catch (err) {
+    logWarn('git', 'could not save what a hook left', { err: gitErrorText(err) });
+  }
 }
 
 /** Why the last hook of a merge that is in did not finish. */
@@ -838,18 +873,20 @@ async function landCommits(landing: Landing): Promise<Landed> {
       ? await hasTrackedChanges(taskWorktree)
       : (await whyNotStashable(taskWorktree)) !== undefined);
   if (rebased) {
+    const before = notes.length;
     const failed = await bringInBase(merge, taskWorktree, 'rebase', step, notes);
     // Replaying commit by commit can conflict where the branches agree
     // overall, which is all the Finish dialog's conflict check tests; the
     // merge commit below then still lands it, or reports real conflicts.
     if (failed?.conflicts.length) rebased = false;
     else if (failed) throw mergeFailure('Merge', failed.conflicts, failed.error);
+    landing.takenOut.push(...notes.splice(before));
   }
   const mergedHead = await beginLanding(landing);
   try {
     // A fast-forward adds no commit to date, only an entry in the reflog.
-    if (rebased) await mergeInto(root, branch, 'ff-only', step);
-    else await mergeInto(root, branch, 'merge', { env, ...step });
+    if (rebased) await mergeInto(root, mergedHead, 'ff-only', step);
+    else await mergeInto(root, mergedHead, 'merge', { env, name: branch, ...step });
   } catch (e) {
     const { landed, conflicts } = await settle(merge, notes, e);
     if (!landed) throw await mergeError(merge, 'Merge', conflicts, e);
@@ -1078,7 +1115,7 @@ async function bringBaseIn(
   };
   const bringIn = sandboxed ? bringInWithoutStash : bringInWithStash;
   try {
-    await bringIn(worktreePath, mainBranch, operation, step);
+    await bringIn(worktreePath, mainBranch, operation, { ...step, id: merge.progress?.other });
   } catch (error) {
     const rebase = operation === 'rebase' && !sandboxed ? merge.progress : undefined;
     const sayNotUndone = (err: unknown) => void notes.push(notUndone(worktreePath, err));
@@ -1122,11 +1159,12 @@ async function bringInWithStash(
   worktreePath: string,
   mainBranch: string,
   operation: 'rebase' | 'merge',
-  step: GitStep,
+  { id = mainBranch, ...step }: GitStep & { id?: string },
 ): Promise<void> {
   if (operation === 'merge') {
     const env = await taskCommitTimeEnv(worktreePath, 'HEAD', mainBranch);
-    const args = [...PLAIN_CONFLICTS, 'merge', '--no-edit', '--autostash', mainBranch];
+    const message = await mergeMessage(worktreePath, mainBranch, id);
+    const args = [...PLAIN_CONFLICTS, 'merge', '--no-log', '--autostash', '-m', message, id];
     await runGit(args, { cwd: worktreePath, env, ...step });
     return;
   }
@@ -1139,7 +1177,7 @@ async function bringInWithStash(
   const args = [
     ...[...PLAIN_CONFLICTS, '-c', 'advice.detachedHead=false', 'rebase', '--merge', '--autostash'],
     ...(keepTimes ? ['--committer-date-is-author-date'] : []),
-    mainBranch,
+    id,
   ];
   await runGit(args, { cwd: worktreePath, ...step });
 }

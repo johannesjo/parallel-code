@@ -3,7 +3,14 @@
 
 import path from 'path';
 import { GitStoppedError } from './git-exec.js';
-import { allUnlocked, anyLocked, type HoldCheckout, withRepoLock } from './repo-lock.js';
+import { tellAtNextStart } from './merge-journal.js';
+import {
+  allUnlocked,
+  anyLocked,
+  type HoldCheckout,
+  withCheckoutLock,
+  withRepoLock,
+} from './repo-lock.js';
 
 /** What lets the user stop an operation through `cancelGitOperations`. */
 interface Cancellable {
@@ -31,19 +38,50 @@ export function gitOperation<T>(
   cancellable: Cancellable | null,
   work: (signal: AbortSignal, hold: HoldCheckout) => Promise<T>,
 ): Promise<T> {
+  return stoppable(cancellable, (run) =>
+    withRepoLock(
+      dir,
+      (hold) =>
+        run((signal, stopped) =>
+          // A commit there may take minutes, and Cancel has to work meanwhile.
+          work(signal, (checkout) => Promise.race([hold(checkout), stopped])),
+        ),
+      cancellable?.folder,
+    ),
+  );
+}
+
+/**
+ * The same for what changes only the checkout `dir` and the branch it is on, such as a commit:
+ * it waits for a merge there, but neither for one elsewhere in the repository nor the other way
+ * round (see `withCheckoutLock`).
+ */
+export function checkoutOperation<T>(
+  dir: string,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  return stoppable(null, (run) => withCheckoutLock(dir, () => run(work)));
+}
+
+function stoppable<T>(
+  cancellable: Cancellable | null,
+  locked: (
+    run: (work: (signal: AbortSignal, stopped: Promise<never>) => Promise<T>) => Promise<T>,
+  ) => Promise<T>,
+): Promise<T> {
   const controller = new AbortController();
   const { signal } = controller;
   let waiting = true;
   const stopped = () => new GitStoppedError('cancelled', cancellable?.message);
-  const running = withRepoLock(
-    dir,
-    (hold) => {
-      waiting = false;
-      if (signal.aborted) throw stopped();
-      return work(signal, hold);
-    },
-    cancellable?.folder,
-  );
+  const whenStopped = new Promise<never>((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(stopped()));
+  });
+  whenStopped.catch(() => undefined);
+  const running = locked(async (work) => {
+    waiting = false;
+    if (signal.aborted) throw stopped();
+    return work(signal, whenStopped);
+  });
   const operation: Operation = {
     folder: cancellable ? path.resolve(cancellable.folder) : undefined,
     controller,
@@ -82,6 +120,7 @@ const STOP_LIMIT_MS = 10_000;
  * waited for that are written, for `limitMs` at most.
  */
 export async function stopGitOperations(limitMs = STOP_LIMIT_MS): Promise<void> {
+  tellAtNextStart(true);
   for (const { controller } of operations) controller.abort();
   let limit: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
@@ -91,4 +130,6 @@ export async function stopGitOperations(limitMs = STOP_LIMIT_MS): Promise<void> 
     }),
   ]);
   clearTimeout(limit);
+  // The user may still decide not to quit.
+  if (!anyLocked()) tellAtNextStart(false);
 }

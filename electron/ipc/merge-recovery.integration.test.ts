@@ -223,17 +223,25 @@ async function each(count: number, check: (n: number) => Promise<void>): Promise
 const describeOnPosix = describe.skipIf(process.platform === 'win32');
 
 describeOnPosix('killed at any step', () => {
-  it.each<[Action, Shape, 'Docker' | undefined]>([
+  it.each<[Action, Shape, 'Docker' | 'edited where the base has changes' | undefined]>([
     ['merge', 'renames', undefined],
     ['squash', 'behind', undefined],
     ['rebase', 'conflict', undefined],
     ['merge-base', 'delete conflict', undefined],
+    ['merge-base', 'conflict', 'edited where the base has changes'],
     ['squash', 'behind', 'Docker'],
     ['merge-base', 'merge commit', 'Docker'],
-  ])('of a %s (%s, %s)', async (action, shape, docker) => {
+  ])('of a %s (%s, %s)', async (action, shape, special) => {
     const create = () => {
       const repo = createRepo(base, shape);
-      if (docker) {
+      if (special === 'edited where the base has changes') {
+        // The task has renamed it, and the base changed it under its old name.
+        const file = path.join(repo.worktree, 'new-moved.txt');
+        const edited = (read(file) ?? '').replace('line 12', 'line 12, not committed');
+        expect(edited).toContain('not committed');
+        fs.writeFileSync(file, edited);
+      }
+      if (special === 'Docker') {
         write(repo.state, 'docker', '');
         withoutChanges(repo);
       }

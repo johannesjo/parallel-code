@@ -64,6 +64,8 @@ export interface UnfinishedMerge {
   board?: { bytes: string; base: string };
   skipped?: SkippedFiles[];
   progress?: GitProgress;
+  /** What the user has yet to hear of: the stashes with what someone did meanwhile. */
+  saved?: string[];
   /** It is over, but its board could not be written, or git not be told to look at files again. */
   ended?: boolean;
 }
@@ -115,11 +117,12 @@ const isSkippedFiles = (value: unknown): value is SkippedFiles =>
 
 function isUnfinishedMerge(value: unknown): value is UnfinishedMerge {
   if (!isRecord(value)) return false;
-  const { kind, returnTo, board, skipped, progress } = value;
+  const { kind, returnTo, board, skipped, progress, saved } = value;
   return (
     hasStrings(value, ['id', 'root', 'repo', 'branch', 'base', 'startedAt']) &&
     (kind === 'merge' || kind === 'update') &&
     (returnTo === undefined || isStringList(returnTo)) &&
+    (saved === undefined || isStringList(saved)) &&
     mayHave(value, 'string', ['stash', 'stashId']) &&
     mayHave(value, 'number', ['switching']) &&
     mayHave(value, 'boolean', ['ended']) &&
@@ -177,7 +180,7 @@ export function newMerge(
 /** What a merge moves out of place, and where it is at. */
 type Notes = Pick<
   UnfinishedMerge,
-  'returnTo' | 'switching' | 'stash' | 'stashId' | 'board' | 'skipped' | 'progress'
+  'returnTo' | 'switching' | 'stash' | 'stashId' | 'board' | 'skipped' | 'progress' | 'saved'
 >;
 
 /**
@@ -185,13 +188,13 @@ type Notes = Pick<
  * changes are then not noted: what a crash would lose must not begin.
  */
 export function noteMerge(merge: UnfinishedMerge, changes: Notes): void {
-  const { returnTo, switching, stash, stashId, board, skipped, progress } = merge;
+  const { returnTo, switching, stash, stashId, board, skipped, progress, saved } = merge;
   Object.assign(merge, changes);
   unfinished.set(merge.id, merge);
   try {
     writeJournal();
   } catch (err) {
-    Object.assign(merge, { returnTo, switching, stash, stashId, board, skipped, progress });
+    Object.assign(merge, { returnTo, switching, stash, stashId, board, skipped, progress, saved });
     throw new Error(`Parallel Code could not save what a crash would lose: ${errMessage(err)}`);
   }
 }
@@ -203,6 +206,13 @@ export function tryToNote(merge: UnfinishedMerge, changes: Notes): void {
   } catch (err) {
     logWarn('git', 'could not write the merge journal', { err: errMessage(err) });
   }
+}
+
+let quitting = false;
+
+/** While the app quits, nobody hears what a merge has to say, so the next start says it. */
+export function tellAtNextStart(isQuitting: boolean): void {
+  quitting = isQuitting;
 }
 
 /**
@@ -217,7 +227,8 @@ export function settleMerge(merge: UnfinishedMerge, boardLeft = false): void {
   delete merge.stashId;
   delete merge.progress;
   if (!boardLeft) delete merge.board;
-  if (merge.board || merge.skipped) merge.ended = true;
+  if (!quitting || !merge.saved?.length) delete merge.saved;
+  if (merge.board || merge.skipped || merge.saved) merge.ended = true;
   else unfinished.delete(merge.id);
   try {
     writeJournal();

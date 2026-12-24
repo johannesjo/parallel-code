@@ -111,9 +111,11 @@ describeOnPosix.concurrent('runGit, when git does not end', () => {
 
   it('removes the locks it leaves, as it may when it has just made them', async () => {
     const { root, worktree } = createRepo(base);
-    const locks = ['worktrees/a/index.lock', 'worktrees/a/ORIG_HEAD.lock', 'packed-refs.lock'].map(
-      (file) => path.join(root, '.git', file),
-    );
+    const locks = [
+      ...['worktrees/a/index.lock', 'worktrees/a/ORIG_HEAD.lock', 'packed-refs.lock'],
+      // Of the branch it commits to, and of the stash it makes.
+      ...['refs/heads/task/a.lock', 'refs/stash.lock'],
+    ].map((file) => path.join(root, '.git', file));
     const cancel = new AbortController();
     const script = `touch '${locks.join("' '")}'; ${hang(path.join(repo, 'locks'))}`;
     const options = { cwd: worktree, signal: cancel.signal };

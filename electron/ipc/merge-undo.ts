@@ -43,12 +43,13 @@ import {
   REBASE_DIR,
   restoreFiles,
   restoreLeftBehind,
+  stampOf,
   stashFiles,
   treesInConflict,
   unstash,
 } from './git-undo.js';
 import { hideAgain } from './hidden-edits.js';
-import { type GitProgress, noteMerge, type UnfinishedMerge } from './merge-journal.js';
+import { type GitProgress, noteMerge, tryToNote, type UnfinishedMerge } from './merge-journal.js';
 import { plainFs as fs } from './plain-fs.js';
 import { isAncestor, replayOnto } from './sandboxed-git-ops.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
@@ -93,7 +94,7 @@ export async function noteProgress(
 async function noteAutostash(merge: UnfinishedMerge, progress: GitProgress): Promise<GitProgress> {
   try {
     const autostash = await autostashOf(progress.cwd, progress.kind);
-    if (!autostash) return progress;
+    if (!autostash) return { ...progress, autostash: undefined };
     const noted = { ...progress, autostash };
     noteMerge(merge, { progress: noted });
     return noted;
@@ -163,19 +164,15 @@ async function isLeftOf({ kind, cwd, ref, head, other }: GitProgress): Promise<b
 }
 
 /** Merges in memory what git merges in the checkout. Without that, more is saved than has to be. */
-async function mergeAgain(
-  { kind, branch, base }: UnfinishedMerge,
-  progress: GitProgress,
-): Promise<MergeTreeResult> {
+async function mergeAgain(progress: GitProgress): Promise<MergeTreeResult> {
   const { cwd, head, other } = progress;
   // A rebase starts from the base's files.
   if (progress.kind === 'rebase' && !sandboxedWorktreeOf(cwd))
     return { kind: 'clean', tree: other };
-  const name = kind === 'merge' ? branch : base;
   // Git marks conflicts with the names it was given.
-  const named = !sandboxedWorktreeOf(cwd) && (await resolveCommit(cwd, name)) === other;
+  const isMain = !sandboxedWorktreeOf(cwd) && (await resolveCommit(cwd, 'HEAD')) === head;
   return mergeCommits(cwd, head, other, {
-    ...(named && { names: ['HEAD', name] as const }),
+    ...(isMain && { names: ['HEAD', other] as const }),
     ...BRIEFLY,
   });
 }
@@ -284,13 +281,15 @@ async function editedFiles(
 
 /** Saves someone's edits to `files` in a stash. */
 export async function saveEdits(
-  { branch, startedAt }: UnfinishedMerge,
+  merge: UnfinishedMerge,
   { kind, cwd }: Pick<GitProgress, 'kind' | 'cwd'>,
   files: string[],
 ): Promise<{ sha: string; message: string; note: string }> {
+  const { branch, startedAt } = merge;
   const message = `Parallel Code: unfinished ${kind} of ${branch} (${startedAt})`;
   const sha = await stashFiles(cwd, files, message);
   const note = `Edits made meanwhile to ${fileList(files)} in ${cwd} are saved in the stash “${message}”.`;
+  tryToNote(merge, { saved: [...(merge.saved ?? []), note] });
   return { sha, message, note };
 }
 
@@ -313,6 +312,26 @@ export function cutOffByCrash(
   return { since: Date.parse(merge.startedAt), save };
 }
 
+/**
+ * Has `restoreFiles` save to a stash what someone has written since `all` was listed, or since it
+ * was saved: git has ended by then.
+ */
+function saveNewer(
+  merge: UnfinishedMerge,
+  progress: GitProgress,
+  all: readonly ChangedFile[],
+  add: (note: string | undefined) => void,
+): (files: string[]) => Promise<void> {
+  const stamps = new Map(all.map(({ file }) => [file, stampOf(progress.cwd, file)]));
+  return async (files) => {
+    const newer = files.filter((file) => {
+      const stamp = stampOf(progress.cwd, file);
+      return stamp !== undefined && stamp !== stamps.get(file);
+    });
+    if (newer.length > 0) add((await saveEdits(merge, progress, newer)).note);
+  };
+}
+
 /** Takes the files that git had written out of a checkout that is still on its branch. */
 async function takeOut(
   merge: UnfinishedMerge,
@@ -322,7 +341,8 @@ async function takeOut(
 ): Promise<void> {
   const { kind, cwd, ref, head, other, autostash, untracked, missing = [] } = progress;
   const all = await changedFiles(cwd);
-  const tree = await treeWritten(cwd, all, () => mergeAgain(merge, progress));
+  const newer = saveNewer(merge, progress, all, add);
+  const tree = await treeWritten(cwd, all, () => mergeAgain(progress));
   const isGits = isJustWritten(cwd, tree, ended);
   // The other side may have a file under another name, which git goes by as it merges.
   const gits = new Set(all.filter(isGits).map(({ file }) => file));
@@ -351,7 +371,7 @@ async function takeOut(
   const replaced = all.filter(({ file }) => parentsOf(file).some((name) => places.has(name)));
   const written = [...[...changed, ...replaced].map(({ file }) => file), ...edited];
   const files = written.filter((file) => !theirs.has(file));
-  await restoreFiles(cwd, files);
+  await restoreFiles(cwd, files, newer);
   // Of these, git may not have come to setting aside that they were gone.
   for (const file of autostash ? [] : missing.filter((name) => files.includes(name)))
     if (isFolder(path.join(cwd, file)) === false) await fs.promises.rm(path.join(cwd, file));
@@ -372,6 +392,7 @@ async function takeBack(
 ): Promise<void> {
   const { cwd, ref, head, other, autostash, untracked } = progress;
   const all = await changedFiles(cwd);
+  const newer = saveNewer(merge, progress, all, add);
   const picked = await commitToReplay(cwd);
   const tree = picked && (await treeWritten(cwd, all, () => replayAgain(cwd, picked)));
   const range = tree ? ['HEAD', tree] : picked && [`${picked}^`, picked];
@@ -419,8 +440,14 @@ async function takeBack(
   const save = async (files: string[]) =>
     files.length > 0 ? saveEdits(merge, progress, files) : undefined;
   add((await save(theirs.filter((file) => written.has(file))))?.note);
-  // Git does not abort over a file that it wrote but does not know of yet.
-  await restoreFiles(cwd, [...written]);
+  // Git does not abort over a file that it wrote but does not know of yet. One that was as
+  // committed when git had ended is someone's if it has changed by now, so it stays for `others`.
+  const files = all.map(({ file }) => file);
+  await restoreFiles(
+    cwd,
+    files.filter((file) => written.has(file)),
+    newer,
+  );
   // All that is left is someone's. A filter may have taken its time by now, so it is looked for
   // last thing. With `core.ignoreStat`, git also hides what it has written itself.
   const hidden = await filesUnlike(cwd, [...versions, tree], await hiddenEdits(cwd));
@@ -435,7 +462,12 @@ async function takeBack(
     );
     add(await abortRebase(cwd));
   } finally {
-    if (others) add(await unstash(cwd, others));
+    if (others) {
+      const left = await unstash(cwd, others);
+      add(left);
+      const saved = (merge.saved ?? []).filter((note) => note !== others.note);
+      tryToNote(merge, { saved: left ? [...saved, left] : saved });
+    }
     await hideAgain(cwd, hidden);
   }
 }
@@ -501,7 +533,8 @@ export async function settleProgress(
     const noted = await noteAutostash(merge, progress);
     if (landed) add(await endOperation(cwd, kind, ref, ended.cutOff));
     else if (await isRebasing(cwd)) await takeBack(merge, noted, add, ended);
-    else await takeOut(merge, noted, add, ended);
+    // Git has let go of what it had set aside, which it does once its files are out.
+    else if (noted.autostash || !progress.autostash) await takeOut(merge, noted, add, ended);
   } catch (err) {
     logWarn('git', `could not undo a ${kind}`, { cwd, err: gitErrorText(err) });
     add(notUndone(cwd, err));
