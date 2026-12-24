@@ -31,7 +31,13 @@ import { searchTaskPrs } from './pr-checks';
 import { taskPrUrl } from './task-prs';
 import type { Task } from './types';
 import { runTaskVerification } from './verification';
-import { finishRequest, finishRuntime, finishView, setFinishRuntime } from './finish-request-state';
+import {
+  finishRequest,
+  finishRuntime,
+  finishView,
+  mergesLocally,
+  setFinishRuntime,
+} from './finish-request-state';
 
 function setRequest(taskId: string, request: TaskFinishRequest | undefined): void {
   setStore(
@@ -50,7 +56,7 @@ function requestingTask(taskId: string): Task {
     throw new Error('This is a sub-task: its parent task integrates it, so it cannot finish.');
   if (task.gitIsolation !== 'worktree')
     throw new Error('Only a task with its own worktree and branch can request a finish.');
-  if (finishRuntime(taskId).merging)
+  if (finishRuntime(taskId).merging || mergesLocally(taskId))
     throw new Error('This task is being merged right now; nothing to request.');
   return task;
 }
