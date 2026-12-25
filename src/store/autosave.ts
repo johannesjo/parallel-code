@@ -94,6 +94,7 @@ export function structuralSnapshot(): string {
     showUsageAsUsed: store.showUsageAsUsed,
     sidebarNeedsInputFirst: store.sidebarNeedsInputFirst,
     documentsCollapsed: store.documentsCollapsed,
+    sidebarHidesIdleProjects: store.sidebarHidesIdleProjects,
     desktopNotificationsEnabled: store.desktopNotificationsEnabled,
     keepCommitTimes: store.keepCommitTimes,
     inactiveColumnOpacity: store.inactiveColumnOpacity,

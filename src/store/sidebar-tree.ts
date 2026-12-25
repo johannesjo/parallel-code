@@ -5,6 +5,7 @@
 
 import { isTaskBackgrounded } from './background-tasks';
 import { store } from './core';
+import { hasProjectChat } from './project-page-chat';
 import { isDocumentProject } from './projects';
 import { getCoordinatorChildren, isCoordinatedChild, orderedProjects } from './sidebar-order';
 import { matchesTaskProjectFilter, taskProjectFilter } from './task-project-filter';
@@ -20,6 +21,8 @@ export interface SidebarTree {
   projects: { project: Project; tasks: SidebarGroup }[];
   /** Tasks whose project is gone. */
   orphans: SidebarGroup;
+  /** Projects left out because they are idle and the user hides idle projects. */
+  hiddenIdle: number;
 }
 
 /** A row the arrow keys reach. */
@@ -30,8 +33,31 @@ export interface SidebarRow {
 
 const emptyGroup = (): SidebarGroup => ({ active: [], resting: [] });
 
+/** Whether a project page covers the workspace: its own, its issues or its plan. */
+export function projectOnScreen(projectId: string): boolean {
+  if (store.libraryProjectId || store.githubIssuesProjectId)
+    return store.libraryProjectId === projectId || store.githubIssuesProjectId === projectId;
+  return store.boardView && store.kanbanProjectId === projectId;
+}
+
 /**
- * Every code project, favorites first, with or without tasks. A document project is listed under
+ * Whether hiding idle projects leaves this one out: it has no task and no Project chat, and
+ * it is not the project selected, which is the one on screen, the one tasks are filtered to,
+ * or the one new tasks start in (a project just added is that one).
+ */
+export function isHiddenIdleProject(projectId: string, tasks: SidebarGroup): boolean {
+  if (!store.sidebarHidesIdleProjects || groupSize(tasks) > 0 || hasProjectChat(projectId))
+    return false;
+  const selected =
+    projectOnScreen(projectId) ||
+    store.taskProjectFilter === projectId ||
+    store.lastProjectId === projectId;
+  return !selected;
+}
+
+/**
+ * Every code project, favorites first, with or without tasks, unless the user hides the idle
+ * ones (see isHiddenIdleProject). A document project is listed under
  * Documents, and here only while it holds tasks. Coordinated children are left out: they nest
  * under their coordinator.
  */
@@ -50,13 +76,18 @@ export function computeSidebarTree(): SidebarTree {
     if (store.tasks[taskId]?.collapsed) add(taskId, true);
   }
   const filter = taskProjectFilter();
+  let hiddenIdle = 0;
   const projects = orderedProjects().flatMap((project) => {
     const tasks = groups.get(project.id) ?? emptyGroup();
     if (filter && filter !== project.id) return [];
     if (isDocumentProject(project) && !groupSize(tasks)) return [];
+    if (isHiddenIdleProject(project.id, tasks)) {
+      hiddenIdle++;
+      return [];
+    }
     return [{ project, tasks }];
   });
-  return { projects, orphans };
+  return { projects, orphans, hiddenIdle };
 }
 
 export const groupSize = (group: SidebarGroup): number =>

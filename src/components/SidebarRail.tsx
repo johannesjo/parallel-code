@@ -6,6 +6,7 @@ import { withViewTransitionOffBoard } from '../store/project-pages';
 import { isDocumentProject } from '../store/projects';
 import { computeNeedsYou, needsYouByProject } from '../store/sidebar-attention';
 import { orderedProjects } from '../store/sidebar-order';
+import { projectOnScreen } from '../store/sidebar-tree';
 import { setTaskProjectFilter, store, toggleNewTaskPanel } from '../store/store';
 import { taskProjectFilter } from '../store/task-project-filter';
 import { needYouLabel } from '../store/waiting-threads';
@@ -13,7 +14,6 @@ import { createWaitingOpener } from './AttentionTray';
 import { FilterIcon, FolderIcon, PlusLargeIcon } from './icons';
 import { createProjectActions } from './project-actions';
 import { ProjectSwatch } from './ProjectSwatch';
-import { projectOnScreen } from './SidebarProjectRow';
 import './sidebar.css';
 
 /**

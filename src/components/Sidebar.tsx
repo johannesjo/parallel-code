@@ -28,6 +28,7 @@ import {
   setActiveTask,
   setPanelUserSize,
   setRestingTasksShown,
+  setSidebarHidesIdleProjects,
   setTaskFocusedPanel,
   setTaskProjectFilter,
   store,
@@ -39,7 +40,7 @@ import {
 import { taskProjectFilter } from '../store/task-project-filter';
 import { AttentionTray } from './AttentionTray';
 import { MoreMenu } from './chat/MoreMenu';
-import { DocumentIcon, FolderIcon, PlusLargeIcon } from './icons';
+import { DocumentIcon, EyeClosedIcon, FolderIcon, PlusLargeIcon } from './icons';
 import { IconButton } from './IconButton';
 import { createProjectActions } from './project-actions';
 import { SidebarDocuments, pickAndOpenDocument } from './SidebarDocuments';
@@ -57,6 +58,7 @@ const SIDEBAR_MAX_WIDTH = 480;
 const SIDEBAR_SIZE_KEY = 'sidebar:width';
 
 const ADD_LABEL = 'Add a project or open a document';
+const HIDE_IDLE_LABEL = 'Hide projects with no task and no Project chat';
 
 /** `2 snoozed`, `1 minimized` or `3 snoozed and minimized`. */
 function restingLabel(taskIds: readonly string[]): string {
@@ -86,6 +88,12 @@ export function Sidebar() {
       resting: [],
     };
   const waitingByProject = createMemo(() => needsYouByProject(computeNeedsYou()));
+  const projectsHeading = () => {
+    const total = codeProjects().length;
+    if (taskProjectFilter()) return `1 of ${total} projects`;
+    const hidden = tree().hiddenIdle;
+    return hidden > 0 ? `${total - hidden} of ${total} projects` : 'Projects';
+  };
 
   // A row's place among the ones that drag, so drag signals, drop indicators and
   // data-task-index count alike.
@@ -364,7 +372,7 @@ export function Sidebar() {
         </Show>
 
         <div class="sidebar-projects-header">
-          <h2>{taskProjectFilter() ? `1 of ${codeProjects().length} projects` : 'Projects'}</h2>
+          <h2>{projectsHeading()}</h2>
           <Show when={taskProjectFilter()}>
             <button
               type="button"
@@ -374,6 +382,15 @@ export function Sidebar() {
             >
               Show all
             </button>
+          </Show>
+          <Show when={codeProjects().length > 0}>
+            <IconButton
+              icon={<EyeClosedIcon size={14} />}
+              onClick={() => setSidebarHidesIdleProjects(!store.sidebarHidesIdleProjects)}
+              title={HIDE_IDLE_LABEL}
+              pressed={store.sidebarHidesIdleProjects}
+              size="sm"
+            />
           </Show>
           <Show
             when={store.documentWorkspacesEnabled}

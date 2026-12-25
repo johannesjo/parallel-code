@@ -3,6 +3,7 @@ import { render } from 'solid-js/web';
 import { reconcile } from 'solid-js/store';
 import { setStore, store } from '../store/core';
 import type { Task } from '../store/types';
+import { kanbanAgentTaskId } from '../documents/task-id';
 import { clearAgentActivity, markAgentBusy } from '../store/taskStatus';
 import { forgetWorkingHolds, WORKING_HOLD_MS } from './task-board-hold';
 import { libraryView } from '../store/library-page';
@@ -60,6 +61,7 @@ afterEach(() => {
   setStore('documentWorkspacesEnabled', false);
   setStore('tasks', reconcile({}));
   setStore({ taskOrder: [], collapsedTaskOrder: [], taskProjectFilter: null });
+  setStore({ sidebarHidesIdleProjects: false, lastProjectId: null });
   setStore('agents', reconcile({}));
   forgetWorkingHolds();
   vi.useRealTimers();
@@ -266,4 +268,41 @@ it('keeps the keyboard on the project whose row moves as it becomes a favorite',
   expect(host.querySelector('.project-row')?.id).toBe('sidebar-project-gone');
   expect(document.activeElement).toBe(row('gone'));
   moves.mockRestore();
+});
+
+it('hides projects with no task and no Project chat, and shows them again', () => {
+  setStore('projects', (projects) => [
+    ...projects,
+    { id: 'chat', name: 'Chatty', path: '/chat', color: '#0fa' },
+    { id: 'idle', name: 'Idle', path: '/idle', color: '#f0a' },
+  ]);
+  const chatId = kanbanAgentTaskId('chat');
+  setStore('tasks', { a: working('a', 'web'), [chatId]: working(chatId, 'chat') });
+  setStore('taskOrder', ['a']);
+  const toggle = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="Hide projects with no task and no Project chat"]',
+  );
+  const heading = () => host.querySelector('.sidebar-projects-header h2')?.textContent;
+  expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+  expect(heading()).toBe('Projects');
+
+  toggle?.click();
+  expect(toggle?.getAttribute('aria-pressed')).toBe('true');
+  expect(store.sidebarHidesIdleProjects).toBe(true);
+  expect(row('web')).not.toBeNull();
+  expect(row('chat')).not.toBeNull();
+  expect(row('idle')).toBeNull();
+  expect(row('gone')).toBeNull();
+  expect(heading()).toBe('2 of 4 projects');
+
+  // The project on screen stays, task or not.
+  setStore('libraryProjectId', 'idle');
+  expect(row('idle')).not.toBeNull();
+  setStore('libraryProjectId', null);
+
+  toggle?.click();
+  expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+  expect(row('idle')).not.toBeNull();
+  expect(row('gone')).not.toBeNull();
+  expect(heading()).toBe('Projects');
 });

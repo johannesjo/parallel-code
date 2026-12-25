@@ -18,6 +18,9 @@ type MockProject = {
 };
 type MockStore = {
   taskProjectFilter?: string | null;
+  sidebarHidesIdleProjects?: boolean;
+  lastProjectId?: string | null;
+  libraryProjectId?: string | null;
   tasks: Record<string, MockTask>;
   taskOrder: string[];
   collapsedTaskOrder: string[];
@@ -44,10 +47,13 @@ vi.mock('./background-tasks', () => ({
   isTaskBackgrounded: (id: string) => core.snoozed.has(id),
 }));
 
+import { kanbanAgentTaskId } from '../documents/task-id';
+import { askForProjectChat, resetProjectPageChat } from './project-page-chat';
 import { computeSidebarTree, draggableTaskOrder, sidebarRows } from './sidebar-tree';
 
 beforeEach(() => {
   core.snoozed.clear();
+  resetProjectPageChat();
   mockStore = expectDefined(core.harness, 'mock store harness').reset({
     tasks: {},
     taskOrder: [],
@@ -154,5 +160,54 @@ describe('the sidebar tree', () => {
     mockStore.collapsedTaskOrder = ['away'];
 
     expect(rows()).toEqual(['[one]', 'a', 'lost', 'away']);
+  });
+});
+
+describe('hiding idle projects', () => {
+  beforeEach(() => {
+    mockStore.projects = [{ id: 'busy' }, { id: 'chat' }, { id: 'idle' }, { id: 'asked' }];
+    mockStore.tasks = {
+      a: { projectId: 'busy' },
+      [kanbanAgentTaskId('chat')]: { projectId: 'chat' },
+    };
+    mockStore.taskOrder = ['a'];
+  });
+
+  it('lists every project until the user hides the idle ones', () => {
+    expect(rows()).toEqual(['[busy]', 'a', '[chat]', '[idle]', '[asked]']);
+    expect(computeSidebarTree().hiddenIdle).toBe(0);
+  });
+
+  it('leaves out projects with neither a task nor a Project chat', () => {
+    mockStore.sidebarHidesIdleProjects = true;
+    askForProjectChat('asked');
+
+    expect(rows()).toEqual(['[busy]', 'a', '[chat]', '[asked]']);
+    expect(computeSidebarTree().hiddenIdle).toBe(1);
+  });
+
+  it('counts snoozed and minimized tasks as tasks', () => {
+    mockStore.sidebarHidesIdleProjects = true;
+    mockStore.projects = [{ id: 'snoozed' }, { id: 'minimized' }, { id: 'idle' }];
+    mockStore.tasks = {
+      s: { projectId: 'snoozed' },
+      m: { projectId: 'minimized', collapsed: true },
+    };
+    mockStore.taskOrder = ['s'];
+    mockStore.collapsedTaskOrder = ['m'];
+    core.snoozed.add('s');
+
+    expect(rows()).toEqual(['[snoozed]', '[minimized]']);
+  });
+
+  it.each([
+    ['open on screen', () => (mockStore.libraryProjectId = 'idle')],
+    ['the one new tasks start in', () => (mockStore.lastProjectId = 'idle')],
+    ['the one tasks are filtered to', () => (mockStore.taskProjectFilter = 'idle')],
+  ])('keeps the selected project, %s', (_label, select) => {
+    mockStore.sidebarHidesIdleProjects = true;
+    select();
+
+    expect(rows()).toContain('[idle]');
   });
 });

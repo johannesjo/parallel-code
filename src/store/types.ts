@@ -848,6 +848,7 @@ export interface PersistedState {
   showUsageAsUsed?: boolean;
   sidebarNeedsInputFirst?: boolean;
   documentsCollapsed?: boolean;
+  sidebarHidesIdleProjects?: boolean;
   desktopNotificationsEnabled?: boolean;
   keepCommitTimes?: boolean;
   inactiveColumnOpacity?: number;
@@ -1068,6 +1069,8 @@ export interface AppStore {
   /** Pin tasks that are waiting on an answer to the top of the sidebar task
    *  list, newest question first. */
   sidebarNeedsInputFirst: boolean;
+  /** Leave projects with no task and no Project chat out of the sidebar. */
+  sidebarHidesIdleProjects: boolean;
   /** Session-only project filter for task navigation and panels. */
   taskProjectFilter: string | null;
   documentsCollapsed: boolean;

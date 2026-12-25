@@ -203,6 +203,7 @@ export {
   setArchivedChildrenShown,
   setProjectTasksCollapsed,
   setDocumentsCollapsed,
+  setSidebarHidesIdleProjects,
   setRestingTasksShown,
   setFontSmoothing,
   setDesktopNotificationsEnabled,

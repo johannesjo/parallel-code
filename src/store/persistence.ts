@@ -682,6 +682,7 @@ export async function saveState(): Promise<void> {
     showUsageAsUsed: store.showUsageAsUsed || undefined,
     sidebarNeedsInputFirst: store.sidebarNeedsInputFirst,
     documentsCollapsed: store.documentsCollapsed,
+    sidebarHidesIdleProjects: store.sidebarHidesIdleProjects || undefined,
     desktopNotificationsEnabled: store.desktopNotificationsEnabled,
     keepCommitTimes: store.keepCommitTimes,
     inactiveColumnOpacity: store.inactiveColumnOpacity,
@@ -938,6 +939,7 @@ interface LegacyPersistedState {
   showUsageAsUsed?: unknown;
   sidebarNeedsInputFirst?: unknown;
   documentsCollapsed?: unknown;
+  sidebarHidesIdleProjects?: unknown;
   desktopNotificationsEnabled?: unknown;
   keepCommitTimes?: unknown;
   inactiveColumnOpacity?: unknown;
@@ -1358,6 +1360,7 @@ export async function loadState(): Promise<void> {
         typeof raw.sidebarNeedsInputFirst === 'boolean' ? raw.sidebarNeedsInputFirst : true;
       s.documentsCollapsed =
         typeof raw.documentsCollapsed === 'boolean' ? raw.documentsCollapsed : false;
+      s.sidebarHidesIdleProjects = raw.sidebarHidesIdleProjects === true;
       s.desktopNotificationsEnabled =
         typeof raw.desktopNotificationsEnabled === 'boolean'
           ? raw.desktopNotificationsEnabled

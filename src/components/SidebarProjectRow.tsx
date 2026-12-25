@@ -2,6 +2,7 @@ import { Show } from 'solid-js';
 import { abbreviateHomePath } from '../lib/path';
 import { withViewTransitionOffBoard } from '../store/project-pages';
 import { isDocumentProject } from '../store/projects';
+import { projectOnScreen } from '../store/sidebar-tree';
 import {
   isProjectMissing,
   setProjectTasksCollapsed,
@@ -19,13 +20,6 @@ import { FoldChevron } from './SidebarFold';
 
 export const projectRowId = (projectId: string) => `sidebar-project-${projectId}`;
 export const projectTasksId = (projectId: string) => `sidebar-project-tasks-${projectId}`;
-
-/** Whether a page of the project covers the workspace: its own, its issues or its plan. */
-export function projectOnScreen(projectId: string): boolean {
-  if (store.libraryProjectId || store.githubIssuesProjectId)
-    return store.libraryProjectId === projectId || store.githubIssuesProjectId === projectId;
-  return store.boardView && store.kanbanProjectId === projectId;
-}
 
 /**
  * A project in the sidebar's tree. The chevron folds its tasks, the name opens its page, and

@@ -2599,6 +2599,49 @@ describe('projects section collapsed persistence', () => {
   });
 });
 
+describe('hiding idle projects persistence', () => {
+  it('shows every project when not in saved state', async () => {
+    setStore('sidebarHidesIdleProjects', true);
+    mockInvoke.mockResolvedValueOnce(basePayload());
+
+    await loadState();
+
+    expect(store.sidebarHidesIdleProjects).toBe(false);
+  });
+
+  it('restores sidebarHidesIdleProjects=true from saved state', async () => {
+    mockInvoke.mockResolvedValueOnce(basePayload({ sidebarHidesIdleProjects: true }));
+
+    await loadState();
+
+    expect(store.sidebarHidesIdleProjects).toBe(true);
+  });
+
+  it.each([
+    ['string', 'true'],
+    ['number', 1],
+    ['null', null],
+  ])('ignores a non-boolean sidebarHidesIdleProjects value (%s)', async (_label, value) => {
+    setStore('sidebarHidesIdleProjects', true);
+    mockInvoke.mockResolvedValueOnce(basePayload({ sidebarHidesIdleProjects: value }));
+
+    await loadState();
+
+    expect(store.sidebarHidesIdleProjects).toBe(false);
+  });
+
+  it.each([true, false])('saves the toggle through saveState (%s)', async (hide) => {
+    setStore('sidebarHidesIdleProjects', hide);
+    mockInvoke.mockResolvedValueOnce(undefined);
+
+    await saveState();
+
+    const saved = JSON.parse(mockInvoke.mock.calls[0][1].json);
+    expect(saved.sidebarHidesIdleProjects).toBe(hide || undefined);
+    setStore('sidebarHidesIdleProjects', false);
+  });
+});
+
 describe('favorite project persistence', () => {
   it('restores a favorite and rejects malformed values', async () => {
     mockInvoke.mockResolvedValueOnce(

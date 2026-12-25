@@ -253,6 +253,11 @@ export function setSidebarNeedsInputFirst(enabled: boolean): void {
   setStore('sidebarNeedsInputFirst', enabled);
 }
 
+/** Hides or shows the sidebar's projects that have no task and no Project chat. */
+export function setSidebarHidesIdleProjects(hide: boolean): void {
+  setStore('sidebarHidesIdleProjects', hide);
+}
+
 /** Folds or shows the sidebar's Documents. */
 export function setDocumentsCollapsed(collapsed: boolean): void {
   setStore('documentsCollapsed', collapsed);

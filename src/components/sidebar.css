@@ -267,8 +267,15 @@ span.project-fold {
   backdrop-filter: none;
 }
 
-:is(.sidebar-projects-header, .project-row-item) .icon-btn:not(:hover, :focus-visible) {
+:is(.sidebar-projects-header, .project-row-item)
+  .icon-btn:not(:hover, :focus-visible, [aria-pressed='true']) {
   border-color: transparent !important;
+}
+
+/* A pressed toggle keeps its border and gains a neutral fill and full-strength icon. */
+.sidebar-projects-header .icon-btn[aria-pressed='true'] {
+  background: var(--bg-hover) !important;
+  color: var(--fg) !important;
 }
 
 /* Tasks */
