@@ -761,13 +761,14 @@ describe('serverInstructions', () => {
     expect(text.startsWith(essential)).toBe(true);
     expect(essential.length).toBeLessThanOrEqual(CLIENT_LIMIT);
     // The fast front desk's brief: route, delegate depth, escalate on named triggers.
-    expect(essential).toContain('tasks read code and diffs');
+    expect(essential).toContain('Hand real work to a task before starting it');
+    expect(essential).toContain("relation 'independent'");
     expect(essential).toContain('Use consult, if listed,');
     expect(essential).toContain('when told to think hard');
   });
 
   it('tells only the project coordinator to hand code changes to tasks', () => {
-    const rule = 'Never change code in this session';
+    const rule = 'Never change code here';
     expect(sessionInstructions({ profile: 'page', canCreate: true, peers: true })).toContain(rule);
     expect(sessionInstructions({ profile: 'page', canCreate: true, peers: false })).not.toContain(
       rule,

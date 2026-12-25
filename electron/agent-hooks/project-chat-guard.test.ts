@@ -4,9 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
+  PROJECT_CHAT_BUDGET_REFUSAL,
   PROJECT_CHAT_EDIT_REFUSAL,
+  PROJECT_CHAT_SUBAGENT_REFUSAL,
+  PROJECT_CHAT_TURN_BUDGET,
   buildProjectChatGuardScript,
+  createProjectChatTurnBudget,
   projectChatEditRefusal,
+  projectChatToolRefusal,
 } from './project-chat-guard.js';
 
 const ROOT = '/work/my project';
@@ -41,6 +46,63 @@ describe('projectChatEditRefusal', () => {
     ).toBe(PROJECT_CHAT_EDIT_REFUSAL);
     for (const input of [null, {}, { file_path: 3 }])
       expect(projectChatEditRefusal(PROJECT_CHAT, input, ROOT)).toBe(PROJECT_CHAT_EDIT_REFUSAL);
+  });
+});
+
+describe('projectChatToolRefusal', () => {
+  it('refuses Project chat a sub-agent and tells it to hand the work to a task', () => {
+    for (const tool of ['Agent', 'Task'])
+      expect(projectChatToolRefusal(PROJECT_CHAT, tool, { prompt: 'look' }, ROOT)).toBe(
+        PROJECT_CHAT_SUBAGENT_REFUSAL,
+      );
+    expect(PROJECT_CHAT_SUBAGENT_REFUSAL).toContain('list_created_tasks');
+    expect(PROJECT_CHAT_SUBAGENT_REFUSAL).toContain("create_task now with relation 'independent'");
+    expect(projectChatToolRefusal('task-1', 'Agent', {}, ROOT)).toBe(null);
+  });
+
+  it('applies the edit rule to edit tools and lets other tools through', () => {
+    expect(
+      projectChatToolRefusal(PROJECT_CHAT, 'Edit', { file_path: '/work/my project/a.ts' }, ROOT),
+    ).toBe(PROJECT_CHAT_EDIT_REFUSAL);
+    expect(
+      projectChatToolRefusal(
+        PROJECT_CHAT,
+        'Write',
+        { file_path: '/work/my project/KANBAN.md' },
+        ROOT,
+      ),
+    ).toBe(null);
+    expect(projectChatToolRefusal(PROJECT_CHAT, 'TaskCreate', {}, ROOT)).toBe(null);
+    expect(
+      projectChatToolRefusal(PROJECT_CHAT, 'Read', { file_path: '/work/my project/a.ts' }, ROOT),
+    ).toBe(null);
+  });
+});
+
+describe('createProjectChatTurnBudget', () => {
+  const read = { file_path: '/work/my project/src/a.ts' };
+
+  it('lets Project chat investigate a little each turn, then refuses until the next turn', () => {
+    const budget = createProjectChatTurnBudget(PROJECT_CHAT, ROOT);
+    const tools = ['Read', 'Grep', 'Glob', 'Bash'];
+    for (let i = 0; i < PROJECT_CHAT_TURN_BUDGET; i++)
+      expect(budget.refusal(tools[i % tools.length], read)).toBe(null);
+    expect(budget.refusal('Bash', { command: 'npm test' })).toBe(PROJECT_CHAT_BUDGET_REFUSAL);
+    expect(budget.refusal('Read', read)).toBe(PROJECT_CHAT_BUDGET_REFUSAL);
+    expect(PROJECT_CHAT_BUDGET_REFUSAL).toContain('create_task');
+    budget.reset();
+    expect(budget.refusal('Read', read)).toBe(null);
+  });
+
+  it('never counts reading the board, other tools, or another session', () => {
+    const budget = createProjectChatTurnBudget(PROJECT_CHAT, ROOT);
+    for (let i = 0; i < PROJECT_CHAT_TURN_BUDGET; i++) budget.refusal('Grep', { pattern: 'x' });
+    expect(budget.refusal('Read', { file_path: '/work/my project/KANBAN.md' })).toBe(null);
+    expect(budget.refusal('mcp__parallel-code__list_created_tasks', {})).toBe(null);
+    expect(budget.refusal('WebSearch', {})).toBe(null);
+    const task = createProjectChatTurnBudget('task-1', ROOT);
+    for (let i = 0; i <= PROJECT_CHAT_TURN_BUDGET; i++)
+      expect(task.refusal('Read', read)).toBe(null);
   });
 });
 
@@ -94,6 +156,23 @@ describe.skipIf(process.platform === 'win32')('buildProjectChatGuardScript', () 
     expect(refused).toEqual({ status: 2, stderr: `${PROJECT_CHAT_EDIT_REFUSAL}\n` });
     expect(run(PROJECT_CHAT, edit('/work/my project/docs/KANBAN.md')).status).toBe(2);
     expect(run(PROJECT_CHAT, edit('/work/my project/x/../KANBAN.md')).status).toBe(2);
+  });
+
+  it("refuses Project chat's sub-agents, but not other sessions' or similarly named tools", () => {
+    const tool = (name: string, spacing = '') =>
+      `{"tool_name":${spacing}"${name}","tool_input":{"prompt":"read the code"}}`;
+    for (const name of ['Agent', 'Task'])
+      expect(run(PROJECT_CHAT, tool(name, ' '))).toEqual({
+        status: 2,
+        stderr: `${PROJECT_CHAT_SUBAGENT_REFUSAL}\n`,
+      });
+    expect(run('task-1', tool('Agent')).status).toBe(0);
+    // A Write naming KANBAN.md stays allowed though its content mentions a sub-agent.
+    const write = JSON.stringify({
+      tool_name: 'Write',
+      tool_input: { file_path: '/work/my project/KANBAN.md', content: '"tool_name":"Agent"' },
+    });
+    expect(run(PROJECT_CHAT, write).status).toBe(0);
   });
 
   it('fails closed on a payload it cannot read or a missing project dir', () => {

@@ -37,8 +37,9 @@ import {
 import { runShellCommand, type ShellRun } from './shell-command.js';
 import { appliedDiffs, proposedDiffs } from './claude-diffs.js';
 import {
-  PROJECT_CHAT_GUARD_MATCHER,
-  projectChatEditRefusal,
+  PROJECT_CHAT_CHAT_GUARD_MATCHER,
+  createProjectChatTurnBudget,
+  projectChatToolRefusal,
 } from '../agent-hooks/project-chat-guard.js';
 import { chatSettingSources, launchPermissionMode, settingsDefaultMode } from './settings-mode.js';
 import { isKanbanAgentTaskId } from '../shared/project-page-agents.js';
@@ -170,7 +171,7 @@ const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
  * cut at 2048 characters and which every Project chat agent gets.
  */
 export const PROJECT_CHAT_STYLE =
-  'You are Project chat, the project’s coordinator. The user reads this conversation for decisions, so reply in one to three short sentences: what you started, decided or need from them. When you start a task, say in one line what it will do, such as "Starting on the seam line, checking every march." Leave out tool calls, file lists and steps; the app lists your tasks beside this chat with what each is doing. Start a task to investigate code rather than reading it yourself. Use more words only when the user asks for detail or a decision needs it.';
+  'You are Project chat, the project’s coordinator. The user reads this conversation for decisions, so reply in one to three short sentences: what you started, decided or need from them. When you start a task, say in one line what it will do, such as "Starting on the seam line, checking every march." Leave out tool calls, file lists and steps; the app lists your tasks beside this chat with what each is doing. Answer here only what the board, memory, task output or a file or two answer. Anything more is real work for a task, so start one before you begin it: reading across several files, any code edit, running tests or builds, a review or /cf, debugging, or a long investigation. Check list_created_tasks for overlap first, then call create_task with relation \'independent\' and the full context in its prompt: what the user asked, what you already know, and what done looks like. Do not run sub-agents; after a few reads or commands in a turn the app refuses more and asks you to hand the work over. Use more words only when the user asks for detail or a decision needs it.';
 
 /** The system prompt: Claude Code's own, with Project chat's style added for Project chat. */
 export function chatSystemPrompt(taskId: string | undefined) {
@@ -182,16 +183,20 @@ export function chatSystemPrompt(taskId: string | undefined) {
 }
 
 /**
- * Project chat's edit guard for the chat view. A PreToolUse hook, unlike canUseTool,
- * also runs for edits the permission mode approves without asking.
+ * Project chat's guard for the chat view: no code edits, no sub-agents, and only a few
+ * investigation calls a turn. A PreToolUse hook, unlike canUseTool, also runs for calls
+ * the permission mode approves without asking.
  */
 function projectChatGuardHooks(
   taskId: string | undefined,
   projectRoot: string,
+  budget: ReturnType<typeof createProjectChatTurnBudget>,
 ): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
   const guard: HookCallbackMatcher['hooks'][number] = async (input) => {
     if (input.hook_event_name !== 'PreToolUse') return {};
-    const reason = projectChatEditRefusal(taskId, input.tool_input, projectRoot);
+    const reason =
+      projectChatToolRefusal(taskId, input.tool_name, input.tool_input, projectRoot) ??
+      budget.refusal(input.tool_name, input.tool_input);
     if (!reason) return {};
     return {
       hookSpecificOutput: {
@@ -201,7 +206,7 @@ function projectChatGuardHooks(
       },
     };
   };
-  return { PreToolUse: [{ matcher: PROJECT_CHAT_GUARD_MATCHER, hooks: [guard] }] };
+  return { PreToolUse: [{ matcher: PROJECT_CHAT_CHAT_GUARD_MATCHER, hooks: [guard] }] };
 }
 
 /** Owns one local Claude Code session. The SDK and binary own authentication and execution. */
@@ -267,12 +272,16 @@ export class ClaudeChat implements AgentChat {
   /** Resolves when the SDK's message stream ends — the only end-of-process
    *  signal available to `release`. */
   private reading?: Promise<void>;
+  /** Project chat's investigation calls this turn; each prompt starts a new turn. */
+  private turnBudget: ReturnType<typeof createProjectChatTurnBudget>;
 
   constructor(
     private sdk: ClaudeSDK | undefined,
     private opts: ChatStartOptions,
     private sendState: (state: ChatStateMessage) => void,
-  ) {}
+  ) {
+    this.turnBudget = createProjectChatTurnBudget(opts.taskId, opts.cwd);
+  }
 
   async start(): Promise<void> {
     try {
@@ -375,7 +384,7 @@ export class ClaudeChat implements AgentChat {
         permissionMode,
         ...(this.opts.skipPermissions ? { allowDangerouslySkipPermissions: true } : {}),
         canUseTool: this.canUseTool,
-        hooks: projectChatGuardHooks(this.opts.taskId, this.opts.cwd),
+        hooks: projectChatGuardHooks(this.opts.taskId, this.opts.cwd, this.turnBudget),
         // Diagnostics can include private tool arguments once a session is running.
         // Keep the launch output only, and never forward the rest to the UI or log.
         stderr: (line) => {
@@ -810,7 +819,9 @@ export class ClaudeChat implements AgentChat {
       if (this.isClosed()) return;
       const input = this.input;
       this.input = undefined;
-      if (input) yield input;
+      if (!input) continue;
+      this.turnBudget.reset();
+      yield input;
     }
   }
   private async read(): Promise<void> {

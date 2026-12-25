@@ -16,6 +16,12 @@ import type { ChatStartOptions } from './types.js';
 import type { ChatItem } from '../shared/agent-chat-types.js';
 import { claudeProjectSlug } from '../sessions/transcripts.js';
 import { fetchClaudeUsage, resetClaudeUsage } from '../ipc/claude-usage.js';
+import {
+  PROJECT_CHAT_BUDGET_REFUSAL,
+  PROJECT_CHAT_CHAT_GUARD_MATCHER,
+  PROJECT_CHAT_SUBAGENT_REFUSAL,
+  PROJECT_CHAT_TURN_BUDGET,
+} from '../agent-hooks/project-chat-guard.js';
 
 /** The ask the CLI sends, typed, so a fixture cannot drift from what it really sends. */
 type AskOptions = Parameters<NonNullable<Options['canUseTool']>>[2];
@@ -1463,7 +1469,7 @@ describe('Claude chat adapter', () => {
       const h = harness([], undefined, { taskId });
       await h.chat.start();
       const [group] = h.options().hooks?.PreToolUse ?? [];
-      expect(group.matcher).toBe('Edit|Write|MultiEdit|NotebookEdit');
+      expect(group.matcher).toBe(PROJECT_CHAT_CHAT_GUARD_MATCHER);
       const input = {
         hook_event_name: 'PreToolUse',
         tool_name: 'Edit',
@@ -1480,6 +1486,45 @@ describe('Claude chat adapter', () => {
     });
     expect(await run('kanban-agent-p1', '/worktree/KANBAN.md')).toEqual({});
     expect(await run('task-1', '/worktree/src/a.ts')).toEqual({});
+  });
+
+  it('refuses Project chat sub-agents, and investigation past its turn budget until the next prompt', async () => {
+    const h = harness([], undefined, { taskId: 'kanban-agent-p1' });
+    await h.chat.start();
+    const [group] = h.options().hooks?.PreToolUse ?? [];
+    const call = (tool_name: string, tool_input: unknown) =>
+      group.hooks[0](
+        {
+          hook_event_name: 'PreToolUse',
+          tool_name,
+          tool_input,
+          tool_use_id: 'tool',
+          session_id: 's',
+          transcript_path: '/t',
+          cwd: '/worktree',
+        },
+        'tool',
+        { signal: new AbortController().signal },
+      );
+    const denied = (reason: string) => ({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: reason,
+      },
+    });
+    expect(await call('Agent', { prompt: 'Review the diff' })).toEqual(
+      denied(PROJECT_CHAT_SUBAGENT_REFUSAL),
+    );
+    await h.send('Why does the build fail?');
+    const read = { file_path: '/worktree/src/a.ts' };
+    for (let i = 0; i < PROJECT_CHAT_TURN_BUDGET; i++) expect(await call('Read', read)).toEqual({});
+    expect(await call('Bash', { command: 'npm test' })).toEqual(
+      denied(PROJECT_CHAT_BUDGET_REFUSAL),
+    );
+    await h.emit({ type: 'result', is_error: false });
+    await h.send('And the lint?');
+    expect(await call('Read', read)).toEqual({});
   });
 
   it('waits for explicit approval, returns the exact input, and clears aborted requests', async () => {

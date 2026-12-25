@@ -31,9 +31,9 @@ describe('buildClaudeHookSettings', () => {
     );
   });
 
-  it("adds Project chat's edit guard after the status hook, for file-writing tools only", () => {
+  it("adds Project chat's guard after the status hook, for file-writing and sub-agent tools", () => {
     expect(settings.hooks.PreToolUse[1]).toEqual({
-      matcher: 'Edit|Write|MultiEdit|NotebookEdit',
+      matcher: 'Edit|Write|MultiEdit|NotebookEdit|Agent|Task',
       hooks: [{ type: 'command', command: "/bin/sh '/guard.sh'", timeout: 10 }],
     });
   });
