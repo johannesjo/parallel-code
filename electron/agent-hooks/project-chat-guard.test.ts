@@ -90,7 +90,8 @@ describe('createProjectChatTurnBudget', () => {
     expect(budget.refusal('Bash', { command: 'npm test' })).toBe(PROJECT_CHAT_BUDGET_REFUSAL);
     expect(budget.refusal('Read', read)).toBe(PROJECT_CHAT_BUDGET_REFUSAL);
     expect(PROJECT_CHAT_BUDGET_REFUSAL).toContain('create_task');
-    budget.reset();
+    expect(budget.reset()).toEqual({ used: PROJECT_CHAT_TURN_BUDGET, refused: 2 });
+    expect(budget.reset()).toEqual({ used: 0, refused: 0 });
     expect(budget.refusal('Read', read)).toBe(null);
   });
 

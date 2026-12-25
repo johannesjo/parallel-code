@@ -38,6 +38,7 @@ import { runShellCommand, type ShellRun } from './shell-command.js';
 import { appliedDiffs, proposedDiffs } from './claude-diffs.js';
 import {
   PROJECT_CHAT_CHAT_GUARD_MATCHER,
+  PROJECT_CHAT_TURN_BUDGET,
   createProjectChatTurnBudget,
   projectChatToolRefusal,
 } from '../agent-hooks/project-chat-guard.js';
@@ -58,7 +59,7 @@ import {
   requestClaudeUsageReport,
   seedClaudeUsageReport,
 } from '../ipc/claude-usage.js';
-import { debug as logDebug, errMessage } from '../log.js';
+import { debug as logDebug, errMessage, info as logInfo } from '../log.js';
 
 type ClaudeSDK = Pick<
   typeof import('@anthropic-ai/claude-agent-sdk'),
@@ -820,7 +821,13 @@ export class ClaudeChat implements AgentChat {
       const input = this.input;
       this.input = undefined;
       if (!input) continue;
-      this.turnBudget.reset();
+      const last = this.turnBudget.reset();
+      // How many investigation calls Project chat's turns take, to tune the budget by.
+      if (last.used || last.refused)
+        (last.refused ? logInfo : logDebug)('claude-chat', 'project chat turn budget', {
+          ...last,
+          budget: PROJECT_CHAT_TURN_BUDGET,
+        });
       yield input;
     }
   }

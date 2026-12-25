@@ -78,10 +78,15 @@ export function projectChatToolRefusal(
  */
 export function createProjectChatTurnBudget(taskId: string | undefined, projectRoot: string) {
   let used = 0;
+  let refused = 0;
   const board = path.resolve(projectRoot, BOARD_FILE);
   return {
-    reset(): void {
+    /** Starts a new turn; returns what the last one used and was refused, to tune the budget. */
+    reset(): { used: number; refused: number } {
+      const last = { used, refused };
       used = 0;
+      refused = 0;
+      return last;
     },
     /** Why this call is refused, or null; a call it lets through counts. */
     refusal(toolName: string, input: unknown): string | null {
@@ -93,7 +98,10 @@ export function createProjectChatTurnBudget(taskId: string | undefined, projectR
           : undefined;
       if (toolName === 'Read' && typeof file === 'string' && path.isAbsolute(file))
         if (path.resolve(file) === board) return null;
-      if (used >= PROJECT_CHAT_TURN_BUDGET) return PROJECT_CHAT_BUDGET_REFUSAL;
+      if (used >= PROJECT_CHAT_TURN_BUDGET) {
+        refused += 1;
+        return PROJECT_CHAT_BUDGET_REFUSAL;
+      }
       used += 1;
       return null;
     },
