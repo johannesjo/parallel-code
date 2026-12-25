@@ -44,6 +44,7 @@ import {
 } from '../agent-hooks/project-chat-guard.js';
 import { chatSettingSources, launchPermissionMode, settingsDefaultMode } from './settings-mode.js';
 import { isKanbanAgentTaskId } from '../shared/project-page-agents.js';
+import { PROJECT_CHAT_STYLE } from './project-chat-style.js';
 import { isServerCommand } from '../agent-hooks/server-command.js';
 import { lastPrintedPrUrl } from '../shared/printed-pr-url.js';
 import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
@@ -164,15 +165,6 @@ const RELEASE_TIMEOUT_MS = 5000;
 
 /** The tool that starts a sub-agent; older Claude Code versions name it Task. */
 const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
-
-/**
- * How Project chat writes. The user reads it for decisions, as the coordinator
- * chat in Claude Projects; the app lists its tasks beside it, and the tasks
- * hold the detail. Kept out of the MCP server instructions, which a client may
- * cut at 2048 characters and which every Project chat agent gets.
- */
-export const PROJECT_CHAT_STYLE =
-  'You are Project chat, the project’s coordinator. The user reads this conversation for decisions, so reply in one to three short sentences: what you started, decided or need from them. When you start a task, say in one line what it will do, such as "Starting on the seam line, checking every march." Leave out tool calls, file lists and steps; the app lists your tasks beside this chat with what each is doing. Answer here only what the board, memory, task output or a file or two answer. Anything more is real work for a task, so start one before you begin it: reading across several files, any code edit, running tests or builds, a review or /cf, debugging, or a long investigation. Check list_created_tasks for overlap first, then call create_task with relation \'independent\' and the full context in its prompt: what the user asked, what you already know, and what done looks like. Pass on what you checked, not guesses about a cause: a wrong lead sends the task the wrong way. Do not run sub-agents; after a few reads or commands in a turn the app refuses more and asks you to hand the work over. Use more words only when the user asks for detail or a decision needs it.';
 
 /** The system prompt: Claude Code's own, with Project chat's style added for Project chat. */
 export function chatSystemPrompt(taskId: string | undefined) {

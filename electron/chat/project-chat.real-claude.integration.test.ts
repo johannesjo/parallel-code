@@ -4,15 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ClaudeChat } from './claude.js';
+import { withProjectChatStyle } from './project-chat-style.js';
 import { selectTools, serverInstructions } from '../mcp/mcp-tool-list.js';
 import type { SessionCapabilities } from '../shared/delegation-types.js';
 
 /**
  * Drives the real `claude` CLI as Project chat, with the app's instructions, tools and guard,
  * through requests that are real work, and records whether it hands each to a task; and
- * through quick questions, which it should answer itself. "Terminal" runs leave out what only
- * the chat view adds, its system prompt and in-process guard, as a terminal Project chat
- * gets only the MCP instructions (and a guard against edits and sub-agents). A stub MCP
+ * through quick questions, which it should answer itself. "Terminal" runs get what a terminal
+ * Project chat launch gets: the style flag that withProjectChatStyle adds, without the chat
+ * view's in-process guard (its terminal guard against edits and sub-agents is left out). A stub MCP
  * server stands in for the app: it records calls and starts nothing. Runs with no permission
  * prompts in a throwaway repository, and costs a few API calls per request, so it needs two
  * opt-ins, as the other real-agent suites:
@@ -208,8 +209,12 @@ describe.skipIf(!RUN)('Project chat with the real claude CLI', () => {
           {
             provider: 'claude',
             agentId: `agent-${path.basename(root)}`,
-            // Without a Project chat id the chat view adds neither its prompt nor its guard.
+            // Without a Project chat id the chat view adds neither its prompt nor its guard;
+            // a terminal launch gets the prompt as a flag instead.
             taskId: mode === 'chat' ? TASK_ID : undefined,
+            ...(mode === 'terminal'
+              ? { extraArgs: withProjectChatStyle('claude', TASK_ID, []) }
+              : {}),
             command:
               process.env.CLAUDE_COMMAND ??
               execFileSync('which', ['claude'], { encoding: 'utf8' }).trim(),

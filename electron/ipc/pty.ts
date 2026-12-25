@@ -45,6 +45,7 @@ import {
 } from '../agent-hooks/observations.js';
 import { HOOK_PTY_ENV_KEYS } from '../agent-hooks/hook-script.js';
 import { isClaudeCommand, withClaudeHookSettings } from '../agent-hooks/launch-args.js';
+import { withProjectChatStyle } from '../chat/project-chat-style.js';
 import { hasCodexHookOverride, isCodexCommand } from '../agent-hooks/codex-hooks.js';
 import { createProgramStatusReporter } from '../agent-hooks/program-status.js';
 import {
@@ -955,7 +956,9 @@ export async function spawnAgent(
   const hasHooks = launchArgs.length !== args.args.length;
   const codexWithHooks = !!codexHooks && hasHooks;
   const reportsProgramStatus = !args.isShell && (!hasHooks || codexWithHooks);
-  const spawnSpec = buildPtySpawnSpec({ ...args, args: launchArgs }, command, cwd, spawnEnv);
+  // After the hook check, which compares lengths: Project chat's style is no hook.
+  const spawnArgs = withProjectChatStyle(command, args.taskId, launchArgs, args.isShell);
+  const spawnSpec = buildPtySpawnSpec({ ...args, args: spawnArgs }, command, cwd, spawnEnv);
 
   const loggedCommand = spawnSpec.containerName ? spawnSpec.spawnCommand : command;
   logDebug('pty', `spawn command ${args.agentId}`, {
@@ -963,7 +966,7 @@ export async function spawnAgent(
     command: loggedCommand,
     args: redactedSpawnArgs(
       loggedCommand,
-      spawnSpec.containerName ? spawnSpec.spawnArgs : launchArgs,
+      spawnSpec.containerName ? spawnSpec.spawnArgs : spawnArgs,
     ),
     cwd,
     dockerMode: args.dockerMode === true,
