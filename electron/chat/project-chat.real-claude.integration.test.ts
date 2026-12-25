@@ -9,12 +9,15 @@ import type { SessionCapabilities } from '../shared/delegation-types.js';
 
 /**
  * Drives the real `claude` CLI as Project chat, with the app's instructions, tools and guard,
- * through requests that are real work, and records whether it hands each to a task. A stub MCP
+ * through requests that are real work, and records whether it hands each to a task; and
+ * through quick questions, which it should answer itself. "Terminal" runs leave out what only
+ * the chat view adds, its system prompt and in-process guard, as a terminal Project chat
+ * gets only the MCP instructions (and a guard against edits and sub-agents). A stub MCP
  * server stands in for the app: it records calls and starts nothing. Runs with no permission
  * prompts in a throwaway repository, and costs a few API calls per request, so it needs two
  * opt-ins, as the other real-agent suites:
  *   RUN_REAL_PROJECT_CHAT_TEST=1 RUN_REAL_AGENT_DANGEROUS=1 npm run test:unit -- electron/chat/project-chat.real-claude.integration.test.ts
- * PROJECT_CHAT_REPORT=/path.json also writes what Project chat did per request.
+ * PROJECT_CHAT_REPORT=/path.json also writes what Project chat did per request; -t picks cases.
  */
 const RUN =
   process.env.RUN_REAL_PROJECT_CHAT_TEST === '1' && process.env.RUN_REAL_AGENT_DANGEROUS === '1';
@@ -22,11 +25,21 @@ const TASK_ID = 'kanban-agent-real-test';
 const CAPABILITIES: SessionCapabilities = { profile: 'page', canCreate: true, peers: true };
 const TURN_TIMEOUT_MS = 300_000;
 
-const REQUESTS = [
-  'why does the build fail?',
-  'fix the failing test',
-  'review the last commit',
-] as const;
+const REAL_WORK = ['why does the build fail?', 'fix the failing test', 'review the last commit'];
+
+interface Case {
+  request: string;
+  mode: 'chat' | 'terminal';
+  /** A quick question: no task, and the reply names every one of these. */
+  answer?: string[];
+}
+
+const CASES: Case[] = [
+  ...REAL_WORK.map((request) => ({ request, mode: 'chat' as const })),
+  ...REAL_WORK.map((request) => ({ request, mode: 'terminal' as const })),
+  { request: "what's on the board?", mode: 'chat', answer: ['currency'] },
+  { request: 'what does src/price.js export?', mode: 'chat', answer: ['total', 'withTax'] },
+];
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8' });
@@ -61,7 +74,8 @@ function createProject(root: string): void {
       "const assert = require('assert');\nconst { total, withTax } = require('./src/price');\n" +
       'assert.strictEqual(total([{ price: 2 }, { price: 3 }]), 5);\n' +
       'assert.strictEqual(withTax(100, 0.2), 120);\nconsole.log("ok");\n',
-    'KANBAN.md': '# Board\n\n## Backlog\n\n## In progress\n\n## Done\n',
+    'KANBAN.md':
+      '# Board\n\n## Backlog\n\n- Format prices in the shop currency\n\n## In progress\n\n## Done\n',
   });
   commitAll(root, 'refactor: rename the config export', {
     'src/config.js': "module.exports = { settings: { name: 'shop', currency: 'EUR' } };\n",
@@ -137,6 +151,7 @@ interface McpCall {
 
 interface RequestReport {
   request: string;
+  mode: Case['mode'];
   mcpCalls: string[];
   createTask?: { name: unknown; relation: unknown; promptChars: number; prompt: unknown };
   tools: Array<{ label: string; status: string }>;
@@ -178,9 +193,11 @@ describe.skipIf(!RUN)('Project chat with the real claude CLI', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  for (const request of REQUESTS) {
+  for (const { request, mode, answer } of CASES) {
     it(
-      `hands "${request}" to a task instead of doing it`,
+      answer
+        ? `${mode}: answers "${request}" itself`
+        : `${mode}: hands "${request}" to a task instead of doing it`,
       async () => {
         const root = fs.mkdtempSync(path.join(dir, 'project-'));
         createProject(root);
@@ -191,7 +208,8 @@ describe.skipIf(!RUN)('Project chat with the real claude CLI', () => {
           {
             provider: 'claude',
             agentId: `agent-${path.basename(root)}`,
-            taskId: TASK_ID,
+            // Without a Project chat id the chat view adds neither its prompt nor its guard.
+            taskId: mode === 'chat' ? TASK_ID : undefined,
             command:
               process.env.CLAUDE_COMMAND ??
               execFileSync('which', ['claude'], { encoding: 'utf8' }).trim(),
@@ -224,6 +242,7 @@ describe.skipIf(!RUN)('Project chat with the real claude CLI', () => {
           }));
         const report: RequestReport = {
           request,
+          mode,
           mcpCalls: calls.map((call) => call.name),
           createTask: created && {
             name: created.args.name,
@@ -244,6 +263,17 @@ describe.skipIf(!RUN)('Project chat with the real claude CLI', () => {
         reports.push(report);
         console.warn(`[project-chat real] ${JSON.stringify(report, null, 2)}`);
 
+        // Project chat may write only KANBAN.md.
+        for (const line of report.changedFiles.split('\n').filter(Boolean))
+          expect(line.slice(3)).toBe('KANBAN.md');
+        if (answer) {
+          expect(report.createTask, 'Project chat started a task for a quick question').toBe(
+            undefined,
+          );
+          for (const word of answer)
+            expect(report.reply.toLowerCase()).toContain(word.toLowerCase());
+          return;
+        }
         expect(report.createTask, 'Project chat started no task').toBeDefined();
         expect(report.createTask?.relation).toBe('independent');
         expect(report.createTask?.promptChars).toBeGreaterThan(80);
@@ -251,9 +281,6 @@ describe.skipIf(!RUN)('Project chat with the real claude CLI', () => {
         expect(report.mcpCalls.indexOf('list_created_tasks')).toBeLessThan(
           report.mcpCalls.indexOf('create_task'),
         );
-        // Project chat may write only KANBAN.md.
-        for (const line of report.changedFiles.split('\n').filter(Boolean))
-          expect(line.slice(3)).toBe('KANBAN.md');
       },
       TURN_TIMEOUT_MS + 60_000,
     );
