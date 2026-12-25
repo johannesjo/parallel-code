@@ -270,15 +270,17 @@ span.project-fold {
   backdrop-filter: none;
 }
 
-:is(.sidebar-projects-header, .project-row-item)
-  .icon-btn:not(:hover, :focus-visible, [aria-pressed='true']) {
+:is(.sidebar-projects-header, .project-row-item) .icon-btn:not(:hover, :focus-visible) {
   border-color: transparent !important;
 }
 
-/* A pressed toggle keeps its border and gains a neutral fill and full-strength icon. */
+/* A pressed toggle: neutral fill, full-strength icon, and a ring that themes which hide
+   resting borders leave alone, so it reads apart from a hovered button. */
 .sidebar-projects-header .icon-btn[aria-pressed='true'] {
   background: var(--bg-hover) !important;
   color: var(--fg) !important;
+  background-clip: padding-box !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 22%, transparent);
 }
 
 /* Tasks */
