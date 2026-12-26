@@ -193,12 +193,18 @@ function spawnCommand(request: VerifyRequest, deps: SpawnDeps): Child {
       platform: deps.platform,
       shell: deps.shell,
     });
-    return deps.spawnImpl(invocation.file, invocation.args, {
-      cwd: request.worktreePath,
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-    });
+    return spawnTask(
+      invocation.file,
+      invocation.args,
+      {
+        cwd: request.worktreePath,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+        taskGroup: request.taskId,
+      },
+      deps.spawnImpl,
+    );
   }
   const shellArgs = [deps.shell, '-c', request.command];
   // Started under `nice` rather than reniced after spawn, so nothing the shell
@@ -217,6 +223,7 @@ function spawnCommand(request: VerifyRequest, deps: SpawnDeps): Child {
       // Own process group so `npm test` and every child it forks die together.
       detached: process.platform !== 'win32',
       taskGroup: request.taskId,
+      forksAtOnce: true,
     },
     deps.spawnImpl,
   );

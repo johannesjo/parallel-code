@@ -13,6 +13,11 @@ import {
 } from '../shared/understanding-limits.js';
 
 vi.mock('child_process', () => ({ spawn: vi.fn() }));
+// The pids of the spawn mock are made up: lowering one would lower a process of the user's.
+vi.mock('node:os', async (original) => ({
+  ...(await original<typeof import('node:os')>()),
+  setPriority: vi.fn(),
+}));
 vi.mock('./pty.js', () => ({ validateCommand: vi.fn(), ENV_BLOCK_LIST: new Set(['PATH']) }));
 vi.mock('./env-file.js', () => ({
   loadEnvFile: vi.fn(() => ({})),

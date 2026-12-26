@@ -25,6 +25,11 @@ vi.mock('node:child_process', async (original) => ({
   ...(await original<typeof import('node:child_process')>()),
   spawn: mocks.spawn,
 }));
+// The pids of the spawn mock are made up: lowering one would lower a process of the user's.
+vi.mock('node:os', async (original) => ({
+  ...(await original<typeof import('node:os')>()),
+  setPriority: vi.fn(),
+}));
 vi.mock('../ipc/codex-chat.js', () => ({
   CodexChat: class {
     state: AgentChatState = { status: 'starting', items: [], requests: [] };

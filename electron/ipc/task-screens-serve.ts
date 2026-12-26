@@ -80,6 +80,7 @@ function spawnServer(opts: ServeOptions): () => string | undefined {
         detached: true,
         stdio: ['ignore', log, log],
         taskGroup: opts.taskId,
+        forksAtOnce: true,
       }),
       { kind: 'task', taskId: opts.taskId },
     );

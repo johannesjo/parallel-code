@@ -58,7 +58,7 @@ import { debug as logDebug, warn as logWarn } from '../log.js';
 import { utf8Text } from './utf8-text.js';
 import { type DockerGitMounts, dockerGitMounts } from './docker-git-mounts.js';
 import { markSandboxedCheckout, markSandboxedWorktree } from './sandboxed-worktrees.js';
-import { taskResources } from '../task-resources/controller.js';
+import { launchAtTaskPriority, taskResources } from '../task-resources/controller.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -522,6 +522,8 @@ export function buildPtySpawnEnv(
 interface PtySpawnSpec {
   spawnCommand: string;
   spawnArgs: string[];
+  /** It starts at task priority already. */
+  lowered: boolean;
   cwd: string | undefined;
   env: Record<string, string>;
   containerName: string | null;
@@ -543,9 +545,14 @@ function buildPtySpawnSpec(
   const containerName = args.dockerMode ? dockerContainerName(args.agentId) : null;
 
   if (!args.dockerMode) {
+    // A setup script can fork before its priority is lowered after spawn.
+    const start = isInlineScriptShell(command, args.args)
+      ? launchAtTaskPriority(command, args.args)
+      : { command, args: args.args, lowered: false };
     return {
-      spawnCommand: command,
-      spawnArgs: args.args,
+      spawnCommand: start.command,
+      spawnArgs: start.args,
+      lowered: start.lowered,
       cwd,
       env: spawnEnv,
       containerName,
@@ -597,6 +604,7 @@ function buildPtySpawnSpec(
       command,
       ...args.args,
     ],
+    lowered: false,
     cwd: undefined,
     // The docker client needs the same env the `-e KEY` flags name, so it can
     // read those values from its own environment instead of from argv.
@@ -641,6 +649,7 @@ function attachPtyOutputHandlers(
   session: PtySession,
   args: SpawnAgentArgs,
   command: string,
+  lowered: boolean,
 ): void {
   let batchChunks: Buffer[] = [];
   let batchSize = 0;
@@ -729,7 +738,7 @@ function attachPtyOutputHandlers(
 
   const releaseRoot = containerName
     ? undefined
-    : taskResources.track(session.proc.pid, args.taskId);
+    : taskResources.track(session.proc.pid, args.taskId, lowered);
   session.proc.onExit(({ exitCode, signal }) => {
     releaseRoot?.();
     session.queries.dispose();
@@ -1032,7 +1041,7 @@ export async function spawnAgent(
   };
   sessions.set(args.agentId, session);
   replayCarriedScrollback(notify, session);
-  attachPtyOutputHandlers(notify, session, args, command);
+  attachPtyOutputHandlers(notify, session, args, command, spawnSpec.lowered);
   // After the exit handler is attached, which is what writes and forgets it.
   if (!session.isShell) startSessionRecording(launchId, command);
 

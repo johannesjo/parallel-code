@@ -1,8 +1,31 @@
-import { afterEach, expect, it, vi } from 'vitest';
-import { TaskResources } from './controller.js';
+import { spawn } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
+import { constants, getPriority, setPriority } from 'node:os';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { spawnTask, TaskResources } from './controller.js';
 import type { TaskGroupEvents } from './linux.js';
 
-afterEach(() => vi.restoreAllMocks());
+// The pids here are made up: lowering one would lower a process of the user's.
+vi.mock('node:os', async (original) => ({
+  ...(await original<typeof import('node:os')>()),
+  setPriority: vi.fn(),
+}));
+
+const BELOW_NORMAL = constants.priority.PRIORITY_BELOW_NORMAL;
+const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+
+function onPlatform(name: NodeJS.Platform): void {
+  Object.defineProperty(process, 'platform', { value: name });
+}
+
+beforeEach(() => {
+  vi.mocked(setPriority).mockReset();
+});
+
+afterEach(() => {
+  if (platform) Object.defineProperty(process, 'platform', platform);
+  vi.restoreAllMocks();
+});
 
 function fixture() {
   const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -102,4 +125,87 @@ it('closes groups that open while the app quits and starts no others', async () 
   resources.track(21, 'task-a');
   await resources.start();
   expect(open).toHaveBeenCalledOnce();
+});
+
+describe('task priority', () => {
+  const launch = vi.fn((..._args: Parameters<typeof spawn>) =>
+    Object.assign(new EventEmitter(), { pid: 31 }),
+  );
+  const spawnWith = launch as unknown as typeof spawn;
+  beforeEach(() => {
+    launch.mockClear();
+  });
+
+  it.each(['darwin', 'win32'] as const)('is lower for each process of a task on %s', (name) => {
+    onPlatform(name);
+    const { resources } = fixture();
+    resources.track(21, 'task-a');
+    resources.track(22);
+    resources.track(process.pid);
+    expect(vi.mocked(setPriority).mock.calls).toEqual([
+      [21, BELOW_NORMAL],
+      [22, BELOW_NORMAL],
+    ]);
+  });
+
+  it('is left to the task groups on Linux', () => {
+    onPlatform('linux');
+    fixture().resources.track(21, 'task-a');
+    expect(setPriority).not.toHaveBeenCalled();
+  });
+
+  it('ignores a process that has ended before it is lowered', () => {
+    onPlatform('darwin');
+    vi.mocked(setPriority).mockImplementation(() => {
+      throw new Error('uv_os_setpriority returned ESRCH (no such process)');
+    });
+    const { resources } = fixture();
+    expect(() => resources.track(21, 'task-a')).not.toThrow();
+    expect(setPriority).toHaveBeenCalledOnce();
+  });
+
+  it('is lower from the start on macOS for a command that forks at once', () => {
+    onPlatform('darwin');
+    spawnTask('/bin/sh', ['-c', 'npm test'], { cwd: '/w', forksAtOnce: true }, spawnWith);
+    expect(launch).toHaveBeenCalledExactlyOnceWith(
+      '/usr/bin/nice',
+      ['-n', String(BELOW_NORMAL), '/bin/sh', '-c', 'npm test'],
+      { cwd: '/w' },
+    );
+    expect(setPriority).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['win32', [[31, BELOW_NORMAL]]],
+    ['linux', []],
+  ] as const)('leaves the command line alone on %s', (name, lowered) => {
+    onPlatform(name);
+    spawnTask('/bin/sh', ['-c', 'npm test'], { forksAtOnce: true }, spawnWith);
+    expect(launch).toHaveBeenCalledExactlyOnceWith('/bin/sh', ['-c', 'npm test'], {});
+    expect(vi.mocked(setPriority).mock.calls).toEqual(lowered);
+  });
+
+  it('is lowered right after spawn on macOS for other commands', () => {
+    onPlatform('darwin');
+    spawnTask('claude', ['-p', 'hello'], {}, spawnWith);
+    expect(launch).toHaveBeenCalledExactlyOnceWith('claude', ['-p', 'hello'], {});
+    expect(setPriority).toHaveBeenCalledExactlyOnceWith(31, BELOW_NORMAL);
+  });
+
+  it.runIf(process.platform === 'darwin')(
+    'is lower on macOS for what a shell forks first',
+    async () => {
+      // The forked `sh` reports the niceness it took from the shell as it forked.
+      const script = "/bin/sh -c 'exec /bin/ps -o nice= -p $$' & wait";
+      const child = spawnTask('/bin/sh', ['-c', script], {
+        stdio: ['ignore', 'pipe', 'inherit'],
+        forksAtOnce: true,
+      });
+      let output = '';
+      child.stdout?.on('data', (data: Buffer) => (output += data));
+      await once(child, 'close');
+      // 20 is the highest niceness macOS has.
+      expect(Number(output)).toBe(Math.min(getPriority() + BELOW_NORMAL, 20));
+    },
+  );
 });

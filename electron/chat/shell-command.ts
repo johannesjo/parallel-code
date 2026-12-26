@@ -50,6 +50,7 @@ export function runShellCommand(opts: {
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
       taskGroup: opts.owner?.kind === 'task' ? opts.owner.taskId : undefined,
+      forksAtOnce: true,
     }),
     opts.owner,
   );

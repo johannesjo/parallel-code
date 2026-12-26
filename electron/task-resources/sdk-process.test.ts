@@ -33,7 +33,7 @@ it('tracks the SDK CLI and leaves a concurrent app child alone', async () => {
     // Windows has no task groups, and there the SDK starts helper processes
     // around the CLI, so only the "unrelated child left alone" half holds.
     if (process.platform === 'win32') expect(track).toHaveBeenCalled();
-    else expect(track).toHaveBeenCalledExactlyOnceWith(expect.any(Number), 'task');
+    else expect(track).toHaveBeenCalledExactlyOnceWith(expect.any(Number), 'task', false);
     expect(track.mock.calls.map(([pid]) => pid)).not.toContain(other.pid);
     // The resource panel counts the CLI and everything it runs toward the task.
     expect(getChatProcessRoots()).toEqual([

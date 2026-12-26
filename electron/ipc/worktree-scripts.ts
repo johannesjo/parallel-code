@@ -303,6 +303,7 @@ function spawnWorktreeScript(
             windowsHide: true,
             windowsVerbatimArguments: invocation.windowsVerbatimArguments,
             taskGroup: request.taskId,
+            forksAtOnce: true,
           },
           spawnImpl,
         ),

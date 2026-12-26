@@ -9,6 +9,7 @@ import {
   type StdioNull,
   type StdioPipe,
 } from 'node:child_process';
+import { constants, setPriority } from 'node:os';
 import type { Readable } from 'node:stream';
 import { errMessage, warn } from '../log.js';
 import { openLinuxTaskGroups, type TaskGroupEvents, type TaskGroups } from './linux.js';
@@ -19,8 +20,49 @@ type OpenGroups = (events: TaskGroupEvents) => Promise<TaskGroups>;
 const NO_TASK = 'no-task';
 
 /**
- * Splits the CPU evenly between busy tasks, bounds the memory they use and lets
- * everything else on the computer go first.
+ * macOS and Windows have no task groups, so a task runs at this lower priority there
+ * (nice 10, or below normal on Windows): it still gets every idle core, but the app
+ * and the user's other programs go first. What a process starts later inherits it.
+ */
+const TASK_PRIORITY = constants.priority.PRIORITY_BELOW_NORMAL;
+
+const lowersPriority = () => process.platform === 'darwin' || process.platform === 'win32';
+
+function lowerPriority(pid: number): void {
+  try {
+    setPriority(pid, TASK_PRIORITY);
+  } catch {
+    // It has ended already, or runs lower than this already.
+  }
+}
+
+/** How to start a command so that it runs at task priority from the start. */
+interface TaskLaunch {
+  command: string;
+  args: string[];
+  /** It starts at task priority already, so `track` leaves it as it is. */
+  lowered: boolean;
+}
+
+/**
+ * A shell given a command line can fork before a priority set after spawn reaches
+ * it, so on macOS it starts under `nice`. Windows has nothing like it: there `track`
+ * lowers the process as soon as it is spawned. On Linux, task groups take in what
+ * it forked as well.
+ */
+export function launchAtTaskPriority(command: string, args: string[]): TaskLaunch {
+  if (process.platform !== 'darwin') return { command, args, lowered: false };
+  return {
+    command: '/usr/bin/nice',
+    args: ['-n', String(TASK_PRIORITY), command, ...args],
+    lowered: true,
+  };
+}
+
+/**
+ * Splits the CPU evenly between busy tasks and bounds the memory they use on Linux,
+ * and lowers their priority on macOS and Windows. Either way, everything else on the
+ * computer goes first.
  */
 export class TaskResources {
   onOutOfMemory?: (taskGroup: string) => void;
@@ -78,9 +120,13 @@ export class TaskResources {
     this.groups = undefined;
   }
 
-  /** Returns a function to call when the process has exited. */
-  track(pid: number | undefined, taskGroup = NO_TASK): () => void {
+  /**
+   * Returns a function to call when the process has exited. `lowered`: it started
+   * at task priority, as `launchAtTaskPriority` has it start.
+   */
+  track(pid: number | undefined, taskGroup = NO_TASK, lowered = false): () => void {
     if (!pid || pid <= 1 || pid === process.pid || this.closed) return () => {};
+    if (!lowered && lowersPriority()) lowerPriority(pid);
     const root = { taskGroup };
     this.roots.set(pid, root);
     if (this.groups) this.adopt(new Map([[pid, taskGroup]]));
@@ -100,12 +146,16 @@ export class TaskResources {
 
 export const taskResources = new TaskResources(openLinuxTaskGroups);
 
-export function trackTaskChild(child: ChildProcess, taskGroup?: string): void {
-  if (child.pid) child.once('exit', taskResources.track(child.pid, taskGroup));
+export function trackTaskChild(child: ChildProcess, taskGroup?: string, lowered = false): void {
+  if (child.pid) child.once('exit', taskResources.track(child.pid, taskGroup, lowered));
 }
 
-/** `taskGroup` is the id of the task the process works for, whose share it uses. */
-type TaskSpawnOptions<T> = T & { taskGroup?: string };
+/**
+ * `taskGroup` is the id of the task the process works for, whose share it uses.
+ * `forksAtOnce`: the command can start others at once, as a shell given a command
+ * line does, so it starts as `launchAtTaskPriority` has it.
+ */
+type TaskSpawnOptions<T> = T & { taskGroup?: string; forksAtOnce?: boolean };
 
 /** `spawn` for the work of a task. The overloads keep the caller's stdio types. */
 export function spawnTask(
@@ -129,10 +179,13 @@ export function spawnTask(
 export function spawnTask(
   command: string,
   args: string[],
-  { taskGroup, ...options }: TaskSpawnOptions<SpawnOptions>,
+  { taskGroup, forksAtOnce, ...options }: TaskSpawnOptions<SpawnOptions>,
   launch = spawn,
 ): ChildProcess {
-  const child = launch(command, args, options);
-  trackTaskChild(child, taskGroup);
+  const start = forksAtOnce
+    ? launchAtTaskPriority(command, args)
+    : { command, args, lowered: false };
+  const child = launch(start.command, start.args, options);
+  trackTaskChild(child, taskGroup, start.lowered);
   return child;
 }

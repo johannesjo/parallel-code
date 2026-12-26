@@ -117,19 +117,24 @@ describe('verification runner', () => {
     10_000,
   );
 
-  it('runs a low-priority command, and the processes it forks, at a lower priority', async () => {
-    const base = os.getPriority();
-    const run = await runner().start({
-      taskId: 't1',
-      key: 'nice',
-      worktreePath: tmpDir(),
-      // The forked `sh` reports its own niceness, inherited from the shell.
-      command: `sh -c 'ps -o nice= -p $$'`,
-      lowPriority: true,
-    });
+  it('runs a low-priority command, and the processes it forks, below the rest of the task', async () => {
+    const niceness = async (lowPriority: boolean) => {
+      const run = await runner().start({
+        taskId: 't1',
+        key: 'nice',
+        worktreePath: tmpDir(),
+        // The forked `sh` reports its own niceness, inherited from the shell.
+        command: `sh -c 'ps -o nice= -p $$'`,
+        lowPriority,
+      });
+      expect(run.status).toBe('passed');
+      return Number(run.outputTail.trim());
+    };
 
-    expect(run.status).toBe('passed');
-    expect(Number(run.outputTail.trim())).toBeGreaterThan(base);
+    // On macOS the rest of the task runs lower than the app as well.
+    const task = await niceness(false);
+    expect(task).toBeGreaterThanOrEqual(os.getPriority());
+    expect(await niceness(true)).toBeGreaterThan(task);
   });
 
   it.each(['dirty', 'new-head'] as const)(

@@ -93,6 +93,12 @@ vi.mock('node-pty', () => ({
   spawn: mockPtySpawn,
 }));
 
+// The pids of the mock are made up: lowering one would lower a process of the user's.
+vi.mock('node:os', async (original) => ({
+  ...(await original<typeof import('node:os')>()),
+  setPriority: vi.fn(),
+}));
+
 vi.mock('../log.js', () => ({
   debug: mockLogDebug,
   warn: vi.fn(),
@@ -393,7 +399,7 @@ describe('spawnAgent task group', () => {
     const track = vi.spyOn(taskResources, 'track').mockReturnValue(release);
     await spawnAgent(createMockNotify(), buildSpawnArgs({ dockerMode: false }));
     const proc = mockPtySpawn.mock.results[0].value as ReturnType<typeof mockPtySpawn>;
-    expect(track).toHaveBeenCalledExactlyOnceWith(proc.pid, 'task-1');
+    expect(track).toHaveBeenCalledExactlyOnceWith(proc.pid, 'task-1', false);
     proc.emitExit({ exitCode: 0, signal: undefined });
     expect(release).toHaveBeenCalledOnce();
   });
@@ -402,6 +408,27 @@ describe('spawnAgent task group', () => {
     const track = vi.spyOn(taskResources, 'track');
     await spawnAgent(createMockNotify(), buildSpawnArgs({ dockerMode: true }));
     expect(track).not.toHaveBeenCalled();
+  });
+
+  it('starts a setup script under nice on macOS, as its shell can fork at once', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    try {
+      const track = vi.spyOn(taskResources, 'track');
+      const script = { command: '/bin/sh', args: ['-e', '-c', 'npm ci'], isShell: true };
+      await spawnAgent(createMockNotify(), buildSpawnArgs({ ...script, dockerMode: false }));
+      expect(getLastSpawnCall()).toMatchObject({
+        command: '/usr/bin/nice',
+        args: ['-n', '10', '/bin/sh', '-e', '-c', 'npm ci'],
+      });
+      expect(track).toHaveBeenCalledExactlyOnceWith(expect.any(Number), 'task-1', true);
+
+      await spawnAgent(createMockNotify(), buildSpawnArgs({ dockerMode: false }));
+      expect(getLastSpawnCall().command).toBe('claude');
+      expect(track).toHaveBeenLastCalledWith(expect.any(Number), 'task-1', false);
+    } finally {
+      if (platform) Object.defineProperty(process, 'platform', platform);
+    }
   });
 });
 
