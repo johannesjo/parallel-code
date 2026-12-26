@@ -61,6 +61,37 @@ jobs:
       - name: Test (coordinator against a real pty)
         run: npm run test:coordinator-pty
 
+  # The tests of electron/task-resources/linux.test.ts that use the real kernel
+  # and systemd, which other test runs skip.
+  task-groups:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      # Steps run outside any login session. Keep the runner user's systemd
+      # manager running without one, and tell the tests where to reach it.
+      - name: Start the runner user's systemd manager
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$(id -u).service"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+
+      # The tests move their children into cgroups of the user manager, which
+      # needs write access to a cgroup above both. Run them in a scope of that
+      # manager, as the app runs in a desktop session.
+      - name: Test (task groups against the real kernel and systemd)
+        run: >-
+          RUN_TASK_GROUPS_TEST=1 systemd-run --user --scope --quiet --
+          npm run test:unit -- electron/task-resources/linux.test.ts
+
   # Windows is a release target, so it gets the same type checks, lint, format
   # check and unit tests. node-pty ships win32 prebuilds, so no native build is
   # needed; windows-latest has the MSVC tools if a rebuild ever falls back to
