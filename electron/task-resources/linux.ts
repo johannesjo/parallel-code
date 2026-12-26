@@ -4,8 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
-import { parseProcStat } from '../ipc/process-stats.js';
-import { createTaskCgroups, vanished, whileAlive } from './task-cgroups.js';
+import { createTaskCgroups, identity, members, vanished, whileAlive } from './task-cgroups.js';
 
 /** Keeps the processes of each task together, so that no task crowds out the rest. */
 export interface TaskGroups {
@@ -110,10 +109,6 @@ async function probe(tasks: string) {
   }
 }
 
-function identity(pid: number) {
-  return whileAlive(() => parseProcStat(readFileSync(`/proc/${pid}/stat`, 'utf8')));
-}
-
 // A root is a process the app spawned. Its parent tells it apart from an unrelated
 // one that got the PID of a root that has just exited.
 function rootStart(pid: number) {
@@ -125,12 +120,6 @@ function groupOf(pid: number | 'self') {
   const text = whileAlive(() => readFileSync(`/proc/${pid}/cgroup`, 'utf8'));
   const path = text?.match(/^0::(\/.*)$/m)?.[1];
   return path && !path.split('/').includes('..') ? `/sys/fs/cgroup${path}` : undefined;
-}
-
-function members(group: string): number[] {
-  return (whileAlive(() => readFileSync(`${group}/cgroup.procs`, 'utf8'))?.match(/\d+/g) ?? []).map(
-    Number,
-  );
 }
 
 function move(pid: number, start: number, group: string) {
@@ -151,7 +140,7 @@ interface TaskRoot {
   group: string;
 }
 
-type ProcStat = NonNullable<ReturnType<typeof parseProcStat>>;
+type ProcStat = NonNullable<ReturnType<typeof identity>>;
 
 // The task cgroup a process belongs in because its parent is there, or because
 // it was started in the private session of a registered root and then orphaned.

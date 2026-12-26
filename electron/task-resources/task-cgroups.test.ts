@@ -1,6 +1,8 @@
+import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { freemem, totalmem, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { warn } from '../log.js';
 import { createTaskCgroups } from './task-cgroups.js';
@@ -30,6 +32,24 @@ function open(onOutOfMemory = vi.fn()) {
   cleanups.push(cgroups.close);
   return { ...cgroups, onOutOfMemory };
 }
+
+/** Starts a shell as the app starts an agent. It ends with the test, and so does what it started. */
+function launch(script: string) {
+  const child = spawn('/bin/sh', ['-c', script], { detached: true });
+  const { pid } = child;
+  if (!pid) throw new Error('Failed to launch /bin/sh');
+  cleanups.push(() => {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      // It has already ended.
+    }
+  });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  return { pid, nextLine: async () => String((await lines.next()).value) };
+}
+
+const score = (pid: number) => readFileSync(`/proc/${pid}/oom_score_adj`, 'utf8').trim();
 
 beforeEach(() => {
   tasks = mkdtempSync(join(tmpdir(), 'task-cgroups-'));
@@ -70,6 +90,51 @@ describe.skipIf(process.platform !== 'linux')('createTaskCgroups', () => {
     await limitBecomes(2.5 * GB);
     vi.mocked(freemem).mockReturnValue(7 * GB);
     await limitBecomes(8 * GB);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('lowers the limit of each task with the one for all', async () => {
+    const limitsBecome = (forAll: number, forOne: number) =>
+      vi.waitFor(
+        () => {
+          expect(read('memory.max')).toBe(String(forAll));
+          expect(read('task-one/memory.max')).toBe(String(forOne));
+        },
+        { timeout: 3_000 },
+      );
+    writeGroup('.', { ...kernelFiles, 'memory.events': NO_KILLS, 'memory.current': `${3 * GB}\n` });
+    writeGroup('task-one', kernelFiles);
+    writeGroup('task-two', kernelFiles);
+    vi.mocked(freemem).mockReturnValue(2 * GB);
+    const { ensure } = open();
+    ensure('one');
+    // A task may use 5/8 of what all may use, as when other programs use little.
+    await limitsBecome(4 * GB, 2.5 * GB);
+    ensure('two');
+    expect(read('task-two/memory.max')).toBe(String(2.5 * GB));
+    vi.mocked(freemem).mockReturnValue(7 * GB);
+    await limitsBecome(8 * GB, 5 * GB);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('lets a task lose what its agent started before the agent itself', async () => {
+    writeGroup('.', { ...kernelFiles, 'memory.events': NO_KILLS, 'memory.current': '0\n' });
+    const agent = launch('sleep 30 & echo "$!"; sleep 30 & echo "$!"; wait');
+    const worker = Number(await agent.nextLine());
+    const refusing = Number(await agent.nextLine());
+    const { writeFileSync: write } = await vi.importActual<typeof import('node:fs')>('node:fs');
+    vi.mocked(writeFileSync).mockImplementation((file, ...rest) => {
+      if (file !== `/proc/${refusing}/oom_score_adj`) return write(file, ...rest);
+      // As for a program that runs as another user, such as sudo.
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    });
+    cleanups.push(() => vi.mocked(writeFileSync).mockReset());
+    const before = score(agent.pid);
+    open().ensure('one');
+    // No process can have the first pid: it stands for one that has ended.
+    writeGroup('task-one', { 'cgroup.procs': [4194304, refusing, agent.pid, worker].join('\n') });
+    await vi.waitFor(() => expect(score(worker)).toBe('1000'), { timeout: 3_000 });
+    expect(score(agent.pid)).toBe(before);
     expect(warn).not.toHaveBeenCalled();
   });
 

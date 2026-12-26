@@ -229,6 +229,44 @@ ctypes.CDLL(None).pthread_exit(None)`;
     expect(listeners.onStop).not.toHaveBeenCalled();
   });
 
+  it('stops what an agent started before the agent, even when the agent is larger', async () => {
+    vi.mocked(totalmem).mockReturnValue(400 * MB);
+    cleanups.push(() => vi.mocked(totalmem).mockReset());
+    const listeners = events();
+    const groups = await openGroups(listeners);
+    const agentScript = `const kept = Buffer.alloc(${140 * MB}, 1);
+      const worker = require('node:child_process').spawn(process.execPath, ['-e', process.argv[1]], {
+        stdio: ['pipe', 'ignore', 'ignore'],
+      });
+      console.log(worker.pid);
+      process.stdin.once('data', () => worker.stdin.write('go\\n'));
+      worker.once('exit', (code, signal) => console.log(signal, kept.length));`;
+    const workerScript = `process.stdin.once('data', () => {
+      const kept = [];
+      setInterval(() => kept.push(Buffer.alloc(${10 * MB}, 1)), 5);
+    });`;
+    // At once, as the app does: memory counts for the group the process was in when it took it.
+    const agent = launch(process.execPath, ['-e', agentScript, workerScript]);
+    groups.adopt(new Map([[agent.pid, 'task']]));
+    const lines = createInterface({ input: agent.stdout })[Symbol.asyncIterator]();
+    const worker = Number((await lines.next()).value);
+    expect(membership(worker)).toBe(membership(agent.pid));
+    const score = (pid: number) => readFileSync(`/proc/${pid}/oom_score_adj`, 'utf8').trim();
+    await vi.waitFor(() => expect(score(worker)).toBe('1000'), 3000);
+    expect(score(agent.pid)).toBe(score(process.pid));
+    // More than half of what the task may use, 200 MB and 40 MB of swap, so the worker
+    // reaches the limit while it is still the smaller of the two. Both also map the same
+    // program file, which counts for neither the limit nor the difference.
+    const status = readFileSync(`/proc/${agent.pid}/status`, 'utf8');
+    expect(Number(status.match(/^RssAnon:\s+(\d+) kB$/m)?.[1]) * 1024).toBeGreaterThan(120 * MB);
+
+    agent.stdin.write('go\n');
+    expect((await lines.next()).value).toBe(`SIGKILL ${140 * MB}`);
+    await vi.waitFor(() => expect(listeners.onOutOfMemory).toHaveBeenCalledWith('task'));
+    expect(agent.exitCode ?? agent.signalCode).toBeNull();
+    expect(listeners.onStop).not.toHaveBeenCalled();
+  });
+
   it('opens new groups for the next task after the scope keeper died', async () => {
     const resources = new TaskResources(openLinuxTaskGroups);
     cleanups.push(() => resources.dispose());
