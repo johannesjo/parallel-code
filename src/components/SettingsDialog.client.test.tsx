@@ -445,10 +445,10 @@ describe('search', () => {
   });
 
   it('does not offer a setting that is not shown right now', () => {
-    expect(search('docker image')).toEqual([]);
+    expect(search('default image')).toEqual([]);
     setStore('dockerAvailable', true);
     search('');
-    expect(search('docker image')).toEqual(['Default image, Agents · Docker isolation']);
+    expect(search('default image')).toEqual(['Default image, Agents · Docker isolation']);
     setStore('dockerAvailable', false);
   });
 
