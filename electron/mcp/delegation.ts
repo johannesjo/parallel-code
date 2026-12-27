@@ -854,8 +854,7 @@ export class DelegationService {
       );
       if (problem) throw new DelegationError(problem);
     }
-    if (proposes)
-      return this.propose(key, payload, { action: 'propose', ...request, requestId });
+    if (proposes) return this.propose(key, payload, { action: 'propose', ...request, requestId });
     const open = this.openCreatedBy(creatorTaskId);
     if (!isProjectChat && open >= this.maxIndependentPerCreator)
       throw new DelegationError(
