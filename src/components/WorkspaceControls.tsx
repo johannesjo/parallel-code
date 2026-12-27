@@ -10,6 +10,7 @@ import {
   type WorkspaceView,
 } from '../store/store';
 import { mod } from '../lib/platform';
+import { wasForCoveredView } from '../lib/dialog-stack';
 import { useFocusRegistration } from '../lib/focus-registration';
 import { boardShown, sidebarOpen } from '../store/project-pages';
 import { openVisualizationsStopped, toggleVisualizations } from '../store/visualizations';
@@ -88,10 +89,12 @@ function visibleTaskCount(): number {
 /**
  * Shows `view`. The board's own button, pressed while a task is open beside
  * the board, closes that side panel instead, as its close button and Escape
- * do; a draft stays, left to its own Cancel.
+ * do; a draft stays, left to its own Cancel. So does the panel when the press
+ * went to a viewer or canvas that covered it.
  */
-function selectView(view: WorkspaceView): void {
-  if (view === 'board' && boardShown() && store.boardPeek && !store.showNewTaskPanel) {
+function selectView(view: WorkspaceView, click: MouseEvent): void {
+  const sidePanelShown = boardShown() && store.boardPeek && !store.showNewTaskPanel;
+  if (view === 'board' && sidePanelShown && !wasForCoveredView(click)) {
     closeSidePanel();
     return;
   }
@@ -114,7 +117,7 @@ function WorkspaceViewToggle() {
             title={item.title}
             label={item.title}
             pressed={workspaceView() === item.view}
-            onClick={() => selectView(item.view)}
+            onClick={(event) => selectView(item.view, event)}
           >
             {item.icon()}
           </ToggleButton>

@@ -1,8 +1,11 @@
+import { createSignal, type JSX } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useViewWanted } from '../lib/dialog-stack';
 import { setStore, store } from '../store/core';
 import { resizeWindow } from '../store/test-helpers';
 import { takeVisualizationsStopped } from '../store/visualizations';
+import { Dialog } from './Dialog';
 import { WorkspaceControls } from './WorkspaceControls';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => ({})) }));
@@ -114,5 +117,60 @@ describe('WorkspaceControls board button', () => {
     boardButton().click();
     expect(store.boardPeek).toBe(true);
     expect(store.boardView).toBe(true);
+  });
+
+  describe('with the side panel covered', () => {
+    let disposeCover: () => void = () => undefined;
+    const [covered, setCovered] = createSignal(true);
+
+    const cover = (component: () => JSX.Element) => {
+      const root = host.appendChild(document.createElement('div'));
+      setCovered(true);
+      disposeCover = render(component, root);
+    };
+
+    afterEach(() => disposeCover());
+
+    const expectOnePressEach = () => {
+      boardButton().click();
+      expect(covered()).toBe(false);
+      expect(store.boardPeek).toBe(true);
+
+      boardButton().click();
+      expect(store.boardPeek).toBe(false);
+    };
+
+    it('closes a viewer first and the panel with the next press', () => {
+      cover(() => (
+        <Dialog open={covered()} fullWindow onClose={() => setCovered(false)}>
+          changes
+        </Dialog>
+      ));
+      expectOnePressEach();
+    });
+
+    it('leaves a fullscreen canvas first and the panel with the next press', () => {
+      cover(() => {
+        useViewWanted(covered, () => setCovered(false));
+        return null;
+      });
+      expectOnePressEach();
+    });
+
+    it('keeps the panel while the viewer stays for work it holds', () => {
+      cover(() => (
+        <Dialog
+          open={covered()}
+          fullWindow
+          closeOnBackdrop={false}
+          onClose={() => setCovered(false)}
+        >
+          a half-written comment
+        </Dialog>
+      ));
+      boardButton().click();
+      expect(covered()).toBe(true);
+      expect(store.boardPeek).toBe(true);
+    });
   });
 });
