@@ -1,4 +1,4 @@
-import { createSignal, type JSX } from 'solid-js';
+import type { JSX } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useViewWanted } from '../lib/dialog-stack';
@@ -120,56 +120,45 @@ describe('WorkspaceControls board button', () => {
   });
 
   describe('with the side panel covered', () => {
-    let disposeCover: () => void = () => undefined;
-    const [covered, setCovered] = createSignal(true);
+    let uncover: () => void = () => undefined;
+    const leave = vi.fn(() => uncover());
 
     const cover = (component: () => JSX.Element) => {
-      const root = host.appendChild(document.createElement('div'));
-      setCovered(true);
-      disposeCover = render(component, root);
+      leave.mockClear();
+      uncover = render(component, host.appendChild(document.createElement('div')));
     };
 
-    afterEach(() => disposeCover());
+    const Viewer = (props: { holdsWork?: boolean }) => (
+      <Dialog open fullWindow closeOnBackdrop={!props.holdsWork} onClose={leave}>
+        changes
+      </Dialog>
+    );
 
-    const expectOnePressEach = () => {
+    const FullscreenCanvas = () => {
+      useViewWanted(() => true, leave);
+      return null;
+    };
+
+    afterEach(() => uncover());
+
+    it.each([
+      ['a viewer', () => <Viewer />],
+      ['a fullscreen canvas', () => <FullscreenCanvas />],
+    ])('leaves %s first and closes the panel with the next press', (_name, component) => {
+      cover(component);
       boardButton().click();
-      expect(covered()).toBe(false);
+      expect(leave).toHaveBeenCalledOnce();
       expect(store.boardPeek).toBe(true);
 
       boardButton().click();
+      expect(leave).toHaveBeenCalledOnce();
       expect(store.boardPeek).toBe(false);
-    };
-
-    it('closes a viewer first and the panel with the next press', () => {
-      cover(() => (
-        <Dialog open={covered()} fullWindow onClose={() => setCovered(false)}>
-          changes
-        </Dialog>
-      ));
-      expectOnePressEach();
-    });
-
-    it('leaves a fullscreen canvas first and the panel with the next press', () => {
-      cover(() => {
-        useViewWanted(covered, () => setCovered(false));
-        return null;
-      });
-      expectOnePressEach();
     });
 
     it('keeps the panel while the viewer stays for work it holds', () => {
-      cover(() => (
-        <Dialog
-          open={covered()}
-          fullWindow
-          closeOnBackdrop={false}
-          onClose={() => setCovered(false)}
-        >
-          a half-written comment
-        </Dialog>
-      ));
+      cover(() => <Viewer holdsWork />);
       boardButton().click();
-      expect(covered()).toBe(true);
+      expect(leave).not.toHaveBeenCalled();
       expect(store.boardPeek).toBe(true);
     });
   });
