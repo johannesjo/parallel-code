@@ -1,12 +1,15 @@
 // Integration test against real git: a local base whose unpushed commits
 // reached origin in another form (e.g. folded into a squash merge) conflicts
 // with a task branched from origin. The merge check says why and offers a reset.
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { checkMergeStatus, mergeTask, resetBaseToUpstream } from './git.js';
+
+// Each case runs git dozens of times, on machines that may be busy.
+vi.setConfig({ testTimeout: 60_000 });
 
 let base: string;
 

@@ -1,6 +1,6 @@
 // Integration test against real git: Finish merges into a base checkout with
 // uncommitted changes by setting them aside and putting them back afterwards.
-import { describe, it, expect, beforeAll, afterAll, onTestFinished } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, onTestFinished, vi } from 'vitest';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -11,6 +11,9 @@ import {
   loadSandboxedWorktrees,
   markSandboxedCheckout,
 } from './sandboxed-worktrees.js';
+
+// Each case runs git dozens of times, on machines that may be busy.
+vi.setConfig({ testTimeout: 60_000 });
 
 let base: string;
 

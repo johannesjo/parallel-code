@@ -25,8 +25,9 @@ import {
   write,
 } from './merge-test-helpers.js';
 
-// Most of these wait for git to start a hook, on machines that may be busy.
-vi.setConfig({ testTimeout: 60_000 });
+// Most of these wait for git to start a hook, on machines that may be busy. The git calls of the
+// tests that run at the same time hold each other up.
+vi.setConfig({ testTimeout: 120_000 });
 
 let base: string;
 beforeAll(() => {

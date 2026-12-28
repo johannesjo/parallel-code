@@ -1,12 +1,15 @@
 // Integration test against real git: a plain (non-squash) merge into a base that
 // moved on after the task branched keeps the base's history linear, unless only
 // replaying commit by commit conflicts.
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mergeTask, rebaseTask } from './git.js';
+
+// Each case runs git dozens of times, on machines that may be busy.
+vi.setConfig({ testTimeout: 60_000 });
 
 const directories: string[] = [];
 function git(cwd: string, ...args: string[]): string {
