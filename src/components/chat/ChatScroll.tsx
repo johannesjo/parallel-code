@@ -9,8 +9,8 @@ const SCROLL_END_MS = 150;
 export interface ChatScrollControls {
   /** Brings the newest message into view, e.g. after sending. */
   toLatest: () => void;
-  /** Stops following, before scrolling the reader somewhere else. */
-  hold: () => void;
+  /** Takes the reader to `target`, which then stays in place while more is added around it. */
+  goTo: (target: HTMLElement) => void;
   /** Whether the newest message is in view; false once the reader scrolls up. */
   atLatest: () => boolean;
   /** Runs a change that adds content above what is there, without moving what a reader
@@ -24,7 +24,7 @@ export interface ChatScrollControls {
 export function ChatScroll(props: {
   children: JSX.Element;
   onControls?: (controls: ChatScrollControls) => void;
-  /** The reader is about to go to the very start, so all of the log has to be there. */
+  /** The reader is about to go to the very start, so that has to be there. */
   onHome?: () => void;
 }) {
   let scroll: HTMLDivElement | undefined;
@@ -33,8 +33,9 @@ export function ChatScroll(props: {
   let lastTop = 0;
   let scrolledAt = -Infinity;
   let touchY = 0;
-  /** The entry at the top of the reader's view and where it was, so that adding one above
-   *  it, or one growing once its code or diagram is drawn, does not move the reader. */
+  /** The entry at the top of the reader's view, or the one they went to, and where it was, so
+   *  that adding one above it, or one growing once its code or diagram is drawn, does not
+   *  move the reader. */
   let place: { entry: Element; top: number } | undefined;
   const [latest, setLatest] = createSignal(true);
   const scrolling = () => performance.now() - scrolledAt < SCROLL_END_MS;
@@ -48,6 +49,10 @@ export function ChatScroll(props: {
     lastTop = scroll.scrollTop;
     setLatest(true);
   }
+  function holdAt(scroller: HTMLElement, entry: Element | null | undefined) {
+    const edge = scroller.getBoundingClientRect().top;
+    place = entry ? { entry, top: entry.getBoundingClientRect().top - edge } : undefined;
+  }
   function holdPlace(scroller: HTMLElement) {
     const edge = scroller.getBoundingClientRect().top;
     const entries = scroller.querySelector('.chat-transcript')?.children ?? [];
@@ -60,8 +65,18 @@ export function ChatScroll(props: {
       if (entries[middle].getBoundingClientRect().bottom > edge) end = middle;
       else start = middle + 1;
     }
-    const entry = entries[start];
-    place = entry && { entry, top: entry.getBoundingClientRect().top - edge };
+    // The line for missing messages goes once they are there, and the place with it.
+    if (entries[start]?.matches('.chat-gap')) start++;
+    holdAt(scroller, entries[start]);
+  }
+  function goTo(target: HTMLElement) {
+    if (!scroll) return;
+    // Opening the target may have grown the log; following would snap back to the bottom.
+    following = false;
+    target.scrollIntoView({ block: 'center' });
+    lastTop = scroll.scrollTop;
+    // Not the entry at the top edge: others may be added between that one and the target.
+    holdAt(scroll, target.closest('.chat-transcript > *'));
   }
   // By hand, as Safari, and so the phone UI on iOS, cannot be relied on for scroll anchoring.
   function keepPlace(scroller: HTMLElement) {
@@ -112,10 +127,7 @@ export function ChatScroll(props: {
   onMount(() => {
     props.onControls?.({
       toLatest: bottom,
-      hold: () => {
-        following = false;
-        place = undefined;
-      },
+      goTo,
       atLatest: latest,
       addAbove,
     });
@@ -164,7 +176,8 @@ export function ChatScroll(props: {
         }}
         onKeyDown={(event) => {
           if (SCROLL_UP_KEYS.has(event.key)) following = false;
-          if (event.key !== 'Home') return;
+          // Command and the up arrow do on a Mac what Home does elsewhere.
+          if (event.key !== 'Home' && !(event.metaKey && event.key === 'ArrowUp')) return;
           place = undefined;
           props.onHome?.();
         }}

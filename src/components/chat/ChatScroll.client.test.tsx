@@ -103,9 +103,15 @@ it('holds the view when a click expands something in the log', () => {
   expect(jumpButton()).not.toBeNull();
 });
 
+/** Goes to `target`, which the browser brings into view by scrolling to `to`. */
+function goTo(to: number, target: HTMLElement = document.createElement('p')) {
+  target.scrollIntoView = () => (top = to);
+  controls.goTo(target);
+}
+
 it('holds the view where a search jump puts it while the matching entry opens', () => {
-  controls.hold();
-  scrolled(200);
+  goTo(200);
+  scrolled();
   grow(400);
   expect(top).toBe(200);
   expect(jumpButton()).not.toBeNull();
@@ -190,15 +196,28 @@ describe('earlier entries added above', () => {
     heights = next;
     height = next.reduce((sum, entry) => sum + entry, 0);
     const transcript = container.querySelector('.chat-transcript');
-    while ((transcript?.childElementCount ?? 0) < next.length) {
-      const entry = document.createElement('p');
-      entry.getBoundingClientRect = () => {
-        const index = Array.from(transcript?.children ?? []).indexOf(entry);
-        const above = heights.slice(0, index).reduce((sum, other) => sum + other, 0);
-        return new DOMRect(0, above - top, 100, heights[index]);
-      };
-      transcript?.prepend(entry);
-    }
+    while ((transcript?.childElementCount ?? 0) < next.length) transcript?.prepend(newEntry());
+  }
+  function newEntry() {
+    const entry = document.createElement('p');
+    entry.getBoundingClientRect = () => {
+      const index = entries().indexOf(entry);
+      const above = heights.slice(0, index).reduce((sum, other) => sum + other, 0);
+      return new DOMRect(0, above - top, 100, heights[index]);
+    };
+    return entry;
+  }
+  const entries = () => Array.from(container.querySelectorAll<HTMLElement>('.chat-transcript > *'));
+  /** The build-up adds an entry above the one at `index`, in place of a line that stood
+   *  for it if `instead`. */
+  function addBefore(index: number, by: number, instead = false) {
+    const added = controls.addAbove(() => {
+      entries()[index].before(newEntry());
+      if (instead) entries()[index].previousElementSibling?.remove();
+      lay([...heights.slice(0, instead ? index - 1 : index), by, ...heights.slice(index)]);
+    });
+    resized();
+    return added;
   }
   /** The build-up adds an entry; the observer reacts before the next paint. */
   function addAbove(by: number) {
@@ -292,15 +311,34 @@ describe('earlier entries added above', () => {
   it('stays where a search jump went when more is added before its scroll event', () => {
     scrollUp(400);
     vi.advanceTimersByTime(1000);
-    controls.hold();
-    top = 0;
+    goTo(0, entries()[0]);
     addAbove(500);
     expect(top).toBe(500);
     // Nor does an entry that changes height bring the reader back.
-    controls.hold();
-    top = 100;
+    goTo(100, entries()[0]);
     resized();
     expect(top).toBe(100);
+  });
+
+  it('keeps a search match in view when more is added between it and what is above it', () => {
+    // The match is the last entry; the one before it is at the top edge of the log.
+    goTo(500, entries()[2]);
+    scrolled();
+    expect(addBefore(2, 2000)).toBe(true);
+    expect(top).toBe(2500);
+    scrolled();
+    expect(addBefore(2, 700)).toBe(true);
+    expect(top).toBe(3200);
+  });
+
+  it('keeps the reader in place when the line for missing messages goes', () => {
+    lay([300, 40, 660]);
+    entries()[1].className = 'chat-gap';
+    // Only the end of that line is still in view.
+    scrollUp(320);
+    vi.advanceTimersByTime(1000);
+    addBefore(2, 500, true);
+    expect(top).toBe(780);
   });
 
   it('does not move a reader who reached the top of what is there', () => {

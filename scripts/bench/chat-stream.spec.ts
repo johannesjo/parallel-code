@@ -162,15 +162,16 @@ const stopFrames = async (page: Page): Promise<number[]> => {
   return times.slice(1).map((time, i) => time - times[i]);
 };
 
-/** Goes to the start of the log with the Home key, which builds all of it, and back. */
+/** Goes to the start of the log with the Home key, waits until all of it is there, and goes back. */
 const buildHistory = (page: Page) =>
   taskColumn(page, 'bench')
     .locator('.chat-scroll')
     .evaluate(async (log) => {
       const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
       log.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
-      await frame();
-      await frame();
+      log.scrollTop = 0;
+      do await frame();
+      while (log.querySelector('.chat-gap'));
       log.parentElement?.querySelector<HTMLElement>('.chat-jump')?.click();
     });
 

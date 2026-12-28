@@ -1,13 +1,4 @@
-import {
-  Show,
-  createEffect,
-  createMemo,
-  createSignal,
-  mergeProps,
-  on,
-  onCleanup,
-  onMount,
-} from 'solid-js';
+import { Show, createEffect, createMemo, mergeProps, on, onCleanup, onMount } from 'solid-js';
 import type {
   AgentChatState,
   ChatImage,
@@ -156,7 +147,6 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
   let textarea: HTMLTextAreaElement | undefined;
   let build: ((id: string) => void) | undefined;
   let openSearch: (() => void) | undefined;
-  const [searched, setSearched] = createSignal(false);
   const focus = () => textarea?.focus();
   // Whoever sends a message wants to see it land and the answer arrive.
   createEffect(on(composer.pendingMessage, (sent) => sent && !chat.savedQueue && toLatest()));
@@ -207,12 +197,10 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
       (element) => element.dataset.chatId === id,
     );
     if (!element) return;
-    // Opening the match grows the log; following would snap back to the bottom.
-    scroll?.hold();
     for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement)
       if (ancestor instanceof HTMLDetailsElement) ancestor.open = true;
     element.querySelectorAll('details').forEach((details) => (details.open = true));
-    element.scrollIntoView({ block: 'center' });
+    scroll?.goTo(element);
     element.tabIndex = -1;
     element.focus({ preventScroll: true });
     // Left focusable, the message would take the keyboard on every later click on its text.
@@ -232,8 +220,6 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
       onJump={jump}
       floating={floating}
       onControls={(open) => (openSearch = open)}
-      // A match can be anywhere, so the earlier entries get ready while the reader types.
-      onOpen={() => setSearched(true)}
       onClose={focus}
     />
   );
@@ -287,7 +273,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
             <Transcript
               state={chat.state}
               addAbove={(change) => scroll?.addAbove(change) ?? false}
-              readingBack={searched() || scroll?.atLatest() === false}
+              readingBack={scroll?.atLatest() === false}
               onBuild={(entry) => (build = entry)}
               pending={composer.pendingMessage()}
               onReview={chat.onReview}

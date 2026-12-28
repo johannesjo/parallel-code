@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onMount } from 'solid-js';
+import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import type { ChatItem } from '../../../electron/shared/agent-chat-types';
 import { SearchIcon } from '../icons';
 
@@ -37,7 +37,6 @@ export function TranscriptSearch(props: {
   onJump: (id: string) => void;
   floating?: boolean;
   onControls?: (open: () => void) => void;
-  onOpen?: () => void;
   onClose?: () => void;
 }) {
   const [open, setOpen] = createSignal(false);
@@ -62,7 +61,6 @@ export function TranscriptSearch(props: {
     setOpen(false);
     props.onClose?.();
   };
-  createEffect(() => open() && props.onOpen?.());
   onMount(() =>
     props.onControls?.(() => {
       setOpen(true);

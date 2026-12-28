@@ -906,6 +906,10 @@
   padding: 28px 28px 16px;
   overflow-wrap: anywhere;
 }
+.chat-gap {
+  color: var(--fg-muted);
+  text-align: center;
+}
 .chat-answer {
   position: relative;
   margin-block: 20px 32px;

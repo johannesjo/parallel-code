@@ -229,6 +229,19 @@ it('keeps what it built when a long run is split up, and adds what is before it 
   expect(built()).toContain('a99');
 });
 
+/** Finds the first entry with `text` in the search and goes to it. */
+function searchFor(text: string) {
+  const field = () =>
+    container.querySelector<HTMLInputElement>('input[aria-label="Search conversation"]');
+  const buttons = Array.from(container.querySelectorAll('button'));
+  if (!field()) buttons.find((button) => button.textContent === 'Search conversation')?.click();
+  const input = field();
+  if (!input) throw new Error('Missing search field');
+  input.value = text;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  container.querySelector<HTMLButtonElement>('.chat-search-results button')?.click();
+}
+
 it('jumps to a search match that is not built yet', () => {
   const scrolledTo: Element[] = [];
   vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (
@@ -240,32 +253,75 @@ it('jumps to a search match that is not built yet', () => {
   onScreen(true, false);
   expect(container.querySelector('[data-chat-id="c0"]')).toBeNull();
 
-  const buttons = Array.from(container.querySelectorAll('button'));
-  buttons.find((button) => button.textContent === 'Search conversation')?.click();
-  const input = container.querySelector<HTMLInputElement>(
-    'input[aria-label="Search conversation"]',
-  );
-  if (!input) throw new Error('Missing search field');
-  // Opening the search is enough to get them ready.
-  expect(waiting.size).toBe(1);
-  input.value = 'output 0';
-  input.dispatchEvent(new Event('input', { bubbles: true }));
-  container.querySelector<HTMLButtonElement>('.chat-search-results button')?.click();
-
+  searchFor('output 0');
   const match = container.querySelector('[data-chat-id="c0"]');
   expect(match).not.toBeNull();
   expect(scrolledTo).toEqual([match]);
   expect(container.querySelector<HTMLDetailsElement>('.chat-tool')?.open).toBe(true);
 });
 
-it('has the whole chat there for the Home key, which goes to its start', () => {
-  open(answers(200));
+/** What the log shows from top to bottom, with 'gap' where entries are still missing. */
+const shown = () =>
+  Array.from(container.querySelectorAll<HTMLElement>('.chat-transcript > *'), (entry) =>
+    entry.matches('.chat-gap') ? 'gap' : entry.dataset.chatId,
+  );
+
+it('has the start of a long chat there for the Home key, then what is between', () => {
+  open(answers(600));
   onScreen(true, false);
   const log = container.querySelector('.chat-scroll');
   log?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
-  expect(built().length).toBeLessThan(200);
+  expect(built()).not.toContain('a0');
   log?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
-  expect(built()).toEqual(ids(answers(200)));
+  expect(built().slice(0, 3)).toEqual(['a0', 'a1', 'a2']);
+  expect(built().at(-1)).toBe('a599');
+  // All of them at once would hold up the key for a second or more.
+  expect(built().length).toBeLessThan(100);
+  expect(shown().filter((entry) => entry === 'gap')).toHaveLength(1);
+
+  scrollUp();
+  onScreen(true);
+  idleUntilDone();
+  expect(shown()).toEqual(ids(answers(600)));
+});
+
+it('has the start there for the keys that go to it on a Mac', () => {
+  open(answers(600));
+  onScreen(true, false);
+  const log = container.querySelector('.chat-scroll');
+  const up = { key: 'ArrowUp', metaKey: true, bubbles: true };
+  log?.dispatchEvent(new KeyboardEvent('keydown', up));
+  expect(built()).toContain('a0');
+});
+
+it('has what is around a search match there, and closes the gap from both sides', () => {
+  open(answers(600));
+  onScreen(true, false);
+  searchFor('Answer 300');
+  expect(built()).toEqual(expect.arrayContaining(['a299', 'a300', 'a301', 'a599']));
+  expect(built().length).toBeLessThan(100);
+  const before = shown();
+  const gap = before.indexOf('gap');
+
+  scrollUp();
+  idle();
+  const after = shown();
+  expect(after.slice(0, gap)).toEqual(before.slice(0, gap));
+  expect(after.indexOf('gap')).toBeGreaterThan(gap);
+  expect(after.length - after.indexOf('gap')).toBeGreaterThan(before.length - gap);
+  idleUntilDone();
+  expect(shown()).toEqual(ids(answers(600)));
+});
+
+it('keeps what an earlier jump built', () => {
+  open(answers(600));
+  onScreen(true, false);
+  searchFor('Answer 100');
+  const first = container.querySelector('[data-chat-id="a100"]');
+  searchFor('Answer 400');
+  expect(built()).toEqual(expect.arrayContaining(['a100', 'a400', 'a599']));
+  expect(container.querySelector('[data-chat-id="a100"]')).toBe(first);
+  expect(shown().filter((entry) => entry === 'gap')).toHaveLength(2);
 });
 
 it('stops adding entries once the chat is closed', () => {

@@ -16,12 +16,30 @@ function whenIdle(run: () => void): () => void {
   return () => window.cancelIdleCallback(handle);
 }
 
+/** The entries from `start` up to, but not including, `end`. */
+interface Range {
+  start: number;
+  end: number;
+}
+
+/** `ranges` in order, with `added` joined to those it touches. */
+function withRange(ranges: Range[], added: Range): Range[] {
+  const touches = (range: Range) => range.start <= added.end && added.start <= range.end;
+  const near = [added, ...ranges.filter(touches)];
+  const joined = {
+    start: Math.min(...near.map((range) => range.start)),
+    end: Math.max(...near.map((range) => range.end)),
+  };
+  return [...ranges.filter((range) => !touches(range)), joined].sort((a, b) => a.start - b.start);
+}
+
 /**
  * Decides which entries of a chat are in the page. A long chat takes a second or more
  * to build and lay out, so it has none until it is first on screen, then the newest.
  * The earlier ones follow in idle steps once the reader goes back in the conversation,
- * or while the newest do not fill the window. What is built stays; a chat that is off
- * screen again waits, as nobody needs more of it and a hidden log cannot be measured.
+ * or while the newest do not fill the window. A jump builds what is around its target, and
+ * the steps close the gap that leaves. What is built stays; a chat that is off screen
+ * again waits, as nobody needs more of it and a hidden log cannot be measured.
  *
  * It asks the browser rather than isTaskChatOnScreen, which counts a tile as visible until
  * it is measured: leaving focus mode would build the tiles outside the window as well.
@@ -39,12 +57,16 @@ export function createBuildUp(options: {
 }) {
   const [topShows, setTopShows] = createSignal(false);
   const [onScreen, setOnScreen] = createSignal(false);
-  /** The first entry asked for; Infinity before there is anything to show. */
-  const [first, setFirst] = createSignal(Infinity);
-  /** The first entry to show. Never a later one than before: a group can be split up. */
-  const from = createMemo<number>(
-    (shown) => Math.min(shown, options.groupStart(first())),
-    Infinity,
+  const [asked, setAsked] = createSignal<Range[]>([]);
+  const ask = (...ranges: Range[]) => setAsked((all) => ranges.reduce(withRange, all));
+  /** What to show. Never less than before: a group can be split up. */
+  const built = createMemo<Range[]>(
+    (before) =>
+      asked().reduce(
+        (all, { start, end }) => withRange(all, { start: options.groupStart(start), end }),
+        before,
+      ),
+    [],
   );
   // Also wakes the effect below when a step had to wait.
   const [attempt, setAttempt] = createSignal(0);
@@ -57,21 +79,36 @@ export function createBuildUp(options: {
     observer.observe(options.log());
     onCleanup(() => observer.disconnect());
   });
-  const addStep = () => {
-    const next = Math.max(0, from() - STEP);
-    const added = options.addAbove(() => setFirst(next));
-    if (!added) setAttempt((count) => count + 1);
-  };
-  createEffect(() => {
-    if (from() === 0 || !onScreen()) return;
-    if (from() === Infinity) {
-      if (options.count()) setFirst(Math.max(0, options.count() - STEP));
+  const askStep = () => {
+    const [first, next] = built();
+    if (!next || (topShows() && first.start > 0)) {
+      ask({ start: Math.max(0, first.start - STEP), end: first.start });
       return;
     }
+    // From both sides, as the reader can come to the gap from either.
+    const half = STEP / 2;
+    ask({ start: first.end, end: first.end + half }, { start: next.start - half, end: next.start });
+  };
+  const addStep = () => {
+    if (!options.addAbove(askStep)) setAttempt((count) => count + 1);
+  };
+  createEffect(() => {
+    if (!onScreen()) return;
+    const ranges = built();
+    if (ranges.at(-1)?.end !== Infinity) {
+      if (options.count()) ask({ start: Math.max(0, options.count() - STEP), end: Infinity });
+      return;
+    }
+    if (ranges.length === 1 && ranges[0].start === 0) return;
     attempt();
     if (topShows() || options.readingBack()) onCleanup(whenIdle(addStep));
   });
-  /** Has the entries from `index` on in the page now, e.g. to jump to one. */
-  const buildFrom = (index: number) => setFirst((current) => Math.min(current, index));
-  return { from, buildFrom };
+  return {
+    shows: (index: number) => built().some(({ start, end }) => index >= start && index < end),
+    /** Whether entries are missing from `index` on, below others that are there. */
+    gapAt: (index: number) => built().some(({ end }) => index === end),
+    /** Has the entries around `index` in the page now, e.g. to jump to one. */
+    buildAround: (index: number) =>
+      ask({ start: Math.max(0, index - STEP / 2), end: index + STEP }),
+  };
 }

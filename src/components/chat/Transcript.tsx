@@ -41,9 +41,9 @@ type TranscriptProps = ActivityActions & {
 type TranscriptPlacement = {
   /** Adds earlier entries without moving the reader; see ChatScrollControls. */
   addAbove: (change: () => void) => boolean;
-  /** The reader scrolled up or searches, so the earlier entries are wanted too. */
+  /** The reader scrolled up, so the earlier entries are wanted too. */
   readingBack: boolean;
-  /** Receives a way to have the entry with an id in the page now, e.g. to jump to it. */
+  /** Receives a way to have the entry with an id, and those around it, in the page now. */
   onBuild: (build: (id: string) => void) => void;
 };
 
@@ -389,7 +389,7 @@ export function Transcript(props: TranscriptProps & TranscriptPlacement) {
   let top!: HTMLDivElement;
   let log!: HTMLDivElement;
   const latestTour = createMemo(() => props.state.items.findLast(publishedTour));
-  const { from, buildFrom } = createBuildUp({
+  const { shows, gapAt, buildAround } = createBuildUp({
     top: () => top,
     log: () => log,
     count: () => props.state.items.length,
@@ -399,7 +399,7 @@ export function Transcript(props: TranscriptProps & TranscriptPlacement) {
   });
   const build = (id: string) => {
     const index = props.state.items.findIndex((item) => item.id === id);
-    if (index >= 0) buildFrom(index);
+    if (index >= 0) buildAround(index);
   };
   onMount(() => props.onBuild(build));
   return (
@@ -434,7 +434,14 @@ export function Transcript(props: TranscriptProps & TranscriptPlacement) {
         >
           <For each={props.state.items}>
             {(item, index) => (
-              <Show when={index() >= from()}>
+              <Show
+                when={shows(index())}
+                fallback={
+                  <Show when={gapAt(index())}>
+                    <div class="chat-gap">Loading messages…</div>
+                  </Show>
+                }
+              >
                 <TranscriptEntry {...props} item={item} index={index()} latestTour={latestTour()} />
               </Show>
             )}
