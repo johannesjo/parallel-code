@@ -1,6 +1,6 @@
 # Runtime separation plan
 
-Status: revised after three reviews (two focused, one adversarial) and re-checked against the code on 2026-09-25. Steps 0, 1, 2 and 3a are done; 3b is done except for the `electron/runtime/` rule and the smoke test (updated 2026-12-28). Steps 1 and 2 fixed the only known correctness problems; everything from 3b onward is structural and waits for a named product goal (see the checkpoint after step 3). References name functions rather than line numbers, because line numbers drift.
+Status: revised after three reviews (two focused, one adversarial) and re-checked against the code on 2026-09-25. Steps 0, 1, 2 and 3a are done; 3b is done except for the `electron/runtime/` rule and a coordinator run in the real app (updated 2026-12-28). Steps 1 and 2 fixed the only known correctness problems; everything from 3b onward is structural and waits for a named product goal (see the checkpoint after step 3). References name functions rather than line numbers, because line numbers drift.
 
 ## Why
 
@@ -66,7 +66,8 @@ Each of these changes runtime behavior and needs a smoke test in the real app.
    - Done: `electron/ipc/mcp-paths.ts` holds `hostMcpServerPath()`, replacing five copies.
    - Done: `electron/ipc/mcp-runtime.ts` owns the transport, the lazy coordinator, delegation, `prepareDelegationParent`, the PTY exit cleanup, and `pendingSpawns`, `canvasOwners` and `wideBindAgents`. `register.ts` reads the coordinator through `mcp.coordinator()` and the server through `transport.current()`. This is the home step 4 needed. The wiring test passed unchanged after each move.
    - Done: the handler groups moved out of `register.ts` unchanged, one commit per set of related subjects. `registerAllHandlers` builds the shared state (`callRenderer`, the MCP runtime, consults, the phone's task status cache) and passes each module what it needs. `DelegationRequest` is in `register-tasks.ts` and `CheckPathExists` in `register-persistence.ts`.
-   - Not done: the `electron/runtime/` rule below, and the smoke test in the real app.
+   - Done: a smoke test of the built app with scripted agents, through the desktop and phone scenes in `scripts/showcase/scenes/`.
+   - Not done: the `electron/runtime/` rule below, and a coordinator run in the real app. `npm run test:coordinator-pty` covers the coordinator with a real terminal, without the app.
 
    Design rules from review:
    - Mutations of remote-server and coordinator state stay inside `remote-transport` and `mcp-runtime` methods (`startRemoteAccess`, `stopRemoteAccess`, `ensureCoordinator`). `transport.current()` and `mcp.coordinator()` are methods, never destructurable fields, so callers cannot capture a stale `null`.
