@@ -24,14 +24,9 @@ vi.mock('./protocol.js', () => ({
 }));
 
 const pty = await import('../ipc/pty.js');
-const {
-  requireOwnedTask,
-  readCoordinatorBody,
-  buildAgentList,
-  withSuspendedTasks,
-  pickNetworkIps,
-  withProjectChats,
-} = await import('./server.js');
+const { requireOwnedTask, readCoordinatorBody } = await import('./coordinator-handlers.js');
+const { buildAgentList, withSuspendedTasks, withProjectChats } = await import('./agent-list.js');
+const { pickNetworkIps } = await import('./network-address.js');
 
 type FakeRequest = EventEmitter & { destroy: ReturnType<typeof vi.fn> };
 

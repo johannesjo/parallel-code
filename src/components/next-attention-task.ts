@@ -4,10 +4,10 @@ import { boardShown } from '../store/project-pages';
 import { previousTaskId } from '../store/previous-task';
 import { activateTaskFromPointer, samePanelKindIn } from '../store/store';
 import type { Task } from '../store/types';
-import { askingPanel, openTask } from './board/task-state';
+import { askingPanel, openTask } from '../store/task-state';
 import { openBesideBoard } from '../store/board-side-panel';
-import { forgetWorkingHolds } from './task-board-hold';
-import { boardLanes, boardTasks } from './task-board-lanes';
+import { forgetWorkingHolds } from '../store/task-board-hold';
+import { boardLanes, boardTasks } from '../store/task-board-lanes';
 
 /**
  * Tasks waiting on you, in board order: Needs you, then Stopped. Tasks being

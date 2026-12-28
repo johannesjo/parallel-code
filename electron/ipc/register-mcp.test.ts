@@ -20,7 +20,7 @@ import {
   removeCoordinatorTempConfig,
   selectMcpJsonDir,
   validateStartMCPServerArgs,
-} from './register.js';
+} from './mcp-launch-config.js';
 import { getDockerMcpServerDestPath } from './mcp-paths.js';
 import { getMCPRemoteServerUrl } from '../mcp/config.js';
 import { startRemoteServer } from '../remote/server.js';

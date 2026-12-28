@@ -21,7 +21,7 @@ import {
 import { IPC } from '../../electron/ipc/channels';
 import type { Task } from '../store/types';
 import type { VerificationRun } from '../ipc/types';
-import { boardLaneOf } from './task-board-lanes';
+import { boardLaneOf } from '../store/task-board-lanes';
 import { confirm } from '../lib/dialog';
 import { applyAgentHookEvent, clearAgentHookStatus } from '../store/agentHookStatus';
 

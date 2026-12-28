@@ -125,7 +125,7 @@ class RemoteClient(
     /**
      * For requests the desktop answers only once real git work is done: creating a task builds a
      * worktree; merging, closing, the diff and merge readiness run git too. The desktop waits up to 120 s for that work
-     * (callRenderer in electron/ipc/register.ts), so OkHttp's default 10 s read timeout reported
+     * (callRenderer in electron/ipc/renderer-bridge.ts), so OkHttp's default 10 s read timeout reported
      * "could not reach your computer" for a request that was still running, and usually succeeded.
      * A little longer than the desktop lets the desktop's own error come through instead.
      */

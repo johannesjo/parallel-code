@@ -14,11 +14,16 @@ import { getTaskOpenQuestion, isTaskTerminalBusy } from '../store/taskStatus';
 import { retryCloseTask } from '../store/tasks';
 import type { Task } from '../store/types';
 import { CardAnswers, createCardQuestion, pressAnswerKey, questionText } from './board/CardAnswers';
-import { activityLine, agentName, boardNow, stateLabel } from './board/task-state';
+import { activityLine, agentName, boardNow, stateLabel } from '../store/task-state';
 import { ASK_ACTION, AskRow, TaskGlyph, TaskLine, TaskPr, openBeside } from './board/TaskStatus';
 import { openPromptPeek } from './PromptPeek';
 import { focusBoardCard } from './task-board-keys';
-import { boardCheck, boardTaskState, subtaskWaitLabel, type BoardLaneId } from './task-board-lanes';
+import {
+  boardCheck,
+  boardTaskState,
+  subtaskWaitLabel,
+  type BoardLaneId,
+} from '../store/task-board-lanes';
 import { createTaskContextMenu } from './task-context-menu';
 import { pendingTaskSuggestions } from '../store/task-suggestions';
 import { waitedTaskName } from '../store/snooze-until-task';

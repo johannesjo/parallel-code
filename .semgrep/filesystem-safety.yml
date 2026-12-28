@@ -13,6 +13,12 @@ rules:
         - '**/electron/mcp/**'
         - '**/electron/projects/**'
         - '**/electron/ipc/register.ts'
+        - '**/electron/ipc/register-*.ts'
+        - '**/electron/ipc/cross-project-dialogs.ts'
+        - '**/electron/ipc/ipc-args.ts'
+        - '**/electron/ipc/mcp-launch-config.ts'
+        - '**/electron/ipc/remote-server-options.ts'
+        - '**/electron/ipc/renderer-bridge.ts'
         - '**/electron/ipc/mcp-runtime.ts'
       exclude:
         - '**/electron/mcp/atomic.ts'
@@ -29,4 +35,12 @@ rules:
     paths:
       include:
         - '**/electron/ipc/register.ts'
+        - '**/electron/ipc/register-*.ts'
+        - '**/electron/ipc/cross-project-dialogs.ts'
+        - '**/electron/ipc/ipc-args.ts'
+        - '**/electron/ipc/mcp-launch-config.ts'
+        - '**/electron/ipc/remote-server-options.ts'
+        - '**/electron/ipc/renderer-bridge.ts'
         - '**/electron/ipc/mcp-runtime.ts'
+      exclude:
+        - '**/*.test.ts'

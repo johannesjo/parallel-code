@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { produce } from 'solid-js/store';
 import type { AgentChatState, ChatItem } from '../../electron/shared/agent-chat-types';
-import { activityLine } from '../components/board/task-state';
+import { activityLine } from './task-state';
 import { appFactCard } from '../lib/app-facts';
 import { applyAgentHookEvent, clearAgentHookStatus } from './agentHookStatus';
 import { cardTaskState } from './app-facts';

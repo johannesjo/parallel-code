@@ -27,12 +27,12 @@ import { threadNews } from '../store/thread-news';
 import { closeThreadSheet } from '../store/thread-sheet';
 import { threadSections, type ThreadSection } from '../store/thread-sections';
 import type { Task } from '../store/types';
-import { activityLine, boardNow, useBoardClock } from './board/task-state';
+import { activityLine, boardNow, useBoardClock } from '../store/task-state';
 import { TaskGlyph } from './board/TaskStatus';
 import { createHeldRows } from './held-rows';
 import { ChevronDownIcon, ChevronRightIcon, StopIcon } from './icons';
 import type { ProjectMemory } from './MemoryPanel';
-import { taskPrUrl } from './pr-actions';
+import { taskPrUrl } from '../store/task-prs';
 import { ReviewOrder } from './ProjectCatchUp';
 import { MemoryProposalCards, MemoryReadError, memoryProposals } from './ProjectMemoryCards';
 import { ScheduleProposalCards } from './ProjectScheduleCards';
@@ -41,7 +41,7 @@ import { TaskProposalCards } from './TaskSuggestionCards';
 import { ThreadAnswer } from './ThreadAnswer';
 import { ThreadFinish } from './ThreadFinish';
 import { createListHold, guardThreadList } from './thread-list-guard';
-import { threadRowLine } from './thread-line';
+import { threadRowLine } from '../store/thread-line';
 import { createOpenRequests, createThreadLayout } from './thread-list-layout';
 
 /** `#599` for a GitHub pull request link, else nothing. */

@@ -18,7 +18,7 @@ import { loadTrustedFeedback } from '../store/pr-follow-up';
 import { closeProjectThread } from '../store/project-thread';
 import type { Agent, Task } from '../store/types';
 import { LibraryPage } from './LibraryPage';
-import { threadLine } from './thread-line';
+import { threadLine } from '../store/thread-line';
 import { ProjectThreadBack, boardSidePanelBasis } from './BoardSidePanel';
 import { deletePanelUserSize, setPanelUserSize } from '../store/ui';
 import { threadReplacesPage } from '../store/project-thread-view';

@@ -10,7 +10,7 @@ import {
 import { getProject } from '../store/projects';
 import type { TaskIdea } from '../store/types';
 import { BoardLane } from './board/BoardLane';
-import { boardNow } from './board/task-state';
+import { boardNow } from '../store/task-state';
 import { PlayIcon, TrashIcon } from './icons';
 import { BoardProjectLabel } from './TaskBoardCard';
 import { ideaCount } from './TaskBoardIdeas';

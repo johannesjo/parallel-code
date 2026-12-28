@@ -35,7 +35,7 @@ import {
   cardTaskState,
   stateLabel,
   type CardTaskState,
-} from './board/task-state';
+} from '../store/task-state';
 import { ASK_ACTION, AskRow, TaskGlyph, TaskLine, TaskPr, openBeside } from './board/TaskStatus';
 import { CardAnswers, createCardQuestion, questionText } from './board/CardAnswers';
 import { openPromptPeek } from './PromptPeek';

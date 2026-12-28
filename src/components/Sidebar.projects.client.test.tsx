@@ -5,7 +5,7 @@ import { setStore, store } from '../store/core';
 import type { Task } from '../store/types';
 import { kanbanAgentTaskId } from '../documents/task-id';
 import { clearAgentActivity, markAgentBusy } from '../store/taskStatus';
-import { forgetWorkingHolds, WORKING_HOLD_MS } from './task-board-hold';
+import { forgetWorkingHolds, WORKING_HOLD_MS } from '../store/task-board-hold';
 import { libraryView } from '../store/library-page';
 import { Sidebar } from './Sidebar';
 

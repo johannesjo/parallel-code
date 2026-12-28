@@ -1,4 +1,4 @@
-import type { CardTaskState } from '../components/board/task-state';
+import type { CardTaskState } from '../store/task-state';
 import type { TaskReason } from '../store/sidebar-attention';
 import type { VizAgent, VizAttention, VizLines, VizSnapshot, VizStatus, VizTask } from './types';
 

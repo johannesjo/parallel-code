@@ -3,7 +3,7 @@
 // user instead, with no model turn in between. The report watcher keeps what each turn came
 // to on its task (`project-chat-reports.ts`).
 
-import { boardTaskState, subtaskWaitLabel } from '../components/task-board-lanes';
+import { boardTaskState, subtaskWaitLabel } from './task-board-lanes';
 import { isTaskBackgrounded } from './background-tasks';
 import { store } from './core';
 import { finishRuntime } from './finish-request-state';

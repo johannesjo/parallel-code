@@ -7,7 +7,7 @@ import { computeAttentionEntries, jumpToWaitingTask } from '../store/sidebar-att
 import { getTaskOpenQuestion } from '../store/taskStatus';
 import { createPopover } from './create-popover';
 import { createReadToEnd } from './create-read-to-end';
-import { askingPanel } from './board/task-state';
+import { askingPanel } from '../store/task-state';
 import { createPromptAnswer, PromptChoices, PromptText, ReplyBox } from './prompt-answer';
 import { createDraft } from './thread-reply-drafts';
 

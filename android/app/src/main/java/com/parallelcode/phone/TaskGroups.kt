@@ -1,7 +1,7 @@
 package com.parallelcode.phone
 
 /**
- * The desktop board's lanes (src/components/task-board-lanes.ts), top to bottom in the board's
+ * The desktop board's lanes (src/store/task-board-lanes.ts), top to bottom in the board's
  * left-to-right order, so a task sits under the same heading on the computer and the phone.
  */
 enum class TaskLane(val key: String, val label: String) {

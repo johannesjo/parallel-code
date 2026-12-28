@@ -4,7 +4,7 @@
 
 import { IPC } from '../../electron/ipc/channels';
 import { isHiddenAgentTaskId } from '../documents/task-id';
-import { invoke } from '../lib/ipc';
+import { invoke } from './ipc';
 import type { Task } from '../store/types';
 import type { MergeImpact, MergeImpactResult } from '../../electron/ipc/shared-types';
 

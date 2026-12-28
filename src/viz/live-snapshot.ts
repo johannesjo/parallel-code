@@ -1,4 +1,4 @@
-import { cardTaskState } from '../components/board/task-state';
+import { cardTaskState } from '../store/task-state';
 import { store } from '../store/core';
 import { mostPressingAttention } from '../store/sidebar-attention';
 import { isAgentIdle } from '../store/taskStatus';

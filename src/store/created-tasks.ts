@@ -5,8 +5,8 @@
 
 import type { CreatedTaskDetail } from '../../electron/shared/created-tasks';
 import { coordinatorFollows } from '../../electron/shared/project-page-agents';
-import { boardLaneOf, boardLaneTitle } from '../components/task-board-lanes';
-import { taskPrUrl } from '../components/pr-actions';
+import { boardLaneOf, boardLaneTitle } from './task-board-lanes';
+import { taskPrUrl } from './task-prs';
 import { store } from './core';
 import { getProject } from './projects';
 import { getTaskAttentionState } from './taskStatus';

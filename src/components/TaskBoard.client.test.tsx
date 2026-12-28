@@ -36,7 +36,7 @@ import { FocusModeTaskIndicators } from './FocusModeTaskIndicators';
 import { TaskBoard } from './TaskBoard';
 import { openBeside } from './board/TaskStatus';
 import { boardChatOpen, openBoardChat } from '../store/board-chat';
-import { WORKING_HOLD_MS } from './task-board-hold';
+import { WORKING_HOLD_MS } from '../store/task-board-hold';
 import { TaskBoardControls } from './TaskBoardControls';
 import { WorkspaceControls } from './WorkspaceControls';
 

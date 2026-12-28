@@ -1,7 +1,7 @@
 // A project's Open tasks list as phones show it: to read, with each task leading to itself.
 // What is decided on a card, such as a proposal, is decided on the computer.
 
-import { threadRowLine } from '../components/thread-line';
+import { threadRowLine } from './thread-line';
 import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import type { RemoteThread, RemoteThreads } from '../../electron/remote/protocol';
 import { openProjectTasks } from './agent-threads';

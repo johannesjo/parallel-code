@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { PrChecksState } from '../store/pr-checks-state';
-import type { Task } from '../store/types';
-import { pullRequestsLane } from '../store/pr-checks-state';
+import type { PrChecksState } from './pr-checks-state';
+import type { Task } from './types';
+import { pullRequestsLane } from './pr-checks-state';
 import { groupSubtasks, headingParentAt } from './task-board-lanes';
 
 const task = (id: string, coordinatedBy?: string) => ({ id, coordinatedBy }) as Task;
