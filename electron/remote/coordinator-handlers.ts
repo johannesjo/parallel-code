@@ -319,7 +319,6 @@ export function handleLandSelf(ctx: CoordinatorRouteContext, taskId: string): vo
     .then(async (body) => {
       const landDetail = ctx.orch.getTaskStatus(taskId);
       if (!landDetail) return ctx.jsonReply(404, { error: 'task not found' });
-      if (ctx.role !== 'subtask') return ctx.jsonReply(403, { error: 'forbidden' });
       if (!ctx.hasMatchingDoneToken(taskId)) return ctx.jsonReply(403, { error: 'forbidden' });
 
       const parsed = parseLandSelfInput(body);
@@ -380,8 +379,9 @@ export function handleCloseTask(ctx: CoordinatorRouteContext, taskId: string): v
     });
 }
 
-/** A route of the coordinators' own API, which Settings > Orchestration can turn off. */
-export type CoordinatorRoute = Route<CoordinatorRouteContext> & {
+/** A route of the coordinators' own API, which Settings > Orchestration can turn off.
+ *  `answerCoordinator` turns callers away by role alone, always with "forbidden". */
+export type CoordinatorRoute = Omit<Route<CoordinatorRouteContext>, 'only' | 'denied'> & {
   /** A sub-task that is still running may report its result after orchestration went off. */
   evenWhenDisabled?: true;
 };

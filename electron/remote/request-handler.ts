@@ -9,7 +9,7 @@ import {
   requestUrl,
   SECURITY_HEADERS,
 } from './http-helpers.js';
-import { dispatch, findRoute, matchPath } from './route-dispatch.js';
+import { dispatch, matchPath } from './route-dispatch.js';
 import {
   AGENT_ROUTES,
   PHONE_ROUTES,
@@ -31,12 +31,6 @@ function answerAgent(ctx: ApiRequest): boolean {
   return false;
 }
 
-/** Answer pairing and terminal routes, which only their own methods reach. */
-function answerShared(ctx: ApiRequest): boolean {
-  if (!findRoute(SHARED_ROUTES, ctx.req.method, ctx.url.pathname)) return false;
-  return dispatch(SHARED_ROUTES, ctx, { wrongMethod: 'method not allowed' });
-}
-
 function answerApi(ctx: ApiRequest): void {
   if (answerAgent(ctx)) return;
   if (dispatch(SESSION_ROUTES, ctx, { wrongMethod: 'Method not allowed' })) return;
@@ -44,7 +38,7 @@ function answerApi(ctx: ApiRequest): void {
   if (ctx.role === 'canvas') return ctx.reply(403, { error: 'forbidden' });
   if (dispatch(PUSH_ROUTES, ctx, { wrongMethod: 'Method not allowed' })) return;
   if (dispatch(PHONE_ROUTES, ctx, { wrongMethod: 'method not allowed', decodeTaskId })) return;
-  if (answerShared(ctx)) return;
+  if (dispatch(SHARED_ROUTES, ctx, {})) return;
   answerCoordinator(ctx);
 }
 

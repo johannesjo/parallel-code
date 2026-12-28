@@ -332,7 +332,7 @@ export const COORDINATOR_ROUTES: readonly CoordinatorRoute[] = [
   {
     method: 'POST',
     path: '/api/tasks/:taskId/land',
-    roles: ['subtask', ...COORDINATORS],
+    roles: ['subtask'],
     handler: handleLandSelf,
   },
   {

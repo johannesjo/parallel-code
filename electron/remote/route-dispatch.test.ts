@@ -22,7 +22,16 @@ describe('matchPath', () => {
 describe('dispatch', () => {
   type Caller = Pick<ApiRequest, 'req' | 'url' | 'role' | 'reply'>;
 
-  function ask(method: string, pathname: string, role: TokenRole, open = true) {
+  function ask(
+    method: string,
+    pathname: string,
+    role: TokenRole,
+    open = true,
+    options: Parameters<typeof dispatch>[2] = {
+      wrongMethod: 'wrong method',
+      decodeTaskId: (param) => (param === 'bad' ? null : `task ${param}`),
+    },
+  ) {
     const read = vi.fn();
     const write = vi.fn();
     const reply = vi.fn();
@@ -49,10 +58,7 @@ describe('dispatch', () => {
       role,
       reply,
     };
-    const answered = dispatch(routes, ctx, {
-      wrongMethod: 'wrong method',
-      decodeTaskId: (param) => (param === 'bad' ? null : `task ${param}`),
-    });
+    const answered = dispatch(routes, ctx, options);
     return { answered, read, write, reply, ctx };
   }
 
@@ -66,6 +72,12 @@ describe('dispatch', () => {
 
   it('leaves a path that it does not know to the caller', () => {
     const { answered, reply } = ask('GET', '/api/other', 'paired');
+    expect(answered).toBe(false);
+    expect(reply).not.toHaveBeenCalled();
+  });
+
+  it('leaves a wrong method to the caller when the table has no answer for it', () => {
+    const { answered, reply } = ask('DELETE', '/api/notes/a', 'subtask', true, {});
     expect(answered).toBe(false);
     expect(reply).not.toHaveBeenCalled();
   });

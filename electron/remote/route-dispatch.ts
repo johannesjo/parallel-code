@@ -39,8 +39,9 @@ export function findRoute<R extends Pick<Route<never>, 'method' | 'path'>>(
 }
 
 interface DispatchOptions {
-  /** What a caller hears on a path that has no route for its method. */
-  wrongMethod: string;
+  /** What a caller hears on a path that has no route for its method; without it, the path
+   *  counts as unknown for that method. */
+  wrongMethod?: string;
   /** Turns the `:taskId` segment into what the handler gets, or null for one that is no task ID. */
   decodeTaskId?: (param: string) => string | null;
 }
@@ -56,14 +57,14 @@ export function dispatch<Ctx extends Caller>(
 ): boolean {
   const { pathname } = ctx.url;
   const onPath = routes.filter((route) => matchPath(route.path, pathname) !== null);
-  if (onPath.length === 0) return false;
+  const route = onPath.find(({ method }) => method === ctx.req.method);
+  if (onPath.length === 0 || (!route && wrongMethod === undefined)) return false;
   const accepted = onPath.filter(
     (route) => route.roles.includes(ctx.role) && (route.only?.(ctx) ?? true),
   );
   const refuse = ({ denied = 'forbidden' }: Route<Ctx>) => ctx.reply(403, { error: denied });
   const segment = matchPath(onPath[0].path, pathname) ?? '';
   const param = decodeTaskId ? decodeTaskId(segment) : segment;
-  const route = onPath.find(({ method }) => method === ctx.req.method);
 
   if (accepted.length === 0) refuse(onPath[0]);
   else if (param === null) ctx.reply(400, { error: 'invalid task id' });

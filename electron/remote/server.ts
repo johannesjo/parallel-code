@@ -22,8 +22,8 @@ export function startRemoteServer(opts: StartRemoteServerOptions): Promise<Remot
   let rebinding: Promise<void> | undefined;
 
   const primaryIp = ips.wifi ?? ips.tailscale ?? '127.0.0.1';
-  // url embeds the mobileToken — a view-only credential (see the WS write
-  // gate above), so it is safe to surface in the UI and the QR code.
+  // url embeds the mobileToken — a view-only credential (see the write
+  // gate in phone-sockets.ts), so it is safe to surface in the UI and the QR code.
   // Coordinator token never leaves the main process.
   const phoneUrl = () => `http://${primaryIp}:${opts.port}?token=${phones.mobileToken()}`;
   /** Re-detects IPs each call so newly connected interfaces (e.g. Tailscale) are picked up. */
