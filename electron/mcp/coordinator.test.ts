@@ -11,6 +11,7 @@ import {
 import type { CreateTaskOptions } from './coordinator/task-creation.js';
 import { handleMCPToolCall } from './server.js';
 import { setProjectWorktreeSettings } from '../ipc/project-worktree.js';
+import type { DeleteTaskResult } from '../ipc/shared-types.js';
 import { ignoredFilesNote } from '../shared/file-list.js';
 import type { MCPClient } from './client.js';
 import {
@@ -48,6 +49,7 @@ import {
   mockVerifyStart,
   mockGetAgentContainerName,
   mockVerifyCancel,
+  mockVerifyCancelPrefix,
   mockOnAgentHookEvent,
   mockNotify,
   getExitHandler,
@@ -2066,11 +2068,61 @@ describe('Coordinator land_self', () => {
       expect(mockVerifyStart).toHaveBeenCalledTimes(1);
       expect(vi.mocked(mergeTask)).toHaveBeenCalled();
     });
+  });
 
-    it('cancels an in-flight run when the task is cleaned up', async () => {
-      await coordinator.closeTask('task-1');
+  describe('check runs still going', () => {
+    const allRuns = ['task-1', 'task-1:suite:', 'task-1:card:'];
+    const stoppedRuns = () =>
+      [...mockVerifyCancel.mock.calls, ...mockVerifyCancelPrefix.mock.calls].map(([key]) => key);
 
-      expect(mockVerifyCancel).toHaveBeenCalledWith('task-1');
+    /** Has the deletion end as `result`; returns the runs that were stopped when it began. */
+    async function stoppedBeforeDeletion(result: DeleteTaskResult = {}): Promise<unknown[]> {
+      const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
+      const stopped: unknown[] = [];
+      vi.mocked(mockDeleteTask).mockImplementationOnce(async () => {
+        stopped.push(...stoppedRuns());
+        return result;
+      });
+      return stopped;
+    }
+
+    it.each([
+      ['close_task', () => coordinator.closeTask('task-1')],
+      ['land_self', () => coordinator.landSelf('task-1', { verification })],
+      ['merge_task', () => coordinator.mergeTask('task-1', { cleanup: true })],
+    ])('%s stops verify, suite and card runs before the worktree goes', async (tool, run) => {
+      if (tool === 'merge_task') await coordinator.signalDone('task-1');
+      const stopped = await stoppedBeforeDeletion();
+
+      await run();
+
+      expect(stopped).toEqual(expect.arrayContaining(allRuns));
+    });
+
+    it('stops them although the landed child is then kept for more work', async () => {
+      const stopped = await stoppedBeforeDeletion({ kept: ['The branch has more commits.'] });
+
+      await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
+        'The task stays open.',
+      );
+
+      expect(stopped).toEqual(expect.arrayContaining(allRuns));
+    });
+
+    it('leaves them alone when the merge already finds more work', async () => {
+      vi.mocked(mergeTask).mockResolvedValueOnce({
+        main_branch: 'main',
+        lines_added: 3,
+        lines_removed: 1,
+        merged_head: 'first',
+        kept: ['It has late.txt.'],
+      });
+
+      await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
+        'The task stays open.',
+      );
+
+      expect(stoppedRuns()).toEqual([]);
     });
   });
 

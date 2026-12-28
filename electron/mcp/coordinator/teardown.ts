@@ -8,7 +8,7 @@ import { deleteTask } from '../../ipc/tasks.js';
 import { projectTeardownOptions } from '../../ipc/project-worktree.js';
 import { killAgent } from '../../ipc/pty.js';
 import { verificationRunner } from '../../ipc/verify.js';
-import { cardRunKeyPrefix } from '../../ipc/card-check.js';
+import { cancelTaskRuns } from '../../ipc/card-check.js';
 import type { CoordinatedTask } from '../types.js';
 import { IPC } from '../../ipc/channels.js';
 import {
@@ -71,10 +71,10 @@ function clearTaskControlState(c: CoordinatorInternals, taskId: string): void {
   c.controlMap.delete(taskId);
 }
 
-/** Kills the task's agents, runs the project's teardown script, then deletes
- *  the worktree and branch. After a `merge` it fails with an UnmergedWorkError
- *  when they hold work that is not in it. Resolves to what to tell the renderer
- *  with MCP_TaskClosed. */
+/** Stops the task's check runs and agents, runs the project's teardown script,
+ *  then deletes the worktree and branch. After a `merge` it fails with an
+ *  UnmergedWorkError when they hold work that is not in it. Resolves to what to
+ *  tell the renderer with MCP_TaskClosed. */
 async function killAgentsAndDeleteWorktree(
   task: CoordinatedTask,
   merge?: ChildMerge,
@@ -82,6 +82,9 @@ async function killAgentsAndDeleteWorktree(
   merged?: { linesAdded: number; linesRemoved: number };
   teardownWarning?: string;
 }> {
+  // Also when a landed task is then kept for more work: that is judged by what is in the
+  // worktree, which a run would keep changing. The runs can be started again.
+  cancelTaskRuns(verificationRunner, task.id);
   // Kill the agent. For Docker sub-tasks, killAgent also calls docker stop on the
   // sub-task's own container (via stopDockerContainer in pty.ts), which cleanly
   // terminates the entire container rather than just the PTY client process.
@@ -216,9 +219,6 @@ async function cleanupTaskOnce(
   c.notifications.suppressPendingNotificationForTask(task, true);
 
   unsubscribeAgentOutput(c, task.agentId);
-  // A verify run still going would keep writing into the worktree we delete.
-  verificationRunner.cancel(taskId);
-  verificationRunner.cancelPrefix(cardRunKeyPrefix(taskId));
 
   // Remove worktree. If this fails, keep all coordinator state so the caller
   // can retry. Do NOT emit MCP_TaskClosed — the task still exists on disk.

@@ -2,7 +2,13 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runCardCheck, type CardCheckRequest } from './card-check.js';
+import {
+  cancelTaskRuns,
+  cardRunKey,
+  runCardCheck,
+  suiteRunKey,
+  type CardCheckRequest,
+} from './card-check.js';
 import { createVerificationRunner } from './verify.js';
 
 const dirs: string[] = [];
@@ -85,5 +91,25 @@ describe('runCardCheck', () => {
     const plain = await runCardCheck(runner, request('true', { mode: 'exit-code' }));
     expect(plain.run.status).toBe('passed');
     expect(plain.error).toBeUndefined();
+  });
+});
+
+describe('cancelTaskRuns', () => {
+  it("stops a task's verify, suite and card runs, and no other task's", async () => {
+    const all = createVerificationRunner({ shell: '/bin/sh' });
+    const start = (key: string) =>
+      all.start({ key, taskId: 't1', worktreePath: worktree(), command: 'sleep 30' });
+    const own = ['t1', suiteRunKey('t1', 'unit'), suiteRunKey('t1', 'e2e'), cardRunKey('t1', 'a')];
+    const others = ['t10', suiteRunKey('t10', 'unit'), cardRunKey('t10', 'a')];
+    const runs = [...own, ...others].map(start);
+    try {
+      cancelTaskRuns(all, 't1');
+
+      expect(own.filter((key) => all.isRunning(key))).toEqual([]);
+      expect(others.filter((key) => all.isRunning(key))).toEqual(others);
+    } finally {
+      all.cancelAll();
+      await Promise.all(runs);
+    }
   });
 });

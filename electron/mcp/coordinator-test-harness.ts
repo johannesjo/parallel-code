@@ -65,6 +65,7 @@ const mocks = vi.hoisted(() => {
   const mockFsLstat = vi.fn();
   const mockVerifyStart = vi.fn();
   const mockVerifyCancel = vi.fn();
+  const mockVerifyCancelPrefix = vi.fn();
 
   return {
     mockExecFile,
@@ -107,6 +108,7 @@ const mocks = vi.hoisted(() => {
     mockMemoryForFirstPrompt,
     mockVerifyStart,
     mockVerifyCancel,
+    mockVerifyCancelPrefix,
   };
 });
 
@@ -260,7 +262,7 @@ vi.mock('../ipc/verify.js', () => ({
   verificationRunner: {
     start: mocks.mockVerifyStart,
     cancel: mocks.mockVerifyCancel,
-    cancelPrefix: () => false,
+    cancelPrefix: mocks.mockVerifyCancelPrefix,
     isRunning: () => false,
   },
   buildVerifyEnv: (args: { taskId: string; branchName?: string; worktreePath: string }) => ({
@@ -332,6 +334,7 @@ export const {
   mockMemoryForFirstPrompt,
   mockVerifyStart,
   mockVerifyCancel,
+  mockVerifyCancelPrefix,
 } = mocks;
 
 export const mockNotify: Notify = (channel, payload) => mockNotifyRenderer(channel, payload);

@@ -90,7 +90,13 @@ import { detectTaskPrs } from './task-prs.js';
 import { readCoverageSummary } from './coverage.js';
 import { loadEslintQualityFindings } from './eslint-quality-findings.js';
 import { buildVerifyEnv, validateVerifyCommand, verificationRunner } from './verify.js';
-import { cardRunKey, cardRunKeyPrefix, runCardCheck } from './card-check.js';
+import {
+  cancelTaskRuns,
+  cardRunKey,
+  runCardCheck,
+  suiteKeyPrefix,
+  suiteRunKey,
+} from './card-check.js';
 import { runScheduleCheck } from './schedule-check.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 import { CARD_ID_PATTERN, CARD_PUBLISH_MAX_BYTES } from '../shared/card-publish.js';
@@ -449,15 +455,6 @@ function absolutePathArg(args: IpcArgs, key: string): string {
 
 export function projectRootArg(args: IpcArgs): string {
   return absolutePathArg(args, 'projectRoot');
-}
-
-function suiteKeyPrefix(taskId: string): string {
-  return `${taskId}:suite:`;
-}
-
-/** One key per check, so different checks can run side by side. */
-function suiteRunKey(taskId: string, checkId: string): string {
-  return `${suiteKeyPrefix(taskId)}${checkId}`;
 }
 
 export function worktreePathArg(args: IpcArgs): string {
@@ -1261,12 +1258,9 @@ If you allow it, this agent session can start more tasks in that project until t
     const mergedHead =
       args.mergedHead === undefined ? undefined : fullCommitArg(args, 'mergedHead');
     const shown = optionalShownWork(args);
-    // A verify run still going would keep writing into the worktree being deleted.
     if (args.taskId) {
       consults.closeTask(args.taskId);
-      verificationRunner.cancel(args.taskId);
-      verificationRunner.cancelPrefix(suiteKeyPrefix(args.taskId));
-      verificationRunner.cancelPrefix(cardRunKeyPrefix(args.taskId));
+      cancelTaskRuns(verificationRunner, args.taskId);
     }
     const authority = args.taskId ? delegation.getTask(args.taskId) : undefined;
     if (authority?.delegationParent || authority?.coordinatorMode) {

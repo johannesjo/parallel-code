@@ -34,12 +34,32 @@ export interface CardCheckRequest {
 }
 
 /** Runs of a task's check cards share this prefix, so deleting the task stops them all. */
-export function cardRunKeyPrefix(taskId: string): string {
+function cardRunKeyPrefix(taskId: string): string {
   return `${taskId}:card:`;
 }
 
 export function cardRunKey(taskId: string, cardId: string): string {
   return `${cardRunKeyPrefix(taskId)}${cardId}`;
+}
+
+export function suiteKeyPrefix(taskId: string): string {
+  return `${taskId}:suite:`;
+}
+
+/** One key per check, so different checks can run side by side. */
+export function suiteRunKey(taskId: string, checkId: string): string {
+  return `${suiteKeyPrefix(taskId)}${checkId}`;
+}
+
+/** Stops a task's verify run, suite checks and card checks. Call it before deleting the
+ *  worktree, which a run still going would keep writing into. */
+export function cancelTaskRuns(
+  runner: Pick<VerificationRunner, 'cancel' | 'cancelPrefix'>,
+  taskId: string,
+): void {
+  runner.cancel(taskId);
+  runner.cancelPrefix(suiteKeyPrefix(taskId));
+  runner.cancelPrefix(cardRunKeyPrefix(taskId));
 }
 
 async function writeContext(
