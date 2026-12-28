@@ -1108,7 +1108,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
                   selectedIndex() === i
                     ? theme.bgHover
                     : row().node.file && row().node.path === props.activeFilePath
-                      ? `var(--control-on-bg, color-mix(in srgb, ${theme.accent} 16%, transparent))`
+                      ? `var(--row-on-bg, color-mix(in srgb, ${theme.accent} 16%, transparent))`
                       : 'transparent',
               }}
               onClick={() => {

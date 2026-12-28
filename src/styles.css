@@ -581,7 +581,7 @@ body.font-smoothing {
 }
 
 .task-title-bar .task-title-actions .icon-btn[aria-pressed='true'] {
-  background: var(--bg-selected-subtle) !important;
+  background: var(--control-on-bg, var(--bg-selected-subtle)) !important;
   color: var(--control-on-fg, var(--link)) !important;
 }
 
@@ -1900,6 +1900,27 @@ html[data-look='islands-light'] {
 .app-shell[data-look='minimal']::before {
   opacity: 0 !important;
   background: none !important;
+}
+
+/* The subtle fill is too close to hover here to say that a toggle is on. */
+html[data-look='minimal']
+  :is(
+    .doc-tour-ask button,
+    .docws-btn,
+    .github-issues button:not(.github-issue-row),
+    .kanban button:not(.kanban-summary.urgent),
+    .library-chat-toggle,
+    .markup-button,
+    .reasoning-graph-toolbar button,
+    .review-rework-toggle,
+    .shell-toolbar-button,
+    .sidebar-projects-header .icon-btn,
+    .task-board-ideas-toggle,
+    .task-browser-panel button,
+    .task-title-bar .task-title-actions .icon-btn,
+    .toggle-group button
+  )[aria-pressed='true'] {
+  background: var(--bg-selected) !important;
 }
 
 .app-shell[data-look='minimal'] .task-column.active {
@@ -7423,7 +7444,10 @@ html[data-look^='clean'] {
   --label-case: none;
   --label-tracking: normal;
   --control-bg: var(--bg-input);
-  --control-on-bg: var(--bg-selected);
+  /* Well past --bg-hover and --bg-selected: a toggle often stands alone, with no
+     neighbour that shows what "off" looks like. */
+  --control-on-bg: color-mix(in srgb, var(--fg) 22%, var(--task-panel-bg));
+  --row-on-bg: var(--bg-selected);
   --control-on-border: transparent;
   --control-on-fg: var(--fg);
   --accent-label: var(--accent);
@@ -7637,7 +7661,8 @@ html[data-look^='clean']
 html[data-look^='clean']
   .task-suggestion-actions
   button:not(.btn-secondary, .task-suggestion-dismiss, .task-suggestion-disclosure):hover:not(
-    :disabled
+    :disabled,
+    [aria-pressed='true']
   ) {
   background: color-mix(in srgb, var(--fg) 8%, var(--bg-selected)) !important;
 }
@@ -7691,7 +7716,27 @@ html[data-look^='clean'] .dialog-footer .btn-danger:hover:not(:disabled, [aria-d
 html[data-look^='clean']
   button[aria-pressed='true']:not(:where(.doc-tour-link, .doc-tour-notes-btn)) {
   border-color: transparent !important;
-  background-color: var(--bg-selected);
+  background-color: var(--control-on-bg);
+}
+
+/* These have a fill of their own, at rest, on hover or inline, that would outrank
+   the one above. */
+html[data-look^='clean']
+  :is(
+    .doc-tour-ask button,
+    .docws-btn,
+    .docws-tab,
+    .github-issues button:not(.github-issue-row),
+    .kanban button:not(.kanban-summary.urgent),
+    .library-chat-toggle,
+    .markup-button,
+    .shell-toolbar-button,
+    .sidebar-projects-header .icon-btn,
+    .task-board-chip,
+    .task-suggestion-actions button
+  )[aria-pressed='true'] {
+  background: var(--control-on-bg) !important;
+  color: var(--fg);
 }
 
 html[data-look^='clean'] :is(.agent-btn, .agent-btn:hover:not(:disabled)) {
@@ -7712,7 +7757,7 @@ html[data-look^='clean']
 }
 
 html[data-look^='clean'] .docws-agent-pick.is-on .docws-count-btn {
-  background: var(--bg-selected);
+  background: var(--control-on-bg);
 }
 
 /* One focus mark at a time: an outline on controls, a frame on fields, menu items
@@ -7940,15 +7985,11 @@ html[data-look^='clean']
   .agent-header-controls
   .agent-tab[aria-pressed='true']
   + .btn-secondary:not(:hover) {
-  background: var(--bg-selected-subtle) !important;
+  background: var(--control-on-bg) !important;
 }
 
 html[data-look^='clean'] .agent-view-switch {
   background: none;
-}
-
-html[data-look^='clean'] .agent-view-switch button[aria-pressed='true'] {
-  background: var(--bg-selected-subtle);
 }
 
 html[data-look^='clean'] .shell-toolbar-panel {

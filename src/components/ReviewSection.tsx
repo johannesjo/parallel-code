@@ -57,7 +57,7 @@ const quietButton: JSX.CSSProperties = {
 /** A pressed toggle: neutral fill, never an accent, so routine picks stay quiet. */
 const pressedButton: JSX.CSSProperties = {
   ...quietButton,
-  background: theme.bgHover,
+  background: `var(--control-on-bg, ${theme.bgHover})`,
   color: theme.fg,
 };
 
@@ -121,7 +121,7 @@ function ReworkToggle(props: {
       aria-describedby={props.describedBy}
       title={props.title}
       onClick={() => props.onToggle()}
-      class="btn-with-icon"
+      class="btn-with-icon review-rework-toggle"
       style={{ ...(props.picked ? pressedButton : quietButton), 'min-width': TOGGLE_WIDTH }}
     >
       {/* Both icons are the same size, so pressing swaps one for the other in place. */}

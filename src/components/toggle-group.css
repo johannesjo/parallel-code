@@ -1,5 +1,5 @@
 /* Same height, border and radius as the neighbouring icon buttons; the
-   pressed button shows state with a subtle fill only. */
+   pressed button shows state with a fill only, which hover leaves alone. */
 .toggle-group {
   display: inline-flex;
   flex-shrink: 0;
@@ -29,13 +29,13 @@
   border-left: 1px solid var(--border);
 }
 
-.toggle-group button:hover:not(:disabled) {
+.toggle-group button:hover:not(:disabled, [aria-pressed='true']) {
   background: var(--bg-hover);
   color: var(--fg);
 }
 
 .toggle-group button[aria-pressed='true'] {
-  background: var(--bg-selected-subtle);
+  background: var(--control-on-bg, var(--bg-selected-subtle));
   color: var(--fg);
 }
 

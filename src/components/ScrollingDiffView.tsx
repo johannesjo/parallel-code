@@ -152,7 +152,7 @@ function DiffLineView(props: {
   highlighted?: boolean;
 }) {
   const bg = () =>
-    props.highlighted ? `var(--control-on-bg, ${CURRENT_MATCH_BG})` : LINE_BG[props.line.type];
+    props.highlighted ? `var(--row-on-bg, ${CURRENT_MATCH_BG})` : LINE_BG[props.line.type];
 
   return (
     <div

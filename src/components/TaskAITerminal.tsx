@@ -411,7 +411,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                         >
                           <span>{agent()?.def.name ?? `Agent ${i() + 1}`}</span>
                           <Show when={props.task.agentIds.length > 1}>
-                            <span style={{ opacity: 0.55 }}>#{i() + 1}</span>
+                            <span style={{ opacity: selected() ? 0.75 : 0.55 }}>#{i() + 1}</span>
                           </Show>
                         </button>
                         <Show when={props.task.agentIds.length > 1}>

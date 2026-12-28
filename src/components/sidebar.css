@@ -277,7 +277,7 @@ span.project-fold {
 /* A pressed toggle: neutral fill, full-strength icon, and a ring that themes which hide
    resting borders leave alone, so it reads apart from a hovered button. */
 .sidebar-projects-header .icon-btn[aria-pressed='true'] {
-  background: var(--bg-hover) !important;
+  background: var(--control-on-bg, var(--bg-hover)) !important;
   color: var(--fg) !important;
   background-clip: padding-box !important;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 22%, transparent);
