@@ -6,6 +6,7 @@ import { unifiedDiff, wholeFileDiff } from '../shared/chat-diffs.js';
 import { elicitationResult, readElicitation } from './codex-elicitation.js';
 import { markTurnTook } from '../shared/chat-turn-time.js';
 import { describeToolCall } from '../chat/describe.js';
+import { stopChild } from './stop-child.js';
 import { keepOutputEnd } from '../chat/output-limit.js';
 import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
 import type {
@@ -636,26 +637,7 @@ export class CodexChat {
     if (this.stopped) return;
     this.stopped = true;
     this.fail('Codex chat stopped.');
-    // Own process group includes commands launched by the agent.
-    const pid = this.proc.pid;
-    const signalGroup = (signal: NodeJS.Signals) => {
-      try {
-        if (pid) process.kill(-pid, signal);
-        else this.proc.kill(signal);
-      } catch {
-        /* The process group has already exited. */
-      }
-    };
-    signalGroup('SIGTERM');
-    // Electron exits well before a 2 s timer fires on quit, and an unref'd timer cannot
-    // hold the loop open, so a group ignoring SIGTERM would outlive the app with no owner.
-    if (immediate) {
-      signalGroup('SIGKILL');
-      return;
-    }
-    const hardKill = setTimeout(() => signalGroup('SIGKILL'), 2_000);
-    hardKill.unref?.();
-    this.proc.once('close', () => clearTimeout(hardKill));
+    stopChild(this.proc, immediate);
   }
 
   private fail(message: string): void {

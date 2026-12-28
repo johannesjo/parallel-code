@@ -131,7 +131,9 @@ export async function startAgentChat(
           cwd: opts.cwd,
           env: opts.env,
           stdio: 'pipe',
-          detached: true,
+          // Windows has no process groups, and gives a detached process a console window.
+          detached: process.platform !== 'win32',
+          windowsHide: true,
           taskGroup: opts.taskId,
         });
         pid = proc.pid;

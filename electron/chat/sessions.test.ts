@@ -77,6 +77,25 @@ it('starts Codex with the task’s extra folders and choice of reviewer', async 
   });
 });
 
+it.each([
+  ['its own process group', 'linux', { detached: true }],
+  ['its own process group', 'darwin', { detached: true }],
+  ['no console window', 'win32', { detached: false, windowsHide: true }],
+] as const)('gives Codex %s on %s', async (_, system, options) => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: system });
+  try {
+    await startAgentChat(opts, () => {});
+  } finally {
+    if (platform) Object.defineProperty(process, 'platform', platform);
+  }
+  expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith(
+    'codex',
+    ['app-server'],
+    expect.objectContaining(options),
+  );
+});
+
 it('shares startup, passes canvas configuration, and releases it on handoff', async () => {
   const dispose = vi.fn();
   const prepare = vi.fn(async () => ({

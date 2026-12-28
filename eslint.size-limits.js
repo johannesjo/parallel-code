@@ -13,7 +13,7 @@ export const FILE_LIMITS = {
 
   'electron/chat/claude.ts': 1416,
   'electron/documents/runs.ts': 1849,
-  'electron/ipc/codex-chat.ts': 933,
+  'electron/ipc/codex-chat.ts': 915,
   'electron/ipc/git-diff-base.ts': 832,
   'electron/ipc/git-merge.ts': 1406,
   'electron/ipc/git-undo.ts': 1157,

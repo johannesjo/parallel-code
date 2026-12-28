@@ -2,6 +2,7 @@ import { CONSULT_LIMITS } from '../shared/consult.js';
 import type { ChildProcess } from 'child_process';
 import { spawnTask } from '../task-resources/controller.js';
 import { stopProcessGroup } from './git-exec.js';
+import { stopWindowsTree } from './stop-child.js';
 import { trackOwnedProcess, type ProcessOwner } from './process-owners.js';
 import type { BrowserWindow } from 'electron';
 import { validateCommand, ENV_BLOCK_LIST } from './pty.js';
@@ -74,11 +75,10 @@ interface StoppableRun {
 }
 
 /** Stops a CLI and the processes it started, which can hold the worktree just as it does. */
-function stopCli({ pid, exitCode, signalCode }: ChildProcess): void {
-  // Windows can give the pid of a CLI that has exited to another program at once. Elsewhere
-  // the group keeps it for as long as something the CLI started still runs.
-  const isGone = process.platform === 'win32' && (exitCode !== null || signalCode !== null);
-  if (pid !== undefined && !isGone) void stopProcessGroup(pid);
+function stopCli(cli: ChildProcess): void {
+  if (process.platform === 'win32') stopWindowsTree(cli);
+  // The group keeps the pid for as long as something the CLI started still runs.
+  else if (cli.pid !== undefined) void stopProcessGroup(cli.pid);
 }
 
 /** Gives a CLI a process group of its own, which `stopCli` needs everywhere but on Windows. */
