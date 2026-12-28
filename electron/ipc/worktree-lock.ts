@@ -89,14 +89,14 @@ function placeInside(folder: string, listed: string, gitDir: string): string | n
 }
 
 /** What the `.git` file of a worktree names, or null if there is none. */
-function gitDirOf(worktreePath: string): string | null {
+export function gitDirOf(worktreePath: string): string | null {
   const gitFile = path.join(worktreePath, '.git');
   if (!fs.statSync(gitFile, { throwIfNoEntry: false })?.isFile()) return null;
   return gitFileTarget(gitFile);
 }
 
 /** Where git last knew a worktree to be, or null if it does not count `gitDir` as one. */
-function listedFolder(gitDir: string): string | null {
+export function listedFolder(gitDir: string): string | null {
   const gitFile = readIfThere(path.join(gitDir, 'gitdir'));
   return gitFile && path.dirname(path.resolve(gitDir, gitFile));
 }

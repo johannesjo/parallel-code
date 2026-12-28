@@ -90,6 +90,62 @@ describe('relocateWorktrees', () => {
       );
   });
 
+  it('leaves the worktrees of the original alone when only the copy has one of them', async () => {
+    const original = makeRepo('original', ['task/one', 'task/two']);
+    const copy = path.join(dir, 'copy');
+    fs.cpSync(original, copy, { recursive: true });
+    // Its git dir goes too, so the one in the copy leads nowhere.
+    git(original, 'worktree', 'remove', '.worktrees/task/one');
+
+    expect(
+      await relocateWorktrees(copy, [
+        host(`${original}/.worktrees/task/one`),
+        host(`${original}/.worktrees/task/two`),
+      ]),
+    ).toEqual([null, null]);
+    expect(git(`${original}/.worktrees/task/two`, 'rev-parse', '--git-common-dir')).toBe(
+      path.join(original, '.git'),
+    );
+  });
+
+  it('does not give the place of a live worktree in a wrong project to a task', async () => {
+    const old = makeRepo('old', []);
+    const outside = path.join(dir, 'outside/same-name');
+    git(old, 'worktree', 'add', '-q', '-b', 'side', outside);
+    fs.renameSync(old, path.join(dir, 'moved'));
+    // Git names the git dir of a worktree after its folder, so both are `same-name`.
+    const wrong = makeRepo('wrong', ['task/same-name']);
+
+    expect(await relocateWorktrees(wrong, [host(outside)])).toEqual([null]);
+    expect(git(wrong, 'worktree', 'list', '--porcelain')).toContain(
+      `worktree ${wrong}/.worktrees/task/same-name\n`,
+    );
+    expect(() => git(outside, 'status')).toThrow();
+  });
+
+  it.each([
+    ['names no git dir', (file: string) => fs.writeFileSync(file, 'broken')],
+    [
+      'is a link',
+      (file: string) => {
+        fs.renameSync(file, `${file}-real`);
+        fs.symlinkSync(`${file}-real`, file);
+      },
+    ],
+  ])('finds the rest when the .git file of one worktree %s', async (_, damage) => {
+    const old = makeRepo('old', ['task/one', 'task/two']);
+    const moved = path.join(dir, 'moved');
+    fs.renameSync(old, moved);
+    damage(path.join(moved, '.worktrees/task/one/.git'));
+
+    expect(
+      await relocateWorktrees(moved, [
+        host(`${old}/.worktrees/task/one`),
+        host(`${old}/.worktrees/task/two`),
+      ]),
+    ).toEqual([null, `${moved}/.worktrees/task/two`]);
+  });
+
   it('refuses a folder of the same name that is no worktree', async () => {
     const other = makeRepo('other', []);
     fs.mkdirSync(path.join(other, '.worktrees/task/one'), { recursive: true });

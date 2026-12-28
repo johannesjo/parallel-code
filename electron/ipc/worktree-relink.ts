@@ -9,9 +9,10 @@ import {
   WORKTREES_FOLDER,
   commonGitDirOf,
   forgetSandboxedWorktree,
-  gitFileTarget,
   markSandboxedWorktree,
+  realOrResolved,
 } from './sandboxed-worktrees.js';
+import { gitDirOf, listedFolder } from './worktree-lock.js';
 
 export interface TaskWorktree {
   /** Where the task's worktree was when the project was last linked. */
@@ -20,19 +21,43 @@ export interface TaskWorktree {
   docker: boolean;
 }
 
-function gitFileOf(folder: string): string {
-  return path.join(folder, '.git');
-}
-
-/** Git marks a linked worktree with a `.git` file; a main checkout has a folder there. */
-function isWorktree(folder: string): boolean {
-  return fs.statSync(gitFileOf(folder), { throwIfNoEntry: false })?.isFile() === true;
-}
-
 /** Whether the worktree names a git dir that is gone, as it does once its repository moved. */
 function isDisconnected(folder: string): boolean {
-  const target = gitFileTarget(gitFileOf(folder));
+  const target = gitDirOf(folder);
   return target !== null && !fs.existsSync(target);
+}
+
+/**
+ * The git dir that is used in the folder git lists for the worktree of `gitDir`: `gitDir`
+ * itself in a repository that is still in its place, another one if this is a copy of such
+ * a repository, and null if nothing is there, as after a move.
+ */
+function gitDirInUse(gitDir: string): string | null {
+  const listed = listedFolder(gitDir);
+  const target = listed && gitDirOf(listed);
+  return target && fs.existsSync(target) ? realOrResolved(target) : null;
+}
+
+/**
+ * The places that `git worktree repair` can connect to the repository at `commonDir` without
+ * taking a worktree that works away from its owner. It rewrites the `.git` file of every
+ * worktree listed there, not only of those it is given, so none in a copy of a repository
+ * that still exists. It also picks the git dir by name alone, so not one that is in use.
+ */
+function repairable(commonDir: string, places: string[]): string[] {
+  const registered = path.join(commonDir, 'worktrees');
+  if (!fs.existsSync(registered)) return [];
+  const used = new Set<string>();
+  for (const name of fs.readdirSync(registered)) {
+    const inUse = gitDirInUse(path.join(registered, name));
+    if (inUse === null) continue;
+    if (inUse !== path.join(registered, name)) return [];
+    used.add(name);
+  }
+  return places.filter((place) => {
+    const name = path.basename(gitDirOf(place) ?? '');
+    return isDisconnected(place) && !used.has(name);
+  });
 }
 
 /**
@@ -41,12 +66,12 @@ function isDisconnected(folder: string): boolean {
  * wrong folder first can still be corrected.
  */
 function currentPlace(projectRoot: string, oldPath: string): string | null {
-  if (isWorktree(oldPath)) return oldPath;
+  if (gitDirOf(oldPath)) return oldPath;
   const parts = oldPath.split(/[\\/]/);
   const at = parts.lastIndexOf(WORKTREES_FOLDER);
   if (at === -1 || at === parts.length - 1) return null;
   const moved = worktreePathFor(projectRoot, parts.slice(at + 1).join('/'));
-  return isWorktree(moved) ? moved : null;
+  return gitDirOf(moved) ? moved : null;
 }
 
 /** Git fails when it could not repair one of them, after repairing the others. */
@@ -58,6 +83,16 @@ async function reconnect(projectRoot: string, places: string[]): Promise<void> {
       projectRoot,
       err: errMessage(err),
     });
+  }
+}
+
+/** One whose git dirs cannot be read belongs to no repository, and does not hold up the others. */
+function belongsTo(commonDir: string, place: string): boolean {
+  try {
+    return commonGitDirOf(place) === commonDir;
+  } catch (err) {
+    logWarn('git', 'could not tell whose worktree this is', { place, err: errMessage(err) });
+    return false;
   }
 }
 
@@ -73,12 +108,15 @@ export async function relocateWorktrees(
 ): Promise<(string | null)[]> {
   const commonDir = commonGitDirOf(projectRoot);
   const places = worktrees.map(({ path: oldPath }) => currentPlace(projectRoot, oldPath));
-  const disconnected = places.filter((p): p is string => p !== null && isDisconnected(p));
-  if (disconnected.length > 0) await reconnect(projectRoot, disconnected);
+  const lost = repairable(
+    commonDir,
+    places.filter((place) => place !== null),
+  );
+  if (lost.length > 0) await reconnect(projectRoot, lost);
   return places.map((place, i) => {
-    if (place === null || commonGitDirOf(place) !== commonDir) return null;
+    if (place === null || !belongsTo(commonDir, place)) return null;
     const { path: oldPath, docker } = worktrees[i];
-    if (docker && (place !== oldPath || disconnected.includes(place))) {
+    if (docker && (place !== oldPath || lost.includes(place))) {
       // The mark holds the git dirs the folder had, which moved.
       forgetSandboxedWorktree(place);
       markSandboxedWorktree(place);
