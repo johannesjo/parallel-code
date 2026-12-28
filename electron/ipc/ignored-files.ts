@@ -280,7 +280,7 @@ export async function ignoredInTheWay(cwd: string, asked: Move): Promise<string[
 /** Refuses what would lose ignored files. `what` names it to the user, or to an agent. */
 export async function requireNoneIgnored(
   cwd: string,
-  what: 'merge' | 'update' | 'reset',
+  what: 'merge' | 'update' | 'reset' | 'branch switch',
   move: Move,
 ): Promise<void> {
   const files = await ignoredInTheWay(cwd, move);

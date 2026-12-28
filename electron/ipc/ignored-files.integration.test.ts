@@ -1,10 +1,12 @@
 // Integration test against real git, which overwrites files that it ignores without a word. The app
-// names them before it merges a task, updates its branch or resets the base; see ignored-files.ts.
+// names them before it merges a task, updates its branch, resets the base or switches to another
+// branch; see ignored-files.ts.
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import {
   checkMergeStatus,
+  checkoutBranch,
   mergeBaseIntoTask,
   mergeTask,
   rebaseTask,
@@ -961,5 +963,73 @@ describe('a reset of the base to its upstream', () => {
     put(root, { 'my.local': 'mine\n' });
     await reset(root);
     expect(stateOf(root).files).toEqual({ 'notes.txt': 'notes\n', 'my.local': 'mine\n' });
+  });
+});
+
+describe('a switch to another branch', () => {
+  /** A repository on `main`, with a branch that has `my.local`, which git is to ignore. */
+  function createBranch(): string {
+    const root = createRoot();
+    git(root, 'switch', '-q', '-c', 'other');
+    commit(root, { 'my.local': 'theirs\n' });
+    git(root, 'switch', '-q', 'main');
+    return root;
+  }
+
+  /** Leaves the branch on these remotes only, as after a fetch. */
+  function moveToRemotes(root: string, ...remotes: string[]): void {
+    for (const remote of remotes) {
+      git(root, 'config', `remote.${remote}.url`, root);
+      git(root, 'config', `remote.${remote}.fetch`, `+refs/heads/*:refs/remotes/${remote}/*`);
+      git(root, 'update-ref', `refs/remotes/${remote}/other`, 'other');
+    }
+    git(root, 'branch', '-q', '-D', 'other');
+  }
+
+  it.each<[string, (root: string) => void]>([
+    ['here', () => undefined],
+    ['on a remote only', (root) => moveToRemotes(root, 'origin')],
+    ['on a remote with a slash in its name', (root) => moveToRemotes(root, 'team/fork')],
+    [
+      'on two remotes, one of which git prefers',
+      (root) => {
+        moveToRemotes(root, 'fork', 'origin');
+        git(root, 'config', 'checkout.defaultRemote', 'origin');
+      },
+    ],
+  ])('stops where the branch is %s', async (_where, arrange) => {
+    const root = createBranch();
+    arrange(root);
+    put(root, { 'my.local': 'mine\n' });
+    const before = stateOf(root);
+    await expect(checkoutBranch(root, 'other')).rejects.toThrow(
+      refusal('branch switch', root, 'my.local'),
+    );
+    expect(stateOf(root)).toEqual(before);
+
+    fs.renameSync(path.join(root, 'my.local'), path.join(root, 'mine.local'));
+    await checkoutBranch(root, 'other');
+    expect(git(root, 'branch', '--show-current')).toBe('other');
+    expect(read(path.join(root, 'my.local'))).toBe('theirs\n');
+    expect(read(path.join(root, 'mine.local'))).toBe('mine\n');
+  });
+
+  it('leaves edits to a file that has the name of a missing branch', async () => {
+    const root = createRoot();
+    put(root, { 'notes.txt': 'edited\n' });
+    await expect(checkoutBranch(root, 'notes.txt')).rejects.toThrow(
+      'Branch "notes.txt" does not exist, here or on a remote.',
+    );
+    expect(read(path.join(root, 'notes.txt'))).toBe('edited\n');
+  });
+
+  it('leaves edits to a file that has the name of a branch git may not make here', async () => {
+    const root = createBranch();
+    moveToRemotes(root, 'origin');
+    git(root, 'config', 'checkout.guess', 'false');
+    commit(root, { other: 'committed\n' });
+    put(root, { other: 'edited\n' });
+    await expect(checkoutBranch(root, 'other')).rejects.toThrow('invalid reference: other');
+    expect(read(path.join(root, 'other'))).toBe('edited\n');
   });
 });

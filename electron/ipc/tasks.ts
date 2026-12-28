@@ -1,6 +1,12 @@
 import { randomUUID } from 'crypto';
 import fs from 'fs';
-import { createWorktree, removeWorktree, worktreeCleanupWarning, worktreePathFor } from './git.js';
+import {
+  createWorktree,
+  removeWorktree,
+  requireUnlocked,
+  worktreeCleanupWarning,
+  worktreePathFor,
+} from './git.js';
 import { withRepoLock } from './repo-lock.js';
 import { killAgent, notifyAgentListChanged, stopAgents } from './pty.js';
 import { stopPlanWatcher } from './plans.js';
@@ -142,6 +148,8 @@ interface DeleteTaskOpts extends MayGo {
 
 export async function deleteTask(opts: DeleteTaskOpts): Promise<DeleteTaskResult> {
   const worktreePath = opts.worktreePath ?? worktreePathFor(opts.projectRoot, opts.branchName);
+  // Before the teardown script, which may delete files there too.
+  await requireUnlocked(opts.projectRoot, worktreePath);
   if (opts.mergedHead) return deleteMergedTask(opts, worktreePath, opts.mergedHead);
   if (opts.taskId) stopPlanWatcher(opts.taskId);
   for (const agentId of opts.agentIds) {

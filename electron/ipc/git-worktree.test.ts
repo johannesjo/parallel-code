@@ -108,6 +108,24 @@ function useCleanGlobalGitConfig(): void {
   vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
 }
 
+/** Until the test has finished. */
+function actAsOnWindows(): void {
+  const onWindows = new Map<PropertyKey, unknown>([
+    ['platform', 'win32'],
+    ['getuid', undefined],
+    ['getgid', undefined],
+  ]);
+  vi.stubGlobal(
+    'process',
+    new Proxy(process, {
+      get: (target, key) => (onWindows.has(key) ? onWindows.get(key) : Reflect.get(target, key)),
+    }),
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+}
+
 beforeEach(() => {
   useCleanGlobalGitConfig();
   for (const name of localGitEnvVars) {
@@ -680,23 +698,12 @@ describe('createWorktree copy mode', () => {
   it('says what is in use on Windows, rather than that a container left it behind', async () => {
     const root = ignoredRepository();
     const { path: worktreePath } = await createWorktree(root, 'task/in-use', []);
-    const onWindows = new Map<PropertyKey, unknown>([
-      ['platform', 'win32'],
-      ['getuid', undefined],
-      ['getgid', undefined],
-    ]);
-    vi.stubGlobal(
-      'process',
-      new Proxy(process, {
-        get: (target, key) => (onWindows.has(key) ? onWindows.get(key) : Reflect.get(target, key)),
-      }),
-    );
+    actAsOnWindows();
     const inUse = "EBUSY: resource busy or locked, unlink 'C:\\task\\log.txt'";
     const rm = vi.spyOn(fs.promises, 'rm').mockRejectedValue(new Error(inUse));
     vi.useFakeTimers({ toFake: ['setTimeout'] });
     onTestFinished(() => {
       vi.useRealTimers();
-      vi.unstubAllGlobals();
       rm.mockRestore();
     });
 
@@ -825,6 +832,72 @@ describe('sandbox setup lifecycle', () => {
     }
     expect(fs.existsSync(worktree)).toBe(false);
     expect(git(root, ['branch', '--list', branch])).toBe('');
+  });
+});
+
+describe('a locked worktree', () => {
+  /** A task's worktree with a file that git has no copy of. */
+  async function lockedWorktree(...reason: string[]) {
+    const root = initRepository();
+    const { path: worktreePath } = await createWorktree(root, 'task/locked', []);
+    const notes = path.join(worktreePath, 'notes.txt');
+    fs.writeFileSync(notes, 'mine\n');
+    git(root, ['worktree', 'lock', ...reason, worktreePath]);
+    return { root, worktreePath, notes };
+  }
+
+  it.each<[string, () => void]>([
+    ['here', () => undefined],
+    ['on Windows', actAsOnWindows],
+  ])('stays until it is unlocked %s', async (_where, arrange) => {
+    const { root, worktreePath, notes } = await lockedWorktree();
+    arrange();
+
+    await expect(removeWorktree(root, 'task/locked', true, worktreePath)).rejects.toThrow(
+      `The worktree ${worktreePath} is locked, so it was not deleted. ` +
+        `To delete it, run \`git worktree unlock "${worktreePath}"\` in ${root} and try again.`,
+    );
+    expect(fs.readFileSync(notes, 'utf8')).toBe('mine\n');
+    expect(git(root, ['branch', '--list', 'task/locked'])).toContain('task/locked');
+
+    git(root, ['worktree', 'unlock', worktreePath]);
+    await removeWorktree(root, 'task/locked', true, worktreePath);
+    expect(fs.existsSync(worktreePath)).toBe(false);
+    expect(git(root, ['branch', '--list', 'task/locked'])).toBe('');
+  });
+
+  it('says what it is locked for', async () => {
+    const { root, worktreePath } = await lockedWorktree('--reason', 'an agent works here');
+    await expect(removeWorktree(root, 'task/locked', true, worktreePath)).rejects.toThrow(
+      `The worktree ${worktreePath} is locked (an agent works here), so it was not deleted.`,
+    );
+  });
+
+  it('is found through a link to its project', async () => {
+    const { root, notes } = await lockedWorktree();
+    const link = `${root}-link`;
+    fs.symlinkSync(root, link, 'junction');
+    tempDirs.push(link);
+    await expect(removeWorktree(link, 'task/locked', true)).rejects.toThrow('is locked');
+    expect(fs.readFileSync(notes, 'utf8')).toBe('mine\n');
+  });
+
+  it('is not replaced by that of a new task', async () => {
+    const { root, notes } = await lockedWorktree();
+    await expect(createWorktree(root, 'task/locked', [], undefined, true)).rejects.toThrow(
+      'is locked',
+    );
+    expect(fs.readFileSync(notes, 'utf8')).toBe('mine\n');
+  });
+
+  it('stays when git cannot say whether it is locked', async () => {
+    const { root, worktreePath, notes } = await lockedWorktree();
+    fs.renameSync(path.join(root, '.git'), path.join(root, 'git-backup'));
+    await expect(removeWorktree(root, 'task/locked', false, worktreePath)).rejects.toThrow(
+      `The worktree ${worktreePath} was not deleted, as Git could not say whether it is locked: ` +
+        'fatal: not a git repository',
+    );
+    expect(fs.readFileSync(notes, 'utf8')).toBe('mine\n');
   });
 });
 
