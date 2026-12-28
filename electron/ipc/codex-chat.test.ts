@@ -1,7 +1,12 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  spawn,
+  spawnSync,
+  type ChildProcess,
+  type ChildProcessWithoutNullStreams,
+} from 'node:child_process';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CodexChat } from './codex-chat.js';
 import type { AgentChatState } from '../shared/agent-chat-types.js';
 import {
@@ -9,6 +14,12 @@ import {
   isChatStatePatch,
   type ChatStateMessage,
 } from '../shared/chat-patch.js';
+
+vi.mock('node:child_process', async (original) => ({
+  ...(await original<typeof import('node:child_process')>()),
+  spawn: vi.fn(),
+  spawnSync: vi.fn(),
+}));
 
 const models = [
   {
@@ -114,7 +125,15 @@ function harness() {
   return { proc, chat, messages, receive, reply, start, publish, reviewer, turnReviewer };
 }
 
-afterEach(() => vi.useRealTimers());
+const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+const runOn = (system: NodeJS.Platform) =>
+  Object.defineProperty(process, 'platform', { value: system });
+// How a chat stops depends on the system, and CI runs these tests on Windows too.
+beforeEach(() => void runOn('linux'));
+afterEach(() => {
+  if (platform) Object.defineProperty(process, 'platform', platform);
+  vi.useRealTimers();
+});
 
 describe('Codex chat app-server protocol', () => {
   it('keeps task receipts for links without exposing other tool results', async () => {
@@ -1609,5 +1628,88 @@ describe('stopping the app-server', () => {
     // ignores SIGTERM would outlive the app with nobody left to kill it.
     h.chat.stop(true);
     expect(h.proc.kill.mock.calls.map(([signal]) => signal)).toEqual(['SIGTERM', 'SIGKILL']);
+  });
+
+  describe('with everything it started', () => {
+    /** No system gives out a pid this high, so nothing real could be stopped. */
+    const PID = 2 ** 31;
+    const TASKKILL = ['taskkill', ['/pid', '2147483648', '/T', '/F'], expect.any(Object)] as const;
+    const kill = vi.spyOn(process, 'kill');
+    beforeEach(() => {
+      kill.mockReturnValue(true);
+      vi.mocked(spawn).mockImplementation(() => new EventEmitter() as ChildProcess);
+    });
+    afterEach(() => vi.clearAllMocks());
+    afterAll(() => kill.mockRestore());
+
+    async function chatOn(system: NodeJS.Platform) {
+      runOn(system);
+      const h = harness();
+      const proc = Object.assign(h.proc, { pid: PID, signalCode: null });
+      await h.start();
+      return { chat: h.chat, proc };
+    }
+
+    it('has Windows end the process tree', async () => {
+      const { chat } = await chatOn('win32');
+      chat.stop();
+      expect(spawn).toHaveBeenCalledExactlyOnceWith(...TASKKILL);
+      // Windows has no process groups: a signal to one fails there and stops nothing.
+      expect(kill).not.toHaveBeenCalled();
+    });
+
+    it('waits for Windows to end it when the app quits, which would end taskkill too', async () => {
+      const { chat } = await chatOn('win32');
+      chat.stop(true);
+      expect(spawnSync).toHaveBeenCalledExactlyOnceWith(...TASKKILL);
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it('hands over to Terminal once Windows has ended it', async () => {
+      const { chat, proc } = await chatOn('win32');
+      vi.mocked(spawn).mockImplementation(() => {
+        setImmediate(() => proc.emit('close'));
+        return new EventEmitter() as ChildProcess;
+      });
+      await expect(chat.release()).resolves.toMatchObject({ threadId: 'thread-1' });
+      expect(spawn).toHaveBeenCalledExactlyOnceWith(...TASKKILL);
+    });
+
+    it.each([
+      ['has exited', { exitCode: 1, signalCode: null }],
+      ['was killed', { exitCode: null, signalCode: 'SIGKILL' }],
+    ])('leaves the pid alone on Windows once Codex %s', async (_, ended) => {
+      const { chat, proc } = await chatOn('win32');
+      Object.assign(proc, ended);
+      // Its end stops the chat, and by then the pid can be another program's.
+      proc.emit('exit');
+      chat.stop(true);
+      expect(chat.state.status).toBe('closed');
+      expect(spawn).not.toHaveBeenCalled();
+      expect(spawnSync).not.toHaveBeenCalled();
+    });
+
+    it.each(['darwin', 'linux'] as const)('signals the process group on %s', async (system) => {
+      const { chat } = await chatOn(system);
+      vi.useFakeTimers();
+      chat.stop();
+      expect(kill.mock.calls).toEqual([[-PID, 'SIGTERM']]);
+      vi.advanceTimersByTime(2_000);
+      expect(kill.mock.calls).toEqual([
+        [-PID, 'SIGTERM'],
+        [-PID, 'SIGKILL'],
+      ]);
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it.each(['darwin', 'linux'] as const)('kills it at once on %s on quit', async (system) => {
+      const { chat } = await chatOn(system);
+      chat.stop(true);
+      expect(kill.mock.calls).toEqual([
+        [-PID, 'SIGTERM'],
+        [-PID, 'SIGKILL'],
+      ]);
+      expect(spawnSync).not.toHaveBeenCalled();
+    });
   });
 });

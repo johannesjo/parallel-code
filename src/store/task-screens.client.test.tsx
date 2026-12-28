@@ -2,13 +2,20 @@ import type { JSX } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockInvoke, mockOn, mockDiff } = vi.hoisted(() => ({
+const { mockInvoke, mockOn, mockDiff, os } = vi.hoisted(() => ({
+  os: { platform: 'linux' },
   mockInvoke: vi.fn(),
   mockOn: vi.fn(),
   mockDiff: vi.fn(),
 }));
 
 vi.mock('../lib/ipc', () => ({ invoke: mockInvoke }));
+vi.mock('../lib/platform', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/platform')>()),
+  get osPlatform() {
+    return os.platform;
+  },
+}));
 vi.mock('../lib/load-task-diff', () => ({
   getTaskDiffBaseBranch: (_mode: string, base?: string) => base,
   loadTaskDiff: mockDiff,
@@ -63,6 +70,7 @@ const progressListener = () =>
     | undefined;
 
 beforeEach(() => {
+  os.platform = 'linux';
   mockInvoke.mockReset();
   mockDiff.mockReset().mockResolvedValue({ rawDiff: 'diff-1' });
   mockOn.mockReset().mockImplementation(() => vi.fn());
@@ -94,6 +102,16 @@ describe('canCaptureScreens', () => {
     expect(canCaptureScreens(t1())).toBe(false);
     setStore('availableAgents', [{ id: 'claude-code', command: 'claude' } as AgentDef]);
     expect(canCaptureScreens(t1())).toBe(true);
+  });
+
+  it.each([
+    ['win32', false],
+    ['darwin', true],
+    ['linux', true],
+  ])('on %s, is offered: %s', (platform, offered) => {
+    os.platform = platform;
+    setStore('availableAgents', [{ id: 'claude-code', command: 'claude' } as AgentDef]);
+    expect(canCaptureScreens(t1())).toBe(offered);
   });
 
   it('is not offered for a Docker task, or a sub-task of a Docker coordinator', () => {

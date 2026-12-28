@@ -46,6 +46,12 @@ import { noteTaskMerged } from './task-done';
 import { holdsForeignCode, isForeignBranch, rememberForeignBranch } from './task-prs';
 import { getProject, getProjectPath, getProjectBranchPrefix, isProjectMissing } from './projects';
 import {
+  closeParentTask,
+  deleteTaskWorktree,
+  hasOwnWorktree,
+  removalWarnings,
+} from './task-removal';
+import {
   isProgramShell,
   setPendingShellCommand,
   setPendingShellLaunch,
@@ -58,7 +64,6 @@ import {
   runWorktreeLifecycleScript,
   setPendingSetupScript,
   suspendScriptFor,
-  teardownScriptFor,
 } from './worktree-setup';
 import {
   forgetRunShells,
@@ -695,41 +700,13 @@ export function getCoordinatorCloseWarning(taskId: string): string | null {
 }
 
 /**
- * Has the main process stop the task's agents and delete its worktree. With the
- * `mergedHead` of a merge it only does so when that merge has all the task's
- * work; `kept` then says why the task stays, also when the request failed.
- */
-async function deleteTaskWorktree(
-  task: Task,
-  opts: { deleteBranch: boolean; mergedHead?: string; shown?: ShownWork },
-): Promise<DeleteTaskResult> {
-  try {
-    const result = await invoke<DeleteTaskResult | undefined>(IPC.DeleteTask, {
-      taskId: task.id,
-      agentIds: [...task.agentIds, ...task.shellAgentIds],
-      branchName: task.branchName,
-      projectRoot: getProjectPath(task.projectId) ?? '',
-      // The folder keeps its original branch-derived name even if the task
-      // later adopted the branch the agent switched to — pass the real path.
-      worktreePath: task.worktreePath,
-      ...opts,
-      ...teardownScriptFor(task.projectId),
-    });
-    return result ?? {};
-  } catch (err) {
-    if (!opts.mergedHead) throw err;
-    logWarn('tasks', 'Failed to remove a merged task', { taskId: task.id, err: String(err) });
-    return { kept: [`It could not be removed (${errMessage(err)}).`] };
-  }
-}
-
-/**
  * Closes a task. Pass the `mergedHead` its pull request was merged at to close
- * only what that merge has: a task with more work than that stays open.
+ * only what that merge has: a task with more work than that stays open. With
+ * `keepWorktree` its worktree and branch stay on disk.
  */
 export async function closeTask(
   taskId: string,
-  { mergedHead }: { mergedHead?: string } = {},
+  { mergedHead, keepWorktree = false }: { mergedHead?: string; keepWorktree?: boolean } = {},
 ): Promise<void> {
   const task = store.tasks[taskId];
   if (!task || task.closingStatus === 'closing' || task.closingStatus === 'removing') return;
@@ -743,9 +720,8 @@ export async function closeTask(
       : [];
 
   const allAgentIds = [...task.agentIds, ...task.shellAgentIds];
-  const deleteBranch = task.externalWorktree
-    ? false
-    : (getProject(task.projectId)?.deleteBranchOnClose ?? true);
+  const deletesWorktree = hasOwnWorktree(task) && !keepWorktree;
+  const deleteBranch = deletesWorktree && (getProject(task.projectId)?.deleteBranchOnClose ?? true);
   if (!deleteBranch) rememberForeignBranch(task);
 
   // Mark as closing — task stays visible but UI shows closing state
@@ -757,27 +733,22 @@ export async function closeTask(
 
   try {
     if (task.coordinatorMode || task.delegationParent || childIdsToDetach.length > 0) {
-      const result = await delegationRequest<{
-        detachedChildIds: string[];
-        teardownWarning?: string;
-      }>({
-        action: 'closeParent',
-        taskId,
-        deleteBranch,
-      });
-      applyDelegationChange({ taskId, detachedChildIds: result.detachedChildIds });
-      reportTeardownWarning(task.name, result.teardownWarning);
-      removeTaskFromStore(taskId, allAgentIds);
-      return;
+      const result = await closeParentTask(task, { deletesWorktree, deleteBranch });
+      if (result) {
+        applyDelegationChange({ taskId, detachedChildIds: result.detachedChildIds });
+        reportTeardownWarning(task.name, result.teardownWarning);
+        removeTaskFromStore(taskId, allAgentIds);
+        return;
+      }
+      // It has no session with the main process, so it closes like any other task.
     }
-    const deletesWorktree = task.gitIsolation === 'worktree' && !task.externalWorktree;
     // Kill agents. A removal that depends on what they leave behind stops them itself.
     if (!deletesWorktree || !mergedHead)
       for (const agentId of allAgentIds)
         await invoke(IPC.KillAgent, { agentId }).catch(console.error);
 
-    // Skip git cleanup for direct mode (no worktree/branch) and imported worktrees (user-owned).
-    // Their checkout stays, so the task's reasoning reports must be removed on their own.
+    // Skip git cleanup for direct mode (no worktree/branch), imported worktrees (user-owned)
+    // and one the user keeps. Their checkout stays, so the task's reasoning reports must be removed on their own.
     if (!deletesWorktree) {
       if (task.worktreePath)
         await invoke(IPC.RemoveReasoningFeeds, { worktreePath: task.worktreePath, taskId }).catch(
@@ -809,6 +780,8 @@ export async function closeTask(
     }
 
     await delegationRequest({ action: 'unregister', taskId });
+    if (childIdsToDetach.length > 0)
+      applyDelegationChange({ taskId, detachedChildIds: childIdsToDetach });
 
     removeTaskFromStore(taskId, allAgentIds);
   } catch (err) {
@@ -818,10 +791,6 @@ export async function closeTask(
     setStore('tasks', taskId, 'closingError', errMessage(err));
   }
 }
-
-/** What went wrong with a task's removal, a sentence each. */
-const removalWarnings = ({ teardownWarning, removalWarning }: DeleteTaskResult): string[] =>
-  [teardownWarning, removalWarning].flatMap((warning) => warning ?? []);
 
 const staysOpen = (kept: string[]) => ['The task stays open.', ...kept].join(' ');
 
@@ -834,10 +803,13 @@ function showMerged(merged: string, notes: string[], warnings: string[]): void {
   });
 }
 
-export async function retryCloseTask(taskId: string): Promise<void> {
+export async function retryCloseTask(
+  taskId: string,
+  options?: { keepWorktree?: boolean },
+): Promise<void> {
   setStore('tasks', taskId, 'closingStatus', undefined);
   setStore('tasks', taskId, 'closingError', undefined);
-  await closeTask(taskId);
+  await closeTask(taskId, options);
 }
 
 // Matches the `.task-removing` and `.task-item-removing` animations in styles.css.

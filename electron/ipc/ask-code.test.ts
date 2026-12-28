@@ -250,7 +250,8 @@ describe('Claude code Q&A model', () => {
       effort,
       purpose,
     });
-    return vi.mocked(spawn).mock.calls[0][1] as string[];
+    // A run with the id of an earlier one stops that first, on Windows by starting taskkill.
+    return vi.mocked(spawn).mock.calls.find(([command]) => command === 'claude')?.[1] as string[];
   }
 
   it('lets only a review read, confined to the worktree and with no MCP servers', () => {
@@ -339,9 +340,9 @@ describe('Claude code Q&A model', () => {
         purpose,
         envFile: '/agent.env',
       });
-      cancelAskAboutCode(requestId);
       const { calls } = vi.mocked(spawn).mock;
       const [, args, options] = calls[calls.length - 1] ?? [];
+      cancelAskAboutCode(requestId);
       return { args: args as string[], env: (options as { env: Record<string, string> }).env };
     };
     try {

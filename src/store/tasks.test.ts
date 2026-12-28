@@ -185,6 +185,7 @@ import {
   closeTask,
   keepTaskAfterMerge,
   mergeTask,
+  retryCloseTask,
   pushTask,
   sendPrompt,
   setLastPrompt,
@@ -3036,6 +3037,7 @@ describe('closeTask — IPC cleanup ordering', () => {
   it('closes a parent through one backend lifecycle operation', async () => {
     vi.mocked(getCoordinatorChildren).mockReturnValue({ active: [], collapsed: [] });
     mockTasks['coord-1'] = {
+      id: 'coord-1',
       agentIds: ['agent-coord'],
       shellAgentIds: [],
       coordinatorMode: true,
@@ -3052,7 +3054,7 @@ describe('closeTask — IPC cleanup ordering', () => {
     expect(mockInvoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
       action: 'closeParent',
       taskId: 'coord-1',
-      deleteBranch: true,
+      removal: null,
     });
     expect(mockInvoke).not.toHaveBeenCalledWith(IPC.MCP_CoordinatorDeregistered, expect.anything());
     // removeTaskFromStore marks 'removing' synchronously; setTimeout deletion is not awaited
@@ -3120,6 +3122,95 @@ describe('closeTask — IPC cleanup ordering', () => {
     expect(mockTasks['child-1'].mcpStartupError).toBeUndefined();
     expect(mockTasks['child-1'].signalDoneReceived).toBe(true);
     expect(mockTasks['child-1'].needsReview).toBe(true);
+  });
+
+  describe('a task whose worktree could not be deleted', () => {
+    const failed = (fields: Record<string, unknown> = {}) => ({
+      name: 'Fix login',
+      agentIds: ['agent-1'],
+      shellAgentIds: [],
+      gitIsolation: 'worktree',
+      projectId: 'proj-1',
+      branchName: 'task/one',
+      worktreePath: '/old/.worktrees/task/one',
+      closingStatus: 'error',
+      closingError: 'belongs to another repository',
+      ...fields,
+    });
+    const requests = () =>
+      mockInvoke.mock.calls
+        .filter(([channel]) => channel === IPC.DelegationRequest)
+        .map(([, request]) => request);
+
+    beforeEach(() => {
+      vi.mocked(getCoordinatorChildren).mockReturnValue({ active: [], collapsed: [] });
+      vi.mocked(getProjectPath).mockReturnValue('/new');
+    });
+
+    it('leaves the app without deleting its worktree or branch when the user keeps them', async () => {
+      mockTasks['task-1'] = failed();
+
+      await retryCloseTask('task-1', { keepWorktree: true });
+
+      expect(mockInvoke).not.toHaveBeenCalledWith(IPC.DeleteTask, expect.anything());
+      expect(mockInvoke).toHaveBeenCalledWith(IPC.KillAgent, { agentId: 'agent-1' });
+      expect(requests()).toEqual([{ action: 'unregister', taskId: 'task-1' }]);
+      expect(mockTasks['task-1']?.closingStatus).toBe('removing');
+    });
+
+    it('tries to delete them again on a plain retry', async () => {
+      mockTasks['task-1'] = failed();
+
+      await retryCloseTask('task-1');
+
+      expect(mockInvoke).toHaveBeenCalledWith(
+        IPC.DeleteTask,
+        expect.objectContaining({
+          projectRoot: '/new',
+          worktreePath: '/old/.worktrees/task/one',
+          branchName: 'task/one',
+          deleteBranch: true,
+        }),
+      );
+    });
+
+    it("sends where a parent's worktree and project are now, or nothing to delete", async () => {
+      mockInvoke.mockImplementation(async (channel: string) =>
+        channel === IPC.DelegationRequest ? { detachedChildIds: [] } : undefined,
+      );
+      mockTasks['coord-1'] = failed({ id: 'coord-1', coordinatorMode: true });
+      await retryCloseTask('coord-1');
+      mockTasks['coord-1'] = failed({ id: 'coord-1', coordinatorMode: true });
+      await retryCloseTask('coord-1', { keepWorktree: true });
+
+      expect(requests()).toEqual([
+        {
+          action: 'closeParent',
+          taskId: 'coord-1',
+          removal: {
+            projectRoot: '/new',
+            worktreePath: '/old/.worktrees/task/one',
+            deleteBranch: true,
+          },
+        },
+        { action: 'closeParent', taskId: 'coord-1', removal: null },
+      ]);
+    });
+
+    it('closes a parent that the main process does not know like any other task', async () => {
+      mockInvoke.mockImplementation(async (channel: string) =>
+        channel === IPC.DelegationRequest ? null : undefined,
+      );
+      vi.mocked(getCoordinatorChildren).mockReturnValue({ active: ['child-1'], collapsed: [] });
+      mockTasks['coord-1'] = failed({ id: 'coord-1', coordinatorMode: true });
+      mockTasks['child-1'] = failed({ coordinatedBy: 'coord-1', closingStatus: undefined });
+
+      await retryCloseTask('coord-1', { keepWorktree: true });
+
+      expect(mockInvoke).not.toHaveBeenCalledWith(IPC.DeleteTask, expect.anything());
+      expect(mockTasks['coord-1']?.closingStatus).toBe('removing');
+      expect(mockTasks['child-1'].coordinatedBy).toBeUndefined();
+    });
   });
 });
 

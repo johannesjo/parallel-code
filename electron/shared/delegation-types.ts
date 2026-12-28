@@ -226,6 +226,22 @@ export interface PeerMessage {
   deliveryFailed?: boolean;
 }
 
+/**
+ * What closing a task deletes, and where that is now: linking the project to another folder
+ * moves its tasks, while the main process keeps the folders it learned at start.
+ */
+export interface WorktreeRemoval {
+  projectRoot: string;
+  worktreePath: string;
+  deleteBranch: boolean;
+}
+
+/** A failed or timed-out teardown script still removes the worktree; the warning says so. */
+export interface CloseParentResult {
+  detachedChildIds: string[];
+  teardownWarning?: string;
+}
+
 export type DelegationRequest =
   | { action: 'register'; task: TaskAuthorityInput }
   | { action: 'unregister'; taskId: string }
@@ -267,7 +283,7 @@ export type DelegationRequest =
     }
   | { action: 'dismissAttempt'; parentTaskId: string; requestId: string }
   | { action: 'state'; taskId: string }
-  | { action: 'closeParent'; taskId: string; deleteBranch?: boolean }
+  | { action: 'closeParent'; taskId: string; removal: WorktreeRemoval | null }
   | { action: 'detachChild'; taskId: string }
   | { action: 'assertIndependentLaunch'; launchId: string; taskId?: string };
 

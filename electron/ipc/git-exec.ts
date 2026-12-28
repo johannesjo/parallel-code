@@ -11,6 +11,7 @@ import {
   execFile,
   execFileSync as _execFileSync,
   spawn,
+  spawnSync,
   type ChildProcess,
   type SpawnOptions,
 } from 'child_process';
@@ -172,6 +173,18 @@ function killedError(killedBy: NodeJS.Signals, stderr: string): GitStoppedError 
   );
 }
 
+/** What has Windows' taskkill end a process and what it started. */
+const taskkillArgs = (pid: number) => ['/pid', String(pid), '/T', '/F'];
+
+/**
+ * `stopProcessGroup` on Windows for when the app quits. That ends the processes the app
+ * started, so a taskkill nobody waits for could be gone before it has stopped anything.
+ */
+export function stopProcessTreeSync(pid: number): void {
+  const options = { stdio: 'ignore', windowsHide: true, timeout: KILL_GRACE_MS } as const;
+  spawnSync('taskkill', taskkillArgs(pid), options);
+}
+
 /**
  * Stops a process group, or on Windows a process and what it started, and
  * resolves once none of it runs any more.
@@ -179,7 +192,7 @@ function killedError(killedBy: NodeJS.Signals, stderr: string): GitStoppedError 
 export async function stopProcessGroup(pid: number): Promise<void> {
   if (process.platform === 'win32') {
     await new Promise<void>((resolve) => {
-      spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+      spawn('taskkill', taskkillArgs(pid), { stdio: 'ignore', windowsHide: true })
         .on('error', () => resolve())
         .on('close', () => resolve());
     });

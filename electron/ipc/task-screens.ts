@@ -376,6 +376,11 @@ async function runCapture(args: CaptureArgs, run: ActiveRun): Promise<TaskScreen
  * the previous one's screenshots, and a failed or cancelled run leaves none.
  */
 export async function captureTaskScreens(args: CaptureArgs): Promise<TaskScreensResult> {
+  // Windows has no /bin/sh, which starts the servers, and no process groups; and the app cannot
+  // find processes by their run tag there. What a run started would go on running.
+  if (process.platform === 'win32') {
+    throw new Error('Screenshots cannot be captured on Windows yet.');
+  }
   // Claude runs the checkout's commands and starts its app on this computer.
   if (sandboxedWorktreeOf(args.worktreePath)) {
     throw new Error(

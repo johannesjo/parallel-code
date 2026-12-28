@@ -641,6 +641,24 @@ it('moves a task whose close failed to Needs you, with a retry', () => {
   expect(retryCloseTask).toHaveBeenCalledWith('pr');
 });
 
+it('lets a task whose close failed leave the app without its worktree', () => {
+  const removeButton = () =>
+    [...host.querySelectorAll<HTMLButtonElement>('[data-board-task-id="pr"] .task-board-act')].find(
+      (button) => button.textContent === 'Remove from app',
+    );
+  setStore('tasks', 'pr', {
+    gitIsolation: 'worktree',
+    externalWorktree: undefined,
+    closingStatus: 'error',
+    closingError: 'The worktree belongs to another repository',
+  });
+  removeButton()?.click();
+  expect(retryCloseTask).toHaveBeenCalledWith('pr', { keepWorktree: true });
+  // Closing an imported task leaves its worktree anyway.
+  setStore('tasks', 'pr', 'externalWorktree', true);
+  expect(removeButton()).toBeUndefined();
+});
+
 it('opens a clicked task beside the board and marks its card', () => {
   host.querySelector<HTMLButtonElement>('.lane-pr .task-board-title')?.click();
   expect(store.activeTaskId).toBe('pr');

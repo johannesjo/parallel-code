@@ -1,5 +1,6 @@
 import { spawnTask } from '../task-resources/controller.js';
 import { trackOwnedProcess, type ProcessOwner } from '../ipc/process-owners.js';
+import { stopWindowsTree } from '../ipc/stop-child.js';
 
 /** Output kept per stream. The CLI cuts its own `!` output near this size, which
  *  is also what goes into the conversation for the model to read. */
@@ -19,7 +20,7 @@ export interface ShellRun {
   output(): string;
   /** The command and its output in the CLI's own transcript format. */
   transcript(exitCode: number | undefined): string;
-  /** Stops the command, or once it has exited, the jobs it left running. */
+  /** Stops the command, or once it has exited, the jobs it left running (not on Windows). */
   kill(): void;
   readonly killed: boolean;
 }
@@ -48,7 +49,9 @@ export function runShellCommand(opts: {
       cwd: opts.cwd,
       env: opts.env,
       stdio: ['ignore', 'pipe', 'pipe'],
-      detached: true,
+      // Windows has no process groups, and gives a detached process a console window.
+      detached: process.platform !== 'win32',
+      windowsHide: true,
       taskGroup: opts.owner?.kind === 'task' ? opts.owner.taskId : undefined,
       forksAtOnce: true,
     }),
@@ -114,6 +117,7 @@ export function runShellCommand(opts: {
       // Closed output means the group is empty, and its id may since belong to another.
       if (closed) return;
       if (!exited) killed = true;
+      if (process.platform === 'win32') return stopWindowsTree(child);
       signal('SIGTERM');
       // A command may ignore SIGTERM; Stop has to end it all the same.
       setTimeout(() => !closed && signal('SIGKILL'), KILL_AFTER_MS).unref();

@@ -943,6 +943,7 @@ html[data-look^='islands-'] .task-board {
   font-weight: 500;
   color: var(--warning);
 }
+.task-board-ask.close-failure,
 .task-board-ask.pr-head-mismatch {
   flex-wrap: wrap;
   row-gap: 2px;
