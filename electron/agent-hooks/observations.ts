@@ -42,16 +42,20 @@ export function onAgentActivityObservation(
   };
 }
 
-export function registerAgentLaunch(agentId: string, taskId: string, launchId: string): void {
+export function registerAgentLaunch(launch: {
+  agentId: string;
+  taskId: string;
+  launchId: string;
+  /** Its hooks report the text of each prompt it is sent. */
+  reportsPrompts?: boolean;
+}): void {
   const observation: AgentActivityObservation = {
     kind: 'launch',
-    agentId,
-    taskId,
-    launchId,
+    ...launch,
     sequence: ++sequence,
     at: Date.now(),
   };
-  live.set(agentId, { observation });
+  live.set(launch.agentId, { observation });
   publish(observation);
 }
 
@@ -86,6 +90,7 @@ export function invalidateAgentActivity(agentId: string, launchId: string): void
     launchId,
     sequence: ++sequence,
     at: Date.now(),
+    reportsPrompts: current.observation.reportsPrompts,
   };
   live.set(agentId, { ...current, observation, status: undefined });
   publish(observation);
@@ -185,6 +190,7 @@ function observeActivity(
     launchId: event.launchId,
     sequence: ++sequence,
     at: status.updatedAt,
+    reportsPrompts: previous?.observation.reportsPrompts,
   };
   live.set(event.agentId, { ...previous, observation, status });
   publish(observation);

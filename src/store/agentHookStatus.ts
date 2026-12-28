@@ -84,6 +84,8 @@ const suppressToolEventsUntil = new Map<string, number>();
 const promptedAt = new Map<string, number>();
 // Retain retirement sequences so an in-flight snapshot cannot revive an exit.
 const observationSequences = new Map<string, number>();
+/** Agents whose running launch has hooks that report each submitted prompt. */
+const promptReporters = new Set<string>();
 let snapshotSequence = -1;
 
 function updateStatuses(mutate: (next: Map<string, AgentHookStatus>) => void): void {
@@ -180,6 +182,8 @@ export function applyAgentActivityObservation(observation: AgentActivityObservat
   )
     return;
   observationSequences.set(observation.agentId, observation.sequence);
+  if (observation.reportsPrompts) promptReporters.add(observation.agentId);
+  else promptReporters.delete(observation.agentId);
   const prev = statuses().get(observation.agentId);
   if (observation.kind !== 'hook' && observation.kind !== 'terminal') {
     clearAgentHookStatus(observation.agentId);
@@ -212,9 +216,15 @@ export function applyAgentActivitySnapshot(snapshot: AgentActivitySnapshot): voi
     if (!present.has(agentId) && (observationSequences.get(agentId) ?? -1) <= snapshot.sequence) {
       clearAgentHookStatus(agentId);
       observationSequences.delete(agentId);
+      promptReporters.delete(agentId);
     }
   }
   snapshotSequence = snapshot.sequence;
+}
+
+/** Whether the main process hears each prompt that this agent was sent, so that no key says it. */
+export function agentReportsPrompts(agentId: string): boolean {
+  return promptReporters.has(agentId);
 }
 
 /**

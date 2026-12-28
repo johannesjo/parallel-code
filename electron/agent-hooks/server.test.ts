@@ -24,6 +24,7 @@ describe('startAgentHookServer', () => {
   let usage: unknown[];
   let codexEvents: AgentHookEventPayload[];
   let work: AgentBackgroundWork[];
+  let prompts: unknown[];
   let userStopped: Mock<(agentId: string, turnStart?: number) => boolean>;
 
   beforeEach(async () => {
@@ -32,15 +33,17 @@ describe('startAgentHookServer', () => {
     usage = [];
     codexEvents = [];
     work = [];
+    prompts = [];
     userStopped = vi.fn(() => true);
-    registerAgentLaunch('agent-1', 'task-1', 'launch-1');
-    registerAgentLaunch('agent-sh', 'task-sh', 'launch-sh');
+    registerAgentLaunch({ agentId: 'agent-1', taskId: 'task-1', launchId: 'launch-1' });
+    registerAgentLaunch({ agentId: 'agent-sh', taskId: 'task-sh', launchId: 'launch-sh' });
     server = await startAgentHookServer({
       dir,
       onEvent: (e) => events.push(e),
       onUsage: (p) => usage.push(p),
       onCodexEvent: (e) => codexEvents.push(e),
       onBackgroundWork: (w) => work.push(w),
+      onPrompt: (p) => prompts.push(p),
       userStopped,
       now: () => 1234,
     });
@@ -157,12 +160,48 @@ describe('startAgentHookServer', () => {
     ).toBe(204);
     retireAgentLaunch('agent-1', 'launch-1');
     expect(await post(body, { ...auth, 'x-parallel-code-launch-id': 'launch-1' })).toBe(204);
-    registerAgentLaunch('agent-1', 'task-1', 'launch-2');
+    registerAgentLaunch({ agentId: 'agent-1', taskId: 'task-1', launchId: 'launch-2' });
     try {
       expect(await post(body, { ...auth, 'x-parallel-code-launch-id': 'launch-1' })).toBe(204);
       expect(events).toHaveLength(0);
       await post(body, { ...auth, 'x-parallel-code-launch-id': 'launch-2' });
       await vi.waitFor(() => expect(events).toHaveLength(1));
+    } finally {
+      retireAgentLaunch('agent-1', 'launch-2');
+    }
+  });
+
+  it.each(['claudeHook', 'codexHook'])(
+    'passes on the text of a prompt that a %s reports, but not in its status event',
+    async (hook) => {
+      const script = hook === 'codexHook' ? server.codexHookScriptPath : server.hookScriptPath;
+      const prompt = '[Sub-task update — 1 task(s) completed]\n\n- "é" ready\n';
+      await runHookScript(script, { hook_event_name: 'UserPromptSubmit', prompt });
+      await runHookScript(script, { hook_event_name: 'Stop', prompt: 'not a submitted prompt' });
+
+      await vi.waitFor(() => expect(events).toHaveLength(2));
+      expect(prompts).toEqual([{ agentId: 'agent-sh', taskId: 'task-sh', prompt }]);
+      expect(JSON.stringify(events)).not.toContain('Sub-task update');
+    },
+  );
+
+  it('passes on no prompt from an earlier launch of the agent', async () => {
+    const report = (launchId: string, prompt: unknown) =>
+      post(JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt }), {
+        'x-parallel-code-hook-token': tokenFrom(dir),
+        'x-parallel-code-agent-id': 'agent-1',
+        'x-parallel-code-task-id': 'task-1',
+        'x-parallel-code-launch-id': launchId,
+      });
+    registerAgentLaunch({ agentId: 'agent-1', taskId: 'task-1', launchId: 'launch-2' });
+    try {
+      await report('launch-1', 'sent before the restart');
+      await report('launch-2', { not: 'text' });
+      await report('launch-2', 'sent after the restart');
+      await vi.waitFor(() => expect(events).toHaveLength(2));
+      expect(prompts).toEqual([
+        { agentId: 'agent-1', taskId: 'task-1', prompt: 'sent after the restart' },
+      ]);
     } finally {
       retireAgentLaunch('agent-1', 'launch-2');
     }
@@ -358,6 +397,7 @@ describe('startAgentHookServer', () => {
       const second = await startAgentHookServer({
         dir: loose,
         onEvent: () => undefined,
+        onPrompt: () => undefined,
         userStopped,
       });
       try {
@@ -377,6 +417,7 @@ describe('startAgentHookServer', () => {
       startAgentHookServer({
         dir: path.join(blocked, 'child'),
         onEvent: () => undefined,
+        onPrompt: () => undefined,
         userStopped,
       }),
     ).rejects.toThrow();

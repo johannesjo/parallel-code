@@ -223,6 +223,7 @@
   "MCP_ControlChanged": "mcp_control_changed",
   "MCP_CoordinatorNotificationStaged": "mcp_coordinator_notification_staged",
   "MCP_CoordinatorNotificationCleared": "mcp_coordinator_notification_cleared",
+  "MCP_CoordinatorPromptReported": "mcp_coordinator_prompt_reported",
   "MCP_CoordinatorOrphanedNotification": "mcp_coordinator_orphaned_notification",
   "MCP_CoordinatorRegistered": "mcp_coordinator_registered",
   "MCP_CoordinatorDeregistered": "mcp_coordinator_deregistered",

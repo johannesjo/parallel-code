@@ -987,7 +987,8 @@ export async function spawnAgent(
   const { sandboxed } = spawnSpec;
   if (sandboxed?.checkout) markSandboxedCheckout(sandboxed.path);
   else if (sandboxed) markSandboxedWorktree(sandboxed.path);
-  registerAgentLaunch(args.agentId, args.taskId, launchId);
+  const { agentId, taskId } = args;
+  registerAgentLaunch({ agentId, taskId, launchId, reportsPrompts: hasHooks });
   let proc: pty.IPty;
   try {
     // A cmd.exe setup script needs its command line passed through verbatim;
@@ -1013,8 +1014,8 @@ export async function spawnAgent(
     launchId,
     command,
     channelId,
-    taskId: args.taskId,
-    agentId: args.agentId,
+    taskId,
+    agentId,
     isShell: args.isShell ?? false,
     runsCommand: !!args.command,
     canvasTools: args.canvasTools,
@@ -1031,10 +1032,7 @@ export async function spawnAgent(
       reply: (data) => proc.write(data),
       scrollback: mirrorScrollback,
       programStatus: reportsProgramStatus
-        ? createProgramStatusReporter(
-            { agentId: args.agentId, taskId: args.taskId, launchId },
-            codexWithHooks,
-          )
+        ? createProgramStatusReporter({ agentId, taskId, launchId }, codexWithHooks)
         : undefined,
     }),
     containerName: spawnSpec.containerName,

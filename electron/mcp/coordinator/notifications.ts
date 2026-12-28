@@ -212,6 +212,7 @@ export class CoordinatorNotifications {
 
   private forgetSettledBatches(coordinator: CoordinatorState): void {
     if (coordinator.pendingNotifications.length > 0) return;
+    this.markSettled(coordinator, [...coordinator.stagedBatches.keys()]);
     coordinator.stagedBatches.clear();
     if (coordinator.restageTimer) clearTimeout(coordinator.restageTimer);
     coordinator.restageTimer = null;
@@ -275,15 +276,39 @@ export class CoordinatorNotifications {
       coordinator.stagedBatches.delete(batchId);
     }
 
-    coordinator.ackedBatchIds.push(batchId);
-    if (coordinator.ackedBatchIds.length > MAX_BATCHES) {
-      coordinator.ackedBatchIds.shift();
-    }
+    this.markSettled(coordinator, [batchId]);
 
     // A newer batch was staged while this one was being sent, and repeats it.
     if (told && batchId !== newestBatchId)
       this.replaceStagedBatch(coordinator, { reason: 'already_told' });
     else this.forgetSettledBatches(coordinator);
+  }
+
+  private markSettled(coordinator: CoordinatorState, batchIds: string[]): void {
+    coordinator.ackedBatchIds = [...coordinator.ackedBatchIds, ...batchIds].slice(-MAX_BATCHES);
+  }
+
+  /**
+   * The coordinator's agent was sent this prompt: name the batches it told in full, for the
+   * renderer, which knows whether one of them waits unsent in this agent's terminal. Batches
+   * settled in another way are named too, as nothing about them is left to tell.
+   */
+  reportPrompt(coordinatorTaskId: string, agentId: string, prompt: string): void {
+    const coordinator = this.host.coordinators.get(coordinatorTaskId);
+    if (!coordinator) return;
+    const sent = new Set(prompt.split('\n').map(visibleText));
+    const told = [...coordinator.stagedBatches].filter(([, batch]) =>
+      batch.every((n) =>
+        formatNotification(n)
+          .split('\n')
+          .every((line) => sent.has(visibleText(line))),
+      ),
+    );
+    this.host.notifyRenderer(IPC.MCP_CoordinatorPromptReported, {
+      coordinatorTaskId,
+      agentId,
+      batchIds: [...coordinator.ackedBatchIds, ...told.map(([batchId]) => batchId)],
+    });
   }
 
   /** A coordinator started waiting for signals: its staged batch goes to the waiter instead. */
@@ -328,24 +353,31 @@ export class CoordinatorNotifications {
   }
 }
 
+/** Spaces, line ends and control characters can change between a paste and the agent's report. */
+function visibleText(line: string): string {
+  return line.replace(/[\s\p{C}]/gu, '');
+}
+
+function formatNotification(n: PendingNotification): string {
+  const status =
+    n.state === 'landed'
+      ? 'self-landed successfully'
+      : n.state === 'exited'
+        ? `terminated (exit ${n.exitCode})`
+        : 'ready for review';
+  const line = `- "${n.taskName}" ${status} — branch: ${n.branchName}`;
+  const warn =
+    n.state !== 'landed' && n.exitCode !== null && n.exitCode !== 0
+      ? '\n  ⚠️  Non-zero exit — may need attention. Consider spawning a follow-up agent.'
+      : '';
+  return line + warn;
+}
+
 function formatNotificationText(pending: PendingNotification[], automatic = true): string {
   const header = automatic
     ? `[Sub-task update — ${pending.length} task(s) completed]`
     : `[Child task updates — ${pending.length}]`;
-  const lines = pending.map((n) => {
-    const status =
-      n.state === 'landed'
-        ? 'self-landed successfully'
-        : n.state === 'exited'
-          ? `terminated (exit ${n.exitCode})`
-          : 'ready for review';
-    const line = `- "${n.taskName}" ${status} — branch: ${n.branchName}`;
-    const warn =
-      n.state !== 'landed' && n.exitCode !== null && n.exitCode !== 0
-        ? '\n  ⚠️  Non-zero exit — may need attention. Consider spawning a follow-up agent.'
-        : '';
-    return line + warn;
-  });
+  const lines = pending.map(formatNotification);
   const allLanded = pending.every((n) => n.state === 'landed');
   const footer = allLanded
     ? 'Sub-tasks have merged their branches and cleaned up. If there are items remaining on the backlog, spawn the next batch.'

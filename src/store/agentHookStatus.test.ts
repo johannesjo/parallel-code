@@ -68,6 +68,7 @@ vi.mock('solid-js', () => {
 const {
   AGENT_HOOK_STALE_MS,
   agentPromptedAt,
+  agentReportsPrompts,
   applyAgentHookEvent,
   applyAgentActivityObservation,
   applyAgentActivitySnapshot,
@@ -497,6 +498,26 @@ describe('agentHookStatus', () => {
     clearAgentHookStatus('prompted');
     expect(agentPromptedAt('prompted')).toBe(at);
     expect(agentPromptedAt('other')).toBe(0);
+  });
+
+  it('knows an agent that reports its prompts for as long as that launch runs', () => {
+    const reports = (update: Partial<AgentActivityObservation>) => {
+      const observed = { ...observation(), reportsPrompts: true, ...update };
+      applyAgentActivityObservation(observed as AgentActivityObservation);
+      return agentReportsPrompts('a1');
+    };
+    expect(agentReportsPrompts('a1')).toBe(false);
+    expect(reports({ kind: 'launch' })).toBe(true);
+    expect(reports({ kind: 'hook' })).toBe(true);
+    expect(reports({ kind: 'invalidated' })).toBe(true);
+    // An event that arrives late says nothing about the launch that runs now.
+    expect(reports({ sequence: 1, reportsPrompts: undefined })).toBe(true);
+    expect(reports({ kind: 'launch', launchId: 'launch-2', reportsPrompts: undefined })).toBe(
+      false,
+    );
+    expect(reports({ kind: 'launch', launchId: 'launch-3' })).toBe(true);
+    applyAgentActivitySnapshot({ sequence: ++sequence, observations: [] });
+    expect(agentReportsPrompts('a1')).toBe(false);
   });
 
   it('clears the decision Project chat flagged once its next turn starts, not before', async () => {

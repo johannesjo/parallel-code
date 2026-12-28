@@ -52,6 +52,7 @@ import {
   mockVerifyCancel,
   mockVerifyCancelPrefix,
   mockOnAgentHookEvent,
+  mockOnAgentPrompt,
   mockNotify,
   getExitHandler,
   getHookEventHandler,
@@ -7327,10 +7328,27 @@ describe('Coordinator hook-driven task state', () => {
     expect(mockOnAgentHookEvent).toHaveBeenCalledTimes(1);
   });
 
+  it('tells the renderer when the coordinator agent reports a prompt with a staged update', async () => {
+    const child = await coordinator.createTask({ name: 'a', coordinatorTaskId: 'coord-1' });
+    getExitHandler()(child.agentId, { exitCode: 0 });
+    const staged = mockNotifyRenderer.mock.calls.find(
+      ([channel]) => channel === 'mcp_coordinator_notification_staged',
+    )?.[1] as { batchId: string; text: string };
+
+    const [reportPrompt] = mockOnAgentPrompt.mock.calls[0];
+    reportPrompt({ taskId: 'coord-1', agentId: 'coord-agent', prompt: staged.text });
+
+    expect(mockNotifyRenderer).toHaveBeenLastCalledWith('mcp_coordinator_prompt_reported', {
+      coordinatorTaskId: 'coord-1',
+      agentId: 'coord-agent',
+      batchIds: [staged.batchId],
+    });
+  });
+
   it('exposes the shared primary-agent observation without completing the assignment', async () => {
     const task = await coordinator.createTask({ name: 'a', coordinatorTaskId: 'coord-1' });
     const launchId = 'evidence-launch';
-    registerAgentLaunch(task.agentId, task.id, launchId);
+    registerAgentLaunch({ agentId: task.agentId, taskId: task.id, launchId });
     try {
       observeAgentHook(
         hookEvent(task.agentId, {

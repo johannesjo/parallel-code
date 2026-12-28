@@ -1101,6 +1101,28 @@ describe('PTY hook launch ownership', () => {
     return { args: args ?? [], env: (options as unknown as { env: Record<string, string> }).env };
   }
 
+  it.each([
+    { launch: 'Claude Code', command: 'claude', reported: true },
+    { launch: 'Codex', command: 'codex', reported: true },
+    { launch: 'an agent without hooks', command: 'opencode', reported: false },
+    { launch: 'Claude Code with other settings', command: 'claude', args: ['--settings', '{}'] },
+    { launch: 'Codex with its hooks refused', command: 'codex', hooks: [] },
+  ])('says whether the hooks of $launch report prompts', async (launch) => {
+    const { command, args = [], hooks = ['-c', 'hooks.Stop=[]'], reported = false } = launch;
+    const agentId = 'agent-reports-prompts';
+    hookCodex(() => Promise.resolve(hooks));
+
+    await spawnAgent(
+      createMockNotify(),
+      buildSpawnArgs({ agentId, command, args, dockerMode: false }),
+    );
+
+    const [observation] = getAgentActivitySnapshot().observations.filter(
+      (item) => item.agentId === agentId,
+    );
+    expect(observation.reportsPrompts).toBe(reported);
+  });
+
   it('launches Codex with the hook flags first and the hook identity in its env', async () => {
     hookCodex(() => Promise.resolve(['-c', 'hooks.Stop=[]']));
     await spawnAgent(createMockNotify(), codexSpawnArgs('agent-codex-hooks', ['resume', 'abc']));
@@ -1169,6 +1191,7 @@ describe('PTY hook launch ownership', () => {
     const server = await startAgentHookServer({
       dir,
       onEvent: observeAgentHook,
+      onPrompt: () => undefined,
       userStopped: () => true,
     });
     try {

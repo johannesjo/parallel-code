@@ -6,8 +6,9 @@ vi.mock('../../log.js', () => ({ warn: vi.fn() }));
 
 const STAGED = 'mcp_coordinator_notification_staged';
 const CLEARED = 'mcp_coordinator_notification_cleared';
+const PROMPT_REPORTED = 'mcp_coordinator_prompt_reported';
 
-describe('acknowledging a batch that a newer one replaced', () => {
+describe('coordinator notifications', () => {
   let tasks: Map<string, CoordinatedTask>;
   let coordinator: CoordinatorState;
   let waits: number;
@@ -129,5 +130,89 @@ describe('acknowledging a batch that a newer one replaced', () => {
     expect(coordinator.stagedBatches.size).toBeLessThanOrEqual(64);
     notifications.ackNotification('parent', lastBatchId());
     expect(coordinator.stagedBatches.size).toBe(0);
+  });
+
+  describe('when the agent reports a submitted prompt', () => {
+    /** The batches that the renderer hears the agent was told with this prompt. */
+    const toldBy = (prompt: string) => {
+      events = [];
+      notifications.reportPrompt('parent', 'agent', prompt);
+      return events.flatMap((event) => {
+        // The outcome only: the prompt's text stays in the main process.
+        const { batchIds, ...rest } = event as { channel: string; batchIds?: string[] };
+        expect(rest).toEqual({
+          channel: PROMPT_REPORTED,
+          coordinatorTaskId: 'parent',
+          agentId: 'agent',
+        });
+        return batchIds;
+      });
+    };
+    const stage = (...names: string[]) => {
+      for (const name of names) finish(name);
+      return { id: lastBatchId(), text: last()?.text ?? '' };
+    };
+
+    it.each<[string, (text: string) => string]>([
+      ['as it was typed', (text) => text],
+      [
+        'inside the tags Claude Code adds',
+        (text) => `<pasted_content id="1">\n${text}\n</pasted_content>`,
+      ],
+      ['with words the user added', (text) => `Look: ${text} Then wait.`],
+      ['without its last characters', (text) => text.slice(0, -5)],
+      ['with other line ends and spaces', (text) => `${text.replace(/\n/g, ' \r\n  ')}\u200b`],
+    ])('names the batch when the prompt holds it %s', (_how, sent) => {
+      const older = stage('a');
+      const { id, text } = stage('b');
+
+      expect(toldBy(sent(text))).toEqual([older.id, id]);
+    });
+
+    it.each<[string, (text: string) => string]>([
+      ['is something else', () => 'Go on'],
+      ['only mentions a task', () => 'Is "a" ready for review?'],
+      ['lacks one of its updates', (text) => text.replace(/- "b".*\n/, '')],
+      ['holds an update the user changed', (text) => text.replace('"b" ready', '"b" not ready')],
+      ['names a branch that starts the same', (text) => text.replace('task/b', 'task/b-2')],
+      ['ends within an update', (text) => text.slice(0, text.indexOf('task/b') + 3)],
+    ])('does not name the batch when the prompt %s', (_what, sent) => {
+      const { id, text } = stage('a', 'b');
+
+      expect(toldBy(sent(text))).not.toContain(id);
+    });
+
+    it('names an older batch, but not the newer one that says more', () => {
+      const older = stage('a');
+      const newer = stage('b');
+
+      expect(toldBy(older.text)).toEqual([older.id]);
+      expect(toldBy(newer.text)).toEqual([older.id, newer.id]);
+    });
+
+    it('does not take "ready for review" for the exit that followed', () => {
+      const older = stage('a');
+      finish('a', 'exited');
+
+      expect(toldBy(older.text)).toEqual([older.id]);
+    });
+
+    it('also names a batch that was settled in another way, so its copy can go', () => {
+      const a = finish('a');
+      const { id, text } = { id: lastBatchId(), text: last()?.text ?? '' };
+      notifications.suppressPendingNotificationForTask(a);
+
+      expect(toldBy(text)).toEqual([id]);
+    });
+
+    it('acknowledges nothing itself, and ignores a task that coordinates nothing', () => {
+      const { text } = stage('a');
+      toldBy(text);
+      expect(coordinator.pendingNotifications.map((n) => n.taskId)).toEqual(['a']);
+
+      events = [];
+      notifications.reportPrompt('other', 'agent', text);
+      expect(events).toEqual([]);
+    });
   });
 });

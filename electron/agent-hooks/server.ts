@@ -26,7 +26,8 @@ import { createBackgroundWorkClock, type AgentBackgroundWork } from '../shared/b
 import { isCurrentAgentLaunch, reconcileCodexHook } from './observations.js';
 import { buildProjectChatGuardScript } from './project-chat-guard.js';
 import { recordSessionHook } from './session-recorder.js';
-import type { AgentHookEventPayload } from './status.js';
+import type { AgentPromptReport } from './events.js';
+import { submittedPrompt, type AgentHookEventPayload } from './status.js';
 import { readUserStatusLine } from './user-status-line.js';
 import { warn as logWarn, errMessage } from '../log.js';
 
@@ -42,6 +43,8 @@ export interface AgentHookServerOptions {
   onEvent: (event: AgentHookEventPayload) => void;
   /** Also given each event that came from Codex, after `onEvent`. */
   onCodexEvent?: (event: AgentHookEventPayload) => void;
+  /** The text of a prompt that the agent was sent; no event carries it. */
+  onPrompt: (report: AgentPromptReport) => void;
   /** An agent's running sub-agents and background commands changed. */
   onBackgroundWork?: (work: AgentBackgroundWork) => void;
   /** A Claude Code status line payload, which carries the rate-limit windows. */
@@ -209,6 +212,8 @@ export function startAgentHookServer(options: AgentHookServerOptions): Promise<A
     const fromCodex = req.url === '/hook/codex';
     const source = fromCodex ? 'codex' : 'claude';
     recordSessionHook(launchId, source, payload);
+    const prompt = submittedPrompt(payload);
+    if (prompt !== undefined) options.onPrompt({ agentId, taskId, prompt });
     const mapped = mapPayload(source, launchId, payload);
     // Before the status check: a sub-agent's stop often changes no status, only the work.
     const work = clockWork(agentId, launchId, mapPayload.running(launchId));

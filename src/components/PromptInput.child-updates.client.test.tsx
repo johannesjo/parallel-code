@@ -3,7 +3,7 @@
 import type { Terminal } from '@xterm/xterm';
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { CoordinatorNotifications } from '../../electron/mcp/coordinator/notifications';
 import type { CoordinatedTask, CoordinatorState } from '../../electron/mcp/types';
@@ -52,6 +52,8 @@ let prompt: string;
 let submitted: string[];
 /** What was typed while a dialog covered the prompt. */
 let dialog: { open: boolean; answers: string };
+/** Whether the agent's hooks report the text of each prompt that it was sent. */
+let reportsPrompts: boolean;
 let beforeAck: () => void;
 let coordinator: CoordinatorState;
 let children: Map<string, CoordinatedTask>;
@@ -98,19 +100,34 @@ function whileTyping(marker: string, action: () => void): void {
   };
 }
 
+/** How long a hook takes to report the prompt that an Enter submitted. */
+const REPORT_MS = 50;
+function submitPrompt(): void {
+  const text = prompt;
+  submitted.push(text);
+  prompt = '';
+  if (reportsPrompts)
+    setTimeout(() => notifications.reportPrompt(taskId, agentId, text), REPORT_MS);
+}
+
+/** Keys that leave the text in the agent's prompt alone: Esc, Up and Tab. */
+const TEXT_KEPT = new Set(['\x1b', '\x1b[A', '\t']);
+
 /** The agent's side of its prompt: Ctrl+C clears it, Ctrl+U one line of it; "\" and Enter add a line. */
 function receiveInput(data: string): void {
   if (dialog.open) {
     dialog.answers += data;
     return;
   }
+  if (TEXT_KEPT.has(data)) return;
   for (const char of data) {
     if (char === '\r' && prompt.endsWith('\\')) {
       prompt = `${prompt.slice(0, -1)}\n`;
       continue;
     }
-    if (char === '\r') submitted.push(prompt);
-    if (char === '\r' || char === '\x03') prompt = '';
+    if (char === '\r') submitPrompt();
+    else if (char === '\x03') prompt = '';
+    else if (char === '\x7f') prompt = prompt.slice(0, -1);
     else if (char === '\x15') prompt = prompt.replace(/\n?[^\n]*$/, '');
     else prompt += char;
   }
@@ -132,6 +149,21 @@ function setDialogOpen(open: boolean): void {
     toolName: 'AskUserQuestion',
     since: at,
     at,
+    reportsPrompts,
+  });
+}
+
+/** The agent starts, with or without hooks that report its prompts. */
+function launchAgent(withReports: boolean): void {
+  reportsPrompts = withReports;
+  applyAgentActivityObservation({
+    taskId,
+    agentId,
+    launchId: 'launch',
+    kind: 'launch',
+    sequence: ++sequence,
+    at: Date.now(),
+    reportsPrompts,
   });
 }
 
@@ -208,6 +240,7 @@ beforeEach(() => {
   prompt = '';
   submitted = [];
   dialog = { open: false, answers: '' };
+  launchAgent(false);
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   onWrite = () => {};
   beforeAck = () => {};
@@ -731,4 +764,192 @@ it('keeps an update that arrives while the user sends the staged one by hand', a
 
   expect(received()).toEqual([[ready('a')], [ready('b')]]);
   expectNothingLeft();
+});
+
+describe('for an agent that reports the prompts it was sent', () => {
+  const pendingTasks = () => coordinator.pendingNotifications.map((n) => n.taskId);
+  /** Like `told`, without a message whose update the user rewrote. */
+  const toldInFull = () => told().filter((lines) => lines.length > 0);
+
+  beforeEach(() => launchAgent(true));
+
+  /** The held paste was not told: both updates are still there, and none is sent by itself. */
+  async function expectStillHeld(): Promise<void> {
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(toldInFull()).toEqual([]);
+    expect(composer().value).toContain(ready('a'));
+    expect(pendingTasks()).toEqual(['a', 'b']);
+  }
+
+  /** The held update is told from the composer, and the newer one follows by itself. */
+  async function expectBothToldFromComposer(): Promise<void> {
+    sendFromComposer();
+    await vi.advanceTimersByTimeAsync(2 * UNTIL_SENT_MS);
+    expect(toldInFull()).toEqual([[ready('a')], [ready('b')]]);
+    expect(composer().value).toBe('');
+    expectNothingLeft();
+  }
+
+  it.each<[string, string[]]>([
+    ['nothing else', []],
+    ['Backspace', ['\x7f']],
+    ['Esc', ['\x1b']],
+    ['Up', ['\x1b[A']],
+    ['Tab', ['\t']],
+    ['a file mention', ['@src/a.ts ']],
+    ['an added line', ['\\', '\r', 'Look at this first.']],
+  ])('tells each update once when Enter follows %s', async (_what, keys) => {
+    const press = openTerminal();
+    await leaveUpdateUnsent(() => finishChild('b'));
+
+    await press(...keys, '\r');
+
+    expect(told()).toEqual([[ready('a')]]);
+    expect(composer().value).toBe('');
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(told()).toEqual([[ready('a')], [ready('b')]]);
+    expectNothingLeft();
+  });
+
+  it.each<[string, () => Promise<void>]>([
+    ['Enter on the phone', () => pressOnPhone('\r')],
+    [
+      'another prompt from the app',
+      async () => {
+        const sent = sendPrompt(taskId, agentId, 'Address the review comments');
+        await vi.advanceTimersByTimeAsync(1_000);
+        await sent;
+      },
+    ],
+  ])('tells each update once when %s submits it after Backspace', async (_how, submit) => {
+    const press = openTerminal();
+    await leaveUpdateUnsent(() => finishChild('b'));
+    await press('\x7f');
+
+    await submit();
+
+    expect(told()).toEqual([[ready('a')]]);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(told()).toEqual([[ready('a')], [ready('b')]]);
+    expectNothingLeft();
+  });
+
+  it('does not count an Enter that a dialog took without being reported', async () => {
+    const press = openTerminal();
+    await leaveUpdateUnsent();
+    dialog.open = true;
+    await press('\r');
+    dialog.open = false;
+    expect(dialog.answers).toBe('\r');
+
+    await press('\x03');
+    finishChild('b');
+
+    await expectStillHeld();
+    await expectBothToldFromComposer();
+  });
+
+  it.each<[string, (press: ReturnType<typeof openTerminal>) => Promise<void>]>([
+    ['clears the paste', (press) => press('\x03')],
+    ['clears the paste and sends something else', (press) => press('\x03', 'Wait', '\r')],
+    [
+      'sends an earlier message in its place',
+      (press) => {
+        prompt = 'An earlier message';
+        return press('\r');
+      },
+    ],
+    [
+      'changes what the paste says about the subtask',
+      (press) => {
+        prompt = prompt.replace(ready('a'), 'Is "a" ready?');
+        return press('\r');
+      },
+    ],
+  ])('loses no update when the user %s', async (_what, act) => {
+    const press = openTerminal();
+    await leaveUpdateUnsent(() => finishChild('b'));
+
+    await act(press);
+
+    await expectStillHeld();
+    await expectBothToldFromComposer();
+  });
+
+  it('keeps the update to send again when no report of the prompt arrives', async () => {
+    const press = openTerminal();
+    await leaveUpdateUnsent(() => finishChild('b'));
+    reportsPrompts = false;
+
+    await press('\r');
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(told()).toEqual([[ready('a')]]);
+    expect(composer().value).toContain(ready('a'));
+    expect(pendingTasks()).toEqual(['a', 'b']);
+    sendFromComposer();
+    await vi.advanceTimersByTimeAsync(2 * UNTIL_SENT_MS);
+    expect(told().at(-1)).toEqual([ready('b')]);
+    expectNothingLeft();
+  });
+
+  it('ignores a report from another agent of the task', async () => {
+    await leaveUpdateUnsent(() => finishChild('b'));
+
+    notifications.reportPrompt(taskId, 'second', prompt);
+
+    await expectStillHeld();
+  });
+
+  it('does not take a late report of an earlier update for a newer one', async () => {
+    const press = openTerminal();
+    await leaveUpdateUnsent(() => finishChild('b'));
+    const earlier = prompt;
+    await press('\x03');
+    let refused = false;
+    whileTyping('"b"', () => {
+      onWrite = (data) => {
+        if (refused || data !== '\r') return;
+        refused = true;
+        throw new Error(
+          'The agent needs your input. Check its terminal before sending another prompt.',
+        );
+      };
+    });
+    sendFromComposer();
+    await vi.advanceTimersByTimeAsync(2 * UNTIL_SENT_MS);
+    expect(prompt).toContain(ready('b'));
+
+    notifications.reportPrompt(taskId, agentId, earlier);
+
+    expect(composer().value).toContain(ready('b'));
+    expect(pendingTasks()).toEqual(['b']);
+    await press('\r');
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(told()).toEqual([[ready('a')], [ready('b')]]);
+    expectNothingLeft();
+  });
+
+  it('keeps a draft the user changed when the held paste is reported', async () => {
+    const press = openTerminal();
+    await leaveUpdateUnsent();
+    draftInComposer('My next message');
+
+    await press('\x7f', '\r');
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+
+    expect(told()).toEqual([[ready('a')]]);
+    expect(composer().value).toBe('My next message');
+    expectNothingLeft();
+  });
+
+  it('sends updates by itself, each once, when no paste is held', async () => {
+    whileTyping('"a"', () => finishChild('b'));
+    finishChild('a');
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+
+    expect(told()).toEqual([[ready('a')], [ready('b')]]);
+    expectNothingLeft();
+  });
 });

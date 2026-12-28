@@ -4,7 +4,7 @@
 
 import type { CoordinatorInternals } from './internals.js';
 import { getAgentMeta, onPtyEvent, subscribeToAgent, unsubscribeFromAgent } from '../../ipc/pty.js';
-import { onAgentHookEvent } from '../../agent-hooks/events.js';
+import { onAgentHookEvent, onAgentPrompt } from '../../agent-hooks/events.js';
 import { isClaudeCommand } from '../../agent-hooks/launch-args.js';
 import { onAgentActivityObservation } from '../../agent-hooks/observations.js';
 import type { AgentHookEventPayload } from '../../agent-hooks/status.js';
@@ -223,6 +223,9 @@ export function listenToAgentEvents(c: CoordinatorInternals): void {
   // Hook events (Claude Code lifecycle hooks) are the authoritative state
   // channel for agents that emit them; see handleAgentHookEvent.
   onAgentHookEvent((evt) => handleAgentHookEvent(c, evt));
+  onAgentPrompt(({ taskId, agentId, prompt }) =>
+    c.notifications.reportPrompt(taskId, agentId, prompt),
+  );
 
   // An answered permission starts a new period of foreground work even when
   // neither the tool result nor Stop arrives. Only a later prompt may end it.

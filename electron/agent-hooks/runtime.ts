@@ -5,7 +5,7 @@ import { getUserDataDir } from '../user-data-dir.js';
 import { getAgentPromptSnapshot, setAgentHookRuntime, userMayHaveStopped } from '../ipc/pty.js';
 import { error as logError, info as logInfo } from '../log.js';
 import { onClaudeUsageChanged, recordClaudeStatusLine } from '../ipc/claude-usage.js';
-import { emitAgentHookEvent } from './events.js';
+import { emitAgentHookEvent, emitAgentPrompt } from './events.js';
 import { createCodexHookArgs } from './codex-trust.js';
 import { createCodexTurnWatch, type CodexTurnWatch } from './codex-turn-watch.js';
 import { startAgentHookServer, type AgentHookServer } from './server.js';
@@ -77,6 +77,7 @@ export async function startAgentHookRuntime(getWindow: () => BrowserWindow | nul
       dir,
       onEvent: forward,
       onCodexEvent: turns.note,
+      onPrompt: emitAgentPrompt,
       onUsage,
       onBackgroundWork,
       userStopped: userMayHaveStopped,

@@ -163,7 +163,7 @@ function replay(session: RecordedSession, agentId: string): string[] {
   };
   // The renderer's side of a spawn, as the app runs it when the agent starts.
   markAgentSpawned(agentId);
-  registerAgentLaunch(agentId, TASK_ID, LAUNCH_ID);
+  registerAgentLaunch({ agentId, taskId: TASK_ID, launchId: LAUNCH_ID });
   try {
     return session.steps.flatMap((step, index) => {
       const state = play(run, session, step);

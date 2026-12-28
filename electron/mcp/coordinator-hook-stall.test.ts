@@ -219,7 +219,7 @@ describe('Claude waits that survive a sibling tool result', () => {
   let map: HookPayloadMapper;
 
   beforeEach(() => {
-    registerAgentLaunch(task.agentId, task.id, launchId);
+    registerAgentLaunch({ agentId: task.agentId, taskId: task.id, launchId });
     map = createHookPayloadMapper();
   });
 

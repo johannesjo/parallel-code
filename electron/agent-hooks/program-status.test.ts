@@ -206,7 +206,7 @@ describe('createProgramStatusReporter', () => {
   afterEach(() => retireAgentLaunch(agentId, 'launch-2'));
 
   it('reports through the hook pipeline and drops reports from an exited launch', () => {
-    registerAgentLaunch(agentId, taskId, 'launch-1');
+    registerAgentLaunch({ agentId, taskId, launchId: 'launch-1' });
     const first = createProgramStatusReporter({ agentId, taskId, launchId: 'launch-1' });
     first(report('blocked', { kind: 'permission' }));
     expect(getAgentActivityEvidence(agentId)).toMatchObject({
@@ -218,7 +218,7 @@ describe('createProgramStatusReporter', () => {
     retireAgentLaunch(agentId, 'launch-1');
     expect(getAgentActivityEvidence(agentId)).toBeUndefined();
 
-    registerAgentLaunch(agentId, taskId, 'launch-2');
+    registerAgentLaunch({ agentId, taskId, launchId: 'launch-2' });
     first(report('working'));
     expect(getAgentActivityEvidence(agentId)).toMatchObject({ activity: 'unknown' });
   });

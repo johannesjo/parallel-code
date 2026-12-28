@@ -20,7 +20,7 @@ export const FILE_LIMITS = {
   'electron/ipc/git-worktree.ts': 1018,
   'electron/ipc/git.ts': 1514,
   'electron/ipc/pr-checks.ts': 943,
-  'electron/ipc/pty.ts': 2082,
+  'electron/ipc/pty.ts': 2080,
   'electron/mcp/coordinator/prompts.ts': 937,
   'electron/mcp/delegation.ts': 2293,
   'electron/mcp/mcp-tool-list.ts': 1263,
@@ -47,6 +47,6 @@ export const FILE_LIMITS = {
   'src/store/remoteTaskHandler.ts': 1058,
   'src/store/superProductivity.ts': 1228,
   'src/store/taskStatus.ts': 1817,
-  'src/store/tasks.ts': 2300,
+  'src/store/tasks.ts': 2292,
   'src/store/types.ts': 1219,
 };

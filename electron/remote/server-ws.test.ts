@@ -847,7 +847,7 @@ describe('acknowledged phone messages', () => {
   });
 
   it('tells the desktop nothing of an Enter that answered a dialog', async () => {
-    registerAgentLaunch('agent-1', 'task-1', 'launch-1');
+    registerAgentLaunch({ agentId: 'agent-1', taskId: 'task-1', launchId: 'launch-1' });
     observeAgentHook({
       agentId: 'agent-1',
       taskId: 'task-1',

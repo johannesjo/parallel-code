@@ -81,6 +81,16 @@ function asString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+/**
+ * The prompt that a `UserPromptSubmit` payload says the agent was sent, pasted text included.
+ * shortcut: also reported when another hook of the user blocks the prompt, as no payload says so —
+ * wait for the turn's first event if that ever matters.
+ */
+export function submittedPrompt(payload: unknown): string | undefined {
+  const body = asRecord(payload);
+  return body?.hook_event_name === 'UserPromptSubmit' ? asString(body.prompt) : undefined;
+}
+
 function clip(text: string | undefined, max: number): string | undefined {
   if (!text) return undefined;
   const single = text.replace(/\s+/g, ' ').trim();
@@ -491,12 +501,15 @@ export type AgentActivityObservation =
       launchId: string;
       sequence: number;
       at: number;
+      reportsPrompts?: boolean;
     }
   | (AgentHookEventPayload & {
       kind: 'hook' | 'terminal';
       launchId: string;
       sequence: number;
       since: number;
+      /** This launch has hooks that report the text of each prompt it is sent. */
+      reportsPrompts?: boolean;
     });
 
 export interface AgentActivitySnapshot {

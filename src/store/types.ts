@@ -532,8 +532,8 @@ export interface Task {
   promptInputRevealed?: boolean;
   terminalInputPending?: boolean;
   terminalInputPendingFromQuestion?: boolean;
-  /** A pasted prompt awaiting review in its original terminal launch. `sendsChildUpdate`: its
-   *  Enter tells the agent `pastedChildUpdate`; dropped once keys may have changed that. */
+  /** A pasted prompt awaiting review in its original terminal launch. `sendsChildUpdate`: Enter tells
+   *  `pastedChildUpdate`, as far as keys show; never set for an agent that reports its prompts. */
   interruptedPromptPaste?: { agentId: string; generation: number; sendsChildUpdate: boolean };
   /** The child update last pasted without its Enter. Outlives the paste: once the
    *  terminal is cleared, the composer can still send its copy. */

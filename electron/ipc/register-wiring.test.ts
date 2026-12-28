@@ -100,6 +100,7 @@ const NOT_HANDLED_HERE: readonly string[] = [
   IPC.MCP_CoordinatorNotificationCleared,
   IPC.MCP_CoordinatorNotificationStaged,
   IPC.MCP_CoordinatorOrphanedNotification,
+  IPC.MCP_CoordinatorPromptReported,
   IPC.MCP_OpenCanvasRequest,
   IPC.MCP_PublishConfidenceRequest,
   IPC.MCP_ListCardsRequest,

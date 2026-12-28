@@ -8,6 +8,8 @@ import { invoke } from '../lib/ipc';
 import { warn as logWarn } from '../lib/log';
 import type { SentChildUpdate, StagedNotification } from './child-update-types';
 import { setStore, store } from './core';
+import { concealTaskPromptInput } from './prompt-input-visibility';
+import { setTaskPromptDraft, setTaskPromptDraftActive } from './task-input';
 
 export function clearStagedNotification(taskId: string): void {
   setStore('tasks', taskId, 'stagedNotification', undefined);
@@ -71,7 +73,33 @@ export function settleChildUpdate(
   );
 }
 
-/** Listens for the updates that the main process stages, or takes back. */
+/** The held paste went to the agent: settle its child update and drop the unchanged copy. */
+export function settlePastedChildUpdate(taskId: string): void {
+  const task = store.tasks[taskId];
+  const update = task?.pastedChildUpdate;
+  if (!update) return;
+  if (task.promptDraft?.trim() === update.text.trim()) {
+    setTaskPromptDraft(taskId, '');
+    setTaskPromptDraftActive(taskId, false);
+    concealTaskPromptInput(taskId);
+  }
+  settleChildUpdate(taskId, update);
+}
+
+/** The agent's hooks reported a prompt that told it these batches. */
+function noteReportedPrompt(evt: {
+  coordinatorTaskId: string;
+  agentId: string;
+  batchIds: string[];
+}): void {
+  const task = store.tasks[evt.coordinatorTaskId];
+  const batchId = task?.pastedChildUpdate?.batchId;
+  // Only the first agent is sent updates; another one may have been told the same by the user.
+  if (batchId && evt.agentId === task.agentIds[0] && evt.batchIds.includes(batchId))
+    settlePastedChildUpdate(evt.coordinatorTaskId);
+}
+
+/** Listens for the updates that the main process stages, takes back, or hears were told. */
 export function startChildUpdateStaging(): () => void {
   const stopStaged = window.electron.ipcRenderer.on(
     IPC.MCP_CoordinatorNotificationStaged,
@@ -144,8 +172,13 @@ export function startChildUpdateStaging(): () => void {
       clearStagedNotification(evt.coordinatorTaskId);
     },
   );
+  const stopReported = window.electron.ipcRenderer.on(
+    IPC.MCP_CoordinatorPromptReported,
+    (data: unknown) => noteReportedPrompt(data as Parameters<typeof noteReportedPrompt>[0]),
+  );
   return () => {
     stopStaged();
     stopCleared();
+    stopReported();
   };
 }

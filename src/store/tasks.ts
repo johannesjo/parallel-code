@@ -76,7 +76,7 @@ import {
   isAgentIdle,
   rescheduleTaskStatusPolling,
 } from './taskStatus';
-import { getAgentHookStatus } from './agentHookStatus';
+import { agentReportsPrompts, getAgentHookStatus } from './agentHookStatus';
 import { forgetCheckCardRuns } from './card-checks';
 import { recordMergedLines, recordTaskMerged } from './completion';
 import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
@@ -85,7 +85,6 @@ import { cleanTaskName } from '../lib/clean-task-name';
 import { prefersMotion } from '../lib/reducedMotion';
 import { releaseBoardSidePanel } from './project-pages';
 import { clearProjectChatDecision } from './project-chat-decision';
-import { concealTaskPromptInput } from './prompt-input-visibility';
 import type {
   AgentDef,
   CreatePrTaskResult,
@@ -98,11 +97,10 @@ import type {
 import { parseGitHubUrl, taskNameFromGitHubUrl } from '../lib/github-url';
 import { linkTaskToIssueReference } from './github-issue-link';
 import type { Agent, Task, GitIsolationMode, AppStore, Project, RunCommand } from './types';
-import { settleChildUpdate, startChildUpdateStaging } from './child-updates';
+import { settlePastedChildUpdate, startChildUpdateStaging } from './child-updates';
 import {
   cancelTaskAutomationRelease,
   setTaskPromptDraft,
-  setTaskPromptDraftActive,
   setTaskTerminalInputPending,
 } from './task-input';
 import type { SentChildUpdate } from './child-update-types';
@@ -1336,7 +1334,8 @@ export function holdInterruptedPromptPaste(
   )
     return false;
   const { childUpdate } = recovery;
-  const sendsChildUpdate = !!childUpdate;
+  // An agent that reports its prompts says itself when it was told, which keys can only suggest.
+  const sendsChildUpdate = !!childUpdate && !agentReportsPrompts(agentId);
   setStore('tasks', taskId, 'interruptedPromptPaste', { agentId, generation, sendsChildUpdate });
   if (childUpdate) setStore('tasks', taskId, 'pastedChildUpdate', childUpdate);
   clearTerminalInputPendingFromQuestion(taskId);
@@ -1374,17 +1373,10 @@ function noteRemoteTerminalInput({ agentId, data }: { agentId: string; data: str
   setTaskTerminalInputPending(taskId, pending);
 }
 
-/** The held paste went to the agent: settle its child update and drop the unchanged copy. */
+/** Enter went to a held paste. Without a report from the agent, that is what settles its update. */
 function settleSubmittedPaste(taskId: string): void {
-  const task = store.tasks[taskId];
-  const update = task?.pastedChildUpdate;
-  if (!update || !task.interruptedPromptPaste?.sendsChildUpdate) return;
-  if (task.promptDraft?.trim() === update.text.trim()) {
-    setTaskPromptDraft(taskId, '');
-    setTaskPromptDraftActive(taskId, false);
-    concealTaskPromptInput(taskId);
-  }
-  settleChildUpdate(taskId, update);
+  if (store.tasks[taskId]?.interruptedPromptPaste?.sendsChildUpdate)
+    settlePastedChildUpdate(taskId);
 }
 
 // Re-arm the queued initial prompt after a failed auto-send echo-verification.

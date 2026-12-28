@@ -4,7 +4,7 @@ import type { AgentHookEventPayload } from './status.js';
 const { mockLogError } = vi.hoisted(() => ({ mockLogError: vi.fn() }));
 vi.mock('../log.js', () => ({ error: mockLogError }));
 
-import { emitAgentHookEvent, onAgentHookEvent } from './events.js';
+import { emitAgentHookEvent, emitAgentPrompt, onAgentHookEvent, onAgentPrompt } from './events.js';
 
 function payload(overrides: Partial<AgentHookEventPayload> = {}): AgentHookEventPayload {
   return { agentId: 'a1', taskId: 't1', state: 'done', event: 'Stop', at: 1, ...overrides };
@@ -30,6 +30,21 @@ describe('agent hook event bridge', () => {
 
     expect(first).toHaveBeenCalledTimes(1);
     expect(second).toHaveBeenCalledTimes(2);
+  });
+
+  it('delivers a submitted prompt only to those who asked for prompts', () => {
+    const prompts = vi.fn();
+    const hooks = vi.fn();
+    unsubscribes.push(onAgentPrompt(prompts), onAgentHookEvent(hooks));
+
+    emitAgentPrompt({ agentId: 'a1', taskId: 't1', prompt: 'Go on' });
+
+    expect(prompts).toHaveBeenCalledExactlyOnceWith({
+      agentId: 'a1',
+      taskId: 't1',
+      prompt: 'Go on',
+    });
+    expect(hooks).not.toHaveBeenCalled();
   });
 
   it('keeps delivering to later listeners when one throws', () => {

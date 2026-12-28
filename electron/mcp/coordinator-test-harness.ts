@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => {
   const mockLogWarn = vi.fn();
   const mockOnPtyEvent = vi.fn();
   const mockOnAgentHookEvent = vi.fn();
+  const mockOnAgentPrompt = vi.fn();
   const mockSpawnAgent = vi.fn();
   const mockWriteToAgent = vi.fn();
   const mockKillAgent = vi.fn();
@@ -87,6 +88,7 @@ const mocks = vi.hoisted(() => {
     mockLogWarn,
     mockOnPtyEvent,
     mockOnAgentHookEvent,
+    mockOnAgentPrompt,
     mockSpawnAgent,
     mockWriteToAgent,
     mockKillAgent,
@@ -228,6 +230,7 @@ vi.mock('../ipc/pty.js', () => ({
 
 vi.mock('../agent-hooks/events.js', () => ({
   onAgentHookEvent: mocks.mockOnAgentHookEvent,
+  onAgentPrompt: mocks.mockOnAgentPrompt,
 }));
 
 vi.mock('../ipc/git.js', () => ({
@@ -281,6 +284,7 @@ vi.mock('../ipc/channels.js', () => ({
     MCP_TaskStateSync: 'mcp_task_state_sync',
     MCP_CoordinatorNotificationStaged: 'mcp_coordinator_notification_staged',
     MCP_CoordinatorNotificationCleared: 'mcp_coordinator_notification_cleared',
+    MCP_CoordinatorPromptReported: 'mcp_coordinator_prompt_reported',
     MCP_CoordinatorOrphanedNotification: 'mcp_coordinator_orphaned_notification',
     MCP_CoordinatorDeregistered: 'mcp_coordinator_deregistered',
     MCP_CoordinatorNotificationAck: 'mcp_coordinator_notification_ack',
@@ -314,6 +318,7 @@ export const {
   mockLogWarn,
   mockOnPtyEvent,
   mockOnAgentHookEvent,
+  mockOnAgentPrompt,
   mockSpawnAgent,
   mockWriteToAgent,
   mockKillAgent,
@@ -399,6 +404,7 @@ export function resetCoordinatorMocks(): void {
   mockOnPtyEvent.mockReset();
   mockOnAgentHookEvent.mockReset();
   mockOnAgentHookEvent.mockReturnValue(() => {});
+  mockOnAgentPrompt.mockReset();
   mockSpawnAgent.mockReset();
   mockWriteToAgent.mockReset();
   mockWriteToAgent.mockImplementation((agentId: string, data: string) => ({ id: agentId, data }));
