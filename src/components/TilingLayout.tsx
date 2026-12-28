@@ -32,7 +32,7 @@ import { scrollTaskIntoView } from '../store/focused-panel';
 import { boardSidePanelOpen, withViewTransitionOffBoard } from '../store/project-pages';
 import { projectThreadId, threadBeside } from '../store/project-thread-view';
 import { vizSidePanelOpen } from '../store/visualizations';
-import { isTaskBackgrounded } from '../store/background-tasks';
+import { isTaskBackgrounded, isTileHidden } from '../store/background-tasks';
 import { codeProjects } from '../store/projects';
 import { readCloseLosses } from '../store/task-close-losses';
 import { closeStartsNotice } from '../store/task-suggestions';
@@ -121,12 +121,7 @@ function WorkspaceMessage(props: { title: string; hint: string }) {
 export function TilingLayout() {
   const documentTaskId = () =>
     store.activeDocumentProjectId ? documentAgentTaskId(store.activeDocumentProjectId) : null;
-  // Snoozed tiles stay mounted, like filtered-out ones, so running agents keep
-  // their terminals; hiding them means no click into one can end its snooze.
-  // The task beside Project chat shows whichever project the filter names.
-  const isHiddenTask = (id: string) =>
-    projectThreadId() !== id && (!matchesTaskProjectFilter(id) || isTaskBackgrounded(id));
-  const hasPanels = () => store.taskOrder.some((id) => !isHiddenTask(id)) || !!documentTaskId();
+  const hasPanels = () => store.taskOrder.some((id) => !isTileHidden(id)) || !!documentTaskId();
   const hasSnoozedTasks = () =>
     [...store.taskOrder, ...store.collapsedTaskOrder].some(
       (id) => matchesTaskProjectFilter(id) && isTaskBackgrounded(id),
@@ -203,7 +198,7 @@ export function TilingLayout() {
     for (const el of taskEls) {
       const taskId = el.dataset.taskId;
       if (!taskId || (!store.tasks[taskId] && taskId !== documentTaskId())) continue;
-      if (store.tasks[taskId] && isHiddenTask(taskId)) continue;
+      if (store.tasks[taskId] && isTileHidden(taskId)) continue;
       const rect = el.getBoundingClientRect();
       if (rect.right <= containerRect.left + VIEWPORT_EPSILON_PX) {
         nextVisibility[taskId] = 'offscreen-left';
@@ -743,7 +738,7 @@ export function TilingLayout() {
           <For each={panelChildren()}>
             {(child, i) => {
               const filteredOut = () =>
-                store.taskOrder.includes(child.id) && isHiddenTask(child.id);
+                store.taskOrder.includes(child.id) && isTileHidden(child.id);
               const isShown = () =>
                 (child.id === '__document-workspace' ? documentTaskId() : child.id) === shownId();
               const wrapperStyle = createMemo((): JSX.CSSProperties => {
@@ -800,7 +795,7 @@ export function TilingLayout() {
                           .slice(i() + 1)
                           .find(
                             (panel) =>
-                              !store.taskOrder.includes(panel.id) || !isHiddenTask(panel.id),
+                              !store.taskOrder.includes(panel.id) || !isTileHidden(panel.id),
                           );
                         if (!left || !right) return;
                         deletePanelUserSize([`tiling:${left.id}`, `tiling:${right.id}`]);

@@ -30,6 +30,8 @@ type TranscriptProps = ActivityActions & {
   pending?: { text: string; images: ChatImage[] };
   /** Reads the image files answers link to; omitted where they show as links only. */
   linkedImages?: LinkedImageSource;
+  /** Nobody sees the chat now; see ChatProps. */
+  offScreen?: boolean;
   /** Replaces the default invitation shown before the first message. */
   empty?: ChatEmptyState;
 };
@@ -170,11 +172,13 @@ function ShellMessage(props: { item: ChatItem }) {
 function AssistantMessage(props: {
   item: ChatItem;
   streaming: boolean;
+  offScreen?: boolean;
   linkedImages?: LinkedImageSource;
 }) {
   const text = createReveal(
     () => props.item.text,
     () => props.streaming,
+    () => props.offScreen === true,
   );
   const html = createChatMarkdown(text, () => props.streaming);
   let markdown!: HTMLDivElement;
@@ -335,6 +339,7 @@ function TranscriptEntry(
         <AssistantMessage
           item={props.item}
           streaming={streaming()}
+          offScreen={props.offScreen}
           linkedImages={props.linkedImages}
         />
       </Match>

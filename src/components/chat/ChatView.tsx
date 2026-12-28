@@ -40,6 +40,9 @@ export interface ChatProps {
   disabled: boolean;
   /** This chat's panel is the one the user is working in; only it may claim focus. */
   active: boolean;
+  /** Mounted where nobody sees it: a response that streams meanwhile is rendered once the
+   *  chat is back on screen. Omitted where a chat is only mounted while it shows. */
+  offScreen?: boolean;
   /** Composer memory outlives this view for as long as this object does. */
   memoryScope: object;
   onSelectModel: (model: string, reasoningEffort?: string) => Promise<void>;
@@ -276,6 +279,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
               onOpenFile={chat.onOpenFile}
               canOpenFile={chat.canOpenFile}
               linkedImages={chat.linkedImages}
+              offScreen={chat.offScreen}
               onOpenTour={chat.onOpenTour}
               threadsIn={chat.threadsIn}
               quiet={chat.quiet}

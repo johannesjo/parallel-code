@@ -47,6 +47,7 @@ import { imageDestinationForTask } from './send-image-to-agent';
 import { SessionPicker } from './SessionPicker';
 import { createResumeWithFlags } from './resume-with-flags';
 import { AgentChatView } from './AgentChatView';
+import { isTaskChatOnScreen } from './task-chat-on-screen';
 import { isAgentChat, agentChatProvider, agentChatUnavailableReason } from '../store/agent-chat';
 import { agentViewHandsOff, agentViewSwitchCost, switchMainAgentView } from '../store/agent-view';
 import { setStore } from '../store/core';
@@ -949,6 +950,7 @@ function AgentTerminalPane(props: {
                 changes={props.changes}
                 task={props.task}
                 agentId={props.agentId}
+                offScreen={!isTaskChatOnScreen(props.task.id, props.visible)}
                 active={
                   props.visible &&
                   (isPanelFocusedOrDefault(props.task.id, aiTerminalPanelId(props.agentId)) ||

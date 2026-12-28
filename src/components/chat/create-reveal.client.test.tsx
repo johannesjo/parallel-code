@@ -5,7 +5,7 @@ import { createReveal } from './create-reveal';
 
 let container: HTMLDivElement;
 let dispose: (() => void) | undefined;
-let setInput: (next: { text: string; running: boolean }) => void;
+let setInput: (next: { text: string; running: boolean; held: boolean }) => void;
 let motion: MediaQueryList;
 let now: number;
 let frameId: number;
@@ -14,14 +14,15 @@ const act = async (action: () => unknown) => {
   await action();
   await new Promise((resolve) => setTimeout(resolve, 0));
 };
-async function update(text: string, running: boolean) {
-  if (dispose) return act(() => setInput({ text, running }));
-  const [input, set] = createSignal({ text, running });
+async function update(text: string, running: boolean, held = false) {
+  if (dispose) return act(() => setInput({ text, running, held }));
+  const [input, set] = createSignal({ text, running, held });
   setInput = set;
   dispose = render(() => {
     const shown = createReveal(
       () => input().text,
       () => input().running,
+      () => input().held,
     );
     return <span>{shown()}</span>;
   }, container);
@@ -75,5 +76,19 @@ describe('smooth reveal', () => {
     Object.defineProperty(motion, 'matches', { value: true, configurable: true });
     await update('New response plus a large update', true);
     expect(container.textContent).toBe('New response plus a large update');
+  });
+  it('leaves a response alone while held and shows all of it at once afterwards', async () => {
+    await update('Start', true);
+    await update('Start, then more', true, true);
+    expect(container.textContent).toBe('Start');
+    expect(frames.size).toBe(0);
+    await update('Start, then more and more', true);
+    expect(container.textContent).toBe('Start, then more and more');
+  });
+  it('shows a response that ends while held', async () => {
+    await update('Start', true, true);
+    await update('Start to end', true, true);
+    await update('Start to end', false, true);
+    expect(container.textContent).toBe('Start to end');
   });
 });

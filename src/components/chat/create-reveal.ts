@@ -1,12 +1,25 @@
 import { createEffect, createSignal, onCleanup, untrack } from 'solid-js';
 
-/** Animate display text only. History and clipboard content keep the received text. */
-export function createReveal(text: () => string, running: () => boolean): () => string {
+/**
+ * Animate display text only. History and clipboard content keep the received text.
+ * While `held`, a running response stays as it is, so nobody pays to render text that
+ * nobody sees; afterwards all of it shows at once rather than typing out what was missed.
+ */
+export function createReveal(
+  text: () => string,
+  running: () => boolean,
+  held: () => boolean = () => false,
+): () => string {
   const [visible, setVisible] = createSignal(untrack(text));
   let shown = untrack(text);
+  let wasHeld = false;
   createEffect(() => {
     const full = text();
     const live = running();
+    if (live && held() && full.startsWith(shown)) {
+      wasHeld = true;
+      return;
+    }
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
     let frame = 0;
     const flush = () => {
@@ -14,7 +27,8 @@ export function createReveal(text: () => string, running: () => boolean): () => 
       shown = full;
       setVisible(full);
     };
-    if (!live || motion.matches || !full.startsWith(shown)) {
+    if (!live || wasHeld || motion.matches || !full.startsWith(shown)) {
+      wasHeld = false;
       flush();
       return;
     }

@@ -1,4 +1,5 @@
 import { createSignal, type JSX } from 'solid-js';
+import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { CardsAbovePrompt } from './CardsAbovePrompt';
@@ -17,6 +18,7 @@ import { setTaskFocusedPanel } from '../store/focused-panel';
 import { borrowTaskTerminal, registerTaskTerminal } from '../lib/task-terminal-host';
 import { documentAgentTaskId } from '../documents/task-id';
 import type { Project } from '../store/types';
+import type { AgentChatState } from '../../electron/shared/agent-chat-types';
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn<(channel: unknown, args?: unknown) => Promise<unknown>>(async () => undefined),
@@ -1194,4 +1196,26 @@ it('works the add-agent menu from the keyboard and hands focus back on Escape', 
   press('Escape');
   expect(menu?.isConnected).toBe(false);
   expect(document.activeElement).toBe(trigger);
+});
+
+it('renders what an agent wrote while the board covered its chat once the chat shows again', async () => {
+  onTestFinished(() => setStore('boardView', false));
+  const answer = (text: string): AgentChatState => ({
+    status: 'working',
+    items: [{ id: 'answer', kind: 'assistant', text }],
+    requests: [],
+  });
+  const shown = () => host.querySelector('.chat-answer')?.textContent;
+  setStore('tasks', 'task', 'mainAgentView', 'chat');
+  setStore('agents', 'agent', 'chatState', answer('First words'));
+  mount();
+  await vi.waitFor(() => expect(shown()).toContain('First words'));
+
+  setStore('boardView', true);
+  setStore('agents', 'agent', 'chatState', reconcile(answer('First words, then the rest')));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(shown()).not.toContain('then the rest');
+
+  setStore('boardView', false);
+  expect(shown()).toContain('First words, then the rest');
 });

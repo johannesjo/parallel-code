@@ -11,7 +11,7 @@ import { isAskCodeEffort, isChatModelId } from '../../electron/shared/ask-code-m
 import { isHiddenAgentTaskId, isKanbanAgentTaskId } from '../documents/task-id';
 import { editAsDocument } from '../documents/store';
 import { isEditableDocumentPath } from '../lib/document-path';
-import { reconcile, unwrap } from 'solid-js/store';
+import { reconcile } from 'solid-js/store';
 import { Channel, invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import {
@@ -93,6 +93,8 @@ export function AgentChatView(props: {
   agentId: string;
   /** Every tiled task keeps its chat mounted, so only the focused pane may take focus. */
   active: boolean;
+  /** Nobody sees this chat now; see ChatProps. */
+  offScreen?: boolean;
   onReady?: (focus: () => void) => void;
   onReview?: (path?: string, line?: number) => void;
   onOpenTour?: () => void;
@@ -128,8 +130,10 @@ export function AgentChatView(props: {
   const channel = new Channel<ChatStateMessage>();
   channel.onmessage = (message) => {
     if (disposed || !store.agents[props.agentId]) return;
+    // Not unwrapped: `reconcile` goes through every raw object it is given, in depth, but
+    // stops at the store's own. Raw, each piece of a reply would cost the whole conversation.
     const next = isChatStatePatch(message)
-      ? applyChatStatePatch(unwrap(store.agents[props.agentId]?.chatState), message)
+      ? applyChatStatePatch(store.agents[props.agentId]?.chatState, message)
       : message;
     // A patch on a state this view no longer has: the backend's next full state repairs it.
     if (!next) return;
@@ -693,6 +697,7 @@ export function AgentChatView(props: {
               {...callbacks}
               files={files}
               linkedImages={linkedImages}
+              offScreen={props.offScreen}
               hideToolbar
               empty={projectChatWelcome(props.task)}
               onNewChat={() => void connect(true)}

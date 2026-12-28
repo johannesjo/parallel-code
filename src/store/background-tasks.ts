@@ -54,6 +54,18 @@ export function isTaskBackgrounded(taskId: string): boolean {
   return backgroundOwner(taskId) !== undefined;
 }
 
+/**
+ * Whether the tiles leave a task out. Its tile stays mounted, so a running agent keeps its
+ * terminal; hiding it means no click into a snoozed one can end its snooze.
+ * The task beside Project chat shows whichever project the filter names.
+ */
+export function isTileHidden(taskId: string): boolean {
+  return (
+    projectThreadId() !== taskId &&
+    (!matchesTaskProjectFilter(taskId) || isTaskBackgrounded(taskId))
+  );
+}
+
 function backgroundOwner(taskId: string): string | undefined {
   if (backgroundTasks().has(taskId)) return taskId;
   const parentId = store.tasks[taskId]?.coordinatedBy;

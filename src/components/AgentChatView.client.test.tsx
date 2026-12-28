@@ -8,7 +8,7 @@ import { FILE_LINK_PREFIX } from './chat/chat-markdown';
 import { store, setStore } from '../store/core';
 import { printedPrLink } from '../store/printed-pr-links';
 import { IPC } from '../../electron/ipc/channels';
-import type { AgentChatState } from '../../electron/shared/agent-chat-types';
+import type { AgentChatState, ChatItem } from '../../electron/shared/agent-chat-types';
 import type { Task } from '../store/types';
 
 const mocks = vi.hoisted(() => ({
@@ -187,6 +187,37 @@ describe('Codex chat view', () => {
     expect(link).toEqual({ taskId: 'task-1', url });
     mocks.channel?.onmessage?.(next);
     expect(printedPrLink()).toBe(link);
+  });
+
+  it('does not go through the rest of the conversation for each piece of a reply', async () => {
+    let visits = 0;
+    // `reconcile` lists the keys of every object it goes through.
+    const activity = new Proxy<NonNullable<ChatItem['activity']>>(
+      { type: 'command', status: 'completed', label: 'Bash', command: 'npm test' },
+      {
+        ownKeys: (target) => {
+          visits++;
+          return Reflect.ownKeys(target);
+        },
+      },
+    );
+    const answer = (text: string): ChatItem => ({ id: 'answer', kind: 'assistant', text });
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    mocks.channel?.onmessage?.(
+      state({ items: [{ id: 'call', kind: 'tool', text: '', activity }, answer('One')] }),
+    );
+    const chat = await tick();
+    visits = 0;
+    const { items: _, ...rest } = state({ status: 'working' });
+    mocks.channel?.onmessage?.({
+      patch: true,
+      state: rest,
+      items: [answer('One two')],
+      itemIds: ['call', 'answer'],
+    });
+    expect(visits).toBe(0);
+    expect(chat.state.items.map((item) => item.text)).toEqual(['', 'One two']);
+    expect(chat.state.items[0].activity?.command).toBe('npm test');
   });
 
   it('invites Project chat to plan the project and other tasks to change code', async () => {
