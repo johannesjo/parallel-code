@@ -19,6 +19,7 @@ import { assignFreshSessionId } from './session-ids';
 import { forgetAgentPrompts } from '../lib/prompt-history';
 import { delegationRequest, registerTaskAuthority } from './delegation';
 import { reattachLibrary } from './library-page';
+import { findRelinkedTasks, reportRelinkedTasks } from './relink-tasks';
 
 // Pastels, plus one deeper blue so two blue projects stay distinguishable.
 export const PROJECT_COLORS = [
@@ -509,11 +510,16 @@ export async function relinkProject(projectId: string): Promise<boolean> {
     );
     for (const task of moved) for (const id of task.agentIds) clearAgentActivity(id);
   }
+  const relinkedTasks = await findRelinkedTasks(project, newPath);
 
   setStore(
     produce((s) => {
       const idx = s.projects.findIndex((p) => p.id === projectId);
       if (idx === -1) return;
+      for (const { task, place } of relinkedTasks.moved) {
+        // One closed during the lookup is gone.
+        if (s.tasks[task.id]) s.tasks[task.id].worktreePath = place;
+      }
       s.projects[idx].path = newPath;
       s.projects[idx].isGitRepo = isGitRepo;
       for (const task of moved) {
@@ -538,6 +544,7 @@ export async function relinkProject(projectId: string): Promise<boolean> {
       }
     }),
   );
+  reportRelinkedTasks(relinkedTasks);
   const relinked = getProject(projectId);
   // Agents elsewhere can start tasks here only while it is a Git repository.
   if (relinked)

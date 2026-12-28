@@ -12,7 +12,6 @@ import type { PersistedTask } from './types';
 type TaskFieldsWatchedElsewhere =
   | 'id'
   | 'projectId'
-  | 'worktreePath'
   | 'agentDef'
   | 'agentDefs'
   | 'notes'
@@ -158,6 +157,7 @@ export function structuralSnapshot(): string {
           promptHistory: t.promptHistory,
           name: t.name,
           gitIsolation: t.gitIsolation,
+          worktreePath: t.worktreePath,
           baseBranch: t.baseBranch,
           branchName: t.branchName,
           branchAdoptedFrom: t.branchAdoptedFrom,

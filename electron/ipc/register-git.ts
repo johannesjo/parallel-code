@@ -41,6 +41,8 @@ import {
 } from './nested-repos.js';
 import { findNestedWork } from './nested-work.js';
 import { getExtraFolderChanges } from './extra-folder-changes.js';
+import { markSandboxedCheckout } from './sandboxed-worktrees.js';
+import { relocateWorktrees, type TaskWorktree } from './worktree-relink.js';
 import type { McpRuntime } from './mcp-runtime.js';
 import {
   assertBoolean,
@@ -74,6 +76,17 @@ const MAX_MERGE_IMPACT_CANDIDATES = 30;
 function validateCommitHash(hash: unknown, label: string): void {
   if (typeof hash !== 'string') throw new Error(`${label} must be a string`);
   if (!/^[0-9a-f]{4,40}$/i.test(hash)) throw new Error(`${label} must be a valid hex commit hash`);
+}
+
+function taskWorktreesArg(args: IpcArgs): TaskWorktree[] {
+  if (!Array.isArray(args.worktrees)) throw new Error('worktrees must be an array');
+  return args.worktrees.map((entry: unknown) => {
+    const { path: folder, docker } = (entry ?? {}) as Record<string, unknown>;
+    assertString(folder, 'worktrees.path');
+    validatePath(folder, 'worktrees.path');
+    assertBoolean(docker, 'worktrees.docker');
+    return { path: folder, docker };
+  });
 }
 
 /** Diffs, branches, merges and pushes in a task’s worktree or the project checkout. */
@@ -123,6 +136,14 @@ export function registerGitHandlers(notify: Notify, delegation: McpRuntime['dele
   });
   ipcMain.handle(IPC.GetBranchWorktreePath, (_e, args) => {
     return getBranchWorktreePath(projectRootArg(args), branchNameArg(args));
+  });
+  ipcMain.handle(IPC.RelocateWorktrees, (_e, args) => {
+    const projectRoot = projectRootArg(args);
+    const worktrees = taskWorktreesArg(args);
+    assertBoolean(args.dockerCheckout, 'dockerCheckout');
+    // Before anything runs Git there: a Docker agent could write the checkout.
+    if (args.dockerCheckout) markSandboxedCheckout(projectRoot);
+    return relocateWorktrees(projectRoot, worktrees);
   });
   ipcMain.handle(IPC.GetWorktreeStatus, (_e, args) => {
     const worktreePath = worktreePathArg(args);

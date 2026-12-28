@@ -1,0 +1,131 @@
+// Integration tests against real git: a project folder the user moved, renamed or copied,
+// and where its task worktrees are afterwards.
+import { execFileSync } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { loadSandboxedWorktrees, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
+import { relocateWorktrees } from './worktree-relink.js';
+
+let base: string;
+let dir: string;
+
+beforeAll(() => {
+  base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'relink-it-')));
+});
+
+afterAll(() => {
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(base, 'case-'));
+  loadSandboxedWorktrees(path.join(dir, 'journal.json'), null);
+});
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+}
+
+/** A repository with one commit and a worktree for each branch, where the app puts them. */
+function makeRepo(name: string, branches: string[]): string {
+  const root = path.join(dir, name);
+  fs.mkdirSync(root);
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, 'config', 'user.email', 'test@test.local');
+  git(root, 'config', 'user.name', 'Test');
+  git(root, 'config', 'commit.gpgsign', 'false');
+  git(root, 'commit', '-q', '--allow-empty', '-m', 'initial');
+  for (const branch of branches)
+    git(root, 'worktree', 'add', '-q', '-b', branch, `.worktrees/${branch}`);
+  return root;
+}
+
+const host = (p: string) => ({ path: p, docker: false });
+
+describe('relocateWorktrees', () => {
+  it('finds the worktrees that moved with the project and makes git work in them', async () => {
+    const old = makeRepo('old', ['task/one', 'task/two']);
+    const moved = path.join(dir, 'moved');
+    fs.renameSync(old, moved);
+
+    const found = await relocateWorktrees(moved, [
+      host(`${old}/.worktrees/task/one`),
+      host(`${old}/.worktrees/task/two`),
+    ]);
+
+    expect(found).toEqual([`${moved}/.worktrees/task/one`, `${moved}/.worktrees/task/two`]);
+    expect(git(`${moved}/.worktrees/task/one`, 'branch', '--show-current')).toBe('task/one');
+    expect(git(`${moved}/.worktrees/task/two`, 'status', '--porcelain')).toBe('');
+    const listed = git(moved, 'worktree', 'list', '--porcelain');
+    expect(listed).toContain(`worktree ${moved}/.worktrees/task/one\n`);
+    expect(listed).not.toContain(old);
+  });
+
+  it('keeps a worktree outside the project where it is and reconnects it', async () => {
+    const old = makeRepo('old', []);
+    const outside = path.join(dir, 'outside');
+    git(old, 'worktree', 'add', '-q', '-b', 'side', outside);
+    const moved = path.join(dir, 'moved');
+    fs.renameSync(old, moved);
+    expect(() => git(outside, 'status')).toThrow();
+
+    expect(await relocateWorktrees(moved, [host(outside)])).toEqual([outside]);
+    expect(git(outside, 'branch', '--show-current')).toBe('side');
+  });
+
+  it('takes nothing over from a project that is still in its old place', async () => {
+    const original = makeRepo('original', ['task/one']);
+    const copy = path.join(dir, 'copy');
+    fs.cpSync(original, copy, { recursive: true });
+
+    expect(await relocateWorktrees(copy, [host(`${original}/.worktrees/task/one`)])).toEqual([
+      null,
+    ]);
+    // Both still lead to the repository they led to before.
+    for (const root of [original, copy])
+      expect(git(`${root}/.worktrees/task/one`, 'rev-parse', '--git-common-dir')).toBe(
+        path.join(original, '.git'),
+      );
+  });
+
+  it('refuses a folder of the same name that is no worktree', async () => {
+    const other = makeRepo('other', []);
+    fs.mkdirSync(path.join(other, '.worktrees/task/one'), { recursive: true });
+
+    expect(await relocateWorktrees(other, [host(`${dir}/gone/.worktrees/task/one`)])).toEqual([
+      null,
+    ]);
+  });
+
+  it('finds the rest when one worktree is gone', async () => {
+    const old = makeRepo('old', ['task/one', 'task/two']);
+    const moved = path.join(dir, 'moved');
+    fs.renameSync(old, moved);
+    fs.rmSync(path.join(moved, '.worktrees/task/one'), { recursive: true });
+
+    expect(
+      await relocateWorktrees(moved, [
+        host(`${old}/.worktrees/task/one`),
+        host(`${old}/.worktrees/task/two`),
+      ]),
+    ).toEqual([null, `${moved}/.worktrees/task/two`]);
+    expect(git(`${moved}/.worktrees/task/two`, 'branch', '--show-current')).toBe('task/two');
+  });
+
+  it('guards git in the new place of a worktree a container could write', async () => {
+    const old = makeRepo('old', ['task/one', 'task/two']);
+    const moved = path.join(dir, 'moved');
+    fs.renameSync(old, moved);
+
+    await relocateWorktrees(moved, [
+      { path: `${old}/.worktrees/task/one`, docker: true },
+      host(`${old}/.worktrees/task/two`),
+    ]);
+
+    const one = `${moved}/.worktrees/task/one`;
+    expect(sandboxedWorktreeOf(one)).toBe(one);
+    expect(sandboxedWorktreeOf(`${moved}/.worktrees/task/two`)).toBeNull();
+  });
+});

@@ -28,6 +28,7 @@
   "GetGitignoredDirs": "get_gitignored_dirs",
   "ListImportableWorktrees": "list_importable_worktrees",
   "GetBranchWorktreePath": "get_branch_worktree_path",
+  "RelocateWorktrees": "relocate_worktrees",
   "GetWorktreeStatus": "get_worktree_status",
   "CheckMergeStatus": "check_merge_status",
   "MergeTask": "merge_task",

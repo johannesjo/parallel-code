@@ -273,6 +273,7 @@ describe('autosave snapshot includes new-task-default fields', () => {
     'snoozedUntil',
     'snoozedUntilCi',
     'reviewModel',
+    'worktreePath',
   ] as const)('%s changes the snapshot', (field) => {
     const taskId = 'autosave-draft-task';
     const task: Task = {

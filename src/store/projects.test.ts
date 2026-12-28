@@ -94,6 +94,112 @@ describe('relinkProject', () => {
   });
 });
 
+describe('relinkProject tasks', () => {
+  afterEach(() => {
+    setStore({ projects: [], tasks: {}, agents: {}, notification: null });
+    vi.clearAllMocks();
+  });
+
+  function task(id: string, worktreePath: string, extra: Partial<Task> = {}): Task {
+    return {
+      id,
+      projectId: 'app',
+      name: id,
+      worktreePath,
+      branchName: id,
+      gitIsolation: 'worktree',
+      agentIds: [],
+      shellAgentIds: [],
+      notes: '',
+      lastPrompt: '',
+      ...extra,
+    };
+  }
+
+  /** Links the project `app` to /new while the main process finds the worktrees at `places`. */
+  async function relink(tasks: Task[], places: unknown): Promise<void> {
+    setStore('projects', [{ id: 'app', name: 'App', path: '/old', color: '' }]);
+    setStore('tasks', Object.fromEntries(tasks.map((t) => [t.id, t])));
+    vi.mocked(openDialog).mockResolvedValue('/new');
+    vi.mocked(invoke).mockImplementation(async (channel) => {
+      if (channel !== IPC.RelocateWorktrees) return true;
+      if (places instanceof Error) throw places;
+      return places;
+    });
+    expect(await relinkProject('app')).toBe(true);
+  }
+
+  it('takes tasks that work in the project folder itself along', async () => {
+    await relink(
+      [
+        task('direct', '/old', { gitIsolation: 'direct' }),
+        task('plain', '/old', { gitIsolation: 'none' }),
+        task('elsewhere', '/other', { gitIsolation: 'direct', projectId: 'other' }),
+      ],
+      [],
+    );
+    expect(store.tasks.direct.worktreePath).toBe('/new');
+    expect(store.tasks.plain.worktreePath).toBe('/new');
+    expect(store.tasks.elsewhere.worktreePath).toBe('/other');
+  });
+
+  it('points worktree tasks at the place their worktree has now', async () => {
+    await relink(
+      [
+        task('one', '/old/.worktrees/one'),
+        task('two', '/old/.worktrees/two', { dockerMode: true }),
+      ],
+      ['/new/.worktrees/one', '/new/.worktrees/two'],
+    );
+    expect(invoke).toHaveBeenCalledWith(IPC.RelocateWorktrees, {
+      projectRoot: '/new',
+      worktrees: [
+        { path: '/old/.worktrees/one', docker: false },
+        { path: '/old/.worktrees/two', docker: true },
+      ],
+      dockerCheckout: false,
+    });
+    expect(store.tasks.one.worktreePath).toBe('/new/.worktrees/one');
+    expect(store.tasks.two.worktreePath).toBe('/new/.worktrees/two');
+    expect(store.notification).toContain('Restart Parallel Code');
+  });
+
+  it('names the tasks whose worktree is not in the new folder and leaves them alone', async () => {
+    await relink(
+      [task('one', '/old/.worktrees/one'), task('two', '/old/.worktrees/two')],
+      ['/new/.worktrees/one', null],
+    );
+    expect(store.tasks.one.worktreePath).toBe('/new/.worktrees/one');
+    expect(store.tasks.two.worktreePath).toBe('/old/.worktrees/two');
+    expect(store.notification).toContain('two');
+    expect(store.notification).not.toContain('one,');
+  });
+
+  it('still links the project when the worktrees cannot be looked up', async () => {
+    await relink([task('one', '/old/.worktrees/one')], new Error('not a repository'));
+    expect(store.projects[0].path).toBe('/new');
+    expect(store.tasks.one.worktreePath).toBe('/old/.worktrees/one');
+    expect(store.notification).toContain('one');
+  });
+
+  it('does not give a task the worktree another task already has', async () => {
+    await relink(
+      [
+        task('one', '/old/.worktrees/one'),
+        task('imported', '/new/.worktrees/one', { projectId: 'other' }),
+      ],
+      ['/new/.worktrees/one'],
+    );
+    expect(store.tasks.one.worktreePath).toBe('/old/.worktrees/one');
+  });
+
+  it('says nothing about a restart when no task changed folder', async () => {
+    await relink([task('one', '/outside/one', { externalWorktree: true })], ['/outside/one']);
+    expect(store.tasks.one.worktreePath).toBe('/outside/one');
+    expect(store.notification).toBeNull();
+  });
+});
+
 describe('relinkProject document terminals', () => {
   afterEach(() => {
     setStore({ projects: [], tasks: {}, agents: {}, activeDocumentProjectId: null });
