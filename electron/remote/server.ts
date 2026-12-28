@@ -1,46 +1,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'http';
-import { existsSync, readFileSync, rmSync } from 'fs';
-import { dirname, join } from 'path';
-import { WebSocket, WebSocketServer } from 'ws';
-import {
-  createHash,
-  createHmac,
-  randomBytes,
-  randomInt,
-  randomUUID,
-  timingSafeEqual,
-} from 'crypto';
-import { atomicWriteFileSync } from '../mcp/atomic.js';
-import { warn } from '../log.js';
-import { createMobilePush, parsePushSubscription } from './push.js';
-import {
-  deviceNameFromUserAgent,
-  type PairedDeviceInfo,
-  parsePairedDevicesFile,
-  type StoredPairedDevice,
-} from './paired-devices.js';
-import {
-  getAgentCols,
-  getAgentMeta,
-  getAgentRows,
-  getAgentScrollback,
-  killAgent,
-  onPtyEvent,
-  resizeAgent,
-  scrollAgent,
-  setAgentRemoteSize,
-  subscribeToAgent,
-  subscribeToAgentRendered,
-  unsubscribeFromAgent,
-  writeToAgent,
-} from '../ipc/pty.js';
-import {
-  type AddressesMessage,
-  parseClientMessage,
-  type RemoteProjectChatSendResult,
-  type ServerMessage,
-} from './protocol.js';
-import { createChatSubscriptions, runRemoteChatAction } from './chat-bridge.js';
+import { createHash, timingSafeEqual } from 'crypto';
+import { parsePushSubscription } from './push.js';
+import { deviceNameFromUserAgent } from './paired-devices.js';
+import { getAgentMeta, getAgentScrollback } from '../ipc/pty.js';
+import type { AddressesMessage, RemoteProjectChatSendResult } from './protocol.js';
 import { parseMindMapUpdate } from '../shared/mindmap.js';
 import { parseReasoningUpdate } from '../shared/reasoning-feed.js';
 import { parseCanvasRequest } from '../shared/canvas-view.js';
@@ -59,14 +22,14 @@ import { parseVisualizationOffer, VISUALIZATION_LIMITS } from '../shared/visuali
 import { FINISH_REQUEST_LIMITS, parseFinishRequest } from '../shared/finish-request.js';
 import { MEMORY_LIMITS, parseMemoryProposal } from '../shared/memory.js';
 import { LIBRARY_AGENT_LIMITS, parseLibraryAgentRequest } from '../shared/library.js';
-import type { SessionCapabilities } from '../shared/delegation-types.js';
 import type { Coordinator } from '../mcp/coordinator.js';
 import { validateBranchName } from '../mcp/validation.js';
 import type { ApiTaskDetail } from '../mcp/types.js';
 import { parseLandSelfInput } from '../mcp/land-self-input.js';
 import { parseSignalDoneInput } from '../shared/completion-report.js';
 import { CODEX_MODEL_PATTERN } from '../shared/ask-code-models.js';
-import { createAgentList, projectOfProjectChat } from './agent-list.js';
+import { createAgentList } from './agent-list.js';
+import { createCanvasAgents } from './canvas-agents.js';
 import {
   abortOnClientClose,
   createJsonReply,
@@ -79,6 +42,8 @@ import {
 } from './http-helpers.js';
 import { mcpLog } from './mcp-log.js';
 import { getNetworkIps, toFriendlyListenError } from './network-address.js';
+import { createPhoneAccess } from './phone-access.js';
+import { createPhoneSockets } from './phone-sockets.js';
 import { projectChatMessage, validateRestPrompt } from './prompt-text.js';
 import type {
   MobileTaskRequest,
@@ -86,17 +51,12 @@ import type {
   StartRemoteServerOptions,
 } from './server-options.js';
 import { serveStaticFile } from './static-files.js';
+import { createTokens, type TokenClass } from './tokens.js';
 
 // electron/remote/server.ts
 
 const REST_COORDINATOR_SENTINEL = 'api';
 const MAX_NOTES_BYTES = 100 * 1024;
-/** Give the TUI a read of its own for a prefix keystroke before the paste lands. */
-const PREFIX_KEY_DELAY_MS = 50;
-// Device pairing: a mobile client proves it can see the desktop by entering a
-// short-lived PIN, which elevates it to a "paired" token allowed to create tasks.
-const PAIRING_PIN_TTL_MS = 5 * 60_000;
-const PAIRING_MAX_ATTEMPTS = 5;
 
 /** The renderer's answer, as the phone may see it. */
 function projectChatSendResult(value: unknown): RemoteProjectChatSendResult {
@@ -161,7 +121,6 @@ const FIX_CI_MAX_PROMPT_CHARS = 60_000;
 const FIX_CI_MAX_BODY_BYTES = 256 * 1024;
 // The cloud prompt becomes one argv entry; Windows caps a whole command line near 32k characters.
 const CLOUD_MAX_PROMPT_CHARS = 8_000;
-const CANVAS_MAX_IN_FLIGHT = 4;
 // A consult question is capped at 64,000 characters; multibyte text and JSON escaping need room.
 const CONSULT_MAX_BODY_BYTES = 512 * 1024;
 // The renderer reports failures as plain messages; 409 tells the agent to read again, 400 to fix its input.
@@ -336,8 +295,6 @@ function doneTokenMatches(req: IncomingMessage, expected: string | null | undefi
     timingSafeEqual(Buffer.from(incoming), Buffer.from(expected)),
   );
 }
-
-type TokenClass = 'coordinator' | 'subtask' | 'mobile' | 'paired' | 'canvas';
 
 export async function readCoordinatorBody(
   req: IncomingMessage,
@@ -738,264 +695,16 @@ const COORDINATOR_TASK_ROUTES: Array<{
 
 export function startRemoteServer(opts: StartRemoteServerOptions): Promise<RemoteServer> {
   const agentList = createAgentList(opts);
-  const token = randomBytes(24).toString('base64url');
-  const subtaskToken = randomBytes(24).toString('base64url');
-  // Rotated when phones are disconnected while canvas agents keep the server running.
-  let mobileToken = randomBytes(24).toString('base64url');
   const ips = getNetworkIps();
+  const canvasAgents = createCanvasAgents();
+  const phones = createPhoneAccess();
+  const tokens = createTokens(phones, canvasAgents);
+  const { push, isPairedToken, verifyPairingPin } = phones;
+  const { classifyCandidate, isCoordinatorAgent } = tokens;
+  const canvasOwner = canvasAgents.ownerOf;
+  const canvasActive = canvasAgents.isActive;
+  const acquireCanvasSlot = canvasAgents.acquireSlot;
 
-  const canvasAgents = new Map<
-    string,
-    {
-      taskId: string;
-      token: Buffer;
-      isActive?: () => boolean;
-      session?: { sessionInstanceId: string; capabilities: SessionCapabilities };
-    }
-  >();
-  const canvasActive = ([agentId, owner]: [
-    string,
-    { taskId: string; isActive?: () => boolean },
-  ]) => (owner.isActive ? owner.isActive() : getAgentMeta(agentId)?.taskId === owner.taskId);
-  // Renderer round-trips wait up to 120 s each; a small per-task cap keeps one agent from pinning memory.
-  const canvasInFlight = new Map<string, number>();
-  function acquireCanvasSlot(key: string): (() => void) | undefined {
-    const count = canvasInFlight.get(key) ?? 0;
-    if (count >= CANVAS_MAX_IN_FLIGHT) return;
-    canvasInFlight.set(key, count + 1);
-    return () => {
-      const remaining = (canvasInFlight.get(key) ?? 1) - 1;
-      if (remaining > 0) canvasInFlight.set(key, remaining);
-      else canvasInFlight.delete(key);
-    };
-  }
-  const canvasOwner = (candidate: string | null) =>
-    [...canvasAgents].find(([, owner]) => {
-      const incoming = Buffer.from(candidate ?? '');
-      return incoming.length === owner.token.length && timingSafeEqual(incoming, owner.token);
-    });
-  const tokenBuf = Buffer.from(token);
-  const subtaskTokenBuf = Buffer.from(subtaskToken);
-  let mobileTokenBuf = Buffer.from(mobileToken);
-
-  // Keep at most eight phones. Only hashes persist; bearer credentials stay on the phones.
-  // Eviction rejects future authentication; existing sockets stay open until reconnect.
-  const MAX_PAIRED_TOKENS = 8;
-  /** `id` is random per run, so the desktop UI never sees anything derived from a credential. */
-  type PairedDevice = Omit<StoredPairedDevice, 'hash'> & {
-    id: string;
-    hash: Buffer;
-    remembered: boolean;
-  };
-  let pairedDevices: PairedDevice[] = [];
-  let pairedDevicesPath: string | undefined;
-  const push = createMobilePush((hash) => isPairedToken(Buffer.from(hash, 'hex')));
-  const rememberedHexes = () =>
-    pairedDevices.filter((d) => d.remembered).map((d) => d.hash.toString('hex'));
-
-  function enableRememberedDevices(filePath: string): void {
-    if (pairedDevicesPath === filePath) return;
-    let stored: StoredPairedDevice[] = [];
-    try {
-      if (existsSync(filePath)) {
-        stored = parsePairedDevicesFile(JSON.parse(readFileSync(filePath, 'utf8'))).slice(
-          -MAX_PAIRED_TOKENS,
-        );
-      }
-    } catch {
-      // A damaged/unreadable credential file must not strand a running server.
-      // Reject old credentials, but allow fresh PIN pairing to recover access.
-      warn(
-        'Remote',
-        'Could not restore remembered phones. Pair this phone again to restore access.',
-      );
-    }
-    pairedDevicesPath = filePath;
-    const restored = stored.map((device) => ({
-      ...device,
-      id: randomUUID(),
-      hash: Buffer.from(device.hash, 'hex'),
-      remembered: true,
-    }));
-    pairedDevices = [...restored, ...pairedDevices].slice(-MAX_PAIRED_TOKENS);
-    push.enable(join(dirname(filePath), 'phone-push.json'), rememberedHexes());
-  }
-
-  function saveRememberedDevices(devices: readonly PairedDevice[]): void {
-    if (!pairedDevicesPath) throw new Error('Remembering devices is unavailable');
-    const stored: StoredPairedDevice[] = devices
-      .filter((d) => d.remembered)
-      .map(({ hash, name, pairedAt }) => ({ hash: hash.toString('hex'), name, pairedAt }));
-    atomicWriteFileSync(pairedDevicesPath, JSON.stringify(stored), { mode: 0o600 });
-  }
-
-  const describe = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-  /** Persist a revocation already applied in memory. A file that cannot be rewritten is deleted
-   *  instead: a stale file the next run reads back would revive the revoked phone, and an absent
-   *  one only means pairing again. Deleting needs a writable directory, which a full disk still
-   *  has even when the atomic write's temp file does not. */
-  function persistRevocation(): void {
-    if (!pairedDevicesPath) return;
-    try {
-      saveRememberedDevices(pairedDevices);
-    } catch (error) {
-      try {
-        rmSync(pairedDevicesPath, { force: true });
-        warn(
-          'remote',
-          `Could not update the remembered devices file, so it was removed; remembered phones must pair again after a restart: ${describe(error)}`,
-        );
-      } catch (removeError) {
-        warn(
-          'remote',
-          `Could not update the remembered devices file; revoked phones are refused for this run but the next start will accept them again: ${describe(error)}; ${describe(removeError)}`,
-        );
-      }
-    }
-  }
-
-  /** Disconnect every paired phone, session-only ones included. Clearing the credential file
-   *  alone would not revoke anything: `isPairedToken` authenticates against `pairedDevices`,
-   *  and re-enabling the same file is a no-op, so the file is never re-read. Sockets authenticate
-   *  once on connect, so an open one keeps reading output and sending input until it is closed. */
-  function revokePairedDevices(): void {
-    // Revoke before persisting. A credential file that cannot be written — read-only directory,
-    // full disk — must not leave every paired phone holding a working token.
-    pairedDevices = [];
-    push.revoke();
-    for (const [client, type] of clientTokenTypes) if (type === 'paired') client.terminate();
-    persistRevocation();
-  }
-
-  /** Revoke one phone: its token, its open sockets and its notifications. Others stay paired. */
-  function revokePairedDevice(id: string): boolean {
-    const device = pairedDevices.find((d) => d.id === id);
-    if (!device) return false;
-    pairedDevices = pairedDevices.filter((d) => d !== device);
-    push.retainOwners();
-    for (const [client, hash] of clientPairedHashes) {
-      if (hash.equals(device.hash)) client.terminate();
-    }
-    if (device.remembered) persistRevocation();
-    // A phone whose paired token is refused falls back to the QR link's view-only token, so
-    // that token goes too. Other paired phones keep their own tokens; phones that only watch
-    // through the QR link scan the new code.
-    rotateMobileToken();
-    return true;
-  }
-
-  function listPairedDevices(): PairedDeviceInfo[] {
-    const connected = [...clientPairedHashes.values()];
-    return pairedDevices.map((d) => ({
-      id: d.id,
-      name: d.name ?? null,
-      pairedAt: d.pairedAt ?? null,
-      remembered: d.remembered,
-      connected: connected.some((hash) => hash.equals(d.hash)),
-    }));
-  }
-
-  /** Replace the QR code's view-only token and close the sockets that used it. */
-  function rotateMobileToken(): void {
-    mobileToken = randomBytes(24).toString('base64url');
-    mobileTokenBuf = Buffer.from(mobileToken);
-    for (const [client, type] of clientTokenTypes) if (type === 'mobile') client.terminate();
-  }
-
-  /** End every phone's access while the server keeps running for canvas agents. */
-  function disconnectPhones(): void {
-    revokePairedDevices();
-    // The QR code's view-only token too: enabling remote access again must not revive
-    // a link shared before the disconnect.
-    rotateMobileToken();
-  }
-
-  // At most one pending PIN at a time — a fresh mint replaces any prior one.
-  let pairing: { pinBuf: Buffer; expiresAt: number; attemptsLeft: number } | null = null;
-  let stopping = false;
-
-  function isPairedToken(buf: Buffer): boolean {
-    // Timing-safe membership check; length guard avoids timingSafeEqual throwing.
-    return pairedDevices.some(
-      ({ hash }) => hash.length === buf.length && timingSafeEqual(buf, hash),
-    );
-  }
-
-  function classifyCandidate(candidate: string | null | undefined): TokenClass | null {
-    if (!candidate) return null;
-    const buf = Buffer.from(candidate);
-    if (buf.length === tokenBuf.length && timingSafeEqual(buf, tokenBuf)) return 'coordinator';
-    if (buf.length === subtaskTokenBuf.length && timingSafeEqual(buf, subtaskTokenBuf))
-      return 'subtask';
-    if (buf.length === mobileTokenBuf.length && timingSafeEqual(buf, mobileTokenBuf))
-      return 'mobile';
-    if (isPairedToken(createHash('sha256').update(buf).digest())) return 'paired';
-    if (canvasOwner(candidate)) return 'canvas';
-    return null;
-  }
-  function classifyToken(req: IncomingMessage): TokenClass | null {
-    return classifyCandidate(extractRawToken(req, true));
-  }
-
-  /** Each coordinator agent gets a token derived from the app secret and its own task ID. The
-   *  secret stays in the main process, so an agent cannot claim another coordinator's ID. */
-  function coordinatorTokenFor(coordinatorTaskId: string): string {
-    return createHmac('sha256', tokenBuf).update(coordinatorTaskId).digest('base64url');
-  }
-
-  /** Whether the bearer is the agent token issued to the coordinator its X-Coordinator-Id names. */
-  function isCoordinatorAgent(req: IncomingMessage, candidate: string | null): boolean {
-    const coordinatorId = req.headers['x-coordinator-id'];
-    if (typeof coordinatorId !== 'string' || !coordinatorId || !candidate) return false;
-    const expected = Buffer.from(coordinatorTokenFor(coordinatorId));
-    const buf = Buffer.from(candidate);
-    return buf.length === expected.length && timingSafeEqual(buf, expected);
-  }
-
-  function generatePairingPin(): { pin: string; expiresAt: number } {
-    if (stopping) throw new Error('Remote server is stopping');
-    // 6-digit zero-padded PIN; single active PIN, short TTL, capped attempts.
-    const pin = String(randomInt(0, 1_000_000)).padStart(6, '0');
-    const expiresAt = Date.now() + PAIRING_PIN_TTL_MS;
-    pairing = { pinBuf: Buffer.from(pin), expiresAt, attemptsLeft: PAIRING_MAX_ATTEMPTS };
-    return { pin, expiresAt };
-  }
-
-  /** Verify a submitted PIN; on success mints and returns a paired token. */
-  function verifyPairingPin(
-    submitted: string,
-    remember: boolean,
-    name: string,
-  ): { ok: true; token: string } | { ok: false } {
-    if (stopping || !pairing || Date.now() > pairing.expiresAt) {
-      pairing = null;
-      return { ok: false };
-    }
-    if (pairing.attemptsLeft <= 0) return { ok: false };
-    const submittedBuf = Buffer.from(submitted);
-    const match =
-      submittedBuf.length === pairing.pinBuf.length &&
-      timingSafeEqual(submittedBuf, pairing.pinBuf);
-    if (!match) {
-      pairing.attemptsLeft -= 1;
-      if (pairing.attemptsLeft <= 0) pairing = null;
-      return { ok: false };
-    }
-    pairing = null; // single-use
-    const pairedToken = randomBytes(24).toString('base64url');
-    const hash = createHash('sha256').update(pairedToken).digest();
-    const device = { id: randomUUID(), hash, name, pairedAt: Date.now(), remembered: remember };
-    const next = [...pairedDevices, device].slice(-MAX_PAIRED_TOKENS);
-    const rememberedCount = (list: PairedDevice[]) => list.filter((d) => d.remembered).length;
-    // Saved when this phone is remembered or the cap evicted a remembered one.
-    if (remember || rememberedCount(next) !== rememberedCount(pairedDevices)) {
-      saveRememberedDevices(next);
-    }
-    pairedDevices = next;
-    push.retainOwners();
-    return { ok: true, token: pairedToken };
-  }
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = requestUrl(req);
     if (!url) {
@@ -1031,7 +740,7 @@ export function startRemoteServer(opts: StartRemoteServerOptions): Promise<Remot
       };
       // Authentication happens before the body arrives. A phone forgotten, or a server
       // stopped, while its body was still uploading must not act on that token.
-      const stillPaired = () => !stopping && classifyCandidate(rawToken) === 'paired';
+      const stillPaired = () => !phones.isStopping() && classifyCandidate(rawToken) === 'paired';
 
       const mapMatch = url.pathname.match(
         /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions|visualizations|finish-requests|decision-flags|schedule-proposals|memory|library|consults)\/([^/]+)$/,
@@ -1178,7 +887,7 @@ export function startRemoteServer(opts: StartRemoteServerOptions): Promise<Remot
         void readJsonBody(req, 4096)
           .then((body) => {
             // Authentication happened before reading the body; disconnect may have happened since.
-            if (stopping || !isPairedToken(Buffer.from(owner, 'hex')))
+            if (phones.isStopping() || !isPairedToken(Buffer.from(owner, 'hex')))
               return jsonEnd(401, { error: 'Phone disconnected' });
             try {
               if (req.method === 'PUT') parsePushSubscription(body);
@@ -1874,517 +1583,14 @@ export function startRemoteServer(opts: StartRemoteServerOptions): Promise<Remot
     serveStaticFile(req, res, url.pathname, opts.staticDir);
   });
 
-  // --- WebSocket server ---
-  const wss = new WebSocketServer({
-    server,
-    maxPayload: 64 * 1024,
-    verifyClient: (info, cb) => {
-      if (!isBrowserOriginAllowed(info.req.headers)) {
-        cb(false, 403, 'Forbidden origin');
-        return;
-      }
-      if (wss.clients.size >= 10) {
-        cb(false, 429, 'Too many connections');
-        return;
-      }
-      // Also accept token in URL query for backward compatibility, but
-      // the preferred flow is first-message auth (avoids token in URL).
-      cb(true);
-    },
-  });
-
-  const clientSubs = new WeakMap<WebSocket, Map<string, (data: string) => void>>();
-  // The agents each client asked to stream; unlike clientSubs, this outlives the PTY.
-  const clientWants = new WeakMap<WebSocket, Set<string>>();
-  // Which phone currently sizes each agent's PTY (see ViewSizeCommand).
-  const viewSizeOwners = new Map<string, WebSocket>();
-  const authenticatedClients = new Set<WebSocket>();
-  const clientTokenTypes = new Map<WebSocket, 'coordinator' | 'mobile' | 'paired'>();
-  /** Credential hash of each paired phone's socket, so revoking one phone closes only its sockets. */
-  const clientPairedHashes = new Map<WebSocket, Buffer>();
-  const pendingSubmissions = new Map<string, ReturnType<typeof setTimeout>>();
-  const authTimers = new WeakMap<WebSocket, ReturnType<typeof setTimeout>>();
-  const clientChats = new WeakMap<WebSocket, ReturnType<typeof createChatSubscriptions>>();
-  // A phone on a slow link cannot drain a full conversation every frame interval;
-  // past this backlog, chat frames wait rather than pile up in the send buffer.
-  const SOCKET_BACKLOG_BYTES = 1024 * 1024;
-  const MAX_AGENT_SUBSCRIPTIONS = 256;
-
-  /** The project whose Project chat runs as this chat, if any. */
-  function projectOfChat(agentId: string): string | undefined {
-    const chat = opts.chats?.list().find((candidate) => candidate.agentId === agentId);
-    return chat && projectOfProjectChat(chat.taskId);
-  }
-
-  /**
-   * A message sent to Project chat like one to any other chat, as the Android app
-   * does, follows the desktop's rules for it all the same. That app shows nothing
-   * of what waits, so a message that would have to wait is refused with the reason.
-   */
-  async function sendChatToProjectChat(projectId: string, value: unknown): Promise<void> {
-    const send = opts.sendToProjectChatFromMobile;
-    if (!send) throw new Error('Project chat unavailable');
-    const text = projectChatMessage(value);
-    if (typeof text !== 'string') throw new Error(text.error);
-    await send({ projectId, text, onlyNow: true });
-  }
-
-  /**
-   * Stream an agent's terminal to a phone, starting from its rendered snapshot.
-   * Also runs again when the agent's PTY respawns under the same ID (switching
-   * a task back from chat to terminal), since the old PTY's subscribers die with it.
-   */
-  function streamAgent(ws: WebSocket, agentId: string): void {
-    const subs = clientSubs.get(ws);
-    const sendScrollback = (data: string, cols: number, rows: number) => {
-      if (ws.readyState !== WebSocket.OPEN) return;
-      ws.send(
-        JSON.stringify({
-          type: 'scrollback',
-          agentId,
-          data,
-          cols,
-          rows,
-        } satisfies ServerMessage),
-      );
-    };
-    const sendRawScrollback = () => {
-      const scrollback = getAgentScrollback(agentId);
-      if (scrollback) sendScrollback(scrollback, getAgentCols(agentId), getAgentRows(agentId));
-    };
-    const cb = (encoded: string) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        if (ws.bufferedAmount > SOCKET_BACKLOG_BYTES) {
-          // Terminal chunks cannot be skipped safely. Release the queued bytes;
-          // the phone reconnects and resets its terminal from scrollback replay.
-          ws.terminate();
-          return;
-        }
-        ws.send(
-          JSON.stringify({
-            type: 'output',
-            agentId,
-            data: encoded,
-          } satisfies ServerMessage),
-        );
-      }
-    };
-    // Phones get the rendered screen and history; a live agent's raw
-    // replay can be nothing but repaints of its last screen.
-    const subscriber = subscribeToAgentRendered(
-      agentId,
-      (snapshot) => {
-        if (snapshot) sendScrollback(snapshot.data, snapshot.cols, snapshot.rows);
-        else sendRawScrollback();
-      },
-      {
-        onOutput: cb,
-        onResize: (cols, rows) => {
-          if (ws.readyState !== WebSocket.OPEN) return;
-          ws.send(
-            JSON.stringify({ type: 'terminal-size', agentId, cols, rows } satisfies ServerMessage),
-          );
-        },
-      },
-    );
-    if (subscriber) {
-      subs?.set(agentId, subscriber);
-    } else {
-      // Not a live PTY session: replay what is left, as before.
-      sendRawScrollback();
-      if (subscribeToAgent(agentId, cb)) subs?.set(agentId, cb);
-    }
-  }
-
-  function broadcast(msg: ServerMessage): void {
-    const json = JSON.stringify(msg);
-    for (const client of wss.clients) {
-      if (client.readyState === WebSocket.OPEN && authenticatedClients.has(client)) {
-        client.send(json);
-      }
-    }
-  }
-
-  // Baseline existing tasks so enabling remote access does not replay old requests.
-  push.snapshot(agentList());
-  const publishAgents = () => {
-    const list = agentList();
-    push.snapshot(list);
-    broadcast({ type: 'agents', list });
-  };
-  const unsubSpawn = onPtyEvent('spawn', (agentId, data) => {
-    publishAgents();
-    if ((data as { reattached?: boolean } | undefined)?.reattached) return;
-    // A new PTY under a known ID (a task switched back from chat to terminal)
-    // starts with no subscribers, and the phone still believes it is streaming.
-    for (const client of wss.clients) {
-      if (!clientWants.get(client)?.has(agentId)) continue;
-      const stale = clientSubs.get(client)?.get(agentId);
-      if (stale) unsubscribeFromAgent(agentId, stale);
-      clientSubs.get(client)?.delete(agentId);
-      streamAgent(client, agentId);
-    }
-  });
-
-  const unsubChats =
-    opts.chats?.onChange(() => {
-      publishAgents();
-      for (const client of wss.clients) clientChats.get(client)?.rebind();
-    }) ?? (() => {});
-
-  const unsubListChanged = onPtyEvent('list-changed', publishAgents);
-
-  const unsubExit = onPtyEvent('exit', (agentId, data) => {
-    canvasAgents.delete(agentId);
-    const { exitCode } = (data ?? {}) as { exitCode?: number };
-    broadcast({ type: 'status', agentId, status: 'exited', exitCode: exitCode ?? null });
-    // Clean stale subscription entries from all connected clients
-    for (const client of wss.clients) {
-      clientSubs.get(client)?.delete(agentId);
-    }
-    setTimeout(() => {
-      publishAgents();
-    }, 100);
-  });
-
-  // A phone that leaves Wi-Fi sends no close frame, so without pings its socket
-  // (and any PTY size it owns) would linger until TCP gives up, which for an
-  // idle agent can be never. A socket that misses one ping is terminated, which
-  // runs the close handler and hands view sizes back to the desktop.
-  const awaitingPong = new WeakSet<WebSocket>();
-  const heartbeat = setInterval(() => {
-    for (const client of wss.clients) {
-      if (awaitingPong.has(client)) {
-        client.terminate();
-        continue;
-      }
-      awaitingPong.add(client);
-      client.ping();
-    }
-  }, opts.heartbeatMs ?? 30_000);
-  heartbeat.unref();
-
-  wss.on('connection', (ws, req) => {
-    clientSubs.set(ws, new Map());
-    clientWants.set(ws, new Set());
-    ws.on('pong', () => awaitingPong.delete(ws));
-    // A malformed or oversized frame makes ws emit 'error' on the socket, then
-    // close it; with no listener that would throw in the main process.
-    ws.on('error', (err) => warn('remote', 'WebSocket client error', { err: err.message }));
-    if (opts.chats)
-      clientChats.set(
-        ws,
-        createChatSubscriptions(
-          opts.chats,
-          (message) => {
-            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
-          },
-          () => ws.bufferedAmount > SOCKET_BACKLOG_BYTES,
-        ),
-      );
-
-    // Support legacy URL-based auth (verifyClient accepted all connections).
-    // Only coordinator token grants WS access; subtask and mobile tokens are denied.
-    if (classifyToken(req) === 'coordinator') {
-      authenticatedClients.add(ws);
-      clientTokenTypes.set(ws, 'coordinator');
-      const list = agentList();
-      ws.send(JSON.stringify({ type: 'agents', list } satisfies ServerMessage));
-    } else {
-      // Close unauthenticated connections after 5 seconds. Distinct code from
-      // 4001: the phone treats 4001 as "my token is stale" and discards it,
-      // which a slow network must not trigger.
-      const authTimer = setTimeout(() => {
-        if (authenticatedClients.has(ws)) return;
-        ws.close(4002, 'Auth timeout');
-        // A client that never answers the close frame would hold one of the ten
-        // connection slots for ws's 30 s closing timeout.
-        setTimeout(() => ws.terminate(), 1_000).unref();
-      }, 5_000);
-      authTimers.set(ws, authTimer);
-    }
-
-    ws.on('message', (raw) => {
-      const msg = parseClientMessage(String(raw));
-      if (!msg) return;
-
-      // Handle first-message auth. Coordinator, mobile, and paired tokens
-      // grant WS access (with different write rights, below); subtask tokens
-      // are denied.
-      if (msg.type === 'auth') {
-        const tokenType = classifyCandidate(msg.token);
-        if (tokenType === 'coordinator' || tokenType === 'mobile' || tokenType === 'paired') {
-          authenticatedClients.add(ws);
-          clientTokenTypes.set(ws, tokenType);
-          if (tokenType === 'paired') {
-            clientPairedHashes.set(ws, createHash('sha256').update(msg.token).digest());
-          }
-          const timer = authTimers.get(ws);
-          if (timer) clearTimeout(timer);
-          const list = agentList();
-          ws.send(JSON.stringify({ type: 'agents', list } satisfies ServerMessage));
-          ws.send(
-            JSON.stringify({ type: 'addresses', ...networkBaseUrls() } satisfies ServerMessage),
-          );
-        } else {
-          ws.close(4001, 'Unauthorized');
-        }
-        return;
-      }
-
-      // Reject messages from unauthenticated clients
-      if (!authenticatedClients.has(ws)) {
-        ws.close(4001, 'Unauthorized');
-        return;
-      }
-
-      // Write rights by token class. The mobile token travels in a QR-code
-      // URL over plain HTTP, so it is view-only: anything that can capture
-      // that URL must not be able to type into a shell on this machine.
-      // Typing (`input`) needs the paired token — the phone proved it can
-      // read the pairing PIN off the desktop screen. Resize (desktop owns the
-      // geometry) and kill stay coordinator-only.
-      const tokenType = clientTokenTypes.get(ws);
-      if (
-        (msg.type === 'input' || msg.type === 'chat-action') &&
-        tokenType !== 'coordinator' &&
-        tokenType !== 'paired'
-      ) {
-        ws.close(4003, 'Pairing required');
-        return;
-      }
-      // A viewing phone may size or scroll the terminal once paired: both change
-      // what the desktop pane shows, and typing already needs the same trust.
-      if (
-        (msg.type === 'view-size' || msg.type === 'scroll') &&
-        tokenType !== 'coordinator' &&
-        tokenType !== 'paired'
-      ) {
-        ws.close(4003, 'Pairing required');
-        return;
-      }
-      if ((msg.type === 'resize' || msg.type === 'kill') && tokenType !== 'coordinator') {
-        ws.close(4003, 'Forbidden');
-        return;
-      }
-
-      switch (msg.type) {
-        case 'chat-subscribe':
-          clientChats.get(ws)?.subscribe(msg.agentId);
-          break;
-
-        case 'chat-unsubscribe':
-          clientChats.get(ws)?.unsubscribe(msg.agentId);
-          break;
-
-        case 'chat-action': {
-          const reply = (ok: boolean, error?: string) => {
-            if (ws.readyState !== WebSocket.OPEN) return;
-            ws.send(
-              JSON.stringify({
-                type: 'input-result',
-                requestId: msg.requestId,
-                ok,
-                error,
-              } satisfies ServerMessage),
-            );
-          };
-          if (!opts.chats) {
-            reply(false, 'Chat is not available from this computer.');
-            break;
-          }
-          // From a paired phone only: these count as the user's own words.
-          const projectId =
-            tokenType === 'paired' && msg.action === 'send'
-              ? projectOfChat(msg.agentId)
-              : undefined;
-          (projectId
-            ? sendChatToProjectChat(projectId, msg.params.text)
-            : runRemoteChatAction(opts.chats, msg)
-          ).then(
-            () => reply(true),
-            (error: unknown) =>
-              reply(false, error instanceof Error ? error.message : String(error)),
-          );
-          break;
-        }
-
-        case 'input': {
-          const reply = (ok: boolean, error?: string) => {
-            if (msg.requestId && ws.readyState === WebSocket.OPEN) {
-              ws.send(
-                JSON.stringify({
-                  type: 'input-result',
-                  requestId: msg.requestId,
-                  ok,
-                  error,
-                } satisfies ServerMessage),
-              );
-            }
-          };
-          // Only a message has a draft; a key press comes without `submit`.
-          const unavailable = () =>
-            reply(
-              false,
-              `This agent is no longer available.${msg.submit ? ' Your draft has been kept.' : ''}`,
-            );
-          if (pendingSubmissions.has(msg.agentId)) {
-            reply(false, 'Another message is being submitted. Try again in a moment.');
-            break;
-          }
-          const writeText = () => {
-            try {
-              writeToAgent(msg.agentId, msg.data);
-            } catch {
-              unavailable();
-              return;
-            }
-            if (!msg.submit) {
-              reply(true);
-              return;
-            }
-            // Let the TUI finish processing pasted text before submitting it.
-            const delay = Math.min(500, Math.max(50, msg.data.split('\n').length * 15));
-            pendingSubmissions.set(
-              msg.agentId,
-              setTimeout(() => {
-                pendingSubmissions.delete(msg.agentId);
-                try {
-                  writeToAgent(msg.agentId, String.fromCharCode(13));
-                  reply(true);
-                } catch {
-                  reply(
-                    false,
-                    'Text reached the terminal, but submission failed. Check the terminal before retrying.',
-                  );
-                }
-              }, delay),
-            );
-          };
-          if (!msg.prefixKey) {
-            writeText();
-            break;
-          }
-          try {
-            writeToAgent(msg.agentId, msg.prefixKey);
-          } catch {
-            unavailable();
-            break;
-          }
-          // Keep holding the agent across the gap: the prefix needs its own
-          // terminal read to register as a keystroke, and another phone
-          // submitting into the shell prompt it opens would run as a command.
-          pendingSubmissions.set(
-            msg.agentId,
-            setTimeout(() => {
-              pendingSubmissions.delete(msg.agentId);
-              writeText();
-            }, PREFIX_KEY_DELAY_MS),
-          );
-          break;
-        }
-
-        case 'resize':
-          try {
-            resizeAgent(msg.agentId, msg.cols, msg.rows);
-          } catch {
-            /* agent gone */
-          }
-          break;
-
-        case 'view-size': {
-          const size =
-            msg.cols !== undefined && msg.rows !== undefined
-              ? { cols: msg.cols, rows: msg.rows }
-              : null;
-          // The last phone to size an agent owns it; only the owner hands it back.
-          if (!size && viewSizeOwners.get(msg.agentId) !== ws) break;
-          try {
-            setAgentRemoteSize(msg.agentId, size);
-            if (size) viewSizeOwners.set(msg.agentId, ws);
-            else viewSizeOwners.delete(msg.agentId);
-          } catch {
-            viewSizeOwners.delete(msg.agentId);
-          }
-          break;
-        }
-
-        case 'scroll':
-          scrollAgent(msg.agentId, msg.lines, msg.col, msg.row);
-          break;
-
-        case 'kill':
-          try {
-            killAgent(msg.agentId);
-          } catch {
-            /* agent gone */
-          }
-          break;
-
-        case 'subscribe': {
-          const wants = clientWants.get(ws);
-          // Wants outlive their agents, so cap them: a phone streams a handful of agents, and
-          // any string is accepted as an id.
-          if (!wants || (wants.size >= MAX_AGENT_SUBSCRIPTIONS && !wants.has(msg.agentId))) break;
-          wants.add(msg.agentId);
-          if (clientSubs.get(ws)?.has(msg.agentId)) break;
-          streamAgent(ws, msg.agentId);
-          break;
-        }
-
-        case 'unsubscribe': {
-          clientWants.get(ws)?.delete(msg.agentId);
-          const subs = clientSubs.get(ws);
-          const cb = subs?.get(msg.agentId);
-          if (cb) {
-            unsubscribeFromAgent(msg.agentId, cb);
-            subs?.delete(msg.agentId);
-          }
-          break;
-        }
-      }
-    });
-
-    ws.on('close', () => {
-      for (const [agentId, owner] of viewSizeOwners) {
-        if (owner !== ws) continue;
-        viewSizeOwners.delete(agentId);
-        try {
-          setAgentRemoteSize(agentId, null);
-        } catch {
-          /* agent gone */
-        }
-      }
-      authenticatedClients.delete(ws);
-      clientTokenTypes.delete(ws);
-      clientPairedHashes.delete(ws);
-      const timer = authTimers.get(ws);
-      if (timer) clearTimeout(timer);
-      const subs = clientSubs.get(ws);
-      if (subs) {
-        for (const [agentId, cb] of subs) {
-          unsubscribeFromAgent(agentId, cb);
-        }
-      }
-      clientChats.get(ws)?.dispose();
-    });
-  });
-
   let bindHost = opts.host ?? '0.0.0.0';
   let rebinding: Promise<void> | undefined;
-
-  // ws forwards HTTP server errors to itself before the HTTP startup listener
-  // runs. Handle that event so a port collision can reject startup and let the
-  // caller try the next port, instead of throwing and leaving startup pending.
-  wss.on('error', (err) => {
-    console.error('[remote] Server error:', err.message);
-  });
 
   const primaryIp = ips.wifi ?? ips.tailscale ?? '127.0.0.1';
   // url embeds the mobileToken — a view-only credential (see the WS write
   // gate above), so it is safe to surface in the UI and the QR code.
   // Coordinator token never leaves the main process.
-  const phoneUrl = () => `http://${primaryIp}:${opts.port}?token=${mobileToken}`;
+  const phoneUrl = () => `http://${primaryIp}:${opts.port}?token=${phones.mobileToken()}`;
   /** Re-detects IPs each call so newly connected interfaces (e.g. Tailscale) are picked up. */
   function networkBaseUrls(): Omit<AddressesMessage, 'type'> {
     const cur = getNetworkIps();
@@ -2397,33 +1603,28 @@ export function startRemoteServer(opts: StartRemoteServerOptions): Promise<Remot
     };
   }
 
+  const sockets = createPhoneSockets({
+    server,
+    opts,
+    phones,
+    canvasAgents,
+    tokens,
+    agentList,
+    networkBaseUrls,
+  });
+
   const result: RemoteServer = {
     unregisterCanvasAgent: (agentId) => {
-      canvasAgents.delete(agentId);
+      canvasAgents.remove(agentId);
     },
-    registerCanvasAgent: (taskId, agentId, isActive, session) => {
-      const existing = canvasAgents.get(agentId);
-      if (
-        existing?.taskId === taskId &&
-        existing.session?.sessionInstanceId === session?.sessionInstanceId
-      )
-        return existing.token.toString();
-      const secret = randomBytes(24).toString('base64url');
-      canvasAgents.set(agentId, { taskId, token: Buffer.from(secret), isActive, session });
-      return secret;
-    },
-    getSessionAgents: () =>
-      [...canvasAgents].flatMap(([agentId, record]) =>
-        record.session && canvasActive([agentId, record])
-          ? [{ agentId, taskId: record.taskId, ...record.session }]
-          : [],
-      ),
-    hasCanvasAgents: () => [...canvasAgents].some(canvasActive),
-    coordinatorTokenFor,
-    token,
-    subtaskToken,
+    registerCanvasAgent: canvasAgents.register,
+    getSessionAgents: canvasAgents.sessionAgents,
+    hasCanvasAgents: canvasAgents.hasActive,
+    coordinatorTokenFor: tokens.coordinatorTokenFor,
+    token: tokens.token,
+    subtaskToken: tokens.subtaskToken,
     get mobileToken() {
-      return mobileToken;
+      return phones.mobileToken();
     },
     port: opts.port,
     get bindHost() {
@@ -2440,7 +1641,7 @@ export function startRemoteServer(opts: StartRemoteServerOptions): Promise<Remot
       rebinding = new Promise<void>((resolve, reject) => {
         // close() releases the listener at once but its callback waits for every socket,
         // including upgraded WebSockets, so drop them all and listen again immediately.
-        for (const client of wss.clients) client.terminate();
+        sockets.terminateAll();
         server.close();
         server.closeAllConnections();
         const listenOn = (target: string, done: (error?: Error) => void) => {
@@ -2481,40 +1682,24 @@ export function startRemoteServer(opts: StartRemoteServerOptions): Promise<Remot
     /** Re-detect network IPs so newly connected interfaces (e.g. Tailscale) are picked up. */
     get wifiUrl() {
       const { wifi } = networkBaseUrls();
-      return wifi ? `${wifi}?token=${mobileToken}` : null;
+      return wifi ? `${wifi}?token=${phones.mobileToken()}` : null;
     },
     get tailscaleUrl() {
       const { tailscale } = networkBaseUrls();
-      return tailscale ? `${tailscale}?token=${mobileToken}` : null;
+      return tailscale ? `${tailscale}?token=${phones.mobileToken()}` : null;
     },
-    connectedClients: () => authenticatedClients.size,
-    shownAgentIds: () =>
-      [...authenticatedClients].flatMap((ws) => [
-        ...(clientWants.get(ws) ?? []),
-        ...(clientChats.get(ws)?.agentIds() ?? []),
-      ]),
-    generatePairingPin,
-    enableRememberedDevices,
-    forgetRememberedDevices: disconnectPhones,
-    listPairedDevices,
-    revokePairedDevice,
+    connectedClients: sockets.connectedClients,
+    shownAgentIds: sockets.shownAgentIds,
+    generatePairingPin: phones.generatePairingPin,
+    enableRememberedDevices: phones.enableRememberedDevices,
+    forgetRememberedDevices: phones.disconnectPhones,
+    listPairedDevices: phones.listPairedDevices,
+    revokePairedDevice: phones.revokePairedDevice,
     stop: (forgetDevices = false) => {
-      if (forgetDevices) revokePairedDevices();
-      // server.close() drains pending HTTP bodies. They must not mint new
-      // credentials after explicit disconnect has revoked remembered phones.
-      stopping = true;
-      push.stop();
-      pairing = null;
+      if (forgetDevices) phones.revokePairedDevices();
+      phones.stop();
       return new Promise<void>((resolve) => {
-        for (const timer of pendingSubmissions.values()) clearTimeout(timer);
-        pendingSubmissions.clear();
-        unsubSpawn();
-        unsubExit();
-        unsubListChanged();
-        unsubChats();
-        clearInterval(heartbeat);
-        for (const client of wss.clients) client.close();
-        wss.close();
+        sockets.close();
         const timeout = setTimeout(() => resolve(), 5_000);
         server.close(() => {
           clearTimeout(timeout);
@@ -2526,13 +1711,8 @@ export function startRemoteServer(opts: StartRemoteServerOptions): Promise<Remot
 
   return new Promise<RemoteServer>((resolve, reject) => {
     const onError = (err: NodeJS.ErrnoException) => {
-      push.stop();
-      unsubSpawn();
-      unsubExit();
-      unsubListChanged();
-      unsubChats();
-      clearInterval(heartbeat);
-      wss.close();
+      phones.stop();
+      sockets.close();
       reject(toFriendlyListenError(err, opts.port));
     };
     server.once('error', onError);
