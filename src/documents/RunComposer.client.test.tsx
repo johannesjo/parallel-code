@@ -4,6 +4,7 @@ import { setStore } from '../store/core';
 import { RunComposer } from './RunComposer';
 import type { DocumentBlock } from './markdown-blocks';
 import { setDocumentComposerDraft, dispatchDocumentRun, type DocumentSelection } from './store';
+import type { DocumentRunRecord } from '../../electron/documents/types';
 import { sendToDocumentTask } from './document-task';
 
 // The composer reads the open project from the store; pin it without opening a workspace.
@@ -64,11 +65,11 @@ const passage: DocumentSelection = {
   wholeDocument: false,
 };
 
-function mount(selection: DocumentSelection | null) {
+function mount(selection: DocumentSelection | null, onClose: () => void = () => {}) {
   const host = document.createElement('div');
   document.body.append(host);
   disposers.push(
-    render(() => <RunComposer selection={selection} blocks={blocks} onClose={() => {}} />, host),
+    render(() => <RunComposer selection={selection} blocks={blocks} onClose={onClose} />, host),
   );
   return host;
 }
@@ -175,6 +176,33 @@ describe('RunComposer', () => {
     const picks = vi.mocked(dispatchDocumentRun).mock.calls[0][1];
     expect(picks.reduce((n, p) => n + p.count, 0)).toBe(2);
     expect(sendToDocumentTask).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['closes once a run started', { id: 'run' } as DocumentRunRecord, ''],
+    ['keeps the instruction when no run started', null, 'Tighten this.'],
+  ])('%s', async (_name, run, left) => {
+    setStore('projects', [
+      {
+        id: 'docs',
+        name: 'Docs',
+        path: '/docs',
+        color: '',
+        kind: 'document',
+        documentPath: 'a.md',
+      },
+    ]);
+    setStore('availableAgents', [agentDef('claude-code', 'Claude Code')]);
+    vi.mocked(dispatchDocumentRun).mockResolvedValueOnce(run);
+    const onClose = vi.fn();
+    const host = mount(passage, onClose);
+    const box = type(host, 'Tighten this.');
+    primaryAction(host).click();
+    await vi.waitFor(() => expect(dispatchDocumentRun).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(onClose).toHaveBeenCalledTimes(run ? 1 : 0);
+    expect(box.value).toBe(left);
   });
 
   it('acts on the whole document when nothing is picked and keeps notes to passages', () => {

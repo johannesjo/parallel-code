@@ -319,7 +319,8 @@ export function RunComposer(props: RunComposerProps) {
   async function run() {
     if (!canRun()) return;
     try {
-      await dispatchDocumentRun(instruction().trim(), picks(), selection());
+      const started = await dispatchDocumentRun(instruction().trim(), picks(), selection());
+      if (!started) return;
       finish();
       setRailTab('history');
     } catch (err) {

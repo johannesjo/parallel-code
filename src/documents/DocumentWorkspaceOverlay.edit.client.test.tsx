@@ -710,6 +710,29 @@ it('runs on the passage where it stands once pending edits are saved', async () 
   expect(scopes).toEqual([expect.objectContaining({ startLine: 5, endLine: 5, quote: 'First.' })]);
 });
 
+it('says why no proposal started when pending edits cannot be saved', async () => {
+  files['notes.md'] = PASSAGES;
+  const answer = vi.mocked(invoke).getMockImplementation();
+  const dispatched = vi.fn();
+  vi.mocked(invoke).mockImplementation(async (channel, args) => {
+    if (channel === IPC.WriteDocumentBlock) throw new Error('disk full');
+    if (channel === IPC.DispatchDocumentRun) dispatched();
+    return answer?.(channel, args);
+  });
+  await mount();
+  const view = await edit('');
+  await compareLine(view, 'First.');
+  const picked = documentStore.selection;
+  if (!picked) throw new Error('No passage was picked');
+  view.dispatch({ changes: { from: 0, insert: 'Intro.\n\n' } });
+
+  await expect(
+    dispatchDocumentRun('Tighten it', [{ agent: CLAUDE, count: 1 }], picked),
+  ).rejects.toThrow('Could not save your edits');
+  expect(dispatched).not.toHaveBeenCalled();
+  expect(documentStore.dispatching).toBe(false);
+});
+
 it('follows a link to a heading in another Markdown editor', async () => {
   files['notes.md'] = '[Jump](other.markdown#setup)\n';
   files['other.markdown'] = '# Other\n\n## Setup\n';

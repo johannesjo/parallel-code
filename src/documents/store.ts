@@ -1301,6 +1301,7 @@ export function buildCandidateSpecs(
   return specs;
 }
 
+/** Starts a run; null when the user opened another document before it could start. */
 export async function dispatchDocumentRun(
   instruction: string,
   picks: readonly DispatchSelection[],
@@ -1311,7 +1312,8 @@ export async function dispatchDocumentRun(
   if (candidates.length === 0) throw new Error('Pick at least one agent with a headless mode.');
   setDocStore('dispatching', true);
   try {
-    if (!(await flushMarkdownEditor())) return null;
+    if (!(await flushMarkdownEditor()))
+      throw new Error('Could not save your edits, so no proposal was started.');
     // Edits saved just now, or not yet rendered, may have moved the passage.
     const { blocks } = await renderDocument(docStore.snapshot?.content ?? '');
     if (!stillOpen(project.id) || docStore.documentPath !== documentPath) return null;
