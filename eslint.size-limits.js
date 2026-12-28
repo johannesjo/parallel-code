@@ -47,6 +47,6 @@ export const FILE_LIMITS = {
   'src/store/remoteTaskHandler.ts': 1058,
   'src/store/superProductivity.ts': 1228,
   'src/store/taskStatus.ts': 1817,
-  'src/store/tasks.ts': 2398,
+  'src/store/tasks.ts': 2300,
   'src/store/types.ts': 1219,
 };

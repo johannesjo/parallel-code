@@ -11,7 +11,7 @@ import {
   isAgentAskingQuestion,
   markAgentOutput,
 } from '../store/taskStatus';
-import { setTaskTerminalInputPending } from '../store/tasks';
+import { setTaskTerminalInputPending } from '../store/task-input';
 import { PromptInput } from './PromptInput';
 
 const taskId = 'task';

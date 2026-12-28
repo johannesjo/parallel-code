@@ -25,13 +25,8 @@ import { noteAgentPrUrl } from '../store/printed-pr-links';
 import { agentChatProvider } from '../store/agent-chat';
 import { saveState } from '../store/persistence';
 import { rememberFromPrompt } from '../store/memory';
-import {
-  sendPrompt,
-  setTaskPromptDraft,
-  setTaskPromptDraftActive,
-  clearPrefillPrompt,
-  clearInitialPrompt,
-} from '../store/tasks';
+import { sendPrompt, clearPrefillPrompt, clearInitialPrompt } from '../store/tasks';
+import { setTaskPromptDraft, setTaskPromptDraftActive } from '../store/task-input';
 import { settleChildUpdate } from '../store/child-updates';
 import { registerAction, unregisterAction } from '../store/focus';
 import { createFocusWhenReady } from '../lib/focus-when-ready';

@@ -53,6 +53,8 @@ vi.mock('../store/tasks', () => ({
   sendPrompt: mocks.sendPrompt,
   clearPrefillPrompt: (taskId: string) => setStore('tasks', taskId, 'prefillPrompt', undefined),
   clearInitialPrompt: (taskId: string) => setStore('tasks', taskId, 'initialPrompt', undefined),
+}));
+vi.mock('../store/task-input', () => ({
   setTaskPromptDraft: (taskId: string, value: string) =>
     setStore('tasks', taskId, 'promptDraft', value),
   setTaskPromptDraftActive: (taskId: string, active: boolean) =>

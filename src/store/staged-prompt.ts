@@ -1,7 +1,8 @@
 import { store } from './core';
 import { setTaskFocusedPanel } from './focused-panel';
 import { revealTaskPromptInput } from './prompt-input-visibility';
-import { setPrefillPrompt, setTaskPromptDraftActive } from './tasks';
+import { setPrefillPrompt } from './tasks';
+import { setTaskPromptDraftActive } from './task-input';
 
 /**
  * Prefills the task's prompt input for the user to read, edit and send.

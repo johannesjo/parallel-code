@@ -180,7 +180,6 @@ import {
   createTask,
   createImportedTask,
   initMCPListeners,
-  setTaskControl,
   collapseTask,
   uncollapseTask,
   closeTask,
@@ -190,9 +189,6 @@ import {
   sendPrompt,
   setLastPrompt,
   pasteDelayMs,
-  markTaskUserActivity,
-  setTaskPromptDraftActive,
-  setTaskTerminalInputPending,
   setTaskTerminalInputPendingFromQuestion,
   clearTerminalInputPendingFromQuestion,
   markTaskMcpPending,
@@ -213,6 +209,12 @@ import {
   stopRunInTask,
   closeShell,
 } from './tasks';
+import {
+  markTaskUserActivity,
+  setTaskControl,
+  setTaskPromptDraftActive,
+  setTaskTerminalInputPending,
+} from './task-input';
 import { cancelTaskGit, taskGitWork } from './task-git';
 import {
   consumePendingRunScript,

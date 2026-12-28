@@ -86,13 +86,8 @@ export {
   setPlanContent,
   toggleAITerminalLayout,
   setTaskLastInputAt,
-  markTaskUserActivity,
-  setTaskPromptDraft,
-  setTaskPromptDraftActive,
-  setTaskTerminalInputPending,
   initMCPListeners,
   getCoordinatorCloseWarning,
-  setTaskControl,
   markTaskMcpPending,
   markTaskMcpReady,
   setTaskMcpLaunchArgs,
@@ -100,6 +95,13 @@ export {
   markTaskMcpError,
   retryTaskMcpStartup,
 } from './tasks';
+export {
+  markTaskUserActivity,
+  setTaskPromptDraft,
+  setTaskPromptDraftActive,
+  setTaskTerminalInputPending,
+  setTaskControl,
+} from './task-input';
 export { updateTaskBranch, undoBranchAdoption, dismissBranchAdoptionNotice } from './task-branch';
 export {
   setActiveTask,
