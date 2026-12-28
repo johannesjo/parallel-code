@@ -4,7 +4,16 @@ Package: `com.parallelcode.phone`. Public policy: <https://parallelcode.app/andr
 The policy source bundled in the app is `app/src/main/assets/privacy.html`. Keep the
 website's `pc-landing-page/public/android-privacy/index.html` identical when updating it.
 
-## Current submission status (2026-10-24)
+## Public version: `0.3.0 (187)`
+
+- Built from `f4a5f7fb` by [this workflow run](https://github.com/johannesjo/parallel-code/actions/runs/51414944930),
+  sent for review on 2026-12-24 and public on Google Play in all countries (checked on 2026-12-28).
+- It fixes two problems of `0.2.0 (60)`: the QR scanner could crash, and on Android 17 the app
+  could not connect over Wi-Fi.
+- Google asks for a trader status for each app before it reviews the next release (App content >
+  Trader status). It is declared for this app.
+
+## First submission: `0.2.0 (60)`, 2026-10-24
 
 - Signed `0.2.0 (60)` is available in internal testing and submitted for production review.
 - Four emulator screenshots are included in the submitted Play listing.
@@ -44,7 +53,8 @@ The historical open items below predate these updates.
    foreground location must not prevent other app features.
 6. Complete Play Console app-content declarations, reviewer access, store assets,
    pricing/countries, and production access. Promote the tested bundle to production
-   and submit for review. Submission is not publication; verify approval and rollout.
+   (Production > Create new release > Add from library), then send the changes for review in
+   the publishing overview. Submission is not publication; verify approval and rollout.
 
 Promote before the next `android/` push to `main`: that push publishes a newer
 internal build over the release candidate (it remains in the app bundle explorer).
@@ -92,11 +102,23 @@ Financial features: None
 Health features: None
 Advertising ID: No (verify merged manifest for each release).
 
-## Release notes (this release)
+## Release notes of 0.3.0 (Play allows 500 characters)
 
-Home Wi-Fi now skips Wait for VPN only while the app is open; the app no longer asks
-for background location. For agent notifications at home, connect your VPN or turn
-off Wait for VPN.
+```text
+Fixed: the QR scanner could crash, and on Android 17 the app couldn't connect over Wi-Fi.
+
+New:
+• Choose the model and reasoning level in chats
+• See the agent's thinking and each file change it asks you to approve
+• Open files a chat links to
+• Send messages to Project chat
+• Continue a task in the cloud
+• Switch between Wi-Fi and Tailscale with one tap
+• Select and copy terminal text
+• New themes: Hearth and Clean
+
+Some of these need Parallel Code 7 on your computer.
+```
 
 ## Declarations requiring care
 
