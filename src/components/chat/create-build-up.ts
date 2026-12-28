@@ -101,7 +101,8 @@ export function createBuildUp(options: {
     }
     if (ranges.length === 1 && ranges[0].start === 0) return;
     attempt();
-    if (topShows() || options.readingBack()) onCleanup(whenIdle(addStep));
+    // A gap closes in any case: a jump to one of the newest entries can leave it in view.
+    if (ranges.length > 1 || topShows() || options.readingBack()) onCleanup(whenIdle(addStep));
   });
   return {
     shows: (index: number) => built().some(({ start, end }) => index >= start && index < end),

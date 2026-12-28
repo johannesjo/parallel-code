@@ -117,6 +117,14 @@ it('holds the view where a search jump puts it while the matching entry opens', 
   expect(jumpButton()).not.toBeNull();
 });
 
+it('holds a search match on the last screen when new output lands', () => {
+  goTo(700);
+  scrolled();
+  grow(200);
+  expect(top).toBe(700);
+  expect(jumpButton()).not.toBeNull();
+});
+
 it('leaves a touch that turned into a scroll to its own scroll events', () => {
   scroller().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
   window.dispatchEvent(new PointerEvent('pointercancel'));
@@ -329,6 +337,19 @@ describe('earlier entries added above', () => {
     scrolled();
     expect(addBefore(2, 700)).toBe(true);
     expect(top).toBe(3200);
+  });
+
+  it('leaves an entry the reader opens above a search match where it is', () => {
+    goTo(500, entries()[2]);
+    scrolled();
+    // With the keyboard too, a click is what opens it.
+    entries()[1].click();
+    lay([300, 700, 400]);
+    resized();
+    expect(top).toBe(500);
+    // Now that entry is what stays in place.
+    addAbove(200);
+    expect(top).toBe(700);
   });
 
   it('keeps the reader in place when the line for missing messages goes', () => {

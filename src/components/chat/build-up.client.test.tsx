@@ -192,6 +192,16 @@ it('adds the earlier entries once the reader scrolls up', () => {
   expect(built()).toEqual(ids(answers(201)));
 });
 
+it('adds the earlier entries in a browser without idle callbacks, such as Safari', () => {
+  vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
+  vi.stubGlobal('requestIdleCallback', undefined);
+  open(answers(200));
+  onScreen(true, false);
+  scrollUp();
+  vi.advanceTimersByTime(5000);
+  expect(built()).toEqual(ids(answers(200)));
+});
+
 it('shows the newest entries first when a long history arrives in an open chat', () => {
   open([]);
   onScreen(true);
@@ -311,6 +321,18 @@ it('has what is around a search match there, and closes the gap from both sides'
   expect(after.length - after.indexOf('gap')).toBeGreaterThan(before.length - gap);
   idleUntilDone();
   expect(shown()).toEqual(ids(answers(600)));
+});
+
+it('closes the gap after a jump even if the newest message is in view again', () => {
+  open(answers(600));
+  onScreen(true, false);
+  searchFor('Answer 300');
+  expect(container.querySelector('.chat-jump')).toBeNull();
+  expect(shown()).toContain('gap');
+  idleUntilDone();
+  expect(shown()).not.toContain('gap');
+  // Nobody went back further than that.
+  expect(built()).not.toContain('a200');
 });
 
 it('keeps what an earlier jump built', () => {

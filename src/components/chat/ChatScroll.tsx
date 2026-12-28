@@ -33,9 +33,9 @@ export function ChatScroll(props: {
   let lastTop = 0;
   let scrolledAt = -Infinity;
   let touchY = 0;
-  /** The entry at the top of the reader's view, or the one they went to, and where it was, so
-   *  that adding one above it, or one growing once its code or diagram is drawn, does not
-   *  move the reader. */
+  /** The entry at the top of the reader's view, or the one they last went to or clicked, and
+   *  where it was, so that adding one above it, or one growing once its code or diagram is
+   *  drawn, does not move the reader. */
   let place: { entry: Element; top: number } | undefined;
   const [latest, setLatest] = createSignal(true);
   const scrolling = () => performance.now() - scrolledAt < SCROLL_END_MS;
@@ -49,6 +49,7 @@ export function ChatScroll(props: {
     lastTop = scroll.scrollTop;
     setLatest(true);
   }
+  const entryOf = (element: Element) => element.closest('.chat-transcript > :not(.chat-gap)');
   function holdAt(scroller: HTMLElement, entry: Element | null | undefined) {
     const edge = scroller.getBoundingClientRect().top;
     place = entry ? { entry, top: entry.getBoundingClientRect().top - edge } : undefined;
@@ -76,7 +77,7 @@ export function ChatScroll(props: {
     target.scrollIntoView({ block: 'center' });
     lastTop = scroll.scrollTop;
     // Not the entry at the top edge: others may be added between that one and the target.
-    holdAt(scroll, target.closest('.chat-transcript > *'));
+    holdAt(scroll, entryOf(target));
   }
   // By hand, as Safari, and so the phone UI on iOS, cannot be relied on for scroll anchoring.
   function keepPlace(scroller: HTMLElement) {
@@ -162,8 +163,8 @@ export function ChatScroll(props: {
         // passes through the bottom zone and must not.
         onScroll={(event) => {
           const element = event.currentTarget;
-          if (element.scrollTop >= lastTop && atBottom(element)) following = true;
           // Equal after a scroll of our own, which recorded where it went.
+          if (element.scrollTop > lastTop && atBottom(element)) following = true;
           if (element.scrollTop !== lastTop) {
             scrolledAt = performance.now();
             holdPlace(element);
@@ -194,6 +195,12 @@ export function ChatScroll(props: {
           following = false;
           window.addEventListener('pointerup', release);
           window.addEventListener('pointercancel', release);
+        }}
+        // What the reader opens is what they look at now. Held at a search match below it,
+        // the log would push it up by all that it opens.
+        onClick={(event) => {
+          const entry = entryOf(event.target);
+          if (entry) holdAt(event.currentTarget, entry);
         }}
       >
         <div ref={content}>{props.children}</div>
