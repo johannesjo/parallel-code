@@ -32,8 +32,9 @@ import { warn as logWarn, errMessage } from '../log.js';
 
 const ROUTES: ReadonlySet<string> = new Set(['/hook/claude', '/hook/codex', '/usage/claude']);
 
-/** Hook payloads are small; anything larger is not a hook. */
-const MAX_BODY_BYTES = 64 * 1024;
+/** A permission request or tool result carries the whole file that a tool writes, so
+ *  64 KB lost real events. A model's output limit keeps its tool input well below this. */
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
 
 export interface AgentHookServerOptions {
   /** Directory for the endpoint file, hook script, and Claude settings. */
@@ -81,6 +82,7 @@ function readBody(req: http.IncomingMessage): Promise<string | null> {
     req.on('data', (chunk: Buffer) => {
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
+        logWarn('agent-hooks', 'dropped an oversize hook event', { route: req.url });
         resolve(null);
         req.destroy();
         return;

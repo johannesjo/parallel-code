@@ -19,9 +19,11 @@ import {
   getExitHandler,
   getHookEventHandler,
   getInterruptHandler,
+  getPromptSubmittedHandler,
   getSpawnHandler,
   mockCreateBackendTask,
   mockGetAgentMeta,
+  mockGetAgentPromptSnapshot,
   mockWriteToAgent,
 } from './coordinator-test-harness.js';
 
@@ -425,19 +427,159 @@ describe('Claude waits that survive a sibling tool result', () => {
     await expect(waiter.promise).resolves.toEqual({ reason: 'idle' });
   });
 
-  it('lets an explicit prompt finish even when a wait opens during its paste delay', async () => {
+  it('queues an explicit prompt while a dialog is open and delivers it once after the wait', async () => {
+    await deliverAssignment();
+    startToolWait('Bash');
+    await vi.advanceTimersByTimeAsync(5_000);
+    emitAgentOutput('❯ 1. Yes\n  2. No\n');
+    mockWriteToAgent.mockClear();
+
+    await expect(coordinator.sendPrompt(task.id, 'please continue')).resolves.toEqual({
+      queued: true,
+    });
+    emitAgentOutput('\n❯ ');
+    await vi.advanceTimersByTimeAsync(2 * SILENCE_MS);
+    expect(mockWriteToAgent).not.toHaveBeenCalled();
+    expect(coordinator.getTaskStatus(task.id)?.pendingPromptCount).toBe(1);
+
+    deliver({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'blocked' });
+    deliver({ hook_event_name: 'Stop' });
+    for (let i = 0; i < 3; i += 1) {
+      emitAgentOutput('\n❯ ');
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(mockWriteToAgent.mock.calls.map(([, data]) => data)).toEqual([
+      '\x1b[I',
+      'please continue',
+      '\r',
+    ]);
+  });
+
+  it('holds the Enter of an explicit prompt when a wait opens during its paste delay', async () => {
     await deliverAssignment();
     mockWriteToAgent.mockClear();
     const sent = coordinator.sendPrompt(task.id, 'explicit input');
 
     startToolWait('Bash');
     await vi.advanceTimersByTimeAsync(50);
-    await expect(sent).resolves.toEqual({ queued: false });
-    expect(mockWriteToAgent.mock.calls.map(([, data]) => data)).toEqual([
-      '\x1b[I',
-      'explicit input',
-      '\r',
-    ]);
-    expect(mockWriteToAgent.mock.calls.every((call) => call.length === 2)).toBe(true);
+    await expect(sent).resolves.toEqual({ queued: true });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(coordinator.getTaskStatus(task.id)?.delivery).toMatchObject({
+      state: 'queued',
+      sinceMs: 5_000,
+    });
+
+    deliver({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'blocked' });
+    deliver({ hook_event_name: 'Stop' });
+    // Typed now, it would join the text still in the composer.
+    await expect(coordinator.sendPrompt(task.id, 'second')).resolves.toEqual({ queued: true });
+    await vi.advanceTimersByTimeAsync(100);
+    const writes = () => mockWriteToAgent.mock.calls.map(([, data]) => data);
+    expect(writes()).toEqual(['\x1b[I', 'explicit input']);
+
+    // The composer comes back with the held text in it.
+    emitAgentOutput('\n❯ explicit input\n  ? for shortcuts');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(writes()).toEqual(['\x1b[I', 'explicit input', '\r']);
+
+    emitAgentOutput('\n❯ ');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(writes().slice(3)).toEqual(['\x1b[I', 'second', '\r']);
+  });
+
+  /** Types a prompt whose Enter is held by a wait that opened during the paste delay. */
+  async function holdPrompt(prompt: string, source: HookSource = 'claude'): Promise<void> {
+    await deliverAssignment();
+    mockWriteToAgent.mockClear();
+    const sent = coordinator.sendPrompt(task.id, prompt);
+    deliver({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'blocked' }, source);
+    deliver(
+      { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_use_id: 'blocked' },
+      source,
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(sent).resolves.toEqual({ queued: true });
+  }
+
+  it('submits a held prompt that was back on screen before its wait ended', async () => {
+    await holdPrompt('explicit input');
+    // The answer reached Claude without a hook, so only its idle notification ends the wait.
+    emitAgentOutput('❯ 1. Yes\n  2. No\n');
+    emitAgentOutput('\n❯ explicit input\n  ? for shortcuts');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(mockWriteToAgent).not.toHaveBeenCalledWith(task.agentId, '\r');
+
+    deliver({ hook_event_name: 'Notification', notification_type: 'idle_prompt' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mockWriteToAgent.mock.calls.filter(([, data]) => data === '\r')).toHaveLength(1);
+  });
+
+  it('submits a held prompt from the rendered screen of Codex', async () => {
+    agentCommand('codex');
+    const showScreen = (text: string) =>
+      mockGetAgentPromptSnapshot.mockReturnValue({
+        text,
+        bracketedPaste: true,
+        alternateScreen: true,
+      });
+    const footer = '\n\n  GPT-6.1-Sol default · ~/repo';
+    await holdPrompt('1. Fix the bug', 'codex');
+    showScreen('  Would you like to run the following command?\n› 1. Yes, proceed (y)\n  2. No');
+    emitAgentOutput('\x1b[30;1H› 1. Yes, proceed (y)');
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    const blocked = { tool_name: 'Bash', tool_use_id: 'blocked' };
+    deliver({ hook_event_name: 'PostToolUse', ...blocked }, 'codex');
+    deliver({ hook_event_name: 'Stop' }, 'codex');
+    showScreen(`• Done.\n\n› 1. Fix the bug${footer}`);
+    emitAgentOutput('\x1b[37;3H1. Fix the bug');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(mockWriteToAgent).not.toHaveBeenCalledWith(task.agentId, '\r');
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(mockWriteToAgent.mock.calls.filter(([, data]) => data === '\r')).toHaveLength(1);
+  });
+
+  it('reports a held prompt as stalled when it is still unsubmitted long after the turn', async () => {
+    await holdPrompt('explicit input');
+    const blocked = { tool_name: 'Bash', tool_use_id: 'blocked' };
+    deliver({ hook_event_name: 'PostToolUse', ...blocked });
+    await vi.advanceTimersByTimeAsync(60_000);
+    deliver({ hook_event_name: 'Stop' });
+    // The input box shows something the coordinator does not recognise as its prompt.
+    emitAgentOutput('\n❯ …scrolled text');
+    const stalled = async () => {
+      const wait = coordinator.waitForSignalDone('coord-1', 5_000);
+      await vi.advanceTimersByTimeAsync(5_000);
+      return (await wait).stalled;
+    };
+    // Its delivery is still due shortly after the turn.
+    expect(await stalled()).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await stalled()).toMatchObject([{ taskId: task.id, delivery: { state: 'queued' } }]);
+  });
+
+  it('times a new prompt afresh after the user submitted the held one', async () => {
+    await holdPrompt('explicit input');
+    getPromptSubmittedHandler()(task.agentId);
+    await vi.advanceTimersByTimeAsync(90_000);
+
+    await expect(coordinator.sendPrompt(task.id, 'next')).resolves.toEqual({ queued: true });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(coordinator.getTaskStatus(task.id)?.delivery).toMatchObject({ sinceMs: 1_000 });
+  });
+
+  it('tells the coordinator that an open question holds its prompt', async () => {
+    await deliverAssignment();
+    startToolWait('Bash');
+    await coordinator.sendPrompt(task.id, 'please continue');
+    const wait = coordinator.waitForSignalDone('coord-1', 61_000);
+    await vi.advanceTimersByTimeAsync(61_000);
+
+    await expect(wait).resolves.toMatchObject({
+      timedOut: true,
+      stalled: [{ taskId: task.id, delivery: { state: 'queued', blockedBy: 'open_question' } }],
+    });
   });
 });

@@ -51,7 +51,7 @@ export interface CoordinatedTask {
   mergedByUser?: string;
   // Coordinator notification lifecycle flags
   assignedPromptDelivered?: boolean;
-  /** A prompt body was typed but its Enter failed; submit it before the next prompt. */
+  /** A prompt body was typed but its Enter failed or was held; submit it before the next prompt. */
   unsubmittedPrompt?: boolean;
   /** Since when the oldest undelivered prompt has waited to be typed. */
   promptQueuedAt?: number;

@@ -148,6 +148,7 @@ vi.mock('../shared/prompt-detect.js', async (importOriginal) => {
   const blockedByMenu = (tail: string): boolean => real.showsSelectionMenu(tail);
   return {
     cursorRowsToLines: real.cursorRowsToLines,
+    inputBoxHolds: real.inputBoxHolds,
     stripAnsi: (s: string) =>
       s.replace(
         // eslint-disable-next-line no-control-regex

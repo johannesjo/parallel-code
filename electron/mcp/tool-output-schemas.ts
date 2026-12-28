@@ -128,7 +128,7 @@ const landedMetadata = object(
 const delivery = object(
   {
     state: { enum: ['queued', 'unconfirmed'] },
-    blockedBy: { enum: ['agent_startup', 'user_activity', 'agent_busy'] },
+    blockedBy: { enum: ['agent_startup', 'user_activity', 'open_question', 'agent_busy'] },
     sinceMs: { type: 'number', minimum: 0 },
   },
   ['state', 'sinceMs'],

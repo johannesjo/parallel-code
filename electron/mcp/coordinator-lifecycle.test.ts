@@ -252,6 +252,26 @@ describe('stranded prompt without a queue', () => {
     expect(task.unsubmittedPrompt).toBe(false);
   });
 
+  it('submits the stranded body on its own when another prompt is sent', async () => {
+    const task = await strandWithoutQueue();
+
+    await expect(coordinator.sendPrompt(task.id, 'next')).resolves.toEqual({ queued: true });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(mockWriteToAgent.mock.calls.map(([, data]) => data)).toEqual(['\r']);
+
+    getOutputCb()(encode('Worked ❯ '));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(getAgentTextWrites()).toEqual(['next']);
+  });
+
+  it('does not report the unstarted task idle when the renderer reattaches', async () => {
+    const task = await strandWithoutQueue();
+
+    mockGetAgentScrollback.mockReturnValue(Buffer.from('do work ❯ ').toString('base64'));
+    getSpawnHandler()(task.agentId, { reattached: true });
+    expect(task.status).toBe('running');
+  });
+
   it('submits the stranded body when control returns after a human hold', async () => {
     const task = await strandWithoutQueue();
     coordinator.setTaskControl(task.id, 'human');
