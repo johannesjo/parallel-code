@@ -1,5 +1,6 @@
 import type { ApiRequest } from './api-request.js';
 import { queryFilePath, replyWith, withPairedBody } from './phone-request.js';
+import { newerNotes, versionedNotes, type NotesEdit } from './task-notes.js';
 
 const MAX_NOTES_BYTES = 100 * 1024;
 // Several failed jobs at 4,000 log characters each; the chat route allows the same.
@@ -79,33 +80,46 @@ export function closeTask(ctx: ApiRequest, taskId: string): void {
 
 export function readTaskNotes(ctx: ApiRequest, taskId: string): void {
   if (!ctx.opts.getTaskNotes) return ctx.reply(503, { error: 'notes unavailable' });
-  replyWith(
-    ctx,
-    ctx.opts.getTaskNotes(taskId).then((notes) => ({ notes })),
-  );
+  replyWith(ctx, ctx.opts.getTaskNotes(taskId).then(versionedNotes));
+}
+
+/** The edit in a phone's request, or null after refusing it. */
+function notesEdit(ctx: ApiRequest, { notes, base }: Record<string, unknown>): NotesEdit | null {
+  if (typeof notes !== 'string') ctx.reply(400, { error: 'notes must be a string' });
+  else if (base !== undefined && typeof base !== 'string')
+    ctx.reply(400, { error: 'base must be a string' });
+  else if (Buffer.byteLength(notes, 'utf8') > MAX_NOTES_BYTES)
+    ctx.reply(400, { error: `notes must be ${MAX_NOTES_BYTES} bytes or fewer` });
+  else return { notes, base };
+  return null;
 }
 
 /** Notes land in the desktop UI and can be sent to an agent as a prompt, so
- *  writing them needs the paired token, like every other write. */
+ *  writing them needs the paired token, like every other write. Answers 409 with
+ *  the desktop's notes when saving would lose a change made there. */
 export function writeTaskNotes(ctx: ApiRequest, taskId: string): void {
   const { reply } = ctx;
-  const { setTaskNotes } = ctx.opts;
-  if (!setTaskNotes) return reply(503, { error: 'notes unavailable' });
-  const save = (body: Record<string, unknown>) => {
-    if (typeof body.notes !== 'string') return reply(400, { error: 'notes must be a string' });
-    if (Buffer.byteLength(body.notes, 'utf8') > MAX_NOTES_BYTES)
-      return reply(400, { error: `notes must be ${MAX_NOTES_BYTES} bytes or fewer` });
-    replyWith(
-      ctx,
-      setTaskNotes(taskId, body.notes).then(() => ({ ok: true })),
-    );
+  const { getTaskNotes, setTaskNotes } = ctx.opts;
+  if (!getTaskNotes || !setTaskNotes) return reply(503, { error: 'notes unavailable' });
+  const save = async (edit: NotesEdit) => {
+    // shortcut: a key pressed on the desktop between this read and the write is
+    // lost — compare in the renderer if that ever happens.
+    const newer = newerNotes(await getTaskNotes(taskId), edit);
+    if (newer) return reply(409, { error: 'These notes changed on your computer.', ...newer });
+    await setTaskNotes(taskId, edit.notes);
+    reply(200, { ok: true, version: versionedNotes(edit.notes).version });
   };
   // Cap the body generously above MAX_NOTES_BYTES so the precise byte
-  // check above is the effective limit (readJsonBody's 64 KB default
+  // check in notesEdit is the effective limit (readJsonBody's 64 KB default
   // would otherwise reject valid large notes with a generic "Body too
   // large"). The 2x headroom covers JSON escaping of quotes/newlines in
   // a full-size note; the exact limit is enforced on the decoded string.
-  withPairedBody(ctx, save, MAX_NOTES_BYTES * 2 + 4096);
+  const maxBytes = MAX_NOTES_BYTES * 2 + 4096;
+  const act = (body: Record<string, unknown>) => {
+    const edit = notesEdit(ctx, body);
+    if (edit) save(edit).catch((err: unknown) => reply(500, { error: String(err) }));
+  };
+  withPairedBody(ctx, act, maxBytes);
 }
 
 /** Phones render these checks verbatim before merging; the merge itself is

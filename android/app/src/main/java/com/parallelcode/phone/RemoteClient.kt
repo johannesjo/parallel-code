@@ -61,6 +61,16 @@ private const val SLOW_REQUEST_SECONDS = 130L
 /** [json] is the error reply's body, for routes that explain a refusal (e.g. close warnings). */
 class ApiException(message: String, val status: Int = 0, val json: JSONObject? = null) : IOException(message)
 
+/** A task's notes. [version] names exactly this text; older desktops send none. */
+data class TaskNotes(val text: String, val version: String?)
+
+fun parseTaskNotes(json: JSONObject) =
+    TaskNotes(json.optString("notes"), json.optString("version").takeIf { it.isNotEmpty() })
+
+/** The desktop's notes when it refused a save because they had changed there, else null. */
+fun newerNotes(error: ApiException): TaskNotes? =
+    error.json?.takeIf { error.status == 409 && it.has("notes") }?.let(::parseTaskNotes)
+
 /** A project the New task screen can target; [lastUsed] marks the desktop's last-used project. */
 data class MobileProject(
     val id: String,
@@ -427,12 +437,17 @@ class RemoteClient(
     }
 
     /** The task's notes panel; readable with the view-only token. */
-    override suspend fun fetchNotes(taskId: String): String =
-        api("GET", notesPath(taskId), null, credentials.pairedToken ?: credentials.link?.token)
-            .optString("notes")
+    override suspend fun fetchNotes(taskId: String): TaskNotes =
+        parseTaskNotes(api("GET", notesPath(taskId), null, credentials.pairedToken ?: credentials.link?.token))
 
-    override suspend fun saveNotes(taskId: String, notes: String) {
-        api("PUT", notesPath(taskId), JSONObject().put("notes", notes), pairedTokenOrThrow())
+    /**
+     * Saves notes edited from version [base] and returns the new version. Fails with [newerNotes]
+     * when the desktop has another version by now.
+     */
+    override suspend fun saveNotes(taskId: String, notes: String, base: String?): String? {
+        // put() leaves out a null value.
+        val body = JSONObject().put("notes", notes).put("base", base)
+        return parseTaskNotes(api("PUT", notesPath(taskId), body, pairedTokenOrThrow())).version
     }
 
     /** The task's changes against its base branch; readable with the view-only token. */

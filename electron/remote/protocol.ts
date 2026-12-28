@@ -153,6 +153,12 @@ export interface RemoteMergeResult {
   kept: string[];
 }
 
+/** A task's notes. `version` names exactly this text; a phone that saves an edit of it sends it back. */
+export interface RemoteTaskNotes {
+  notes: string;
+  version: string;
+}
+
 /** A task's changes against its base branch, as a unified diff; `truncated` when cut short. */
 export interface RemoteTaskDiff {
   diff: string;

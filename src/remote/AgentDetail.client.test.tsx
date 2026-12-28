@@ -9,6 +9,7 @@ import {
   fetchTaskDiff,
   mergeTask,
   closeTask,
+  saveNotes,
   sendProjectChatMessage,
 } from './api';
 import { agents, scrollAgent, sendInput } from './ws';
@@ -137,7 +138,7 @@ vi.mock('./ws', () => ({
   },
 }));
 vi.mock('./api', () => ({
-  fetchNotes: vi.fn().mockResolvedValue('Notes from desktop'),
+  fetchNotes: vi.fn().mockResolvedValue({ notes: 'Notes from desktop', version: 'v1' }),
   saveNotes: vi.fn(),
   fetchTaskDiff: vi.fn().mockResolvedValue({ diff: '', truncated: false }),
   fetchMergeReadiness: vi.fn().mockResolvedValue({
@@ -167,7 +168,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   // clearAllMocks drops queued one-shot values too, but re-establish the
   // defaults so each test starts from a known API state.
-  vi.mocked(fetchNotes).mockResolvedValue('Notes from desktop');
+  vi.mocked(fetchNotes).mockResolvedValue({ notes: 'Notes from desktop', version: 'v1' });
   vi.mocked(fetchTaskDiff).mockResolvedValue({ diff: '', truncated: false });
   vi.mocked(fetchMergeReadiness).mockResolvedValue(READY_MERGE);
   vi.mocked(mergeTask).mockResolvedValue({ kept: [] });
@@ -408,6 +409,114 @@ describe('phone reply composer', () => {
     click('Notes');
     expect(host.querySelector<HTMLTextAreaElement>('#task-notes')?.value).toBe('');
     expect(host.textContent).toContain('Draft saved on this phone');
+  });
+});
+
+describe('phone notes the desktop changed meanwhile', () => {
+  const onDesktop = { notes: 'Newer notes from desktop', version: 'v2' };
+
+  function notesField(): HTMLTextAreaElement {
+    const field = host.querySelector<HTMLTextAreaElement>('#task-notes');
+    if (!field) throw new Error('Missing notes');
+    return field;
+  }
+
+  async function editNotes(text: string) {
+    mount();
+    click('Notes');
+    await vi.waitFor(() => expect(notesField().value).toBe('Notes from desktop'));
+    notesField().value = text;
+    notesField().dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  /** Saves the phone's edit and gets the desktop's newer notes back. */
+  async function runIntoConflict() {
+    await editNotes('Edited on the phone');
+    vi.mocked(saveNotes).mockResolvedValue({ saved: false, desktop: onDesktop });
+    click('Save notes');
+    await vi.waitFor(() =>
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+        'changed on your computer',
+      ),
+    );
+  }
+
+  it('keeps the draft and shows the notes on the computer', async () => {
+    await runIntoConflict();
+    expect(saveNotes).toHaveBeenCalledWith('t1', 'Edited on the phone', 'v1');
+    expect(notesField().value).toBe('Edited on the phone');
+    expect(host.textContent).toContain('Newer notes from desktop');
+    expect(host.textContent).not.toContain('Saved to your computer');
+  });
+
+  it('replaces the notes on the computer only when asked to', async () => {
+    await runIntoConflict();
+    vi.mocked(saveNotes).mockResolvedValue({ saved: true, version: 'v3' });
+    click('Replace with mine');
+    await vi.waitFor(() => expect(host.textContent).toContain('Saved to your computer'));
+    expect(saveNotes).toHaveBeenLastCalledWith('t1', 'Edited on the phone', 'v2');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('takes over the notes on the computer and drops the draft', async () => {
+    await runIntoConflict();
+    click('Use the computer’s notes');
+    expect(notesField().value).toBe('Newer notes from desktop');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    dispose();
+    mount();
+    click('Notes');
+    await vi.waitFor(() => expect(notesField().value).toBe('Notes from desktop'));
+  });
+
+  it('remembers across a reload which notes a draft was based on', async () => {
+    await editNotes('Edited on the phone');
+    dispose();
+    mount();
+    click('Notes');
+    vi.mocked(saveNotes).mockResolvedValue({ saved: false, desktop: onDesktop });
+    click('Save notes');
+    await vi.waitFor(() =>
+      expect(saveNotes).toHaveBeenCalledWith('t1', 'Edited on the phone', 'v1'),
+    );
+  });
+
+  it('bases the next edit on what it just saved', async () => {
+    await editNotes('First edit');
+    vi.mocked(saveNotes).mockResolvedValue({ saved: true, version: 'v2' });
+    click('Save notes');
+    await vi.waitFor(() => expect(host.textContent).toContain('Saved to your computer'));
+    notesField().value = 'Second edit';
+    notesField().dispatchEvent(new Event('input', { bubbles: true }));
+    click('Save notes');
+    await vi.waitFor(() => expect(saveNotes).toHaveBeenLastCalledWith('t1', 'Second edit', 'v2'));
+  });
+
+  it('takes no text while it could not load the notes that text would replace', async () => {
+    vi.mocked(fetchNotes).mockRejectedValue(new Error('Connection lost'));
+    mount();
+    click('Notes');
+    await vi.waitFor(() => expect(host.textContent).toContain('Connection lost'));
+    expect(notesField().disabled).toBe(true);
+    vi.mocked(fetchNotes).mockResolvedValue({ notes: 'Notes from desktop', version: 'v1' });
+    click('Terminal');
+    click('Notes');
+    await vi.waitFor(() => expect(notesField().value).toBe('Notes from desktop'));
+    expect(notesField().disabled).toBe(false);
+  });
+
+  it('drops a saved draft also when the user left the task during the save', async () => {
+    await editNotes('Edited on the phone');
+    let finishSave: (result: { saved: true; version: string }) => void = () => {};
+    vi.mocked(saveNotes).mockReturnValue(new Promise((resolve) => (finishSave = resolve)));
+    click('Save notes');
+    dispose();
+    finishSave({ saved: true, version: 'v2' });
+    await Promise.resolve();
+    vi.mocked(fetchNotes).mockResolvedValue({ notes: 'Edited on the computer', version: 'v3' });
+    mount();
+    click('Notes');
+    await vi.waitFor(() => expect(notesField().value).toBe('Edited on the computer'));
   });
 });
 

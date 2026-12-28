@@ -22,8 +22,8 @@ interface PhoneClient {
     suspend fun fetchProjects(): List<MobileProject>
     suspend fun fetchAgentChoices(): List<MobileAgentChoice>
     suspend fun createTask(projectId: String, name: String, prompt: String, agentId: String? = null, model: String? = null, effort: String? = null): String
-    suspend fun fetchNotes(taskId: String): String
-    suspend fun saveNotes(taskId: String, notes: String)
+    suspend fun fetchNotes(taskId: String): TaskNotes
+    suspend fun saveNotes(taskId: String, notes: String, base: String?): String?
     suspend fun fetchDiff(taskId: String): TaskDiff
     suspend fun fetchTaskFile(taskId: String, path: String): TaskFile
     suspend fun fetchTaskImage(taskId: String, path: String): ByteArray

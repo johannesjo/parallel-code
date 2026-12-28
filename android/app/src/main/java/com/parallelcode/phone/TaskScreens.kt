@@ -14,6 +14,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -379,6 +380,36 @@ private fun <T> SelectField(
     }
 }
 
+/** Shown when notes edited here also changed on the computer: the user picks one. */
+@Composable
+private fun NotesConflict(
+    desktopText: String,
+    enabled: Boolean,
+    onUseDesktop: () -> Unit,
+    onReplace: () -> Unit,
+    modifier: Modifier,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "These notes changed on your computer after you opened them here. " +
+                "Nothing is saved yet, and your text is still below.",
+            color = MaterialTheme.colorScheme.error,
+        )
+        Text("Notes on your computer", style = MaterialTheme.typography.labelMedium)
+        Text(
+            desktopText.ifEmpty { "(empty)" },
+            modifier = Modifier
+                .heightIn(max = 160.dp)
+                .verticalScroll(rememberScrollState()),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = onUseDesktop, enabled = enabled) { Text("Use the computer’s notes") }
+            TextButton(onClick = onReplace, enabled = enabled) { Text("Replace with mine") }
+        }
+    }
+}
+
 /** The task's notes panel from the desktop; editable once the phone is paired. */
 @Composable
 fun NotesPane(taskId: String, canEdit: Boolean, client: PhoneClient, modifier: Modifier) {
@@ -390,13 +421,49 @@ fun NotesPane(taskId: String, canEdit: Boolean, client: PhoneClient, modifier: M
     var saving by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // The desktop's version the text was edited from, so that a save cannot undo a change there.
+    var base by rememberSaveable(taskId) { mutableStateOf<String?>(null) }
+    var newer by remember(taskId) { mutableStateOf<TaskNotes?>(null) }
+
+    fun showDesktopNotes(desktop: TaskNotes) {
+        notes = desktop.text
+        base = desktop.version
+        dirty = false
+        newer = null
+    }
+
+    fun save(from: String?) {
+        if (notes.toByteArray().size > MAX_NOTES_BYTES) {
+            error = "Notes must be 100 KB or less."
+            return
+        }
+        saving = true
+        error = null
+        val text = notes
+        scope.launch {
+            try {
+                base = client.saveNotes(taskId, text, from)
+                newer = null
+                // Typing during the save keeps the note marked unsaved.
+                if (notes == text) {
+                    dirty = false
+                    saved = true
+                }
+            } catch (e: ApiException) {
+                newer = newerNotes(e)
+                if (newer == null) error = e.message
+            } finally {
+                saving = false
+            }
+        }
+    }
 
     LaunchedEffect(taskId, loadAttempt) {
         error = null
         try {
             val remote = client.fetchNotes(taskId)
             // Keep unsaved edits rather than overwrite them with the desktop's copy.
-            if (!dirty) notes = remote
+            if (!dirty) showDesktopNotes(remote)
             loaded = true
         } catch (e: ApiException) {
             error = e.message
@@ -404,6 +471,16 @@ fun NotesPane(taskId: String, canEdit: Boolean, client: PhoneClient, modifier: M
     }
 
     Column(modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        newer?.let { desktop ->
+            NotesConflict(
+                desktop.text,
+                !saving,
+                { showDesktopNotes(desktop) },
+                { save(desktop.version) },
+                // At most half, so that the user's own text stays in view above an open keyboard.
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            )
+        }
         OutlinedTextField(
             value = notes,
             onValueChange = {
@@ -479,29 +556,7 @@ fun NotesPane(taskId: String, canEdit: Boolean, client: PhoneClient, modifier: M
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
-                    onClick = {
-                        if (notes.toByteArray().size > MAX_NOTES_BYTES) {
-                            error = "Notes must be 100 KB or less."
-                            return@Button
-                        }
-                        saving = true
-                        error = null
-                        val text = notes
-                        scope.launch {
-                            try {
-                                client.saveNotes(taskId, text)
-                                // Typing during the save keeps the note marked unsaved.
-                                if (notes == text) {
-                                    dirty = false
-                                    saved = true
-                                }
-                            } catch (e: ApiException) {
-                                error = e.message
-                            } finally {
-                                saving = false
-                            }
-                        }
-                    },
+                    onClick = { save(base) },
                 ) { Text("Save", fontWeight = FontWeight.Bold) }
             }
         }

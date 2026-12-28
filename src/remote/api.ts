@@ -7,6 +7,7 @@ import type {
   RemoteMergeResult,
   RemoteProjectChatSendResult,
   RemoteTaskImage,
+  RemoteTaskNotes,
 } from '../../electron/remote/protocol';
 import { getToken, getPairedToken } from './auth';
 
@@ -120,13 +121,10 @@ export function sendProjectChatMessage(
 }
 
 /** Fetch the notes for a task. Works with the base connection token. */
-export async function fetchNotes(taskId: string): Promise<string> {
+export async function fetchNotes(taskId: string): Promise<RemoteTaskNotes> {
   const token = getToken();
   if (!token) throw new ApiError('Not connected', 401);
-  const r = await request<{ notes: string }>(`/api/mobile/notes/${encodeURIComponent(taskId)}`, {
-    token,
-  });
-  return r.notes;
+  return request<RemoteTaskNotes>(`/api/mobile/notes/${encodeURIComponent(taskId)}`, { token });
 }
 
 export interface TaskDiff {
@@ -245,15 +243,32 @@ function closeWarnings(err: ApiError): string[] {
   return listed.length > 0 ? listed : [err.message];
 }
 
-/** Save the notes for a task. Requires a paired token (it is a write). */
-export async function saveNotes(taskId: string, notes: string): Promise<void> {
+export type SaveNotesResult =
+  | { saved: true; version: string }
+  | { saved: false; desktop: RemoteTaskNotes };
+
+/**
+ * Save the notes for a task. Requires a paired token (it is a write). `base` is the version
+ * the user edited: once the desktop has another one, nothing is saved and that one comes back.
+ */
+export async function saveNotes(
+  taskId: string,
+  notes: string,
+  base: string | undefined,
+): Promise<SaveNotesResult> {
   const token = getPairedToken();
   if (!token) throw new ApiError('Not paired', 401);
-  await request<{ ok: boolean }>(`/api/mobile/notes/${encodeURIComponent(taskId)}`, {
-    method: 'PUT',
-    body: { notes },
-    token,
-  });
+  try {
+    const { version } = await request<{ version: string }>(
+      `/api/mobile/notes/${encodeURIComponent(taskId)}`,
+      { method: 'PUT', body: { notes, base }, token },
+    );
+    return { saved: true, version };
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409)
+      return { saved: false, desktop: err.body as RemoteTaskNotes };
+    throw err;
+  }
 }
 
 /** Notification delivery is owned by this paired phone, independently of its live socket. */

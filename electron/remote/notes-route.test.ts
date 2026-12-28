@@ -31,6 +31,10 @@ let coordinatorToken = '';
 let subtaskToken = '';
 let generatePin: () => { pin: string; expiresAt: number };
 let stop: () => Promise<void>;
+// SHA-256 of 'stored notes' and 'hello world', from sha256sum.
+const STORED_VERSION = '14823032f23678caa7545bcb1887e8b11a053e8483ea42851e96128559a698d2';
+const HELLO_WORLD_VERSION = 'b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9';
+
 let getTaskNotes: Mock<(taskId: string) => Promise<string>>;
 let setTaskNotes: Mock<(taskId: string, notes: string) => Promise<void>>;
 
@@ -133,7 +137,7 @@ describe('GET /api/mobile/notes/:taskId', () => {
   it('returns the notes for a mobile token', async () => {
     const res = await request('GET', '/api/mobile/notes/task-1', { token: mobileToken });
     expect(res.status).toBe(200);
-    expect(res.json).toEqual({ notes: 'stored notes' });
+    expect(res.json).toEqual({ notes: 'stored notes', version: STORED_VERSION });
     expect(getTaskNotes).toHaveBeenCalledWith('task-1');
   });
 
@@ -178,8 +182,48 @@ describe('PUT /api/mobile/notes/:taskId', () => {
       body: { notes: 'hello world' },
     });
     expect(res.status).toBe(200);
-    expect(res.json).toEqual({ ok: true });
+    expect(res.json).toEqual({ ok: true, version: HELLO_WORLD_VERSION });
     expect(setTaskNotes).toHaveBeenCalledWith('task-1', 'hello world');
+  });
+
+  it('saves an edit of the notes that are still stored', async () => {
+    const res = await request('PUT', '/api/mobile/notes/task-1', {
+      token: await pair(),
+      body: { notes: 'hello world', base: STORED_VERSION },
+    });
+    expect(res.status).toBe(200);
+    expect(setTaskNotes).toHaveBeenCalledWith('task-1', 'hello world');
+  });
+
+  it('keeps notes that changed after the phone loaded them, and returns them', async () => {
+    const res = await request('PUT', '/api/mobile/notes/task-1', {
+      token: await pair(),
+      body: { notes: 'edit of an older text', base: HELLO_WORLD_VERSION },
+    });
+    expect(res.status).toBe(409);
+    expect(res.json).toEqual({
+      error: 'These notes changed on your computer.',
+      notes: 'stored notes',
+      version: STORED_VERSION,
+    });
+    expect(setTaskNotes).not.toHaveBeenCalled();
+  });
+
+  it('accepts a repeated save whose first answer got lost', async () => {
+    const res = await request('PUT', '/api/mobile/notes/task-1', {
+      token: await pair(),
+      body: { notes: 'stored notes', base: HELLO_WORLD_VERSION },
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it('rejects a base that is not a string', async () => {
+    const res = await request('PUT', '/api/mobile/notes/task-1', {
+      token: await pair(),
+      body: { notes: 'x', base: 7 },
+    });
+    expect(res.status).toBe(400);
+    expect(setTaskNotes).not.toHaveBeenCalled();
   });
 
   it('returns 403 for the read-only mobile token (writes need pairing)', async () => {

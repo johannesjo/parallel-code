@@ -42,7 +42,7 @@ export const FILE_LIMITS = {
   'src/graph/GraphCanvas.tsx': 1162,
   'src/investigation/ReasoningGraph.tsx': 1231,
   'src/lib/create-understanding-tour.ts': 1344,
-  'src/remote/AgentDetail.tsx': 1020,
+  'src/remote/AgentDetail.tsx': 920,
   'src/store/persistence.ts': 1990,
   'src/store/remoteTaskHandler.ts': 1058,
   'src/store/superProductivity.ts': 1228,

@@ -4,9 +4,10 @@ import { TERMINAL_SCROLL_OPTIONS, base64ToUint8Array } from '../lib/terminalCons
 import { createFling } from './fling';
 import { createTerminalHttpLinkHandler } from '../lib/terminalLinks';
 import { PARALLEL_CODE_TERMINAL_THEME } from '../lib/parallelCodeTerminalTheme';
-import { fetchNotes, saveNotes, sendProjectChatMessage, ApiError } from './api';
+import { sendProjectChatMessage, ApiError } from './api';
 import { TaskDiffView } from './TaskDiffView';
 import { TaskImagesView } from './TaskImagesView';
+import { NotesFooter, NotesView, createTaskNotes } from './TaskNotes';
 import { CloudHandoffDialog } from './CloudHandoffDialog';
 import { TaskActionsDialog, type FinishStep } from './TaskActionsDialog';
 import { clearPairedToken } from './auth';
@@ -75,8 +76,6 @@ export function AgentDetail(props: AgentDetailProps) {
     props.projectChat ? projectChatDraftKey(props.projectChat) : `reply:${props.agentId}`,
   );
   // eslint-disable-next-line solid/reactivity
-  const notesKey = `notes:${props.agentId}`;
-  // eslint-disable-next-line solid/reactivity
   const bashKey = `reply:${props.agentId}:bash`;
   const [inputText, setInputText] = createSignal(readLocal(draftKey));
   const [bashMode, setBashMode] = createSignal(readLocal(bashKey) === 'true');
@@ -122,14 +121,15 @@ export function AgentDetail(props: AgentDetailProps) {
     awaitingRows = false;
     shiftRows();
   };
-  const [notesText, setNotesText] = createSignal(readLocal(notesKey));
-  const [notesDirty, setNotesDirty] = createSignal(readLocal(`${notesKey}:dirty`) === 'true');
-  const [notesLoading, setNotesLoading] = createSignal(false);
-  const [notesSaving, setNotesSaving] = createSignal(false);
-  const [notesError, setNotesError] = createSignal('');
-  const [notesSaved, setNotesSaved] = createSignal(false);
   const agent = () => agents().find((a) => a.agentId === props.agentId);
   const taskId = () => agent()?.taskId;
+  const notes = createTaskNotes({
+    // eslint-disable-next-line solid/reactivity
+    agentId: props.agentId,
+    taskId,
+    shown: () => view() === 'notes',
+    onNeedsPairing: () => props.onNeedsPairing(),
+  });
   // Project chat is pinned apart from the tasks, so moving between tasks skips it.
   const nextAttentionTask = () =>
     agents().find((a) => a.agentId !== props.agentId && !a.projectChat && needsYou(a));
@@ -141,12 +141,6 @@ export function AgentDetail(props: AgentDetailProps) {
 
   createEffect(() => writeLocal(draftKey, inputText()));
   createEffect(() => writeLocal(bashKey, bashMode() ? 'true' : ''));
-  createEffect(() => {
-    if (notesDirty()) {
-      writeLocal(notesKey, notesText());
-      writeLocal(`${notesKey}:dirty`, 'true');
-    }
-  });
   createEffect(() => {
     inputText();
     resizeComposer();
@@ -471,57 +465,6 @@ export function AgentDetail(props: AgentDetailProps) {
     });
   });
 
-  createEffect(() => {
-    const id = taskId();
-    if (view() !== 'notes' || !id || untrack(notesDirty)) return;
-    let cancelled = false;
-    onCleanup(() => {
-      cancelled = true;
-    });
-    setNotesLoading(true);
-    setNotesError('');
-    fetchNotes(id)
-      .then((text) => {
-        if (!cancelled && !untrack(notesDirty)) setNotesText(text);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setNotesError(err instanceof Error ? err.message : 'Could not load notes');
-      })
-      .finally(() => {
-        if (!cancelled) setNotesLoading(false);
-      });
-  });
-
-  async function handleSaveNotes() {
-    const id = taskId();
-    if (!id || notesSaving()) return;
-    if (viewOnly()) {
-      props.onNeedsPairing();
-      return;
-    }
-    const text = notesText();
-    setNotesSaving(true);
-    setNotesError('');
-    try {
-      await saveNotes(id, text);
-      if (disposed) return;
-      if (notesText() === text) {
-        setNotesDirty(false);
-        setNotesSaved(true);
-        writeLocal(notesKey, '');
-        writeLocal(`${notesKey}:dirty`, '');
-      }
-    } catch (err) {
-      if (disposed) return;
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        clearPairedToken();
-        props.onNeedsPairing();
-      } else setNotesError(err instanceof Error ? err.message : 'Could not save notes');
-    } finally {
-      if (!disposed) setNotesSaving(false);
-    }
-  }
-
   /** Project chat without a process: nothing to show, and messages wait on the desktop. */
   const offline = () => props.projectChat !== undefined && agent()?.status !== 'running';
 
@@ -766,30 +709,7 @@ export function AgentDetail(props: AgentDetailProps) {
           </pre>
         </Show>
         <Show when={view() === 'notes'}>
-          <div class="mobile-scroll mobile-notes">
-            <Show when={notesError()}>
-              <p class="mobile-error" role="alert">
-                {notesError()}
-              </p>
-            </Show>
-            <label class="muted" for="task-notes">
-              Task notes
-            </label>
-            <p class="muted">Keep context here. Saving notes won’t send a message to the agent.</p>
-            <textarea
-              id="task-notes"
-              class="mobile-input"
-              rows={12}
-              value={notesText()}
-              disabled={notesLoading()}
-              onInput={(e) => {
-                setNotesText(e.currentTarget.value);
-                setNotesDirty(true);
-                setNotesSaved(false);
-              }}
-              placeholder={notesLoading() ? 'Loading notes…' : 'Keep context for this task…'}
-            />
-          </div>
+          <NotesView notes={notes} />
         </Show>
         <Show when={view() === 'images' && taskId()}>
           {(id) => (
@@ -970,27 +890,7 @@ export function AgentDetail(props: AgentDetailProps) {
           </Show>
         }
       >
-        <footer class="mobile-footer mobile-notes-footer">
-          <span class="muted" role="status">
-            {notesSaved()
-              ? 'Saved to your computer'
-              : notesDirty()
-                ? 'Draft saved on this phone'
-                : ''}
-          </span>
-          <button
-            class="mobile-button primary"
-            disabled={
-              notesSaving() ||
-              notesLoading() ||
-              (!viewOnly() && !notesDirty()) ||
-              status() !== 'connected'
-            }
-            onClick={() => void handleSaveNotes()}
-          >
-            {notesSaving() ? 'Saving…' : viewOnly() ? 'Enable replies' : 'Save notes'}
-          </button>
-        </footer>
+        <NotesFooter notes={notes} />
       </Show>
       <Show when={finishStep()}>
         <TaskActionsDialog

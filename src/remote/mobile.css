@@ -1008,6 +1008,28 @@ textarea.mobile-input {
   min-height: 160px;
   resize: none;
 }
+.mobile-notes-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mobile-notes-conflict pre {
+  max-height: 160px;
+  margin-top: 8px;
+  overflow-y: auto;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mobile-notes-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mobile-notes-conflict-actions .mobile-button {
+  border-color: var(--border);
+  color: var(--fg);
+}
 .mobile-notes-footer {
   display: flex;
   gap: 12px;

@@ -151,15 +151,17 @@ internal class DemoSession : PhoneClient {
         return id
     }
 
-    override suspend fun fetchNotes(taskId: String): String {
+    override suspend fun fetchNotes(taskId: String): TaskNotes {
         task(taskId)
-        return notes.getOrPut(taskId) { "# Sample task notes\n\nReview accessibility, then run the sample tests. Edits stay in this demo." }
+        val text = notes.getOrPut(taskId) { "# Sample task notes\n\nReview accessibility, then run the sample tests. Edits stay in this demo." }
+        return TaskNotes(text, version = null)
     }
 
-    override suspend fun saveNotes(taskId: String, notes: String) {
+    override suspend fun saveNotes(taskId: String, notes: String, base: String?): String? {
         requireControl()
         task(taskId)
         this.notes[taskId] = notes
+        return null
     }
 
     override suspend fun fetchDiff(taskId: String): TaskDiff {
