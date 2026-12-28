@@ -13,6 +13,7 @@ rules:
         - '**/electron/mcp/**'
         - '**/electron/projects/**'
         - '**/electron/ipc/register.ts'
+        - '**/electron/ipc/register-*.ts'
         - '**/electron/ipc/mcp-runtime.ts'
       exclude:
         - '**/electron/mcp/atomic.ts'
@@ -29,4 +30,7 @@ rules:
     paths:
       include:
         - '**/electron/ipc/register.ts'
+        - '**/electron/ipc/register-*.ts'
         - '**/electron/ipc/mcp-runtime.ts'
+      exclude:
+        - '**/*.test.ts'

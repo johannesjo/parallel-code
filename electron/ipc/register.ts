@@ -1,90 +1,76 @@
-import { ipcMain, dialog, shell, app, BrowserWindow, Notification } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import crypto from 'crypto';
 import fs from 'fs';
-import os from 'os';
 import { fileURLToPath } from 'url';
 import { IPC } from './channels.js';
 import { getAgentActivitySnapshot } from '../agent-hooks/observations.js';
 import {
+  findAgentChat,
+  getAgentChat,
+  listTaskChats,
+  onAgentChatsChanged,
+  releaseChat,
   startAgentChat,
   startedAgentChat,
-  getAgentChat,
   stopAgentChat,
-  releaseChat,
-  listTaskChats,
-  findAgentChat,
-  onAgentChatsChanged,
 } from '../chat/sessions.js';
 import { linkChatSession } from '../chat/peer-sessions.js';
 import { askSideQuestion, runChatAction } from '../chat/actions.js';
 import { isChatPermissionMode } from '../shared/agent-chat-types.js';
 import {
+  buildDockerImage,
   buildPtySpawnEnv,
-  validateCommand,
-  handoffCodexTerminal,
+  countRunningAgents,
+  dockerImageExists,
+  getAgentMeta,
   handoffClaudeTerminal,
+  handoffCodexTerminal,
+  isDockerAvailable,
+  killAgent,
+  killAllAgents,
+  listBusyShellIds,
+  listRunningAgentIds,
+  notifyAgentListChanged,
+  pauseAgent,
+  projectImageTag,
+  resizeAgent,
+  resolveProjectDockerfile,
+  resumeAgent,
+  spawnAgent,
+  validateCommand,
+  writeDocumentPrompt,
+  writeToAgent,
 } from './pty.js';
-import { resolveClipboardPaste } from './clipboard-paste.js';
-import { imageFileExists, listSiblingImageNames, readImageDataUrl } from './image-file.js';
 import { readTaskFile } from '../remote/task-file.js';
 import { listTaskImages, readTaskImage, taskImageError } from '../remote/task-image.js';
-import { openHtmlPage } from '../html-page/register.js';
 import { loadEnvFile } from './env-file.js';
 import { registerAttentionHandlers } from './register-attention.js';
 import { projectAgentEnv, setProjectAgentEnv } from './project-env.js';
 import { withAddDirMemory } from './add-dir-launch.js';
 import { setProjectWorktreeSettings } from './project-worktree.js';
-import { getResourceSnapshot } from './resources.js';
-import { editorLineArgs, spawnDetached, validateEditorCommand } from './open-file.js';
-import { defaultAppTarget, editorTarget, opensAsProgram } from './open-file-guard.js';
 import { appendGitInfoExcludeBlock, isTrackedByGit } from './git-exclude.js';
 import {
-  spawnAgent,
-  writeToAgent,
-  writeDocumentPrompt,
-  resizeAgent,
-  pauseAgent,
-  resumeAgent,
-  killAgent,
-  countRunningAgents,
-  listRunningAgentIds,
-  listBusyShellIds,
-  killAllAgents,
-  getAgentMeta,
-  notifyAgentListChanged,
-  isDockerAvailable,
-  dockerImageExists,
-  buildDockerImage,
-  resolveProjectDockerfile,
-  projectImageTag,
-} from './pty.js';
-import {
   ensurePlansDirectory,
+  readPlanForWorktree,
   startPlanWatcher,
   stopPlanWatcher,
-  readPlanForWorktree,
 } from './plans.js';
-import { readFileTourContext } from './understanding-context.js';
-import { verifyTourCitations } from './tour-citations.js';
-import { saveTourFile } from './tour-files.js';
-import { readKanbanBoard, writeKanbanBoard } from './kanban.js';
-import { listThinkingTours } from './thinking-tours.js';
 import {
+  appendReasoningUpdate,
   prepareReasoningFeed,
   readReasoningFeed,
   removeReasoningFeeds,
-  appendReasoningUpdate,
 } from './reasoning.js';
 import type { ReasoningDocument } from '../shared/reasoning.js';
 import type { ReasoningUpdate } from '../shared/reasoning-state.js';
 import {
   initPrChecks,
-  startPrChecksWatcher,
-  stopPrChecksWatcher,
-  refreshPrChecksWatcher,
   isGhAuthError,
   isGhMissingError,
   isPrUrl,
+  refreshPrChecksWatcher,
+  startPrChecksWatcher,
+  stopPrChecksWatcher,
 } from './pr-checks.js';
 import { detectTaskPrs } from './task-prs.js';
 import { readCoverageSummary } from './coverage.js';
@@ -99,7 +85,11 @@ import {
 } from './card-check.js';
 import { runScheduleCheck } from './schedule-check.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
-import { CARD_ID_PATTERN, CARD_PUBLISH_MAX_BYTES } from '../shared/card-publish.js';
+import {
+  CARD_ID_PATTERN,
+  CARD_PUBLISH_MAX_BYTES,
+  type CardPublishRequest,
+} from '../shared/card-publish.js';
 import {
   buildScriptInvocation,
   buildWorktreeScriptEnv,
@@ -110,27 +100,28 @@ import {
 } from './worktree-scripts.js';
 import { scanChange } from './change-scan.js';
 import {
-  startRemoteServer,
   getMCPLogs,
   type MobileTaskRequest,
+  redactServerUrl,
   type RemoteProject,
+  startRemoteServer,
 } from '../remote/server.js';
 import { sanitizeRemotePr, sanitizeRemoteThreads } from '../remote/task-context.js';
-import type {
-  RemoteAgentChoice,
-  RemoteAttentionState,
-  RemoteBoardLane,
-  RemoteCiStatus,
-  RemoteCloseResult,
-  RemoteCloudHandoff,
-  RemoteMergeReadiness,
-  RemoteMergeResult,
-  RemoteProjectChatMessage,
-  RemoteProjectChatSendResult,
-  RemoteTaskContext,
-  RemoteTaskDiff,
+import {
+  REMOTE_BOARD_LANES,
+  type RemoteAgentChoice,
+  type RemoteAttentionState,
+  type RemoteBoardLane,
+  type RemoteCiStatus,
+  type RemoteCloseResult,
+  type RemoteCloudHandoff,
+  type RemoteMergeReadiness,
+  type RemoteMergeResult,
+  type RemoteProjectChatMessage,
+  type RemoteProjectChatSendResult,
+  type RemoteTaskContext,
+  type RemoteTaskDiff,
 } from '../remote/protocol.js';
-import { REMOTE_BOARD_LANES } from '../remote/protocol.js';
 import type { IndependentTaskResult } from '../shared/delegation-types.js';
 import { isKanbanAgentTaskId } from '../shared/project-page-agents.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
@@ -145,7 +136,6 @@ import type { MindMapDocument, MindMapUpdate } from '../shared/mindmap.js';
 import type { CanvasRequest } from '../shared/canvas-view.js';
 import type { AgentTourPayload } from '../shared/agent-tour.js';
 import type { ConfidencePayload } from '../shared/task-confidence.js';
-import type { CardPublishRequest } from '../shared/card-publish.js';
 import type { CardConfigChange } from '../shared/card-config.js';
 import type { PrDraft } from '../shared/pr-draft.js';
 import type { GitHubCustomList } from '../shared/github-list.js';
@@ -162,35 +152,35 @@ import {
 } from '../mcp/agent-args.js';
 import { ANTIGRAVITY_MCP_CONFIG, prepareAntigravityConfigDir } from '../mcp/antigravity-config.js';
 import {
-  getSymlinkCandidates,
-  getMainBranch,
-  getCurrentBranch,
-  getChangedFilesFromBranch,
-  getAllFileDiffsFromBranch,
-  readDiffSource,
-  getFileDiffFromBranch,
-  getWorktreeStatus,
-  listImportableWorktrees,
-  getBranchWorktreePath,
+  checkMergeStatus,
+  checkoutBranch,
   commitAll,
   discardUncommitted,
-  checkMergeStatus,
-  mergeTask,
-  getBranchLog,
+  getAllFileDiffsFromBranch,
   getBranchCommitMessages,
-  pushTask,
-  rebaseTask,
-  resetBaseToUpstream,
-  mergeBaseIntoTask,
-  isGitRepo,
-  getBranches,
-  checkoutBranch,
   getBranchCommits,
+  getBranches,
+  getBranchLog,
+  getBranchWorktreePath,
+  getChangedFilesFromBranch,
   getCommitChangedFiles,
   getCommitDiffs,
+  getCurrentBranch,
+  getFileDiffFromBranch,
+  getMainBranch,
+  getSymlinkCandidates,
+  getWorktreeStatus,
+  isGitRepo,
+  listImportableWorktrees,
+  mergeBaseIntoTask,
+  mergeTask,
+  pushTask,
+  readDiffSource,
+  rebaseTask,
+  resetBaseToUpstream,
 } from './git.js';
 import { cancelGitOperations } from './git-operations.js';
-import { commitTimesUnsupported, setKeepCommitTimes } from './commit-times.js';
+import { setKeepCommitTimes } from './commit-times.js';
 import { getMergeImpact } from './git-merge-impact.js';
 import {
   findNestedRepos,
@@ -202,7 +192,6 @@ import {
 } from './nested-repos.js';
 import { findNestedWork } from './nested-work.js';
 import { getExtraFolderChanges } from './extra-folder-changes.js';
-import type { ShownWork } from './shared-types.js';
 import { createPrTask, createTask, deleteTask } from './tasks.js';
 import { taskStartPoint } from './git-start-point.js';
 import { settleWorktreeIntents } from './worktree-intents.js';
@@ -215,20 +204,13 @@ import {
 } from './mcp-paths.js';
 import { listAgents } from './agents.js';
 import {
-  saveAppState,
+  deleteCustomThemeFile,
   loadAppState,
   loadCustomThemeFiles,
+  saveAppState,
   saveCustomThemeFile,
-  deleteCustomThemeFile,
 } from './persistence.js';
 import { loadKeybindings, saveKeybindings } from './keybindings.js';
-import {
-  initAutoUpdater,
-  getUpdateStatus,
-  checkForUpdates,
-  downloadUpdate,
-  quitAndInstallUpdate,
-} from './updater.js';
 import { askAboutCode, cancelAskAboutCode } from './ask-code.js';
 import { consultBridge, registerConsultHandlers } from '../mcp/consult-register.js';
 import { approveTaskScreens, cancelTaskScreens, captureTaskScreens } from './task-screens.js';
@@ -236,23 +218,20 @@ import { setMinimaxApiKey } from './ask-code-minimax.js';
 import { isStructuredPurpose } from './ask-code-purpose.js';
 import { readCheckSources } from './check-sources.js';
 import {
+  type AskCodeProvider,
   isAskCodeEffort,
   isAskCodeModel,
   isChatModelId,
-  type AskCodeProvider,
 } from '../shared/ask-code-models.js';
 import { listCodexModels } from './codex-models.js';
-import { getSystemMonospaceFonts } from './system-fonts.js';
-import { fetchClaudeUsage, requestClaudeUsageReport } from './claude-usage.js';
-import { fetchCodexUsage } from './codex-usage.js';
 import path from 'path';
 import {
-  assertString,
-  assertInt,
   assertBoolean,
-  assertStringArray,
-  assertOptionalString,
+  assertInt,
   assertOptionalBoolean,
+  assertOptionalString,
+  assertString,
+  assertStringArray,
   expandHome,
   validatePath,
 } from './validate.js';
@@ -266,11 +245,28 @@ import { setKeepAwakePhoneAccess } from '../keep-awake/register.js';
 import { registerSuperProductivityHandlers } from '../super-productivity/register.js';
 import { registerGitHubHandlers } from '../github/register.js';
 import { listSessionsForCwd } from '../sessions/scan.js';
-import { validateBranchName as sharedValidateBranchName, validateUUID } from '../mcp/validation.js';
-import { debug as logDebug, warn as logWarn, errMessage } from '../log.js';
-import { getMCPRemoteServerUrl, detectStaleDockerMCPUrl } from '../mcp/config.js';
-import { redactServerUrl } from '../remote/server.js';
+import { validateBranchName, validateUUID } from '../mcp/validation.js';
+import { errMessage, warn as logWarn } from '../log.js';
+import { detectStaleDockerMCPUrl, getMCPRemoteServerUrl } from '../mcp/config.js';
 import { readTailscaleState } from '../remote/tailscale-status.js';
+import {
+  absolutePathArg,
+  branchNameArg,
+  fullCommitArg,
+  type IpcArgs,
+  optionalBaseBranch,
+  optionalShownWork,
+  optionalWorktreePath,
+  projectRootArg,
+  validateRelativePath,
+  worktreePathArg,
+} from './ipc-args.js';
+import { registerDialogHandlers } from './register-dialogs.js';
+import { registerFileHandlers } from './register-files.js';
+import { registerNotificationHandlers } from './register-notifications.js';
+import { registerShellHandlers } from './register-shell.js';
+import { registerSystemHandlers } from './register-system.js';
+import { registerWindowHandlers } from './register-window.js';
 
 export function selectMcpJsonDir(worktreePath: string | undefined, projectRoot: string): string {
   return worktreePath ?? projectRoot;
@@ -407,96 +403,13 @@ export function validateStartMCPServerArgs(args: Record<string, unknown>): void 
   }
 }
 
-/** Reject relative paths that attempt directory traversal or are absolute. */
-function validateRelativePath(p: unknown, label: string): void {
-  if (typeof p !== 'string') throw new Error(`${label} must be a string`);
-  if (path.isAbsolute(p)) throw new Error(`${label} must not be absolute`);
-  if (p.includes('..')) throw new Error(`${label} must not contain ".."`);
-}
-
-export function validateExternalHttpUrl(rawUrl: unknown): string {
-  assertString(rawUrl, 'url');
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new Error('url must be a valid URL');
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('url must use http or https');
-  }
-  return parsed.href;
-}
-
-export async function openExternalHttpUrl(
-  rawUrl: unknown,
-  openExternal: (url: string) => Promise<void> = shell.openExternal,
-): Promise<void> {
-  const url = validateExternalHttpUrl(rawUrl);
-  try {
-    await openExternal(url);
-  } catch {
-    throw new Error('Failed to open external URL');
-  }
-}
-
-const validateBranchName = sharedValidateBranchName;
-
 /** Other open tasks one merge-impact check compares; each costs two in-memory merges. */
 const MAX_MERGE_IMPACT_CANDIDATES = 30;
-
-type IpcArgs = Record<string, unknown>;
-
-function absolutePathArg(args: IpcArgs, key: string): string {
-  const value = args[key];
-  validatePath(value, key);
-  return value as string;
-}
-
-export function projectRootArg(args: IpcArgs): string {
-  return absolutePathArg(args, 'projectRoot');
-}
-
-export function worktreePathArg(args: IpcArgs): string {
-  return absolutePathArg(args, 'worktreePath');
-}
-
-export function branchNameArg(args: IpcArgs): string {
-  return validateBranchName(args.branchName, 'branchName');
-}
-
-export function optionalBaseBranch(args: IpcArgs): string | undefined {
-  const baseBranch = args.baseBranch || undefined;
-  return baseBranch ? validateBranchName(baseBranch, 'baseBranch') : undefined;
-}
-
-function optionalWorktreePath(args: IpcArgs): string | undefined {
-  const worktreePath = args.worktreePath || undefined;
-  if (worktreePath) validatePath(worktreePath, 'worktreePath');
-  return worktreePath as string | undefined;
-}
 
 /** Reject commit hashes that are not valid hex strings. */
 function validateCommitHash(hash: unknown, label: string): void {
   if (typeof hash !== 'string') throw new Error(`${label} must be a string`);
   if (!/^[0-9a-f]{4,40}$/i.test(hash)) throw new Error(`${label} must be a valid hex commit hash`);
-}
-
-/** A complete commit id: an abbreviated one could name another commit later. */
-function fullCommitArg(args: IpcArgs, label: string): string {
-  const hash = args[label];
-  assertString(hash, label);
-  if (!/^[0-9a-f]{40,64}$/.test(hash)) throw new Error(`Invalid ${label}`);
-  return hash;
-}
-
-/** What the user was told goes with a merged task's worktree. */
-function optionalShownWork({ shown }: IpcArgs): ShownWork | undefined {
-  if (shown === undefined) return undefined;
-  const { files, repositories }: Record<keyof ShownWork, unknown> = Object(shown);
-  assertStringArray(files, 'shown.files');
-  assertStringArray(repositories, 'shown.repositories');
-  return { files, repositories };
 }
 
 /** Anything the renderer did not name falls back to the Claude Code CLI. */
@@ -522,52 +435,6 @@ function getOptionalImageTag(value: unknown): string | undefined {
   const imageTag = value?.trim();
   if (imageTag === '') throw new Error('imageTag must be a non-empty string');
   return imageTag;
-}
-
-/** Strip path separators and clamp to a sane length so a renderer-supplied
- *  filename can't escape the temp dir. Falls back to a generic name when empty.
- *  Always appends a 6-char random suffix so two same-name drops landing in the
- *  same millisecond don't overwrite each other. */
-function sanitizeDroppedName(name: string): string {
-  const base = name
-    // eslint-disable-next-line no-control-regex -- intentional NUL strip for filesystem safety
-    .replace(/[\\/\x00]/g, '_')
-    .replace(/^\.+/, '')
-    .trim()
-    .slice(0, 200);
-  const stamp = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-  if (base) return `parallel-code-drop-${stamp}-${base}`;
-  return `parallel-code-drop-${stamp}.png`;
-}
-
-/**
- * Create a leading+trailing throttled event forwarder.
- * Fires immediately, suppresses for `intervalMs`, then fires once more
- * if events arrived during suppression (ensures the final state is always forwarded).
- */
-function createThrottledForwarder(
-  win: BrowserWindow,
-  channel: string,
-  intervalMs: number,
-): () => void {
-  let throttled = false;
-  let pending = false;
-  return () => {
-    if (win.isDestroyed()) return;
-    if (throttled) {
-      pending = true;
-      return;
-    }
-    throttled = true;
-    win.webContents.send(channel);
-    setTimeout(() => {
-      throttled = false;
-      if (pending) {
-        pending = false;
-        if (!win.isDestroyed()) win.webContents.send(channel);
-      }
-    }, intervalMs);
-  };
 }
 
 export function registerAllHandlers(win: BrowserWindow): void {
@@ -1908,315 +1775,15 @@ If you allow it, this agent session can start more tasks in that project until t
   registerSuperProductivityHandlers();
   registerGitHubHandlers();
 
-  // --- File links ---
-  ipcMain.handle(IPC.OpenPath, async (_e, args) => {
-    assertString(args.filePath, 'filePath');
-    const filePath = expandHome(args.filePath);
-    validatePath(filePath, 'filePath');
-    // The default app would run these instead of showing them.
-    const target = await defaultAppTarget(filePath);
-    if ('refused' in target) throw new Error(target.refused);
-    return shell.openPath(target.path);
-  });
+  registerFileHandlers();
 
-  ipcMain.handle(IPC.ReadFileText, async (_e, args) => {
-    assertString(args.filePath, 'filePath');
-    const filePath = expandHome(args.filePath);
-    validatePath(filePath, 'filePath');
-    if (!/\.(md|markdown)$/i.test(filePath)) {
-      throw new Error('Only Markdown files can be read');
-    }
-    const stat = await fs.promises.stat(filePath);
-    if (stat.size > 2 * 1024 * 1024) {
-      throw new Error('File too large to preview (max 2 MB)');
-    }
-    return fs.promises.readFile(filePath, 'utf8');
-  });
+  registerSystemHandlers(win);
 
-  ipcMain.handle(IPC.ReadImageFile, (_e, args) => {
-    assertString(args.filePath, 'filePath');
-    const filePath = expandHome(args.filePath);
-    validatePath(filePath, 'filePath');
-    return readImageDataUrl(filePath);
-  });
+  registerNotificationHandlers(win);
 
-  ipcMain.handle(IPC.ImageFileExists, (_e, args) => {
-    assertString(args.filePath, 'filePath');
-    const filePath = expandHome(args.filePath);
-    validatePath(filePath, 'filePath');
-    return imageFileExists(filePath);
-  });
+  registerDialogHandlers(win);
 
-  ipcMain.handle(IPC.OpenHtmlPage, (_e, args) => {
-    assertString(args.filePath, 'filePath');
-    const filePath = expandHome(args.filePath);
-    validatePath(filePath, 'filePath');
-    return openHtmlPage(filePath);
-  });
-
-  ipcMain.handle(IPC.ListSiblingImages, (_e, args) => {
-    assertString(args.filePath, 'filePath');
-    const filePath = expandHome(args.filePath);
-    validatePath(filePath, 'filePath');
-    return listSiblingImageNames(filePath);
-  });
-
-  ipcMain.handle(IPC.ReadFileTourContext, (_e, args) => {
-    validatePath(args.worktreePath, 'worktreePath');
-    assertString(args.filePath, 'filePath');
-    return readFileTourContext(args.worktreePath, args.filePath);
-  });
-
-  ipcMain.handle(IPC.VerifyTourCitations, (_e, args) => {
-    validatePath(args.worktreePath, 'worktreePath');
-    return verifyTourCitations(args.worktreePath, args.citations);
-  });
-
-  ipcMain.handle(IPC.SaveTourFile, (_e, args) => {
-    validatePath(args.worktreePath, 'worktreePath');
-    return saveTourFile(args.worktreePath, args);
-  });
-
-  // --- Kanban board (KANBAN.md at the project root) ---
-  ipcMain.handle(IPC.ReadKanbanBoard, (_e, args) => readKanbanBoard(args?.projectRoot));
-  ipcMain.handle(IPC.WriteKanbanBoard, (_e, args) =>
-    writeKanbanBoard(args?.projectRoot, args?.content, args?.expected),
-  );
-
-  // Tours written outside any task; they save through SaveTourFile into this folder.
-  ipcMain.handle(IPC.ListThinkingTours, () =>
-    listThinkingTours(path.join(getUserDataDir(), 'thinking')),
-  );
-
-  // --- Clipboard ---
-  ipcMain.handle(IPC.ResolveClipboardPaste, async () => {
-    try {
-      return await resolveClipboardPaste();
-    } catch (e) {
-      console.error('[clipboard] resolveClipboardPaste failed:', e);
-      return { kind: 'empty' };
-    }
-  });
-
-  // Save image bytes that were dropped from a source without a filesystem path
-  // (e.g. <img> dragged from a browser). The renderer reads the dropped File as
-  // an ArrayBuffer, base64-encodes it, and forwards it here so the CLI agent
-  // can read the result. We require base64 (not Uint8Array / ArrayBuffer)
-  // because the renderer's invoke() wrapper does a JSON.parse(JSON.stringify(args))
-  // round-trip that destroys typed arrays.
-  ipcMain.handle(IPC.SaveDroppedImage, async (_e, args) => {
-    if (!args || typeof args !== 'object') throw new Error('invalid args');
-    const { name, data } = args as { name?: unknown; data?: unknown };
-    if (typeof data !== 'string') throw new Error('data must be a base64 string');
-    const buf = Buffer.from(data, 'base64');
-    const safeName = sanitizeDroppedName(typeof name === 'string' ? name : '');
-    const filePath = path.join(os.tmpdir(), safeName);
-    await fs.promises.writeFile(filePath, buf);
-    return filePath;
-  });
-
-  // --- System ---
-  ipcMain.handle(IPC.GetSystemFonts, () => getSystemMonospaceFonts());
-
-  // --- Auto-update ---
-  initAutoUpdater(win);
-  ipcMain.handle(IPC.GetUpdateStatus, () => getUpdateStatus());
-  ipcMain.handle(IPC.CheckForUpdates, () => checkForUpdates());
-  ipcMain.handle(IPC.DownloadUpdate, () => downloadUpdate());
-  ipcMain.handle(IPC.QuitAndInstallUpdate, () => quitAndInstallUpdate());
-  // The quit still goes through the window's close prompt about running
-  // terminals. shortcut: Electron cannot unregister a relaunch, so cancelling
-  // that prompt, or keeping terminals in the background, leaves the next quit
-  // relaunching too — clear a flag from the prompt's cancel path and relaunch
-  // in `will-quit` if that surprises anyone.
-  ipcMain.handle(IPC.RestartApp, () => {
-    app.relaunch();
-    app.quit();
-  });
-
-  // --- Notifications (fire-and-forget via ipcMain.on) ---
-  const activeNotifications = new Set<Notification>();
-  ipcMain.handle(IPC.ShowNotification, (_e, args) => {
-    try {
-      assertString(args.title, 'title');
-      assertString(args.body, 'body');
-      assertStringArray(args.taskIds, 'taskIds');
-      const ctx = { title: args.title, body: args.body, taskIds: args.taskIds };
-      const warnCtx = { taskIds: args.taskIds };
-      logDebug('notification', 'show requested', ctx);
-      if (!Notification.isSupported()) {
-        logWarn('notification', 'native notifications are not supported', warnCtx);
-        return { ok: false, reason: 'unsupported' };
-      }
-      const notification = new Notification({
-        title: args.title,
-        body: args.body,
-      });
-      activeNotifications.add(notification);
-      const release = () => activeNotifications.delete(notification);
-      notification.on('show', () => {
-        logDebug('notification', 'show event', ctx);
-      });
-      notification.on('failed', (_event, error) => {
-        release();
-        logWarn('notification', 'show failed', { ...warnCtx, err: error });
-        // Surface the failure to the renderer so the UI can inform the user.
-        // NOTE: The `failed` event only fires on macOS starting in Electron 42
-        // (UNNotification migration). On Electron 40 (current), this code path
-        // is macOS-inert — it still fires on Windows. Once the project upgrades
-        // past Electron 42, this will activate for unsigned macOS builds too.
-        if (!win.isDestroyed()) {
-          win.webContents.send(IPC.NotificationFailed, {
-            error: typeof error === 'string' ? error : String(error),
-            platform: process.platform,
-          });
-        }
-      });
-      notification.on('click', () => {
-        release();
-        if (!win.isDestroyed()) {
-          win.show();
-          win.focus();
-          win.webContents.send(IPC.NotificationClicked, { taskIds: args.taskIds });
-        }
-      });
-      notification.on('close', release);
-      notification.show();
-      logDebug('notification', 'show invoked', ctx);
-      // On Linux, notifications may not auto-dismiss. Close after 30 seconds
-      // to prevent accumulation in the notification tray.
-      if (process.platform === 'linux') {
-        setTimeout(() => {
-          notification.close();
-          release();
-        }, 30_000);
-      }
-      return { ok: true, reason: 'show_invoked' };
-    } catch (err) {
-      logWarn('notification', 'show request failed', { err: errMessage(err) });
-      return { ok: false, reason: 'error', err: errMessage(err) };
-    }
-  });
-
-  // --- Window management ---
-  ipcMain.handle(IPC.WindowIsFocused, () => win.isFocused());
-  ipcMain.handle(IPC.WindowIsMaximized, () => win.isMaximized());
-  ipcMain.handle(IPC.WindowMinimize, () => win.minimize());
-  ipcMain.handle(IPC.WindowToggleMaximize, () => {
-    if (win.isMaximized()) win.unmaximize();
-    else win.maximize();
-  });
-  ipcMain.handle(IPC.WindowClose, () => win.close());
-  ipcMain.handle(IPC.WindowForceClose, () => win.destroy());
-  ipcMain.handle(IPC.WindowHide, () => win.hide());
-  ipcMain.handle(IPC.WindowGetPosition, () => {
-    const [x, y] = win.getPosition();
-    return { x, y };
-  });
-  ipcMain.handle(IPC.WindowGetSize, () => {
-    const [width, height] = win.getSize();
-    return { width, height };
-  });
-
-  // --- Dialog ---
-  ipcMain.handle(IPC.DialogConfirm, async (_e, args) => {
-    const result = await dialog.showMessageBox(win, {
-      type: args.kind === 'warning' ? 'warning' : 'question',
-      title: args.title || 'Confirm',
-      message: args.message,
-      buttons: [args.okLabel || 'OK', args.cancelLabel || 'Cancel'],
-      defaultId: 0,
-      cancelId: 1,
-    });
-    return result.response === 0;
-  });
-
-  ipcMain.handle(IPC.DialogChoice, async (_e, args) => {
-    const result = await dialog.showMessageBox(win, {
-      type: args.kind === 'warning' ? 'warning' : 'question',
-      title: args.title || 'Confirm',
-      message: args.message,
-      buttons: args.buttons,
-      defaultId: args.defaultId ?? 0,
-      cancelId: args.cancelId ?? args.buttons.length - 1,
-    });
-    return result.response;
-  });
-
-  // Since Electron 43 a dialog without defaultPath always opens in Downloads, so the
-  // OS no longer restores the last-used folder; remember it ourselves.
-  // shortcut: per-session only — persist it if users miss it across restarts.
-  let lastDialogDir: string | undefined;
-  ipcMain.handle(IPC.DialogOpen, async (_e, args) => {
-    const properties: Array<'openDirectory' | 'openFile' | 'multiSelections'> = [];
-    if (args?.directory) properties.push('openDirectory');
-    else properties.push('openFile');
-    if (args?.multiple) properties.push('multiSelections');
-    // The formats the document workspace renders; see isDocument in documents/setup.ts.
-    const filters = args?.documents
-      ? [{ name: 'Documents', extensions: ['md', 'markdown', 'html', 'htm'] }]
-      : undefined;
-    const result = await dialog.showOpenDialog(win, {
-      properties,
-      defaultPath: lastDialogDir,
-      filters,
-    });
-    if (result.canceled) return null;
-    if (result.filePaths[0]) lastDialogDir = path.dirname(result.filePaths[0]);
-    return args?.multiple ? result.filePaths : (result.filePaths[0] ?? null);
-  });
-
-  // --- Shell/Opener ---
-  ipcMain.handle(IPC.ShellReveal, (_e, args) => {
-    assertString(args.filePath, 'filePath');
-    const filePath = expandHome(args.filePath);
-    validatePath(filePath, 'filePath');
-    shell.showItemInFolder(filePath);
-  });
-
-  ipcMain.handle(IPC.ShellOpenFile, async (_e, args) => {
-    validatePath(args.worktreePath, 'worktreePath');
-    validateRelativePath(args.filePath, 'filePath');
-    const absolute = path.join(args.worktreePath, args.filePath);
-    // Only the configured editor can jump to a line; the OS default app cannot.
-    const line = args.line;
-    const jump = Number.isInteger(line) && line > 0;
-    // The default app would run a script instead of showing it, so a script
-    // opens in the editor even without a line, and nowhere when there is none.
-    const executable = await opensAsProgram(absolute);
-    if ((jump || executable) && args.editorCommand) {
-      const cmd = validateEditorCommand(args.editorCommand);
-      // An editor set to `open`, `xdg-open` or a shell would run it all the same.
-      const target = await editorTarget(cmd, absolute);
-      if ('refused' in target) return target.refused;
-      try {
-        await spawnDetached(cmd, jump ? editorLineArgs(cmd, target.path, line) : [target.path]);
-        return '';
-      } catch (err) {
-        logWarn('shell', 'Editor launch failed', {
-          fallback: executable ? 'none' : 'default app',
-          error: errMessage(err),
-        });
-      }
-    }
-    const target = await defaultAppTarget(absolute);
-    return 'refused' in target ? target.refused : shell.openPath(target.path);
-  });
-
-  ipcMain.handle(IPC.ShellOpenExternal, async (_e, args) => {
-    await openExternalHttpUrl(args.url);
-  });
-
-  ipcMain.handle(IPC.ShellOpenInEditor, async (_e, args) => {
-    assertString(args.worktreePath, 'worktreePath');
-    const target = expandHome(args.worktreePath);
-    validatePath(target, 'worktreePath');
-    const cmd = validateEditorCommand(args.editorCommand);
-    // A macOS app bundle is a folder, which `open` would launch.
-    const opened = await editorTarget(cmd, target);
-    if ('refused' in opened) throw new Error(opened.refused);
-    return spawnDetached(cmd, [opened.path]);
-  });
+  registerShellHandlers();
 
   // --- Mobile task-creation bridge (paired phones) ---
   // The remote HTTP server runs in main, but task orchestration (worktree +
@@ -2703,8 +2270,8 @@ If you allow it, this agent session can start more tasks in that project until t
         assertString(args.projectId, 'projectId');
         validatePath(args.projectRoot, 'projectRoot');
         assertString(args.branchName, 'branchName');
-        sharedValidateBranchName(args.branchName, 'branchName');
-        if (args.baseBranch !== undefined) sharedValidateBranchName(args.baseBranch, 'baseBranch');
+        validateBranchName(args.branchName, 'branchName');
+        if (args.baseBranch !== undefined) validateBranchName(args.baseBranch, 'baseBranch');
         validatePath(args.worktreePath, 'worktreePath');
         assertString(args.coordinatorTaskId, 'coordinatorTaskId');
         validateUUID(args.coordinatorTaskId, 'coordinatorTaskId');
@@ -3021,63 +2588,5 @@ If you allow it, this agent session can start more tasks in that project until t
 
   ipcMain.handle(IPC.GetMCPLogs, () => getMCPLogs());
 
-  ipcMain.handle(IPC.GetClaudeUsage, (_e, args: unknown) => {
-    // A poll or click also asks a live chat for a new report, so usage spent
-    // elsewhere shows while chats sit idle; it arrives as ClaudeUsageChanged.
-    const reread =
-      typeof args === 'object' && args !== null && (args as { reread?: unknown }).reread === true;
-    if (!reread) requestClaudeUsageReport();
-    return fetchClaudeUsage();
-  });
-  ipcMain.handle(IPC.GetCodexUsage, () => fetchCodexUsage());
-  ipcMain.handle(IPC.GetResourceUsage, () => getResourceSnapshot());
-  ipcMain.handle(IPC.CheckKeepCommitTimes, () => commitTimesUnsupported());
-
-  // --- Forward window events to renderer ---
-  win.on('focus', () => {
-    if (!win.isDestroyed()) win.webContents.send(IPC.WindowFocus);
-  });
-  win.on('blur', () => {
-    if (!win.isDestroyed()) win.webContents.send(IPC.WindowBlur);
-  });
-  // backgroundThrottling is off (see main.ts), which per Electron's docs also
-  // affects the renderer's Page Visibility API — so forward the real signal.
-  const forwardVisibility = (visible: boolean) => () => {
-    if (!win.isDestroyed()) win.webContents.send(IPC.WindowVisibilityChanged, visible);
-  };
-  win.on('hide', forwardVisibility(false));
-  win.on('minimize', forwardVisibility(false));
-  win.on('show', forwardVisibility(true));
-  win.on('restore', forwardVisibility(true));
-  win.on('resize', createThrottledForwarder(win, IPC.WindowResized, 100));
-  win.on('move', createThrottledForwarder(win, IPC.WindowMoved, 100));
-  // Fallback timer that force-destroys the window if the renderer never
-  // responds to a close request (e.g. it crashed). Cleared once the renderer
-  // acks that it is handling the close interactively (showing a dialog), so a
-  // user deliberating over that dialog isn't force-quit out from under it.
-  let forceCloseTimer: ReturnType<typeof setTimeout> | undefined;
-  const clearForceCloseTimer = (): void => {
-    if (forceCloseTimer) {
-      clearTimeout(forceCloseTimer);
-      forceCloseTimer = undefined;
-    }
-  };
-  ipcMain.handle(IPC.WindowCloseHandling, clearForceCloseTimer);
-
-  win.on('close', (e) => {
-    e.preventDefault();
-    if (!win.isDestroyed()) {
-      win.webContents.send(IPC.WindowCloseRequested);
-      // Fallback: force-close if renderer doesn't respond within 5 seconds.
-      // Cleared by WindowCloseHandling if the renderer takes over the close
-      // interactively. If the renderer calls WindowForceClose first,
-      // win.isDestroyed() will be true and this is a no-op.
-      clearForceCloseTimer();
-      forceCloseTimer = setTimeout(() => {
-        if (!win.isDestroyed()) win.destroy();
-      }, 5_000);
-    }
-  });
-
-  win.on('closed', clearForceCloseTimer);
+  registerWindowHandlers(win);
 }
