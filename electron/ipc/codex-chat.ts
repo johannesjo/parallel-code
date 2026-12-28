@@ -6,6 +6,7 @@ import { unifiedDiff, wholeFileDiff } from '../shared/chat-diffs.js';
 import { elicitationResult, readElicitation } from './codex-elicitation.js';
 import { markTurnTook } from '../shared/chat-turn-time.js';
 import { describeToolCall } from '../chat/describe.js';
+import { keepOutputEnd } from '../chat/output-limit.js';
 import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
 import type {
   ChatDiff,
@@ -129,7 +130,7 @@ function chatItem(item: RecordValue, completed: boolean): ChatItem | undefined {
     return {
       id,
       kind: userShell ? 'shell' : 'tool',
-      text: string(item.aggregatedOutput),
+      text: keepOutputEnd(string(item.aggregatedOutput)),
       activity: {
         type: 'command',
         command: string(item.command),
@@ -737,7 +738,9 @@ export class CodexChat {
     if (completed && raw.status !== 'inProgress') {
       const url =
         item?.kind === 'assistant' || item?.activity?.type === 'command'
-          ? lastPrintedPrUrl(item.text || previous?.text || '')
+          ? // The whole output first: the link may stand in the part the item leaves out.
+            (lastPrintedPrUrl(string(raw.aggregatedOutput)) ??
+            lastPrintedPrUrl(item.text || previous?.text || ''))
           : toolResultPrUrl(raw);
       if (url) this.state.printedPrUrl = url;
     }
@@ -854,12 +857,14 @@ export class CodexChat {
       method === 'item/commandExecution/outputDelta'
     ) {
       const id = string(params.itemId);
+      const reply = method === 'item/agentMessage/delta';
       let item = this.state.items.find((i) => i.id === id);
       if (!item) {
-        item = { id, kind: method === 'item/agentMessage/delta' ? 'assistant' : 'tool', text: '' };
+        item = { id, kind: reply ? 'assistant' : 'tool', text: '' };
         this.state.items.push(item);
       }
-      item.text += string(params.delta);
+      const text = item.text + string(params.delta);
+      item.text = reply ? text : keepOutputEnd(text);
       this.schedulePatch(id);
       return;
     } else if (method === 'thread/tokenUsage/updated') {

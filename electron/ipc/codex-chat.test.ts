@@ -551,6 +551,54 @@ describe('Codex chat app-server protocol', () => {
     h.chat.stop();
   });
 
+  it('keeps only the end of long command output, marked as cut, and all of a reply', async () => {
+    const h = harness();
+    await h.start();
+    const command = { id: 'cmd', type: 'commandExecution', command: 'npm test' };
+    h.receive({ method: 'item/started', params: { item: command } });
+    const sent: ChatStateMessage[] = [];
+    h.publish.mockImplementation((message: ChatStateMessage) => {
+      sent.push(structuredClone(message));
+    });
+    let rebuilt: AgentChatState | undefined = structuredClone(h.chat.state);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const text = (id: string) => h.chat.state.items.find((item) => item.id === id)?.text ?? '';
+    // 100 chunks of 1,000 characters: more than twice what a chat keeps of a command.
+    const chunks = Array.from({ length: 100 }, (_, i) => `chunk ${i} `.padEnd(999, '.') + '\n');
+    for (const delta of chunks) {
+      h.receive({
+        method: 'item/commandExecution/outputDelta',
+        params: { itemId: 'cmd', delta },
+      });
+      h.receive({ method: 'item/agentMessage/delta', params: { itemId: 'a', delta } });
+      expect(text('cmd').length).toBeLessThanOrEqual(40_000);
+      await vi.advanceTimersByTimeAsync(50);
+    }
+
+    const cut = text('cmd');
+    expect(cut.length).toBe(40_000);
+    expect(cut.startsWith('[Earlier output cut]\n')).toBe(true);
+    expect(cut.split('[Earlier output cut]')).toHaveLength(2);
+    expect(cut.endsWith(chunks.slice(-39).join(''))).toBe(true);
+    expect(text('a')).toBe(chunks.join(''));
+    // The view applies the patches to what it has, and must end up with the same text.
+    for (const message of sent)
+      rebuilt = isChatStatePatch(message) ? applyChatStatePatch(rebuilt, message) : message;
+    expect(rebuilt?.items).toEqual(structuredClone(h.chat.state.items));
+
+    // Codex repeats the whole output when the command ends. A PR link in the part
+    // that is cut still counts.
+    h.receive({
+      method: 'item/completed',
+      params: {
+        item: { ...command, exitCode: 0, aggregatedOutput: `${prUrl}\n${chunks.join('')}` },
+      },
+    });
+    expect(text('cmd')).toBe(cut);
+    expect(h.chat.state.printedPrUrl).toBe(prUrl);
+    h.chat.stop();
+  });
+
   it.each(['other-thread', 'previous-turn'])(
     'keeps working when %s finishes before the active turn',
     async (source) => {

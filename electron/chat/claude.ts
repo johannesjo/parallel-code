@@ -36,6 +36,7 @@ import {
 } from './describe.js';
 import { runShellCommand, type ShellRun } from './shell-command.js';
 import { appliedDiffs, proposedDiffs } from './claude-diffs.js';
+import { keepOutputEnd } from './output-limit.js';
 import {
   PROJECT_CHAT_CHAT_GUARD_MATCHER,
   PROJECT_CHAT_TURN_BUDGET,
@@ -1309,6 +1310,7 @@ export class ClaudeChat implements AgentChat {
           // A command such as `gh pr create` prints the task's PR; a file read or
           // search prints others', and the reply repeats a link any other tool made.
           if (previous?.activity?.command) this.notePrUrl(output);
+          const kept = keepOutputEnd(output);
           const diffs = block.is_error
             ? undefined
             : appliedDiffs(previous, message.tool_use_result);
@@ -1322,8 +1324,8 @@ export class ClaudeChat implements AgentChat {
             text: shownAlone
               ? previous?.activity?.diffs && !block.is_error
                 ? ''
-                : output
-              : [previous?.text, output].filter(Boolean).join('\n\n'),
+                : kept
+              : [previous?.text, kept].filter(Boolean).join('\n\n'),
             activity: {
               ...previous?.activity,
               type: previous?.activity?.type ?? 'tool',

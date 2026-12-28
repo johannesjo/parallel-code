@@ -517,6 +517,46 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.printedPrUrl).toBe(cited);
   });
 
+  it('keeps only the end of long tool output, marked as cut, below the whole call', async () => {
+    const created = 'https://github.com/acme/app/pull/42';
+    const long = `${created}\n${'x'.repeat(50_000)}\nlast line`;
+    const h = harness();
+    await h.chat.start();
+    await h.emit({
+      type: 'assistant',
+      uuid: 'calls',
+      message: {
+        id: 'calls',
+        content: [
+          { type: 'text', text: long },
+          { type: 'tool_use', id: 'run', name: 'Bash', input: { command: 'npm test' } },
+          { type: 'tool_use', id: 'grep', name: 'Grep', input: { pattern: 'needle' } },
+        ],
+      },
+    });
+    const call = h.chat.state.items.find((item) => item.id === 'grep')?.text ?? '';
+    h.chat.state.printedPrUrl = undefined;
+    await h.emit({
+      type: 'user',
+      uuid: 'results',
+      message: {
+        content: [
+          { type: 'tool_result', tool_use_id: 'run', content: long },
+          { type: 'tool_result', tool_use_id: 'grep', content: [{ type: 'text', text: long }] },
+        ],
+      },
+    });
+
+    const [reply, run, grep] = h.chat.state.items.map((item) => item.text);
+    expect(run).toHaveLength(40_000);
+    expect(run).toMatch(/^\[Earlier output cut\]\nx+\nlast line$/);
+    expect(call).toContain('needle');
+    expect(grep).toBe(`${call}\n\n${run}`);
+    expect(reply).toBe(long);
+    // The link stands in the part that was cut.
+    expect(h.chat.state.printedPrUrl).toBe(created);
+  });
+
   it("starts with the model and level the launch names, such as Project chat's front desk", async () => {
     const h = harness([], undefined, { model: 'sonnet', effort: 'low' });
     await h.chat.start();
