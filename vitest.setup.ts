@@ -50,3 +50,21 @@ if (typeof HTMLElement !== 'undefined' && !('showPopover' in HTMLElement.prototy
     },
   });
 }
+
+/**
+ * happy-dom has no layout and so never reports an intersection. A chat builds its
+ * transcript once it is on screen, so tests would never see one: report everything as
+ * visible. Tests about being off screen install their own stub.
+ */
+if (typeof IntersectionObserver !== 'undefined') {
+  globalThis.IntersectionObserver = class extends IntersectionObserver {
+    private readonly report: IntersectionObserverCallback;
+    constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+      super(callback, options);
+      this.report = callback;
+    }
+    override observe(target: Element) {
+      this.report([{ target, isIntersecting: true } as IntersectionObserverEntry], this);
+    }
+  };
+}

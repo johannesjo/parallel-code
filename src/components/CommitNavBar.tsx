@@ -198,7 +198,12 @@ export function CommitNavBar(props: CommitNavBarProps) {
         U
         <Show when={typeof props.uncommittedCount === 'number'}>
           {/* Zero stays visible but quiet: "all committed" is a state, not an alert. */}
-          <span style={{ color: props.uncommittedCount === 0 ? theme.fgSubtle : theme.fg }}>
+          <span
+            style={{
+              color:
+                props.uncommittedCount === 0 && !isUncommittedOnly() ? theme.fgSubtle : theme.fg,
+            }}
+          >
             {props.uncommittedCount}
           </span>
         </Show>

@@ -19,6 +19,7 @@ function setup(overrides: Partial<ConsultDeps> = {}) {
     run: vi.fn((run: ConsultRun, send: Send) => runs.set(run.requestId, { run, send })),
     cancel: vi.fn(),
     resolve: vi.fn(async () => ({ cwd: '/work/tree', projectId: 'p1' })),
+    isTaskClosing: () => false,
     changed: (taskId, consults) => changes.push({ taskId, consults }),
     newId: () => `c${++n}`,
     now: () => 1000,
@@ -58,6 +59,7 @@ describe('ConsultService', () => {
     expect(service.pendingNotice(consultId)).toEqual({
       agentId: 'a1',
       text: '[Parallel Code] Codex answered your consult c1. Read the answer with consult_result.',
+      outlivesSession: false,
     });
   });
 
@@ -361,6 +363,76 @@ describe('ConsultService', () => {
     expect(deps.cancel).toHaveBeenCalledWith(consultId);
     expect(service.list('t1')).toEqual([]);
     expect(changes[changes.length - 1]).toEqual({ taskId: 't1', consults: [] });
+  });
+
+  it('stops what runs before a close, and tells the agent if the task stays', async () => {
+    const { service, deps, runs } = setup();
+    const answered = await service.start(caller, ask('r1'));
+    take(runs, answered.consultId).send({ type: 'chunk', text: 'Yes.' });
+    take(runs, answered.consultId).send({ type: 'done', exitCode: 0 });
+    const running = await service.start(caller, ask('r2'));
+    const other = await service.start({ taskId: 't2', agentId: 'a2' }, ask());
+
+    service.cancelForClose('t1');
+
+    expect(deps.cancel).toHaveBeenCalledExactlyOnceWith(running.consultId);
+    expect(service.result('t1', running.consultId)).toMatchObject({
+      state: 'cancelled',
+      error: 'Cancelled because the task was being closed.',
+    });
+    expect(service.pendingNotice(running.consultId)).toEqual({
+      agentId: 'a1',
+      text: '[Parallel Code] Your consult c2 with Codex was cancelled because the task was being closed.',
+      outlivesSession: true,
+    });
+    expect(service.result('t1', answered.consultId)).toMatchObject({
+      state: 'answered',
+      answer: 'Yes.',
+    });
+    expect(service.result('t2', other.consultId).state).toBe('running');
+  });
+
+  it('holds a notice back until the close ends, when the agent that it stops is gone', async () => {
+    let closing = false;
+    const { service } = setup({ isTaskClosing: () => closing });
+    const { consultId } = await service.start(caller, ask());
+    closing = true;
+    service.cancelForClose('t1');
+    expect(service.pendingNotice(consultId)).toBeNull();
+
+    // The task was kept, or its removal failed.
+    closing = false;
+    expect(service.pendingNotice(consultId)?.agentId).toBe('a1');
+  });
+
+  it('never starts a run that a close cancelled while its context was resolving', async () => {
+    let release: (value: { cwd: string }) => void = () => {};
+    const { service, deps } = setup({
+      resolve: vi.fn(() => new Promise<{ cwd: string }>((resolve) => (release = resolve))),
+    });
+    const started = service.start(caller, ask());
+    service.cancelForClose('t1');
+    release({ cwd: '/work/tree' });
+    await expect(started).resolves.toEqual({ consultId: 'c1', state: 'cancelled' });
+    expect(deps.run).not.toHaveBeenCalled();
+  });
+
+  it('starts none while the task closes, but still answers a retried call', async () => {
+    const closing = new Set<string>();
+    const { service, deps } = setup({ isTaskClosing: (taskId) => closing.has(taskId) });
+    const { consultId } = await service.start(caller, ask('r1'));
+    closing.add('t1');
+
+    await expect(service.start(caller, ask('r2'))).rejects.toMatchObject({
+      status: 409,
+      message: 'Not started: the task is being closed.',
+    });
+    expect(await service.start(caller, ask('r1'))).toMatchObject({ consultId });
+    expect(deps.run).toHaveBeenCalledOnce();
+
+    // The task was kept, or its removal failed.
+    closing.delete('t1');
+    expect((await service.start(caller, ask('r2'))).state).toBe('running');
   });
 
   it('records a notice once: delivered, dropped or failed end it', async () => {

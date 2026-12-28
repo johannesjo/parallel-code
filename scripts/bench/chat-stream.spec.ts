@@ -1,7 +1,8 @@
 /**
  * How chat view's cost grows with the conversation. For each history size it
- * resumes a scripted chat of that many items, streams one long reply into it,
- * then scrolls the transcript from bottom to top, measuring the renderer
+ * resumes a scripted chat of that many items, has all of it in the page (a chat
+ * opens with only its newest entries), streams one long reply into it, then
+ * scrolls the transcript from bottom to top, measuring the renderer
  * (Chrome DevTools Performance metrics, frame intervals) and the main process
  * (CPU time). Each size runs with and without `content-visibility: auto` on
  * transcript entries, the cheapest candidate fix.
@@ -161,6 +162,19 @@ const stopFrames = async (page: Page): Promise<number[]> => {
   return times.slice(1).map((time, i) => time - times[i]);
 };
 
+/** Goes to the start of the log with the Home key, waits until all of it is there, and goes back. */
+const buildHistory = (page: Page) =>
+  taskColumn(page, 'bench')
+    .locator('.chat-scroll')
+    .evaluate(async (log) => {
+      const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
+      log.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+      log.scrollTop = 0;
+      do await frame();
+      while (log.querySelector('.chat-gap'));
+      log.parentElement?.querySelector<HTMLElement>('.chat-jump')?.click();
+    });
+
 /**
  * Pages from the bottom of the transcript to the top, two frames per page.
  * `heightShiftPx` sums how much the log's height changed on the way: entries
@@ -222,6 +236,7 @@ for (const size of SIZES) {
         const resumeMs = Date.now() - launched;
         const resumeMainCpuMs = Math.round((await mainCpuMs(app)) - resumeCpuBefore);
         const resume = rendererDelta(resumeBefore, await readMetrics(cdp));
+        await buildHistory(page);
         if (VARIANTS[variant]) await page.addStyleTag({ content: VARIANTS[variant] });
         const items = await column.locator('.chat-transcript > *').count();
         // Resolved before measuring: finding them by role walks the whole transcript.

@@ -53,6 +53,7 @@ import type { ReviewModelSettings } from '../lib/task-review';
 import type { CheckSuite, ProjectCheck } from '../../electron/shared/checks';
 import type { DockerSource } from '../lib/docker';
 import type { LookPreset, AppearanceMode } from '../lib/look';
+import type { SentChildUpdate, StagedNotification } from './child-update-types';
 import type { ShellLayoutMode } from '../lib/shellLayout';
 import type { KeyBinding } from '../lib/keybindings';
 import type { FeatureHintId } from '../lib/feature-hints';
@@ -65,15 +66,6 @@ import type { ReasoningWorkspace } from '../investigation/editing';
 export type KeybindingOverride = Partial<Pick<KeyBinding, 'key' | 'modifiers'>> | null;
 
 export type GitIsolationMode = 'worktree' | 'direct' | 'none';
-
-export interface StagedNotification {
-  batchId: string;
-  notificationIds: string[];
-  text: string;
-  autoFireAt: number;
-  userEdited: boolean;
-  hiddenCompletionCount?: number;
-}
 
 export type LandingState =
   | 'landing_escalated'
@@ -540,8 +532,12 @@ export interface Task {
   promptInputRevealed?: boolean;
   terminalInputPending?: boolean;
   terminalInputPendingFromQuestion?: boolean;
-  /** A pasted prompt awaiting review in its original terminal launch. */
-  interruptedPromptPaste?: { agentId: string; generation: number };
+  /** A pasted prompt awaiting review in its original terminal launch. `sendsChildUpdate`: its
+   *  Enter tells the agent `pastedChildUpdate`; dropped once keys may have changed that. */
+  interruptedPromptPaste?: { agentId: string; generation: number; sendsChildUpdate: boolean };
+  /** The child update last pasted without its Enter. Outlives the paste: once the
+   *  terminal is cleared, the composer can still send its copy. */
+  pastedChildUpdate?: SentChildUpdate;
   delegationParent?: boolean;
   delegationPaused?: boolean;
   /** Messages from the project coordinator wait; the task and its sub-tasks carry on. */

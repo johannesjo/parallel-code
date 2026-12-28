@@ -160,6 +160,12 @@ it('offers Babysit beside an open pull request', () => {
   const babysit = lane('In pull request')?.querySelector('.task-pr-babysit');
   expect(babysit?.textContent).toContain('Babysit');
   expect(babysit?.getAttribute('aria-pressed')).toBe('false');
+  // The open eye is an outline; it fills in while babysitting, so "on" is not only a shade.
+  expect(babysit?.querySelector('svg [fill-rule="evenodd"]')).toBeNull();
+  setStore('tasks', 'pr', 'prBabysit', { attempts: 0 });
+  expect(babysit?.getAttribute('aria-pressed')).toBe('true');
+  expect(babysit?.querySelector('svg [fill-rule="evenodd"]')).not.toBeNull();
+  setStore('tasks', 'pr', 'prBabysit', undefined);
   setPrChecks('pr', { ...checksFromUpdate({ overall: 'success' }), merged: true });
   expect(lane('In pull request')?.querySelector('.task-pr-babysit')).toBeNull();
   removePrChecks('pr');

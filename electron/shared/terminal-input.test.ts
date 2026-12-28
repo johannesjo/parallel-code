@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { followTerminalDraft, submitsTerminalDraft, type TerminalDraft } from './terminal-input.js';
+import {
+  followTerminalDraft,
+  keepsTerminalDraft,
+  submitsTerminalDraft,
+  type TerminalDraft,
+} from './terminal-input.js';
 
 describe('submitsTerminalDraft', () => {
   it('submits a draft typed in the same chunk as its Enter', () => {
@@ -26,6 +31,48 @@ describe('submitsTerminalDraft', () => {
     expect(submitsTerminalDraft(true, '\x1b[13;2u')).toBe(false);
     expect(submitsTerminalDraft(true, '\x03')).toBe(false);
     expect(submitsTerminalDraft(true, '\x15')).toBe(false);
+  });
+});
+
+describe('keepsTerminalDraft', () => {
+  it.each([
+    ['typed text', 'also run the tests ü'],
+    ['Enter', '\r'],
+    ['kitty Enter', '\x1b[13u'],
+    ['Shift+Enter', '\x1b[13;2u'],
+    ['Alt+Enter', '\x1b\r'],
+    ['Left', '\x1b[D'],
+    ['Ctrl+Right', '\x1b[1;5C'],
+    ['End', '\x1b[F'],
+    ['Alt+B', '\x1bb'],
+    ['Ctrl+A', '\x01'],
+    ['Shift+Tab', '\x1b[Z'],
+    ['a paste with tabs, line breaks and backslashes', '\x1b[200~one\r\n\tC:\\two\x1b[201~'],
+    ['a focus report', '\x1b[I'],
+    ['a mouse report', '\x1b[<35;3;5M'],
+  ])('is true for %s', (_name, data) => {
+    expect(keepsTerminalDraft(data)).toBe(true);
+  });
+
+  it.each([
+    ['Backspace', '\x7f'],
+    ['Alt+Backspace', '\x1b\x7f'],
+    ['Delete', '\x1b[3~'],
+    ['Ctrl+C', '\x03'],
+    ['Ctrl+D', '\x04'],
+    ['Ctrl+K', '\x0b'],
+    ['Ctrl+U', '\x15'],
+    ['kitty Ctrl+U', '\x1b[117;5u'],
+    ['Ctrl+W', '\x17'],
+    ['Escape', '\x1b'],
+    ['Up, which may recall history', '\x1b[A'],
+    ['Tab, which may complete', '\t'],
+    ['Ctrl+J, which adds a line', '\n'],
+    ['a backslash, after which Enter adds a line', '\\'],
+    ['a file mention, where Enter picks the file', 'see @src'],
+    ['a removal between other keys', 'x\x15y\r'],
+  ])('is false for %s', (_name, data) => {
+    expect(keepsTerminalDraft(data)).toBe(false);
   });
 });
 

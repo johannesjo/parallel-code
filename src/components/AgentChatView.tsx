@@ -32,6 +32,7 @@ import {
   clearPrefillPrompt,
   clearInitialPrompt,
 } from '../store/tasks';
+import { settleChildUpdate } from '../store/child-updates';
 import { registerAction, unregisterAction } from '../store/focus';
 import { createFocusWhenReady } from '../lib/focus-when-ready';
 import { registerFocusFn, unregisterFocusFn, setTaskFocusedPanel } from '../store/focused-panel';
@@ -56,7 +57,7 @@ import { createMarkdownViewer } from './MarkdownViewerDialog';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { copyPath, fileLinkMenu, withoutClickHints, type ChangesLink } from './file-link-menu';
 import { linkedFile } from './chat/chat-markdown';
-import type { LinkedImageSource } from './chat/LinkedImages';
+import { imageLinksInText, type LinkedImageSource } from './chat/LinkedImages';
 import { linkedImagePaths, resolveLinkedFile } from '../lib/linked-files';
 import { CopyIcon, SyncIcon } from './icons';
 import type { ChangedFile } from '../ipc/types';
@@ -383,12 +384,16 @@ export function AgentChatView(props: {
   let fileOpenRequest = 0;
   const imageViewer = createImageViewer();
   const openImage = (path: string) => {
-    const links = Array.from(root?.querySelectorAll('.chat-scroll a[href]') ?? []);
-    const files = links.flatMap((link) => fileLinkAt(link) ?? []);
+    // Read from the text, as a long chat has only the entries the reader looked for in the page.
+    const images = (state()?.items ?? []).flatMap((item) =>
+      item.kind === 'assistant' || item.kind === 'thinking'
+        ? imageLinksInText(item.text, files)
+        : [],
+    );
     imageViewer.show(
       path,
       imageDestinationForTask(props.task.id, props.agentId),
-      linkedImagePaths(files, props.task.worktreePath),
+      linkedImagePaths(images, props.task.worktreePath),
     );
   };
   const markdownViewer = createMarkdownViewer(() => props.task.id);
@@ -536,6 +541,9 @@ export function AgentChatView(props: {
     onSubmit: () => setActionError(''),
     onSend: async (text, images) => {
       await sendPrompt(props.task.id, props.agentId, text, { images });
+      // Left unsent in the terminal, this child update moved here as the composer's draft.
+      const update = props.task.pastedChildUpdate;
+      if (update && update.text.trim() === text.trim()) settleChildUpdate(props.task.id, update);
       // A delivered prompt proves the chat is connected, as after a failed first prompt.
       setConnectError('');
       if (props.task.initialPrompt) clearInitialPrompt(props.task.id);

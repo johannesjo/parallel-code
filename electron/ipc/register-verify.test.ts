@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { registerAllHandlers } from './register.js';
 import { askAboutCode } from './ask-code.js';
+import { captureTaskScreens } from './task-screens.js';
 import { IPC } from './channels.js';
 import type { CardCheckResult, VerificationRun } from './shared-types.js';
 import { Coordinator } from '../mcp/coordinator.js';
@@ -28,6 +29,10 @@ vi.mock('./mcp-runtime.js', async (importOriginal) => {
 vi.mock('./ask-code.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./ask-code.js')>()),
   askAboutCode: vi.fn(),
+}));
+vi.mock('./task-screens.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./task-screens.js')>()),
+  captureTaskScreens: vi.fn(),
 }));
 vi.mock('electron', () => ({
   ipcMain: {
@@ -166,6 +171,23 @@ describe.skipIf(process.platform === 'win32')('while a coordinator closes a sub-
   });
 });
 
+describe('a screenshot capture while a coordinator closes a sub-task', () => {
+  it('is refused until the close ends', async () => {
+    const coordinator = new Coordinator();
+    loaded.coordinator = coordinator;
+    const capture = async () =>
+      call(IPC.CaptureTaskScreens, { taskId: 'sub', worktreePath: '/repo/wt' });
+    coordinator.closingTaskIds.add('sub');
+
+    await expect(capture()).rejects.toThrow('Not started: the task is being closed.');
+    expect(captureTaskScreens).not.toHaveBeenCalled();
+
+    coordinator.closingTaskIds.delete('sub');
+    await capture();
+    expect(captureTaskScreens).toHaveBeenCalledOnce();
+  });
+});
+
 describe('a model request while a coordinator closes a sub-task', () => {
   const ask = (taskId: string, purpose: string) =>
     call(IPC.AskAboutCode, {
@@ -178,27 +200,30 @@ describe('a model request while a coordinator closes a sub-task', () => {
       onOutput: { __CHANNEL_ID__: 'ask-output' },
     });
 
-  it('is refused for a card until the close ends', () => {
-    const coordinator = new Coordinator();
-    loaded.coordinator = coordinator;
-    coordinator.closingTaskIds.add('sub');
+  it.each(['card', 'review', 'tour-code'])(
+    'is refused for a %s until the close ends',
+    (purpose) => {
+      const coordinator = new Coordinator();
+      loaded.coordinator = coordinator;
+      coordinator.closingTaskIds.add('sub');
 
-    expect(() => ask('sub', 'card')).toThrow('Not started: the task is being closed.');
-    expect(askAboutCode).not.toHaveBeenCalled();
+      expect(() => ask('sub', purpose)).toThrow('Not started: the task is being closed.');
+      expect(askAboutCode).not.toHaveBeenCalled();
 
-    // The task was kept, or its removal failed.
-    coordinator.closingTaskIds.delete('sub');
-    ask('sub', 'card');
-    expect(askAboutCode).toHaveBeenCalledOnce();
-  });
+      // The task was kept, or its removal failed.
+      coordinator.closingTaskIds.delete('sub');
+      ask('sub', purpose);
+      expect(askAboutCode).toHaveBeenCalledOnce();
+    },
+  );
 
-  it("starts for another task's card and for what the user asks", () => {
+  it('starts for another task', () => {
     const coordinator = new Coordinator();
     loaded.coordinator = coordinator;
     coordinator.closingTaskIds.add('sub');
 
     ask('other', 'card');
-    ask('sub', 'review');
+    ask('other', 'review');
 
     expect(askAboutCode).toHaveBeenCalledTimes(2);
   });

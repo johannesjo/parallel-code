@@ -14,7 +14,7 @@ import {
 } from '../lib/coordinator-limits';
 import { store, setStore } from '../store/core';
 import { restartAgent } from '../store/agents';
-import { clearStagedNotification } from '../store/tasks';
+import { clearStagedNotification } from '../store/child-updates';
 import {
   delegationRequest,
   delegationStates,

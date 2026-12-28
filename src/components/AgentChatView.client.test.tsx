@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentChatView } from './AgentChatView';
 import type { ChatProps } from './chat/ChatView';
 import { composerMemoryFor } from './chat/composer-memory';
-import { FILE_LINK_PREFIX } from './chat/chat-markdown';
 import { store, setStore } from '../store/core';
 import { printedPrLink } from '../store/printed-pr-links';
 import { IPC } from '../../electron/ipc/channels';
@@ -14,6 +13,7 @@ import type { Task } from '../store/types';
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn<(channel: unknown, args?: unknown) => Promise<unknown>>(async () => undefined),
   sendPrompt: vi.fn(async () => undefined),
+  settleChildUpdate: vi.fn(),
   saveState: vi.fn(),
   chatProps: undefined as ChatProps | undefined,
   openFileInEditor: vi.fn(async () => {}),
@@ -58,6 +58,7 @@ vi.mock('../store/tasks', () => ({
   setTaskPromptDraftActive: (taskId: string, active: boolean) =>
     setStore('tasks', taskId, 'promptDraftActive', active),
 }));
+vi.mock('../store/child-updates', () => ({ settleChildUpdate: mocks.settleChildUpdate }));
 vi.mock('../store/focus', () => ({ registerAction: vi.fn(), unregisterAction: vi.fn() }));
 vi.mock('../store/focused-panel', () => ({
   registerFocusFn: mocks.registerFocusFn,
@@ -325,6 +326,23 @@ describe('Codex chat view', () => {
     expect(mocks.sendPrompt).not.toHaveBeenCalled();
   });
 
+  it('settles a child update left over from the terminal only when it is sent unchanged', async () => {
+    const update = { batchId: 'batch', notificationIds: ['child'], text: 'Child finished\n' };
+    setStore('tasks', 'task-1', 'pastedChildUpdate', update);
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await vi.waitFor(() => expect(mocks.chatProps).toBeDefined());
+
+    await mocks.chatProps?.onSend('Child finished, look at it', []);
+    expect(mocks.settleChildUpdate).not.toHaveBeenCalled();
+
+    mocks.sendPrompt.mockRejectedValueOnce(new Error('Chat closed'));
+    await expect(mocks.chatProps?.onSend('Child finished', [])).rejects.toThrow('Chat closed');
+    expect(mocks.settleChildUpdate).not.toHaveBeenCalled();
+
+    await mocks.chatProps?.onSend('Child finished', []);
+    expect(mocks.settleChildUpdate.mock.calls).toEqual([['task-1', update]]);
+  });
+
   it('sends a queued first prompt once the chat has started', async () => {
     let finishStart = () => {};
     mocks.invoke.mockImplementation((channel, args) =>
@@ -547,14 +565,13 @@ describe('Codex chat view', () => {
     const chat = await tick();
     const before = 'C:\\Repo\\Worktree\\screens\\before.png';
     const after = 'C:\\Downloads\\after.png';
-    const transcript = document.createElement('div');
-    transcript.className = 'chat-scroll';
-    for (const file of [before, after]) {
-      const link = document.createElement('a');
-      link.setAttribute('href', FILE_LINK_PREFIX + encodeURIComponent(file));
-      transcript.append(link);
-    }
-    container.querySelector('.mock-chat')?.append(transcript);
+    // Not in the page: a long chat has only the entries the reader has looked for there.
+    const items: ChatItem[] = [
+      { id: 'a', kind: 'assistant', text: `The old look: [before](${before}).` },
+      { id: 'b', kind: 'thinking', text: 'See screens/notes.md, and see .png files.' },
+      { id: 'c', kind: 'assistant', text: `The new look is [after](${after}).` },
+    ];
+    mocks.channel?.onmessage?.(state({ items }));
     await chat.onOpenFile?.(before);
     document.querySelector<HTMLButtonElement>('[title="Next image (→)"]')?.click();
     await vi.waitFor(() => expect(imageCanvas('after.png')).not.toBeNull());

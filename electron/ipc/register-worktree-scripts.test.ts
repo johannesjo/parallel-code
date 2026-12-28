@@ -8,8 +8,10 @@ import { registerAllHandlers } from './register.js';
 import { IPC } from './channels.js';
 import * as git from './git.js';
 import * as tasks from './tasks.js';
+import type { DeleteTaskResult } from './shared-types.js';
 import { verificationRunner } from './verify.js';
 import { DelegationService } from '../mcp/delegation.js';
+import { ConsultService } from '../mcp/consult.js';
 
 const { handlers, spawnAgent, killAgent } = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, args: Record<string, unknown>) => unknown>(),
@@ -215,6 +217,73 @@ describe('DeleteTask after a merge', () => {
     else await expect(result).rejects.toThrow('still settling');
 
     expect(stopped).toEqual([]);
+  });
+
+  describe('and its consults', () => {
+    const parent = { taskId: 'task', delegationParent: true } as ReturnType<
+      DelegationService['getTask']
+    >;
+    let steps: string[];
+    const step = (name: string) => () => void steps.push(name);
+    beforeEach(() => {
+      steps = [];
+      vi.spyOn(ConsultService.prototype, 'cancelForClose').mockImplementation(step('cancel'));
+      vi.spyOn(ConsultService.prototype, 'closeTask').mockImplementation(step('forget'));
+      vi.spyOn(DelegationService.prototype, 'unregister').mockReturnValue();
+    });
+    const removal = (result: DeleteTaskResult) =>
+      vi.spyOn(tasks, 'deleteTask').mockImplementation(async () => {
+        steps.push('delete');
+        return result;
+      });
+
+    it('stops them before the worktree goes and forgets them once it is gone', async () => {
+      removal({});
+      await request();
+      expect(steps).toEqual(['cancel', 'delete', 'forget']);
+    });
+
+    it.each([{ kept: ['It has late.txt.'] }, { removalWarning: 'Busy.' }])(
+      'still knows them when the task stays: %j',
+      async (result) => {
+        removal(result);
+        await request();
+        expect(steps).toEqual(['cancel', 'delete']);
+      },
+    );
+
+    it('leaves them alone when a merged parent stays for its sub-tasks', async () => {
+      vi.spyOn(DelegationService.prototype, 'getTask').mockReturnValue(parent);
+      await request();
+      expect(steps).toEqual([]);
+    });
+
+    const closeParent = { action: 'closeParent', taskId: 'task', removal: null };
+    it.each([
+      ['DeleteTask', () => request({ mergedHead: undefined })],
+      ['closeParent', () => handlers.get(IPC.DelegationRequest)?.(undefined, closeParent)],
+    ])('stops those of a parent first, and forgets them once closed: %s', async (_name, close) => {
+      vi.spyOn(DelegationService.prototype, 'getTask').mockReturnValue(parent);
+      const closing = vi
+        .spyOn(DelegationService.prototype, 'closeParent')
+        .mockImplementation(async () => {
+          steps.push('delete');
+          return { detachedChildIds: [] };
+        });
+      await close();
+      expect(steps).toEqual(['cancel', 'delete', 'forget']);
+
+      steps = [];
+      closing.mockRejectedValue(new Error('A child launch is still settling.'));
+      await expect(close()).rejects.toThrow('still settling');
+      expect(steps).toEqual(['cancel']);
+    });
+
+    it('still knows those of a parent that has to close like any other task', async () => {
+      vi.spyOn(DelegationService.prototype, 'closeParent').mockResolvedValue(null);
+      await handlers.get(IPC.DelegationRequest)?.(undefined, closeParent);
+      expect(steps).toEqual(['cancel']);
+    });
   });
 
   it('keeps a task that started sub-tasks while it merged', async () => {

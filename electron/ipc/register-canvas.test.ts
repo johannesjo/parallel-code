@@ -748,6 +748,22 @@ it('passes the tasks the desktop reports as suspended on to the phone server', a
   expect(suspended()).toEqual([]);
 });
 
+it('tells the desktop what a phone typed into an agent', async () => {
+  vi.spyOn(fs, 'accessSync').mockImplementationOnce(() => {});
+  const win = testWindow();
+  registerAllHandlers(win);
+  const start = vi.spyOn(remote, 'startRemoteServer');
+  start.mockResolvedValueOnce(asHandle(mockServer({ platform: 'darwin' })));
+  await handlers.get(IPC.StartRemoteServer)?.(undefined, {});
+
+  start.mock.calls[0][0].onTerminalInput?.('agent', '\r');
+
+  expect(win.webContents.send).toHaveBeenCalledWith('remote_terminal_input', {
+    agentId: 'agent',
+    data: '\r',
+  });
+});
+
 it('tells phones how many messages wait for Project chat and why', async () => {
   vi.spyOn(fs, 'accessSync').mockImplementationOnce(() => {});
   registerAllHandlers(testWindow());

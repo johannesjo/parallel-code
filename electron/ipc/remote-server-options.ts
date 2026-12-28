@@ -44,6 +44,7 @@ import path from 'path';
 import { createAgentMemoryOps } from '../projects/memory-agent.js';
 import { createAgentLibraryOps } from '../projects/library-agent.js';
 import type { ConsultService } from '../mcp/consult.js';
+import type { Notify } from './notify.js';
 import type { CallRenderer } from './renderer-bridge.js';
 
 /** What the main process caches about tasks for the phone. */
@@ -63,6 +64,7 @@ export interface RemoteTaskStatus {
 
 export interface RemoteServerOptionsDeps {
   callRenderer: CallRenderer;
+  notify: Notify;
   mcp: McpRuntime;
   consults: ConsultService;
   status: RemoteTaskStatus;
@@ -73,7 +75,7 @@ export interface RemoteServerOptionsDeps {
 export function createRemoteServerOptions(
   deps: RemoteServerOptionsDeps,
 ): () => Omit<StartRemoteServerOptions, 'port' | 'host'> {
-  const { callRenderer, mcp, consults, notifyMemoryChanged } = deps;
+  const { callRenderer, notify, mcp, consults, notifyMemoryChanged } = deps;
   const { taskNames, taskAttention, taskContext, suspendedTasks } = deps.status;
   const { delegation } = mcp;
   /** The folder a phone may read a task's images from, as the renderer knows it. */
@@ -225,6 +227,7 @@ export function createRemoteServerOptions(
       callSessionTool: (caller, name, params) => delegation.callTool(caller, name, params),
       isOrchestrationEnabled: () => delegation.isOrchestrationEnabled(),
       chats: { list: listTaskChats, find: findAgentChat, onChange: onAgentChatsChanged },
+      onTerminalInput: (agentId, data) => notify(IPC.Remote_TerminalInput, { agentId, data }),
       ...mobileTaskBridge,
     };
   };

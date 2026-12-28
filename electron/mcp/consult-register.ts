@@ -30,10 +30,15 @@ function parseContext(value: unknown, asked: ConsultAgent): ConsultContext {
  * Creates the consult service and its renderer channel. The renderer resolves where a
  * consult runs and refuses when the setting is off or the task cannot host one.
  */
-export function registerConsultHandlers(
-  win: BrowserWindow,
-  callRenderer: CallRenderer,
-): ConsultService {
+export function registerConsultHandlers({
+  win,
+  callRenderer,
+  isTaskClosing,
+}: {
+  win: BrowserWindow;
+  callRenderer: CallRenderer;
+  isTaskClosing: (taskId: string) => boolean;
+}): ConsultService {
   const service = new ConsultService({
     run: runConsult,
     cancel: cancelConsult,
@@ -47,6 +52,7 @@ export function registerConsultHandlers(
         throw new Error('Codex consults are not available on Windows yet.');
       return context;
     },
+    isTaskClosing,
     changed: (taskId, consults) => {
       if (!win.isDestroyed()) win.webContents.send(IPC.ConsultChanged, { taskId, consults });
     },

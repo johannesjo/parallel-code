@@ -109,9 +109,22 @@ describe('acknowledging a batch that a newer one replaced', () => {
     expect(coordinator.pendingNotifications.map((n) => n.taskId)).toEqual(['b']);
   });
 
-  it('remembers a bounded number of batches while nothing is acknowledged', () => {
+  it('still knows a batch after its unchanged updates were staged again for a day', () => {
     finish('a');
-    for (let i = 0; i < 200; i++) notifications.stageBatch(coordinator);
+    const first = lastBatchId();
+    vi.advanceTimersByTime(24 * 60 * 60_000);
+    finish('b');
+    vi.advanceTimersByTime(24 * 60 * 60_000);
+    expect(coordinator.pendingNotifications.map((n) => n.taskId)).toEqual(['a', 'b']);
+
+    notifications.ackNotification('parent', first);
+
+    expect(coordinator.pendingNotifications.map((n) => n.taskId)).toEqual(['b']);
+    expect(last()?.text).not.toContain('"a"');
+  });
+
+  it('remembers a bounded number of batches while nothing is acknowledged', () => {
+    for (let i = 0; i < 200; i++) finish(`child-${i}`);
 
     expect(coordinator.stagedBatches.size).toBeLessThanOrEqual(64);
     notifications.ackNotification('parent', lastBatchId());

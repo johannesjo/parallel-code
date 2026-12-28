@@ -27,7 +27,11 @@ import { kanbanAgentTaskId } from '../documents/task-id';
 import { CANVAS_INSTRUCTIONS } from '../../electron/shared/canvas-view';
 import { MERGE_CANCELLED } from '../../electron/shared/git-cancelled';
 import { taskSuggestionIdeaText } from '../../electron/shared/task-suggestion';
-import { AGENT_INPUT_WAITING_MESSAGE } from '../../electron/shared/terminal-input';
+import {
+  AGENT_INPUT_WAITING_MESSAGE,
+  followTerminalDraft,
+  keepsTerminalDraft,
+} from '../../electron/shared/terminal-input';
 import type { ChatImage } from '../../electron/shared/agent-chat-types';
 import { store, setStore, cleanupPanelEntries } from './core';
 import { assignFreshSessionId } from './session-ids';
@@ -77,6 +81,7 @@ import {
   isAgentIdle,
   rescheduleTaskStatusPolling,
 } from './taskStatus';
+import { getAgentHookStatus } from './agentHookStatus';
 import { forgetCheckCardRuns } from './card-checks';
 import { recordMergedLines, recordTaskMerged } from './completion';
 import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
@@ -85,6 +90,7 @@ import { cleanTaskName } from '../lib/clean-task-name';
 import { prefersMotion } from '../lib/reducedMotion';
 import { releaseBoardSidePanel } from './project-pages';
 import { clearProjectChatDecision } from './project-chat-decision';
+import { concealTaskPromptInput } from './prompt-input-visibility';
 import type {
   AgentDef,
   CreatePrTaskResult,
@@ -97,6 +103,8 @@ import type {
 import { parseGitHubUrl, taskNameFromGitHubUrl } from '../lib/github-url';
 import { linkTaskToIssueReference } from './github-issue-link';
 import type { Agent, Task, GitIsolationMode, AppStore, Project, RunCommand } from './types';
+import { settleChildUpdate, startChildUpdateStaging } from './child-updates';
+import type { SentChildUpdate } from './child-update-types';
 import type { DockerSource } from '../lib/docker';
 import {
   clampCoordinatorConcurrentTasks,
@@ -1087,12 +1095,13 @@ export async function typeIntoAgent(taskId: string, agentId: string, text: strin
   await submitToAgent(taskId, agentId, text);
 }
 
+/** Resolves to false if a dialog took the Enter, which leaves the agent's prompt unsent. */
 async function submitToAgent(
   taskId: string,
   agentId: string,
   text: string,
   options?: TerminalWriteOptions,
-): Promise<void> {
+): Promise<boolean> {
   // Send text and Enter separately so TUI apps (Claude Code, Codex)
   // don't treat the \r as part of a pasted block.  When the agent has enabled
   // bracketed paste, wrap only the prompt text; this avoids Codex's paste-burst
@@ -1107,6 +1116,7 @@ async function submitToAgent(
     options,
   );
   await new Promise((r) => setTimeout(r, pasteDelayMs(body)));
+  const inDialog = getAgentHookStatus(agentId)?.state === 'waiting';
   try {
     await writeToAgentWhenReady(taskId, agentId, '\r', options);
   } catch (err) {
@@ -1117,6 +1127,7 @@ async function submitToAgent(
       { cause: err },
     );
   }
+  return !inDialog;
 }
 
 /** Takes the task off Project chat's list of finished tasks until it finishes another turn. */
@@ -1207,6 +1218,7 @@ export async function sendPrompt(
   const guidedGeneration = store.agents[agentId]?.generation;
   if (withGuidance) effectiveText += `\n\n---\n${CANVAS_INSTRUCTIONS}`;
   setTaskLastInputAt(taskId);
+  let submitted = true;
   if (options.assertDocumentTarget) {
     const result = await invoke<boolean | { pasteError: string }>(IPC.WriteToAgent, {
       taskId,
@@ -1220,7 +1232,7 @@ export async function sendPrompt(
         `The pasted prompt may still be in the terminal, unsent. ${result.pasteError}`,
       );
   } else {
-    await submitToAgent(taskId, agentId, effectiveText, options);
+    submitted = await submitToAgent(taskId, agentId, effectiveText, options);
   }
   markAgentBusy(agentId);
   // Whoever sends Project chat a message answers, or moves past, the decision it
@@ -1229,8 +1241,13 @@ export async function sendPrompt(
   if (!options.assertDocumentTarget) {
     // App sends bypass xterm's onData handler. A document send starts with an empty
     // terminal and replays new keystrokes after Enter, so its draft flag must stand.
-    if (agentId === task?.agentIds[0]) setTaskTerminalInputPending(taskId, false);
-    else if (store.agents[agentId]?.terminalInputPending)
+    if (agentId === task?.agentIds[0]) {
+      // Enter also submits a held paste in the prompt, unless a dialog above it took the Enter.
+      if (submitted || !task.interruptedPromptPaste) {
+        settleSubmittedPaste(taskId);
+        setTaskTerminalInputPending(taskId, false);
+      }
+    } else if (store.agents[agentId]?.terminalInputPending)
       setStore('agents', agentId, 'terminalInputPending', undefined);
   }
   if (withGuidance) markCanvasGuided(agentId, guidedGeneration);
@@ -1278,7 +1295,7 @@ export function holdInterruptedPromptPaste(
   taskId: string,
   agentId: string,
   generation: number | undefined,
-  recovery: { initialText?: string; stagedText?: string },
+  recovery: { initialText?: string; stagedText?: string; childUpdate?: SentChildUpdate },
 ): boolean {
   const task = store.tasks[taskId];
   if (
@@ -1288,7 +1305,10 @@ export function holdInterruptedPromptPaste(
     store.agents[agentId]?.generation !== generation
   )
     return false;
-  setStore('tasks', taskId, 'interruptedPromptPaste', { agentId, generation });
+  const { childUpdate } = recovery;
+  const sendsChildUpdate = !!childUpdate;
+  setStore('tasks', taskId, 'interruptedPromptPaste', { agentId, generation, sendsChildUpdate });
+  if (childUpdate) setStore('tasks', taskId, 'pastedChildUpdate', childUpdate);
   clearTerminalInputPendingFromQuestion(taskId);
   setTaskTerminalInputPending(taskId, true);
   // The terminal may already hold this copy. Keep the desktop draft editable for manual recovery.
@@ -1298,6 +1318,43 @@ export function holdInterruptedPromptPaste(
   if (task.promptDraft?.trim()) setStore('tasks', taskId, 'promptInputRevealed', true);
   void saveState();
   return true;
+}
+
+function taskHoldingPasteFor(agentId: string): string | undefined {
+  const taskId = store.agents[agentId]?.taskId;
+  const held = taskId ? store.tasks[taskId]?.interruptedPromptPaste : undefined;
+  return held?.agentId === agentId ? taskId : undefined;
+}
+
+/** Follows keys pressed while a prompt that the app pasted waits unsent in the terminal. */
+export function noteHeldPasteInput(agentId: string, data: string, submitted: boolean): void {
+  const taskId = taskHoldingPasteFor(agentId);
+  if (!taskId) return;
+  if (!keepsTerminalDraft(data))
+    setStore('tasks', taskId, 'interruptedPromptPaste', 'sendsChildUpdate', false);
+  if (submitted) settleSubmittedPaste(taskId);
+}
+
+/** Keys from a phone go straight to the agent, so the terminal pane does not see them. */
+function noteRemoteTerminalInput({ agentId, data }: { agentId: string; data: string }): void {
+  const taskId = taskHoldingPasteFor(agentId);
+  if (!taskId) return;
+  const { submitted, pending } = followTerminalDraft({ pending: true, partialKill: true }, data);
+  noteHeldPasteInput(agentId, data, submitted);
+  setTaskTerminalInputPending(taskId, pending);
+}
+
+/** The held paste went to the agent: settle its child update and drop the unchanged copy. */
+function settleSubmittedPaste(taskId: string): void {
+  const task = store.tasks[taskId];
+  const update = task?.pastedChildUpdate;
+  if (!update || !task.interruptedPromptPaste?.sendsChildUpdate) return;
+  if (task.promptDraft?.trim() === update.text.trim()) {
+    setTaskPromptDraft(taskId, '');
+    setTaskPromptDraftActive(taskId, false);
+    concealTaskPromptInput(taskId);
+  }
+  settleChildUpdate(taskId, update);
 }
 
 // Re-arm the queued initial prompt after a failed auto-send echo-verification.
@@ -1316,10 +1373,6 @@ export function setPrefillPrompt(taskId: string, text: string): void {
   setStore('tasks', taskId, 'prefillPrompt', text);
 }
 
-export function clearStagedNotification(taskId: string): void {
-  setStore('tasks', taskId, 'stagedNotification', undefined);
-}
-
 export function clearTaskLandingReview(taskId: string): void {
   const task = store.tasks[taskId];
   if (!task) return;
@@ -1331,18 +1384,6 @@ export function clearTaskLandingReview(taskId: string): void {
     );
   }
   void saveState();
-}
-
-/** `hiddenCompletionCount`: completions in the held batch that its draft does not mention. */
-export function setStagedNotificationUserEdited(taskId: string, hiddenCompletionCount = 0): void {
-  setStore(
-    produce((s) => {
-      const n = s.tasks[taskId]?.stagedNotification;
-      if (!n) return;
-      n.userEdited = true;
-      if (hiddenCompletionCount > 0) n.hiddenCompletionCount = hiddenCompletionCount;
-    }),
-  );
 }
 
 /**
@@ -1800,7 +1841,13 @@ export function initMCPListeners(): () => void {
     }),
   );
   cleanups.push(startDelegationStateHydration());
+  cleanups.push(
+    window.electron.ipcRenderer.on(IPC.Remote_TerminalInput, (data: unknown) =>
+      noteRemoteTerminalInput(data as { agentId: string; data: string }),
+    ),
+  );
   cleanups.push(startConsults());
+  cleanups.push(startChildUpdateStaging());
 
   cleanups.push(
     window.electron.ipcRenderer.on(IPC.MCP_TaskCreated, (data: unknown) => {
@@ -1926,77 +1973,6 @@ export function initMCPListeners(): () => void {
       if (!task) return;
       setStore('tasks', taskId, 'closingStatus', 'error');
       setStore('tasks', taskId, 'closingError', error);
-    }),
-  );
-
-  cleanups.push(
-    window.electron.ipcRenderer.on(IPC.MCP_CoordinatorNotificationStaged, (data: unknown) => {
-      const evt = data as {
-        coordinatorTaskId: string;
-        batchId: string;
-        notificationIds: string[];
-        text: string;
-        autoFireAt: number;
-      };
-      const hasCoordinatorTask = Boolean(store.tasks[evt.coordinatorTaskId]);
-      if (!hasCoordinatorTask) {
-        logWarn('coordinator.notification.renderer', 'staged notification received', {
-          coordinatorTaskId: evt.coordinatorTaskId,
-          batchId: evt.batchId,
-          notificationIds: evt.notificationIds,
-          hadTask: false,
-        });
-        return;
-      }
-      const existing = store.tasks[evt.coordinatorTaskId].stagedNotification;
-      logWarn('coordinator.notification.renderer', 'staged notification received', {
-        coordinatorTaskId: evt.coordinatorTaskId,
-        batchId: evt.batchId,
-        notificationIds: evt.notificationIds,
-        previousBatchId: existing?.batchId,
-        hadTask: hasCoordinatorTask,
-        userEdited: existing?.userEdited ?? false,
-      });
-      const overlapsHeldNotification =
-        existing?.userEdited &&
-        evt.notificationIds.some((id) => existing.notificationIds.includes(id));
-      if (overlapsHeldNotification && existing) {
-        // Re-staging held completions must not re-enable automatic delivery. Keep
-        // the draft and count only newly added completions, including mixed batches.
-        setStore('tasks', evt.coordinatorTaskId, 'stagedNotification', {
-          ...existing,
-          batchId: evt.batchId,
-          notificationIds: evt.notificationIds,
-          autoFireAt: evt.autoFireAt,
-          hiddenCompletionCount:
-            (existing.hiddenCompletionCount ?? 0) +
-            evt.notificationIds.filter((id) => !existing.notificationIds.includes(id)).length,
-        });
-      } else {
-        // Fresh staging or re-stage after user's edited send — reset to clean state
-        // so the notification text appears and auto-fire can trigger. setStore
-        // merges into the old object, so the held count is cleared explicitly.
-        setStore('tasks', evt.coordinatorTaskId, 'stagedNotification', {
-          batchId: evt.batchId,
-          notificationIds: evt.notificationIds,
-          text: evt.text,
-          autoFireAt: evt.autoFireAt,
-          userEdited: false,
-          hiddenCompletionCount: undefined,
-        });
-      }
-    }),
-  );
-
-  cleanups.push(
-    window.electron.ipcRenderer.on(IPC.MCP_CoordinatorNotificationCleared, (data: unknown) => {
-      const evt = data as { coordinatorTaskId: string };
-      logWarn('coordinator.notification.renderer', 'staged notification cleared received', {
-        coordinatorTaskId: evt.coordinatorTaskId,
-        previousBatchId: store.tasks[evt.coordinatorTaskId]?.stagedNotification?.batchId,
-        hadTask: Boolean(store.tasks[evt.coordinatorTaskId]),
-      });
-      clearStagedNotification(evt.coordinatorTaskId);
     }),
   );
 

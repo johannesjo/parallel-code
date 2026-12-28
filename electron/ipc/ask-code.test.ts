@@ -12,7 +12,10 @@ import {
   UNDERSTANDING_PROMPT_LIMIT,
 } from '../shared/understanding-limits.js';
 
-vi.mock('child_process', () => ({ spawn: vi.fn() }));
+vi.mock('child_process', async (original) => ({
+  ...(await original<typeof import('child_process')>()),
+  spawn: vi.fn(),
+}));
 // The pids of the spawn mock are made up: lowering one would lower a process of the user's.
 vi.mock('node:os', async (original) => ({
   ...(await original<typeof import('node:os')>()),
@@ -33,7 +36,10 @@ const codexHasFlags = vi.hoisted(() => vi.fn(async (_command: string, _cwd: stri
 /** Stands for the flags that keep the user's MCP servers out; codex-cli-flags.test.ts has the real ones. */
 const NO_MCP_SERVERS = vi.hoisted(() => ['-c', 'mcp_servers={…all off…}']);
 const codexNoMcpServers = vi.hoisted(() =>
-  vi.fn(async (_command: string, _cwd: string, _env: NodeJS.ProcessEnv) => NO_MCP_SERVERS),
+  vi.fn(
+    async (_command: string, _run: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal }) =>
+      NO_MCP_SERVERS,
+  ),
 );
 vi.mock('./codex-cli-flags.js', async (original) => ({
   ...(await original<typeof import('./codex-cli-flags.js')>()),
@@ -54,6 +60,7 @@ vi.mock('./sandboxed-worktrees.js', () => ({
 import {
   askAboutCode,
   askCodeEnv,
+  cancelAllAskCode,
   cancelAskAboutCode,
   cancelConsult,
   runConsult,
@@ -93,15 +100,34 @@ const STRUCTURED = PURPOSES.filter((entry) => entry.purpose !== undefined);
 /** Codex is asked for its flags and MCP servers before it starts; this lets the answers through. */
 const codexAnswered = () => new Promise((resolve) => setImmediate(resolve));
 
+/** Takes the signals to the runs, whose pids are made up. None of them outlives one. */
+const kill = vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => {
+  if (signal === 0) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+  return true;
+});
+/** No system gives out pids this high. */
+let nextPid = 2 ** 31;
+
 function mockProc() {
   const proc = Object.assign(new EventEmitter(), {
+    pid: nextPid++,
+    exitCode: null as number | null,
+    signalCode: null,
     stdin: Object.assign(new EventEmitter(), { end: vi.fn() }),
     stdout: new EventEmitter(),
     stderr: new EventEmitter(),
-    kill: vi.fn(),
   });
   vi.mocked(spawn).mockReturnValue(proc as unknown as ChildProcess);
   return proc;
+}
+
+/** Whether a run was stopped with everything it started, in the way of this system. */
+function isStopped({ pid }: { pid: number }): boolean {
+  return process.platform === 'win32'
+    ? vi.mocked(spawn).mock.calls.some(([command, args]) => {
+        return command === 'taskkill' && args.includes('/T') && args.includes(String(pid));
+      })
+    : kill.mock.calls.some(([target, signal]) => target === -pid && signal === 'SIGTERM');
 }
 
 afterEach(() => {
@@ -134,14 +160,14 @@ describe('Claude code Q&A deadlines', () => {
       vi.advanceTimersByTime(120_000);
       if (timeoutMs > 120_000) {
         expect(send).not.toHaveBeenCalled();
-        expect(proc.kill).not.toHaveBeenCalled();
+        expect(isStopped(proc)).toBe(false);
         vi.advanceTimersByTime(timeoutMs - 120_000);
       }
       expect(send).toHaveBeenCalledWith('channel:test', {
         type: 'error',
         text: `Request timed out after ${timeoutMs / 60_000} minutes.`,
       });
-      expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+      expect(isStopped(proc)).toBe(true);
       proc.emit('close', null);
       expect(send.mock.calls.filter(([, message]) => message.type === 'done')).toHaveLength(1);
     },
@@ -174,7 +200,7 @@ describe('Claude code Q&A deadlines', () => {
         text: 'Could not send the prompt: broken pipe',
       });
       expect(send.mock.calls.filter(([, message]) => message.type === 'done')).toHaveLength(1);
-      expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+      expect(isStopped(proc)).toBe(true);
     },
   );
 
@@ -430,7 +456,10 @@ describe('helper runs in a folder a Docker agent writes', () => {
     expect(options.env.GIT_CEILING_DIRECTORIES).toBe('/app-data');
     // Codex is asked for its flags and MCP servers there as well.
     expect(codexHasFlags).toHaveBeenCalledWith('codex', '/app-data/helper-cwd');
-    expect(codexNoMcpServers).toHaveBeenCalledWith('codex', '/app-data/helper-cwd', options.env);
+    expect(codexNoMcpServers).toHaveBeenCalledWith(
+      'codex',
+      expect.objectContaining({ cwd: '/app-data/helper-cwd', env: options.env }),
+    );
   });
 
   it('refuses a Codex run that reads the worktree, as its sandbox lets it read any file', () => {
@@ -544,7 +573,10 @@ describe('askCodeEnv', () => {
     const options = vi.mocked(spawn).mock.calls[0][2] as { env: Record<string, string> };
     expect(options.env.CODEX_HOME).toBe('/work-codex');
     // The MCP servers to keep off are the ones of that home.
-    expect(codexNoMcpServers).toHaveBeenCalledWith('codex', '/tmp', options.env);
+    expect(codexNoMcpServers).toHaveBeenCalledWith(
+      'codex',
+      expect.objectContaining({ cwd: '/tmp', env: options.env }),
+    );
   });
 });
 
@@ -583,7 +615,7 @@ describe('model requests of a task that is being closed', () => {
 
     close('t1');
 
-    expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(isStopped(proc)).toBe(true);
     expect(sent().slice(0, 2)).toEqual(STOPPED);
   });
 
@@ -597,13 +629,26 @@ describe('model requests of a task that is being closed', () => {
     expect(sent().slice(0, 2)).toEqual(STOPPED);
   });
 
-  it("leaves other tasks' cards and the task's other requests running", () => {
-    const others = [ask('t10', 'card'), ask('t1', 'review')];
+  // They run in the worktree like a card does, whoever asked for them.
+  it.each<AskCodePurpose>(['review', 'understand-code', 'tour-code'])(
+    'stops a %s request and says why',
+    (purpose) => {
+      const { proc, sent } = ask('t1', purpose);
+
+      close('t1');
+
+      expect(isStopped(proc)).toBe(true);
+      expect(sent().slice(0, 2)).toEqual(STOPPED);
+    },
+  );
+
+  it("leaves other tasks' requests running", () => {
+    const others = [ask('t10', 'card'), ask('t10', 'review')];
 
     close('t1');
 
     for (const { proc, sent } of others) {
-      expect(proc.kill).not.toHaveBeenCalled();
+      expect(isStopped(proc)).toBe(false);
       expect(sent()).toEqual([]);
     }
   });
@@ -715,6 +760,19 @@ describe('Codex code Q&A', () => {
       answer(true);
       await codexAnswered();
       expect(spawn).not.toHaveBeenCalled();
+      expect(sent()).toEqual([{ type: 'done', exitCode: null }]);
+    });
+
+    it('stops asking for its MCP servers, which can take a minute, and reports no error', async () => {
+      codexNoMcpServers.mockImplementationOnce(
+        (_command, { signal }) =>
+          new Promise((_, reject) => {
+            signal?.addEventListener('abort', () => reject(new Error('stopped asking')));
+          }),
+      );
+      const { sent } = ask('gpt-5.5');
+      cancelAskAboutCode('codex-gpt-5.5');
+      await codexAnswered();
       expect(sent()).toEqual([{ type: 'done', exitCode: null }]);
     });
 
@@ -991,8 +1049,80 @@ describe('consult runs', () => {
   it('stops a run on cancel', async () => {
     const { proc } = await consult('codex');
     cancelConsult('consult-1');
-    expect(proc.kill).toHaveBeenCalled();
+    expect(isStopped(proc)).toBe(true);
   });
+
+  it('stops with every other run when the app quits', async () => {
+    const { proc } = await consult('claude');
+    const question = mockProc();
+    askAboutCode({ isDestroyed: () => true } as unknown as BrowserWindow, {
+      requestId: 'question',
+      channelId: 'test',
+      prompt: 'Explain this code',
+      cwd: '/tmp',
+    });
+    cancelAllAskCode();
+    expect([proc, question].map(isStopped)).toEqual([true, true]);
+  });
+});
+
+describe('stopping a run with everything it started', () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  afterEach(() => {
+    if (platform) Object.defineProperty(process, 'platform', platform);
+  });
+
+  /** Runs and cancels a consult. Returns the CLI's pid and the options it was started with. */
+  async function cancelledOn(system: NodeJS.Platform, provider: 'claude' | 'codex') {
+    Object.defineProperty(process, 'platform', { value: system });
+    const { pid } = mockProc();
+    const requestId = `cancelled-${provider}`;
+    runConsult({ requestId, taskId: 't1', prompt: 'Why?', cwd: '/tmp', provider }, vi.fn());
+    await codexAnswered();
+    const options = vi.mocked(spawn).mock.calls[0][2];
+    vi.mocked(spawn).mockClear();
+    cancelConsult(requestId);
+    return { pid, options };
+  }
+
+  it.each(['claude', 'codex'] as const)(
+    'has Windows end the whole process tree of %s',
+    async (cli) => {
+      const { pid, options } = await cancelledOn('win32', cli);
+      expect(spawn).toHaveBeenCalledExactlyOnceWith(
+        'taskkill',
+        ['/pid', String(pid), '/T', '/F'],
+        expect.any(Object),
+      );
+      expect(kill).not.toHaveBeenCalled();
+      // On Windows this would open a console window.
+      expect(options.detached).toBe(false);
+    },
+  );
+
+  it('leaves the pid of a CLI that has exited alone on Windows, which may have given it away', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const proc = mockProc();
+    runConsult(
+      { requestId: 'exited', taskId: 't1', prompt: 'Why?', cwd: '/tmp', provider: 'claude' },
+      vi.fn(),
+    );
+    // Something it started still holds its output open, so the run is not over.
+    proc.exitCode = 0;
+    cancelConsult('exited');
+    expect(vi.mocked(spawn).mock.calls.map(([command]) => command)).toEqual(['claude']);
+  });
+
+  it.each(['claude', 'codex'] as const)(
+    'signals the process group of %s elsewhere',
+    async (cli) => {
+      const { pid, options } = await cancelledOn('darwin', cli);
+      expect(kill).toHaveBeenCalledWith(-pid, 'SIGTERM');
+      // Without a group of its own, the signal would reach nothing.
+      expect(options.detached).toBe(true);
+      expect(spawn).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('isStructuredPurpose', () => {
@@ -1017,7 +1147,7 @@ describe('Resources panel attribution', () => {
   it.each(['claude', 'codex'] as const)(
     'counts a %s helper toward its task until it exits',
     async (provider) => {
-      const proc = Object.assign(mockProc(), { pid: 4242 });
+      const proc = mockProc();
       const win = {
         isDestroyed: () => false,
         webContents: { send: vi.fn() },
@@ -1031,12 +1161,11 @@ describe('Resources panel attribution', () => {
         taskId: 'task-1',
       });
       await codexAnswered();
-      expect(getOwnedProcessRoots()).toEqual([
-        { pid: 4242, owner: { kind: 'task', taskId: 'task-1' } },
-      ]);
+      const ofTheRun = () => getOwnedProcessRoots().filter(({ pid }) => pid === proc.pid);
+      expect(ofTheRun()).toEqual([{ pid: proc.pid, owner: { kind: 'task', taskId: 'task-1' } }]);
       proc.emit('exit', 0, null);
       proc.emit('close', 0);
-      expect(getOwnedProcessRoots()).toEqual([]);
+      expect(ofTheRun()).toEqual([]);
     },
   );
 });

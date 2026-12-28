@@ -233,6 +233,14 @@ export class Coordinator implements CoordinatorInternals {
     this.notify = notify;
   }
 
+  stopBeforeClose?: (taskId: string) => void;
+
+  /** How to stop a task's consults and screenshot capture, which run in the worktree that a
+   *  close deletes. */
+  setStopBeforeClose(stop: (taskId: string) => void): void {
+    this.stopBeforeClose = stop;
+  }
+
   setNotificationDelayMs(ms: number): void {
     this.notifications.setNotificationDelayMs(ms);
   }
@@ -344,8 +352,8 @@ export class Coordinator implements CoordinatorInternals {
   }
 
   /** Whether the task is being torn down. The renderer learns of that only at the end, so the
-   *  main process asks here before it starts a check run or a card's model request in the
-   *  worktree. */
+   *  main process asks here before it starts a check run, a consult, a model request or a
+   *  screenshot capture in the worktree. */
   isTaskClosing(taskId: string): boolean {
     return this.closingTaskIds.has(taskId);
   }

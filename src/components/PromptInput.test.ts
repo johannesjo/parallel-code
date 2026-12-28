@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { processAutoFireTick } from './autofire-tick';
-import type { StagedNotification } from '../store/types';
+import type { StagedNotification } from '../store/child-update-types';
 
 const staged: StagedNotification = {
   batchId: 'batch-1',

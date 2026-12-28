@@ -11,7 +11,7 @@ import os from 'os';
 import path from 'path';
 import type { CardCheckResult } from './shared-types.js';
 import type { VerificationRunner } from './verify.js';
-import { cancelCardRequests } from './ask-code.js';
+import { cancelTaskRequests } from './ask-code.js';
 
 /** The result file's ceiling; each slot's own limit is far lower. */
 export const CARD_OUT_MAX_BYTES = 64 * 1024;
@@ -53,7 +53,7 @@ export function suiteRunKey(taskId: string, checkId: string): string {
   return `${suiteKeyPrefix(taskId)}${checkId}`;
 }
 
-/** Stops a task's verify run, suite checks, card checks and the model requests of its cards.
+/** Stops a task's verify run, suite checks, card checks and model requests.
  *  Call it before deleting the worktree, which a run still going would keep in use. */
 export function cancelTaskRuns(
   runner: Pick<VerificationRunner, 'cancel' | 'cancelPrefix'>,
@@ -62,7 +62,7 @@ export function cancelTaskRuns(
   runner.cancel(taskId);
   runner.cancelPrefix(suiteKeyPrefix(taskId));
   runner.cancelPrefix(cardRunKeyPrefix(taskId));
-  cancelCardRequests(taskId);
+  cancelTaskRequests(taskId);
 }
 
 function writeContext(dir: string, request: CardCheckRequest): Record<string, string> {

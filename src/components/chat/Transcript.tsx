@@ -7,6 +7,7 @@ import {
   createMemo,
   createSignal,
   onCleanup,
+  onMount,
 } from 'solid-js';
 import { insert } from 'solid-js/web';
 import type {
@@ -21,6 +22,7 @@ import { CheckIcon, ChevronRightIcon, CopyIcon } from '../icons';
 import { ActivityGroup, CommandOutput, type ActivityActions } from './ActivityGroup';
 import { createChatMarkdown } from './chat-markdown';
 import { messageTime, turnLength } from './chat-time';
+import { createBuildUp } from './create-build-up';
 import { createReveal } from './create-reveal';
 import { LinkedImages, imageLinks, type LinkedImageSource } from './LinkedImages';
 
@@ -34,6 +36,15 @@ type TranscriptProps = ActivityActions & {
   offScreen?: boolean;
   /** Replaces the default invitation shown before the first message. */
   empty?: ChatEmptyState;
+};
+
+type TranscriptPlacement = {
+  /** Adds earlier entries without moving the reader; see ChatScrollControls. */
+  addAbove: (change: () => void) => boolean;
+  /** The reader scrolled up, so the earlier entries are wanted too. */
+  readingBack: boolean;
+  /** Receives a way to have the entry with an id, and those around it, in the page now. */
+  onBuild: (build: (id: string) => void) => void;
 };
 
 /** What an empty conversation invites the user to do. */
@@ -275,6 +286,15 @@ function inRun(items: readonly ChatItem[], index: number, quiet: boolean | undef
   return false;
 }
 
+/** Where the run holding `items[index]` begins. A run renders as one group at its head,
+ *  so showing entries from the middle of one would leave out the whole group. */
+function runStart(items: readonly ChatItem[], index: number, quiet: boolean | undefined) {
+  if (!inRun(items, index, quiet)) return index;
+  let start = index;
+  while (start > 0 && inRun(items, start - 1, quiet)) start--;
+  return start;
+}
+
 /** Whether a request holds up one of `run`'s calls. A request naming no call the
  *  transcript shows (or none at all) could hold up any running call. */
 function waitsOn(state: AgentChatState, run: readonly ChatItem[]) {
@@ -363,44 +383,76 @@ function TranscriptEntry(
 }
 
 /** The conversation log. Completed turns stay mounted: search, selections and
- *  disclosure state belong to the reader, even while the next turn streams. */
-export function Transcript(props: TranscriptProps) {
+ *  disclosure state belong to the reader, even while the next turn streams.
+ *  Entries nobody has looked for yet are missing; see createBuildUp. */
+export function Transcript(props: TranscriptProps & TranscriptPlacement) {
+  let top!: HTMLDivElement;
+  let log!: HTMLDivElement;
   const latestTour = createMemo(() => props.state.items.findLast(publishedTour));
+  const { shows, gapAt, buildAround } = createBuildUp({
+    top: () => top,
+    log: () => log,
+    count: () => props.state.items.length,
+    groupStart: (index) => runStart(props.state.items, index, props.quiet),
+    readingBack: () => props.readingBack,
+    addAbove: (change) => props.addAbove(change),
+  });
+  const build = (id: string) => {
+    const index = props.state.items.findIndex((item) => item.id === id);
+    if (index >= 0) buildAround(index);
+  };
+  onMount(() => props.onBuild(build));
   return (
-    <div class="chat-transcript">
-      <Show
-        when={props.state.items.length || props.pending}
-        fallback={
-          <div class="chat-empty">
-            <strong>{props.empty?.title ?? 'What would you like to work on?'}</strong>
-            <p>
-              {props.empty?.text ??
-                'Describe a change or ask about the code. Type @ or drop files to reference them; paste or drop images.'}
-            </p>
-            <Show when={props.empty?.action}>
-              {(action) => (
-                <div class="chat-empty-action">
-                  <button type="button" disabled={action().disabled} onClick={() => action().run()}>
-                    {action().label}
-                  </button>
-                  <span>{action().hint}</span>
-                </div>
-              )}
-            </Show>
-          </div>
-        }
-      >
-        <For each={props.state.items}>
-          {(item, index) => (
-            <TranscriptEntry {...props} item={item} index={index()} latestTour={latestTour()} />
-          )}
-        </For>
-        <Show when={props.pending}>
-          {(pending) => (
-            <UserMessage item={{ id: 'sending', kind: 'user', ...pending() }} sending />
-          )}
+    <>
+      <div ref={top} />
+      <div ref={log} class="chat-transcript">
+        <Show
+          when={props.state.items.length || props.pending}
+          fallback={
+            <div class="chat-empty">
+              <strong>{props.empty?.title ?? 'What would you like to work on?'}</strong>
+              <p>
+                {props.empty?.text ??
+                  'Describe a change or ask about the code. Type @ or drop files to reference them; paste or drop images.'}
+              </p>
+              <Show when={props.empty?.action}>
+                {(action) => (
+                  <div class="chat-empty-action">
+                    <button
+                      type="button"
+                      disabled={action().disabled}
+                      onClick={() => action().run()}
+                    >
+                      {action().label}
+                    </button>
+                    <span>{action().hint}</span>
+                  </div>
+                )}
+              </Show>
+            </div>
+          }
+        >
+          <For each={props.state.items}>
+            {(item, index) => (
+              <Show
+                when={shows(index())}
+                fallback={
+                  <Show when={gapAt(index())}>
+                    <div class="chat-gap">Loading messages…</div>
+                  </Show>
+                }
+              >
+                <TranscriptEntry {...props} item={item} index={index()} latestTour={latestTour()} />
+              </Show>
+            )}
+          </For>
+          <Show when={props.pending}>
+            {(pending) => (
+              <UserMessage item={{ id: 'sending', kind: 'user', ...pending() }} sending />
+            )}
+          </Show>
         </Show>
-      </Show>
-    </div>
+      </div>
+    </>
   );
 }

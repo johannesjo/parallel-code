@@ -430,7 +430,7 @@ export async function askAnnotation(
   // below, and never runs. Not where a Docker agent writes, as Codex is refused there.
   const codexNoMcpServers =
     agentId === 'codex' && !sandboxedWorktreeOf(projectRoot)
-      ? await codexWithoutMcpServers(command, projectRoot, agentEnv())
+      ? await codexWithoutMcpServers(command, { cwd: projectRoot, env: agentEnv() })
       : undefined;
 
   cancelAsk(annotationId);

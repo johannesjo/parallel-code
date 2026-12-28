@@ -163,11 +163,18 @@ async function discardOutput(taskId: string): Promise<void> {
  * screenshots; the renderer calls it on cancel and when the task closes.
  */
 export function cancelTaskScreens(taskId: string): void {
-  const run = active.get(taskId);
-  if (run) return cancelRun(run);
+  if (stopTaskCapture(taskId)) return;
   discardOutput(taskId).catch((error: unknown) =>
     logWarn('taskScreens', 'Could not delete screenshots', { error: errMessage(error) }),
   );
+}
+
+/** Stops a task's capture, if one is running, and leaves finished screenshots alone: a task
+ *  whose close fails is kept with them. Returns whether there was one to stop. */
+export function stopTaskCapture(taskId: string): boolean {
+  const run = active.get(taskId);
+  if (run) cancelRun(run);
+  return run !== undefined;
 }
 
 function cancelRun(run: ActiveRun): void {

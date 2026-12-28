@@ -20,7 +20,7 @@ import fs from 'fs';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { registerAllHandlers } from './ipc/register.js';
 import { registerLogHandler, warn as logWarn } from './log.js';
-import { cancelAllConsults } from './ipc/ask-code.js';
+import { cancelAllAskCode } from './ipc/ask-code.js';
 import { gitOperationsRunning, stopGitOperations } from './ipc/git-operations.js';
 import { recoverMerges, reopenMerges } from './ipc/merge-checkout.js';
 import { reconcileWorktreeIntents } from './ipc/worktree-intents.js';
@@ -426,7 +426,7 @@ app.on('will-quit', (event) => {
   // Detached process groups would outlive Electron otherwise.
   verificationRunner.cancelAll();
   scheduleCheckRunner.cancelAll();
-  cancelAllConsults();
+  cancelAllAskCode();
   stopAllTaskScreens();
   stopAgentHookRuntime();
   stopAllPlanWatchers();

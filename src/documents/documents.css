@@ -3080,6 +3080,10 @@
   text-align: right;
 }
 
+[aria-pressed='true'] > .docws-toggle-count {
+  color: inherit;
+}
+
 .docws-tour-options summary {
   padding: 6px 8px;
   color: var(--fg-muted);

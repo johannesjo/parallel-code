@@ -171,6 +171,8 @@ A small queue of its own in the consult service, not peer messages:
 - A Codex consult answers with Codex's final message only; its earlier progress notes are dropped. A failed Claude run whose whole output is one line, with nothing on stderr, reports that line as the reason, since Claude prints login errors there. A timed-out Codex consult keeps no partial text.
 - Codex consults are refused on Windows until its read-only sandbox is checked there.
 - Archiving a task does not cancel its consults: a running one finishes, its notice is dropped, and the answer stays in the strip.
+- Closing a task cancels its consults before its worktree is removed, and forgets them only once the task is really closed. If the task is kept, for example because the removal failed, its agent gets a notice that the consult was cancelled once it runs again, in a terminal or as a chat. No consult starts while a task is closing.
+- Cancelling a consult stops the CLI and every process it started, on Windows with `taskkill /T`. Quitting the app cancels all ask-code runs too.
 - Chat-view sessions were a gap at first. Since 2026-12-09, Claude Code and Codex chats both get the consult tools by the same rule as terminals: the setting is on, or the chat is Project chat. The notice is sent to the chat as a message once the chat is idle with no open question or approval, and the agent reads the answer with `consult_result`, as in a terminal.
 - Gaps: a coordinator child's own main pane doesn't get the consult tools yet, and the opt-in real-CLI smoke test is not written.
 

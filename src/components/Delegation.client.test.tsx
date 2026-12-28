@@ -10,11 +10,11 @@ import { askForProjectChat, resetProjectPageChat } from '../store/project-page-c
 import type { Task } from '../store/types';
 import { DelegationPanel } from './DelegationPanel';
 import { SubTaskStrip } from './SubTaskStrip';
-import { clearStagedNotification } from '../store/tasks';
+import { clearStagedNotification } from '../store/child-updates';
 import { setDelegationStates, canUsePeerComposer, usePeerComposer } from '../store/delegation';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
-vi.mock('../store/tasks', () => ({ clearStagedNotification: vi.fn() }));
+vi.mock('../store/child-updates', () => ({ clearStagedNotification: vi.fn() }));
 const task: Task = {
   id: 'parent',
   name: 'Parent',
