@@ -386,13 +386,15 @@ export function DelegationPanel(props: {
               onClick={() =>
                 // eslint-disable-next-line solid/reactivity -- act invokes this callback immediately within the click handler.
                 void act(async () => {
-                  const batch = props.task.stagedNotification;
-                  if (!batch) return;
+                  const batchId = props.task.stagedNotification?.batchId;
+                  if (!batchId) return;
                   await invoke(IPC.MCP_CoordinatorNotificationAck, {
                     coordinatorTaskId: props.task.id,
-                    batchId: batch.batchId,
+                    batchId,
                   });
-                  clearStagedNotification(props.task.id);
+                  // Updates that arrived in the meantime are unread.
+                  if (props.task.stagedNotification?.batchId === batchId)
+                    clearStagedNotification(props.task.id);
                 })
               }
             >

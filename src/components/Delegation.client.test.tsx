@@ -10,6 +10,7 @@ import { askForProjectChat, resetProjectPageChat } from '../store/project-page-c
 import type { Task } from '../store/types';
 import { DelegationPanel } from './DelegationPanel';
 import { SubTaskStrip } from './SubTaskStrip';
+import { clearStagedNotification } from '../store/tasks';
 import { setDelegationStates, canUsePeerComposer, usePeerComposer } from '../store/delegation';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
@@ -415,7 +416,39 @@ it('marks only the displayed summary batch read without approving a merge', asyn
       batchId: 'summary-batch',
     }),
   );
+  await vi.waitFor(() => expect(clearStagedNotification).toHaveBeenCalledWith('parent'));
   expect(vi.mocked(invoke).mock.calls.some(([, args]) => args?.action === 'merge')).toBe(false);
+});
+
+it('keeps updates that arrive while the shown ones are being marked read', async () => {
+  const staged = (batchId: string, text: string) => ({
+    batchId,
+    notificationIds: [batchId],
+    text,
+    autoFireAt: 0,
+    userEdited: false,
+  });
+  setStore('tasks', 'parent', 'stagedNotification', staged('shown', 'First result'));
+  let acknowledged = () => {};
+  vi.mocked(invoke).mockImplementation((channel) =>
+    channel === IPC.MCP_CoordinatorNotificationAck
+      ? new Promise<void>((resolve) => (acknowledged = resolve))
+      : Promise.resolve(state),
+  );
+  dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
+  button('Mark read')?.click();
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(IPC.MCP_CoordinatorNotificationAck, {
+      coordinatorTaskId: 'parent',
+      batchId: 'shown',
+    }),
+  );
+
+  setStore('tasks', 'parent', 'stagedNotification', staged('newer', 'Second result'));
+  acknowledged();
+  await vi.waitFor(() => expect(button('Mark read')?.disabled).toBe(false));
+
+  expect(clearStagedNotification).not.toHaveBeenCalled();
 });
 
 it.each([

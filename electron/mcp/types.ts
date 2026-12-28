@@ -137,8 +137,9 @@ export interface CoordinatorState {
    *  get the same credentials. Undefined when no env file is configured. */
   agentEnvFile?: string;
   pendingNotifications: PendingNotification[];
-  /** batchId → array of pendingNotification IDs included in that batch */
-  stagedBatches: Map<string, string[]>;
+  /** batchId → what that batch told, newest last. Replaced batches stay: the renderer may
+   *  still be sending one. Empty once nothing is pending; bounded like `ackedBatchIds`. */
+  stagedBatches: Map<string, PendingNotification[]>;
   /** Bounded to last 64 to prevent unbounded growth */
   ackedBatchIds: string[];
   restageTimer: ReturnType<typeof setTimeout> | null;

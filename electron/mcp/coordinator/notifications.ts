@@ -19,7 +19,7 @@ export interface NotificationHost {
 }
 
 const COORDINATOR_RESTAMP_DELAY_MS = 5 * 60_000;
-const MAX_ACKED_BATCH_IDS = 64;
+const MAX_BATCHES = 64;
 
 export class CoordinatorNotifications {
   private notificationDelayMs = 30_000;
@@ -57,12 +57,13 @@ export class CoordinatorNotifications {
     }
 
     if (task.reviewNotificationQueued && state === 'exited') {
-      const existing = coordinator.pendingNotifications.find((n) => n.taskId === task.id);
-      if (existing && existing.state === 'idle') {
-        existing.state = 'exited';
-        existing.exitCode = exitCode;
+      const pending = coordinator.pendingNotifications;
+      const index = pending.findIndex((n) => n.taskId === task.id);
+      if (pending[index]?.state === 'idle') {
+        // A new object: a batch already being sent told only the idle state, so
+        // acknowledging it must leave the exit pending.
+        pending[index] = { ...pending[index], state: 'exited', exitCode };
         this.stageBatch(coordinator);
-        return;
       }
       return;
     }
@@ -103,13 +104,13 @@ export class CoordinatorNotifications {
       return;
     }
 
-    // Clear any previously staged batches — they are superseded by this new batch.
-    // Leaving old entries causes stagedBatches to grow unboundedly and makes
-    // deregisterCoordinator incorrectly believe notifications are still pending.
-    coordinator.stagedBatches.clear();
     const batchId = randomUUID();
     const notificationIds = pending.map((n) => n.id);
-    coordinator.stagedBatches.set(batchId, notificationIds);
+    coordinator.stagedBatches.set(batchId, [...pending]);
+    if (coordinator.stagedBatches.size > MAX_BATCHES) {
+      const [oldest] = coordinator.stagedBatches.keys();
+      coordinator.stagedBatches.delete(oldest);
+    }
 
     const anyNonZero = pending.some((n) => n.exitCode !== null && n.exitCode !== 0);
     const defaultDelay = anyNonZero
@@ -171,41 +172,38 @@ export class CoordinatorNotifications {
     const coordinator = this.host.coordinators.get(task.coordinatorTaskId);
     if (!coordinator || (!explicitAction && coordinator.automaticNotifications === false)) return;
 
-    const toRemove = coordinator.pendingNotifications.filter((n) => n.taskId === task.id);
-    if (toRemove.length === 0) return;
+    const remaining = coordinator.pendingNotifications.filter((n) => n.taskId !== task.id);
+    if (remaining.length === coordinator.pendingNotifications.length) return;
 
-    const removeIds = new Set(toRemove.map((n) => n.id));
-    coordinator.pendingNotifications = coordinator.pendingNotifications.filter(
-      (n) => n.taskId !== task.id,
-    );
+    coordinator.pendingNotifications = remaining;
     task.reviewNotificationQueued = false;
+    this.replaceStagedBatch(coordinator, { reason: 'all_suppressed', taskId: task.id });
+  }
 
-    for (const [batchId, notifIds] of coordinator.stagedBatches) {
-      const remaining = notifIds.filter((id) => !removeIds.has(id));
-      if (remaining.length === 0) {
-        coordinator.stagedBatches.delete(batchId);
-      } else {
-        coordinator.stagedBatches.set(batchId, remaining);
-      }
-    }
-
-    if (coordinator.pendingNotifications.length === 0) {
-      if (coordinator.restageTimer) {
-        clearTimeout(coordinator.restageTimer);
-        coordinator.restageTimer = null;
-      }
-      logWarn('coordinator.notification', 'staged notification cleared', {
-        coordinatorTaskId: coordinator.taskId,
-        reason: 'all_suppressed',
-        taskId: task.id,
-      });
-      this.host.notifyRenderer(IPC.MCP_CoordinatorNotificationCleared, {
-        coordinatorTaskId: coordinator.taskId,
-      });
-    } else {
-      // Re-stage with remaining notifications so text is updated
+  /** Some of what the renderer has staged is settled: stage only the rest, or clear it. */
+  private replaceStagedBatch(
+    coordinator: CoordinatorState,
+    logContext: { reason: string; taskId?: string },
+  ): void {
+    if (coordinator.pendingNotifications.length > 0) {
       this.stageBatch(coordinator);
+      return;
     }
+    this.forgetSettledBatches(coordinator);
+    logWarn('coordinator.notification', 'staged notification cleared', {
+      coordinatorTaskId: coordinator.taskId,
+      ...logContext,
+    });
+    this.host.notifyRenderer(IPC.MCP_CoordinatorNotificationCleared, {
+      coordinatorTaskId: coordinator.taskId,
+    });
+  }
+
+  private forgetSettledBatches(coordinator: CoordinatorState): void {
+    if (coordinator.pendingNotifications.length > 0) return;
+    coordinator.stagedBatches.clear();
+    if (coordinator.restageTimer) clearTimeout(coordinator.restageTimer);
+    coordinator.restageTimer = null;
   }
 
   rescheduleRestageTimer(coordinatorTaskId: string): void {
@@ -236,16 +234,10 @@ export class CoordinatorNotifications {
 
   dropNotification(coordinatorTaskId: string, batchId: string): void {
     const coordinator = this.host.coordinators.get(coordinatorTaskId);
-    const affectedTaskIds: string[] = [];
-    if (coordinator) {
-      const pendingIds = coordinator.stagedBatches.get(batchId);
-      if (pendingIds) {
-        for (const notifId of pendingIds) {
-          const notif = coordinator.pendingNotifications.find((n) => n.id === notifId);
-          if (notif) affectedTaskIds.push(notif.taskId);
-        }
-      }
-    }
+    const dropped = coordinator?.stagedBatches.get(batchId) ?? [];
+    const affectedTaskIds = dropped
+      .filter((n) => coordinator?.pendingNotifications.includes(n))
+      .map((n) => n.taskId);
     this.ackNotification(coordinatorTaskId, batchId);
     for (const taskId of affectedTaskIds) {
       this.host.notifyRenderer(IPC.MCP_TaskStateSync, { taskId, needsReview: true });
@@ -258,10 +250,11 @@ export class CoordinatorNotifications {
 
     if (coordinator.ackedBatchIds.includes(batchId)) return;
 
-    const pendingIds = coordinator.stagedBatches.get(batchId);
-    if (pendingIds) {
+    const told = coordinator.stagedBatches.get(batchId);
+    const newestBatchId = [...coordinator.stagedBatches.keys()].pop();
+    if (told) {
       coordinator.pendingNotifications = coordinator.pendingNotifications.filter((n) => {
-        if (pendingIds.includes(n.id)) {
+        if (told.includes(n)) {
           const task = this.host.tasks.get(n.taskId);
           if (task) task.reviewNotificationQueued = false;
           return false;
@@ -272,14 +265,14 @@ export class CoordinatorNotifications {
     }
 
     coordinator.ackedBatchIds.push(batchId);
-    if (coordinator.ackedBatchIds.length > MAX_ACKED_BATCH_IDS) {
+    if (coordinator.ackedBatchIds.length > MAX_BATCHES) {
       coordinator.ackedBatchIds.shift();
     }
 
-    if (coordinator.pendingNotifications.length === 0 && coordinator.restageTimer) {
-      clearTimeout(coordinator.restageTimer);
-      coordinator.restageTimer = null;
-    }
+    // A newer batch was staged while this one was being sent, and repeats it.
+    if (told && batchId !== newestBatchId)
+      this.replaceStagedBatch(coordinator, { reason: 'already_told' });
+    else this.forgetSettledBatches(coordinator);
   }
 
   /** A coordinator started waiting for signals: its staged batch goes to the waiter instead. */
@@ -288,8 +281,8 @@ export class CoordinatorNotifications {
       clearTimeout(coordinator.restageTimer);
       coordinator.restageTimer = null;
     }
+    // The batches stay known: one may be on its way to the coordinator right now.
     if (coordinator.stagedBatches.size === 0) return;
-    coordinator.stagedBatches.clear();
     logWarn('coordinator.notification', 'staged notification cleared', {
       coordinatorTaskId: coordinator.taskId,
       reason: 'signal_wait_started',
