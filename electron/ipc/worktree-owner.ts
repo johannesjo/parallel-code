@@ -27,8 +27,8 @@ export async function requireRemovable(
   );
 }
 
-const FOLDER_BACK =
-  "To merge the task, change the project's folder back in the project settings first.";
+const folderBack = (to: 'merge' | 'push') =>
+  `To ${to} the task, change the project's folder back in the project settings first.`;
 
 /**
  * Refuses a merge at `repoRoot` that would not bring in the task's work: the worktree belongs to
@@ -43,7 +43,7 @@ export async function requireTaskBranch(
 ): Promise<void> {
   const foreign = await whyForeign(repoRoot, worktreePath);
   if (foreign !== null) {
-    throw new Error(`${foreign}, so nothing was merged. ${FOLDER_BACK}`);
+    throw new Error(`${foreign}, so nothing was merged. ${folderBack('merge')}`);
   }
   if (!fs.existsSync(worktreePath)) return;
   const actualBranch = await getCurrentBranchName(worktreePath).catch(() => null);
@@ -71,8 +71,17 @@ export async function requireOwnTarget(repoRoot: string, target: string): Promis
   if (other === null) return;
   throw new Error(
     `The merge would land in ${target}, which belongs to another repository (${other}) than the ` +
-      `project (${repoRoot}), so nothing was merged. ${FOLDER_BACK}`,
+      `project (${repoRoot}), so nothing was merged. ${folderBack('merge')}`,
   );
+}
+
+/**
+ * Refuses a push at `repoRoot` when the task's worktree belongs to another repository: a branch
+ * of the same name here is not the task's, and would be published as its work.
+ */
+export async function requirePushable(repoRoot: string, worktreePath: string): Promise<void> {
+  const foreign = await whyForeign(repoRoot, worktreePath);
+  if (foreign !== null) throw new Error(`${foreign}, so nothing was pushed. ${folderBack('push')}`);
 }
 
 /**

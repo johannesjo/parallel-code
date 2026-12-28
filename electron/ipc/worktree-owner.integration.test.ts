@@ -587,6 +587,61 @@ describe('merging a task', () => {
   });
 });
 
+describe('pushing a task', () => {
+  /** The bare repository that a project pushes to. */
+  function addOrigin(root: string): string {
+    const origin = `${root}-origin.git`;
+    git(dir, 'init', '-q', '--bare', origin);
+    git(root, 'remote', 'add', 'origin', origin);
+    return origin;
+  }
+
+  async function push(projectRoot: string, worktreePath: string): Promise<void> {
+    registerGitHandlers(vi.fn(), {} as Parameters<typeof registerGitHandlers>[1]);
+    const onOutput = { __CHANNEL_ID__: 'push' };
+    const args = { projectRoot, worktreePath, branchName: 'task/one', onOutput };
+    await handlers.get(IPC.PushTask)?.(undefined, args);
+  }
+
+  it('refuses to publish the branch of another repository', async () => {
+    const { a, b, worktree } = relinkedWithWork();
+    const origins = [addOrigin(a), addOrigin(b)];
+    const before = [stateOf(a), stateOf(b)];
+
+    await expect(push(b, worktree)).rejects.toThrow(
+      `The task's worktree belongs to another repository (${a}) than its project (${b}), ` +
+        "so nothing was pushed. To push the task, change the project's folder back in the " +
+        'project settings first.',
+    );
+
+    expect(origins.map(branches)).toEqual(['', '']);
+    expect([stateOf(a), stateOf(b)]).toEqual(before);
+  });
+
+  it('says the same when the other repository has no such branch', async () => {
+    const { worktree } = addWorktree(makeRepo('a'));
+    const b = makeRepo('b');
+    addOrigin(b);
+
+    await expect(push(b, worktree)).rejects.toThrow('so nothing was pushed');
+  });
+
+  it.each([
+    ['where the app puts it', () => path.join(dir, 'a', '.worktrees', 'task', 'one')],
+    ['imported from outside the project', () => path.join(dir, 'elsewhere')],
+  ])('pushes a worktree %s', async (_where, place) => {
+    const root = makeRepo('a');
+    const origin = addOrigin(root);
+    const worktree = place();
+    git(root, 'worktree', 'add', '-q', '-b', 'task/one', worktree);
+    const head = commit(worktree, 'work-of-a');
+
+    await push(root, worktree);
+
+    expect(git(origin, 'rev-parse', 'task/one')).toBe(head);
+  });
+});
+
 it.each([
   ['rebases', rebaseTask],
   ['merges the base into', mergeBaseIntoTask],

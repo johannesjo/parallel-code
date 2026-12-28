@@ -42,7 +42,7 @@ import {
 import { findNestedWork } from './nested-work.js';
 import { getExtraFolderChanges } from './extra-folder-changes.js';
 import { markSandboxedCheckout } from './sandboxed-worktrees.js';
-import { requireReadable } from './worktree-owner.js';
+import { requirePushable, requireReadable } from './worktree-owner.js';
 import { relocateWorktrees, type TaskWorktree } from './worktree-relink.js';
 import type { McpRuntime } from './mcp-runtime.js';
 import {
@@ -296,10 +296,11 @@ export function registerGitHandlers(notify: Notify, delegation: McpRuntime['dele
     validatePath(args.cwd, 'cwd');
     return listSessionsForCwd(args.cwd);
   });
-  ipcMain.handle(IPC.PushTask, (_e, args) => {
+  ipcMain.handle(IPC.PushTask, async (_e, args) => {
     const projectRoot = projectRootArg(args);
     const branchName = branchNameArg(args);
     assertString(args.onOutput?.__CHANNEL_ID__, 'channelId');
+    await requirePushable(projectRoot, worktreePathArg(args));
     return pushTask(notify, projectRoot, branchName, args.onOutput.__CHANNEL_ID__);
   });
   ipcMain.handle(IPC.RebaseTask, (_e, args) => {

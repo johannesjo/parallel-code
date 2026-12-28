@@ -4042,11 +4042,19 @@ describe('mergeTask / pushTask preconditions', () => {
       gitIsolation: 'worktree',
       projectId: 'p',
       branchName: 'task/one',
+      worktreePath: '/old/.worktrees/task/one',
     };
     vi.mocked(getProjectPath).mockReturnValue('/repo');
     mockInvoke.mockResolvedValue(undefined);
     mockRefreshBranchFacts.mockClear();
     await pushTask('task-1', channel);
+    // With its worktree, so that a push from another repository can be refused.
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.PushTask, {
+      projectRoot: '/repo',
+      branchName: 'task/one',
+      worktreePath: '/old/.worktrees/task/one',
+      onOutput: channel,
+    });
     expect(mockRefreshBranchFacts).toHaveBeenCalledWith('task-1');
 
     mockRefreshBranchFacts.mockClear();

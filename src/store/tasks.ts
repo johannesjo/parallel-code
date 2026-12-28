@@ -1030,11 +1030,8 @@ export async function pushTask(taskId: string, onOutput: Channel<string>): Promi
   if (!projectRoot)
     throw new Error('Project folder not found — use Relink in the project settings');
 
-  await invoke(IPC.PushTask, {
-    projectRoot,
-    branchName: task.branchName,
-    onOutput,
-  });
+  const { branchName, worktreePath } = task;
+  await invoke(IPC.PushTask, { projectRoot, branchName, worktreePath, onOutput });
   // Origin moved without a turn ending, which is when branch facts are otherwise read.
   void refreshBranchFacts(taskId);
   void invoke(IPC.RefreshPrChecksWatcher, { taskId, pushed: true }).catch((err: unknown) =>
