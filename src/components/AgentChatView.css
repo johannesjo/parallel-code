@@ -4,7 +4,7 @@
   /* The chat reads a step darker than the surrounding panel in dark looks so
      bubbles and cards lift off it; light looks (lightness above 0.5) keep the
      panel colour, where darkening would only turn white into grey. The step is
-     kept small: a larger one landed on the window backdrop (default look), so
+     kept small: a larger one landed on the window backdrop (Parallel Code look), so
      the chat pane lost its edges and light text glared on near-black. */
   --chat-bg: oklch(
     from var(--task-panel-bg, var(--bg-elevated)) calc(l - 0.025 * (1 - round(l))) c h

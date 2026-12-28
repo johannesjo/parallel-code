@@ -11,6 +11,7 @@ import {
 } from './git-exec.js';
 import { resolveCommit } from './git-merge-tree.js';
 import { checkoutOperation, gitOperation } from './git-operations.js';
+import { requireNoneIgnored } from './ignored-files.js';
 import { switchTo } from './merge-checkout.js';
 import { stageAll } from './sandboxed-git-ops.js';
 import { filesWithOnlyPreamble, withoutPreamble } from '../mcp/preamble.js';
@@ -67,6 +68,7 @@ export {
   isValidSymlinkName,
   refreshWorktreeNodeModules,
   removeWorktree,
+  requireUnlocked,
   worktreePathFor,
 } from './git-worktree.js';
 
@@ -276,10 +278,39 @@ export async function getCurrentBranch(projectRoot: string): Promise<string> {
   return getCurrentBranchName(projectRoot);
 }
 
-export async function checkoutBranch(projectRoot: string, branchName: string): Promise<void> {
-  await gitOperation(projectRoot, null, (signal) =>
-    switchTo(projectRoot, [branchName], { signal }),
+/**
+ * The commits that `git checkout` may go to with this name. It makes a branch that only a remote
+ * has here as well. Of several remotes, it takes the one that `checkout.defaultRemote` names, or
+ * refuses; all of them count here, which at worst stops a switch that would have been safe.
+ */
+async function commitsToCheckOut(cwd: string, branch: string): Promise<string[]> {
+  const known =
+    (await resolveCommit(cwd, `refs/heads/${branch}`)) ?? (await resolveCommit(cwd, branch));
+  if (known) return [known];
+  // shortcut: takes remotes to be fetched to refs/remotes/<name>/ — read remote.<name>.fetch if
+  // someone fetches elsewhere, whose branches do not exist to this.
+  const { stdout } = await exec('git', ['remote'], { cwd });
+  const remotes = stdout.split(/\r?\n/).filter(Boolean);
+  const commits = await Promise.all(
+    remotes.map((remote) => resolveCommit(cwd, `refs/remotes/${remote}/${branch}`)),
   );
+  return [...new Set(commits.filter((commit) => commit !== null))];
+}
+
+export async function checkoutBranch(projectRoot: string, branchName: string): Promise<void> {
+  await gitOperation(projectRoot, null, async (signal) => {
+    const commits = await commitsToCheckOut(projectRoot, branchName);
+    if (commits.length === 0)
+      throw new Error(
+        `Branch "${branchName}" does not exist, here or on a remote. ` +
+          'Pick another branch, or create this one first.',
+      );
+    for (const to of commits) {
+      const move = { operation: 'reset' as const, from: 'HEAD', to, signal };
+      await requireNoneIgnored(projectRoot, 'branch switch', move);
+    }
+    await switchTo(projectRoot, [branchName], { signal });
+  });
 }
 
 export async function getBranches(projectRoot: string): Promise<string[]> {

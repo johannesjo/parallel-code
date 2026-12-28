@@ -110,7 +110,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
   registerChatHandlers({ win, notify, mcp });
   registerAgentHandlers({ win, notify, mcp });
   registerDockerHandlers(notify);
-  registerVerificationHandlers(win);
+  registerVerificationHandlers(win, mcp);
   registerTaskHandlers({ mcp, consults, taskNames: status.taskNames });
   registerGitHandlers(notify, delegation);
   registerPersistenceHandlers(mcp, status.taskNames);

@@ -12,6 +12,7 @@ import {
   cursorRowsToLines,
   chunkContainsAgentPrompt,
   getAgentPromptReadiness,
+  inputBoxHolds,
   PROMPT_PATTERNS,
   showsSelectionMenu,
   showsSetupScreen,
@@ -425,6 +426,45 @@ describe('showsSelectionMenu', () => {
     // Claude re-emits only the label it moved to, without the option's number.
     const visible = ['❯1.Subscription', '2.Console', ' Subscription', '❯Console'].join('\n');
     expect(showsSelectionMenu(visible)).toBe(true);
+  });
+});
+
+describe('inputBoxHolds', () => {
+  const long = 'Check every caller and fix it. '.repeat(30).trim();
+
+  it.each([
+    ['a Claude prompt', '❯ explicit input\n  ? for shortcuts', 'explicit input'],
+    ['a Codex prompt', '› fix it\n\n  GPT-6.1-Sol default · ~/repo', 'fix it'],
+    ['a prompt that wraps', '❯ explicit\n  input', 'explicit input'],
+    ['a redraw without spaces', '❯explicitinput', 'explicit input'],
+    ['a prompt that looks like a menu', '❯ 1. Fix it\n  2. Test it', '1. Fix it\n2. Test it'],
+    ['a prompt that quotes a busy agent', '❯ find "esc to interrupt"', 'find "esc to interrupt"'],
+    ['a prompt longer than the ready tail', `❯ ${long}\n${'─'.repeat(150)}`, long],
+    ['a paste collapsed by Claude', '❯ [Pasted text #1 +20 lines]', 'line\n'.repeat(21)],
+    ['a paste collapsed by Codex', '› [Pasted Content 1200 chars]', 'x'.repeat(1200)],
+    ['a prompt that quotes a menu', '❯ It asks:\n  ❯ 1. Yes\n  Why?', 'It asks:\n❯ 1. Yes\nWhy?'],
+    ['the box back below an answered menu', '❯ 1. Yes\n  2. No\n❯ go on', 'go on'],
+  ])('accepts %s', (_name, screen, typed) => {
+    expect(inputBoxHolds(screen, typed)).toBe(true);
+  });
+
+  it.each([
+    ['output without an input box', 'explicit input'],
+    ['an empty input box', '❯ '],
+    ['an empty box below the submitted prompt', '❯ explicit input\n● Done\n❯ '],
+    ['text that someone else typed', '❯ something else'],
+    ['a dialog over the box', '❯ explicit input\nProceed?\n❯ 1. Yes\n  2. No'],
+    ['an unnumbered menu over the box', '❯ explicit input\n❯No,exit\n  Yes,Iaccept'],
+    ['a busy agent', '❯ explicit input\n  esc to interrupt'],
+  ])('rejects %s', (_name, screen) => {
+    expect(inputBoxHolds(screen, 'explicit input')).toBe(false);
+  });
+
+  it.each([
+    ['starts with the typed text', 'Proceed?\n❯ 1. Yes\n  2. No', '1'],
+    ['is quoted in it', '❯ It asks:\n  ❯ 1. Yes\nProceed?\n❯ 1. Yes', 'It asks:\n❯ 1. Yes'],
+  ])('rejects a menu whose first option %s', (_name, screen, typed) => {
+    expect(inputBoxHolds(screen, typed)).toBe(false);
   });
 });
 

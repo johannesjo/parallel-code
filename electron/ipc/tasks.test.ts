@@ -213,6 +213,24 @@ describe.skipIf(process.platform === 'win32')('deleteTask teardown', () => {
     expect(result.teardownWarning).toContain('cannot reach docker');
   });
 
+  it('leaves a locked worktree to the user before teardown can change it', async () => {
+    const { projectRoot, worktreePath } = setup();
+    execFileSync('git', ['worktree', 'lock', worktreePath], { cwd: projectRoot });
+
+    const closing = deleteTask({
+      agentIds: [],
+      branchName: 'task/x',
+      deleteBranch: true,
+      projectRoot,
+      worktreePath,
+      teardownScript: 'touch torn-down',
+    });
+
+    await expect(closing).rejects.toThrow('git worktree unlock');
+    expect(fs.existsSync(path.join(worktreePath, 'torn-down'))).toBe(false);
+    expect(mocks.removeWorktree).not.toHaveBeenCalled();
+  });
+
   it('runs nothing extra without a teardown script', async () => {
     const { projectRoot, worktreePath } = setup();
 

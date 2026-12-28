@@ -35,6 +35,19 @@ export function projectChatSlot(projectId: string): HTMLElement | undefined {
   return slots().get(projectId);
 }
 
+/** Chats the user is unlinking, whose task still exists until their session has ended. */
+const [ending, setEnding] = createSignal<ReadonlySet<string>>(new Set());
+
+/** Takes the project's chat off the host, so nothing starts or prompts it, until the returned function is called. */
+export function markProjectChatEnding(projectId: string): () => void {
+  setEnding((current) => new Set(current).add(projectId));
+  return () => setEnding((current) => new Set([...current].filter((id) => id !== projectId)));
+}
+
+export function projectChatEnding(projectId: string): boolean {
+  return ending().has(projectId);
+}
+
 /**
  * Kept running: the setting is on, its default, and Project chat was opened in
  * this project once, which created its task. Without that, a default that is on
@@ -44,6 +57,7 @@ export function projectChatKeptRunning(projectId: string): boolean {
   return (
     projectChatSettingOn(projectChatSettings(projectId), 'keepRunning') &&
     isPlannableProject(projectId) &&
+    !projectChatEnding(projectId) &&
     !!store.tasks[kanbanAgentTaskId(projectId)]
   );
 }

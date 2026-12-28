@@ -51,7 +51,7 @@ export interface CoordinatedTask {
   mergedByUser?: string;
   // Coordinator notification lifecycle flags
   assignedPromptDelivered?: boolean;
-  /** A prompt body was typed but its Enter failed; submit it before the next prompt. */
+  /** A prompt body was typed but its Enter failed or was held; submit it before the next prompt. */
   unsubmittedPrompt?: boolean;
   /** Since when the oldest undelivered prompt has waited to be typed. */
   promptQueuedAt?: number;
@@ -137,8 +137,9 @@ export interface CoordinatorState {
    *  get the same credentials. Undefined when no env file is configured. */
   agentEnvFile?: string;
   pendingNotifications: PendingNotification[];
-  /** batchId → array of pendingNotification IDs included in that batch */
-  stagedBatches: Map<string, string[]>;
+  /** batchId → what that batch told, newest last. Replaced batches stay: the renderer may
+   *  still be sending one. Empty once nothing is pending; bounded like `ackedBatchIds`. */
+  stagedBatches: Map<string, PendingNotification[]>;
   /** Bounded to last 64 to prevent unbounded growth */
   ackedBatchIds: string[];
   restageTimer: ReturnType<typeof setTimeout> | null;

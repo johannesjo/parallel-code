@@ -239,7 +239,7 @@ export function AgentDetail(props: AgentDetailProps) {
       fontSize,
       fontFamily: 'monospace',
       lineHeight: 1.2,
-      // The phone screen's background, with the desktop default look's ANSI colours.
+      // The phone screen's background, with the desktop Parallel Code look's ANSI colours.
       theme: { background: '#080c10', ...PARALLEL_CODE_TERMINAL_THEME },
       ...TERMINAL_SCROLL_OPTIONS,
       cursorBlink: false,

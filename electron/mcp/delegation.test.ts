@@ -501,6 +501,25 @@ describe('delegation authority and creation', () => {
     expect(service.capabilities(pageTask)).toBeUndefined();
   });
 
+  it('lets an unlinked page agent start again, but no other closed task', async () => {
+    const chat = 'kanban-agent-project';
+    const page = { gitIsolation: 'none', worktreePath: '/repo', branchName: '' } as const;
+    await register(chat, { ...page, delegationPaused: true });
+    await service.request({ action: 'unregister', taskId: chat });
+    expect(service.capabilities(chat)).toBeUndefined();
+
+    await register(chat, page);
+    expect(service.capabilities(chat)).toMatchObject({ profile: 'page', canCreate: true });
+    // A new session: the old one's pause went with it.
+    await expect(service.request({ action: 'state', taskId: chat })).resolves.toMatchObject({
+      paused: false,
+    });
+
+    await register('closed');
+    await service.request({ action: 'unregister', taskId: 'closed' });
+    await expect(register('closed')).rejects.toThrow('Task is closing');
+  });
+
   it("drops a direct Docker task's checkout mark when the task closes", async () => {
     const checkout = '/direct-docker-checkout';
     const worktree = '/external/docker-worktree';
@@ -2239,6 +2258,41 @@ describe('check runs when a parent closes', () => {
     expect([...mocks.checkRuns]).toEqual([...parentRuns, ...childRuns]);
     launched(childRecord());
     await created;
+  });
+});
+
+describe('check runs when a task without sub-tasks closes', () => {
+  const ownRuns = ['solo', 'solo:suite:unit', 'solo:card:lint'];
+  const neighborRuns = ['neighbor', 'neighbor:suite:unit', 'neighbor:card:lint'];
+
+  beforeEach(() => {
+    mocks.checkRuns.clear();
+    for (const key of [...ownRuns, ...neighborRuns]) mocks.checkRuns.add(key);
+  });
+
+  it.each([
+    ['an external worktree', { externalWorktree: true }],
+    ['a task in the project checkout', { gitIsolation: 'direct' }],
+  ] as const)(
+    'stops them for %s, which is kept, and none of a task in the same checkout',
+    async (_name, extra) => {
+      const { worktreePath } = await register('solo', extra);
+      await register('neighbor', { ...extra, worktreePath });
+
+      await service.request({ action: 'unregister', taskId: 'solo' });
+
+      expect([...mocks.checkRuns]).toEqual(neighborRuns);
+    },
+  );
+
+  it('stops none when the task turns out to have sub-tasks and is refused', async () => {
+    await register('solo', { delegationParent: true });
+
+    await expect(service.request({ action: 'unregister', taskId: 'solo' })).rejects.toThrow(
+      'Close parent through the detach operation',
+    );
+
+    expect([...mocks.checkRuns]).toEqual([...ownRuns, ...neighborRuns]);
   });
 });
 

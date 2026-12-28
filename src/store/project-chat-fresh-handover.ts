@@ -12,6 +12,7 @@ import { errMessage, warn } from '../lib/log';
 import { getAgentHookStatus } from './agentHookStatus';
 import { store } from './core';
 import { freshProjectChatBlocker, startFreshProjectChat } from './project-chat-fresh';
+import { projectChatEnding } from './project-chat-host';
 import { holdProjectChatOutbox, projectChatBlocker } from './project-chat-send';
 import { sendPrompt } from './tasks';
 
@@ -132,6 +133,8 @@ export async function startFreshProjectChatWithHandover(projectId: string): Prom
     setWritingFor(projectId, false);
     release();
   }
+  // Unlinked meanwhile: the user no longer wants the chat, fresh or not.
+  if (projectChatEnding(projectId) || !store.tasks[taskId]) return { refused: null };
   if ('note' in wait) return startedOrRefused(projectId, wait.note);
   return startedOrRefused(projectId, undefined, 'failed' in wait ? wait.failed : undefined);
 }

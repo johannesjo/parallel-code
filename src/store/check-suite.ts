@@ -13,6 +13,7 @@ import { errMessage } from '../lib/log';
 import type { VerificationRun } from '../ipc/types';
 import { store } from './core';
 import {
+  canStartChecks,
   getTaskChecks,
   putCheck,
   replaceCheckSuite,
@@ -165,7 +166,7 @@ export async function runCheckSuite(
   if (task.evidence?.assembling || task.evidence?.checks.some((r) => r.status === 'running'))
     await cancelSuiteChecks(taskId);
   const scan = await scanTask(task);
-  if (!scan || !isCurrent()) return;
+  if (!scan || !isCurrent() || !canStartChecks(taskId)) return;
   const pkg = freshPackage(scan);
   const checks = getTaskChecks(taskId).map((check) => ({ ...check }));
   const { only } = options;
@@ -188,6 +189,7 @@ export async function runCheckSuite(
   });
   for (const check of plan.run) {
     if (!isCurrent()) return;
+    if (!canStartChecks(taskId)) break;
     const reused = reusableVerifyRun(store.tasks[taskId]?.verificationRun, check, scan.headSha);
     if (reused) putCheck(taskId, pkg.id, reused);
     else {

@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { createSignal } from 'solid-js';
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { TaskAttentionBadges, TaskRoutineBadges } from './TaskHeaderBadges';
 import { store, setStore } from '../store/core';
 import { bringTaskToFront, sendTaskToBack } from '../store/background-tasks';
+import { askForProjectChat, resetProjectPageChat } from '../store/project-page-chat';
 import { invoke } from '../lib/ipc';
 import type { Task } from '../store/types';
 import type { VerificationRun } from '../ipc/types';
@@ -200,6 +201,10 @@ it('labels a task Project chat follows, plainly, saying how it came to', () => {
     );
   expect(label()).toBeUndefined();
   setStore('tasks', 'one', 'createdByTaskId', 'kanban-agent-project');
+  // Unlinked, or never started: nothing follows the task.
+  expect(label()).toBeUndefined();
+  askForProjectChat('project');
+  onTestFinished(resetProjectPageChat);
   expect(label()?.getAttribute('title')).toBe(
     'Project chat started this task and follows up on it',
   );

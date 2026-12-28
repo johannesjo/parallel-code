@@ -1,5 +1,5 @@
 /** Why a prompt for a coordinated task has not reached its agent yet. */
-export type PromptBlocker = 'agent_startup' | 'user_activity' | 'agent_busy';
+export type PromptBlocker = 'agent_startup' | 'user_activity' | 'open_question' | 'agent_busy';
 
 /**
  * Delivery state of the latest prompt for a coordinated task. Absent when the

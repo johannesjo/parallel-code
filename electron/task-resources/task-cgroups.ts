@@ -87,6 +87,7 @@ export function createTaskCgroups(tasks: string, onOutOfMemory: (taskGroup: stri
   const kills = new Map<string, number>();
   const pathOf = (taskGroup: string) => `${tasks}/task-${taskGroup.replace(/[^\w-]/g, '_')}`;
   let taskLimit = totalmem() * ONE_TASK.memory;
+  let seen: ReadonlySet<number> = new Set();
   function ensure(taskGroup: string): string {
     const path = pathOf(taskGroup);
     if (!kills.has(taskGroup)) {
@@ -107,7 +108,7 @@ export function createTaskCgroups(tasks: string, onOutOfMemory: (taskGroup: stri
   async function beforeLimit(limit: number) {
     const groups = Array.from(kills.keys(), pathOf);
     // First, so that a kill the new limits cause takes a worker as well.
-    groups.forEach(exposeWorkers);
+    seen = new Set(groups.flatMap((group) => exposeWorkers(group, seen)));
     taskLimit = Math.floor(limit * TASK_PART);
     for (const group of groups) await setTaskLimit(group, taskLimit);
   }
@@ -171,9 +172,15 @@ async function setTaskLimit(group: string, bytes: number) {
 /**
  * Raises the score of each process in the group that the app did not start itself. As
  * in linux.ts, the app's own children are the roots of a task: its agents and terminals.
+ * Skips those in `seen` and returns all in the group: tasks can hold over a thousand
+ * processes, and reading each one every second holds up the app's typing and output.
  */
-function exposeWorkers(group: string) {
-  for (const pid of members(group)) {
+function exposeWorkers(group: string, seen: ReadonlySet<number>): number[] {
+  const pids = members(group);
+  for (const pid of pids) {
+    // shortcut: a program that refuses the score at this look, or lowers it later, keeps
+    // the lower one; look again now and then if an agent is ever stopped before a worker.
+    if (seen.has(pid)) continue;
     const row = identity(pid);
     if (!row || row.ppid === process.pid) continue;
     const score = `/proc/${pid}/oom_score_adj`;
@@ -186,6 +193,7 @@ function exposeWorkers(group: string) {
       if (!vanished(error) && code !== 'EACCES' && code !== 'EPERM') throw error;
     }
   }
+  return pids;
 }
 
 /** Returns a function to stop watching. */

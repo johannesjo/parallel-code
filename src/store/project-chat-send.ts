@@ -230,6 +230,11 @@ export function discardFromOutbox(projectId: string, itemId: string): void {
   void saveState();
 }
 
+/** Drops all that waits, for a Project chat that the user unlinks. */
+export function clearProjectChatOutbox(projectId: string): void {
+  setOutbox(projectId, []);
+}
+
 /**
  * Takes the report batches out of the outbox, merged, for a fresh session's
  * brief; scheduled prompts stay for the new session. Not while one is being sent.

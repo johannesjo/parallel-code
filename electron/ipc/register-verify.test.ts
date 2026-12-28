@@ -1,16 +1,29 @@
-// The verify handler tells the renderer when a queued run gets its slot.
+// The verify handler tells the renderer when a queued run gets its slot, and like the card
+// check handler starts nothing on a sub-task its coordinator is closing.
 import type { BrowserWindow } from 'electron';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { registerAllHandlers } from './register.js';
 import { IPC } from './channels.js';
-import type { VerificationRun } from './shared-types.js';
+import type { CardCheckResult, VerificationRun } from './shared-types.js';
+import { Coordinator } from '../mcp/coordinator.js';
 
-const { handlers } = vi.hoisted(() => ({
+const { handlers, loaded } = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, args: Record<string, unknown>) => unknown>(),
+  loaded: { coordinator: null as unknown },
 }));
+vi.mock('./mcp-runtime.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./mcp-runtime.js')>();
+  return {
+    ...original,
+    createMcpRuntime: (opts: Parameters<typeof original.createMcpRuntime>[0]) => ({
+      ...original.createMcpRuntime(opts),
+      coordinator: () => loaded.coordinator,
+    }),
+  };
+});
 vi.mock('electron', () => ({
   ipcMain: {
     handle: (
@@ -60,6 +73,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  loaded.coordinator = null;
   await handlers.get(IPC.StopRemoteServer)?.(undefined, {});
   handlers.clear();
   fs.rmSync(dir, { recursive: true, force: true });
@@ -92,3 +106,56 @@ it.skipIf(process.platform === 'win32')(
     }
   },
 );
+
+describe.skipIf(process.platform === 'win32')('while a coordinator closes a sub-task', () => {
+  const ran = () => fs.existsSync(path.join(dir, 'ran'));
+  const checks = {
+    verify: () => verify('sub', 'touch ran'),
+    suite: () =>
+      call(IPC.RunTaskVerification, {
+        taskId: 'sub',
+        worktreePath: dir,
+        command: 'touch ran',
+        checkSuite: true,
+        checkId: 'unit',
+        onOutput: { __CHANNEL_ID__: 'suite-output' },
+      }) as Promise<VerificationRun>,
+    card: async () => {
+      const result = (await call(IPC.RunCardCheck, {
+        taskId: 'sub',
+        cardId: 'lint',
+        worktreePath: dir,
+        command: 'touch ran',
+        mode: 'exit-code',
+        diff: '',
+      })) as CardCheckResult;
+      return result.run;
+    },
+  };
+
+  it.each(Object.entries(checks))('starts no %s run until the close ends', async (_kind, run) => {
+    const coordinator = new Coordinator();
+    loaded.coordinator = coordinator;
+    coordinator.closingTaskIds.add('sub');
+
+    expect(await run()).toMatchObject({
+      command: 'touch ran',
+      status: 'cancelled',
+      message: 'Not started: the task is being closed.',
+    });
+    expect(ran()).toBe(false);
+
+    // The task was kept, or its removal failed.
+    coordinator.closingTaskIds.delete('sub');
+    expect((await run()).status).toBe('passed');
+    expect(ran()).toBe(true);
+  });
+
+  it('still runs the checks of other tasks', async () => {
+    const coordinator = new Coordinator();
+    loaded.coordinator = coordinator;
+    coordinator.closingTaskIds.add('sub');
+
+    expect((await verify('other', 'touch ran')).status).toBe('passed');
+  });
+});

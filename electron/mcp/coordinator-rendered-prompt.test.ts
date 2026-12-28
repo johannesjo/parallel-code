@@ -11,6 +11,7 @@ import {
   mockCreateBackendTask,
   mockGetAgentPromptSnapshot,
   mockGetAgentScrollback,
+  mockWriteToAgent,
 } from './coordinator-test-harness.js';
 
 // Screens as the main-process mirror renders them, recorded from Codex 0.163.0.
@@ -324,6 +325,29 @@ describe('prompt readiness from the rendered screen', () => {
     startParsing();
 
     expect(coordinator.getTaskOutput(task.id)).toBe(CODEX_DONE);
+  });
+});
+
+describe('a typed prompt whose Enter failed', () => {
+  it('is submitted once the input box that holds it has settled', async () => {
+    const task = await createDeliveredCodexTask();
+    await finishCodexTurn();
+    mockWriteToAgent.mockClear();
+    mockWriteToAgent.mockImplementation((_agentId: string, data: string) => {
+      if (data === '\r') throw new Error('pty enter failed');
+    });
+    const sent = expect(coordinator.sendPrompt(task.id, 'BETA')).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(100);
+    await sent;
+    mockWriteToAgent.mockReset();
+
+    showScreen(CODEX_DONE.replace('Ask Codex to do anything', 'BETA'));
+    getOutputCb()(encode('\x1b[37;3HBETA'));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(mockWriteToAgent).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(mockWriteToAgent.mock.calls.map(([, data]) => data)).toEqual(['\r']);
   });
 });
 

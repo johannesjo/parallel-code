@@ -343,6 +343,12 @@ export class Coordinator implements CoordinatorInternals {
     return this.tasks.get(taskId)?.automationWriteInFlight === true;
   }
 
+  /** Whether the task is being torn down. The renderer learns of that only at the end, so the
+   *  main process asks here before it starts a check run in the worktree. */
+  isTaskClosing(taskId: string): boolean {
+    return this.closingTaskIds.has(taskId);
+  }
+
   hasPendingPrompt(taskId: string): boolean {
     const task = this.tasks.get(taskId);
     return !!(task?.initialPrompt || task?.pendingPrompts?.length || task?.automationWriteInFlight);

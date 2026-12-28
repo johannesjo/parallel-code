@@ -2872,6 +2872,29 @@ describe('closeTask — IPC cleanup ordering', () => {
     },
   );
 
+  // Its check runs stop there, as nothing is deleted.
+  it.each([
+    { gitIsolation: 'direct' },
+    { gitIsolation: 'none' },
+    { gitIsolation: 'worktree', externalWorktree: true },
+  ])('unregisters a task whose checkout stays: %j', async (kept) => {
+    mockTasks['task-1'] = {
+      agentIds: [],
+      shellAgentIds: [],
+      worktreePath: '/repo',
+      projectId: 'proj-1',
+      ...kept,
+    };
+
+    await closeTask('task-1');
+
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.DeleteTask, expect.anything());
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+      action: 'unregister',
+      taskId: 'task-1',
+    });
+  });
+
   it.each([
     ['a branch that goes with its task', {}, true, undefined],
     ['the user’s own branch', { githubUrl: undefined }, false, undefined],

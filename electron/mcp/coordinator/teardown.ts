@@ -83,7 +83,8 @@ async function killAgentsAndDeleteWorktree(
   teardownWarning?: string;
 }> {
   // Also when a landed task is then kept for more work: that is judged by what is in the
-  // worktree, which a run would keep changing. The runs can be started again.
+  // worktree, which a run would keep changing. None starts while `closingTaskIds` holds the
+  // task; after that they can be started again.
   cancelTaskRuns(verificationRunner, task.id);
   // Kill the agent. For Docker sub-tasks, killAgent also calls docker stop on the
   // sub-task's own container (via stopDockerContainer in pty.ts), which cleanly

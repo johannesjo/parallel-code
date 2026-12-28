@@ -12,11 +12,13 @@ module.exports = {
         // End-to-end tests that drive main-process code into the renderer; never bundled:
         // the phone client against the real phone server, and recorded agent sessions
         // through the hook pipeline into task status, and grouping by block through the
-        // real Super Productivity REST client.
+        // real Super Productivity REST client, and child updates from the real
+        // notification queue into the composer.
         pathNot: [
           '^src/remote/live-updates\\.test\\.ts$',
           '^src/store/recorded-session-replay\\.test\\.ts$',
           '^src/store/superProductivityBlocks\\.client\\.test\\.tsx$',
+          '^src/components/PromptInput\\.child-updates\\.client\\.test\\.tsx$',
         ],
       },
       to: {

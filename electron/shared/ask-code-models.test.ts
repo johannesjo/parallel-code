@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   askCodeEnvFile,
+  claudeModelName,
   defaultAskCodeModel,
   isAskCodeEffort,
   isAskCodeModel,
@@ -56,5 +57,19 @@ describe('isAskCodeEffort', () => {
     expect(isAskCodeEffort('codex', 'minimal')).toBe(true);
     expect(isAskCodeEffort('minimax', 'high')).toBe(false);
     expect(isAskCodeEffort('claude', 'high" --danger')).toBe(false);
+  });
+});
+
+describe('claudeModelName', () => {
+  it.each([
+    ['claude-opus-5-6', 'Opus 5.6'],
+    ['claude-sonnet-5', 'Sonnet 5'],
+    ['claude-haiku-4-5-20251001', 'Haiku 4.5'],
+    ['claude-sonnet-4-20250514', 'Sonnet 4'],
+    ['claude-opus-5-6[1m]', 'Opus 5.6'],
+    ['us.anthropic.claude-opus-4-1-20250805-v1:0', 'us.anthropic.claude-opus-4-1-20250805-v1:0'],
+    ['opus', 'opus'],
+  ])('names %s %s', (id, name) => {
+    expect(claudeModelName(id)).toBe(name);
   });
 });

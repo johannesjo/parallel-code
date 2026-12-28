@@ -11,6 +11,7 @@ import {
   startFreshProjectChatWithHandover,
   writingHandover,
 } from './project-chat-fresh-handover';
+import { markProjectChatEnding } from './project-chat-host';
 import {
   markProjectChatRendered,
   projectChatBlocker,
@@ -125,6 +126,23 @@ describe('startFreshProjectChatWithHandover', () => {
     expect(brief()).not.toContain('Earlier reply');
     expect(writingHandover('proj')).toBe(false);
     expect(projectChatBlocker('proj')).not.toBe('Project chat is writing a handover note');
+  });
+
+  it('starts nothing, and says nothing, when the chat is unlinked meanwhile', async () => {
+    const outcome = startFreshProjectChatWithHandover('proj');
+    const ended = markProjectChatEnding('proj');
+    setStore('agents', CHAT, 'status', 'exited');
+    expect(await outcome).toEqual({ refused: null });
+    ended();
+
+    setup();
+    hook('Stop', 'Earlier reply');
+    vi.advanceTimersByTime(1);
+    const second = startFreshProjectChatWithHandover('proj');
+    setStore('tasks', CHAT, undefined as never);
+    setStore('agents', CHAT, undefined as never);
+    expect(await second).toEqual({ refused: null });
+    expect(mocks.restart).not.toHaveBeenCalled();
   });
 
   it('starts at once without a note when the user skips', async () => {

@@ -99,8 +99,8 @@ class SettingsStoreTest {
 
     @Test
     fun defaultsLookPresetsToTheDesktopDefaults() {
-        assertEquals(LookPresets.PRESET_PARALLEL_CODE, store.darkThemePreset)
-        assertEquals(LookPresets.PRESET_OBSIDIAN_LIGHT, store.lightThemePreset)
+        assertEquals(LookPresets.PRESET_CLEAN, store.darkThemePreset)
+        assertEquals(LookPresets.PRESET_CLEAN_LIGHT, store.lightThemePreset)
     }
 
     @Test
@@ -123,29 +123,29 @@ class SettingsStoreTest {
     fun unknownLookPresetFallsBackToToneDefault() {
         prefs.edit { putString(SettingsStore.KEY_DARK_THEME_PRESET, "solarized-ultra") }
         prefs.edit { putString(SettingsStore.KEY_LIGHT_THEME_PRESET, "solarized-ultra") }
-        assertEquals(LookPresets.PRESET_PARALLEL_CODE, store.darkThemePreset)
-        assertEquals(LookPresets.PRESET_OBSIDIAN_LIGHT, store.lightThemePreset)
+        assertEquals(LookPresets.PRESET_CLEAN, store.darkThemePreset)
+        assertEquals(LookPresets.PRESET_CLEAN_LIGHT, store.lightThemePreset)
     }
 
     /** A light look saved into the dark slot must not be drawn in dark mode. */
     @Test
     fun lightPresetInDarkSlotFallsBackToDarkDefault() {
         prefs.edit { putString(SettingsStore.KEY_DARK_THEME_PRESET, LookPresets.PRESET_OBSIDIAN_LIGHT) }
-        assertEquals(LookPresets.PRESET_PARALLEL_CODE, store.darkThemePreset)
+        assertEquals(LookPresets.PRESET_CLEAN, store.darkThemePreset)
     }
 
     @Test
     fun darkPresetInLightSlotFallsBackToLightDefault() {
         prefs.edit { putString(SettingsStore.KEY_LIGHT_THEME_PRESET, LookPresets.PRESET_OBSIDIAN) }
-        assertEquals(LookPresets.PRESET_OBSIDIAN_LIGHT, store.lightThemePreset)
+        assertEquals(LookPresets.PRESET_CLEAN_LIGHT, store.lightThemePreset)
     }
 
     /** Assigning the wrong tone normalizes on write instead of storing a mismatch. */
     @Test
     fun writingWrongTonePresetNormalizes() {
         store.lightThemePreset = LookPresets.PRESET_OBSIDIAN
-        assertEquals(LookPresets.PRESET_OBSIDIAN_LIGHT, store.lightThemePreset)
-        assertEquals(LookPresets.PRESET_OBSIDIAN_LIGHT, prefs.getString(SettingsStore.KEY_LIGHT_THEME_PRESET, null))
+        assertEquals(LookPresets.PRESET_CLEAN_LIGHT, store.lightThemePreset)
+        assertEquals(LookPresets.PRESET_CLEAN_LIGHT, prefs.getString(SettingsStore.KEY_LIGHT_THEME_PRESET, null))
     }
 
     @Test

@@ -5,6 +5,7 @@ import { openGitHubIssues } from '../store/github';
 import { openKanban } from '../store/kanban';
 import { openLibrary } from '../store/library-page';
 import { openProjectChat } from '../store/project-chat';
+import { hasProjectChat } from '../store/project-page-chat';
 import { isDocumentProject, setProjectFavorite } from '../store/projects';
 import {
   isProjectMissing,
@@ -17,6 +18,7 @@ import { taskProjectFilter } from '../store/task-project-filter';
 import type { Project } from '../store/types';
 import { ContextMenu, menuSections, type MoreMenuItem } from './chat/MoreMenu';
 import { openProjectFolder } from './open-folder';
+import { confirmUnlinkProjectChat, UNLINK_PROJECT_CHAT_TITLE } from './unlink-project-chat';
 import {
   BookmarkIcon,
   ClockIcon,
@@ -26,6 +28,7 @@ import {
   GitHubIcon,
   HistoryIcon,
   InfoIcon,
+  LinkIcon,
   PencilIcon,
   PlanIcon,
   PlusIcon,
@@ -177,6 +180,17 @@ export function projectMenuItems(
       },
     ],
     [
+      ...(hasProjectChat(project.id)
+        ? [
+            {
+              label: 'Unlink Project chat…',
+              keywords: 'stop remove delete close agent',
+              icon: <LinkIcon size={14} />,
+              title: UNLINK_PROJECT_CHAT_TITLE,
+              run: () => void confirmUnlinkProjectChat(project),
+            },
+          ]
+        : []),
       {
         label: 'Remove project…',
         keywords: 'delete',

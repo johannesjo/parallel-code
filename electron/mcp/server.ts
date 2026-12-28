@@ -399,7 +399,7 @@ export async function handleMCPToolCall(
             {
               type: 'text',
               text: result.queued
-                ? 'Prompt queued. It will be sent after the current initial prompt or user hold clears.'
+                ? 'Prompt queued. It will be sent after the current initial prompt, user hold, or open question clears.'
                 : 'Prompt sent successfully.',
             },
           ],

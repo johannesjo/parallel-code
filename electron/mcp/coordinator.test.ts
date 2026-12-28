@@ -2099,6 +2099,45 @@ describe('Coordinator land_self', () => {
       expect(stopped).toEqual(expect.arrayContaining(allRuns));
     });
 
+    it.each([
+      ['close_task', () => coordinator.closeTask('task-1')],
+      ['land_self', () => coordinator.landSelf('task-1', { verification })],
+      ['merge_task', () => coordinator.mergeTask('task-1', { cleanup: true })],
+    ])('%s counts as closing when the runs are stopped and until the end', async (tool, run) => {
+      if (tool === 'merge_task') await coordinator.signalDone('task-1');
+      const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
+      const closing: boolean[] = [];
+      const note = () => void closing.push(coordinator.isTaskClosing('task-1'));
+      mockVerifyCancel.mockImplementationOnce(note);
+      vi.mocked(mockDeleteTask).mockImplementationOnce(async () => {
+        note();
+        return {};
+      });
+      expect(coordinator.isTaskClosing('task-1')).toBe(false);
+
+      await run();
+
+      expect(closing).toEqual([true, true]);
+      expect(coordinator.isTaskClosing('task-1')).toBe(false);
+    });
+
+    it.each([
+      ['close_task', 'could not be removed', { removalWarning: 'The folder is in use.' }],
+      ['land_self', 'could not be removed', { removalWarning: 'The folder is in use.' }],
+      ['land_self', 'is kept', { kept: ['The branch has more commits.'] }],
+    ])('%s ends the closing when the task %s', async (tool, _outcome, result) => {
+      await stoppedBeforeDeletion(result);
+
+      await expect(
+        tool === 'close_task'
+          ? coordinator.closeTask('task-1')
+          : coordinator.landSelf('task-1', { verification }),
+      ).rejects.toThrow();
+
+      expect(coordinator.getTask('task-1')).toBeDefined();
+      expect(coordinator.isTaskClosing('task-1')).toBe(false);
+    });
+
     it('stops them although the landed child is then kept for more work', async () => {
       const stopped = await stoppedBeforeDeletion({ kept: ['The branch has more commits.'] });
 

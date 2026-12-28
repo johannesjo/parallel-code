@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { IPC } from '../../electron/ipc/channels';
 import type { CardCheckResult, VerificationRun } from '../ipc/types';
 
 const { FakeChannel, mockInvoke, mockDiff, mockCheck } = vi.hoisted(() => ({
@@ -203,6 +204,34 @@ describe('runCheckCard', () => {
     expect(getCheckCardRun('t1', CARD.id)).toEqual({});
     finish(result({}));
     await run;
+    expect(getCheckCardRun('t1', CARD.id)).toEqual({});
+  });
+
+  it('starts nothing for a task that began to close while its diff was read', async () => {
+    const run = runCheckCard('t1', CARD.id);
+    setStore('tasks', 't1', 'closingStatus', 'closing');
+    await run;
+    expect(mockInvoke).not.toHaveBeenCalled();
+    // The close can still be refused; the card must not stay queued then.
+    expect(getCheckCardRun('t1', CARD.id)).toEqual({});
+  });
+
+  it('keeps what the last run showed when a close stops the next one from starting', async () => {
+    mockInvoke.mockResolvedValue(result({ status: 'passed', exitCode: 0, dirtyAfter: true }));
+    await runCheckCard('t1', CARD.id);
+    const run = runCheckCard('t1', CARD.id);
+    setStore('tasks', 't1', 'closingStatus', 'closing');
+    await run;
+    expect(getCheckCardRun('t1', CARD.id)).toEqual({ changed: true, outputTail: 'lint: 2 errors' });
+  });
+
+  it('starts nothing for a task that is gone by the time its diff is read', async () => {
+    mockInvoke.mockResolvedValue(undefined);
+    const run = runCheckCard('t1', CARD.id);
+    forgetTask('t1', []);
+    setStore('tasks', 't1', undefined as unknown as Task);
+    await run;
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.RunCardCheck, expect.anything());
     expect(getCheckCardRun('t1', CARD.id)).toEqual({});
   });
 

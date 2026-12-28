@@ -52,7 +52,7 @@ Three things are worth knowing about the mapping:
 - **Gradients are flattened.** Several desktop backgrounds are `radial-gradient`s. The phone draws flat surfaces, so a gradient becomes its middle stop, which keeps the look recognizable. Everything else is the exact value.
 - **Terminals follow the look.** A terminal is drawn over the look's `--task-panel-bg` with the ANSI set the desktop pairs with that look, so Midnight gets a pure-black panel and Noir gets Noir's ANSI colors. Dark looks with no set of their own on the desktop fall back to the muted Noir set, because the desktop's fallback there is xterm's own defaults.
 
-As on the desktop, Parallel Code is the default dark look and Obsidian Light the default light look. Obsidian's values are pinned by `LookPalettesTest`, and the defaults are asserted there too, so adding a theme cannot quietly change what the app looks like out of the box.
+As on the desktop, Clean is the default dark look and Clean Light the default light look. Obsidian's values are pinned by `LookPalettesTest`, and the defaults are asserted there too, so adding a theme cannot quietly change what the app looks like out of the box.
 
 ## Build
 

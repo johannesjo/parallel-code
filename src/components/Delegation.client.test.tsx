@@ -6,9 +6,11 @@ import { IPC } from '../../electron/ipc/channels';
 import type { DelegationState } from '../../electron/shared/delegation-types';
 import { invoke } from '../lib/ipc';
 import { setStore, store } from '../store/core';
+import { askForProjectChat, resetProjectPageChat } from '../store/project-page-chat';
 import type { Task } from '../store/types';
 import { DelegationPanel } from './DelegationPanel';
 import { SubTaskStrip } from './SubTaskStrip';
+import { clearStagedNotification } from '../store/tasks';
 import { setDelegationStates, canUsePeerComposer, usePeerComposer } from '../store/delegation';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
@@ -73,6 +75,7 @@ beforeEach(() => {
 afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
+  resetProjectPageChat();
   vi.clearAllMocks();
   setDelegationStates('parent', { attempts: [], messages: [], paused: false });
 });
@@ -413,7 +416,39 @@ it('marks only the displayed summary batch read without approving a merge', asyn
       batchId: 'summary-batch',
     }),
   );
+  await vi.waitFor(() => expect(clearStagedNotification).toHaveBeenCalledWith('parent'));
   expect(vi.mocked(invoke).mock.calls.some(([, args]) => args?.action === 'merge')).toBe(false);
+});
+
+it('keeps updates that arrive while the shown ones are being marked read', async () => {
+  const staged = (batchId: string, text: string) => ({
+    batchId,
+    notificationIds: [batchId],
+    text,
+    autoFireAt: 0,
+    userEdited: false,
+  });
+  setStore('tasks', 'parent', 'stagedNotification', staged('shown', 'First result'));
+  let acknowledged = () => {};
+  vi.mocked(invoke).mockImplementation((channel) =>
+    channel === IPC.MCP_CoordinatorNotificationAck
+      ? new Promise<void>((resolve) => (acknowledged = resolve))
+      : Promise.resolve(state),
+  );
+  dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
+  button('Mark read')?.click();
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(IPC.MCP_CoordinatorNotificationAck, {
+      coordinatorTaskId: 'parent',
+      batchId: 'shown',
+    }),
+  );
+
+  setStore('tasks', 'parent', 'stagedNotification', staged('newer', 'Second result'));
+  acknowledged();
+  await vi.waitFor(() => expect(button('Mark read')?.disabled).toBe(false));
+
+  expect(clearStagedNotification).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -762,8 +797,21 @@ it('lets the user take back a task they handed to Project chat', async () => {
   expect(section()).toBeNull();
 });
 
+it('says nothing of Project chat on a task that an unlinked one started', async () => {
+  setStore('tasks', 'parent', 'createdByTaskId', 'kanban-agent-project');
+  vi.mocked(invoke).mockImplementation(async (_channel, args) =>
+    args?.action === 'state' ? state : {},
+  );
+  dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
+  await Promise.resolve();
+  expect(document.querySelector('.delegation-coordinator')).toBeNull();
+  askForProjectChat('project');
+  expect(document.querySelector('.delegation-coordinator')).not.toBeNull();
+});
+
 it('offers no Take back for a task Project chat started itself', async () => {
   setStore('tasks', 'parent', 'createdByTaskId', 'kanban-agent-project');
+  askForProjectChat('project');
   vi.mocked(invoke).mockImplementation(async (_channel, args) =>
     args?.action === 'state' ? state : {},
   );
@@ -775,6 +823,7 @@ it('offers no Take back for a task Project chat started itself', async () => {
 
 it('lets the user stop and allow Project chat messages to a task it started', async () => {
   setStore('tasks', 'parent', 'createdByTaskId', 'kanban-agent-project');
+  askForProjectChat('project');
   vi.mocked(invoke).mockImplementation(async (_channel, args) => {
     if (args?.action === 'holdCoordinatorMessages')
       state = { ...state, coordinatorMessagesHeld: args.held === true };

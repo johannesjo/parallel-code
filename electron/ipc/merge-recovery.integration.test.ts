@@ -104,7 +104,7 @@ const CRASH = `
   ChildProcess.prototype.spawn = function (options) {
     const command = options.args.join(' ');
     if (CHANGES.test(command)) step(command);
-    if (/ checkout --\\S+ main$/.test(command)) globalThis.editBoard();
+    if (/ checkout --\\S+ main --$/.test(command)) globalThis.editBoard();
     return start.call(this, options);
   };
   for (const [from, name] of [[fs, 'renameSync'], [fs, 'rmSync'], [fs.promises, 'rm']]) {

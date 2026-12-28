@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Show, createSignal, onCleanup, type JSX } from 'solid-js';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { Show, batch, createSignal, onCleanup, type JSX } from 'solid-js';
 import { render } from 'solid-js/web';
 import { produce } from 'solid-js/store';
 import { setStore } from '../store/core';
-import { resetProjectChatHostState } from '../store/project-chat-host';
+import { markProjectChatEnding, resetProjectChatHostState } from '../store/project-chat-host';
 import type { Project, Task } from '../store/types';
 import { ProjectChatHost, ProjectChatSlot } from './ProjectChatHost';
 
@@ -115,6 +115,21 @@ afterEach(() => {
 });
 
 describe('ProjectChatHost', () => {
+  it('removes a chat being unlinked instead of moving it off screen, which would resume it', () => {
+    openChatTask();
+    setPlanOpen(true);
+    mount();
+    expect(inPlan()).toBe(true);
+    const mounts = counts.mounts;
+
+    batch(() => {
+      onTestFinished(markProjectChatEnding('proj'));
+      setPlanOpen(false);
+    });
+    expect(pane()).toBeNull();
+    expect(counts.mounts).toBe(mounts);
+  });
+
   it("shows a chat's crash in its own place and keeps the other chats running", () => {
     const [brokenProject, setBrokenProject] = createSignal<string | null>(null);
     broken.projectId = brokenProject;

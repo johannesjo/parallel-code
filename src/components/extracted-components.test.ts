@@ -68,8 +68,8 @@ describe('extracted component helpers', () => {
         .filter((preset) => render(preset).includes('class="settings-theme-default">Default<'))
         .map((preset) => preset.id);
 
-    expect(labelled('dark')).toEqual(['parallel-code']);
-    expect(labelled('light')).toEqual(['obsidian-light']);
+    expect(labelled('dark')).toEqual(['clean']);
+    expect(labelled('light')).toEqual(['clean-light']);
   });
 
   it('renders new-task checkbox options with disabled state and title', () => {

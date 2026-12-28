@@ -37,6 +37,7 @@ import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
 import { pullRequestsLane } from './pr-checks-state';
 import { projectChatSettingOn } from '../lib/project-chat';
 import { projectChatSettings } from './project-chat';
+import { projectChatFollows } from './project-page-chat';
 import {
   PROJECT_CHAT_OUTBOX_FULL,
   projectChatDelivering,
@@ -400,6 +401,14 @@ export function dismissStagedReports(projectId: string): void {
   setStaged(projectId, undefined);
 }
 
+/** Drops the reports still gathering or staged, for a Project chat that the user unlinks. */
+export function dropReports(projectId: string): void {
+  clearTimeout(gatherTimers.get(projectId));
+  gatherTimers.delete(projectId);
+  gathering.delete(projectId);
+  dismissStagedReports(projectId);
+}
+
 // Apart from the task's other reports, since it holds whatever the agent does next.
 function reportReady(task: Task): void {
   reportToProjectChat(task.projectId, { ...taskReport(task, 'pr-ready'), key: `pr:${task.id}` });
@@ -427,11 +436,13 @@ export function startProjectChatReports(): () => void {
             seen.set(task.id, now);
             // First sight (app start, a new task): nothing happened yet.
             if (!before) continue;
+            const listener = projectChatFollows(task);
             const event = reportEvent(before, now);
-            if (event) reportToProjectChat(task.projectId, taskReport(task, event));
+            if (event && listener) reportToProjectChat(task.projectId, taskReport(task, event));
             // Whatever is reported: a turn also ends on a Finish request or a review.
             if (before.state === 'active' && RESTING.has(now.state)) keepFinishedTurn(task);
-            if (now.readyHeads && now.readyHeads !== before.readyHeads) reportReady(task);
+            if (listener && now.readyHeads && now.readyHeads !== before.readyHeads)
+              reportReady(task);
           }
           for (const id of seen.keys()) if (!present.has(id)) seen.delete(id);
         },

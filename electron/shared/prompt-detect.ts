@@ -199,3 +199,29 @@ export function getAgentPromptReadiness(stripped: string): AgentPromptReadiness 
 export function chunkContainsAgentPrompt(stripped: string): boolean {
   return getAgentPromptReadiness(stripped).ready;
 }
+
+const PASTE_PLACEHOLDER = '[Pasted';
+
+/** The rows that start with an input or menu cursor, without it and without spaces. */
+function cursorRows(text: string): string[] {
+  return (text.match(/^\s*[❯›].*/gm) ?? []).map((row) => row.replace(/\s+/g, '').slice(1));
+}
+
+/**
+ * True when the input box on top holds the text typed into it, so Enter submits
+ * it. Readiness only knows an empty box: it can take typed text for a menu
+ * (`❯ 1. Fix it`) or a busy agent. A menu over the box has its own cursor row
+ * further down, so the last such rows must be exactly those of the typed text.
+ * Compared without spaces, because redraws can drop them.
+ */
+export function inputBoxHolds(visible: string, typed: string): boolean {
+  const blockerTail = visible.slice(-AGENT_BLOCKER_TAIL_CHARS);
+  if (AGENT_BUSY_TAIL_PATTERNS.some((re) => re.test(blockerTail) && !re.test(typed))) return false;
+  const expected = cursorRows(`❯${typed}`);
+  const shown = cursorRows(visible);
+  if (shown[shown.length - 1]?.startsWith(PASTE_PLACEHOLDER)) return true;
+  const box = shown.slice(-expected.length);
+  if (box.length < expected.length || box[0] === '') return false;
+  // A long row wraps, so its first part is enough.
+  return expected.every((row, i) => row.startsWith(box[i]));
+}

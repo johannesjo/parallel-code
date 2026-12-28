@@ -154,7 +154,8 @@ export async function switchTo(
   { hooks = true, signal }: GitStep & { hooks?: boolean } = {},
 ): Promise<void> {
   // Git would take submodules along if `submodule.recurse` says so. It ignores files in them, too.
-  const checkout = ['checkout', '--no-recurse-submodules', ...target];
+  // Without the `--`, it may take a branch's name for that of a file, and undo the edits to it.
+  const checkout = ['checkout', '--no-recurse-submodules', ...target, '--'];
   const args = [...(hooks ? [] : NO_HOOKS), ...checkout];
   try {
     await moveCheckout(args, { cwd, to: revisionOf(target), signal });

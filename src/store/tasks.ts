@@ -1361,11 +1361,14 @@ export function clearTaskLandingReview(taskId: string): void {
   void saveState();
 }
 
-export function setStagedNotificationUserEdited(taskId: string): void {
+/** `hiddenCompletionCount`: completions in the held batch that its draft does not mention. */
+export function setStagedNotificationUserEdited(taskId: string, hiddenCompletionCount = 0): void {
   setStore(
     produce((s) => {
       const n = s.tasks[taskId]?.stagedNotification;
-      if (n) n.userEdited = true;
+      if (!n) return;
+      n.userEdited = true;
+      if (hiddenCompletionCount > 0) n.hiddenCompletionCount = hiddenCompletionCount;
     }),
   );
 }

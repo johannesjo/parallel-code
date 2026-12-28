@@ -5,6 +5,7 @@
  * the command wrote to `PC_OUT_FILE`. See docs/cards.md.
  */
 
+import { mkdtempSync, writeFileSync } from 'fs';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -62,16 +63,13 @@ export function cancelTaskRuns(
   runner.cancelPrefix(cardRunKeyPrefix(taskId));
 }
 
-async function writeContext(
-  dir: string,
-  request: CardCheckRequest,
-): Promise<Record<string, string>> {
+function writeContext(dir: string, request: CardCheckRequest): Record<string, string> {
   const diffFile = path.join(dir, 'diff.patch');
-  await fs.writeFile(diffFile, request.diff);
+  writeFileSync(diffFile, request.diff);
   const env = { ...request.env, PC_OUT_FILE: path.join(dir, 'out.json'), PC_DIFF_FILE: diffFile };
   if (request.previous === undefined) return env;
   const previousFile = path.join(dir, 'previous.json');
-  await fs.writeFile(previousFile, request.previous);
+  writeFileSync(previousFile, request.previous);
   return { ...env, PC_PREVIOUS_FILE: previousFile };
 }
 
@@ -112,9 +110,11 @@ export async function runCardCheck(
   runner: Pick<VerificationRunner, 'start'>,
   request: CardCheckRequest,
 ): Promise<CardCheckResult> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-card-'));
+  // Synchronous up to `start`, which registers the run: a cancel would miss a run that is
+  // still writing its files, and the check would then start in a worktree being deleted.
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'pc-card-'));
   try {
-    const env = await writeContext(dir, request);
+    const env = writeContext(dir, request);
     const run = await runner.start({
       key: request.key,
       taskId: request.taskId,

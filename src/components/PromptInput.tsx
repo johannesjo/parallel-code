@@ -541,8 +541,18 @@ export function PromptInput(props: PromptInputProps) {
     }
   });
   onCleanup(() => autoFireAbortController?.abort());
+  /** Settles the batch that went out, but not a newer one that replaced it meanwhile. */
+  async function ackSentBatch(taskId: string, batchId: string) {
+    await invoke(IPC.MCP_CoordinatorNotificationAck, { coordinatorTaskId: taskId, batchId });
+    if (props.stagedNotification?.batchId === batchId) clearStagedNotification(taskId);
+  }
+
   function executeAutoFire(staged: NonNullable<typeof props.stagedNotification>) {
     if (!props.autoSendChildUpdates || !store.mcpOrchestrationEnabled) return;
+    // A newer batch waits its turn: its own interval keeps running, and what this
+    // send delivers is taken out of it.
+    if (autoFireAbortController) return;
+    logWarn('autofire', 'firing notification into coordinator PTY', { taskId: props.taskId });
     if (autoFireInterval !== undefined) {
       clearInterval(autoFireInterval);
       autoFireInterval = undefined;
@@ -550,45 +560,51 @@ export function PromptInput(props: PromptInputProps) {
     const taskId = props.taskId;
     const agentId = props.agentId;
     const generation = launchGeneration();
-    autoFireAbortController?.abort();
     const controller = new AbortController();
     autoFireAbortController = controller;
+    // `staged` is the live store object: staging a newer batch mid-send merges into it.
+    const sent = {
+      batchId: staged.batchId,
+      text: staged.text,
+      notificationIds: [...staged.notificationIds],
+    };
+    const isSent = (id: string) => sent.notificationIds.includes(id);
+    /** The staged batch, if it is this one or a newer one that repeats its updates. */
+    const repeatingBatch = () =>
+      props.stagedNotification?.notificationIds.some(isSent) ? props.stagedNotification : undefined;
     const holdCanceledBatch = () => {
-      if (props.stagedNotification?.batchId === staged.batchId) {
-        setStagedNotificationUserEdited(taskId);
-      }
+      const batch = repeatingBatch();
+      if (!batch) return;
+      // "+ 1 more" counts on top of the kept text, so it needs that text in the composer.
+      const isKept = text().trim() === sent.text.trim();
+      const added = batch.notificationIds.filter((id) => !isSent(id)).length;
+      setStagedNotificationUserEdited(taskId, isKept ? added : 0);
     };
     controller.signal.addEventListener('abort', holdCanceledBatch, { once: true });
     void (async () => {
       try {
-        await sendPrompt(taskId, agentId, staged.text, {
+        await sendPrompt(taskId, agentId, sent.text, {
           signal: controller.signal,
           stopOnQuestion: true,
         });
         if (controller.signal.aborted) return;
-        await invoke(IPC.MCP_CoordinatorNotificationAck, {
-          coordinatorTaskId: taskId,
-          batchId: staged.batchId,
-        });
-        clearStagedNotification(taskId);
-        if (text().trim() === staged.text.trim()) setText('');
+        // Sent: canceling from here on must not hold a newer batch.
+        controller.signal.removeEventListener('abort', holdCanceledBatch);
+        await ackSentBatch(taskId, sent.batchId);
+        if (text().trim() === sent.text.trim()) setText('');
         setTaskPromptDraftActive(taskId, false);
         logWarn('autofire', 'auto-fire succeeded', { taskId });
       } catch (e) {
         if (
           !controller.signal.aborted &&
-          props.stagedNotification?.batchId === staged.batchId &&
           (e instanceof AgentInputWaitingError || e instanceof AgentInputBusyError)
         ) {
-          // No body was pasted. Give the same batch another readiness check.
+          // No body was pasted. Give whichever batch is staged now another readiness check.
           startAutoFireInterval();
           return;
         }
         if (e instanceof AgentPromptPastedError) {
-          const stagedText =
-            props.stagedNotification?.batchId === staged.batchId && !text()
-              ? staged.text
-              : undefined;
+          const stagedText = repeatingBatch() && !text() ? sent.text : undefined;
           if (!holdInterruptedPromptPaste(taskId, agentId, generation, { stagedText })) return;
           if (stagedText) setTextSignal(store.tasks[taskId]?.promptDraft ?? '');
           if (!controller.signal.aborted)
@@ -724,7 +740,6 @@ export function PromptInput(props: PromptInputProps) {
         hasPrompt: true,
       });
       autoFirePromptMissCount = 0;
-      logWarn('autofire', 'firing notification into coordinator PTY', { taskId: props.taskId });
       executeAutoFire(staged);
     }, 1_000);
   }
@@ -947,6 +962,12 @@ export function PromptInput(props: PromptInputProps) {
       });
       // Snapshot tail before send for verification comparison.
       const preSendTail = getAgentOutputTail(props.agentId);
+      const stagedBefore = props.autoSendChildUpdates ? props.stagedNotification : undefined;
+      // Read now: a newer batch staged while this one is typed merges into the same object.
+      const sentBatchId =
+        stagedBefore && !stagedBefore.userEdited && val === stagedBefore.text
+          ? stagedBefore.batchId
+          : undefined;
       await sendPrompt(taskId, agentId, val, { stopOnQuestion: true });
       // Only what the user sends by hand: "remember that…" also saves a note.
       if (mode === 'manual') void rememberFromPrompt(taskId, val);
@@ -1011,14 +1032,8 @@ export function PromptInput(props: PromptInputProps) {
       }
       // If the user manually sent the staged notification text exactly, ack it
       const staged = props.autoSendChildUpdates ? props.stagedNotification : undefined;
-      if (staged && !staged.userEdited && val === staged.text) {
-        const ackTaskId = props.taskId;
-        invoke(IPC.MCP_CoordinatorNotificationAck, {
-          coordinatorTaskId: ackTaskId,
-          batchId: staged.batchId,
-        })
-          .then(() => clearStagedNotification(ackTaskId))
-          .catch(() => {});
+      if (sentBatchId) {
+        ackSentBatch(taskId, sentBatchId).catch(() => {});
       } else if (staged && staged.notificationIds.length > 0) {
         // User sent their own message while a coordinator notification was pending.
         // Clear locally so stale staged text can't re-fire on the next autofire tick,

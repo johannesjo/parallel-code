@@ -35,7 +35,10 @@ function open(onOutOfMemory = vi.fn()) {
 
 /** Starts a shell as the app starts an agent. It ends with the test, and so does what it started. */
 function launch(script: string) {
-  const child = spawn('/bin/sh', ['-c', script], { detached: true });
+  // The tests may run in a task themselves, whose processes have the highest score already.
+  // Not 0: many desktops don't let a program go below 200.
+  const lowerScore = 'echo 500 > "/proc/$$/oom_score_adj"';
+  const child = spawn('/bin/sh', ['-c', `${lowerScore}\n${script}`], { detached: true });
   const { pid } = child;
   if (!pid) throw new Error('Failed to launch /bin/sh');
   cleanups.push(() => {
@@ -136,6 +139,24 @@ describe.skipIf(process.platform !== 'linux')('createTaskCgroups', () => {
     await vi.waitFor(() => expect(score(worker)).toBe('1000'), { timeout: 3_000 });
     expect(score(agent.pid)).toBe(before);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('looks at each process only once, and still finds those that start later', async () => {
+    writeGroup('.', { ...kernelFiles, 'memory.events': NO_KILLS, 'memory.current': '0\n' });
+    const agent = launch('sleep 30 & echo "$!"; sleep 30 & echo "$!"; wait');
+    const early = Number(await agent.nextLine());
+    const late = Number(await agent.nextLine());
+    const processes = (...pids: number[]) =>
+      writeGroup('task-one', { 'cgroup.procs': pids.join('\n') });
+    const looksAt = (pid: number) =>
+      vi.mocked(readFileSync).mock.calls.filter(([file]) => file === `/proc/${pid}/stat`).length;
+    open().ensure('one');
+    processes(agent.pid, early);
+    await vi.waitFor(() => expect(looksAt(early)).toBeGreaterThan(0), { timeout: 3_000 });
+    processes(agent.pid, early, late);
+    await vi.waitFor(() => expect(looksAt(late)).toBeGreaterThan(0), { timeout: 3_000 });
+    expect([early, late].map(score)).toEqual(['1000', '1000']);
+    expect([agent.pid, early, late].map(looksAt)).toEqual([1, 1, 1]);
   });
 
   it('never lets a task id reach outside the scope', () => {

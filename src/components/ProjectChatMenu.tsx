@@ -17,6 +17,7 @@ import type { Project } from '../store/types';
 import { MoreMenu, type MoreMenuItem } from './chat/MoreMenu';
 import { KebabIcon } from './icons';
 import { MCPLogDialog } from './MCPLogDialog';
+import { confirmUnlinkProjectChat, UNLINK_PROJECT_CHAT_TITLE } from './unlink-project-chat';
 
 function planGoal(project: Project): void {
   prefillKanbanPlanPrompt(project);
@@ -90,6 +91,11 @@ export function ProjectChatMenu(props: { project: Project }) {
       title: 'What it may do without asking you, how it runs, and its models',
       separator: true,
       run: () => openProjectChatSettings(props.project.id),
+    },
+    {
+      label: 'Unlink Project chat…',
+      title: UNLINK_PROJECT_CHAT_TITLE,
+      run: () => void confirmUnlinkProjectChat(props.project),
     },
     ...(store.verboseLogging ? [{ label: 'MCP logs', run: () => setLogsOpen(true) }] : []),
   ];

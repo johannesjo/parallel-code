@@ -169,6 +169,15 @@ describe('the watcher', () => {
     expect(outbox()).toEqual([]);
   });
 
+  it('reports nothing for a project without a chat, and leaves a failure to the user', async () => {
+    setStore('tasks', CHAT, undefined as never);
+    setCardStates('owned', 'error');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(failureInHand('owned')).toBe(false);
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    expect(staged()).toBeUndefined();
+  });
+
   it('quotes the agent’s last reply in a finished turn, never a screen snapshot', async () => {
     Object.assign(lastMessage, {
       text: `Fixed the login.\n${'More detail. '.repeat(40)}`,

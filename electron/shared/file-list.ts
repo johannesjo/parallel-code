@@ -11,12 +11,12 @@ const MOVE_IGNORED = 'Git has no copy of them. Move them elsewhere first.';
  * agent that merges its own work reads it too, so it does not suggest to delete them.
  */
 export function ignoredFilesNote(
-  what: 'merge' | 'update' | 'rebase' | 'reset',
+  what: 'merge' | 'update' | 'rebase' | 'reset' | 'branch switch',
   checkout: string,
   files: string[],
 ): string {
   // A rebase also comes to files that the task has only taken out of Git again.
-  const which = what === 'merge' || what === 'reset' ? 'ignores' : 'does not track';
+  const which = what === 'update' || what === 'rebase' ? 'does not track' : 'ignores';
   const list = fileList(files);
   return `This ${what} would overwrite files in ${checkout} that Git ${which}: ${list}. ${MOVE_IGNORED}`;
 }

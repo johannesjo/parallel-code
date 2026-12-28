@@ -25,7 +25,6 @@ import {
 } from '../store/delegation';
 import type { Task } from '../store/types';
 import { getCoordinatorChildren } from '../store/sidebar-order';
-import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import {
   CheckIcon,
   CloseIcon,
@@ -37,6 +36,7 @@ import {
   UndoIcon,
 } from './icons';
 import { handedToProjectChat, takeTaskBack } from '../store/project-chat-handover';
+import { projectChatFollows } from '../store/project-page-chat';
 
 export function DelegationPanel(props: {
   task: Task;
@@ -97,7 +97,7 @@ export function DelegationPanel(props: {
     'Waiting for the recipient to be ready';
   const failures = () => state()?.messages.filter((m) => m.deliveryFailed) ?? [];
   // Started by the project coordinator, which may message it until the user stops that.
-  const followed = () => coordinatorFollows(kanbanAgentTaskId(props.task.projectId), props.task);
+  const followed = () => projectChatFollows(props.task);
   const handed = () => handedToProjectChat(props.task);
   const paused = () => props.task.delegationPaused === true || state()?.paused === true;
   const held = () =>
@@ -386,13 +386,15 @@ export function DelegationPanel(props: {
               onClick={() =>
                 // eslint-disable-next-line solid/reactivity -- act invokes this callback immediately within the click handler.
                 void act(async () => {
-                  const batch = props.task.stagedNotification;
-                  if (!batch) return;
+                  const batchId = props.task.stagedNotification?.batchId;
+                  if (!batchId) return;
                   await invoke(IPC.MCP_CoordinatorNotificationAck, {
                     coordinatorTaskId: props.task.id,
-                    batchId: batch.batchId,
+                    batchId,
                   });
-                  clearStagedNotification(props.task.id);
+                  // Updates that arrived in the meantime are unread.
+                  if (props.task.stagedNotification?.batchId === batchId)
+                    clearStagedNotification(props.task.id);
                 })
               }
             >

@@ -154,6 +154,11 @@ async function runCheck(
   setRun(key, { ...runs[key], running: true, queued: true });
   const at = Date.now();
   const diff = run.diff ?? (await readTaskDiff(task));
+  // Closing the task stops its runs, so one that started now would go on unseen.
+  if (!isLiveTask(store.tasks[taskId])) {
+    if (current()) setRun(key, { ...runs[key], running: undefined, queued: undefined });
+    return;
+  }
   const result = await invokeCheck(task, card, check, {
     diff: diff ?? '',
     askedByUser: run.askedByUser,

@@ -1,4 +1,4 @@
-/* The desktop's default Parallel Code look (html[data-look='parallel-code'] in
+/* The desktop's Parallel Code look (html[data-look='parallel-code'] in
    src/styles.css), under the same names so the shared chat view reads it too.
    Keep the two in step when that palette changes. */
 :root {

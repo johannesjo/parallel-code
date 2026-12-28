@@ -16,7 +16,7 @@ export interface StatusDisplay {
   glow: boolean;
 }
 
-// Colours from the desktop's default Parallel Code look, as its StatusDot uses:
+// Colours from the desktop's Parallel Code look, as its StatusDot uses:
 // amber = needs input, blue = working, red = error, purple = review,
 // green = ready, grey = idle/exited.
 const AMBER = '#dfba83';

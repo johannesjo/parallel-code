@@ -642,6 +642,7 @@ describe('KanbanPage', () => {
       'Set up this project',
       'Fresh Project chat…',
       'Project chat settings…',
+      'Unlink Project chat…',
     ]);
   });
 

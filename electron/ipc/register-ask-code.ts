@@ -8,8 +8,10 @@ import {
   type AskCodeProvider,
   isAskCodeEffort,
   isAskCodeModel,
+  isChatModelId,
 } from '../shared/ask-code-models.js';
 import { listCodexModels } from './codex-models.js';
+import { readClaudeLaunchModel } from './claude-launch-model.js';
 import path from 'path';
 import { assertOptionalString, assertString, validatePath } from './validate.js';
 import type { Notify } from './notify.js';
@@ -20,7 +22,7 @@ function askCodeProvider(value: unknown): AskCodeProvider {
   return 'claude';
 }
 
-/** Questions about code, task screenshots and the Codex model list. */
+/** Questions about code, task screenshots, and the models that the CLIs offer or start with. */
 export function registerAskCodeHandlers(win: BrowserWindow, notify: Notify): void {
   ipcMain.handle(IPC.SetMinimaxApiKey, (_e, args) => {
     assertString(args.key, 'key');
@@ -99,4 +101,19 @@ export function registerAskCodeHandlers(win: BrowserWindow, notify: Notify): voi
   });
 
   ipcMain.handle(IPC.ListCodexModels, () => listCodexModels());
+
+  ipcMain.handle(IPC.ReadClaudeLaunchModel, (_e, args) => {
+    assertString(args.command, 'command');
+    validatePath(args.cwd, 'cwd');
+    if (args.model !== undefined && !isChatModelId(args.model)) throw new Error('Invalid model');
+    assertOptionalString(args.envFile, 'envFile');
+    assertOptionalString(args.projectId, 'projectId');
+    return readClaudeLaunchModel({
+      command: args.command,
+      cwd: args.cwd,
+      model: args.model,
+      envFile: args.envFile,
+      projectId: args.projectId,
+    });
+  });
 }

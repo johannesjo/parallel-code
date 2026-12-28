@@ -434,6 +434,24 @@ describe('startAgentHookServer', () => {
     expect(codexEvents).toHaveLength(1);
   });
 
+  // Codex sends no notification that could stand in for a lost request.
+  it.each([100_000, 2_000_000])(
+    'reports a permission request for a file of %i characters as waiting',
+    async (length) => {
+      await runHookScript(server.codexHookScriptPath, {
+        hook_event_name: 'PermissionRequest',
+        tool_name: 'apply_patch',
+        tool_input: { command: 'x'.repeat(length) },
+      });
+      await vi.waitFor(() => expect(events).toHaveLength(1));
+      expect(events[0]).toMatchObject({
+        state: 'waiting',
+        prompt: 'permission',
+        toolName: 'apply_patch',
+      });
+    },
+  );
+
   it('reports a turn that Codex ended itself as failed, and one the user stopped as before', async () => {
     const report = (hook_event_name: string) =>
       runHookScript(server.codexHookScriptPath, { hook_event_name });
