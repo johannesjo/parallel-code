@@ -56,7 +56,7 @@ export function SidebarRail() {
             aria-label="Add project"
             onClick={() => void actions.addProject()}
           >
-            <FolderIcon size={16} />
+            <FolderIcon size={14} />
           </button>
         }
       >
@@ -66,7 +66,7 @@ export function SidebarRail() {
           aria-label="New task"
           onClick={() => withViewTransitionOffBoard(() => toggleNewTaskPanel(true))}
         >
-          <PlusLargeIcon size={16} />
+          <PlusLargeIcon size={14} />
         </button>
       </Show>
       <div class="sidebar-rail-projects">
@@ -95,7 +95,7 @@ export function SidebarRail() {
                     </span>
                   }
                 >
-                  <ProjectSwatch color={project.color} icon={project.icon} size={16} />
+                  <ProjectSwatch color={project.color} icon={project.icon} size={12} />
                 </Show>
                 <Show when={waits() > 0}>
                   <span class="sidebar-rail-dot" aria-hidden="true" />
@@ -111,7 +111,7 @@ export function SidebarRail() {
             aria-label="Show all projects"
             onClick={() => setTaskProjectFilter(null)}
           >
-            <FilterIcon size={16} />
+            <FilterIcon size={14} />
           </button>
         </Show>
       </div>
