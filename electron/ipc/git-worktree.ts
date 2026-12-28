@@ -21,6 +21,7 @@ import {
   reclaimOwnership,
 } from './worktree-cleanup.js';
 import { requireUnlocked } from './worktree-lock.js';
+import { requireRemovable } from './worktree-owner.js';
 import { plainFs } from './plain-fs.js';
 import { removeFolder } from './remove-folder.js';
 import { forgetWorktreeFeeds } from './reasoning.js';
@@ -209,10 +210,15 @@ export function safeRealpath(p: string): string {
  * `git worktree remove` (not on Windows) → direct removal (retried) →
  * ownership reclaim for files a root container left behind.
  *
- * Throws with an actionable message when the worktree is locked, or when the
+ * Throws what `requireAllowed` does, or an actionable message when the
  * leftovers need `sudo` to clear.
  */
-async function forceRemoveWorktreeDir(repoRoot: string, worktreePath: string): Promise<void> {
+async function forceRemoveWorktreeDir(
+  repoRoot: string,
+  worktreePath: string,
+  /** Throws if the folder must stay. */
+  requireAllowed: () => Promise<void>,
+): Promise<void> {
   const key = safeRealpath(path.resolve(worktreePath));
   const existing = worktreeRemovals.get(key);
   if (existing) return existing;
@@ -221,6 +227,8 @@ async function forceRemoveWorktreeDir(repoRoot: string, worktreePath: string): P
   // its filesystem writes. Reject new setup requests while removal is pending.
   const removal = (async () => {
     await sandboxSetups.get(key);
+    // Before git is asked, as each of its failures leads to the direct removal.
+    await requireAllowed();
     await removeWorktreeDir(repoRoot, worktreePath);
   })();
   worktreeRemovals.set(key, removal);
@@ -232,9 +240,6 @@ async function forceRemoveWorktreeDir(repoRoot: string, worktreePath: string): P
 }
 
 async function removeWorktreeDir(repoRoot: string, worktreePath: string): Promise<void> {
-  // First, as every failure of git below leads to the direct removal.
-  await requireUnlocked(repoRoot, worktreePath);
-
   // Git for Windows before 2.54 empties the folder that a junction points to, as npm, pnpm and
   // agents make them. Later versions leave the junction, with the worktree around it, and
   // report success.
@@ -291,7 +296,9 @@ export async function createWorktree(
   if (forceClean) {
     // Clean up stale worktree/branch from a previous session that wasn't properly removed
     if (fs.existsSync(worktreePath)) {
-      await forceRemoveWorktreeDir(repoRoot, worktreePath);
+      await forceRemoveWorktreeDir(repoRoot, worktreePath, () =>
+        requireUnlocked(repoRoot, worktreePath),
+      );
       await exec('git', ['worktree', 'prune'], { cwd: repoRoot }).catch((e) =>
         console.warn('git worktree prune failed:', e),
       );
@@ -826,10 +833,13 @@ export async function removeWorktree(
   const worktreePath = explicitWorktreePath ?? worktreePathFor(repoRoot, branchName);
 
   if (!fs.existsSync(repoRoot)) return;
+  const requireAllowed = () => requireRemovable(repoRoot, worktreePath, deleteBranch);
 
   if (fs.existsSync(worktreePath)) {
     forgetWorktreeFeeds(worktreePath);
-    await forceRemoveWorktreeDir(repoRoot, worktreePath);
+    await forceRemoveWorktreeDir(repoRoot, worktreePath, requireAllowed);
+  } else {
+    await requireAllowed();
   }
   forgetSandboxedWorktree(worktreePath);
 

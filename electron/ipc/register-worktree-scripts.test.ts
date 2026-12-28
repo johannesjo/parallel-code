@@ -258,7 +258,7 @@ describe('DeleteTask after a merge', () => {
       expect(steps).toEqual([]);
     });
 
-    const closeParent = { action: 'closeParent', taskId: 'task' };
+    const closeParent = { action: 'closeParent', taskId: 'task', removal: null };
     it.each([
       ['DeleteTask', () => request({ mergedHead: undefined })],
       ['closeParent', () => handlers.get(IPC.DelegationRequest)?.(undefined, closeParent)],
@@ -276,6 +276,12 @@ describe('DeleteTask after a merge', () => {
       steps = [];
       closing.mockRejectedValue(new Error('A child launch is still settling.'));
       await expect(close()).rejects.toThrow('still settling');
+      expect(steps).toEqual(['cancel']);
+    });
+
+    it('still knows those of a parent that has to close like any other task', async () => {
+      vi.spyOn(DelegationService.prototype, 'closeParent').mockResolvedValue(null);
+      await handlers.get(IPC.DelegationRequest)?.(undefined, closeParent);
       expect(steps).toEqual(['cancel']);
     });
   });

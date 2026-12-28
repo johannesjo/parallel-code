@@ -54,8 +54,7 @@ export async function requireUnlocked(repoRoot: string, worktreePath: string): P
  * as nothing in the folder names it then.
  */
 async function findLock(repoRoot: string, worktreePath: string): Promise<WorktreeLock | null> {
-  const { stdout } = await exec('git', ['rev-parse', '--git-common-dir'], { cwd: repoRoot });
-  const worktrees = path.resolve(repoRoot, stdout.trim(), 'worktrees');
+  const worktrees = path.join(await commonDirAt(repoRoot), 'worktrees');
   if (!fs.existsSync(worktrees)) return null;
   const folder = realOrResolved(worktreePath);
 
@@ -86,6 +85,13 @@ function placeInside(folder: string, listed: string, gitDir: string): string | n
   const isThere = (end: string) =>
     path.basename(gitDirOf(path.join(folder, end)) ?? '') === path.basename(gitDir);
   return ends.find(isThere) ?? null;
+}
+
+/** The real path of the common git dir of the repository at `repoRoot`. */
+export async function commonDirAt(repoRoot: string): Promise<string> {
+  const { stdout } = await exec('git', ['rev-parse', '--git-common-dir'], { cwd: repoRoot });
+  // Git answers relative to where the folder really is, so not to a link to it.
+  return realOrResolved(path.resolve(realOrResolved(repoRoot), stdout.trim()));
 }
 
 /** What the `.git` file of a worktree names, or null if there is none. */

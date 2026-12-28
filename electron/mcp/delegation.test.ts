@@ -198,6 +198,8 @@ function childRecord(): CoordinatedTask {
     integrationPolicy: 'review',
   };
 }
+/** What closing the task `parent` deletes. */
+const removal = { projectRoot: '/repo', worktreePath: '/external/parent', deleteBranch: true };
 function policy(allowPeerAccess = false) {
   service.updatePolicy({ projectId: 'project', projectName: 'Project', allowPeerAccess });
 }
@@ -772,7 +774,7 @@ describe('delegation authority and creation', () => {
     for (let i = 0; i < DEFAULT_INDEPENDENT_TASKS_PER_CREATOR; i++) await create(`r${i}`);
     // A created task that delegated in turn closes through closeParent, not unregister.
     await register('t0');
-    await service.closeParent('t0', false);
+    await service.closeParent('t0', null);
     // Closed after it registered but before its launch answered the creator.
     createIndependent.mockImplementationOnce(async () => {
       await register('early');
@@ -1078,12 +1080,12 @@ describe('delegation authority and creation', () => {
       await expect(service.request({ action: 'unregister', taskId: 'parent' })).rejects.toThrow(
         'Close parent through the detach operation',
       );
-      await expect(service.closeParent('parent', true)).rejects.toThrow('still settling');
+      await expect(service.closeParent('parent', removal)).rejects.toThrow('still settling');
       expect(core.detachChildren).not.toHaveBeenCalled();
       expect(mocks.remove).not.toHaveBeenCalled();
       release();
       await created;
-      await service.closeParent('parent', true);
+      await service.closeParent('parent', removal);
       expect(mocks.remove).toHaveBeenCalledOnce();
     },
   );
@@ -1149,7 +1151,7 @@ describe('delegation authority and creation', () => {
     await expect(
       service.create(assignment({ expectedHeadSha: 'b'.repeat(40), baseOnParent: true })),
     ).rejects.toThrow('changed');
-    await service.closeParent('parent', false);
+    await service.closeParent('parent', { ...removal, deleteBranch: false });
     expect(service.state('parent').attempts).toEqual([]);
   });
 
@@ -2139,7 +2141,7 @@ describe('backend detach normalization', () => {
     await register('parent');
     await register('retained', { parentTaskId: 'parent', integrationPolicy: 'review' });
     core.detachChildren.mockReturnValue([]);
-    await expect(service.closeParent('parent', true)).resolves.toEqual({
+    await expect(service.closeParent('parent', removal)).resolves.toEqual({
       detachedChildIds: ['retained'],
     });
     expect(service.getTask('retained')).toMatchObject({
@@ -2161,11 +2163,11 @@ describe('backend detach normalization', () => {
     try {
       await register('parent');
       mocks.remove.mockResolvedValueOnce({ teardownWarning: 'Teardown timed out.' });
-      const result = await service.closeParent('parent', true);
+      const result = await service.closeParent('parent', removal);
       expect(mocks.remove).toHaveBeenCalledWith(
         expect.objectContaining({ teardownScript: 'docker compose down', teardownEnv: {} }),
       );
-      expect(result.teardownWarning).toBe('Teardown timed out.');
+      expect(result?.teardownWarning).toBe('Teardown timed out.');
     } finally {
       setProjectWorktreeSettings('project', {});
     }
@@ -2174,7 +2176,7 @@ describe('backend detach normalization', () => {
   it('overrides stale renderer relationships before deleting the parent', async () => {
     await register('parent');
     await register('child', { parentTaskId: 'parent', integrationPolicy: 'review' });
-    await service.closeParent('parent', true);
+    await service.closeParent('parent', removal);
     expect(persist).toHaveBeenCalled();
     expect(mocks.remove).toHaveBeenCalledOnce();
     const saved = JSON.parse(
@@ -2223,7 +2225,7 @@ describe('check runs when a parent closes', () => {
       atDeletion = [...mocks.checkRuns];
     });
 
-    await service.closeParent('parent', true);
+    await service.closeParent('parent', removal);
 
     expect(mocks.remove).toHaveBeenCalledOnce();
     expect(atDeletion).toEqual(childRuns);
@@ -2236,7 +2238,7 @@ describe('check runs when a parent closes', () => {
   ] as const)('stops them too for %s, which is kept', async (_name, extra) => {
     await registerFamily(extra);
 
-    await service.closeParent('parent', true);
+    await service.closeParent('parent', removal);
 
     expect(mocks.remove).not.toHaveBeenCalled();
     expect([...mocks.checkRuns]).toEqual(childRuns);
@@ -2253,7 +2255,7 @@ describe('check runs when a parent closes', () => {
     const created = service.create(assignment());
     await vi.waitFor(() => expect(core.createTask).toHaveBeenCalled());
 
-    await expect(service.closeParent('parent', true)).rejects.toThrow('still settling');
+    await expect(service.closeParent('parent', removal)).rejects.toThrow('still settling');
 
     expect([...mocks.checkRuns]).toEqual([...parentRuns, ...childRuns]);
     launched(childRecord());

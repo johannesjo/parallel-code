@@ -33,7 +33,10 @@ export interface TaskHandlerDeps {
   taskNames: Map<string, string>;
 }
 
-/** Closes a parent; its consults stop first, and are forgotten only once it is closed. */
+/**
+ * Closes a parent; its consults stop first, and are forgotten only once it is closed. A null
+ * result means that it still has to close like any other task.
+ */
 async function closingConsults<T>(
   consults: ConsultService,
   taskId: string,
@@ -41,7 +44,7 @@ async function closingConsults<T>(
 ): Promise<T> {
   consults.cancelForClose(taskId);
   const result = await close();
-  consults.closeTask(taskId);
+  if (result !== null) consults.closeTask(taskId);
   return result;
 }
 
@@ -118,7 +121,11 @@ export function registerTaskHandlers({ mcp, consults, taskNames }: TaskHandlerDe
       // It started children during the merge; only a close detaches them.
       if (mergedHead) return { kept: ['It has sub-tasks. Close it to detach them.'] };
       return closingConsults(consults, authority.taskId, () =>
-        delegation.closeParent(authority.taskId, args.deleteBranch),
+        delegation.closeParent(authority.taskId, {
+          projectRoot: args.projectRoot,
+          worktreePath: optionalWorktreePath(args) ?? authority.worktreePath,
+          deleteBranch: args.deleteBranch,
+        }),
       );
     }
     // A parent has returned above: closeParent stops its runs, unless closing is refused.

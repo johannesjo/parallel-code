@@ -5,6 +5,7 @@ import { store } from '../store/core';
 import { setPendingAction } from '../store/focus';
 import { localMergeLabel } from '../store/local-merge';
 import { getPrChecks } from '../store/pr-checks-state';
+import { hasOwnWorktree, KEEP_WORKTREE_TITLE } from '../store/task-removal';
 import { taskLeadPr, taskLeadWatchId, taskLinkedPrUrl } from '../store/task-prs';
 import { taskWrapUp } from '../store/task-wrap-up';
 import { getProject } from '../store/projects';
@@ -40,15 +41,27 @@ function setAsideLabel(task: Task): string {
 /** Offers another try at a close whose teardown failed; the activity line spells out the error. */
 function CloseFailed(props: { task: Task }) {
   return (
-    <div class="task-board-ask">
+    <div class="task-board-ask close-failure">
       <span class="task-board-ask-label">Close failed</span>
-      <button
-        type="button"
-        class="task-board-act"
-        onClick={() => void retryCloseTask(props.task.id)}
-      >
-        Retry
-      </button>
+      <span class="task-board-actions">
+        <button
+          type="button"
+          class="task-board-act"
+          onClick={() => void retryCloseTask(props.task.id)}
+        >
+          Retry
+        </button>
+        <Show when={hasOwnWorktree(props.task)}>
+          <button
+            type="button"
+            class="task-board-act"
+            title={KEEP_WORKTREE_TITLE}
+            onClick={() => void retryCloseTask(props.task.id, { keepWorktree: true })}
+          >
+            Remove from app
+          </button>
+        </Show>
+      </span>
     </div>
   );
 }
